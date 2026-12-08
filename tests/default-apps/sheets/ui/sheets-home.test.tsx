@@ -118,3 +118,14 @@ describe("Sheets Ask a rabbit (HOME-7)", () => {
     expect(app.bridge.fileStore.writes).toHaveLength(0);
   });
 });
+
+describe("Sheets keyboard shortcut sheet (X-4)", () => {
+  // Fault: Sheets has no shortcut help.
+  it("opens with ? on the home", async () => {
+    await renderApp((bridge) => { withOfficeHome(bridge, true, [row("model.xlsx")]); });
+    await screen.findByRole("navigation", { name: "Sheets home" });
+    fireEvent.keyDown(document.body, { key: "?" });
+    const sheet = await screen.findByRole("dialog", { name: "Keyboard shortcuts" });
+    expect(within(sheet).getByText("Ask about this (cell)")).toBeTruthy();
+  });
+});

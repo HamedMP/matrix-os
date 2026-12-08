@@ -5,7 +5,7 @@
  */
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { CalendarDays } from "lucide-react";
-import { AppFrame, openIntegrationsSettings, useOfficeHomeFlag, type ConnectBridge, type OfficeHomeBridge } from "../../../_shared/office-ui";
+import { AppFrame, ShortcutSheet, openIntegrationsSettings, useOfficeHomeFlag, useShortcutSheet, type ConnectBridge, type OfficeHomeBridge } from "../../../_shared/office-ui";
 import { CalendarHome } from "./home/CalendarHome";
 import { instantToMs, type EventResponse } from "../../../_shared/office-accounts/types/calendar";
 import { dayKeyAt, defaultCalendar, type CalendarStore } from "../model";
@@ -21,7 +21,10 @@ import { canEdit } from "./eventActions";
 import { EventComposer } from "./EventComposer";
 import { EventPopover } from "./EventPopover";
 import { formatZoneShort, wallInputValue } from "./format";
-import { isEditableTarget, keyCommand } from "./gridMath";
+import { SHORTCUTS, isEditableTarget, keyCommand } from "./gridMath";
+
+/** The grid's key map for the `?` sheet (spec 2788 X-4). */
+const CALENDAR_SHORTCUT_ROWS = SHORTCUTS.map((entry) => ({ label: entry.action, keys: [entry.keys.split(" / ")] }));
 import { useCalendarState, useNow } from "./hooks";
 import { statusBanners } from "./StatusBanners";
 import { useEventChanges } from "./useEventChanges";
@@ -48,6 +51,7 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
   const officeHomeOn = useOfficeHomeFlag(officeBridge) === true;
   const [homeOpen, setHomeOpen] = useState(true);
   const [rabbitRequest, setRabbitRequest] = useState<{ text: string } | null>(null);
+  const [shortcutsOpen, setShortcutsOpen] = useShortcutSheet();
   const currentTime = useNow(now);
   const calendarsById = useMemo(() => calendarIndex(state.calendars), [state.calendars]);
   const pendingIds = useMemo(() => new Set(state.pendingEventIds), [state.pendingEventIds]);
@@ -282,6 +286,7 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
           onRespond={respond}
         />
       )}
+      <ShortcutSheet open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} rows={CALENDAR_SHORTCUT_ROWS} />
       <ConfirmGuestChange change={changes.pending} onNotify={() => changes.finish(true)} onSilent={() => changes.finish(false)} onCancel={changes.cancel} />
     </>
   );

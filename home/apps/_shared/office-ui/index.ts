@@ -147,3 +147,4 @@ export {
 } from "./ask/ask-context";
 export { ASK_RABBIT_MAX_CHARS, AskRabbitBox, type AskRabbitBoxProps } from "./home/AskRabbitBox";
 export { SETTINGS_INTEGRATIONS_LINK, openIntegrationsSettings, type ConnectBridge } from "./home/connect";
+export { MOD_KEY, ShortcutSheet, useShortcutSheet, type ShortcutRow } from "./ShortcutSheet";

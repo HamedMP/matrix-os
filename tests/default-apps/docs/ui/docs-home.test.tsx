@@ -297,3 +297,15 @@ describe("Ask a rabbit (HOME-7)", () => {
     expect(within(box).queryByRole("button", { name: /Draft it/ })).toBeNull();
   });
 });
+
+describe("Docs keyboard shortcut sheet (X-4)", () => {
+  // Fault: Docs has no shortcut help, or "?" typed in the document opens it.
+  it("opens with ? outside the document and lists Ask about this", async () => {
+    installOfficeHome(true, { rows: [row("Documents/a.docx")] });
+    renderApp();
+    await screen.findByRole("region", { name: "Ask a rabbit" });
+    fireEvent.keyDown(document.body, { key: "?" });
+    const sheet = await screen.findByRole("dialog", { name: "Keyboard shortcuts" });
+    expect(within(sheet).getByText("Ask about this (selection)")).toBeTruthy();
+  });
+});

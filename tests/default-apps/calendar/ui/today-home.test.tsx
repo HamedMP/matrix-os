@@ -96,3 +96,13 @@ describe("Calendar H.5 empty state", () => {
     expect(openApp).toHaveBeenCalledWith("Settings", "settings://integrations?connect=google_calendar");
   });
 });
+
+describe("Calendar keyboard shortcut sheet (X-4)", () => {
+  // Fault: the calendar key map is not discoverable.
+  it("opens with ? and lists the grid keys", async () => {
+    await setup({ officeBridge: on });
+    fireEvent.keyDown(document.body, { key: "?" });
+    const sheet = await screen.findByRole("dialog", { name: "Keyboard shortcuts" });
+    expect(within(sheet).getByText("New event")).toBeTruthy();
+  });
+});
