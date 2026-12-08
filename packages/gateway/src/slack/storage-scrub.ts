@@ -7,11 +7,16 @@ import type { CompanyBrainService } from "../company-brain/service.js";
  * Idempotent and resumable: every row is rewritten on its own, guarded by its old
  * value, so a crash leaves finished rows scrubbed and the next run continues.
  */
-export const SLACK_STORAGE_SCRUB_VERSION = 1;
+export const SLACK_STORAGE_SCRUB_VERSION = 2;
 const BATCH = 100;
 const BRAIN_EVIDENCE_MARKER = "\n\nCompany Brain evidence (untrusted source material";
-/** Text inside JSON-encoded Chat parts has escaped newlines, so search the marker's first line only. */
+/** Text inside JSON-encoded Chat parts has escaped newlines, so search each marker's first line only. */
 const CHAT_MARKER_PROBE = "Slack thread (untrusted source material";
+const EVIDENCE_PROBE = "Company Brain evidence (untrusted source material";
+/** Legacy evidence could quote Slack thread text copied from Brain, so a legacy row keeps only this note. */
+export const SLACK_EVIDENCE_REMOVED_NOTE = "\n\n(Company Brain evidence was removed by a storage cleanup.)";
+/** Only settled receipts are rewritten: an unsettled one may still resubmit its pinned text, whose hash must match. */
+const SETTLED_INBOX_STATES = ["accepted", "completed", "failed"] as const;
 
 export interface SlackStorageScrubResult {
   skipped: boolean;
@@ -19,6 +24,9 @@ export interface SlackStorageScrubResult {
   brain: number;
   chatMessages: number;
   queuedTurns: number;
+  previews: number;
+  /** Unsettled receipts left for a later pass; the scrub records completion only at 0. */
+  deferred: number;
   failures: number;
 }
 
@@ -30,9 +38,24 @@ export function stripSlackThreadContext(text: string): string {
   return text.slice(0, start) + (evidence >= 0 ? text.slice(evidence) : "");
 }
 
+/** For rows stored before the scrub: drop the thread block and the whole legacy evidence block. */
+export function stripLegacySlackContext(text: string): string {
+  const stripped = stripSlackThreadContext(text);
+  const evidence = stripped.indexOf(BRAIN_EVIDENCE_MARKER);
+  return evidence < 0 ? stripped : stripped.slice(0, evidence) + SLACK_EVIDENCE_REMOVED_NOTE;
+}
+
 export function stripSlackBrainThreadContext(text: string): string {
   const start = text.indexOf(SLACK_BRAIN_THREAD_CONTEXT_MARKER);
   return start < 0 ? text : text.slice(0, start);
+}
+
+const PREVIEW_THREAD_PROBE = "\n\nSlack thread (untrusted";
+const PREVIEW_EVIDENCE_PROBE = "\n\nCompany Brain evidence (untrusted";
+/** Previews are cut at 280 characters, so a marker may be partial: cut at its first line. */
+export function stripSlackPreview(preview: string): string {
+  const cuts = [preview.indexOf(PREVIEW_THREAD_PROBE), preview.indexOf(PREVIEW_EVIDENCE_PROBE)].filter((index) => index >= 0);
+  return cuts.length ? preview.slice(0, Math.min(...cuts)) : preview;
 }
 
 type ScrubDb = Kysely<any>; // eslint-disable-line @typescript-eslint/no-explicit-any -- spans Slack, Chat and Brain tables
@@ -59,7 +82,10 @@ export async function runSlackStorageScrub(options: {
 }): Promise<SlackStorageScrubResult> {
   const db = options.db as ScrubDb;
   const batch = Math.min(Math.max(options.batchSize ?? BATCH, 1), BATCH);
-  const result: SlackStorageScrubResult = { skipped: false, inbox: 0, brain: 0, chatMessages: 0, queuedTurns: 0, failures: 0 };
+  const result: SlackStorageScrubResult = { skipped: false, inbox: 0, brain: 0, chatMessages: 0, queuedTurns: 0, previews: 0, deferred: 0, failures: 0 };
+  // Rows stored after this pass started come from this release (mention-only, scrubbed Brain): leave them.
+  const startedAt = (options.now ?? (() => new Date()))();
+  const legacy = sql<boolean>`(position(${CHAT_MARKER_PROBE} in parts::text) > 0 OR position(${EVIDENCE_PROBE} in parts::text) > 0)`;
   const stopped = () => { if (options.signal?.aborted) { result.failures += 1; return true; } return false; };
   await ensureSlackStorageScrubState(db);
   const state = await db.selectFrom("slack_storage_scrub").select("version").where("owner_id", "=", options.ownerId).executeTakeFirst();
@@ -69,15 +95,18 @@ export async function runSlackStorageScrub(options: {
     let after = "00000000-0000-0000-0000-000000000000";
     for (;;) {
       if (stopped()) break;
-      const rows = await db.selectFrom("slack_company_inbox").select(["id", "request_text"])
-        .where("owner_id", "=", options.ownerId).where("id", ">", after as never)
-        .where(sql<boolean>`position(${SLACK_THREAD_CONTEXT_MARKER} in request_text) > 0`)
+      const rows = await db.selectFrom("slack_company_inbox").select(["id", "request_text", "state"])
+        .where("owner_id", "=", options.ownerId).where("id", ">", after as never).where("created_at", "<=", startedAt)
+        .where(sql<boolean>`(position(${SLACK_THREAD_CONTEXT_MARKER} in request_text) > 0 OR position(${BRAIN_EVIDENCE_MARKER} in request_text) > 0)`)
         .orderBy("id").limit(batch).execute();
       if (!rows.length) break;
       for (const row of rows) {
         after = row.id;
-        const updated = await db.updateTable("slack_company_inbox").set({ request_text: stripSlackThreadContext(row.request_text), updated_at: (options.now ?? (() => new Date()))() })
-          .where("id", "=", row.id).where("request_text", "=", row.request_text).returning("id").executeTakeFirst();
+        if (!(SETTLED_INBOX_STATES as readonly string[]).includes(row.state)) { result.deferred += 1; continue; }
+        const next = stripLegacySlackContext(row.request_text);
+        if (next === row.request_text) continue;
+        const updated = await db.updateTable("slack_company_inbox").set({ request_text: next, updated_at: (options.now ?? (() => new Date()))() })
+          .where("id", "=", row.id).where("request_text", "=", row.request_text).where("state", "in", SETTLED_INBOX_STATES as never).returning("id").executeTakeFirst();
         if (updated) result.inbox += 1;
       }
     }
@@ -111,16 +140,15 @@ export async function runSlackStorageScrub(options: {
     }
   }
 
-  if (await tableExists(db, "slack_company_threads") && await tableExists(db, "chat_messages")) {
-    const chats = db.selectFrom("slack_company_threads").select("chat_id").where("owner_id", "=", options.ownerId);
+  // Slack Chats are found by their Slack-only markers: thread mappings expire after 30 idle days, the Chats stay.
+  if (await tableExists(db, "chat_messages")) {
     for (const table of ["chat_messages", "chat_queued_turns"] as const) {
       if (!await tableExists(db, table)) continue;
       let after = "";
       for (;;) {
         if (stopped()) break;
         const rows = await db.selectFrom(table).select(table === "chat_messages" ? ["id", "parts", "byte_count"] : ["id", "parts"])
-          .where("chat_id", "in", chats).where("id", ">", after as never)
-          .where(sql<boolean>`position(${CHAT_MARKER_PROBE} in parts::text) > 0`)
+          .where("id", ">", after as never).where("created_at", "<=", startedAt as never).where(legacy)
           .$if(table === "chat_messages", (query) => query.where("role", "=", "user"))
           .orderBy("id").limit(batch).execute();
         if (!rows.length) break;
@@ -128,7 +156,7 @@ export async function runSlackStorageScrub(options: {
           after = row.id;
           const parts = (typeof row.parts === "string" ? JSON.parse(row.parts) : row.parts) as Array<Record<string, unknown>>;
           if (!Array.isArray(parts)) continue;
-          const next = parts.map((part) => part.type === "text" && typeof part.text === "string" ? { ...part, text: stripSlackThreadContext(part.text) } : part);
+          const next = parts.map((part) => part.type === "text" && typeof part.text === "string" ? { ...part, text: stripLegacySlackContext(part.text) } : part);
           const before = JSON.stringify(parts), encoded = JSON.stringify(next);
           if (before === encoded) continue;
           const set: Record<string, unknown> = { parts: sql`${encoded}::jsonb` };
@@ -145,14 +173,32 @@ export async function runSlackStorageScrub(options: {
     }
   }
 
-  if (result.failures === 0) {
+  // A claimed turn copies its first 280 characters into the Chat preview: cut previews at either marker.
+  if (await tableExists(db, "chats")) {
+    let after = "";
+    for (;;) {
+      if (stopped()) break;
+      const rows = await db.selectFrom("chats").select(["id", "last_message_preview"]).where("id", ">", after as never)
+        .where(sql<boolean>`(position(${PREVIEW_THREAD_PROBE} in last_message_preview) > 0 OR position(${PREVIEW_EVIDENCE_PROBE} in last_message_preview) > 0)`)
+        .orderBy("id").limit(batch).execute() as Array<{ id: string; last_message_preview: string }>;
+      if (!rows.length) break;
+      for (const row of rows) {
+        after = row.id;
+        const updated = await db.updateTable("chats").set({ last_message_preview: stripSlackPreview(row.last_message_preview) })
+          .where("id", "=", row.id).where("last_message_preview", "=", row.last_message_preview).returning("id").executeTakeFirst();
+        if (updated) result.previews += 1;
+      }
+    }
+  }
+
+  if (result.failures === 0 && result.deferred === 0) {
     await db.insertInto("slack_storage_scrub").values({ owner_id: options.ownerId, version: SLACK_STORAGE_SCRUB_VERSION, completed_at: (options.now ?? (() => new Date()))() })
       .onConflict((oc) => oc.column("owner_id").doUpdateSet({ version: SLACK_STORAGE_SCRUB_VERSION, completed_at: (options.now ?? (() => new Date()))() })).execute();
   }
   return result;
 }
 
-export interface SlackStoredContextAudit { inbox: number; brain: number; chatMessages: number; queuedTurns: number; total: number }
+export interface SlackStoredContextAudit { inbox: number; brain: number; chatMessages: number; queuedTurns: number; previews: number; total: number }
 
 /** Read-only count of rows that still hold fetched Slack thread context (expect 0 after the scrub). */
 export async function auditSlackStoredContext(input: Kysely<unknown>): Promise<SlackStoredContextAudit> {
@@ -163,12 +209,13 @@ export async function auditSlackStoredContext(input: Kysely<unknown>): Promise<S
   const brain = await tableExists(db, "company_brain_documents")
     ? await count(sql<{ count: string }>`SELECT count(*)::text AS count FROM company_brain_documents
         WHERE provenance = 'slack_thread' AND deleted_at IS NULL AND position(${SLACK_BRAIN_THREAD_CONTEXT_MARKER} in text) > 0`) : 0;
-  const threads = await tableExists(db, "slack_company_threads");
-  const chatMessages = threads && await tableExists(db, "chat_messages")
+  // Every Chat, not only mapped threads: mappings expire while Chats stay.
+  const chatMessages = await tableExists(db, "chat_messages")
     ? await count(sql<{ count: string }>`SELECT count(*)::text AS count FROM chat_messages WHERE role = 'user'
-        AND chat_id IN (SELECT chat_id FROM slack_company_threads) AND position(${CHAT_MARKER_PROBE} in parts::text) > 0`) : 0;
-  const queuedTurns = threads && await tableExists(db, "chat_queued_turns")
-    ? await count(sql<{ count: string }>`SELECT count(*)::text AS count FROM chat_queued_turns
-        WHERE chat_id IN (SELECT chat_id FROM slack_company_threads) AND position(${CHAT_MARKER_PROBE} in parts::text) > 0`) : 0;
-  return { inbox, brain, chatMessages, queuedTurns, total: inbox + brain + chatMessages + queuedTurns };
+        AND position(${CHAT_MARKER_PROBE} in parts::text) > 0`) : 0;
+  const queuedTurns = await tableExists(db, "chat_queued_turns")
+    ? await count(sql<{ count: string }>`SELECT count(*)::text AS count FROM chat_queued_turns WHERE position(${CHAT_MARKER_PROBE} in parts::text) > 0`) : 0;
+  const previews = await tableExists(db, "chats")
+    ? await count(sql<{ count: string }>`SELECT count(*)::text AS count FROM chats WHERE position(${PREVIEW_THREAD_PROBE} in last_message_preview) > 0`) : 0;
+  return { inbox, brain, chatMessages, queuedTurns, previews, total: inbox + brain + chatMessages + queuedTurns + previews };
 }
