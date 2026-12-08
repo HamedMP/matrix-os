@@ -148,5 +148,7 @@ export function fileBrowserPath(input: string): string | null {
 
 /** The `file://` address for a path `fileBrowserPath` produced (home-relative paths use `~/`). */
 export function fileBrowserUrl(path: string): string {
-  return path.startsWith("/") ? `file://${path}` : `file://~/${path}`;
+  // Each segment is encoded, so a name such as `100%.txt` round-trips through `fileBrowserPath`.
+  const encoded = path.split("/").map((segment) => encodeURIComponent(segment)).join("/");
+  return path.startsWith("/") ? `file://${encoded}` : `file://~/${encoded}`;
 }
