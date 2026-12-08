@@ -19,9 +19,11 @@ function escapeHtmlAttr(value: string): string {
  * What a failed approval tells the person. The page runs this exact function
  * (embedded with toString), so an expired code says how to get a new one.
  */
-export function deviceApprovalFailureMessage(status: number, code: unknown): string {
+export function deviceApprovalFailureMessage(status: number, code: unknown, isNativeApp = false): string {
   if (status === 410 || code === 'expired_token' || code === 'invalid_user_code') {
-    return 'This code has expired. Run matrix login again on your computer to get a new code.';
+    return isNativeApp
+      ? 'This code has expired. Start sign-in again from Matrix OS to get a new code.'
+      : 'This code has expired. Run matrix login again on your computer to get a new code.';
   }
   if (code === 'computer_unavailable') {
     return 'That computer is offline or unavailable. Choose another computer, or start it and try again.';
@@ -520,7 +522,7 @@ export function approvalPage(
         }
 
         var failure = await res.json().catch(function() { return null; });
-        if (!deviceDenied) setStatus(deviceApprovalFailureMessage(res.status, failure && failure.error));
+        if (!deviceDenied) setStatus(deviceApprovalFailureMessage(res.status, failure && failure.error, ${isNativeApp}));
       } catch (err) {
         console.error('[matrix] Device approval failed', err instanceof Error ? err.message : String(err));
         if (!deviceDenied) setStatus('Could not authorize this device. Refresh and try again.');
