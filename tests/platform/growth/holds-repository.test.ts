@@ -99,6 +99,25 @@ describe('waitlist holds', () => {
     expect(entry?.status).toBe('expired');
   });
 
+  it('keeps a staff-granted invite when a waitlist hold for the same owner expires', async () => {
+    await db.executor.insertInto('free_tier_invites').values({ clerk_user_id: 'user_staff', invited_by: 'ops' }).execute();
+    await join(db, 'user_staff');
+    await inviteNext(db, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'growth-pacer' });
+    await releaseExpiredHolds(db, { at: at(HOLD_DURATION_MS + 3 * 60_000) });
+    expect(await getFreeTierInvite(db, 'user_staff')).toMatchObject({ invitedBy: 'ops', consumedAt: null });
+  });
+
+  it('keeps a claimed hold visible until the owner is admitted (reload continues setup)', async () => {
+    await join(db, 'user_a');
+    await inviteNext(db, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'ops' });
+    await claimHold(db, { clerkUserId: 'user_a', regionId: REGION.id, at: T0 });
+    expect((await listActiveEntries(db, 'user_a', T0)).map((entry) => entry.status)).toEqual(['claimed']);
+    const { writeFreeEntitlement } = await import('../../../packages/platform/src/free-tier/former-paid-owner.js');
+    const { buildFreeEntitlement } = await import('../../../packages/platform/src/free-tier/free-entitlement.js');
+    await writeFreeEntitlement(db, buildFreeEntitlement('user_a', T0));
+    expect(await listActiveEntries(db, 'user_a', T0)).toHaveLength(0);
+  });
+
   it('puts an owner who joins again after expiry back at their old place', async () => {
     await join(db, 'user_a');
     await join(db, 'user_b');

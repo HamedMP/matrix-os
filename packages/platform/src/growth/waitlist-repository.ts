@@ -102,6 +102,9 @@ export async function listActiveEntries(db: PlatformDB, clerkUserId: string, now
     .where((eb) => eb.or([
       eb('status', 'in', ACTIVE),
       eb.and([eb('status', '=', 'expired'), eb(sql<string>`updated_at::timestamptz`, '>=', sql<string>`${since}::timestamptz`)]),
+      // Claimed but not admitted yet: the owner can still continue setup after a reload.
+      eb.and([eb('status', '=', 'claimed'), eb(sql<boolean>`NOT EXISTS (SELECT 1 FROM billing_entitlements e
+        WHERE e.clerk_user_id = growth_waitlist_entries.clerk_user_id AND e.source = 'free')`, '=', sql<boolean>`true`)]),
     ]))
     .orderBy('updated_at', 'desc').limit(32).execute();
   const byRegion = new Map<string, (typeof rows)[number]>();

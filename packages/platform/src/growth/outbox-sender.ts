@@ -27,45 +27,53 @@ export interface OutboxSenderDeps {
   log?: (message: string) => void;
 }
 
-type Claimed = { id: string; hold_id: string; clerk_user_id: string; attempts: number };
+type Claimed = { id: string; hold_id: string; clerk_user_id: string; attempts: number; lease_token: string };
+
+/** One attempt leases one row, so a slow batch never lets another pass take rows it has not started. */
+const ROW_LEASE_MS = 2 * 60_000;
 
 export async function sendDueInvites(deps: OutboxSenderDeps): Promise<{ sent: number; failed: number; retried: number }> {
   const now = deps.now ?? (() => new Date());
   const log = deps.log ?? ((message: string) => console.warn(message));
   const at = now();
-  // Lease due rows by pushing next_at forward in one statement; a crashed
-  // worker's rows come due again after the lease.
-  const leaseUntil = new Date(at.getTime() + 5 * 60_000).toISOString();
-  const claimed = (await sql<Claimed>`
-    UPDATE growth_outbox SET next_at = ${leaseUntil}::timestamptz, attempts = attempts + 1
-    WHERE id IN (
-      SELECT id FROM growth_outbox
-      WHERE sent_at IS NULL AND failed_at IS NULL AND next_at <= ${at.toISOString()}::timestamptz AND attempts < ${MAX_OUTBOX_ATTEMPTS}
-      ORDER BY next_at LIMIT ${BATCH} FOR UPDATE SKIP LOCKED
-    )
-    RETURNING id, hold_id, clerk_user_id, attempts
-  `.execute(deps.db.executor)).rows;
+  // A final attempt whose worker stopped before recording a result is failed once its lease ends.
+  const abandoned = await deps.db.executor.updateTable('growth_outbox').set({ failed_at: at.toISOString(), last_error_code: 'abandoned', lease_token: null })
+    .where('sent_at', 'is', null).where('failed_at', 'is', null).where('attempts', '>=', MAX_OUTBOX_ATTEMPTS)
+    .where(sql<boolean>`next_at <= ${at.toISOString()}::timestamptz`).returning('id').execute();
+  if (abandoned.length > 0) log(`[growth] ${abandoned.length} invite email(s) abandoned after their last attempt`);
   const result = { sent: 0, failed: 0, retried: 0 };
-  for (const row of claimed) {
+  for (let index = 0; index < BATCH; index += 1) {
+    const leaseAt = now();
+    const row = (await sql<Claimed>`
+      UPDATE growth_outbox SET next_at = ${new Date(leaseAt.getTime() + ROW_LEASE_MS).toISOString()}::timestamptz,
+        attempts = attempts + 1, lease_token = gen_random_uuid()
+      WHERE id IN (
+        SELECT id FROM growth_outbox
+        WHERE sent_at IS NULL AND failed_at IS NULL AND next_at <= ${leaseAt.toISOString()}::timestamptz AND attempts < ${MAX_OUTBOX_ATTEMPTS}
+        ORDER BY next_at LIMIT 1 FOR UPDATE SKIP LOCKED
+      )
+      RETURNING id, hold_id, clerk_user_id, attempts, lease_token
+    `.execute(deps.db.executor)).rows[0];
+    if (!row) break;
     const outcome = await sendOne(deps, row);
     const doneAt = now().toISOString();
+    // Every completion write is guarded by the lease: a pass that lost the row writes nothing.
+    const owned = deps.db.executor.updateTable('growth_outbox').where('id', '=', row.id).where('lease_token', '=', row.lease_token);
     if (outcome === 'sent') {
-      await deps.db.executor.updateTable('growth_outbox').set({ sent_at: doneAt, last_error_code: null })
-        .where('id', '=', row.id).execute();
+      await owned.set({ sent_at: doneAt, last_error_code: null, lease_token: null }).execute();
       result.sent += 1;
       continue;
     }
     if (outcome === 'skip') {
       // The hold was claimed or released meanwhile: nothing to send.
-      await deps.db.executor.updateTable('growth_outbox').set({ failed_at: doneAt, last_error_code: 'hold_closed' })
-        .where('id', '=', row.id).execute();
+      await owned.set({ failed_at: doneAt, last_error_code: 'hold_closed', lease_token: null }).execute();
       continue;
     }
     const final = row.attempts >= MAX_OUTBOX_ATTEMPTS;
-    await deps.db.executor.updateTable('growth_outbox').set({
-      last_error_code: outcome,
+    await owned.set({
+      last_error_code: outcome, lease_token: null,
       ...(final ? { failed_at: doneAt } : { next_at: new Date(at.getTime() + BACKOFF_BASE_MS * 2 ** (row.attempts - 1)).toISOString() }),
-    }).where('id', '=', row.id).execute();
+    }).execute();
     if (final) {
       result.failed += 1;
       log(`[growth] invite email failed after ${MAX_OUTBOX_ATTEMPTS} attempts (${outcome})`);
