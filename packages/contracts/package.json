@@ -38,6 +38,7 @@
     "./runtime-lifecycle": "./src/runtime-lifecycle.ts",
     "./free-plan-copy": "./src/free-plan-copy.ts",
     "./lifecycle": "./src/lifecycle/index.ts",
+    "./ai-accounts": "./src/ai-accounts/index.ts",
     "./app-files": "./src/app-files.ts",
     "./app-data": "./src/app-data.ts",
     "./owner-file-lock": "./src/owner-file-lock.ts",
