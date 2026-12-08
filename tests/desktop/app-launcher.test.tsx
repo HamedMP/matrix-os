@@ -136,14 +136,20 @@ describe("AppLauncher", () => {
     expect(await screen.findByText("Loading shared apps…")).toBeTruthy();
   });
 
-  it("offers shared discovery Retry when there are no installed apps", async () => {
+  it("recovers shared discovery on Retry when there are no installed apps", async () => {
     clearDesktopApps();seedDesktopApps([]);
     useConnection.setState({ userId: "user_member", organizationId: "org_team", organizationStatus: "member" });
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 503 })));
+    const fetchDirectory = vi.fn(async () => new Response("{}", { status: 503 }));
+    vi.stubGlobal("fetch", fetchDirectory);
     render(<AppLauncher />);
-    expect(await screen.findByText("Shared apps are unavailable.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(await screen.findByText("Shared apps unavailable")).toBeTruthy();
+    fetchDirectory.mockImplementation(async () => Response.json({ items: [] }));
+    fetchDirectory.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(fetchDirectory).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByText("Loading shared apps…")).toBeNull());
+    expect(screen.queryByText("Shared apps unavailable")).toBeNull();
   });
 
   it("falls back to slug names and skips invalid app rows", async () => {
