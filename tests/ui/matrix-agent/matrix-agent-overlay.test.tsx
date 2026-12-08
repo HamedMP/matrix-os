@@ -44,6 +44,23 @@ describe("MatrixAgentOverlay", () => {
     expect(screen.getByText("Matrix AI")).toBeInTheDocument();
   });
 
+  it("light-dismisses on a press outside, keeping the draft, but not from its own trigger", () => {
+    mount();
+    act(() => store.open());
+    fireEvent.change(screen.getByRole("textbox", { name: "Message Matrix" }), { target: { value: "half a thought" } });
+    const trigger = document.createElement("button");
+    trigger.setAttribute("data-matrix-agent-trigger", "");
+    document.body.appendChild(trigger);
+    try {
+      fireEvent.pointerDown(trigger);
+      expect(store.getSnapshot().open).toBe(true);
+      fireEvent.pointerDown(screen.getByRole("textbox", { name: "Message Matrix" }));
+      expect(store.getSnapshot().open).toBe(true);
+      fireEvent.pointerDown(screen.getByRole("button", { name: "opener" }));
+      expect(store.getSnapshot()).toMatchObject({ open: false, draft: "half a thought" });
+    } finally { trigger.remove(); }
+  });
+
   it("leaves a removed chip out of the next turn only", async () => {
     mount();
     act(() => store.open({ context: CONTEXT }));
