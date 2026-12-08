@@ -209,8 +209,8 @@ describe("WS-9 B3 batch rename", () => {
       return moveWithoutReplacing(from, to);
     } };
     void batchRename(home, "shots", [{ from: "a.png", to: "x.png" }, { from: "b.png", to: "y.png" }], crashingLater);
-    await vi.waitFor(() => expect(existsSync(join(home, "shots", "x.png"))).toBe(true), { timeout: 10_000 });
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    // The batch is parked in its 4th rename: the journal is written and nothing else of it runs.
+    await vi.waitFor(() => expect(calls).toBe(4), { timeout: 10_000, interval: 20 });
     writeFileSync(join(home, "theirs.tmp"), "theirs");
     renameSync(join(home, "theirs.tmp"), join(home, "shots", "x.png"));
     expect(await recoverBatchRenames(home)).toBe(true);

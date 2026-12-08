@@ -1,9 +1,12 @@
 import { randomBytes } from "node:crypto";
-import { lstat, mkdir, open as openFile, readFile, readdir, rename, rm, writeFile, type FileHandle } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, mkdir, open as openFile, readFile, readdir, rm, writeFile, type FileHandle } from "node:fs/promises";
 import { basename, dirname, join, relative, sep } from "node:path";
+import { crc32 } from "node:zlib";
 import { Unzip, UnzipInflate, zip, type Zippable } from "fflate";
 import { FILE_EXTRACT_MAX_RATIO, FILE_JOB_MAX_BYTES, FILE_JOB_MAX_ENTRIES } from "@matrix-os/contracts";
 import { isDeniedFileApiMutationPath, isDeniedFileApiPath, resolveWithinHome } from "../path-security.js";
+import { renameWithoutReplacing } from "../rename-no-replace.js";
 
 export type FileJobErrorCode = "invalid_path" | "not_found" | "conflict" | "too_large" | "unsafe_archive" | "busy" | "unavailable";
 
@@ -92,7 +95,7 @@ export async function compressFiles(homePath: string, paths: readonly string[]):
   throw new FileJobError("conflict");
 }
 
-interface CentralEntry { name: string; compressed: number; size: number; symlink: boolean }
+interface CentralEntry { name: string; compressed: number; size: number; crc: number; symlink: boolean }
 
 /** The zip's central directory: names, sizes and whether an entry is a Unix symlink. */
 function readCentralDirectory(data: Uint8Array): CentralEntry[] {
@@ -117,7 +120,7 @@ function readCentralDirectory(data: Uint8Array): CentralEntry[] {
     const commentLength = view.getUint16(offset + 32, true);
     const mode = view.getUint32(offset + 38, true) >>> 16;
     const name = decoder.decode(data.subarray(offset + 46, offset + 46 + nameLength));
-    entries.push({ name, compressed, size, symlink: madeBy === 3 && (mode & 0o170000) === 0o120000 });
+    entries.push({ name, compressed, size, crc: view.getUint32(offset + 16, true), symlink: madeBy === 3 && (mode & 0o170000) === 0o120000 });
     offset += 46 + nameLength + extraLength + commentLength;
   }
   return entries;
@@ -139,29 +142,57 @@ function safeEntryName(name: string): boolean {
 export const EXTRACT_INPUT_CHUNK_BYTES = 16 * 1024;
 const EXTRACT_DEADLINE_MS = 60_000;
 
+/**
+ * Reads the archive through one descriptor (no link followed), so the size that
+ * is checked is the size of the file that is read; never more than the job cap.
+ */
+async function readArchive(path: string, deadline: number): Promise<Uint8Array> {
+  let file: FileHandle;
+  try {
+    file = await openFile(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error: unknown) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") throw new FileJobError("not_found");
+    if (code === "ELOOP") throw new FileJobError("invalid_path");
+    throw error;
+  }
+  try {
+    const info = await file.stat();
+    if (!info.isFile()) throw new FileJobError("invalid_path");
+    if (info.size > FILE_JOB_MAX_BYTES) throw new FileJobError("too_large");
+    const data = Buffer.allocUnsafe(info.size);
+    let total = 0;
+    while (total < data.byteLength) {
+      if (Date.now() >= deadline) throw new FileJobError("too_large");
+      const { bytesRead } = await file.read(data, total, Math.min(4 * 1024 * 1024, data.byteLength - total), total);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+    }
+    return data.subarray(0, total);
+  } finally {
+    await file.close();
+  }
+}
+
 export async function extractArchive(homePath: string, path: string, options: { deadlineMs?: number } = {}): Promise<string> {
+  // One deadline for the whole job: reading the archive, inflating it and publishing the result.
+  const deadline = Date.now() + (options.deadlineMs ?? EXTRACT_DEADLINE_MS);
   const archive = checkedJobPath(homePath, path, false);
   const folder = dirname(archive.full);
   checkedJobPath(homePath, relative(homePath, join(folder, "x")), true);
-  let data: Uint8Array;
-  try {
-    const info = await lstat(archive.full);
-    if (!info.isFile()) throw new FileJobError("invalid_path");
-    if (info.size > FILE_JOB_MAX_BYTES) throw new FileJobError("too_large");
-    data = await readFile(archive.full);
-  } catch (error: unknown) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new FileJobError("not_found");
-    throw error;
-  }
+  const data = await readArchive(archive.full, deadline);
   const entries = readCentralDirectory(data);
   if (entries.some((entry) => entry.symlink || !safeEntryName(entry.name))) throw new FileJobError("unsafe_archive");
   const declared = entries.reduce((sum, entry) => sum + entry.size, 0);
   if (declared > FILE_JOB_MAX_BYTES || declared > Math.max(1, data.byteLength) * FILE_EXTRACT_MAX_RATIO) throw new FileJobError("too_large");
-  const known = new Set(entries.map((entry) => entry.name));
+  // The manifest: every entry the archive lists, once. Each must arrive with its declared length and checksum.
+  const manifest = new Map(entries.map((entry) => [entry.name, entry]));
+  if (manifest.size !== entries.length) throw new FileJobError("unsafe_archive");
+  const arrived = new Map<string, { size: number; crc: number }>();
   const limit = Math.min(FILE_JOB_MAX_BYTES, Math.max(1, data.byteLength) * FILE_EXTRACT_MAX_RATIO);
 
-  const deadline = Date.now() + (options.deadlineMs ?? EXTRACT_DEADLINE_MS);
-  const temp = join(folder, `.extract-${randomBytes(6).toString("hex")}`);
+  const tempName = `.extract-${randomBytes(6).toString("hex")}`;
+  const temp = join(folder, tempName);
   await mkdir(temp);
   // Every write to the staging folder, in order. Each step waits for the chain, so at most one
   // step's output is in memory, and the chain has settled before the folder is renamed or removed.
@@ -178,10 +209,15 @@ export async function extractArchive(homePath: string, path: string, options: { 
     let written = 0;
     const unzipper = new Unzip((file) => {
       if (failure !== null) return;
-      // Local headers must name the same safe entries the central directory listed.
-      if (!known.has(file.name) || !safeEntryName(file.name)) { fail(new FileJobError("unsafe_archive")); return; }
+      // Local headers must name the same safe entries the central directory listed, each once.
+      if (!manifest.has(file.name) || arrived.has(file.name) || !safeEntryName(file.name)) { fail(new FileJobError("unsafe_archive")); return; }
       const target = join(temp, file.name);
-      if (file.name.endsWith("/")) { queue(async () => { await mkdir(target, { recursive: true }); }); return; }
+      const seen = { size: 0, crc: 0 };
+      if (file.name.endsWith("/")) {
+        arrived.set(file.name, seen);
+        queue(async () => { await mkdir(target, { recursive: true }); });
+        return;
+      }
       queue(async () => {
         await mkdir(dirname(target), { recursive: true });
         open = await openFile(target, "wx");
@@ -192,6 +228,10 @@ export async function extractArchive(homePath: string, path: string, options: { 
         written += chunk.byteLength;
         // Bytes are counted as they inflate, so a header that lies about sizes still stops here.
         if (written > limit) { fail(new FileJobError("too_large")); file.terminate(); return; }
+        seen.size += chunk.byteLength;
+        seen.crc = crc32(chunk, seen.crc);
+        // Only an entry whose last byte arrived counts as there.
+        if (final) arrived.set(file.name, seen);
         queue(async () => {
           if (chunk.byteLength > 0) await open!.writeFile(chunk);
           if (final) {
@@ -222,9 +262,21 @@ export async function extractArchive(homePath: string, path: string, options: { 
     await writes;
     if (failure !== null) throw failure;
     if (open !== null) throw new FileJobError("unsafe_archive");
-    const name = await freeName(folder, basename(archive.full).replace(/\.zip$/i, "") || "Archive", "");
-    await rename(temp, join(folder, name));
-    return relative(homePath, join(folder, name)).split(sep).join("/");
+    // Nothing is published unless it is everything the archive lists, byte for byte.
+    for (const entry of entries) {
+      const got = arrived.get(entry.name);
+      if (!got || got.size !== entry.size || (got.crc >>> 0) !== entry.crc) throw new FileJobError("unsafe_archive");
+    }
+    // Published with a no-replace rename: a name taken since it was chosen is skipped, never replaced.
+    const stem = basename(archive.full).replace(/\.zip$/i, "") || "Archive";
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      if (Date.now() >= deadline) throw new FileJobError("too_large");
+      const name = await freeName(folder, stem, "");
+      const outcome = await renameWithoutReplacing(folder, tempName, name);
+      if (outcome === "renamed") return relative(homePath, join(folder, name)).split(sep).join("/");
+      if (outcome !== "occupied") throw new FileJobError("unavailable");
+    }
+    throw new FileJobError("conflict");
   } catch (error: unknown) {
     // Pending writes finish (or fail) first: nothing may still be writing into a folder being removed.
     await writes;
