@@ -512,6 +512,19 @@ async function createWaitEdges(trx: Transaction<AgentsDatabase>): Promise<void> 
   await sql`CREATE INDEX agent_wait_edges_lease ON agent_wait_edges(owner_id, lease_expires_at)`.execute(trx);
 }
 
+/**
+ * LIV-3: every wait holds its own edge, so two waits on one pair end independently.
+ * Drops the one-edge-per-pair unique constraint (its generated name is looked up).
+ */
+async function allowParallelWaitEdges(trx: Transaction<AgentsDatabase>): Promise<void> {
+  await sql`DO $$ DECLARE found text; BEGIN
+    FOR found IN SELECT conname FROM pg_constraint WHERE conrelid = 'agent_wait_edges'::regclass AND contype = 'u' LOOP
+      EXECUTE format('ALTER TABLE agent_wait_edges DROP CONSTRAINT %I', found);
+    END LOOP;
+  END $$`.execute(trx);
+  await sql`CREATE INDEX agent_wait_edges_pair ON agent_wait_edges(owner_id, waiter_kind, waiter_id, target_kind, target_id)`.execute(trx);
+}
+
 /** BRD-1 broadcasts (C5). */
 async function createBroadcasts(trx: Transaction<AgentsDatabase>): Promise<void> {
   await sql`CREATE TABLE agent_broadcasts (
@@ -697,6 +710,7 @@ export const AGENTS_MIGRATIONS: readonly AgentsMigration[] = [
   { version: 10, name: "handoffs", up: createHandoffs },
   { version: 11, name: "race_merges", up: addRaceMerges },
   { version: 12, name: "race_cleanup_and_test_status", up: addRaceCleanupAndTestStatus },
+  { version: 13, name: "parallel_wait_edges", up: allowParallelWaitEdges },
 ];
 
 const SCHEMA_LOCK = "matrix-agents-schema";

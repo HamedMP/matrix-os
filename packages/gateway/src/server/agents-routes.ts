@@ -60,7 +60,8 @@ export interface AgentOrchestrationMount {
  */
 /** The terminal side WS-4 builds on, as server.ts has it. */
 export interface AgentTerminalDeps {
-  terminalAgents: Pick<TerminalAgentServices, "events" | "agents" | "admitted">;
+  /** `admitted` for every launch and write (project fence); `verbs`/`status` only to read progress. */
+  terminalAgents: Pick<TerminalAgentServices, "events" | "agents" | "admitted" | "verbs" | "status">;
 }
 
 export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
@@ -109,6 +110,11 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
     defaultBranch: async (projectSlug) => (await projectRegistry.readConfig(projectSlug))?.defaultBranch ?? null,
   }) : undefined;
   const interrupt = admitted ? (ref: TabRef) => admitted.interrupt(ref) : undefined;
+  // LIV-1: the watchdog's progress signals (reads only, so no fence). The screen is only hashed in memory, never stored.
+  const progressProbe = terminalAgents ? async (ref: TabRef) => {
+    const [read, status] = await Promise.all([terminalAgents.verbs.read(ref, { lines: 0 }), terminalAgents.status.get(ref)]);
+    return { ...(read.incomplete ? {} : { screen: read.screen }), ...(status ? { reportedAt: status.reportedAt } : {}) };
+  } : undefined;
   const flags = readAgentsFlags(env);
   const killed = env.MATRIX_STUDIO_V2_AGENTS?.trim().toLowerCase() === "off";
   const gatePresent = Boolean(options.featureGate?.());
@@ -139,6 +145,7 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
       ...(sendText ? { sendText } : {}),
       ...(terminate ? { terminate } : {}),
       ...(interrupt ? { interrupt } : {}),
+      ...(progressProbe ? { progressProbe } : {}),
       ...(worktrees ? { worktrees } : {}),
       ...(options.analytics ? { analytics: options.analytics } : {}),
     }).catch((error: unknown) => {
@@ -261,12 +268,18 @@ export async function startAgentsStudio(ctx: StudioV2ModuleContext): Promise<Stu
   // CLI-2: the kernel's agents_* tools, behind the same gate as the routes.
   ctx.terminalAgents.setOrchestration(createAgentOrchestrationKernelTools(async () => (await mount.enabled() ? mount.services() : null)));
   // With the flag off or startup failed, the routes still answer 503, never 404.
-  mount.mountRoutes();
-  return {
-    close: async () => {
-      stopObserving();
-      ctx.terminalAgents.setOrchestration(null);
-      await mount.close();
-    },
+  const close = async () => {
+    stopObserving();
+    ctx.terminalAgents.setOrchestration(null);
+    await mount.close();
   };
+  try {
+    mount.mountRoutes();
+  } catch (error: unknown) {
+    // The composer gets no handle from a module that failed to start (routes already sealed),
+    // so undo the hooks here: the kernel tools answer `unavailable` again and the services stop.
+    await close();
+    throw error;
+  }
+  return { close };
 }

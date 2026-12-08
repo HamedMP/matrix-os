@@ -132,7 +132,11 @@ export function createTerminalAgentServices(options: {
     interrupt: (ref) => admitWorkspace(ref.workspaceId, () => verbs.interrupt(ref)),
     wait: (ref, input) => waiter.wait(ref, input),
     orchestration: {
-      spawn: async (input) => orchestrationOrFail().spawn(input),
+      // Same project admission as `run` above: a shared or fenced project refuses the launch.
+      spawn: async (input) => {
+        const tools = orchestrationOrFail();
+        return options.projectAdmission.withProject(ownerId(), input.projectId, "run", () => tools.spawn(input));
+      },
       children: async (input) => orchestrationOrFail().children(input),
       wait: async (input) => orchestrationOrFail().wait(input),
       notes: async (input) => orchestrationOrFail().notes(input),
