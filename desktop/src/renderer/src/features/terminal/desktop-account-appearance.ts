@@ -1,0 +1,68 @@
+// The account terminal look on Electron Desktop (spec 2772 B1/B2 surface parity).
+// Same appearance document and resolution as the Web Terminal, through the
+// desktop's authenticated ApiClient. With studio_v2_terminals off the gateway
+// answers 503: the account look stays null and the existing picker applies.
+import { useEffect, useMemo } from "react";
+import { BUILTIN_TERMINAL_THEMES, resolveTerminalTheme, xtermTheme } from "@matrix-os/terminal-themes";
+import { listTerminalThemes, useTerminalAppearance as useAccountAppearance, type AppearanceRequest } from "@matrix-os/ui/terminal-appearance";
+import type { ApiClient } from "../../lib/api";
+import { AppError } from "../../../../shared/app-error";
+import { useAppearance } from "../../stores/appearance";
+import { useTerminalAppearance } from "../../stores/terminal-appearance";
+
+type AccountApi = Pick<ApiClient, "get" | "patch" | "post" | "put" | "delete">;
+
+/** The injected transport the shared appearance hook expects, over the desktop ApiClient. */
+export function desktopAppearanceRequest(api: AccountApi): AppearanceRequest {
+  return async (path, init) => {
+    const method = init?.method ?? "GET";
+    const body: unknown = init?.body ? JSON.parse(init.body) : undefined;
+    try {
+      const result = method === "GET" ? await api.get(path)
+        : method === "PATCH" ? await api.patch(path, body)
+          : method === "POST" ? await api.post(path, body)
+            : method === "PUT" ? await api.put(path, body)
+              : await api.delete(path);
+      return new Response(JSON.stringify(result ?? {}), { status: method === "POST" ? 201 : 200, headers: { "content-type": "application/json" } });
+    } catch (error: unknown) {
+      if (error instanceof AppError && error.httpStatus) {
+        // The conflict body's revision is re-read by the hook before keeping the user's value.
+        const payload = error.detail === "terminal_appearance_conflict"
+          ? { error: "terminal_appearance_conflict", latestRevision: 0 }
+          : { error: error.detail ?? "unavailable" };
+        return new Response(JSON.stringify(payload), { status: error.httpStatus, headers: { "content-type": "application/json" } });
+      }
+      throw error;
+    }
+  };
+}
+
+/** Mounted once in the Terminals tab: applies the account look to every Electron terminal. */
+export function useDesktopAccountTerminalAppearance(api: AccountApi | null): void {
+  // One transport per client, so the appearance hook does not reload every render.
+  const request = useMemo(() => (api ? desktopAppearanceRequest(api) : null), [api]);
+  useDesktopAccountLook(request);
+}
+
+const unavailable: AppearanceRequest = async () => new Response(JSON.stringify({ error: "unavailable" }), { status: 503 });
+
+function useDesktopAccountLook(request: AppearanceRequest | null): void {
+  const { state } = useAccountAppearance(request ?? unavailable, { refreshOnFocus: true });
+  const mode = useAppearance((s) => s.resolvedMode);
+  const setAccount = useTerminalAppearance((s) => s.setAccount);
+  useEffect(() => {
+    if (state.status !== "ready" || !request) { setAccount(null); return; }
+    let cancelled = false;
+    void listTerminalThemes(request).then((themes) => {
+      if (cancelled) return;
+      const look = resolveTerminalTheme({ appearance: state.appearance, mode: mode === "light" ? "light" : "dark", themes: themes ?? [] });
+      setAccount({ themeId: look.id, xtermTheme: xtermTheme(look) });
+    }, (error: unknown) => {
+      console.warn("[terminal-appearance] account themes unavailable:", error instanceof Error ? error.name : "UnknownError");
+      const look = resolveTerminalTheme({ appearance: state.appearance, mode: mode === "light" ? "light" : "dark", themes: BUILTIN_TERMINAL_THEMES });
+      if (!cancelled) setAccount({ themeId: look.id, xtermTheme: xtermTheme(look) });
+    });
+    return () => { cancelled = true; };
+  }, [state, mode, request, setAccount]);
+  useEffect(() => () => setAccount(null), [setAccount]);
+}
