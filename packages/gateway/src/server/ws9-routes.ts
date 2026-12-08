@@ -3,7 +3,7 @@ import { WS9_FLAGS, type OsViewStateResponse } from "@matrix-os/contracts";
 import { listApps } from "../apps.js";
 import { createAppsCreatedWatcher } from "../apps-created/watcher.js";
 import { createNewAppPlacer, type NewAppPlacementRepository } from "../apps-created/placement.js";
-import { FEATURE_GATE_PORT, setWs9FeatureGateSource, ws9FlagOn } from "../os-view-state/ws9-feature-gate.js";
+import { FEATURE_GATE_PORT, fileTransferKilled, setWs9FeatureGateSource, ws9FlagOn } from "../os-view-state/ws9-feature-gate.js";
 import { registerFileJobRoutes } from "../file-jobs/routes.js";
 import { recoverBatchRenames } from "../file-jobs/batch-rename.js";
 import { projectWriteAdmission, registerFileVersionRoutes, type ProjectWriteAdmit } from "../files/versions-routes.js";
@@ -62,7 +62,7 @@ export function registerWs9Routes(app: Hono, deps: Ws9RouteDeps = {}): Ws9Routes
   app.get("/api/ws9/flags", async (c) => {
     c.header("Cache-Control", "no-store");
     const [umbrella, workstream, routedBrowserKill, fileTransferKill] = await Promise.all([
-      on(WS9_FLAGS.umbrella), on(WS9_FLAGS.workstream), on(WS9_FLAGS.routedBrowserKill), on(WS9_FLAGS.fileTransferKill),
+      on(WS9_FLAGS.umbrella), on(WS9_FLAGS.workstream), on(WS9_FLAGS.routedBrowserKill), fileTransferKilled(env),
     ]);
     // A child flag is on only under its parent chain, whichever source answered.
     return c.json({

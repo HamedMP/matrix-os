@@ -83,6 +83,16 @@ export async function ws9FlagOn(flag: string, env: Env = process.env, source: Ga
   }
 }
 
+/**
+ * Copy and move between computers are switched off: the kill flag, or
+ * `MATRIX_WS9_FILE_TRANSFER=off` on this computer (the operator's switch, which
+ * needs no flag service).
+ */
+export async function fileTransferKilled(env: Env = process.env): Promise<boolean> {
+  if (env.MATRIX_WS9_FILE_TRANSFER?.trim().toLowerCase() === "off") return true;
+  return ws9FlagOn(WS9_FLAGS.fileTransferKill, env);
+}
+
 /** `studio_v2` and `studio_v2_ws9` both on, through the gate. */
 export async function ws9FeatureOn(env: Env = process.env): Promise<boolean> {
   return (await ws9FlagOn(WS9_FLAGS.umbrella, env)) && ws9FlagOn(WS9_FLAGS.workstream, env);
