@@ -148,14 +148,20 @@ function PaneDivider({ container, split, onPreview, onCommit }: { container: Ref
 export function StudioSidebar(props: StudioSidebarProps) {
   const { computers, rows, selection, onSelect, signedIn, search, onSearch, split, onSplitChange, onAddComputer, onUseThisMac, onSignIn, onNew, notice, ...tree } = props;
   const container = useRef<HTMLDivElement | null>(null);
+  const searchRef = useRef<HTMLInputElement | null>(null);
   const [preview, setPreview] = useState<number | null>(null);
   if (computers.length === 0) return <NoComputers search={search} onSearch={onSearch} onAddComputer={onAddComputer} onUseThisMac={onUseThisMac} />;
   const selected = computers.find((c) => c.id === selection);
+  // Filter (Figma 3b.2, both headers) filters the sidebar through its search field.
+  const focusSearch = () => searchRef.current?.focus();
   return (
     <div className="st-sidebar" ref={container}>
-      <SidebarSearch value={search} onChange={onSearch} />
+      <SidebarSearch value={search} onChange={onSearch} inputRef={searchRef} />
       <div className="st-sidebar-top" style={{ maxHeight: `${Math.round((preview ?? split) * 100)}%` }}>
-        <SectionHeader label="Computers" count={computers.length} actions={onAddComputer ? <IconButton icon={Plus} label="Add a computer" onClick={onAddComputer} /> : null} />
+        <SectionHeader label="Computers" count={computers.length} actions={<>
+          <IconButton icon={ListFilter} label="Filter computers" onClick={focusSearch} />
+          {onAddComputer ? <IconButton icon={Plus} label="Add a computer" onClick={onAddComputer} /> : null}
+        </>} />
         <ComputersList computers={computers} selection={selection} onSelect={onSelect} />
         {signedIn ? null : (
           <EmptyState align="start" icon={Server} title="Add a Matrix computer" description="Sign in to run agents on a cloud computer that stays on when your Mac sleeps." actions={<Button tone="studio" variant="outline" size="sm" onClick={onSignIn}>Sign in</Button>} />
@@ -167,7 +173,7 @@ export function StudioSidebar(props: StudioSidebarProps) {
           label={selection === "all" ? "All computers" : (selected?.label ?? "Computer")}
           note={selection === "all" ? "grouped by computer" : undefined}
           actions={<>
-            <IconButton icon={ListFilter} label="Filter" />
+            <IconButton icon={ListFilter} label="Filter sessions" onClick={focusSearch} />
             {onNew ? <IconButton icon={Plus} label="New…" onClick={onNew} /> : null}
           </>}
         />
