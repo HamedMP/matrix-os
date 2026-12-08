@@ -13,3 +13,4 @@ export { BrainCaptureController, type CaptureToast } from "./capture-controller.
 export { BrainCaptureQueue, memoryCaptureStorage, indexedDbCaptureStorage, type CaptureQueueStorage } from "./capture-queue.js";
 export { BrainSettingsPanel, type BrainSettingsPanelProps } from "./BrainSettingsPanel.js";
 export { requestBrainCapture, useBrainCaptureRequest } from "./capture-request.js";
+export { createBrainFanOut, BRAIN_FAN_OUT_CACHE_ENTRIES, BRAIN_FAN_OUT_MAX_COMPUTERS, BRAIN_FAN_OUT_TIMEOUT_MS, type BrainComputer, type BrainComputerStatus, type BrainFanOutResult } from "./fan-out.js";
