@@ -388,27 +388,6 @@ export function authMiddleware(
       return nextWithReady(c, next);
     }
 
-    // Spec 2773 K3: `matrix-os-api` access tokens are accepted on the public API only;
-    // its routes check scope and computer. Anywhere else this audience fails below.
-    if (normalizedPath.startsWith("/api/v1/")) {
-      const bearer = c.req.header("Authorization")?.match(/^Bearer (\S+)$/)?.[1];
-      const apiKey = bearer && looksLikeJwt(bearer) && isApiAccessTokenCandidate(bearer)
-        ? readApiJwtKeyConfig(process.env, await options?.readApiPublicKey?.()) : null;
-      const claims = bearer && apiKey ? await verifyApiAccessJwt(bearer, apiKey) : null;
-      if (claims) {
-        c.set(API_TOKEN_CLAIMS_CONTEXT_KEY as never, claims as never);
-        return nextWithReady(c, next);
-      }
-    }
-
-    if (!token) {
-      if (process.env.MATRIX_AUTH_ALLOW_INSECURE_DEV === "1") {
-        return nextWithReady(c, next);
-      }
-      console.error("[auth] MATRIX_AUTH_TOKEN is not configured; rejecting protected request");
-      return unauthorized(c);
-    }
-
     const authHeader = c.req.header("Authorization");
     const isWsUpgrade =
       WS_QUERY_TOKEN_PATHS.some((p) => normalizedPath === p) ||
@@ -427,11 +406,29 @@ export function authMiddleware(
       }
     }
 
-    const presentedToken = authHeader?.startsWith("Bearer ")
-      ? authHeader.slice(7)
-      : isWsUpgrade && queryToken
-        ? queryToken
-        : null;
+    const appOsUpgrade = normalizedPath === "/ws/app-os" && c.req.method === "GET"
+      && c.req.header("upgrade")?.toLowerCase() === "websocket";
+    // An explicit App OS query credential takes precedence over an ingress bearer.
+    const presentedToken = appOsUpgrade && queryToken ? queryToken
+      : authHeader?.startsWith("Bearer ") ? authHeader.slice(7) : queryToken;
+
+    // Spec 2773 K3: the public API and App OS socket enforce token scope and computer.
+    if ((normalizedPath.startsWith("/api/v1/") || appOsUpgrade) && presentedToken
+      && looksLikeJwt(presentedToken) && isApiAccessTokenCandidate(presentedToken)) {
+      const apiKey = readApiJwtKeyConfig(process.env, await options?.readApiPublicKey?.());
+      const claims = apiKey && await verifyApiAccessJwt(presentedToken, apiKey);
+      if (!claims) return unauthorized(c);
+      c.set(API_TOKEN_CLAIMS_CONTEXT_KEY as never, claims as never);
+      return nextWithReady(c, next);
+    }
+
+    if (!token) {
+      if (process.env.MATRIX_AUTH_ALLOW_INSECURE_DEV === "1") {
+        return nextWithReady(c, next);
+      }
+      console.error("[auth] MATRIX_AUTH_TOKEN is not configured; rejecting protected request");
+      return unauthorized(c);
+    }
 
     // Calls from inside this machine's terminals (spec 2692): owner-level, but only on
     // the terminal-agent routes and only from a direct loopback caller.
