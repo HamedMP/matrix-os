@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { BrainOnboardingStateSchema } from "@matrix-os/contracts/brain";
 import type { BrainAnswerPort } from "../../../../packages/gateway/src/brain/ask/service.js";
 import { FREE_ONBOARDING_ALLOWANCE } from "../../../../packages/gateway/src/brain/ports.js";
-import { createBrainHarness, type BrainHarness, OWNER } from "../brain-test-support.js";
+import { createBrainHarness, type BrainHarness } from "../brain-test-support.js";
 
 describe("onboarding free allowance", () => {
   let harness: BrainHarness | undefined;
@@ -36,9 +36,10 @@ describe("onboarding free allowance", () => {
     return { state, complete, reserve, release, start };
   }
 
-  it.each([undefined, "exhausted"] as const)("uses local rules when allowance is %s", async (result) => {
-    const { state, complete, reserve, release } = await turn(result);
-    expect(reserve).toHaveBeenCalledTimes(result === "exhausted" ? 1 : 0);
+  it.each([undefined, "exhausted", "ok"] as const)("keeps an unbound free turn local with legacy allowance %s", async (result) => {
+    const { start, state, complete, reserve, release } = await turn(result);
+    expect(start.notedBy.kind).toBe("local_rules");
+    expect(reserve).not.toHaveBeenCalled();
     expect(complete).not.toHaveBeenCalled();
     expect(release).not.toHaveBeenCalled();
     expect(state.notedBy.kind).toBe("local_rules");
@@ -53,19 +54,11 @@ describe("onboarding free allowance", () => {
     expect(state.notedBy.kind).toBe("model");
   });
 
-  it("reserves against the owner and session revision before running the model", async () => {
-    const { state, complete, reserve, release, start } = await turn("ok");
-    expect(reserve).toHaveBeenCalledExactlyOnceWith(OWNER, `${start.id}:${start.revision}`);
-    expect(reserve).toHaveBeenCalledBefore(complete);
-    expect(state.notedBy.kind).toBe("model");
-    expect(state.noted).toEqual(expect.arrayContaining([expect.objectContaining({ label: "Miso" })]));
+  it("falls back locally after a chosen route fails without claiming campaign credit", async () => {
+    const { state, complete, reserve, release } = await turn("ok", true, false);
+    expect(complete).toHaveBeenCalledOnce();
+    expect(reserve).not.toHaveBeenCalled();
     expect(release).not.toHaveBeenCalled();
-  });
-
-  it("releases a reservation when the model fails and continues locally", async () => {
-    const { state, complete, release, start } = await turn("ok", true);
-    expect(release).toHaveBeenCalledWith(OWNER, `${start.id}:${start.revision}`);
-    expect(complete).toHaveBeenCalledBefore(release);
     expect(state.notedBy.kind).toBe("local_rules");
   });
 });

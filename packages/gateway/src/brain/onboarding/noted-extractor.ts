@@ -61,12 +61,14 @@ export const NOTED_BY_LOCAL_RULES: BrainNotedBy = { kind: "local_rules", label: 
  * prompt over the utterance text only, output validated by schema. No route, or any failure, falls
  * back to the local rules and says so, so chips never block the talk and `by` is never a guess.
  */
-export async function extractNoted(text: string, answer: BrainAnswerPort | null, signal: AbortSignal, reserve: () => Promise<boolean>): Promise<{ chips: BrainNotedChip[]; by: BrainNotedBy }> {
+export async function extractNoted(text: string, answer: BrainAnswerPort | null, signal: AbortSignal): Promise<{ chips: BrainNotedChip[]; by: BrainNotedBy }> {
   const local = extractNotedLocally(text);
   if (!answer) return { chips: local, by: NOTED_BY_LOCAL_RULES };
   try {
     const route = await awaitBrainOperation(signal, () => answer.describe(signal));
-    if (!route.available || (route.freeOnboarding && !(await reserve()))) return { chips: local, by: NOTED_BY_LOCAL_RULES };
+    // The campaign claim grants credit. A free completion also needs a turn reservation and
+    // token bound through dispatch and terminal accounting; this port carries neither.
+    if (!route.available || route.freeOnboarding) return { chips: local, by: NOTED_BY_LOCAL_RULES };
     const prompt = [
       "Extract facts a personal assistant should remember from what the person just said.",
       "Return ONLY JSON: {\"noted\":[{\"kind\":\"person|place|work|pet|interest|routine|date\",\"label\":\"...\",\"detail\":\"... or null\"}]}",

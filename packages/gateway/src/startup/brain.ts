@@ -6,7 +6,7 @@ import { BrainDateSchema } from "@matrix-os/contracts/brain";
 import { BRAIN_ONBOARDING_BUILT_IN_AI_ID, createKernelBrainAnswer } from "../brain/ask/kernel-answer.js";
 import type { Kysely } from "kysely";
 import type { BrainDatabase } from "../brain/database.js";
-import { FREE_ONBOARDING_ALLOWANCE, FREE_ONBOARDING_ALLOWANCE_PORT, type BrainPorts } from "../brain/ports.js";
+import type { BrainPorts } from "../brain/ports.js";
 import { BrainSourcesService } from "../brain/sources/service.js";
 import type { BrainGoogleAskPolicy } from "../brain/ask/google-policy.js";
 import type { BrainGoogleSourcesPort } from "../brain/sources/google.js";
@@ -50,6 +50,7 @@ export interface StartBrainOptions {
   ownerIds: readonly string[];
   env?: Readonly<Record<string, string | undefined>>;
   flags?: BrainFeatureGate;
+  /** @deprecated Older callers may supply a legacy allowance. It cannot authorize a funded turn. */
   ports?: BrainPorts;
   googleSources?: BrainGoogleSourcesPort;
   revokeGoogleSource?: BrainGoogleSourcesPort["revoke"];
@@ -177,7 +178,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
     runtime = { sources, vault, googleAskEnabled: Boolean(options.googleAskPolicy), events, index: null, capture: { captures, daily: new BrainDailyService(vault, captures), vault }, settings, answer: options.answer ?? null,
       onboarding: null, entities: ownerId ? new BrainEntityRepository(db, vault, (owner, change) => events.append(owner, { type: "brain.entity.changed", payload: change })) : null };
     const sessions = new BrainOnboardingService(
-      db, options.onboardingAnswer ?? null, undefined, analytics, options.ports?.[FREE_ONBOARDING_ALLOWANCE], events,
+      db, options.onboardingAnswer ?? null, undefined, analytics, events,
     );
     runtime.onboarding = {
       sessions, suggestions: new BrainSuggestionService(db, options.appPlacer ?? (() => null), undefined, (app) => isOwnerAppInstalled(options.homePath, app)),
@@ -388,13 +389,6 @@ export async function startBrainStudio(ctx: StudioV2ModuleContext): Promise<Stud
     // Ask runs on the owner's selected app-AI route (Q-3/S-5); without app AI it answers no_route.
     answer: createKernelBrainAnswer({ appAi: () => ctx.appAiRoutes ?? null }),
     onboardingAnswer: createKernelBrainAnswer({ appAi: () => ctx.appAiRoutes ?? null, builtIn: BRAIN_ONBOARDING_BUILT_IN_AI_ID }),
-    // WS-15 starts after Brain, so the allowance port is read per turn; absent means local rules.
-    ports: {
-      [FREE_ONBOARDING_ALLOWANCE]: {
-        reserve: (ownerId, turnId) => ctx.ports.get(FREE_ONBOARDING_ALLOWANCE_PORT)?.reserve(ownerId, turnId) ?? Promise.resolve("exhausted" as const),
-        release: async (ownerId, turnId) => { await ctx.ports.get(FREE_ONBOARDING_ALLOWANCE_PORT)?.release(ownerId, turnId); },
-      },
-    },
     appPlacer: () => ctx.ports.get(DESKTOP_PLACE_NEW_PORT),
     analytics: () => {
       const port = ctx.ports.get(PRODUCT_ANALYTICS_PORT);

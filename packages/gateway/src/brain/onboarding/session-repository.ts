@@ -9,7 +9,6 @@ import type { BrainEventBus } from "../events.js";
 import type { BrainDatabase } from "../database.js";
 import { BrainError } from "../errors.js";
 import { awaitBrainOperation } from "../abort.js";
-import type { FreeOnboardingAllowance } from "../ports.js";
 import type { BrainAnswerPort } from "../ask/service.js";
 import { extractNoted, nextQuestion, NOTED_BY_LOCAL_RULES, type BrainNotedBy } from "./noted-extractor.js";
 
@@ -17,7 +16,6 @@ const EDITABLE_STAGES: readonly BrainOnboardingStage[] = ["hello", "life", "sour
 const SESSION_TTL_MS = 14 * 24 * 60 * 60_000;
 const TRANSCRIPT_MAX = 40;
 const MODEL_TURN_TIMEOUT_MS = 15_000;
-const ALLOWANCE_TIMEOUT_MS = 1_000;
 /** Sessions with a turn in flight (one gateway serves one owner; this is a hard bound, not a target). */
 const TURNS_MAX = 1_000;
 /** Longer than any turn can run (model timeout plus the write): past this a slot counts as abandoned. */
@@ -59,7 +57,6 @@ export class BrainOnboardingService {
     private readonly answer: BrainAnswerPort | null,
     private readonly now: () => Date = () => new Date(),
     private readonly analytics: BrainAnalytics = noBrainAnalytics,
-    private readonly allowance?: FreeOnboardingAllowance,
     private readonly events?: Pick<BrainEventBus, "appendCommitted">,
   ) {}
 
@@ -113,7 +110,7 @@ export class BrainOnboardingService {
       return null;
     }) : null;
     // Before the first turn this is the route a turn would use now; every turn then records what it really used.
-    const notedBy: BrainNotedBy = route?.available && (!route.freeOnboarding || this.allowance)
+    const notedBy: BrainNotedBy = route?.available && !route.freeOnboarding
       ? { kind: "model", label: route.label.slice(0, 120) } : NOTED_BY_LOCAL_RULES;
     const transcript = [{ role: "matrix", text: HELLO, at: this.now().toISOString() }];
     const inserted = await sql<Record<string, unknown>>`INSERT INTO brain_onboarding_sessions (owner_id, stage, noted_by, transcript, expires_at)
@@ -199,29 +196,8 @@ export class BrainOnboardingService {
     if (!this.admitTurn(sessionId)) throw new BrainOnboardingConflict(state);
     const admittedAt = this.turns.get(sessionId);
     try {
-      const allowance = this.allowance;
-      const turnId = `${sessionId}:${baseRevision}`;
       const signal = AbortSignal.timeout(MODEL_TURN_TIMEOUT_MS);
-      let reserved = false;
-      const release = async () => {
-        try {
-          await awaitBrainOperation(AbortSignal.timeout(ALLOWANCE_TIMEOUT_MS), () => allowance!.release(ownerId, turnId));
-        } catch (error: unknown) {
-          console.warn("[brain] onboarding allowance release failed:", error instanceof Error ? error.name : typeof error);
-        }
-      };
-      const { chips, by } = await extractNoted(text, this.answer, signal, async () => {
-        if (!allowance) return false;
-        const deadline = AbortSignal.any([signal, AbortSignal.timeout(ALLOWANCE_TIMEOUT_MS)]);
-        return await awaitBrainOperation(deadline, async () => {
-          const outcome = await allowance.reserve(ownerId, turnId);
-          if (outcome !== "ok") return false;
-          if (deadline.aborted) { await release(); return false; }
-          reserved = true;
-          return true;
-        });
-      });
-      if (reserved && by.kind === "local_rules") await release();
+      const { chips, by } = await extractNoted(text, this.answer, signal);
       const seen = new Set(state.noted.map((chip) => `${chip.kind}:${chip.label.toLowerCase()}`));
       const noted = [...state.noted, ...chips.filter((chip) => !seen.has(`${chip.kind}:${chip.label.toLowerCase()}`))].slice(0, 50);
       const at = this.now().toISOString();
