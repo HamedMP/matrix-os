@@ -45,7 +45,7 @@ test.skipIf(skip || !binary)("keeps a real Zellij foreground command, then moves
     await expect.poll(pane).toMatchObject({ command: "sleep 60", cwd: join(home, "changed") });
     const migration = new TerminalEngineMigration({
       homePath: home, directory: join(home, "migration"), seed: resolve("distro/customer-vps/host-bin/matrix-terminal-seed"),
-      store, runtime, herdr, zellij, env, requestedEngine: "herdr",
+      store, runtime, herdr, zellij, requestedEngine: "herdr",
       readStatus: async () => undefined, stopZellijUnits: async () => undefined,
     });
     expect(await migration.run()).toMatchObject({ moved: 0, reasons: { busy: 1 } });

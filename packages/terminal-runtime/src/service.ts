@@ -205,7 +205,7 @@ async function runInstalledRuntime(options: {
   });
   const agentStatus = createTerminalAgentStatusIndex({ homePath, store, ...(herdr ? { herdr } : {}) });
   const migration = herdr ? new TerminalEngineMigration({
-    homePath, directory: migrationDirectory, seed: "/opt/matrix/bin/matrix-terminal-seed", env: runtimeEnvironment,
+    homePath, directory: migrationDirectory, seed: "/opt/matrix/bin/matrix-terminal-seed",
     store, runtime, herdr, zellij, requestedEngine,
     stopZellijUnits: () => controller.stopZellijUnits(),
     readStatus: agentStatus.zellijStatus,

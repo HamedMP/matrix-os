@@ -33,7 +33,6 @@ interface Dependencies {
   homePath: string;
   directory: string;
   seed: string;
-  env: NodeJS.ProcessEnv;
   requestedEngine: TerminalEngine;
   now?: () => number;
   timeoutMs?: number;
@@ -228,11 +227,12 @@ export class TerminalEngineMigration {
     if (typeof first === "string") return first;
     const cwd = await this.step(async () => relative(await realpath(this.deps.homePath), await realpath(first.pane.cwd)));
     if (!isAbsolute(first.pane.cwd) || cwd === ".." || cwd.startsWith("../") || isAbsolute(cwd)) return "unsupported_tab";
+    const launch = first.agent ? resolveAgentResume(first.agent, first.pane.command) : undefined;
+    if (first.agent && !launch) return "agent_unknown";
     const capture = await this.step(() => this.deps.zellij.dumpPaneText!(source, tab.zellijPaneId!, true, tab.zellijTabName));
-    const launch = first.agent ? await this.step((signal) => resolveAgentResume(first.agent!, first.pane.cwd, this.deps.env, signal)) : undefined;
     const now = new Date(this.now());
-    const notices = launch ? [`Relaunched · ${launch.argv.join(" ")} · ${now.toISOString().slice(11, 16)}`,
-      ...(launch.notice ? [launch.notice] : [])] : first.forced ? [`Was running · ${first.pane.command}`] : [];
+    const notices = launch ? [`Relaunched · ${launch.join(" ")} · ${now.toISOString().slice(11, 16)}`]
+      : first.forced ? [`Was running · ${first.pane.command}`] : [];
     const file = await this.stageSeed(buildMigrationSeed(capture, now, notices));
     let ids: RuntimeIds | undefined;
     let committed = false;
@@ -240,7 +240,7 @@ export class TerminalEngineMigration {
     try {
       ids = await this.step(async (signal) => {
         const created = await this.deps.herdr.createMigrationTab(target, {
-          internalName: tab.zellijTabName, cwd, command: [this.deps.seed, file, ...(launch ? ["--after-cutover", ...launch.argv] : [])],
+          internalName: tab.zellijTabName, cwd, command: [this.deps.seed, file, ...(launch ? ["--after-cutover", ...launch] : [])],
         });
         if (signal.aborted) {
           await this.deps.herdr.closeTab(target, created.tabId, tab.zellijTabName);

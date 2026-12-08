@@ -61,7 +61,7 @@ async function setup({ timeoutMs, requestedEngine = "herdr" }: {
   const readStatus = vi.fn(async (): Promise<{ status: string; reportedAt: string } | undefined> => undefined);
   const migration = new TerminalEngineMigration({ store, runtime, zellij, herdr, readStatus, stopZellijUnits: stop,
     homePath: core.root, directory: join(core.root, "snapshots"), seed: resolve("distro/customer-vps/host-bin/matrix-terminal-seed"),
-    env: core.env, requestedEngine, ...(timeoutMs === undefined ? {} : { timeoutMs }), now: () => now,
+    requestedEngine, ...(timeoutMs === undefined ? {} : { timeoutMs }), now: () => now,
   });
   const current = async () => (await store.getRuntimeWorkspace(workspace.id))!.tabs[tab.id]!;
   return { core, cwd, ref, zellij, herdr, session, store, runtime, migration, current, stop, readStatus, internalName,
@@ -82,7 +82,7 @@ describe.skipIf(skip)("terminal engine migration with real herdr-core", () => {
     expect(h.stop).toHaveBeenCalledOnce();
   });
 
-  it("relaunches an idle Claude pane in herdr using the newest cwd-matching session", async () => {
+  it("relaunches an idle Claude pane in herdr using the session named by its source pane", async () => {
     const h = await setup();
     const sourceLive = join(h.cwd, "source-live");
     await writeFile(sourceLive, "");
@@ -91,9 +91,12 @@ describe.skipIf(skip)("terminal engine migration with real herdr-core", () => {
       '#!/bin/sh\n[ ! -e source-live ] || exit 11\nprintf "CLI arguments · %s %s\\n" "$1" "$2"\nexec /bin/sh -i\n', { mode: 0o700 });
     const project = join(h.core.env.HOME!, ".claude", "projects", "project");
     await mkdir(project, { recursive: true });
-    await writeFile(join(project, "resume-id.jsonl"), JSON.stringify({ cwd: h.cwd, sessionId: "resume-id" }) + "\n");
-    h.zellij.migrationPane.mockResolvedValue({ cwd: h.cwd, command: "claude" });
+    await writeFile(join(project, "other-session.jsonl"), JSON.stringify({ cwd: h.cwd, sessionId: "other-session" }) + "\n");
     h.readStatus.mockResolvedValue({ status: "idle", reportedAt: new Date().toISOString() });
+    h.zellij.migrationPane.mockResolvedValue({ cwd: h.cwd, command: "claude" });
+    expect(await h.migration.run()).toMatchObject({ moved: 0, reasons: { agent_unknown: 1 } });
+    expect(h.zellij.closeTab).not.toHaveBeenCalled();
+    h.zellij.migrationPane.mockResolvedValue({ cwd: h.cwd, command: "claude --resume resume-id" });
     expect(await h.migration.run()).toMatchObject({ moved: 1, relaunched: 1 });
     const ids = await h.current();
     const screen = () => h.herdr.dumpPaneText(h.session, ids.zellijPaneId!, true, h.internalName);
