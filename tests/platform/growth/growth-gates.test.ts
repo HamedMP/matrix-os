@@ -30,9 +30,11 @@ describe('growth gates', () => {
     expect(await createGrowthGates({ env: UMBRELLA, flags: flags(true) }).enabled('waitlist', 'user_a')).toBe(true);
   });
 
-  it('ignores malformed dev flag lists', () => {
-    expect([...parseDevFlagList('studio_v2,,bad flag!,x'.repeat(1))]).toEqual(['studio_v2', 'bad', 'x']);
-    expect(parseDevFlagList('a,'.repeat(3000)).size).toBe(0);
+  it('parses MATRIX_FLAGS like WS-2: all, -name to force off, unknown or malformed names ignored', async () => {
+    expect(await createGrowthGates({ env: { MATRIX_FLAGS: 'all' } }).enabled('waitlist', 'user_a')).toBe(true);
+    expect(await createGrowthGates({ env: { MATRIX_FLAGS: 'all,-studio_v2_growth' } }).enabled('waitlist', 'user_a')).toBe(false);
+    expect(await createGrowthGates({ env: { MATRIX_FLAGS: 'all,-studio_v2' } }).enabled('waitlist', 'user_a')).toBe(false);
+    expect([...parseDevFlagList('studio_v2,,bad flag!,x')]).toEqual([['studio_v2', true], ['x', true]]);
   });
 });
 

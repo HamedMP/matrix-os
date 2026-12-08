@@ -33,10 +33,25 @@ export type GrowthFeature = keyof typeof GROWTH_KILL_SWITCHES;
 export const GROWTH_UMBRELLA_FLAGS = ['studio_v2', 'studio_v2_growth'] as const;
 const MAX_FLAG_LIST_LENGTH = 4096;
 
-/** The `MATRIX_FLAGS` dev list: comma or whitespace separated snake_case ids. */
-export function parseDevFlagList(value: string | undefined): ReadonlySet<string> {
-  if (!value || value.length > MAX_FLAG_LIST_LENGTH) return new Set();
-  return new Set(value.split(/[\s,]+/).map((item) => item.trim()).filter((item) => /^[a-z0-9_-]{1,64}$/.test(item)));
+/**
+ * Mirrors WS-2 `parseMatrixFlagsEnv` (`@matrix-os/contracts/public-api`): a
+ * comma list of flag names, `all` for every flag, `-name` to force one off.
+ * Returns explicit values only; a name missing from the list is unknown (off).
+ */
+export function parseDevFlagList(value: string | undefined): ReadonlyMap<string, boolean> {
+  const values = new Map<string, boolean>();
+  if (!value) return values;
+  for (const raw of value.slice(0, MAX_FLAG_LIST_LENGTH).split(',')) {
+    const item = raw.trim();
+    if (!item) continue;
+    const off = item.startsWith('-');
+    const name = off ? item.slice(1) : item;
+    if (!/^[a-z0-9_]{1,64}$/.test(name)) continue;
+    if (name === 'all') {
+      for (const flag of GROWTH_UMBRELLA_FLAGS) values.set(flag, !off);
+    } else values.set(name, !off);
+  }
+  return values;
 }
 
 export interface GrowthGates {
@@ -48,7 +63,8 @@ export interface GrowthGates {
 
 export function createGrowthGates(input: { env: NodeJS.ProcessEnv; flags?: ServerFeatureFlags }): GrowthGates {
   const devFlags = parseDevFlagList(input.env.MATRIX_FLAGS);
-  const umbrellaOn = GROWTH_UMBRELLA_FLAGS.every((flag) => devFlags.has(flag));
+  // A flag is on only when its whole chain (studio_v2 → studio_v2_growth) is on.
+  const umbrellaOn = GROWTH_UMBRELLA_FLAGS.every((flag) => devFlags.get(flag) === true);
   return {
     umbrellaOn,
     async enabled(feature, distinctId) {
