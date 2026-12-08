@@ -153,6 +153,31 @@ export function SettingsSidebar({
   );
 }
 
+function resolveRequestedSection(requested: string): SettingsSectionId | null {
+  if (studioSettingsEnabled()) return resolveStudioSectionId(requested) as SettingsSectionId;
+  return resolveSettingsSectionId(requested);
+}
+
+/** The Studio v2 shared Settings frame (spec 2792 LC-11), the same one Web renders. */
+function StudioSettingsView({ section, onNavigate, automaticCreditRefreshEnabled, active }: {
+  section: string;
+  onNavigate: (id: string) => void;
+  automaticCreditRefreshEnabled: boolean;
+  active: boolean;
+}) {
+  const installsAvailable = useInstalledApps()?.available === true;
+  return (
+    <div className="flex min-h-0 flex-1">
+      <StudioSettingsFrame
+        activeId={section}
+        onNavigate={onNavigate}
+        flagOn={(flag) => flag !== INSTALLED_APPS_FLAG || installsAvailable}
+        context={{ automaticCreditRefreshEnabled, active }}
+      />
+    </div>
+  );
+}
+
 export default function SettingsView({
   section: controlledSection,
   onSectionChange,
@@ -174,24 +199,19 @@ export default function SettingsView({
   useEffect(() => {
     if (!requestedSection) return;
     if (controlledSection !== undefined) return;
-    const resolvedSection = studioSettingsEnabled()
-      ? resolveStudioSectionId(requestedSection) as SettingsSectionId
-      : resolveSettingsSectionId(requestedSection);
+    const resolvedSection = resolveRequestedSection(requestedSection);
     if (resolvedSection) setLocalSection(resolvedSection);
     useUi.getState().clearRequestedSettingsSection();
   }, [controlledSection, requestedSection]);
 
-  const installsAvailable = useInstalledApps()?.available === true;
   if (studioSettingsEnabled() && controlledSection === undefined) {
     return (
-      <div className="flex min-h-0 flex-1">
-        <StudioSettingsFrame
-          activeId={section}
-          onNavigate={(id) => setLocalSection(id as SettingsSectionId)}
-          flagOn={(flag) => flag !== INSTALLED_APPS_FLAG || installsAvailable}
-          context={{ automaticCreditRefreshEnabled, active }}
-        />
-      </div>
+      <StudioSettingsView
+        section={section}
+        onNavigate={(id) => setLocalSection(id as SettingsSectionId)}
+        automaticCreditRefreshEnabled={automaticCreditRefreshEnabled}
+        active={active}
+      />
     );
   }
 
