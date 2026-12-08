@@ -160,6 +160,11 @@ describe("autonomy (FR-16, human-only)", () => {
       const refused = await send(h, "POST", `/api/rabbits/${id}/autonomy`, body, { scopes });
       expect(refused.status, scopes).toBe(403);
     }
+    // A configured-owner or dev identity has no scopes but is not an owner session either.
+    for (const source of ["configured-container", "dev-default"]) {
+      const refused = await h.request(`/api/rabbits/${id}/autonomy`, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json", "x-test-source": source } });
+      expect(refused.status, source).toBe(403);
+    }
     expect((await profileOf(h, id)).autonomy).toBe("ask_risky");
     const ok = await send(h, "POST", `/api/rabbits/${id}/autonomy`, body);
     expect(RabbitProfileResponseSchema.parse(await ok.json()).profile).toMatchObject({ autonomy: "act_report", actionOverrides: { merge_pr: { rule: "ask" } } });

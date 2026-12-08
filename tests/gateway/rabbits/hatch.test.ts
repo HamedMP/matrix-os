@@ -121,6 +121,34 @@ describe("hatch commit (FR-11)", () => {
     expect(profile.career).toBe("Frontend engineer");
   });
 
+  it("locks a draft while it hatches, and frees it again when the hatcher refuses", async () => {
+    const { RabbitError } = await import("../../../packages/gateway/src/rabbits/errors.js");
+    let release: () => void = () => undefined;
+    let refuse = false;
+    harness = await createRabbitHarness({
+      wrapHatcher: (inner) => ({
+        async create(ownerId, input) {
+          if (refuse) throw new RabbitError("capacity");
+          await new Promise<void>((resolve) => { release = resolve; });
+          return inner.create(ownerId, input);
+        },
+      }),
+    });
+    const { draft: created } = await draft(harness, "req_lock", fullPayload);
+    const hatching = send(harness, "POST", `/api/rabbits/drafts/${created.draftId}/hatch`, { baseRevision: created.revision, clientRequestId: "req_hatch_l" });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect((await send(harness, "PATCH", `/api/rabbits/drafts/${created.draftId}`, { baseRevision: created.revision, payload: { purpose: "Something else" } })).status).toBe(409);
+    expect((await harness.request(`/api/rabbits/drafts/${created.draftId}`, { method: "DELETE" })).status).toBe(409);
+    release();
+    expect((await hatching).status).toBe(201);
+
+    refuse = true;
+    const { draft: second } = await draft(harness, "req_refused", { ...fullPayload, name: "Scout" });
+    expect((await send(harness, "POST", `/api/rabbits/drafts/${second.draftId}/hatch`, { baseRevision: second.revision, clientRequestId: "req_hatch_r" })).status).toBe(429);
+    const edited = await send(harness, "PATCH", `/api/rabbits/drafts/${second.draftId}`, { baseRevision: second.revision, payload: { purpose: "Try again later" } });
+    expect(edited.status).toBe(200);
+  });
+
   it("picks a family name that no live rabbit uses", async () => {
     harness = await createRabbitHarness();
     await harness.createAgent(OWNER, "Pixel", 9);
