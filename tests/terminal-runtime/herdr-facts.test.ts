@@ -85,7 +85,7 @@ describe.skipIf(skip)("herdr facts", () => {
     expect(ended.status).toBe("exited");
   }, 30_000);
 
-  it("admission counts herdr terminals against maxTabsTotal", async () => {
+  it("herdr tabs are never count-capped; the legacy counts still bound Zellij tabs (E4)", async () => {
     const core: ScratchCore = await createScratchCore(hc!);
     cleanups.push(() => core.dispose());
     await core.start();
@@ -100,10 +100,8 @@ describe.skipIf(skip)("herdr facts", () => {
     const runtime = new TerminalRuntime({ store, zellij: createEngineRoutingAdapter({ herdr }), maxTabsPerWorkspace: 2, maxTabsTotal: 2 });
     cleanups.push(() => runtime.shutdown());
     const workspace = await runtime.ensureWorkspace({});
-    await runtime.createTab(workspace.id, { name: "a", cwd: "" });
-    await runtime.createTab(workspace.id, { name: "b", cwd: "" });
-    await expect(runtime.createTab(workspace.id, { name: "c", cwd: "" })).rejects.toMatchObject({ code: "capacity" });
+    for (const name of ["a", "b", "c"]) await runtime.createTab(workspace.id, { name, cwd: "" });
     const listed = await core.hcJson(["ls"]) as { terminals: unknown[] };
-    expect(listed.terminals).toHaveLength(2);
+    expect(listed.terminals).toHaveLength(3);
   }, 30_000);
 });
