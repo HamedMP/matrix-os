@@ -256,6 +256,7 @@ import type { OsViewStateRepository } from "./os-view-state/repository.js";
 import { registerBridgeDataRoutes } from "./server/bridge-routes.js";
 import { registerAppOs } from "./server/app-os-routes.js";
 import { registerPublicApi } from "./public-api/register.js";
+import { operationHandlerFor } from "./public-api/operation-handlers.js";
 import { createAppOsGrantStore } from "./app-os/grant-store.js";
 import { isAppManifestPath } from "./app-os/installations.js";
 import { registerCanvasGatewayRoutes } from "./server/canvas-gateway-routes.js";
@@ -1323,7 +1324,7 @@ export async function createGateway(config: GatewayConfig) {
   });
 
   const publicApi = registerPublicApi(app, { env: process.env, version: runningVersion, terminal: terminalWorkspaceRuntime, terminalOwnerIds: terminalRuntimeOwnerIds });
-  const appOs = registerAppOs(app, { homePath, grants: appGrants, terminal: terminalWorkspaceRuntime, terminalOwnerIds: terminalRuntimeOwnerIds, describeSystem: publicApi.describeSystem });
+  const appOs = registerAppOs(app, { homePath, grants: appGrants, terminal: terminalWorkspaceRuntime, terminalOwnerIds: terminalRuntimeOwnerIds, describeSystem: publicApi.describeSystem, operationHandler: operationHandlerFor });
   registerBridgeDataRoutes(app, {
     homePath, queryEngine, appRegistry, kvStore, ensureAppProvisioned,
     broadcast, queryBodyLimit: bridgeQueryBodyLimit, dataBodyLimit: bridgeDataBodyLimit,
