@@ -65,6 +65,7 @@ export default defineConfig({
       "@matrix-os/ui/terminal-search": path.resolve(__dirname, "packages/ui/src/terminal-search/index.ts"),
       "@matrix-os/ui/settings": path.resolve(__dirname, "packages/ui/src/settings/index.ts"),
       "@matrix-os/ui/ai-accounts": path.resolve(__dirname, "packages/ui/src/ai-accounts/index.ts"),
+      "@matrix-os/ui/terminal-appearance": path.resolve(__dirname, "packages/ui/src/terminal-appearance/index.ts"),
       "@matrix-os/ui/random-uuid": path.resolve(__dirname, "packages/ui/src/random-uuid.ts"),
       "@matrix-os/brand/boot-screen": path.resolve(__dirname, "packages/brand/src/boot-screen.ts"),
       "vitest-environment-gateway-renderer": path.resolve(__dirname, "tests/helpers/gateway-renderer-environment.ts"),

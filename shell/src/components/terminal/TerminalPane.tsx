@@ -168,13 +168,15 @@ export function TerminalPane({
   canvasZoom = 1,
 }: TerminalPaneProps) {
   const terminalThemeId = useTerminalSettings((s) => s.themeId);
-  const terminalFontSize = useTerminalSettings((s) => s.fontSize);
-  const terminalFontFamily = useTerminalSettings((s) => s.fontFamily);
-  const terminalLigatures = useTerminalSettings((s) => s.ligatures);
-  const terminalCursorStyle = useTerminalSettings((s) => s.cursorStyle);
+  // The account look (spec 2772 B1) when studio_v2_terminals is on; local settings otherwise.
+  const accountXtermTheme = useTerminalSettings((s) => s.account?.xtermTheme ?? null);
+  const terminalFontSize = useTerminalSettings((s) => s.account?.fontSize ?? s.fontSize);
+  const terminalFontFamily = useTerminalSettings((s) => s.account?.fontFamily ?? s.fontFamily);
+  const terminalLigatures = useTerminalSettings((s) => s.account?.ligatures ?? s.ligatures);
+  const terminalCursorStyle = useTerminalSettings((s) => s.account?.cursorStyle ?? s.cursorStyle);
   const terminalSmoothScroll = useTerminalSettings((s) => s.smoothScroll);
-  const cursorBlink = useTerminalSettings((s) => s.cursorBlink);
-  const terminalSurfaceTheme = buildXtermTheme(theme, terminalThemeId);
+  const cursorBlink = useTerminalSettings((s) => s.account?.cursorBlink ?? s.cursorBlink);
+  const terminalSurfaceTheme = buildXtermTheme(theme, terminalThemeId, accountXtermTheme);
   const terminalSurfaceBackground = terminalSurfaceTheme.background;
   // Visual-viewport state drives keyboard-aware re-fitting on mobile: when the
   // iOS soft keyboard opens the layout viewport doesn't shrink, so the terminal
@@ -640,7 +642,7 @@ export function TerminalPane({
       let webglAddon: unknown = null;
       let coldReplayVisibility: ColdReplayVisibility | null = null;
       let webSocketConnectPending = false;
-      const xtermTheme = buildXtermTheme(theme, terminalThemeId);
+      const xtermTheme = buildXtermTheme(theme, terminalThemeId, accountXtermTheme);
       codexCompatTransformRef.current = createCodexTuiCompatTransform(xtermTheme);
 
       const nativeHistory = createTerminalNativeHistory({
@@ -1234,7 +1236,7 @@ export function TerminalPane({
               term.write(transformTerminalOutputForCompat(
                 msg.data,
                 compatModeRef.current,
-                codexCompatTransformRef.current ?? createCodexTuiCompatTransform(buildXtermTheme(theme, terminalThemeId)),
+                codexCompatTransformRef.current ?? createCodexTuiCompatTransform(buildXtermTheme(theme, terminalThemeId, accountXtermTheme)),
               ));
               if (msg.seq !== null) {
                 lastSeqRef.current = Math.max(lastSeqRef.current, msg.seq + 1);
@@ -1704,7 +1706,7 @@ export function TerminalPane({
   ]);
 
   useEffect(() => {
-    const xtermTheme = buildXtermTheme(theme, terminalThemeId);
+    const xtermTheme = buildXtermTheme(theme, terminalThemeId, accountXtermTheme);
     codexCompatTransformRef.current = createCodexTuiCompatTransform(xtermTheme);
 
     if (termRef.current && fitAddonRef.current) {
@@ -1731,6 +1733,7 @@ export function TerminalPane({
       viewportMeasureRef.current?.();
     }
   }, [
+    accountXtermTheme,
     cursorBlink,
     terminalCursorStyle,
     terminalFontFamily,

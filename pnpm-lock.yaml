@@ -1446,6 +1446,9 @@ importers:
       '@matrix-os/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@matrix-os/terminal-themes':
+        specifier: workspace:*
+        version: link:../terminal-themes
       '@noble/hashes':
         specifier: 2.3.0
         version: 2.3.0
@@ -1615,6 +1618,9 @@ importers:
       '@matrix-os/observability':
         specifier: workspace:*
         version: link:../packages/observability
+      '@matrix-os/terminal-themes':
+        specifier: workspace:*
+        version: link:../packages/terminal-themes
       '@matrix-os/ui':
         specifier: workspace:*
         version: link:../packages/ui
