@@ -110,7 +110,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
     if (!options.db) throw new Error("owner database is not configured");
     const db = options.db as Kysely<BrainDatabase>;
     const analytics = safeBrainAnalytics(options.analytics ?? (() => null));
-    await bootstrapBrainDatabase(db);
+    await bootstrapBrainDatabase(db, { timeoutMs: 10_000 });
     const events = new BrainEventBus({ db });
     startedEvents = events;
     const ownerId = options.ownerIds[0];
@@ -394,10 +394,10 @@ export async function startBrainStudio(ctx: StudioV2ModuleContext): Promise<Stud
     if (brain.searchPort) ctx.ports.provide(BRAIN_SEARCH_PORT, brain.searchPort);
     if (brain.dailyPort) ctx.ports.provide(BRAIN_DAILY_PORT, brain.dailyPort);
     if (brain.entitiesPort) ctx.ports.provide(BRAIN_ENTITIES_PORT, brain.entitiesPort);
+    ctx.app.route("/", routes);
   } catch (error: unknown) {
     await brain.close();
     throw error;
   }
-  ctx.app.route("/", routes);
   return { close: () => brain.close() };
 }
