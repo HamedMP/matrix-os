@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 import { FREE_PLAN_COPY } from "@matrix-os/contracts/free-plan-copy";
-import { freeSleepCopy, useStudioLifecycleEnabled } from "@/lib/billing";
+import { useFreePlanSleepCopy } from "@/hooks/useFreePlanSleepCopy";
 import { MoonIcon, ReceiptTextIcon } from "@/lib/hugeicons";
 
 /**
@@ -15,7 +15,7 @@ export function FreePlanBillingPanel({ receipts = null }: {
   /** The receipts link for a former paid owner whose billing customer remains; null hides the section. */
   receipts?: ReactNode;
 }) {
-  const studioLifecycle = useStudioLifecycleEnabled();
+  const sleepCopy = useFreePlanSleepCopy();
   return (
     <div className="space-y-3">
       <section className="rounded-[22px] border border-forest/15 bg-cream/40 p-4">
@@ -30,7 +30,7 @@ export function FreePlanBillingPanel({ receipts = null }: {
           <MoonIcon className="mt-0.5 size-4 shrink-0 text-forest/45" aria-hidden="true" />
           <div>
             <h4 className="text-sm font-semibold text-deep">Sleep and wake</h4>
-            <p className="mt-1 text-sm leading-6 text-forest/65">{freeSleepCopy(studioLifecycle)}</p>
+            <p className="mt-1 text-sm leading-6 text-forest/65">{sleepCopy}</p>
           </div>
         </div>
       </section>

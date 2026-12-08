@@ -14,12 +14,20 @@ async function loadBillingSection() {
   }));
   const { resetMatrixBillingAccessCacheForTests } = await import("../../shell/src/hooks/useMatrixBillingAccess.js");
   resetMatrixBillingAccessCacheForTests();
-  return await import("../../shell/src/components/settings/sections/BillingSection.js");
+  const { AppProviders } = await import("../../shell/src/app/providers.js");
+  const { BillingSection } = await import("../../shell/src/components/settings/sections/BillingSection.js");
+  return function Billing() {
+    return <AppProviders><BillingSection /></AppProviders>;
+  };
 }
 
-function mockFreeStatus(portalAvailable: boolean) {
-  vi.spyOn(globalThis, "fetch").mockResolvedValue(
-    new Response(JSON.stringify({
+function mockFreeStatus(portalAvailable: boolean, idleSleepMinutes = 60) {
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (path) =>
+    Response.json(path === "/billing/offers?view=free-sleep" ? {
+      free: { state: "unavailable", region: "eu", idleSleepMinutes },
+      catalog: "current",
+      observedAt: "2026-12-08T10:00:00Z",
+    } : {
       access: { runtimeProxyAllowed: true, reason: "active" },
       trialOffer: { eligible: false, durationDays: 3 },
       entitlement: {
@@ -42,7 +50,7 @@ function mockFreeStatus(portalAvailable: boolean) {
         effectiveUntil: null,
         updatedAt: "2026-11-20T00:00:00.000Z",
       },
-    }), { status: 200, headers: { "content-type": "application/json" } }),
+    }),
   );
 }
 
@@ -55,13 +63,13 @@ describe("Settings > Billing on the Free plan", () => {
   it("describes the Free plan to a free owner instead of a paid subscription (ENG-520)", async () => {
     mockFreeStatus(false);
     const { FREE_PLAN_COPY } = await import("../../packages/contracts/src/free-plan-copy.js");
-    const { BillingSection } = await loadBillingSection();
+    const Billing = await loadBillingSection();
 
-    render(<BillingSection />);
+    render(<Billing />);
 
     expect(await screen.findByRole("heading", { name: "Free" })).toBeTruthy();
     expect(screen.getByText(FREE_PLAN_COPY.summary)).toBeTruthy();
-    expect(screen.getByText(FREE_PLAN_COPY.sleep)).toBeTruthy();
+    expect(await screen.findByText(FREE_PLAN_COPY.sleep)).toBeTruthy();
     expect(screen.getByText(FREE_PLAN_COPY.morePlans)).toBeTruthy();
     // No self-serve free-to-paid upgrade exists yet, so a free owner sees no upgrade action (ENG-520).
     expect(screen.queryAllByRole("link")).toHaveLength(0);
@@ -72,11 +80,19 @@ describe("Settings > Billing on the Free plan", () => {
     }
   });
 
+  it("shows six hours from the server with the Studio client flag off", async () => {
+    mockFreeStatus(false, 360);
+    const Billing = await loadBillingSection();
+    render(<Billing />);
+    expect(await screen.findByText(/sleeps after 6 hours without use/)).toBeTruthy();
+    expect(screen.queryByText(/sleeps after 60 minutes/)).toBeNull();
+  });
+
   it("keeps a former paid owner's receipts link on the Free plan, with no plan actions (ENG-520)", async () => {
     mockFreeStatus(true);
-    const { BillingSection } = await loadBillingSection();
+    const Billing = await loadBillingSection();
 
-    render(<BillingSection />);
+    render(<Billing />);
 
     expect(await screen.findByRole("button", { name: "View receipts" })).toBeTruthy();
     expect(screen.getAllByRole("button")).toHaveLength(1);

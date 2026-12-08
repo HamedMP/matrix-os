@@ -2,11 +2,12 @@
 
 import React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const posthogClientMock = vi.hoisted(() => ({
   capturePostHogEvent: vi.fn(),
   setPostHogPersonPropertiesOnce: vi.fn(),
+  getShellFeatureFlagSource: () => undefined,
 }));
 
 vi.mock("@/lib/posthog-client", () => posthogClientMock);
@@ -18,9 +19,30 @@ vi.mock("next/image", () => ({
   ),
 }));
 
+import { AppProviders } from "../../shell/src/app/providers.js";
 import { DefaultInstallsStep } from "../../shell/src/components/onboarding/DefaultInstallsStep.js";
 
 describe("onboarding acquisition source", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  it.each([[360, "6 hours"], [60, "60 minutes"]] as const)("shows the server's %s-minute Free sleep policy on the installs step", async (idleSleepMinutes, label) => {
+    vi.stubEnv("NEXT_PUBLIC_MATRIX_FLAGS", idleSleepMinutes === 60 ? "all" : "");
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (path) =>
+      path === "/billing/offers?view=free-sleep"
+        ? Response.json({
+          free: { state: "unavailable", region: "eu", idleSleepMinutes },
+          catalog: "current",
+          observedAt: "2026-12-08T10:00:00Z",
+        })
+        : new Response(null, { status: 404 }),
+    );
+    render(<AppProviders><DefaultInstallsStep onBuild={vi.fn()} freePlan /></AppProviders>);
+    expect(await screen.findByText(new RegExp(`sleeps after ${label} without use`))).toBeTruthy();
+  });
+
   beforeEach(() => {
     posthogClientMock.capturePostHogEvent.mockReset();
     posthogClientMock.setPostHogPersonPropertiesOnce.mockReset();
