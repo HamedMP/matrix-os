@@ -46,7 +46,10 @@ export const ChatRunContextSchema = z.object({
     role: z.enum(["user", "assistant"]),
     excerpt: z.string().min(1).max(2_000),
   }).strict().optional(),
-  /** WS-5 C3: what the owner asked Matrix to remember, pinned first; at most 24 items and about 2K tokens. */
+  /**
+   * WS-5 C3: what the owner asked Matrix to remember, pinned first; at most 24 items and about 2K tokens. Present
+   * only on the context of one provider call: the gateway resolves it at dispatch and never stores it on a run.
+   */
   memory: z.object({
     items: z.array(z.object({
       content: z.string().min(1).max(4096),

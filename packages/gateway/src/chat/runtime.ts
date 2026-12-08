@@ -42,7 +42,7 @@ export async function createCanonicalChatRuntime(options: Omit<ConstructorParame
         return read(repository);
       })),
     ...(options.botChats ? { botChats: options.botChats } : {}),
-    memory: createChatMemoryContextSource(options.repository.kysely as never, process.env, options.repository),
+    memory: createChatMemoryContextSource(options.repository.kysely as never),
     replyResolver: createReplyResolver(options.repository.kysely as never),
   });
   return { agents, recipes, context, orchestrator: new CanonicalChatOrchestrator({ ...options, agentContext: context }) };
