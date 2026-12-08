@@ -184,6 +184,9 @@ describe('device approval: what is asking, and Deny', () => {
     const onboarding = html.slice(html.indexOf('async function continueDeviceOnboarding()'), html.indexOf('async function continueDeviceOnboarding()') + 600);
     expect(onboarding.indexOf('if (!token)')).toBeLessThan(onboarding.indexOf('loadDeviceDetails(token)'));
     expect(onboarding.indexOf('loadDeviceDetails(token)')).toBeGreaterThan(-1);
+    // Progress shows before the details read, and the computer check waits for it.
+    expect(onboarding.indexOf('showLoadingState(')).toBeLessThan(onboarding.indexOf('loadDeviceDetails(token)'));
+    expect(onboarding.indexOf('loadDeviceDetails(token)')).toBeLessThan(onboarding.indexOf('loadComputers(token)'));
     // The inline script still parses.
     const inline = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((match) => match[1]!).filter((body) => body.trim());
     expect(inline.length).toBeGreaterThan(0);

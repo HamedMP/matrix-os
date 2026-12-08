@@ -414,8 +414,9 @@ export function approvalPage(
           return;
         }
         // Signed in: what is asking, and Deny, show before any computer setup (spec 2792 LC-2).
-        await loadDeviceDetails(token);
+        // The progress line goes up first, so a slow details read never leaves the page blank.
         showLoadingState('Checking your Matrix computer...');
+        await loadDeviceDetails(token);
         var computerState = await loadComputers(token);
         if (computerState === 'auth') {
           showAuth();
