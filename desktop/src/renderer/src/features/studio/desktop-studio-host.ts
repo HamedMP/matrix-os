@@ -14,7 +14,10 @@ export function bindDesktopStudioHost(): () => void {
   return studioHost.bind({
     openTab(ref, options) {
       const surface = resolveTabSurface(ref, tabSurfaces.list());
+      const previous = useTabs.getState().activeTabId;
       useTabs.getState().openTab({ kind: "studio", title: options?.title ?? surface?.title ?? "Studio", studioRef: ref });
+      // focus:false opens in the background. Electron has no split view yet: split placements open a tab.
+      if (options?.focus === false && previous) useTabs.getState().focusTab(previous);
     },
     openFile(computerId, path) {
       // Files opens on the current computer; another computer's files arrive with WS-9's per-computer provider.

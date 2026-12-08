@@ -63,6 +63,18 @@ export function runStudioShortcut(id: ShortcutActionId): boolean {
     activateStudioTabByNumber(Number(switchMatch[1]));
     return true;
   }
+  if (id === "tabs.new") {
+    useTabs.getState().openTab({ kind: "terminals", title: "Terminal" });
+    const active = useTabs.getState().activeTabId;
+    if (active) activateStudioTab(active);
+    return true;
+  }
+  if (id === "app.launcher") {
+    useTabs.getState().openTab({ kind: "apps", title: "Apps" });
+    const active = useTabs.getState().activeTabId;
+    if (active) activateStudioTab(active);
+    return true;
+  }
   if (id === "tabs.close" || id === "app.close") {
     const active = useTabs.getState().activeTabId;
     if (active) closeStudioTab(active);

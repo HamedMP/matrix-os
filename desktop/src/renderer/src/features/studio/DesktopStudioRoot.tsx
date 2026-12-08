@@ -64,7 +64,9 @@ function useCurrentComputerData() {
   }, [api]);
   const label = computers.find((c) => c.runtimeSlot === runtimeSlot)?.label ?? (handle ? "Main computer" : "This computer");
   const kind = computers.find((c) => c.runtimeSlot === runtimeSlot)?.kind === "owned" ? "owned" as const : "matrix" as const;
-  return { label, kind, runtimeSlot: runtimeSlot ?? "primary", sessions, projects, connected: Boolean(api) };
+  // `name` is the terminal address (the open key); the user's name for it is `subtitle`.
+  const namedSessions = useMemo(() => sessions.map((s) => ({ ...s, title: s.subtitle })), [sessions]);
+  return { label, kind, runtimeSlot: runtimeSlot ?? "primary", namedSessions, projects, connected: Boolean(api) };
 }
 
 export interface DesktopStudioRootProps {
@@ -93,6 +95,11 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
   const [popoverOpen, setPopoverOpen] = useState(false);
   useStudioRootAttributes(true, "system", desktopStudioMaterial());
 
+  // A tab hidden by ⌘W that comes back through ⌘⇧T, the palette or a link shows again in the strip.
+  useEffect(() => {
+    if (activeTabId && hidden.includes(activeTabId)) useStudioTabsView.getState().show(activeTabId);
+  }, [activeTabId, hidden]);
+
   useEffect(() => {
     useStudioTabsView.getState().setMounted(true);
     return () => useStudioTabsView.getState().setMounted(false);
@@ -102,8 +109,8 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
   const currentEntry = fleet.computers[computerId];
   const connection = !data.connected ? "offline" as const : currentEntry?.connection === "reconnecting" || currentEntry?.connection === "offline" ? currentEntry.connection : "connected" as const;
   const computer = useMemo(() => buildCurrentComputer({
-    id: computerId, label: data.label, kind: data.kind, connection, projects: data.projects, sessions: data.sessions, now: Date.now(),
-  }), [computerId, data.label, data.kind, connection, data.projects, data.sessions]);
+    id: computerId, label: data.label, kind: data.kind, connection, projects: data.projects, sessions: data.namedSessions, now: Date.now(),
+  }), [computerId, data.label, data.kind, connection, data.projects, data.namedSessions]);
   const computers = useMemo(() => [computer, ...computersToTree(fleet, Date.now(), new Set([computerId]))], [computer, fleet, computerId]);
   const rows = useMemo(() => buildSessionTree({ computers, selection: selection === "all" ? "all" : selection, collapsed, filter: search }), [computers, selection, collapsed, search]);
   const visibleTabs = useMemo(() => visibleStudioTabs(tabs, hidden), [tabs, hidden]);
