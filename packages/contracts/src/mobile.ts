@@ -101,6 +101,20 @@ export interface ConnectionFacts {
   foregroundedAt?: number | null;
 }
 
+/**
+ * When a computer's summary started failing: one interval after its last
+ * success, or, if it never answered, at its first failed refresh (each failed
+ * cycle is one interval). Inventory refreshes never restart it.
+ */
+export function summaryFailingSince(
+  query: { isError: boolean; dataUpdatedAt: number; errorUpdatedAt: number; errorUpdateCount: number },
+  intervalMs: number,
+): number | null {
+  if (!query.isError) return null;
+  if (query.dataUpdatedAt > 0) return query.dataUpdatedAt + intervalMs;
+  return query.errorUpdatedAt - Math.max(0, query.errorUpdateCount - 1) * intervalMs;
+}
+
 export function connectionView(facts: ConnectionFacts, now: number): ConnectionView {
   if (facts.asleep) return "asleep";
   if (facts.failingSince === null) return "connected";
