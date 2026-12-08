@@ -59,6 +59,7 @@ export function createRabbitLinkRoutes(options: RabbitLinkRouteOptions): Hono<{ 
       maskedHandle: connection ? maskNumber(connection.sender) : pending?.maskedNumber ?? null,
       expiresAt: pending ? new Date(pending.expiresAt).toISOString() : null,
       region: "eea_only",
+      pendingLinkId: null,
       checkedAt: now().toISOString(),
     };
     c.header("Cache-Control", "no-store");
