@@ -5,6 +5,7 @@ import { BrainError } from "./errors.js";
 
 /** S-3: workers stop within 2 s of a pause. */
 export const PAUSE_DRAIN_MS = 2_000;
+const MAX_PAUSE_LISTENERS = 32;
 
 export class BrainSettingsConflict extends BrainError {
   constructor(readonly current: BrainSettings) {
@@ -67,6 +68,7 @@ export class BrainSettingsService {
   }
 
   onChange(listener: (settings: BrainSettings) => void | Promise<void>): () => void {
+    if (this.listeners.size >= MAX_PAUSE_LISTENERS && !this.listeners.has(listener)) throw new BrainError("capacity");
     this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };
   }
