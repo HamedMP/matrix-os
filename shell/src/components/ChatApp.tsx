@@ -1,6 +1,6 @@
 "use client";
 import { ChatBusyIndicator } from "./chat/ChatBusyIndicator";
-import { WebMessageActions } from "./chat/WebMessageActions";
+import { WebForkProvenance, WebMessageActions } from "./chat/WebMessageActions";
 import { WebChatBranchingScope } from "./chat/WebChatBranchingScope";
 import { routeBtw } from "./chat/web-btw-requests";
 import { withWebReply } from "./chat/web-reply-target";
@@ -909,7 +909,7 @@ function ChatAppContent({
               <ConversationContent className={setupView
                 ? `${PROJECT_SETUP_COLUMN_CLASS} justify-start gap-4 py-4`
                 : "min-h-full justify-end gap-5 px-4 py-5 md:px-0 mx-auto w-full max-w-[720px]"}>
-                <RoutineOriginApprovals state={routineOrigin} items={routineApprovals.earlier} notices={false} earlier />
+                <WebForkProvenance chatId={sessionId ?? null} onOpenChat={onSwitchConversation} /><RoutineOriginApprovals state={routineOrigin} items={routineApprovals.earlier} notices={false} earlier />
                 <BotTranscriptMessages groups={grouped}>{(group, groupIndex, scheduled) => {
                   const id = group.type === "tool_group" ? group.messages[0]!.id : group.message.id;
                   const inlineApprovals = routineApprovals.after.get(id);

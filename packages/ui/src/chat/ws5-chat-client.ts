@@ -10,7 +10,7 @@ import {
   CanonicalChatRewindIdSchema, type CanonicalChatRewind, type CanonicalRewindChatRequest, type CanonicalRewindChatResponse,
   CanonicalCreateSideChatRequestSchema, CanonicalSideChatSnapshotSchema, CanonicalSideChatTurnRequestSchema,
   type CanonicalCreateSideChatRequest, type CanonicalSideChatSnapshot, type CanonicalSideChatTurnRequest, ChatCreateRequestSchema, ChatMasterScopeSchema,
-  MasterChatListResponseSchema, MasterChatResponseSchema, chatCreatePrefill, chatCreateTitle,
+  MasterChatListResponseSchema, MasterChatResponseSchema, chatCreatePrefill, chatCreateTarget, chatCreateTitle,
   type CanonicalChatRecord, type ChatCreateRequest, type ChatMasterScope, type MasterChatResponse,
 } from "@matrix-os/contracts";
 
@@ -20,6 +20,8 @@ export interface ChatCreateResult {
   record: CanonicalChatRecord;
   /** Text to place in the new chat's composer. Nothing is sent until the user presses Enter. */
   prefill: string | null;
+  /** The computer and folder the caller asked for; the caller opens the chat there. */
+  target: { cwd?: string; computerId?: string };
 }
 
 export interface Ws5ChatClient {
@@ -64,7 +66,7 @@ export function createWs5ChatClient(request: Ws5ChatRequest): Ws5ChatClient {
       title: chatCreateTitle(input),
       ...(input.projectId ? { projectId: input.projectId } : {}),
     }));
-    return { record, prefill: chatCreatePrefill(input) };
+    return { record, prefill: chatCreatePrefill(input), target: chatCreateTarget(input) };
   };
   const ensureMaster: Ws5ChatClient["ensureMaster"] = async (scope) =>
     MasterChatResponseSchema.parse(await request("/api/chats/master", "POST", { scope: ChatMasterScopeSchema.parse(scope) }));
