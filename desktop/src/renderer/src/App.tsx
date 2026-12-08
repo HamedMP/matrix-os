@@ -1,3 +1,4 @@
+import "./features/studio-registrations";
 import { PreviewPairBanner } from "./features/preview/PreviewPairBanner";
 import { DevRunBanner } from "./features/preview/DevRunBanner";
 import { startDesktopProviderCatalogCoordinator } from "./features/chat/provider-catalog-coordinator";

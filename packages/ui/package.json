@@ -65,7 +65,8 @@
     "./billing": "./src/billing/index.ts",
     "./billing.css": "./src/billing/billing.css",
     "./discovery": "./src/discovery/index.ts",
-    "./discovery.css": "./src/discovery/discovery.css"
+    "./discovery.css": "./src/discovery/discovery.css",
+    "./studio/model": "./src/studio/model/index.ts"
   },
   "dependencies": {
     "@matrix-os/client": "workspace:*",
