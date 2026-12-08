@@ -277,11 +277,16 @@ it("allows Terminal Control from a worktree after a legacy discovery run used th
   expect(managedTerminalChatTurn(options, { ...detail, record: { ...detail.record, activeRun } }, chatId)).toBeNull();
 });
 
-it.each([false, true])("keeps the worktree from discovery through the Web Chat terminal admission (legacy: %s)", async legacy => {
+it.each([
+  { legacy: false, deletedDefault: false },
+  { legacy: true, deletedDefault: false },
+  { legacy: false, deletedDefault: true },
+])("uses the Gateway default for discovery and a strict root for a selected terminal (legacy: $legacy, deleted: $deletedDefault)", async ({ legacy, deletedDefault }) => {
   const previous = worktreeDiscovery();
   const { chat, projectId } = previous.record;
   const chatId = chat.id;
-  const expectedRoot = { kind: "worktree", projectId, worktreeId: source.worktreeId };
+  const expectedRoot = { kind: "worktree" as const, projectId, worktreeId: source.worktreeId };
+  const projectRoot = { kind: "project" as const, projectId };
   const target = { kind: "terminal_session", id: workspaceId + ":" + tabId, revision, label: "Tests" } as const;
   const requestRoots: Array<CanonicalChatDetailResponse["runs"][number]["executionRoot"]> = [];
   let detail: CanonicalChatDetailResponse = legacy ? previous : {
@@ -293,13 +298,16 @@ it.each([false, true])("keeps the worktree from discovery through the Web Chat t
     if (url.includes(`/api/chats/${chatId}/turns?`) && init?.method === "POST") {
       const input = JSON.parse(String(init.body));
       requestRoots.push(input.executionRoot);
+      if (deletedDefault && input.executionRoot?.kind === "worktree") {
+        return Response.json({ error: { code: "project_unavailable", message: "The Project workspace is unavailable." } }, { status: 503 });
+      }
       const suffix = `web_${requestRoots.length}`;
       const seq = detail.record.chat.messageCount + 1;
       const message = { ...detail.messages[0]!, id: `msg_${suffix}`, seq, turnId: `cturn_${suffix}`, parts: input.parts };
       const turn = { ...detail.turns[0]!, id: message.turnId, inputMessageId: message.id,
         baseMessageSeq: seq - 1, clientRequestId: input.clientRequestId };
       const run = { ...detail.runs[0]!, id: `run_${suffix}`, turnId: turn.id,
-        executionRoot: input.executionRoot ?? { kind: "project", projectId } };
+        executionRoot: input.executionRoot ?? (deletedDefault ? projectRoot : expectedRoot) };
       const record = { ...detail.record, chat: { ...detail.record.chat, revision: detail.record.chat.revision + 1, messageCount: seq } };
       detail = { ...detail, record, messages: [...detail.messages, message], turns: [...detail.turns, turn], runs: [...detail.runs, run] };
       return Response.json({ record, message, turn, run, admission: "accepted" });
@@ -319,6 +327,13 @@ it.each([false, true])("keeps the worktree from discovery through the Web Chat t
   await act(async () => {
     expect(await result.current.submitMessage("List online computers", undefined, { ...selection, permissionMode: "supervised" })).toBe(true);
   });
+  if (deletedDefault) {
+    expect(result.current.chatFileScope).toEqual(projectRoot);
+    expect(result.current.terminalControlWorktreeId).toBeUndefined();
+    expect(requestRoots).toEqual([undefined]);
+    return;
+  }
+
   expect(result.current.chatFileScope).toEqual({ kind: "project", projectId, worktreeId: source.worktreeId });
   expect(result.current.terminalControlWorktreeId).toBe(source.worktreeId);
   await act(async () => {
@@ -326,7 +341,7 @@ it.each([false, true])("keeps the worktree from discovery through the Web Chat t
       ...selection, permissionMode: "full_access", managedTerminalControl: { ...source, chatId, target },
     })).toBe(true);
   });
-  expect(requestRoots).toEqual([expectedRoot, expectedRoot]);
+  expect(requestRoots).toEqual([undefined, expectedRoot]);
   expect(detail.messages.at(-1)?.parts).toContainEqual({ type: "resource_reference", resource: target });
   expect(result.current.sessionId).toBe(chatId);
 });
