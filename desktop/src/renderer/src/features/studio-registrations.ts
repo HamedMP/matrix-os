@@ -26,3 +26,5 @@ void host;
 registerBrainStudio(host);
 registerStoreStudio(host);
 registerTeamStudio(host); // WS-11 Team
+// ── Workstream registrations (one line each, alphabetical by workstream) ──
+import "@matrix-os/ui/growth/studio"; // ws16 growth
