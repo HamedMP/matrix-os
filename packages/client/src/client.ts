@@ -49,8 +49,8 @@ export type MatrixClient = GatewayNamespaces & PlatformNamespaces & {
   readonly connection: ConnectionMonitor;
   readonly flags: ClientFlags;
   readonly computers: ComputersNamespace;
-  /** Access tokens; owner session only. */
-  readonly tokens: TokensNamespace;
+  /** Access tokens (owner session only) and `tokens.activity` on this computer. */
+  readonly tokens: TokensNamespace & GatewayNamespaces["tokens"];
   /** A computer by runtime slot: its namespaces, flags and connection (spec 2773 S1). */
   computer(slot: string): ComputerClient;
   describe(options?: CallOptions): Promise<SystemDescription>;
@@ -86,7 +86,7 @@ export function createMatrixClient(options: MatrixClientOptions): MatrixClient {
     flags,
     computers,
     computer,
-    tokens: createTokensNamespace({ platformUrl: options.platformUrl, auth: options.auth, ...(options.fetch ? { fetch: options.fetch } : {}) }),
+    tokens: Object.assign((namespaces as Record<string, unknown>).tokens ?? {}, createTokensNamespace({ platformUrl: options.platformUrl, auth: options.auth, ...(options.fetch ? { fetch: options.fetch } : {}) })),
     describe,
     call: <N extends GatewayCallName>(name: N, input?: unknown, callOptions?: CallOptions) =>
       callOperation(gateway, name, input, callOptions),

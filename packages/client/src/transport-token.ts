@@ -38,7 +38,11 @@ export function createTokenAuth(options: {
       if (current && current.expiresAt > now()) return current.accessToken;
       throw new MatrixClientError("unavailable");
     }
-    const parsed = ApiTokenExchangeResponseSchema.safeParse(await response.json().catch(() => null));
+    const body: unknown = await response.json().catch((error: unknown) => {
+      if (!(error instanceof SyntaxError)) console.warn("[matrix-client] exchange reply unreadable", error instanceof Error ? error.name : "UnknownError");
+      return null;
+    });
+    const parsed = ApiTokenExchangeResponseSchema.safeParse(body);
     if (!parsed.success) throw new MatrixClientError("unavailable");
     const issuedAt = now();
     const life = Math.max(0, parsed.data.expiresAt - issuedAt);
