@@ -9,6 +9,21 @@ export function planModeSupported(interactionModes: readonly string[] | undefine
   return Boolean(interactionModes?.includes(PLAN_INTERACTION_MODE) && interactionModes.includes(ACT_INTERACTION_MODE));
 }
 
+/**
+ * A plan is waiting for approval when the latest message is the reply of a completed Plan-mode run. Derived from the
+ * run, not from the composer toggle: switching to Plan after an ordinary reply offers nothing, and switching away
+ * after a real plan keeps Approve until the follow-up turn is sent.
+ */
+export function planAwaitingApproval(detail: {
+  messages: ReadonlyArray<{ role: string; runId?: string | null }>;
+  runs: ReadonlyArray<{ id: string; interactionMode: string; status: string }>;
+} | null | undefined): boolean {
+  const last = detail?.messages.at(-1);
+  if (!detail || last?.role !== "assistant" || !last.runId) return false;
+  const run = detail.runs.find((candidate) => candidate.id === last.runId);
+  return run?.interactionMode === PLAN_INTERACTION_MODE && run.status === "completed";
+}
+
 /** The mode a toggle press moves to. */
 export function nextPlanInteractionMode(current: string | undefined): string {
   return current === PLAN_INTERACTION_MODE ? ACT_INTERACTION_MODE : PLAN_INTERACTION_MODE;
