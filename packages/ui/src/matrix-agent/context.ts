@@ -31,3 +31,16 @@ export function normalizeAgentContext(refs: readonly AgentContextRef[] | undefin
 export function contextKey(ref: AgentContextRef): string {
   return `${ref.kind}:${ref.id}`;
 }
+
+/** One line naming the context the agent receives with a message; empty for none. */
+export function formatContextPreamble(refs: readonly AgentContextRef[]): string {
+  if (refs.length === 0) return "";
+  return `Context: ${refs.map((ref) => `${ref.kind} ${ref.label}`).join(" · ")}`;
+}
+
+/** The chips that go with the next message: everything the owner did not remove. */
+export function activeContext(context: readonly AgentContextRef[], dismissed: readonly string[]): AgentContextRef[] {
+  if (dismissed.length === 0) return [...context];
+  const removed = new Set(dismissed);
+  return context.filter((ref) => !removed.has(contextKey(ref)));
+}

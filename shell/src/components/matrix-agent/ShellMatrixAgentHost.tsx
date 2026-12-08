@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect } from "react";
-import { MinimizedRabbit, useMatrixAgentInboxFeed, type AgentInboxTarget, type MatrixAgentView } from "@matrix-os/ui/matrix-agent";
+import { useEffect, useMemo } from "react";
+import { MatrixAgentOverlay, MinimizedRabbit, useMatrixAgentInboxFeed, useMatrixAgentShortcut, type AgentInboxTarget, type MatrixAgentView } from "@matrix-os/ui/matrix-agent";
+import type { ChatState } from "@/hooks/useChatState";
+import { createShellMatrixAgentPort, overlayTranscript } from "./shell-matrix-agent-port";
 import { getGatewayUrl } from "@/lib/gateway";
 import { SHELL_Z_INDEX } from "@/lib/shell-layering";
 import { openTerminalSession } from "@/lib/terminal-session-open";
@@ -26,15 +28,31 @@ function openTarget(target: AgentInboxTarget | undefined): void {
  * Mounted once per Web shell: feeds the one agent store that the top-bar rabbit,
  * the minimized rabbit and the overlay all read, and renders the minimized rabbit.
  */
-export function ShellMatrixAgentHost({ view }: { view: MatrixAgentView }) {
-  const enabled = useShellMatrixAgentEnabled();
-  return enabled ? <EnabledHost view={view} /> : null;
+interface HostProps {
+  view: MatrixAgentView;
+  chat?: ChatState;
+  /** Opens or focuses the Chat window (`__chat__`). */
+  openChat: () => void;
+  /** Opens Settings on Agents & providers for "Matrix AI · Change". */
+  openModelSettings: () => void;
 }
 
-function EnabledHost({ view }: { view: MatrixAgentView }) {
+export function ShellMatrixAgentHost(props: HostProps) {
+  const enabled = useShellMatrixAgentEnabled();
+  return enabled ? <EnabledHost {...props} /> : null;
+}
+
+function EnabledHost({ view, chat, openChat, openModelSettings }: HostProps) {
   const terminalTabs = useTerminalAgentEvents((state) => state.tabs);
   const retain = useTerminalAgentEvents((state) => state.retain);
   useEffect(() => retain(), [retain]);
   useMatrixAgentInboxFeed({ load: loadSummary, terminalTabs });
-  return <MinimizedRabbit view={view} zIndex={SHELL_Z_INDEX.matrixAgent} onOpenTarget={openTarget} />;
+  useMatrixAgentShortcut();
+  const port = useMemo(() => (chat ? createShellMatrixAgentPort(chat, openChat) : null), [chat, openChat]);
+  const messages = chat?.messages;
+  const transcript = useMemo(() => overlayTranscript(messages ?? []), [messages]);
+  return <>
+    <MinimizedRabbit view={view} zIndex={SHELL_Z_INDEX.matrixAgent} onOpenTarget={openTarget} />
+    {port ? <MatrixAgentOverlay port={port} zIndex={SHELL_Z_INDEX.matrixAgent} transcript={transcript} working={chat?.busy ?? false} onChangeModel={openModelSettings} /> : null}
+  </>;
 }

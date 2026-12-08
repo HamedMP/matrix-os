@@ -855,6 +855,8 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
     mcpSettingsOpen: settingsOpen,
   }), [openAppOrFocus, openWebSettings, settingsOpen]);
   const openGettingStartedWork = useGettingStartedDestination(chat, openAppOrFocus);
+  const openMatrixChat = useCallback(() => openAppOrFocus("__chat__", "Chat"), [openAppOrFocus]);
+  const openMatrixModelSettings = useCallback(() => openWebSettings("agents-providers"), [openWebSettings]);
 
   const canvasToolbarChild = desktopMode === "canvas" ? (
     <CanvasToolbar
@@ -1398,7 +1400,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
       <ShellGetStartedGate>
         <DesktopOnboardingWidget accountId={cacheScope?.userId ?? null} chat={chat} openApp={openAppOrFocus} onOpenSettings={openWebSettings} />
       </ShellGetStartedGate>
-      <ShellMatrixAgentHost view={desktopMode === "canvas" ? "canvas" : "desktop"} />
+      <ShellMatrixAgentHost view={desktopMode === "canvas" ? "canvas" : "desktop"} chat={chat} openChat={openMatrixChat} openModelSettings={openMatrixModelSettings} />
       <Settings
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
