@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { Ws5ChatClient } from "./ws5-chat-client.js";
 import type { SideChatClient } from "./SideChatPanel.js";
 
@@ -38,10 +38,11 @@ export function useBtwSideChat(client: Pick<Ws5ChatClient, "sideChat"> | null, c
       setRevision((value) => value + 1);
     }
   }, [chatId, client]);
-  const panelClient: SideChatClient | null = client ? {
+  // Stable across renders: the panel treats a new client as a new session and would drop a pending answer.
+  const panelClient = useMemo<SideChatClient | null>(() => client ? {
     getSideChat: (id) => client.sideChat.get(id),
     createSideChat: (id) => client.sideChat.create(id),
     askSideChat: (id, input) => client.sideChat.ask(id, input),
-  } : null;
+  } : null, [client]);
   return { open, asking, error, revision, ask, close: () => setOpen(false), panelClient };
 }

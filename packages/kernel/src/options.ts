@@ -282,7 +282,11 @@ export async function kernelOptions(config: KernelConfig) {
   const customAgents = loadCustomAgents(`${homePath}/agents/custom`, homePath);
   const customAgentMcpAllowlists = loadCustomAgentMcpAllowlists(`${homePath}/agents/custom`);
   const agents = { ...coreAgents, ...customAgents };
-  const systemPrompt = buildSystemPrompt(homePath, db);
+  const portMemories = config.memoryPort ? await config.memoryPort.list(20).catch((error: unknown) => {
+    console.warn("[kernel] Memories unavailable for the prompt:", error instanceof Error ? error.name : "UnknownError");
+    return [];
+  }) : undefined;
+  const systemPrompt = buildSystemPrompt(homePath, db, portMemories);
   console.log("[kernel] System prompt length:", systemPrompt.length, "chars");
   console.log("[kernel] Contains app_data?", systemPrompt.includes("mcp__matrix-os-ipc__app_data"));
   const protectedFilesHook = createProtectedFilesHook(homePath);

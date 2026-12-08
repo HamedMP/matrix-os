@@ -74,3 +74,22 @@ it("sends nothing when the page closes during the hold", async () => {
   await act(async () => { vi.advanceTimersByTime(ARCHIVE_DELETE_HOLD_MS * 2); });
   expect(api.delete).not.toHaveBeenCalled();
 });
+
+// Fault: a held delete that comes due while another archive action runs is dropped without a word.
+it("sends a held delete after a running restore finishes instead of dropping it", async () => {
+  const other = { ...archived, chat: { ...archived.chat, id: "chat_archive_b", title: "Other design" } };
+  let finishRestore!: () => void;
+  const api = { ...client(), list: vi.fn(async () => ({ items: [archived, other] })), search: vi.fn(async () => ({ items: [archived, other] })),
+    updateLifecycle: vi.fn(() => new Promise((resolve) => { finishRestore = () => resolve({ ...other, chat: { ...other.chat, revision: 4, lifecycle: "active" } }); })) };
+  render(<ArchivedChatsPage client={api as unknown as ChatArchiveClient} projects={projects} studio={{}}/>);
+  fireEvent.click(await screen.findByRole("button", { name: "Delete Archived design" }));
+  vi.useFakeTimers();
+  fireEvent.click(screen.getByRole("button", { name: "Delete forever" }));
+  fireEvent.click(screen.getByRole("button", { name: "Restore Other design" }));
+  await act(async () => { vi.advanceTimersByTime(ARCHIVE_DELETE_HOLD_MS + 100); });
+  expect(api.delete).not.toHaveBeenCalled();
+  await act(async () => { finishRestore(); await Promise.resolve(); await Promise.resolve(); });
+  await act(async () => { vi.advanceTimersByTime(600); });
+  vi.useRealTimers();
+  await waitFor(() => expect(api.delete).toHaveBeenCalledTimes(1));
+});

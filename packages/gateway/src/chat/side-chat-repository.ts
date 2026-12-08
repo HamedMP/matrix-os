@@ -55,7 +55,14 @@ export class SideChatRepository {
         created_at: new Date(), updated_at: new Date(),
       }).onConflict(oc => oc.column("chat_id").doNothing()).execute();
       if (options.forkedFromMessageId !== undefined) {
-        await sql`UPDATE chat_side_threads SET forked_from_seq=${forkedFromSeq}, updated_at=now() WHERE chat_id=${chatId}`.execute(tx);
+        // A new fork point starts the side conversation over: earlier answers came from a different context.
+        // Refused while an answer is in flight, so a late answer from the old context cannot land after the reset.
+        const moved = await sql<{ id: string; busy: boolean }>`UPDATE chat_side_threads SET forked_from_seq=${forkedFromSeq}, updated_at=now()
+          WHERE chat_id=${chatId} AND forked_from_seq IS DISTINCT FROM ${forkedFromSeq}
+          RETURNING id, (busy_until IS NOT NULL AND busy_until > now()) AS busy`.execute(tx);
+        const thread = moved.rows[0];
+        if (thread?.busy) throw new SideChatBusyError();
+        if (thread) await sql`DELETE FROM chat_side_messages WHERE thread_id=${thread.id}`.execute(tx);
       }
     });
     return this.read(owner, chatId);

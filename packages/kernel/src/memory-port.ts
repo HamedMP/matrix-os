@@ -8,9 +8,10 @@ export interface KernelMemoryItem { id: string; content: string; kind: string; p
 export interface KernelMemoryPort {
   /** Applies Pause, suppression and the host switch; the text says what happened, never echoing secrets. */
   remember(content: string, kind: KernelMemoryKind): Promise<{ stored: boolean; text: string }>;
-  recall(query: string, limit: number): Promise<KernelMemoryItem[]>;
+  /** `kind` filters before the limit, so a category request returns only that kind. */
+  recall(query: string, limit: number, kind?: KernelMemoryKind): Promise<KernelMemoryItem[]>;
   forget(id: string): Promise<boolean>;
-  list(limit: number): Promise<KernelMemoryItem[]>;
+  list(limit: number, kind?: KernelMemoryKind): Promise<KernelMemoryItem[]>;
 }
 
 /** Legacy kernel categories map onto Matrix memory kinds. */

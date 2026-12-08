@@ -55,7 +55,8 @@ it("asks on the side without touching the main chat, and forks at a turn", async
   expect(generate).toHaveBeenCalledTimes(1);
   const snapshot = await client.sideChat.get("chat_btw");
   expect(snapshot.forkedFrom).toEqual({ seq: 2, turn: 1 });
-  expect(snapshot.messages.map((m) => m.content)).toEqual(["is the retry safe?", "On the side: yes"]);
+  // Forking at a turn starts the side conversation over: the earlier answer came from the whole chat.
+  expect(snapshot.messages).toEqual([]);
 });
 
 it("renders the sheet header and the side thread", async () => {
