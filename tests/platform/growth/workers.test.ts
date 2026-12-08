@@ -9,7 +9,11 @@ import { joinWaitlist } from '../../../packages/platform/src/growth/waitlist-rep
 import { destroyTestPlatformDb, growthDb, REGION } from './growth-test-db.js';
 
 const T0 = new Date('2026-12-08T09:00:00.000Z');
-const env = { MATRIX_FLAGS: 'studio_v2, studio_v2_growth', PLATFORM_SECRET: 's'.repeat(32) };
+const env = {
+  MATRIX_FLAGS: 'studio_v2, studio_v2_growth',
+  MATRIX_FREE_TIER_MAX_RUNTIMES: '5',
+  PLATFORM_SECRET: 's'.repeat(32),
+};
 const join = (db: PlatformDB, clerkUserId: string) => joinWaitlist(db, {
   regionId: REGION.id, clerkUserId, emailHmac: 'c'.repeat(64), useCase: 'coding', now: T0,
 });
