@@ -6,6 +6,6 @@
  * refreshing the fingerprint at their generation would fail closed on startup.
  * Dependent branches must rebase and allocate a new generation after landing. */
 export const PLATFORM_SCHEMA_REVISION = {
-  generation: 63,
+  generation: 64,
   fingerprint: "b0f3af55a6fc3a9d86adbf231b8bb9301b70f0dd839d44905fe1588fb79c346e",
 } as const;
