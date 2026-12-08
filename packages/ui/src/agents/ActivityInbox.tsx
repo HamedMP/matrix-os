@@ -1,4 +1,4 @@
-import { useMemo, useState, type CSSProperties } from "react";
+import { useMemo, useState } from "react";
 import { inboxFilterOf, type InboxFilter } from "@matrix-os/contracts/agents-orchestration";
 import { inboxRows, summarizeInbox } from "./inbox-model.js";
 import type { AgentsInboxStore } from "./inbox-store.js";
@@ -10,13 +10,12 @@ import { useAgentsInbox, useNow } from "./use-agents-inbox.js";
 const FILTERS: ReadonlyArray<{ id: InboxFilter; label: string }> = [
   { id: "all", label: "All" }, { id: "agents", label: "Agents" }, { id: "rabbits", label: "Rabbits" }, { id: "computers", label: "Computers" },
 ];
-const muted: CSSProperties = { color: "var(--text-tertiary, var(--muted-foreground))" };
-const border: CSSProperties = { borderColor: "var(--border-subtle, var(--border))" };
+import { muted, border } from "./agent-styles.js";
 
 export function UndoBar({ pending, notice, onUndo }: { pending: { label: string } | null; notice: string | null; onUndo(): void }) {
   if (!pending && !notice) return null;
   return <div role="status" aria-live="polite" className="pointer-events-auto absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-lg border px-3 py-2 text-xs shadow-sm"
-    style={{ ...border, background: "var(--bg-surface, var(--card))" }}>
+    style={{ ...border, background: "var(--studio-surface-base, var(--bg-surface, var(--card)))" }}>
     <span>{pending ? pending.label : notice}</span>
     {pending ? <button type="button" className="font-semibold underline" onClick={onUndo}>Undo</button> : null}
   </div>;
@@ -55,7 +54,7 @@ export function ActivityInbox({ store, onOpen, device, singleComputer = true }: 
     <div className="flex items-center gap-4 border-b px-4" style={border} role="tablist" aria-label="Filter">
       {FILTERS.map((entry) => <button key={entry.id} type="button" role="tab" aria-selected={filter === entry.id}
         onClick={() => setFilter(entry.id)} className="border-b-2 py-2 text-xs font-medium"
-        style={{ borderColor: filter === entry.id ? "var(--text-primary, var(--foreground))" : "transparent", ...(filter === entry.id ? {} : muted) }}>
+        style={{ borderColor: filter === entry.id ? "var(--studio-text-primary, var(--text-primary, var(--foreground)))" : "transparent", ...(filter === entry.id ? {} : muted) }}>
         {entry.label} · {counts[entry.id]}
       </button>)}
       <button type="button" className="ml-auto py-2 text-xs font-medium" disabled={rows.every((row) => row.item.readAt)}

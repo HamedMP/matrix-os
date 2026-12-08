@@ -1,14 +1,13 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useState } from "react";
 import { Check, CircleDashed, CircleX, ExternalLink, FlaskConical, LoaderCircle, MinusCircle } from "lucide-react";
 import type { CiCheck, ProjectCi, ProjectTestFailure, ProjectTestRun, ProjectTestsState } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentsClient } from "./agents-client.js";
 import { checkDetail, ciUnavailableText, durationText, failureTitle, filePath, localHeader } from "./tests-ci-model.js";
+import { muted, border } from "./agent-styles.js";
 
-const muted: CSSProperties = { color: "var(--text-tertiary, var(--muted-foreground))" };
-const border: CSSProperties = { borderColor: "var(--border-subtle, var(--border))" };
-const red = "#DC2626";
-const green = "#16A34A";
-const amber = "#D97706";
+const red = "var(--studio-tint-text-failed, #DC2626)";
+const green = "var(--studio-tint-text-done, #16A34A)";
+const amber = "var(--studio-tint-text-working, #D97706)";
 const POLL_MS = 2_000;
 const CI_POLL_MS = 30_000;
 

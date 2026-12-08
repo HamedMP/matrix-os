@@ -1,10 +1,8 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useState } from "react";
 import type { WaitEdge } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentsClient } from "./agents-client.js";
 import { findWaitCycle } from "./deadlock-model.js";
-
-const muted: CSSProperties = { color: "var(--text-tertiary, var(--muted-foreground))" };
-const border: CSSProperties = { borderColor: "var(--border-subtle, var(--border))" };
+import { muted, border } from "./agent-styles.js";
 
 /**
  * 80.8 Deadlock: who waits for whom, and "Break the cycle": let one agent run
@@ -38,8 +36,8 @@ export function DeadlockCard({ client, onDone }: { client: AgentsClient; onDone?
   if (error) return <p role="alert" className="text-xs">{error}</p>;
   if (cycle === undefined) return <p className="text-xs" style={muted}>Reading the wait graph…</p>;
   if (cycle === null) return <p role="status" className="text-xs" data-testid="deadlock-cleared">The cycle is broken: nobody is waiting on each other now.</p>;
-  return <section aria-label="Deadlock" data-testid="deadlock-card" className="flex flex-col gap-2 rounded-lg border p-3 text-xs" style={{ ...border, background: "rgba(220, 38, 38, 0.06)" }}>
-    <p className="font-medium" style={{ color: "#B91C1C" }}>Deadlock: {cycle.length} agents are waiting on each other</p>
+  return <section aria-label="Deadlock" data-testid="deadlock-card" className="flex flex-col gap-2 rounded-lg border p-3 text-xs" style={{ ...border, background: "var(--studio-tint-failed, rgba(220, 38, 38, 0.06))" }}>
+    <p className="font-medium" style={{ color: "var(--studio-tint-text-failed, #B91C1C)" }}>Deadlock: {cycle.length} agents are waiting on each other</p>
     <ol className="flex flex-col gap-1">
       {cycle.map((edge) => <li key={edge.id}><span className="font-medium">{edge.waiter.name}</span> <span style={muted}>waits for</span> <span className="font-medium">{edge.target.name}</span></li>)}
     </ol>
@@ -47,7 +45,7 @@ export function DeadlockCard({ client, onDone }: { client: AgentsClient; onDone?
     <ul className="flex flex-col gap-1.5">
       {cycle.map((edge) => <li key={`release-${edge.id}`} className="flex items-center gap-2">
         <span className="flex-1">Let {edge.waiter.name} run without {edge.target.name}</span>
-        <button type="button" className="rounded-md px-2 py-0.5 font-medium" style={{ background: "var(--text-primary, var(--foreground))", color: "var(--bg-surface, var(--background))" }}
+        <button type="button" className="rounded-md px-2 py-0.5 font-medium" style={{ background: "var(--studio-action-primary, var(--text-primary, var(--foreground)))", color: "var(--studio-action-primary-fg, var(--bg-surface, var(--background)))" }}
           onClick={() => { void act(() => client.waitGraph.release(edge.id)); }}>Unblock</button>
       </li>)}
       {cycle.filter((edge) => edge.waiter.kind === "node").map((edge) => <li key={`stop-${edge.id}`} className="flex items-center gap-2">

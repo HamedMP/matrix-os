@@ -1,11 +1,8 @@
-import { useMemo, useState, type CSSProperties } from "react";
+import { useMemo, useState } from "react";
 import type { AgentNode } from "@matrix-os/contracts/agents-orchestration";
 import { formatAge } from "./inbox-model.js";
 import { nodeAttention, treeRows } from "./nodes-model.js";
-
-const muted: CSSProperties = { color: "var(--text-tertiary, var(--muted-foreground))" };
-const border: CSSProperties = { borderColor: "var(--border-subtle, var(--border))" };
-const DOT: Record<ReturnType<typeof nodeAttention>, string> = { needs_you: "#EA580C", working: "#2563EB", failed: "#DC2626", done: "#16A34A", idle: "#9CA3AF" };
+import { muted, border, attentionDot } from "./agent-styles.js";
 
 /**
  * 80.7 Space tree: parent → child across tabs, splits and computers, live status;
@@ -21,8 +18,8 @@ export function SpaceTree({ nodes, computerName, now, onOpen }: { nodes: readonl
     <ul role="tree" aria-label="Space tree" className="flex flex-col text-xs">
       {rows.map(({ node, depth }) => <li key={node.id} role="treeitem" aria-selected={node.id === selected?.id} aria-level={depth + 1}>
         <button type="button" className="flex w-full items-center gap-1.5 rounded px-1 py-0.5 text-left" onClick={() => setSelectedId(node.id)} onDoubleClick={() => onOpen(node)}
-          style={{ paddingLeft: 4 + depth * 16, background: node.id === selected?.id ? "var(--bg-sunken, var(--muted))" : "transparent" }}>
-          <span aria-hidden="true" className="size-2 rounded-full" style={{ background: DOT[nodeAttention(node)] }} />
+          style={{ paddingLeft: 4 + depth * 16, background: node.id === selected?.id ? "var(--studio-surface-sunken, var(--bg-sunken, var(--muted)))" : "transparent" }}>
+          <span aria-hidden="true" className="size-2 rounded-full" style={{ background: attentionDot[nodeAttention(node)] }} />
           <span className="font-medium">{node.name}</span>
           <span style={muted}>{node.harness ?? "shell"} · {formatAge(node.lastProgressAt, now)}</span>
         </button>

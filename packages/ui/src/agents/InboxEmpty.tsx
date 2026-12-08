@@ -1,8 +1,7 @@
 import { CheckCheck } from "lucide-react";
 import type { InboxSummary } from "./inbox-model.js";
 import { inboxErrorCopy } from "./inbox-model.js";
-
-const muted = { color: "var(--studio-text-muted, var(--muted-foreground))" };
+import { border, muted } from "./agent-styles.js";
 
 /**
  * INB-5 empty and partial states (3c.4, L6.1). "All caught up" only when every
@@ -18,7 +17,7 @@ export function InboxEmpty({ summary, onRetry }: { summary: InboxSummary; onRetr
   if (summary.kind === "error") {
     return <div role="alert" className="flex flex-col items-center gap-2 p-10 text-center">
       <p className="text-sm font-medium">{inboxErrorCopy(summary.code)}</p>
-      <button type="button" className="rounded-md border px-3 py-1 text-xs" style={{ borderColor: "var(--border-subtle, var(--border))" }} onClick={onRetry}>Retry</button>
+      <button type="button" className="rounded-md border px-3 py-1 text-xs" style={border} onClick={onRetry}>Retry</button>
     </div>;
   }
   if (summary.kind === "partial") {
@@ -26,7 +25,7 @@ export function InboxEmpty({ summary, onRetry }: { summary: InboxSummary; onRetr
     return <div role="status" className="flex flex-col items-center gap-2 p-10 text-center" data-testid="agents-inbox-partial">
       <p className="text-sm font-medium">Caught up on {summary.answered} of {summary.total} computers</p>
       <p className="text-xs" style={muted}>{names} {summary.unreachable.length === 1 ? "is" : "are"} unreachable</p>
-      <button type="button" className="rounded-md border px-3 py-1 text-xs" style={{ borderColor: "var(--border-subtle, var(--border))" }} onClick={onRetry}>Retry</button>
+      <button type="button" className="rounded-md border px-3 py-1 text-xs" style={border} onClick={onRetry}>Retry</button>
     </div>;
   }
   return <div role="status" className="flex flex-col items-center gap-2 p-10 text-center" data-testid="agents-inbox-caught-up">

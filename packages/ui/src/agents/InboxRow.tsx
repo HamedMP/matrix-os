@@ -1,9 +1,8 @@
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { inboxPill, type InboxActionType } from "@matrix-os/contracts/agents-orchestration";
 import { formatAge, type InboxRowModel } from "./inbox-model.js";
 import { DOT, PILL_LABEL, PILL_STYLE, rowSubtitle } from "./inbox-presentation.js";
-
-const muted: CSSProperties = { color: "var(--studio-text-muted, var(--muted-foreground))" };
+import { border, muted } from "./agent-styles.js";
 
 /** Compact row for the grouped list (3c.3): dot, name · harness, last line, age. Text from agents renders as text only. */
 export function InboxRow({ row, now, selected, onSelect }: { row: InboxRowModel; now: number; selected: boolean; onSelect(): void }) {
@@ -29,21 +28,21 @@ export function InboxCard({ row, now, onAction, approval }: { row: InboxRowModel
   const { item } = row;
   const pill = inboxPill(item.kind);
   return <article data-testid="agents-inbox-card" data-item-id={item.id} className="flex flex-col gap-1.5 border-b px-4 py-3"
-    style={{ borderColor: "var(--border-subtle, var(--border))" }}>
+    style={border}>
     <div className="flex items-center gap-2 text-xs" style={muted}>
       <span className="min-w-0 flex-1 truncate">{rowSubtitle(item, row.computerName)}</span>
       <span>{formatAge(item.updatedAt, now)}</span>
       <span className="rounded px-1.5 py-0.5 text-[11px] font-medium" style={PILL_STYLE[pill]}>{PILL_LABEL[pill]}</span>
     </div>
     <h3 className="truncate text-sm font-semibold">{item.title}</h3>
-    {item.preview ? <p className="line-clamp-2 text-xs" style={{ color: "var(--text-secondary, var(--muted-foreground))" }}>{item.preview}</p> : null}
+    {item.preview ? <p className="line-clamp-2 text-xs" style={{ color: "var(--studio-text-muted, var(--text-secondary, var(--muted-foreground)))" }}>{item.preview}</p> : null}
     {approval ?? null}
     {(approval ? item.actions.filter((action) => action.type !== "approve" && action.type !== "deny") : item.actions).length > 0 ? <div className="mt-1 flex flex-wrap gap-1.5">
       {(approval ? item.actions.filter((action) => action.type !== "approve" && action.type !== "deny") : item.actions).map((action, index) => <button key={`${action.type}:${action.label}`} type="button" onClick={() => onAction(action.type)}
         className="rounded-md border px-2.5 py-1 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-current"
         style={index === 0
-          ? { background: "var(--text-primary, var(--foreground))", color: "var(--bg-surface, var(--background))", borderColor: "transparent" }
-          : { borderColor: "var(--border-subtle, var(--border))" }}>{action.label}</button>)}
+          ? { background: "var(--studio-action-primary, var(--text-primary, var(--foreground)))", color: "var(--studio-action-primary-fg, var(--bg-surface, var(--background)))", borderColor: "transparent" }
+          : border}>{action.label}</button>)}
     </div> : null}
   </article>;
 }

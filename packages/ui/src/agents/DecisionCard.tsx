@@ -1,10 +1,8 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useState } from "react";
 import type { DecisionGate } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentsClient } from "./agents-client.js";
 import { randomRequestId } from "./request-id.js";
-
-const muted: CSSProperties = { color: "var(--text-tertiary, var(--muted-foreground))" };
-const border: CSSProperties = { borderColor: "var(--border-subtle, var(--border))" };
+import { muted, border } from "./agent-styles.js";
 
 function DecisionState({ gate }: { gate: DecisionGate }) {
   if (gate.state === "expired") return <p role="status" style={muted}>Expired: nobody picked in time</p>;

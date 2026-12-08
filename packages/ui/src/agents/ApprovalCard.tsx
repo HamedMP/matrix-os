@@ -1,11 +1,10 @@
-import { useEffect, useEffectEvent, useState, type CSSProperties } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { digestPrefix, type AgentApproval, type ApprovalDecision } from "@matrix-os/contracts/agents-orchestration";
 import { AgentsClientError, type AgentsClient } from "./agents-client.js";
 import { PILL_STYLE } from "./inbox-presentation.js";
 import { randomRequestId } from "./request-id.js";
+import { muted, border } from "./agent-styles.js";
 
-const muted: CSSProperties = { color: "var(--studio-text-muted, var(--muted-foreground))" };
-const border: CSSProperties = { borderColor: "var(--studio-border-default, var(--border))" };
 /** Hitstop: a short settle before the transition on approve (quality bar §8), skipped under reduced motion. */
 export const APPROVE_SETTLE_MS = 70;
 

@@ -1,10 +1,8 @@
-import { useState, type CSSProperties } from "react";
+import { useState } from "react";
 import type { AgentsClient } from "./agents-client.js";
 import { broadcastProblems, broadcastSummary, groupTargets, resendable, type BroadcastResult, type BroadcastTarget } from "./broadcast-model.js";
 import { randomRequestId } from "./request-id.js";
-
-const muted: CSSProperties = { color: "var(--text-tertiary, var(--muted-foreground))" };
-const border: CSSProperties = { borderColor: "var(--border-subtle, var(--border))" };
+import { muted, border } from "./agent-styles.js";
 
 function Outcome({ results, sending, onSendAgain }: { results: BroadcastResult[]; sending: boolean; onSendAgain(): void }) {
   const problems = broadcastProblems(results);
@@ -71,7 +69,7 @@ export function BroadcastComposer({ targets, clientFor, onClose }: {
       <textarea aria-label="Note to the selected agents" value={text} maxLength={2000} rows={3} onChange={(event) => setText(event.target.value)}
         className="rounded-md border p-2" style={border} placeholder="Each agent gets this in its own terminal, marked as from you" />
       <button type="button" disabled={sending || count === 0 || !text.trim()} className="self-start rounded-md px-2.5 py-1 font-medium disabled:opacity-50"
-        style={{ background: "var(--text-primary, var(--foreground))", color: "var(--bg-surface, var(--background))" }} onClick={send}>
+        style={{ background: "var(--studio-action-primary, var(--text-primary, var(--foreground)))", color: "var(--studio-action-primary-fg, var(--bg-surface, var(--background)))" }} onClick={send}>
         Send to {count} agent{count === 1 ? "" : "s"}
       </button>
     </>}

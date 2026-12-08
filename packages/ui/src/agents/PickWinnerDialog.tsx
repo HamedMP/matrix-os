@@ -1,11 +1,10 @@
-import { useState, type CSSProperties } from "react";
+import { useState } from "react";
 import type { Race } from "@matrix-os/contracts/agents-orchestration";
 import { StudioDialog } from "../studio/shell/StudioDialog.js";
 import { AgentsClientError, type AgentsClient } from "./agents-client.js";
 import { formatMetric, pickable } from "./race-metrics.js";
+import { muted, border } from "./agent-styles.js";
 
-const muted: CSSProperties = { color: "var(--text-tertiary, var(--muted-foreground))" };
-const border: CSSProperties = { borderColor: "var(--border-subtle, var(--border))" };
 const HARNESS_LABEL: Record<string, string> = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode", pi: "Pi", agy: "Antigravity", hermes: "Hermes" };
 
 /**
@@ -47,7 +46,7 @@ export function PickWinnerDialog({ open, onClose, client, race, onPicked }: {
     footer={<div className="flex w-full justify-end gap-2 text-xs">
       <button type="button" className="rounded-md px-2.5 py-1" onClick={onClose}>Cancel</button>
       <button type="button" data-testid="pick-confirm" disabled={!chosen || busy || (!testsRan && !confirmNoTests)} className="rounded-md px-2.5 py-1 font-medium disabled:opacity-50"
-        style={{ background: "var(--text-primary, var(--foreground))", color: "var(--bg-surface, var(--background))" }} onClick={() => { void pick(); }}>Keep this branch</button>
+        style={{ background: "var(--studio-action-primary, var(--text-primary, var(--foreground)))", color: "var(--studio-action-primary-fg, var(--bg-surface, var(--background)))" }} onClick={() => { void pick(); }}>Keep this branch</button>
     </div>}>
     {candidates.length === 0 ? <p className="text-xs" style={muted}>No racer has finished yet.</p> : <fieldset className="flex flex-col gap-1.5 text-xs" aria-label="Racers">
       {candidates.map((entry) => <label key={entry.id} className="flex items-center gap-2 rounded-md border p-2" style={border}>
@@ -61,6 +60,6 @@ export function PickWinnerDialog({ open, onClose, client, race, onPicked }: {
       <input type="checkbox" checked={confirmNoTests} onChange={(event) => setConfirmNoTests(event.target.checked)} />
       No tests ran on this branch; keep it anyway
     </label> : null}
-    {error ? <p role="alert" className="mt-2 text-xs" style={{ color: "#B91C1C" }}>{error}</p> : null}
+    {error ? <p role="alert" className="mt-2 text-xs" style={{ color: "var(--studio-tint-text-failed, #B91C1C)" }}>{error}</p> : null}
   </StudioDialog>;
 }
