@@ -681,3 +681,133 @@ export function elsewhereMessage(view: Extract<DecisionView, { phase: "elsewhere
   const where = view.via ? `on ${view.via}` : "elsewhere";
   return view.option ? `Already answered ${where} · ${optionLabel(view.option)}` : `Already answered ${where}`;
 }
+
+// ---------------------------------------------------------------------------
+// Studio v2 mobile flags and the terminal list, shared by both mobile shells.
+// ---------------------------------------------------------------------------
+
+/** swarm-stub: WS-2 parseMatrixFlagsEnv. A flag is on only when it and its parents are on. */
+const MOBILE_FLAG_PARENTS: Record<string, string | null> = {
+  studio_v2: null,
+  studio_v2_mobile: "studio_v2",
+  ws17_push_actions: "studio_v2_mobile",
+  ws17_live_activities: "studio_v2_mobile",
+  ws17_widgets: "studio_v2_mobile",
+  ws17_watch: "studio_v2_mobile",
+};
+export const MOBILE_FLAG_NAMES = Object.keys(MOBILE_FLAG_PARENTS);
+
+/** `MATRIX_FLAGS` syntax: a comma list, `all`, and `-name` to force one off. Unknown names are dropped. */
+export function parseMobileFlagOverrides(raw: string | undefined): Record<string, boolean> {
+  const values: Record<string, boolean> = {};
+  for (const part of (raw ?? "").slice(0, 4096).split(",")) {
+    const item = part.trim();
+    if (!item) continue;
+    const off = item.startsWith("-");
+    const name = off ? item.slice(1) : item;
+    if (name === "all") for (const flag of MOBILE_FLAG_NAMES) values[flag] = !off;
+    else if (Object.hasOwn(MOBILE_FLAG_PARENTS, name)) values[name] = !off;
+  }
+  return values;
+}
+
+export function mobileFlagEnabled(flag: string, values: Readonly<Record<string, boolean | undefined>>): boolean {
+  let current: string | null = flag;
+  let guard = 0;
+  while (current !== null && guard < 8) {
+    if (values[current] !== true) return false;
+    current = MOBILE_FLAG_PARENTS[current] ?? null;
+    guard += 1;
+  }
+  return current === null;
+}
+
+const TerminalTabWireSchema = z.object({
+  id: z.string().min(1).max(128),
+  name: z.string().min(1).max(512),
+  status: z.string().max(32),
+  revision: z.number().int().min(0),
+  agent: z.object({ providerId: z.string().max(80) }).optional(),
+});
+const TerminalWorkspaceWireSchema = z.object({
+  id: z.string().min(1).max(128),
+  projectId: z.string().min(1).max(160).optional(),
+  tabs: z.array(z.unknown()).max(10_000),
+});
+const TerminalWorkspacesWireSchema = z.object({ workspaces: z.array(z.unknown()).max(1_000) });
+
+/**
+ * `GET /api/terminal/workspaces` → Studio rows. Read leniently (a newer
+ * computer may add fields); a malformed entry is skipped, never fatal.
+ */
+export function studioSessionsFromWorkspaces(computerId: string, body: unknown): StudioSession[] {
+  const parsed = TerminalWorkspacesWireSchema.safeParse(body);
+  if (!parsed.success) return [];
+  const sessions: StudioSession[] = [];
+  for (const rawWorkspace of parsed.data.workspaces) {
+    const workspace = TerminalWorkspaceWireSchema.safeParse(rawWorkspace);
+    if (!workspace.success) continue;
+    for (const rawTab of workspace.data.tabs) {
+      const tab = TerminalTabWireSchema.safeParse(rawTab);
+      if (!tab.success) continue;
+      const status = tab.data.status === "exited" ? "exited" : tab.data.status === "failed" || tab.data.status === "unavailable" ? "degraded" : "active";
+      const visual = tab.data.status === "idle" || status === "exited" ? "idle" : status === "degraded" ? "waiting" : "running";
+      sessions.push({
+        id: `${workspace.data.id}:${tab.data.id}`,
+        computerId,
+        kind: "terminal",
+        name: tab.data.name.slice(0, 120),
+        agent: tab.data.agent?.providerId,
+        project: workspace.data.projectId,
+        status: sessionStatusFromTerminal({ status, visualStatus: visual }),
+        revision: tab.data.revision,
+      });
+    }
+  }
+  return sessions;
+}
+
+// ---------------------------------------------------------------------------
+// Push permission at the value moment (MB-A7, M1.12-M1.13; Web Push 83.10).
+// ---------------------------------------------------------------------------
+
+export const NATIVE_PROMPT_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
+export const WEB_PROMPT_COOLDOWN_MS = 14 * 24 * 60 * 60 * 1000;
+
+export type PushPermission = "granted" | "denied" | "undetermined" | "unsupported";
+
+export interface PushPromptFacts {
+  surface: "native" | "web";
+  permission: PushPermission;
+  /** growth.getFirstRun reports `agent_started` (WS-16). */
+  agentStarted: boolean;
+  /** Something needs the user right now. */
+  needsYouNow: boolean;
+  /** When "Not now" was last chosen; null if never. */
+  lastDismissedAt: number | null;
+}
+
+/**
+ * Never at launch: the pre-prompt shows after the first agent ran. After
+ * "Not now" it asks again only when something needs the user, at most once
+ * per 7 days (native) or 14 days (web). A decided permission never prompts.
+ */
+export function shouldShowPushPrePrompt(facts: PushPromptFacts, now: number): boolean {
+  if (facts.permission !== "undetermined" || !facts.agentStarted) return false;
+  if (facts.lastDismissedAt === null) return true;
+  const cooldown = facts.surface === "web" ? WEB_PROMPT_COOLDOWN_MS : NATIVE_PROMPT_COOLDOWN_MS;
+  return facts.needsYouNow && now - facts.lastDismissedAt >= cooldown;
+}
+
+/** The Inbox and Settings row for a phone or browser that blocked notifications (honest state, not a dead toggle). */
+export function pushBlockedRow(permission: PushPermission, surface: "native" | "web"): { title: string; detail: string } | null {
+  if (permission === "denied") {
+    return surface === "web"
+      ? { title: "This browser blocks notifications", detail: "Allow notifications for app.matrix-os.com in the browser's site settings. Needs-you still reaches your Matrix inbox." }
+      : { title: "Turn on notifications", detail: "Notifications are off for Matrix in Settings. Needs-you still shows here in the Inbox." };
+  }
+  if (permission === "unsupported") {
+    return { title: "This browser can't show notifications", detail: "Add Matrix to your Home Screen, or use the app. Needs-you still reaches your Matrix inbox." };
+  }
+  return null;
+}
