@@ -4,7 +4,7 @@ import { z } from "zod/v4";
 import {
   BrainEventsQuerySchema, BrainNotePathSchema, BrainRestoreNoteRequestSchema, BrainTreeQuerySchema,
   BrainPauseRequestSchema, BrainWriteNoteRequestSchema, type BrainEvent, type BrainPrivacyFacts,
-  BRAIN_ASK_MAX_SNIPPETS, BRAIN_ASK_SNIPPET_MAX_CHARS, type BrainIndexState, type BrainStatus,
+  BRAIN_ASK_MAX_SNIPPETS, BRAIN_ASK_SNIPPET_MAX_CHARS, BRAIN_NOTE_MAX_BYTES, type BrainIndexState, type BrainStatus,
 } from "@matrix-os/contracts/brain";
 import {
   isRequestPrincipalError, mapRequestPrincipalError, requireRequestPrincipal, type PrincipalRuntimeConfig,
@@ -50,7 +50,12 @@ export interface BrainRouteOptions {
   now?: () => Date;
 }
 
-const NOTE_PUT_LIMIT = Math.ceil(1.1 * 1024 * 1024);
+/**
+ * Wire limit for a save. JSON doubles quotes, backslashes and newlines, so a 1 MiB note can take
+ * 2 MiB as a string; the rest is room for the path and etag. The 1 MiB content limit is enforced
+ * on the decoded note (`BrainWriteNoteRequestSchema`, `VaultService.write`).
+ */
+const NOTE_PUT_LIMIT = 2 * BRAIN_NOTE_MAX_BYTES + 64 * 1024;
 /** Frames waiting for a slow event-stream client before it is disconnected. */
 export const SSE_QUEUE_MAX_BYTES = 256 * 1024;
 const SMALL_LIMIT = 16 * 1024;
