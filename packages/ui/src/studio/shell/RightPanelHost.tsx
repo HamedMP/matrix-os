@@ -1,7 +1,7 @@
 import { useRef, useState, type PointerEvent } from "react";
 import { PanelRight } from "lucide-react";
 import { useRegistry } from "../registry/create-registry.js";
-import { rightPanelTabs, visibleEntries } from "../registry/registries.js";
+import { rightPanelTabs, visibleEntries, type RightPanelContext } from "../registry/registries.js";
 import { clampRightPanelWidth } from "../model/layout.js";
 import { PageTabs } from "../primitives/PageTab.js";
 import { PaneErrorBoundary } from "./PaneErrorBoundary.js";
@@ -14,6 +14,8 @@ export interface RightPanelHostProps {
   /** Committed once on release; while dragging only a ghost line moves, so tab content never reflows. */
   onWidthChange?: (width: number) => void;
   isFlagOn: (flag: string) => boolean;
+  /** Passed to every registered tab; changes with the active tab (D22). */
+  context: RightPanelContext;
   onTabError?: (name: string, errorName: string) => void;
 }
 
@@ -21,7 +23,7 @@ export interface RightPanelHostProps {
  * Right panel host `3097:51487` (R41): a sibling of the tabs, not a window. Registered tabs (Files,
  * Changes, Search, Browser preview), each behind its own error boundary; width 240–560.
  */
-export function RightPanelHost({ tabId, onTabChange, width, onWidthChange, isFlagOn, onTabError }: RightPanelHostProps) {
+export function RightPanelHost({ tabId, onTabChange, width, onWidthChange, isFlagOn, context, onTabError }: RightPanelHostProps) {
   const tabs = visibleEntries(useRegistry(rightPanelTabs), isFlagOn);
   const active = tabs.find((tab) => tab.id === tabId) ?? tabs[0] ?? null;
   const start = useRef<{ x: number; width: number } | null>(null);
@@ -68,7 +70,7 @@ export function RightPanelHost({ tabId, onTabChange, width, onWidthChange, isFla
       <div className="st-right-panel-body">
         {active ? (
           <PaneErrorBoundary key={active.id} name={`right-panel:${active.id}`} onError={onTabError}>
-            <active.component />
+            <active.component context={context} />
           </PaneErrorBoundary>
         ) : (
           <EmptyState icon={PanelRight} title="Nothing here yet" description="Files, changes and previews appear here when they are available." />

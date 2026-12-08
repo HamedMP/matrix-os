@@ -9,6 +9,8 @@ import type { TabPlacement } from "../model/tabs-model.js";
 export interface StudioHost {
   openTab(ref: StudioTabRef, options?: { title?: string; placement?: TabPlacement; focus?: boolean }): void;
   openSettings(pageId: string): void;
+  /** Opens a file on a computer (right panel, search results; program D22). */
+  openFile?(computerId: string, path: string, at?: { line: number; column?: number }): void;
 }
 
 export type StudioHostImpl = StudioHost;
@@ -16,7 +18,7 @@ export type StudioHostImpl = StudioHost;
 const MAX_PENDING = 20;
 const SETTINGS_PAGE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
-type Pending = { kind: "tab"; args: Parameters<StudioHost["openTab"]> } | { kind: "settings"; pageId: string };
+type Pending = { kind: "tab"; args: Parameters<StudioHost["openTab"]> } | { kind: "settings"; pageId: string } | { kind: "file"; args: [string, string, { line: number; column?: number }?] };
 
 export interface StudioHostHandle {
   host: StudioHost;
@@ -36,6 +38,14 @@ export function createStudioHost(): StudioHostHandle {
       if (impl) impl.openTab(...args);
       else enqueue({ kind: "tab", args });
     },
+    openFile: (computerId, path, at) => {
+      if (typeof path !== "string" || path.length === 0 || path.length > 4096 || path.includes("\0")) {
+        console.warn("[studio] openFile ignored an invalid path");
+        return;
+      }
+      if (impl?.openFile) impl.openFile(computerId, path, at);
+      else if (!impl) enqueue({ kind: "file", args: [computerId, path, at] });
+    },
     openSettings: (pageId) => {
       if (!SETTINGS_PAGE.test(pageId)) {
         console.warn("[studio] openSettings ignored an invalid page id");
@@ -51,6 +61,7 @@ export function createStudioHost(): StudioHostHandle {
       impl = next;
       for (const item of pending.splice(0)) {
         if (item.kind === "tab") next.openTab(...item.args);
+        else if (item.kind === "file") next.openFile?.(...item.args);
         else next.openSettings(item.pageId);
       }
       return () => {

@@ -4,7 +4,7 @@ import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import { MessageSquare, Plus, Terminal } from "lucide-react";
 import { Button } from "@matrix-os/ui";
 import {
-  buildSessionTree, EmptyState, fleetHealth, FleetStatus, isTypingTarget, MatrixAgentButton, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
+  buildSessionTree, type RightPanelContext, EmptyState, fleetHealth, FleetStatus, isTypingTarget, MatrixAgentButton, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
   StudioSidebar, studioHost, TabBar, Titlebar, ViewSwitcher, useStudioRootAttributes, type SidebarRow,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
@@ -47,6 +47,13 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange }: WebStudi
   const tabs = useMemo(() => webTabViews(windows, chip), [windows, chip.connection]); // eslint-disable-line react-hooks/exhaustive-deps
   const activeId = focusedWindowId ?? windows.find((w) => !w.minimized)?.id ?? null;
   useEffect(() => { setActiveContext({ computerId: COMPUTER_ID, projectId: null, tabId: activeId }); }, [activeId]);
+  const activeWindow = windows.find((w) => w.id === activeId);
+  const panelContext = useMemo<RightPanelContext>(() => ({
+    computerId: COMPUTER_ID,
+    projectPath: null,
+    activeTab: activeWindow ? (activeWindow.path.startsWith("__") ? null : { kind: "app", computerId: COMPUTER_ID, path: activeWindow.path }) : null,
+    openFile: (path, at) => studioHost.host.openFile?.(COMPUTER_ID, path, at),
+  }), [activeWindow]);
   const health = fleetHealth([{ id: COMPUTER_ID, label: COMPUTER_LABEL, connection: chip.connection }], true);
 
   const open = (name: string, path: string) => useWindowManager.getState().openWindow(name, path, 0);
@@ -59,6 +66,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange }: WebStudi
       else if (ref.kind === "app") open(options?.title ?? ref.path, ref.path);
       else if (ref.kind === "chat") { chat?.switchConversation(ref.chatId); open("Chat", "__chat__"); }
       else if (ref.kind === "terminal") open("Terminal", "__terminal__");
+    },
+    openFile() {
+      open("Files", "__file-browser__");
     },
     openSettings() {
       onOpenCommandPalette?.();
@@ -145,6 +155,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange }: WebStudi
         )}
         rightPanel={layout.rightPanel.open ? (
           <RightPanelHost
+            context={panelContext}
             tabId={layout.rightPanel.tab}
             width={layout.rightPanel.width}
             isFlagOn={shellFlagLookup}
