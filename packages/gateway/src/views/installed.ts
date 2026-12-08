@@ -1,3 +1,4 @@
+import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { APP_OS_SCOPES, type AppOsScope } from "@matrix-os/contracts/app-os";
 import {
@@ -42,7 +43,13 @@ export function declaresView(manifest: AppManifest, contributionId: string): boo
 export async function listInstalledViews(homePath: string): Promise<{ items: InstalledViewSummary[]; excluded: ViewList["excluded"] }> {
   const items: InstalledViewSummary[] = [];
   const excluded: ViewList["excluded"] = [];
-  const apps = (await listUniqueAppManifests(join(homePath, "apps"))).slice(0, MAX_APPS_SCANNED);
+  const appsDir = join(homePath, "apps");
+  const stat = await lstat(appsDir).catch((error: unknown) => {
+    if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return null;
+    throw error;
+  });
+  if (!stat?.isDirectory()) return { items, excluded };
+  const apps = (await listUniqueAppManifests(appsDir)).slice(0, MAX_APPS_SCANNED);
   for (const app of apps) {
     const views = rawViewContributions(app.manifest.contributes);
     if (views === undefined) continue;

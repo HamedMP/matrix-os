@@ -18,6 +18,7 @@ import { appOsFailure } from "@matrix-os/contracts/app-os";
 import { createOperationHandlerLookup } from "./operation-handlers.js";
 import type { AppOsOperationHandler } from "../app-os/dispatch.js";
 import type { AppOsCallName } from "@matrix-os/contracts/app-os";
+import type { Watcher } from "../watcher.js";
 
 /**
  * Whose tokens this computer accepts: its configured owner. A local dev build
@@ -59,6 +60,7 @@ export function registerPublicApi(app: Hono, deps: Omit<AppOsDispatchDeps, "desc
   ownerDb?: () => Kysely<any> | null;
   /** The owner's home, for themes. */
   homePath?: string;
+  watcher?: Watcher;
   terminalEvents?: TerminalEventHub;
 }): PublicApiRegistration {
   const gate = deps.gate ?? createGatewayHostFeatureGate(deps.env, deps.fetch);
@@ -85,7 +87,7 @@ export function registerPublicApi(app: Hono, deps: Omit<AppOsDispatchDeps, "desc
   app.route(PUBLIC_API_PREFIX, handle.routes);
   bindPublicApi(handle);
   const views = registerViewOperations({
-    kysely: ownerDb, homePath: deps.homePath ?? null,
+    kysely: ownerDb, homePath: deps.homePath ?? null, watcher: deps.watcher,
     killList: createViewKillListClient({
       platformInternalUrl: deps.env.PLATFORM_INTERNAL_URL, handle: deps.env.MATRIX_HANDLE, upgradeToken: deps.env.UPGRADE_TOKEN,
     }),

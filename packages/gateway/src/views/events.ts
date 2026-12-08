@@ -74,7 +74,7 @@ export function registerViewListEvents() {
       const owner = forOwner(ownerId);
       if (owner) publish(owner, views);
     },
-    killListChanged(views: readonly ViewId[]) {
+    catalogChanged(views: readonly ViewId[]) {
       for (const owner of owners.values()) publish(owner, views);
     },
     close() {
