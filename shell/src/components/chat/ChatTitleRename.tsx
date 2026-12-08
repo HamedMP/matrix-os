@@ -1,10 +1,23 @@
 "use client";
 
 import { Ellipsis } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { resolveCanonicalChatAttention, ChatContextMenu, chatMenuItems, OverflowingChatTitle, ChatImportSourceIcon, chatStartTitle, compactChatStartLabel } from "@matrix-os/ui";
 import { useWebRowFork } from "./use-web-row-fork";
 import { SHELL_Z_INDEX } from "@/lib/shell-layering";
+
+/**
+ * Runs an action after the menu that triggered it has closed (next task), so a dialog or editor it opens receives
+ * focus. A newer request replaces a pending one; unmount cancels it.
+ */
+function useAfterMenuCloses(): (action: () => void) => void {
+  const timer = useRef<number | null>(null);
+  useEffect(() => () => { if (timer.current !== null) window.clearTimeout(timer.current); }, []);
+  return useCallback((action: () => void) => {
+    if (timer.current !== null) window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => { timer.current = null; action(); }, 0);
+  }, []);
+}
 
 export interface RenameableConversation {
   canonicalRecord?: import("@matrix-os/ui").ChatNavigationRecord;
@@ -101,12 +114,9 @@ export function RenameableConversationRow({
   const rowFork = useWebRowFork(conversation.id, onOpenChat);
   const [menuOpen, setMenuOpen] = useState(false);
   const selectTimerRef = useRef<number | null>(null);
-  const renameTimerRef = useRef<number | null>(null);
-  const deleteTimerRef = useRef<number | null>(null);
+  const afterMenuCloses = useAfterMenuCloses();
   useEffect(() => () => {
     if (selectTimerRef.current !== null) window.clearTimeout(selectTimerRef.current);
-    if (renameTimerRef.current !== null) window.clearTimeout(renameTimerRef.current);
-    if (deleteTimerRef.current !== null) window.clearTimeout(deleteTimerRef.current);
   }, []);
   const title = conversation.title || conversation.preview || "New chat";
   const attention = conversation.canonicalRecord ? resolveCanonicalChatAttention(conversation.canonicalRecord) : "idle";
@@ -156,19 +166,13 @@ export function RenameableConversationRow({
       pinned: Boolean(conversation.canonicalRecord?.chat.userState?.pinned),
       busy: Boolean(conversation.canonicalRecord?.activeRun),
       ...(onPin ? { onPin } : {}),
-      ...(onRenameStart ? { onRename: () => {
-        if (renameTimerRef.current !== null) window.clearTimeout(renameTimerRef.current);
-        renameTimerRef.current = window.setTimeout(() => { renameTimerRef.current = null; onRenameStart(); }, 0);
-      } } : {}),
+      ...(onRenameStart ? { onRename: () => afterMenuCloses(onRenameStart) } : {}),
       ...(moveItems ? { moveItems } : {}),
       ...(onToggleRead ? { onToggleRead, readLabel: conversation.readState?.unread ? "Mark as read" as const : "Mark as unread" as const } : {}),
       ...(rowFork.fork ? { onFork: rowFork.fork } : {}),
       ...(onArchive ? { onArchive } : {}),
       // Open after the menu closes so the dialog receives focus.
-      ...(onDelete ? { onDelete: () => {
-        if (deleteTimerRef.current !== null) window.clearTimeout(deleteTimerRef.current);
-        deleteTimerRef.current = window.setTimeout(() => { deleteTimerRef.current = null; onDelete(); }, 0);
-      } } : {}),
+      ...(onDelete ? { onDelete: () => afterMenuCloses(onDelete) } : {}),
     })}>{row}</ChatContextMenu>
     {rowFork.error ? <p role="alert" className="px-3 pb-1 text-xs" style={{ color: "var(--danger)" }}>{rowFork.error}</p> : null}
     </div>
