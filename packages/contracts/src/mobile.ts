@@ -775,6 +775,8 @@ const TerminalTabWireSchema = z.object({
   status: z.string().max(32),
   revision: z.number().int().min(0),
   agent: z.object({ providerId: z.string().max(80) }).optional(),
+  /** "chat": a tab owned by a Chat; it opens through its Chat, not as a Studio session. */
+  accessScope: z.string().max(32).optional(),
 });
 const TerminalWorkspaceWireSchema = z.object({
   id: z.string().min(1).max(128),
@@ -796,7 +798,7 @@ export function studioSessionsFromWorkspaces(computerId: string, body: unknown):
     if (!workspace.success) continue;
     for (const rawTab of workspace.data.tabs) {
       const tab = TerminalTabWireSchema.safeParse(rawTab);
-      if (!tab.success) continue;
+      if (!tab.success || tab.data.accessScope === "chat") continue;
       const status = tab.data.status === "exited" ? "exited" : tab.data.status === "failed" || tab.data.status === "unavailable" ? "degraded" : "active";
       const visual = tab.data.status === "idle" || status === "exited" ? "idle" : status === "degraded" ? "waiting" : "running";
       sessions.push({
