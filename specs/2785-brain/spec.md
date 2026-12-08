@@ -378,7 +378,8 @@ Every journey runs against the real gateway, real owner Postgres and the real va
 | 6 | `company-brain.e2e` | admin + 2 members | connect fixture Notion/Linear/Drive; members ask | each member sees only accessible sources; hidden count without titles | Drive ACL failure pauses only Drive; refusal + access request | audit has the question, not hidden IDs; prompt never contains hidden text | B1, B2, B5–B7 |
 | 7 | `company-mcp.e2e` | member with scoped token | `search`/`ask`/`fetch_source` through the real platform forward | results limited to token scope ∩ member access | revoked/expired token rejected on next call | out-of-scope space denied | B3 |
 | 8 | `slack-matrix.e2e` | org with fixture Slack | mention in a channel with a thread | cited, channel-safe answer | > 500 members → org-wide sources only | DB holds mention + reply (+ later thread replies), no pre-reply thread text, no member list | B4, B8 |
-| 9 | `personal-apps.e2e` | owner after journey 1 | D1–D6, D8 core actions, reminders, Pip draft review | rows persist and survive reload; reminders fire once | Gmail not connected → limited mode | bridge denies an app without a `brain` grant | D1–D6, D8 |
+| 9 | `personal-apps.e2e` | owner after journey 1 | D1–D6, D8 core actions and reminders | rows persist and survive reload; reminders fire once | Gmail not connected → limited mode; missing WS-6 C6 → Pip draft action hidden and manual actions available | bridge denies an app without a `brain` grant | D1–D6, D8 in Wave 2 |
+| 9b | `personal-apps-pip.e2e` | owner after journey 9 with the real WS-6 C6 task port | Request a Pip draft and review it | draft appears in review and stays unsent until explicit confirmation | task unavailable → existing manual action remains available | no send call before review and confirmation | WS-6 C6 in Wave 3 |
 
 ## 13. Dead code removed
 
