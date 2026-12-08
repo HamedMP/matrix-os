@@ -1,7 +1,7 @@
 "use client";
 
 import { useFeatureFlag } from "@matrix-os/ui/feature-flags";
-import { createFetchTeamTransport, createTeamClient, TeamView, type OrgMembershipEventSource } from "@matrix-os/ui/team";
+import { createFetchTeamTransport, createTeamClient, TeamSettingsPanel, type OrgMembershipEventSource } from "@matrix-os/ui/team";
 import { useMemo, useState } from "react";
 import { useBrowserOrigin } from "@/hooks/useBrowserOrigin";
 import { getShellFeatureFlagSource } from "@/lib/posthog-client";
@@ -21,17 +21,18 @@ function focusMembershipEvents(organizationId: string): OrgMembershipEventSource
 }
 
 /** Web Desktop / Web Canvas mount of the shared Team page (spec 2789 A1), behind studio-v2 + studio-v2-team-org. */
-export function ShellTeamPanel({ organizationId, onInvite }: { organizationId: string; onInvite?: () => void }) {
+export function ShellTeamPanel({ organizationId, organizationName }: { organizationId: string; organizationName: string }) {
   const origin = useBrowserOrigin();
   const [flags] = useState(() => getShellFeatureFlagSource());
   const umbrella = useFeatureFlag(flags, "studio-v2");
   const teamOrg = useFeatureFlag(flags, "studio-v2-team-org");
+  const inviteLinks = useFeatureFlag(flags, "team-invite-links");
   const events = useMemo(() => focusMembershipEvents(organizationId), [organizationId]);
   const client = useMemo(() => (origin ? createTeamClient(createFetchTeamTransport({ baseUrl: origin })) : null), [origin]);
   if (!client || umbrella !== true || teamOrg !== true) return null;
   return (
-    <div className="mx-auto mt-6 h-[420px] max-w-2xl overflow-hidden rounded-xl border border-border/70">
-      <TeamView client={client} organizationId={organizationId} events={events} {...(onInvite ? { onInvite } : {})} />
+    <div className="mx-auto mt-6 max-w-2xl">
+      <TeamSettingsPanel client={client} organizationId={organizationId} organizationName={organizationName} events={events} linksEnabled={inviteLinks === true} onCopy={copyText} />
     </div>
   );
 }

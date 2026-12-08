@@ -15,6 +15,7 @@ import {
   OrganizationInviteListSchema,
   OrganizationInviteSchema,
   RenameGroupInputSchema,
+  RevokeInviteResultSchema,
   TeamActorIdSchema,
   TeamGroupIdSchema,
   TeamInviteIdSchema,
@@ -191,7 +192,7 @@ export function createTeamInviteRoutes(options: OrgAccessDeps & {
       await requireOrgAdmin(options, context);
       const result = await options.invites.revoke({ organizationId: context.organizationId, inviteId: inviteId.data });
       noStore(c);
-      return c.json({ ok: true, revision: result.revision });
+      return c.json(RevokeInviteResultSchema.parse({ ok: true, revision: result.revision }));
     } catch (error: unknown) {
       return mapTeamError(c, "invite revocation", error);
     }

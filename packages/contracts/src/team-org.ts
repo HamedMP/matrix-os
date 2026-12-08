@@ -158,6 +158,8 @@ export const CreateInviteLinkResultSchema = z.object({
 }).strict();
 
 export const UndoRevokeInviteInputSchema = z.object({ revision: z.number().int().positive() }).strict();
+/** Revoke answers the new revision so the 5 s Undo can target exactly this revoke. */
+export const RevokeInviteResultSchema = z.object({ ok: z.literal(true), revision: z.number().int().positive() }).strict();
 
 export type OrganizationGroup = z.infer<typeof OrganizationGroupSchema>;
 export type OrganizationInvite = z.infer<typeof OrganizationInviteSchema>;
