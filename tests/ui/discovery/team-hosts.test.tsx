@@ -107,4 +107,64 @@ describe.each([["Web", registerDiscoveryWebStudio, useShellFlagLookup], ["Electr
       await handle.destroy();
     }
   });
+
+  it("D65: names the organization in the Team group and the collapsed tab, and switches name and target together", async () => {
+    state.org = "org_Acme123";
+    state.enabled = true;
+    state.collapsed = false;
+    const handle = await createTestDb();
+    const runtime = await startDiscovery({ kysely: handle.db, ownerId: "owner_1", hostLabel: "Acme computer", gate: staticGate("all"), resolveActor: () => ({ actorId: "owner_1", role: "admin" }) });
+    const gateway = new Hono().route("/api/discovery", runtime.routes);
+    const pending = new Set<Promise<Response>>();
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = Promise.resolve(gateway.request(new Request(input, init)));
+      pending.add(request);
+      try { return await request; } finally { pending.delete(request); }
+    });
+    const openTab = vi.fn<(ref: StudioTabRef) => void>();
+    register({ openTab, openSettings: vi.fn() });
+    try {
+      await runtime.programmes!.create("owner_1", programmeBody);
+      // The D65 producer contract: WS-11 passes the active organization's id and display name.
+      const Group = teamSidebarGroups.get("discovery")!.component as React.ComponentType<{ organizationId: string; organizationName: string }>;
+      const Tab = tabSurfaces.get("builtin:__discover__")!.component;
+      const title = () => screen.getByRole("navigation", { name: "Discovery" }).querySelector(".mdisc-nav-title")?.textContent;
+      const tree = (org: { id: string; name: string } | null, ref?: StudioTabRef) => <>
+        {org ? <div data-testid="team"><Group organizationId={org.id} organizationName={org.name} /></div> : null}
+        {ref ? <Tab active tabId="discover" tabRef={ref} /> : null}
+      </>;
+      const acme = { id: "org_Acme123", name: "Acme Studio" };
+      const { rerender } = render(tree(acme));
+      expect(title()).toBe("Discover · Acme Studio");
+      fireEvent.click(within(screen.getByTestId("team")).getByRole("button", { name: "Programs" }));
+      const acmeRef = openTab.mock.calls.at(-1)![0];
+      expect(acmeRef).toMatchObject({ instance: "org_Acme123" });
+      rerender(tree(acme, acmeRef));
+      await screen.findByRole("heading", { name: programmeBody.title });
+      expect(title()).toBe("Discover · Acme Studio");
+      // Collapsed rail: the tab's own navigation keeps the live name.
+      state.collapsed = true;
+      rerender(tree(acme, acmeRef));
+      expect(screen.getByRole("navigation", { name: "Discovery" }).closest(".mdisc-aside")).toBeTruthy();
+      expect(title()).toBe("Discover · Acme Studio");
+      state.collapsed = false;
+      // Switch organization: the name and the navigation target change together.
+      state.org = "org_Northwind9";
+      const northwind = { id: "org_Northwind9", name: "Northwind Labs" };
+      rerender(tree(northwind));
+      expect(title()).toBe("Discover · Northwind Labs");
+      fireEvent.click(within(screen.getByTestId("team")).getByRole("button", { name: "Programs" }));
+      expect(openTab.mock.calls.at(-1)![0]).toMatchObject({ instance: "org_Northwind9" });
+      // Personal context: no organization, so no name.
+      state.org = null;
+      rerender(tree(null, { kind: "builtin", computerId: "computer:primary", path: "__discover__" } as StudioTabRef));
+      await screen.findByRole("heading", { name: programmeBody.title });
+      expect(title()).toBe("Discover");
+    } finally {
+      cleanup();
+      await Promise.allSettled(pending);
+      await runtime.close();
+      await handle.destroy();
+    }
+  });
 });

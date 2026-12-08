@@ -10,7 +10,7 @@ import { CreateProgrammeDialog } from "./home/CreateProgrammeDialog.js";
 import { DiscoveryHome } from "./home/DiscoveryHome.js";
 import { FirstDiscovery } from "./home/FirstDiscovery.js";
 import { DiscoverySidebarGroup } from "./sidebar/DiscoverySidebarGroup.js";
-import { DiscoverNavigationLocation } from "./DiscoverTeamNavigation.js";
+import { DiscoverNavigationLocation, useDiscoverNavigationTitle } from "./DiscoverTeamNavigation.js";
 import { InterviewsView } from "./interviews/InterviewsView.js";
 import { FilteredInvitations } from "./interviews/FilteredInvitations.js";
 import { PrivacySettings } from "./settings/PrivacySettings.js";
@@ -113,6 +113,7 @@ function useDestination(initialView: DiscoveryView) {
 
 function DiscoverWorkspace({ state, client, captureAvailable, hideNav, studio, surfaceClass, now, initialView }: { state: DiscoveryState; client: DiscoveryClient; captureAvailable: boolean; hideNav: boolean; studio: boolean; surfaceClass: string; now: () => number; initialView: DiscoveryView }) {
   const { view, homeAction, go, openHomeAction: goHomeAction, scrollRef } = useDestination(initialView);
+  const navTitle = useDiscoverNavigationTitle();
   /** A home count's filter (#4210); any other navigation clears it. */
   const [filter, setFilter] = useState<InvitationFilter | null>(null);
   const setView = (next: DiscoveryView) => { setFilter(null); go(next); };
@@ -138,7 +139,7 @@ function DiscoverWorkspace({ state, client, captureAvailable, hideNav, studio, s
         <DiscoverNavigationLocation>
           {(placement) => <>
             {/* `/status` counts the whole computer: none in an organization's Team sidebar. */}
-            <DiscoverySidebarGroup title="Discover" counts={placement === "team" ? null : status.counts} active={view} onSelect={setView} />
+            <DiscoverySidebarGroup title={navTitle} counts={placement === "team" ? null : status.counts} active={view} onSelect={setView} />
             {studio ? null : <ProgrammePicker state={state} />}
           </>}
         </DiscoverNavigationLocation>
