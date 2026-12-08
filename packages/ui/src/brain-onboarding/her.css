@@ -68,4 +68,8 @@
 .her-done__list li { display: flex; align-items: center; gap: 8px; }
 .her-done__privacy { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-radius: 6px; background: var(--her-ok-muted); color: var(--her-ok-text); margin: 4px 0; }
 .her-done__actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.her-footnote { color: var(--her-muted); font-size: 12px; margin: 0; }
+.her-card--live { border-color: var(--her-ok); }
+.her-card__caption { margin: 0 0 8px; font-size: 16px; font-weight: 500; line-height: 1.5; }
+.her-card__caption.is-provisional { color: var(--her-muted); }
 @media (prefers-reduced-motion: reduce) { .her-root * { transition: none !important; animation: none !important; } }

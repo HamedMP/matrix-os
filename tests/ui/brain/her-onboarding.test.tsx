@@ -10,7 +10,7 @@ import { OnboardingRequestError, type OnboardingClient } from "../../../packages
 void React;
 const at = "2026-12-08T03:00:00.000Z";
 
-function fakeClient(options: { notedBy?: BrainOnboardingState["notedBy"] } = {}) {
+function fakeClient(options: { notedBy?: BrainOnboardingState["notedBy"]; voiceBrief?: string } = {}) {
   let session: BrainOnboardingState = {
     id: "11111111-1111-4111-8111-111111111111", stage: "hello", revision: 1, noted: [], transcript: [{ role: "matrix", text: "Hi", at }],
     notedBy: options.notedBy ?? { kind: "local_rules", label: "On this computer" }, startedAt: at, expiresAt: at,
@@ -41,6 +41,7 @@ function fakeClient(options: { notedBy?: BrainOnboardingState["notedBy"] } = {})
       suggestions = suggestions.map((s) => (s.id !== id ? s : { ...s, revision: s.revision + 1, status: decision === "accept" ? "accepted" : decision === "not_now" ? "declined" : "pending", undoUntil: decision === "undo" ? null : new Date(Date.now() + 5_000).toISOString() }));
       return suggestions.find((s) => s.id === id)!;
     }),
+    voice: async () => ({ available: options.voiceBrief ? true : false, briefId: options.voiceBrief ?? null }),
     summary: async () => ({ apps: suggestions.filter((s) => s.status === "accepted").map((s) => ({ app: s.app, title: s.title, path: `apps/${s.app}/index.html` })), notes: 3, noted: session.noted.length }),
   };
   return client;
@@ -103,6 +104,15 @@ describe("Her onboarding (typed path)", () => {
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Start" })); });
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("changed in another window"));
     expect(screen.getByLabelText("Tell Matrix about your life")).toBeInTheDocument();
+  });
+});
+
+describe("Her voice availability", () => {
+  afterEach(cleanup);
+  it("stays typed-only (no talk button) when the host has no talk controller, even if the brief exists", async () => {
+    render(<HerOnboarding client={fakeClient({ voiceBrief: "her-onboarding" })} onClose={vi.fn()} onAsk={vi.fn()} />);
+    expect(await screen.findByRole("button", { name: "Start" }, { timeout: 5_000 })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Start talking" })).not.toBeInTheDocument();
   });
 });
 
