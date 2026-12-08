@@ -141,9 +141,9 @@ export class BrainAskService {
           .where("scope_id", "=", this.options.index.ownerId).where("kind", "in", ["gmail", "calendar"])
           .where("status", "in", ["queued", "running", "slow", "partial", "complete", "failed"])),
       ]) : eb("source_id", "=", sourceId));
-    let paths: string[] | null = null;
-    if (request.scope.kind === "note") paths = await this.neighbourhood(sourceId, request.scope.path);
-    if (paths) query = query.where("path", "in", paths);
+    const selectedPath = request.scope.kind === "note" ? request.scope.path : null;
+    const paths = selectedPath ? await this.neighbourhood(sourceId, selectedPath) : null;
+    if (paths) query = query.where("path", "in", paths).orderBy(sql`path = ${selectedPath}`, "desc");
     const words = orQuery(request.question);
     const exact = sql`websearch_to_tsquery('english', ${request.question})`;
     const recall = words === null ? exact : sql`(${exact} || to_tsquery('english', ${words}))`;
@@ -153,23 +153,15 @@ export class BrainAskService {
       .select(sql<string>`coalesce(passage.content, search_text, body)`.as("text"))
       .select(sql<string | null>`ts_headline('english', passage.content,
         CASE WHEN passage.exact THEN ${exact} ELSE ${recall} END, ${ASK_HEADLINE})`.as("headline"))
-      .where(noteTextMatches(recall))
+      .where(eb => selectedPath ? eb.or([eb("path", "=", selectedPath), noteTextMatches(recall)]) : noteTextMatches(recall))
       .orderBy(sql`(search @@ ${exact} OR coalesce(passage.exact, false))`, "desc")
       .orderBy(sql`coalesce(passage.rank, ts_rank(search, ${recall}))`, "desc")
       .orderBy("occurred_at", "desc").orderBy("id")
       .limit(BRAIN_ASK_MAX_SNIPPETS).execute();
-    let rows: Row[] = ranked;
-    if (rows.length === 0 && request.scope.kind === "note") {
-      // Asking about a note always includes the note itself.
-      rows = await this.options.db.selectFrom("brain_items").select(ROW_COLUMNS)
-        .select(sql<string>`coalesce(search_text, body)`.as("text"))
-        .where("source_id", "=", sourceId).where("deleted_at", "is", null).where("path", "=", request.scope.path).execute();
-    }
-    const live = await Promise.all(rows.map((row) => this.matchesVault(row)));
-    rows = rows.filter((_, i) => live[i]);
+    const live = await Promise.all(ranked.map((row) => this.matchesVault(row)));
     const searched = paths ? paths.length : await this.options.index.liveCount();
     const apps = request.scope.kind === "all" && this.options.apps ? await this.options.apps.retrieve(request.question, MAX_APP_SOURCES) : [];
-    rows = rows.slice(0, BRAIN_ASK_MAX_SNIPPETS - apps.length);
+    const rows = ranked.filter((_, i) => live[i]).slice(0, BRAIN_ASK_MAX_SNIPPETS - apps.length);
     const sources: BrainAskSource[] = [
       ...rows.map((row) => ({
         type: (row.kind === "email" || row.kind === "calendar" ? row.kind : "note") as "note" | "email" | "calendar",
