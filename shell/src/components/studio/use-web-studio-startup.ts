@@ -19,7 +19,7 @@ export interface WebStudioStartupProps {
 }
 
 interface WebStudioStartupTargets {
-  openSettings: () => void;
+  openSettings: (section?: "integrations") => void;
   open: (name: string, path: string) => void;
 }
 
