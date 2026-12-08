@@ -53,6 +53,38 @@ describe("terminal appearance repository", () => {
     expect((await repository.get("alice")).revision).toBe(2);
   });
 
+  // Fault detected (review of #4090): two requests with one mutationId both read the
+  // old row; the one whose UPDATE missed answered a conflict for a save that landed.
+  it("two connections retrying the same mutationId concurrently both succeed (no false conflict)", async () => {
+    await repository.get("alice");
+    const second = new TerminalAppearanceRepository(new Kysely({ dialect: pglite.dialect }) as Kysely<unknown>);
+    // Both requests read the old row before either writes.
+    let arrived = 0;
+    let openGate!: () => void;
+    const gate = new Promise<void>((resolve) => { openGate = resolve; });
+    for (const repo of [repository, second]) {
+      const target = repo as unknown as { read(ownerId: string): Promise<unknown> };
+      const read = target.read.bind(repo);
+      let first = true;
+      target.read = async (ownerId) => {
+        const row = await read(ownerId);
+        if (first) {
+          first = false;
+          arrived += 1;
+          if (arrived === 2) openGate();
+          await gate;
+        }
+        return row;
+      };
+    }
+    const request = { baseRevision: 1, mutationId: mutation(9), patch: { padding: 6 } };
+    const results = await Promise.allSettled([repository.patch("alice", request), second.patch("alice", request)]);
+    expect(results.map((result) => result.status)).toEqual(["fulfilled", "fulfilled"]);
+    const revisions = results.map((result) => (result as PromiseFulfilledResult<{ revision: number }>).value.revision);
+    expect(revisions).toEqual([2, 2]);
+    expect((await repository.get("alice")).appearance.padding).toBe(6);
+  });
+
   it("a replayed mutationId is a no-op", async () => {
     await repository.get("alice");
     const first = await repository.patch("alice", { baseRevision: 1, mutationId: mutation(7), patch: { padding: 3 } });
