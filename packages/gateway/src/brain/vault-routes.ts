@@ -9,7 +9,7 @@ import {
 import {
   isRequestPrincipalError, mapRequestPrincipalError, requireRequestPrincipal, type PrincipalRuntimeConfig,
 } from "../request-principal.js";
-import { OwnerFileMutationBusyError } from "../owner-file-mutations.js";
+import { OwnerFileLockBusyError, OwnerFileMutationBusyError } from "../owner-file-mutations.js";
 import { BrainError, brainErrorResponse } from "./errors.js";
 import type { BrainEventBus } from "./events.js";
 import type { BrainFeatureGate } from "./flags.js";
@@ -48,6 +48,8 @@ export interface BrainRouteOptions {
 }
 
 const NOTE_PUT_LIMIT = Math.ceil(1.1 * 1024 * 1024);
+/** Frames waiting for a slow event-stream client before it is disconnected. */
+export const SSE_QUEUE_MAX_BYTES = 256 * 1024;
 const SMALL_LIMIT = 16 * 1024;
 const DELETE_LIMIT = 1024;
 
@@ -78,7 +80,7 @@ export function createBrainRoutes(options: BrainRouteOptions): Hono {
     }
     const code = error instanceof BrainError ? error.code
       : error instanceof z.ZodError || error instanceof SyntaxError ? "invalid"
-        : error instanceof OwnerFileMutationBusyError ? "capacity" : "unavailable";
+        : error instanceof OwnerFileMutationBusyError || error instanceof OwnerFileLockBusyError ? "capacity" : "unavailable";
     if (code === "unavailable") console.warn("[brain] request failed:", error instanceof Error ? error.name : typeof error);
     const mapped = brainErrorResponse(code);
     return c.json(mapped.body, mapped.status as 400);
@@ -194,6 +196,9 @@ export function createBrainRoutes(options: BrainRouteOptions): Hono {
     let open = true;
     const write = (event: string, data: string): boolean => {
       if (!open || !controllerRef) return false;
+      // A client that stops reading without closing would queue frames forever: past the byte
+      // budget the stream is closed, and the client reconnects from its last cursor.
+      if ((controllerRef.desiredSize ?? 0) <= 0) { end(); return false; }
       try {
         controllerRef.enqueue(encoder.encode(`event: ${event}\ndata: ${data}\n\n`));
         return true;
@@ -211,7 +216,7 @@ export function createBrainRoutes(options: BrainRouteOptions): Hono {
     const stream = new ReadableStream<Uint8Array>({
       start(controller) { controllerRef = controller; },
       cancel() { open = false; unsubscribe?.(); },
-    });
+    }, new ByteLengthQueuingStrategy({ highWaterMark: SSE_QUEUE_MAX_BYTES }));
     unsubscribe = await bus.subscribe(owner(c), query.after, {
       event: (event: BrainEvent) => write("brain", JSON.stringify(event)),
       heartbeat: (at) => write("heartbeat", at),

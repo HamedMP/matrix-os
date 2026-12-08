@@ -8,7 +8,8 @@ import { snippetAround, toSnippet } from "./search/snippet.js";
 import { BrainNoteConflict, type VaultService } from "./vault-service.js";
 
 const MAX_BACKLINKS = 200;
-const MAX_REWRITES = 200;
+/** Upper bound on notes a single rename rewrites (bounded work; the rest are reported as skipped). */
+const MAX_MOVE_REWRITES = 10_000;
 
 export interface LinksServiceOptions {
   db: Kysely<BrainDatabase>;
@@ -89,9 +90,25 @@ export class BrainLinksService {
    * Moves a note, then rewrites inbound `[[links]]` note by note with etag-checked writes. A note
    * that changes concurrently keeps its old link and is reported, never overwritten.
    */
+  /** Every note linking to `path` (the note itself included, for self-links), not the display-capped list. */
+  private async linkingPaths(path: string): Promise<string[]> {
+    const { targets } = await this.targets(path);
+    const sourceId = await this.options.index.sourceId();
+    const paths: string[] = [];
+    for (let offset = 0; offset < MAX_MOVE_REWRITES; offset += 1_000) {
+      const rows = await this.options.db.selectFrom("brain_links as l").innerJoin("brain_items as i", "i.id", "l.from_item_id")
+        .select("i.path").distinct()
+        .where("i.source_id", "=", sourceId).where("i.deleted_at", "is", null).where("l.kind", "=", "wikilink")
+        .where("l.to_target", "in", targets).orderBy("i.path").offset(offset).limit(1_000).execute();
+      for (const row of rows) if (row.path) paths.push(row.path);
+      if (rows.length < 1_000) break;
+    }
+    return paths;
+  }
+
   async move(from: string, to: string, baseEtag: string): Promise<BrainMoveNoteResult> {
     if (from === to) throw new BrainError("invalid");
-    const backlinks = await this.backlinks(from);
+    const linking = await this.linkingPaths(from);
     await this.options.vault.move(from, to, baseEtag);
     const oldName = noteNameFromPath(from);
     const newName = noteNameFromPath(to);
@@ -99,8 +116,8 @@ export class BrainLinksService {
     let rewrittenLinks = 0;
     const skippedNotes: string[] = [];
     if (oldName.toLowerCase() !== newName.toLowerCase()) {
-      for (const entry of backlinks.linked.slice(0, MAX_REWRITES)) {
-        const notePath = entry.path === from ? to : entry.path;
+      for (const linkingPath of linking) {
+        const notePath = linkingPath === from ? to : linkingPath;
         try {
           const note = await this.options.vault.read(notePath);
           const result = rewriteLinks(note.content, oldName, newName);
@@ -110,7 +127,7 @@ export class BrainLinksService {
           rewrittenLinks += result.rewritten;
         } catch (error: unknown) {
           if (!(error instanceof BrainError)) throw error;
-          skippedNotes.push(notePath);
+          if (skippedNotes.length < 200) skippedNotes.push(notePath);
         }
       }
     }

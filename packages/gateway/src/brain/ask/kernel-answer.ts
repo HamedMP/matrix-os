@@ -1,6 +1,6 @@
-import { generateAppText } from "@matrix-os/kernel";
 import type { MatrixFundedCredentialProvider } from "../../funded-ai-credential-manager.js";
-import { buildKernelCredentialLaunch, resolveKernelCredentialSources } from "../../kernel-credentials.js";
+import { resolveKernelCredentialSources } from "../../kernel-credentials.js";
+import { generateSideChatText } from "../../chat/side-chat-generation.js";
 import type { BrainAnswerPort } from "./service.js";
 
 const LABELS = {
@@ -11,9 +11,9 @@ const LABELS = {
 } as const;
 
 /**
- * Ask on the owner's kernel AI access (the credential their Matrix agent already uses), with the
- * kernel's tool-free app-text completion. Matrix AI uses the included model; owner credentials use
- * the fastest model. Google-origin snippets are not sent in v1 (no google-data inference grant yet).
+ * Ask on the owner's kernel AI access (the credential their Matrix agent already uses), through the
+ * same tool-free completion path as side chat (Matrix AI via the funded API route). Google-origin
+ * snippets are not sent in v1 (no google-data inference grant yet).
  */
 export function createKernelBrainAnswer(options: {
   homePath: string;
@@ -30,13 +30,9 @@ export function createKernelBrainAnswer(options: {
       return { available: state === "ready" || state === "unverified", label: LABELS[id], allowsGoogleData: false };
     },
     async complete(prompt, signal) {
-      const sources = await resolveKernelCredentialSources(options.homePath, env, options.fundedProvider);
-      const launch = await buildKernelCredentialLaunch(options.homePath, env, sources.selectedAccessSourceId, options.fundedProvider, { requestClass: "interactive" });
-      if (!launch.env) throw new Error("Brain answer credentials unavailable");
-      const model = sources.selectedAccessSourceId === "matrix_included" ? "claude-sonnet-5" : "claude-haiku-4-5";
-      const result = await generateAppText({ prompt, model, env: launch.env,
-        signal: launch.fundedRunTimeoutMs ? AbortSignal.any([signal, AbortSignal.timeout(launch.fundedRunTimeoutMs)]) : signal });
-      return result.text;
+      // Same completion path as side chat: Matrix AI goes through the funded API completion (it cannot
+      // launch the SDK); owner credentials use the kernel's tool-free app text.
+      return (await generateSideChatText({ homePath: options.homePath, fundedCredentialProvider: options.fundedProvider }, prompt, signal)).text;
     },
   };
 }

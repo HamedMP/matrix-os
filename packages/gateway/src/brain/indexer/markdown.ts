@@ -121,13 +121,16 @@ function escapeRegExp(value: string): string {
  * Plain-text mentions of `term` outside existing `[[links]]`, code and frontmatter, as character
  * offsets into `content`. Matching is case-insensitive on word boundaries.
  */
-export function findUnlinkedMentions(content: string, term: string): Array<{ index: number; length: number }> {
-  const trimmed = term.trim();
-  if (trimmed.length < 2) return [];
+/**
+ * Character ranges where Markdown text is not prose: frontmatter, fenced code, inline code and,
+ * optionally, existing `[[links]]`. Mentions and link rewrites skip these.
+ */
+function nonProseRanges(content: string, includeLinks: boolean): { bodyStart: number; blocked: Array<[number, number]> } {
   const { frontmatter } = splitFrontmatter(content);
   const bodyStart = frontmatter === null ? 0 : content.indexOf("\n---", 4) + 4;
   const blocked: Array<[number, number]> = [];
-  for (const match of content.matchAll(/\[\[[^\]\n]*\]\]|`[^`\n]*`/g)) blocked.push([match.index!, match.index! + match[0].length]);
+  const inline = includeLinks ? /\[\[[^\]\n]*\]\]|`[^`\n]*`/g : /`[^`\n]*`/g;
+  for (const match of content.matchAll(inline)) blocked.push([match.index!, match.index! + match[0].length]);
   let fenceStart: number | null = null;
   let offset = 0;
   for (const line of content.split("\n")) {
@@ -137,6 +140,14 @@ export function findUnlinkedMentions(content: string, term: string): Array<{ ind
     }
     offset += line.length + 1;
   }
+  if (fenceStart !== null) blocked.push([fenceStart, content.length]);
+  return { bodyStart, blocked };
+}
+
+export function findUnlinkedMentions(content: string, term: string): Array<{ index: number; length: number }> {
+  const trimmed = term.trim();
+  if (trimmed.length < 2) return [];
+  const { bodyStart, blocked } = nonProseRanges(content, true);
   const pattern = new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRegExp(trimmed)}(?![\\p{L}\\p{N}_])`, "giu");
   const mentions: Array<{ index: number; length: number }> = [];
   for (const match of content.matchAll(pattern)) {
@@ -162,11 +173,16 @@ export function linkMentions(content: string, term: string, target: string): { c
   return { content: result, linked: mentions.length };
 }
 
-/** Rewrites `[[Old]]`, `[[Old|alias]]` and `[[Old#h]]` (any folder prefix) to point at `newName`. */
+/**
+ * Rewrites `[[Old]]`, `[[Old|alias]]` and `[[Old#h]]` (any folder prefix) to point at `newName`,
+ * in prose only: frontmatter, fenced and inline code (examples) are left as written.
+ */
 export function rewriteLinks(content: string, oldName: string, newName: string): { content: string; rewritten: number } {
   const old = oldName.toLowerCase();
+  const { bodyStart, blocked } = nonProseRanges(content, false);
   let rewritten = 0;
-  const next = content.replace(WIKI_LINK, (whole, inner: string) => {
+  const next = content.replace(WIKI_LINK, (whole, inner: string, index: number) => {
+    if (index < bodyStart || blocked.some(([start, end]) => index >= start && index < end)) return whole;
     if (normalizeTarget(inner) !== old) return whole;
     rewritten++;
     const rest = inner.slice((inner.split(/[|#]/)[0] ?? "").length);
