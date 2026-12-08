@@ -122,6 +122,66 @@ describe.skipIf(process.platform !== "linux")("a starter copy that stopped part 
     expect(await trashed()).toEqual([]);
   });
 
+  describe("a gateway that stopped after the installed record and before the manifest (Codex r5)", () => {
+    /** Leaves the home exactly as a process killed right before the manifest publish leaves it. */
+    async function stoppedBeforeManifest(): Promise<void> {
+      const publish = PrivateStage.prototype.publish;
+      let recordAtStop: string | undefined;
+      const spy = vi.spyOn(PrivateStage.prototype, "publish").mockImplementation(async function(this: PrivateStage, name, destination, leaf) {
+        if (leaf !== "matrix.json") return publish.call(this, name, destination, leaf);
+        recordAtStop = await readFile(recordPath(), "utf8");
+        throw Object.assign(new Error("stopped"), { code: "EIO" });
+      });
+      try { await expect(service().install("folio")).rejects.toThrow("stopped"); }
+      finally { spy.mockRestore(); }
+      // A killed process runs no cleanup: the record is what it was at that moment.
+      await writeFile(recordPath(), recordAtStop!);
+      await expect(readFile(target("matrix.json"))).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await readFile(target("index.html"), "utf8")).toBe(`<script>${placeholder}</script>`);
+    }
+
+    it("the manifestless folder is never a verified starter, and the starter installs on the next try", async () => {
+      await stoppedBeforeManifest();
+      expect(await service().isVerifiedStarter("folio")).toBe(false);
+      expect((await service().list())[0]!.installed).toBe(false);
+      expect(await service().install("folio")).toEqual({ status: "installed", slug: "folio", name: "Folio", path: "apps/folio" });
+      expect(JSON.parse(await readFile(target("matrix.json"), "utf8")).slug).toBe("folio");
+      expect(await trashed()).toEqual(["apps/folio"]);
+      expect(await service().isVerifiedStarter("folio")).toBe(true);
+    });
+
+    it("the Store's recovery clears it too, and keeps what the owner added in Trash", async () => {
+      await stoppedBeforeManifest();
+      await writeFile(target("my-notes.txt"), "owner words");
+      expect(await service().recoverIncomplete("folio")).toBe(true);
+      await expect(stat(target())).rejects.toMatchObject({ code: "ENOENT" });
+      const entry = (await trashList(homePath)).entries[0]!;
+      expect(await readFile(join(homePath, entry.trashPath, "my-notes.txt"), "utf8")).toBe("owner words");
+      expect(await service().recoverIncomplete("folio")).toBe(false);
+    });
+
+    it("an owner folder in the place of that copy is never moved", async () => {
+      await stoppedBeforeManifest();
+      await rename(target(), join(homePath, "apps/folio-half"));
+      await mkdir(target());
+      await writeFile(target("mine.txt"), "keep");
+      await expect(service().install("folio")).rejects.toMatchObject({ status: 409 });
+      expect(await service().recoverIncomplete("folio")).toBe(false);
+      expect(await readFile(target("mine.txt"), "utf8")).toBe("keep");
+      expect(await trashed()).toEqual([]);
+    });
+
+    it("an owner folder under the name of a starter that was installed and removed is never moved", async () => {
+      await service().install("folio");
+      await rename(target(), join(root, "removed"));
+      await mkdir(target());
+      await writeFile(target("mine.txt"), "keep");
+      await expect(service().install("folio")).rejects.toMatchObject({ status: 409 });
+      expect(await readFile(target("mine.txt"), "utf8")).toBe("keep");
+      expect(await trashed()).toEqual([]);
+    });
+  });
+
   it("clears the private staging a stopped gateway left, so later installs are not refused", async () => {
     const old = new Date(Date.now() - 60 * 60_000);
     for (let index = 0; index < 4; index += 1) {

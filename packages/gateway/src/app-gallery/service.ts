@@ -93,7 +93,8 @@ export function createAppGalleryService(options: AppGalleryOptions): AppGalleryS
   }
   /**
    * Takes the gallery's own unfinished copy out of apps/<id>, and nothing else. The folder is that
-   * copy only when the record says a copy was under way, the folder is the one that copy created
+   * copy only when the record says a copy was under way (or was about to get its manifest: see
+   * below), the folder is the one that copy created
    * (same device and inode; or still empty, when the copy stopped before it could note them), and
    * it has no manifest (the gallery publishes it last, so a folder with one was finished or is the
    * owner's). It goes to Trash with whatever the owner added to it; an empty one is removed.
@@ -101,7 +102,11 @@ export function createAppGalleryService(options: AppGalleryOptions): AppGalleryS
    */
   async function recoverIncompleteCopy(owner: PinnedDirectory, apps: PinnedDirectory, id: string): Promise<boolean> {
     const record = await readGalleryInstallRecord(owner, id);
-    if (record?.state !== "copying") return false;
+    if (!record) return false;
+    // "installed" is written right before the manifest, so a stop between the two leaves a
+    // manifestless folder under an installed record. Only the identified folder is that copy: an
+    // installed record without one (an older record, or a starter removed since) explains nothing.
+    if (record.state === "installed" && (record.dev === undefined || record.ino === undefined)) return false;
     let folder: PinnedDirectory;
     try { folder = await apps.child(id); }
     catch (error) {
@@ -220,7 +225,8 @@ export function createAppGalleryService(options: AppGalleryOptions): AppGalleryS
         const finalIndex = await indexOwnerApps(apps, await resolveActiveDesignId(home));
         if (finalIndex.unavailable || finalIndex.entries.has(definition.id)) throw new GalleryError(409, "Owner app changed before publication");
         // Recorded before the app is visible, so a published starter always has its record.
-        await writeGalleryInstallRecord(owner, { id: definition.id, state: "installed", at: new Date().toISOString() });
+        // It keeps the folder's identity: a stop before the manifest is still recoverable.
+        await writeGalleryInstallRecord(owner, { id: definition.id, state: "installed", at: new Date().toISOString(), dev: unfinished.dev, ino: unfinished.ino });
         try { await stage.publish(manifestName, destination, "matrix.json"); }
         catch (error) {
           // Not published: it is an unfinished copy again, never a verified starter.
