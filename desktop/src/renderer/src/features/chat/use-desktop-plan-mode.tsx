@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import {
   ACT_INTERACTION_MODE, APPROVE_PLAN_TEXT, nextPlanInteractionMode, PLAN_INTERACTION_MODE, PlanModeControl, planModeSupported,
   useStudioV2Chat, type CanonicalComposerSelection,
@@ -22,6 +22,8 @@ export function useDesktopPlanMode(input: {
   const { catalog, selection, onSelectionChange, onSubmit, canApprove, draftEmpty } = input;
   const [flagSource] = useState(createDesktopFeatureFlagSource);
   const enabled = useStudioV2Chat(flagSource) === true;
+  const latestSelection = useRef(selection);
+  latestSelection.current = selection;
   if (!enabled || !selection) return null;
   const instance = catalog?.instances.find((candidate) => candidate.id === selection.instanceId);
   return (
@@ -33,10 +35,14 @@ export function useDesktopPlanMode(input: {
       draftEmpty={draftEmpty}
       onApprove={() => {
         // Submit first, then switch to Act: changing the selection mid-submission would cancel the approval turn.
+        const approvedKey = JSON.stringify(selection);
         const approved = onSubmit({ ...buildSharedChatComposerSubmission(APPROVE_PLAN_TEXT, []), interactionMode: ACT_INTERACTION_MODE });
         void Promise.resolve(approved).catch((error: unknown) => {
           console.warn("[chat] Plan approval send failed:", error instanceof Error ? error.name : "UnknownError");
-        }).finally(() => onSelectionChange({ ...selection, interactionMode: ACT_INTERACTION_MODE }));
+        }).finally(() => {
+          // Only if nothing changed meanwhile (another chat, model or mode): never write stale settings back.
+          if (JSON.stringify(latestSelection.current) === approvedKey) onSelectionChange({ ...selection, interactionMode: ACT_INTERACTION_MODE });
+        });
       }}
     />
   );
