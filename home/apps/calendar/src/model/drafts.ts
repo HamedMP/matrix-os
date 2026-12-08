@@ -43,6 +43,11 @@ export interface DraftState {
   /** The proposal this draft came from; it is removed once the event is created. */
   proposalId: string | null;
   /**
+   * Who proposed it, kept with the draft so the CAL-2 rule (an agent proposal cannot be
+   * saved for a time that has passed) holds even after the proposal leaves the list.
+   */
+  proposalSource: string | null;
+  /**
    * Edit drafts only: how the event repeats, as the provider describes it, or
    * null when it does not repeat. An event's repeat rule and reminders are not
    * carried into the draft (see `draftFromEvent`), so they stay unchanged.
@@ -61,6 +66,7 @@ export function draftState(draft: EventDraft, extra: Partial<Omit<DraftState, "d
     original: extra.original ?? null,
     draft,
     proposalId: extra.proposalId ?? null,
+    proposalSource: extra.proposalSource ?? null,
     repeat: extra.repeat ?? null,
     issues: eventDraftIssues(draft),
     status: extra.status ?? "editing",

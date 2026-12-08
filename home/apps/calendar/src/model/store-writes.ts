@@ -239,12 +239,18 @@ export const PROPOSAL_EXPIRED_MESSAGE = "This proposed time has passed. Pick ano
 
 export function createWriteActions(ctx: StoreContext, hooks: {
   log: WriteLog; onProposalUsed(proposalId: string): void; onSeriesChanged(): void;
-  /** True when the proposal behind a draft has expired; checked against the live clock right before the provider write. */
-  isProposalExpired?(proposalId: string): boolean;
+  /** Whether the CAL-2 expiry rule is on (office flag). */
+  expiresAgentProposals?(): boolean;
 }): WriteActions {
-  /** Refuses a draft from an expired proposal, keeping the composer open with the reason. */
+  /**
+   * Refuses a draft from an agent proposal whose start (as the draft holds it now) has
+   * passed, checked against the live clock right before the provider write. The draft
+   * carries its own source and time, so a proposal pushed out of the list still counts,
+   * and a draft the owner moved to a future time saves.
+   */
   function refuseExpired(draftState: NonNullable<CalendarState["draft"]>): boolean {
-    if (!draftState.proposalId || !hooks.isProposalExpired?.(draftState.proposalId)) return false;
+    if (draftState.proposalSource !== "agent" || !hooks.expiresAgentProposals?.()) return false;
+    if (instantToMs(draftState.draft.start) > ctx.now()) return false;
     ctx.set((current) => (current.draft?.draft === draftState.draft ? { ...current, draft: { ...current.draft, error: PROPOSAL_EXPIRED_MESSAGE } } : current));
     return true;
   }
