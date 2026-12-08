@@ -1,4 +1,6 @@
 import { claimSlackCompanyPrompt } from "./slack-company-queue-support.js";
+import { priorSlackRequest, priorSlackSender } from "./slack-prior-writer-fixture.js";
+import { auditSlackStoredContext } from "../../packages/gateway/src/slack/storage-scrub.js";
 import { CanonicalChatQueuedTurnSchema, SLACK_THREAD_CONTEXT_MARKER } from "@matrix-os/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fc from "fast-check";
@@ -480,6 +482,29 @@ describe("durable Slack company requests use canonical shared Chat admission", (
     expect((await fixture.db.selectFrom("chats").select("last_message_preview").where("id", "=", chatId).executeTakeFirstOrThrow()).last_message_preview).toBe(mention);
     expect((await fixture.db.selectFrom("chat_queued_turns").select("parts").where("chat_id", "=", chatId).executeTakeFirstOrThrow()).parts)
       .toEqual([{ type: "text", text: mention }]);
+  });
+
+  it("removes historical evidence after the unavailable note when a stored Slack turn is claimed", async () => {
+    const { claimed } = await claimSlackCompanyPrompt(fixture, priorSlackRequest, priorSlackSender);
+    expect(claimed?.message.parts).toEqual([{ type: "text", text: priorSlackSender }]);
+  });
+
+  it("removes historical evidence before admitting a pending pre-upgrade Slack receipt", async () => {
+    await service.receive({ ...envelope, event: { ...envelope.event, text: priorSlackSender } });
+    await db.updateTable("slack_company_inbox").set({ chat_id: ids.chat, scope_id: childId,
+      request_text: priorSlackRequest, expected_revision: "0" }).execute();
+    await service.drain();
+    expect(submit).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ text: priorSlackSender }));
+  });
+
+  it("recognizes fresh evidence after an unavailable thread read by the exact verified request", async () => {
+    brain.retrieveForRun.mockResolvedValue({ sources: [{ sourceId: "a".repeat(64), incarnation: childId, revision: 1, excerpt: "verified project detail" }] });
+    readThread.mockRejectedValueOnce(new Error("Slack context unavailable"));
+    await service.receive(envelope);
+    await service.drain();
+    const stored = await db.selectFrom("slack_company_inbox").select("request_text").executeTakeFirstOrThrow();
+    expect(stored.request_text).toContain("verified project detail");
+    expect(await auditSlackStoredContext(db)).toMatchObject({ unverified: 0, total: 0 });
   });
 
   it("does not reconcile a conflicting accepted request with a different payload",async()=>{

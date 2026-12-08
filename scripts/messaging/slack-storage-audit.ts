@@ -1,10 +1,10 @@
 /**
- * Spec 2795 A2: count owner rows that still hold fetched Slack thread context.
+ * Spec 2795 A2: count owner rows that hold fetched Slack thread context or unresolved legacy evidence.
  * Read-only (the session is opened with default_transaction_read_only). Prints counts only, never row content.
  *
  * Usage (on a test VPS):
  *   GATEWAY_DATABASE_URL=postgres://... bun run scripts/messaging/slack-storage-audit.ts
- * Exit code 0 when the total is 0, 1 when rows remain, 2 on misuse.
+ * Exit code 0 when the total is 0, 1 when confirmed or unverified rows remain, 2 on misuse.
  */
 import { Kysely, PostgresDialect } from "kysely";
 import { Pool } from "pg";

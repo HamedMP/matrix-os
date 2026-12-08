@@ -69,6 +69,7 @@ export class SlackCompanyRepository {
         .onConflict((oc) => oc.column("thread_key").doUpdateSet({ updated_at: this.now() })).execute();
       return trx.updateTable("slack_company_inbox").set({ scope_id: thread.scopeId, chat_id: thread.chatId,
         request_text: current.request_text ?? text, expected_revision: current.expected_revision ?? revision,
+        verified_request_sha256: current.request_text === null ? slackIdentity(text) : current.verified_request_sha256,
         source_proofs: current.request_text !== null ? sql`${JSON.stringify(current.source_proofs)}::jsonb` : sql`${JSON.stringify(sourceProofs)}::jsonb`,
         ingestion_status: current.request_text !== null ? current.ingestion_status : ingestion, updated_at: this.now() })
         .where("id", "=", row.id).where("lease", "=", row.lease).returningAll().executeTakeFirstOrThrow();
