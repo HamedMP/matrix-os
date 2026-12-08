@@ -3,12 +3,14 @@
  * useOfficeHome / useOfficeHomeFlag against a controllable fake bridge (Codex round 3):
  * stale list replies, several removals, pin-choice tokens, and transient recheck errors.
  */
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { MatrixOSOfficeHome, OfficeHomeItem } from "../../../home/apps/_shared/matrix-os";
-import { clearOfficeHomeMemory, useOfficeHome, useOfficeHomeFlag } from "../../../home/apps/_shared/office-ui/home/office-home-client";
+import type { MatrixOSOfficeHome, OfficeHomeItem, OfficeHomeThumbnail } from "../../../home/apps/_shared/matrix-os";
+import { OfficeHome } from "../../../home/apps/_shared/office-ui/home/OfficeHome";
+import { clearOfficeHomeMemory, useOfficeHome, useOfficeHomeFlag, useThumbnails } from "../../../home/apps/_shared/office-ui/home/office-home-client";
 
-afterEach(() => { cleanup(); clearOfficeHomeMemory(); vi.restoreAllMocks(); vi.useRealTimers(); });
+afterEach(() => { cleanup(); clearOfficeHomeMemory(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 function row(path: string, extra: Partial<OfficeHomeItem> = {}): OfficeHomeItem {
   return {
@@ -20,13 +22,27 @@ function row(path: string, extra: Partial<OfficeHomeItem> = {}): OfficeHomeItem 
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => { resolve = done; });
-  return { promise, resolve };
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
+  return { promise, resolve, reject };
 }
 
 const counts = { pinned: 0, shared: null, org: null, trash: null };
 const page = (items: OfficeHomeItem[]) => ({ items, nextCursor: null, counts, asOf: new Date().toISOString() });
 const bridgeError = (code: string) => Object.assign(new Error(code), { name: "OfficeHomeBridgeError", code });
+const thumbnail: OfficeHomeThumbnail = { kind: "document", lines: [{ role: "body", width: 0.5 }], revisionCount: 0, trackChanges: false };
+
+function renderHome(officeHome: MatrixOSOfficeHome) {
+  vi.stubGlobal("React", React);
+  const noop = () => undefined;
+  function Home() {
+    const home = useOfficeHome(officeHome, "docs");
+    return <OfficeHome home={home} appName="Docs" kind="document" noun="documents" newLabel="New document"
+      titleIcon={null} templates={[]} empty={{ icon: null, headline: "No documents", description: "", primary: { label: "New", onClick: noop } }}
+      onOpen={noop} onNew={noop} onOpenPicker={noop} onTemplate={noop} />;
+  }
+  return render(<Home />);
+}
 
 describe("useOfficeHome reconciliation", () => {
   // Fault: a list read that started before a removal resolved after it and put the card back.
@@ -133,7 +149,167 @@ describe("useOfficeHome round 4 (Codex)", () => {
     const { result } = renderHook(() => useOfficeHome(officeHome, "pinfail"));
     await waitFor(() => expect(result.current.items).toHaveLength(1));
     act(() => { result.current.togglePin(a); });
-    await waitFor(() => expect(result.current.removeFailed).toMatch(/Couldn't pin/));
+    await waitFor(() => expect(result.current.pinFailures).toEqual([
+      expect.objectContaining({ id: a.id, message: expect.stringMatching(/Couldn't pin/) }),
+    ]));
+  });
+});
+
+describe("Office Home round 5 reconciliation", () => {
+  it.each(["warm paint", "stale refresh"])("keeps a confirmed removal gone across remount during %s, then accepts a newer reopen", async (phase) => {
+    const a = row("Documents/a.docx");
+    const refresh = deferred<ReturnType<typeof page>>();
+    let read = Promise.resolve(page([a]));
+    const officeHome = {
+      list: ({ view }: { view: string }) => view === "pinned" ? Promise.resolve(page([])) : read,
+      remove: async () => ({ removed: true, revision: 2 }),
+    } as unknown as MatrixOSOfficeHome;
+    const old = renderHook(() => useOfficeHome(officeHome, "docs"));
+    await waitFor(() => expect(old.result.current.items).toEqual([a]));
+    act(() => old.result.current.remove(a));
+    await waitFor(() => expect(old.result.current.removed).toEqual(a));
+    old.unmount();
+
+    read = refresh.promise;
+    const { result } = renderHook(() => useOfficeHome(officeHome, "docs"));
+    if (phase === "warm paint") expect(result.current.items).toEqual([]);
+    await act(async () => refresh.resolve(page([a])));
+    expect(result.current.items).toEqual([]);
+
+    const reopened = { ...a, revision: 3 };
+    read = Promise.resolve(page([reopened]));
+    act(() => result.current.reload());
+    await waitFor(() => expect(result.current.items).toEqual([reopened]));
+  });
+
+  it("uses the confirmed pin and restore in the warm Home even when refresh is blocked", async () => {
+    const a = row("Documents/a.docx");
+    const pinned = { ...a, pinnedAt: a.lastOpenedAt, revision: 2 };
+    const restored = { ...pinned, revision: 4 };
+    const blocked = deferred<ReturnType<typeof page>>();
+    let read = Promise.resolve(page([a]));
+    const officeHome = {
+      list: ({ view }: { view: string }) => view === "pinned" ? Promise.resolve(page([])) : read,
+      pin: async () => ({ item: pinned }),
+      remove: async () => ({ removed: true, revision: 3 }),
+      restore: async () => ({ item: restored }),
+    } as unknown as MatrixOSOfficeHome;
+    const first = renderHook(() => useOfficeHome(officeHome, "docs"));
+    await waitFor(() => expect(first.result.current.items).toEqual([a]));
+    act(() => first.result.current.togglePin(a));
+    await waitFor(() => expect(first.result.current.pinned).toEqual([pinned]));
+    first.unmount();
+
+    read = blocked.promise;
+    const second = renderHook(() => useOfficeHome(officeHome, "docs"));
+    expect(second.result.current.pinned).toEqual([pinned]);
+    act(() => second.result.current.remove(pinned));
+    await waitFor(() => expect(second.result.current.removed).toEqual(pinned));
+    await act(async () => second.result.current.undoRemove());
+    second.unmount();
+
+    const third = renderHook(() => useOfficeHome(officeHome, "docs"));
+    expect(third.result.current.items).toEqual([restored]);
+    expect(third.result.current.pinned).toEqual([restored]);
+  });
+});
+
+describe("Office Home thumbnail scheduling", () => {
+  function pendingThumbnails() {
+    const requests: Array<ReturnType<typeof deferred<{ thumbnail: OfficeHomeThumbnail }>>> = [];
+    const officeHome = {
+      thumbnail: vi.fn(() => {
+        const request = deferred<{ thumbnail: OfficeHomeThumbnail }>();
+        requests.push(request);
+        return request.promise;
+      }),
+    } as unknown as MatrixOSOfficeHome;
+    return { officeHome, requests };
+  }
+
+  it("keeps two requests in flight across effect restarts and multiple mounted Homes", async () => {
+    const items = Array.from({ length: 8 }, (_, index) => row(`Documents/${index}.docx`));
+    const { officeHome, requests } = pendingThumbnails();
+    const { rerender } = renderHook((rows) => useThumbnails(officeHome, rows), { initialProps: items.slice(0, 4) });
+    expect(requests).toHaveLength(2);
+    rerender(items.slice(0, 6));
+    renderHook(() => useThumbnails(officeHome, items));
+    expect(requests).toHaveLength(2);
+    await act(async () => requests[0]!.resolve({ thumbnail }));
+    expect(requests).toHaveLength(3);
+  });
+
+  it("repaints both mounted consumers as each of their thumbnails lands", async () => {
+    const items = [row("Documents/a.docx"), row("Documents/b.docx")];
+    const { officeHome, requests } = pendingThumbnails();
+    const first = renderHook(() => useThumbnails(officeHome, items));
+    const second = renderHook(() => useThumbnails(officeHome, items));
+    expect(requests).toHaveLength(2);
+    await act(async () => requests[0]!.resolve({ thumbnail }));
+    expect(first.result.current[items[0]!.id]).toEqual(thumbnail);
+    expect(second.result.current[items[0]!.id]).toEqual(thumbnail);
+    await act(async () => requests[1]!.resolve({ thumbnail }));
+    expect(first.result.current[items[1]!.id]).toEqual(thumbnail);
+    expect(second.result.current[items[1]!.id]).toEqual(thumbnail);
+  });
+});
+
+describe("Office Home pin recovery", () => {
+  it("offers a row-level Retry even while a different row has a remove Undo", async () => {
+    const a = row("Documents/a.docx");
+    const b = row("Documents/b.docx");
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const pin = vi.fn().mockRejectedValueOnce(bridgeError("unavailable"))
+      .mockResolvedValueOnce({ item: { ...a, pinnedAt: a.lastOpenedAt, revision: 2 } });
+    const officeHome = {
+      list: async ({ view }: { view: string }) => page(view === "pinned" ? [] : [a, b]),
+      remove: async () => ({ removed: true, revision: 2 }),
+      thumbnail: async () => ({ thumbnail }),
+      pin,
+    } as unknown as MatrixOSOfficeHome;
+    renderHome(officeHome);
+    fireEvent.click(await screen.findByRole("button", { name: "Remove b.docx from Recent" }));
+    await screen.findByRole("button", { name: "Undo" });
+    const pinButton = screen.getByRole("button", { name: "Pin a.docx" });
+    const card = pinButton.closest("li")!;
+    fireEvent.click(pinButton);
+    const message = await within(card).findByRole("alert");
+    expect(message.textContent).toContain("Couldn't pin");
+    fireEvent.click(within(message).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(pin).toHaveBeenCalledTimes(2));
+    expect(pin).toHaveBeenLastCalledWith({ id: a.id, pinned: true, baseRevision: 1 });
+    const pinnedButton = await within(card).findByRole("button", { name: "Unpin a.docx" });
+    expect(pinnedButton.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("lets a current lookup failure be retried and ignores a cancelled lookup's failure", async () => {
+    const a = row("Documents/a.docx");
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const current = deferred<ReturnType<typeof page>>();
+    const cancelled = deferred<ReturnType<typeof page>>();
+    const list = vi.fn(async ({ view }: { view: string }) => page(view === "pinned" ? [] : [a]));
+    const officeHome = {
+      list,
+      thumbnail: async () => ({ thumbnail }),
+      pin: vi.fn().mockRejectedValueOnce(bridgeError("conflict"))
+        .mockResolvedValueOnce({ item: { ...a, pinnedAt: a.lastOpenedAt, revision: 3 } }),
+    } as unknown as MatrixOSOfficeHome;
+    renderHome(officeHome);
+    const pinButton = await screen.findByRole("button", { name: "Pin a.docx" });
+    const card = pinButton.closest("li")!;
+    fireEvent.click(pinButton);
+    const keep = await within(card).findByRole("button", { name: "keep mine" });
+    list.mockReturnValueOnce(cancelled.promise).mockReturnValueOnce(current.promise);
+    fireEvent.click(keep);
+    fireEvent.click(keep);
+    await act(async () => cancelled.reject(bridgeError("unavailable")));
+    expect(screen.queryByText(/Couldn't check the latest pin/)).toBeNull();
+    await act(async () => current.reject(bridgeError("unavailable")));
+    const message = await within(card).findByRole("alert");
+    expect(message.textContent).toContain("Couldn't check the latest pin");
+    list.mockResolvedValueOnce(page([{ ...a, revision: 2 }]));
+    fireEvent.click(within(message).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(officeHome.pin).toHaveBeenLastCalledWith({ id: a.id, pinned: true, baseRevision: 2 }));
   });
 });
 

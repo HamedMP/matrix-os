@@ -109,6 +109,17 @@ export function OfficeHome({ appName, titleIcon, kind, newLabel, noun, home, tem
     </span>
   );
 
+  const pinFailure = (item: OfficeHomeItem) => {
+    const failure = home.pinFailures.find((entry) => entry.id === item.id);
+    if (!failure) return null;
+    return (
+      <div className="oui-home__pin-failure" role="alert">
+        <span>{failure.message}</span>
+        <button type="button" className="oui-home__link" onClick={() => home.retryPin(item.id)}>Retry</button>
+      </div>
+    );
+  };
+
   const card = (item: OfficeHomeItem) => (
     <li key={item.id} className="oui-home__card" data-state={item.state}>
       <button type="button" className="oui-home__card-open" onClick={() => onOpen(item)} disabled={item.state === "missing" || busy}
@@ -125,6 +136,7 @@ export function OfficeHome({ appName, titleIcon, kind, newLabel, noun, home, tem
         {item.pinnedAt !== null ? <PinOff size={14} /> : <Pin size={14} />}
       </button>
       {conflictChip(item)}
+      {pinFailure(item)}
     </li>
   );
 
@@ -177,6 +189,9 @@ export function OfficeHome({ appName, titleIcon, kind, newLabel, noun, home, tem
                 <span className="oui-home__pin-name">{item.name}</span>
                 <span className="oui-home__muted">{relativeTime(item.pinnedAt as string, at)}</span>
               </button>
+              {(section === "pinned" || !home.items.some((recentItem) => recentItem.id === item.id)) && (
+                <>{conflictChip(item)}{pinFailure(item)}</>
+              )}
             </li>
           ))}
         </ul>

@@ -4,8 +4,12 @@
  * pins. Apps reach the gateway only through `MatrixOS.officeHome`.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { MatrixOSOfficeHome, OfficeHomeCounts, OfficeHomeItem, OfficeHomeThumbnail } from "../../matrix-os";
+import type { MatrixOSOfficeHome, OfficeHomeCounts, OfficeHomeItem } from "../../matrix-os";
 import { withPendingPins, type PendingPin } from "./home-model";
+import { cacheHomeLists, cacheHomeRemoval, cacheHomeRow, clearHomeMemory, mergeById, preferNewer, readHomeMemory, rememberRemoval, replaceHomeRow, replacePinnedRow, stillRemoved, updatePinCount } from "./office-home-memory";
+import { clearHomeThumbnails } from "./office-home-thumbnails";
+
+export { useThumbnails } from "./office-home-thumbnails";
 
 /** The gateway's pin cap (`OFFICE_HOME_MAX_PINNED` in @matrix-os/contracts/office-home); a pin past it answers `limit`. */
 export const OFFICE_HOME_MAX_PINNED = 400;
@@ -113,6 +117,8 @@ export interface OfficeHomeState {
   loadMore: (view: "recent" | "pinned") => void;
   /** Ids with a pin request in flight; their pin button waits. */
   pinPending: string[];
+  pinFailures: readonly PinFailure[];
+  retryPin: (id: string) => void;
   togglePin: (item: OfficeHomeItem) => void;
   /** Keep the owner's choice after a conflict: re-apply it on the server's current revision. */
   keepMine: (id: string) => void;
@@ -134,34 +140,8 @@ export const UNDO_WINDOW_MS = 5_000;
 export const FLAG_RECHECK_RETRY_MS = 2_000;
 /** Removals offered for Undo at once; older ones past this simply stay removed. */
 export const UNDO_MAX = 5;
-/** Removed ids remembered per view to drop stale list replies (oldest forgotten first). */
-const REMOVING_MAX = 64;
-
-/** Remembers a removal with the row's revision: a reply holding a newer revision (reopened elsewhere) is live again. */
-function rememberRemoving(map: Map<string, number>, id: string, revision: number): void {
-  map.delete(id);
-  map.set(id, revision);
-  while (map.size > REMOVING_MAX) map.delete(map.keys().next().value as string);
-}
-
-/** False for a row removed here at this revision or older; a newer revision is a reopened file. */
-function stillRemoved(map: Map<string, number>, item: OfficeHomeItem): boolean {
-  const removedAt = map.get(item.id);
-  return removedAt !== undefined && item.revision <= removedAt;
-}
-
-/** The reply's rows, except where this view already holds a newer revision of the same row. */
-function preferNewer(reply: OfficeHomeItem[], local: readonly OfficeHomeItem[]): OfficeHomeItem[] {
-  const byId = new Map(local.map((item) => [item.id, item]));
-  return reply.map((item) => {
-    const mine = byId.get(item.id);
-    return mine && mine.revision > item.revision ? mine : item;
-  });
-}
-
-/** The home cache kept in memory per app, so a reopened home paints in one frame and then reconciles (spec §4). */
-const memory = new Map<string, { items: OfficeHomeItem[]; pinned: OfficeHomeItem[]; counts: OfficeHomeCounts; asOf: string }>();
-const MEMORY_MAX = 4;
+const PIN_RECOVERY_MAX = 64;
+type PinFailure = { id: string; message: string } & ({ kind: "write"; pinned: boolean } | { kind: "lookup" });
 
 /** Pages the server reads at most to find one row: the whole 500-row home at 50 a page, per view. */
 const FIND_ROW_MAX_PAGES = Math.ceil(500 / 50);
@@ -182,21 +162,22 @@ async function findCurrentRow(officeHome: MatrixOSOfficeHome, id: string): Promi
 }
 
 export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheKey: string, now: () => Date = () => new Date()): OfficeHomeState {
-  const cached = memory.get(cacheKey);
+  const cached = readHomeMemory(cacheKey)?.snapshot;
   const [status, setStatus] = useState<OfficeHomeState["status"]>(cached ? "ready" : "loading");
   const [items, setItems] = useState<OfficeHomeItem[]>(cached?.items ?? []);
   const [pinnedServer, setPinnedServer] = useState<OfficeHomeItem[]>(cached?.pinned ?? []);
   const [counts, setCounts] = useState<OfficeHomeCounts | null>(cached?.counts ?? null);
   const [asOf, setAsOf] = useState<string | null>(cached?.asOf ?? null);
   const [pending, setPending] = useState<PendingPin[]>([]);
-  /** Why the last remove, undo or pin failed, shown in the undo bar; null when nothing failed. */
+  const [pinFailures, setPinFailures] = useState<PinFailure[]>([]);
+  /** Why the last remove or undo failed, shown in the undo bar. */
   const [removeError, setRemoveError] = useState<string | null>(null);
   const [generation, setGeneration] = useState(0);
   // Next pages of Recent and Pinned (keyset cursors from the server); null when there are no more.
   const [cursors, setCursors] = useState<{ recent: string | null; pinned: string | null }>({ recent: null, pinned: null });
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
-  // Ids removed in this view: a list reply read before the removal must not bring them back.
+  // This view hides in-flight removals optimistically. Confirmed revisions live in the app cache.
   const removing = useRef(new Map<string, number>());
   // Bumped by every list load: a next-page reply from an older load is dropped.
   const listGeneration = useRef(0);
@@ -208,18 +189,12 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
     Promise.all([officeHome.list({ view: "recent", limit: 24 }), officeHome.list({ view: "pinned", limit: 24 })]).then(
       ([recent, pinned]) => {
         if (!current || generationAtStart !== listGeneration.current) return;
+        const snapshot = cacheHomeLists(cacheKey, recent, pinned);
         const keep = (item: OfficeHomeItem) => !stillRemoved(removing.current, item);
-        const recentItems = recent.items.filter(keep);
-        const pinnedItems = pinned.items.filter(keep);
-        // Rows changed here since the read started (a confirmed pin) keep their newer revision.
-        setItems((local) => preferNewer(recentItems, local));
-        setPinnedServer((local) => preferNewer(pinnedItems, local));
-        setCounts(recent.counts); setAsOf(recent.asOf); setStatus("ready");
+        setItems((local) => preferNewer(snapshot.items, local).filter(keep));
+        setPinnedServer((local) => preferNewer(snapshot.pinned, local).filter(keep));
+        setCounts(snapshot.counts); setAsOf(snapshot.asOf); setStatus("ready");
         setCursors({ recent: recent.nextCursor, pinned: pinned.nextCursor });
-        // The warm cache holds the reconciled rows, so a remount never shows a removed card.
-        memory.delete(cacheKey);
-        memory.set(cacheKey, { items: recentItems, pinned: pinnedItems, counts: recent.counts, asOf: recent.asOf });
-        while (memory.size > MEMORY_MAX) memory.delete(memory.keys().next().value as string);
       },
       (error: unknown) => {
         console.warn("[office-home] list failed", error instanceof Error ? error.name : "UnknownError");
@@ -240,7 +215,8 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
     officeHome.list({ view, limit: 24, cursor }).then(
       (raw) => {
         if (!live.current || generationAtStart !== listGeneration.current) return;
-        const reply = { ...raw, items: raw.items.filter((item) => !stillRemoved(removing.current, item)) };
+        const removed = readHomeMemory(cacheKey)?.removed;
+        const reply = { ...raw, items: raw.items.filter((item) => !stillRemoved(removing.current, item) && !stillRemoved(removed, item)) };
         const append = (list: OfficeHomeItem[]) => mergeById(list, reply.items.filter((item) => !list.some((entry) => entry.id === item.id)));
         if (view === "recent") setItems((list) => [...list, ...reply.items.filter((item) => !list.some((entry) => entry.id === item.id))]);
         else setPinnedServer((list) => append(list));
@@ -248,24 +224,37 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
       },
       (error: unknown) => console.warn("[office-home] next page failed", error instanceof Error ? error.name : "UnknownError"),
     );
-  }, [officeHome, cursors]);
+  }, [officeHome, cacheKey, cursors]);
+
+  // A fresh lookup token supersedes any older response for the same row.
+  const resolutions = useRef(new Map<string, number>());
+  const resolutionSeq = useRef(0);
+  const clearPinFailure = useCallback((id: string) => {
+    setPinFailures((list) => list.filter((entry) => entry.id !== id));
+  }, []);
+  const showPinFailure = useCallback((failure: PinFailure) => {
+    setPinFailures((list) => [...list.filter((entry) => entry.id !== failure.id), failure].slice(-PIN_RECOVERY_MAX));
+  }, []);
 
   const sendPin = useCallback((item: OfficeHomeItem, pinned: boolean) => {
     if (!officeHome) return;
+    resolutions.current.delete(item.id);
+    clearPinFailure(item.id);
     const wasPinned = item.pinnedAt !== null;
     setPending((list) => [...list.filter((entry) => entry.id !== item.id), { id: item.id, pinned, conflict: false }]);
     officeHome.pin({ id: item.id, pinned, baseRevision: item.revision }).then(
       ({ item: saved }) => {
+        const applied = cacheHomeRow(cacheKey, saved, wasPinned);
         if (!live.current) return;
-        setItems((list) => list.map((entry) => (entry.id === saved.id ? saved : entry)));
-        setPinnedServer((list) => (saved.pinnedAt ? [saved, ...list.filter((entry) => entry.id !== saved.id)] : list.filter((entry) => entry.id !== saved.id)));
-        // The count follows the row's actual change, so re-pinning an already pinned row adds nothing.
-        const delta = (saved.pinnedAt !== null ? 1 : 0) - (wasPinned ? 1 : 0);
-        setCounts((value) => (value && value.pinned !== null ? { ...value, pinned: Math.max(0, value.pinned + delta) } : value));
         setPending((list) => list.filter((entry) => entry.id !== saved.id));
+        if (!applied || stillRemoved(removing.current, saved)) return;
+        setItems((list) => replaceHomeRow(list, saved, false));
+        setPinnedServer((list) => replacePinnedRow(list, saved));
+        const delta = Number(saved.pinnedAt !== null) - Number(wasPinned);
+        setCounts((value) => value && updatePinCount(value, delta));
       },
       (error: unknown) => {
-        if (!live.current) return;
+        if (!live.current || stillRemoved(removing.current, item) || stillRemoved(readHomeMemory(cacheKey)?.removed, item)) return;
         const code = (error as { code?: string } | null)?.code;
         if (code === "conflict") {
           setPending((list) => list.map((entry) => (entry.id === item.id ? { ...entry, conflict: true } : entry)));
@@ -273,12 +262,13 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
         }
         console.warn("[office-home] pin failed", error instanceof Error ? error.name : "UnknownError");
         setPending((list) => list.filter((entry) => entry.id !== item.id));
-        // The gateway's pin cap: a retry cannot work until the owner unpins a file, so say so.
-        // Any other failure (offline, busy bridge) is said too: the choice never just disappears.
-        setRemoveError(code === "limit" ? `You can pin up to ${OFFICE_HOME_MAX_PINNED} files. Unpin one first.` : `Couldn't pin ${item.name} · Try again`);
+        const message = code === "limit"
+          ? `You can pin up to ${OFFICE_HOME_MAX_PINNED} files. Unpin one first.`
+          : pinned ? "Couldn't pin this file" : "Couldn't unpin this file";
+        showPinFailure({ id: item.id, kind: "write", pinned, message });
       },
     );
-  }, [officeHome]);
+  }, [officeHome, cacheKey, clearPinFailure, showPinFailure]);
 
   const all = useMemo(() => mergeById(items, pinnedServer), [items, pinnedServer]);
   // One pin request per item at a time: a second click waits for the first answer instead of racing it.
@@ -287,45 +277,45 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
     sendPin(item, item.pinnedAt === null);
   }, [sendPin, pending]);
 
-  // One resolution token per conflicted row: a newer choice (use theirs, or keep mine again)
-  // invalidates a keep mine still looking the row up. Entries go when the conflict is resolved.
-  const resolutions = useRef(new Map<string, number>());
-  // Unique across rows and time: a cleared entry never lets an old lookup's token match again.
-  const resolutionSeq = useRef(0);
-  const nextResolution = (id: string): number => {
-    const token = ++resolutionSeq.current;
-    resolutions.current.set(id, token);
-    return token;
-  };
-
   const keepMine = useCallback((id: string) => {
     const choice = pending.find((entry) => entry.id === id);
     if (!choice || !officeHome) return;
-    const token = nextResolution(id);
+    clearPinFailure(id);
+    const token = ++resolutionSeq.current;
+    resolutions.current.delete(id);
+    resolutions.current.set(id, token);
+    while (resolutions.current.size > PIN_RECOVERY_MAX) resolutions.current.delete(resolutions.current.keys().next().value!);
     // Read the server's current revision, then re-apply the owner's choice on it. The row can
     // be on any page (reached through Show more), so read Pinned, then Recent, page by page.
     void findCurrentRow(officeHome, id).then((fresh) => {
       if (!live.current || resolutions.current.get(id) !== token) return;
       resolutions.current.delete(id);
       if (fresh) { sendPin(fresh, choice.pinned); return; }
-      setPending((list) => list.filter((entry) => entry.id !== id));
-      setRemoveError("Couldn't pin · No longer on your home");
+      showPinFailure({ id, kind: "lookup", message: "Couldn't find this file on your home" });
       reload();
     }, (error: unknown) => {
+      if (!live.current || resolutions.current.get(id) !== token) return;
+      resolutions.current.delete(id);
       console.warn("[office-home] reread failed", error instanceof Error ? error.name : "UnknownError");
-      // Clear this lookup so a retry starts from the current revision, and say it failed.
-      if (resolutions.current.get(id) === token) resolutions.current.delete(id);
-      if (live.current) setRemoveError("Couldn't check the latest pin · Try keep mine again");
+      showPinFailure({ id, kind: "lookup", message: "Couldn't check the latest pin" });
     });
-  }, [pending, officeHome, sendPin, reload]);
+  }, [pending, officeHome, sendPin, reload, clearPinFailure, showPinFailure]);
 
   const useTheirs = useCallback((id: string) => {
     // Cancels a keep mine still in flight for this row.
-    nextResolution(id);
     resolutions.current.delete(id);
+    clearPinFailure(id);
     setPending((list) => list.filter((entry) => entry.id !== id));
     reload();
-  }, [reload]);
+  }, [reload, clearPinFailure]);
+
+  const retryPin = useCallback((id: string) => {
+    const failure = pinFailures.find((entry) => entry.id === id);
+    if (!failure) return;
+    if (failure.kind === "lookup") { keepMine(id); return; }
+    const item = all.find((entry) => entry.id === id);
+    if (item) sendPin(item, failure.pinned);
+  }, [all, keepMine, pinFailures, sendPin]);
 
   // Removals still undoable, each with its own deadline (newest last, at most UNDO_MAX).
   const [removals, setRemovals] = useState<Array<{ item: OfficeHomeItem; revision: number; seq: number; until: number }>>([]);
@@ -334,29 +324,36 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
     if (!officeHome) return;
     const seq = ++removalSeq.current;
     // A list reply that started before this click must not bring the card back.
-    rememberRemoving(removing.current, item.id, item.revision);
+    rememberRemoval(removing.current, item.id, item.revision);
+    resolutions.current.delete(item.id);
+    clearPinFailure(item.id);
+    setPending((list) => list.filter((entry) => entry.id !== item.id));
     // Optimistic: the card goes at once; a failure puts it back and says so.
     setItems((list) => list.filter((entry) => entry.id !== item.id));
     setPinnedServer((list) => list.filter((entry) => entry.id !== item.id));
     officeHome.remove({ id: item.id, baseRevision: item.revision }).then(
       ({ revision }) => {
+        cacheHomeRemoval(cacheKey, item, revision);
+        if (removing.current.get(item.id) === item.revision) removing.current.delete(item.id);
         if (!live.current) return;
         // Ordered by click, not by reply, so a slow older reply never takes the newer one's place.
         // The removal's own revision: only a newer one (reopened elsewhere) shows the card again.
-        rememberRemoving(removing.current, item.id, revision);
+        const keep = (row: OfficeHomeItem) => row.id !== item.id || row.revision > revision;
+        setItems((list) => list.filter(keep));
+        setPinnedServer((list) => list.filter(keep));
         setRemovals((list) => [...list, { item, revision, seq, until: Date.now() + UNDO_WINDOW_MS }].sort((x, y) => x.seq - y.seq).slice(-UNDO_MAX));
         // The server stops counting a removed row as pinned; Undo reloads the count.
-        if (item.pinnedAt !== null) setCounts((value) => (value && value.pinned !== null ? { ...value, pinned: Math.max(0, value.pinned - 1) } : value));
+        if (item.pinnedAt !== null) setCounts((value) => value && updatePinCount(value, -1));
       },
       (error: unknown) => {
         console.warn("[office-home] remove failed", error instanceof Error ? error.name : "UnknownError");
-        removing.current.delete(item.id);
+        if (removing.current.get(item.id) === item.revision) removing.current.delete(item.id);
         if (!live.current) return;
         setRemoveError("Couldn't remove · Your list was refreshed");
         reload();
       },
     );
-  }, [officeHome, reload]);
+  }, [officeHome, cacheKey, reload, clearPinFailure]);
   // Each Undo ends at its own deadline; the next one to end sets the timer.
   useEffect(() => {
     if (removals.length === 0) return undefined;
@@ -371,14 +368,23 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
     const { item, revision, seq } = removed;
     setRemovals((list) => list.filter((entry) => entry.seq !== seq));
     officeHome.restore({ id: item.id, baseRevision: revision }).then(
-      () => { removing.current.delete(item.id); if (live.current) reload(); },
+      ({ item: restored }) => {
+        const applied = cacheHomeRow(cacheKey, restored, false, true);
+        if (!live.current) return;
+        if (applied && !stillRemoved(removing.current, restored)) {
+          setItems((list) => replaceHomeRow(list, restored, true));
+          setPinnedServer((list) => replacePinnedRow(list, restored));
+          if (restored.pinnedAt !== null) setCounts((value) => value && updatePinCount(value, 1));
+        }
+        reload();
+      },
       (error: unknown) => {
         console.warn("[office-home] undo failed", error instanceof Error ? error.name : "UnknownError");
         const conflict = (error as { code?: string } | null)?.code === "conflict";
         if (live.current) { setRemoveError(conflict ? "Couldn't undo · Changed elsewhere" : "Couldn't undo · Try again"); reload(); }
       },
     );
-  }, [removed, officeHome, reload]);
+  }, [removed, officeHome, cacheKey, reload]);
   const dismissRemoved = useCallback(() => { setRemovals([]); setRemoveError(null); }, []);
 
   const at = now();
@@ -397,70 +403,13 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
     reload, togglePin, keepMine, useTheirs, remove,
     hasMore: { recent: cursors.recent !== null, pinned: cursors.pinned !== null }, loadMore,
     pinPending: pending.filter((entry) => !entry.conflict).map((entry) => entry.id),
+    pinFailures, retryPin,
     removed: removed?.item ?? null, removeFailed: removeError, undoRemove, dismissRemoved,
   };
 }
 
-function mergeById(a: readonly OfficeHomeItem[], b: readonly OfficeHomeItem[]): OfficeHomeItem[] {
-  const byId = new Map<string, OfficeHomeItem>();
-  for (const item of [...b, ...a]) byId.set(item.id, item);
-  return [...byId.values()];
-}
-
 /** Test seam: forget the in-memory home cache. */
 export function clearOfficeHomeMemory(): void {
-  memory.clear();
-  thumbnailMemory.clear();
-  thumbnailsInFlight.clear();
-}
-
-/** Thumbnails kept in memory per app session, least recently used first out. */
-const THUMBNAIL_MEMORY_MAX = 96;
-const thumbnailMemory = new Map<string, OfficeHomeThumbnail>();
-/** Thumbnails being fetched now, across effect restarts, so no file is requested twice at once. */
-const thumbnailsInFlight = new Set<string>();
-/** Thumbnail requests in flight at once, so a home of 24 cards never floods the bridge (it admits 4 per app). */
-const THUMBNAIL_CONCURRENCY = 2;
-
-function thumbnailKey(item: OfficeHomeItem): string {
-  return `${item.app}\u0000${item.path}\u0000${item.lastEditedAt ?? ""}\u0000${item.revision}`;
-}
-
-/**
- * Skeleton thumbnails for the given items, fetched a few at a time and kept
- * in memory. A failed thumbnail stays null and the card shows a plain page.
- */
-export function useThumbnails(officeHome: MatrixOSOfficeHome | undefined, items: readonly OfficeHomeItem[]): Record<string, OfficeHomeThumbnail | null> {
-  const [, setVersion] = useState(0);
-  // The work list as a string, so the effect re-runs only when what is missing changes.
-  const missing = JSON.stringify(items.filter((item) => item.state === "ok").slice(0, 32)
-    .filter((item) => !thumbnailMemory.has(thumbnailKey(item)) && !thumbnailsInFlight.has(thumbnailKey(item))).map((item) => [thumbnailKey(item), item.path]));
-  useEffect(() => {
-    const queue = JSON.parse(missing) as Array<[string, string]>;
-    if (!officeHome || queue.length === 0) return undefined;
-    let live = true;
-    const worker = async () => {
-      for (let next = queue.shift(); next && live; next = queue.shift()) {
-        const [key, path] = next;
-        if (thumbnailsInFlight.has(key) || thumbnailMemory.has(key)) continue;
-        thumbnailsInFlight.add(key);
-        try {
-          const { thumbnail } = await officeHome.thumbnail(path);
-          thumbnailMemory.delete(key);
-          thumbnailMemory.set(key, thumbnail);
-          while (thumbnailMemory.size > THUMBNAIL_MEMORY_MAX) thumbnailMemory.delete(thumbnailMemory.keys().next().value as string);
-          if (live) setVersion((value) => value + 1);
-        } catch (error: unknown) {
-          console.warn("[office-home] thumbnail unavailable", error instanceof Error ? error.name : "UnknownError");
-        } finally {
-          thumbnailsInFlight.delete(key);
-        }
-      }
-    };
-    void Promise.all(Array.from({ length: THUMBNAIL_CONCURRENCY }, worker));
-    return () => { live = false; };
-  }, [officeHome, missing]);
-  const result: Record<string, OfficeHomeThumbnail | null> = {};
-  for (const item of items) result[item.id] = thumbnailMemory.get(thumbnailKey(item)) ?? null;
-  return result;
+  clearHomeMemory();
+  clearHomeThumbnails();
 }
