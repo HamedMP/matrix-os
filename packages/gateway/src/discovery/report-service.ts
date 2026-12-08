@@ -1,4 +1,5 @@
 import { sql } from "kysely";
+import { lockDiscoveryProgramme } from "./interview-service.js";
 import {
   compareReports,
   MATURITY_AREA_LABELS,
@@ -71,7 +72,7 @@ export class ReportService {
     const at = this.now();
     const draft = await this.build(programmeId, 1, at);
     return this.db.transaction().execute(async (trx) => {
-      await sql`SELECT id FROM discovery_programmes WHERE id = ${programmeId} FOR UPDATE`.execute(trx);
+      await lockDiscoveryProgramme(trx, programmeId);
       const last = await trx.selectFrom("discovery_reports").select((eb) => eb.fn.max("version").as("v")).where("programme_id", "=", programmeId).executeTakeFirst();
       const version = Number(last?.v ?? 0) + 1;
       if (version > REPORT_VERSIONS_MAX) throw new DiscoveryError("discovery_capacity");

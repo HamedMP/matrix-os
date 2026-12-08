@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { sql } from "kysely";
+import { lockDiscoveryProgramme } from "./interview-service.js";
 import {
   CONSENT_POLICY_VERSION,
   DEFAULT_DISCOVERY_SETTINGS,
@@ -109,7 +110,7 @@ export class PrivacyService {
 
   /** Deletes a person's content in one programme and recounts the interviews they touched. */
   private async eraseContent(trx: DiscoveryTrx, programmeId: string, participantId: string, at: Date): Promise<string[]> {
-    await sql`SELECT id FROM discovery_programmes WHERE id = ${programmeId} FOR UPDATE`.execute(trx);
+    await lockDiscoveryProgramme(trx, programmeId);
     const sessions = await trx.selectFrom("discovery_interview_sessions").select(["id", "interview_id"]).where("participant_id", "=", participantId).where("programme_id", "=", programmeId).execute();
     const interviews = [...new Set(sessions.map((s) => s.interview_id))];
     await trx.deleteFrom("discovery_jobs").where("kind", "=", "analyze_session").where("target", "in", sessions.length ? sessions.map((s) => s.id) : ["dss_none"]).execute();

@@ -1,4 +1,5 @@
 import { sql } from "kysely";
+import { lockDiscoveryProgramme } from "./interview-service.js";
 import {
   AnswerValueSchema,
   QUESTIONNAIRE_LIMITS,
@@ -84,7 +85,7 @@ export class ResponsesService {
     const unique = [...new Map(prepared.map((person) => [person.actorId ?? person.emailHmac!, person])).values()];
 
     const created = await this.db.transaction().execute(async (trx): Promise<Recipient[]> => {
-      await sql`SELECT id FROM discovery_programmes WHERE id = ${programmeId} FOR UPDATE`.execute(trx);
+      await lockDiscoveryProgramme(trx, programmeId);
       // The status is read under the row lock: a close that commits first wins.
       const locked = await sql<{ status: string }>`SELECT status FROM discovery_questionnaires WHERE id = ${questionnaireId} FOR UPDATE`.execute(trx);
       if (locked.rows[0]?.status !== "published") throw new DiscoveryError("invalid_request");

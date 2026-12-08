@@ -12,6 +12,7 @@ import { migrateDiscoveryReportsV10 } from "./migrations/v10-reports.js";
 import { migrateDiscoveryInterviewPublishedCheckV11 } from "./migrations/v11-interview-published-check.js";
 import { migrateDiscoveryEventsTxV12 } from "./migrations/v12-events-tx.js";
 import { migrateDiscoveryQuestionnairePeopleV13 } from "./migrations/v13-questionnaire-people.js";
+import { migrateDiscoveryEventsCursorV14 } from "./migrations/v14-events-cursor.js";
 
 type Timestamp = ColumnType<Date, Date | string, Date | string>;
 type Json<T> = ColumnType<T, string, string>;
@@ -366,6 +367,7 @@ export const DISCOVERY_MIGRATIONS: readonly DiscoveryMigration[] = [
   { version: 11, up: migrateDiscoveryInterviewPublishedCheckV11 },
   { version: 12, up: migrateDiscoveryEventsTxV12 },
   { version: 13, up: migrateDiscoveryQuestionnairePeopleV13 },
+  { version: 14, up: migrateDiscoveryEventsCursorV14 },
 ];
 
 /**
