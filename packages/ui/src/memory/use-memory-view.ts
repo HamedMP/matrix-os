@@ -125,9 +125,14 @@ export function useMemoryView(client: MemoryClient) {
     }
   }, [client, tab, query, page?.nextCursor, loadingMore]);
 
+  /** The server's current version of one memory, read by id (any page); null when it no longer exists. */
   const fetchTheirs = useCallback(async (id: string): Promise<MemoryItem | null> => {
-    const fresh = await client.list({ tab: "all", limit: 100 });
-    return fresh.items.find((row) => row.id === id) ?? null;
+    try {
+      return await client.get(id);
+    } catch (cause: unknown) {
+      if (ws5HttpStatus(cause) === 404) return null;
+      throw cause;
+    }
   }, [client]);
 
   const edit = useCallback(async (item: MemoryItem, content: string) => {
