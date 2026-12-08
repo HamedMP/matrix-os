@@ -123,3 +123,49 @@ export type RabbitLinkStart = z.infer<typeof RabbitLinkStartSchema>;
 export const WHATSAPP_REGION_NOTE = "WhatsApp is available for EU and EEA phone numbers. Everywhere else, use Telegram.";
 export const TelegramLinkConfirmParamSchema = z.object({ linkId: z.string().uuid() }).strict();
 export const TELEGRAM_BOT_DISPLAY = "@matrix_os_bot";
+
+/** R-S4: the in-place progress checklist (at most 12 items of 120 characters). */
+export const SLACK_CHECKLIST_MAX_ITEMS = 12;
+export const SLACK_CHECKLIST_MAX_EDITS = 40;
+export const SLACK_CHECKLIST_MIN_EDIT_MS = 1_500;
+export const SlackChecklistItemSchema = z.object({ label: z.string().min(1).max(120), done: z.boolean() }).strict();
+/** R-S5: an approval or opt-in prompt only the requester can answer. */
+export const SlackPromptRequestSchema = z.object({
+  kind: z.enum(["approval", "opt_in"]),
+  chatId: z.string().regex(/^[A-Za-z0-9_.:-]{1,160}$/),
+  runId: z.string().regex(/^[A-Za-z0-9_.:-]{1,160}$/),
+  approvalId: z.string().regex(/^[A-Za-z0-9_.:-]{1,160}$/),
+  summary: z.string().min(1).max(300),
+}).strict();
+export const SlackProgressRequestSchema = z.object({
+  teamId: z.string().regex(/^T[A-Z0-9]{2,63}$/),
+  eventId: z.string().regex(/^Ev[A-Za-z0-9]{1,126}$/),
+  items: z.array(SlackChecklistItemSchema).min(1).max(SLACK_CHECKLIST_MAX_ITEMS),
+  prompt: SlackPromptRequestSchema.optional(),
+}).strict();
+export type SlackProgressRequest = z.infer<typeof SlackProgressRequestSchema>;
+export const SlackProgressResultSchema = z.object({ status: z.enum(["posted", "updated", "throttled", "capped"]) }).strict();
+/** Interaction action ids are `mx:<kind>:<token>`, token = 32 random bytes in base64url. */
+export const SLACK_ACTION_ID = /^mx:(approve|decline|opt_in|skip):([A-Za-z0-9_-]{43})$/;
+export const SLACK_PROMPT_COPY = {
+  requesterOnly: "Only the person who asked can click",
+  denied: "Only the person who asked can answer this.",
+  alreadyDecided: "Already decided.",
+  working: "Working…",
+  approved: "Approved",
+  declined: "Declined",
+  optedIn: "Using your access for this request",
+  skipped: "Skipped",
+  relayFailed: "Couldn't reach Matrix. Try again.",
+} as const;
+export const SLACK_TELEPORT_LABEL = "Open the live session in Matrix";
+/** Platform → owner computer (signed bridge): one Slack button decision for a canonical Chat approval. */
+export const SlackBridgeApprovalRequestSchema = z.object({
+  ownerId: z.string().regex(/^user_[A-Za-z0-9_-]{1,120}$/),
+  chatId: z.string().regex(/^[A-Za-z0-9_.:-]{1,160}$/),
+  runId: z.string().regex(/^[A-Za-z0-9_.:-]{1,160}$/),
+  approvalId: z.string().regex(/^[A-Za-z0-9_.:-]{1,160}$/),
+  decision: z.enum(["approve", "decline"]),
+  clientRequestId: z.string().regex(/^req_[A-Za-z0-9_-]{1,128}$/),
+}).strict();
+export const SlackBridgeApprovalResultSchema = z.object({ decided: z.enum(["applied", "already_decided"]) }).strict();
