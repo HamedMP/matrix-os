@@ -26,6 +26,8 @@ export const NON_GATEWAY_PATHS: Readonly<Record<string, string>> = Object.fromEn
   ...group("Platform: scoped access tokens (spec 2773 K1-K4)", ["/api/tokens", "/api/tokens/:p"]),
   ...group("Platform: computers, provisioning and previews", [
     "/api/auth/computers",
+    "/api/auth/owned-computers",
+    "/api/auth/owned-computers/:p",
     "/api/auth/provision-runtime",
     "/api/auth/runtime-selection",
     "/api/journey",
