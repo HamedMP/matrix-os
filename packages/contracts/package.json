@@ -53,7 +53,8 @@
     "./herdr-terminals": "./src/herdr-terminals.ts",
     "./onboarding-guardian": "./src/onboarding-guardian.ts",
     "./store": "./src/store/index.ts",
-    "./studio": "./src/studio/index.ts"
+    "./studio": "./src/studio/index.ts",
+    "./agents-orchestration": "./src/agents-orchestration/index.ts"
   },
   "imports": {
     "#notifications": "./src/notifications.ts",
