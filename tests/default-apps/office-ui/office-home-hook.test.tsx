@@ -28,7 +28,7 @@ function deferred<T>() {
 }
 
 const counts = { pinned: 0, shared: null, org: null, trash: null };
-const page = (items: OfficeHomeItem[]) => ({ items, nextCursor: null, counts, asOf: new Date().toISOString() });
+const page = (items: OfficeHomeItem[], pinned = 0) => ({ items, nextCursor: null, counts: { ...counts, pinned }, asOf: new Date().toISOString() });
 const bridgeError = (code: string) => Object.assign(new Error(code), { name: "OfficeHomeBridgeError", code });
 const thumbnail: OfficeHomeThumbnail = { kind: "document", lines: [{ role: "body", width: 0.5 }], revisionCount: 0, trackChanges: false };
 
@@ -47,7 +47,7 @@ function renderHome(officeHome: MatrixOSOfficeHome) {
 describe("useOfficeHome reconciliation", () => {
   // Fault: a list read that started before a removal resolved after it and put the card back.
   it("keeps a removed card gone when an older list reply lands after the removal", async () => {
-    const a = row("Documents/a.docx");
+    const a = row("Documents/a.docx", { pinnedAt: "2026-12-01T00:00:00.000Z" });
     const b = row("Documents/b.docx");
     const replies: Array<ReturnType<typeof deferred<ReturnType<typeof page>>>> = [];
     const officeHome = {
@@ -55,20 +55,21 @@ describe("useOfficeHome reconciliation", () => {
       remove: vi.fn(async () => ({ removed: true, revision: 2 })),
     } as unknown as MatrixOSOfficeHome;
     const { result } = renderHook(() => useOfficeHome(officeHome, "stale"));
-    await act(async () => { replies[0]!.resolve(page([a, b])); replies[1]!.resolve(page([])); });
+    await act(async () => { replies[0]!.resolve(page([a, b], 1)); replies[1]!.resolve(page([a], 1)); });
     act(() => { result.current.reload(); });
     // The reload's read captured `a` before it was removed.
     act(() => { result.current.remove(result.current.items.find((item) => item.id === a.id)!); });
     await waitFor(() => expect(result.current.removed?.id).toBe(a.id));
-    await act(async () => { replies[2]!.resolve(page([a, b])); replies[3]!.resolve(page([])); });
+    await act(async () => { replies[2]!.resolve(page([a, b], 1)); replies[3]!.resolve(page([a], 1)); });
     expect(result.current.items.map((item) => item.id)).toEqual([b.id]);
+    expect(result.current.counts?.pinned).toBe(0);
   });
 
   // Fault: a second removal replaced the first one's Undo at once.
   it("keeps each removal undoable for its own window", async () => {
     const a = row("Documents/a.docx");
     const b = row("Documents/b.docx");
-    const restore = vi.fn(async () => ({ item: a }));
+    const restore = vi.fn(async ({ id, baseRevision }: { id: string; baseRevision: number }) => ({ item: { ...(id === a.id ? a : b), revision: baseRevision + 1 } }));
     const officeHome = {
       list: vi.fn(async ({ view }: { view: string }) => page(view === "pinned" ? [] : [a, b])),
       remove: vi.fn(async ({ id }: { id: string }) => ({ removed: true, revision: id === a.id ? 2 : 5 })),
@@ -85,7 +86,7 @@ describe("useOfficeHome reconciliation", () => {
     await waitFor(() => expect(result.current.removed?.id).toBe(a.id));
     act(() => { result.current.undoRemove(); });
     await waitFor(() => expect(restore).toHaveBeenCalledTimes(2));
-    expect(restore.mock.calls.map(([input]) => (input as { id: string }).id)).toEqual([b.id, a.id]);
+    expect(restore.mock.calls.map(([input]) => input.id)).toEqual([b.id, a.id]);
   });
 
   // Fault: a second conflict on the same row reused the first lookup's token, so the cancelled
@@ -212,6 +213,72 @@ describe("Office Home round 5 reconciliation", () => {
     expect(third.result.current.items).toEqual([restored]);
     expect(third.result.current.pinned).toEqual([restored]);
   });
+
+  it("reconciles an older omitted row and a remove acknowledgement after remount", async () => {
+    const a = row("Documents/a.docx");
+    const other = row("Documents/other.docx");
+    const restored = { ...a, revision: 3 };
+    const stale = Promise.withResolvers<ReturnType<typeof page>>();
+    const undo = Promise.withResolvers<{ item: OfficeHomeItem }>();
+    const remove = vi.fn().mockResolvedValueOnce({ revision: 2 });
+    let read = Promise.resolve(page([a]));
+    const officeHome = { list: () => read, remove, restore: () => undo.promise } as unknown as MatrixOSOfficeHome;
+    const mount = () => renderHook(() => useOfficeHome(officeHome, "docs"));
+    const first = mount();
+    await waitFor(() => expect(first.result.current.items).toEqual([a]));
+    await act(async () => first.result.current.remove(a));
+    act(() => first.result.current.undoRemove());
+    first.unmount();
+    read = stale.promise;
+    const reading = mount();
+    read = new Promise(() => undefined);
+    await act(async () => undo.resolve({ item: restored }));
+    await act(async () => stale.resolve(page([other])));
+    reading.unmount();
+    const second = mount();
+    expect.soft(second.result.current.items).toEqual([other, restored]);
+    read = Promise.resolve(page([restored]));
+    await act(async () => second.result.current.reload());
+    read = new Promise(() => undefined);
+    const held = Promise.withResolvers<{ revision: number }>();
+    remove.mockReturnValueOnce(held.promise);
+    act(() => second.result.current.remove(restored));
+    second.unmount();
+    const third = mount();
+    await act(async () => held.resolve({ revision: 4 }));
+    expect(third.result.current.items).toEqual([]);
+  });
+
+  it.each(["pin", "remove", "restore", "pin with a partial page"] as const)("counts a confirmed %s once across list replies", async (kind) => {
+    const partial = kind === "pin with a partial page";
+    const pinning = kind === "pin" || partial;
+    const a = row("Documents/a.docx", { pinnedAt: pinning ? null : "2026-12-01T00:00:00.000Z" });
+    const other = row("Documents/other.docx", { pinnedAt: a.lastOpenedAt });
+    const saved = { ...a, revision: kind === "restore" ? 3 : 2, pinnedAt: a.lastOpenedAt };
+    const ack = Promise.withResolvers<unknown>();
+    const after = kind === "remove" ? page([other], 1) : page([saved, other], partial ? 3 : 2);
+    let response = Promise.resolve(page([a, other], pinning && !partial ? 1 : 2));
+    let straddle = false;
+    const list = async ({ view }: { view: string }) => {
+      const reply = await response;
+      if (partial && view === "pinned") return { ...reply, items: straddle ? [other] : reply.items.filter((item) => item.pinnedAt),
+        counts: straddle ? { ...counts, pinned: 2 } : reply.counts, nextCursor: "more" };
+      if (view === "pinned" && kind === "remove" && reply === after) return { ...reply, counts: { ...counts, pinned: 2 } };
+      return view === "pinned" ? { ...reply, items: reply.items.filter((item) => item.pinnedAt !== null) } : reply;
+    };
+    const bridge = { list, pin: () => ack.promise, remove: () => kind === "remove" ? ack.promise : Promise.resolve({ revision: 2 }), restore: () => ack.promise } as unknown as MatrixOSOfficeHome;
+    const { result } = renderHook(() => useOfficeHome(bridge, "docs"));
+    await waitFor(() => expect(result.current.items).toEqual([a, other]));
+    if (kind === "restore") { await act(async () => result.current.remove(a)); act(() => result.current.undoRemove()); }
+    else act(() => pinning ? result.current.togglePin(a) : result.current.remove(a));
+    response = Promise.resolve(after);
+    straddle = true;
+    await act(async () => result.current.reload());
+    straddle = false;
+    if (!partial) response = new Promise(() => undefined);
+    await act(async () => ack.resolve(kind === "remove" ? { revision: 2 } : { item: saved }));
+    expect(result.current.counts?.pinned).toBe(after.counts.pinned);
+  });
 });
 
 describe("Office Home thumbnail scheduling", () => {
@@ -237,6 +304,19 @@ describe("Office Home thumbnail scheduling", () => {
     expect(requests).toHaveLength(2);
     await act(async () => requests[0]!.resolve({ thumbnail }));
     expect(requests).toHaveLength(3);
+  });
+
+  it("serves the visible card when superseded batches had filled the queue", async () => {
+    const { officeHome, requests } = pendingThumbnails();
+    const batch = (n: number) => Array.from({ length: 32 }, (_, i) => row(`Documents/${n}-${i}.docx`));
+    const visible = row("Documents/visible.docx");
+    const { rerender, result } = renderHook((rows) => useThumbnails(officeHome, rows), { initialProps: batch(0) });
+    for (const n of [1, 2, 3]) rerender(batch(n));
+    rerender([visible]);
+    await act(async () => requests[0]!.resolve({ thumbnail }));
+    expect(officeHome.thumbnail).toHaveBeenLastCalledWith(visible.path);
+    await act(async () => requests[2]!.resolve({ thumbnail }));
+    expect(result.current[visible.id]).toEqual(thumbnail);
   });
 
   it("repaints both mounted consumers as each of their thumbnails lands", async () => {

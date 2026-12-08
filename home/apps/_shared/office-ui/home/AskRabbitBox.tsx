@@ -18,13 +18,14 @@ export interface AskRabbitBoxProps {
   /** Why the rabbit cannot help here (no AI access); replaces the box when set. */
   unavailable?: string | null;
   busy?: boolean;
+  maxLength?: number;
   /** "Ask a rabbit to start one" (Docs, Sheets) or "Ask a rabbit to draft" (Mail). */
   lead?: string;
 }
 
 export const ASK_RABBIT_MAX_CHARS = 2_000;
 
-export function AskRabbitBox({ example, suggestions, onSubmit, unavailable, busy = false, lead = "Ask a rabbit" }: AskRabbitBoxProps) {
+export function AskRabbitBox({ example, suggestions, onSubmit, unavailable, busy = false, lead = "Ask a rabbit", maxLength = ASK_RABBIT_MAX_CHARS }: AskRabbitBoxProps) {
   const [prompt, setPrompt] = useState("");
   if (unavailable) {
     return (
@@ -37,7 +38,7 @@ export function AskRabbitBox({ example, suggestions, onSubmit, unavailable, busy
   const submit = (text: string) => {
     const trimmed = text.trim();
     if (trimmed === "" || busy) return;
-    onSubmit(trimmed.slice(0, ASK_RABBIT_MAX_CHARS));
+    onSubmit(trimmed.slice(0, maxLength));
     setPrompt("");
   };
   return (
@@ -49,7 +50,7 @@ export function AskRabbitBox({ example, suggestions, onSubmit, unavailable, busy
           aria-label={lead}
           placeholder={`${lead}, for example “${example}”`}
           value={prompt}
-          maxLength={ASK_RABBIT_MAX_CHARS}
+          maxLength={maxLength}
           onChange={(event) => setPrompt(event.target.value)}
           disabled={busy}
         />

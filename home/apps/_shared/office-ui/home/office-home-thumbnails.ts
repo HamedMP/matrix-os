@@ -2,16 +2,15 @@ import { useEffect, useSyncExternalStore } from "react";
 import type { MatrixOSOfficeHome, OfficeHomeItem, OfficeHomeThumbnail } from "../../matrix-os";
 
 const THUMBNAIL_CONCURRENCY = 2; // The bridge admits four calls per app, including list and mutations.
-const THUMBNAIL_QUEUE_MAX = 64;
 const THUMBNAIL_MEMORY_MAX = 96;
 const THUMBNAIL_LISTENERS_MAX = 32;
 
 type App = OfficeHomeItem["app"];
 type Job = { key: string; path: string; bridge: MatrixOSOfficeHome };
-type Queue = { waiting: Map<string, Job>; running: Set<string> };
+type Queue = { batches: Job[][]; running: Set<string> };
 
 function createQueue(): Queue {
-  return { waiting: new Map(), running: new Set() };
+  return { batches: [], running: new Set() };
 }
 
 let queues: Record<App, Queue> = { docs: createQueue(), sheets: createQueue() };
@@ -30,9 +29,12 @@ const thumbnailKey = (item: OfficeHomeItem) => `${item.app}\u0000${item.path}\u0
 function drain(app: App): void {
   const queue = queues[app];
   while (queue.running.size < THUMBNAIL_CONCURRENCY) {
-    const job = queue.waiting.values().next().value;
+    const job = queue.batches.find((batch) => batch.length > 0)?.[0];
     if (!job) return;
-    queue.waiting.delete(job.key);
+    for (const batch of queue.batches) {
+      const index = batch.findIndex(({ key }) => key === job.key);
+      if (index >= 0) batch.splice(index, 1);
+    }
     queue.running.add(job.key);
     void fetchThumbnail(app, queue, job);
   }
@@ -61,13 +63,21 @@ export function useThumbnails(officeHome: MatrixOSOfficeHome | undefined, items:
     .map((item) => [item.app, thumbnailKey(item), item.path]));
   useEffect(() => {
     if (!officeHome) return;
+    const batches: Record<App, Job[]> = { docs: [], sheets: [] };
     for (const [app, key, path] of JSON.parse(work) as Array<[App, string, string]>) {
-      const { waiting, running } = queues[app];
-      if (waiting.size >= THUMBNAIL_QUEUE_MAX || waiting.has(key) || running.has(key) || thumbnails.has(key)) continue;
-      waiting.set(key, { key, path, bridge: officeHome });
+      if (!queues[app].running.has(key) && !thumbnails.has(key)) batches[app].push({ key, path, bridge: officeHome });
     }
-    drain("docs");
-    drain("sheets");
+    const registered = queues;
+    for (const app of ["docs", "sheets"] as const) {
+      if (batches[app].length && registered[app].batches.length < THUMBNAIL_LISTENERS_MAX) registered[app].batches.push(batches[app]);
+      drain(app);
+    }
+    return () => {
+      for (const app of ["docs", "sheets"] as const) {
+        const index = registered[app].batches.indexOf(batches[app]);
+        if (index >= 0) registered[app].batches.splice(index, 1);
+      }
+    };
   }, [officeHome, work]);
   return Object.fromEntries(items.map((item) => [item.id, thumbnails.get(thumbnailKey(item)) ?? null]));
 }
