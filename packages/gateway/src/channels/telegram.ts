@@ -5,7 +5,7 @@ import type {
   ChannelReply,
 } from "./types.js";
 import { handleVoiceNote, MAX_CHANNEL_VOICE_BYTES } from "../voice/channel-voice.js";
-import type { SttProvider } from "../speech/stt-provider.js";
+import type { SttProvider } from "../voice/stt/base.js";
 
 export interface TelegramBot {
   on(event: string, handler: (msg: TelegramMessage) => void): void;

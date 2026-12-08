@@ -12,7 +12,7 @@ import { createRabbitOutbox, type DeliveryOutcome, type OutboxItem, type RabbitO
 import { createMessagingAnalytics } from '../messaging-rabbit/analytics.js';
 import { createNotifyRoutes, createRabbitNotifier } from '../messaging-rabbit/notify-routes.js';
 import { TelegramSendError } from '../telegram/bot-api.js';
-import { sendWhatsAppText } from './cloud-api.js';
+import { sendWhatsAppText, WhatsAppSendError } from './cloud-api.js';
 import { getRunningUserMachineByHandle } from '../db.js';
 import { buildPlatformVerificationToken, timingSafeTokenEquals } from '../platform-token.js';
 import { hkdfSync } from 'node:crypto';
@@ -25,7 +25,6 @@ import { createJourneyUserResolver } from '../journey-routes.js';
 import { createWhatsAppSettingsRoutes } from './settings-routes.js';
 import { createMessagingHandoffRoutes } from './handoff-routes.js';
 import { appOrigin } from '../origins.js';
-import { getAccountDeletionAdmission } from '../account-deletion/admission.js';
 import { createWhatsAppMatrixCodeLinks } from './matrix-code-link.js';
 import { createRabbitLinkRoutes } from '../messaging-rabbit/link-routes.js';
 import { createMessagingFeatureGate } from '../messaging-rabbit/feature-gate.js';
@@ -46,13 +45,12 @@ export function createConfiguredWhatsAppRuntime(deps: {
   const publicOrigin = appOrigin(deps.env);
   const readRoutes = (getConnection?: Parameters<typeof createWhatsAppSettingsRoutes>[0]['getConnection'],
     rabbit?: Parameters<typeof createRabbitLinkRoutes>[0]['whatsapp']) =>
-    new Hono().route('/', createMessagingHandoffRoutes()).route('/', createWhatsAppSettingsRoutes({ resolveOwner, getConnection,
+    // Link writes take the shared account-deletion guard and owner lock (WhatsApp and Telegram).
+    new Hono().use('/api/messaging/rabbit/*', createAccountDeletionMutationGuard({ db: deps.db, env: deps.env, resolveOwner }))
+      .route('/', createMessagingHandoffRoutes()).route('/', createWhatsAppSettingsRoutes({ resolveOwner, getConnection,
       phoneNumber: deps.env.WHATSAPP_BUSINESS_PHONE_NUMBER, admissionMode: config?.admissionMode }))
-      .route('/', createRabbitLinkRoutes({ resolveOwner, gate, publicOrigin, analytics, isDeletionPending, ...(rabbit ? { whatsapp: rabbit } : {}) }));
+      .route('/', createRabbitLinkRoutes({ resolveOwner, gate, publicOrigin, analytics, ...(rabbit ? { whatsapp: rabbit } : {}) }));
   const analytics = createMessagingAnalytics(deps.env);
-  // Link writes are refused while the owner's account deletion blocks new work.
-  const isDeletionPending = async (owner: string) => deps.env.ACCOUNT_DELETION_SECRET !== undefined
-    && (await getAccountDeletionAdmission(deps.db, owner, deps.env)).runtimeAccess === 'blocked';
   // Spec 2795 C5 (R-W7): approval links for both rabbit channels, decided on /approve/:token.
   const links = createApprovalLinks(deps.db.kysely as unknown as Kysely<ApprovalLinkDatabase>);
   const jwtSecret = deps.env.PLATFORM_JWT_SECRET ?? '';
@@ -75,7 +73,7 @@ export function createConfiguredWhatsAppRuntime(deps: {
   const sweep = setInterval(() => { void links.sweep().catch((error: unknown) => console.warn('[messaging] approval link sweep failed', error instanceof Error ? error.name : 'UnknownError')); }, 60_000);
   sweep.unref();
   // Spec 2795 C2: the rabbit channels share this runtime, so platform startup keeps one mount.
-  const telegram = createConfiguredTelegramRuntime({ db: deps.db, env: deps.env, gate, publicOrigin, resolveOwner, approvalLink: approvalLink('telegram'), analytics, isDeletionPending });
+  const telegram = createConfiguredTelegramRuntime({ db: deps.db, env: deps.env, gate, publicOrigin, resolveOwner, approvalLink: approvalLink('telegram'), analytics });
   // Spec 2795 C4 (R-W6): pings the rabbit sends first, WhatsApp inside its 24 h window, else Telegram.
   const outboxKey = payloadKeyFor(deps.env, jwtSecret);
   const outbox = outboxKey ? createRabbitOutbox(deps.db.kysely as unknown as Kysely<RabbitOutboxDatabase>, outboxKey) : null;
@@ -88,7 +86,12 @@ export function createConfiguredWhatsAppRuntime(deps: {
   } });
   async function deliverPing(item: OutboxItem): Promise<DeliveryOutcome> {
     const text = item.kind === 'needs_you' && item.chatId ? `${item.text}\n${matrixChatHandoffUrl(publicOrigin, item.chatId)}` : item.text;
-    if (whatsappPing && await whatsappPing(item.owner, text)) return { status: 'sent', channel: 'whatsapp' };
+    try { if (whatsappPing && await whatsappPing(item.owner, text)) return { status: 'sent', channel: 'whatsapp' }; }
+    catch (error: unknown) {
+      // An ambiguous send may have been delivered: it counts as sent-unknown, never as a drop or a Telegram retry.
+      if (error instanceof WhatsAppSendError && error.ambiguous) return { status: 'unknown', channel: 'whatsapp' };
+      console.warn('[messaging] WhatsApp ping refused', error instanceof Error ? error.name : 'UnknownError');
+    }
     try { return await telegram.sendToOwner(item.owner, text) ? { status: 'sent', channel: 'telegram' } : { status: 'no_channel' }; }
     catch (error: unknown) { return error instanceof TelegramSendError && !error.ambiguous ? { status: 'failed' } : { status: 'unknown', channel: 'telegram' }; }
   }
@@ -118,11 +121,22 @@ export function createConfiguredWhatsAppRuntime(deps: {
     const connection = await repository.getConnection(owner);
     if (!connection || !await whatsappWindowOpen(deps.db, connection.sender)) return false;
     // Inside the window a free-form message is allowed; outside it needs an approved template (not yet available).
-    await sendWhatsAppText(config, connection.sender, text);
+    // A linked account may receive messages under the same policy as normal replies, even in allowlist mode.
+    await sendWhatsAppText({ ...config, allowedSenders: [...config.allowedSenders, connection.sender] }, connection.sender, text);
     return true;
   };
   const codes = createWhatsAppMatrixCodeLinks(deps.db, config.encryptionKey);
-  const service = createWhatsAppService({ config, repository, agent, enabled, codes, analytics, approvalLink: approvalLink('whatsapp') });
+  // "Ask before acting" (default on) keeps WhatsApp turns supervised; full access only when the owner turned it off.
+  const allowFullAccess = async (owner: string): Promise<boolean> => {
+    try {
+      const row = await sql<{ ask: boolean }>`SELECT ask_before_acting AS ask FROM messaging_rabbit_preferences WHERE owner = ${owner}`.execute(deps.db.kysely);
+      return row.rows[0]?.ask === false;
+    } catch (error: unknown) {
+      console.warn('[messaging] preferences unavailable; asking before acting', error instanceof Error ? error.name : 'UnknownError');
+      return false;
+    }
+  };
+  const service = createWhatsAppService({ config, repository, agent, enabled, codes, analytics, allowFullAccess, approvalLink: approvalLink('whatsapp') });
   const routes = createWhatsAppRoutes({ config, repository, service, publishableKey,
     admissionMiddleware: createAccountDeletionMutationGuard({ db: deps.db, env: deps.env,
       resolveOwner: (c) => c.get('whatsappOwner') as string | undefined }),
@@ -146,9 +160,10 @@ function payloadKeyFor(env: NodeJS.ProcessEnv, secret: string): Buffer | null {
 /** R-W6: WhatsApp allows free-form messages for 24 h after the user's last message; treated as closed at 23 h 50 min. */
 export async function whatsappWindowOpen(db: PlatformDB, sender: string, now: number = Date.now()): Promise<boolean> {
   // Inbound job ids are Meta message ids; internal jobs (verification:, connected:, stop) carry a colon.
-  const row = await sql<{ last: number | null }>`SELECT max(created_at) AS last FROM whatsapp_jobs WHERE sender = ${sender} AND position(':' in id) = 0`.execute(db.kysely);
-  const last = row.rows[0]?.last;
-  return typeof last === 'number' && now - last < (23 * 60 + 50) * 60_000;
+  // expires_at is the provider message time + 24 h (capped at receipt + 24 h), so a delayed webhook never extends the window.
+  const row = await sql<{ closes: number | string | null }>`SELECT max(expires_at) AS closes FROM whatsapp_jobs WHERE sender = ${sender} AND position(':' in id) = 0`.execute(db.kysely);
+  const closes = row.rows[0]?.closes;
+  return closes !== null && closes !== undefined && now < Number(closes) - 10 * 60_000;
 }
 
 /** Without a payload key the outbox stays off; the routes say so instead of looking missing. */

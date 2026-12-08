@@ -251,6 +251,8 @@ export class SlackCompanyService {
     if (text === undefined) return false;
     const composed = this.composeReply(text, chatId);
     if (outbox === composed) return true;
+    // Replies saved before the teleport footer existed (pending across the upgrade) are still the same answer.
+    if (outbox === truncateSlackText(text, 12_000)) return true;
     return outbox.startsWith(`${composed}\n`) && SLACK_SPEND_LINE.test(outbox.slice(composed.length + 1));
   }
 
