@@ -16,7 +16,8 @@ export const HandoffSchema = z.object({
   id: z.string().uuid(),
   from: Party,
   to: Party,
-  delivered: z.boolean(),
+  // Null means the terminal write has been claimed and its outcome is still pending.
+  delivered: z.boolean().nullable(),
   createdAt: z.string().datetime(),
 }).strict();
 export type Handoff = z.infer<typeof HandoffSchema>;
