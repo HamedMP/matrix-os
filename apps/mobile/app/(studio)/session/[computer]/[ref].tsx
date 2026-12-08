@@ -1,4 +1,4 @@
-import { useLocalSearchParams } from "expo-router";
+import { useIsFocused, useLocalSearchParams } from "expo-router";
 import { View } from "react-native";
 
 import { MEmptyState } from "@/components/m/EmptyState";
@@ -14,6 +14,8 @@ export default function SessionRoute() {
   const parsed = parseSessionRouteParams(params);
   const client = useMobileClient();
   const data = useStudioComputers();
+  // Covered by another screen: the session lets go of the terminal until it is back (mobile guide).
+  const focused = useIsFocused();
   if (!parsed) {
     return (
       <View style={{ flex: 1 }}>
@@ -33,6 +35,7 @@ export default function SessionRoute() {
       session={session}
       sessionId={parsed.sessionId}
       siblings={workspaceSiblings(sessions, parsed.sessionId)}
+      active={focused}
       onRestart={async () => {
         try {
           // In the ended tab's workspace and folder: a project terminal restarts in its project.

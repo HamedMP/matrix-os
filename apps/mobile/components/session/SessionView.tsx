@@ -26,17 +26,19 @@ export interface SessionViewProps {
   /** Other tabs in the same workspace (M3.5). */
   siblings: readonly StudioSession[];
   onRestart: () => Promise<string | null>;
+  /** False while another screen covers this one (the route's focus): the terminal is let go. */
+  active?: boolean;
 }
 
 // The mask is a View that also hides its contents from session replay; typed as one so it takes a style.
 const MaskedView = AnalyticsMask as unknown as typeof View;
 
 /** M3 Session view: observe (M3.1), take control with the key bar (M3.2), tabs (M3.5), reconnect (M3.11), failed (M3.12), attaching (M3.13). */
-export function SessionView({ computerId, computerLabel, session, sessionId, siblings, onRestart }: SessionViewProps) {
+export function SessionView({ computerId, computerLabel, session, sessionId, siblings, onRestart, active = true }: SessionViewProps) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const surface = useRef<TerminalSurfaceHandle | null>(null);
-  const connection = useSessionConnection(computerId, sessionId, surface);
+  const connection = useSessionConnection(computerId, sessionId, surface, active);
   const [ctrlArmed, setCtrlArmed] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const { mode } = connection;
