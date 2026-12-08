@@ -4,7 +4,7 @@
  * package; the host transport keeps authentication, timeouts and response negotiation, as the other UI clients do.
  */
 import {
-  CanonicalChatIdSchema, CanonicalChatRecordSchema, CanonicalChatRequestIdSchema, CanonicalForkChatRequestSchema,
+  CanonicalChatIdSchema, CanonicalChatRunIdSchema, CanonicalChatRecordSchema, CanonicalChatRequestIdSchema, CanonicalForkChatRequestSchema,
   CanonicalForkChatResponseSchema, type CanonicalForkChatRequest, type CanonicalForkChatResponse,
   CanonicalChatRewindStateSchema, CanonicalRewindChatRequestSchema, CanonicalRewindChatResponseSchema, CanonicalUndoRewindRequestSchema,
   CanonicalChatRewindIdSchema, type CanonicalChatRewind, type CanonicalRewindChatRequest, type CanonicalRewindChatResponse,
@@ -13,6 +13,14 @@ import {
   MasterChatListResponseSchema, MasterChatResponseSchema, chatCreatePrefill, chatCreateTarget, chatCreateTitle,
   type CanonicalChatRecord, type ChatCreateRequest, type ChatMasterScope, type MasterChatResponse,
 } from "@matrix-os/contracts";
+
+/** Reads the validated confirmation identity from Web, Electron, or a JSON-body transport. */
+export function ws5BusyRunId(error: unknown): string | undefined {
+  if (typeof error !== "object" || error === null) return undefined;
+  const candidate = error as { activeRunId?: unknown; cause?: { activeRunId?: unknown }; body?: { activeRunId?: unknown } };
+  const id = CanonicalChatRunIdSchema.safeParse(candidate.activeRunId ?? candidate.cause?.activeRunId ?? candidate.body?.activeRunId);
+  return id.success ? id.data : undefined;
+}
 
 export type Ws5ChatRequest = (path: string, method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", body?: unknown) => Promise<unknown>;
 
