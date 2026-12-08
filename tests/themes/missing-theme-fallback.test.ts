@@ -26,7 +26,8 @@ describe("a deleted applied theme (spec 2773 E7)", () => {
     const json = JSON.parse(await readFile(join(home, "system", "theme.json"), "utf8"));
     expect(json).toMatchObject({ appearance: { themeId: "matrix" }, dataTheme: null, revision: 2, notice: { kind: "theme_missing", themeId: "file:sunset" } });
     expect(await store.fallBackIfMissing()).toBe(false);
-    expect(await store.active()).toMatchObject({ themeId: "matrix", fellBack: false });
+    // Electron reads it from themes.active (WS-15).
+    expect(await store.active()).toMatchObject({ themeId: "matrix", fellBack: false, notice: { kind: "theme_missing", themeId: "file:sunset" } });
   });
 
   it("shows the toast once, only while the notice is fresh", async () => {
