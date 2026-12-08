@@ -56,6 +56,17 @@ function useNow(now: () => number): number {
   return value;
 }
 
+/** Server minus device time when the hold was read, so a device clock that is off never ends a hold early or late. */
+function useServerOffset(serverNow: string | undefined, now: () => number): number {
+  const [offset, setOffset] = useState(() => (serverNow && Number.isFinite(Date.parse(serverNow)) ? Date.parse(serverNow) - now() : 0));
+  const [seen, setSeen] = useState(serverNow);
+  if (seen !== serverNow) {
+    setSeen(serverNow);
+    setOffset(serverNow && Number.isFinite(Date.parse(serverNow)) ? Date.parse(serverNow) - now() : 0);
+  }
+  return offset;
+}
+
 function creditCopy(microusd: number | undefined): string {
   if (microusd === undefined || microusd <= 0) return "";
   const dollars = microusd / 1_000_000;
@@ -87,7 +98,8 @@ function ClaimedHold({ onContinue }: { onContinue: () => void }) {
 }
 
 export function ClaimHoldCard({ client, hold, claim, onClaimed, onJoinAgain, joiningAgain = false, joinAgainError = null, now = defaultNow }: ClaimHoldCardProps) {
-  const current = useNow(now);
+  const offset = useServerOffset(hold.serverNow, now);
+  const current = useNow(now) + offset;
   const [pending, setPending] = useState(false);
   const [refused, setRefused] = useState<"expired" | "error" | null>(null);
   const mounted = useRef(true);
