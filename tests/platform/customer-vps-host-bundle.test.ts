@@ -131,8 +131,8 @@ describe('customer VPS host bundle', () => {
     expect(script).toContain('chmod 0755 "$STAGE_DIR/bin/matrix-owner-env" "$STAGE_DIR/bin/matrix-gateway"');
     expect(script).toContain('chmod 0755 "$STAGE_DIR/bin/matrix-configure-platform-speech.py"');
     expect(existsSync(join(root, 'distro/customer-vps/host-bin/matrix-configure-platform-speech.py'))).toBe(true);
-    expect(script).toContain('tar -xzf "$DIST_DIR/$ZELLIJ_ARCHIVE" -C "$STAGE_DIR/bin" zellij');
-    expect(script).toContain('test -x "$STAGE_DIR/bin/zellij"');
+    expect(script).toContain('tar -xzf "$scratch/$ZELLIJ_ARCHIVE" -C "$scratch" zellij');
+    expect(script).toContain('mv -fT -- "$candidate" "$STAGE_DIR/bin/zellij"');
     expect(script).toContain('rm -rf "$STAGE_DIR/app/shell/.next/cache" "$STAGE_DIR/app/shell/e2e" "$STAGE_DIR/app/shell/node_modules"');
     expect(script).toContain('find "$STAGE_DIR/app/home" -type d -name node_modules -prune -exec rm -rf {} +');
     expect(script).toContain('matrix-update');
@@ -153,17 +153,17 @@ describe('customer VPS host bundle', () => {
     );
     expect(script).toContain('HOST_BUNDLE_ZELLIJ_VERSION and HOST_BUNDLE_ZELLIJ_BINARY_SHA256 must be set together');
     expect(script).toContain('[[ ! "$ZELLIJ_BINARY_SHA256" =~ ^[0-9a-f]{64}$ ]]');
-    expect(script).toContain('if [ -L "$STAGE_DIR/bin/zellij" ] || [ ! -f "$STAGE_DIR/bin/zellij" ]; then');
-    expect(script).toContain("printf '%s  %s\\n' \"$ZELLIJ_BINARY_SHA256\" \"$STAGE_DIR/bin/zellij\" | sha256sum -c -");
-    expect(script).toContain('ZELLIJ_ACTUAL_VERSION="$("$STAGE_DIR/bin/zellij" --version)"');
-    expect(script).toContain('[ "$ZELLIJ_ACTUAL_VERSION" = "zellij $ZELLIJ_VERSION" ]');
+    expect(script).toContain('if [ -L "$candidate" ] || [ ! -f "$candidate" ]; then');
+    expect(script).toContain("printf '%s  %s\\n' \"$ZELLIJ_BINARY_SHA256\" \"$candidate\" | sha256sum -c -");
+    expect(script).toContain('version="$("$candidate" --version)"');
+    expect(script).toContain('[ "$version" = "zellij $ZELLIJ_VERSION" ]');
     expect(script).toContain(
       'timeout --signal=KILL 15s node "$ROOT_DIR/scripts/smoke-zellij-host-query.mjs" "$STAGE_DIR/bin/zellij"',
     );
     expect(script).toContain(
       'node --import tsx "$ROOT_DIR/scripts/smoke-zellij-session-config.ts" "$STAGE_DIR/bin/zellij"',
     );
-    expect(script).toContain('chmod 0755 "$STAGE_DIR/bin/zellij"');
+    expect(script).toContain('chmod 0755 "$candidate"');
     expect(script).toContain(
       'tar -C "$STAGE_DIR" -czf "$DIST_DIR/$BUNDLE_NAME" bin app runtime systemd user-systemd terminal-runtime release.json incremental-manifest.json',
     );
@@ -176,12 +176,33 @@ describe('customer VPS host bundle', () => {
     expect(smoke).toContain('XDG_CACHE_HOME: cacheDir');
     expect(smoke).toContain('await rm(testRoot, { recursive: true, force: true })');
 
-    const regularFileCheck = script.indexOf('if [ -L "$STAGE_DIR/bin/zellij" ] || [ ! -f "$STAGE_DIR/bin/zellij" ]; then');
-    const digestCheck = script.indexOf("printf '%s  %s\\n' \"$ZELLIJ_BINARY_SHA256\" \"$STAGE_DIR/bin/zellij\" | sha256sum -c -");
-    const permissionChange = script.indexOf('chmod 0755 "$STAGE_DIR/bin/zellij"');
+    const regularFileCheck = script.indexOf('if [ -L "$candidate" ] || [ ! -f "$candidate" ]; then');
+    const digestCheck = script.indexOf("printf '%s  %s\\n' \"$ZELLIJ_BINARY_SHA256\" \"$candidate\" | sha256sum -c -");
+    const permissionChange = script.indexOf('chmod 0755 "$candidate"');
     expect(regularFileCheck).toBeGreaterThan(-1);
     expect(digestCheck).toBeGreaterThan(regularFileCheck);
     expect(permissionChange).toBeGreaterThan(digestCheck);
+  });
+
+  it('retains the previously staged binary if a replacement fails verification', () => {
+    const root = mkdtempSync(join(tmpdir(), 'zellij-stage-'));
+    try {
+      const bin = join(root, 'stage/bin');
+      mkdirSync(bin, { recursive: true });
+      writeFileSync(join(bin, 'zellij'), 'previous build');
+      writeFileSync(join(root, 'zellij'), '#!/bin/sh\necho "zellij 1.2.3"\n', { mode: 0o755 });
+      const archive = join(root, 'fixture.tgz');
+      expect(spawnSync('tar', ['czf', archive, '-C', root, 'zellij']).status).toBe(0);
+      writeFileSync(join(root, 'curl'), '#!/bin/sh\nfor dest do :; done\ncp "$FIXTURE_ARCHIVE" "$dest"\n', { mode: 0o755 });
+      const result = spawnSync('bash', ['scripts/build-host-bundle.sh', '--stage-zellij'], {
+        encoding: 'utf8', env: { ...process.env, HOST_BUNDLE_DIST_DIR: root,
+          HOST_BUNDLE_ZELLIJ_VERSION: '1.2.3', HOST_BUNDLE_ZELLIJ_BINARY_SHA256: '0'.repeat(64),
+          PATH: root + ':' + process.env.PATH, FIXTURE_ARCHIVE: archive },
+      });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toMatch(/checksum/i);
+      expect(readFileSync(join(bin, 'zellij'), 'utf8')).toBe('previous build');
+    } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
   it('fails closed before building when Zellij overrides are unpaired or malformed', () => {

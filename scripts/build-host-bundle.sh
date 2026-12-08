@@ -39,22 +39,26 @@ GH_ARCHIVE="${GH_DIST}.tar.gz"
 GH_URL="https://github.com/cli/cli/releases/download/v${GH_VERSION}/${GH_ARCHIVE}"
 UV_INSTALLER_URL="${HOST_BUNDLE_UV_INSTALLER_URL:-https://astral.sh/uv/install.sh}"
 
-stage_zellij() {
-  curl --fail --location --max-time 180 "$ZELLIJ_URL" -o "$DIST_DIR/$ZELLIJ_ARCHIVE"
-  tar -xzf "$DIST_DIR/$ZELLIJ_ARCHIVE" -C "$STAGE_DIR/bin" zellij
-  if [ -L "$STAGE_DIR/bin/zellij" ] || [ ! -f "$STAGE_DIR/bin/zellij" ]; then
+stage_zellij() (
+  local scratch candidate version
+  scratch="$(mktemp -d "$STAGE_DIR/bin/.zellij.XXXXXXXX")"
+  trap 'rm -rf -- "$scratch"' EXIT
+  candidate="$scratch/zellij"
+  curl --fail --location --max-time 180 "$ZELLIJ_URL" -o "$scratch/$ZELLIJ_ARCHIVE"
+  tar -xzf "$scratch/$ZELLIJ_ARCHIVE" -C "$scratch" zellij
+  if [ -L "$candidate" ] || [ ! -f "$candidate" ]; then
     echo "extracted Zellij binary must be a regular file" >&2
     exit 1
   fi
-  printf '%s  %s\n' "$ZELLIJ_BINARY_SHA256" "$STAGE_DIR/bin/zellij" | sha256sum -c -
-  chmod 0755 "$STAGE_DIR/bin/zellij"
-  test -x "$STAGE_DIR/bin/zellij"
-  ZELLIJ_ACTUAL_VERSION="$("$STAGE_DIR/bin/zellij" --version)"
-  [ "$ZELLIJ_ACTUAL_VERSION" = "zellij $ZELLIJ_VERSION" ] || {
+  printf '%s  %s\n' "$ZELLIJ_BINARY_SHA256" "$candidate" | sha256sum -c -
+  chmod 0755 "$candidate"
+  version="$("$candidate" --version)"
+  [ "$version" = "zellij $ZELLIJ_VERSION" ] || {
     echo "staged Zellij version mismatch: expected zellij $ZELLIJ_VERSION" >&2
     exit 1
   }
-}
+  mv -fT -- "$candidate" "$STAGE_DIR/bin/zellij"
+)
 
 # The two-engine CI fixture uses the same verified executable as customer bundles.
 if [ "${1:-}" = --stage-zellij ]; then

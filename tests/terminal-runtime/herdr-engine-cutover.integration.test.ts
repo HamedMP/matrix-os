@@ -11,6 +11,7 @@ import { TerminalWorkspaceStore } from "../../packages/terminal-runtime/src/work
 import { ZellijCliRuntimeAdapter } from "../../packages/terminal-runtime/src/zellij-adapter.js";
 import { initializeMatrixZellijConfig } from "../../packages/terminal-runtime/src/zellij-bootstrap.js";
 import { createScratchCore, PINNED_HC_VERSION, realHcOrSkip } from "./helpers/real-hc.js";
+import { connectCutoverRenderer } from "./helpers/cutover-renderer.js";
 
 const { hc, skip } = realHcOrSkip();
 const binary = process.env.MATRIX_TEST_ZELLIJ_BIN;
@@ -25,6 +26,7 @@ test.skipIf(skip || !binary)("keeps a real Zellij foreground command, then moves
     mode: { managed: true, expectedVersion: PINNED_HC_VERSION, startUnit: async () => undefined } });
   const store = new TerminalWorkspaceStore({ homePath: home });
   const runtime = new TerminalRuntime({ store, zellij: createEngineRoutingAdapter({ zellij, herdr }) });
+  let renderer: Awaited<ReturnType<typeof connectCutoverRenderer>> | undefined;
   let session: string | undefined;
   let phase = "startup";
   try {
@@ -35,6 +37,8 @@ test.skipIf(skip || !binary)("keeps a real Zellij foreground command, then moves
     session = (await store.getRuntimeWorkspace(workspace.id))!.zellijSessionName;
     const created = await runtime.createTab(workspace.id, { name: "Real", cwd: "" });
     const ref = { workspaceId: workspace.id, tabId: created.id };
+    renderer = await connectCutoverRenderer(home, runtime, ref);
+    await expect.poll(() => renderer!.attachments, { timeout: 10_000 }).toBe(1);
     const source = (await store.getRuntimeWorkspace(workspace.id))!.tabs[created.id]!;
     const write = async (data: string) => {
       await zellij.writeToPane(session!, source.zellijPaneId!, Buffer.from(data));
@@ -43,6 +47,7 @@ test.skipIf(skip || !binary)("keeps a real Zellij foreground command, then moves
     await write("cd changed; printf 'known-scrollback-line\\n'; sleep 60");
     const pane = () => zellij.migrationPane(session!, source.zellijTabId!, source.zellijPaneId!, source.zellijTabName);
     await expect.poll(pane).toMatchObject({ command: "sleep 60", cwd: join(home, "changed") });
+    await expect.poll(() => renderer!.screen()).toContain("known-scrollback-line");
     const migration = new TerminalEngineMigration({
       homePath: home, directory: join(home, "migration"), seed: resolve("distro/customer-vps/host-bin/matrix-terminal-seed"),
       store, runtime, herdr, zellij, requestedEngine: "herdr",
@@ -59,7 +64,10 @@ test.skipIf(skip || !binary)("keeps a real Zellij foreground command, then moves
     const text = await herdr.dumpPaneText(target, internal.zellijPaneId!, true, source.zellijTabName);
     expect(text).toContain("known-scrollback-line");
     expect(text).toContain("Moved to the new terminal engine");
-    expect(await runtime.captureScreen({ ...ref, lines: 100 })).not.toBeNull();
+    await expect.poll(() => renderer!.attachments, { timeout: 10_000 }).toBe(2);
+    await expect.poll(() => renderer!.screen()).toContain("Moved to the new terminal engine");
+    await herdr.writeToPane(target, internal.zellijPaneId!, Buffer.from("printf 'after-%s\\n' forward\r"), source.zellijTabName);
+    await expect.poll(() => renderer!.screen()).toContain("after-forward");
     phase = "rollback";
     await migration.rollback();
     const restored = (await store.getRuntimeWorkspace(workspace.id))!.tabs[created.id]!;
@@ -67,9 +75,12 @@ test.skipIf(skip || !binary)("keeps a real Zellij foreground command, then moves
     // The seed process has written its marker. Give the Zellij renderer time to publish that frame.
     await expect.poll(() => zellij.dumpPaneText(session!, restored.zellijPaneId!, true), { timeout: 5_000 })
       .toContain("Moved back to Zellij");
+    await expect.poll(() => renderer!.attachments, { timeout: 10_000 }).toBe(3);
+    await expect.poll(() => renderer!.screen()).toContain("Moved back to Zellij");
   } catch (error) {
     throw new Error(`Scratch cutover failed during ${phase}: ${(error as { stderr?: string }).stderr ?? ""}`, { cause: error });
   } finally {
+    await renderer?.close();
     try { await runtime.shutdown(); }
     finally {
       herdr.close();
@@ -81,4 +92,4 @@ test.skipIf(skip || !binary)("keeps a real Zellij foreground command, then moves
       } finally { await core.dispose(); }
     }
   }
-}, 30_000);
+}, 60_000);

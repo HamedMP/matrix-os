@@ -21,6 +21,7 @@ on:
       - "packages/herdr-core-client/**"
       - "tests/terminal-runtime/**"
       - "desktop/herdr-core.json"
+      - "scripts/build-host-bundle.sh"
 
 permissions:
   contents: read
@@ -76,8 +77,10 @@ jobs:
           node -e '
             const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
             const skipped = r.numPendingTests + r.numTodoTests;
-            if (r.numTotalTests === 0 || skipped > 0) {
-              console.error(`herdr lane ran ${r.numTotalTests} tests with ${skipped} skipped`);
+            const cutover = r.testResults.find(s => s.name.endsWith("/tests/terminal-runtime/herdr-engine-cutover.integration.test.ts"));
+            const passedCutover = cutover?.assertionResults.some(a => a.status === "passed");
+            if (!passedCutover || r.numTotalTests === 0 || skipped > 0) {
+              console.error(`herdr lane ran ${r.numTotalTests} tests with ${skipped} skipped, two-engine cutover passed: ${Boolean(passedCutover)}`);
               process.exit(1);
             }
           ' "$report"
