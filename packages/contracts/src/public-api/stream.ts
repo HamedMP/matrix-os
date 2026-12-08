@@ -3,7 +3,7 @@ import { z } from "zod/v4";
 /**
  * The S5 cursor convention every `subscribe` operation follows (spec 2773 S5).
  *
- * - Input takes `after?: cursor`.
+ * - Input takes `after?: cursor`. Without it, the first frame gives the current head.
  * - Each event carries a monotonic per-owner `seq`, and a cursor that names
  *   the log (`epoch`) and that seq.
  * - The server keeps a bounded replay window (≤ 10,000 events or 15 minutes).
@@ -23,9 +23,10 @@ export const StreamSubscribeInputSchema = z.strictObject({ after: StreamCursorSc
 
 export const StreamFrameSchema = <E extends z.ZodType>(event: E) => z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("event"), seq: z.number().int().min(1), cursor: StreamCursorSchema, event }),
+  z.strictObject({ type: z.literal("cursor"), cursor: StreamCursorSchema }),
   z.strictObject({ type: z.literal("resync_required") }),
 ]);
-export type StreamFrame<E> = { type: "event"; seq: number; cursor: StreamCursor; event: E } | { type: "resync_required" };
+export type StreamFrame<E> = { type: "event"; seq: number; cursor: StreamCursor; event: E } | { type: "cursor"; cursor: StreamCursor } | { type: "resync_required" };
 
 export function formatStreamCursor(epoch: string, seq: number): StreamCursor {
   return `${epoch}.${seq}`;

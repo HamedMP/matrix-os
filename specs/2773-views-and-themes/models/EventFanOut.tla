@@ -11,6 +11,8 @@
  * The unit is one owner operation stream on one computer. S5 gives each domain its sequence.
  * Order, Expire, and Since mirror append, prune, and since in contracts/src/public-api/stream.ts.
  * Reconnect models the gateway's replay (or resync_required) before live frames.
+ * A first open without a cursor receives the head watermark instead. If that first
+ * socket drops without a watermark, reconnect goes through the snapshot path.
  * Receive and SnapshotDone mirror subscribeWithResume in client/src/subscribe.ts. A crash drops
  * the sockets. An epoch change with an open socket exercises the client's frame-level check.
  * Lose abstracts a missing frame (including an SSE block skipped on JSON syntax error).
@@ -21,7 +23,9 @@
  *
  * The history is the domain's committed order, a reference for the model. The replay window
  * is in memory and resets on restart. A snapshot projects the committed prefix and a matching
- * watermark atomically. Each client starts with the empty snapshot at epoch 1, seq 0.
+ * watermark atomically. Clients start either with an empty snapshot at epoch 1, seq 0,
+ * or with no cursor. For the latter, view includes the baseline prefix through the
+ * initial head for purposes of ordering, even though no history is sent on the wire.
  * Later appends can land between a snapshot and the reopen.
  *
  * EventFanOut.cfg checks ordering, replay rejection and gap recovery across interleavings.
@@ -74,15 +78,17 @@ VARIABLES
   view,       \* view[c]: the event identities surface c has shown, in order
   cursor,     \* cursor[c]: <<epoch, seq>> of the last event c delivered, or of its last snapshot
   inbox,      \* inbox[c]: frames in flight on c's socket, including any resync_required
-  phase,      \* phase[c]: "live" (socket open), "down" (waiting to reconnect), "resync" (snapshot in flight)
+  phase,      \* phase[c]: "cold" (first open pending), "live" (socket open), "down" (waiting to reconnect), "resync" (snapshot in flight)
   lossy,      \* lossy[c]: this socket lost a frame
   faults      \* socket faults so far (only counted when LimitFaults)
 
 server == <<pending, sent, log, epoch, start, dropped>>
 vars == <<pending, sent, log, epoch, start, dropped, view, cursor, inbox, phase, lossy, faults>>
 
-Resync == [e |-> 0, s |-> 0, event |-> "resync"]
-Frame(e, s, event) == [e |-> e, s |-> s, event |-> event]
+NoCursor == <<0, 0>>
+HeadFrame(e, s) == [kind |-> "head", e |-> e, s |-> s, event |-> "head"]
+Resync == [kind |-> "resync", e |-> 0, s |-> 0, event |-> "resync"]
+Frame(e, s, event) == [kind |-> "event", e |-> e, s |-> s, event |-> event]
 
 \* The log index of seq s of epoch e, and the newest seq of the current epoch.
 IndexOf(e, s) == start[e] + s - 1
@@ -103,9 +109,10 @@ Init ==
   /\ start = [e \in 1..MaxEpochs |-> 1]
   /\ dropped = 0
   /\ view = [c \in Clients |-> <<>>]
-  /\ cursor = [c \in Clients |-> <<1, 0>>]
   /\ inbox = [c \in Clients |-> <<>>]
-  /\ phase = [c \in Clients |-> "down"]
+  /\ \E initial \in {"cold", "down"} :
+       /\ phase = [c \in Clients |-> initial]
+       /\ cursor = [c \in Clients |-> IF initial = "cold" THEN NoCursor ELSE <<1, 0>>]
   /\ lossy = [c \in Clients |-> FALSE]
   /\ faults = 0
 
@@ -195,11 +202,17 @@ Recycle(c) ==
   /\ Disconnect(c)
   /\ UNCHANGED faults
 
-\* A new socket with after = cursor: the replay or one resync_required, then live frames.
+\* A first cursorless socket receives the head. A cursorless retry must refresh
+\* the snapshot before resuming so it cannot start live past a missed change.
 Reconnect(c) ==
-  /\ phase[c] = "down"
-  /\ phase' = [phase EXCEPT ![c] = "live"]
-  /\ inbox' = [inbox EXCEPT ![c] = Since(cursor[c][1], cursor[c][2])]
+  /\ phase[c] \in {"cold", "down"}
+  /\ LET cold == phase[c] = "cold"
+         needsSnapshot == ~cold /\ cursor[c] = NoCursor
+     IN /\ phase' = [phase EXCEPT ![c] = IF needsSnapshot THEN "resync" ELSE "live"]
+        /\ inbox' = [inbox EXCEPT ![c] =
+             IF cold THEN <<HeadFrame(epoch, HeadSeq)>>
+             ELSE IF needsSnapshot THEN <<>>
+             ELSE Since(cursor[c][1], cursor[c][2])]
   /\ UNCHANGED <<server, view, cursor, lossy, faults>>
 
 ----------------------------------------------------------------------------
@@ -230,7 +243,14 @@ Receive(c) ==
          deliver == \/ sameEpoch /\ f.s = cursor[c][2] + 1
                     \/ Rule = "skip_gap" /\ sameEpoch /\ f.s > cursor[c][2] + 1
                     \/ Rule = "keep_repeats" /\ repeat
-     IN IF f = Resync THEN (IF Rule = "ignore_resync" THEN Discard(c) ELSE StartResync(c))
+     IN IF f.kind = "resync" THEN (IF Rule = "ignore_resync" THEN Discard(c) ELSE StartResync(c))
+        ELSE IF f.kind = "head" THEN
+          IF cursor[c] /= NoCursor THEN Discard(c)
+          ELSE /\ cursor' = [cursor EXCEPT ![c] = <<f.e, f.s>>]
+               /\ view' = [view EXCEPT ![c] = SubSeq(log, 1, IndexOf(f.e, f.s))]
+               /\ inbox' = [inbox EXCEPT ![c] = Tail(@)]
+               /\ UNCHANGED <<phase, lossy>>
+        ELSE IF cursor[c] = NoCursor THEN StartResync(c)
         ELSE IF deliver THEN Deliver(c, f)
         ELSE IF repeat THEN Discard(c)
         ELSE StartResync(c)                    \* a skipped seq or another epoch: never deliver past it
@@ -266,7 +286,8 @@ Symmetry == Permutations(Producers) \cup Permutations(Clients)
 
 ----------------------------------------------------------------------------
 Events == [p : Producers, n : 1..MaxEvents]
-Frames == [e : 1..MaxEpochs, s : 1..MaxEvents, event : Events] \cup {Resync}
+Frames == [kind : {"event"}, e : 1..MaxEpochs, s : 1..MaxEvents, event : Events]
+          \cup [kind : {"head"}, e : 1..MaxEpochs, s : 0..MaxEvents, event : {"head"}] \cup {Resync}
 
 TypeOK ==
   /\ pending \in [Producers -> Seq(1..MaxEvents)]
@@ -276,9 +297,9 @@ TypeOK ==
   /\ start \in [1..MaxEpochs -> 1..(MaxEvents + 1)]
   /\ dropped \in 0..HeadSeq
   /\ view \in [Clients -> Seq(Events)]
-  /\ cursor \in [Clients -> (1..MaxEpochs) \X (0..MaxEvents)]
+  /\ cursor \in [Clients -> ((1..MaxEpochs) \X (0..MaxEvents)) \cup {NoCursor}]
   /\ inbox \in [Clients -> Seq(Frames)]
-  /\ phase \in [Clients -> {"live", "down", "resync"}]
+  /\ phase \in [Clients -> {"cold", "live", "down", "resync"}]
   /\ lossy \in [Clients -> BOOLEAN]
   /\ faults \in 0..MaxFaults
   /\ \A c \in Clients : phase[c] /= "live" => inbox[c] = <<>> /\ ~lossy[c]
@@ -311,7 +332,9 @@ CleanSocketCaughtUp ==
 \* cursor must get exactly the remaining suffix, including an empty suffix at head.
 ReplayMatchesCursor ==
   [][\A c \in Clients :
-    (phase[c] = "down" /\ phase'[c] = "live") =>
+    /\ (phase[c] = "cold" /\ phase'[c] = "live") => inbox'[c] = <<HeadFrame(epoch, HeadSeq)>>
+    /\ (phase[c] = "down" /\ cursor[c] = NoCursor) => phase'[c] /= "live"
+    /\ (phase[c] = "down" /\ phase'[c] = "live") =>
       LET ce == cursor[c][1]
           cs == cursor[c][2]
       IN IF ce = epoch /\ cs \in dropped..HeadSeq
@@ -324,7 +347,7 @@ GapRequiresResync ==
   [][\A c \in Clients :
     IF phase[c] = "live" /\ inbox[c] /= <<>> /\ Receive(c)
     THEN LET f == Head(inbox[c])
-         IN (f = Resync \/ f.e /= cursor[c][1] \/ f.s > cursor[c][2] + 1) =>
+         IN (f.kind /= "head" /\ (f.kind = "resync" \/ f.e /= cursor[c][1] \/ f.s > cursor[c][2] + 1)) =>
               phase'[c] = "resync" /\ view'[c] = view[c] /\ cursor'[c] = cursor[c]
     ELSE TRUE]_vars
 

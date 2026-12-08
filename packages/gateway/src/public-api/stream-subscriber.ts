@@ -8,8 +8,8 @@ const resync = encoder.encode('event: resync_required\ndata: {"type":"resync_req
 
 export type EventFrame<E = unknown> = Extract<StreamFrame<E>, { type: "event" }>;
 
-function encodeEvent(frame: EventFrame): Uint8Array {
-  return encoder.encode(`event: event\nid: ${frame.cursor}\ndata: ${JSON.stringify(frame)}\n\n`);
+function encodeCursorFrame(frame: Exclude<StreamFrame<unknown>, { type: "resync_required" }>): Uint8Array {
+  return encoder.encode(`event: ${frame.type}\nid: ${frame.cursor}\ndata: ${JSON.stringify(frame)}\n\n`);
 }
 
 export interface StreamSubscriberOptions {
@@ -57,7 +57,7 @@ export function createStreamSubscriber(options: StreamSubscriberOptions) {
     if (next?.done) replay = undefined;
     let bytes: Uint8Array | undefined;
     if (next && !next.done) {
-      bytes = next.value.type === "resync_required" ? resync : encodeEvent(next.value);
+      bytes = next.value.type === "resync_required" ? resync : encodeCursorFrame(next.value);
       if (bytes.byteLength > MAX_QUEUED_BYTES) {
         end();
         return;
@@ -93,7 +93,7 @@ export function createStreamSubscriber(options: StreamSubscriberOptions) {
     get lastProgress() { return lastProgress; },
     send(frame: EventFrame) {
       if (cleanup) return;
-      const bytes = encodeEvent(frame);
+      const bytes = encodeCursorFrame(frame);
       if (live.length >= MAX_LIVE_FRAMES || liveBytes + bytes.byteLength > MAX_QUEUED_BYTES) {
         end();
         return;

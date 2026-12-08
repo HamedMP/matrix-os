@@ -27,7 +27,7 @@ describe("OpenAPI document", () => {
   it("documents terminal filters and resumable SSE frames", () => {
     const operation = doc.paths[pathOf("terminal.events")]!.get;
     expect(operation.parameters.map((p: { name: string }) => p.name)).toEqual(["after", "workspaceId", "tabId"]);
-    expect(operation.responses["200"].content["text/event-stream"].schema.oneOf).toHaveLength(2);
+    expect(operation.responses["200"].content["text/event-stream"].schema.oneOf).toHaveLength(3);
   });
 
   it("has one path per binding and more than zero", () => {
