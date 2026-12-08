@@ -4,7 +4,7 @@ import type { ThemeActive, ThemeList } from "@matrix-os/contracts/theme-file";
 import { ThemeGallery } from "@matrix-os/ui/theme-gallery";
 import { useConnection } from "../../../stores/connection";
 import { useAppearance } from "../../../stores/appearance";
-import { matrixClientFor, useDesktopStudioFlag } from "../../../lib/matrix-client";
+import { matrixClientFor } from "../../../lib/matrix-client";
 
 type Patch = { themeId?: string; mode?: ThemeActive["mode"]; accent?: string | null };
 
@@ -14,7 +14,6 @@ type Patch = { themeId?: string; mode?: ThemeActive["mode"]; accent?: string | n
  * this window repaints; file themes and the accent paint once WS-15's appearance store reads `themes.active`.
  */
 export default function StudioThemesBlock() {
-  const enabled = useDesktopStudioFlag("studio_v2_api");
   const api = useConnection((state) => state.api);
   const setThemeId = useAppearance((state) => state.setThemeId);
   const setMode = useAppearance((state) => state.setMode);
@@ -41,7 +40,7 @@ export default function StudioThemesBlock() {
   }, [api]);
 
   useEffect(() => {
-    if (!enabled || !api) return;
+    if (!api) return;
     void load();
     const subscription = matrixClientFor(api).subscribe("themes.events", {
       onEvent: () => { void load(); },
@@ -53,7 +52,7 @@ export default function StudioThemesBlock() {
       loadGeneration.current++;
       subscription.close();
     };
-  }, [enabled, api, load]);
+  }, [api, load]);
 
   const apply = useCallback((patch: Patch) => {
     if (!api || !active) return;
@@ -79,7 +78,6 @@ export default function StudioThemesBlock() {
       );
   }, [api, active, setThemeId, setMode]);
 
-  if (!enabled) return null;
   return (
     <div className="flex flex-col gap-3">
       <ThemeGallery themes={themes} active={active} offline={!api} onApply={apply} />

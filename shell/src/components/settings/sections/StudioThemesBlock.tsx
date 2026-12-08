@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { clientErrorMessage, isMatrixClientError } from "@matrix-os/client";
 import type { ThemeActive, ThemeList } from "@matrix-os/contracts/theme-file";
 import { ThemeGallery } from "@matrix-os/ui/theme-gallery";
-import { getShellMatrixClient, useStudioFlag } from "@/lib/matrix-client";
+import { getShellMatrixClient } from "@/lib/matrix-client";
 
 type Patch = { themeId?: string; mode?: ThemeActive["mode"]; accent?: string | null };
 
@@ -14,7 +14,6 @@ type Patch = { themeId?: string; mode?: ThemeActive["mode"]; accent?: string | n
  * revision and re-applies the user's choice, which is their latest action.
  */
 export function StudioThemesBlock({ onOpenFolder }: { onOpenFolder?: () => void }) {
-  const enabled = useStudioFlag("studio_v2_api");
   const [themes, setThemes] = useState<ThemeList | null>(null);
   const [active, setActive] = useState<ThemeActive | null>(null);
   const [offline, setOffline] = useState(false);
@@ -40,7 +39,6 @@ export function StudioThemesBlock({ onOpenFolder }: { onOpenFolder?: () => void 
   }, []);
 
   useEffect(() => {
-    if (!enabled) return;
     void load();
     // A dropped theme file or a change from another device shows without a reload (T4).
     const subscription = getShellMatrixClient().subscribe("themes.events", {
@@ -53,7 +51,7 @@ export function StudioThemesBlock({ onOpenFolder }: { onOpenFolder?: () => void 
       loadGeneration.current++;
       subscription.close();
     };
-  }, [enabled, load]);
+  }, [load]);
 
   const apply = useCallback((patch: Patch) => {
     if (!active) return;
@@ -75,7 +73,6 @@ export function StudioThemesBlock({ onOpenFolder }: { onOpenFolder?: () => void 
       );
   }, [active]);
 
-  if (!enabled) return null;
   return (
     <section className="space-y-3">
       <ThemeGallery themes={themes} active={active} offline={offline} onApply={apply} {...(onOpenFolder ? { onOpenFolder } : {})} />

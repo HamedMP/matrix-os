@@ -5,13 +5,15 @@ import { MAX_ZOOM, MIN_ZOOM, useAppearance, ZOOM_STEP } from "../../../stores/ap
 import { AppearanceControls } from "@matrix-os/ui/appearance";
 import { Card, SettingsSectionHeader } from "./section-kit";
 import StudioThemesBlock from "./StudioThemesBlock";
+import { useDesktopStudioFlag } from "../../../lib/matrix-client";
 export default function AppearanceSection() {
+  const studioThemes = useDesktopStudioFlag("studio_v2_api");
   const appearance = useAppearance();
   const { zoom, setZoom } = appearance;
   return <>
     <SettingsSectionHeader title="Appearance" description="Make Matrix feel like home." />
-    <StudioThemesBlock />
-    <Card>{!appearance.hydrated ? <p role={appearance.error ? "alert" : "status"}>{appearance.error ?? "Loading appearance…"}</p> : <AppearanceControls value={appearance} resolvedMode={appearance.resolvedMode} pending={appearance.pending || !appearance.hydrated} error={appearance.error} onChange={appearance.update} />}</Card>
+    {studioThemes && <StudioThemesBlock />}
+    <Card>{!appearance.hydrated ? <p role={appearance.error ? "alert" : "status"}>{appearance.error ?? "Loading appearance…"}</p> : <AppearanceControls showThemePickers={!studioThemes} value={appearance} resolvedMode={appearance.resolvedMode} pending={appearance.pending || !appearance.hydrated} error={appearance.error} onChange={appearance.update} />}</Card>
       <Card>
         <span className="text-sm" style={{ color: "var(--text-secondary)" }}>Zoom</span>
         <div className="flex items-center gap-2">
