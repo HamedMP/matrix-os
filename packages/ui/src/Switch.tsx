@@ -1,9 +1,9 @@
 "use client";
 
-// The shared switch for Web and Electron surfaces (Radix, same look as the
-// shell's shadcn switch), so packages/ui settings never rebuild one natively.
+// The shared switch for Web and Electron surfaces (the same `radix-ui` primitive
+// and look as the shell's shadcn switch), so packages/ui settings never rebuild one natively.
 import * as React from "react";
-import * as SwitchPrimitive from "@radix-ui/react-switch";
+import { Switch as SwitchPrimitive } from "radix-ui";
 import { twMerge } from "tailwind-merge";
 import { cn as joinClasses } from "./cn";
 
