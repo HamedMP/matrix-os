@@ -1,0 +1,90 @@
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react-native";
+import { SafeAreaInsetsContext } from "react-native-safe-area-context";
+
+import { MApprovalCard } from "../../components/m/ApprovalCard";
+import { InboxScreen } from "../../components/inbox/InboxScreen";
+import type { InboxItem } from "../../lib/inbox/contract";
+import { mergeInbox, type ComputerInboxState } from "../../lib/inbox/model";
+import type { InboxState } from "../../lib/inbox/use-inbox";
+
+const mockPush = jest.fn();
+jest.mock("expo-router", () => ({ useRouter: () => ({ push: mockPush }) }));
+
+const NOW = Date.now();
+const item = (id: string, over: Partial<InboxItem> = {}): InboxItem => ({
+  id, source: "agents", kind: "approval", state: "needs_you", title: id, actor: { name: "ux-pass", harness: "codex" }, createdAt: NOW - 120_000, revision: 1, ...over,
+});
+const computers = [{ id: "a:primary", label: "Main computer" }, { id: "a:mac", label: "This Mac" }];
+
+function inbox(states: Record<string, ComputerInboxState>): InboxState {
+  return { merged: mergeInbox(computers, states, NOW), states, loading: false, refresh: jest.fn(async () => undefined) };
+}
+
+function renderInbox(value: InboxState) {
+  return render(
+    <SafeAreaInsetsContext.Provider value={{ top: 47, right: 0, bottom: 34, left: 0 }}>
+      <InboxScreen inbox={value} computerCount={2} viewOf={() => undefined} />
+    </SafeAreaInsetsContext.Provider>,
+  );
+}
+
+describe("Inbox (M4.1, M4.3)", () => {
+  afterEach(cleanup);
+
+  it("lists needs-you items with the action per kind and opens the item", async () => {
+    renderInbox(inbox({
+      "a:primary": { kind: "ok", asOf: NOW, items: [item("Approve 3 file changes"), item("Medic asks", { kind: "question", sessionRef: "tws_x:tt_y" })] },
+      "a:mac": { kind: "ok", asOf: NOW, items: [item("Race finished", { kind: "race", createdAt: NOW - 600_000 })] },
+    }));
+    await act(async () => undefined);
+    expect(screen.getByText("3 need you · across 2 computers")).toBeTruthy();
+    expect(screen.getByText("Needs you · 3")).toBeTruthy();
+    const actions = screen.getAllByRole("button").filter((b) => String(b.props.testID ?? "").endsWith("-action")).map((b) => b.props.accessibilityLabel ?? b.props.testID);
+    expect(actions).toHaveLength(3);
+    fireEvent.press(screen.getByTestId("inbox-row-a:primary/Approve 3 file changes-action"));
+    expect(mockPush).toHaveBeenCalledWith("/inbox-item/a%3Aprimary/Approve%203%20file%20changes");
+  });
+
+  it("says All caught up only when every computer answered", async () => {
+    renderInbox(inbox({ "a:primary": { kind: "ok", asOf: NOW, items: [] }, "a:mac": { kind: "ok", asOf: NOW, items: [] } }));
+    await act(async () => undefined);
+    expect(screen.getByTestId("inbox-caught-up")).toBeTruthy();
+    cleanup();
+    renderInbox(inbox({ "a:primary": { kind: "ok", asOf: NOW, items: [] }, "a:mac": { kind: "error" } }));
+    await act(async () => undefined);
+    expect(screen.queryByTestId("inbox-caught-up")).toBeNull();
+    expect(screen.getByText("1 computer unreachable: can't confirm")).toBeTruthy();
+  });
+
+  it("names a computer whose Matrix has no agents inbox yet", async () => {
+    renderInbox(inbox({ "a:primary": { kind: "ok", asOf: NOW, items: [] }, "a:mac": { kind: "unsupported" } }));
+    await act(async () => undefined);
+    expect(screen.getByTestId("inbox-unsupported")).toBeTruthy();
+    expect(screen.queryByTestId("inbox-caught-up")).toBeNull();
+  });
+});
+
+describe("M/Approval card (M4.4–M4.6)", () => {
+  afterEach(cleanup);
+  const approval = { approvalId: "a", revision: 1, actionDigest: "d".repeat(64), sessionGeneration: 2, actionSummary: "Edit 3 files", options: ["allow_once" as const, "deny" as const], expiresAt: NOW + 90_000 };
+
+  it("shows the binding line and Deny/Approve", () => {
+    const onDecide = jest.fn();
+    render(<MApprovalCard title="t" who="w" approval={approval} now={NOW} offline={false} busy={false} onDecide={onDecide} onOpen={jest.fn()} />);
+    expect(screen.getByTestId("approval-binding").props.children).toContain("gen 2 · dddddddd · expires in 1:30");
+    fireEvent.press(screen.getByTestId("approval-approve"));
+    expect(onDecide).toHaveBeenCalledWith("allow_once");
+  });
+
+  it("past the hold shows only Open (APR-4)", () => {
+    render(<MApprovalCard title="t" who="w" approval={{ ...approval, expiresAt: NOW - 1 }} now={NOW} offline={false} busy={false} onDecide={jest.fn()} onOpen={jest.fn()} />);
+    expect(screen.queryByTestId("approval-approve")).toBeNull();
+    expect(screen.getByTestId("approval-open")).toBeTruthy();
+  });
+
+  it("offline disables the decision and queues nothing", () => {
+    render(<MApprovalCard title="t" who="w" approval={approval} now={NOW} offline busy={false} onDecide={jest.fn()} onOpen={jest.fn()} />);
+    expect(screen.queryByTestId("approval-approve")).toBeNull();
+    expect(screen.getByText("Reconnect to approve")).toBeTruthy();
+  });
+});

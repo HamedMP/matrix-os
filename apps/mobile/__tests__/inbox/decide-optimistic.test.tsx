@@ -1,0 +1,74 @@
+import { act, renderHook } from "@testing-library/react-native";
+
+import type { ApprovalDecisionRequest, ApprovalDecisionResult } from "../../lib/inbox/contract";
+import type { MergedInboxItem } from "../../lib/inbox/model";
+import { useDecide } from "../../lib/inbox/use-decide";
+
+let mockResult: () => Promise<ApprovalDecisionResult> = async () => ({ outcome: "applied" });
+const mockDecide = jest.fn((_id: string, _request: ApprovalDecisionRequest) => mockResult());
+const mockClient = { computer: () => ({ agents: { approvals: { decide: mockDecide } } }) };
+jest.mock("../../lib/client", () => ({ useMobileClient: () => mockClient }));
+const mockHaptic = jest.fn();
+jest.mock("../../lib/haptics", () => ({ successHaptic: () => mockHaptic() }));
+let mockReduceMotion = false;
+jest.mock("../../lib/use-reduce-motion", () => ({ useReduceMotion: () => mockReduceMotion }));
+
+const item: MergedInboxItem = {
+  id: "inb_1", source: "agents", kind: "approval", state: "needs_you", title: "Approve 3 file changes",
+  actor: { name: "ux-pass", harness: "codex" }, createdAt: 0, revision: 4, computerId: "a:primary", computerLabel: "Main computer",
+  approval: { approvalId: "apr_1", revision: 7, actionDigest: "c".repeat(64), sessionGeneration: 3, actionSummary: "edit", options: ["allow_once", "deny"], expiresAt: Date.now() + 60_000 },
+};
+
+describe("deciding an approval (MB-I4, APR-8)", () => {
+  beforeEach(() => {
+    mockHaptic.mockClear();
+    mockReduceMotion = false;
+    mockDecide.mockClear();
+    mockResult = async () => ({ outcome: "applied" });
+  });
+
+  it("paints in the same act and sends the bound decision", async () => {
+    let release: (value: ApprovalDecisionResult) => void = () => undefined;
+    mockResult = () => new Promise((resolve) => { release = resolve; });
+    const { result } = renderHook(() => useDecide());
+    let pending: Promise<void> = Promise.resolve();
+    act(() => { pending = result.current.decide(item, "allow_once"); });
+    expect(result.current.viewOf(item)).toEqual({ phase: "sending", option: "allow_once" });
+    const [approvalId, body] = mockDecide.mock.calls[0]!;
+    expect(approvalId).toBe("apr_1");
+    expect(body).toMatchObject({ revision: 7, decision: "allow_once", actionDigest: "c".repeat(64), sessionGeneration: 3 });
+    expect(body.clientRequestId).toMatch(/^[0-9a-f-]{36}$/);
+    await act(async () => { release({ outcome: "applied" }); await pending; });
+    expect(result.current.viewOf(item)).toEqual({ phase: "applied", option: "allow_once" });
+  });
+
+  it("reuses the clientRequestId on a retry so the decision applies once", async () => {
+    mockResult = async () => { throw new Error("network"); };
+    const { result } = renderHook(() => useDecide());
+    await act(async () => { await result.current.decide(item, "allow_once"); });
+    expect(result.current.viewOf(item)).toEqual({ phase: "failed", option: "allow_once" });
+    mockResult = async () => ({ outcome: "applied", replayed: true });
+    await act(async () => { await result.current.decide(item, "allow_once"); });
+    expect(mockDecide.mock.calls[0]![1].clientRequestId).toBe(mockDecide.mock.calls[1]![1].clientRequestId);
+    expect(result.current.viewOf(item)).toEqual({ phase: "applied", option: "allow_once" });
+  });
+
+  it("shows the real outcome when another device answered first, never an error", async () => {
+    mockResult = async () => ({ outcome: "stale", decision: "deny", decidedVia: "Mac" });
+    const { result } = renderHook(() => useDecide());
+    await act(async () => { await result.current.decide(item, "allow_once"); });
+    expect(result.current.viewOf(item)).toEqual({ phase: "elsewhere", option: "deny", via: "Mac" });
+  });
+
+  it("plays the hitstop on approve, and none under reduced motion or on deny", async () => {
+    const { result } = renderHook(() => useDecide());
+    await act(async () => { await result.current.decide(item, "allow_once"); });
+    expect(mockHaptic).toHaveBeenCalledTimes(1);
+    await act(async () => { await result.current.decide({ ...item, id: "inb_2" }, "deny"); });
+    expect(mockHaptic).toHaveBeenCalledTimes(1);
+    mockReduceMotion = true;
+    const reduced = renderHook(() => useDecide());
+    await act(async () => { await reduced.result.current.decide({ ...item, id: "inb_3" }, "allow_once"); });
+    expect(mockHaptic).toHaveBeenCalledTimes(1);
+  });
+});
