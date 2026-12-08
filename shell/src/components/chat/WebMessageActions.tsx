@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ChatForkProvenance, MessageActionBar, RewindMarker, useStudioV2Chat } from "@matrix-os/ui";
+import { ChatForkProvenance, MessageActionBar, RewindConfirm, RewindMarker, useStudioV2Chat } from "@matrix-os/ui";
 import { getShellFeatureFlagSource } from "@/lib/posthog-client";
 import { webWs5Request } from "./web-ws5-chat-client";
 import { useWebChatBranching } from "./web-chat-branching-context";
@@ -24,6 +24,8 @@ export function WebMessageActions({ messageId, onOpenChat }: { messageId: string
           onRewind={() => { void branching.rewindTo(messageId); }}
         />
       </div>
+      {branching.pendingRewindConfirm?.messageId === messageId
+        ? <RewindConfirm busy={branching.rewindBusy !== null} onConfirm={() => { void branching.confirmRewind(); }} onCancel={branching.cancelRewindConfirm} /> : null}
       {marker ? <RewindMarker hiddenMessages={marker.hiddenMessages} onUndo={() => { void branching.undoRewind(); }} /> : null}
     </>
   );
