@@ -67,7 +67,8 @@ export function buildOpenApiDocument(options: { server: "gateway" | "platform"; 
           tags: [name.split(".")[0]],
           "x-matrix-operation": name,
           "x-matrix-stability": binding.stability,
-          ...(operation.scope ? { "x-matrix-scope": operation.scope } : {}),
+          ...(name === "views.events" ? { "x-matrix-auth": "owner-session" }
+            : operation.scope ? { "x-matrix-scope": operation.scope } : {}),
           parameters: Object.entries(input.properties).map(([name, schema]) => ({
             name, in: "query", required: input.required?.includes(name) ?? false, schema,
             ...(name === "after" ? { description: "Cursor of the last event received. The server replays newer events or sends resync_required." } : {}),
@@ -81,8 +82,9 @@ export function buildOpenApiDocument(options: { server: "gateway" | "platform"; 
           },
         },
         "x-matrix-stream": {
-          operation: name, socket: APP_OS_SOCKET_PATH, stability: binding.stability,
-          ...(operation.scope ? { scope: operation.scope } : {}),
+          operation: name, stability: binding.stability,
+          ...(name === "views.events" ? { transport: "sse", path: `${PUBLIC_API_PREFIX}/stream/${name}` }
+            : { socket: APP_OS_SOCKET_PATH, ...(operation.scope ? { scope: operation.scope } : {}) }),
           input: schemaOf(operation.input, "input"),
           event: schemaOf(operation.event, "output"),
         },

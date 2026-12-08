@@ -40,6 +40,7 @@ const coreBindings = {
     title: "List views", stability: "stable", grantableTo: ["app", "view", "token"], http: true,
     cli: { group: "views", verb: "ls", aliases: ["list"] }, mcp: { server: "core" },
   },
+  "views.events": { title: "Follow view list changes", stability: "beta", grantableTo: [], http: true },
   "views.state.get": { title: "Read a view's state", stability: "beta", grantableTo: ["view", "token"], http: true },
   "views.state.patch": { title: "Save a view's state", stability: "beta", grantableTo: ["view", "token"], http: true },
   "views.enable": {

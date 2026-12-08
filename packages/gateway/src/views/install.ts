@@ -5,12 +5,13 @@ import { dirname, join, posix, resolve } from "node:path";
 import { APP_OS_SCOPES, type AppOsScope } from "@matrix-os/contracts/app-os";
 import {
   INSTALLED_VIEW_ID_PATTERN, MAX_VIEW_CONTRIBUTIONS, VIEW_INSTALL_PREVIEW_TTL_MS, VIEW_UNDO_TTL_MS, ViewContributionSchema,
-  type ViewInstallPreview, type ViewInstallResult, type ViewUninstallResult,
+  type ViewId, type ViewInstallPreview, type ViewInstallResult, type ViewUninstallResult,
 } from "@matrix-os/contracts/view-registry";
-import { declaresView, installedViewId } from "./installed.js";
-import { listUniqueAppManifests } from "../app-runtime/app-index.js";
+import { contributedViewIds, declaresView, installedViewId } from "./installed.js";
+import { listUniqueAppManifests, MAX_APP_MANIFEST_BYTES } from "../app-runtime/app-index.js";
 import { AppManifestSchema, SAFE_SLUG } from "../app-runtime/manifest-schema.js";
 import { invalidateAppIndexCache } from "../app-runtime/app-index.js";
+import { readBoundedJsonFileWithIdentity } from "../bounded-json-file.js";
 import { resolveWithinHome } from "../path-security.js";
 import { fetchGitViewSource, GitFetchError, type GitFetchResult } from "./git-fetch.js";
 import {
@@ -34,6 +35,8 @@ export class ViewInstallError extends Error {
     this.name = "ViewInstallError";
   }
 }
+
+type ViewListChanged = (views: readonly ViewId[]) => void;
 
 interface StagingReservation { path: string | null }
 
@@ -159,24 +162,22 @@ export function createViewInstaller(options: {
   const appsDir = resolveWithinHome(options.homePath, "apps");
 
   /** An installed app at `slug`: a view installed from Git can be updated; anything else is a conflict. */
-  async function readInstalled(slug: string): Promise<{ version: string; commit: string | null; granted: string[] } | null> {
+  async function readInstalled(slug: string): Promise<{ version: string; commit: string | null; granted: string[]; views: ViewId[] } | null> {
     if (!appsDir || !SAFE_SLUG.test(slug)) throw new ViewInstallError("invalid");
     const dir = join(appsDir, slug);
     const stat = await lstat(dir).catch((error: unknown) => { if (isMissing(error)) return null; throw error; });
     if (!stat) return null;
     if (!stat.isDirectory() || stat.isSymbolicLink()) throw new ViewInstallError("conflict");
-    let manifest: Record<string, unknown>;
-    try { manifest = JSON.parse(await readFile(join(dir, "matrix.json"), "utf8")) as Record<string, unknown>; }
-    catch (error: unknown) {
-      if (isMissing(error) || error instanceof SyntaxError) throw new ViewInstallError("conflict");
-      throw error;
-    }
+    const file = await readBoundedJsonFileWithIdentity(join(dir, "matrix.json"), MAX_APP_MANIFEST_BYTES);
+    if (!file?.value || typeof file.value !== "object" || Array.isArray(file.value)) throw new ViewInstallError("conflict");
+    const manifest = file.value as Record<string, unknown>;
     // Only a view this installer put there; never replace an app the owner or the agent built.
     const source = installedSource(manifest);
     if (!source) throw new ViewInstallError("conflict");
     return {
       version: typeof manifest.version === "string" ? manifest.version.slice(0, 32) : "",
       commit: source.commit,
+      views: contributedViewIds(slug, manifest.contributes),
       granted: Array.isArray(manifest.permissions) ? manifest.permissions.filter((scope): scope is string => typeof scope === "string") : [],
     };
   }
@@ -297,7 +298,7 @@ export function createViewInstaller(options: {
     return result;
   }
 
-  async function commit(previewId: string, scopes: readonly string[]): Promise<ViewInstallResult> {
+  async function commit(previewId: string, scopes: readonly string[], changed?: ViewListChanged): Promise<ViewInstallResult> {
     const preview = previews.get(previewId);
     if (!preview || preview.expiresAt <= now()) {
       if (preview) await drop(previewId);
@@ -306,11 +307,11 @@ export function createViewInstaller(options: {
     // Only scopes the view declared; anything else is a bad request, never a silent grant.
     if (scopes.some((scope) => !preview.declared.includes(scope as AppOsScope))) throw new ViewInstallError("invalid");
     previews.delete(previewId);
-    try { return await withAppLock(preview.public.app, () => commitLocked(preview, scopes)); }
+    try { return await withAppLock(preview.public.app, () => commitLocked(preview, scopes, changed)); }
     finally { await release(preview.reservation, preview.fetched); }
   }
 
-  async function commitLocked(preview: Preview, scopes: readonly string[]): Promise<ViewInstallResult> {
+  async function commitLocked(preview: Preview, scopes: readonly string[], changed?: ViewListChanged): Promise<ViewInstallResult> {
     if (!appsDir || !SAFE_SLUG.test(preview.public.app)) throw new ViewInstallError("invalid");
     const files = await listPrebuilt(preview.outputDir);
     if ((await digestOf(preview.outputDir, files)) !== preview.public.digest) throw new ViewInstallError("refused");
@@ -318,10 +319,8 @@ export function createViewInstaller(options: {
     const exists = await lstat(target).then(() => true, (error: unknown) => { if (isMissing(error)) return false; throw error; });
     // A fresh install needs an empty slot; an update needs the version it previewed to still be there.
     if (exists !== Boolean(preview.public.update)) throw new ViewInstallError("conflict");
-    if (exists) {
-      const current = await readInstalled(preview.public.app);
-      if (!current || current.commit !== preview.public.update!.fromCommit) throw new ViewInstallError("conflict");
-    }
+    const current = exists ? await readInstalled(preview.public.app) : null;
+    if (exists && (!current || current.commit !== preview.public.update!.fromCommit)) throw new ViewInstallError("conflict");
     const staging = join(appsDir, `.${preview.public.app}.installing-${randomUUID()}`);
     await mkdir(appsDir, { recursive: true });
     try {
@@ -364,11 +363,13 @@ export function createViewInstaller(options: {
       throw error;
     }
     invalidateAppIndexCache();
-    return { app: preview.public.app, views: preview.public.views.map((view) => view.id), sha: preview.public.sha, scopes: [...scopes] };
+    const views = preview.public.views.map((view) => view.id);
+    changed?.([...views, ...(current?.views ?? [])]);
+    return { app: preview.public.app, views, sha: preview.public.sha, scopes: [...scopes] };
   }
 
   /** Moves a view's app (one this installer put there) aside for 10 minutes. */
-  async function uninstall(viewId: string): Promise<ViewUninstallResult> {
+  async function uninstall(viewId: string, changed?: ViewListChanged): Promise<ViewUninstallResult> {
     if (!appsDir || !undoRoot) throw new ViewInstallError("unavailable");
     await ready;
     await sweepUndo();
@@ -378,27 +379,28 @@ export function createViewInstaller(options: {
     const apps = await listUniqueAppManifests(appsDir);
     const app = apps.find((entry) => entry.slug === match[1] && declaresView(entry.manifest, match[2]!));
     if (!app) throw new ViewInstallError("expired");
-    // Only a view this installer put there; an app the owner or the agent built is not removed here.
-    try {
-      if (!(await readInstalled(app.slug))) throw new ViewInstallError("expired");
-    } catch (error: unknown) {
-      if (error instanceof ViewInstallError && error.code === "conflict") throw new ViewInstallError("refused");
-      throw error;
-    }
     const token = `vun_${randomBytes(18).toString("base64url").toLowerCase().replace(/[^a-z0-9]/g, "").padEnd(24, "0").slice(0, 24)}`;
     const root = undoRoot;
     return withAppLock(app.slug, async () => {
+      // Only remove an app put there by this installer, using the manifest
+      // protected by the same lock as its move.
+      const current = await readInstalled(app.slug).catch((error: unknown) => {
+        if (error instanceof ViewInstallError && error.code === "conflict") throw new ViewInstallError("refused");
+        throw error;
+      });
+      if (!current?.views.includes(viewId)) throw new ViewInstallError("expired");
       await mkdir(root, { recursive: true });
       const record: UndoRecord = { token, app: app.slug, path: join(root, `${token}-${app.slug}`), expiresAt: now() + VIEW_UNDO_TTL_MS };
       // The record first: a crash after it but before the move leaves a record the sweep removes, never a lost view.
       await writeUndoRecord(root, record);
       await rename(join(appsDir, app.slug), record.path);
       invalidateAppIndexCache();
-      return { view: viewId as ViewUninstallResult["view"], app: app.slug, undo: { token, expiresAt: new Date(record.expiresAt).toISOString() } };
+      changed?.(current.views);
+      return { view: viewId, app: app.slug, undo: { token, expiresAt: new Date(record.expiresAt).toISOString() } };
     });
   }
 
-  async function undo(token: string): Promise<{ app: string }> {
+  async function undo(token: string, changed?: ViewListChanged): Promise<{ app: string }> {
     await ready;
     const record = undoRoot ? await readUndoRecord(undoRoot, token) : null;
     if (!record || record.expiresAt <= now() || !appsDir || !undoRoot) throw new ViewInstallError("expired");
@@ -413,6 +415,13 @@ export function createViewInstaller(options: {
       }
       await rm(join(root, `${token}.json`), { force: true });
       invalidateAppIndexCache();
+      if (changed) {
+        const restored = await readInstalled(record.app).catch((error: unknown) => {
+          console.warn("[views] restored manifest unavailable", error instanceof Error ? error.name : "UnknownError");
+          return null;
+        });
+        if (restored) changed(restored.views);
+      }
       return { app: record.app };
     });
   }

@@ -1,8 +1,9 @@
 import { join } from "node:path";
 import type { Kysely } from "kysely";
 import { appOsFailure } from "@matrix-os/contracts/app-os";
-import { DEFAULT_VIEW_ID, INSTALLED_VIEW_ID_PATTERN } from "@matrix-os/contracts/view-registry";
+import { DEFAULT_VIEW_ID, INSTALLED_VIEW_ID_PATTERN, type ViewId } from "@matrix-os/contracts/view-registry";
 import { registerOperationHandler, type OperationCaller } from "../public-api/operation-handlers.js";
+import { registerViewListEvents } from "./events.js";
 import { listViews } from "./registry.js";
 import { resolveInstalledApp } from "../app-os/trust.js";
 import { listAppManifestCandidates } from "../app-runtime/app-index.js";
@@ -33,6 +34,7 @@ const INSTALL_ERRORS: Record<ViewInstallErrorCode, Exclude<AppOsErrorCode, "appr
  */
 export function registerViewOperations(deps: { kysely: () => Kysely<any> | null; homePath?: string | null; killList?: ViewKillListClient }): { close(): Promise<void> } {
   const installer = deps.homePath ? createViewInstaller({ homePath: deps.homePath }) : null;
+  const events = registerViewListEvents();
   let ready: Promise<ViewSlotRepository> | null = null;
   async function slots(ownerId: string): Promise<ViewSlotRepository | null> {
     const kysely = deps.kysely();
@@ -64,19 +66,33 @@ export function registerViewOperations(deps: { kysely: () => Kysely<any> | null;
   }
   const gated = async (enabled: Promise<boolean>) => (await enabled) ? null : appOsFailure("unavailable");
 
+  const homePath = deps.homePath;
+  const stopKillWatch = homePath ? deps.killList?.watch((changed) => {
+    void listInstalledViews(homePath).then(({ items }) => {
+      events.killListChanged(items.filter((view) => changed.includes(view.id)).map((view) => view.id));
+    }).catch((error: unknown) => {
+      console.warn("[views] kill list event failed", error instanceof Error ? error.name : "UnknownError");
+    });
+  }) : undefined;
+  const notify = (ownerId: string) => (views: readonly ViewId[]) => events.changed(ownerId, views);
+
   registerOperationHandler("views.list", async (principal, _input, ctx) => {
     const off = await gated(ctx.isEnabled("studio_v2_api"));
     if (off) return off;
+    // Take the cursor before reading the snapshot. Changes that race a read
+    // are replayed from this position, so a client may refresh once more.
+    const cursor = ctx.caller.kind === "owner" ? events.cursor(principal.userId) : undefined;
     const repository = await slots(principal.userId);
     const third = await ctx.isEnabled("studio_v2_third_party_views");
-    return { ok: true, result: await listViews({
+    const result = await listViews({
       disabled: async () => repository ? repository.disabled(principal.userId) : new Set(),
       crashed: async () => repository ? repository.crashed(principal.userId) : new Set(),
       // MATRIX_THIRD_PARTY_VIEWS=off (or the flag off) hides sandboxed views; built-in and first-party ones stay.
       ...(deps.homePath && third ? { installed: () => listInstalledViews(deps.homePath!) } : {}),
       // Only installed views can be killed, so there is nothing to check without them.
       ...(deps.homePath && third && deps.killList ? { killed: () => deps.killList!.killed() } : {}),
-    }) };
+    });
+    return { ok: true, result: { ...result, ...(cursor ? { cursor } : {}) } };
   });
 
   registerOperationHandler("views.state.get", async (principal, input, ctx) => {
@@ -111,7 +127,9 @@ export function registerViewOperations(deps: { kysely: () => Kysely<any> | null;
     const repository = await slots(principal.userId);
     if (!repository) return appOsFailure("unavailable");
     try {
-      return { ok: true, result: { view: input.view, crashed: await repository.recordCrash(principal.userId, input.view) } };
+      const crashed = await repository.recordCrash(principal.userId, input.view);
+      if (crashed) events.changed(principal.userId, [input.view]);
+      return { ok: true, result: { view: input.view, crashed } };
     } catch (error: unknown) {
       if (error instanceof ViewSlotLimitError) return appOsFailure("too_large");
       throw error;
@@ -130,6 +148,7 @@ export function registerViewOperations(deps: { kysely: () => Kysely<any> | null;
         if (error instanceof ViewSlotLimitError) return appOsFailure("too_large");
         throw error;
       }
+      events.changed(principal.userId, [input.view]);
       return { ok: true, result: { view: input.view, enabled } };
     });
   }
@@ -153,7 +172,7 @@ export function registerViewOperations(deps: { kysely: () => Kysely<any> | null;
     if (off) return off;
     try {
       await slots(principal.userId);
-      return { ok: true, result: await installer!.commit(input.previewId, input.scopes) };
+      return { ok: true, result: await installer!.commit(input.previewId, input.scopes, notify(principal.userId)) };
     } catch (error: unknown) { return installFailure(error); }
   });
   registerOperationHandler("views.uninstall", async (principal, input, ctx) => {
@@ -161,7 +180,7 @@ export function registerViewOperations(deps: { kysely: () => Kysely<any> | null;
     if (off) return off;
     try {
       await slots(principal.userId);
-      return { ok: true, result: await installer!.uninstall(input.view) };
+      return { ok: true, result: await installer!.uninstall(input.view, notify(principal.userId)) };
     } catch (error: unknown) { return installFailure(error); }
   });
   registerOperationHandler("views.restore", async (principal, input, ctx) => {
@@ -169,8 +188,14 @@ export function registerViewOperations(deps: { kysely: () => Kysely<any> | null;
     if (off) return off;
     try {
       await slots(principal.userId);
-      return { ok: true, result: await installer!.undo(input.token) };
+      return { ok: true, result: await installer!.undo(input.token, notify(principal.userId)) };
     } catch (error: unknown) { return installFailure(error); }
   });
-  return { close: async () => { await installer?.close(); } };
+  return {
+    async close() {
+      stopKillWatch?.();
+      events.close();
+      await installer?.close();
+    },
+  };
 }

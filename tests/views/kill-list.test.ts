@@ -61,6 +61,38 @@ describe("view kill list (B6)", () => {
     expect(calls).toHaveLength(2);
   });
 
+  it("reports additions, reason changes, and removals from recurring kill-list refreshes", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const id = "view:bad.main";
+    let now = 0;
+    let reason: "abuse" | "policy" | null = "abuse";
+    const { fetcher } = platform(() => ({ version: 1, views: reason ? [{ id, reason }] : [] }));
+    const client = createViewKillListClient({
+      platformInternalUrl: "http://platform:9000", handle: "alice", upgradeToken: "up-token", fetch: fetcher, now: () => now,
+    });
+    const changes = vi.fn();
+    const stop = client.watch(changes);
+    try {
+      await client.settled();
+      expect(changes).toHaveBeenNthCalledWith(1, [id]);
+      reason = "policy";
+      now += KILL_LIST_TTL_MS;
+      await vi.advanceTimersByTimeAsync(60_000);
+      await client.settled();
+      expect(changes).toHaveBeenNthCalledWith(2, [id]);
+      expect((await client.killed()).get(id)).toBe("policy");
+      reason = null;
+      now += KILL_LIST_TTL_MS;
+      await vi.advanceTimersByTimeAsync(60_000);
+      await client.settled();
+      expect(changes).toHaveBeenNthCalledWith(3, [id]);
+      expect((await client.killed()).has(id)).toBe(false);
+    } finally {
+      stop();
+      vi.useRealTimers();
+    }
+  });
+
   // Fault: a hung platform makes views.list time out, hiding even the built-ins.
   it("answers at once while the platform hangs", async () => {
     const fetcher = vi.fn(() => new Promise<Response>(() => undefined)) as unknown as typeof fetch;
