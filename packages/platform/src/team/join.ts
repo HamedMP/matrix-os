@@ -228,6 +228,8 @@ export class TeamJoin {
       .executeTakeFirst();
     if (!invite) throw new TeamOrgError("not_found", "Invite not found");
     const decided = await this.deps.db.transaction().execute(async (trx) => {
+      // Same lock order as revoke: the invite row before its redemptions (no deny/revoke deadlock).
+      await lockInviteRow(trx, input.inviteId);
       const row = await trx.updateTable("organization_invite_redemptions")
         .set({ state: input.decision === "approve" ? "awaiting_upstream" : "denied", decided_by: input.decidedBy, updated_at: this.now() })
         .where("invite_id", "=", input.inviteId).where("actor_id", "=", input.actorId).where("state", "=", "awaiting_approval")
@@ -257,6 +259,7 @@ export class TeamJoin {
       if (Number(row.attempts) >= UPSTREAM_MAX_ATTEMPTS || row.state === "revoked") {
         const leaseStart = new Date(this.now().getTime() - CLAIM_LEASE_MS);
         const marked = await this.deps.db.transaction().execute(async (trx) => {
+          await lockInviteRow(trx, row.invite_id);
           const updated = await trx.updateTable("organization_invite_redemptions")
             .set({ state: "failed", updated_at: this.now() })
             .where("invite_id", "=", row.invite_id).where("actor_id", "=", row.actor_id).where("state", "=", "awaiting_upstream")
@@ -313,6 +316,11 @@ export class TeamJoin {
       });
     }
   }
+}
+
+/** Takes the invite row lock first, matching revoke's order (invite, then redemptions). */
+async function lockInviteRow(trx: Kysely<TeamOrgDatabase>, inviteId: string) {
+  await trx.selectFrom("organization_invites").select("invite_id").where("invite_id", "=", inviteId).forUpdate().execute();
 }
 
 /** Gives a seat back: a used-up invite that is not past its expiry becomes pending again. */

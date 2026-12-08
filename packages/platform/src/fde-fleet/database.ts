@@ -70,7 +70,8 @@ export interface FdeFleetDatabase extends TeamOrgDatabase {
   fleet_batch_items: FleetBatchItemsTable;
 }
 
-export const FDE_FLEET_SCHEMA_REVISION = { generation: 2, fingerprint: "ws11-fde-fleet-d4-batch-machine-text-v2" } as const;
+/** Bump the generation on every DDL change: a reused generation makes a started platform refuse the new DDL. */
+export const FDE_FLEET_SCHEMA_REVISION = { generation: 3, fingerprint: "ws11-fde-fleet-d4-batch-machine-text-v3" } as const;
 
 export async function bootstrapFdeFleetDatabase(db: Kysely<FdeFleetDatabase>): Promise<void> {
   await runPlatformMigration(db, (transaction) => createTables(transaction), { scope: "fde-fleet", revision: FDE_FLEET_SCHEMA_REVISION });
@@ -143,4 +144,6 @@ async function createTables(db: Transaction<FdeFleetDatabase>): Promise<void> {
       PRIMARY KEY (batch_id, ordinal)
     )
   `.execute(db);
+  // Generation 2 created machine_id as UUID; user_machines.machine_id is TEXT (idempotent upgrade).
+  await sql`ALTER TABLE fleet_batch_items ALTER COLUMN machine_id TYPE TEXT USING machine_id::text`.execute(db);
 }
