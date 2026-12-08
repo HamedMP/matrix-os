@@ -428,6 +428,37 @@ describe("talk liveness (TK-9)", () => {
     expect(turn.map((frame) => frame.type === "audio" ? atob(frame.data as string).charCodeAt(0) : frame.state)).toEqual(["started", 1, "stopped"]);
   });
 
+  it("closes reply playback on Pause and opens it again on Resume", async () => {
+    const { controller, socket, audio, playback } = setup();
+    await controller.start("hands_free");
+    socket.open();
+    socket.receive({ type: "ready", epoch: 4, seq: 1, sessionId: "vs_one", persona: "juniper", audioLocality: "cloud", output: { codec: "pcm_s16le", sampleRateHz: 16000 }, maxSessionMs: 1000 });
+    await controller.pause();
+    expect(playback.close).toHaveBeenCalled();
+    vi.mocked(audio.createPlayback).mockClear();
+    await controller.resume();
+    expect(audio.createPlayback).toHaveBeenCalledTimes(1);
+  });
+
+  it("a start that Stop cancelled while a paused mic was closing never opens playback", async () => {
+    const { controller, audio, mic } = setup();
+    let grantMic: () => void = () => undefined;
+    vi.mocked(audio.startMic).mockImplementationOnce(() => new Promise((resolve) => { grantMic = () => resolve(mic); }));
+    let finishMicStop: () => void = () => undefined;
+    mic.stop.mockImplementationOnce(() => new Promise<undefined>((resolve) => { finishMicStop = () => resolve(undefined); }));
+    const starting = controller.start("hands_free");
+    await vi.waitFor(() => expect(audio.startMic).toHaveBeenCalled());
+    // Paused while the permission prompt is open: the granted mic is closed at once.
+    void controller.pause();
+    grantMic();
+    await vi.waitFor(() => expect(mic.stop).toHaveBeenCalled());
+    // Stop arrives while that mic is still closing.
+    const stopping = controller.stop();
+    finishMicStop();
+    await starting; await stopping;
+    expect(audio.createPlayback).not.toHaveBeenCalled();
+  });
+
   it("does not start talk while offline", async () => {
     const original = Object.getOwnPropertyDescriptor(Navigator.prototype, "onLine") ?? Object.getOwnPropertyDescriptor(globalThis.navigator ?? {}, "onLine");
     const nav = (globalThis.navigator ?? ((globalThis as { navigator?: object }).navigator = {})) as object;

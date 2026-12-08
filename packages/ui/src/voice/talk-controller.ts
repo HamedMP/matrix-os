@@ -81,6 +81,9 @@ export function createTalkController({ transport, audio, store, surface, onLevel
   let socket: VoiceSocketLike | null = null;
   let mic: MicCapture | null = null;
   let playback: ReplyPlayback | null = null;
+  const openPlayback = () => {
+    playback ??= audio.createPlayback((level) => { levels.output = level; onLevels?.(levels); });
+  };
   let heartbeat: ReturnType<typeof setInterval> | null = null;
   let abort: AbortController | null = null;
   let ready = false;
@@ -315,7 +318,9 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       if (mine !== generation) { await micOpened?.stop(); return; }
       if (pausedLocal) await micOpened?.stop();
       else mic = micOpened;
-      playback = audio.createPlayback((level) => { levels.output = level; onLevels?.(levels); });
+      // Closing a paused mic is async: a Stop in the meantime cancels this start.
+      if (mine !== generation) return;
+      if (!pausedLocal) openPlayback();
       let session: { sessionId: string; ticket: string; wsPath: string; epoch: number };
       try {
         // A session another service already opened (Discover interviews) comes with its own ticket.
@@ -428,12 +433,14 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       // Speech buffered while connecting is dropped: nothing reaches the provider after the mic shows off.
       preRoll.buffer.drain();
       if (ready) sendFrame({ type: "pause" });
-      playback?.flush();
+      // Paused talk holds no audio devices: the speakers' context closes too and reopens on Resume.
+      const openPlaybackNow = playback;
+      playback = null;
       const open = mic;
       mic = null;
       levels.input = 0;
       onLevels?.(levels);
-      await open?.stop();
+      await Promise.allSettled([open?.stop(), openPlaybackNow?.close()]);
     },
     resume(): Promise<void> {
       pausedLocal = false;
@@ -446,6 +453,7 @@ export function createTalkController({ transport, audio, store, surface, onLevel
           const reopened = await openMic(mine);
           if (mine !== generation || pausedLocal) { await reopened.stop(); return; }
           mic = reopened;
+          openPlayback();
           if (ready) sendFrame({ type: "resume" });
         } catch (error: unknown) {
           if (mine !== generation) return;
