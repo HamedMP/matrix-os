@@ -65,6 +65,7 @@ export interface RabbitsClient {
     hatch(draftId: string, input: { baseRevision: number; clientRequestId: string }): Promise<HatchCommitResponse>;
     /** Unfinished drafts, newest first (at most 10). */
     list(signal?: AbortSignal): Promise<HatchDraft[]>;
+    get(draftId: string, signal?: AbortSignal): Promise<HatchDraft>;
     discard(draftId: string): Promise<void>;
   };
   memory: {
@@ -260,6 +261,9 @@ export function createRabbitsClient(options: {
       },
       async list(signal) {
         return parse(HatchDraftListResponseSchema, await request("/api/rabbits/drafts", signal)).drafts;
+      },
+      async get(draftId, signal) {
+        return parse(HatchDraftResponseSchema, await request(`/api/rabbits/drafts/${id(draftId)}`, signal)).draft;
       },
       async discard(draftId) {
         await deleteRequest(`/api/rabbits/drafts/${id(draftId)}`);
