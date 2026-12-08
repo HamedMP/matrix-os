@@ -55,6 +55,8 @@ export function createTerminalStatusInboxSource(options: {
   computerId: string | null;
   /** Keeps spawned nodes' status fresh from the same facts (LIV-1). */
   nodes?: NodesService;
+  /** A blocked tab whose question is a structured approval shows the approval only. */
+  hasOpenApproval?: (ref: TerminalRef) => Promise<boolean>;
 }): GatewayInboxSource {
   const { inbox, ownerId, computerId } = options;
   let subscription: TerminalEventSubscription | null = null;
@@ -75,7 +77,8 @@ export function createTerminalStatusInboxSource(options: {
   }
 
   async function apply(tab: TerminalTabFacts): Promise<void> {
-    const upsert = terminalStatusUpsert(tab, computerId);
+    let upsert = terminalStatusUpsert(tab, computerId);
+    if (upsert?.kind === "question" && options.hasOpenApproval && await options.hasOpenApproval(tab.ref)) upsert = null;
     await (upsert ? inbox.upsert(ownerId, upsert) : inbox.resolveBySource(ownerId, SOURCE, refKey(tab.ref)));
     await options.nodes?.track(ownerId, { ref: tab.ref, state: tab.state, exitCode: tab.exitCode ?? null, ...(tab.agentStatus ? { agentStatus: tab.agentStatus } : {}), ...(tab.statusMessage ? { statusMessage: tab.statusMessage } : {}) });
   }
