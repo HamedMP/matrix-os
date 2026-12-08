@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Plus } from "lucide-react";
 import { isNeedsYou } from "@matrix-os/contracts/agents-orchestration";
 import { Button } from "../Button.js";
@@ -13,21 +13,23 @@ import { RacesTab } from "./RacesTab.js";
 import { RaceLauncher } from "./RaceLauncher.js";
 import { muted, border } from "./agent-styles.js";
 
-type AgentsTab = "running" | "races" | "activity";
+type AgentsTab = "running" | "races" | "rabbits" | "activity";
 
 /** INB-7 Agents page: header, Running · Activity tabs with counts, and "New agent" (SPN-1). */
-export function AgentsPage({ store, onOpen, device, computerCount }: {
+export function AgentsPage({ store, onOpen, device, computerCount, rabbits }: {
   store: AgentsInboxStore;
   onOpen: InboxOpenHandler;
   device: string;
   computerCount?: number;
+  rabbits?: { count: number | null; content: ReactNode };
 }) {
   // Spec 2782 agents_inbox_opened: once per mount of the page.
   useEffect(() => { store.opened(); }, [store]);
   const computers = useAgentsInbox(store);
   const [spawning, setSpawning] = useState(false);
   const [racing, setRacing] = useState(false);
-  const [tab, setTab] = useState<AgentsTab>("activity");
+  const [selectedTab, setTab] = useState<AgentsTab>("activity");
+  const tab = selectedTab === "rabbits" && !rabbits ? "activity" : selectedTab;
   const needsCount = computers.reduce((total, computer) => total + Object.values(computer.items).filter((item) => isNeedsYou(item.kind)).length, 0);
   const runningCount = computers.reduce((total, computer) => total + Object.keys(computer.nodes).length, 0);
   const machineCount = computerCount ?? computers.length;
@@ -35,10 +37,11 @@ export function AgentsPage({ store, onOpen, device, computerCount }: {
   const allRead = computers.every((computer) => Object.values(computer.items).every((item) => item.readAt));
   const spawnComputer = computers[0]?.computerId ?? null;
   const spawnClient = spawnComputer ? store.clientFor(spawnComputer) : null;
-  const tabs: ReadonlyArray<{ id: AgentsTab; label: string; count?: number; color?: string }> = [
+  const tabs: ReadonlyArray<{ id: AgentsTab; label: string; count?: number | null; color?: string }> = [
     { id: "running", label: "Running", count: runningCount },
-    { id: "races", label: "Races" },
+    ...(rabbits ? [{ id: "rabbits" as const, label: "Rabbits", count: rabbits.count }] : []),
     { id: "activity", label: "Activity", count: needsCount, color: "var(--studio-status-needs-you, currentColor)" },
+    { id: "races", label: "Races" },
   ];
 
   return <section aria-label="Agents" className="relative flex h-full min-h-0 flex-col" data-testid="agents-page"
@@ -54,11 +57,12 @@ export function AgentsPage({ store, onOpen, device, computerCount }: {
       {tabs.map((entry) => <button key={entry.id} type="button" role="tab" aria-selected={tab === entry.id} onClick={() => setTab(entry.id)}
         className="border-b-2 py-2 text-xs font-medium"
         style={{ borderColor: tab === entry.id ? "var(--studio-action-primary, var(--foreground))" : "transparent", ...(tab === entry.id ? {} : muted) }}>
-        {entry.label} {entry.count !== undefined ? <span style={entry.color ? { color: entry.color } : muted}>{entry.count}</span> : null}
+        {entry.label} {entry.count != null ? <span style={entry.color ? { color: entry.color } : muted}>{entry.count}</span> : null}
       </button>)}
     </nav>
-    <AgentsTabBody tab={tab} store={store} onOpen={onOpen} device={device} computerId={spawnComputer} client={spawnClient}
-      version={computers[0]?.cursor ?? 0} onNewRace={() => setRacing(true)} />
+    {tab === "rabbits" ? <div className="min-h-0 flex-1 overflow-y-auto">{rabbits?.content}</div> :
+      <AgentsTabBody tab={tab} store={store} onOpen={onOpen} device={device} computerId={spawnComputer} client={spawnClient}
+        version={computers[0]?.cursor ?? 0} onNewRace={() => setRacing(true)} />}
     {spawnClient ? <RaceLauncher open={racing} onClose={() => setRacing(false)} client={spawnClient} onStarted={() => setTab("races")} /> : null}
     {spawnClient && spawnComputer ? <SpawnPicker open={spawning} onClose={() => setSpawning(false)} client={spawnClient} initialTarget="tab"
       onSpawned={(node) => {
@@ -76,6 +80,7 @@ function AgentsPageAction({ tab, canLaunch, allRead, onMarkAllRead, onNewAgent, 
   onNewAgent(): void;
   onNewRace(): void;
 }) {
+  if (tab === "rabbits") return null;
   if (tab === "activity") {
     return allRead ? null : <Button tone="studio" variant="ghost" size="sm" className="ml-auto"
       onClick={onMarkAllRead}>Mark all read</Button>;
