@@ -217,6 +217,33 @@ describe("scoped tokens through the platform runtime proxy", () => {
     expect(await client("clerk-bob").tokens.platformActivity()).toEqual({ items: [], nextBefore: null });
   });
 
+  it("accepts Electron's runtime selector on account-wide token activity", async () => {
+    const target = platform();
+    const response = await target.request("/api/tokens/activity?runtime=build&limit=1", { headers: ownerHeaders });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ items: [], nextBefore: null });
+    expect((await target.request("/api/tokens/activity?runtime=build&unexpected=1", { headers: ownerHeaders })).status).toBe(400);
+  });
+
+  it("routes Electron's theme stream to the selected computer and strips its selector", async () => {
+    await provision("alice-primary", "primary", "203.0.113.12");
+    await provision("alice-build", "build", BUILD);
+    const { app: buildGateway } = await gateway();
+    const streamRoute = "/api/v1/stream/themes.events";
+    const unsubscribe = vi.fn();
+    const replay = createStreamReplayLog({ epoch: "themesBuild" });
+    registerStreamSource("themes.events", { log: () => replay, subscribe: () => unsubscribe });
+    const fetch = vi.fn((url: string, init?: RequestInit) => buildGateway.fetch(new Request(url, init)));
+    vi.stubGlobal("fetch", fetch);
+
+    const stream = await platform().request(`${streamRoute}?runtime=build`, { headers: ownerHeaders });
+    expect(stream.status).toBe(200);
+    expect(stream.headers.get("content-type")).toContain("text/event-stream");
+    await stream.body?.cancel();
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([`https://${BUILD}:443${streamRoute}`]);
+    expect(unsubscribe).toHaveBeenCalledOnce();
+  });
+
   it.each(["/vm/alice-build", ""])("extends only the install preview deadline on route prefix %j", async (prefix) => {
     await provision("alice-build", "build", BUILD);
     const target = platform();

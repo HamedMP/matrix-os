@@ -109,7 +109,10 @@ export function createApiTokenRoutes(deps: ApiTokenRouteDeps): Hono {
   routes.get('/api/tokens/activity', async (c) => {
     const who = await owner(c);
     if (typeof who !== 'string') return who;
-    const query = PlatformTokenActivityQuerySchema.safeParse(c.req.query());
+    const params = c.req.query();
+    // Desktop includes its computer selector on API calls. Activity is account-wide.
+    delete params.runtime;
+    const query = PlatformTokenActivityQuerySchema.safeParse(params);
     if (!query.success) return fail(c, 400, 'Invalid request');
     c.header('Cache-Control', 'no-store');
     try {
