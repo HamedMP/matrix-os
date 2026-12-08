@@ -75,6 +75,7 @@ export default function DesktopBackgroundMenu({
   onDisplaySettings,
   onNewFolder,
   onNewApp,
+  onMenuOpenChange,
 }: {
   children: ReactElement;
   onTidy: () => void;
@@ -86,6 +87,7 @@ export default function DesktopBackgroundMenu({
   onDisplaySettings?: () => void;
   onNewFolder?: () => void;
   onNewApp?: () => void;
+  onMenuOpenChange?: (open: boolean) => void;
 }) {
   const api = useConnection((state) => state.api);
   const requestRefresh = useUi((state) => state.requestDesktopBackgroundRefresh);
@@ -189,6 +191,7 @@ export default function DesktopBackgroundMenu({
           entries={entries}
           bounds={bounds}
           zIndex={DESKTOP_Z_INDEX.nativeDesktopLaunchpad}
+          onOpenChange={onMenuOpenChange}
           handlers={{
             newFolder: onNewFolder,
             newApp: onNewApp,

@@ -30,6 +30,7 @@ export default function DesktopIconGrid({
   children,
   badgeFor,
   onOpened,
+  onMenuOpenChange,
 }: {
   destinations: DesktopDestination[];
   placements: DesktopIconPlacement[];
@@ -46,6 +47,8 @@ export default function DesktopIconGrid({
   badgeFor?: (path: string) => boolean;
   /** Called before an icon opens its app (clears the badge). */
   onOpened?: (path: string) => void;
+  /** Electron: lets the shell hold a renderer overlay lease while a menu is open. */
+  onMenuOpenChange?: (open: boolean) => void;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const layerRef = useRef<HTMLElement>(null);
@@ -75,7 +78,7 @@ export default function DesktopIconGrid({
         const items = menuItemsFor?.(destination)
           ?? buildAppMenuItems(destination.name, { open: destination.open, remove: () => onRemove(placement.path) });
         return (
-          <DesktopContextMenu key={destination.id} items={items} label={destination.name} zIndex={DESKTOP_Z_INDEX.nativeDesktopLaunchpad}>
+          <DesktopContextMenu key={destination.id} items={items} label={destination.name} zIndex={DESKTOP_Z_INDEX.nativeDesktopLaunchpad} onOpenChange={onMenuOpenChange}>
           <button
             type="button"
             aria-label={destination.name}

@@ -90,6 +90,7 @@ import { useDesktopChatStartup } from "./desktop/useDesktopChatStartup";
 import { DesktopWindow, hasActiveWindowInteraction } from "./desktop/DesktopWindow";
 import { WebProjectAgentContextNavigation } from "./chat/WebProjectAgentContext";
 import { WebDesktopSurface } from "./desktop/WebDesktopSurface";
+import { appSlugFromPath } from "@matrix-os/ui/desktop";
 import {
   WebDesktopControls,
   type WebDesktopSettingsSection,
@@ -290,7 +291,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
       .finally(() => generatingRef.current!.delete(slug));
   }, [queryClient]);
 
-  const renameAppOnServer = (slug: string, newName: string): Promise<boolean> => {
+  const renameAppOnServer = (slug: string, newName: string): Promise<{ newSlug: string } | null> => {
     return fetch(`${GATEWAY_URL}/api/apps/${slug}/rename`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -302,7 +303,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
           r.json()
             .then((d: { error?: string }) => console.warn(`Rename failed for "${slug}":`, d.error))
             .catch((err) => console.warn(`[desktop] Failed to parse rename error for "${slug}":`, err));
-          return false;
+          return null;
         }
         return r.json().then((data: { newSlug?: string }) => {
           if (data.newSlug) {
@@ -323,12 +324,12 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
             );
           }
           void queryClient.invalidateQueries({ queryKey: appKeys.all() });
-          return true;
+          return { newSlug: data.newSlug ?? slug };
         });
       })
       .catch((err) => {
         console.warn(`Rename request failed for "${slug}":`, err);
-        return false;
+        return null;
       });
   };
 
@@ -1302,7 +1303,11 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
               desktopIcons={desktopIcons}
               onMoveDesktopIcon={moveDesktopIcon}
               onRemoveDesktopIcon={removeDesktopIcon}
-              onRenameDesktopApp={(app, name) => renameAppOnServer(nameToSlug(app.name), name)}
+              onRenameDesktopApp={(app, name) => {
+                // The saved slug comes from the app's path; its display name may differ (Pomodoro Timer is `pomodoro`).
+                const slug = appSlugFromPath(app.path);
+                return slug ? renameAppOnServer(slug, name) : Promise.resolve(null);
+              }}
               onCreateApp={() => { focusOrOpen("Chat", "__chat__"); chat?.requestComposerDraft("/matrix-app-builder "); }}
             />
           ) : null}
