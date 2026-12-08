@@ -22,6 +22,12 @@ import { seedDesktopApps } from "./apps-query-test-utils";
 import { createDefaultOsViewDocument } from "@matrix-os/contracts";
 import { DESKTOP_ANALYTICS_EVENT } from "@desktop/renderer/src/lib/desktop-analytics";
 
+// The real client binds runtime- and session-scoped copies (Desktop extras use both).
+const boundCopies = {
+  forRuntime(this: unknown) { return this; },
+  forSession(this: unknown) { return this; },
+};
+
 const createObjectURLDescriptor = Object.getOwnPropertyDescriptor(URL, "createObjectURL");
 const revokeObjectURLDescriptor = Object.getOwnPropertyDescriptor(URL, "revokeObjectURL");
 
@@ -235,6 +241,7 @@ describe("native desktop shell", () => {
     const firstApi = {
       get: vi.fn(async () => ({ background: { type: "wallpaper", name: "moraine-lake.jpg" } })),
       getBlob: vi.fn(async () => new Blob(["wallpaper"], { type: "image/jpeg" })),
+      ...boundCopies,
     };
     useConnection.setState({ api: firstApi as never });
     render(<><NavigationHeader nativeDesktop /><NativeDesktopShell overlayOpen={false} /></>);
@@ -253,6 +260,7 @@ describe("native desktop shell", () => {
       useConnection.setState({
         api: {
           get: vi.fn(async () => ({ background: { type: "solid", color: "#123456" } })),
+          ...boundCopies,
         } as never,
       });
     });
@@ -279,6 +287,7 @@ describe("native desktop shell", () => {
         return path === "/api/settings/desktop" ? backgrounds.shift() : {};
       }),
       getBlob: vi.fn(async () => new Blob(["wallpaper"], { type: "image/jpeg" })),
+      ...boundCopies,
     };
     useConnection.setState({ api: api as never });
     render(<><NavigationHeader nativeDesktop /><NativeDesktopShell overlayOpen={false} /></>);
@@ -309,6 +318,7 @@ describe("native desktop shell", () => {
         }
         return path === "/api/settings/desktop" ? backgrounds.shift() : {};
       }),
+      ...boundCopies,
     };
     useConnection.setState({ api: api as never });
     render(<><NavigationHeader nativeDesktop /><NativeDesktopShell overlayOpen={false} /></>);
@@ -609,7 +619,7 @@ describe("native desktop shell", () => {
         ? appsResponse
         : Promise.resolve({ background: { type: "solid", color: "#111111" } })),
       // The real client binds runtime-scoped calls (the launcher's seen-apps file).
-      forRuntime() { return this; },
+      ...boundCopies,
     };
     useConnection.setState({
       api: api as never,
@@ -650,7 +660,7 @@ describe("native desktop shell", () => {
         ? Promise.resolve({ apps: [sushi] })
         : Promise.resolve({ background: { type: "solid", color: "#111111" } })),
       patch: vi.fn(async () => ({ ok: true })),
-      forRuntime() { return this; },
+      ...boundCopies,
     };
     useConnection.setState({
       api: api as never,
