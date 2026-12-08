@@ -36,13 +36,23 @@ export function createHandoffsService(options: {
   const now = options.now ?? (() => new Date());
   return {
     async handoff(ownerId, fromTab, input) {
-      const existing = await db.selectFrom("agent_handoffs").selectAll().where("owner_id", "=", ownerId).where("client_request_id", "=", input.clientRequestId).executeTakeFirst();
+      const receipt = db.selectFrom("agent_handoffs").selectAll().where("owner_id", "=", ownerId).where("client_request_id", "=", input.clientRequestId);
+      const existing = await receipt.executeTakeFirst();
       if (existing) return fromRow(existing);
       // The caller's own pane is the sender: a pane cannot hand off as another agent.
       const from = await options.spawn.forTab(ownerId, fromTab);
       if (!from) throw new AgentsError("forbidden");
       if (from.id === input.toNodeId) throw new AgentsError("invalid_request");
       const to = await options.spawn.get(ownerId, input.toNodeId);
+      const at = now();
+      const id = randomUUID();
+      // Commit the claim before writing to the terminal. An unconfirmed send must never be retried.
+      const claimed = await db.insertInto("agent_handoffs").values({
+        id, owner_id: ownerId, client_request_id: input.clientRequestId, from_node_id: from.id, from_name: from.name.slice(0, 64),
+        to_node_id: to.id, to_name: to.name.slice(0, 64), computer_id: options.computerId, delivered: false, created_at: at,
+      }).onConflict((conflict) => conflict.columns(["owner_id", "client_request_id"]).doNothing()).returning("id").executeTakeFirst();
+      if (!claimed) return fromRow(await receipt.executeTakeFirstOrThrow());
+
       let delivered = false;
       try {
         await options.nodes.send(ownerId, to.id, `Handoff from ${from.name}: ${input.note}`, { name: from.name, tabId: from.tabId });
@@ -50,23 +60,16 @@ export function createHandoffsService(options: {
       } catch (error: unknown) {
         if (!(error instanceof AgentsError)) console.warn("[agents] handoff delivery failed:", error instanceof Error ? error.name : "unknown_error");
       }
-      const at = now();
       const row = await db.transaction().execute(async (trx) => {
-        const id = randomUUID();
-        await trx.insertInto("agent_handoffs").values({
-          id, owner_id: ownerId, client_request_id: input.clientRequestId, from_node_id: from.id, from_name: from.name.slice(0, 64),
-          to_node_id: to.id, to_name: to.name.slice(0, 64), computer_id: options.computerId, delivered, created_at: at,
-        }).onConflict((conflict) => conflict.columns(["owner_id", "client_request_id"]).doNothing()).execute();
-        const current = await trx.selectFrom("agent_handoffs").selectAll().where("owner_id", "=", ownerId).where("client_request_id", "=", input.clientRequestId).executeTakeFirstOrThrow();
-        if (current.id === id) {
-          await options.inbox.upsertIn(trx, ownerId, {
-            source: "handoff", sourceRef: id, kind: "info", title: `${from.name} handed off to ${to.name}`.slice(0, 80),
-            preview: (delivered ? input.note : `Not delivered: ${to.name} is not running`).slice(0, 180), computerId: options.computerId,
-            target: { kind: "node", nodeId: to.id }, actions: [{ type: "open", label: "Open" }, { type: "dismiss", label: "Dismiss" }],
-          });
-          await appendAgentEvent(trx, { ownerId, type: "handoff", subjectKind: "node", subjectId: to.id, revision: 1, payload: { handoffId: id, fromNodeId: from.id, toNodeId: to.id }, at });
-        }
-        return current;
+        const updated = await trx.updateTable("agent_handoffs").set({ delivered }).where("owner_id", "=", ownerId)
+          .where("id", "=", id).returningAll().executeTakeFirstOrThrow();
+        await options.inbox.upsertIn(trx, ownerId, {
+          source: "handoff", sourceRef: id, kind: "info", title: `${from.name} handed off to ${to.name}`.slice(0, 80),
+          preview: (delivered ? input.note : `Not delivered: ${to.name} is not running`).slice(0, 180), computerId: options.computerId,
+          target: { kind: "node", nodeId: to.id }, actions: [{ type: "open", label: "Open" }, { type: "dismiss", label: "Dismiss" }],
+        });
+        await appendAgentEvent(trx, { ownerId, type: "handoff", subjectKind: "node", subjectId: to.id, revision: 1, payload: { handoffId: id, fromNodeId: from.id, toNodeId: to.id }, at });
+        return updated;
       });
       options.onChange?.(ownerId);
       return fromRow(row);
