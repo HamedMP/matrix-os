@@ -304,6 +304,16 @@ describe("Calendar Today home Upcoming", () => {
     expect(screen.getByRole("heading", { name: /^Today/ })).toBeTruthy();
   });
 
+  // Fault (Codex r9 P1 7): with a calendar hidden, Upcoming claimed there was nothing else this week.
+  it("does not say nothing else is coming while a calendar is hidden", async () => {
+    const { store } = await setup({ officeBridge: on, events: [] });
+    act(() => { store.setCalendarVisible("family", false); });
+    await settle();
+    const upcomingSection = screen.getByRole("heading", { name: "Upcoming" }).closest("section")!;
+    await waitFor(() => expect(within(upcomingSection).getByText(/Couldn.t check every calendar for the next days/)).toBeTruthy());
+    expect(within(upcomingSection).queryByText("Nothing else this week.")).toBeNull();
+  });
+
   // Fault: a failed read of the next days reads as an empty week.
   it("says it couldn't check the next days when that read fails", async () => {
     const { store } = await setup({ officeBridge: on, preferences: { view: "day" } });

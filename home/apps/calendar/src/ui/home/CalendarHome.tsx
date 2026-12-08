@@ -285,10 +285,11 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
           )}
           <section className="cal-home__card" aria-labelledby="cal-home-upcoming">
             <h2 id="cal-home-upcoming" className="oui-home__heading">Upcoming</h2>
-            {readOk && homeRead.uncovered.length > 0 && <p className="oui-home__muted" role="status">Couldn&apos;t check every account for the next days.</p>}
+            {/* Same coverage as free time: a hidden calendar, an unread or omitted account leaves meetings out (Codex r9). */}
+            {readOk && !allCovered && <p className="oui-home__muted" role="status">Couldn&apos;t check every calendar for the next days.</p>}
             {homeRead === "failed" &&<p className="oui-home__muted" role="status">Couldn't check the next days.</p>}
             {next.length === 0 ? (
-              <p className="oui-home__muted">{readOk && homeRead.uncovered.length === 0 ? "Nothing else this week." : " "}</p>
+              <p className="oui-home__muted">{readOk && allCovered ? "Nothing else this week." : " "}</p>
             ) : (
               <ul className="cal-home__upcoming">
                 {next.map((item) => (
