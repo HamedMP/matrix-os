@@ -28,6 +28,9 @@ import { runtimeSelectionSourceKey } from "../request-admission.js";
 import { bootstrapFdeFleetDatabase, type FdeFleetDatabase } from "../fde-fleet/database.js";
 import { FdeEngagements } from "../fde-fleet/engagements.js";
 import { createFdeRoutes } from "../fde-fleet/routes.js";
+import { createFleetRoutes } from "../fde-fleet/fleet-routes.js";
+import { FleetQuotesAndBatches } from "../fde-fleet/quotes-batches.js";
+import { FleetTemplates } from "../fde-fleet/templates.js";
 import type { TeamMemberProfile } from "./roster-read.js";
 
 export const INVITE_SWEEP_INTERVAL_MS = 10 * 60_000;
@@ -76,6 +79,7 @@ export async function createTeamOrg(options: {
     projection: organizations?.projection ?? { isCurrentMember: async () => false, reconcile: unavailable },
   };
   let engagements: FdeEngagements | null = null;
+  let orders: FleetQuotesAndBatches | null = null;
   routes.route("/", createTeamRosterRoutes({
     gate,
     resolveActor: options.resolveActor,
@@ -94,6 +98,10 @@ export async function createTeamOrg(options: {
     await bootstrapFdeFleetDatabase(options.db as unknown as Kysely<FdeFleetDatabase>);
     engagements = new FdeEngagements(options.db as unknown as Kysely<FdeFleetDatabase>);
     routes.route("/", createFdeRoutes({ gate, resolveActor: options.resolveActor, engagements }));
+    const fleetDb = options.db as unknown as Kysely<FdeFleetDatabase>;
+    const templates = new FleetTemplates(fleetDb);
+    orders = new FleetQuotesAndBatches({ db: fleetDb, templates, ...(options.now ? { now: options.now } : {}) });
+    routes.route("/", createFleetRoutes({ gate, resolveActor: options.resolveActor, db: fleetDb, templates, orders, ...access }));
     routes.route("/", createShareLinkRoutes({ gate, resolveActor: options.resolveActor, db: options.db }));
     const now = options.now ?? (() => new Date());
     groups = new TeamGroups(options.db, now);
@@ -143,7 +151,7 @@ export async function createTeamOrg(options: {
     const requests = appAccess;
     sweepTimer = setInterval(() => {
       if (sweeping) return;
-      sweeping = Promise.all([sweeper.expireDue(), joiner.retryAwaitingUpstream(), requests.expireDue()])
+      sweeping = Promise.all([sweeper.expireDue(), joiner.retryAwaitingUpstream(), requests.expireDue(), orders?.expireQuotes() ?? Promise.resolve(0)])
         .catch((error: unknown) => console.warn("[team] invite expiry sweep failed", error instanceof Error ? error.name : "UnknownError"))
         .finally(() => { sweeping = undefined; });
     }, INVITE_SWEEP_INTERVAL_MS);
