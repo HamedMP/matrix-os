@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createServer, type Server } from "node:net";
 import { ROUTE_FRAME, ROUTE_FRAME_MAX_BYTES, decodeRouteFrame, encodeRouteFrame, routeFrameJson, type RouteFrame } from "@matrix-os/contracts";
-import { createEgressPolicy } from "../../packages/gateway/src/browser-route/egress-policy.js";
+import { createEgressPolicy, reservedSelfPorts } from "../../packages/gateway/src/browser-route/egress-policy.js";
 import { createRouteSession } from "../../packages/gateway/src/browser-route/route-session.js";
 import { createRouteTickets } from "../../packages/gateway/src/browser-route/tickets.js";
 
@@ -27,6 +27,21 @@ describe("WS-9 C2 egress policy", () => {
     for (const port of [6901, 8730, 9222, 8787, 8788, 8790, 20241]) {
       expect(await decide("127.0.0.1", port)).toEqual({ ok: false, reason: "denied" });
     }
+  });
+
+  // Detects: a routed tab reaching a Matrix-managed agent listener, or the shell on the port its launcher really uses.
+  it("denies the OpenClaw gateway and the Hermes dashboard on loopback", async () => {
+    for (const port of [18789, 9119]) expect(await decide("127.0.0.1", port)).toEqual({ ok: false, reason: "denied" });
+  });
+
+  it("reserves the ports the host launchers configure: PORT, SHELL_PORT and the code-server pair", async () => {
+    // distro/customer-vps/host-bin/matrix-shell reads SHELL_PORT; MATRIX_SHELL_PORT is the older name.
+    expect(reservedSelfPorts({ PORT: "4100", SHELL_PORT: "3100", MATRIX_SHELL_PORT: "3200", MATRIX_CODE_SERVER_PORT: "8900", MATRIX_CODE_SERVER_UPSTREAM_PORT: "8901" })).toEqual([4100, 3100, 8900, 8901]);
+    expect(reservedSelfPorts({ MATRIX_SHELL_PORT: "3200" })).toEqual([4000, 3200, 8787, 8788]);
+    expect(reservedSelfPorts({ SHELL_PORT: "not a port", PORT: "0" })).toEqual([4000, 3000, 8787, 8788]);
+    const configured = createEgressPolicy({ selfPorts: reservedSelfPorts({ SHELL_PORT: "3100" }) });
+    expect(await configured("127.0.0.1", 3100)).toEqual({ ok: false, reason: "denied" });
+    expect(await configured("127.0.0.1", 3000)).toEqual({ ok: true, address: "127.0.0.1", family: 4 });
   });
 
   it("denies this computer's own system ports through its LAN address too", async () => {
