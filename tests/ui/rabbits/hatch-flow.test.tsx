@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HatchDraftSchema, type HatchDraft, type HatchDraftPayload } from "../../../packages/contracts/src/rabbits/index.js";
 import { HatchFlow } from "../../../packages/ui/src/rabbits/hatch/HatchFlow.js";
@@ -85,6 +85,32 @@ describe("HatchFlow (R.3–R.5c)", () => {
     expect(screen.getByText(/changed in another window/)).toBeTruthy();
   });
 
+  it("preserves an email saved in another window when retrying a concurrent Slack edit", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { server } = await open();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Environment/ })); });
+    server.otherWindow({ workIdentity: { email: "work@example.com" } });
+    fireEvent.change(screen.getByLabelText("Slack"), { target: { value: "@pixel" } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(HATCH_AUTOSAVE_MS + 10); });
+    expect(server.current().payload.workIdentity).toEqual({ email: "work@example.com", slack: "@pixel" });
+  });
+
+  it("keeps a concurrent explicit clear local until the owner resolves the conflict", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const server = draftServer({ existing: true });
+    server.otherWindow({ workIdentity: { email: "original@example.com" } });
+    await open(server);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Environment/ })); });
+    server.otherWindow({ workIdentity: { email: "changed@example.com", slack: "@coworker" } });
+    fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "" } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(HATCH_AUTOSAVE_MS + 10); });
+    expect(server.current().payload.workIdentity).toEqual({ email: "changed@example.com", slack: "@coworker" });
+    expect(screen.getByLabelText("Work email")).toHaveProperty("value", "");
+    fireEvent.click(screen.getByRole("button", { name: "Use mine" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(HATCH_AUTOSAVE_MS + 10); });
+    expect(server.current().payload.workIdentity).toEqual({ slack: "@coworker" });
+  });
+
   it("lets a cleared name fall back to an automatic one instead of blocking saves", async () => {
     const { server } = await open();
     const name = screen.getByLabelText("Name");
@@ -144,8 +170,8 @@ describe("HatchFlow (R.3–R.5c)", () => {
     fireEvent.change(role, { target: { value: "Release lead" } });
     fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "pixel@example.com" } });
     fireEvent.change(screen.getByLabelText("Slack"), { target: { value: "@pixel" } });
-    fireEvent.click(screen.getByRole("switch", { name: "Give it its own computer" }));
-    const work = { role: "Release lead", workIdentity: { email: "pixel@example.com", slack: "@pixel" }, homeDedicated: true };
+    expect(screen.queryByRole("switch", { name: "Give it its own computer" })).toBeNull();
+    const work = { role: "Release lead", workIdentity: { email: "pixel@example.com", slack: "@pixel" } };
     await act(async () => { await vi.advanceTimersByTimeAsync(HATCH_AUTOSAVE_MS + 10); });
     expect(server.current().payload).toMatchObject(work);
     cleanup();
@@ -153,11 +179,10 @@ describe("HatchFlow (R.3–R.5c)", () => {
     expect((screen.getByLabelText("Role") as HTMLInputElement).value).toBe(work.role);
     expect((screen.getByLabelText("Work email") as HTMLInputElement).value).toBe(work.workIdentity.email);
     expect((screen.getByLabelText("Slack") as HTMLInputElement).value).toBe(work.workIdentity.slack);
-    expect(screen.getByRole("switch", { name: "Give it its own computer" }).getAttribute("aria-checked")).toBe("true");
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Hatch" })); });
     expect(server.client.drafts.hatch).toHaveBeenCalledWith(server.current().draftId, {
-      baseRevision: server.current().revision, clientRequestId: expect.any(String),
+      baseRevision: server.current().revision, clientRequestId: expect.any(String), confirmSettings: true,
     });
     expect(server.current().payload).toMatchObject(work);
   });
@@ -225,7 +250,7 @@ describe("HatchFlow (R.3–R.5c)", () => {
     expect(server.current().payload.purpose).toBe("Watch the deploys");
   });
 
-  it("keeps input whose save fails after Hatch closed, and saves it when the draft opens again (Codex P1)", async () => {
+  it("keeps pending input when Hatch reopens before a close-time save fails", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const server = draftServer({ existing: true });
     let fail: (error: Error) => void = () => undefined;
@@ -236,9 +261,10 @@ describe("HatchFlow (R.3–R.5c)", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(HATCH_AUTOSAVE_MS + 10); });
     expect(server.client.drafts.update).toHaveBeenCalledTimes(1);
     first.unmount();
+    render(<HatchFlow client={server.client} onHatched={vi.fn()} onCancel={() => undefined} />);
+    await act(async () => { await Promise.resolve(); });
     await act(async () => { fail(new RabbitsClientError("network")); await vi.runOnlyPendingTimersAsync(); });
     expect(server.current().payload.purpose).toBeUndefined();
-    render(<HatchFlow client={server.client} onHatched={vi.fn()} onCancel={() => undefined} />);
     await screen.findByText(/Picked up your unfinished rabbit/);
     expect((screen.getByLabelText("What is your rabbit for?") as HTMLTextAreaElement).value).toBe("Watch the deploys");
     await act(async () => { await vi.advanceTimersByTimeAsync(HATCH_AUTOSAVE_MS + 10); });
@@ -251,6 +277,24 @@ describe("HatchFlow (R.3–R.5c)", () => {
     for (let step = 0; step < 4; step += 1) fireEvent.click(screen.getByRole("button", { name: "Next" }));
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Hatch" })); await vi.runOnlyPendingTimersAsync(); });
     expect(server.current().payload.look).toBeTruthy();
+  });
+
+  it("makes the owner review a changed autonomy setting before confirming Hatch", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { server } = await open();
+    fireEvent.change(screen.getByLabelText("What is your rabbit for?"), { target: { value: "Keep CI green" } });
+    for (let step = 0; step < 4; step += 1) fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await act(async () => { await Promise.resolve(); });
+    const review = within(screen.getByRole("region", { name: "Ready to hatch" }));
+    expect(review.getByText("Ask before risky steps")).toBeTruthy();
+    server.otherWindow({ autonomy: "full" });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Hatch" })); });
+    expect(server.client.drafts.hatch).not.toHaveBeenCalled();
+    expect(review.getByText("Full autonomy")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("Review them before hatching");
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Hatch" })); });
+    expect(server.client.drafts.hatch).toHaveBeenCalledWith(server.current().draftId,
+      expect.objectContaining({ baseRevision: server.current().revision, confirmSettings: true }));
   });
 
   it("hatches, plays the egg, and Esc skips it", async () => {

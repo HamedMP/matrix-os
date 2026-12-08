@@ -9,7 +9,7 @@ import {
   type RabbitRelationship, type RabbitRelationshipKind, WarrenListResponseSchema, WarrenResponseSchema,
   type Warren, type WarrenCard, type WarrenColumn, type WarrenMember, type WarrenSummary,
   type RabbitNeedsYouItem, type RabbitRun, type RabbitSkill, type RabbitTemplateSummary,
-  type HatchCommitResponse, type HatchDraft, type HatchDraftPayload, type HatchStep,
+  type HatchCommitRequest, type HatchCommitResponse, type HatchDraft, type HatchDraftPayload, type HatchStep,
   type RabbitErrorCode, type RabbitLifeEvent, type RabbitListQuery, type RabbitListResponse, type RabbitMemoryItem, type RabbitPatchRequest,
   type RabbitProfile, type RabbitSummary,
 } from "@matrix-os/contracts/rabbits";
@@ -69,7 +69,7 @@ export interface RabbitsClient {
   drafts: {
     create(input: { clientRequestId: string; source?: HatchDraft["source"]; payload?: HatchDraftPayload; templateId?: string }): Promise<HatchDraft>;
     update(draftId: string, input: { baseRevision: number; step?: HatchStep; payload?: HatchDraftPayload }): Promise<HatchDraft>;
-    hatch(draftId: string, input: { baseRevision: number; clientRequestId: string }): Promise<HatchCommitResponse>;
+    hatch(draftId: string, input: HatchCommitRequest): Promise<HatchCommitResponse>;
     /**
      * Unfinished drafts, newest first (at most 10), each with the `templateId` it started from (null for none).
      * `query.templateId` asks only for that template's drafts, including one an interrupted hatch still holds.

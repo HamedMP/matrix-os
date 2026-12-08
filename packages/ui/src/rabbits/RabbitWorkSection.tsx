@@ -2,7 +2,7 @@ import { useId, type ReactNode } from "react";
 import { Input } from "../Input.js";
 import { RABBIT_WORK_INPUTS, type RabbitWorkEditor } from "./use-rabbit-work-fields.js";
 
-export function RabbitWorkSection({ work, children }: { work: RabbitWorkEditor; children: ReactNode }) {
+export function RabbitWorkSection({ work, children }: { work: RabbitWorkEditor; children?: ReactNode }) {
   const id = useId();
   return (
     <section className="matrix-rabbit-section" aria-labelledby={id}>

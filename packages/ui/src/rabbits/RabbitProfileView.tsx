@@ -182,7 +182,7 @@ function FullProfile({ profile, state, client, rabbitId }: { profile: RabbitProf
       <div>
         {profile.isMatrixRabbit ? null : (
           <RabbitWorkSection work={state.work}>
-            <p className="matrix-rabbit-caption">{profile.home.dedicated ? "Own computer" : "Shared computer"}</p>
+            <p className="matrix-rabbit-caption">{profile.home.dedicated && profile.home.computerId ? "Own computer" : "Shared computer"}</p>
           </RabbitWorkSection>
         )}
         <section className="matrix-rabbit-section" aria-labelledby="rabbit-skills">

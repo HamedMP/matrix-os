@@ -188,6 +188,13 @@ describe("Rabbit profile work fields", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(PROFILE_SAVE_DEBOUNCE_MS + 10); });
     expect(view.update).toHaveBeenCalledExactlyOnceWith("bot_0123456789abcdef", { baseRevision: 3, role: null, workIdentity: null });
   });
+
+  it("reports a shared computer when an older profile has a dedicated marker without a computer ID", async () => {
+    const view = client(async () => ({ ok: true, profile: profile(4) }));
+    view.profile = async () => profile(3, { home: { computerId: null, label: "Main", kind: "matrix", dedicated: true } });
+    render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    expect(await screen.findByText("Shared computer")).toBeTruthy();
+  });
 });
 
 describe("AutonomyControl (R.11)", () => {

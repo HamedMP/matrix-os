@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import {
   DEFAULT_RABBIT_SLIDERS, RABBIT_ACCESSORIES, RABBIT_BUDGET_STEP_MICRO_USD, RABBIT_DEFAULT_BUDGET_MICRO_USD, RABBIT_EARS, RABBIT_EYES,
   RABBIT_FUR_COLOURS, RABBIT_SLIDERS, RabbitAspirationSchema, RabbitTraitChipSchema, sliderBandPhrase,
@@ -9,7 +9,6 @@ import { DEFAULT_HATCH_LOOK, RABBIT_CAREERS } from "./careers.js";
 import { PhotoLookPanel } from "./PhotoLookPanel.js";
 import { RabbitSelect } from "../RabbitSelect.js";
 import { RabbitWorkSection } from "../RabbitWorkSection.js";
-import { Switch } from "../../studio/primitives/Switch.js";
 import type { RabbitWorkEditor } from "../use-rabbit-work-fields.js";
 
 export interface StepProps { payload: HatchDraftPayload; update: (fields: HatchDraftPayload) => void }
@@ -131,7 +130,7 @@ export function SkillsStep({ payload, update }: StepProps) {
   );
 }
 
-const AUTONOMY_STEPS = [
+export const HATCH_AUTONOMY_STEPS = [
   { value: "ask_all", label: "Ask me first" }, { value: "ask_risky", label: "Ask before risky steps" },
   { value: "act_report", label: "Act and report" }, { value: "full", label: "Full autonomy" },
 ] as const;
@@ -139,14 +138,13 @@ const AUTONOMY_STEPS = [
 /** R.5b Environment: home computer, autonomy (4 steps) and daily budget ($0.50 steps, default $5). */
 export function EnvironmentStep({ payload, update, work }: StepProps & { work: RabbitWorkEditor }) {
   const budget = payload.dailyBudgetMicroUsd === undefined ? RABBIT_DEFAULT_BUDGET_MICRO_USD : payload.dailyBudgetMicroUsd;
-  const ownComputer = useId();
   return (
     <div className="matrix-hatch-step">
       <h2>Environment</h2>
       <div className="matrix-hatch-field"><span>Home computer</span><p className="matrix-rabbit-caption">Runs on your Matrix computer · 24/7</p></div>
       <div className="matrix-hatch-options" role="radiogroup" aria-label="Autonomy">
         <span>Autonomy</span>
-        {AUTONOMY_STEPS.map((step) => (
+        {HATCH_AUTONOMY_STEPS.map((step) => (
           <button key={step.value} type="button" role="radio" aria-checked={(payload.autonomy ?? "ask_risky") === step.value}
             onClick={() => update({ autonomy: step.value })}>{step.label}</button>
         ))}
@@ -161,13 +159,7 @@ export function EnvironmentStep({ payload, update, work }: StepProps & { work: R
             if (Number.isFinite(micro) && micro >= 0) update({ dailyBudgetMicroUsd: micro });
           }} />
       </label>
-      <RabbitWorkSection work={work}>
-        <label className="matrix-rabbit-work-switch" htmlFor={ownComputer}>
-          Give it its own computer
-          <Switch id={ownComputer} label="Give it its own computer" checked={payload.homeDedicated ?? false}
-            onCheckedChange={(homeDedicated) => update({ homeDedicated })} />
-        </label>
-      </RabbitWorkSection>
+      <RabbitWorkSection work={work} />
     </div>
   );
 }
