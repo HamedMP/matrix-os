@@ -60,6 +60,7 @@ export type TriageKind =
   | "archive"
   | "trash"
   | "move"
+  | "label"
   | "markRead"
   | "markUnread"
   | "flag"

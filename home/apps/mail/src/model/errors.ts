@@ -25,6 +25,7 @@ export const MAIL_LOCAL_ERROR_MESSAGES = Object.freeze({
   attachments_too_large: "The attachments are too large to include in a draft here. Download them and send them another way.",
   not_a_draft: "That message is not a draft.",
   triage_pending: "Mail is still applying a change. Try again in a moment.",
+  snooze_budget: "Snooze one conversation at a time and keep at most 1,000 active snoozes.",
 } as const);
 
 export type MailLocalErrorCode = keyof typeof MAIL_LOCAL_ERROR_MESSAGES;

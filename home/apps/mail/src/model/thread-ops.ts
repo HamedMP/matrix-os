@@ -99,6 +99,11 @@ export function triageChangeFor(kind: Exclude<TriageKind, "snooze" | "unsnooze" 
       return archiveChange(ctx.folders);
     case "trash":
       return trashChange(ctx.folders, sourceFolder(summary, ctx));
+    case "label": {
+      const target = ctx.folders.find((folder) => folder.id === ctx.toFolderId && folder.role === "custom" && !folder.virtual);
+      if (!target || ctx.provider !== "gmail") throw new RangeError("Unknown label target");
+      return summary.folderIds.includes(target.id) ? {} : { addFolders: [target.id] };
+    }
     case "move": {
       const target = ctx.folders.find((folder) => folder.id === ctx.toFolderId);
       if (!target || target.virtual) throw new RangeError("Unknown move target");

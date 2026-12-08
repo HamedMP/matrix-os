@@ -191,13 +191,15 @@ export function createGmailProvider(options: MailAdapterOptions): MailProvider {
         return fresh;
       });
       const messageIds = [...new Set(perThread.flat())];
-      for (let start = 0; start < messageIds.length; start += BATCH_MODIFY_MAX) {
-        await caller.write("batch_modify", {
-          messageIds: messageIds.slice(start, start + BATCH_MODIFY_MAX),
-          ...(add.length ? { addLabelIds: add } : {}),
-          ...(remove.length ? { removeLabelIds: remove } : {}),
-        });
-      }
+      if (perThread.some((ids) => ids.length === 0)) throw new ProviderError("failed");
+      // A late failure after the first batch would leave the mailbox partly
+      // changed while the store restores every conversation in this operation.
+      if (messageIds.length > BATCH_MODIFY_MAX) throw new ProviderError("not_supported");
+      await caller.write("batch_modify", {
+        messageIds,
+        ...(add.length ? { addLabelIds: add } : {}),
+        ...(remove.length ? { removeLabelIds: remove } : {}),
+      });
       if (change.read !== undefined) {
         for (const messageId of messageIds) {
           const cached = messages.get(messageId);

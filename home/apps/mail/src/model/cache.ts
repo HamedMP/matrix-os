@@ -231,13 +231,11 @@ export function createDbMailCache(db: MailCacheDb, options: DbMailCacheOptions =
         if (entry.until === null) cleared.push(key);
         else set.push({ thread_key: key, account_id: entry.accountId, wake_at: entry.until });
       }
-      await guarded("cache.save.snoozes", async () => {
-        if (set.length) await upsert(T.snoozes, "thread_key", set);
-        for (const chunk of chunks(cleared, CACHE_WRITE_CHUNK)) {
-          const ids = await idsByColumn(T.snoozes, "thread_key", chunk);
-          for (const id of Object.values(ids)) await db.delete(T.snoozes, id);
-        }
-      });
+      if (set.length) await upsert(T.snoozes, "thread_key", set);
+      for (const chunk of chunks(cleared, CACHE_WRITE_CHUNK)) {
+        const ids = await idsByColumn(T.snoozes, "thread_key", chunk);
+        for (const id of Object.values(ids)) await db.delete(T.snoozes, id);
+      }
     },
   };
 }

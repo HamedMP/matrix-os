@@ -35,6 +35,9 @@ function fixture(transport: "native" | "guarded Pipedream") {
     if (path === "/labels/INBOX") return Response.json(GMAIL_INBOX_LABEL);
     if (path === "/threads") return Response.json({ threads: [{ id: "18c1a" }] });
     if (path === "/threads/18c1a") return Response.json(target.searchParams.get("fields")?.endsWith(",payload)") ? full : GMAIL_THREAD_A_SUMMARY);
+    if (path.startsWith("/threads/extra")) return Response.json({
+      id: path.slice(9), messages: [{ id: `${path.slice(9)}a` }, { id: `${path.slice(9)}b` }],
+    });
     if (path === "/messages") return Response.json({ messages: [{ id: "m-a1" }] });
     if (path === "/messages/m-a1") return Response.json(GMAIL_MESSAGE_A1_FULL);
     if (path === "/messages/m-a1/attachments/ANGjdJ8") return Response.json({ data: "aGk", size: 2 });
@@ -116,5 +119,13 @@ describe.each(["native", "guarded Pipedream"] as const)("Mail adapter through %s
       { method: "POST", path: "/messages/batchModify", body: { ids: ["m-a1", "m-a2"], addLabelIds: ["TRASH"], removeLabelIds: ["INBOX", "UNREAD"] } },
     ]);
     expect(scopes.get("batch_modify")).toContain("google-derived-context");
+  });
+
+  it("refuses a selection too large for one Gmail batch before writing any labels", async () => {
+    const { provider, outbound } = fixture(transport);
+    // Gmail's batch endpoint is limited to 100 message IDs per operation.
+    const ids = Array.from({ length: 51 }, (_, index) => `extra${index}`);
+    await expect(provider.modifyThreads(ids, { read: true })).rejects.toMatchObject({ code: "not_supported" });
+    expect(outbound.some(({ method }) => method === "POST")).toBe(false);
   });
 });

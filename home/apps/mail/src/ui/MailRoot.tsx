@@ -1,19 +1,31 @@
-import { Mail, RefreshCw } from "lucide-react";
-import { useEffect, useState } from "react";
-import { AppFrame, EmptyState, Spinner, SplitPane, useToast } from "../../../_shared/office-ui";
-import { selectActiveView, type MailAccountEntry } from "../model";
+import { AlertCircle, Keyboard, Mail, RefreshCw, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { AppFrame, Dialog, EmptyState, Spinner, SplitPane, useToast } from "../../../_shared/office-ui";
+import { MAIL_KEY_BINDINGS, selectActiveView, type MailAccountEntry, type MailStore, type ThreadKey } from "../model";
+import { BulkBar } from "./BulkBar";
 import { MailUiContext } from "./context";
 import { FolderRail } from "./FolderRail";
 import { createLayoutStore, DEFAULT_LAYOUT, LAYOUT_LIMITS } from "./layout-prefs";
 import { ReadingPane } from "./ReadingPane";
+import { SearchBar } from "./SearchBar";
 import { ThreadList } from "./ThreadList";
+import { UndoBar } from "./UndoBar";
 import { useMailAccounts } from "./use-mail-accounts";
+import { useMailKeyboard } from "./use-mail-keyboard";
 import { useMailState, useMailStore } from "./use-mail-store";
 
 function Inbox({ entries }: { entries: MailAccountEntry[] }) {
   const store = useMailStore(entries);
+  return store ? <Workspace store={store} entries={entries} /> : <Spinner label="Opening mail" />;
+}
+
+function Workspace({ entries, store }: { entries: MailAccountEntry[]; store: MailStore }) {
   const toast = useToast();
   const state = useMailState(store);
+  const dragKeys = useRef<ThreadKey[]>([]);
+  const search = useRef<HTMLInputElement>(null);
+  const [help, setHelp] = useState(false);
+  useMailKeyboard({ store, onEffect: (effect) => { if (effect === "focusSearch") search.current?.focus(); }, onHelp: () => setHelp(true), enabled: !help });
   const [preferences] = useState(() => createLayoutStore(window.MatrixOS));
   const [layout, setLayout] = useState(DEFAULT_LAYOUT);
   useEffect(() => {
@@ -21,21 +33,28 @@ function Inbox({ entries }: { entries: MailAccountEntry[] }) {
     void preferences.load().then((loaded) => { if (active) setLayout(loaded); });
     return () => { active = false; preferences.dispose(); };
   }, [preferences]);
-  if (!store || !state) return <Spinner label="Opening mail" />;
   const view = selectActiveView(state);
   const checkedAt = view?.status === "ready" && !view.error ? view.loadedAt : null;
   const ownAddresses = entries.map(({ account }) => account.address.toLowerCase());
+  const visible = store.visibleThreadKeys();
   return (
     <MailUiContext.Provider value={{
-      store, entries, bridge: window.MatrixOS, now: Date.now, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, ownAddresses,
+      store, entries, bridge: window.MatrixOS, now: Date.now, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, ownAddresses, dragKeys,
       notify: (title, tone, action) => { toast.show({ title, tone, action }); },
     }}>
       <AppFrame
         className={state.openThread ? "mail-app has-thread" : "mail-app"}
         title="Mail"
         titleIcon={<Mail size={18} />}
-        titleActions={<button type="button" className="oui-icon-button" aria-label="Refresh" onClick={() => void store.refresh()}><RefreshCw size={15} /></button>}
-        toolbar={<div className="mail-search"><span>Unread</span><span>Flagged</span><span>Has attachment</span></div>}
+        titleActions={<>
+          <button type="button" className="oui-icon-button" aria-label="Refresh" onClick={() => void store.refresh()}><RefreshCw size={15} /></button>
+          <button type="button" className="oui-icon-button" aria-label="Keyboard shortcuts" onClick={() => setHelp(true)}><Keyboard size={15} /></button>
+        </>}
+        toolbar={<SearchBar ref={search} searching={view?.descriptor.kind === "search"} />}
+        banner={state.error ? <div className="mail-banner" role="alert">
+          <AlertCircle size={15} aria-hidden="true" /><span className="mail-banner__text">{state.error.message}</span>
+          <button type="button" className="oui-icon-button" aria-label="Dismiss error" onClick={store.clearError}><X size={15} /></button>
+        </div> : undefined}
         statusBar={<span className="mail-status" aria-live="polite">
           {checkedAt != null ? <>Up to date <time dateTime={new Date(checkedAt).toISOString()}>{new Date(checkedAt).toLocaleTimeString()}</time></>
             : view?.status === "error" || view?.error ? "Couldn't refresh" : "Checking mail…"}
@@ -46,10 +65,18 @@ function Inbox({ entries }: { entries: MailAccountEntry[] }) {
           <SplitPane className="mail-split--content" label="Resize conversation list" size={layout.list}
             minSize={LAYOUT_LIMITS.list.min} maxSize={LAYOUT_LIMITS.list.max}
             onSizeChange={(list) => { const next = { ...layout, list }; setLayout(next); preferences.save(next); }}
-            first={<section className="mail-list-pane" aria-label="Conversation list"><ThreadList state={state} keys={store.visibleThreadKeys()} /></section>}
+            first={<section className="mail-list-pane" aria-label="Conversation list">
+              <BulkBar state={state} visible={visible} /><ThreadList state={state} keys={visible} />
+            </section>}
             second={<section className="mail-reading-pane" aria-label="Reading pane"><ReadingPane state={state} /></section>}
           />
         </div>
+        <UndoBar undo={state.undo} />
+        <Dialog open={help} onClose={() => setHelp(false)} title="Keyboard shortcuts">
+          <dl>{MAIL_KEY_BINDINGS.filter(({ command }) => !["compose", "reply", "replyAll", "forward"].includes(command)).map(({ key, label }) => (
+            <div key={key}><dt>{label}</dt><dd><kbd>{key}</kbd></dd></div>
+          ))}</dl>
+        </Dialog>
       </AppFrame>
     </MailUiContext.Provider>
   );

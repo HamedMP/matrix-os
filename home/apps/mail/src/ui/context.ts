@@ -2,8 +2,8 @@
  * What every Mail view needs besides the state: the store, the providers, the
  * host bridge, the clock and the conversations being dragged.
  */
-import { createContext, useContext } from "react";
-import type { MailAccountEntry, MailStore } from "../model";
+import { createContext, useContext, type MutableRefObject } from "react";
+import type { MailAccountEntry, MailStore, ThreadKey } from "../model";
 import type { AttachmentBridge } from "./attachments";
 import type { LayoutBridge } from "./layout-prefs";
 
@@ -17,6 +17,7 @@ export interface MailUi {
   timeZone: string;
   /** Lower-cased addresses of the connected mailboxes. */
   ownAddresses: readonly string[];
+  dragKeys: MutableRefObject<ThreadKey[]>;
   /** Opens the Mail agent with the open conversation pinned as context (spec 2788 MAIL-6). */
   askAbout?: (label: string) => void;
   /** Leaves the Mail home for a list (spec 2788 MAIL-7); absent when the home is off. */

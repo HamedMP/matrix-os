@@ -2,12 +2,13 @@
  * The left rail: the unified inbox, then each account with its folder tree.
  * Folders show unread counts and accept dragged conversations.
  */
-import type { ReactNode } from "react";
+import { useState, type DragEvent, type ReactNode } from "react";
 import { AlertCircle, Archive, File, Folder, House, Inbox, Send, ShieldAlert, Star, Trash2 } from "lucide-react";
 import { Avatar, Badge, Skeleton } from "../../../_shared/office-ui";
 import type { MailFolder, MailFolderRole } from "../../../_shared/office-accounts/types/mail";
 import { selectFolderTree, selectInboxUnread, type AccountState, type FolderNode, type MailState, type ViewDescriptor } from "../model";
 import { useMailUi } from "./context";
+import { decodeThreadDrag, dropActionFor, performDrop, THREAD_DRAG_TYPE } from "./drag";
 
 const ROLE_ICONS: Record<MailFolderRole, ReactNode> = {
   inbox: <Inbox size={15} />,
@@ -35,7 +36,8 @@ interface FolderRowProps {
 }
 
 function FolderRow({ state, accountId, node }: FolderRowProps) {
-  const { store, leaveHome } = useMailUi();
+  const { store, dragKeys, notify, leaveHome } = useMailUi();
+  const [over, setOver] = useState(false);
   const { folder } = node;
   const descriptor: ViewDescriptor = { kind: "folder", accountId, folderId: folder.id };
   // With one account the unified inbox is that account's inbox.
@@ -43,11 +45,30 @@ function FolderRow({ state, accountId, node }: FolderRowProps) {
     || (state.accounts.length === 1 && folder.role !== "custom" && isActive(state, { kind: "unified", role: folder.role }));
   const unread = folder.unreadCount ?? 0;
 
+  const accepts = () => dropActionFor(state, accountId, folder, dragKeys.current).kind !== "none";
+  const onDragOver = (event: DragEvent) => {
+    if (!event.dataTransfer.types.includes(THREAD_DRAG_TYPE) || !accepts()) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    if (!over) setOver(true);
+  };
+  const onDrop = (event: DragEvent) => {
+    setOver(false);
+    const keys = decodeThreadDrag(event.dataTransfer.getData(THREAD_DRAG_TYPE));
+    const action = dropActionFor(state, accountId, folder, keys);
+    if (action.kind === "none") return;
+    event.preventDefault();
+    dragKeys.current = [];
+    void performDrop(store, action, keys).then((ok) => {
+      if (ok && action.kind === "move") notify(`Moved to ${folder.name}`, "success");
+    });
+  };
+
   return (
     <li>
       <button
         type="button"
-        className={`mail-folder${active ? " is-active" : ""}`}
+        className={`mail-folder${active ? " is-active" : ""}${over ? " is-drop-target" : ""}`}
         style={{ paddingInlineStart: 10 + node.depth * 14 }}
         aria-current={active ? "page" : undefined}
         data-folder-id={folder.id}
@@ -55,6 +76,9 @@ function FolderRow({ state, accountId, node }: FolderRowProps) {
           leaveHome?.();
           void store.openView(descriptor);
         }}
+        onDragOver={onDragOver}
+        onDragLeave={() => setOver(false)}
+        onDrop={onDrop}
       >
         <span className="mail-folder__icon" aria-hidden="true">{ROLE_ICONS[folder.role]}</span>
         <span className="mail-folder__name">{folder.name}</span>

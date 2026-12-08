@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import React from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import App from "../../../../home/apps/mail/src/App";
@@ -16,6 +16,7 @@ function installBridge(enabled = false) {
     switch (action) {
       case "list_labels": return { data: GMAIL_LABELS };
       case "get_label": return { data: GMAIL_INBOX_LABEL };
+      case "batch_modify": return { data: {} };
       case "list_threads_query": return { data: { threads: Array.from({ length: 25 }, (_, i) => ({ id: `t${i}` })) } };
       case "get_thread": {
         const messages = input.format === "full" ? [GMAIL_MESSAGE_A1_FULL] : GMAIL_THREAD_A_SUMMARY.messages;
@@ -69,4 +70,16 @@ it("prefetches a hovered mail row after 150 ms and opens the fetched conversatio
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("offers Undo for an optimistic bulk archive before sending any label change", async () => {
+  const { service } = installBridge(true);
+  render(<App />);
+  const [row] = await screen.findAllByRole("row");
+  fireEvent.click(within(row).getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button", { name: "Archive selected" }));
+  expect(screen.getByRole("grid").getAttribute("aria-rowcount")).toBe("24");
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  expect(screen.getByRole("grid").getAttribute("aria-rowcount")).toBe("25");
+  expect(service.mock.calls.some(([, action]) => action === "batch_modify")).toBe(false);
 });

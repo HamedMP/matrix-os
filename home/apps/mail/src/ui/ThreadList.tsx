@@ -4,10 +4,11 @@
  * folders and paging near the end. Keyboard commands come from the
  * workspace's key handler.
  */
-import { useCallback, useEffect, useRef, type MouseEvent } from "react";
+import { useCallback, useEffect, useRef, type DragEvent, type MouseEvent } from "react";
 import { Spinner } from "../../../_shared/office-ui";
 import { selectActiveView, selectHasMore, selectIsTriagePending, type MailState, type ThreadKey } from "../model";
 import { useMailUi } from "./context";
+import { encodeThreadDrag, THREAD_DRAG_TYPE } from "./drag";
 import { EmptyList, StaleListNotice } from "./ListStates";
 import { THREAD_ROW_HEIGHT, ThreadRow } from "./ThreadRow";
 import { useViewport } from "./use-viewport";
@@ -22,8 +23,8 @@ export interface ThreadListProps {
 }
 
 /** Row interaction handlers bound to the store. */
-function useRowHandlers() {
-  const { store } = useMailUi();
+function useRowHandlers(selectionKeys: readonly ThreadKey[]) {
+  const { store, dragKeys } = useMailUi();
   const hover = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onHoverEnd = useCallback(() => {
     if (hover.current !== null) clearTimeout(hover.current);
@@ -43,7 +44,14 @@ function useRowHandlers() {
     if (shift) store.selectRangeTo(key);
     else store.toggleSelect(key);
   }, [store]);
-  return { onRowClick, onCheck, onHover, onHoverEnd };
+  const onDragStart = useCallback((key: ThreadKey, event: DragEvent) => {
+    const dragged = selectionKeys.includes(key) ? [...selectionKeys] : [key];
+    dragKeys.current = dragged;
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData(THREAD_DRAG_TYPE, encodeThreadDrag(dragged));
+  }, [dragKeys, selectionKeys]);
+  const onDragEnd = useCallback(() => { dragKeys.current = []; }, [dragKeys]);
+  return { onRowClick, onCheck, onHover, onHoverEnd, onDragStart, onDragEnd };
 }
 
 export function ThreadList({ state, keys }: ThreadListProps) {
@@ -52,7 +60,7 @@ export function ThreadList({ state, keys }: ThreadListProps) {
   const hasMore = selectHasMore(state);
   const focusedIndex = state.focused ? keys.indexOf(state.focused) : -1;
   const viewport = useViewport(THREAD_ROW_HEIGHT, focusedIndex);
-  const handlers = useRowHandlers();
+  const handlers = useRowHandlers(state.selection.keys);
 
   const start = Math.max(0, Math.floor(viewport.scrollTop / THREAD_ROW_HEIGHT) - OVERSCAN);
   const end = Math.min(keys.length, Math.ceil((viewport.scrollTop + viewport.height) / THREAD_ROW_HEIGHT) + OVERSCAN);

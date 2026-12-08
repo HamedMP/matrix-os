@@ -2,7 +2,7 @@
  * One conversation in the list: checkbox, sender, subject, snippet, time and
  * the unread, flag and attachment indicators. All mailbox text renders as text.
  */
-import { memo, type MouseEvent } from "react";
+import { memo, type DragEvent, type MouseEvent } from "react";
 import { Flag, Paperclip } from "lucide-react";
 import type { ThreadSummary } from "../../../_shared/office-accounts/types/mail";
 import type { ThreadKey } from "../model";
@@ -25,6 +25,8 @@ export interface ThreadRowProps {
   onCheck: (key: ThreadKey, shift: boolean) => void;
   onHover: (key: ThreadKey) => void;
   onHoverEnd: () => void;
+  onDragStart: (key: ThreadKey, event: DragEvent) => void;
+  onDragEnd: () => void;
 }
 
 function ThreadRowView(props: ThreadRowProps) {
@@ -49,9 +51,12 @@ function ThreadRowView(props: ThreadRowProps) {
       className={classes}
       style={{ top: index * THREAD_ROW_HEIGHT, height: THREAD_ROW_HEIGHT }}
       data-thread-key={key}
+      draggable
       onClick={(event) => props.onRowClick(key, event)}
       onMouseEnter={() => props.onHover(key)}
       onMouseLeave={props.onHoverEnd}
+      onDragStart={(event) => props.onDragStart(key, event)}
+      onDragEnd={props.onDragEnd}
     >
       <div role="gridcell" className="mail-row__check-cell">
         <input

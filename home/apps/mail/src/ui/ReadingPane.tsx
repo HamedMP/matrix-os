@@ -1,4 +1,4 @@
-import { AlertCircle, Mail, X } from "lucide-react";
+import { AlertCircle, Archive, Flag, Mail, MailOpen, Trash2, X } from "lucide-react";
 import { EmptyState, Spinner, Toolbar, ToolbarButton } from "../../../_shared/office-ui";
 import type { MailThread } from "../../../_shared/office-accounts/types/mail";
 import type { MailState } from "../model";
@@ -30,6 +30,13 @@ export function ReadingPane({ state }: { state: MailState }) {
   return (
     <div className="mail-reading">
       <Toolbar label="Conversation actions">
+        {thread && <>
+          <ToolbarButton label="Archive" icon={<Archive size={15} />} onClick={() => void store.archive([open.key])} />
+          <ToolbarButton label="Move to trash" icon={<Trash2 size={15} />} onClick={() => void store.trash([open.key])} />
+          <ToolbarButton label="Mark as unread" icon={<MailOpen size={15} />} onClick={() => void store.markRead(false, [open.key])} />
+          <ToolbarButton label={state.threads[open.key]?.flagged ? "Unflag" : "Flag"} icon={<Flag size={15} />}
+            onClick={() => void store.setFlag(!state.threads[open.key]?.flagged, [open.key])} />
+        </>}
         <ToolbarButton label="Close conversation" icon={<X size={15} />} onClick={store.closeThread} />
       </Toolbar>
       <div className="mail-reading__scroll">
