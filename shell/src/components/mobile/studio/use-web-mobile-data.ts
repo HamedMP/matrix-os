@@ -42,6 +42,8 @@ export interface WebMobileData {
   connection: Record<string, ConnectionView>;
   /** When each computer's summary last answered. */
   updatedAt: Record<string, number>;
+  /** Computers that cannot be reached right now: approvals there wait (Reconnect to approve). */
+  unreachable: string[];
   loading: boolean;
   failed: boolean;
   refresh: () => Promise<void>;
@@ -93,6 +95,15 @@ export function useWebMobileData(now: number): WebMobileData {
     if (summary.dataUpdatedAt > 0) updatedAt[computer.id] = summary.dataUpdatedAt;
     connection[computer.id] = connectionView({ failingSince: summaryFailingSince(summary, SUMMARY_REFRESH_MS) }, now);
   });
+  // Past the grace window, or an inbox refresh that failed while cached items still show.
+  const unreachable = computers
+    .filter((computer) => {
+      const index = reachable.indexOf(computer);
+      if (index < 0) return true;
+      const view = connection[computer.id];
+      return view === "offline" || view === "reconnecting" || inboxes[index]?.isRefetchError === true;
+    })
+    .map((computer) => computer.id);
   const queryClient = useQueryClient();
   const refresh = useCallback(async () => {
     await Promise.all(["web-mobile-computers", "web-mobile-summary", "web-mobile-inbox"].map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
@@ -106,6 +117,7 @@ export function useWebMobileData(now: number): WebMobileData {
     inbox: mergeInbox(computers.map((computer) => ({ id: computer.id, label: computer.label })), inboxStates, now, { listIncomplete: computersQuery.data?.incomplete ?? false }),
     connection,
     updatedAt,
+    unreachable,
     loading: computersQuery.isPending,
     failed: computersQuery.isError,
     refresh,
