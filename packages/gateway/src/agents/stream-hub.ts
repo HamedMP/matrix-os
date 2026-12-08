@@ -37,7 +37,7 @@ interface State {
 }
 
 export interface AgentsStreamHub {
-  /** Awaited: the first frame (`ready` or `snapshot-required`) is sent before it resolves. */
+  /** Awaited: the first frame (`ready` or `resync_required`) is sent before it resolves. */
   subscribe(ownerId: string, cursor: number | null, subscriber: AgentsStreamSubscriber): Promise<AgentsStreamSubscription>;
   /** A write committed; fan it out. Cheap and safe to call often. */
   notify(ownerId: string): void;
@@ -136,7 +136,7 @@ export function createAgentsStreamHub(options: {
       // A cursor past the head belongs to another log (a reset database); one older than the
       // retained log, or too far behind, cannot be replayed: the client refetches and resumes.
       state.cursor = max;
-      deliver(state, { type: "snapshot-required", seq: max });
+      deliver(state, { type: "resync_required", seq: max });
     } else {
       state.cursor = cursor;
       deliver(state, { type: "ready", seq: max });
@@ -162,7 +162,7 @@ export function createAgentsStreamHub(options: {
           if ((state.subscriber.backlog?.() ?? 0) > STREAM_MAX_BACKLOG_BYTES) {
             const { max } = await head(ownerId);
             state.cursor = max;
-            if (!deliver(state, { type: "snapshot-required", seq: max })) failed.add(state);
+            if (!deliver(state, { type: "resync_required", seq: max })) failed.add(state);
             break;
           }
           if (!deliver(state, { type: "event", seq: entry.seq, event: entry.event })) {

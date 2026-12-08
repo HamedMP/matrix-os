@@ -8,7 +8,7 @@ import type { AgentsStreamSubscription } from "../stream-hub.js";
 import type { AgentsRouteContext } from "./context.js";
 
 /**
- * `/ws/agents/stream?cursor=<seq>`. Auth and subscription setup are awaited
+ * `/ws/agents/stream?after=<seq>` (WS-2 S5 cursor convention). Auth and subscription setup are awaited
  * before the first frame; failures send one generic error frame and close.
  * Client frames (`ping`, `resume`) are size-checked, parsed and schema-validated.
  */
@@ -27,7 +27,7 @@ export function registerAgentsStreamWebSocket(options: {
         opening = (async () => {
           try {
             const services = await options.context.authorize(c);
-            const rawCursor = c.req.query("cursor");
+            const rawCursor = c.req.query("after");
             const cursor = rawCursor === undefined ? null : AgentsStreamCursorSchema.safeParse(rawCursor);
             if (cursor && !cursor.success) throw new AgentsError("invalid_request");
             if (closed) return;

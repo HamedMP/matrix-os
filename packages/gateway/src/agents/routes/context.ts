@@ -9,7 +9,7 @@ export interface AgentsRouteContext {
 }
 
 /**
- * The WS-4 auth matrix for owner routes: flag off → 503 feature_disabled; no
+ * The WS-4 auth matrix for owner routes: flag off → 503 unavailable; no
  * database or failed startup → 503 unavailable (never 404); anyone but the owner
  * (preview delegation included) → 404.
  */
@@ -21,7 +21,8 @@ export function createAgentsRouteContext(options: {
 }): AgentsRouteContext {
   return {
     async authorize(c) {
-      if (!options.enabled) throw new AgentsError("feature_disabled");
+      // featureGate contract (WS-2): a disabled gate answers 503 `unavailable`, never 404.
+      if (!options.enabled) throw new AgentsError("unavailable");
       let principal: RequestPrincipal;
       try {
         principal = options.getPrincipal(c);

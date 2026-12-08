@@ -18,7 +18,7 @@ export interface AgentOrchestrationMount {
 
 /**
  * Mounts Studio v2 agents (spec 2782) under `/api/agents` and `/ws/agents/stream`.
- * Routes always exist: with the flag off they answer 503 `feature_disabled`, and
+ * Routes always exist: with the flag off they answer 503 `unavailable` (featureGate contract), and
  * without an owner database 503 `unavailable`. Data is kept either way.
  */
 export function mountAgentOrchestration(options: {

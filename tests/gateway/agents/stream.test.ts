@@ -78,10 +78,10 @@ describe("agents stream hub", () => {
     expect(await hub.sweepEvents()).toBe(3);
     const stale = recorder();
     await hub.subscribe(OWNER, 1, stale.subscriber);
-    expect(stale.frames[0]).toMatchObject({ type: "snapshot-required", seq: 4 });
+    expect(stale.frames[0]).toMatchObject({ type: "resync_required", seq: 4 });
     const future = recorder();
     await hub.subscribe(OWNER, 999, future.subscriber);
-    expect(future.frames[0]).toMatchObject({ type: "snapshot-required" });
+    expect(future.frames[0]).toMatchObject({ type: "resync_required" });
   });
 
   it("forces a resnapshot for a subscriber whose transport backlog is over 1 MiB", async () => {
@@ -93,7 +93,7 @@ describe("agents stream hub", () => {
     backlog = 2 * 1024 * 1024;
     await inbox.upsert(OWNER, terminalItem("w1:a"));
     await hub.settled(OWNER);
-    expect(slow.frames.at(-1)).toMatchObject({ type: "snapshot-required" });
+    expect(slow.frames.at(-1)).toMatchObject({ type: "resync_required" });
     expect(fast.events()).toHaveLength(1);
   });
 

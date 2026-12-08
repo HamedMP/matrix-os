@@ -2,7 +2,7 @@ import { z } from "zod/v4";
 import { ActivityInboxItemSchema } from "./inbox.js";
 
 /**
- * `/ws/agents/stream?cursor=<seq>`: one ordered event stream per computer
+ * `/ws/agents/stream?after=<seq>`: one ordered event stream per computer
  * (spec 2782 Linearizability). `seq` order equals commit order.
  */
 export const AGENTS_STREAM_PATH = "/ws/agents/stream";
@@ -50,7 +50,7 @@ export const AgentsServerFrameSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("event"), seq: z.number().int().min(1), event: AgentsEventSchema }).strict(),
   z.object({ type: z.literal("heartbeat"), seq: z.number().int().min(0), at: z.string() }).strict(),
   /** The cursor is older than the retained log (or the subscriber fell behind): refetch, then resume from `seq`. */
-  z.object({ type: z.literal("snapshot-required"), seq: z.number().int().min(0) }).strict(),
+  z.object({ type: z.literal("resync_required"), seq: z.number().int().min(0) }).strict(),
   z.object({ type: z.literal("shutdown") }).strict(),
   z.object({ type: z.literal("error"), code: z.enum(["unavailable", "feature_disabled", "not_found", "capacity", "invalid_frame"]) }).strict(),
 ]);
