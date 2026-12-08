@@ -1,11 +1,12 @@
 import { z } from "zod/v4";
+import { DOMAIN_SCOPES } from "#public-api/domains/index";
 
 /**
  * Powers an app can list in `permissions` in its matrix.json. A scope is risky
  * when it can run code, reveal secrets, approve on the owner's behalf or
  * destroy data. A risky scope also needs one owner approval per app.
  */
-export const APP_OS_SCOPE_NAMES = [
+const CORE_APP_OS_SCOPE_NAMES = [
   "terminal.list", "terminal.observe", "terminal.control",
   "agents.run", "apps.write",
   "chats.read", "chats.organize", "chats.send", "chats.approve", "chats.delete",
@@ -14,8 +15,12 @@ export const APP_OS_SCOPE_NAMES = [
   "system.read",
   "computers.read",
 ] as const;
+type DomainScope = keyof typeof DOMAIN_SCOPES;
+/** Core scopes, then the scopes domains add in `public-api/domains` (spec 2773 S7). */
+export const APP_OS_SCOPE_NAMES = [...CORE_APP_OS_SCOPE_NAMES, ...Object.keys(DOMAIN_SCOPES) as DomainScope[]] as
+  readonly [(typeof CORE_APP_OS_SCOPE_NAMES)[number], ...((typeof CORE_APP_OS_SCOPE_NAMES)[number] | DomainScope)[]];
 export const AppOsScopeSchema = z.enum(APP_OS_SCOPE_NAMES);
-export type AppOsScope = z.infer<typeof AppOsScopeSchema>;
+export type AppOsScope = (typeof CORE_APP_OS_SCOPE_NAMES)[number] | DomainScope;
 
 export interface AppOsScopeDefinition {
   tier: "ordinary" | "risky";
@@ -23,9 +28,11 @@ export interface AppOsScopeDefinition {
   /** Shown in the approval prompt. Empty for an ordinary scope, which has no prompt. */
   warning: string;
   includes?: AppOsScope[];
+  /** Never grantable to apps, views or tokens: only a person in Matrix can use it (spec 2773 A5). */
+  humanOnly?: boolean;
 }
 
-export const APP_OS_SCOPES: Record<AppOsScope, AppOsScopeDefinition> = {
+const CORE_APP_OS_SCOPES: Record<(typeof CORE_APP_OS_SCOPE_NAMES)[number], AppOsScopeDefinition> = {
   "terminal.list": { tier: "ordinary", title: "See terminal names and status", warning: "" },
   "terminal.observe": {
     tier: "risky",
@@ -80,12 +87,20 @@ export const APP_OS_SCOPES: Record<AppOsScope, AppOsScopeDefinition> = {
   "computers.read": { tier: "ordinary", title: "See your computers and their status", warning: "" },
 };
 
+export const APP_OS_SCOPES: Record<AppOsScope, AppOsScopeDefinition> = { ...CORE_APP_OS_SCOPES, ...DOMAIN_SCOPES };
+
+type DomainRiskyScope = { [K in DomainScope]: (typeof DOMAIN_SCOPES)[K] extends { tier: "risky" } ? K : never }[DomainScope];
+const domainRiskyScopes = (Object.keys(DOMAIN_SCOPES) as DomainScope[])
+  .filter((scope) => (DOMAIN_SCOPES as Record<string, AppOsScopeDefinition>)[scope]!.tier === "risky") as DomainRiskyScope[];
+
 /** The scopes an owner is asked about, named so types can tell them apart. A test keeps the list equal to the tiers. */
-export const APP_OS_RISKY_SCOPE_NAMES = [
+const CORE_APP_OS_RISKY_SCOPE_NAMES = [
   "terminal.observe", "terminal.control", "agents.run", "apps.write",
   "chats.send", "chats.approve", "chats.delete", "desktop.replace", "settings.write",
 ] as const satisfies readonly AppOsScope[];
-export type AppOsRiskyScope = (typeof APP_OS_RISKY_SCOPE_NAMES)[number];
+export type AppOsRiskyScope = (typeof CORE_APP_OS_RISKY_SCOPE_NAMES)[number] | DomainRiskyScope;
+export const APP_OS_RISKY_SCOPE_NAMES = [...CORE_APP_OS_RISKY_SCOPE_NAMES, ...domainRiskyScopes] as
+  readonly [(typeof CORE_APP_OS_RISKY_SCOPE_NAMES)[number], ...AppOsRiskyScope[]];
 export function isAppOsRiskyScope(scope: AppOsScope): scope is AppOsRiskyScope {
   return (APP_OS_RISKY_SCOPE_NAMES as readonly AppOsScope[]).includes(scope);
 }

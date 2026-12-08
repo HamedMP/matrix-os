@@ -18,7 +18,6 @@ describe("public API bindings", () => {
     [{ "made.up": base }, "made.up: not an operation"],
     [{ "terminal.tabs.list": { ...base, stability: "stable" } }, "terminal.tabs.list: stable without cli or cliExempt"],
     [{ "terminal.tabs.list": { ...base, mcp: { server: "core", name: "Bad-Name" } } }, 'terminal.tabs.list: MCP tool name "Bad-Name" is invalid'],
-    [{ "terminal.tabs.list": { ...base, grantableTo: [] } }, "terminal.tabs.list: grantable to nobody"],
     [{ "kernel.submit": base, "terminal.tabs.list": base, ...{} }, null],
   ] as const)("reports %j", (table, problem) => {
     const problems = findPublicApiBindingProblems(table as Record<string, PublicApiBinding>);

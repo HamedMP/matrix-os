@@ -14,6 +14,7 @@ import {
 } from "#contracts-root";
 import { isHerdrTerminalRef } from "#herdr-terminals";
 import { SystemDescriptionSchema } from "#public-api/system";
+import { DOMAIN_OPERATIONS } from "#public-api/domains/index";
 
 /**
  * The operations apps can use. Names and schemas are a public contract: fields
@@ -172,7 +173,7 @@ export const ComputersGetInputSchema = z.strictObject({
 
 const PermissionRequestSchema = z.strictObject({ scope: z.enum(APP_OS_RISKY_SCOPE_NAMES) });
 
-const operations = {
+const coreOperations = {
   /**
    * Asks for one risky power the app declares, for powers no other operation
    * uses, such as `apps.write`. Needs that power itself, so the usual approval
@@ -224,6 +225,8 @@ const operations = {
   },
 } as const satisfies Record<string, AppOsOperation>;
 
+/** Core operations, then the ones domains add in `public-api/domains` (spec 2773 S7). */
+const operations = { ...coreOperations, ...DOMAIN_OPERATIONS };
 type Operations = typeof operations;
 export type AppOsOperationName = keyof Operations;
 export const APP_OS_OPERATIONS: Operations & Record<AppOsOperationName, AppOsOperation> = operations;
