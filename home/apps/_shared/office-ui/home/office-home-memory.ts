@@ -1,9 +1,19 @@
 import type { OfficeHomeCounts, OfficeHomeItem, OfficeHomeListReply } from "../../matrix-os";
 
-type View = "recent" | "pinned";
-type HomeSnapshot = { items: OfficeHomeItem[]; pinned: OfficeHomeItem[]; counts: OfficeHomeCounts; asOf: string; cursors: Record<View, string | null>; recheck?: true };
-type Mutation = { kind: "pin" | "remove" | "restore"; item: OfficeHomeItem; wasPinned: boolean };
-type HomeMemory = { snapshot?: HomeSnapshot; removed: Map<string, number>; generation: number; mutations: Mutation[] };
+export type HomeListView = "recent" | "pinned";
+export const HOME_PAGE_SIZE = 24;
+export const HOME_PAGE_CAP = Math.ceil(500 / HOME_PAGE_SIZE);
+type HomeSnapshot = {
+  items: OfficeHomeItem[];
+  pinned: OfficeHomeItem[];
+  counts: OfficeHomeCounts;
+  asOf: string;
+  cursors: Record<HomeListView, string | null>;
+  pages: Record<HomeListView, number>;
+  generation: number;
+};
+type Mutation = { kind: "pin" | "remove" | "restore"; item: OfficeHomeItem };
+type HomeMemory = { snapshot?: HomeSnapshot; removed: Map<string, number>; generation: number };
 
 // Two apps currently use Home. Keep a little headroom and evict the oldest app entry on overflow.
 const memory = new Map<string, HomeMemory>();
@@ -31,7 +41,7 @@ export function homeGeneration(key: string): number {
 }
 
 function writeHomeMemory(key: string): HomeMemory {
-  const entry = memory.get(key) ?? { removed: new Map<string, number>(), generation: 0, mutations: [] };
+  const entry = memory.get(key) ?? { removed: new Map<string, number>(), generation: 0 };
   memory.delete(key);
   memory.set(key, entry);
   while (memory.size > MEMORY_MAX) memory.delete(memory.keys().next().value!);
@@ -49,14 +59,6 @@ export function stillRemoved(revisions: ReadonlyMap<string, number> | undefined,
   return item.revision <= (revisions?.get(item.id) ?? -1);
 }
 
-function preferNewer(reply: OfficeHomeItem[], local: readonly OfficeHomeItem[]): OfficeHomeItem[] {
-  const byId = new Map(local.map((item) => [item.id, item]));
-  return reply.map((item) => {
-    const mine = byId.get(item.id);
-    return mine && mine.revision > item.revision ? mine : item;
-  });
-}
-
 export function mergeById(a: readonly OfficeHomeItem[], b: readonly OfficeHomeItem[]): OfficeHomeItem[] {
   const byId = new Map(b.map((item) => [item.id, item]));
   for (const item of a) {
@@ -66,37 +68,49 @@ export function mergeById(a: readonly OfficeHomeItem[], b: readonly OfficeHomeIt
   return [...byId.values()];
 }
 
-export function cacheHomeLists(key: string, recent: OfficeHomeListReply, pinned: OfficeHomeListReply, generation: number): boolean {
+export function cacheHomeLists(key: string, recent: OfficeHomeListReply, pinned: OfficeHomeListReply, generation: number, pages: HomeSnapshot["pages"]): "applied" | "superseded" | "inconsistent" {
   const entry = writeHomeMemory(key);
-  const previous = entry.snapshot;
-  const latest = previous ? mergeById(previous.items, previous.pinned) : [];
-  const elapsed = entry.generation - generation;
-  if (elapsed < 0 || elapsed > entry.mutations.length) return false;
-  // A complete Pinned page gives the count even if the separate server count races its row query.
-  const counts = pinned.nextCursor === null && pinned.counts.pinned !== null
-    ? { ...pinned.counts, pinned: pinned.items.filter((item) => item.pinnedAt !== null).length } : pinned.counts;
-  let snapshot: HomeSnapshot = { items: recent.items, pinned: pinned.items, counts, asOf: recent.asOf,
-    cursors: { recent: recent.nextCursor, pinned: pinned.nextCursor } };
-  for (const mutation of entry.mutations.slice(entry.mutations.length - elapsed)) snapshot = applyMutation(snapshot, mutation);
+  if (entry.generation !== generation) return "superseded";
+  const currentPages = entry.snapshot?.pages;
+  if (currentPages && (currentPages.recent > pages.recent || currentPages.pinned > pages.pinned)) return "superseded";
   const keep = (item: OfficeHomeItem) => !stillRemoved(entry.removed, item);
-  const pinnedRows = preferNewer(snapshot.pinned, latest);
-  const hiddenPins = pinnedRows.filter((item) => item.pinnedAt !== null && !keep(item)).length;
-  publish(key, entry, { ...snapshot, items: preferNewer(snapshot.items, latest).filter(keep),
-    pinned: pinnedRows.filter((item) => keep(item) && item.pinnedAt !== null), counts: updatePinCount(snapshot.counts, -hiddenPins) });
-  return true;
+  // The Pinned reply supplies both membership and count. If a separate read saw a newer
+  // unpin, retry the pair before publishing a count for rows that no longer belong there.
+  const recentById = new Map(recent.items.map((row) => [row.id, row]));
+  if (pinned.items.some((pin) => {
+    const row = recentById.get(pin.id);
+    return !keep(pin) || (row && row.revision > pin.revision && row.pinnedAt !== pin.pinnedAt);
+  })) return "inconsistent";
+  if (pinned.counts.pinned !== null && (pinned.items.length > pinned.counts.pinned
+    || (pinned.nextCursor === null && pinned.items.length !== pinned.counts.pinned))) return "inconsistent";
+  const pinnedById = new Map(pinned.items.map((item) => [item.id, item]));
+  if (pinned.nextCursor === null && recent.items.some((item) => item.pinnedAt !== null && keep(item) && !pinnedById.has(item.id))) {
+    return "inconsistent";
+  }
+  const items = recent.items.filter(keep).map((item) => {
+    const pin = pinnedById.get(item.id);
+    return pin && pin.revision > item.revision ? pin : item;
+  });
+  publish(key, entry, { items, pinned: pinned.items, counts: pinned.counts, asOf: recent.asOf,
+    cursors: { recent: recent.nextCursor, pinned: pinned.nextCursor }, pages, generation });
+  return "applied";
 }
 
-export function cacheHomePage(key: string, view: View, cursor: string, reply: OfficeHomeListReply, generation: number): void {
+/** Expanding reads a single page. A changed pin count calls for a fresh read of all the loaded pages. */
+export function cacheHomePage(key: string, view: HomeListView, cursor: string, reply: OfficeHomeListReply, generation: number): boolean {
   const entry = memory.get(key);
   const snapshot = entry?.snapshot;
-  if (!entry || !snapshot || entry.generation !== generation || snapshot.cursors[view] !== cursor) return;
+  if (!entry || !snapshot || entry.generation !== generation || snapshot.cursors[view] !== cursor) return true;
   const field = view === "recent" ? "items" : "pinned";
   const rows = reply.items.filter((item) => !stillRemoved(entry.removed, item));
-  publish(key, entry, { ...snapshot, [field]: mergeById(rows, snapshot[field]), cursors: { ...snapshot.cursors, [view]: reply.nextCursor } });
-}
-
-function updatePinCount(counts: OfficeHomeCounts, delta: number): OfficeHomeCounts {
-  return counts.pinned === null || delta === 0 ? counts : { ...counts, pinned: Math.max(0, counts.pinned + delta) };
+  const pages = { ...snapshot.pages, [view]: Math.min(HOME_PAGE_CAP, snapshot.pages[view] + 1) };
+  const combined = mergeById(rows, snapshot[field]);
+  const nextCursor = pages[view] < HOME_PAGE_CAP ? reply.nextCursor : null;
+  const changed = reply.counts.pinned !== snapshot.counts.pinned
+    || (view === "pinned" && reply.counts.pinned !== null && nextCursor === null && combined.length !== reply.counts.pinned);
+  publish(key, entry, { ...snapshot, [field]: combined, pages, cursors: { ...snapshot.cursors, [view]: nextCursor },
+    counts: changed ? { ...snapshot.counts, pinned: null } : snapshot.counts });
+  return !changed;
 }
 
 function replaceHomeRow(rows: OfficeHomeItem[], item: OfficeHomeItem, insert: boolean): OfficeHomeItem[] {
@@ -120,25 +134,21 @@ export function commitHomeMutation(key: string, mutation: Mutation): void {
   if (stillRemoved(entry.removed, item)) return;
   if (kind === "remove") rememberRemoval(entry.removed, item.id, item.revision);
   entry.generation++;
-  entry.mutations = [...entry.mutations, mutation].slice(-MUTATION_MAX);
-  if (entry.snapshot) publish(key, entry, applyMutation(entry.snapshot, mutation));
-}
-
-function applyMutation(previous: HomeSnapshot, { kind, item, wasPinned }: Mutation): HomeSnapshot {
+  const previous = entry.snapshot;
+  if (!previous) return;
   const latest = mergeById(previous.items, previous.pinned).find((row) => row.id === item.id);
-  if (latest && latest.revision > item.revision) return previous;
+  if (latest && latest.revision > item.revision) {
+    publish(key, entry, { ...previous, generation: entry.generation });
+    return;
+  }
   const keep = (row: OfficeHomeItem) => row.id !== item.id;
-  const listedPin = previous.pinned.some((row) => row.id === item.id && row.pinnedAt !== null);
-  const pinnedAfter = kind !== "remove" && item.pinnedAt !== null;
-  // An item outside loaded pin pages may already be included in the server count.
-  const recheck = !listedPin && previous.cursors.pinned !== null && (wasPinned || pinnedAfter);
-  return {
+  publish(key, entry, {
     ...previous,
     items: kind === "remove" ? previous.items.filter(keep) : replaceHomeRow(previous.items, item, kind === "restore"),
     pinned: kind === "remove" ? previous.pinned.filter(keep) : replacePinnedRow(previous.pinned, item),
-    ...(recheck ? { recheck: true } : {}),
-    counts: updatePinCount(previous.counts, recheck ? 0 : Number(pinnedAfter) - Number(listedPin)),
-  };
+    counts: { ...previous.counts, pinned: null },
+    generation: entry.generation,
+  });
 }
 
 export function clearHomeMemory(): void {

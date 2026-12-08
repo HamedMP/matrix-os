@@ -4,9 +4,9 @@
  * pins. Apps reach the gateway only through `MatrixOS.officeHome`.
  */
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { MatrixOSOfficeHome, OfficeHomeCounts, OfficeHomeItem } from "../../matrix-os";
+import type { MatrixOSOfficeHome, OfficeHomeCounts, OfficeHomeItem, OfficeHomeListReply } from "../../matrix-os";
 import { withPendingPins, type PendingPin } from "./home-model";
-import { cacheHomeLists, cacheHomePage, clearHomeMemory, commitHomeMutation, homeGeneration, mergeById, readHomeMemory, rememberRemoval, stillRemoved, subscribeHome } from "./office-home-memory";
+import { HOME_PAGE_CAP, HOME_PAGE_SIZE, cacheHomeLists, cacheHomePage, clearHomeMemory, commitHomeMutation, homeGeneration, mergeById, readHomeMemory, rememberRemoval, stillRemoved, subscribeHome, type HomeListView } from "./office-home-memory";
 import { clearHomeThumbnails } from "./office-home-thumbnails";
 
 export { useThumbnails } from "./office-home-thumbnails";
@@ -104,7 +104,7 @@ export function useOfficeHomeFlag(bridge: OfficeHomeBridge | undefined): OfficeH
 export interface OfficeHomeState {
   /** The bridge the state reads, for per-card requests such as thumbnails. */
   officeHome: MatrixOSOfficeHome | undefined;
-  status: "loading" | "ready" | "error";
+  status: "loading" | "ready" | "stale" | "error";
   items: OfficeHomeItem[];
   pinned: OfficeHomeItem[];
   counts: OfficeHomeCounts | null;
@@ -161,6 +161,17 @@ async function findCurrentRow(officeHome: MatrixOSOfficeHome, id: string): Promi
   return null;
 }
 
+/** Use fresh cursors, and stop if a new request replaces this one during pagination. */
+async function readHomePages(officeHome: MatrixOSOfficeHome, view: HomeListView, pages: number, active: () => boolean): Promise<OfficeHomeListReply | null> {
+  let reply = await officeHome.list({ view, limit: HOME_PAGE_SIZE });
+  for (let page = 1; page < pages && reply.nextCursor && active(); page++) {
+    const next = await officeHome.list({ view, limit: HOME_PAGE_SIZE, cursor: reply.nextCursor });
+    if (view === "pinned" && next.counts.pinned !== reply.counts.pinned) return null;
+    reply = { ...reply, items: mergeById(next.items, reply.items), nextCursor: next.nextCursor };
+  }
+  return pages === HOME_PAGE_CAP ? { ...reply, nextCursor: null } : reply;
+}
+
 export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheKey: string, now: () => Date = () => new Date()): OfficeHomeState {
   const subscribe = useCallback((notify: () => void) => subscribeHome(cacheKey, notify), [cacheKey]);
   const snapshot = useCallback(() => readHomeMemory(cacheKey)?.snapshot, [cacheKey]);
@@ -178,28 +189,38 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
   // Bumped by every list load: a next-page reply from an older load is dropped.
   const listGeneration = useRef(0);
   const reload = useCallback(() => setGeneration((value) => value + 1), []);
+  const mutation = cached?.generation ?? 0;
 
   useEffect(() => {
     if (!officeHome) return;
     let current = true;
     const generationAtStart = ++listGeneration.current;
     const mutationGeneration = homeGeneration(cacheKey);
-    Promise.all([officeHome.list({ view: "recent", limit: 24 }), officeHome.list({ view: "pinned", limit: 24 })]).then(
-      ([recent, pinned]) => {
-        if (!current || generationAtStart !== listGeneration.current) return;
-        if (!cacheHomeLists(cacheKey, recent, pinned, mutationGeneration)) reload();
-        else setLoadFailed(false);
-      },
-      (error: unknown) => {
+    const pages = readHomeMemory(cacheKey)?.snapshot?.pages ?? { recent: 1, pinned: 1 };
+    const active = () => current && generationAtStart === listGeneration.current;
+    const bridge = officeHome;
+    async function refresh() {
+      try {
+        // The views can straddle another window's write. Retry once with fresh cursors.
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const [recent, pinned] = await Promise.all([
+            readHomePages(bridge, "recent", pages.recent, active), readHomePages(bridge, "pinned", pages.pinned, active),
+          ]);
+          if (!active()) return;
+          if (!recent || !pinned) continue;
+          const result = cacheHomeLists(cacheKey, recent, pinned, mutationGeneration, pages);
+          if (result === "applied") { setLoadFailed(false); return; }
+          if (result === "superseded") return;
+        }
+        setLoadFailed(true);
+      } catch (error: unknown) {
         console.warn("[office-home] list failed", error instanceof Error ? error.name : "UnknownError");
-        // Cached rows stay visible (marked stale by `asOf`); only a cold load shows the error.
-        if (current) setLoadFailed(true);
-      },
-    );
+        if (active()) setLoadFailed(true);
+      }
+    }
+    void refresh();
     return () => { current = false; };
-  }, [officeHome, cacheKey, generation, reload]);
-
-  useEffect(() => { if (cached?.recheck) reload(); }, [cached, reload]);
+  }, [officeHome, cacheKey, generation, mutation]);
 
   /** Appends the next page of Recent or Pinned. */
   const loadMore = useCallback((view: "recent" | "pinned") => {
@@ -207,14 +228,14 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
     if (!officeHome || !cursor) return;
     const generationAtStart = listGeneration.current;
     const mutationGeneration = homeGeneration(cacheKey);
-    officeHome.list({ view, limit: 24, cursor }).then(
+    officeHome.list({ view, limit: HOME_PAGE_SIZE, cursor }).then(
       (reply) => {
         if (!live.current || generationAtStart !== listGeneration.current) return;
-        cacheHomePage(cacheKey, view, cursor, reply, mutationGeneration);
+        if (!cacheHomePage(cacheKey, view, cursor, reply, mutationGeneration)) reload();
       },
       (error: unknown) => console.warn("[office-home] next page failed", error instanceof Error ? error.name : "UnknownError"),
     );
-  }, [officeHome, cacheKey, cached?.cursors]);
+  }, [officeHome, cacheKey, cached?.cursors, reload]);
 
   // A fresh lookup token supersedes any older response for the same row.
   const resolutions = useRef(new Map<string, number>());
@@ -230,11 +251,10 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
     if (!officeHome) return;
     resolutions.current.delete(item.id);
     clearPinFailure(item.id);
-    const wasPinned = item.pinnedAt !== null;
     setPending((list) => [...list.filter((entry) => entry.id !== item.id), { id: item.id, pinned, conflict: false }]);
     officeHome.pin({ id: item.id, pinned, baseRevision: item.revision }).then(
       ({ item: saved }) => {
-        commitHomeMutation(cacheKey, { kind: "pin", item: saved, wasPinned });
+        commitHomeMutation(cacheKey, { kind: "pin", item: saved });
         if (live.current) setPending((list) => list.filter((entry) => entry.id !== saved.id));
       },
       (error: unknown) => {
@@ -256,7 +276,8 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
 
   const keep = (item: OfficeHomeItem) => !stillRemoved(removing.current, item);
   const items = (cached?.items ?? []).filter(keep);
-  const all = mergeById(items, (cached?.pinned ?? []).filter(keep));
+  const listedPins = (cached?.pinned ?? []).filter(keep);
+  const all = mergeById(items, listedPins);
   // One pin request per item at a time: a second click waits for the first answer instead of racing it.
   const togglePin = useCallback((item: OfficeHomeItem) => {
     if (pending.some((entry) => entry.id === item.id && !entry.conflict)) return;
@@ -316,7 +337,7 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
     setPending((list) => list.filter((entry) => entry.id !== item.id));
     officeHome.remove({ id: item.id, baseRevision: item.revision }).then(
       ({ revision }) => {
-        commitHomeMutation(cacheKey, { kind: "remove", item: { ...item, revision }, wasPinned: item.pinnedAt !== null });
+        commitHomeMutation(cacheKey, { kind: "remove", item: { ...item, revision } });
         if (removing.current.get(item.id) === item.revision) removing.current.delete(item.id);
         if (!live.current) return;
         // Ordered by click, not by reply, so a slow older reply never takes the newer one's place.
@@ -345,10 +366,7 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
     const { item, revision, seq } = removed;
     setRemovals((list) => list.filter((entry) => entry.seq !== seq));
     officeHome.restore({ id: item.id, baseRevision: revision }).then(
-      ({ item: restored }) => {
-        commitHomeMutation(cacheKey, { kind: "restore", item: restored, wasPinned: false });
-        if (live.current) reload();
-      },
+      ({ item: restored }) => commitHomeMutation(cacheKey, { kind: "restore", item: restored }),
       (error: unknown) => {
         console.warn("[office-home] undo failed", error instanceof Error ? error.name : "UnknownError");
         const conflict = (error as { code?: string } | null)?.code === "conflict";
@@ -360,18 +378,14 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
 
   const at = now();
   const visible = withPendingPins(items, pending, at);
-  const pinned = withPendingPins(all, pending, at).filter((item) => item.pinnedAt !== null)
+  const pinChoices = items.filter((item) => pending.some((entry) => entry.id === item.id && entry.pinned));
+  const pinned = withPendingPins(mergeById(pinChoices, listedPins), pending, at).filter((item) => item.pinnedAt !== null)
     .sort((a, b) => (b.pinnedAt as string).localeCompare(a.pinnedAt as string));
-  const pendingPinDelta = pending.reduce((sum, entry) => {
-    const base = all.find((item) => item.id === entry.id);
-    if (!base) return sum;
-    return sum + (entry.pinned && base.pinnedAt === null ? 1 : !entry.pinned && base.pinnedAt !== null ? -1 : 0);
-  }, 0);
   const counts = cached?.counts ?? null;
-  const shownCounts = counts && counts.pinned !== null ? { ...counts, pinned: Math.max(0, counts.pinned + pendingPinDelta) } : counts;
+  const pendingPin = pending.length > 0 || removing.current.size > 0;
   return {
-    officeHome, status: !officeHome ? "error" : cached ? "ready" : loadFailed ? "error" : "loading",
-    items: visible, pinned, counts: shownCounts, asOf: cached?.asOf ?? null,
+    officeHome, status: !officeHome ? "error" : loadFailed ? (cached ? "stale" : "error") : cached ? "ready" : "loading",
+    items: visible, pinned, counts: counts && pendingPin ? { ...counts, pinned: null } : counts, asOf: cached?.asOf ?? null,
     conflicts: pending.filter((entry) => entry.conflict).map((entry) => entry.id),
     reload, togglePin, keepMine, useTheirs, remove,
     hasMore: { recent: !!cached?.cursors.recent, pinned: !!cached?.cursors.pinned }, loadMore,

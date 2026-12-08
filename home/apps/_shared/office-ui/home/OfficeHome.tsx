@@ -11,7 +11,8 @@ import { AppFrame } from "../AppFrame";
 import { EmptyState } from "../Feedback";
 import type { StartTemplate } from "../OfficeStartScreen";
 import { cardLine, continueItem, continueLine, homeNavEntries, relativeTime, revisionChip, type HomeSection } from "./home-model";
-import { useThumbnails, type OfficeHomeState } from "./office-home-client";
+import type { OfficeHomeState } from "./office-home-client";
+import { useVisibleThumbnails } from "./office-home-thumbnails";
 import { SkeletonThumb } from "./SkeletonThumb";
 import { connectAppsHint } from "./connect";
 import { EmptyHome, type EmptyHomeProps } from "./EmptyHome";
@@ -66,11 +67,12 @@ export interface OfficeHomeProps {
 
 export function OfficeHome({ appName, titleIcon, kind, newLabel, noun, home, templates, empty, askRabbit, sources, startActions = [], notice, busy, onOpen, onResume, onOpenPicker, onNew, onTemplate, now = () => new Date() }: OfficeHomeProps) {
   const [section, setSection] = useState<HomeSection>("home");
+  const [recentGrid, setRecentGrid] = useState<HTMLUListElement | null>(null);
   const at = now();
   const showSkeleton = useDelayed(home.status === "loading");
   const thumbKind = kind;
   const resume = continueItem(home.items);
-  const thumbnails = useThumbnails(home.officeHome, home.items);
+  const thumbnails = useVisibleThumbnails(home.officeHome, home.items, section === "home" ? resume : null, recentGrid);
   const resumeThumb = resume ? thumbnails[resume.id] : null;
   const resumeRevisions = resume ? (resume.revisionCount ?? (resumeThumb?.kind === "document" ? resumeThumb.revisionCount : null)) : null;
   const resumeTracking = resume ? (resume.trackChanges ?? (resumeThumb?.kind === "document" ? resumeThumb.trackChanges : null)) : null;
@@ -121,7 +123,7 @@ export function OfficeHome({ appName, titleIcon, kind, newLabel, noun, home, tem
   };
 
   const card = (item: OfficeHomeItem) => (
-    <li key={item.id} className="oui-home__card" data-state={item.state}>
+    <li key={item.id} className="oui-home__card" data-state={item.state} data-thumbnail-id={item.id}>
       <button type="button" className="oui-home__card-open" onClick={() => onOpen(item)} disabled={item.state === "missing" || busy}
         aria-label={item.state === "missing" ? `${item.name}, file not found` : `Open ${item.name}`}>
         <span className="oui-home__card-thumb"><SkeletonThumb thumbnail={thumbnails[item.id]} kind={thumbKind} /></span>
@@ -165,10 +167,10 @@ export function OfficeHome({ appName, titleIcon, kind, newLabel, noun, home, tem
       ) : home.status === "error" && home.items.length === 0 ? (
         <EmptyState icon={<RotateCw />} headline={`Your recent ${noun} could not be loaded`} description="Nothing was changed. Try again in a moment." action={{ label: "Retry", onClick: home.reload }} />
       ) : home.items.length === 0 ? (
-        <p className="oui-home__muted">{capitalize(noun)} you open or create appear here.</p>
+        home.status !== "stale" && <p className="oui-home__muted">{capitalize(noun)} you open or create appear here.</p>
       ) : (
         <>
-          <ul className="oui-home__grid">{home.items.map(card)}</ul>
+          <ul ref={setRecentGrid} className="oui-home__grid">{home.items.map(card)}</ul>
           {home.hasMore.recent && <button type="button" className="oui-button oui-button--ghost oui-home__more" onClick={() => home.loadMore("recent")}>Show more</button>}
         </>
       )}
@@ -247,6 +249,12 @@ export function OfficeHome({ appName, titleIcon, kind, newLabel, noun, home, tem
       <div className="oui-home" data-section={section}>
         {notice}
         <div className="oui-home__live" aria-live="polite">
+          {home.status === "stale" && (
+            <div className="oui-home__undo" role="status" aria-label="Recent files could not be refreshed">
+              <span>Couldn’t refresh recent files.{home.asOf && <> Last checked <time dateTime={home.asOf}>{relativeTime(home.asOf, at)}</time>.</>}</span>
+              <button type="button" className="oui-button oui-button--ghost" onClick={home.reload}>Retry</button>
+            </div>
+          )}
           {home.removed && (
             <div className="oui-home__undo" role="status">
               <span>Removed {home.removed.name} from Recent</span>
