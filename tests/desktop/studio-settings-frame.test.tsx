@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../../desktop/src/renderer/src/features/settings/AgentsProvidersAdapter", () => ({
   default: () => <p>Electron agents page</p>,
 }));
-vi.mock("../../desktop/src/renderer/src/features/settings/sections/AiUsageSection", () => ({
+vi.mock("../../desktop/src/renderer/src/features/settings/sections/AiUsageStudioPage", () => ({
   default: () => <p>Electron usage page</p>,
 }));
 vi.mock("../../desktop/src/renderer/src/features/installed-apps/installed-apps", () => ({

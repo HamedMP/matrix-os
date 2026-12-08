@@ -1,0 +1,115 @@
+import type { UsageAgent, UsageSummary, UsageTotals } from "./types.js";
+
+/**
+ * AI usage across all computers (spec 2792 LC-16, Figma 3g.2 3077:27602).
+ * Each computer is read once per range; this merges the per-computer
+ * summaries. A computer that did not answer in time keeps its last summary
+ * and is marked stale, never dropped from the total.
+ */
+export const MAX_FLEET_COMPUTERS = 32;
+
+export interface FleetComputerUsage {
+  computerId: string;
+  label: string;
+  /** Null when the computer has never answered. */
+  summary: UsageSummary | null;
+  /** When `summary` was read. */
+  observedAt: string | null;
+  stale: boolean;
+}
+
+export interface FleetShare {
+  estimatedUsd: number | null;
+  tokens: number;
+  requests: number;
+  /** 0-1; cost share when any cost is known, else token share. */
+  share: number;
+}
+
+export interface FleetUsage {
+  summary: UsageSummary;
+  computers: Array<FleetShare & { computerId: string; label: string; stale: boolean; observedAt: string | null; answered: boolean }>;
+  agents: Array<FleetShare & { agent: UsageAgent }>;
+  /** True when no computer recorded a single request: render L6.6, never "$0.00". */
+  empty: boolean;
+}
+
+const totals = (): UsageTotals => ({
+  tokens: 0, input: 0, cachedInput: 0, cacheWrite: 0, output: 0, requests: 0, estimatedUsd: null, unpriced: 0,
+});
+
+function addTotals(target: UsageTotals, source: UsageTotals): void {
+  target.tokens += source.tokens;
+  target.input += source.input;
+  target.cachedInput += source.cachedInput;
+  target.cacheWrite += source.cacheWrite;
+  target.output += source.output;
+  target.requests += source.requests;
+  target.unpriced += source.unpriced;
+  if (source.estimatedUsd !== null) target.estimatedUsd = (target.estimatedUsd ?? 0) + source.estimatedUsd;
+}
+
+function shares<T extends { estimatedUsd: number | null; tokens: number }>(rows: T[]): Array<T & { share: number }> {
+  const cost = rows.reduce((sum, row) => sum + (row.estimatedUsd ?? 0), 0);
+  const tokens = rows.reduce((sum, row) => sum + row.tokens, 0);
+  return rows.map((row) => ({
+    ...row,
+    share: cost > 0 ? (row.estimatedUsd ?? 0) / cost : tokens > 0 ? row.tokens / tokens : 0,
+  }));
+}
+
+export function mergeFleetUsage(parts: readonly FleetComputerUsage[]): FleetUsage {
+  const bounded = parts.slice(0, MAX_FLEET_COMPUTERS);
+  const summary: UsageSummary = { ...totals(), sessions: 0, activeDays: 0, daily: [], models: [] };
+  const daily = new Map<string, UsageTotals & { day: string }>();
+  const models = new Map<string, UsageTotals & { agent: UsageAgent; model: string }>();
+  for (const part of bounded) {
+    if (!part.summary) continue;
+    addTotals(summary, part.summary);
+    summary.sessions += part.summary.sessions;
+    for (const day of part.summary.daily) {
+      let row = daily.get(day.day);
+      if (!row) {
+        row = { ...totals(), day: day.day };
+        daily.set(day.day, row);
+      }
+      addTotals(row, day);
+    }
+    for (const model of part.summary.models) {
+      const key = `${model.agent}\u0000${model.model}`;
+      let row = models.get(key);
+      if (!row) {
+        row = { ...totals(), agent: model.agent, model: model.model };
+        models.set(key, row);
+      }
+      addTotals(row, model);
+    }
+  }
+  summary.daily = [...daily.values()].sort((a, b) => a.day.localeCompare(b.day));
+  summary.activeDays = summary.daily.filter((day) => day.requests > 0).length;
+  summary.models = [...models.values()].sort((a, b) => (b.estimatedUsd ?? 0) - (a.estimatedUsd ?? 0) || b.tokens - a.tokens);
+
+  const computers = shares(bounded.map((part) => ({
+    computerId: part.computerId,
+    label: part.label,
+    stale: part.stale,
+    observedAt: part.observedAt,
+    answered: part.summary !== null,
+    estimatedUsd: part.summary?.estimatedUsd ?? null,
+    tokens: part.summary?.tokens ?? 0,
+    requests: part.summary?.requests ?? 0,
+  })));
+
+  const byAgent = new Map<UsageAgent, { estimatedUsd: number | null; tokens: number; requests: number }>();
+  for (const model of summary.models) {
+    const row = byAgent.get(model.agent) ?? { estimatedUsd: null, tokens: 0, requests: 0 };
+    if (model.estimatedUsd !== null) row.estimatedUsd = (row.estimatedUsd ?? 0) + model.estimatedUsd;
+    row.tokens += model.tokens;
+    row.requests += model.requests;
+    byAgent.set(model.agent, row);
+  }
+  const agents = shares([...byAgent.entries()].map(([agent, row]) => ({ agent, ...row })))
+    .sort((a, b) => b.share - a.share);
+
+  return { summary, computers, agents, empty: summary.requests === 0 };
+}
