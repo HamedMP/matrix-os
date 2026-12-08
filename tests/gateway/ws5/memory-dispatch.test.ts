@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ChatRunContextSchema } from "@matrix-os/contracts";
 import { ChatAgentContext, chatDispatchContext } from "../../../packages/gateway/src/chat/agent-context.js";
 import { CanonicalChatOrchestrator } from "../../../packages/gateway/src/chat/orchestrator.js";
 import { CanonicalChatProviderRegistry } from "../../../packages/gateway/src/chat/provider-adapter.js";
@@ -17,18 +18,25 @@ const turn = (clientRequestId: string, baseRevision: number, text: string) => ({
 });
 let h: Awaited<ReturnType<typeof createWs5TestApp>>;
 let memory: MemoryRepository;
+let memories: ReturnType<typeof createChatMemoryContextSource>;
 let agentContext: ChatAgentContext;
 let orchestrator: CanonicalChatOrchestrator | undefined;
 
 beforeEach(async () => {
   h = await createWs5TestApp();
   memory = new MemoryRepository(h.fixture.db as never);
+  memories = createChatMemoryContextSource(h.fixture.db as never, env);
   agentContext = new ChatAgentContext({
     repository: h.chats, agents: { get: async () => { throw new Error("no agents"); } } as never, enabled: () => true,
-    memory: createChatMemoryContextSource(h.fixture.db as never, env),
+    memory: memories,
   });
 });
-afterEach(async () => { await orchestrator?.close(); orchestrator = undefined; await h?.destroy(); });
+afterEach(async () => {
+  await orchestrator?.close();
+  orchestrator = undefined;
+  await memories?.close();
+  await h?.destroy();
+});
 
 function start(provider: Parameters<typeof adapter>[0]) {
   orchestrator = new CanonicalChatOrchestrator({
@@ -122,4 +130,30 @@ it("never sends memory text found in stored run context, and keeps runs for othe
     .toEqual({ version: 1, requestHash: "b".repeat(64), chats: [], memory: { items: [{ content: "Prefers tea", kind: "preference", pinned: false }], truncated: false } });
   const agent = { id: "bot_0123456789abcdef", revision: 1, name: "Helper", instructions: "Help." };
   expect((await chatDispatchContext(agentContext, h.owner(), { ...run, context: { ...stale, agent } }, input))?.memory).toBeUndefined();
+});
+
+it("records usage only when memories fit alongside stored references in the dispatch context", async () => {
+  const crowded = "chat_dispatch_crowded";
+  const normal = "chat_dispatch_normal";
+  for (const chatId of [crowded, normal]) {
+    await h.chats.create(h.owner(), { id: chatId, clientRequestId: `req_${chatId}`, title: "Context" });
+  }
+  const content = "Prefers short answers. ".repeat(100).trim();
+  const saved = await memory.remember(h.owner(), { content, kind: "preference", source, state: "active" });
+  const snapshot = (chatId: string) => ({ chatId, title: "Reference", throughSeq: 1, text: "a".repeat(16_000), truncated: true });
+  const input = { shared: false, requestHash: () => "a".repeat(64) };
+  const context = ChatRunContextSchema.parse({ version: 1, requestHash: input.requestHash(),
+    chats: [snapshot("chat_ref_1"), snapshot("chat_ref_2"), snapshot("chat_ref_3")], history: snapshot(crowded) });
+  const instanceId = "codex_default";
+  const normalRun = { chatId: normal, instanceId };
+  const expectedItems = [{ content, kind: "preference", pinned: false }];
+
+  expect(await chatDispatchContext(agentContext, h.owner(), { chatId: crowded, instanceId, context }, input)).toEqual(context);
+  expect((await chatDispatchContext(agentContext, h.owner(), normalRun, { ...input, recordUsage: false }))?.memory?.items)
+    .toEqual(expectedItems);
+  expect((await chatDispatchContext(agentContext, h.owner(), normalRun, input))?.memory?.items).toEqual(expectedItems);
+  await memories.close();
+
+  expect(await memory.get(h.owner(), saved.item.id)).toMatchObject({ useCount: 1 });
+  expect((await memory.usages(h.owner(), saved.item.id)).map((usage) => usage.consumerId)).toEqual([normal]);
 });

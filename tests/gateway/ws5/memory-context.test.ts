@@ -21,15 +21,15 @@ it("puts pinned memories first, caps the items and text, and records where they 
   await h.chats.create(h.owner(), { id: "chat_ctx", clientRequestId: "req_ctx_chat", title: "Context" });
   const memories = createChatMemoryContextSource(h.fixture.db as never, on);
   // Fault: looking memories up without sending them (a preview, a steering restart) counts as a use.
-  const context = await memories.forRun(h.owner(), "chat_ctx", { recordUsage: false });
-  expect(context!.items[0]).toEqual({ content: "Always answer in English", kind: "instruction", pinned: true });
-  expect(context!.items).toHaveLength(MEMORY_CONTEXT_MAX_ITEMS);
-  expect(context!.truncated).toBe(true);
-  await new Promise((resolve) => setTimeout(resolve, 100));
+  const selected = await memories.forRun(h.owner(), "chat_ctx");
+  expect(selected!.memory.items[0]).toEqual({ content: "Always answer in English", kind: "instruction", pinned: true });
+  expect(selected!.memory.items).toHaveLength(MEMORY_CONTEXT_MAX_ITEMS);
+  expect(selected!.memory.truncated).toBe(true);
   expect(await memory.usages(h.owner(), pinned.item.id)).toEqual([]);
   // A dispatched run records where its memories were used.
-  expect(await memories.forRun(h.owner(), "chat_ctx")).toEqual(context);
-  await expect.poll(async () => (await memory.usages(h.owner(), pinned.item.id)).map((usage) => usage.consumerId)).toEqual(["chat_ctx"]);
+  selected!.recordUsage();
+  await memories.close();
+  expect((await memory.usages(h.owner(), pinned.item.id)).map((usage) => usage.consumerId)).toEqual(["chat_ctx"]);
 });
 
 it("keeps private memories out of shared chats, project memories in their project, and is off with the flag", async () => {
@@ -94,7 +94,11 @@ it("batches pending usage behind one writer and drains it before shutdown", asyn
   });
   const memories = createChatMemoryContextSource(db as never, on);
   try {
-    for (let i = 0; i < 3; i++) expect(await memories.forRun(h.owner(), "chat_usage_queue")).toBeDefined();
+    for (let i = 0; i < 3; i++) {
+      const selected = await memories.forRun(h.owner(), "chat_usage_queue");
+      expect(selected).toBeDefined();
+      selected!.recordUsage();
+    }
     expect(writes).toHaveBeenCalledTimes(1);
     const closed = memories.close();
     held.resolve();

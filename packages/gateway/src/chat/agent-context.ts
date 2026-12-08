@@ -263,10 +263,10 @@ export class ChatAgentContext {
    * Owner memories for one provider call of this chat (WS-5 C3), read now. Memory never blocks a run: an
    * unavailable store means the run proceeds without it.
    */
-  async memoryForDispatch(owner: ChatOwner, chatId: string, options?: { recordUsage?: boolean }) {
+  async memoryForDispatch(owner: ChatOwner, chatId: string) {
     if (!this.options.memory) return undefined;
     try {
-      return await this.options.memory.forRun(structuredClone(owner), chatId, options);
+      return await this.options.memory.forRun(structuredClone(owner), chatId);
     } catch (error: unknown) {
       console.warn("[chat/context] Memory unavailable:", error instanceof Error ? error.name : "UnknownError");
       return undefined;
@@ -354,11 +354,16 @@ export async function chatDispatchContext(
   }
   if (!source || input.shared || stored?.agent || stored?.projectSetupDraft?.mode === "interview"
     || run.instanceId === MATRIX_BOT_INSTANCE_ID) return stored;
-  const memory = await source.memoryForDispatch(owner, run.chatId, { recordUsage: input.recordUsage });
-  if (!memory) return stored;
+  const selected = await source.memoryForDispatch(owner, run.chatId);
+  if (!selected) return stored;
   // Memory is dropped, not the run, when it would push the context past its byte limit.
-  const resolved = ChatRunContextSchema.safeParse({ ...(stored ?? { version: 1, requestHash: input.requestHash(), chats: [] }), memory });
-  return resolved.success ? resolved.data : stored;
+  const resolved = ChatRunContextSchema.safeParse({
+    ...(stored ?? { version: 1, requestHash: input.requestHash(), chats: [] }),
+    memory: selected.memory,
+  });
+  if (!resolved.success) return stored;
+  if (input.recordUsage !== false) selected.recordUsage();
+  return resolved.data;
 }
 
 export function contextPrompt(prompt: string, context?: ChatRunContext, options?: {
