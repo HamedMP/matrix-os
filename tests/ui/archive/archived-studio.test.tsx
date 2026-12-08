@@ -93,3 +93,23 @@ it("sends a held delete after a running restore finishes instead of dropping it"
   vi.useRealTimers();
   await waitFor(() => expect(api.delete).toHaveBeenCalledTimes(1));
 });
+
+// Fault: confirming a second deletion during the hold silently cancels the first one.
+it("deletes both chats when a second deletion is confirmed during the hold", async () => {
+  const other = { ...archived, chat: { ...archived.chat, id: "chat_archive_b", title: "Other design" } };
+  const api = { ...client(), list: vi.fn(async () => ({ items: [archived, other] })), search: vi.fn(async () => ({ items: [archived, other] })) };
+  render(<ArchivedChatsPage client={api as unknown as ChatArchiveClient} projects={projects} studio={{}}/>);
+  fireEvent.click(await screen.findByRole("button", { name: "Delete Archived design" }));
+  vi.useFakeTimers();
+  fireEvent.click(screen.getByRole("button", { name: "Delete forever" }));
+  vi.useRealTimers();
+  fireEvent.click(await screen.findByRole("button", { name: "Delete Other design" }));
+  vi.useFakeTimers();
+  fireEvent.click(screen.getByRole("button", { name: "Delete forever" }));
+  await act(async () => { vi.advanceTimersByTime(ARCHIVE_DELETE_HOLD_MS + 100); });
+  vi.useRealTimers();
+  await waitFor(() => expect(api.delete).toHaveBeenCalled());
+  const deleted = api.delete.mock.calls.map((call) => JSON.stringify(call));
+  expect(deleted.join(" ")).toContain('"chat_archive"');
+  expect(deleted.join(" ")).toContain('"chat_archive_b"');
+});
