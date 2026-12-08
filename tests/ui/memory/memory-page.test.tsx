@@ -125,6 +125,29 @@ it("shows the saved row after a failed edit and lets the owner retry the same te
   expect((await memory.list(h.owner(), {})).items[0]?.content).toBe("Works from Oslo");
 });
 
+// Fault (Greptile #4152): saving another row cleared the failed row's kept draft and unmounted its editor.
+it("keeps a failed row's draft while another row saves", async () => {
+  await memory.remember(h.owner(), fact("Works from Stockholm"));
+  await memory.remember(h.owner(), fact("Likes tea"));
+  const real = client();
+  let failFirst = true;
+  const flaky = { ...real, update: async (...args: Parameters<typeof real.update>) => { if (failFirst) { failFirst = false; throw networkError(); } return real.update(...args); } };
+  render(<MemoryPage client={flaky} />);
+  await screen.findByText("Works from Stockholm");
+  const rowOf = (text: string) => screen.getByText(text).closest("li")!;
+  fireEvent.click(within(rowOf("Works from Stockholm")).getByLabelText("Edit"));
+  fireEvent.change(screen.getByLabelText("Edit memory"), { target: { value: "Works from Oslo" } });
+  fireEvent.click(screen.getByText("Save"));
+  await screen.findByText("Couldn't save that change. Try again.");
+  fireEvent.click(within(rowOf("Likes tea")).getByLabelText("Edit"));
+  const editors = screen.getAllByLabelText("Edit memory") as HTMLTextAreaElement[];
+  const teaEditor = editors.find((editor) => editor.value === "Likes tea")!;
+  fireEvent.change(teaEditor, { target: { value: "Likes green tea" } });
+  fireEvent.click(within(teaEditor.closest("li")!).getByText("Save"));
+  await screen.findByText("Likes green tea");
+  expect((screen.getAllByLabelText("Edit memory") as HTMLTextAreaElement[]).map((editor) => editor.value)).toContain("Works from Oslo");
+});
+
 // Fault: editing to an existing memory's text offers Keep mine, which can never succeed.
 it("says a duplicate is already remembered instead of offering conflict choices", async () => {
   await memory.remember(h.owner(), fact("Likes tea"));

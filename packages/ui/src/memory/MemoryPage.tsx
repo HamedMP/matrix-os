@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import type { MemoryItem } from "@matrix-os/contracts";
 import { Button } from "../Button.js";
+import { Input } from "../Input.js";
 import { ForgetMemoryDialog } from "./ForgetMemoryDialog.js";
 import type { MemoryClient } from "./memory-client.js";
 import { MEMORY_COPY, memoryTabLabel } from "./memory-copy.js";
@@ -46,9 +47,8 @@ export function MemoryPage({ client }: { client: MemoryClient }) {
             </button>
           ))}
         </div>
-        <input type="search" aria-label="Search memories" placeholder="Search memories" value={view.query}
-          onChange={(event) => view.setQuery(event.target.value.slice(0, 200))}
-          className="ml-auto min-w-[12rem] rounded-md border bg-transparent px-2 py-1 text-sm" style={{ borderColor: "var(--border-default)" }} />
+        <Input type="search" aria-label="Search memories" placeholder="Search memories" value={view.query}
+          onChange={(event) => view.setQuery(event.target.value.slice(0, 200))} maxLength={200} className="ml-auto min-w-[12rem]" />
       </div>
       {view.actionError ? <p role="alert" className="mx-4 text-sm" style={{ color: "var(--danger)" }}>{view.actionError}</p> : null}
       <div className="min-h-0 flex-1 overflow-y-auto">
