@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
-import { sql, type Kysely } from "kysely";
+import { sql, type Kysely, type Selectable } from "kysely";
 import { z } from "zod/v4";
 import { copySchema, originKey, originSchema } from "../../google-data/provenance/contracts.js";
 import { createGoogleProvenanceStore } from "../../google-data/provenance/index.js";
 import { googleContextOriginId } from "../../google-data/runtime/contexts.js";
 import type { GoogleLocalPurgeCommand } from "../../google-data/purge-delivery/poller.js";
 import type { GooglePilotPurgeReceipt } from "../../startup/google-pilot-copy-lifecycle.js";
-import type { BrainDatabase } from "../database.js";
+import type { BrainDatabase, BrainSourcesTable } from "../database.js";
 import { BrainError } from "../errors.js";
 import { BRAIN_GOOGLE_PURPOSE, type BrainGoogleConnection } from "./google.js";
 
@@ -75,6 +75,67 @@ export async function brainParentBindings(
 
 const COPY_BATCH = 500;
 
+export function sourceGoogleOrigin(source: Pick<Selectable<BrainSourcesTable>, "scope_id" | "connection_id" | "google_origin_id" | "google_consent_id">) {
+  return source.google_origin_id ?? (source.connection_id && source.google_consent_id
+    ? googleContextOriginId(source.scope_id, source.connection_id, source.google_consent_id) : null);
+}
+
+export function sourcesForPurge(db: Kysely<BrainDatabase>, command: GoogleLocalPurgeCommand) {
+  return db.selectFrom("brain_sources")
+    .where("scope_kind", "=", "personal").where("scope_id", "=", command.ownerId)
+    .where("connection_id", "=", command.googleAccountId)
+    .where((eb) => eb.or([
+      eb("google_origin_id", "=", command.originId),
+      eb.and([eb("google_origin_id", "is", null), eb("google_consent_id", "=", command.consentId)]),
+    ]));
+}
+
+/** Older writers recorded the account and purpose, never the consent that admitted each copy.
+ * Settlement needs an authoritative historical binding. A current grant, profile revision or
+ * opaque retention decision cannot establish that history. */
+export function accountOnlyBrainCopies(ownerId: string, accountId: string, provenOrigin?: string | null) {
+  const legacyOrigin = [{ connectionId: accountId, purpose: BRAIN_GOOGLE_PURPOSE }];
+  const withoutProof = provenOrigin
+    ? sql`AND NOT origins @> ${JSON.stringify([{ connectionId: provenOrigin, purpose: BRAIN_GOOGLE_PURPOSE }])}::jsonb`
+    : sql``;
+  return sql`SELECT entity_ref FROM google_copy_registry
+    WHERE owner_id = ${ownerId} AND kind = 'derived' AND entity_ref LIKE 'brain-%' AND state <> 'deleted'
+      AND origins @> ${JSON.stringify(legacyOrigin)}::jsonb ${withoutProof}`;
+}
+
+/** Correlated with the caller's brain_sources row (s). Earlier schemas may lack the optional tables. */
+export function sourceHasRetainedData(tables = { entities: true, artifacts: true }) {
+  return sql<boolean>`(s.item_count > 0 OR EXISTS (SELECT 1 FROM brain_items i WHERE i.source_id = s.id)
+    OR ${tables.entities ? sql`EXISTS (SELECT 1 FROM brain_entities e
+      WHERE e.owner_id = s.scope_id AND to_jsonb(e)->>'google_source_id' = s.id::text)` : sql`false`}
+    OR ${tables.artifacts ? sql`EXISTS (SELECT 1 FROM brain_source_artifacts a WHERE a.source_id = s.id)` : sql`false`})`;
+}
+
+/** Also works while Brain's migration is unavailable and when the owner never installed Brain. */
+export async function assertBrainPurgeSettled<DB>(db: Kysely<DB>, command: GoogleLocalPurgeCommand): Promise<void> {
+  const { ownerId, googleAccountId, originId, consentId } = command;
+  const receipts = await sql`SELECT 1 WHERE EXISTS (${accountOnlyBrainCopies(ownerId, googleAccountId)})
+    OR EXISTS (SELECT 1 FROM google_copy_registry
+      WHERE owner_id = ${ownerId} AND kind = 'derived' AND entity_ref LIKE 'brain-%' AND state <> 'deleted'
+        AND origins @> ${JSON.stringify([{ connectionId: originId }])}::jsonb)`.execute(db);
+  if (receipts.rows.length) throw new BrainError("unavailable");
+  const tables = await sql<{ sources: boolean; entities: boolean; artifacts: boolean }>`SELECT
+    to_regclass('brain_sources') IS NOT NULL AS sources, to_regclass('brain_entities') IS NOT NULL AS entities,
+    to_regclass('brain_source_artifacts') IS NOT NULL AS artifacts`.execute(db);
+  const installed = tables.rows[0]!;
+  if (!installed.sources) return;
+  // The consent columns arrived after source rows and extracted data. Check old shapes without
+  // guessing which migrations committed before startup failed.
+  const sources = await sql`SELECT 1 FROM brain_sources s
+    WHERE s.scope_kind = 'personal' AND s.scope_id = ${ownerId} AND s.connection_id = ${googleAccountId}
+      AND (s.kind IN ('gmail','calendar') OR to_jsonb(s)->>'retired_kind' IN ('gmail','calendar'))
+      AND (to_jsonb(s)->>'google_origin_id' = ${originId} OR (to_jsonb(s)->>'google_origin_id' IS NULL
+        AND (to_jsonb(s)->>'google_consent_id' IS NULL OR to_jsonb(s)->>'google_consent_id' = ${consentId})))
+      AND ${sourceHasRetainedData(installed)}
+    LIMIT 1`.execute(db);
+  if (sources.rows.length) throw new BrainError("unavailable");
+}
+
 /** Existing Google cleanup keeps running even before the Brain module is available. */
 export async function completeGooglePurgeWithBrain<DB>(
   db: Kysely<DB>, command: GoogleLocalPurgeCommand, purgeExisting: () => Promise<GooglePilotPurgeReceipt>,
@@ -92,10 +153,7 @@ export async function completeGooglePurgeWithBrain<DB>(
     console.warn("[brain] Google purge callback unavailable:", error instanceof Error ? error.name : typeof error);
   }
   signal.throwIfAborted();
-  const pending = await sql`SELECT 1 FROM google_copy_registry
-    WHERE owner_id = ${command.ownerId} AND kind = 'derived' AND entity_ref LIKE 'brain-%' AND state <> 'deleted'
-      AND origins @> ${JSON.stringify([{ connectionId: command.originId }])}::jsonb LIMIT 1`.execute(db);
-  if (pending.rows.length) throw new BrainError("unavailable");
+  await assertBrainPurgeSettled(db, command);
   return receipt;
 }
 

@@ -1,10 +1,11 @@
 import { sql, type Kysely, type Selectable } from "kysely";
 import { BrainSourceKindSchema, type BrainForgetCounts } from "@matrix-os/contracts/brain";
+import type { GoogleLocalPurgeCommand } from "../../google-data/purge-delivery/poller.js";
 import type { BrainDatabase, BrainSourcesTable } from "../database.js";
 import { BrainError } from "../errors.js";
 import { BrainNoteConflict, type VaultService } from "../vault-service.js";
 import type { AppSlug } from "../onboarding/seed-apps.js";
-import { finishBrainCopyPurge } from "./provenance.js";
+import { accountOnlyBrainCopies, finishBrainCopyPurge, sourceGoogleOrigin, sourceHasRetainedData, sourcesForPurge } from "./provenance.js";
 import { BRAIN_GOOGLE_PURPOSE, googleCall, type BrainGoogleSourcesPort } from "./google.js";
 
 export const FORGET_BATCH = 1_000;
@@ -21,6 +22,21 @@ function learnedFrom(sourceId: string) {
     JOIN brain_items AS i ON i.id::text = evidence->>'itemId'
     WHERE i.source_id = ${sourceId}
   ))`;
+}
+
+/** A source may have been rebound after an upgrade. Its new consent cannot identify copies
+ * retained from its account-only generation. Keep that source intact until lineage is recovered. */
+async function assertSourceCopiesAttributed(db: Kysely<BrainDatabase>, source: Source) {
+  if (!source.connection_id) return;
+  const legacy = accountOnlyBrainCopies(source.scope_id, source.connection_id, sourceGoogleOrigin(source));
+  const found = await sql`SELECT 1 FROM (${legacy}) AS c WHERE c.entity_ref IN (
+    SELECT 'brain-item-' || i.id FROM brain_items i WHERE i.scope_id = ${source.scope_id}
+      AND (i.source_id = ${source.id} OR i.path IN (
+        SELECT ref FROM brain_source_artifacts WHERE source_id = ${source.id} AND kind = 'note'))
+    UNION ALL SELECT 'brain-entity-' || id FROM brain_entities WHERE owner_id = ${source.scope_id} AND ${learnedFrom(source.id)}
+    UNION ALL SELECT 'brain-' || kind || '-' || id FROM brain_source_artifacts WHERE source_id = ${source.id}
+  ) LIMIT 1`.execute(db);
+  if (found.rows.length) throw new BrainError("unavailable");
 }
 
 async function hasApp(db: Kysely<BrainDatabase>, app: AppSlug): Promise<boolean> {
@@ -72,7 +88,8 @@ export async function scrubDerivedNote(vault: VaultService, path: string, source
     try {
       const found = await vault.rewriteStoredNote(path, (content) => {
         if (verify && !content.includes(open) && !content.includes(cleared)) throw new BrainError("conflict");
-        const remaining = content.replace(fence, verify && !content.includes(cleared) ? () => `${cleared}\n` : "");
+        const replacement = verify && !content.includes(cleared) ? `${cleared}\n` : "";
+        const remaining = content.replace(fence, () => replacement);
         if (remaining.includes(open)) throw new BrainError("conflict");
         return remaining;
       });
@@ -166,19 +183,17 @@ export class BrainForgetWorker {
     }
   }
 
-  async purgeForOrigin(connectionId: string, originId: string, signal: AbortSignal): Promise<string[]> {
+  async purgeForOrigin(command: GoogleLocalPurgeCommand, signal: AbortSignal): Promise<string[]> {
     const { db, ownerId } = this.options;
     const lifetime = AbortSignal.any([signal, this.lifetime.signal]);
     lifetime.throwIfAborted();
-    const sources = await db.selectFrom("brain_sources").selectAll()
-      .where("scope_kind", "=", "personal").where("scope_id", "=", ownerId).where("connection_id", "=", connectionId)
-      .where("google_origin_id", "=", originId)
+    const sources = await sourcesForPurge(db, command).selectAll()
       .where((eb) => eb.or([eb("kind", "in", BrainSourceKindSchema.options), eb("retired_kind", "in", BrainSourceKindSchema.options)]))
       .limit(2).execute();
     for (const source of sources) {
       if (!(await this.purge(source, lifetime, false, false))) throw new BrainError("unavailable");
     }
-    const requestId = await finishBrainCopyPurge(db, ownerId, originId, lifetime);
+    const requestId = await finishBrainCopyPurge(db, ownerId, command.originId, lifetime);
     return requestId ? [requestId] : [];
   }
 
@@ -195,6 +210,12 @@ export class BrainForgetWorker {
     let failedRevoke = false;
     let removedRevision: number | undefined;
     try {
+      if (!locked.google_origin_id && !locked.google_consent_id) {
+        const source = await db.selectFrom("brain_sources as s").select(sourceHasRetainedData().as("retained"))
+          .where("s.id", "=", locked.id).executeTakeFirstOrThrow();
+        if (source.retained) throw new BrainError("unavailable");
+      }
+      await assertSourceCopiesAttributed(db, locked);
       for (;;) {
         signal.throwIfAborted();
         const notes = await db.selectFrom("brain_source_artifacts").select(["id", "ref"]).where("source_id", "=", source.id)
@@ -238,8 +259,10 @@ export class BrainForgetWorker {
         await db.updateTable("brain_sources").set({ forget_revoke: false }).where("id", "=", source.id)
           .where("revision", "=", locked.revision).execute();
       }
-      const originId = source.google_origin_id ?? source.connection_id;
-      if (settleRegistry && originId) await finishBrainCopyPurge(db, ownerId, originId, signal);
+      if (settleRegistry && source.connection_id) {
+        const originId = sourceGoogleOrigin(source);
+        if (originId) await finishBrainCopyPurge(db, ownerId, originId, signal);
+      }
       const removed = await db.deleteFrom("brain_sources").where("id", "=", source.id)
         .where("revision", "=", locked.revision).returning("revision").executeTakeFirst();
       removedRevision = removed ? removed.revision + 1 : undefined;
