@@ -7,7 +7,7 @@ import type { PlatformDB } from '../../../packages/platform/src/db.js';
 import { createClaimRoutes, type ClaimRouteDeps } from '../../../packages/platform/src/growth/claim-routes.js';
 import { createWaitlistRoutes } from '../../../packages/platform/src/growth/waitlist-routes.js';
 import { loadGrowthConfig } from '../../../packages/platform/src/growth/config.js';
-import { HOLD_DURATION_MS, inviteNext, rotateClaimToken } from '../../../packages/platform/src/growth/holds-repository.js';
+import { HOLD_DURATION_MS, inviteNext, releaseExpiredHolds, rotateClaimToken } from '../../../packages/platform/src/growth/holds-repository.js';
 import { joinWaitlist } from '../../../packages/platform/src/growth/waitlist-repository.js';
 import { destroyTestPlatformDb, growthDb, REGION } from './growth-test-db.js';
 
@@ -44,6 +44,20 @@ describe('claim routes', () => {
     return app().request(path, { ...init, headers });
   };
 
+  async function inviteOwner() {
+    const invited = await inviteNext(db, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'ops' });
+    if (invited.kind !== 'invited') throw new Error('invite failed');
+    const holdId = invited.holds[0]!.holdId;
+    return { holdId, token: (await rotateClaimToken(db, holdId))! };
+  }
+
+  async function mine(sleepAfterMinutes?: string) {
+    const config = loadGrowthConfig({ PLATFORM_SECRET: SECRET, MATRIX_FREE_SLEEP_AFTER_MINUTES: sleepAfterMinutes });
+    if (!config.ok) throw new Error('config');
+    const waitlist = createWaitlistRoutes({ ...deps, config: config.config });
+    return (await (await waitlist.request('/api/growth/waitlist/me', { headers: { 'x-test-user': 'user_a' } })).json()).entries;
+  }
+
   it('invites through the operator route only with the platform secret', async () => {
     const body = JSON.stringify({ count: 1 });
     expect((await app().request(`/internal/growth/regions/${REGION.id}/invite-next`, { method: 'POST', body })).status).toBe(401);
@@ -56,47 +70,47 @@ describe('claim routes', () => {
 
   it('shows the invited owner their hold in-app (no email needed) and claims it by region', async () => {
     await inviteNext(db, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'ops' });
-    const config = loadGrowthConfig({ PLATFORM_SECRET: SECRET });
-    if (!config.ok) throw new Error('config');
-    const waitlist = createWaitlistRoutes({ ...deps, config: config.config });
-    const mine = await (await waitlist.request('/api/growth/waitlist/me', { headers: { 'x-test-user': 'user_a' } })).json();
-    const entry = WaitlistEntrySchema.parse(mine.entries[0]);
+    const entry = WaitlistEntrySchema.parse((await mine())[0]);
     expect(entry).toMatchObject({ status: 'invited', hold: { state: 'held', region: { label: 'Europe' } } });
     const claim = await call('/api/growth/waitlist/claim', { method: 'POST', body: JSON.stringify({ region: REGION.id }) });
     expect(await claim.json()).toEqual({ state: 'claimed', region: REGION.id, next: 'provision_free' });
   });
 
-  it.each([true, false])('stops setup once the redeemed computer is ready (explicit claim %s)', async (explicit) => {
-    const invited = await inviteNext(db, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'ops' });
-    if (invited.kind !== 'invited') throw new Error('invite failed');
-    const token = (await rotateClaimToken(db, invited.holds[0]!.holdId))!;
+  it.each(['ordinary', 'explicit', 'optional'])('reconciles the historical %s handoff only for its invite generation', async (mode) => {
+    const explicit = mode !== 'ordinary';
+    const { token, holdId } = await inviteOwner();
     const claim = () => call('/api/growth/waitlist/claim', { method: 'POST', body: JSON.stringify({ token }) });
     if (explicit) {
       expect((await claim()).status).toBe(200);
       expect((await claim()).status).toBe(200);
     }
-    await redeemFreeTierInvite(db, 'user_a');
+    if (mode !== 'optional') await redeemFreeTierInvite(db, 'user_a');
     await insertFreeMetalRuntime(db, { machineId: 'ws16-used', clerkUserId: 'user_a', handle: 'alice', at: T0, status: 'provisioning' });
-    const config = loadGrowthConfig({ PLATFORM_SECRET: SECRET });
-    if (!config.ok) throw new Error('config');
-    const waitlist = createWaitlistRoutes({ ...deps, config: config.config });
-    const mine = async () => (await (await waitlist.request('/api/growth/waitlist/me', {
-      headers: { 'x-test-user': 'user_a' },
-    })).json()).entries;
     if (explicit) {
       expect(await (await claim()).json()).toMatchObject({ state: 'claimed', next: 'provision_free' });
       expect(await mine()).toMatchObject([{ status: 'claimed', hold: { state: 'claimed' } }]);
     }
     await db.executor.updateTable('user_machines').set({ status: 'running' }).where('machine_id', '=', 'ws16-used').execute();
+    const grant = db.executor.updateTable('free_tier_invites').where('clerk_user_id', '=', 'user_a');
+    await grant.set({ growth_invite_id: null }).execute();
+    await releaseExpiredHolds(db, { at: T0 });
+    expect(await mine()).toMatchObject([{ status: explicit ? 'claimed' : 'invited' }]);
+    await grant.set({ growth_invite_id: holdId }).execute();
+    if (mode === 'optional') {
+      const machine = db.executor.updateTable('user_machines').where('machine_id', '=', 'ws16-used');
+      await machine.set({ provisioned_at: new Date(+T0 - 1000).toISOString() }).execute();
+      expect(await mine()).toMatchObject([{ hold: { state: 'claimed' } }]);
+      await machine.set({ provisioned_at: T0.toISOString() }).execute();
+    }
+    expect(await releaseExpiredHolds(db, { at: T0 })).toEqual([]);
     expect(await (await call(`/api/growth/waitlist/claim/${token}`)).json()).toMatchObject({ state: 'used' });
     expect(await (await claim()).json()).toMatchObject({ code: 'hold_used' });
-    if (explicit) expect(await mine()).toEqual([]);
+    expect(await mine()).toEqual([]);
+    expect(await db.executor.selectFrom('growth_waitlist_entries').select('status').execute()).toEqual([{ status: 'claimed' }]);
   });
 
   it('refuses a leaked claim link for another owner with 403', async () => {
-    const result = await inviteNext(db, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'ops' });
-    if (result.kind !== 'invited') throw new Error('unexpected');
-    const token = (await rotateClaimToken(db, result.holds[0]!.holdId))!;
+    const { token } = await inviteOwner();
     expect((await call(`/api/growth/waitlist/claim/${token}`, { user: 'user_mallory' })).status).toBe(403);
     expect((await call('/api/growth/waitlist/claim', { method: 'POST', user: 'user_mallory', body: JSON.stringify({ token }) })).status).toBe(403);
     const view = HoldViewSchema.parse(await (await call(`/api/growth/waitlist/claim/${token}`)).json());
@@ -105,19 +119,13 @@ describe('claim routes', () => {
   });
 
   it('projects the same sleep threshold and server clock from both hold reads', async () => {
-    const config = loadGrowthConfig({ PLATFORM_SECRET: SECRET, MATRIX_FREE_SLEEP_AFTER_MINUTES: '95' });
-    if (!config.ok) throw new Error('config');
-    const invited = await inviteNext(db, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'ops' });
-    if (invited.kind !== 'invited') throw new Error('unexpected');
-    const token = (await rotateClaimToken(db, invited.holds[0]!.holdId))!;
-    const routes = createClaimRoutes({ ...deps, sleepAfterMinutes: config.config.sleepAfterMinutes });
+    const { token } = await inviteOwner();
+    const routes = createClaimRoutes({ ...deps, sleepAfterMinutes: 95 });
     const tokenResponse = await routes.request(`/api/growth/waitlist/claim/${token}`, { headers: { 'x-test-user': 'user_a' } });
     const tokenView = HoldViewSchema.parse(await tokenResponse.json());
-    const waitlist = createWaitlistRoutes({ ...deps, config: config.config });
-    const mine = await (await waitlist.request('/api/growth/waitlist/me', { headers: { 'x-test-user': 'user_a' } })).json();
 
     expect(tokenView).toMatchObject({ sleepAfterMinutes: 95, serverNow: T0.toISOString() });
-    expect(WaitlistEntrySchema.parse(mine.entries[0]).hold).toEqual(tokenView);
+    expect(WaitlistEntrySchema.parse((await mine('95'))[0]).hold).toEqual(tokenView);
   });
 
   it('answers 410 hold_expired after the grace and 404 for an unknown token', async () => {

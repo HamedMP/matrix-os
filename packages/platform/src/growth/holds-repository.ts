@@ -9,14 +9,7 @@ import { CLAIMED_HOLD_RESERVE_MS, HOLD_CLAIM_GRACE_MS, liveHoldWindow, readRegio
 
 export { CLAIMED_HOLD_RESERVE_MS, HOLD_CLAIM_GRACE_MS };
 
-/**
- * Waitlist holds (spec 2793 R-WL-5..8). Inviting turns the next waiting
- * entries into 48 h holds; each hold and its `free_tier_invites` row commit in
- * one transaction, under the same capacity advisory lock free admission takes,
- * so the hold is counted before anyone else can be admitted into its place.
- * "You're in" can therefore never turn into "busy".
- */
-
+/** Hold, invite and outbox writes share the Free admission capacity lock. */
 export const HOLD_DURATION_MS = 48 * 3_600_000;
 export const MAX_INVITES_PER_ACTION = 1_000;
 const MAX_HOLD_REVISION = 1_000_000;
@@ -181,7 +174,11 @@ export const usedHold = sql<boolean>`growth_waitlist_holds.released_at IS NULL A
   SELECT 1 FROM free_tier_invites i JOIN billing_entitlements e USING (clerk_user_id)
   JOIN user_machines m USING (clerk_user_id)
   WHERE i.clerk_user_id = growth_waitlist_holds.clerk_user_id AND e.source = 'free'
-    AND i.growth_invite_id IS NOT DISTINCT FROM growth_waitlist_holds.growth_invite_id AND i.consumed_at IS NOT NULL
+    AND i.growth_invite_id IS NOT DISTINCT FROM growth_waitlist_holds.growth_invite_id
+    AND (i.growth_invite_id IS NOT NULL OR i.created_at <= growth_waitlist_holds.created_at)
+    AND (i.consumed_at IS NOT NULL OR (i.growth_invite_id IS NOT NULL AND
+      m.provisioned_at::timestamptz BETWEEN growth_waitlist_holds.claimed_at AND
+        growth_waitlist_holds.claimed_at + make_interval(secs => ${CLAIMED_HOLD_RESERVE_MS / 1000})))
     AND m.provisioning_class = 'customer' AND m.substrate = 'metal' AND m.runtime_slot = 'primary'
     AND m.deleted_at IS NULL AND (m.status IN ('running', 'suspended') OR m.last_seen_at IS NOT NULL)
 )`;
@@ -276,12 +273,7 @@ export async function claimHold(
   });
 }
 
-/**
- * Hold sweeper step (R-WL-7): releases unclaimed holds past the claim grace
- * and claimed holds whose reservation lapsed without admission, marks their
- * entries expired and removes the unconsumed invite the hold created.
- * Idempotent; returns what it released for events.
- */
+/** Reconcile historical redemptions and report only newly expired reservations. */
 export async function releaseExpiredHolds(
   db: PlatformDB,
   input: HoldTime & { limit?: number; env?: NodeJS.ProcessEnv; signal?: AbortSignal; onReleased?: (hold: ExpiredHold) => void },
@@ -289,13 +281,31 @@ export async function releaseExpiredHolds(
   if (input.signal?.aborted) return [];
   // Select without locks. Each release rechecks eligibility after the deletion
   // fence and capacity lock, then commits before the next owner is locked.
+  // A pre-D49 ordinary admission recorded consumption but left the hold and entry invited.
+  // Shared regional generations do not identify which place was taken.
+  const consumedAt = sql<string>`(SELECT consumed_at FROM free_tier_invites WHERE growth_invite_id = growth_waitlist_holds.growth_invite_id)`;
+  const legacy = sql<boolean>`claimed_at IS NULL AND growth_invite_id IS NOT NULL AND (${usedHold})
+    AND ${consumedAt} BETWEEN created_at AND expires_at
+    AND NOT EXISTS (SELECT 1 FROM growth_waitlist_holds sibling
+      WHERE sibling.clerk_user_id = growth_waitlist_holds.clerk_user_id
+        AND sibling.growth_invite_id = growth_waitlist_holds.growth_invite_id AND sibling.id <> growth_waitlist_holds.id)`;
   const candidates = await db.executor.selectFrom('growth_waitlist_holds').select(['id', 'clerk_user_id'])
-    .where(releasableHold(db, input)).orderBy('expires_at').orderBy('id').limit(input.limit ?? 500).execute();
+    .where(eb => eb.or([legacy, releasableHold(db, input)])).orderBy('expires_at').orderBy('id').limit(input.limit ?? 500).execute();
   const expired: ExpiredHold[] = [];
   for (const candidate of candidates) {
     if (input.signal?.aborted) break;
-    const hold = await withAccountDeletionOwnerLock(db, candidate.clerk_user_id, async (trx) => {
+    const hold = await withAccountDeletionOwnerLock(db, candidate.clerk_user_id, async (trx, admission) => {
       await takeFreeCapacityLock(trx);
+      if (admission.newWorkAllowed) {
+        const repaired = await trx.executor.updateTable('growth_waitlist_holds').where('id', '=', candidate.id).where(legacy)
+          .set({ claimed_at: consumedAt,
+            revision: sql<number>`LEAST(revision + 1, ${MAX_HOLD_REVISION})` }).returning(['entry_id', 'claimed_at']).executeTakeFirst();
+        if (repaired) {
+          await trx.executor.updateTable('growth_waitlist_entries').where('id', '=', repaired.entry_id).where('status', '=', 'invited')
+            .set({ status: 'claimed', claimed_at: repaired.claimed_at, updated_at: input.at.toISOString() }).execute();
+          return;
+        }
+      }
       return releaseHold(trx, sql<boolean>`id = ${candidate.id} AND ${releasableHold(trx, input)}`, input.at);
     }, input.env);
     if (hold) {
