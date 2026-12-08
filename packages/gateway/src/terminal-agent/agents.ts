@@ -84,6 +84,20 @@ export type TerminalChildrenWaitResult =
   /** `cursor`: names the children as this wait started, to pass back on the next check-in. */
   | { reason: "timeout"; cursor?: string };
 
+/** Refused by the wait graph: waiting here would close a cycle (spec 2782 LIV-4). */
+export class TerminalWaitCycleError extends Error {
+  constructor(readonly cycle: readonly string[]) {
+    super("wait_cycle");
+    this.name = "TerminalWaitCycleError";
+  }
+}
+
+/**
+ * Sees every child wait (spec 2782 LIV-3): registers the parent→child edges before the
+ * wait and returns their release. Throwing TerminalWaitCycleError refuses the wait.
+ */
+export type TerminalWaitObserver = (parent: TerminalRef, children: readonly TerminalRef[]) => Promise<() => Promise<void>>;
+
 export { terminalAgentEnvelope } from "./envelope.js";
 import { terminalAgentEnvelope } from "./envelope.js";
 
@@ -106,6 +120,7 @@ export function createTerminalAgents(options: {
   const now = options.now ?? Date.now;
   const admitWorkspace = options.admitWorkspace ?? (<T>(_workspaceId: string, operation: () => Promise<T>) => operation());
   const sleep = options.sleep ?? ((ms: number) => delay(ms).then(() => undefined));
+  let waitObserver: TerminalWaitObserver | null = null;
 
   async function findTab(ref: TerminalRef): Promise<TerminalTab | undefined> {
     const workspace = (await options.runtime.listWorkspaces()).find((candidate) => candidate.id === ref.workspaceId);
@@ -402,7 +417,18 @@ export function createTerminalAgents(options: {
       }
       childWaitTotal += 1;
       childWaits.set(key, forParent + 1);
-      const wait = waitForChildren(parent, input).finally(() => {
+      const observer = waitObserver;
+      const wait = (async () => {
+        // The wait graph sees the edges for exactly as long as the wait runs.
+        const release = observer ? await observer(parent, (await options.registry.children(parent)).map((child) => child.ref)) : null;
+        try {
+          return await waitForChildren(parent, input);
+        } finally {
+          await release?.().catch((error: unknown) => {
+            console.warn("[gateway] wait edge release failed", error instanceof Error ? error.name : "unknown_error");
+          });
+        }
+      })().finally(() => {
         childWaitTotal -= 1;
         activeChildWaits.delete(wait);
         const left = (childWaits.get(key) ?? 1) - 1;
@@ -411,6 +437,12 @@ export function createTerminalAgents(options: {
       });
       activeChildWaits.add(wait);
       return wait;
+    },
+
+    /** Spec 2782 LIV-3: one observer (the agents wait graph); returns its removal. */
+    observeWaits(observer: TerminalWaitObserver): () => void {
+      waitObserver = observer;
+      return () => { if (waitObserver === observer) waitObserver = null; };
     },
 
     /** Ends child waits (as timeouts) and pending parent notes; resolves once the waits returned. */
