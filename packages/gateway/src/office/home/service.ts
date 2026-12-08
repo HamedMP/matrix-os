@@ -79,6 +79,25 @@ async function mapLimited<T, R>(items: readonly T[], limit: number, run: (item: 
   return results;
 }
 
+/**
+ * Serialized UTF-8 bytes the items of one list reply may take. Both bridge
+ * adapters refuse a reply over `OFFICE_HOME_REPLY_MAX_BYTES` (262,144), and a
+ * path of 4,096 characters can take 24 KB once JSON-escaped, so a page is cut
+ * by bytes as well as by rows. The rest is room for the reply's other fields.
+ */
+export const OFFICE_HOME_LIST_ITEMS_MAX_BYTES = 200 * 1024;
+
+/** The leading rows whose items fit the reply; always at least one, so a list always advances. */
+function withinListReply(records: readonly OfficeHomeRecord[]): readonly OfficeHomeRecord[] {
+  let bytes = 0;
+  for (let index = 0; index < records.length; index++) {
+    // Sized with the longer state, plus the comma between items.
+    bytes += Buffer.byteLength(JSON.stringify(withState(records[index] as OfficeHomeRecord, "missing"))) + 1;
+    if (bytes > OFFICE_HOME_LIST_ITEMS_MAX_BYTES && index > 0) return records.slice(0, index);
+  }
+  return records;
+}
+
 export class OfficeHomeService {
   private readonly clock: () => Date;
   private readonly listTimeoutMs: number;
@@ -113,7 +132,11 @@ export class OfficeHomeService {
         this.options.repository.countPinned(ownerId, input.app),
         this.requireHome(),
       ]);
-      const checked = await mapLimited(page.records, STAT_CONCURRENCY, async (record) => {
+      // Only as many rows as fit the reply: the next page starts right after the last one kept.
+      const records = withinListReply(page.records);
+      const tail = records.length < page.records.length ? records.at(-1) : undefined;
+      const last = tail ? { at: (input.view === "pinned" ? tail.pinnedAt : tail.lastOpenedAt) as string, id: tail.id } : page.last;
+      const checked = await mapLimited(records, STAT_CONCURRENCY, async (record) => {
         if (deadline.remainingMs() <= 0) throw new OfficeHomeError("unavailable");
         return { record, file: await this.fileState(record.path) };
       });
@@ -123,7 +146,7 @@ export class OfficeHomeService {
       if (unknown.length > 0) console.warn("[office-home] file state unknown", { files: unknown.length, reason: unknown[0]?.file.reason });
       const items = checked.map(({ record, file }) => withState(record, LISTED_STATE[file.state]));
       const counts: OfficeHomeCounts = { pinned, shared: null, org: null, trash: null };
-      return { items, nextCursor: page.last ? encodeOfficeHomeCursor(page.last) : null, counts, asOf: this.clock().toISOString() };
+      return { items, nextCursor: last ? encodeOfficeHomeCursor(last) : null, counts, asOf: this.clock().toISOString() };
     });
   }
 

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Hono, type Context } from "hono";
 import { Kysely, sql } from "kysely";
 import {
-  OFFICE_HOME_BASE_PATH, OFFICE_HOME_BRIDGE_PATH, OFFICE_HOME_MAX_PINNED, OfficeHomeListResponseSchema, OFFICE_HOME_ERROR_MESSAGES,
+  OFFICE_HOME_BASE_PATH, OFFICE_HOME_BRIDGE_PATH, OFFICE_HOME_MAX_PINNED, OFFICE_HOME_REPLY_MAX_BYTES, OfficeHomeListResponseSchema, OFFICE_HOME_ERROR_MESSAGES,
 } from "../../../../packages/contracts/src/office-home";
 import { createTestPGlite } from "../../../helpers/pglite-test-helper.js";
 import { bootstrapOfficeHomeDatabase, type OfficeHomeDatabase } from "../../../../packages/gateway/src/office/home/database.js";
@@ -151,6 +151,39 @@ describe("/api/office/home", () => {
   // Fault: Shared/Org/Trash claim an empty success before their sources exist.
   it("answers unavailable for views whose source does not exist yet", async () => {
     expect((await post(`${OFFICE_HOME_BASE_PATH}/list`, { app: "docs", view: "shared" })).status).toBe(503);
+  });
+
+  // Fault (Codex r9 P1 4): a schema-valid page of long, escape-heavy paths serialized past the 262,144-byte
+  // reply cap of both bridge adapters, so that Recent list failed on every retry.
+  it.each(["recent", "pinned"] as const)("keeps every %s page under the bridge reply cap and pages through every row once", async (view) => {
+    // Valid paths of 4,096 characters that take six bytes each once JSON-escaped.
+    const dirs = Array.from({ length: 20 }, () => "\u0001".repeat(200)).join("/");
+    const entries = Array.from({ length: 30 }, (_, i) => {
+      const tail = `-${String(i).padStart(2, "0")}.docx`;
+      return { path: `${dirs}/${"\u0001".repeat(4096 - dirs.length - 1 - tail.length)}${tail}`, openedAt: new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString() };
+    });
+    expect(entries.every((entry) => entry.path.length === 4096)).toBe(true);
+    // Straight into the table: one import request cannot carry this many bytes.
+    expect(await new OfficeHomeRepository(db).import(OWNER, "docs", entries)).toBe(30);
+    await sql`UPDATE office_home_items SET pinned_at = last_opened_at`.execute(db);
+    const seen: string[] = [];
+    const sizes: number[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 40; page++) {
+      const response = await bridge({ app: "docs", input: { kind: "home.list", view, limit: 50, ...(cursor ? { cursor } : {}) } });
+      expect(response.status).toBe(200);
+      const text = await response.text();
+      sizes.push(Buffer.byteLength(text));
+      const reply = OfficeHomeListResponseSchema.parse(JSON.parse(text));
+      expect(reply.items.length).toBeGreaterThan(0);
+      seen.push(...reply.items.map((item) => item.path));
+      if (!reply.nextCursor) break;
+      cursor = reply.nextCursor;
+    }
+    expect(Math.max(...sizes)).toBeLessThan(OFFICE_HOME_REPLY_MAX_BYTES);
+    expect(sizes.length).toBeGreaterThan(1);
+    // Newest first, each row exactly once.
+    expect(seen).toEqual(entries.map((entry) => entry.path).reverse());
   });
 
   // Fault: a pin past the pin cap is reported as "changed elsewhere" (409) or as a server fault, so the home offers a retry that can never work.
