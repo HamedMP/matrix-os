@@ -399,7 +399,7 @@ if (!gotLock) {
         logMainError("dev run label unavailable", error); return null;
       }) : null;
 
-      let invalidateAppCapabilities: (() => void) | undefined;
+      let invalidateAppCapabilities: ((keepGeneration?: number) => void) | undefined;
       let cancelChatElectronPreview: (() => Promise<void>) | undefined;
       let cancelChatMacTerminal: (() => Promise<void>) | undefined;
       let refreshMacActivity: (() => void) | undefined;
@@ -421,7 +421,7 @@ if (!gotLock) {
           void cancelChatMacTerminal?.();
           refreshMacActivity?.();
           cancelDesktopPairing?.();
-          invalidateAppCapabilities?.();
+          invalidateAppCapabilities?.(status.signedIn ? status.authGeneration : undefined);
           nativeAppChatNavigation?.cancelAll();
           navigationCache?.observe(status);
           chatgptPlan?.cancelAll();
@@ -594,7 +594,7 @@ if (!gotLock) {
           legacyRequest: nativeAppQuery,
         }),
       });
-      invalidateAppCapabilities = () => nativeAppBridge.clear();
+      invalidateAppCapabilities = (keepGeneration) => nativeAppBridge.clear(keepGeneration);
       nativeAppBridge.registerIpc(ipcMain);
 
       const embeds = new EmbedService({

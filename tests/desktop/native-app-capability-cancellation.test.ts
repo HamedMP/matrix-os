@@ -5,6 +5,8 @@ import ts from "typescript";
 import { APP_AI_CHANNEL, APP_AI_ROUTES_CHANNEL, APP_CAPABILITY_CHANNEL } from "@matrix-os/contracts";
 import { NativeAppBridge, createNativeAppAiRequester } from "@desktop/main/embeds/native-app-bridge";
 import { createNativeAppAiRoutesRequester, createNativeAppCapabilityRequester } from "@desktop/main/embeds/native-app-capabilities";
+import { createNativeAppFilesRequester } from "@desktop/main/embeds/native-app-files";
+import { NATIVE_APP_OPEN_REQUEST_CHANNEL } from "@desktop/shared/native-app-files";
 import { EmbedService } from "@desktop/main/embeds/embed-service";
 import { createChatElectronPreviewService } from "@desktop/main/chat-electron-preview/service";
 import { createChatMacTerminalService } from "@desktop/main/chat-mac-terminal/service";
@@ -53,7 +55,7 @@ function authHooks(cancelChatElectronPreview?: () => void, cancelChatMacTerminal
     refreshMacActivity: typeof refreshMacActivity;
     cancelDesktopPairing: typeof cancelDesktopPairing;
     installedApps: typeof installedApps;
-    onAuthChanged(status: { signedIn: boolean; handle?: string }): void;
+    onAuthChanged(status: { signedIn: boolean; handle?: string; authGeneration?: number }): void;
     bind(bridge: NativeAppBridge): void;
   };
 }
@@ -85,6 +87,7 @@ function fixture(maxSenders = 64) {
   const bridge = new NativeAppBridge({
     authGeneration: () => generation, gatewayOrigin: () => origin, maxSenders,
     generate: vi.fn(), request: vi.fn(), gatewayRequest: vi.fn(),
+    filesRequest: createNativeAppFilesRequester(options),
     capabilityRequest: createNativeAppCapabilityRequester(options), aiRoutesRequest: createNativeAppAiRoutesRequester(options), aiRequest: createNativeAppAiRequester(options),
     getSenderLifecycle: productionSenderLookup((id: number) => lifetimes[id as 1 | 2]),
   });
@@ -96,7 +99,7 @@ function fixture(maxSenders = 64) {
   }
   bridge.register(1, "projects/brain", "brain");
   const embeds = new EmbedService({ getWindow: () => null, getGatewayOrigin: () => origin, getToken: () => "synthetic", emitState: vi.fn(), appBridge: bridge });
-  return { bridge, event, handlers, cancel, fetchFn, signals, lifetimes, switchComputer() { embeds.closeAll(); generation++; origin = "https://new.test"; bridge.register(2, "projects/brain", "brain"); } };
+  return { bridge, event, handlers, cancel, fetchFn, signals, lifetimes, nextAuthGeneration: () => ++generation, switchComputer() { embeds.closeAll(); generation++; origin = "https://new.test"; bridge.register(2, "projects/brain", "brain"); } };
 }
 
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); vi.restoreAllMocks(); });
@@ -264,6 +267,25 @@ describe("Electron capability registration cancellation", () => {
     const request = createNativeAppCapabilityRequester({ getGatewayOrigin: () => "https://gateway.test", getToken: () => "synthetic", fetchFn });
     await expect(request("brain", { kind: "capabilities" }, AbortSignal.abort())).rejects.toThrow("App integrations are unavailable");
     expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it("keeps a new session's Files inbox when sign-in finishes persisting its credential", async () => {
+    const f = fixture();
+    const hooks = authHooks();
+    hooks.bind(f.bridge);
+    const openRequest = f.handlers.get(NATIVE_APP_OPEN_REQUEST_CHANNEL)!;
+    const pending = openRequest(f.event(1), { action: "read" }).catch(error => error);
+    await flush();
+    // AuthService exposes the new generation before its awaited saves and onAuthChanged.
+    const authGeneration = f.nextAuthGeneration();
+    f.bridge.register(2, "projects/brain", "brain");
+    hooks.onAuthChanged({ signedIn: true, authGeneration });
+    expect(f.signals[0]?.aborted).toBe(true);
+    expect(await pending).toBeInstanceOf(Error);
+    f.fetchFn.mockImplementation(async () => Response.json({ value: null }));
+    await expect(openRequest(f.event(2), { action: "read" })).resolves.toEqual({ value: null });
+    await expect(openRequest(f.event(1), { action: "read" })).rejects.toThrow("Open requests are unavailable");
+    f.bridge.clear();
   });
 
   it("uses the real main-process authentication hook to cancel old work and allows a new authenticated registration", async () => {

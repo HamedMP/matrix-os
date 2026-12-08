@@ -405,8 +405,12 @@ export class NativeAppBridge {
     this.syncDataChanges();
   }
 
-  clear(): void {
-    for (const senderId of this.senders.keys()) this.removeSender(senderId);
+  /** A sign-in notification can arrive after a view has already registered under the new credential. */
+  clear(keepGeneration?: number): void {
+    const origin = keepGeneration === undefined ? undefined : new URL(this.options.gatewayOrigin()).origin;
+    for (const [senderId, identity] of this.senders) {
+      if (identity.authGeneration !== keepGeneration || identity.gatewayOrigin !== origin) this.removeSender(senderId);
+    }
     this.syncDataChanges();
   }
 
