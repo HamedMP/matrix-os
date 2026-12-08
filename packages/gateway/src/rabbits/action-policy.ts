@@ -65,3 +65,12 @@ export function createRabbitActionPolicy<Database>(db: Kysely<Database>, options
     },
   };
 }
+
+/** Whether a live rabbit is paused at this moment (FR-35). */
+export function createRabbitPauseReader<Database>(db: Kysely<Database>, now: () => Date = () => new Date()) {
+  return async (ownerId: string, botId: string): Promise<boolean> => {
+    const result = await sql<{ paused: number }>`SELECT 1 AS paused FROM rabbit_profiles WHERE owner_id = ${ownerId} AND rabbit_id = ${botId}
+      AND archived_at IS NULL AND paused_until IS NOT NULL AND paused_until > ${now().toISOString()}`.execute(db);
+    return result.rows.length > 0;
+  };
+}

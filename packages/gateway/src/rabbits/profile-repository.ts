@@ -81,6 +81,16 @@ export class RabbitProfileRepository {
     return result.rows[0] ? Number(result.rows[0].revision) : null;
   }
 
+  /** Bumps the revision only if it is still `baseRevision` (the retire claim). */
+  async consumeRevision(ownerId: string, rabbitId: string, baseRevision: number, now: string): Promise<"ok" | "conflict" | "not_found"> {
+    const result = await sql<{ revision: string | number }>`
+      UPDATE rabbit_profiles SET revision = revision + 1, updated_at = ${now}
+      WHERE owner_id = ${ownerId} AND rabbit_id = ${rabbitId} AND archived_at IS NULL AND revision = ${baseRevision}
+      RETURNING revision`.execute(this.db);
+    if (result.rows.length > 0) return "ok";
+    return await this.revision(ownerId, rabbitId) === null ? "not_found" : "conflict";
+  }
+
   async memories(ownerId: string, rabbitId: string, now: string): Promise<RabbitMemoryRow[]> {
     const result = await sql<RabbitMemoryRow>`
       SELECT item_id, kind, content, source, confirmed, pinned_at, revision, updated_at FROM bot_memory_items

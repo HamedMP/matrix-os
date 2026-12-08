@@ -65,6 +65,7 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
       get: (o, id) => options.agents.get(o, id),
       listArchived: (o) => options.agents.list(owner(o.ownerId), true),
       setArchived: async (o, id, baseRevision, archived) => { await options.agents.update(o, id, { baseRevision, archived }); },
+      setInstructions: async (o, id, baseRevision, instructions) => { await options.agents.update(o, id, { baseRevision, instructions }); },
     },
   });
   const lockOwner = (trx: Transaction<unknown>, ownerId: string) => lockChatAgentOwner(trx as unknown as Transaction<ChatDatabase>, { type: "personal", ownerId });

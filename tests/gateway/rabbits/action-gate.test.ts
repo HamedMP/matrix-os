@@ -1,7 +1,7 @@
 import { sql } from "kysely";
 import fc from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createRabbitActionPolicy, matchesPathGlob } from "../../../packages/gateway/src/rabbits/action-policy.js";
+import { createRabbitActionPolicy, createRabbitPauseReader, matchesPathGlob } from "../../../packages/gateway/src/rabbits/action-policy.js";
 import { createRabbitActionGate, rabbitActionsFor } from "../../../packages/gateway/src/rabbits/action-gate.js";
 import { BotBrokerActionError } from "../../../packages/gateway/src/bots/broker-actions.js";
 import { createRabbitHarness, OWNER } from "./support.js";
@@ -66,5 +66,19 @@ describe("rabbit action gate (FR-16 enforcement)", () => {
     const missing = Object.assign(new Error("relation does not exist"), { code: "42P01" });
     const gate = createRabbitActionGate({ check: vi.fn(async () => { throw missing; }) }, { enabled: async () => true });
     await expect(gate.assert(bot("bot_aaaaaaaaaaaaaaaa"), push)).resolves.toBeUndefined();
+  });
+
+  it("reads pause from the profile, and counts an unreadable pause as paused", async () => {
+    harness = await createRabbitHarness();
+    const pixel = await harness.createAgent(OWNER, "Pixel", 2);
+    const profile = await (await harness.request(`/api/rabbits/${pixel.id}/profile`)).json() as { profile: { revision: number } };
+    const gate = createRabbitActionGate(createRabbitActionPolicy(harness.db), { enabled: async () => true, paused: createRabbitPauseReader(harness.db) });
+    expect(await gate.isPaused(bot(pixel.id))).toBe(false);
+    const paused = await harness.request(`/api/rabbits/${pixel.id}/pause`, { method: "POST", body: JSON.stringify({ baseRevision: profile.profile.revision }), headers: { "content-type": "application/json" } });
+    expect(paused.status).toBe(200);
+    expect(await gate.isPaused(bot(pixel.id))).toBe(true);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const broken = createRabbitActionGate({ check: vi.fn() }, { enabled: async () => true, paused: async () => { throw new Error("connection lost"); } });
+    expect(await broken.isPaused(bot(pixel.id))).toBe(true);
   });
 });

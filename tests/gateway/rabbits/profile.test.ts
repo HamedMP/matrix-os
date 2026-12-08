@@ -21,6 +21,29 @@ async function withPixel() {
 }
 
 describe("profile edits (FR-4)", () => {
+  it("recompiles the instructions future runs use when the character changes", async () => {
+    const { h, id, profile } = await withPixel();
+    const response = await send(h, "PATCH", `/api/rabbits/${id}`, { baseRevision: profile.revision, traitChips: ["Meticulous"], purpose: "Keep CI green" });
+    expect(response.status).toBe(200);
+    const agent = await h.agents.get({ type: "personal", ownerId: OWNER }, id);
+    expect(agent?.instructions).toContain("Meticulous");
+    expect(agent?.instructions).toContain("Keep CI green");
+    // A look-only edit leaves the instructions alone.
+    const before = agent?.instructions;
+    const after = RabbitProfileResponseSchema.parse(await response.json()).profile;
+    expect((await send(h, "PATCH", `/api/rabbits/${id}`, { baseRevision: after.revision, look: { ...after.look, colour: "sky" } })).status).toBe(200);
+    expect((await h.agents.get({ type: "personal", ownerId: OWNER }, id))?.instructions).toBe(before);
+  });
+
+  it("lets a retire and an edit on the same revision race with exactly one winner", async () => {
+    const { h, id, profile } = await withPixel();
+    const [archive, edit] = await Promise.all([
+      send(h, "POST", `/api/rabbits/${id}/archive`, { baseRevision: profile.revision }),
+      send(h, "PATCH", `/api/rabbits/${id}`, { baseRevision: profile.revision, pronouns: "she/her" }),
+    ]);
+    expect([archive.status, edit.status].filter((status) => status === 200)).toHaveLength(1);
+  });
+
   it("applies a revision-checked edit and bumps the revision", async () => {
     const { h, id, profile } = await withPixel();
     expect(profile).toMatchObject({ traitChips: [], sliders: { careful_bold: 50 }, pronouns: null, autonomy: "ask_risky" });

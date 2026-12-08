@@ -122,7 +122,11 @@ export function createBotBrokerActions(deps: {
   events: BotEventSink;
   tools: BotToolDispatcher;
   /** Rabbit action rules (FR-16): refuses a denied action before preflight, checkpoint or effect. */
-  actionGate?: { assert(binding: PiRuntimeBinding, request: BotToolRequest): Promise<void> };
+  actionGate?: {
+    assert(binding: PiRuntimeBinding, request: BotToolRequest): Promise<void>;
+    /** A paused rabbit takes no model or tool calls; session saves and events still settle. */
+    isPaused(binding: PiRuntimeBinding): Promise<boolean>;
+  };
   inference: BotInferenceDependencies;
   now?: () => Date;
   toolTimeoutMs?: number;
@@ -220,6 +224,7 @@ export function createBotBrokerActions(deps: {
     const count = (toolCounts.get(binding.runId) ?? 0) + 1;
     if (count > 60) throw new BotBrokerActionError('budget_exhausted');
     toolCounts.set(binding.runId, count);
+    if (await deps.actionGate?.isPaused(binding)) throw new BotBrokerActionError("not_granted");
     await deps.actionGate?.assert(binding, request);
     // Human approval is preflight, before any external-effect checkpoint is dispatched.
     if (deps.tools.prepare) {
@@ -309,6 +314,10 @@ export function createBotBrokerActions(deps: {
         return forwardBotInference(request.data, binding, async (modelId) => {
           try { await reauthorize(binding); } catch (error: unknown) {
             if (!(error instanceof BotBrokerActionError)) console.warn("[bots] inference reauthorization failed:", error instanceof Error ? error.name : "UnknownError");
+            return { allowed: false };
+          }
+          try { if (await deps.actionGate?.isPaused(binding)) return { allowed: false }; } catch (error: unknown) {
+            console.warn("[bots] rabbit pause check failed:", error instanceof Error ? error.name : "UnknownError");
             return { allowed: false };
           }
           return deps.registry.authorize({
