@@ -380,7 +380,9 @@ Ticket: ENG-765 (shared by all three stacks, per the repo stack rule) · Spec: `
   About 32 files, 2,800 additions.
 - **Failing tests first:**
   - The ticket:
-    - is refused after 15 min, after 32 reads, and from the wrong destination;
+    - is refused after 15 min without a read, after 24 h in total, after `3 × entries + 32` reads, and from the wrong destination;
+    - lets a job of 1,000 entries (well over 32) finish in one ticket, including one `Range` resume per entry for a tenth of them;
+    - when exhausted, pauses the job, and Retry mints a new ticket that copies only the unconfirmed entries;
     - is compared in constant time;
     - is never accepted in a query string.
   - The source origin comes from the platform; a client-supplied origin is ignored; a platform answer outside the allowed origin pattern, or a source that redirects, fails the job with `no_access`.
@@ -571,3 +573,12 @@ Ticket: ENG-765 (shared by all three stacks, per the repo stack rule) · Spec: `
 3. Wave 3: A4; C5 and C6 on top of Stack C (6 layers total); a standalone PR (ENG-765) for the `desktop_extras` → `document.schemaVersion 2` contract step once the minimum Electron version reads `desktopExtras`; and the WS-2 CLI (`matrix files`, `matrix browser open --via`) on top of WS-9's SDK.
 4. After each wave: quality week, then a recorded walkthrough of every `tests/e2e/ws9` journey on Web Desktop, Web Canvas and Electron Desktop.
 5. Merges go through `gh stack merge` after Greptile 5/5 and Hamed's approval; agents never merge.
+
+## Public docs deliverable
+
+Required by the constitution (documentation-driven development) and the 2780 quality bar §7.
+
+- **What:** a separate PR in `FinnaAI/matrix-os-site` under `content/docs/` covering Desktop and Canvas, Files (folders, versions, Trash, transfers between computers), and the routed and streamed Browser. Copy follows the shipped UI; no provider names or internal paths.
+- **Owner:** the WS-9 builder (ENG-765), reviewed by Hamed. ENG-702 (website) does not cover it.
+- **When:** drafted with the last user-visible layer of each stack, merged before `studio_v2_ws9` passes internal rollout.
+- **Done when:** the pages are live on matrix-os.com/docs and the site PR is linked from ENG-765 and from that last layer's PR body.
