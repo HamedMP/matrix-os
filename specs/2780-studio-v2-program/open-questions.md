@@ -144,3 +144,10 @@ Status: 2026-12-07. Deduplicated from the 17 workstream specs. Only questions th
     *Recommend:* yes.
 58. **Spec length.** 2782 and 2790 exceed the 3,000-word target. (2782, 2790)
     *Recommend:* keep the detail; trim during implementation if reviewers ask.
+
+## Decisions recorded (Hamed, 2026-12-08)
+- All 58 recommendations are ACCEPTED, except the v1.1 defer list in Q28:
+  - IN v1: Teleport "Take control"; a remote agent driving the routed tab on the Mac; opening a computer, space or project in its own window; Rex material (macOS translucent sidebar); FDE fleets with org re-billing (WS-11 Stack D); Web Push for the PWA.
+  - Still deferred to v1.1: Slides, browser recordings / "Teach a task" (ship "Save as skill from chat" first), Apple Watch.
+- Actions that spend money, merge, or delete other people's work still happen only when Hamed performs or approves each one at the time. Examples: CASA, the email provider, merging #3948–#3953, closing superseded PRs.
+- Self-hosted runtimes: every screen must also work on a self-hosted Matrix computer, except hosted-only billing/checkout and Matrix-funded AI, which show their self-host equivalents. The earlier "self-host: talk unavailable" recommendation is reopened: talk on self-host uses the user's own voice provider key.

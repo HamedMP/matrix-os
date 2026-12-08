@@ -89,3 +89,24 @@ Principles, applied to every workstream spec, plan and PR.
   - Never show success over an empty set: "All checks passed" with zero checks, "Tests green" when no tests ran, a race "winner" when no run finished, "Synced" with nothing to sync.
   - Empty means empty and gets its own state.
   - Required test lanes must assert at least one executed test (repo rule).
+
+## 9. Formal verification (Hamed, 2026-12-08: "use formal verification wherever you can")
+Model and check every protocol where concurrency or money can break correctness. Each model lives next to the code in `specs/<ws>/models/` and has a CI job that model-checks it. Implementations are tested against the model with model-based and property-based tests.
+
+| Protocol | Owner | Method | Properties checked |
+|---|---|---|---|
+| Session/run/approval state machine | WS-4 | TLA+ (TLC) or Quint | approvals applied exactly once; linearizable state per run (single writer + revision); no lost update; liveness: every run reaches done/failed/needs-you |
+| Spawn tree and wait graph | WS-4 | TLA+ | deadlock freedom (a wait cycle is detected within bound N); dies-with-parent lease safety; no orphan without an owner |
+| herdr-core attach, DATA/CREDIT flow control, reconnect-from-cursor | WS-1 | TLA+ | no byte loss or duplication across reconnect; bounded buffers; credit never negative; resume converges |
+| Event stream fan-out to every surface | WS-2/WS-3 | TLA+ | every surface observes the same order (linearizability of the per-computer stream); a cursor gap is detected, never silently skipped |
+| Optimistic UI reconciliation | WS-3/WS-5 | Quint, plus fast-check model tests | a user edit is never dropped; a conflict always surfaces; convergence after reconnect |
+| Billing lifecycle (free → asleep → wake → paid → cancel), credit ledger, referral | WS-15/WS-16 | TLA+ | no double charge; credit never negative beyond the hold; one referral grant per friend; sleep never deletes data |
+| Matrix Store publish scrub pipeline | WS-8 | TLA+, plus property tests | no listing is published while any finding is unresolved; review gates cannot be skipped |
+| Auth/scope matrix (tokens, apps, views, org roles) | WS-2/WS-11 | Alloy | no scope escalation; app/view never gets memory.write; admin tokens cannot mint tokens; org guest bounds |
+| Messaging storage rule (Slack/WhatsApp/Telegram) | WS-13 | Alloy, plus a property test over the ingest path | only messages addressed to Matrix are persisted (the "zero non-mention rows" invariant) |
+
+Also, everywhere:
+- fast-check property tests for every reducer, parser and Zod schema round-trip.
+- Exhaustive discriminated unions with a `never` check.
+- Type-level state machines (no impossible states).
+- An invariant check behind the debug flag in the dev build. This is the runtime counterpart of the models: it asserts the model's invariants on live state and reports violations to PostHog.
