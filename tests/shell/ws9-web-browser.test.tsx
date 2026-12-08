@@ -78,6 +78,18 @@ describe("WS-9 C1 Browser app on the web", () => {
     await waitFor(() => expect(document.querySelector("[data-browser-app='web']")).toBeTruthy());
   });
 
+  it("watches the computer's agent tabs on Web Desktop and Web Canvas (C4)", async () => {
+    serveFlags("all");
+    renderDesktop();
+    await waitFor(() => expect(document.querySelector("[data-remote-browser='browser']")).toBeTruthy());
+    await waitFor(() => expect(requested).toContain("/api/ws9/browser/agent-tabs"));
+    cleanup();
+    requested.length = 0;
+    useDesktopMode.setState({ mode: "canvas" });
+    render(<CanvasWindow win={browserWindow} />);
+    await waitFor(() => expect(requested).toContain("/api/ws9/browser/agent-tabs"));
+  });
+
   it("keeps today's streamed view when the flag is off", async () => {
     serveFlags("studio_v2");
     renderDesktop();
