@@ -220,6 +220,34 @@ describe("WS-9 B5 conditional trash (delete-if-unchanged)", () => {
     expect(readdirSync(homePath).sort()).toEqual(["a.txt", "dir"]);
   });
 
+  // Detects: a conditional trash that committed but whose answer was lost, leaving a trashed file with no receipt to undo it.
+  it("answers a repeat with the same key with the committed receipt, without trashing anything again", async () => {
+    const key = "0b0e6f0e-6a55-4c1c-9d57-0c9f4a8f1a11";
+    const body = { path: "a.txt", expect: { size: 4, sha256: sha256("aaaa") }, key };
+    const first = await post("/api/files/delete-if-unchanged", body);
+    expect(first.status).toBe(200);
+    const receipt = await first.json() as { trashPath: string; entryId: string };
+    // The file is gone now; without the key this would be a 404.
+    const again = await post("/api/files/delete-if-unchanged", body);
+    expect(again.status).toBe(200);
+    expect(await again.json()).toMatchObject({ trashPath: receipt.trashPath, entryId: receipt.entryId });
+    expect(await (await post("/api/files/delete-if-unchanged", { ...body, recoverOnly: true })).json()).toMatchObject({ trashPath: receipt.trashPath });
+    expect((await (await app.request("/api/files/trash")).json() as { entries: unknown[] }).entries).toHaveLength(1);
+    // The key belongs to that request: another path with it is refused, and a new file at the path is not trashed by a repeat.
+    writeFileSync(join(homePath, "b.txt"), "aaaa");
+    expect((await post("/api/files/delete-if-unchanged", { ...body, path: "b.txt" })).status).toBe(409);
+    writeFileSync(join(homePath, "a.txt"), "aaaa");
+    expect((await post("/api/files/delete-if-unchanged", body)).status).toBe(200);
+    expect(readdirSync(homePath).filter((name) => !name.startsWith(".")).sort()).toEqual(["a.txt", "b.txt"]);
+  });
+
+  it("a recover-only repeat trashes nothing when the first request never committed", async () => {
+    const body = { path: "a.txt", expect: { size: 4, sha256: sha256("aaaa") }, key: "7a1f1c56-1d0b-4d0e-8a43-3d7f5d0f2b22", recoverOnly: true };
+    expect((await post("/api/files/delete-if-unchanged", body)).status).toBe(404);
+    expect(readFileSync(join(homePath, "a.txt"), "utf8")).toBe("aaaa");
+    expect((await post("/api/files/delete-if-unchanged", { ...body, key: "not-a-key" })).status).toBe(400);
+  });
+
   // Detects: the transfer kill switch stopping the UI while a move's removal step still runs.
   it("answers 503 and trashes nothing while relay transfers are switched off", async () => {
     let enabled = false;

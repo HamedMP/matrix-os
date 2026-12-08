@@ -133,6 +133,16 @@ async function revisionOf(data: Blob): Promise<FileRevision | null> {
 
 type SourceReceipt = { path: string; receipt: FilesTrashReceipt };
 
+/** A UUID for one conditional trash. `randomUUID` needs a secure context; hashing already required Web Crypto. */
+function requestKey(): string {
+  if (typeof globalThis.crypto.randomUUID === "function") return globalThis.crypto.randomUUID();
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 /**
  * The removal half of a move: trashes each copied file on its own, and only
  * through the source computer's conditional trash, which removes the file if
@@ -144,15 +154,28 @@ async function removeCopied(source: FilesComputer, files: PlannedFile[], copied:
   const receipts: SourceReceipt[] = [];
   for (const file of files) {
     if (signal.aborted) return { receipts, kept: files.length - receipts.length, cancelled: true };
+    const revision = copied.get(file.from);
+    const trash = mutate.trashIfUnchanged;
+    if (!revision || !trash) continue;
+    // One key per file: a repeat with it gets the receipt of a trash that already happened.
+    const key = requestKey();
     try {
-      const revision = copied.get(file.from);
-      const outcome = revision && mutate.trashIfUnchanged ? await mutate.trashIfUnchanged(file.from, revision, signal) : "changed";
+      let outcome: FilesTrashReceipt | "changed";
+      try {
+        outcome = await trash(file.from, revision, signal, { key });
+      } catch (error: unknown) {
+        // The computer may have trashed the file and only the answer was lost. Ask once more with
+        // the same key. After a cancel the repeat only asks for the receipt: it must not trash.
+        const lostAnswer = signal.aborted || (error instanceof FilesProviderError && error.code === "offline");
+        if (!lostAnswer) throw error;
+        outcome = await trash(file.from, revision, undefined, { key, recoverOnly: signal.aborted });
+      }
       if (outcome !== "changed") receipts.push({ path: file.from, receipt: outcome });
     } catch (error: unknown) {
-      if (signal.aborted) return { receipts, kept: files.length - receipts.length, cancelled: true };
-      if (!(error instanceof FilesProviderError)) throw error;
-      console.warn("[files] A moved file stayed on its source:", error.code);
+      if (!signal.aborted && !(error instanceof FilesProviderError)) throw error;
+      console.warn("[files] A moved file stayed on its source:", error instanceof FilesProviderError ? error.code : "cancelled");
     }
+    if (signal.aborted) return { receipts, kept: files.length - receipts.length, cancelled: true };
   }
   return { receipts, kept: files.length - receipts.length, cancelled: false };
 }
