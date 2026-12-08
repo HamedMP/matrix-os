@@ -164,7 +164,7 @@ export async function pollForToken(
 
     if (res.status === 400 && await isAccessDenied(res)) {
       // The owner pressed Deny on the approval page (spec 2792 LC-2).
-      throw cliError("login_failed", "Sign-in denied.");
+      throw cliError("login_denied", "Sign-in denied.");
     }
 
     if (res.status === 410) {
