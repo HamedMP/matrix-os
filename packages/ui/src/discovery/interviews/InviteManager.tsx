@@ -134,7 +134,7 @@ function EmailInvitesCard({ interview, teams, invitedCount, busy, onSend }: {
       <h3>Email invites {invitedCount !== null ? <span className="mdisc-muted">{invitedCount} {invitedCount === 1 ? "person" : "people"}</span> : null}</h3>
       {!published ? <p className="mdisc-muted">Publish the interview to invite people.</p> : null}
       <label className="mdisc-field"><span>Email addresses</span>
-        <textarea rows={2} value={emails} disabled={!published} placeholder="jonas.berg@acme.example, maya.lind@acme.example" onChange={(e) => setEmails(e.target.value)} />
+        <textarea rows={2} value={emails} disabled={!published || busy} placeholder="jonas.berg@acme.example, maya.lind@acme.example" onChange={(e) => setEmails(e.target.value)} />
       </label>
       {parsed.invalid.length ? <p className="mdisc-error">Check {parsed.invalid.slice(0, 3).join(", ")}{parsed.invalid.length > 3 ? ` and ${parsed.invalid.length - 3} more` : ""}.</p> : null}
       <div className="mdisc-two">

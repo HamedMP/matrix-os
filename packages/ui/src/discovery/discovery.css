@@ -177,3 +177,4 @@
   .mdisc-invitations li > .mdisc-muted { display: none; }
 }
 .mdisc-grow { flex: 1; min-width: 0; }
+.mdisc-fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
