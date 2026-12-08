@@ -125,7 +125,8 @@ describe.skipIf(process.platform !== "linux")("gateway store install (first-part
       const result = await readJob(completed.id);
       expect(result.status).toBe(200);
       expect(await result.json()).toEqual(completed);
-      expect(await (await readJob(interrupted.id)).json()).toMatchObject({ state: "failed", errorCode: "stalled" });
+      // ENG-764 P1-6: the interrupted install keeps its id and is run again from its saved inputs.
+      expect(await waitForTerminal(restarted.app, interrupted.id)).toMatchObject({ state: "installed", launchPath: "apps/notes", errorCode: null });
     } finally { blocked.resolve(); await first.runtime.close(); await restarted.runtime.close(); }
   });
 
@@ -155,7 +156,8 @@ describe.skipIf(process.platform !== "linux")("gateway store install (first-part
       }));
       const restarted = buildRuntime();
       try {
-        expect(await waitForTerminal(restarted.app, active.id)).toMatchObject({ state: "failed", errorCode: "stalled" });
+        // ENG-764 P1-6: the install that was running at shutdown is resumed as well.
+        expect(await waitForTerminal(restarted.app, active.id)).toMatchObject({ state: "installed", launchPath: "apps/notes" });
         expect(await waitForTerminal(restarted.app, job.id)).toMatchObject({ state: "installed", limitedBy: ["gmail"] });
         const policy = JSON.parse(await readFile(join(homePath, "system/app-capabilities.json"), "utf8"));
         expect(policy.apps.folio).toEqual({ services: {} });
@@ -218,7 +220,8 @@ describe.skipIf(process.platform !== "linux")("gateway store install (first-part
       await new Promise(resolve => setTimeout(resolve, 20));
       expect(closed).not.toHaveBeenCalled();
       await vi.waitFor(() => expect(closed).toHaveBeenCalledOnce());
-      expect(await waitForTerminal(app, job.id)).toMatchObject({ state: "failed", errorCode: "stalled" });
+      // ENG-764 P1-6: not failed. It is back in the queue, for the next start to run.
+      expect(await (await app.request(`/api/store/installs/${job.id}`)).json()).toMatchObject({ state: "planned", stepsDone: 0, errorCode: null });
     } finally { blocked.resolve(); await closing; }
     expect(await readdir(homePath)).not.toContain("apps");
   });

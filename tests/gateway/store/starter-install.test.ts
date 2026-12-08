@@ -11,7 +11,9 @@ import { createAppDb, type AppDb } from "../../../packages/gateway/src/app-db.js
 import { createAppRegistry } from "../../../packages/gateway/src/app-db-registry.js";
 import { createAppGalleryService, type AppGalleryService } from "../../../packages/gateway/src/app-gallery/service.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
-import type { StoreInstallJobTiming } from "../../../packages/gateway/src/store/install-jobs.js";
+import { createStoreInstallJobs, type StoreInstallJobs, type StoreInstallJobTiming } from "../../../packages/gateway/src/store/install-jobs.js";
+import { createStoreInstallPlans } from "../../../packages/gateway/src/store/install-plan.js";
+import { firstPartyListingFromGalleryApp } from "../../../packages/contracts/src/store/index.js";
 import { ownerDatabaseHasStoreNamespace, type StoreNamespaceLookup } from "../../../packages/gateway/src/store/community-installer.js";
 import { registerStoreRoutes } from "../../../packages/gateway/src/store/routes.js";
 
@@ -37,14 +39,15 @@ afterEach(async () => {
 });
 
 type AppTables = { register(app: { slug: string; name: string; tables: Record<string, never> }, beforeCommit?: () => Promise<void>): Promise<void> };
-type BuildOptions = { gallery?: AppGalleryService; appRegistry?: AppTables | null; namespaceExists?: StoreNamespaceLookup; installJobTiming?: StoreInstallJobTiming };
+type BuildOptions = { gallery?: AppGalleryService; appRegistry?: AppTables | null; namespaceExists?: StoreNamespaceLookup; installJobTiming?: StoreInstallJobTiming; flags?: string };
 
 const realGallery = () => createAppGalleryService({ homePath, catalogPath, templatePath });
 function buildRuntime(options: BuildOptions = {}) {
   const app = new Hono();
   app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
   const runtime = registerStoreRoutes(app, {
-    installJobTiming: options.installJobTiming, homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: "all" } as NodeJS.ProcessEnv, platform: null,
+    // A runtime these tests leave hanging is closed in afterEach: do not wait five seconds for it.
+    installJobTiming: { shutdownMs: 50, ...options.installJobTiming }, homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: options.flags ?? "all" } as NodeJS.ProcessEnv, platform: null,
     gallery: options.gallery ?? realGallery(), namespaceExists: options.namespaceExists,
     appRegistry: options.appRegistry === undefined ? { register: async () => undefined } : options.appRegistry as never,
     computer: { name: "Maya's Matrix", version: "2026.12.1" },
@@ -185,5 +188,159 @@ describe.skipIf(process.platform !== "linux")("a Made by Matrix copy that stoppe
     expect(await installStarter(app, "folio")).toMatchObject({ state: "failed", errorCode: "conflict" });
     expect(await readFile(join(homePath, "apps/folio/draft.txt"), "utf8")).toBe("mine");
     expect((await trashList(homePath)).entries).toEqual([]);
+  });
+});
+
+describe.skipIf(process.platform !== "linux")("an install job tells the truth about what is on the computer (ENG-764 P1-6)", () => {
+  const readJob = async (app: Hono, id: string) => StoreInstallJobSchema.parse(await (await app.request(`/api/store/installs/${id}`)).json());
+  async function waitForState(app: Hono, id: string, state: StoreInstallJob["state"]): Promise<StoreInstallJob> {
+    for (let i = 0; i < 300; i += 1) {
+      const job = await readJob(app, id);
+      if (job.state === state) return job;
+      await new Promise(r => setTimeout(r, 10));
+    }
+    throw new Error(`install never reached ${state}: ${JSON.stringify(await readJob(app, id))}`);
+  }
+  const savedJob = async (id: string) => (JSON.parse(await readFile(join(homePath, "data/store-staging/jobs/state.json"), "utf8")) as { job: StoreInstallJob }[]).find(entry => entry.job.id === id)?.job;
+
+  it("a watchdog that fires while the copy is finishing does not leave a published app reported as failed", async () => {
+    const real = realGallery();
+    const published = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    // The copy publishes the app, then takes longer than the deadline to return.
+    const slow: AppGalleryService = { list: () => real.list(), install: async id => { const result = await real.install(id); published.resolve(); await release.promise; return result; } };
+    const { app } = buildRuntime({ gallery: slow, installJobTiming: { deadlineMs: 150 } });
+    const { id } = await startJob(app, "folio");
+    await published.promise;
+    try {
+      // The deadline passes with the app already visible.
+      expect(await waitForState(app, id, "failed")).toMatchObject({ errorCode: "stalled" });
+      expect(JSON.parse(await readFile(join(homePath, "apps/folio/matrix.json"), "utf8")).slug).toBe("folio");
+    } finally { release.resolve(); }
+    expect(await waitForState(app, id, "installed")).toMatchObject({ launchPath: "apps/folio", errorCode: null, failedStep: null, stepsDone: 4 });
+    expect(await savedJob(id)).toMatchObject({ state: "installed", launchPath: "apps/folio" });
+    // The grant the dialog listed is still in place for the app that is there.
+    expect(await policyApps()).toEqual(["folio"]);
+  });
+
+  it("a stalled install that never published stays failed", async () => {
+    const blocked = Promise.withResolvers<void>();
+    const { app } = buildRuntime({ installJobTiming: { deadlineMs: 150 }, appRegistry: { register: () => blocked.promise } });
+    const { id } = await startJob(app, "folio");
+    expect(await waitForState(app, id, "failed")).toMatchObject({ errorCode: "stalled" });
+    blocked.resolve();
+    await new Promise(r => setTimeout(r, 100));
+    expect(await readJob(app, id)).toMatchObject({ state: "failed", errorCode: "stalled", launchPath: null });
+    expect(await readdir(homePath)).not.toContain("apps");
+  });
+
+  describe("the result is saved before the install is reported", () => {
+    const stored = () => {
+      const plans = createStoreInstallPlans({ computer: { name: "Maya's Matrix", version: "2026.12.1" } });
+      const plan = plans.create({ ...firstPartyListingFromGalleryApp(folio as never, "2026-12-01T00:00:00.000Z"), installed: false });
+      return plans.take(plan.planId, plan.planRevision);
+    };
+    const settled = async (jobs: StoreInstallJobs, id: string) => {
+      for (let i = 0; i < 300; i += 1) {
+        const job = jobs.get(id)!;
+        if (job.state === "installed" || job.state === "failed") return job;
+        await new Promise(r => setTimeout(r, 10));
+      }
+      throw new Error("install never finished");
+    };
+
+    it("the report sees an installed job, on disk too", async () => {
+      const seen: (StoreInstallJob | undefined)[] = [];
+      const jobs = createStoreInstallJobs({ gallery: realGallery(), homePath, tables: { register: async () => undefined }, onInstalled: async job => { seen.push(job, await savedJob(job.id)); } });
+      closers.push(() => jobs.close());
+      const { id } = await jobs.start(stored(), []);
+      expect(await settled(jobs, id)).toMatchObject({ state: "installed", launchPath: "apps/folio" });
+      expect(seen).toHaveLength(2);
+      expect(seen[0]).toMatchObject({ id, state: "installed", launchPath: "apps/folio" });
+      expect(seen[1]).toMatchObject({ id, state: "installed", launchPath: "apps/folio" });
+    });
+
+    it("a report that fails, or outlasts the deadline, does not turn an installed app into a failed job", async () => {
+      // The deadline leaves room for the copy on a busy machine; the slow report outlasts it.
+      for (const report of [async () => { throw new Error("platform unreachable"); }, () => new Promise<void>(resolve => setTimeout(resolve, 1300))]) {
+        await rm(join(homePath, "apps"), { recursive: true, force: true });
+        await rm(join(homePath, "data"), { recursive: true, force: true });
+        const jobs = createStoreInstallJobs({ gallery: realGallery(), homePath, tables: { register: async () => undefined }, timing: { deadlineMs: 1000, noProgressMs: 1000 }, onInstalled: report });
+        closers.push(() => jobs.close());
+        const { id } = await jobs.start(stored(), []);
+        expect(await settled(jobs, id)).toMatchObject({ state: "installed", launchPath: "apps/folio", errorCode: null });
+        await new Promise(r => setTimeout(r, 1500));
+        expect(jobs.get(id)).toMatchObject({ state: "installed", launchPath: "apps/folio", errorCode: null });
+        expect(await savedJob(id)).toMatchObject({ state: "installed" });
+      }
+    });
+  });
+
+  describe("an install that was running when the gateway stopped is finished at the next start", () => {
+    it.each([
+      ["while its tables were being created", "tables"],
+      ["while the app was being copied in", "publishing"],
+    ] as const)("after the gateway stopped abruptly %s", async (_when, stage) => {
+      const never = new Promise<never>(() => undefined);
+      const reached = Promise.withResolvers<void>();
+      const real = realGallery();
+      const stopped = buildRuntime({
+        appRegistry: { register: async () => { if (stage === "tables") { reached.resolve(); await never; } } },
+        gallery: { list: () => real.list(), install: async () => { reached.resolve(); return never; } },
+      });
+      const { id } = await startJob(stopped.app, "folio");
+      await reached.promise;
+      expect(await waitForState(stopped.app, id, stage)).toMatchObject({ errorCode: null });
+      if (stage === "publishing") expect(await policyApps()).toEqual(["folio"]);
+      // A new process over the same home: nothing in memory, the saved jobs and checkpoints only.
+      const restarted = buildRuntime();
+      expect(await waitForState(restarted.app, id, "installed")).toMatchObject({ launchPath: "apps/folio", errorCode: null, stepsDone: 4 });
+      expect(JSON.parse(await readFile(join(homePath, "apps/folio/matrix.json"), "utf8")).slug).toBe("folio");
+      expect(JSON.parse(await readFile(join(homePath, "system/app-capabilities.json"), "utf8")).apps.folio).toEqual({ services: { gmail: ["list_messages"] } });
+      expect(await readdir(join(homePath, "data/store-staging/checkpoints"))).toEqual([]);
+    });
+
+    it("after a shutdown that could not wait for it", async () => {
+      const never = new Promise<never>(() => undefined);
+      const reached = Promise.withResolvers<void>();
+      const stopping = buildRuntime({ installJobTiming: { shutdownMs: 50 }, appRegistry: { register: async () => { reached.resolve(); await never; } } });
+      const { id } = await startJob(stopping.app, "notes");
+      await reached.promise;
+      await stopping.runtime.close();
+      // Not failed: it is back in the queue for the next start.
+      expect(await savedJob(id)).toMatchObject({ state: "planned", errorCode: null, stepsDone: 0 });
+      const restarted = buildRuntime();
+      expect(await waitForState(restarted.app, id, "installed")).toMatchObject({ launchPath: "apps/notes" });
+    });
+
+    it("an install that keeps being interrupted is given up after two resumes", async () => {
+      const never = new Promise<never>(() => undefined);
+      const hanging = () => {
+        const reached = Promise.withResolvers<void>();
+        return { reached: reached.promise, runtime: buildRuntime({ appRegistry: { register: async () => { reached.resolve(); await never; } } }) };
+      };
+      const first = hanging();
+      const { id } = await startJob(first.runtime.app, "notes");
+      await first.reached;
+      for (let resume = 1; resume <= 2; resume += 1) {
+        const next = hanging();
+        await next.reached;
+        expect(await readJob(next.runtime.app, id)).toMatchObject({ state: "tables", errorCode: null });
+      }
+      const last = buildRuntime();
+      expect(await waitForState(last.app, id, "failed")).toMatchObject({ errorCode: "stalled", launchPath: null });
+      expect(await readdir(homePath)).not.toContain("apps");
+    });
+
+    it("with installs paused, an interrupted install is not resumed", async () => {
+      const never = new Promise<never>(() => undefined);
+      const reached = Promise.withResolvers<void>();
+      const stopped = buildRuntime({ appRegistry: { register: async () => { reached.resolve(); await never; } } });
+      const { id } = await startJob(stopped.app, "notes");
+      await reached.promise;
+      const paused = buildRuntime({ flags: "all,-matrix_store_install" });
+      expect(await waitForState(paused.app, id, "failed")).toMatchObject({ errorCode: "stalled" });
+      expect(await readdir(homePath)).not.toContain("apps");
+    });
   });
 });
