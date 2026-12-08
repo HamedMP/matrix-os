@@ -93,6 +93,21 @@ describe("OfficeHomeRepository", () => {
     expect((await repo.page(OWNER, "docs", "pinned", { limit: 10 })).records.map((r) => r.id)).toEqual([row.id]);
   });
 
+  // Fault: imported microsecond timestamps make the next page skip rows.
+  it("pages through imported rows that share a sub-millisecond timestamp", async () => {
+    const entries = Array.from({ length: 5 }, (_, i) => ({ path: `docs/same-${i}.docx`, openedAt: "2026-12-01T00:00:00.123456Z" }));
+    await repo.import(OWNER, "docs", entries);
+    const first = await repo.page(OWNER, "docs", "recent", { limit: 2 });
+    const seen = first.records.map((r) => r.path);
+    let after = first.last;
+    while (after) {
+      const next = await repo.page(OWNER, "docs", "recent", { limit: 2, after });
+      seen.push(...next.records.map((r) => r.path));
+      after = next.last;
+    }
+    expect(seen.sort()).toEqual(entries.map((e) => e.path).sort());
+  });
+
   // Fault: at the cap, eviction deletes a removed row inside its Undo window.
   it("keeps a removed row restorable at the 500-row cap", async () => {
     const entries = Array.from({ length: 500 }, (_, i) => ({ path: `docs/c-${String(i).padStart(3, "0")}.docx`, openedAt: new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString() }));

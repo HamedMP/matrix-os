@@ -198,7 +198,10 @@ export class OfficeHomeRepository {
       const source = entry.source ?? "matrix_home";
       return {
         owner_id: ownerId, id: randomUUID(), app, path: entry.path, name: posix.basename(entry.path).slice(0, 255),
-        source, source_label: OFFICE_SOURCE_LABELS[source], last_opened_at: entry.openedAt, created_at: now, updated_at: now,
+        source, source_label: OFFICE_SOURCE_LABELS[source],
+        // Stored at millisecond precision like every other write, so keyset cursors (built from
+        // JavaScript dates) never skip rows that share a sub-millisecond timestamp.
+        last_opened_at: new Date(entry.openedAt), created_at: now, updated_at: now,
       };
     });
     return this.db.transaction().execute(async (trx) => {
