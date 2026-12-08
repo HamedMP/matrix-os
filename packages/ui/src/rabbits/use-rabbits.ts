@@ -24,6 +24,8 @@ export interface RabbitSlice {
 export const RABBIT_FANOUT_CONCURRENCY = 6;
 export const RABBIT_MAX_COMPUTERS = 10;
 export const RABBIT_REFRESH_MS = 15_000;
+/** Pages followed per computer per refresh (100 rabbits each). */
+export const RABBIT_MAX_PAGES = 10;
 
 /**
  * Fetches each computer's gallery with bounded concurrency. One computer
@@ -43,8 +45,14 @@ export async function fetchRabbitSlices(
       const computer = targets[index]!;
       let slice: RabbitSlice;
       try {
-        const page = await computer.client.list({ limit: 100 }, options.signal);
-        slice = { computerId: computer.id, label: computer.label, state: "ready", rabbits: page.rabbits, asOf: page.asOf, stale: false };
+        let page = await computer.client.list({ limit: 100 }, options.signal);
+        const rabbits = [...page.rabbits];
+        // Follow the cursor so every rabbit appears, bounded per refresh.
+        for (let pages = 1; page.nextCursor && pages < RABBIT_MAX_PAGES; pages += 1) {
+          page = await computer.client.list({ limit: 100, cursor: page.nextCursor }, options.signal);
+          rabbits.push(...page.rabbits);
+        }
+        slice = { computerId: computer.id, label: computer.label, state: "ready", rabbits, asOf: page.asOf, stale: false };
       } catch (error: unknown) {
         if (options.signal?.aborted) throw error;
         const code = error instanceof RabbitsClientError ? error.code : "unavailable";
@@ -77,6 +85,10 @@ export function useRabbits(computers: readonly RabbitComputerSource[]) {
 
   useEffect(() => {
     const controller = new AbortController();
+    // Forget computers the host no longer lists, so their rabbits leave and the cache stays capped.
+    const current = new Set(computers.slice(0, RABBIT_MAX_COMPUTERS).map((computer) => computer.id));
+    for (const id of [...latest.current.keys()]) if (!current.has(id)) latest.current.delete(id);
+    setSlices((slices) => slices.every((slice) => current.has(slice.computerId)) ? slices : slices.filter((slice) => current.has(slice.computerId)));
     fetchRabbitSlices(computers, latest.current, {
       signal: controller.signal,
       onSlice: (slice) => {

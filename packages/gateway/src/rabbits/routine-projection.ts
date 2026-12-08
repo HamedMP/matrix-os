@@ -1,6 +1,6 @@
 import { sql, type Kysely } from "kysely";
 import { BotRoutineScheduleSchema } from "@matrix-os/contracts/bots";
-import { cronFiresOn, localDate, type RabbitRoutineBlock } from "@matrix-os/contracts/rabbits";
+import { cronFiresOn, localDateIn, type RabbitRoutineBlock, type RabbitRoutineSummary } from "@matrix-os/contracts/rabbits";
 
 interface RoutineRow { routine_id: string; bot_id: string; proposal: unknown; status: string; next_fire_at: Date | string | null }
 
@@ -18,12 +18,15 @@ function shiftDate(date: string, days: number): string {
  * fires on `date` in the viewer's time zone. Cron runs in the routine's own
  * zone; blocks are kept when their viewer-local date is `date`.
  */
-export async function projectRoutineDay(db: Kysely<unknown>, input: { ownerId: string; rabbitIds: ReadonlySet<string>; date: string; tz: string }): Promise<RabbitRoutineBlock[]> {
-  if (input.rabbitIds.size === 0) return [];
+export async function projectRoutineDay(db: Kysely<unknown>, input: { ownerId: string; rabbitIds: ReadonlySet<string>; date: string; tz: string }):
+  Promise<{ blocks: RabbitRoutineBlock[]; frequent: RabbitRoutineSummary[] }> {
+  if (input.rabbitIds.size === 0) return { blocks: [], frequent: [] };
   const ids = sql.join([...input.rabbitIds].map((id) => sql`${id}`));
   const rows = await sql<RoutineRow>`SELECT routine_id, bot_id, proposal, status, next_fire_at FROM bot_routines
-    WHERE owner_id = ${input.ownerId} AND bot_id IN (${ids}) ORDER BY routine_id LIMIT ${MAX_ROUTINES}`.execute(db);
+    WHERE owner_id = ${input.ownerId} AND bot_id IN (${ids}) AND status <> 'archived' ORDER BY routine_id LIMIT ${MAX_ROUTINES}`.execute(db);
   const blocks: RabbitRoutineBlock[] = [];
+  const frequent: RabbitRoutineSummary[] = [];
+  const dayOf = localDateIn(input.tz);
   for (const row of rows.rows) {
     const proposal = row.proposal && typeof row.proposal === "object" ? row.proposal as { name?: unknown; schedule?: unknown } : {};
     const schedule = BotRoutineScheduleSchema.safeParse(proposal.schedule);
@@ -35,14 +38,20 @@ export async function projectRoutineDay(db: Kysely<unknown>, input: { ownerId: s
       const cron = schedule.data;
       fires = [-1, 0, 1].flatMap((offset) => cronFiresOn(cron.expr, shiftDate(input.date, offset), cron.tz));
     } else if (row.next_fire_at) {
+      // Step from the first fire at or after the window start (anchor may sit before or after the day).
       const every = schedule.data.everyMs;
       const anchor = new Date(row.next_fire_at).getTime();
-      const dayStart = Date.parse(`${input.date}T00:00:00.000Z`) - 14 * 3_600_000;
-      let t = anchor - Math.ceil((anchor - dayStart) / every) * every;
-      for (let count = 0; t < dayStart + 52 * 3_600_000 && count < 2 * MAX_BLOCKS_PER_ROUTINE; t += every, count += 1) fires.push(new Date(t));
+      const windowStart = Date.parse(`${input.date}T00:00:00.000Z`) - 14 * 3_600_000;
+      const windowEnd = windowStart + 52 * 3_600_000;
+      for (let t = anchor + Math.ceil((windowStart - anchor) / every) * every; t < windowEnd; t += every) fires.push(new Date(t));
     }
-    const today = fires.filter((at) => localDate(at, input.tz) === input.date).slice(0, MAX_BLOCKS_PER_ROUTINE);
-    for (const at of today) blocks.push({ rabbitId: row.bot_id, routineId: row.routine_id, name: proposal.name.slice(0, 120), at: at.toISOString(), active });
+    const today = fires.filter((at) => dayOf(at) === input.date);
+    const name = proposal.name.slice(0, 120);
+    if (today.length > MAX_BLOCKS_PER_ROUTINE) {
+      frequent.push({ rabbitId: row.bot_id, routineId: row.routine_id, name, fires: today.length, active });
+      continue;
+    }
+    for (const at of today) blocks.push({ rabbitId: row.bot_id, routineId: row.routine_id, name, at: at.toISOString(), active });
   }
-  return blocks.sort((a, b) => a.at.localeCompare(b.at));
+  return { blocks: blocks.sort((a, b) => a.at.localeCompare(b.at)), frequent };
 }

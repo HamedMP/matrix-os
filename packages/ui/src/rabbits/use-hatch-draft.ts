@@ -24,24 +24,56 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
   const [createRequestId] = useState(() => `req_${randomUUID()}`);
   const [hatchRequestId] = useState(() => `req_${randomUUID()}`);
 
+  // Bumped by Start over: discards the resumed draft and starts a fresh one.
+  const [attempt, setAttempt] = useState(0);
+  const [resumed, setResumed] = useState(false);
+
   useEffect(() => {
     let cancelled = false;
-    client.drafts.create(templateId ? { clientRequestId: createRequestId, source: "template", templateId } : { clientRequestId: createRequestId, source: "blank" }).then(
-      (created) => {
-        if (cancelled) return;
-        latest.current = created;
-        setDraft(created);
-        // A template (or a resumed draft) starts with the server's content; local edits made meanwhile win.
-        setPayload((current) => ({ ...created.payload, ...current }));
-      },
-      (failure: unknown) => {
-        const message = failure instanceof RabbitsClientError && failure.code === "capacity"
-          ? "You have 10 unfinished rabbits. Resume or discard one first." : "Hatch couldn't start. Try again.";
-        if (!cancelled) setError(message);
-      },
-    );
+    const adopt = (created: HatchDraft, wasResumed: boolean) => {
+      if (cancelled) return;
+      latest.current = created;
+      setDraft(created);
+      setResumed(wasResumed);
+      // A template (or a resumed draft) starts with the server's content; local edits made meanwhile win.
+      setPayload((current) => ({ ...created.payload, ...current }));
+    };
+    const create = () => client.drafts.create(templateId
+      ? { clientRequestId: `${createRequestId}_${attempt}`, source: "template", templateId }
+      : { clientRequestId: `${createRequestId}_${attempt}`, source: "blank" });
+    // Without a template, pick up the newest unfinished draft instead of using up another slot.
+    const start = templateId || attempt > 0
+      ? create().then((created) => adopt(created, false))
+      : client.drafts.list().then((drafts) => {
+        const unfinished = drafts.find((entry) => entry.hatchedRabbitId === null);
+        return unfinished ? adopt(unfinished, true) : create().then((created) => adopt(created, false));
+      });
+    start.catch((failure: unknown) => {
+      const message = failure instanceof RabbitsClientError && failure.code === "capacity"
+        ? "You have 10 unfinished rabbits. Start over to clear the oldest." : "Hatch couldn't start. Try again.";
+      if (!cancelled) setError(message);
+    });
     return () => { cancelled = true; };
-  }, [client, templateId, createRequestId]);
+  }, [client, templateId, createRequestId, attempt]);
+
+  /** Discards the current draft (or, at the cap, the oldest unfinished one) and starts fresh. */
+  const startOver = useCallback(async () => {
+    try {
+      const target = latest.current ?? (await client.drafts.list()).at(-1) ?? null;
+      if (target) await client.drafts.discard(target.draftId);
+    } catch (failure: unknown) {
+      console.warn("[rabbits] draft discard failed", failure instanceof RabbitsClientError ? failure.code : "UnknownError");
+      setError("That draft couldn't be cleared. Try again.");
+      return;
+    }
+    latest.current = null;
+    dirty.current = {};
+    setDraft(null);
+    setPayload({});
+    setStep("purpose");
+    setError(null);
+    setAttempt((value) => value + 1);
+  }, [client]);
 
   const saveNow = useCallback(async (nextStep?: HatchStep): Promise<HatchDraft | null> => {
     const current = latest.current;
@@ -78,23 +110,37 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
     return () => clearTimeout(timer);
   }, [draft, payloadKey, save]);
 
+  const hatchingRef = useRef(false);
   const update = useCallback((fields: HatchDraftPayload) => {
+    // Nothing changes while the hatch commit reads the draft.
+    if (hatchingRef.current) return;
     dirty.current = { ...dirty.current, ...fields };
     setPayload((current) => ({ ...current, ...fields }));
     setError(null);
   }, []);
 
   const go = useCallback((next: HatchStep) => {
+    if (hatchingRef.current) return;
     setStep(next);
     void save(next);
   }, [save]);
 
   const hatch = useCallback(async (): Promise<HatchCommitResponse | null> => {
+    if (hatchingRef.current) return null;
+    hatchingRef.current = true;
     setHatching(true);
-    try {
-      const saved = await save("hatch");
+    // The commit joins the save queue, so no save can move the revision under it.
+    const commit = (chain.current ?? Promise.resolve()).then(async () => {
+      const saved = await saveNow("hatch");
       if (!saved) return null;
-      return await client.drafts.hatch(saved.draftId, { baseRevision: saved.revision, clientRequestId: hatchRequestId });
+      return client.drafts.hatch(saved.draftId, { baseRevision: saved.revision, clientRequestId: hatchRequestId });
+    });
+    // Later saves wait for the commit to settle; its failure is reported by the catch below, not by the queue.
+    chain.current = commit.then(() => undefined, (failure: unknown) => {
+      console.debug("[rabbits] save queue continues after hatch failure", failure instanceof RabbitsClientError ? failure.code : "UnknownError");
+    });
+    try {
+      return await commit;
     } catch (failure: unknown) {
       console.warn("[rabbits] hatch failed", failure instanceof RabbitsClientError ? failure.code : "UnknownError");
       const code = failure instanceof RabbitsClientError ? failure.code : null;
@@ -104,9 +150,10 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
         : "Hatch didn't finish. Try again.");
       return null;
     } finally {
+      hatchingRef.current = false;
       setHatching(false);
     }
-  }, [client, save, hatchRequestId]);
+  }, [client, saveNow, hatchRequestId]);
 
-  return { ready: draft !== null, payload, step, error, hatching, update, go, hatch };
+  return { ready: draft !== null, payload, step, error, hatching, resumed, update, go, hatch, startOver };
 }

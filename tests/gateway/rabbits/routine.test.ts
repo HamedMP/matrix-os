@@ -33,4 +33,16 @@ describe("daily routine (FR-21, R.7)", () => {
     expect(other.blocks).toEqual([]);
     expect((await harness.request("/api/rabbits/routine?date=2026-12-08&tz=Not/AZone")).status).toBe(400);
   });
+
+  it("summarizes a once-a-minute routine instead of dropping fires, and hides archived routines", async () => {
+    harness = await createRabbitHarness();
+    const pixel = await harness.createAgent(OWNER, "Pixel", 1);
+    await insertChat(harness.db, "chat_routine0001", OWNER);
+    await sql`INSERT INTO bot_chat_bindings (owner_id, bot_id, chat_id, kind, created_at) VALUES (${OWNER}, ${pixel.id}, 'chat_routine0001', 'direct', now())`.execute(harness.db);
+    await routine(harness, pixel.id, "rt_bbbbbbbbbbbbbbbbbbbbbbb1", { kind: "interval", everyMs: 60_000 });
+    await routine(harness, pixel.id, "rt_bbbbbbbbbbbbbbbbbbbbbbb2", { kind: "cron", expr: "0 9 * * *", tz: "UTC" }, "archived");
+    const day = RabbitRoutineDayResponseSchema.parse(await (await harness.request("/api/rabbits/routine?date=2026-12-08&tz=UTC")).json());
+    expect(day.frequent).toEqual([expect.objectContaining({ routineId: "rt_bbbbbbbbbbbbbbbbbbbbbbb1", fires: 1440 })]);
+    expect(day.blocks).toEqual([]);
+  });
 });

@@ -20,7 +20,7 @@ function fakeClient() {
     list: vi.fn(async () => ({ rabbits: [], nextCursor: null, asOf: at })),
     templates: vi.fn(async () => [prReviewer]),
     warrens: { list: vi.fn(async () => []) },
-    drafts: { create, update: vi.fn(), hatch: vi.fn() },
+    drafts: { create, update: vi.fn(), hatch: vi.fn(), list: vi.fn(async () => []), discard: vi.fn() },
   } as unknown as RabbitsClient & { drafts: { create: typeof create } };
 }
 

@@ -42,8 +42,8 @@ export function registerRabbitActivityRoutes(routes: Hono, options: {
     const query = RabbitRoutineDayQuerySchema.safeParse(context.req.query());
     if (!query.success) throw new RabbitError("invalid_request");
     const live = await options.rabbits.reconcile(value.userId);
-    const blocks = await projectRoutineDay(options.db, { ownerId: value.userId, rabbitIds: new Set([...live.keys(), MATRIX_RABBIT_ID]), ...query.data });
-    return json(context, { date: query.data.date, tz: query.data.tz, blocks });
+    const day = await projectRoutineDay(options.db, { ownerId: value.userId, rabbitIds: new Set([...live.keys(), MATRIX_RABBIT_ID]), ...query.data });
+    return json(context, { date: query.data.date, tz: query.data.tz, ...day });
   });
 
   routes.get("/api/rabbits/:rabbitId/activity", async (context) => {

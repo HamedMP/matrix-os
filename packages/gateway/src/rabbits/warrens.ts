@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { sql, type Kysely, type Transaction } from "kysely";
 import {
-  WARREN_CAPS, WarrenCardSchema, WarrenMemberSchema, warrenContext,
+  WARREN_CAPS, WarrenCardSchema, WarrenMemberSchema,
   type Warren, type WarrenCard, type WarrenColumn, type WarrenMember, type WarrenSummary,
 } from "@matrix-os/contracts/rabbits";
 import { RabbitError } from "./errors.js";
@@ -76,10 +76,16 @@ export class RabbitWarrenService {
       SELECT kind, ref FROM rabbit_warren_members WHERE owner_id = ${ownerId} AND warren_id = ${warrenId} ORDER BY added_at`.execute(this.db);
     const dayStart = new Date(this.now());
     dayStart.setUTCHours(0, 0, 0, 0);
-    const cards = await sql<CardRow>`
+    // Open cards are capped on insert, so all of them fit; today's done cards get their own cap.
+    const open = await sql<CardRow>`
       SELECT card_id, title, col, rank, assignee_kind, assignee_ref, revision, updated_at, done_at FROM rabbit_warren_cards
-      WHERE owner_id = ${ownerId} AND warren_id = ${warrenId} AND (col <> 'done_today' OR done_at >= ${dayStart.toISOString()})
-      ORDER BY col, rank, card_id LIMIT ${WARREN_CAPS.openCards + 100}`.execute(this.db);
+      WHERE owner_id = ${ownerId} AND warren_id = ${warrenId} AND col <> 'done_today'
+      ORDER BY col, rank, card_id LIMIT ${WARREN_CAPS.openCards}`.execute(this.db);
+    const done = await sql<CardRow>`
+      SELECT card_id, title, col, rank, assignee_kind, assignee_ref, revision, updated_at, done_at FROM rabbit_warren_cards
+      WHERE owner_id = ${ownerId} AND warren_id = ${warrenId} AND col = 'done_today' AND done_at >= ${dayStart.toISOString()}
+      ORDER BY done_at DESC, card_id LIMIT ${WARREN_CAPS.doneTodayShown}`.execute(this.db);
+    const cards = { rows: [...open.rows, ...done.rows] };
     const memory = await sql<{ item_id: string; text: string; created_at: Date | string }>`
       SELECT item_id, text, created_at FROM rabbit_warren_memory WHERE owner_id = ${ownerId} AND warren_id = ${warrenId} ORDER BY created_at DESC LIMIT ${WARREN_CAPS.memory}`.execute(this.db);
     return {
@@ -122,10 +128,11 @@ export class RabbitWarrenService {
   async addCard(ownerId: string, warrenId: string, input: { title: string; column: WarrenColumn; assignee?: WarrenMember | null }): Promise<WarrenCard> {
     return this.db.transaction().execute(async (trx) => {
       await this.lockWarren(trx, ownerId, warrenId);
-      const open = await sql<{ count: string | number; top: number | null }>`
-        SELECT count(*) FILTER (WHERE col <> 'done_today') AS count, max(rank) FILTER (WHERE col = ${input.column}) AS top
+      const open = await sql<{ count: string | number; total: string | number; top: number | null }>`
+        SELECT count(*) FILTER (WHERE col <> 'done_today') AS count, count(*) AS total, max(rank) FILTER (WHERE col = ${input.column}) AS top
         FROM rabbit_warren_cards WHERE owner_id = ${ownerId} AND warren_id = ${warrenId}`.execute(trx);
-      if (Number(open.rows[0]?.count ?? 0) >= WARREN_CAPS.openCards) throw new RabbitError("capacity");
+      if (input.column !== "done_today" && Number(open.rows[0]?.count ?? 0) >= WARREN_CAPS.openCards) throw new RabbitError("capacity");
+      if (Number(open.rows[0]?.total ?? 0) >= WARREN_CAPS.totalCards) throw new RabbitError("capacity");
       const at = this.now().toISOString();
       const row = await sql<CardRow>`
         INSERT INTO rabbit_warren_cards (owner_id, warren_id, card_id, title, col, rank, assignee_kind, assignee_ref, created_at, updated_at, done_at)
@@ -139,6 +146,23 @@ export class RabbitWarrenService {
 
   /** Moves or renames a card in one statement, revision-checked on the card: no lost update between two movers. */
   async patchCard(ownerId: string, warrenId: string, cardId: string, input: { baseRevision: number; column?: WarrenColumn; rank?: number; title?: string }): Promise<WarrenCard> {
+    if (input.column && input.column !== "done_today") {
+      // Reopening a done card counts against the open-card cap, under the same warren lock as inserts.
+      return this.db.transaction().execute(async (trx) => {
+        await this.lockWarren(trx, ownerId, warrenId);
+        const current = await sql<{ col: string }>`SELECT col FROM rabbit_warren_cards WHERE owner_id = ${ownerId} AND warren_id = ${warrenId} AND card_id = ${cardId}`.execute(trx);
+        if (current.rows[0]?.col === "done_today") {
+          const count = await sql<{ count: string | number }>`SELECT count(*) AS count FROM rabbit_warren_cards WHERE owner_id = ${ownerId} AND warren_id = ${warrenId} AND col <> 'done_today'`.execute(trx);
+          if (Number(count.rows[0]?.count ?? 0) >= WARREN_CAPS.openCards) throw new RabbitError("capacity");
+        }
+        return this.updateCard(trx, ownerId, warrenId, cardId, input);
+      });
+    }
+    return this.updateCard(this.db, ownerId, warrenId, cardId, input);
+  }
+
+  private async updateCard(db: Kysely<unknown> | Transaction<unknown>, ownerId: string, warrenId: string, cardId: string,
+    input: { baseRevision: number; column?: WarrenColumn; rank?: number; title?: string }): Promise<WarrenCard> {
     const at = this.now().toISOString();
     const result = await sql<CardRow>`
       UPDATE rabbit_warren_cards SET
@@ -149,9 +173,9 @@ export class RabbitWarrenService {
         revision = revision + 1, updated_at = ${at}
       WHERE owner_id = ${ownerId} AND warren_id = ${warrenId} AND card_id = ${cardId} AND revision = ${input.baseRevision}
         AND EXISTS (SELECT 1 FROM rabbit_warrens w WHERE w.owner_id = ${ownerId} AND w.warren_id = ${warrenId} AND w.deleted_at IS NULL)
-      RETURNING card_id, title, col, rank, assignee_kind, assignee_ref, revision, updated_at, done_at`.execute(this.db);
+      RETURNING card_id, title, col, rank, assignee_kind, assignee_ref, revision, updated_at, done_at`.execute(db);
     if (result.rows[0]) return toCard(result.rows[0])!;
-    const exists = await sql`SELECT 1 FROM rabbit_warren_cards WHERE owner_id = ${ownerId} AND warren_id = ${warrenId} AND card_id = ${cardId}`.execute(this.db);
+    const exists = await sql`SELECT 1 FROM rabbit_warren_cards WHERE owner_id = ${ownerId} AND warren_id = ${warrenId} AND card_id = ${cardId}`.execute(db);
     throw new RabbitError(exists.rows.length ? "conflict" : "not_found");
   }
 
@@ -173,15 +197,5 @@ export class RabbitWarrenService {
   async removeMemory(ownerId: string, warrenId: string, itemId: string): Promise<void> {
     const result = await sql`DELETE FROM rabbit_warren_memory WHERE owner_id = ${ownerId} AND warren_id = ${warrenId} AND item_id = ${itemId} RETURNING item_id`.execute(this.db);
     if (result.rows.length === 0) throw new RabbitError("not_found");
-  }
-
-  /** FR-20: shared memory of every warren the rabbit belongs to, for its run context (≤ 4 KB). */
-  async contextFor(ownerId: string, rabbitId: string): Promise<string> {
-    const rows = await sql<{ name: string; text: string }>`
-      SELECT w.name, m.text FROM rabbit_warren_memory m
-      JOIN rabbit_warrens w ON w.owner_id = m.owner_id AND w.warren_id = m.warren_id AND w.deleted_at IS NULL
-      JOIN rabbit_warren_members mb ON mb.owner_id = m.owner_id AND mb.warren_id = m.warren_id AND mb.kind = 'rabbit' AND mb.ref = ${rabbitId}
-      WHERE m.owner_id = ${ownerId} ORDER BY m.created_at DESC LIMIT 200`.execute(this.db);
-    return warrenContext(rows.rows.map((row) => ({ warren: row.name, text: row.text })));
   }
 }

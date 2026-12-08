@@ -9,14 +9,17 @@ import type { RabbitsClient } from "../../../packages/ui/src/rabbits/rabbits-cli
 import { HATCH_AUTOSAVE_MS } from "../../../packages/ui/src/rabbits/use-hatch-draft.js";
 
 /** An in-memory draft server that validates with the real contracts. */
-function draftServer() {
+function draftServer(options: { existing?: boolean } = {}) {
   const at = new Date().toISOString();
   let draft: HatchDraft = HatchDraftSchema.parse({ draftId: "hdr_0123456789abcdef", step: "purpose", source: "blank", payload: {}, revision: 1,
     createdAt: at, updatedAt: at, expiresAt: at, hatchedRabbitId: null });
   const updates: Array<{ baseRevision: number; payload?: HatchDraftPayload; step?: string }> = [];
+  let live = options.existing ?? false;
   const client = {
     drafts: {
-      create: vi.fn(async () => draft),
+      list: vi.fn(async () => live ? [draft] : []),
+      discard: vi.fn(async () => { live = false; }),
+      create: vi.fn(async () => { live = true; return draft; }),
       update: vi.fn(async (_id: string, input: { baseRevision: number; payload?: HatchDraftPayload; step?: HatchDraft["step"] }) => {
         updates.push(input);
         if (input.baseRevision !== draft.revision) throw new Error("conflict");
@@ -25,7 +28,7 @@ function draftServer() {
       }),
       hatch: vi.fn(async () => ({ rabbitId: "bot_0123456789abcdef", draftId: draft.draftId, operation: "created" as const })),
     },
-  } as unknown as RabbitsClient & { drafts: { hatch: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn> } };
+  } as unknown as RabbitsClient & { drafts: { hatch: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn>; create: ReturnType<typeof vi.fn>; discard: ReturnType<typeof vi.fn> } };
   return { client, updates, current: () => draft };
 }
 
@@ -55,6 +58,17 @@ describe("HatchFlow (R.3–R.5c)", () => {
     expect((screen.getByLabelText("What is your rabbit for?") as HTMLTextAreaElement).value).toBe("Keep CI green");
   });
 
+  it("picks up an unfinished draft instead of starting another, and Start over discards it", async () => {
+    const server = draftServer({ existing: true });
+    render(<HatchFlow client={server.client} onCancel={() => undefined} onHatched={() => undefined} />);
+    expect(await screen.findByText(/Picked up your unfinished rabbit/)).toBeTruthy();
+    expect(server.client.drafts.create).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Start over" }));
+    await act(async () => { await vi.runOnlyPendingTimersAsync(); });
+    expect(server.client.drafts.discard).toHaveBeenCalledWith("hdr_0123456789abcdef");
+    expect(server.client.drafts.create).toHaveBeenCalledOnce();
+  });
+
   it("keeps Advanced collapsed by default", async () => {
     await open();
     expect(screen.getByText("Advanced").closest("details")?.hasAttribute("open")).toBe(false);
@@ -77,6 +91,23 @@ describe("HatchFlow (R.3–R.5c)", () => {
     expect(screen.getByRole("heading", { name: "Personality" })).toBeTruthy();
     fireEvent.keyDown(screen.getByRole("slider", { name: "Careful to Bold" }), { key: "[", metaKey: true });
     expect(screen.getByLabelText("What is your rabbit for?")).toBeTruthy();
+  });
+
+  it("locks steps and edits while the hatch commit runs", async () => {
+    const { server } = await open();
+    let finish: () => void = () => undefined;
+    server.client.drafts.hatch.mockImplementationOnce(() => new Promise((resolve) => {
+      finish = () => resolve({ rabbitId: "bot_0123456789abcdef", draftId: "hdr_0123456789abcdef", operation: "created" });
+    }));
+    fireEvent.change(screen.getByLabelText("What is your rabbit for?"), { target: { value: "Keep CI green" } });
+    for (let step = 0; step < 4; step += 1) fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Hatch" })); await vi.runOnlyPendingTimersAsync(); });
+    expect((screen.getByRole("button", { name: "Back" }) as HTMLButtonElement).disabled).toBe(true);
+    const saves = server.updates.length;
+    fireEvent.click(screen.getByRole("button", { name: /Purpose/ }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(HATCH_AUTOSAVE_MS * 2); });
+    expect(server.updates.length).toBe(saves);
+    await act(async () => { finish(); });
   });
 
   it("hatches, plays the egg, and Esc skips it", async () => {

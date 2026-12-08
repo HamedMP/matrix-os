@@ -95,6 +95,8 @@ function HomeMain({ view, setView, recordComputer, visible, slices, refresh, onO
 }) {
   const back = () => { setView({ kind: "gallery" }); refresh(); };
   const client = recordComputer?.client;
+  // Warrens, relationships and the routine talk to the record computer, so they offer only its rabbits.
+  const local = visible.filter((rabbit) => actions.computerOf(rabbit) === recordComputer?.id);
   switch (view.kind) {
     case "creating":
       if (!recordComputer) break;
@@ -102,18 +104,20 @@ function HomeMain({ view, setView, recordComputer, visible, slices, refresh, onO
         onHatched={(rabbitId) => { setView({ kind: "profile", computerId: recordComputer.id, rabbitId }); refresh(); }} />;
     case "relationships":
       if (!client) break;
-      return <RelationshipsGraph client={client} rabbits={visible} onBack={back} />;
+      return <RelationshipsGraph client={client} rabbits={local} onBack={back} />;
     case "routine":
       if (!client) break;
-      return <DailyRoutine client={client} rabbits={visible} onBack={back} />;
+      return <DailyRoutine client={client} rabbits={local} onBack={back} />;
     case "warren":
       if (!client) break;
-      return <WarrenView key={view.warrenId} client={client} warrenId={view.warrenId} rabbits={visible} onBack={() => { back(); warrens.refresh(); }} />;
+      return <WarrenView key={view.warrenId} client={client} warrenId={view.warrenId} rabbits={local} onBack={() => { back(); warrens.refresh(); }} />;
     case "profile": {
       const profileClient = actions.clientFor(view.computerId);
       if (!profileClient) break;
+      // The fetched profile has no computer; retire it on the computer this view was opened from.
+      const computerId = view.computerId;
       return <RabbitProfileView key={`${view.computerId}:${view.rabbitId}`} client={profileClient} rabbitId={view.rabbitId}
-        onBack={back} onRetire={onRetire} onOpenChat={onOpenChat} />;
+        onBack={back} onRetire={(rabbit) => onRetire({ ...rabbit, computerId } as RabbitSummary)} onOpenChat={onOpenChat} />;
     }
     case "gallery":
       break;
@@ -150,7 +154,12 @@ export function RabbitsHome({ computers, initialView = "gallery", onOpenChat }: 
       <div className="matrix-rabbits-home">
         <RabbitSidebar rabbits={visible} currentId={view.kind === "profile" ? view.rabbitId : undefined} onOpen={onOpen} onNewRabbit={onNewRabbit}
           warrens={warrens.list} onOpenWarren={(warrenId) => setView({ kind: "warren", warrenId })}
-          onNewWarren={recordComputer ? (name) => void warrens.create(name).then((created) => { if (created) setView({ kind: "warren", warrenId: created }); }) : undefined} />
+          onNewWarren={recordComputer ? async (name) => {
+            const created = await warrens.create(name);
+            if (!created.ok) return created.error;
+            setView({ kind: "warren", warrenId: created.warrenId });
+            return null;
+          } : undefined} />
         <div className="matrix-rabbits-main">
           <HomeMain view={view} setView={setView} recordComputer={recordComputer} visible={visible} slices={slices} refresh={refresh}
             onOpen={onOpen} onRetire={onRetire} onNewRabbit={onNewRabbit} onOpenChat={onOpenChat} actions={actions} warrens={warrens} />

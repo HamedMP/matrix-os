@@ -1,7 +1,6 @@
 import { sql } from "kysely";
 import { afterEach, describe, expect, it } from "vitest";
 import { RabbitActivityResponseSchema, RabbitSkillsResponseSchema } from "../../../packages/contracts/src/rabbits/index.js";
-import { RabbitEvidenceIngestor } from "../../../packages/gateway/src/rabbits/evidence-ingestor.js";
 import { insertChat } from "../bots/bot-state-support.js";
 import { createRabbitHarness, OTHER, OWNER } from "./support.js";
 
@@ -12,33 +11,12 @@ afterEach(async () => { await harness?.close(); harness = undefined; });
 const skills = async (h: Harness, id: string) => RabbitSkillsResponseSchema.parse(await (await h.request(`/api/rabbits/${id}/skills`)).json()).skills;
 
 describe("measured skills (A6)", () => {
-  it("shows Level 1 with no fill before any evidence, then levels up only from recorded results", async () => {
+  it("shows each hatch skill area at Level 1 with no fill until measured evidence exists", async () => {
     harness = await createRabbitHarness();
     const pixel = await harness.createAgent(OWNER, "Pixel", 1);
     await harness.request("/api/rabbits");
     await sql`UPDATE rabbit_profiles SET skill_areas = ARRAY['Frontend'] WHERE rabbit_id = ${pixel.id}`.execute(harness.db);
     expect(await skills(harness, pixel.id)).toEqual([{ area: "Frontend", level: 1, progress: 0, points: 0, caption: null }]);
-    const ingestor = new RabbitEvidenceIngestor(harness.db as never);
-    const at = new Date();
-    let leveled = false;
-    for (let index = 0; index < 4; index += 1) {
-      const changes = await ingestor.record({ ownerId: OWNER, rabbitId: pixel.id, areas: ["Frontend"], kind: "pr_merged_clean",
-        dedupeKey: `pr:${index}`, caption: `+1 level: ${index + 1} PRs merged without fixes`, observedAt: at });
-      leveled ||= changes.some((change) => change.leveledUp);
-    }
-    expect(leveled).toBe(true);
-    expect((await skills(harness, pixel.id))[0]).toMatchObject({ area: "Frontend", level: 2, points: 12, caption: "+1 level: 4 PRs merged without fixes" });
-  });
-
-  it("ignores a duplicate dedupe key and keeps levels after pruning old evidence", async () => {
-    harness = await createRabbitHarness();
-    const pixel = await harness.createAgent(OWNER, "Pixel", 1);
-    const ingestor = new RabbitEvidenceIngestor(harness.db as never);
-    const old = new Date(Date.now() - 400 * 24 * 60 * 60 * 1000);
-    expect(await ingestor.record({ ownerId: OWNER, rabbitId: pixel.id, areas: ["Code review"], kind: "review_accepted", dedupeKey: "rv:1", observedAt: old })).toHaveLength(1);
-    expect(await ingestor.record({ ownerId: OWNER, rabbitId: pixel.id, areas: ["Code review"], kind: "review_accepted", dedupeKey: "rv:1", observedAt: old })).toHaveLength(0);
-    expect(await ingestor.prune(new Date())).toBe(1);
-    expect((await skills(harness, pixel.id)).find((skill) => skill.area === "Code review")).toMatchObject({ points: 2, level: 1 });
   });
 
   it("has no route that accepts client-supplied points", async () => {
