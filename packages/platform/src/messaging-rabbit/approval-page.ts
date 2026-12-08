@@ -31,7 +31,7 @@ export function approvalPage(publishableKey: string, nonce: string): string {
   async function request(method,payload){const bearer=await window.Clerk.session.getToken();if(!bearer)throw new Error('auth');
     const path='/api/messaging/approvals/'+token+(method==='POST'?'/decision':'');
     const r=await fetch(path,{method,credentials:'omit',cache:'no-store',headers:{Authorization:'Bearer '+bearer,...(payload?{'Content-Type':'application/json'}:{})},...(payload?{body:JSON.stringify(payload)}:{}),signal:AbortSignal.timeout(15000)});
-    const body=await r.json().catch(()=>({}));return {status:r.status,body}}
+    let body={};try{body=await r.json()}catch(error){console.warn('approval response unreadable',error&&error.name)}return {status:r.status,body}}
   function render(view){el('title').textContent=view.title;
     const at=new Date(view.requestedAt);el('meta').textContent='Requested from '+(channelName[view.channel]||'chat')+' at '+at.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
     el('risk').hidden=false;el('risk').textContent=view.risk==='high'?'High risk':view.risk==='medium'?'Medium risk':'Low risk';

@@ -171,7 +171,15 @@ export function createWhatsAppService(deps: {
         return;
       }
       if (result.state === 'approval' && deps.approvalLink) {
+        // Already sent: keep waiting for the decision and the answer.
+        if (payload.notified?.includes(result.approval.approvalId)) {
+          if (await saveCheckpoint(job, { ...job.payload, failures: 0 })) await repo.retry(job.id, job.fence, 5_000);
+          return;
+        }
         const url = await deps.approvalLink({ owner: payload.owner, ...payload.checkpoint, approval: result.approval });
+        // A continuation keeps polling after the link goes out, so the owner still gets the result.
+        await repo.enqueue({ id: `${job.id}:after:${result.approval.approvalId}`.slice(0, 512), sender: job.sender, expiresAt: job.expiresAt,
+          payload: { ...payload, notified: [...(payload.notified ?? []), result.approval.approvalId].slice(-20) } });
         await reply(job, approvalText(result.approval.title, url), payload.owner, payload.connectionId);
         return;
       }

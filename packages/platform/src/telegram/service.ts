@@ -125,26 +125,30 @@ export function createTelegramService(deps: {
     const parsed = PayloadSchema.safeParse(job.payload);
     if (!parsed.success || job.expiresAt <= now()) { await repo.finish(job.id, job.fence, "failed"); return; }
     const payload = parsed.data;
-    if (payload.kind === "reply") { await deliver(job, payload.text); return; }
+    if (payload.kind === "reply") { await deliver(job, payload.text, payload.connectionId); return; }
     if (!await deps.enabled()) { await repo.finish(job.id, job.fence, "failed"); return; }
     if (payload.kind === "run") {
       const current = await repo.getConnectionBySender(job.sender);
       if (current?.owner !== payload.owner || current.id !== payload.connectionId) { await repo.finish(job.id, job.fence, "failed"); return; }
       const result = await agent.poll(payload.owner, payload.checkpoint as WhatsAppAgentCheckpoint);
-      if (result.state === "pending") { await repo.retry(job.id, job.fence, 2_000); return; }
+      // A healthy poll resets the consecutive-failure count.
+      if (result.state === "pending") { if (await repo.checkpoint(job.id, job.fence, { ...payload, failures: 0 })) await repo.retry(job.id, job.fence, 2_000); return; }
       if (result.state === "approval" && deps.approvalLink) {
-        await deliver(job, approvalText(result.approval.title, await deps.approvalLink({ owner: payload.owner, ...payload.checkpoint, approval: result.approval })));
+        if (payload.notified?.includes(result.approval.approvalId)) {
+          if (await repo.checkpoint(job.id, job.fence, { ...payload, failures: 0 })) await repo.retry(job.id, job.fence, 5_000);
+          return;
+        }
+        const url = await deps.approvalLink({ owner: payload.owner, ...payload.checkpoint, approval: result.approval });
+        await repo.enqueue({ id: `${job.id}:after:${result.approval.approvalId}`.slice(0, 200), sender: job.sender, expiresAt: job.expiresAt, notice: true,
+          payload: { ...payload, notified: [...(payload.notified ?? []), result.approval.approvalId].slice(-20) } });
+        await deliver(job, approvalText(result.approval.title, url), payload.connectionId);
         return;
       }
       const chatUrl = matrixChatHandoffUrl(deps.publicUrl, payload.checkpoint.chatId);
-      await deliver(job, result.state === "complete" ? result.text || TELEGRAM_TEXT.finished : TELEGRAM_TEXT.attention(chatUrl));
+      await deliver(job, result.state === "complete" ? result.text || TELEGRAM_TEXT.finished : TELEGRAM_TEXT.attention(chatUrl), payload.connectionId);
       return;
     }
     const text = payload.text?.trim() ?? "";
-    if (/^stop$/i.test(text) || text === "/stop") {
-      await deliver(job, await repo.disconnect({ telegramUserId: job.sender }) ? TELEGRAM_TEXT.stopped : TELEGRAM_TEXT.notLinked);
-      return;
-    }
     const start = /^\/start(?:@\w+)?(?:\s+([A-Za-z0-9_-]{1,64}))?$/.exec(text);
     if (start?.[1]) {
       const bound = await repo.bindStart(start[1], job.sender, payload.username);
