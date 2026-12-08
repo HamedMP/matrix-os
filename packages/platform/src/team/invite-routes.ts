@@ -22,20 +22,33 @@ import {
 } from "@matrix-os/contracts";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { z } from "zod/v4";
 import type { ActorResolver } from "../organizations/actor.js";
 import type { TeamOrgGate } from "./feature-gate.js";
 import type { TeamGroups } from "./groups.js";
 import { mapTeamError, noStore, parseOrganizationId, parseTeamJson, requireTeamActor, teamJson } from "./http.js";
 import type { TeamInvites } from "./invites.js";
+import type { MembershipReviews } from "./membership-reviews.js";
 import { requireOrgAdmin, requireOrgMember, type OrgAccessDeps } from "./org-access.js";
 
 const JSON_LIMIT_BYTES = 16 * 1024;
+const ReviewIdSchema = z.string().regex(/^[1-9][0-9]{0,18}$/)
+  .refine((id) => id.length < 19 || id <= "9223372036854775807");
+const ReviewPageSchema = z.object({
+  cursor: ReviewIdSchema.optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+});
+const ReviewDecisionSchema = z.strictObject({
+  action: z.enum(["keep", "remove"]),
+  revision: z.number().int().min(1).max(2_147_483_647),
+});
 
 export function createTeamInviteRoutes(options: OrgAccessDeps & {
   gate: TeamOrgGate;
   resolveActor: ActorResolver;
   groups: TeamGroups;
   invites: TeamInvites;
+  membershipReviews: MembershipReviews;
   available?: boolean;
 }): Hono {
   const app = new Hono();
@@ -51,6 +64,35 @@ export function createTeamInviteRoutes(options: OrgAccessDeps & {
     if (!organizationId) return teamJson(c, "Invalid request", 422);
     return { actorId, organizationId };
   };
+
+  app.get("/api/organizations/:orgId/membership-reviews", async (c) => {
+    const context = await preamble(c, "team_invite_links");
+    if (context instanceof Response) return context;
+    const page = ReviewPageSchema.safeParse(c.req.query());
+    if (!page.success) return teamJson(c, "Invalid request", 422);
+    try {
+      await requireOrgAdmin(options, context);
+      noStore(c);
+      return c.json(await options.membershipReviews.list(context, page.data.limit, page.data.cursor));
+    } catch (error: unknown) {
+      return mapTeamError(c, "membership review listing", error);
+    }
+  });
+
+  app.post("/api/organizations/:orgId/membership-reviews/:id/resolve", jsonLimit, async (c) => {
+    const context = await preamble(c, "team_invite_links");
+    if (context instanceof Response) return context;
+    const id = ReviewIdSchema.safeParse(c.req.param("id"));
+    const decision = await parseTeamJson(c, ReviewDecisionSchema);
+    if (!id.success || !decision) return teamJson(c, "Invalid request", 422);
+    try {
+      await requireOrgAdmin(options, context);
+      await options.membershipReviews.resolve({ ...context, ...decision, id: id.data });
+      return ok(c);
+    } catch (error: unknown) {
+      return mapTeamError(c, "membership review resolution", error);
+    }
+  });
 
   app.get("/api/organizations/:orgId/groups", async (c) => {
     const context = await preamble(c);
