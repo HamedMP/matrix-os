@@ -134,6 +134,34 @@ describe("WS-9 B2 file versions", () => {
     }
   });
 
+  // Detects: a filename with git pathspec syntax matching other files' history, or staging them on restore.
+  it.each(["*.md", ":(glob)**", ":!notes.md", ":(top)"])("treats the filename %s literally in history and restore", async (name) => {
+    initRepo();
+    writeFileSync(join(homePath, name), "odd one\n");
+    git(homePath, "--literal-pathspecs", "add", "--", name);
+    git(homePath, "--literal-pathspecs", "commit", "-q", "-m", "odd file", "--", name);
+    const odd = git(homePath, "rev-parse", "HEAD");
+    writeFileSync(join(homePath, "secret.md"), "s\n");
+    git(homePath, "add", "secret.md");
+    git(homePath, "commit", "-q", "-m", "protected subject");
+    const query = new URLSearchParams({ path: name });
+    const listed = FileVersionsResponseSchema.parse(await (await app.request(`/api/files/versions?${query}`)).json());
+    expect(listed.status === "ok" ? listed.versions.map((version) => version.message) : null).toEqual(["odd file"]);
+
+    // The app bridge lists through the same service, without rename following.
+    const { listAppFileVersions } = await import("../../packages/gateway/src/app-files/version-ops.js");
+    const bridged = await listAppFileVersions(homePath, name);
+    expect(bridged.status === "ok" ? bridged.versions.map((version) => version.message) : null).toEqual(["odd file"]);
+
+    // A restore stages and commits that one file: other files' unsaved edits stay unsaved.
+    writeFileSync(join(homePath, "notes.md"), "unsaved in another file\n");
+    writeFileSync(join(homePath, name), "newer\n");
+    expect((await restore(name, odd)).status).toBe(200);
+    expect(readFileSync(join(homePath, name), "utf8")).toBe("odd one\n");
+    expect(git(homePath, "status", "--porcelain", "--", "notes.md")).toBe("M notes.md");
+    expect(git(homePath, "show", "--name-only", "--format=", "HEAD")).toBe(name);
+  });
+
   it("refuses a restore inside a fenced project, as the write route does", async () => {
     initRepo();
     const first = git(homePath, "rev-list", "--max-parents=0", "HEAD");
