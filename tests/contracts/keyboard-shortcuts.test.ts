@@ -400,11 +400,11 @@ describe("Studio v2 agent, voice and capture shortcuts", () => {
     const mac = resolveShortcuts(null, "mac");
     const other = resolveShortcuts(null, "other");
     expect({ toggle: mac["agent.toggle"], panel: mac["agent.side-panel"], talk: mac["voice.talk"], dictate: mac["voice.dictate"], capture: mac["brain.capture"], thread: mac["chat.new-thread"] }).toEqual({
-      toggle: ["Cmd+J"], panel: ["Cmd+Alt+J"], talk: ["Cmd+Shift+Space"], dictate: ["Cmd+E"], capture: ["Cmd+Shift+C"], thread: ["Cmd+Shift+J"],
+      toggle: ["Cmd+J"], panel: ["Cmd+Alt+J"], talk: ["Cmd+Shift+Space"], dictate: [], capture: ["Cmd+Shift+C"], thread: ["Cmd+Shift+J"],
     });
-    // Ctrl+E is readline end-of-line, so dictation moves to Ctrl+Alt+E off macOS.
+    // Dictation stays unbound until dictation-anywhere ships, so Cmd+E / Ctrl+Alt+E stay with apps.
     expect({ toggle: other["agent.toggle"], panel: other["agent.side-panel"], talk: other["voice.talk"], dictate: other["voice.dictate"], capture: other["brain.capture"], thread: other["chat.new-thread"] }).toEqual({
-      toggle: ["Ctrl+J"], panel: ["Ctrl+Alt+J"], talk: ["Ctrl+Shift+Space"], dictate: ["Ctrl+Alt+E"], capture: ["Ctrl+Shift+C"], thread: ["Ctrl+Shift+J"],
+      toggle: ["Ctrl+J"], panel: ["Ctrl+Alt+J"], talk: ["Ctrl+Shift+Space"], dictate: [], capture: ["Ctrl+Shift+C"], thread: ["Ctrl+Shift+J"],
     });
   });
 
