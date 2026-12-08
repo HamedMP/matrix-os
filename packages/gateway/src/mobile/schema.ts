@@ -27,6 +27,9 @@ export interface MobileActionTokensTable {
   claimed_decision: string | null;
   claimed_at: Date | null;
   consumed_at: Date | null;
+  /** What the decision actually did, written with consumed_at. */
+  outcome: string | null;
+  outcome_decision: string | null;
   created_at: Date;
 }
 
@@ -80,7 +83,10 @@ export const MOBILE_MIGRATIONS: readonly MobileMigration[] = [
           claimed_decision TEXT NULL CHECK (claimed_decision IN ('approve', 'deny')),
           claimed_at TIMESTAMPTZ NULL,
           consumed_at TIMESTAMPTZ NULL,
-          created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+          outcome TEXT NULL CHECK (outcome IN ('applied', 'already_decided', 'expired')),
+          outcome_decision TEXT NULL CHECK (outcome_decision IN ('approve', 'deny')),
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+          CHECK ((consumed_at IS NULL) = (outcome IS NULL))
         )
       `.execute(trx);
       await sql`CREATE INDEX IF NOT EXISTS idx_mobile_action_tokens_owner_expiry ON mobile_action_tokens(owner_id, expires_at)`.execute(trx);
