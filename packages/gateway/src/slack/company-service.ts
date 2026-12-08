@@ -1,5 +1,5 @@
 import { truncateSlackText } from "./text-boundary.js";
-import { matrixChatHandoffUrl, SLACK_CONTEXT_TRANSIENT_NOTE, SLACK_CONTEXT_UNAVAILABLE_NOTE, SLACK_EPHEMERAL_CONTEXT_MAX_BYTES, SLACK_TELEPORT_LABEL } from "@matrix-os/contracts";
+import { matrixChatHandoffUrl, slackSpendLine, SLACK_SPEND_LINE, SLACK_CONTEXT_TRANSIENT_NOTE, SLACK_CONTEXT_UNAVAILABLE_NOTE, SLACK_EPHEMERAL_CONTEXT_MAX_BYTES, SLACK_TELEPORT_LABEL } from "@matrix-os/contracts";
 import type { SlackChecklistItem } from "./progress-reporter.js";
 import { SlackEphemeralContext } from "./ephemeral-context.js";
 import { z } from "zod/v4";
@@ -40,6 +40,9 @@ export interface SlackCompanyOptions {
   progress?: { report(envelope: SlackHomeEnvelope, items: SlackChecklistItem[]): void };
   /** R-S6: the platform origin for "Open the live session in Matrix"; the URL grants no access on its own. */
   teleportOrigin?: string;
+  /** R-S11: the finished run's cost (null when unknown) and its settlement against the requester's cap. */
+  readRunCost?(runId: string): Promise<number | null>;
+  settleSpend?(envelope: SlackHomeEnvelope, microusd: number | null): Promise<{ status: "settled" | "not_billed"; microusd: number | null; capMicrousd: number | null } | null>;
   now?: () => Date;
 }
 
@@ -243,10 +246,27 @@ export class SlackCompanyService {
     return truncateSlackText(text, 12_000 - footer.length) + footer;
   }
 
-  /** The outbox holds the composed reply; replies saved before the teleport footer existed still match. */
+  /** The outbox holds the composed reply, optionally followed by exactly one spend line (R-S11). */
   private matchesReply(outbox: string, text: string | undefined, chatId: string): boolean {
     if (text === undefined) return false;
-    return outbox === this.composeReply(text, chatId) || outbox === truncateSlackText(text, 12_000);
+    const composed = this.composeReply(text, chatId);
+    if (outbox === composed) return true;
+    // Replies saved before the teleport footer existed (pending across the upgrade) are still the same answer.
+    if (outbox === truncateSlackText(text, 12_000)) return true;
+    return outbox.startsWith(`${composed}\n`) && SLACK_SPEND_LINE.test(outbox.slice(composed.length + 1));
+  }
+
+  private async spendLine(envelope: SlackHomeEnvelope, runId: string): Promise<string> {
+    if (!this.options.settleSpend) return "";
+    try {
+      const cost = this.options.readRunCost ? await this.options.readRunCost(runId) : null;
+      const settled = await this.options.settleSpend(envelope, cost);
+      return settled?.status === "settled" ? `\n${slackSpendLine(settled.microusd, settled.capMicrousd)}` : "";
+    } catch (error: unknown) {
+      // Spend is reported best effort; the answer is never held back by billing.
+      console.warn("[slack-company] spend settlement unavailable", error instanceof Error ? error.name : "UnknownError");
+      return "";
+    }
   }
 
   private report(envelope: SlackHomeEnvelope, items: SlackChecklistItem[]) {
@@ -308,7 +328,7 @@ export class SlackCompanyService {
     }
     await this.chat(envelope, binding);
     this.report(envelope, [{ label: "Read your request", done: true }, { label: "Working on it", done: true }, { label: "Answer ready", done: true }]);
-    await this.repository.finish(row, { runId: result.runId, text: this.composeReply(result.text, binding.chatId) });
+    await this.repository.finish(row, { runId: result.runId, text: this.composeReply(result.text, binding.chatId) + await this.spendLine(envelope, result.runId) });
   }
   private async deliver({ inbox, outbox }: NonNullable<Awaited<ReturnType<SlackCompanyRepository["claimReply"]>>>) {
     try {
