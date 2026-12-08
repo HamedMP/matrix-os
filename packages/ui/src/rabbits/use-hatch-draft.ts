@@ -308,7 +308,10 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
     } catch (failure: unknown) {
       console.warn("[rabbits] hatch failed", failure instanceof RabbitsClientError ? failure.code : "UnknownError");
       const code = failure instanceof RabbitsClientError ? failure.code : null;
-      setError(code === "invalid_request" ? "Give your rabbit a purpose first."
+      // A refused manager (not a live rabbit any more) is also invalid_request: point at the field that has one.
+      setError(code === "invalid_request" ? ((payload.reportsTo ?? latest.current?.payload.reportsTo)
+          ? "Its Reports to choice can't be used any more. Pick someone else in Environment."
+          : "Give your rabbit a purpose first.")
         : code === "conflict" ? "These settings changed in another window. Review them before hatching."
         : code === "capacity" ? "This computer has reached its rabbit limit (retired rabbits count too). Your draft is saved."
         : code === "unavailable" ? "This computer can't hatch rabbits right now (Matrix AI isn't running here). Your draft is saved."

@@ -104,6 +104,28 @@ describe("profile Work section (M6.10 parity)", () => {
   });
 });
 
+describe("a refused manager at Hatch (gateway 400 invalid_request)", () => {
+  it("points at Reports to, not at the purpose", async () => {
+    const { HatchFlow } = await import("../../../packages/ui/src/rabbits/hatch/HatchFlow.js");
+    const { HatchDraftSchema } = await import("../../../packages/contracts/src/rabbits/index.js");
+    const { RabbitsClientError } = await import("../../../packages/ui/src/rabbits/rabbits-client.js");
+    const at = new Date().toISOString();
+    const draft = HatchDraftSchema.parse({ draftId: "hdr_0123456789abcdef", step: "hatch", source: "blank",
+      payload: { purpose: "Keep CI green", reportsTo: { kind: "rabbit", ref: "bot_0123456789abcdef" } },
+      revision: 1, createdAt: at, updatedAt: at, expiresAt: at, hatchedRabbitId: null });
+    const client = {
+      list: async () => ({ rabbits: [], nextCursor: null, asOf: at }),
+      drafts: { list: async () => [draft], get: async () => draft, discard: async () => undefined, create: async () => draft,
+        update: async () => draft, hatch: async () => { throw new RabbitsClientError("invalid_request"); } },
+    };
+    render(<HatchFlow client={client as never} onHatched={() => undefined} onCancel={() => undefined} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Hatch" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Reports to");
+    expect(alert.textContent).not.toContain("purpose");
+  });
+});
+
 describe("WorkHoursField and ReportsToField", () => {
   it("sends contract-valid weekday hours in the owner's time zone, and clears to Any time", async () => {
     const sent: Array<Partial<HatchDraftPayload>> = [];
