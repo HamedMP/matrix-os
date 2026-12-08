@@ -317,7 +317,8 @@ describe("Slack company Pi composition", () => {
     const restarted = await restart(); cleanup.push(() => restarted.close());
     await restarted.service!.drain();
     expect(posts).toHaveBeenCalledOnce();
-    expect(posts).toHaveBeenCalledWith(expect.objectContaining({ channelId: "C123", threadTs: payload.event.ts, text: ANSWER }));
+    // R-S6: the published reply is the answer, then the live-session line.
+    expect(posts).toHaveBeenCalledWith(expect.objectContaining({ channelId: "C123", threadTs: payload.event.ts, text: expect.stringContaining(`${ANSWER}\n\nOpen the live session in Matrix: `) }));
     const runs = await s.db.selectFrom("chat_runs").select(["id", "driver_kind", "status"]).orderBy("created_at").execute();
     expect(runs).toEqual([expect.objectContaining({ driver_kind: "matrix_bot", status: "completed" }),
       expect.objectContaining({ driver_kind: "matrix_bot", status: "completed" })]);
@@ -403,8 +404,11 @@ describe("Slack company Pi composition", () => {
     let inspect = false;
     const native = await setupSlack(s, async () => {
       if (!inspect) return; inspect = false;
+      // The exact text being sent: the answer plus the R-S6 live-session line.
+      const outbox = await (s.db as unknown as Kysely<SlackCompanyDatabase>).selectFrom("slack_company_outbox").select("text").executeTakeFirstOrThrow();
+      expect(outbox.text.startsWith(`${ANSWER}\n\nOpen the live session in Matrix: `)).toBe(true);
       const request = { ownerId: actors.owner, organizationId: ORG, actorId: actors.editor, scopeId: ids.scope, action: "publish_reply",
-        appId: "A123", teamId: "T123", eventId: "EvPI123", textDigest: createHash("sha256").update(ANSWER, "utf8").digest("hex") };
+        appId: "A123", teamId: "T123", eventId: "EvPI123", textDigest: createHash("sha256").update(outbox.text, "utf8").digest("hex") };
       expect(await native.authorizePublication(request)).toEqual({ allowed: true });
       for (const change of [{ appId: "A999" }, { teamId: "T999" }, { eventId: "EvFORGED" }, { textDigest: "b".repeat(64) },
         { scopeId: "10000000-0000-4000-8000-000000000099" }, { actorId: actors.owner }, { ownerId: actors.editor }]) {
