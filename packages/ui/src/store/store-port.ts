@@ -85,6 +85,12 @@ export interface StorePort {
    * allowlisted failure. Hosts poll for at most 5 minutes.
    */
   connect(service: string, signal: AbortSignal): Promise<"connected" | StoreConnectFailure>;
+  /**
+   * R-ER-4: opens the host's system update for the computer this port talks to (Settings → System,
+   * where the update is checked, installed and reported). Absent on a host with no such entry
+   * point; the Store then keeps the written directions.
+   */
+  updateSystem?(): void;
 }
 
 /** A failed Store request. `code` is only ever an allowlisted Store code. */

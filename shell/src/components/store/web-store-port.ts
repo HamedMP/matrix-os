@@ -2,6 +2,7 @@ import type { StoreCatalogQuery, StoreConnectFailure, StoreDraftPatch, StoreIcon
 import { activeConnectionIds, hasNewActiveConnection, startConnectPoll, type ConnectPollConnection } from "@matrix-os/ui";
 import { storeRequestErrorFromBody, StoreRequestError, type StorePort } from "@matrix-os/ui/store";
 import { gatewayAssetUrl, getGatewayUrl } from "@/lib/gateway";
+import { requestSettings } from "@/lib/settings-requests";
 
 const REQUEST_TIMEOUT_MS = 10_000;
 
@@ -37,6 +38,16 @@ function query(params: StoreCatalogQuery | Record<string, string | undefined>): 
 export interface WebStorePortOptions {
   /** Another computer's gateway (Web Mobile's selected home computer), as an http(s) URL; default: this page's gateway. */
   baseUrl?: string;
+  /**
+   * R-ER-4: the host's system update for this port's computer. Web Desktop and Web Canvas pass
+   * `openWebSystemUpdate`; a host with no such entry point (Web Mobile) leaves it out.
+   */
+  updateSystem?: () => void;
+}
+
+/** Web Desktop / Web Canvas: Settings → System of this page's computer, where its update is installed. */
+export function openWebSystemUpdate(): void {
+  if (!requestSettings("system")) console.warn("[store] system update unavailable: no shell owns Settings");
 }
 
 /** Web Desktop / Web Canvas / Web Mobile transport for the Store, on the current (or the given) computer's gateway. */
@@ -79,6 +90,7 @@ export function createWebStorePort(openApp: (path: string, name: string) => void
       return base ? `${base}${path}` : gatewayAssetUrl(path) ?? "";
     },
     openApp,
+    ...(options.updateSystem ? { updateSystem: options.updateSystem } : {}),
   };
 }
 

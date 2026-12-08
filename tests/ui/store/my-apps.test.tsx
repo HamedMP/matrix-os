@@ -228,6 +228,23 @@ describe("My apps (79.11)", () => {
     await waitFor(() => expect(calls).toEqual(["notes"]));
   });
 
+  // Codex r5 (r4 P1-7 still open). Fault: a blocked update row that only describes where to update Matrix.
+  it("a blocked update row offers this computer's system update where the host has one", async () => {
+    const updateSystem = vi.fn();
+    const updateApp = vi.fn();
+    const port = { installed: async () => ({ items: [folio], nextCursor: null, computer: { name: "Maya's Matrix" } }), iconUrl: () => "", openApp: vi.fn(), updateSystem, updateApp,
+      updates: async () => ({ items: [
+        { slug: "garden", name: "Garden", fromVersion: "1.0.0", toVersion: "1.1.0", edited: false, newAccess: [], incompatible: { minVersion: "2026.12.2", currentVersion: "2026.12.1" } },
+      ] }) } as unknown as StorePort;
+    render(<MyApps client={createStoreClient(port)} port={port} inventory={[]} onBrowse={() => undefined} onChanged={() => undefined} />);
+    const garden = (await screen.findByText("Garden")).closest("li")!;
+    expect(within(garden).getByRole("status").textContent).toBe("Needs Matrix 2026.12.2 or newer · this computer runs 2026.12.1.");
+    expect(within(garden).queryByRole("button", { name: "Update" })).toBeNull();
+    fireEvent.click(within(garden).getByRole("button", { name: "Open system update" }));
+    expect(updateSystem).toHaveBeenCalledOnce();
+    expect(updateApp).not.toHaveBeenCalled();
+  });
+
   it("when a newer release adds access mid-update, the page shows it before offering Allow (Greptile #4111)", async () => {
     let list = [{ slug: "folio", name: "Folio", fromVersion: "1.0.0", toVersion: "1.1.0", edited: false, newAccess: [] as string[] }];
     const calls: string[] = [];

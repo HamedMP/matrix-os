@@ -52,7 +52,7 @@ function InstalledRow({ app, port, inventory, confirming, removing, onConfirm, o
 /** R-MY-1..4: installed Store apps on this computer, Open, and uninstall with a 5 s Undo. */
 /** `refresh` changes when an install finishes elsewhere: the lists reload in place (an Undo offer stays). */
 export function MyApps({ client, port, inventory, refresh = 0, onBrowse, onChanged }: {
-  client: StoreClient; port: Pick<StorePort, "iconUrl" | "openApp">; inventory: readonly StoreConnection[] | null | undefined;
+  client: StoreClient; port: Pick<StorePort, "iconUrl" | "openApp" | "updateSystem">; inventory: readonly StoreConnection[] | null | undefined;
   refresh?: number; onBrowse(): void; onChanged(): void;
 }) {
   const [state, reload] = useStoreLoad(`installed:${refresh}`, signal => client.installed(signal));
@@ -133,8 +133,8 @@ function updateSummary(page: StoreUpdatesPage | null): string {
   return ` · ${count} update${count === 1 ? "" : "s"}${page?.incomplete ? " shown" : ""}`;
 }
 
-function AppUpdates({ state, client, onUpdated, onRefresh }: {
-  state: Loadable<StoreUpdatesPage>; client: StoreClient; onUpdated(): void; onRefresh(): void;
+function AppUpdates({ state, client, onUpdated, onRefresh, onUpdateSystem }: {
+  state: Loadable<StoreUpdatesPage>; client: StoreClient; onUpdated(): void; onRefresh(): void; onUpdateSystem?(): void;
 }) {
   if (state.status === "loading") return null;
   if (state.status === "error") {
@@ -147,13 +147,13 @@ function AppUpdates({ state, client, onUpdated, onRefresh }: {
       {state.value.unchecked ? (
         <p className="mxst-muted" role="status">Couldn't check {state.value.unchecked} app{state.value.unchecked === 1 ? "" : "s"} for updates. <Button variant="ghost" size="sm" onClick={onRefresh}>Check again</Button></p>
       ) : null}
-      <UpdatesPanel client={client} updates={state.value.items} onUpdated={onUpdated} onRefresh={onRefresh} />
+      <UpdatesPanel client={client} updates={state.value.items} onUpdated={onUpdated} onRefresh={onRefresh} onUpdateSystem={onUpdateSystem} />
     </>
   );
 }
 
 function MyAppsBody({ state, reload, updates, onReloadUpdates, client, port, inventory, confirmingSlug, removing, onConfirm, uninstall, onBrowse, onUpdated }: {
-  state: Loadable<StoreInstalledPage>; reload(): void; updates: Loadable<StoreUpdatesPage>; onReloadUpdates(): void; client: StoreClient; port: Pick<StorePort, "iconUrl" | "openApp">;
+  state: Loadable<StoreInstalledPage>; reload(): void; updates: Loadable<StoreUpdatesPage>; onReloadUpdates(): void; client: StoreClient; port: Pick<StorePort, "iconUrl" | "openApp" | "updateSystem">;
   inventory: readonly StoreConnection[] | null | undefined; confirmingSlug: string | null; removing: Readonly<Record<string, true>>; onConfirm(slug: string | null): void;
   uninstall(app: StoreInstalledApp): void; onBrowse(): void; onUpdated(): void;
 }) {
@@ -176,7 +176,7 @@ function MyAppsBody({ state, reload, updates, onReloadUpdates, client, port, inv
           <p className="mxst-muted">{items.length} app{items.length === 1 ? "" : "s"} installed on {computer.name}
             {updateSummary(updatePage)}
           </p>
-          <AppUpdates state={updates} client={client} onUpdated={onUpdated} onRefresh={onReloadUpdates} />
+          <AppUpdates state={updates} client={client} onUpdated={onUpdated} onRefresh={onReloadUpdates} onUpdateSystem={port.updateSystem ? () => port.updateSystem?.() : undefined} />
           <ul className="mxst-installed-list">
             {items.map(app => <InstalledRow key={app.slug} app={app} port={port} inventory={inventory} confirming={confirmingSlug === app.slug} removing={Object.hasOwn(removing, app.slug)} onConfirm={onConfirm} onUninstall={uninstall} />)}
           </ul>
