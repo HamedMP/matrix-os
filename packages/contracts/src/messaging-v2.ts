@@ -1,3 +1,5 @@
+import { z } from "zod/v4";
+
 /**
  * Messaging v2 (spec 2795). Slack storage rule R-S8: Matrix stores only the
  * messages sent to it (a DM or an @mention) plus its own replies. Fetched
@@ -24,3 +26,66 @@ export const SLACK_EPHEMERAL_CONTEXT_MAX_BYTES = 16_384;
 export function isSlackStoredContent(value: unknown): value is SlackStoredContent {
   return typeof value === "string" && (SLACK_STORED_CONTENT as readonly string[]).includes(value);
 }
+
+/** Client-visible error codes. Provider errors, phone numbers and Slack ids are never returned. */
+export const MESSAGING_ERROR_CODES = ["not_enabled", "unavailable", "misconfigured", "forbidden", "conflict", "rate_limited", "at_cap", "invalid"] as const;
+export const MessagingErrorSchema = z.object({ error: z.enum(MESSAGING_ERROR_CODES) }).strict();
+export type MessagingErrorCode = (typeof MESSAGING_ERROR_CODES)[number];
+
+export const SlackTeamParamSchema = z.object({ teamId: z.string().regex(/^T[A-Z0-9]{2,63}$/) }).strict();
+
+/** R-S1: the four Slack routes. Every route is off until an org admin turns it on. */
+export const SLACK_ROUTES = ["dm", "bound", "unbound", "rabbit"] as const;
+export type SlackRoute = (typeof SLACK_ROUTES)[number];
+export const SlackRouteSwitchesSchema = z.object({
+  dm: z.boolean(), bound: z.boolean(), unbound: z.boolean(), rabbit: z.boolean(),
+}).strict();
+export const SlackRouteSettingsSchema = z.object({
+  routes: SlackRouteSwitchesSchema,
+  /** R-S2: the "connect" DM (and the held-message replay) for unlinked people. */
+  connectDm: z.boolean(),
+  revision: z.number().int().min(0),
+  updatedAt: z.string().datetime().nullable(),
+  /** Read-only in v1 (Q5): Slack Connect guests and external-shared channels are denied. */
+  guests: z.literal("denied"),
+  /** Whether the caller may change these settings (current org admin). */
+  canEdit: z.boolean(),
+}).strict();
+export type SlackRouteSettings = z.infer<typeof SlackRouteSettingsSchema>;
+export const SlackRouteSettingsUpdateSchema = z.object({
+  routes: SlackRouteSwitchesSchema,
+  connectDm: z.boolean(),
+  baseRevision: z.number().int().min(0),
+}).strict();
+export type SlackRouteSettingsUpdate = z.infer<typeof SlackRouteSettingsUpdateSchema>;
+export const DEFAULT_SLACK_ROUTE_SWITCHES = { dm: false, bound: false, unbound: false, rabbit: false } as const satisfies z.infer<typeof SlackRouteSwitchesSchema>;
+
+export const SlackWorkspaceSummarySchema = z.object({
+  teamId: z.string().regex(/^T[A-Z0-9]{2,63}$/),
+  teamName: z.string().max(120).nullable(),
+  state: z.enum(["active", "revoked"]),
+  installedAt: z.string().datetime().nullable(),
+  /** Linked Matrix people in this workspace; members total is unknown until B3 reads Slack live. */
+  linkedPeople: z.number().int().min(0),
+  checkedAt: z.string().datetime(),
+}).strict();
+export type SlackWorkspaceSummary = z.infer<typeof SlackWorkspaceSummarySchema>;
+export const SlackWorkspaceListSchema = z.object({ workspaces: z.array(SlackWorkspaceSummarySchema).max(20) }).strict();
+
+/** Event `messaging.changed`: ids and revisions only, never content. */
+export const MessagingChangedEventSchema = z.object({
+  type: z.literal("messaging.changed"),
+  channel: z.enum(["slack", "whatsapp", "telegram", "bridge"]),
+  revision: z.number().int().min(0),
+  at: z.string().datetime(),
+}).strict();
+export type MessagingChangedEvent = z.infer<typeof MessagingChangedEventSchema>;
+
+/** R-S1 copy: one fixed explanation per disabled route, per channel, per 24 h. */
+export const SLACK_ROUTE_DISABLED_NOTICE: Record<SlackRoute, string> = {
+  dm: "Matrix isn't turned on for direct messages in this workspace yet. Ask a workspace admin to turn it on in Matrix Settings > Messaging.",
+  bound: "Matrix isn't turned on for this channel's project yet. Ask a workspace admin to turn it on in Matrix Settings > Messaging.",
+  unbound: "This channel isn't set up for Matrix yet. Ask a workspace admin to bind it in Matrix Settings > Messaging.",
+  rabbit: "Asking a rabbit by name isn't turned on in this workspace yet.",
+};
+export const SLACK_CONNECT_DM_TEXT = "To use Matrix here, connect your Matrix account first. This link works once, for 10 minutes. Your message will run after you connect:";

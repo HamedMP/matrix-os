@@ -16,6 +16,7 @@ import { GOOGLE_TRACKING_REVISION } from '../../packages/platform/src/billing/go
 import { OWNED_MACHINES_SCHEMA_REVISION } from '../../packages/platform/src/owned-machines/migration.js';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { MESSAGING_V2_SCHEMA_REVISION } from '../../packages/platform/src/database/messaging-v2-migration-revision.js';
 
 describe('WhatsApp schema startup', () => {
   it('upgrades existing public sites to explicit public access without changing their publication state',async()=>{
@@ -90,6 +91,7 @@ describe('WhatsApp schema startup', () => {
         { scope: 'funded-conservative-fence', ...FUNDED_CONSERVATIVE_FENCE_REVISION },
         { scope: 'funded-pricing-review', ...FUNDED_PRICING_REVIEW_REVISION },
         { scope: 'funded-probe-cache', ...FUNDED_PROBE_CACHE_REVISION },
+        { scope: 'messaging-v2', ...MESSAGING_V2_SCHEMA_REVISION },
         { scope: 'owned-machines', ...OWNED_MACHINES_SCHEMA_REVISION },
         { scope: 'preview-pairs', generation: 5, fingerprint: 'collaboration-preview-pair-publisher-v5' },
         { scope: 'sites', ...SITES_SCHEMA_REVISION },
