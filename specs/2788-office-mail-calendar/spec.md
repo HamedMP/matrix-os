@@ -388,7 +388,7 @@ Rules:
 - **WS-6:** `client.rabbits.*` and `resolveMascotAsset` (spec 2784). "The default rabbit" is not defined in 2784; WS-10 requests a `default` marker, and until then shows "the rabbit" with the Matrix mascot.
 - **WS-7:** `brain.ask({ query, scope, citations: true })` for Research (X-2).
 - **WS-9:** per-file version history (git, spec 2787 F-6) as `files.versions.list/read`, `files.trash.list({ ext })`, the `files.moved` event, and launcher gating (above). 2787 accepts all four by name (2787 Integration wiring: F-6 in B2, F-17 in B3, D-16 in A4).
-- **WS-11:** `sharing.sharedWithMe({ kinds: ["docx","xlsx"] })`, `org.drive.list`, `sharing.openDialog({ path })`, `team.freeBusy`. **None of these is in spec 2789's client namespaces** (`sharing.{get,update,links.*}` only); WS-10 requests them, and every dependent entry stays hidden until they exist (§14 Q9).
+- **WS-11:** `sharing.sharedWithMe({ kinds: ["docx","xlsx"] })` and `sharing.openDialog({ ref })` (a file ref for the document's path), both produced in WS-11 B1 (open question 31, accepted 2026-12-08); Shared with me and Share stay hidden until B1 merges. `org.drive.list` and `team.freeBusy` are not produced in v1, so the Org entry, the Org drive source chip and the team free-busy row are hidden in v1.
 - **WS-14:** `openMatrixAgent({ context?: AgentContextRef[], prefill?: string })` (spec 2791 OV-7).
 - **WS-15:** the Settings → Integrations deep link `settings://integrations?connect=<service>`.
 - **WS-16:** Gmail connection health (ENG-637); co-review of `gmail-compose.ts`/`gmail-mime.ts`.
