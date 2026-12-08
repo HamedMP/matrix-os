@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { MessageSquare, Plus, Terminal } from "lucide-react";
-import { Button } from "@matrix-os/ui";
 import {
-  assignComputerIdentities, buildCurrentComputer, buildSessionTree, displayComputerName, SetupChecklist, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, EmptyState, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
+  assignComputerIdentities, buildCurrentComputer, buildSessionTree, displayComputerName, StudioHome, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
   ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, RailPaneHost, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
   type SidebarRow,
 } from "@matrix-os/ui/studio";
@@ -194,6 +192,15 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // A new chat opens on a draft (not the Chat index), as the ⌘N new-context shortcut does.
   const newChat = () => { useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false, chatView: "draft" }); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
   const newTerminal = () => { void openNewStudioTerminal(); };
+  const addProject = () => useUi.getState().setCreateProjectOpen(true);
+  const openSettingsSection = (section: string) => { useUi.getState().requestSettingsSection(section); useTabs.getState().openTab({ kind: "settings", title: "Settings" }); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
+  // Live Figma 3a.9: each Set up Matrix row carries its action ("Manage" once done).
+  const checklistActions = {
+    "computer-connected": { label: "Manage", onClick: openComputersPage },
+    "terminal-opened": { label: "Open terminal", onClick: newTerminal },
+    "agent-started": { label: "Manage", onClick: () => openSettingsSection("agents-providers") },
+    "project-opened": { label: "Add project", onClick: addProject },
+  } as const;
   // Figma 21.6: the Matrix mark opens the View picker. Installed views come from the signed-in gateway.
   const manageViews = () => { useUi.getState().requestSettingsSection("views-plugins"); useTabs.getState().openTab({ kind: "settings", title: "Settings" }); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
   const loadViews = api && isFlagOn("studio_v2_api") ? () => matrixClientFor(api).views.list() : undefined;
@@ -225,20 +232,9 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
           <OfflineCard computer={data.label} retry={currentEntry?.retry} stopped={currentEntry?.retryStopped} onReconnect={() => desktopComputersStore.reconnect(computerId)} />
         ) : null}
         {visibleTabs.length === 0 ? (
-          <div className="st-empty-with-checklist">
-          <EmptyState
-            icon={MessageSquare}
-            title={`Nothing open on ${data.label}`}
-            description="Start a chat or a terminal. Both keep running when you close the tab."
-            actions={<>
-              <Button tone="studio" variant="primary" size="md" onClick={newChat}><Plus aria-hidden />New chat</Button>
-              <Button tone="studio" variant="outline" size="md" onClick={newTerminal}><Terminal aria-hidden />New terminal</Button>
-              <Button tone="studio" variant="ghost" size="md" onClick={() => useUi.getState().setCreateProjectOpen(true)}>Add project</Button>
-            </>}
-          />
-            {firstRunHydrated ? <SetupChecklist facts={facts} /> : null}
-          </div>
-        ) : visibleTabs.map((tab) => (
+          <StudioHome place={data.label} onNewChat={newChat} onNewTerminal={newTerminal} onAddProject={addProject}
+            checklist={firstRunHydrated ? { facts, actions: checklistActions } : undefined} />
+        ): visibleTabs.map((tab) => (
           <div key={tab.id} className="st-tab-panel" role="tabpanel" aria-labelledby={`st-tab-${tab.id}`} hidden={tab.id !== activeTabId}>
             <TabErrorBoundary tabTitle={tab.title} onClose={() => closeStudioTab(tab.id)}>
               {tab.kind === "work" ? (

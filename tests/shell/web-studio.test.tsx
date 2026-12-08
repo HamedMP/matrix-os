@@ -154,7 +154,7 @@ describe("Web Studio", () => {
     render(<WebViewHost />);
     fireEvent.click(screen.getByRole("button", { name: "Apps" }));
     fireEvent.click(screen.getByRole("button", { name: "apps page" }));
-    expect(screen.getByRole("region", { name: /Nothing open on/ })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: /Nothing open in/ })).toBeInTheDocument();
   });
 
   it("Settings opens the real Settings overlay, and the Apps page keeps tabs mounted", () => {

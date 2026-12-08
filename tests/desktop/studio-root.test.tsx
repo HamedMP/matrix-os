@@ -51,7 +51,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); });
 describe("Electron Studio root", () => {
   it("shows Nothing open with actions and no spinner when no tab is open", () => {
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
-    expect(screen.getByRole("region", { name: /Nothing open on/ })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: /Nothing open in/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /New chat/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /New terminal/ })).toBeInTheDocument();
     expect(document.querySelector("[aria-busy='true'], .animate-spin")).toBeNull();
@@ -347,9 +347,9 @@ describe("Electron Studio root", () => {
     useStudioShell.setState({ active: true, hydrated: true });
     useDesktopStudioGate.setState({ shell: true });
     render(<DesktopViewHost overlayOpen={false} />);
-    expect(screen.getByRole("region", { name: /Nothing open on/ })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: /Nothing open in/ })).toBeInTheDocument();
     act(() => { useDesktopStudioGate.setState({ shell: false }); });
-    expect(screen.queryByRole("region", { name: /Nothing open on/ })).toBeNull();
+    expect(screen.queryByRole("region", { name: /Nothing open in/ })).toBeNull();
   });
 
   // Hamed P0 (215a05d947): the Desktop view menu (in NavigationHeader, a sibling of the view host) lost its
@@ -560,7 +560,7 @@ describe("Electron Studio root", () => {
     useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false });
     render(<DesktopStudioRoot onViewChange={vi.fn()} />);
     act(() => { runStudioShortcut("tabs.close"); });
-    expect(screen.getByRole("region", { name: /Nothing open on/ })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: /Nothing open in/ })).toBeInTheDocument();
   });
 
   it("Ctrl+Tab cycles the visible Studio tabs, including newly opened ones", () => {

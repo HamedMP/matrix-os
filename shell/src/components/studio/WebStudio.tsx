@@ -1,11 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
-import { MessageSquare, Plus, Terminal } from "lucide-react";
-import { Button, OnboardingChatSlot } from "@matrix-os/ui";
+import { OnboardingChatSlot } from "@matrix-os/ui";
 import { OnboardingWidgetHost } from "@/components/onboarding-widget/OnboardingWidgetHost";
 import {
-  BROWSER_RESERVED_SHORTCUTS, buildSessionTree, SetupChecklist, type RightPanelContext, EmptyState, fleetHealth, FleetStatus, isTypingTarget, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
+  BROWSER_RESERVED_SHORTCUTS, buildSessionTree, StudioHome, type RightPanelContext, fleetHealth, FleetStatus, isTypingTarget, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
   StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, RailPaneHost, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes, type SidebarRow,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
@@ -197,18 +196,10 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             <TabBar tabs={tabs} activeId={activeId} onActivate={activate} onClose={close} onNew={newTerminal} />
             <div className="st-tab-panels">
               {windows.length === 0 ? (
-                <div className="st-empty-with-checklist">
-                  <EmptyState
-                    icon={MessageSquare}
-                    title={`Nothing open on ${COMPUTER_LABEL}`}
-                    description="Start a chat or a terminal. Both keep running when you close the tab."
-                    actions={<>
-                      <Button tone="studio" variant="primary" size="md" onClick={newChat}><Plus aria-hidden />New chat</Button>
-                      <Button tone="studio" variant="outline" size="md" onClick={newTerminal}><Terminal aria-hidden />New terminal</Button>
-                    </>}
-                  />
-                  <SetupChecklist facts={checklistFacts} />
-                </div>
+                <StudioHome place={COMPUTER_LABEL} onNewChat={newChat} onNewTerminal={newTerminal} checklist={{ facts: checklistFacts, actions: {
+                  "terminal-opened": { label: "Open terminal", onClick: newTerminal },
+                  "agent-started": { label: "Manage", onClick: openMatrixModelSettings },
+                } }} />
               ) : windows.map((win) => (
                 <div key={win.id} className="st-tab-panel" role="tabpanel" aria-labelledby={`st-tab-${win.id}`} hidden={win.id !== activeId}>
                   <WebTabSurface win={win} chat={chat} active={win.id === activeId} />

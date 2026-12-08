@@ -55,4 +55,5 @@ export * from "./computers/ComputersPopover.js";
 export * from "./computers/ComputerTab.js";
 export * from "./shell/RegistryRowMenu.js";
 export * from "./shell/SetupChecklist.js";
+export * from "./shell/StudioHome.js";
 export * from "./computers/ComputersPage.js";
