@@ -261,6 +261,7 @@ export interface AgentRacesTable {
   merged_commit: ColumnType<string | null, string | null | undefined, string | null>;
   /** RAC-6: until when a pick can be undone; cleanup claims the race (CAS) after it. */
   undo_until: OptionalTimestamp;
+  undo_revision: ColumnType<number | null, number | null | undefined, number | null>;
   cleanup_claimed_at: OptionalTimestamp;
   cleanup_done_at: OptionalTimestamp;
   revision: number;
@@ -757,6 +758,9 @@ export const AGENTS_MIGRATIONS: readonly AgentsMigration[] = [
   { version: 16, name: "broadcast_attempt_claims", up: addBroadcastAttemptClaims },
   { version: 17, name: "approval_hook_lease_poll_id", up: addApprovalHookLeasePoll },
   { version: 18, name: "handoff_delivery_state", up: addHandoffDeliveryState },
+  { version: 19, name: "race_pick_undo_revision", up: async (trx) => {
+    await sql`ALTER TABLE agent_races ADD COLUMN undo_revision integer`.execute(trx);
+  } },
 ];
 
 const SCHEMA_LOCK = "matrix-agents-schema";

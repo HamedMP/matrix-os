@@ -167,8 +167,8 @@ export function createTerminalAgentServices(options: {
       }));
     },
     templates: async () => (await templates.list()).map(({ name, description }) => ({ name, description })),
-    // The kernel passes the same project admission as the HTTP routes.
-    run: async (input) => admitProject(input.projectId, "run", () => agents.run({ ...input, noParent: true })),
+    // Resolve the folder and check admission for both launch and the first task, as for Studio spawns.
+    run: (input) => admitted.run({ ...input, noParent: true }),
     read: (ref, lines) => verbs.read(ref, { lines }),
     send: (ref, text) => admitWorkspace(ref.workspaceId, () => verbs.send(ref, { text })),
     keys: (ref, keys) => admitWorkspace(ref.workspaceId, () => verbs.keys(ref, { keys })),

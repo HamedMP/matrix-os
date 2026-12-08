@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Kysely, PostgresDialect, sql, type Transaction } from "kysely";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { RACE_PICK_UNDO_MS } from "@matrix-os/contracts/agents-orchestration";
 import { AGENTS_MIGRATIONS, bootstrapAgentsDatabase, type AgentsDatabase } from "../../../packages/gateway/src/agents/database.js";
 import { appendAgentEvent } from "../../../packages/gateway/src/agents/events.js";
 import { createInboxService } from "../../../packages/gateway/src/agents/inbox-service.js";
@@ -187,6 +188,49 @@ postgres("agents on real PostgreSQL connections", () => {
     });
     return { held, release, done };
   }
+
+  it("gives Pick its full undo window after waiting for the race row lock", async () => {
+    const { createAgentOrchestrationServices } = await import("../../../packages/gateway/src/agents/services.js");
+    const owner = "race-pick-locked";
+    let clock = Date.parse("2026-12-08T10:00:00Z");
+    const services = await createAgentOrchestrationServices({ db, ownerId: owner, computerId: "main", now: () => new Date(clock), watchdogAutostart: false });
+    const raceId = randomUUID();
+    const entryId = randomUUID();
+    try {
+      await db.transaction().execute(async (trx) => {
+        await trx.insertInto("agent_races").values({
+          id: raceId, owner_id: owner, client_request_id: "locked-pick", project_id: "site", task: "build",
+          base_ref: "main", base_commit: null, test_command: null, state: "finished", winner_entry_id: null,
+          revision: 1, created_at: new Date(clock), finished_at: new Date(clock),
+        }).execute();
+        await sql`INSERT INTO agent_race_entries (id, race_id, position, harness, branch, state)
+          VALUES (${entryId}, ${raceId}, 0, 'claude', 'race/locked/claude', 'done')`.execute(trx);
+      });
+      const holder = paused(other, async (trx) => {
+        await trx.selectFrom("agent_races").select("id").where("id", "=", raceId).forUpdate().executeTakeFirstOrThrow();
+      }, async () => undefined);
+      await holder.held;
+      const picking = services.races.pick(owner, raceId, { entryId, baseRevision: 1, confirmNoTests: true });
+      const outcome = Promise.allSettled([picking]);
+      try {
+        await vi.waitFor(async () => {
+          const blocked = await admin.query("SELECT 1 FROM pg_stat_activity WHERE application_name = $1 AND wait_event_type = 'Lock'", [`${schema}_a`]);
+          expect(blocked.rowCount).toBe(1);
+        });
+        clock += RACE_PICK_UNDO_MS + 1_000;
+      } finally {
+        holder.release();
+        await Promise.all([holder.done, outcome]);
+      }
+      const picked = await picking;
+      const row = await db.selectFrom("agent_races").select("undo_until").where("id", "=", raceId).executeTakeFirstOrThrow();
+      expect(row.undo_until).toEqual(new Date(clock + RACE_PICK_UNDO_MS));
+      await services.races.advance();
+      await expect(services.races.unpick(owner, raceId, picked.revision)).resolves.toMatchObject({ state: "finished" });
+    } finally {
+      await services.close();
+    }
+  });
 
   it("admits only one of two concurrent registrations for the last pending slot", async () => {
     const { createApprovalsService, MAX_PENDING_APPROVALS } = await import("../../../packages/gateway/src/agents/approvals-service.js");

@@ -1,8 +1,10 @@
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
+import { sql } from "kysely";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectFenceError } from "../../../packages/gateway/src/collaboration/project-fence.js";
 import { createProjectRegistry } from "../../../packages/gateway/src/project-registry.js";
@@ -153,6 +155,22 @@ describe("round 2 P0-3: the project fence follows the folder", () => {
     expect(created).toEqual([{ workspace: MAIN_WORKSPACE, cwd: join(home, "scratch") }]);
   });
 
+  it("refuses a folder-only kernel terminal run in a fenced checkout", async () => {
+    const { home, built, created } = await terminalServices(["proj_site1"]);
+    await expect(built.kernelTools.run(launch(join(home, "worktrees/site/wt_0123456789abcdef")))).rejects.toBeInstanceOf(ProjectFenceError);
+    expect(created).toEqual([]);
+    await built.kernelTools.run(launch(join(home, "scratch")));
+    expect(created).toEqual([{ workspace: MAIN_WORKSPACE, cwd: join(home, "scratch") }]);
+  });
+
+  it("keeps valid dot-prefixed directories inside a folder project's fence", async () => {
+    const { home, built, created } = await terminalServices(["proj_notes1"]);
+    const cwd = join(home, "code/notes/..drafts");
+    await mkdir(cwd);
+    await expect(built.admitted.run(launch(cwd))).rejects.toBeInstanceOf(ProjectFenceError);
+    expect(created).toEqual([]);
+  });
+
   it("a project named by slug is admitted under its registered id; a folder of another project is refused", async () => {
     const { home, built, created, admission } = await terminalServices();
     await built.admitted.run(launch(join(home, "projects/site/repo"), "site"));
@@ -207,6 +225,7 @@ describe("round 2: races", () => {
   let services: AgentOrchestrationServices;
   let clock: number | null;
   let created: string[];
+  let createdBases: Array<string | undefined>;
   let removed: string[];
   let launches: number;
   let stopped: TabRef[];
@@ -221,8 +240,9 @@ describe("round 2: races", () => {
   let admissions: Array<{ project: string; kind: string }>;
   let send: ((frame: TerminalEventFrame) => void) | null;
 
-  async function boot(options: { admission?: boolean; events?: boolean } = {}) {
+  async function boot(options: { admission?: boolean; events?: boolean; movingBase?: boolean } = {}) {
     let tab = 0;
+    const checkoutCommits = new Map<string, string>();
     const runner: SpawnRunner = {
       async run(input) {
         if (spawnGate) await spawnGate;
@@ -237,7 +257,10 @@ describe("round 2: races", () => {
     const worktrees: RaceWorktrees = {
       async create(input) {
         created.push(input.branch);
-        return { ok: true, id: `wt_${created.length}`.padEnd(16, "x"), path: `/home/matrix/worktrees/site/${created.length}` };
+        createdBases.push(input.baseRef);
+        const path = `/home/matrix/worktrees/site/${created.length}`;
+        if (options.movingBase) checkoutCommits.set(path, input.baseRef === BASE || created.length === 1 ? BASE : "2".repeat(40));
+        return { ok: true, id: `wt_${created.length}`.padEnd(16, "x"), path };
       },
       async remove(input) {
         removed.push(input.worktreeId);
@@ -245,7 +268,7 @@ describe("round 2: races", () => {
       },
     };
     const git: RaceGit = {
-      headCommit: async () => { if (headGate) await headGate; return BASE; },
+      headCommit: async (path) => { if (headGate) await headGate; return checkoutCommits.get(path) ?? BASE; },
       numstat: async () => {
         await beforeNumstat?.();
         return { files: 1, additions: 5, deletions: 0 };
@@ -279,6 +302,7 @@ describe("round 2: races", () => {
   beforeEach(async () => {
     clock = null;
     created = [];
+    createdBases = [];
     removed = [];
     launches = 0;
     stopped = [];
@@ -447,6 +471,30 @@ describe("round 2: races", () => {
     expect(testRuns).toEqual([]);
   });
 
+  it("retries saving a completed race test without running its command again", async () => {
+    await boot();
+    const race = await createRace({ testCommand: "pnpm test" });
+    await vi.waitFor(async () => expect((await entryRows(race.id)).map((row) => row.state)).toEqual(["running", "running"]));
+    const [entry] = await entryRows(race.id);
+    await sql`CREATE FUNCTION refuse_race_test_result() RETURNS trigger LANGUAGE plpgsql
+      AS $$ BEGIN RAISE EXCEPTION 'temporarily unavailable'; END; $$`.execute(fixture.db);
+    await sql`CREATE TRIGGER refuse_race_test_result BEFORE UPDATE OF tests_finished_at ON agent_race_entries
+      FOR EACH ROW EXECUTE FUNCTION refuse_race_test_result()`.execute(fixture.db);
+    const warned = vi.spyOn(console, "warn");
+    try {
+      await services.nodes.track(OWNER, { ref: { workspaceId: entry!.workspace_id!, tabId: entry!.tab_id! }, state: "finished", exitCode: 0 });
+      await services.races.advance();
+      await vi.waitFor(() => expect(warned).toHaveBeenCalledWith("[agents] race tests failed:", expect.any(String)));
+      expect((await entryRows(race.id))[0]!.tests_finished_at).toBeNull();
+      await sql`DROP TRIGGER refuse_race_test_result ON agent_race_entries`.execute(fixture.db);
+      await services.races.advance();
+      await vi.waitFor(async () => expect((await entryRows(race.id))[0]).toMatchObject({ tests_passed: 3, tests_total: 3 }));
+      expect(testRuns).toEqual([entry!.worktree_path]);
+    } finally {
+      warned.mockRestore();
+    }
+  });
+
   it("does not start a race test cancelled while queued for admission", async () => {
     await boot({ admission: true });
     const admission = deferred();
@@ -470,6 +518,39 @@ describe("round 2: races", () => {
       admission.resolve();
       await cancelled;
     }
+  });
+
+  it("starts every racer at the first checkout's commit even after the base branch advances", async () => {
+    await boot({ movingBase: true });
+    const race = await createRace({ baseRef: "main" });
+    await vi.waitFor(async () => expect((await entryRows(race.id)).map((row) => row.state)).toEqual(["running", "running"]));
+
+    expect(createdBases).toEqual(["main", BASE]);
+    expect((await services.races.get(OWNER, race.id)).baseCommit).toBe(BASE);
+  });
+
+  it("a paused detail read does not run a test that the sweep already finished", async () => {
+    await boot();
+    const race = await createRace({ testCommand: "pnpm test" });
+    await vi.waitFor(async () => expect((await entryRows(race.id)).map((row) => row.state)).toEqual(["running", "running"]));
+    const [, finished] = await entryRows(race.id);
+    await fixture.db.updateTable("agent_race_entries").set({ state: "done", finished_at: new Date() }).where("id", "=", finished!.id).execute();
+
+    // The detail read captured the second entry before the sweep began its tests.
+    const paused = deferred();
+    const resume = deferred();
+    beforeNumstat = () => { paused.resolve(); return resume.promise; };
+    const staleView = services.races.get(OWNER, race.id);
+    try {
+      await paused.promise;
+      await services.races.advance();
+      await vi.waitFor(async () => expect((await entryRows(race.id))[1]!.tests_finished_at).not.toBeNull());
+      expect(testRuns).toEqual([finished!.worktree_path]);
+    } finally {
+      resume.resolve();
+      await staleView;
+    }
+    expect(testRuns).toEqual([finished!.worktree_path]);
   });
 
   describe("P1-1: cancel and launch share a claim", () => {
@@ -566,6 +647,41 @@ describe("round 2: races", () => {
       expect(rows[0]!.worktree_path).toBe(first!.worktree_path);
     });
 
+    it("keeps a peer gateway's live launch pending while it waits for its terminal", async () => {
+      await boot();
+      const peer = services;
+      await boot();
+      const gate = deferred();
+      spawnGate = gate.promise;
+      try {
+        const race = await createRace();
+        await vi.waitFor(async () => expect((await entryRows(race.id)).every((row) => row.launch_claimed_at !== null)).toBe(true));
+        await peer.races.advance();
+        expect((await entryRows(race.id)).map((row) => row.state)).toEqual(["pending", "pending"]);
+        gate.resolve();
+        await vi.waitFor(async () => expect((await entryRows(race.id)).map((row) => row.state)).toEqual(["running", "running"]));
+        expect(stopped).toEqual([]);
+      } finally {
+        gate.resolve();
+        await peer.close();
+      }
+    });
+
+    it("recovers an interrupted live race launch during the next sweep without restarting", async () => {
+      await boot();
+      const race = await createRace();
+      await vi.waitFor(async () => expect((await entryRows(race.id)).map((row) => row.state)).toEqual(["running", "running"]));
+      const [interrupted] = await entryRows(race.id);
+      // The terminal spawn committed, but its registration on the race entry did not.
+      await fixture.db.updateTable("agent_race_entries")
+        .set({ state: "pending", node_id: null, workspace_id: null, tab_id: null, started_at: null })
+        .where("id", "=", interrupted!.id).execute();
+      await services.races.advance();
+      expect((await entryRows(race.id))[0]).toMatchObject({
+        state: "running", node_id: interrupted!.node_id, worktree_path: interrupted!.worktree_path,
+      });
+    });
+
     it("after a restart a racer launched for a race that was cancelled meanwhile is stopped", async () => {
       await boot();
       const race = await createRace();
@@ -578,7 +694,37 @@ describe("round 2: races", () => {
       await boot();
       expect(stopped.map((ref) => ref.tabId)).toEqual([first!.tab_id]);
       const [row] = await entryRows(race.id);
-      expect([row!.state, row!.node_id]).toEqual(["pending", first!.node_id]);
+      expect([row!.state, row!.node_id]).toEqual(["failed", first!.node_id]);
+      expect(await services.races.reconcile(OWNER)).toBe(0);
+      expect(stopped.map((ref) => ref.tabId)).toEqual([first!.tab_id]);
+    });
+
+    it("recovers a running race even when old cancelled launch claims fill the first page", async () => {
+      await boot();
+      const recent = await createRace();
+      await vi.waitFor(async () => expect((await entryRows(recent.id)).map((row) => row.state)).toEqual(["running", "running"]));
+      const [interrupted] = await entryRows(recent.id);
+      await services.close();
+      await fixture.db.updateTable("agent_race_entries").set({ state: "pending", node_id: null, workspace_id: null, tab_id: null, started_at: null })
+        .where("id", "=", interrupted!.id).execute();
+
+      const old = new Date("2026-01-01T10:00:00Z");
+      await fixture.db.transaction().execute(async (trx) => {
+        const cancelled = await trx.insertInto("agent_races").values(Array.from({ length: 51 }, (_, index) => ({
+          id: randomUUID(), owner_id: OWNER, client_request_id: `old-race-${index}`, project_id: "site", task: "old race",
+          base_ref: "main", base_commit: BASE, test_command: null, state: "cancelled", winner_entry_id: null,
+          revision: 2, created_at: old, finished_at: old,
+        }))).returning("id").execute();
+        await trx.insertInto("agent_race_entries").values(cancelled.flatMap(({ id }) => ["claude", "codex", "pi", "opencode"].map((harness, position) => ({
+          id: randomUUID(), race_id: id, position, harness, model: null, computer_id: null, branch: `race/${id.slice(0, 6)}/${harness}`,
+          worktree_id: `wt_${randomUUID().replaceAll("-", "").slice(0, 16)}`, worktree_path: `/home/matrix/worktrees/site/${id}-${position}`,
+          node_id: null, workspace_id: null, tab_id: null, state: "pending", failure: null, launch_claimed_at: old,
+          started_at: null, finished_at: null, cost_usd: null, tokens: null, tests_passed: null, tests_total: null,
+          files_changed: null, additions: null, deletions: null,
+        })))).execute();
+      });
+      await boot();
+      expect((await entryRows(recent.id))[0]).toMatchObject({ state: "running", node_id: interrupted!.node_id });
     });
   });
 });

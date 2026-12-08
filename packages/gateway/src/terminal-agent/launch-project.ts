@@ -38,7 +38,7 @@ export function registryLaunchProjectLookup(homePath: string): LaunchProjectLook
 
 function within(base: string, target: string): string | null {
   const rel = relative(base, target);
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel)) ? rel : null;
+  return rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel) ? null : rel;
 }
 
 async function realOrSame(path: string): Promise<string> {

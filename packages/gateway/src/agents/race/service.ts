@@ -17,6 +17,8 @@ import { AgentsError } from "../errors.js";
 import { fenceAgentsError } from "../terminal-errors.js";
 import type { SpawnService } from "../spawn-service.js";
 import type { NodesService } from "../nodes-service.js";
+import { createRaceTestJobs } from "./test-jobs.js";
+import { createRaceReconciler } from "./reconcile.js";
 import { parseTestCommand, runTests, type TestRunResult } from "./test-runner.js";
 
 const execFileAsync = promisify(execFile);
@@ -29,17 +31,11 @@ const MAX_UNTRACKED_BYTES = 1024 * 1024;
 const PLAIN_PATH = /^[^\u0000-\u001f\u007f"\\]+$/;
 /** How long a cancel waits for launches that already hold their claim; after it they stop themselves. */
 const LAUNCH_DRAIN_MS = 15_000;
-const RECONCILE_MAX_ENTRIES = 200;
 /** Staging and committing a loser's uncommitted work may touch many files. */
 const SNAPSHOT_TIMEOUT_MS = 60_000;
 /** The service's own reconcile: entries follow their agents, tests start, due cleanups run. */
 const RACE_SWEEP_MS = 2_000;
 const SWEEP_MAX_RACES = 50;
-/**
- * Race test commands at once. They still run in the gateway's resource domain (the terminal
- * runtime has no bounded-job API yet), so the cap keeps a few heavy suites from starving it.
- */
-const MAX_CONCURRENT_TESTS = 2;
 /** A cleanup claimed by a process that died is taken over after this long. */
 const CLEANUP_RECLAIM_MS = 60_000;
 const SAFE_REF = /^[A-Za-z0-9._/-]{1,200}$/;
@@ -300,8 +296,6 @@ export function createRaceService(options: {
   const git = options.git ?? defaultRaceGit;
   const now = options.now ?? (() => new Date());
   const background = new Set<Promise<unknown>>();
-  // At most MAX_CONCURRENT_TESTS runs, one per entry.
-  const testing = new Map<string, { raceId: string; controller: AbortController; done: Promise<void> }>();
   // One per pick still inside its undo window; bounded by the 50 races an owner keeps listed.
   const undoTimers = new Set<NodeJS.Timeout>();
   // Launches this process is running, by entry; an entry lives only while its launch does (at most 3 races × 4 entries).
@@ -309,73 +303,6 @@ export function createRaceService(options: {
   let closed = false;
   const testRunner: RaceTestRunner = options.testRunner ?? ((input) => runTests({ ...input, home: options.homePath ?? input.cwd }));
   const admit: RaceProjectAdmission = options.admitProject ?? ((_projectId, _kind, operation) => operation());
-  const NOT_STARTED = { exitCode: null, counts: null, timedOut: false } as const;
-
-  /** Starts the test command under the project's fence (the start, not the whole run); a refusal is a run that did not start. */
-  async function admitTestStart(race: RaceRow, entryId: string, argv: readonly string[], cwd: string, signal: AbortSignal) {
-    try {
-      return await admit(race.project_id, "run", () => db.transaction().execute(async (trx) => {
-        // Cancel and Pick acquire this same row lock. Read again after project admission,
-        // which may have queued a sweep that still held an older race snapshot.
-        const current = await trx.selectFrom("agent_races").select(["state", "winner_entry_id"])
-          .where("id", "=", race.id).where("owner_id", "=", race.owner_id).forUpdate().executeTakeFirst();
-        if (signal.aborted || !current || current.state === "cancelled"
-          || (current.state === "picked" && current.winner_entry_id !== entryId)) return null;
-        // Start under the lock and release it before awaiting the command.
-        const result = testRunner({ argv, cwd, signal }).catch((error: unknown) => {
-          console.warn("[agents] race test command failed:", error instanceof Error ? error.name : "unknown_error");
-          return null;
-        });
-        return { result };
-      }));
-    } catch (error: unknown) {
-      console.warn("[agents] race tests not admitted:", error instanceof Error ? error.name : "unknown_error");
-      return { result: Promise.resolve(NOT_STARTED) };
-    }
-  }
-
-  /** RAC-4: when a racer is done, run the race's test command once in its worktree. */
-  async function startTests(ownerId: string, race: RaceRow, entry: EntryRow): Promise<void> {
-    if (closed || !race.test_command || !entry.worktree_path || entry.tests_finished_at !== null || entry.cleanup !== null || testing.has(entry.id)) return;
-    if (race.state === "cancelled" || (race.state === "picked" && race.winner_entry_id !== entry.id)) return;
-    // Over the cap: the next sweep starts it once a slot is free.
-    if (testing.size >= MAX_CONCURRENT_TESTS) return;
-    const argv = parseTestCommand(race.test_command);
-    const controller = new AbortController();
-    const start = argv
-      ? admitTestStart(race, entry.id, argv, entry.worktree_path, controller.signal)
-      : Promise.resolve({ result: Promise.resolve(NOT_STARTED) });
-    const done = start.then((launch) => launch?.result ?? null).then(async (result) => {
-      if (!result || controller.signal.aborted) return;
-      // The run is saved as finished whatever its output: null counts must not start it again.
-      const saved = await db.transaction().execute(async (trx) => {
-        const row = await trx.updateTable("agent_race_entries").set({
-          tests_passed: result.counts?.passed ?? null, tests_total: result.counts?.total ?? null, tests_exit_code: result.exitCode, tests_finished_at: now(),
-        }).where("id", "=", entry.id).where("tests_finished_at", "is", null).returningAll().executeTakeFirst();
-        if (row) await appendProgress(trx, ownerId, row, { tests: "finished" });
-        return row;
-      });
-      if (saved) changed(ownerId);
-    }).catch((error: unknown) => {
-      console.warn("[agents] race tests failed:", error instanceof Error ? error.name : "unknown_error");
-    }).finally(() => {
-      testing.delete(entry.id);
-      background.delete(done);
-    });
-    testing.set(entry.id, { raceId: entry.race_id, controller, done });
-    background.add(done);
-    // Let an unfenced sweep finish starting the command. Admission may be queued
-    // behind a project operation, so a fenced sweep leaves that work in the background.
-    if (!options.admitProject) await start;
-  }
-
-  /** Stops the matching test commands (process group) and waits until they are gone. */
-  async function abortTests(match: (entryId: string, raceId: string) => boolean): Promise<void> {
-    const hit = [...testing].filter(([entryId, run]) => match(entryId, run.raceId)).map(([, run]) => run);
-    for (const run of hit) run.controller.abort();
-    await Promise.allSettled(hit.map((run) => run.done));
-  }
-
   const changed = (ownerId: string) => {
     try {
       options.onChange?.(ownerId);
@@ -383,6 +310,8 @@ export function createRaceService(options: {
       console.warn("[agents] race change listener failed:", error instanceof Error ? error.name : "unknown_error");
     }
   };
+
+  const testJobs = createRaceTestJobs({ db, admit, fenced: Boolean(options.admitProject), testRunner, now, changed, appendProgress });
 
   function toRace(race: RaceRow, entries: EntryRow[]): Race {
     const at = now().getTime();
@@ -436,17 +365,19 @@ export function createRaceService(options: {
   async function changeEntry(ownerId: string, entry: Pick<EntryRow, "id" | "race_id">, from: "pending" | "running", set: Updateable<AgentRaceEntriesTable>) {
     const result = await db.transaction().execute(async (trx) => {
       const failed = set.state === "failed";
-      if (failed) {
-        // Lock in the same order as launch and Pick. A failure invalidates any Pick
-        // that read the entry before this transaction, even if other racers are still running.
-        await trx.selectFrom("agent_races").select("id").where("owner_id", "=", ownerId)
+      const recoveredLaunch = from === "pending" && set.state === "running";
+      if (failed || recoveredLaunch) {
+        // Lock in the same order as launch and Pick. Recovery cannot register
+        // a running entry after cancellation, and failure invalidates a stale Pick.
+        const race = await trx.selectFrom("agent_races").select("state").where("owner_id", "=", ownerId)
           .where("id", "=", entry.race_id).forUpdate().executeTakeFirstOrThrow();
+        if (recoveredLaunch && race.state !== "running") return undefined;
       }
       const updated = await trx.updateTable("agent_race_entries").set(set).where("id", "=", entry.id).where("state", "=", from).returningAll().executeTakeFirst();
       if (!updated) return undefined;
       const race = failed ? await trx.updateTable("agent_races").set({ revision: sql<number>`revision + 1` })
         .where("owner_id", "=", ownerId).where("id", "=", entry.race_id)
-        // Once picked, the revision is the owner's Undo token.
+        // Once picked, entry failures no longer change which racer the owner can select.
         .where("state", "in", ["running", "finished"]).returningAll().executeTakeFirst() : undefined;
       await appendProgress(trx, ownerId, updated);
       return { entry: updated, race };
@@ -474,6 +405,11 @@ export function createRaceService(options: {
     return request?.node_id ?? null;
   }
 
+  const reconcile = createRaceReconciler({
+    db, launching, launchedNodeId, confirmStopped, now,
+    settle: async (ownerId, entry, update) => Boolean(await changeEntry(ownerId, entry, "pending", update)),
+  });
+
   /** Waits for the launches to settle, at most `ms`. */
   async function settledWithin(launches: ReadonlyArray<Promise<void>>, ms: number): Promise<void> {
     if (launches.length === 0) return;
@@ -483,22 +419,35 @@ export function createRaceService(options: {
     clearTimeout(timer);
   }
 
-  /** One entry: worktree, then the agent in it. Failures stay on this entry (RAC-1). */
-  async function launch(ownerId: string, race: RaceRow, entry: EntryRow): Promise<void> {
+  /** Prepare checkouts in sequence so a race pins its first usable commit before opening the others. */
+  async function prepareWorktree(ownerId: string, race: RaceRow, entry: EntryRow) {
+    const current = await db.selectFrom("agent_races").select(["state", "base_commit"])
+      .where("owner_id", "=", ownerId).where("id", "=", race.id).executeTakeFirst();
+    if (current?.state !== "running") return null;
     // The worktree and its branch are written into the project: a fenced or shared project refuses them.
-    const made = await admit(race.project_id, "write", () => options.worktrees.create({ projectSlug: race.project_id, branch: entry.branch, baseRef: race.base_ref }))
+    const made = await admit(race.project_id, "write", () => options.worktrees.create({
+      projectSlug: race.project_id, branch: entry.branch, baseRef: current.base_commit ?? race.base_ref,
+    }))
       .catch((error: unknown): { ok: false } => {
         console.warn("[agents] race worktree not admitted:", error instanceof Error ? error.name : "unknown_error");
         return { ok: false };
       });
     if (!made.ok) {
       await changeEntry(ownerId, entry, "pending", { state: "failed", failure: "worktree" });
-      return;
+      return null;
     }
     const worktree = { id: made.id, path: made.path };
-    // Every read happens before the claim, so nothing asynchronous sits between the claim and the terminal start.
     const commit = await git.headCommit(worktree.path);
-    if (commit) await db.updateTable("agent_races").set({ base_commit: commit }).where("id", "=", race.id).where("base_commit", "is", null).execute();
+    if (!commit || (current.base_commit && commit !== current.base_commit)) {
+      await changeEntry(ownerId, entry, "pending", { worktree_id: worktree.id, worktree_path: worktree.path, cleanup: "kept", state: "failed", failure: "worktree" });
+      return null;
+    }
+    if (current.base_commit === null) await db.updateTable("agent_races").set({ base_commit: commit })
+      .where("owner_id", "=", ownerId).where("id", "=", race.id).where("base_commit", "is", null).execute();
+    return worktree;
+  }
+
+  async function launch(ownerId: string, race: RaceRow, entry: EntryRow, worktree: { id: string; path: string }): Promise<void> {
     // The launch claim, under the race row lock that cancel and pick also take: either they committed
     // first (no terminal ever starts), or they see this claim and wait for the launch it stands for.
     const claim = await db.transaction().execute(async (trx) => {
@@ -546,8 +495,13 @@ export function createRaceService(options: {
       }
       const updated = await trx.updateTable("agent_race_entries").set({ ...refs, state: "running", started_at: now() })
         .where("id", "=", entry.id).where("state", "=", "pending").returningAll().executeTakeFirst();
-      if (updated) await appendProgress(trx, ownerId, updated);
-      return updated;
+      if (updated) {
+        await appendProgress(trx, ownerId, updated);
+        return updated;
+      }
+      // A peer sweep may have reattached this same terminal before the launch returned.
+      return trx.selectFrom("agent_race_entries").select("id").where("id", "=", entry.id)
+        .where("node_id", "=", node.id).where("state", "in", ["running", "done"]).executeTakeFirst();
     });
     if (running) {
       changed(ownerId);
@@ -575,7 +529,7 @@ export function createRaceService(options: {
           }
         }
       }
-      if (row.state === "done") await startTests(ownerId, race, row);
+      if (row.state === "done") await testJobs.start(ownerId, race, row);
       // Diff stats on a detail read and once more when the agent ends (the sweep itself runs no git).
       if ((stats || ended) && row.cleanup !== "removed" && (row.state === "running" || row.state === "done" || ended) && row.worktree_path && race.base_commit) {
         const stat = await git.numstat(row.worktree_path, race.base_commit);
@@ -619,7 +573,7 @@ export function createRaceService(options: {
     for (const loser of entries.filter((entry) => entry.id !== race.winner_entry_id && entry.cleanup === null)) {
       let outcome: "removed" | "kept" | null = loser.worktree_id ? "kept" : null;
       try {
-        await abortTests((entryId) => entryId === loser.id);
+        await testJobs.abort((entryId) => entryId === loser.id);
         // An unresolved launch may already have a terminal using this checkout.
         const stopped = loser.state !== "pending" && (loser.node_id
           ? await confirmStopped(ownerId, loser.node_id) : loser.launch_claimed_at === null);
@@ -647,6 +601,7 @@ export function createRaceService(options: {
   /** One pass over everything that moves without a request: running entries, pending tests, due cleanups. */
   async function sweep(): Promise<void> {
     if (closed) return;
+    await testJobs.retrySaves();
     const races = await db.selectFrom("agent_races as r").selectAll("r")
       .where("r.state", "in", ["running", "finished", "picked"])
       .where((eb) => eb.or([
@@ -662,6 +617,7 @@ export function createRaceService(options: {
       const entries = await db.selectFrom("agent_race_entries").selectAll().where("race_id", "=", race.id).execute();
       await refresh(race.owner_id, race, entries, false);
     }
+    await reconcile();
     const due = await db.selectFrom("agent_races").select(["id", "owner_id"]).where("state", "=", "picked").where("cleanup_done_at", "is", null)
       .where("undo_until", "<=", now()).orderBy("undo_until", "asc").limit(SWEEP_MAX_RACES).execute();
     for (const race of due) {
@@ -739,9 +695,14 @@ export function createRaceService(options: {
       if (result.fresh) {
         capture("agents_race_created", { entries: entries.length, has_tests: Boolean(result.race.test_command) });
         changed(ownerId);
-        // Worktrees and spawns run after the race row commits, never inside its transaction.
+        // Checkouts share the pinned commit. Terminals can become ready in parallel.
+        let previousWorktree = Promise.resolve();
         for (const entry of entries) {
-          const task = launch(ownerId, result.race, entry).catch((error: unknown) => {
+          const prepared = previousWorktree.then(() => prepareWorktree(ownerId, result.race, entry));
+          previousWorktree = prepared.then(() => undefined, () => undefined);
+          const task = prepared.then((worktree) => {
+            if (worktree) return launch(ownerId, result.race, entry, worktree);
+          }).catch((error: unknown) => {
             console.warn("[agents] race entry launch failed:", error instanceof Error ? error.name : "unknown_error");
           }).finally(() => {
             background.delete(task);
@@ -794,7 +755,7 @@ export function createRaceService(options: {
         if (nodeId) toStop.push(nodeId);
       }
       // Outside the transaction: the race's test commands and racers stop; worktrees and branches stay for review.
-      await abortTests((_entryId, testRaceId) => testRaceId === raceId);
+      await testJobs.abort((_entryId, testRaceId) => testRaceId === raceId);
       await Promise.all(toStop.map((nodeId) => confirmStopped(ownerId, nodeId)));
       changed(ownerId);
       return toRace(updated, entries);
@@ -808,16 +769,16 @@ export function createRaceService(options: {
       // Vacuous truth: no "winner" by tests that never ran, unless the person says so.
       if (winner.tests_total === null && !input.confirmNoTests) throw new AgentsError("conflict", { needsConfirm: "no_tests" });
       const updated = await db.transaction().execute(async (trx) => {
-        // The undo deadline is stored with the pick, so cleanup survives a restart and never runs early.
-        const at = now();
         const row = await trx.updateTable("agent_races").set({
           state: "picked", winner_entry_id: winner.id, revision: sql<number>`revision + 1`,
-          undo_until: new Date(at.getTime() + RACE_PICK_UNDO_MS), cleanup_claimed_at: null, cleanup_done_at: null,
+          undo_revision: sql<number>`revision + 1`, cleanup_claimed_at: null, cleanup_done_at: null,
         }).where("owner_id", "=", ownerId).where("id", "=", raceId).where("state", "in", ["running", "finished"]).where("revision", "=", input.baseRevision)
           .returningAll().executeTakeFirst();
         if (!row) throw new AgentsError("stale_revision");
-        await appendAgentEvent(trx, { ownerId, type: "race.state", subjectKind: "race", subjectId: raceId, revision: row.revision, payload: { raceId, state: "picked", winnerEntryId: winner.id }, at });
-        return row;
+        await appendAgentEvent(trx, { ownerId, type: "race.state", subjectKind: "race", subjectId: raceId, revision: row.revision, payload: { raceId, state: "picked", winnerEntryId: winner.id }, at: now() });
+        // Both the race row and the event sequence lock are held. Neither wait spends the undo window.
+        return trx.updateTable("agent_races").set({ undo_until: new Date(now().getTime() + RACE_PICK_UNDO_MS) })
+          .where("id", "=", raceId).returningAll().executeTakeFirstOrThrow();
       });
       changed(ownerId);
       capture("agents_race_picked", { entries: entries.length, has_tests: winner.tests_total !== null });
@@ -834,12 +795,16 @@ export function createRaceService(options: {
     async unpick(ownerId, raceId, baseRevision) {
       const updated = await db.transaction().execute(async (trx) => {
         // Not once cleanup has claimed the race: the losers may already be gone.
-        const row = await trx.updateTable("agent_races").set({ state: "finished", winner_entry_id: null, undo_until: null, revision: sql<number>`revision + 1` })
-          .where("owner_id", "=", ownerId).where("id", "=", raceId).where("state", "=", "picked").where("revision", "=", baseRevision)
+        const row = await trx.updateTable("agent_races").set({
+          state: "finished", winner_entry_id: null, undo_until: null, undo_revision: null, revision: sql<number>`revision + 1`,
+        })
+          .where("owner_id", "=", ownerId).where("id", "=", raceId).where("state", "=", "picked")
+          .where(sql<number>`coalesce(undo_revision, revision)`, "=", baseRevision)
           .where("cleanup_claimed_at", "is", null).returningAll().executeTakeFirst();
         if (!row) {
-          const current = await trx.selectFrom("agent_races").select(["state", "revision", "cleanup_claimed_at"]).where("owner_id", "=", ownerId).where("id", "=", raceId).executeTakeFirst();
-          throw new AgentsError(current?.state === "picked" && current.revision === baseRevision && current.cleanup_claimed_at !== null ? "conflict" : "stale_revision");
+          const current = await trx.selectFrom("agent_races").select(["state", "revision", "undo_revision", "cleanup_claimed_at"]).where("owner_id", "=", ownerId).where("id", "=", raceId).executeTakeFirst();
+          throw new AgentsError(current?.state === "picked" && (current.undo_revision ?? current.revision) === baseRevision && current.cleanup_claimed_at !== null
+            ? "conflict" : "stale_revision");
         }
         await appendAgentEvent(trx, { ownerId, type: "race.state", subjectKind: "race", subjectId: raceId, revision: row.revision, payload: { raceId, state: "finished" }, at: now() });
         return row;
@@ -919,39 +884,15 @@ export function createRaceService(options: {
       if (!applied.ok) return { state: "conflict", conflicts: [...new Set(picks.map((pick) => pick.path))].map((path) => ({ path, hunks: picks.filter((pick) => pick.path === path).map((pick) => ({ entryId: pick.entryId, hunkId: pick.hunk.id })) })) };
       await db.transaction().execute(async (trx) => {
         const row = await trx.updateTable("agent_races").set({ merged_branch: branch, merged_commit: applied.commit, revision: sql<number>`revision + 1` })
-          .where("owner_id", "=", ownerId).where("id", "=", raceId).where("merged_branch", "is", null).returning(["revision"]).executeTakeFirst();
+          .where("owner_id", "=", ownerId).where("id", "=", raceId).where("merged_branch", "is", null).returning(["revision", "state"]).executeTakeFirst();
         if (!row) throw new AgentsError("conflict");
-        await appendAgentEvent(trx, { ownerId, type: "race.state", subjectKind: "race", subjectId: raceId, revision: row.revision, payload: { raceId, state: race.state, mergedBranch: branch }, at: now() });
+        await appendAgentEvent(trx, { ownerId, type: "race.state", subjectKind: "race", subjectId: raceId, revision: row.revision, payload: { raceId, state: row.state, mergedBranch: branch }, at: now() });
       });
       changed(ownerId);
       return { state: "merged", branch, commit: applied.commit };
     },
 
-    async reconcile(ownerId) {
-      // Entries a previous gateway left pending. Each is checked against what its launch saved (the
-      // claim with its worktree, and the node spawn recorded) before anything is called a failure.
-      const pending = await db.selectFrom("agent_race_entries as e").innerJoin("agent_races as r", "r.id", "e.race_id")
-        .select(["e.id", "e.race_id", "e.launch_claimed_at", "r.state as race_state"]).where("r.owner_id", "=", ownerId).where("e.state", "=", "pending")
-        .where((eb) => eb.or([eb("r.state", "=", "running"), eb("e.launch_claimed_at", "is not", null)]))
-        .orderBy("r.created_at", "asc").limit(RECONCILE_MAX_ENTRIES).execute();
-      let settled = 0;
-      for (const entry of pending.filter((candidate) => !launching.has(candidate.id))) {
-        const nodeId = entry.launch_claimed_at === null ? null : await launchedNodeId(ownerId, entry.id);
-        const node = nodeId ? await db.selectFrom("agent_nodes").select(["id", "workspace_id", "tab_id"]).where("owner_id", "=", ownerId).where("id", "=", nodeId).executeTakeFirst() : undefined;
-        const refs = node ? { node_id: node.id, workspace_id: node.workspace_id, tab_id: node.tab_id } : null;
-        if (entry.race_state === "running") {
-          // Its agent started: the racer runs on. Otherwise nothing runs for it (spawn's own reconcile ended any unsaved terminal).
-          const row = await changeEntry(ownerId, entry, "pending", refs ? { ...refs, state: "running", started_at: now() } : { state: "failed", failure: "crash" });
-          if (row) settled += 1;
-        } else if (refs) {
-          // Launched for a race that was cancelled or picked meanwhile: the cancel is finished here.
-          await db.updateTable("agent_race_entries").set(refs).where("id", "=", entry.id).where("state", "=", "pending").execute();
-          if (!await confirmStopped(ownerId, refs.node_id)) console.warn("[agents] race agent outlived its race: stop it from Running");
-          settled += 1;
-        }
-      }
-      return settled;
-    },
+    reconcile,
 
     async close() {
       closed = true;
@@ -959,8 +900,7 @@ export function createRaceService(options: {
       for (const timer of undoTimers) clearTimeout(timer);
       undoTimers.clear();
       // Test processes are killed on shutdown (process group), then their promises settle.
-      for (const run of testing.values()) run.controller.abort();
-      await Promise.allSettled([...background, sweeping]);
+      await Promise.allSettled([testJobs.close(), ...background, sweeping]);
     },
   };
 }
