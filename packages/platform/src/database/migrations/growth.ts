@@ -87,8 +87,25 @@ export async function migrateGrowth(db: PlatformMigrationExecutor): Promise<void
       created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     )
   `.execute(db);
-  // Expand: an expired hold removes only the free-tier invite it created itself.
+  // Preview databases used a boolean to mark which hold created an invite.
   await sql`ALTER TABLE growth_waitlist_holds ADD COLUMN IF NOT EXISTS created_invite BOOLEAN NOT NULL DEFAULT false`.execute(db);
+  await sql`ALTER TABLE free_tier_invites ADD COLUMN IF NOT EXISTS growth_invite_id UUID UNIQUE`.execute(db);
+  await sql`ALTER TABLE growth_waitlist_holds ADD COLUMN IF NOT EXISTS growth_invite_id UUID`.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS growth_waitlist_holds_invite
+    ON growth_waitlist_holds (growth_invite_id) WHERE released_at IS NULL
+  `.execute(db);
+  await sql`
+    WITH migrated AS (
+      UPDATE free_tier_invites i SET growth_invite_id = gen_random_uuid()
+      WHERE i.growth_invite_id IS NULL AND i.invited_by IN ('growth-pacer', 'growth-operator')
+        AND EXISTS (SELECT 1 FROM growth_waitlist_holds h WHERE h.clerk_user_id = i.clerk_user_id AND h.created_invite)
+      RETURNING i.clerk_user_id, i.growth_invite_id
+    )
+    UPDATE growth_waitlist_holds h SET growth_invite_id = migrated.growth_invite_id
+    FROM migrated WHERE h.clerk_user_id = migrated.clerk_user_id AND h.released_at IS NULL
+  `.execute(db);
+  await sql`UPDATE growth_waitlist_holds SET created_invite = false WHERE created_invite`.execute(db);
   await sql`
     CREATE UNIQUE INDEX IF NOT EXISTS growth_waitlist_holds_open_entry
     ON growth_waitlist_holds (entry_id) WHERE released_at IS NULL
@@ -317,7 +334,7 @@ export interface GrowthWaitlistHoldsTable {
   claimed_at: string | null;
   released_at: string | null;
   revision: ColumnType<number, number | undefined, number>;
-  created_invite: ColumnType<boolean, boolean | undefined, boolean>;
+  growth_invite_id: ColumnType<string | null, string | null | undefined, string | null>;
   created_at: ColumnType<string, string | undefined, never>;
 }
 

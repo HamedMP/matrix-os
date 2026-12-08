@@ -38,17 +38,18 @@ describe('free capacity port', () => {
 
   it('counts an admitted owner once when their waitlist hold is still unclaimed', async () => {
     const clerkUserId = 'user_free0';
-    await joinWaitlist(db, { regionId: REGION.id, clerkUserId, emailHmac: 'a'.repeat(64), useCase: 'coding', now: T0 });
-    await inviteNext(db, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'ops' });
-    expect(await readRegionOccupancy(db, { regionId: REGION.id, at: T0 })).toMatchObject({ admitted: 0, holds: 1 });
+    const now = new Date();
+    await joinWaitlist(db, { regionId: REGION.id, clerkUserId, emailHmac: 'a'.repeat(64), useCase: 'coding', now });
+    await inviteNext(db, { regionId: REGION.id, count: 1, at: now, invitedBy: 'ops' });
+    expect(await readRegionOccupancy(db, { regionId: REGION.id, at: now })).toMatchObject({ admitted: 0, holds: 1 });
     await db.transaction(async (trx) => {
       expect(await redeemFreeTierInvite(trx, clerkUserId)).toBe('redeemed');
-      await admitFreeOwners(trx, 1, T0);
+      await admitFreeOwners(trx, 1, now);
     });
 
-    expect(await readRegionOccupancy(db, { regionId: REGION.id, at: T0 })).toMatchObject({ admitted: 1, holds: 0, state: 'open' });
+    expect(await readRegionOccupancy(db, { regionId: REGION.id, at: now })).toMatchObject({ admitted: 1, holds: 0, state: 'open' });
     const port = createFreeCapacityPort({ regionId: REGION.id });
-    expect(await db.transaction((trx) => port.admit(trx, { clerkUserId: 'user_new', at: T0 }))).toBe('ok');
+    expect(await db.transaction((trx) => port.admit(trx, { clerkUserId: 'user_new', at: now }))).toBe('ok');
   });
 
   it('never refuses when the region row is missing (growth not configured)', async () => {

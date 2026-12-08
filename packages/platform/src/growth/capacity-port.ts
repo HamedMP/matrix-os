@@ -2,7 +2,10 @@ import { sql } from 'kysely';
 import type { FreeRegionState } from '@matrix-os/contracts/growth';
 import type { PlatformDB } from '../db.js';
 import { countedFreeOwners, countFreeOwners } from '../free-tier/invites.js';
+import { CLAIMED_HOLD_RESERVE_MS, HOLD_CLAIM_GRACE_MS } from './hold-timing.js';
 import { getFreeRegion, type FreeRegion } from './regions-repository.js';
+
+export { CLAIMED_HOLD_RESERVE_MS, HOLD_CLAIM_GRACE_MS };
 
 /**
  * Region capacity for the free plan (spec 2793 R-WL-1, R-WL-5; interfaces.md
@@ -32,11 +35,6 @@ export interface RegionOccupancy {
   holds: number;
   state: FreeRegionState;
 }
-
-/** A claim already in flight when the hold expires still wins within this grace. */
-export const HOLD_CLAIM_GRACE_MS = 2 * 60_000;
-/** A claimed hold keeps its place until the owner is admitted, at most this long. */
-export const CLAIMED_HOLD_RESERVE_MS = 30 * 60_000;
 
 export function liveHoldWindow(at: Date) {
   const graceCutoff = new Date(at.getTime() - HOLD_CLAIM_GRACE_MS).toISOString();

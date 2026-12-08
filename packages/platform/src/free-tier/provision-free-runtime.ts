@@ -18,7 +18,7 @@ import {
   writeFreeEntitlement,
 } from './former-paid-owner.js';
 import { recordFreeAdmissionRefusal } from './admission-refusals.js';
-import { countFreeOwners, countsAsFreeOwner, getFreeTierInvite, redeemFreeTierInvite } from './invites.js';
+import { countFreeOwners, countsAsFreeOwner, hasRedeemableFreeTierInvite, redeemFreeTierInvite } from './invites.js';
 import { createFreeTierSwitches, type FreeTierSwitches } from './switches.js';
 import type { FreeAdmissionRefusalReason, FreeRequestSource, FreeTierTelemetry } from './telemetry.js';
 import type { OwnerPlanSync } from '../owner-plan-identity.js';
@@ -187,10 +187,7 @@ export function createFreeRuntimeProvisioner(deps: FreeRuntimeProvisionerDeps) {
       if (free) return { kind: 'admitted' };
       // `free-tier-enabled` off: no new admissions; the caller answers as it does for any non-free owner.
       if (!admissionOpen) return { kind: 'plan_unavailable', reason: 'admission_closed' };
-      if (inviteRequired) {
-        const invite = await getFreeTierInvite(trx, clerkUserId);
-        if (!invite || invite.consumedAt) return { kind: 'waitlisted' };
-      }
+      if (inviteRequired && !await hasRedeemableFreeTierInvite(trx, clerkUserId)) return { kind: 'waitlisted' };
       await takeCapacityLock(trx);
       if (await countFreeOwners(trx, at, config.maxProvisionAttempts) >= config.maxRuntimes) return { kind: 'busy' };
       // Redemption is the last check: every return above leaves the invite unconsumed.
@@ -299,8 +296,7 @@ export function createFreeRuntimeProvisioner(deps: FreeRuntimeProvisionerDeps) {
       // The Free offer is shown only while new admissions are open.
       if (!await switches.admissionOpen(clerkUserId)) return false;
       if (!await switches.inviteRequired(clerkUserId)) return true;
-      const invite = await getFreeTierInvite(db, clerkUserId);
-      return Boolean(invite && !invite.consumedAt);
+      return hasRedeemableFreeTierInvite(db, clerkUserId);
     },
 
     /**
