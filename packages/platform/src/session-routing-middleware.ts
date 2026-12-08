@@ -643,8 +643,13 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
     const explicitVmRouteHasNativeAppStreamCapability = Boolean(
       explicitVmRoute && hasExplicitVmNativeAppStreamCapability(c.req.method, explicitVmRoute),
     );
+    // Spec 2794 §6: a push action reaches the gateway without Clerk; the gateway checks the action token and device proof.
+    const explicitVmRouteHasMobileActionCapability = Boolean(
+      explicitVmRoute && c.req.method === 'POST' && explicitVmRoute.upstreamPath === '/api/mobile/actions',
+    );
     const explicitVmRouteHasCredentiallessCapability =
-      explicitVmRouteHasValidAppAssetToken || explicitVmRouteHasNativeAppStreamCapability;
+      explicitVmRouteHasValidAppAssetToken || explicitVmRouteHasNativeAppStreamCapability
+      || explicitVmRouteHasMobileActionCapability;
     if (
       explicitVmRoute
       && isNativeAppStreamPath(explicitVmRoute.upstreamPath)
@@ -909,7 +914,7 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
       // Capability-only requests must not inherit the platform's internal
       // runtime credential. The gateway authorizes this exact stream path by
       // validating its opaque token against the live native-app session.
-      if (platformSecret && !explicitVmRouteHasNativeAppStreamCapability) {
+      if (platformSecret && !explicitVmRouteHasNativeAppStreamCapability && !explicitVmRouteHasMobileActionCapability) {
         headers.set('authorization', `Bearer ${buildRuntimeAuthToken(machine, platformSecret)}`);
         if (identity.userId) {
           headers.set('x-platform-user-id', identity.userId);

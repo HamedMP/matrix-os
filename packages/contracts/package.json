@@ -7,6 +7,7 @@
     "./native-mobile-target": "./src/native-mobile-target.ts",
     ".": "./src/index.ts",
     "./notifications": "./src/notifications.ts",
+    "./mobile": "./src/mobile.ts",
     "./chat-subagent": "./src/chat-subagent.ts",
     "./collaboration": "./src/collaboration.ts",
     "./collaboration-direct": "./src/collaboration-direct.ts",
