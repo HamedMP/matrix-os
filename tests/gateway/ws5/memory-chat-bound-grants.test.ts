@@ -91,7 +91,7 @@ it.each(["start", "resume"] as const)("honours the chat's memory switch for a ca
   await learning.setChatLearning(h.owner(), chatId, "off", 0);
   const off = await call(token, "/api/memory/remember", { content: "I prefer short answers", kind: "preference" });
   expect(off).toMatchObject({ stored: false, reason: "chat_off" });
-  expect((await memory.list(h.owner(), { includeSuggested: true })).items).toEqual([]);
+  expect([...(await memory.list(h.owner(), {})).items, ...(await memory.list(h.owner(), { state: "suggested" })).items]).toEqual([]);
   await learning.setChatLearning(h.owner(), chatId, "on", 1);
   // Sourced to the chat, so the chat shows its "Remembered" notice, and grounded in what the owner said there.
   const on = await call(token, "/api/memory/remember", { content: "I prefer short answers", kind: "preference" });
@@ -115,7 +115,7 @@ it("stores nothing for a bound grant whose chat no longer exists", async () => {
   await sql`DELETE FROM chat_turns WHERE chat_id = ${chatId}`.execute(h.fixture.db);
   await sql`DELETE FROM chats WHERE id = ${chatId}`.execute(h.fixture.db);
   expect(await gateway()(token, "/api/memory/remember", { content: "Prefers tabs over spaces" })).toMatchObject({ stored: false });
-  expect((await memory.list(h.owner(), { includeSuggested: true })).items).toEqual([]);
+  expect([...(await memory.list(h.owner(), {})).items, ...(await memory.list(h.owner(), { state: "suggested" })).items]).toEqual([]);
 });
 
 // Fault: tightening the chat binding stops a Codex workspace session (no chat at all) from offering memories.

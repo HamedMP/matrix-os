@@ -47,7 +47,7 @@ it.each(["chat_discovery", "discovery"] as const)("refuses memory_remember on a 
   const call = gateway();
   const refused = await call(grant.token, "/api/memory/remember", { content: "Prefers tabs over spaces" });
   expect(refused.status).toBe(401);
-  expect((await memory.list(h.owner(), { includeSuggested: true })).items).toEqual([]);
+  expect([...(await memory.list(h.owner(), {})).items, ...(await memory.list(h.owner(), { state: "suggested" })).items]).toEqual([]);
   expect((await call(grant.token, "/api/memory/recall", {})).status).toBe(200);
 });
 
@@ -71,7 +71,7 @@ it("refuses remember in the route for a run context that is not an action grant"
     });
     expect(response.status).toBe(403);
   }
-  expect((await memory.list(h.owner(), { includeSuggested: true })).items).toEqual([]);
+  expect([...(await memory.list(h.owner(), {})).items, ...(await memory.list(h.owner(), { state: "suggested" })).items]).toEqual([]);
 });
 
 // Fault: discovery runs are still offered a tool the gateway refuses (or worse, auto-approve it).
