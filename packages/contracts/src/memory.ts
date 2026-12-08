@@ -52,6 +52,10 @@ export const MemoryListQuerySchema = z.object({
   cursor: MemoryCursorSchema.optional(),
   /** `suggested` lists suggestions awaiting Keep or Dismiss. */
   state: z.enum(["active", "suggested"]).default("active"),
+  /** Only memories learned from this source (a chat id): the in-chat "Remembered" notices. */
+  sourceRef: RefSchema.optional(),
+  /** Both active and suggested, newest first: what a chat just taught Matrix. */
+  includeSuggested: z.coerce.boolean().optional(),
 }).strict();
 export type MemoryListQuery = z.input<typeof MemoryListQuerySchema>;
 
