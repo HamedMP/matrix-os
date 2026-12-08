@@ -7,18 +7,46 @@ import { terminalSearchHeader, type TerminalSearchHit, type TerminalSearchResult
 export const PER_COMPUTER_TIMEOUT_MS = 2_000;
 export const SKELETON_DELAY_MS = 150;
 
+export interface SearchFilters {
+  /** ISO time: only terminals active since then (⌘⇧F "Last 24 h"). */
+  since?: string;
+  agentsOnly?: boolean;
+}
+
 export interface SearchComputer {
   /** Address prefix, e.g. `main`. */
   slug: string;
   /** Machine chip label, e.g. "Main computer". */
   label: string;
-  search(query: string, signal: AbortSignal): Promise<TerminalSearchResult>;
+  search(query: string, signal: AbortSignal, filters?: SearchFilters): Promise<TerminalSearchResult>;
 }
 
 export interface FanoutGroup {
   computer: { slug: string; label: string };
   hits: TerminalSearchHit[];
   partial: boolean;
+  /** Set when the computer was unreachable and these hits are its last synced output. */
+  lastSeenAt?: string;
+}
+
+/** Session-only cache of each computer's last answer per query (spec S5; Web keeps no disk cache). */
+export interface FanoutCache {
+  get(slug: string, query: string): { result: TerminalSearchResult; at: string } | undefined;
+  set(slug: string, query: string, result: TerminalSearchResult, at: string): void;
+}
+
+const CACHE_LIMIT = 64;
+export function createFanoutCache(): FanoutCache {
+  const entries = new Map<string, { result: TerminalSearchResult; at: string }>();
+  return {
+    get: (slug, query) => entries.get(`${slug}\u0000${query}`),
+    set: (slug, query, result, at) => {
+      const key = `${slug}\u0000${query}`;
+      entries.delete(key);
+      entries.set(key, { result, at });
+      while (entries.size > CACHE_LIMIT) entries.delete(entries.keys().next().value!);
+    },
+  };
 }
 
 export interface FanoutResult {
@@ -36,6 +64,7 @@ export async function fanoutSearch(
   query: string,
   signal: AbortSignal,
   timeoutMs = PER_COMPUTER_TIMEOUT_MS,
+  options: { filters?: SearchFilters; cache?: FanoutCache; now?: () => number } = {},
 ): Promise<FanoutResult> {
   const settled = await Promise.all(computers.map(async (computer) => {
     const controller = new AbortController();
@@ -44,7 +73,7 @@ export async function fanoutSearch(
     const timer = setTimeout(abort, timeoutMs);
     try {
       const result = await Promise.race([
-        computer.search(query, controller.signal),
+        computer.search(query, controller.signal, options.filters),
         new Promise<never>((_, reject) => controller.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true })),
       ]);
       return { computer, result };
@@ -58,8 +87,18 @@ export async function fanoutSearch(
   }));
   const groups: FanoutGroup[] = [];
   const unreachable: string[] = [];
+  const cacheKey = `${query}\u0000${options.filters?.since ?? ""}\u0000${options.filters?.agentsOnly ? 1 : 0}`;
   for (const { computer, result } of settled) {
-    if (!result) { unreachable.push(computer.slug); continue; }
+    if (!result) {
+      unreachable.push(computer.slug);
+      // An offline computer shows its last synced output, marked as such (S5).
+      const cached = options.cache?.get(computer.slug, cacheKey);
+      if (cached && cached.result.hits.length > 0) {
+        groups.push({ computer: { slug: computer.slug, label: computer.label }, hits: cached.result.hits, partial: true, lastSeenAt: cached.at });
+      }
+      continue;
+    }
+    options.cache?.set(computer.slug, cacheKey, result, new Date((options.now ?? Date.now)()).toISOString());
     if (result.hits.length > 0) groups.push({ computer: { slug: computer.slug, label: computer.label }, hits: result.hits, partial: result.partial });
   }
   const matches = groups.reduce((sum, group) => sum + group.hits.length, 0);
@@ -72,7 +111,15 @@ export type FanoutState =
   | { phase: "loading"; showSkeleton: boolean; previous: FanoutResult | null }
   | { phase: "done"; result: FanoutResult };
 
-export function useFanoutSearch(computers: readonly SearchComputer[], query: string, debounceMs = 120): FanoutState {
+export function useFanoutSearch(
+  computers: readonly SearchComputer[],
+  query: string,
+  debounceMs = 120,
+  options: { filters?: SearchFilters; cache?: FanoutCache } = {},
+): FanoutState {
+  const { filters, cache } = options;
+  const since = filters?.since;
+  const agentsOnly = filters?.agentsOnly;
   const [state, setState] = useState<FanoutState>({ phase: "idle" });
   const last = useRef<FanoutResult | null>(null);
   useEffect(() => {
@@ -84,7 +131,10 @@ export function useFanoutSearch(computers: readonly SearchComputer[], query: str
       const skeleton = setTimeout(() => {
         if (!controller.signal.aborted) setState((current) => (current.phase === "loading" ? { ...current, showSkeleton: true } : current));
       }, SKELETON_DELAY_MS);
-      void fanoutSearch(computers, trimmed, controller.signal).then((result) => {
+      void fanoutSearch(computers, trimmed, controller.signal, PER_COMPUTER_TIMEOUT_MS, {
+        filters: { ...(since ? { since } : {}), ...(agentsOnly ? { agentsOnly } : {}) },
+        ...(cache ? { cache } : {}),
+      }).then((result) => {
         clearTimeout(skeleton);
         if (controller.signal.aborted) return;
         last.current = result;
@@ -92,6 +142,6 @@ export function useFanoutSearch(computers: readonly SearchComputer[], query: str
       });
     }, debounceMs);
     return () => { clearTimeout(debounce); controller.abort(); };
-  }, [computers, query, debounceMs]);
+  }, [computers, query, debounceMs, since, agentsOnly, cache]);
   return state;
 }
