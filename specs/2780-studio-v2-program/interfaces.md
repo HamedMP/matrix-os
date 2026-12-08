@@ -260,3 +260,12 @@ Contract location: Zod schemas in `packages/contracts/src/…` (subpath export),
 | WS-2 C (CLI parity) ↔ every workstream | Not a real cycle: WS-2 A is Wave 0; WS-2 C consumes finished operations in Waves 2-3. |
 
 No cycle remains at layer level.
+
+## Coordinator decisions (overnight build, 2026-12-08)
+
+Decisions made while the swarm runs. Each names the request, the contract, and who was told.
+
+- **D1 · fast-check (request `ws15-fast-check`).** `fast-check ^4.11.0` is a root devDependency, added once on `hamed/sv2-fast-check` (commit `7142a04c76`, PR #4080). Workstreams merge that exact commit instead of adding the dependency themselves, so lockfiles do not conflict. Told: all 17 workstreams and the integrator.
+- **D2 · Shared mount files.** `vitest.config.ts` aliases, `packages/contracts/{package.json,src/index.ts}` exports and `packages/platform/src/feature-flags/server-flags.ts` flag entries are additive, one line per workstream. The integrator resolves conflicts there by keeping every side's line.
+- **D3 · Formal model CI (request `ws13-alloy-ci`).** One runner, `scripts/formal/check-models.sh`, and one workflow, `Formal Models`, on `hamed/sv2-formal-ci` (commit `70b1ebac1d`, PR #4081). TLA+ models are `specs/<ws>/models/<Name>.tla` with `<Name>.cfg` or `<Name>-<variant>.cfg`; Alloy models are `*.als`, where every `check` must be UNSAT and every `run` SAT. The jars are pinned by sha256. Workstreams merge that commit and do not ship their own runners. Told: all workstreams and the integrator.
+- **D4 · vitest thread cap.** vitest 4.1 rejects `--poolOptions.forks.maxForks`; use `--pool=forks --maxWorkers=2`.
