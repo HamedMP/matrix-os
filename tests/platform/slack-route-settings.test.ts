@@ -157,9 +157,42 @@ describe("Connect DM and replay for unlinked people (R-S2)", () => {
     expect(linked.status).toBe(200);
     await vi.waitFor(() => expect(dispatch).toHaveBeenCalledTimes(3), { timeout: 5_000 });
     expect(dispatch.mock.calls.map((call) => call[0].event.text)).toEqual(["question 0", "question 1", "question 2"]);
+    // Replies and context reads use the replay's own receipt (Greptile #4144).
+    expect(dispatch.mock.calls.every((call) => /^EvR/.test(call[0].event.eventId) && call[0].destination.eventId === call[0].event.eventId)).toBe(true);
     expect(await (db as unknown as Kysely<SlackMessagingV2Database>).selectFrom("slack_pending_replays").selectAll().execute()).toEqual([]);
     // A second link completion finds nothing to replay.
     expect(await replay.take("A123", "T123", "U123")).toEqual([]);
+  });
+
+  it("lists a workspace that sorts after the first 200 installations (Greptile #4144)", async () => {
+    for (let i = 0; i < 205; i++) {
+      const teamId = `T0${String(i).padStart(4, "0")}`;
+      await repo.saveInstallation({ appId: "A123", teamId, organizationId: `org_other_${i % 3}`, installedBy: "user_x", botUserId: "UBOT",
+        encryptedBotToken: encryptSlackToken("xoxb-secret", config.tokenEncryptionKey, `A123:${teamId}`) });
+    }
+    const member = vi.fn(async ({ organizationId }: { organizationId: string }) => organizationId === org);
+    const scoped = createSlackAppRoutes({ config, repository: repo, api, resolveActor: async () => actor,
+      resolveDestination: async () => ({ ownerId: "user_admin", runtimeId: "runtime_1" }), requireOrgAdmin: async () => admin, isCurrentMember: member,
+      authorizeChannelBinding: async () => true, authenticateRuntime: async () => ({ ownerId: actor! }), authorizeReply: async () => true, dispatch, now: () => clock,
+      messaging: { gate: createMessagingFeatureGate({ env: { MATRIX_FLAGS: flags } }), routeSettings, replay } });
+    const listed = await (await scoped.request("/api/slack/workspaces")).json();
+    expect(listed.workspaces.map((row: { teamId: string }) => row.teamId)).toEqual(["T123"]);
+    // Membership is checked once per organization, not once per workspace.
+    expect(member.mock.calls.length).toBeLessThanOrEqual(4);
+    await scoped.shutdownSlack();
+  });
+
+  it("puts a message back when its replay fails, and the periodic pass replays it", async () => {
+    await routeSettings.update("A123", "T123", { ...routesOn(), baseRevision: 0 }, "user_admin");
+    await event(dm("question"), "Ev1");
+    await link();
+    dispatch.mockRejectedValueOnce(new Error("owner offline"));
+    await app.replayPending();
+    await vi.waitFor(() => expect(dispatch).toHaveBeenCalledTimes(1));
+    await vi.waitFor(async () => expect(await (db as unknown as Kysely<SlackMessagingV2Database>).selectFrom("slack_pending_replays").selectAll().execute()).toHaveLength(1));
+    clock = new Date(clock.getTime() + 60_000);
+    await app.replayPending();
+    await vi.waitFor(() => expect(dispatch).toHaveBeenCalledTimes(2));
   });
 
   it("replays nothing after 24 hours", async () => {
