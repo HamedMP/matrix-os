@@ -142,6 +142,7 @@ import {
 import { bootstrapPlatformCollaboration } from './collaboration/bootstrap.js';
 import { createTeamOrg } from './team/wiring.js';
 import { createClerkStepUpResolver } from './team/step-up.js';
+import { orgBillingStripeOption } from './org-billing/stripe-mode.js';
 import { bootstrapPlatformSlack } from './slack-startup.js';
 import type { PlatformCollaborationComposition } from './collaboration/wiring.js';
 import { createOwnerCustomMcpRouteOptions, getCustomMcpProjectionMachine, resolveCustomMcpUserIdForMachine } from './custom-mcp-route-registration.js';
@@ -313,6 +314,7 @@ type CreatePlatformApp = (deps: {
   externalCoreMcp?: ExternalCoreMcp;
   orgMcpRoutes?: Hono<any>;
   teamOrgRoutes?: Hono<any>;
+  orgBillingWebhook?: Parameters<typeof import('./billing-routes.js').createBillingRoutes>[0]['orgBillingWebhook'];
   coreRepoRoutes?: Hono<any>;
   internalSyncRoutes?: Hono<any>;
   internalFundedAiRuntimeRoutes?: Hono<any>;
@@ -650,7 +652,11 @@ async function startPlatformServerWithCleanup(
     organizations: platformOrganizations,
     connectionsAvailable: process.env.CUSTOM_MCP_ENABLED === 'true',
     resolveActor: resolveSessionActor });
-  const teamOrg = await createTeamOrg({ env: process.env, flags: serverFlags, db: db.kysely as never, startTimers: backgroundWorkersEnabled, organizations: platformOrganizations, resolveActor: resolveSessionActor, ...(clerkAuth ? { resolveStepUp: createClerkStepUpResolver(clerkAuth) } : {}), resolveMemberProfiles: async (actorIds) => new Map((await listPlatformUsersByClerkIds(db, actorIds)).map((user) => [user.clerkId, { displayName: user.displayName, emailAddress: user.email }])) });
+  const teamOrg = await createTeamOrg({ env: process.env, flags: serverFlags, db: db.kysely as never, startTimers: backgroundWorkersEnabled, organizations: platformOrganizations, resolveActor: resolveSessionActor, ...(clerkAuth ? { resolveStepUp: createClerkStepUpResolver(clerkAuth) } : {}), ...orgBillingStripeOption(process.env), resolveMemberProfiles: async (actorIds) => new Map((await listPlatformUsersByClerkIds(db, actorIds)).map((user) => [user.clerkId, { displayName: user.displayName, emailAddress: user.email }])) });
+  if (teamOrg.orgBilling && platformOrganizations) {
+    const billing = teamOrg.orgBilling;
+    platformOrganizations.setDeletionBlocker((organizationId) => billing.deletionBlocker(organizationId));
+  }
   const slack = await bootstrapPlatformSlack({
     env: process.env, db, platformSecret, platformJwtSecret,
     clerkAuth, collaboration, customerVpsProxyDispatcher,
@@ -1416,6 +1422,7 @@ async function startPlatformServerWithCleanup(
     externalCoreMcp,
     orgMcpRoutes: orgMcp.routes,
     teamOrgRoutes: teamOrg.routes,
+    orgBillingWebhook: teamOrg.orgBillingWebhook,
     coreRepoRoutes: coreRepo.routes,
     internalSyncRoutes,
     internalFundedAiRuntimeRoutes,

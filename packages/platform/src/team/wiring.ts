@@ -25,6 +25,7 @@ import { createShareLinkRoutes } from "./share-link-routes.js";
 import { TeamJoin, type JoinUpstream } from "./join.js";
 import { createTeamRosterRoutes } from "./roster-routes.js";
 import { reconcileOrFail } from "./org-access.js";
+import { TeamOrgError } from "./http.js";
 import { runtimeSelectionSourceKey } from "../request-admission.js";
 import { bootstrapFdeFleetDatabase, type FdeFleetDatabase } from "../fde-fleet/database.js";
 import { FdeEngagements } from "../fde-fleet/engagements.js";
@@ -36,6 +37,11 @@ import { OrganizationPayers, type OrganizationPayerBilling } from "../fde-fleet/
 import { createPayerRoutes } from "../fde-fleet/payer-routes.js";
 import { FdeHandovers, type HandoverIntegrations, type HandoverMachines } from "../fde-fleet/handover.js";
 import { createHandoverRoutes, type StepUpResolver } from "../fde-fleet/handover-routes.js";
+import { OrganizationBillingAccounts, type OrgBillingStripe } from "../org-billing/accounts.js";
+import { bootstrapOrgBillingDatabase, type OrgBillingDatabase } from "../org-billing/database.js";
+import { createOrgBillingRoutes } from "../org-billing/routes.js";
+import { handleOrgBillingEvent, matchOrgBillingEvent, type OrgBillingEvent } from "../org-billing/webhook.js";
+import type { StripeWebhookEvent } from "../billing/stripe-client.js";
 import type { TeamMemberProfile } from "./roster-read.js";
 
 export const INVITE_SWEEP_INTERVAL_MS = 10 * 60_000;
@@ -51,6 +57,9 @@ export interface TeamOrgComposition {
   join: TeamJoin | null;
   appAccess: TeamAppAccess | null;
   handovers: FdeHandovers | null;
+  orgBilling: OrganizationBillingAccounts | null;
+  /** For the shared Stripe webhook handler: org events (R1 discriminator) are handled here, never by per-user branches. */
+  orgBillingWebhook: { match(event: StripeWebhookEvent): Promise<OrgBillingEvent | null>; handle(event: OrgBillingEvent): Promise<void> } | null;
   shutdown(): Promise<void>;
 }
 
@@ -80,6 +89,8 @@ export async function createTeamOrg(options: {
   resolveStepUp?: StepUpResolver;
   handoverIntegrations?: HandoverIntegrations;
   handoverMachines?: HandoverMachines;
+  /** Stripe for org billing; the startup passes it only with a test-mode key (no live charges). */
+  orgBillingStripe?: OrgBillingStripe;
   startTimers?: boolean;
   now?: () => Date;
 }): Promise<TeamOrgComposition> {
@@ -93,6 +104,7 @@ export async function createTeamOrg(options: {
   let engagements: FdeEngagements | null = null;
   let orders: FleetQuotesAndBatches | null = null;
   let handovers: FdeHandovers | null = null;
+  let orgBilling: OrganizationBillingAccounts | null = null;
   routes.route("/", createTeamRosterRoutes({
     gate,
     resolveActor: options.resolveActor,
@@ -114,16 +126,34 @@ export async function createTeamOrg(options: {
     routes.route("/", createFdeRoutes({ gate, resolveActor: options.resolveActor, engagements }));
     const fleetDb = options.db as unknown as Kysely<FdeFleetDatabase>;
     const templates = new FleetTemplates(fleetDb);
-    orders = new FleetQuotesAndBatches({ db: fleetDb, templates, ...(options.now ? { now: options.now } : {}) });
+    // Org billing is set up below; the check reads it at Provision time (R4).
+    orders = new FleetQuotesAndBatches({
+      db: fleetDb, templates, ...(options.now ? { now: options.now } : {}),
+      ...(options.orgBillingStripe ? { requirePayerReady: async (organizationId: string) => {
+        const payer = await fleetDb.selectFrom("organization_payers").select(["payer_kind", "payer_organization_id"]).where("organization_id", "=", organizationId).executeTakeFirst();
+        if (!orgBilling) throw new TeamOrgError("unavailable", "Billing is unavailable. Try again.");
+        await orgBilling.requireActive(payer?.payer_kind === "fde_org" && payer.payer_organization_id ? payer.payer_organization_id : organizationId);
+      } } : {}),
+    });
     routes.route("/", createFleetRoutes({
       gate, resolveActor: options.resolveActor, db: fleetDb, templates, orders, ...access,
       ...(options.now ? { now: options.now } : {}),
       ...(resolveProfiles ? { resolveNames: async (actorIds: readonly string[]) => new Map([...(await resolveProfiles(actorIds)).entries()]
         .flatMap(([actorId, profile]) => (profile.displayName ? [[actorId, profile.displayName] as const] : []))) } : {}),
     }));
+    if (options.orgBillingStripe) {
+      const billingDb = options.db as unknown as Kysely<OrgBillingDatabase>;
+      await bootstrapOrgBillingDatabase(billingDb);
+      orgBilling = new OrganizationBillingAccounts({ db: billingDb, stripe: options.orgBillingStripe, appOrigin: resolveAppOrigin(options.env) });
+      routes.route("/", createOrgBillingRoutes({
+        gate, resolveActor: options.resolveActor, db: billingDb, accounts: orgBilling, ...access,
+        ...(options.resolveStepUp ? { resolveStepUp: options.resolveStepUp } : {}),
+      }));
+    }
+    const payerBilling = options.payerBilling ?? orgBilling?.payerBilling();
     const payers = new OrganizationPayers({
       db: fleetDb,
-      ...(options.payerBilling ? { billing: options.payerBilling } : {}),
+      ...(payerBilling ? { billing: payerBilling } : {}),
       ...(options.now ? { now: options.now } : {}),
       ...(resolveProfiles ? { resolveNames: async (actorIds: readonly string[]) => new Map([...(await resolveProfiles(actorIds)).entries()]
         .flatMap(([actorId, profile]) => (profile.displayName ? [[actorId, profile.displayName] as const] : []))) } : {}),
@@ -210,6 +240,12 @@ export async function createTeamOrg(options: {
     join,
     appAccess,
     handovers,
+    orgBilling,
+    orgBillingWebhook: orgBilling && options.db ? (() => {
+      const accounts = orgBilling;
+      const billingDb = options.db as unknown as Kysely<OrgBillingDatabase>;
+      return { match: (event: StripeWebhookEvent) => matchOrgBillingEvent(billingDb, event), handle: (event: OrgBillingEvent) => handleOrgBillingEvent(accounts, event) };
+    })() : null,
     async shutdown() {
       if (sweepTimer) clearInterval(sweepTimer);
       sweepTimer = undefined;

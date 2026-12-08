@@ -64,6 +64,8 @@ export function createPlatformOrganizationRoutes(options: {
   webhookSigningSecret?: string;
   resolveActor(c: Context): Promise<string | null>;
   authenticateRuntime(input: { runtimeId: string; bearerToken: string }): Promise<{ runtimeId: string; ownerId: string } | null>;
+  /** A fixed-copy reason the org can't be deleted yet (WS-11 org billing, WS-15 review R5), or null. */
+  deletionBlocker?(organizationId: string): Promise<string | null>;
   now?: () => Date;
 }): Hono {
   const app = new Hono();
@@ -312,6 +314,9 @@ export function createPlatformOrganizationRoutes(options: {
     if (managementRole(context.membership.role) !== "org:admin") return safeJson(c, "Forbidden", 403);
     if (!options.managementUpstream) return safeJson(c, "Organizations unavailable", 503);
     try {
+      // R5: never delete an org while it still has a Stripe customer that could be charging.
+      const blocked = options.deletionBlocker ? await options.deletionBlocker(context.organizationId) : null;
+      if (blocked) return safeJson(c, blocked, 409);
       await options.managementUpstream.deleteOrganization(context.organizationId);
       return mutationResult(c);
     } catch (error: unknown) {

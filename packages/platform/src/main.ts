@@ -307,6 +307,8 @@ export function createApp(deps: {
   orgMcpRoutes?: Hono<any>;
   /** Studio v2 WS-11 Team, org and sharing routes (spec 2789); platform-owned, gated by studio-v2-team-org. */
   teamOrgRoutes?: Hono<any>;
+  /** WS-11 org billing webhook branch (D7); null or absent when org billing is not wired. */
+  orgBillingWebhook?: Parameters<typeof createBillingRoutes>[0]['orgBillingWebhook'];
   /** Matrix Core repo webhook, admin sync, and VPS tarball routes (spec 2691); platform-owned. */
   coreRepoRoutes?: Hono<any>;
   internalSyncRoutes?: Hono<any>;
@@ -647,6 +649,7 @@ export function createApp(deps: {
     prebilling,
     fundedAiRepository: deps.fundedAiRepository,
     fundedModelProbes: deps.fundedModelProbes,
+    ...(deps.orgBillingWebhook ? { orgBillingWebhook: deps.orgBillingWebhook } : {}),
   }));
 
   // Onboarding journey (spec 092): one server-owned signup-to-ready state every

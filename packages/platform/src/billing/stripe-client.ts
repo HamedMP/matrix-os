@@ -122,6 +122,14 @@ export interface StripeBillingClient {
   constructWebhookEvent(rawBody: string, signature: string, webhookSecret: string): StripeWebhookEvent;
   /** Spec 2792 LC-9: the customer's default card and one page of invoices (bounded by the client timeout). */
   listBillingDetails?(input: { customerId: string; limit: number; startingAfter?: string }): Promise<StripeBillingDetailsProjection>;
+  /** Org billing (WS-11 D7, spec 2789 R-46): one Stripe customer per org, tagged `matrix_billing_kind=org_setup`. */
+  createOrganizationCustomer?(input: { organizationId: string; name: string; idempotencyKey: string }): Promise<{ customerId: string }>;
+  /** Checkout in setup mode for an org's card (no charge). */
+  createOrganizationSetupSession?(input: { organizationId: string; customerId: string; successUrl: string; cancelUrl: string; idempotencyKey: string }): Promise<{ url: string; id: string }>;
+  /** Makes a completed setup session's card the customer's default; idempotent. */
+  adoptOrganizationSetupCard?(input: { customerId: string; setupSessionId: string }): Promise<void>;
+  /** The customer's current billing state, read from Stripe (never from event order). */
+  retrieveOrganizationBillingState?(customerId: string): Promise<OrganizationStripeBillingState>;
 }
 
 export interface StripeBillingDetailsProjection {
@@ -131,6 +139,16 @@ export interface StripeBillingDetailsProjection {
     status: string | null; description: string | null; firstLineDescription: string | null; pdfUrl: string | null;
   }>;
   hasMore: boolean;
+}
+
+
+export interface OrganizationStripeBillingState {
+  deleted: boolean;
+  /** The org this customer was created for (customer metadata), to check against the stored owner. */
+  organizationId: string | null;
+  card: { brand: string; last4: string } | null;
+  /** Status of the most recent invoice, if any. */
+  latestInvoice: "paid" | "open_past_due" | "open" | "none";
 }
 
 export interface StripeWebhookEvent {

@@ -55,6 +55,7 @@ describe("platform organization routes (T018)", () => {
   let projection: ReturnType<typeof createOrganizationMembershipProjection>;
   let authority: ReturnType<typeof createCollaborationControlAuthority>;
   let actor: string | null;
+  let deletionBlock: string | null = null;
   let members: string[];
   let managementUpstream: OrganizationManagementUpstream;
 
@@ -101,6 +102,7 @@ describe("platform organization routes (T018)", () => {
         }])),
       },
       managementUpstream,
+      deletionBlocker: async () => deletionBlock,
       resolveActor: async () => actor,
       authenticateRuntime: async (input) => {
         if (input.runtimeId === runtimeId && input.bearerToken === runtimeToken) return { runtimeId, ownerId: admin };
@@ -240,6 +242,20 @@ describe("platform organization routes (T018)", () => {
     expect(managementUpstream.updateMemberRole).toHaveBeenCalledWith(org, member, "org:admin");
     expect(managementUpstream.resendInvitation).toHaveBeenCalledWith(org, "orginv_pending");
     expect(managementUpstream.revokeInvitation).toHaveBeenCalledWith(org, "orginv_pending");
+  });
+
+  it("refuses to delete an organization whose billing is still set up (org billing R5)", async () => {
+    await projection.reconcile(org);
+    actor = admin;
+    deletionBlock = "Remove the organization's billing first";
+    try {
+      const response = await app.request(`/api/organizations/${org}`, { method: "DELETE" });
+      expect(response.status).toBe(409);
+      expect(await response.json()).toEqual({ error: "Remove the organization's billing first" });
+      expect(managementUpstream.deleteOrganization).not.toHaveBeenCalled();
+    } finally {
+      deletionBlock = null;
+    }
   });
 
   it("supports logo upload, member removal, leaving, and organization deletion", async () => {
