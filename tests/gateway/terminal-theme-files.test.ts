@@ -243,6 +243,20 @@ describe("theme routes", () => {
     }));
   }
 
+  // Detects a flag check that is not awaited: a pending Promise is truthy and would leave the routes on.
+  it("every theme route answers 503 when the async feature gate says off", async () => {
+    const { files } = await store();
+    const off = new Hono().route("/api/terminal/themes", createTerminalThemeRoutes({
+      files, getPrincipal: () => ({ userId: "owner", source: "jwt" }), terminalOwnerIds: ["owner"], enabled: async () => false,
+    }));
+    expect((await off.request("/api/terminal/themes")).status).toBe(503);
+    const created = await off.request("/api/terminal/themes", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ themes: [input("Off")] }),
+    });
+    expect(created.status).toBe(503);
+    expect(await files.list()).toEqual([]);
+  });
+
   it("server re-validates imported themes and rejects a tampered batch", async () => {
     const { files } = await store();
     const res = await app(files).request("/api/terminal/themes", {
