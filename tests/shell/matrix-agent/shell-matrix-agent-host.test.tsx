@@ -26,10 +26,18 @@ it("keeps the Web Studio overlay available without a second floating rabbit", ()
   expect(screen.getByTestId("minimized-rabbit")).toBeInTheDocument();
   const overlay = screen.getByTestId("agent-overlay");
 
+  rerender(<ShellMatrixAgentHost view="desktop" showMinimizedRabbit={false} {...props} />);
+  expect(screen.queryByTestId("minimized-rabbit")).toBeNull();
+  expect(screen.getByTestId("agent-overlay")).toBe(overlay);
+
   rerender(<ShellMatrixAgentHost view="studio" {...props} />);
   expect(screen.queryByTestId("minimized-rabbit")).toBeNull();
   expect(screen.getByTestId("agent-overlay")).toBe(overlay);
 
   rerender(<ShellMatrixAgentHost view="canvas" {...props} />);
   expect(screen.getByTestId("minimized-rabbit")).toBeInTheDocument();
+
+  rerender(<ShellMatrixAgentHost view="studio" showMinimizedRabbit={false} {...props} />);
+  expect(screen.queryByTestId("minimized-rabbit")).toBeNull();
+  expect(screen.getByTestId("agent-overlay")).toBe(overlay);
 });

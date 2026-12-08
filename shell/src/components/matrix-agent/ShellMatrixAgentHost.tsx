@@ -15,6 +15,7 @@ import { useShellMatrixAgentEnabled } from "./use-shell-matrix-agent-enabled";
  */
 interface HostProps {
   view: MatrixAgentView;
+  showMinimizedRabbit?: boolean;
   chat?: ChatState;
   /** Opens or focuses the Chat window (`__chat__`). */
   openChat: () => void;
@@ -27,7 +28,7 @@ export function ShellMatrixAgentHost(props: HostProps) {
   return enabled ? <EnabledHost {...props} /> : null;
 }
 
-function EnabledHost({ view, chat, openChat, openModelSettings }: HostProps) {
+function EnabledHost({ view, showMinimizedRabbit = true, chat, openChat, openModelSettings }: HostProps) {
   useShellMatrixAgentFeed();
   useMatrixAgentShortcut();
   // No reset on unmount: Web Desktop and Web Mobile swap hosts on a resize or rotation, and the
@@ -39,7 +40,7 @@ function EnabledHost({ view, chat, openChat, openModelSettings }: HostProps) {
   const talkNotice = useTalkNotice();
   const startTalk = useMemo(() => overlayTalkAction(talk, () => matrixAgentStore.close()), [talk]);
   return <>
-    {view !== "studio" ? <MinimizedRabbit view={view} zIndex={SHELL_Z_INDEX.matrixAgent} onOpenTarget={openTarget} /> : null}
+    {showMinimizedRabbit && view !== "studio" ? <MinimizedRabbit view={view} zIndex={SHELL_Z_INDEX.matrixAgent} onOpenTarget={openTarget} /> : null}
     {port ? <MatrixAgentOverlay port={port} zIndex={SHELL_Z_INDEX.matrixAgent} transcript={transcript} working={chat?.busy ?? false} onChangeModel={openModelSettings} onTalk={startTalk} talkNotice={talkNotice} /> : null}
   </>;
 }
