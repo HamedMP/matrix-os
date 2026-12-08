@@ -1,10 +1,11 @@
 import { useEffect, useEffectEvent, useState, type CSSProperties } from "react";
 import { digestPrefix, type AgentApproval, type ApprovalDecision } from "@matrix-os/contracts/agents-orchestration";
 import { AgentsClientError, type AgentsClient } from "./agents-client.js";
+import { PILL_STYLE } from "./inbox-presentation.js";
 import { randomRequestId } from "./request-id.js";
 
-const muted: CSSProperties = { color: "var(--text-tertiary, var(--muted-foreground))" };
-const border: CSSProperties = { borderColor: "var(--border-subtle, var(--border))" };
+const muted: CSSProperties = { color: "var(--studio-text-muted, var(--muted-foreground))" };
+const border: CSSProperties = { borderColor: "var(--studio-border-default, var(--border))" };
 /** Hitstop: a short settle before the transition on approve (quality bar §8), skipped under reduced motion. */
 export const APPROVE_SETTLE_MS = 70;
 
@@ -126,12 +127,12 @@ function ApprovalPhaseView({ phase, now, onDecide }: { phase: Phase; now: number
   }
   const deciding = phase.kind === "deciding";
   return <div className="flex flex-col gap-2" data-testid="approval-card">
-    <p className="whitespace-pre-wrap rounded-lg p-2 font-mono text-xs" style={{ background: "rgba(234, 88, 12, 0.08)" }}>{approval.actionSummary}</p>
+    <p className="whitespace-pre-wrap rounded-lg p-2 font-mono text-xs" style={PILL_STYLE.needs_you}>{approval.actionSummary}</p>
     <div className="flex flex-wrap gap-1.5">
       {approval.options.map((option, index) => <button key={option.decision} type="button" disabled={deciding}
         onClick={() => onDecide(option.decision)}
         className="rounded-md border px-2.5 py-1 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-current disabled:opacity-60"
-        style={index === 0 ? { background: "var(--text-primary, var(--foreground))", color: "var(--bg-surface, var(--background))", borderColor: "transparent" } : border}>
+        style={index === 0 ? { background: "var(--studio-action-primary, var(--primary))", color: "var(--studio-action-primary-fg, var(--primary-foreground))", borderColor: "transparent" } : border}>
         {deciding && phase.decision === option.decision ? `${option.label}…` : option.label}{index === 0 ? <span className="ml-1.5 opacity-70" aria-hidden="true">⌘↵</span> : null}
       </button>)}
     </div>

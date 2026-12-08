@@ -16,6 +16,7 @@ export function nodeAttention(node: AgentNode): NodeAttention {
   return "idle";
 }
 
+export const NODE_ATTENTION_ORDER = ["needs_you", "working", "failed", "done", "idle"] as const satisfies readonly NodeAttention[];
 const RANK: Record<NodeAttention, number> = { needs_you: 0, working: 1, failed: 2, done: 3, idle: 4 };
 
 export interface ChildStripModel {
@@ -44,6 +45,11 @@ export function finishedChipText(finished: readonly AgentNode[]): string {
 
 export interface NodeGroup { root: AgentNode; children: AgentNode[] }
 
+export function groupAttention({ root, children }: NodeGroup): NodeAttention {
+  const rank = Math.min(RANK[nodeAttention(root)], ...children.map((child) => RANK[nodeAttention(child)]));
+  return NODE_ATTENTION_ORDER[rank] ?? "idle";
+}
+
 /** Roots (no parent on this computer) with their direct children, roots needing the person first. */
 export function nodeGroups(nodes: readonly AgentNode[]): NodeGroup[] {
   const byId = new Map(nodes.map((node) => [node.id, node]));
@@ -55,9 +61,8 @@ export function nodeGroups(nodes: readonly AgentNode[]): NodeGroup[] {
     children.set(node.parentNodeId, list);
   }
   const roots = nodes.filter((node) => !node.parentNodeId || !byId.has(node.parentNodeId));
-  const worst = (node: AgentNode): number => Math.min(RANK[nodeAttention(node)], ...(children.get(node.id) ?? []).map((child) => RANK[nodeAttention(child)]));
-  return roots.sort((a, b) => worst(a) - worst(b) || b.createdAt.localeCompare(a.createdAt))
-    .map((root) => ({ root, children: children.get(root.id) ?? [] }));
+  return roots.map((root) => ({ root, children: children.get(root.id) ?? [] }))
+    .sort((a, b) => RANK[groupAttention(a)] - RANK[groupAttention(b)] || b.root.createdAt.localeCompare(a.root.createdAt));
 }
 
 export interface TreeRow { node: AgentNode; depth: number }

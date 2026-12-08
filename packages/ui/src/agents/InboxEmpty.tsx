@@ -1,7 +1,8 @@
+import { CheckCheck } from "lucide-react";
 import type { InboxSummary } from "./inbox-model.js";
 import { inboxErrorCopy } from "./inbox-model.js";
 
-const muted = { color: "var(--text-tertiary, var(--muted-foreground))" };
+const muted = { color: "var(--studio-text-muted, var(--muted-foreground))" };
 
 /**
  * INB-5 empty and partial states (3c.4, L6.1). "All caught up" only when every
@@ -29,10 +30,10 @@ export function InboxEmpty({ summary, onRetry }: { summary: InboxSummary; onRetr
     </div>;
   }
   return <div role="status" className="flex flex-col items-center gap-2 p-10 text-center" data-testid="agents-inbox-caught-up">
-    <span aria-hidden="true" className="text-2xl">✓</span>
+    <CheckCheck aria-hidden="true" size={16} />
     <p className="text-sm font-medium">You're all caught up</p>
-    <p className="text-xs" style={muted}>
-      {summary.scope === "single" ? "Nothing needs you on this computer." : "Nothing needs you on any computer."} Approvals, questions and finished work show up here.
+    <p className="max-w-56 text-xs" style={muted}>
+      Agents waiting on you, finished work and rabbit tasks show up here. Running agents stay on their rows.
     </p>
   </div>;
 }

@@ -5,13 +5,17 @@ export const PILL_LABEL: Record<InboxPill, string> = {
   needs_you: "Needs you", failed: "Failed", stalled: "Stalled", done: "Done", info: "Info",
 };
 export const PILL_STYLE: Record<InboxPill, CSSProperties> = {
-  needs_you: { color: "#C2410C", background: "rgba(234, 88, 12, 0.10)" },
-  failed: { color: "#B91C1C", background: "rgba(220, 38, 38, 0.10)" },
-  stalled: { color: "#A16207", background: "rgba(202, 138, 4, 0.12)" },
-  done: { color: "#15803D", background: "rgba(22, 163, 74, 0.10)" },
-  info: { color: "var(--text-secondary, var(--muted-foreground))", background: "var(--bg-sunken, var(--muted))" },
+  needs_you: { color: "var(--studio-tint-text-needs-you, var(--foreground))", background: "var(--studio-tint-needs-you, var(--muted))" },
+  failed: { color: "var(--studio-tint-text-failed, var(--foreground))", background: "var(--studio-tint-failed, var(--muted))" },
+  stalled: { color: "var(--studio-tint-text-working, var(--foreground))", background: "var(--studio-tint-working, var(--muted))" },
+  done: { color: "var(--studio-tint-text-done, var(--foreground))", background: "var(--studio-tint-done, var(--muted))" },
+  info: { color: "var(--studio-text-muted, var(--muted-foreground))", background: "var(--studio-surface-sunken, var(--muted))" },
 };
-export const DOT: Record<InboxPill, string> = { needs_you: "#EA580C", failed: "#DC2626", stalled: "#CA8A04", done: "#16A34A", info: "#9CA3AF" };
+export const DOT: Record<InboxPill, string> = {
+  needs_you: "var(--studio-status-needs-you, #ea580c)", failed: "var(--studio-status-failed, #dc2626)",
+  stalled: "var(--studio-status-working, #ca8a04)", done: "var(--studio-status-done, #16a34a)",
+  info: "var(--studio-status-idle, #9ca3af)",
+};
 
 export function rowSubtitle(item: ActivityInboxItem, computerName: string): string {
   return [item.title, item.harness, computerName].filter(Boolean).join(" · ");
