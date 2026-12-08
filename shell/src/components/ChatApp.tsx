@@ -12,7 +12,7 @@ import { WebChatRailControls } from "./chat/WebChatRailControls";
 import { WebChatRailHeader, WEB_CHAT_RAIL_INSET } from "./chat/WebChatRailRows";
 import { ChatRailOrderContext, ChatRailOrderItem, ChatImportSourceFilter, filterChatsByImportSource, type ChatImportSourceFilterValue } from "@matrix-os/ui";
 import { WebChatLifecycleGroups, webChatLifecycleGroup } from "./chat/WebChatLifecycleGroups";
-import { ArchivedChatsPage, ChatRailSection, type ChatArchiveClient } from "@matrix-os/ui";
+import { APPROVE_PLAN_TEXT, ArchivedChatsPage, ChatRailSection, type ChatArchiveClient } from "@matrix-os/ui";
 import { WebChatSearchDialog } from "./chat/WebChatSearchDialog";
 import { useWebChatHistory, useInlineChatSearch, useWebChatRowShortcuts } from "./chat/useWebChatHistory";
 import { WebChatInspector } from "./chat/WebChatInspector";
@@ -561,7 +561,7 @@ function ChatAppContent({
       ...(promptText === text ? {} : { promptText }),
       instanceId: providerState.selected.instanceId,
       model: providerState.selected.modelId,
-      interactionMode: providerState.selected.interactionMode,
+      interactionMode: mentionOptions?.interactionMode ?? providerState.selected.interactionMode,
       permissionMode: mentionOptions?.permissionMode ?? providerState.selected.permissionMode,
       ...(mentionOptions?.resources?.length ? { resources: mentionOptions.resources } : {}),
       ...(mentionOptions?.projectSkillProjectId ? { projectSkillProjectId: mentionOptions.projectSkillProjectId } : {}),
@@ -658,7 +658,7 @@ function ChatAppContent({
 
   const composerToolbar = !collaborationView && !botIdentityUnknown && !directBotId
     ? <WebChatComposerControls providerState={providerState} lockedInstanceId={boundProviderInstanceId} permissionModeRequest={permissionModeRequest} modelPickerRequest={modelPickerRequest}
-      onSetupAction={(instance, action) => { void runProviderSetupAction(instance, action); }} />
+      onSetupAction={(instance, action) => { void runProviderSetupAction(instance, action); }} plan={{ canApprove: !busy && messages.at(-1)?.role === "assistant", draftEmpty: !composer.text.trim(), onApprove: () => { void submitWithHermesSetup(APPROVE_PLAN_TEXT, undefined, { interactionMode: "default" }); } }} />
     : undefined;
   // Electron Desktop's pane toggle at the top-left of the Chat pane; the phone drawer has its own close button.
   const sidebarToggle = mobile && sidebarOpen ? null : (
