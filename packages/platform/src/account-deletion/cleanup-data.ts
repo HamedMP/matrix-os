@@ -203,7 +203,7 @@ export async function eraseOwnerPlatformData(db: PlatformDB, owner: string,
       'prebilling_provisioning_intents','billing_checkout_attempts','billing_trial_accounts','onboarding_first_run',
       'onboarding_journey_events','onboarding_guardian_state','onboarding_guardian_messages','onboarding_guardian_incidents',
       'growth_outbox','growth_waitlist_holds','growth_waitlist_entries','growth_waitlist_rejoin_positions',
-      'ai_funded_promotion_claims','growth_owner_milestones','growth_milestone_receipts',
+      'ai_funded_promotion_claims','growth_owner_milestones','growth_milestone_receipts','growth_milestone_analytics_outbox',
       'device_codes'] as const) {
       await trx.executor.deleteFrom(table).where('clerk_user_id','=',owner).execute();
     }
