@@ -412,7 +412,7 @@ export class InterviewService {
     await this.row(programmeId, interviewId);
     const candidates = await this.options.db.selectFrom("discovery_invitations as i")
       .innerJoin("discovery_participants as p", "p.id", "i.participant_id")
-      .select(["i.id", "i.status", "i.remind_count", "i.last_reminded_at", "i.invited_at", "i.reminder_claim_id", "i.reminder_claimed_at", "i.reminder_claim_scope", "p.kind", "p.actor_id", "p.email_enc"])
+      .select(["i.id", "i.status", "i.progress", "i.remind_count", "i.last_reminded_at", "i.invited_at", "i.reminder_claim_id", "i.reminder_claimed_at", "i.reminder_claim_scope", "p.kind", "p.actor_id", "p.email_enc"])
       .where("i.interview_id", "=", interviewId).where("i.id", "in", invitationIds).execute();
     const byId = new Map(candidates.map((row) => [row.id, row]));
     const targets = new Map<string, ReminderTarget>();
@@ -427,7 +427,7 @@ export class InterviewService {
         skipped.push({ id, reason: "not_found" });
         continue;
       }
-      const reason = remindEligibility({ status: row.status, remindCount: row.remind_count, lastRemindedAt: isoOrNull(row.last_reminded_at), invitedAt: iso(row.invited_at) }, at);
+      const reason = remindEligibility({ status: row.status, progress: row.progress, remindCount: row.remind_count, lastRemindedAt: isoOrNull(row.last_reminded_at), invitedAt: iso(row.invited_at) }, at);
       if (reason !== "ok") {
         skipped.push({ id, reason });
         continue;

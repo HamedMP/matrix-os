@@ -119,7 +119,7 @@ describe("member text interviews: consent, answer, review and share", () => {
     const invitations = await (await app.request(req(`/api/discovery/programmes/${pid}/interviews/${iid}/invitations`))).json();
     expect(invitations.items[0]).toMatchObject({ status: "in_progress", progress: "Finished · reviewing" });
     const overview = await (await app.request(req(`/api/discovery/programmes/${pid}/overview`))).json();
-    expect(overview.stats[0]).toMatchObject({ value: 0, detail: "of 1 invited" });
+    expect(overview.stats[0]).toMatchObject({ value: 0, detail: "of 1 invited · 1 awaiting release" });
   });
 
   it("releases anonymous transcripts and named done statuses in groups of three excluding named shares", async () => {
@@ -181,6 +181,24 @@ describe("member text interviews: consent, answer, review and share", () => {
     expect(items).toHaveLength(3);
     expect(items.flatMap(({ segments }) => segments).filter(({ speaker }) => speaker === "respondent").map(({ text }) => text).sort()).toEqual(["Evidence 1", "Evidence 2", "Evidence 3"]);
     expect(items.flatMap(({ segments }) => segments).filter(({ speaker }) => speaker === "interviewer").every(({ topicId }) => topicId !== null)).toBe(true);
+  });
+
+  it("does not remind respondents in review or waiting for anonymous publication", async () => {
+    for (const actor of ["member:reviewing", "member:shared"] as const) {
+      const session = await begin(actor);
+      const ended = RespondentSessionSchema.parse(await (await control(session, "end", actor)).json());
+      if (actor === "member:shared") expect((await share(ended, actor)).status).toBe(200);
+    }
+    clock = new Date(clock.getTime() + 2 * 86_400_000);
+    const rows = await invitationRows();
+    expect(rows.map(({ status, progress }) => ({ status, progress }))).toEqual([
+      { status: "in_progress", progress: "Finished · reviewing" },
+      { status: "in_progress", progress: "Finished · reviewing" },
+    ]);
+    const invitationIds = rows.map(({ id }) => id);
+    const result = await app.request(req(`${interviewPath()}/invitations/remind`, { method: "POST", body: { invitationIds } }));
+    expect(result.status).toBe(200);
+    expect(await result.json()).toMatchObject({ reminded: [], delivered: 0, skipped: invitationIds.map((id) => ({ id, reason: "not_open" })) });
   });
 
   it("declines with one consent row and no session content", async () => {

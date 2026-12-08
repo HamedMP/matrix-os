@@ -196,9 +196,12 @@ export const RemindResultSchema = z.strictObject({
 });
 export type RemindResult = z.infer<typeof RemindResultSchema>;
 
-/** Who can still be reminded: open, under the cap, and 24 h since the last one. */
-export function remindEligibility(row: Pick<InvitationRow, "status" | "remindCount" | "lastRemindedAt" | "invitedAt">, now: Date): "ok" | "limit" | "too_soon" | "not_open" {
-  if (!(["invited", "in_progress", "abandoned"] as InvitationStatus[]).includes(row.status)) return "not_open";
+/** Review and unpublished shares have the same roster projection to protect attribution. */
+export const INVITATION_REVIEW_PROGRESS = "Finished · reviewing";
+
+/** Who can still be reminded: answering, under the cap, and 24 h since the last one. */
+export function remindEligibility(row: Pick<InvitationRow, "status" | "remindCount" | "lastRemindedAt" | "invitedAt"> & Partial<Pick<InvitationRow, "progress">>, now: Date): "ok" | "limit" | "too_soon" | "not_open" {
+  if (row.progress === INVITATION_REVIEW_PROGRESS || !(["invited", "in_progress", "abandoned"] as InvitationStatus[]).includes(row.status)) return "not_open";
   if (row.remindCount >= INTERVIEW_LIMITS.remindMaxPerPerson) return "limit";
   const last = Date.parse(row.lastRemindedAt ?? row.invitedAt);
   return now.getTime() - last < INTERVIEW_LIMITS.remindMinGapMs ? "too_soon" : "ok";

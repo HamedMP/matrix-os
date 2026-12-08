@@ -99,7 +99,10 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
   const interviews = new InterviewService({ db, hostKey: loadHostKey, inbox: options.inbox ?? null, mailer: options.mailer ?? null, now, warn });
   const sessions = new SessionService({ db, interviews, now });
   const overview = new OverviewService(programmes, {
-    interviews: (pid) => interviews.coverage(pid),
+    interviews: async (pid) => {
+      const [coverage, awaitingRelease] = await Promise.all([interviews.coverage(pid), sessions.completedAwaitingPublication(pid)]);
+      return { ...coverage, awaitingRelease };
+    },
     counts: async () => ({ interviews: await interviews.countAll(await programmes.activeIds()) }),
     ...options.sources,
   }, now);

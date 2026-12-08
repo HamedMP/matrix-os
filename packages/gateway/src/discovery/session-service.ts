@@ -3,6 +3,7 @@ import { sql, type Selectable } from "kysely";
 import {
   ATTRIBUTION_K,
   CONSENT_POLICY_VERSION,
+  INVITATION_REVIEW_PROGRESS,
   SESSION_LIMITS,
   SESSION_TRANSITIONS,
   attributionFor,
@@ -79,7 +80,7 @@ function reachedDeadline(row: SessionRow, at: Date): boolean {
 
 
 /** Progress the organiser sees next to a name: a stage, never a time or a duration (those would match a transcript). */
-const PROGRESS = { started: "Started", answering: "Answering", paused: "Paused", reviewing: "Finished · reviewing" } as const;
+const PROGRESS = { started: "Started", answering: "Answering", paused: "Paused", reviewing: INVITATION_REVIEW_PROGRESS } as const;
 
 /**
  * Interview sessions in Matrix. Respondent writes check the base revision and
@@ -89,6 +90,15 @@ export class SessionService {
   private readonly now: () => Date;
   constructor(private readonly options: SessionServiceOptions) {
     this.now = options.now ?? (() => new Date());
+  }
+
+  /** Programme-wide completion count without identifying anyone awaiting release. */
+  async completedAwaitingPublication(programmeId: string): Promise<number> {
+    const row = await this.options.db.selectFrom("discovery_interview_sessions")
+      .select((eb) => eb.fn.countAll<string>().as("total"))
+      .where("programme_id", "=", programmeId).where("state", "=", "shared").where("released_at", "is", null)
+      .executeTakeFirstOrThrow();
+    return Number(row.total);
   }
 
   /** The consent card for a draft, with the hash an agreement must send back and the record stores. */

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { INTERVIEW_LIMITS } from "@matrix-os/contracts/discovery";
+import { INTERVIEW_LIMITS, INVITATION_REVIEW_PROGRESS } from "@matrix-os/contracts/discovery";
+import { sql } from "kysely";
 import type { DiscoveryTrx } from "./database.js";
 
 export const REMINDER_LEASE_MS = 5 * 60_000;
@@ -33,6 +34,7 @@ export async function claimReminders(
       .where("interview_id", "=", interviewId)
       .where("id", "in", ids)
       .where("status", "in", ["invited", "in_progress", "abandoned"])
+      .where(sql<boolean>`progress IS DISTINCT FROM ${INVITATION_REVIEW_PROGRESS}`)
       .where("remind_count", "<", INTERVIEW_LIMITS.remindMaxPerPerson)
       .where((eb) => eb(eb.fn.coalesce("last_reminded_at", "invited_at"), "<=", cooldownCutoff))
       .where((eb) => eb.or([
