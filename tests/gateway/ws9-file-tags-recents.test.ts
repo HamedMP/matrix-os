@@ -142,13 +142,13 @@ describe("WS-9 B3 file tags and recents", () => {
     /** The repository behind a database that fails the next `failures` calls. */
     function flaky(failures: number) {
       const state = { failures, calls: 0 };
-      const apply = async (ownerId: string, moves: ReadonlyArray<{ from: string; to: string }>, moveId: string) => {
+      const apply = async (ownerId: string, moves: ReadonlyArray<{ from: string; to: string }>, moveId: string, late: boolean) => {
         state.calls += 1;
         if (state.failures > 0) {
           state.failures -= 1;
           throw new Error("database down");
         }
-        await repository.movePaths(ownerId, moves, moveId);
+        await repository.movePaths(ownerId, moves, moveId, { merge: late });
       };
       return { state, apply };
     }
@@ -191,6 +191,35 @@ describe("WS-9 B3 file tags and recents", () => {
       await follower.follow("owner-1", [{ from: "b.md", to: "c.md" }]);
       expect(await redPaths()).toEqual(["c.md"]);
       expect(existsSync(pendingFile())).toBe(false);
+    });
+
+    // Detects: a rename replayed after an outage wiping the tags and Recent entry given to the file under its new name meanwhile.
+    it("a replayed rename merges into what the destination was given since, instead of replacing it", async () => {
+      await repository.setTag("owner-1", "a.md", "red", true);
+      await repository.recordOpen("owner-1", "a.md");
+      const outage = flaky(3);
+      const follower = createMovesFollower({ homePath, apply: outage.apply, retryDelaysMs: [0, 0] });
+      await follower.follow("owner-1", [{ from: "a.md", to: "b.md" }]);
+      expect(existsSync(pendingFile())).toBe(true);
+      // The database is back. The file is tagged and opened under its new name before any other rename happens.
+      await repository.setTag("owner-1", "b.md", "blue", true);
+      await repository.recordOpen("owner-1", "b.md");
+      const openedAsB = (await repository.recents("owner-1")).recents.find((entry) => entry.path === "b.md")!.openedAt;
+      await follower.follow("owner-1", [{ from: "x.md", to: "y.md" }]);
+      expect(existsSync(pendingFile())).toBe(false);
+      const tags = (await repository.tagsInDir("owner-1", "")).tags;
+      expect(tags).toEqual([{ path: "b.md", tag: "blue" }, { path: "b.md", tag: "red" }]);
+      const recents = (await repository.recents("owner-1")).recents;
+      expect(recents.map((entry) => entry.path)).toEqual(["b.md"]);
+      expect(recents[0]!.openedAt).toBe(openedAsB);
+    });
+
+    it("a rename applied on time still clears stale rows left at its destination", async () => {
+      await repository.setTag("owner-1", "a.md", "red", true);
+      await repository.setTag("owner-1", "b.md", "blue", true);
+      const follower = createMovesFollower({ homePath, apply: flaky(0).apply, retryDelaysMs: [0, 0] });
+      await follower.follow("owner-1", [{ from: "a.md", to: "b.md" }]);
+      expect((await repository.tagsInDir("owner-1", "")).tags).toEqual([{ path: "b.md", tag: "red" }]);
     });
 
     it("applies a move once even when it is delivered twice (a swap must not swap back)", async () => {

@@ -33,8 +33,13 @@ export function createFileTagsRecentsRepository(db: Kysely<any>) {
    * A move is not idempotent (a swap applied twice swaps back). With `moveId`
    * the id is recorded in the same transaction, and a move already recorded is
    * skipped: a retry after a lost answer, or a replay after a crash, applies once.
+   *
+   * With `merge` (a move applied late, after the rename it follows) rows at a
+   * destination are kept: the file may have been tagged or opened under its new
+   * name since, and those rows are newer than the ones arriving. Tags are united
+   * and the later opening time wins.
    */
-  async function movePaths(ownerId: string, moves: ReadonlyArray<{ from: string; to: string }>, moveId?: string): Promise<void> {
+  async function movePaths(ownerId: string, moves: ReadonlyArray<{ from: string; to: string }>, moveId?: string, options: { merge?: boolean } = {}): Promise<void> {
     if (moves.length === 0) return;
     const sources = moves.map((move) => move.from);
     const targets = moves.map((move) => move.to);
@@ -57,7 +62,7 @@ export function createFileTagsRecentsRepository(db: Kysely<any>) {
       }
       const tags = await sql<{ path: string; tag: FileTag; created_at: Date | string }>`
         DELETE FROM file_tags WHERE owner_id = ${ownerId} AND ${at(sources)} RETURNING path, tag, created_at`.execute(trx);
-      await sql`DELETE FROM file_tags WHERE owner_id = ${ownerId} AND ${at(targets)}`.execute(trx);
+      if (!options.merge) await sql`DELETE FROM file_tags WHERE owner_id = ${ownerId} AND ${at(targets)}`.execute(trx);
       for (let start = 0; start < tags.rows.length; start += MOVE_INSERT_CHUNK) {
         await trx.insertInto("file_tags")
           .values(tags.rows.slice(start, start + MOVE_INSERT_CHUNK).map((row) => ({ owner_id: ownerId, path: moved(row.path), tag: row.tag, created_at: row.created_at })))
@@ -66,11 +71,13 @@ export function createFileTagsRecentsRepository(db: Kysely<any>) {
       }
       const recents = await sql<{ path: string; opened_at: Date | string }>`
         DELETE FROM file_recents WHERE owner_id = ${ownerId} AND ${at(sources)} RETURNING path, opened_at`.execute(trx);
-      await sql`DELETE FROM file_recents WHERE owner_id = ${ownerId} AND ${at(targets)}`.execute(trx);
+      if (!options.merge) await sql`DELETE FROM file_recents WHERE owner_id = ${ownerId} AND ${at(targets)}`.execute(trx);
       if (recents.rows.length > 0) {
         await trx.insertInto("file_recents")
           .values(recents.rows.map((row) => ({ owner_id: ownerId, path: moved(row.path), opened_at: row.opened_at })))
-          .onConflict((conflict) => conflict.doNothing())
+          .onConflict((conflict) => options.merge
+            ? conflict.columns(["owner_id", "path"]).doUpdateSet({ opened_at: sql`GREATEST(file_recents.opened_at, excluded.opened_at)` })
+            : conflict.doNothing())
           .execute();
       }
     });

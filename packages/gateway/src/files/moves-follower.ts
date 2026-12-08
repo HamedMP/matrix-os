@@ -20,7 +20,12 @@ import type { FileMove, FilesMovedListener } from "./files-moved.js";
  * follower's first attempt leaves no record (the rename routes report after the
  * commit), and there is no `files.moved` event for other consumers yet.
  */
-export type ApplyMoves = (ownerId: string, moves: readonly FileMove[], moveId: string) => Promise<void>;
+/**
+ * `late` is true for a move that waited in the file. The file may have been
+ * tagged or opened under its new name while it waited, so a late move must merge
+ * into what is at the destination instead of replacing it.
+ */
+export type ApplyMoves = (ownerId: string, moves: readonly FileMove[], moveId: string, late: boolean) => Promise<void>;
 
 const PENDING_FILE = ["system", "file-jobs", "moves-pending.json"] as const;
 /** Renames waiting for the database. Past this the newest is dropped and logged; the file never grows without bound. */
@@ -72,11 +77,11 @@ export function createMovesFollower(options: {
     await rename(`${file}.tmp`, file);
   }
 
-  async function attempt(record: Pending[number], attempts: number): Promise<boolean> {
+  async function attempt(record: Pending[number], attempts: number, late: boolean): Promise<boolean> {
     for (let tried = 0; tried < attempts; tried += 1) {
       if (tried > 0) await new Promise<void>((resolve) => setTimeout(resolve, delays[tried - 1] ?? 0));
       try {
-        await options.apply(record.ownerId, record.moves, record.id);
+        await options.apply(record.ownerId, record.moves, record.id, late);
         return true;
       } catch (error: unknown) {
         console.warn("[files] Tags and recents didn't follow a rename:", error instanceof Error ? error.name : "UnknownError");
@@ -89,9 +94,9 @@ export function createMovesFollower(options: {
   async function run(record: Pending[number] | null, backlogAttempts: number): Promise<number> {
     const before = await load();
     let pending = before;
-    while (pending.length > 0 && (await attempt(pending[0]!, backlogAttempts))) pending = pending.slice(1);
+    while (pending.length > 0 && (await attempt(pending[0]!, backlogAttempts, true))) pending = pending.slice(1);
     const applied = before.length - pending.length;
-    if (record && !(pending.length === 0 && (await attempt(record, ATTEMPTS)))) {
+    if (record && !(pending.length === 0 && (await attempt(record, ATTEMPTS, false)))) {
       if (pending.length < PENDING_MOVES_MAX) pending = [...pending, record];
       else console.warn("[files] Too many renames are waiting for tags storage; one was not recorded");
     }
