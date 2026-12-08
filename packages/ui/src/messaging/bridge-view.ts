@@ -22,7 +22,9 @@ export interface ChatAppNetworkRow {
   network: MessagingBridgeNetwork;
   label: string;
   accounts: ChatAppAccountRow[];
-  /** `null` when every account on this network is healthy or still connecting. */
+  /** This provider's bridge is down while others work; linking waits until it is back. */
+  unavailable: boolean;
+  /** `null` when every account on this network is healthy or still connecting, or the provider is down. */
   action: "connect" | "reconnect" | null;
 }
 
@@ -59,17 +61,18 @@ export function deriveChatAppsSection(input: {
   if (!input.status) return { kind: "loading" };
   if (input.status.availability === "not_enabled") return { kind: "not_enabled" };
   if (input.status.availability === "unavailable") return { kind: "unavailable" };
-  const offered = new Map(input.status.networks.map((entry) => [entry.network, entry.accounts]));
+  const offered = new Map(input.status.networks.map((entry) => [entry.network, entry]));
   const rows = MESSAGING_BRIDGE_NETWORKS.filter((network) => offered.has(network)).map((network): ChatAppNetworkRow => {
-    const accounts = (offered.get(network) ?? []).map((account) => ({
+    const unavailable = offered.get(network)?.availability === "unavailable";
+    const accounts = (offered.get(network)?.accounts ?? []).map((account) => ({
       accountId: account.accountId,
       label: chatAccountLabel(network, account),
       state: account.state,
       stateLabel: STATE_COPY[account.state].label,
       tone: STATE_COPY[account.state].tone,
     }));
-    const action = accounts.length === 0 ? "connect" : accounts.some((a) => a.state === "needs_relink") ? "reconnect" : null;
-    return { network, label: networkLabel(network), accounts, action };
+    const action = unavailable ? null : accounts.length === 0 ? "connect" : accounts.some((a) => a.state === "needs_relink") ? "reconnect" : null;
+    return { network, label: networkLabel(network), accounts, unavailable, action };
   });
   return { kind: "ready", rows, hasAccounts: rows.some((row) => row.accounts.length > 0) };
 }
