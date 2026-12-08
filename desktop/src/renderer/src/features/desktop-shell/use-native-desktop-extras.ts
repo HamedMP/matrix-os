@@ -9,7 +9,6 @@ import {
 import { AppError } from "../../../../shared/app-error";
 import type { ApiClient } from "../../lib/api";
 import { useDesktopIcons } from "../../stores/desktop-icons";
-import { useConnection } from "../../stores/connection";
 
 function asHttpError(error: unknown): unknown {
   if (error instanceof AppError && typeof error.httpStatus === "number") return new DesktopExtrasHttpError(error.httpStatus);
@@ -41,10 +40,11 @@ function nativeTransport(api: ApiClient): DesktopExtrasTransport {
  * document Web Desktop reads. The icon store reloads on every `os-view:changed`,
  * so its icons reference doubles as the reload signal.
  */
-export function useNativeDesktopExtras(api: ApiClient | null): DesktopExtrasHandle {
+export function useNativeDesktopExtras(
+  api: ApiClient | null,
+  { runtimeSlot, authGeneration }: Parameters<ApiClient["forSession"]>[0],
+): DesktopExtrasHandle {
   const reloadKey = useDesktopIcons((state) => state.icons);
-  const runtimeSlot = useConnection((state) => state.runtimeSlot);
-  const authGeneration = useConnection((state) => state.authGeneration);
   // One client per computer and sign-in: requests carry that session (the main process cancels
   // stale ones), and a switch gives useDesktopExtras a new client, which starts fresh.
   const client = useMemo(
