@@ -8,8 +8,6 @@ import {
   writeFile as writeFileAsync,
 } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { PROJECT_SKILL_FILE_MAX_BYTES, ProjectAgentConfigFileSchema, ProjectIdSchema } from "@matrix-os/contracts";
-import { dirname, isAbsolute, join, relative } from "node:path";
 import {
   FILES_JSON_MUTATION_BODY_LIMIT,
   FILES_TOUCH_BODY_LIMIT,
@@ -91,7 +89,6 @@ export interface FileRouteDeps {
 export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
   const { homePath } = deps;
   const removal = deps.appRemoval ?? withoutApprovals;
-  const fileBodyLimit = bodyLimit({ maxSize: 10 * 1024 * 1024 });
   const tooLarge = (c: Context) => c.json({ error: "Request body too large" }, 413);
   // `PUT /files/*` writes file content and keeps the 10 MiB limit; JSON mutations are small.
   const fileBodyLimit = bodyLimit({ maxSize: 10 * 1024 * 1024, onError: tooLarge });
