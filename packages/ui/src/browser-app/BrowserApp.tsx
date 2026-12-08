@@ -30,8 +30,11 @@ export interface BrowserAppProps {
   platform: "web" | "electron";
   /** The streamed browser of one computer. One remote Chrome per computer, shared by its tabs. */
   renderStreamed: (computer: BrowserComputer, active: boolean) => ReactNode;
-  /** Electron: a routed or This Mac page (a native view in that computer's partition). */
-  renderPage?: (tab: BrowserTab, computer: BrowserComputer | undefined, active: boolean) => ReactNode;
+  /**
+   * Electron: a routed or This Mac page (a native view in that computer's partition).
+   * `reload` counts this tab's Reload clicks: a new value asks the page to reload in place.
+   */
+  renderPage?: (tab: BrowserTab, computer: BrowserComputer | undefined, active: boolean, reload: number) => ReactNode;
   persistence?: BrowserAppPersistence;
   /** An address another surface asked to open (chat or help links); each new id opens one tab. */
   navigationRequest?: { id: number; url: string } | null;
@@ -189,6 +192,8 @@ function AddressBar({ tab, onNavigate }: { tab: BrowserTab; onNavigate: (url: st
 
 export function BrowserApp({ computers, platform, renderStreamed, renderPage, persistence, filesFor, routedTools, onTabClosed, navigationRequest, onNavigationHandled, initialUrl, active = true }: BrowserAppProps) {
   const [state, dispatch] = useReducer(reduceBrowserTabs, undefined, () => persistence ? parseBrowserTabs(persistence.load()) : EMPTY_BROWSER_TABS);
+  /** Reload clicks per tab id (bounded by the tab cap; closed tabs' entries are harmless and few). */
+  const [reloads, setReloads] = useState<Record<string, number>>({});
   const opened = useRef(false);
   const defaultComputer = computers.find((computer) => computer.id === state.lastComputerId && computer.status !== "offline")
     ?? computers.find((computer) => computer.status !== "offline" && (platform !== "web" || computer.streamed))
@@ -279,7 +284,13 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, pe
         <div className="flex h-9 shrink-0 items-center gap-1 border-b px-2" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
           <button type="button" aria-label="Back" className={iconButton} disabled><ArrowLeft size={14} /></button>
           <button type="button" aria-label="Forward" className={iconButton} disabled><ArrowRight size={14} /></button>
-          <button type="button" aria-label="Reload" className={iconButton} disabled={tab.mode === "streamed"}><RotateCw size={14} /></button>
+          <button
+            type="button"
+            aria-label="Reload"
+            className={iconButton}
+            disabled={tab.mode === "streamed" || !renderPage || !tab.url}
+            onClick={() => setReloads((current) => ({ ...current, [tab.tabId]: (current[tab.tabId] ?? 0) + 1 }))}
+          ><RotateCw size={14} /></button>
           <div className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-2" style={{ background: "var(--bg-hover, rgba(0,0,0,.04))" }}>
             {tab.mode === "streamed" ? (
               <span className="min-w-0 flex-1 truncate opacity-70" data-browser-url>
@@ -344,7 +355,7 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, pe
         ) : null}
         {tab && tab.url && !showsFile && tab.mode !== "streamed" && computer && computer.status !== "offline" && renderPage ? (
           <div key={`${tab.tabId}:${tab.computerId}:${tab.url}`} className="absolute inset-0" data-routed-page={tab.mode}>
-            {renderPage(tab, computer, active)}
+            {renderPage(tab, computer, active, reloads[tab.tabId] ?? 0)}
           </div>
         ) : null}
         {tab && tab.url && tab.mode !== "streamed" && (!computer || computer.status === "offline") ? (

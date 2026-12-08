@@ -135,6 +135,34 @@ describe("WS-9 Browser app on Electron (routed)", () => {
   const main: BrowserComputer = { id: "computer:main", name: "Main computer", kind: "cloud", status: "online", streamed: true };
   const mac: BrowserComputer = { id: "local", name: "This Mac", kind: "this_mac", status: "online", streamed: false };
 
+  it("reloads the shown page with Reload, without remounting it (Codex r2 P2)", async () => {
+    const reloads: number[] = [];
+    let mounts = 0;
+    function Page({ reload }: { reload: number }) {
+      React.useEffect(() => { mounts += 1; }, []);
+      reloads.push(reload);
+      return <p>page</p>;
+    }
+    render(<BrowserApp platform="electron" computers={[main]} renderStreamed={() => null}
+      renderPage={(_tab, _computer, _active, reload) => <Page reload={reload} />} />);
+    const input = await screen.findByRole("textbox", { name: "Search or enter address" });
+    fireEvent.change(input, { target: { value: "localhost:5173" } });
+    fireEvent.submit(input.closest("form")!);
+    expect(await screen.findByText("page")).toBeTruthy();
+    expect(reloads.at(-1)).toBe(0);
+    fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+    expect(reloads.at(-1)).toBe(1);
+    expect(mounts).toBe(1);
+  });
+
+  it("disables Reload where the host shows no page (Codex r2 P2)", async () => {
+    render(<BrowserApp platform="electron" computers={[main]} renderStreamed={() => null} />);
+    const input = await screen.findByRole("textbox", { name: "Search or enter address" });
+    fireEvent.change(input, { target: { value: "localhost:5173" } });
+    fireEvent.submit(input.closest("form")!);
+    await waitFor(() => expect((screen.getByRole("button", { name: "Reload" }) as HTMLButtonElement).disabled).toBe(true));
+  });
+
   it("opens a new tab on the routing computer, then routes the typed address through it", async () => {
     const pages: string[] = [];
     render(<BrowserApp platform="electron" computers={[main, mac]} renderStreamed={() => null}

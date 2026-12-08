@@ -118,9 +118,9 @@ function Ws9NativeBrowser({ active, layoutRevision, visualScale, tabId }: { acti
       }}
       active={active}
       renderStreamed={() => null}
-      renderPage={(tab, computer, pageActive) => computer?.kind === "this_mac"
-        ? <EmbedHost kind="browser" url={tab.url} active={pageActive} layoutRevision={layoutRevision} visualScale={visualScale} {...(tabId ? pagePersistence(tabId, tab.tabId) : {})} />
-        : <EmbedHost kind="browser" url={tab.url} route={tab.computerId.slice("computer:".length)} active={pageActive} layoutRevision={layoutRevision} visualScale={visualScale} {...(tabId ? pagePersistence(tabId, tab.tabId) : {})} />}
+      renderPage={(tab, computer, pageActive, reload) => computer?.kind === "this_mac"
+        ? <EmbedHost kind="browser" url={tab.url} active={pageActive} refreshRequest={reload} layoutRevision={layoutRevision} visualScale={visualScale} {...(tabId ? pagePersistence(tabId, tab.tabId) : {})} />
+        : <EmbedHost kind="browser" url={tab.url} route={tab.computerId.slice("computer:".length)} active={pageActive} refreshRequest={reload} layoutRevision={layoutRevision} visualScale={visualScale} {...(tabId ? pagePersistence(tabId, tab.tabId) : {})} />}
     />
   );
 }
