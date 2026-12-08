@@ -46,7 +46,7 @@ export class BrainEntityRepository {
       const result = await this.db.insertInto("brain_entities").values(rows)
         .onConflict((oc) => oc.columns(["owner_id", "key"]).doUpdateSet({
           data: sql`excluded.data`, evidence: sql`excluded.evidence`, revision: sql`brain_entities.revision + 1`, updated_at: sql`now()`,
-        }).where("brain_entities.status", "=", "candidate").where("brain_entities.deleted_at", "is", null).where(sql<boolean>`(brain_entities.data, brain_entities.evidence) IS DISTINCT FROM (excluded.data, excluded.evidence)`))
+        }).where("brain_entities.status", "=", "candidate").where("brain_entities.owner_edited", "=", false).where("brain_entities.deleted_at", "is", null).where(sql<boolean>`(brain_entities.data, brain_entities.evidence) IS DISTINCT FROM (excluded.data, excluded.evidence)`))
         .returning("id").execute();
       written += result.length;
     }
@@ -96,6 +96,24 @@ export class BrainEntityRepository {
       .where("id", "=", id).where("owner_id", "=", ownerId).where("deleted_at", "is", null).executeTakeFirst();
     if (!current) throw new BrainError("not_found");
     throw new BrainEntityConflict(toEntity(current));
+  }
+
+  /**
+   * An owner correction (C5): the new data is validated against the entity's kind and written with
+   * the revision check in the UPDATE. Dismissed entities cannot be edited.
+   */
+  async update(ownerId: string, id: string, data: Record<string, unknown>, baseRevision: number): Promise<BrainEntity> {
+    const current = await this.db.selectFrom("brain_entities").select(["id", "kind", "status", "data", "evidence", "revision"])
+      .where("id", "=", id).where("owner_id", "=", ownerId).where("deleted_at", "is", null).executeTakeFirst();
+    if (!current) throw new BrainError("not_found");
+    if (current.status === "dismissed") throw new BrainError("invalid");
+    const next = toEntity({ ...current, data });
+    const row = await this.db.updateTable("brain_entities")
+      .set({ data: JSON.stringify(next.data), owner_edited: true, revision: sql`revision + 1`, updated_at: sql`now()` })
+      .where("id", "=", id).where("owner_id", "=", ownerId).where("revision", "=", baseRevision).where("deleted_at", "is", null).where("status", "!=", "dismissed")
+      .returning(["id", "kind", "status", "data", "evidence", "revision"]).executeTakeFirst();
+    if (!row) throw new BrainEntityConflict(toEntity(current));
+    return toEntity(row);
   }
 
   private async writePersonNote(name: string, relation: string | null): Promise<string | null> {

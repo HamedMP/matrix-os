@@ -34,13 +34,13 @@ describe("brain entities (7B-L2)", () => {
       expect(listed.entities).toHaveLength(2);
       for (const entity of listed.entities) expect(BrainEntitySchema.parse(entity).status).toBe("candidate");
       const netflix = listed.entities.find((e: { data: { name: string } }) => e.data.name === "Netflix");
-      const confirmed = await (await h.request(`/entities/${netflix.id}/decision`, { method: "POST", body: json({ decision: "confirm", baseRevision: netflix.revision }) })).json();
+      const confirmed = await (await h.request(`/entities/${netflix.id}/confirm`, { method: "POST", body: json({ baseRevision: netflix.revision }) })).json();
       expect(confirmed.entity).toMatchObject({ status: "confirmed", revision: netflix.revision + 1 });
-      const stale = await h.request(`/entities/${netflix.id}/decision`, { method: "POST", body: json({ decision: "dismiss", baseRevision: netflix.revision }) });
+      const stale = await h.request(`/entities/${netflix.id}/dismiss`, { method: "POST", body: json({ baseRevision: netflix.revision }) });
       expect(stale.status).toBe(409);
       expect((await stale.json()).current.status).toBe("confirmed");
       const spotify = listed.entities.find((e: { data: { name: string } }) => e.data.name === "Spotify");
-      await h.request(`/entities/${spotify.id}/decision`, { method: "POST", body: json({ decision: "confirm", baseRevision: spotify.revision }) });
+      await h.request(`/entities/${spotify.id}/confirm`, { method: "POST", body: json({ baseRevision: spotify.revision }) });
       expect((await (await h.request("/entities/subscription-totals")).json()).totals).toEqual([
         { currency: "EUR", monthlyMinor: 1399, yearlyMinor: 16788 },
         { currency: "USD", monthlyMinor: 1199, yearlyMinor: 14388 },
@@ -81,7 +81,7 @@ describe("brain entities (7B-L2)", () => {
       expect(listed.entities.map((e: { data: { name: string } }) => e.data.name).sort()).toEqual(["Mia Park", "Sam Lee"]);
       await expect(readFile(join(h.home, "brain/People/Sam Lee.md"), "utf8")).rejects.toThrow();
       for (const entity of listed.entities) {
-        await h.request(`/entities/${entity.id}/decision`, { method: "POST", body: json({ decision: "confirm", baseRevision: entity.revision }) });
+        await h.request(`/entities/${entity.id}/confirm`, { method: "POST", body: json({ baseRevision: entity.revision }) });
       }
       expect(await readFile(join(h.home, "brain/People/Sam Lee.md"), "utf8")).toContain("<!-- matrix:derived source=brain -->");
       expect(await readFile(join(h.home, "brain/People/Mia Park.md"), "utf8")).toBe("# Mia\nMine.\n");
@@ -94,11 +94,11 @@ describe("brain entities (7B-L2)", () => {
     const h = await createBrainHarness();
     try {
       expect((await h.request("/entities?kind=planet")).status).toBe(400);
-      expect((await h.request("/entities/not-a-uuid/decision", { method: "POST", body: json({ decision: "confirm", baseRevision: 1 }) })).status).toBe(400);
+      expect((await h.request("/entities/not-a-uuid/confirm", { method: "POST", body: json({ baseRevision: 1 }) })).status).toBe(400);
       const repo = new BrainEntityRepository(h.db, null);
       await repo.upsertCandidates("someone-else", extractSubscriptions([receipt("netflix.com", "2026-10-03", "€13.99"), receipt("netflix.com", "2026-11-03", "€13.99")]));
       const [theirs] = await repo.list("someone-else");
-      expect((await h.request(`/entities/${theirs!.id}/decision`, { method: "POST", body: json({ decision: "confirm", baseRevision: 1 }) })).status).toBe(404);
+      expect((await h.request(`/entities/${theirs!.id}/confirm`, { method: "POST", body: json({ baseRevision: 1 }) })).status).toBe(404);
       expect((await (await h.request("/entities")).json()).entities).toEqual([]);
     } finally {
       await h.close();
@@ -145,6 +145,35 @@ describe("confirmed entities reach the personal apps (A-1, A-2)", () => {
       await repo.upsertCandidates(OWNER, extractSubscriptions([receipt("netflix.com", "2026-10-03", "€13.99"), receipt("netflix.com", "2026-11-03", "€13.99")]));
       const [entity] = await repo.list(OWNER);
       expect((await repo.decide(OWNER, entity!.id, "confirm", entity!.revision)).status).toBe("confirmed");
+    } finally {
+      await h.close();
+    }
+  });
+});
+
+describe("owner corrections to a candidate (C5 editable groups)", () => {
+  it("updates a candidate's data with a revision check, validating it per kind", async () => {
+    const h = await createBrainHarness();
+    try {
+      const repo = new BrainEntityRepository(h.db, null);
+      await repo.upsertCandidates(OWNER, extractSubscriptions([receipt("netflix.com", "2026-10-03", "€13.99"), receipt("netflix.com", "2026-11-03", "€13.99")]));
+      const [entity] = await repo.list(OWNER);
+      const data = { ...entity!.data, name: "Netflix Premium", amountMinor: 1799 };
+      const updated = await h.request(`/entities/${entity!.id}`, { method: "PATCH", body: json({ data, baseRevision: entity!.revision }) });
+      expect(updated.status).toBe(200);
+      expect((await updated.json()).entity).toMatchObject({ status: "candidate", revision: entity!.revision + 1, data: { name: "Netflix Premium", amountMinor: 1799 } });
+      const stale = await h.request(`/entities/${entity!.id}`, { method: "PATCH", body: json({ data, baseRevision: entity!.revision }) });
+      expect(stale.status).toBe(409);
+      const bad = await h.request(`/entities/${entity!.id}`, { method: "PATCH", body: json({ data: { name: "" }, baseRevision: entity!.revision + 1 }) });
+      expect(bad.status).toBe(400);
+      // A rerun of extraction never overwrites the owner's correction, even before it is confirmed.
+      await repo.upsertCandidates(OWNER, extractSubscriptions([receipt("netflix.com", "2026-10-03", "€13.99"), receipt("netflix.com", "2026-11-03", "€13.99"), receipt("netflix.com", "2026-12-03", "€13.99")]));
+      expect((await repo.list(OWNER))[0]!.data).toMatchObject({ name: "Netflix Premium", amountMinor: 1799 });
+      // ...and not after it is confirmed either.
+      const current = (await repo.list(OWNER))[0]!;
+      await h.request(`/entities/${current.id}/confirm`, { method: "POST", body: json({ baseRevision: current.revision }) });
+      await repo.upsertCandidates(OWNER, extractSubscriptions([receipt("netflix.com", "2026-10-03", "€13.99"), receipt("netflix.com", "2026-11-03", "€13.99")]));
+      expect((await repo.list(OWNER))[0]!.data).toMatchObject({ name: "Netflix Premium" });
     } finally {
       await h.close();
     }

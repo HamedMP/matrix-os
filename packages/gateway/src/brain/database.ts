@@ -114,6 +114,7 @@ export interface BrainEntitiesTable {
   data: ColumnType<unknown, string, string>;
   evidence: ColumnType<unknown, string | undefined, string>;
   note_path: Nullable<string>;
+  owner_edited: Generated<boolean>;
   revision: Generated<number>;
   created_at: Generated<Date>;
   updated_at: Generated<Date>;

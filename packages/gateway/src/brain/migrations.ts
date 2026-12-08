@@ -165,6 +165,13 @@ export const BRAIN_MIGRATIONS: readonly BrainMigration[] = [
       await sql`CREATE INDEX IF NOT EXISTS brain_entities_owner_kind ON brain_entities (owner_id, kind, status) WHERE deleted_at IS NULL`.execute(trx);
     },
   },
+  {
+    id: "0006_entities_owner_edited",
+    async up(trx) {
+      // Set by an owner correction; extraction never overwrites an edited entity.
+      await sql`ALTER TABLE brain_entities ADD COLUMN IF NOT EXISTS owner_edited boolean NOT NULL DEFAULT false`.execute(trx);
+    },
+  },
 ];
 
 /**
