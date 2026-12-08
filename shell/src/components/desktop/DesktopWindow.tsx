@@ -19,7 +19,6 @@ import { publishingAppSlugFromPath } from "@/components/app-viewer-helpers";
 import { AppSiteButton } from "@/components/app-sites/AppSiteButton";
 import { ChatApp } from "@/components/ChatApp";
 import { FileBrowser } from "@/components/file-browser/FileBrowser";
-import { WebStoreHost } from "@/components/store/WebStoreHost";
 import { PreviewWindow } from "@/components/preview-window/PreviewWindow";
 import { TerminalApp } from "@/components/terminal/TerminalApp";
 import { TrafficLights } from "./DesktopDockControls";
@@ -230,8 +229,6 @@ export function DesktopWindow({
               },
             }}
           />
-        ) : win.path === "__matrix-store__" ? (
-          <WebStoreHost />
         ) : win.path === "__file-browser__" ? (
           <FileBrowser windowId={win.id} />
         ) : win.path === "__preview-window__" ? (
