@@ -1,26 +1,50 @@
 // swarm-stub: client.computer(slot).rabbits from WS-2 (@matrix-os/client). The integrator
 // swaps this transport for the SDK; the namespace shape matches spec 2784 "SDK".
+import { z } from "zod/v4";
 import {
-  RabbitErrorBodySchema, RabbitGetResponseSchema, RabbitListResponseSchema,
-  type RabbitErrorCode, type RabbitListResponse, type RabbitSummary,
+  RabbitConflictBodySchema, RabbitErrorBodySchema, RabbitGetResponseSchema, RabbitLifeEventSchema, RabbitListResponseSchema,
+  RabbitMemoryItemResponseSchema, RabbitMemoryListResponseSchema, RabbitProfileResponseSchema,
+  type RabbitErrorCode, type RabbitLifeEvent, type RabbitListResponse, type RabbitMemoryItem, type RabbitPatchRequest,
+  type RabbitProfile, type RabbitSummary,
 } from "@matrix-os/contracts/rabbits";
 
 export const RABBITS_REQUEST_TIMEOUT_MS = 5_000;
 
 export class RabbitsClientError extends Error {
-  constructor(readonly code: RabbitErrorCode | "network" | "timeout") {
+  constructor(readonly code: RabbitErrorCode | "network" | "timeout", readonly current?: RabbitProfile) {
     super(code);
     this.name = "RabbitsClientError";
   }
 }
 
+/** A mutation either succeeds or reports the server's current profile for "Use mine / Use theirs". */
+export type RabbitMutation = { ok: true; profile: RabbitProfile } | { ok: false; conflict: RabbitProfile };
+
 export interface RabbitsClient {
   list(query?: { cursor?: string; limit?: number; default?: boolean }, signal?: AbortSignal): Promise<RabbitListResponse>;
   get(rabbitId: string, signal?: AbortSignal): Promise<RabbitSummary>;
+  profile(rabbitId: string, signal?: AbortSignal): Promise<RabbitProfile>;
+  update(rabbitId: string, patch: RabbitPatchRequest): Promise<RabbitMutation>;
+  pause(rabbitId: string, baseRevision: number, until?: string): Promise<RabbitMutation>;
+  resume(rabbitId: string, baseRevision: number): Promise<RabbitMutation>;
+  archive(rabbitId: string, baseRevision: number): Promise<void>;
+  unarchive(rabbitId: string): Promise<RabbitProfile>;
+  lifeEvents(rabbitId: string, signal?: AbortSignal): Promise<RabbitLifeEvent[]>;
+  memory: {
+    list(rabbitId: string, signal?: AbortSignal): Promise<RabbitMemoryItem[]>;
+    pin(rabbitId: string, itemId: string, baseRevision: number, pinned: boolean): Promise<RabbitMemoryItem>;
+    edit(rabbitId: string, itemId: string, baseRevision: number, content: string): Promise<RabbitMemoryItem>;
+  };
 }
+
+/** Sends a mutation; a 409 resolves to the server's current profile rather than throwing. */
+export type RabbitsSender = (method: "POST" | "PATCH", path: string, body: unknown) => Promise<unknown>;
 
 /** Sends a GET for a gateway path and resolves its parsed JSON body; throws RabbitsClientError. */
 export type RabbitsTransport = (path: string, signal?: AbortSignal) => Promise<unknown>;
+
+const ArchivedSchema = z.strictObject({ archived: z.literal(true) });
+const LifeEventsSchema = z.strictObject({ events: z.array(RabbitLifeEventSchema).max(32) });
 
 export function createRabbitsClient(options: {
   baseUrl?: string;
@@ -29,7 +53,53 @@ export function createRabbitsClient(options: {
   timeoutMs?: number;
   /** A host transport (e.g. Electron's authenticated gateway client) instead of fetch. */
   transport?: RabbitsTransport;
+  /** A host sender for mutations; required with `transport`. */
+  sender?: RabbitsSender;
 } = {}): RabbitsClient {
+  const fetchSender: RabbitsSender = async (method, path, body) => {
+    let response: Response;
+    try {
+      response = await (options.fetch ?? fetch)(`${options.baseUrl ?? ""}${path}`, {
+        method,
+        headers: { accept: "application/json", "content-type": "application/json", ...(options.headers?.() ?? {}) },
+        credentials: "include",
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(options.timeoutMs ?? RABBITS_REQUEST_TIMEOUT_MS),
+      });
+    } catch (error: unknown) {
+      throw new RabbitsClientError(error instanceof DOMException && error.name === "TimeoutError" ? "timeout" : "network");
+    }
+    const payload: unknown = await response.json().catch((error: unknown) => {
+      console.warn("[rabbits] response was not JSON", error instanceof Error ? error.name : "UnknownError");
+      return null;
+    });
+    if (response.status === 409) {
+      const conflict = RabbitConflictBodySchema.safeParse(payload);
+      throw new RabbitsClientError("conflict", conflict.success ? conflict.data.current : undefined);
+    }
+    if (!response.ok) {
+      const parsed = RabbitErrorBodySchema.safeParse(payload);
+      throw new RabbitsClientError(parsed.success ? parsed.data.code : "unavailable");
+    }
+    return payload;
+  };
+  const send = options.sender ?? fetchSender;
+  const id = (value: string) => encodeURIComponent(value);
+  const parse = <S extends z.ZodType>(schema: S, value: unknown): z.infer<S> => {
+    const parsed = schema.safeParse(value);
+    if (!parsed.success) throw new RabbitsClientError("unavailable");
+    return parsed.data;
+  };
+  const mutate = async (rabbitId: string, method: "POST" | "PATCH", path: string, body: unknown): Promise<RabbitMutation> => {
+    try {
+      return { ok: true, profile: parse(RabbitProfileResponseSchema, await send(method, path, body)).profile };
+    } catch (error: unknown) {
+      if (!(error instanceof RabbitsClientError) || error.code !== "conflict") throw error;
+      // Some host transports drop the 409 body; read the current profile instead.
+      const current = error.current ?? parse(RabbitProfileResponseSchema, await request(`/api/rabbits/${id(rabbitId)}/profile`)).profile;
+      return { ok: false, conflict: current };
+    }
+  };
   const fetchTransport: RabbitsTransport = async (path, signal) => {
     const timeout = AbortSignal.timeout(options.timeoutMs ?? RABBITS_REQUEST_TIMEOUT_MS);
     const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
@@ -66,6 +136,32 @@ export function createRabbitsClient(options: {
       const parsed = RabbitListResponseSchema.safeParse(await request(`/api/rabbits${suffix}`, signal));
       if (!parsed.success) throw new RabbitsClientError("unavailable");
       return parsed.data;
+    },
+    async profile(rabbitId, signal) {
+      return parse(RabbitProfileResponseSchema, await request(`/api/rabbits/${id(rabbitId)}/profile`, signal)).profile;
+    },
+    update: (rabbitId, patch) => mutate(rabbitId, "PATCH", `/api/rabbits/${id(rabbitId)}`, patch),
+    pause: (rabbitId, baseRevision, until) => mutate(rabbitId, "POST", `/api/rabbits/${id(rabbitId)}/pause`, until ? { baseRevision, until } : { baseRevision }),
+    resume: (rabbitId, baseRevision) => mutate(rabbitId, "POST", `/api/rabbits/${id(rabbitId)}/resume`, { baseRevision }),
+    async archive(rabbitId, baseRevision) {
+      parse(ArchivedSchema, await send("POST", `/api/rabbits/${id(rabbitId)}/archive`, { baseRevision }));
+    },
+    async unarchive(rabbitId) {
+      return parse(RabbitProfileResponseSchema, await send("POST", `/api/rabbits/${id(rabbitId)}/unarchive`, {})).profile;
+    },
+    async lifeEvents(rabbitId, signal) {
+      return parse(LifeEventsSchema, await request(`/api/rabbits/${id(rabbitId)}/life-events`, signal)).events;
+    },
+    memory: {
+      async list(rabbitId, signal) {
+        return parse(RabbitMemoryListResponseSchema, await request(`/api/rabbits/${id(rabbitId)}/memory`, signal)).items;
+      },
+      async pin(rabbitId, itemId, baseRevision, pinned) {
+        return parse(RabbitMemoryItemResponseSchema, await send("POST", `/api/rabbits/${id(rabbitId)}/memory/${id(itemId)}/${pinned ? "pin" : "unpin"}`, { baseRevision })).item;
+      },
+      async edit(rabbitId, itemId, baseRevision, content) {
+        return parse(RabbitMemoryItemResponseSchema, await send("PATCH", `/api/rabbits/${id(rabbitId)}/memory/${id(itemId)}`, { baseRevision, content })).item;
+      },
     },
     async get(rabbitId, signal) {
       const parsed = RabbitGetResponseSchema.safeParse(await request(`/api/rabbits/${encodeURIComponent(rabbitId)}`, signal));
