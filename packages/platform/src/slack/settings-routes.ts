@@ -33,9 +33,11 @@ export function createSlackSettingsRoutes(options: SlackSettingsRouteOptions): H
   async function workspace(c: Context, actorId: string) {
     const params = SlackTeamParamSchema.safeParse(c.req.param());
     if (!params.success) return { error: fail(c, "invalid", 422) } as const;
-    const installation = (await options.routeSettings.activeInstallations(options.appId)).find((row) => row.team_id === params.data.teamId);
+    const installation = await options.routeSettings.activeInstallation(options.appId, params.data.teamId);
     // A workspace the caller cannot see is indistinguishable from one that is not installed.
     if (!installation || !await options.isCurrentMember({ actorId, organizationId: installation.organization_id })) return { error: fail(c, "forbidden", 403) } as const;
+    // Slack messaging rolls out per organization: the same subject message routing uses. Off is 503, never 404.
+    if (!await options.gate.isEnabled("studio_v2_messaging", installation.organization_id)) return { error: fail(c, "unavailable", 503) } as const;
     return { installation, teamId: params.data.teamId } as const;
   }
   function view(state: SlackRouteState, canEdit: boolean): SlackRouteSettings {
@@ -45,8 +47,6 @@ export function createSlackSettingsRoutes(options: SlackSettingsRouteOptions): H
   const guard = async (c: Context, next: () => Promise<void>) => {
     const actorId = await actor(c);
     if (!actorId) return fail(c, "forbidden", 401);
-    // Off answers 503 `unavailable`, never 404 (WS-2 featureGate rule).
-    if (!await options.gate.isEnabled("studio_v2_messaging", actorId)) return fail(c, "unavailable", 503);
     await next();
   };
   for (const path of ["/api/slack/workspaces", "/api/slack/workspaces/:teamId/routes", "/api/slack/workspaces/:teamId/summary"]) app.use(path, guard);
@@ -55,12 +55,16 @@ export function createSlackSettingsRoutes(options: SlackSettingsRouteOptions): H
     const actorId = (await actor(c))!;
     const checkedAt = now().toISOString();
     const workspaces: SlackWorkspaceSummary[] = [];
+    let gated = 0;
     for (const row of await options.routeSettings.activeInstallations(options.appId)) {
       if (workspaces.length >= 20) break;
       if (!await options.isCurrentMember({ actorId, organizationId: row.organization_id })) continue;
+      if (!await options.gate.isEnabled("studio_v2_messaging", row.organization_id)) { gated += 1; continue; }
       workspaces.push({ teamId: row.team_id, teamName: null, state: row.state, installedAt: new Date(row.updated_at).toISOString(),
         linkedPeople: await options.routeSettings.linkedPeople(options.appId, row.team_id), checkedAt });
     }
+    // Every workspace the caller belongs to is off: the feature is unavailable, not empty.
+    if (!workspaces.length && gated) return fail(c, "unavailable", 503);
     c.header("Cache-Control", "no-store");
     return c.json({ workspaces });
   });

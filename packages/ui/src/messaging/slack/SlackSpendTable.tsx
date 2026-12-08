@@ -50,6 +50,16 @@ export function SlackSpendTable({ client, teamId }: { client: MessagingClient; t
   }, [client, teamId]);
   useEffect(() => { void load(); }, [load]);
 
+  const more = async () => {
+    if (!page?.nextCursor) return;
+    try {
+      const next = await client.slack.spend.list(teamId, page.month, page.nextCursor);
+      setPage({ ...page, rows: [...page.rows, ...next.rows], nextCursor: next.nextCursor });
+    } catch (error: unknown) {
+      console.warn("[messaging] more Slack spend unavailable", error instanceof Error ? error.name : "UnknownError");
+      setNotice("Couldn't load more people. Try again.");
+    }
+  };
   const save = async (run: () => Promise<"ok" | "conflict">) => {
     setNotice(null);
     try {
@@ -98,6 +108,7 @@ export function SlackSpendTable({ client, teamId }: { client: MessagingClient; t
           ))}
         </div>
       )}
+      {page.nextCursor ? <button type="button" onClick={() => void more()} style={{ marginBottom: 16 }}>Load more people</button> : null}
       <h4 style={{ fontSize: 14, fontWeight: 600, margin: "0 0 8px" }}>Caps</h4>
       <div style={box}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "12px 14px", fontSize: 13 }}>

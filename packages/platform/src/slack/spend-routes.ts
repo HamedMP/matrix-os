@@ -26,13 +26,13 @@ export function createSlackSpendRoutes(options: SlackAppRouteOptions & { spend: 
   async function access(c: Context, write: boolean) {
     const actor = ActorIdSchema.safeParse(await options.resolveActor(c));
     if (!actor.success) return { error: fail(c, "forbidden", 401) } as const;
-    if (!await options.gate.isEnabled("studio_v2_messaging", actor.data)) return { error: fail(c, "unavailable", 503) } as const;
     const team = SlackTeamParamSchema.safeParse({ teamId: c.req.param("teamId") });
     if (!team.success) return { error: fail(c, "invalid", 422) } as const;
     const installed = await options.repository.getInstallation(options.config.appId, team.data.teamId);
     if (!installed || installed.state !== "active" || !await options.isCurrentMember({ actorId: actor.data, organizationId: installed.organizationId })) {
       return { error: fail(c, "forbidden", 403) } as const;
     }
+    if (!await options.gate.isEnabled("studio_v2_messaging", installed.organizationId)) return { error: fail(c, "unavailable", 503) } as const;
     const admin = await options.requireOrgAdmin({ actorId: actor.data, organizationId: installed.organizationId });
     if (write && !admin) return { error: fail(c, "forbidden", 403) } as const;
     return { actorId: actor.data, orgId: installed.organizationId, admin } as const;
@@ -51,10 +51,9 @@ export function createSlackSpendRoutes(options: SlackAppRouteOptions & { spend: 
     const months = spendMonths(now());
     if (!query.success || (query.data.month && !months.includes(query.data.month))) return fail(c, "invalid", 422);
     const month = query.data.month ?? spendMonth(now());
-    const page = await options.spend.list(found.orgId, month, query.data.cursor);
+    const page = await options.spend.list(found.orgId, month, query.data.cursor, 50, found.admin ? undefined : found.actorId);
     c.header("Cache-Control", "no-store");
-    return c.json({ month, months, rows: found.admin ? page.rows : page.rows.filter((row) => row.actorId === found.actorId),
-      nextCursor: found.admin ? page.nextCursor : null, policy: await options.spend.policy(found.orgId), canEdit: found.admin, checkedAt: now().toISOString() });
+    return c.json({ month, months, rows: page.rows, nextCursor: page.nextCursor, policy: await options.spend.policy(found.orgId), canEdit: found.admin, checkedAt: now().toISOString() });
   });
 
   app.put("/api/slack/workspaces/:teamId/spend/caps/:actorId", limit, async (c) => {

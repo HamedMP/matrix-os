@@ -108,7 +108,10 @@ export async function startOwnerSlack(options:{app:Hono;ownerId?:string;token?:s
         {clientRequestId:input.clientRequestId,decision:input.decision});
       return "applied";
     } catch(error:unknown) {
-      if(error instanceof CanonicalChatOrchestrationError && error.status===409) return "already_decided";
+      // A 409 can mean "decided elsewhere" or "this writer cannot apply it" (shared company Chats); only
+      // a resolved approval is reported as decided. Otherwise the relay fails and the buttons come back.
+      if(error instanceof CanonicalChatOrchestrationError && error.status===409
+        && !await options.repository?.getPendingApproval({type:"personal",ownerId:input.ownerId},{chatId:input.chatId,runId:input.runId,approvalId:input.approvalId})) return "already_decided";
       throw error;
     }
   }:undefined;

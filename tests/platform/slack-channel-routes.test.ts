@@ -117,7 +117,10 @@ describe("Slack channels, routes and grants (42.3)", () => {
     expect((await setRoute("C200", "disabled", 0)).status).toBe(409);
     expect((await setRoute("C200", "disabled", 1)).status).toBe(200);
     expect((await setRoute("C200", "unbound", 2)).status).toBe(200);
-    expect((await (await channels()).json()).channels[1]).toMatchObject({ route: "unbound", revision: 0 });
+    // Unbound keeps its revision history, so an admin holding revision 1 still gets a conflict.
+    expect((await (await channels()).json()).channels[1]).toMatchObject({ route: "unbound", revision: 3 });
+    expect((await setRoute("C200", "org_agent", 1)).status).toBe(409);
+    expect((await setRoute("C200", "org_agent", 0)).status).toBe(409);
   });
 
   it("lets members read but not change anything", async () => {

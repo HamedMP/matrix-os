@@ -124,11 +124,13 @@ export class SlackSpendRepository {
     await this.db.deleteFrom("slack_requester_spend").where("month", "<", spendMonths(at).at(-1)!).execute();
   }
 
-  async list(orgId: string, month: string, cursor: string | undefined, limit = 50): Promise<{ rows: SlackSpendRow[]; nextCursor: string | null }> {
+  /** `onlyActorId`: a member sees their own row, filtered in the query before the page limit. */
+  async list(orgId: string, month: string, cursor: string | undefined, limit = 50, onlyActorId?: string): Promise<{ rows: SlackSpendRow[]; nextCursor: string | null }> {
     const defaultCap = (await this.policy(orgId)).defaultCapMicrousd;
     const rows = await this.db.selectFrom("slack_requester_spend as s").leftJoin("slack_spend_caps as c", (join) => join.onRef("c.org_id", "=", "s.org_id").onRef("c.actor_id", "=", "s.actor_id"))
       .select(["s.actor_id", "s.requests", "s.spend_microusd", "s.reserved_microusd", "s.revision", "c.cap_microusd", "c.revision as cap_revision"])
       .where("s.org_id", "=", orgId).where("s.month", "=", month).$if(cursor !== undefined, (query) => query.where("s.actor_id", ">", cursor!))
+      .$if(onlyActorId !== undefined, (query) => query.where("s.actor_id", "=", onlyActorId!))
       .orderBy("s.actor_id").limit(limit + 1).execute();
     const names = await this.names(orgId, rows.slice(0, limit).map((row) => row.actor_id));
     return {
