@@ -1,0 +1,167 @@
+// swarm-stub: @matrix-os/client/brain from WS-2 (packages/client base). The integrator moves this
+// file to packages/client/src/brain/ once WS-2's package lands; the interface stays the same.
+import {
+  BrainConflictBodySchema, BrainDeleteNoteResultSchema, BrainEventSchema, BrainNoteSchema, BrainRestoreNoteResultSchema,
+  BrainStatusSchema, BrainTreePageSchema, BrainWriteNoteResultSchema, BrainErrorCodeSchema,
+  type BrainDeleteNoteResult, type BrainErrorCode, type BrainEvent, type BrainNote, type BrainStatus, type BrainTreePage,
+  type BrainWriteNoteRequest, type BrainWriteNoteResult,
+} from "@matrix-os/contracts/brain";
+
+/** A failed Brain request. `code` is one of the allowlisted Brain codes or `undefined`. */
+export class BrainRequestError extends Error {
+  constructor(readonly status: number, readonly code: BrainErrorCode | undefined) {
+    super(code ?? `http_${status}`);
+    this.name = "BrainRequestError";
+  }
+}
+
+/** A save lost an optimistic-concurrency race. `current` is the note as it is now (null if it was deleted). */
+export class BrainConflictError extends Error {
+  constructor(readonly current: BrainNote | null) {
+    super("conflict");
+    this.name = "BrainConflictError";
+  }
+}
+
+/** The raw HTTP surface a Brain client needs. Each host (Web shell, Electron) supplies its own. */
+export type BrainFetch = (path: string, init: { method: string; body?: string; signal?: AbortSignal }) => Promise<Response>;
+
+export interface BrainStreamHandlers {
+  /** The stream answered 200 and is open. */
+  onOpen?(): void;
+  onEvent(event: BrainEvent): void;
+  onHeartbeat(at: string): void;
+  onResyncRequired(): void;
+  onError(): void;
+}
+
+export interface BrainClient {
+  status(): Promise<BrainStatus>;
+  vault: {
+    tree(dir?: string, cursor?: string): Promise<BrainTreePage>;
+    read(path: string): Promise<BrainNote>;
+    write(input: BrainWriteNoteRequest): Promise<BrainWriteNoteResult>;
+    remove(path: string): Promise<BrainDeleteNoteResult>;
+    restore(input: { trashPath: string; entryId: string }): Promise<{ path: string }>;
+  };
+  events: {
+    /** Opens the ordered event stream from `after`. Returns a close function. */
+    subscribe(after: string | undefined, handlers: BrainStreamHandlers): () => void;
+  };
+}
+
+const REQUEST_TIMEOUT_MS = 15_000;
+
+async function readError(response: Response): Promise<BrainRequestError> {
+  let code: BrainErrorCode | undefined;
+  try {
+    const body: unknown = await response.json();
+    const parsed = BrainErrorCodeSchema.safeParse((body as { code?: unknown } | null)?.code);
+    code = parsed.success ? parsed.data : undefined;
+  } catch (error: unknown) {
+    if (!(error instanceof SyntaxError) && !(error instanceof TypeError)) throw error;
+  }
+  return new BrainRequestError(response.status, code);
+}
+
+export interface BrainClientOptions {
+  fetch: BrainFetch;
+  /** Opens a long-lived `text/event-stream` response. Hosts without one pass undefined, and live events stay off. */
+  openStream?: (path: string, signal: AbortSignal) => Promise<Response>;
+}
+
+/** Bounded SSE frame parser: returns complete frames and keeps the remainder. */
+export function parseSseFrames(buffer: string): { frames: Array<{ event: string; data: string }>; rest: string } {
+  const frames: Array<{ event: string; data: string }> = [];
+  let rest = buffer.replace(/\r\n/g, "\n");
+  let index = rest.indexOf("\n\n");
+  while (index !== -1) {
+    const raw = rest.slice(0, index);
+    rest = rest.slice(index + 2);
+    let event = "message";
+    const data: string[] = [];
+    for (const line of raw.split("\n")) {
+      if (line.startsWith("event:")) event = line.slice(6).trim();
+      else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+    }
+    if (data.length > 0 || event !== "message") frames.push({ event, data: data.join("\n") });
+    index = rest.indexOf("\n\n");
+  }
+  return { frames, rest };
+}
+
+const MAX_SSE_BUFFER = 64 * 1024;
+
+export function createBrainClient(options: BrainClientOptions): BrainClient {
+  async function call<T>(method: string, path: string, parse: (value: unknown) => T, body?: unknown): Promise<T> {
+    const response = await options.fetch(path, {
+      method,
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    if (response.status === 409 && method === "PUT") {
+      const conflict = BrainConflictBodySchema.safeParse(await response.json());
+      throw new BrainConflictError(conflict.success ? conflict.data.current : null);
+    }
+    if (!response.ok) throw await readError(response);
+    return parse(await response.json());
+  }
+  const q = (path: string) => `path=${encodeURIComponent(path)}`;
+  return {
+    status: () => call("GET", "/api/brain/status", (value) => BrainStatusSchema.parse(value)),
+    vault: {
+      tree: (dir = "", cursor) => call("GET",
+        `/api/brain/vault/tree?dir=${encodeURIComponent(dir)}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+        (value) => BrainTreePageSchema.parse(value)),
+      read: (path) => call("GET", `/api/brain/notes?${q(path)}`, (value) => BrainNoteSchema.parse(value)),
+      write: (input) => call("PUT", "/api/brain/notes", (value) => BrainWriteNoteResultSchema.parse(value), input),
+      remove: (path) => call("DELETE", `/api/brain/notes?${q(path)}`, (value) => BrainDeleteNoteResultSchema.parse(value)),
+      restore: (input) => call("POST", "/api/brain/notes/restore", (value) => BrainRestoreNoteResultSchema.parse(value), input),
+    },
+    events: {
+      subscribe(after, handlers) {
+        if (!options.openStream) return () => undefined;
+        const controller = new AbortController();
+        const path = `/api/brain/events${after ? `?after=${encodeURIComponent(after)}` : ""}`;
+        const dispatch = (frame: { event: string; data: string }) => {
+          if (frame.event === "heartbeat") handlers.onHeartbeat(frame.data);
+          else if (frame.event === "resync_required") handlers.onResyncRequired();
+          else if (frame.event === "brain") {
+            let data: unknown;
+            try { data = JSON.parse(frame.data); } catch (error: unknown) {
+              if (error instanceof SyntaxError) return;
+              throw error;
+            }
+            const event = BrainEventSchema.safeParse(data);
+            if (event.success) handlers.onEvent(event.data);
+          }
+        };
+        void (async () => {
+          const response = await options.openStream!(path, controller.signal);
+          if (!response.ok || !response.body) throw new BrainRequestError(response.status, undefined);
+          handlers.onOpen?.();
+          const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+          let buffer = "";
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += value;
+            const parsed = parseSseFrames(buffer);
+            buffer = parsed.rest;
+            if (buffer.length > MAX_SSE_BUFFER) throw new BrainRequestError(413, "too_large");
+            for (const frame of parsed.frames) {
+              if (frame.event === "shutdown") { controller.abort(); return; }
+              dispatch(frame);
+            }
+          }
+          if (!controller.signal.aborted) handlers.onError();
+        })().catch((error: unknown) => {
+          if (controller.signal.aborted) return;
+          console.warn("[brain] event stream ended:", error instanceof Error ? error.name : typeof error);
+          handlers.onError();
+        });
+        return () => controller.abort();
+      },
+    },
+  };
+}

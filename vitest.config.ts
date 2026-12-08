@@ -96,6 +96,7 @@ export default defineConfig({
       "@matrix-os/contracts/free-plan-copy": path.resolve(__dirname, "packages/contracts/src/free-plan-copy.ts"),
       "@matrix-os/contracts/onboarding-guardian": path.resolve(__dirname, "packages/contracts/src/onboarding-guardian.ts"),
       "@matrix-os/contracts/store": path.resolve(__dirname, "packages/contracts/src/store/index.ts"),
+      "@matrix-os/contracts/brain": path.resolve(__dirname, "packages/contracts/src/brain/index.ts"),
       "@matrix-os/contracts/routine-cli": path.resolve(__dirname, "packages/contracts/src/routine-cli.ts"),
       "@matrix-os/contracts/bots": path.resolve(__dirname, "packages/contracts/src/bots/index.ts"),
       "@matrix-os/contracts/rabbits": path.resolve(__dirname, "packages/contracts/src/rabbits/index.ts"),

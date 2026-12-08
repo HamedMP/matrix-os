@@ -9,6 +9,7 @@ import { useFileWatcher } from "@/hooks/useFileWatcher";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { useSettingsNavigation } from "@/hooks/useSettingsNavigation";
 import { useCommandStore } from "@/stores/commands";
+import { useBrainCommand } from "@/components/brain/useBrainCommand";
 import { useDesktopMode } from "@/stores/desktop-mode";
 import { useVocalStore } from "@/stores/vocal";
 import { useCanvasTransform } from "@/hooks/useCanvasTransform";
@@ -826,6 +827,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
     if (appCommands.length > 0) register(appCommands);
     return () => unregister(apps.map((a) => `app:${a.path}`));
   }, [apps, openAppOrFocus, register, unregister]);
+  useBrainCommand(openAppOrFocus);
 
   const openWebSettings = useCallback((section: WebDesktopSettingsSection) => {
     openSettings(section);

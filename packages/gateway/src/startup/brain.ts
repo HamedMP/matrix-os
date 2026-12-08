@@ -1,0 +1,131 @@
+import { hostname } from "node:os";
+import type { Hono } from "hono";
+import type { Kysely } from "kysely";
+import type { BrainDatabase } from "../brain/database.js";
+import { BrainEventBus } from "../brain/events.js";
+import { createBrainFeatureGate, isBrainIngestKilled, type BrainFeatureGate } from "../brain/flags.js";
+import { bootstrapBrainDatabase } from "../brain/migrations.js";
+import { createBrainRoutes, type BrainRuntime } from "../brain/vault-routes.js";
+import { VaultService } from "../brain/vault-service.js";
+import { VaultIndex } from "../brain/indexer/vault-index.js";
+import { indexFromDisk, reconcileVault } from "../brain/indexer/reconcile.js";
+import { VaultWatcher, type VaultWatchMode } from "../brain/indexer/watcher.js";
+import { BrainSearchService } from "../brain/search/service.js";
+import { BrainLinksService } from "../brain/links-service.js";
+import { vaultRoot } from "../brain/path-policy.js";
+import { BrainCaptureService, type BrainCapturePort } from "../brain/capture-service.js";
+import { BrainDailyService } from "../brain/daily-service.js";
+
+export interface StartBrainOptions {
+  app: Hono;
+  homePath: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the owner pool is shared across many schemas
+  db: Kysely<any> | null;
+  ownerIds: readonly string[];
+  env?: NodeJS.ProcessEnv;
+  flags?: BrainFeatureGate;
+}
+
+export interface BrainHandle {
+  /** BrainCapturePort for WS-13 (Telegram/WhatsApp) and Chat; null while Brain is unavailable. */
+  capturePort: BrainCapturePort | null;
+  runtime: BrainRuntime | null;
+  /** Resolves once queued watcher work has been indexed (tests). */
+  idle(): Promise<void>;
+  close(): Promise<void>;
+}
+
+/**
+ * Starts Brain and mounts `/api/brain`. A failure in any step logs the cause and leaves the routes
+ * answering 503 `unavailable`; it never blocks gateway start. Shutdown drains event subscribers;
+ * the gateway's pool owner closes the database afterwards.
+ */
+export async function startBrain(options: StartBrainOptions): Promise<BrainHandle> {
+  const env = options.env ?? process.env;
+  const flags = options.flags ?? createBrainFeatureGate(env);
+  const computerName = () => env.MATRIX_COMPUTER_NAME ?? env.MATRIX_HANDLE ?? hostname();
+  let runtime: BrainRuntime | null = null;
+  let watcher: VaultWatcher | null = null;
+  try {
+    if (!options.db) throw new Error("owner database is not configured");
+    const db = options.db as Kysely<BrainDatabase>;
+    await bootstrapBrainDatabase(db);
+    const events = new BrainEventBus({ db });
+    const ownerId = options.ownerIds[0];
+    const vault = new VaultService({
+      homePath: options.homePath,
+      onChange: (change) => {
+        if (!ownerId) return;
+        void events.append(ownerId, { type: "brain.note.changed", payload: change }).catch((error: unknown) => {
+          console.warn("[brain] note event failed:", error instanceof Error ? error.name : typeof error);
+        });
+      },
+    });
+    const swept = await vault.sweepTemps();
+    if (swept > 0) console.info(`[brain] removed ${swept} stray note temp files`);
+    const captures = new BrainCaptureService({ db, vault });
+    runtime = { vault, events, index: null, capture: { captures, daily: new BrainDailyService(vault, captures), vault } };
+    if (ownerId) {
+      try {
+        const index = new VaultIndex(db, ownerId);
+        let mode: VaultWatchMode | "off" = "off";
+        let limitReached = false;
+        const reconcile = async () => {
+          if (isBrainIngestKilled(env)) return;
+          limitReached = (await reconcileVault(options.homePath, vault, index)).truncated;
+        };
+        // The watcher starts with the vault (at boot, or on the first save); its ready event reconciles.
+        const ensureWatcher = () => {
+          if (watcher) return;
+          watcher = new VaultWatcher({
+            root: vaultRoot(options.homePath),
+            onPaths: async (paths) => {
+              if (isBrainIngestKilled(env)) return;
+              for (const path of paths) await indexFromDisk(options.homePath, index, path);
+            },
+            onRescan: reconcile,
+            onModeChange: (next) => { mode = next; },
+          });
+          watcher.start();
+        };
+        vault.setHooks({
+          afterWrite: async (path, content, etag, modifiedAt) => {
+            await index.upsertNote(path, content, etag, modifiedAt);
+            ensureWatcher();
+          },
+          afterRemove: (path) => index.removeNote(path),
+        });
+        if (await vault.isInitialized()) ensureWatcher();
+        let indexedCount = 0;
+        runtime.index = {
+          search: new BrainSearchService({ db, index, computerName }),
+          links: new BrainLinksService({ db, vault, index }),
+          state: () => {
+            void index.liveCount().then((count) => { indexedCount = count; }, (error: unknown) => {
+              console.warn("[brain] index count failed:", error instanceof Error ? error.name : typeof error);
+            });
+            return { mode, indexed: indexedCount, limitReached };
+          },
+        };
+      } catch (error: unknown) {
+        console.warn("[brain] index startup failed; search answers unavailable:", error instanceof Error ? error.message : typeof error);
+      }
+    }
+  } catch (error: unknown) {
+    console.warn("[brain] startup failed; Brain routes answer unavailable:", error instanceof Error ? error.message : typeof error);
+  }
+  const started = runtime;
+  options.app.route("/api/brain", createBrainRoutes({
+    runtime: () => started, flags, ownerIds: options.ownerIds,
+    computerName,
+  }));
+  return {
+    runtime: started,
+    capturePort: started?.capture.captures ?? null,
+    idle: async () => { await watcher?.idle(); },
+    async close() {
+      started?.events.close();
+      await watcher?.close();
+    },
+  };
+}
