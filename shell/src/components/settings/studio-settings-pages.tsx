@@ -54,7 +54,7 @@ const PAGES: SettingsPage[] = [
   },
   {
     id: "usage", group: "ai", order: 1, label: "AI usage", icon: SparklesIcon, keywords: ["cost", "tokens", "spend"],
-    load: async () => (await import("./sections/AiUsageSection")).AiUsageSection,
+    load: async () => (await import("./sections/AiUsageStudioPage")).AiUsageStudioPage,
   },
   {
     id: "integrations", group: "connect", order: 0, label: "Connect apps", icon: CableIcon, keywords: ["integrations", "mcp"],
