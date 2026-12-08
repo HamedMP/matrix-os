@@ -29,13 +29,22 @@ export interface TalkState {
   notes: Array<{ noteId: string; text: string; detail?: string }>;
   /** Where the owner's audio is turned into text, from `ready` (HR-4). */
   audioLocality: "on_device" | "cloud" | null;
+  /** Action chips from canonical tool events only (TK-7), newest last, at most 20. */
+  chips: TalkChip[];
+  /** The one pending risky-action card (TK-8). */
+  confirmation: TalkConfirmation | null;
+  /** How the last card ended, shown briefly ("Already answered"). */
+  confirmationResult: { confirmationId: string; outcome: "approved" | "cancelled" | "expired" | "already_answered" | "needs_tap"; source: "voice" | "tap" | "timeout" } | null;
 }
+
+export interface TalkChip { chipId: string; status: "started" | "done" | "failed"; label: string; computer?: string }
+export interface TalkConfirmation { confirmationId: string; label: string; computer?: string; destructive: boolean; actionLabel: string; expiresInMs: number }
 
 export type TalkError = { code: SafeVoiceErrorCode | "update_required" | "offline"; message: string; retryable: boolean };
 
 export const INITIAL_TALK_STATE: TalkState = Object.freeze({
   open: false, phase: "idle", sessionId: null, epoch: 0, lastSeq: 0, persona: "juniper", turnMode: "hands_free",
-  captions: [], error: null, responseId: null, bufferingBeforeReady: false, notes: [], audioLocality: null,
+  captions: [], error: null, responseId: null, bufferingBeforeReady: false, notes: [], audioLocality: null, chips: [], confirmation: null, confirmationResult: null,
 }) as TalkState;
 
 const ERROR_COPY: Record<TalkError["code"], string> = {
@@ -65,6 +74,7 @@ export type TalkEvent =
   | { type: "barge-in" }
   | { type: "persona"; persona: VoicePersonaId }
   | { type: "fail"; error: TalkError }
+  | { type: "confirmation_expired"; confirmationId: string }
   | { type: "close" };
 
 function upsertCaption(captions: readonly TalkCaption[], caption: TalkCaption): TalkCaption[] {
@@ -97,7 +107,24 @@ function applyFrame(state: TalkState, frame: VoiceServerFrame): TalkState {
       const notes = [...base.notes.filter((entry) => entry.noteId !== frame.noteId), note];
       return { ...base, notes: notes.slice(-20) };
     }
-    case "action.chip": case "confirmation.request": case "confirmation.resolved": case "backpressure": case "pong":
+    case "action.chip": {
+      const chip: TalkChip = { chipId: frame.chipId, status: frame.status, label: frame.label, ...(frame.computer ? { computer: frame.computer } : {}) };
+      const chips = [...base.chips.filter((entry) => entry.chipId !== frame.chipId), chip];
+      return { ...base, chips: chips.slice(-VOICE_SESSION_LIMITS.maxActionChips) };
+    }
+    case "confirmation.request":
+      return {
+        ...base, confirmationResult: null,
+        confirmation: { confirmationId: frame.confirmationId, label: frame.label, destructive: frame.destructive, actionLabel: frame.actionLabel ?? "Confirm", expiresInMs: frame.expiresInMs, ...(frame.computer ? { computer: frame.computer } : {}) },
+      };
+    case "confirmation.resolved":
+      return {
+        ...base,
+        // "needs_tap": a destructive action heard with low confidence keeps the card for a tap (Q6).
+        confirmation: frame.outcome === "needs_tap" ? base.confirmation : base.confirmation?.confirmationId === frame.confirmationId ? null : base.confirmation,
+        confirmationResult: { confirmationId: frame.confirmationId, outcome: frame.outcome, source: frame.source },
+      };
+    case "backpressure": case "pong":
       return base;
     default: { const unreachable: never = frame; return unreachable; }
   }
@@ -125,6 +152,11 @@ export function reduceTalk(state: TalkState, event: TalkEvent): TalkState {
       return { ...state, persona: event.persona };
     case "fail":
       return { ...state, open: true, phase: "error", error: event.error };
+    case "confirmation_expired":
+      // After 30 s the card falls back to the normal approval surface in the inbox.
+      return state.confirmation?.confirmationId === event.confirmationId
+        ? { ...state, confirmation: null, confirmationResult: { confirmationId: event.confirmationId, outcome: "expired", source: "timeout" } }
+        : state;
     case "close":
       return { ...INITIAL_TALK_STATE, persona: state.persona };
     default: { const unreachable: never = event; return unreachable; }

@@ -437,3 +437,24 @@
   font-size: 14px;
 }
 .matrix-agent-sheet-grip { align-self: center; width: 36px; height: 4px; margin-top: 8px; border-radius: 999px; background: var(--border-subtle, #dcd9cc); }
+
+/* Acting while talking (24.3): chips and the risky-action card. */
+.matrix-talk-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; list-style: none; font-size: 11px; }
+.matrix-talk-chips li { border-radius: 6px; padding: 2px 8px; }
+.matrix-talk-chips li[data-status="started"] { background: #fcf5e8; color: #8a5a12; }
+.matrix-talk-chips li[data-status="done"] { background: #eef7f2; color: #2e7d4f; }
+.matrix-talk-chips li[data-status="failed"] { background: #fbecea; color: #9f3f2c; }
+.matrix-talk-confirm { position: static; margin: 0; color: var(--text-primary, #1f2d1d); width: 100%; border-radius: 12px; border: 1px solid #e0a12e; background: var(--bg-surface, #fff); padding: 10px 12px; box-shadow: 0 8px 24px rgba(13, 12, 12, 0.12); font-size: 13px; }
+.matrix-talk-confirm[data-destructive] { border-color: #d06f25; }
+.matrix-talk-confirm-title { display: flex; align-items: center; gap: 8px; font-weight: 500; }
+.matrix-talk-confirm-title svg { color: #d06f25; }
+.matrix-talk-confirm-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.matrix-talk-confirm-hint { flex: 1; color: var(--text-tertiary, #7a7768); font-size: 12px; }
+.matrix-talk-confirm-cancel { border-radius: 8px; padding: 4px 10px; font-size: 12px; }
+.matrix-talk-confirm-primary { border-radius: 8px; padding: 4px 10px; background: #0d0c0c; color: #fff; font-size: 12px; font-weight: 500; }
+.matrix-talk-confirm button:focus-visible { outline: 2px solid #3ba55d; outline-offset: 2px; }
+.matrix-talk-result { color: var(--text-secondary, #5c5a4f); font-size: 12px; }
+/* Hitstop: an 80 ms settle and one accent pulse when a risky action is accepted; never under reduced motion. */
+.matrix-talk-accepted { animation: matrix-talk-accept 400ms ease-out 80ms 1 both; }
+@keyframes matrix-talk-accept { 0% { opacity: 0; transform: scale(0.96); } 40% { opacity: 1; color: #2e7d4f; transform: scale(1.04); } 100% { opacity: 1; transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .matrix-talk-accepted { animation: none; } }

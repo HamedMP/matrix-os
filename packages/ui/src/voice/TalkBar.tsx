@@ -7,6 +7,10 @@ import { talkPhaseLabel, type TalkCaption } from "./talk-model.js";
 import { useTalk } from "./talk-store.js";
 import { useTalkLevels } from "./talk-levels.js";
 import type { TalkController } from "./talk-controller.js";
+import { ActionChips, ConfirmationCard } from "./ActionCard.js";
+import { talkStore } from "./talk-store.js";
+
+const expireConfirmation = (confirmationId: string) => talkStore.dispatch({ type: "confirmation_expired", confirmationId });
 
 const BARS = 9;
 
@@ -54,11 +58,16 @@ export function TalkBar({ controller, zIndex, interruptBySpeaking = true, captio
   const persona = useTalk((state) => state.persona);
   const label = useTalk(talkPhaseLabel);
   const error = useTalk((state) => state.error);
+  const chips = useTalk((state) => state.chips);
+  const confirmation = useTalk((state) => state.confirmation);
+  const confirmationResult = useTalk((state) => state.confirmationResult);
   if (!open) return null;
   const paused = phase === "paused";
   const failed = phase === "error" || phase === "ended";
   return <div className="matrix-talk" style={{ zIndex }} data-testid="talk-bar">
-    {showCaptions ? <Captions captions={captions} interruptHint={interruptBySpeaking && !failed} /> : null}
+    {showCaptions ? <Captions captions={captions} interruptHint={interruptBySpeaking && !failed && !confirmation} /> : null}
+    <ActionChips chips={chips} />
+    <ConfirmationCard confirmation={confirmation} result={confirmationResult} onAnswer={controller.answerConfirmation} onExpire={expireConfirmation} />
     <div className="matrix-talk-bar" role="group" aria-label="Talk to Matrix">
       <span className="matrix-talk-orb" data-state={phase} aria-hidden="true"><RabbitGlyph size={16} /></span>
       {failed ? <MicOff size={15} aria-hidden="true" /> : <Waveform />}

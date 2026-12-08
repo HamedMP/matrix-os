@@ -241,6 +241,10 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       if (trimmed) sendFrame({ type: "text_input", text: trimmed });
     },
     /** Push-to-talk boundaries. */
+    /** A tap on the confirmation card; the gateway resolves it once, racing any spoken answer. */
+    answerConfirmation(confirmationId: string, decision: "approve" | "cancel"): void {
+      sendFrame({ type: "confirmation.answer", confirmationId, decision });
+    },
     /** Push-to-talk boundaries: held is "started", released is "stopped" (release to send). */
     capture(state: "started" | "stopped"): void {
       holding = state === "started";
