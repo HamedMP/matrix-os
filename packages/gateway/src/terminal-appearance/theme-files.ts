@@ -74,14 +74,37 @@ export class TerminalThemeFiles {
       if (!name.endsWith(".json") || name.startsWith(".")) continue;
       const id = name.slice(0, -5);
       if (!THEME_ID.test(id)) continue;
-      const path = join(this.directory, name);
-      const info = await lstat(path);
-      // Data only: regular files of bounded size; links and oversized files are ignored.
-      if (!info.isFile() || info.isSymbolicLink() || info.size > MAX_THEME_FILE_BYTES) continue;
-      const parsed = TerminalThemeSchema.safeParse(JSON.parse(await readFile(path, "utf8")));
-      if (parsed.success && parsed.data.id === id && parsed.data.source !== "builtin") themes.push(parsed.data);
+      const theme = await this.readTheme(join(this.directory, name), id);
+      if (theme) themes.push(theme);
     }
     return themes.sort((left, right) => left.name.localeCompare(right.name));
+  }
+
+  /**
+   * One listed file, or null when it is not a usable theme. A file the owner left
+   * half-edited or removed during the scan is skipped, so it never blocks the others.
+   */
+  private async readTheme(path: string, id: string): Promise<TerminalTheme | null> {
+    let text: string;
+    try {
+      const info = await lstat(path);
+      // Data only: regular files of bounded size; links and oversized files are ignored.
+      if (!info.isFile() || info.isSymbolicLink() || info.size > MAX_THEME_FILE_BYTES) return null;
+      text = await readFile(path, "utf8");
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    }
+    let value: unknown;
+    try {
+      value = JSON.parse(text);
+    } catch (error: unknown) {
+      if (!(error instanceof SyntaxError)) throw error;
+      console.warn("[terminal-themes] skipped a theme file that is not valid JSON");
+      return null;
+    }
+    const parsed = TerminalThemeSchema.safeParse(value);
+    return parsed.success && parsed.data.id === id && parsed.data.source !== "builtin" ? parsed.data : null;
   }
 
   /** Creates one theme; returns it with its assigned id and, on a name clash, "(2)". */
