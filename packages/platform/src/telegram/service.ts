@@ -47,6 +47,9 @@ const RunSchema = z.object({ kind: z.literal("run"), owner: z.string().max(160),
 const ReplySchema = z.object({ kind: z.literal("reply"), text: z.string().min(1).max(4096), connectionId: z.string().max(160).nullable().default(null) }).strict();
 export class TelegramAdmissionError extends Error { constructor() { super("Telegram admission unavailable"); this.name = "TelegramAdmissionError"; } }
 const PayloadSchema = z.discriminatedUnion("kind", [IncomingSchema, RunSchema, ReplySchema]);
+class TelegramCheckpointOutcomeUnknown extends Error {
+  constructor(cause: unknown) { super("Telegram checkpoint outcome is unknown", { cause }); this.name = "TelegramCheckpointOutcomeUnknown"; }
+}
 
 function constantTimeIncludes(candidates: string[], value: string | undefined): boolean {
   if (!value) return false;
@@ -65,7 +68,7 @@ export function createTelegramService(deps: {
   enabled: () => Promise<boolean>;
   publicUrl: string; now?: () => number; logError?: (error: unknown) => void;
   /** R-W7 / R-T3: approval links, the same as WhatsApp. */
-  approvalLink?: (input: { owner: string; machineId: string; chatId: string; runId: string; approval: import('../whatsapp/agent-client.js').WhatsAppAgentApproval }) => Promise<string>;
+  approvalLink?: (input: { owner: string; machineId: string; chatId: string; runId: string; approval: import('../whatsapp/agent-client.js').WhatsAppAgentApproval }) => Promise<string | null>;
 }) {
   const { repository: repo, agent, api } = deps;
   const now = deps.now ?? Date.now;
@@ -76,7 +79,6 @@ export function createTelegramService(deps: {
   let lastCleanup = 0;
 
   async function ingest(raw: unknown): Promise<void> {
-    if (!await deps.enabled()) return;
     const update = UpdateSchema.safeParse(raw);
     const message = update.success ? update.data.message : undefined;
     // Private chats with people only; groups, channels and bots are ignored.
@@ -84,16 +86,17 @@ export function createTelegramService(deps: {
     const sender = String(message.from.id);
     const id = `tg:${update.data.update_id}`;
     const text = message.text?.trim() ?? "";
+    const on = await deps.enabled();
     // R-W4: STOP unlinks immediately at admission, revoking queued and in-flight work, then confirms once.
+    // It is honoured while the kill switch is off too: the link is revoked, nothing runs and nothing is sent.
     if (/^stop$/i.test(text) || text === "/stop") {
-      // A retried STOP sent before the current link must not remove that newer link.
-      const current = await repo.getConnectionBySender(sender);
-      const removed = current && current.createdAt > message.date * 1000 ? false : await repo.disconnect({ telegramUserId: sender });
-      const queued = await repo.enqueue({ id, sender, expiresAt: now() + 86_400_000, notice: true,
-        payload: { kind: "reply", text: removed ? TELEGRAM_TEXT.stopped : TELEGRAM_TEXT.notLinked, connectionId: null } });
-      if (queued === "full") throw new TelegramAdmissionError();
+      // The unlink, this update's receipt and the confirmation commit together; a retried STOP sent
+      // before the current link leaves that newer link alone.
+      await repo.stop({ id, telegramUserId: sender, sentAtSeconds: message.date, expiresAt: now() + 86_400_000,
+        confirmation: on ? (removed) => ({ kind: "reply", text: removed ? TELEGRAM_TEXT.stopped : TELEGRAM_TEXT.notLinked, connectionId: null }) : null });
       return;
     }
+    if (!on) return;
     const connection = await repo.getConnectionBySender(sender);
     const queued = await repo.enqueue({ id, sender, expiresAt: now() + 86_400_000,
       payload: { kind: "incoming", text: message.text, username: message.from.username ?? null, connectionId: connection?.id ?? null } });
@@ -105,11 +108,21 @@ export function createTelegramService(deps: {
     }
   }
 
+  /** Same discipline as WhatsApp: the in-memory payload always equals the last confirmed checkpoint. */
+  async function saveCheckpoint(job: TelegramJob, payload: Record<string, unknown>): Promise<boolean> {
+    let saved: boolean;
+    try { saved = await repo.checkpoint(job.id, job.fence, payload); }
+    catch (error: unknown) { throw new TelegramCheckpointOutcomeUnknown(error); }
+    // Error recovery must build on confirmed progress (a saved admission, a run), never the original leased input.
+    if (saved) job.payload = payload;
+    return saved;
+  }
+
   async function deliver(job: TelegramJob, text: string, connectionId: string | null = null): Promise<void> {
     if (!await deps.enabled()) { await repo.finish(job.id, job.fence, "failed"); return; }
     // An answer for a link that was removed (or replaced) is never sent to the old account.
     if (connectionId && (await repo.getConnectionBySender(job.sender))?.id !== connectionId) { await repo.finish(job.id, job.fence, "failed"); return; }
-    if (!await repo.checkpoint(job.id, job.fence, { kind: "reply", text, connectionId })) return;
+    if (!await saveCheckpoint(job, { kind: "reply", text, connectionId })) return;
     if (!await repo.markSending(job.id, job.fence)) return;
     try {
       await api.sendMessage(job.sender, text);
@@ -132,17 +145,20 @@ export function createTelegramService(deps: {
       if (current?.owner !== payload.owner || current.id !== payload.connectionId) { await repo.finish(job.id, job.fence, "failed"); return; }
       const result = await agent.poll(payload.owner, payload.checkpoint as WhatsAppAgentCheckpoint);
       // A healthy poll resets the consecutive-failure count.
-      if (result.state === "pending") { if (await repo.checkpoint(job.id, job.fence, { ...payload, failures: 0 })) await repo.retry(job.id, job.fence, 2_000); return; }
+      if (result.state === "pending") { if (await saveCheckpoint(job, { ...payload, failures: 0 })) await repo.retry(job.id, job.fence, 2_000); return; }
       if (result.state === "approval" && deps.approvalLink) {
         if (payload.notified?.includes(result.approval.approvalId)) {
-          if (await repo.checkpoint(job.id, job.fence, { ...payload, failures: 0 })) await repo.retry(job.id, job.fence, 5_000);
+          if (await saveCheckpoint(job, { ...payload, failures: 0 })) await repo.retry(job.id, job.fence, 5_000);
           return;
         }
         const url = await deps.approvalLink({ owner: payload.owner, ...payload.checkpoint, approval: result.approval });
-        await repo.enqueue({ id: `${job.id}:after:${result.approval.approvalId}`.slice(0, 200), sender: job.sender, expiresAt: job.expiresAt, notice: true,
-          payload: { ...payload, notified: [...(payload.notified ?? []), result.approval.approvalId].slice(-20) } });
-        await deliver(job, approvalText(result.approval.title, url), payload.connectionId);
-        return;
+        if (url) {
+          await repo.enqueue({ id: `${job.id}:after:${result.approval.approvalId}`.slice(0, 200), sender: job.sender, expiresAt: job.expiresAt, notice: true,
+            payload: { ...payload, notified: [...(payload.notified ?? []), result.approval.approvalId].slice(-20) } });
+          await deliver(job, approvalText(result.approval.title, url), payload.connectionId);
+          return;
+        }
+        // No link may be issued for this approval: the owner decides in Matrix.
       }
       const chatUrl = matrixChatHandoffUrl(deps.publicUrl, payload.checkpoint.chatId);
       await deliver(job, result.state === "complete" ? result.text || TELEGRAM_TEXT.finished : TELEGRAM_TEXT.attention(chatUrl), payload.connectionId);
@@ -167,11 +183,12 @@ export function createTelegramService(deps: {
       ...(connection.chatId && connection.machineId ? { chatId: connection.chatId, machineId: connection.machineId } : {}) },
       // Switching Telegram off (or unlinking) stops a turn that is still being prepared.
       stillAllowed,
-      async (preparedAdmission) => await stillAllowed() && await repo.checkpoint(job.id, job.fence, { ...job.payload, preparedAdmission }));
+      // The saved admission also replaces the in-memory payload, so a failure after this point retries with it.
+      async (preparedAdmission) => await stillAllowed() && await saveCheckpoint(job, { ...job.payload, preparedAdmission }));
     await repo.bindChat(connection.owner, connection.id, checkpoint.machineId, checkpoint.chatId);
     const run = { kind: "run", owner: connection.owner, connectionId: connection.id,
       checkpoint: { machineId: checkpoint.machineId, chatId: checkpoint.chatId, runId: checkpoint.runId } };
-    if (await repo.checkpoint(job.id, job.fence, run)) await repo.retry(job.id, job.fence, 0);
+    if (await saveCheckpoint(job, run)) await repo.retry(job.id, job.fence, 0);
   }
 
   async function work(): Promise<void> {
@@ -181,11 +198,14 @@ export function createTelegramService(deps: {
     try { await process(job); }
     catch (error: unknown) {
       log(error);
+      // A rejected write can follow a committed checkpoint. Leave the lease to expire so the next worker
+      // reads the persisted progress; writing the local payload here could undo it.
+      if (error instanceof TelegramCheckpointOutcomeUnknown) return;
       // Count consecutive failures only; successful polls reset the count.
       const failures = (typeof job.payload.failures === "number" ? job.payload.failures : 0) + 1;
       const connectionId = typeof job.payload.connectionId === "string" ? job.payload.connectionId : null;
       if (failures >= 5) await deliver(job, TELEGRAM_TEXT.unavailable, connectionId);
-      else if (await repo.checkpoint(job.id, job.fence, { ...job.payload, failures })) await repo.retry(job.id, job.fence, Math.min(30_000, 1_000 * 2 ** failures));
+      else if (await saveCheckpoint(job, { ...job.payload, failures })) await repo.retry(job.id, job.fence, Math.min(30_000, 1_000 * 2 ** failures));
     }
   }
   async function tick(): Promise<void> {

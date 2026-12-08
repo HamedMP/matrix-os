@@ -133,6 +133,40 @@ export function createTelegramRepository(platform: PlatformDB, key: Buffer, now:
     });
   }
 
+  /**
+   * R-W4 STOP from the chat. One transaction removes the link, revokes the sender's work and stores the
+   * STOP's receipt (its update id) with the confirmation to send, so a retried webhook either finds
+   * nothing done or finds the receipt, and never reports a different outcome.
+   * `confirmation: null` records the receipt alone (kill switch off: nothing is sent).
+   */
+  async function stop(input: { id: string; telegramUserId: string; sentAtSeconds: number; expiresAt: number;
+    confirmation: ((removed: boolean) => Record<string, unknown>) | null }): Promise<"stopped" | "not_linked" | "duplicate"> {
+    return transaction(async (trx) => {
+      const time = now();
+      if (await trx.selectFrom("telegram_jobs").select("id").where("id", "=", input.id).executeTakeFirst()) return "duplicate";
+      const current = await trx.selectFrom("telegram_connections").select(["id", "created_at"]).where("telegram_user_id", "=", input.telegramUserId).executeTakeFirst();
+      // Telegram dates have second precision. A STOP from the link's own second counts as sent after it;
+      // only a STOP from an earlier second is a stale retry that must not remove a newer link.
+      const removed = current !== undefined && Math.floor(Number(current.created_at) / 1000) <= input.sentAtSeconds;
+      if (removed) {
+        await trx.deleteFrom("telegram_connections").where("id", "=", current.id).execute();
+        // In-flight work is revoked too: its fence stops matching, so a pending poll can never deliver to an unlinked account.
+        await trx.updateTable("telegram_jobs").set({ state: "revoked", payload: null, fence: null, lease_expires_at: null, finished_at: time })
+          .where("sender", "=", input.telegramUserId).where("state", "in", ["ready", "leased"]).execute();
+      }
+      const counts = await trx.selectFrom("telegram_jobs").select([
+        sql<string>`count(*) FILTER (WHERE state IN ('ready','leased','sending'))::text`.as("active"),
+        sql<string>`count(*) FILTER (WHERE sender = ${input.telegramUserId} AND state IN ('ready','leased','sending'))::text`.as("sender_active"),
+      ]).executeTakeFirstOrThrow();
+      // A full queue never refuses the unlink: the receipt is kept and only the confirmation is skipped.
+      const payload = Number(counts.active) < 10_000 && Number(counts.sender_active) < 100 ? input.confirmation?.(removed) : undefined;
+      await trx.insertInto("telegram_jobs").values({ id: input.id, sender: input.telegramUserId, payload: payload ? encryptWhatsAppPayload(payload, key) : null,
+        state: payload ? "ready" : "failed", attempts: 0, fence: null, lease_expires_at: null, available_at: time, expires_at: input.expiresAt, created_at: time,
+        finished_at: payload ? null : time }).execute();
+      return removed ? "stopped" : "not_linked";
+    });
+  }
+
   /** Telegram `update_id` is the job id, so a redelivered update is a no-op. */
   /** `notice`: a fixed system reply (STOP confirmation, slow-down) that the per-minute limit does not apply to. */
   async function enqueue(input: { id: string; sender: string; payload: Record<string, unknown>; expiresAt: number; notice?: boolean }): Promise<"queued" | "duplicate" | "rate_limited" | "full"> {
@@ -207,6 +241,6 @@ export function createTelegramRepository(platform: PlatformDB, key: Buffer, now:
       await trx.deleteFrom("telegram_link_challenges").where("owner", "=", owner).execute();
     });
   }
-  return { startLink, bindStart, pending, confirm, getConnection, getConnectionBySender, bindChat, disconnect, enqueue, lease, checkpoint, markSending, finish, retry, cleanup, eraseOwner };
+  return { startLink, bindStart, pending, confirm, getConnection, getConnectionBySender, bindChat, disconnect, stop, enqueue, lease, checkpoint, markSending, finish, retry, cleanup, eraseOwner };
 }
 export type TelegramRepository = ReturnType<typeof createTelegramRepository>;

@@ -263,4 +263,7 @@ export async function migrateMessagingV2(db: PlatformMigrationExecutor): Promise
   await sql`ALTER TABLE slack_interaction_prompts ADD COLUMN IF NOT EXISTS post_state TEXT
     CHECK (post_state IN ('unsent', 'posting', 'posted'))`.execute(db);
   await sql`ALTER TABLE slack_interaction_prompts ADD COLUMN IF NOT EXISTS post_lease_until TIMESTAMPTZ`.execute(db);
+  // codex P1 rabbit: each outbox row records which payload key sealed it (NULL = written before key ids),
+  // so a rotated key is picked directly and a row no key can open is quarantined instead of retried.
+  await sql`ALTER TABLE messaging_rabbit_outbox ADD COLUMN IF NOT EXISTS key_id TEXT`.execute(db);
 }

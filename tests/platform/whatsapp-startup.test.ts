@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { createWhatsAppAgentClient } from '../../packages/platform/src/whatsapp/agent-client.js';
 import type { createWhatsAppRoutes } from '../../packages/platform/src/whatsapp/routes.js';
 import { createClerkAuth } from '../../packages/platform/src/clerk-auth.js';
-import { verifySyncJwt } from '../../packages/platform/src/sync-jwt.js';
+import { issueSyncJwt, verifySyncJwt } from '../../packages/platform/src/sync-jwt.js';
 
 const mocks = vi.hoisted(() => ({ machine: vi.fn(), entitlement: vi.fn(), repository: vi.fn(),
   agent: vi.fn(), service: vi.fn(), routes: vi.fn(), start: vi.fn(), shutdown: vi.fn() }));
@@ -14,7 +14,7 @@ vi.mock('../../packages/platform/src/whatsapp/agent-client.js', async (importOri
   ...await importOriginal<typeof import('../../packages/platform/src/whatsapp/agent-client.js')>(), createWhatsAppAgentClient: mocks.agent }));
 vi.mock('../../packages/platform/src/whatsapp/service.js', () => ({ createWhatsAppService: mocks.service }));
 vi.mock('../../packages/platform/src/whatsapp/routes.js', () => ({ createWhatsAppRoutes: mocks.routes }));
-import { createConfiguredWhatsAppRuntime } from '../../packages/platform/src/whatsapp/startup.js';
+import { createConfiguredWhatsAppRuntime, payloadKeyFor } from '../../packages/platform/src/whatsapp/startup.js';
 
 const configured = {
   WHATSAPP_APP_SECRET: 'test-app-secret', WHATSAPP_VERIFY_TOKEN: 'test-verification-token',
@@ -101,6 +101,30 @@ describe('WhatsApp startup authorization', () => {
     expect(await routeDependencies().authenticate('revoked-bearer')).toBeNull();
     verifyToken.mockResolvedValue({ sub: '' });
     expect(await routeDependencies().authenticate('missing-owner')).toBeNull();
+  });
+  it('accepts only a Clerk owner session on approval links, never a platform sync JWT (codex P1-6)', async () => {
+    const runtime = compose()!;
+    const { token } = await issueSyncJwt({ secret: enabled.PLATFORM_JWT_SECRET, clerkUserId: owner, handle: 'owner', gatewayUrl: 'https://app.example.com' });
+    // A sync JWT is not a Clerk session: Clerk verification rejects it.
+    verifyToken.mockRejectedValue(new Error('not a Clerk session'));
+    const path = `/api/messaging/approvals/${'t'.repeat(43)}`;
+    const read = await runtime.routes.request(path, { headers: { authorization: `Bearer ${token}` } });
+    expect(read.status).toBe(401);
+    const decided = await runtime.routes.request(`${path}/decision`, { method: 'POST', body: JSON.stringify({ decision: 'approve' }),
+      headers: { authorization: `Bearer ${token}`, origin: 'https://app.matrix-os.com', 'content-type': 'application/json' } });
+    expect(decided.status).toBe(401);
+    await runtime.shutdown();
+  });
+  it('keeps replaced outbox payload keys readable after a rotation (codex P1-10)', () => {
+    const derived = payloadKeyFor({}, 's'.repeat(32))!;
+    expect(derived.previous).toEqual([]);
+    const next = Buffer.alloc(32, 1).toString('base64');
+    const old = Buffer.alloc(32, 2).toString('base64');
+    const rotated = payloadKeyFor({ MESSAGING_PAYLOAD_KEY: next, MESSAGING_PAYLOAD_KEY_PREVIOUS: `${old}, not-a-key` }, 's'.repeat(32))!;
+    expect(rotated.current.equals(Buffer.alloc(32, 1))).toBe(true);
+    // The listed key, then the derived key the explicit key took over from.
+    expect(rotated.previous.map((key) => key.toString('hex'))).toEqual([Buffer.alloc(32, 2).toString('hex'), derived.current.toString('hex')]);
+    expect(payloadKeyFor({}, 'short')).toBeNull();
   });
   it('prefers explicit public Clerk configuration', () => {
     compose({ ...enabled, NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_test_public' });

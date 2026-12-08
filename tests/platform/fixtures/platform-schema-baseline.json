@@ -582,6 +582,7 @@
     {"table_name":"messaging_rabbit_outbox","column_name":"expires_at","data_type":"timestamp with time zone","is_nullable":"NO","column_default":null,"character_maximum_length":null,"numeric_precision":null,"numeric_scale":null},
     {"table_name":"messaging_rabbit_outbox","column_name":"created_at","data_type":"timestamp with time zone","is_nullable":"NO","column_default":null,"character_maximum_length":null,"numeric_precision":null,"numeric_scale":null},
     {"table_name":"messaging_rabbit_outbox","column_name":"sent_at","data_type":"timestamp with time zone","is_nullable":"YES","column_default":null,"character_maximum_length":null,"numeric_precision":null,"numeric_scale":null},
+    {"table_name":"messaging_rabbit_outbox","column_name":"key_id","data_type":"text","is_nullable":"YES","column_default":null,"character_maximum_length":null,"numeric_precision":null,"numeric_scale":null},
     {"table_name":"messaging_rabbit_preferences","column_name":"owner","data_type":"text","is_nullable":"NO","column_default":null,"character_maximum_length":null,"numeric_precision":null,"numeric_scale":null},
     {"table_name":"messaging_rabbit_preferences","column_name":"voice_replies","data_type":"boolean","is_nullable":"NO","column_default":"true","character_maximum_length":null,"numeric_precision":null,"numeric_scale":null},
     {"table_name":"messaging_rabbit_preferences","column_name":"message_first","data_type":"boolean","is_nullable":"NO","column_default":"true","character_maximum_length":null,"numeric_precision":null,"numeric_scale":null},

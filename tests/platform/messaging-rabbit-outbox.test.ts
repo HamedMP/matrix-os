@@ -83,6 +83,45 @@ describe("rabbit outbox (R-W6)", () => {
     expect(await o.claim()).toBeNull();
   });
 
+  it("quarantines a ping sealed under a key it no longer has and still sends the next one (codex P1-10)", async () => {
+    const kysely = db.kysely as unknown as Kysely<RabbitOutboxDatabase>;
+    const before = createRabbitOutbox(kysely, Buffer.alloc(32, 7), () => clock);
+    await preferences(before);
+    expect(await before.enqueue(owner, ping("old-key"))).toBe("queued");
+    // The payload key was rotated without keeping the old one.
+    const o = outbox();
+    clock = new Date(clock.getTime() + 1_000);
+    expect(await o.enqueue("user_other", ping("new-key"))).toBe("queued");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const sent: string[] = [];
+    const notifier = createRabbitNotifier({ outbox: o, deliver: async (item) => { sent.push(item.text); return { status: "sent", channel: "telegram" }; } });
+    await notifier.tick();
+    await notifier.shutdown();
+    expect(sent).toEqual(["Ping new-key"]);
+    expect(warn).toHaveBeenCalledWith("[messaging] rabbit ping unreadable; quarantined", expect.any(String));
+    warn.mockRestore();
+    const rows = await kysely.selectFrom("messaging_rabbit_outbox").select(["dedupe_key", "state", "reason", "payload_cipher"]).orderBy("created_at").execute();
+    expect(rows).toEqual([{ dedupe_key: "old-key", state: "dropped", reason: "unreadable", payload_cipher: "" },
+      { dedupe_key: "new-key", state: "sent", reason: null, payload_cipher: "" }]);
+    // Nothing is left to reselect on the next tick.
+    expect(await o.claim()).toBeNull();
+  });
+
+  it("reads a ping sealed under a previous key and records each row's key id (codex P1-10)", async () => {
+    const kysely = db.kysely as unknown as Kysely<RabbitOutboxDatabase>;
+    const oldKey = Buffer.alloc(32, 7);
+    const before = createRabbitOutbox(kysely, oldKey, () => clock);
+    await preferences(before);
+    await before.enqueue(owner, ping("before-rotation"));
+    const rotated = createRabbitOutbox(kysely, { current: Buffer.alloc(32, 5), previous: [oldKey] }, () => clock);
+    await rotated.enqueue("user_other", ping("after-rotation"));
+    const ids = await kysely.selectFrom("messaging_rabbit_outbox").select(["dedupe_key", "key_id"]).orderBy("created_at").execute();
+    expect(ids.map((row) => row.key_id)).toEqual([expect.stringMatching(/^[a-f0-9]{16}$/), expect.stringMatching(/^[a-f0-9]{16}$/)]);
+    expect(ids[0]!.key_id).not.toBe(ids[1]!.key_id);
+    const texts = [(await rotated.claim())?.text, (await rotated.claim())?.text].sort();
+    expect(texts).toEqual(["Ping after-rotation", "Ping before-rotation"]);
+  });
+
   it("uses WhatsApp when it can deliver, otherwise Telegram, otherwise nothing", async () => {
     const o = outbox();
     await preferences(o);

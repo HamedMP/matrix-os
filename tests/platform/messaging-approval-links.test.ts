@@ -10,7 +10,7 @@ import type { Kysely } from "kysely";
 import { createTestPlatformDb, destroyTestPlatformDb } from "./platform-db-test-helper.js";
 import type { PlatformDB } from "../../packages/platform/src/db.js";
 import { migrateMessagingV2 } from "../../packages/platform/src/database/migrations/messaging-v2.js";
-import { createApprovalLinks, APPROVAL_LINK_HIGH_RISK_TTL_MS, APPROVAL_LINKS_PER_OWNER, type ApprovalLinkDatabase } from "../../packages/platform/src/messaging-rabbit/approval-links.js";
+import { createApprovalLinkIssuer, createApprovalLinks, APPROVAL_LINK_HIGH_RISK_TTL_MS, APPROVAL_LINKS_PER_OWNER, type ApprovalLinkDatabase } from "../../packages/platform/src/messaging-rabbit/approval-links.js";
 import { createApprovalRoutes } from "../../packages/platform/src/messaging-rabbit/approval-routes.js";
 import { createTelegramRepository } from "../../packages/platform/src/telegram/repository.js";
 import { createTelegramService } from "../../packages/platform/src/telegram/service.js";
@@ -27,7 +27,7 @@ beforeEach(async () => {
   clock = new Date("2026-12-08T03:00:00Z"); caller = "user_owner";
   ({ db } = await createTestPlatformDb());
   await migrateMessagingV2(db.kysely as never);
-  relay.mockResolvedValue("applied");
+  relay.mockResolvedValue({ decided: "applied" });
 });
 afterEach(async () => { await destroyTestPlatformDb(db); });
 
@@ -66,11 +66,32 @@ describe("Approval links (R-W7)", () => {
     expect(relay.mock.calls[0]![0]).toMatchObject({ owner: "user_owner", machineId: "machine_1", chatId: "chat_1", runId: "run_1", approvalId: "approval_1", decision: "approve" });
   });
 
-  it("reports a decision another surface made first", async () => {
-    relay.mockResolvedValueOnce("already_decided");
+  it("settles with the decision another surface already made, not the visitor's choice (codex P1-5)", async () => {
+    // Studio declined first; the link visitor then pressed Approve.
+    relay.mockResolvedValueOnce({ decided: "already_decided", decision: "decline" });
     const { links, app } = setup();
     const { token } = await link(links);
-    expect(await (await decide(app, token)).json()).toEqual({ decided: "already_decided", decision: "approve" });
+    expect(await (await decide(app, token, "approve")).json()).toEqual({ decided: "already_decided", decision: "decline" });
+    expect(await (await app.request(`/api/messaging/approvals/${token}`)).json()).toMatchObject({ state: "decided", decision: "decline", decidedSurface: "another surface" });
+    // The link is settled: no further retries are offered or relayed.
+    expect((await decide(app, token, "approve")).status).toBe(409);
+    expect(relay).toHaveBeenCalledTimes(1);
+  });
+
+  it("issues no link for a high-risk approval without its canonical action digest (codex P1-6)", async () => {
+    const { links } = setup();
+    const issue = createApprovalLinkIssuer(links, origin)("whatsapp");
+    const base = { owner: "user_owner", machineId: "machine_1", chatId: "chat_1", runId: "run_1" };
+    const approval = { approvalId: "approval_pay", title: "Pay $310 for the flight", risk: "high" as const, allowedDecisions: ["approve", "decline"] };
+    expect(await issue({ ...base, approval })).toBeNull();
+    const rows = await (db.kysely as unknown as Kysely<ApprovalLinkDatabase>).selectFrom("messaging_approval_links").select("approval_id").execute();
+    expect(rows).toEqual([]);
+    // With the digest the link is issued and pins it, so the decision applies to exactly that action.
+    const url = await issue({ ...base, approval: { ...approval, actionDigest: "d".repeat(64) } });
+    expect(url).toMatch(new RegExp(`^${origin}/approve/[A-Za-z0-9_-]{43}$`));
+    expect(await links.view(url!.split("/").at(-1)!, "user_owner")).toMatchObject({ action_digest: "d".repeat(64), risk: "high" });
+    // Lower-risk approvals keep their link without a digest.
+    expect(await issue({ ...base, approval: { ...approval, approvalId: "approval_low", risk: "medium" } })).toMatch(/\/approve\//);
   });
 
   it("keeps the link usable after a relay failure, and the retry applies once", async () => {
@@ -140,5 +161,25 @@ describe("Telegram sends an approval link for a run waiting on approval", () => 
     for (let i = 0; i < 4; i++) await service.tick();
     expect(approvalLink).toHaveBeenCalledWith(expect.objectContaining({ owner: "user_owner", chatId: "chat_1", runId: "run_1", approval: expect.objectContaining({ approvalId: "approval_1" }) }));
     expect(api.sendMessage).toHaveBeenLastCalledWith("42", expect.stringContaining(`${origin}/approve/`));
+  });
+
+  it("points to Matrix instead when no link may be issued for the approval (codex P1-6)", async () => {
+    const config = readTelegramConfig({ TELEGRAM_BOT_TOKEN: `123456:${"A".repeat(35)}`, TELEGRAM_BOT_USERNAME: "matrix_os_bot",
+      TELEGRAM_WEBHOOK_SECRET: "s".repeat(40), TELEGRAM_WEBHOOK_PATH_SECRET: "p".repeat(40) })!;
+    const repository = createTelegramRepository(db, Buffer.alloc(32, 3), () => clock.getTime());
+    const started = await repository.startLink("user_owner");
+    await repository.bindStart(started.code, "42", "hamed");
+    const linked = await repository.confirm("user_owner", (await repository.pending("user_owner"))!.linkId);
+    const api = { sendMessage: vi.fn(async () => undefined) };
+    const agent = { start: vi.fn(async () => ({ machineId: "machine_1", chatId: "chat_1", runId: "run_1" })),
+      poll: vi.fn(async () => ({ state: "approval", approval: { approvalId: "approval_1", title: "Pay $310 for the flight", risk: "high", allowedDecisions: ["approve", "decline"] } })) };
+    const links = createApprovalLinks(db.kysely as unknown as Kysely<ApprovalLinkDatabase>, () => clock);
+    const service = createTelegramService({ config, repository, agent: agent as never, api, enabled: async () => true, publicUrl: origin, now: () => clock.getTime(),
+      approvalLink: createApprovalLinkIssuer(links, origin)("telegram"), logError: () => undefined });
+    await repository.enqueue({ id: "tg:1", sender: "42", payload: { kind: "incoming", text: "Book the flight", username: "hamed", connectionId: linked.id }, expiresAt: clock.getTime() + 60_000 });
+    for (let i = 0; i < 4; i++) await service.tick();
+    expect(api.sendMessage).toHaveBeenCalledTimes(1);
+    expect(api.sendMessage.mock.calls[0]![1]).toMatch(/^Matrix needs you\. Open this Chat to continue:/);
+    expect(api.sendMessage.mock.calls[0]![1]).not.toContain("/approve/");
   });
 });

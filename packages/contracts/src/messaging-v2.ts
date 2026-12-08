@@ -122,7 +122,6 @@ export const RabbitLinkStartSchema = z.object({
 export type RabbitLinkStart = z.infer<typeof RabbitLinkStartSchema>;
 export const WHATSAPP_REGION_NOTE = "WhatsApp is available for EU and EEA phone numbers. Everywhere else, use Telegram.";
 export const TelegramLinkConfirmParamSchema = z.object({ linkId: z.string().uuid() }).strict();
-export const TELEGRAM_BOT_DISPLAY = "@matrix_os_bot";
 
 /** R-S4: the in-place progress checklist (at most 12 items of 120 characters). */
 export const SLACK_CHECKLIST_MAX_ITEMS = 12;
