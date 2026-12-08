@@ -31,3 +31,5 @@ export { findWaitCycle } from "./deadlock-model.js";
 export { TestsCiTab, type TestsCiContext } from "./TestsCiTab.js";
 export { FlaskConical as TestsCiIcon } from "lucide-react";
 export { DecisionCard } from "./DecisionCard.js";
+export { ReviewBatchPanel } from "./ReviewBatchPanel.js";
+export { reviewFooter, commentLocation } from "./review-model.js";
