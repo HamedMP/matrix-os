@@ -1,13 +1,8 @@
-// Detects (Codex review of stack #4094, round 2, P0-4): herdr tabs are not
-// count-capped, so the store could save a workspace its own readers reject:
-// more than the 10,000 tabs a workspace listing allows (every listing then
-// failed), or a herdr workspace file over the 16 MiB the reader accepts (every
-// read then failed). The store refuses to grow past either limit, and state
-// that is already past one can still be listed and shrunk.
+// Listings and persisted workspace files have separate reader budgets.
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { TerminalWorkspaceStore } from "../../packages/terminal-runtime/src/workspace-store.js";
 
 const LIMIT_BYTES = 16 * 1024 * 1024;
@@ -40,27 +35,17 @@ async function seeded(count: number, shape: (tab: Record<string, unknown>) => vo
 const bigCommand = (tab: Record<string, unknown>) => { tab.startupCommand = Array.from({ length: 100 }, () => "x".repeat(4_096)); };
 
 describe("terminal workspace store reader limits", () => {
-  it("refuses the tab that would put a workspace past what a listing accepts, and lists it afterwards", async () => {
-    const { store, workspaceId, sidecar } = await seeded(10_000);
-    const before = await readFile(sidecar, "utf8");
-    await expect(store.createTab(workspaceId, { name: "one too many", cwd: "" })).rejects.toMatchObject({ code: "capacity" });
-    expect(await readFile(sidecar, "utf8")).toBe(before);
-    expect((await store.listWorkspaces())[0]!.tabs).toHaveLength(10_000);
-
-    await store.removeTab({ workspaceId, tabId: `tt_${hex(0)}` });
-    await expect(store.createTab(workspaceId, { name: "fits again", cwd: "" })).resolves.toMatchObject({ name: "fits again" });
-  }, 60_000);
-
-  it("still lists and shrinks a workspace an earlier build saved past the listing limit", async () => {
-    const { store, workspaceId } = await seeded(10_001);
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    try {
-      expect((await store.listWorkspaces())[0]!.tabs).toHaveLength(10_000);
-      await expect(store.createTab(workspaceId, { name: "more", cwd: "" })).rejects.toMatchObject({ code: "capacity" });
-      await store.removeTab({ workspaceId, tabId: `tt_${hex(0)}` });
-      await store.removeTab({ workspaceId, tabId: `tt_${hex(1)}` });
-      await expect(store.createTab(workspaceId, { name: "fits again", cwd: "" })).resolves.toMatchObject({ name: "fits again" });
-    } finally { warn.mockRestore(); }
+  it.each([10_000, 10_001])("creates terminals with %i saved tabs and returns a bounded listing", async (count) => {
+    const { store, workspaceId } = await seeded(count);
+    const created = await store.createTab(workspaceId, { name: "new terminal", cwd: "" });
+    const listing = (await store.listWorkspaces())[0]!.tabs;
+    expect(listing).toHaveLength(10_000);
+    expect(listing.at(-1)?.id).toBe(created.id);
+    // A tab outside the recent listing remains addressable, including for removal.
+    const oldest = { workspaceId, tabId: `tt_${hex(0)}` };
+    expect(await store.getTab(oldest)).toMatchObject({ name: "seed" });
+    await store.removeTab(oldest);
+    expect(await store.getTab(oldest)).toBeUndefined();
   }, 60_000);
 
   it("refuses a write that would put the herdr workspace file past what the reader accepts", async () => {

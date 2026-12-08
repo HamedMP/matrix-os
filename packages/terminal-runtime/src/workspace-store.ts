@@ -140,8 +140,6 @@ export class TerminalWorkspaceStore {
   /** herdr workspaces a loaded state hides behind a Zellij workspace of the same scope; every save keeps them on disk. */
   private readonly hiddenHerdrWorkspaces = new WeakMap<State, Record<string, InternalWorkspace>>();
   private warnedHiddenHerdrWorkspaces = false;
-  /** Tabs per workspace as loaded, so a save may shrink state that is already past a reader limit. */
-  private readonly loadedTabCounts = new WeakMap<State, Map<string, number>>();
 
   constructor(options: TerminalWorkspaceStoreOptions) {
     this.statePath = options.statePath ?? join(options.homePath, "system", "terminal-workspaces.json");
@@ -736,7 +734,6 @@ export class TerminalWorkspaceStore {
         this.warnedHiddenHerdrWorkspaces = true;
         console.warn("[terminal-runtime] herdr workspaces hidden behind a zellij workspace of the same scope; they return when it is deleted:", Object.keys(hidden).length);
       }
-      this.loadedTabCounts.set(state, new Map(Object.values(state.workspaces).map((workspace) => [workspace.id, Object.keys(workspace.tabs).length])));
       await this.applyLaunchFacts(state);
       return state;
     } catch (error) {
@@ -765,18 +762,11 @@ export class TerminalWorkspaceStore {
    * the launch facts file. A crash between the two leaves facts for tabs the
    * state does not list yet, which are ignored and dropped on the next write.
    *
-   * Nothing is written that a reader rejects: a workspace past the listing's
-   * tab limit, or a file past the reader's size limit, is refused with
-   * `capacity` before the first write. State already past a limit (an earlier
-   * build) may still be written smaller, so the owner can delete tabs.
+   * Refuse oversized state files before writing. Previously oversized files
+   * can still shrink. The listing limit applies only to the public view.
    */
   private async persist(state: State): Promise<void> {
     const parsed = StateSchema.parse(state);
-    const loadedTabCounts = this.loadedTabCounts.get(state);
-    for (const workspace of Object.values(parsed.workspaces)) {
-      const tabs = Object.keys(workspace.tabs).length;
-      if (tabs > MAX_WORKSPACE_TABS && tabs > (loadedTabCounts?.get(workspace.id) ?? 0)) throw new TerminalRuntimeError("capacity");
-    }
     const facts = new Map<string, LaunchFacts>();
     for (const workspace of Object.values(parsed.workspaces)) {
       for (const [tabId, tab] of Object.entries(workspace.tabs)) {
@@ -830,12 +820,8 @@ export class TerminalWorkspaceStore {
   private toPublicWorkspace(workspace: InternalWorkspace): TerminalWorkspace {
     let ordered = Object.values(workspace.tabs)
       .sort((left, right) => left.order - right.order || left.createdAt.localeCompare(right.createdAt));
-    // Only state an earlier build saved can be past the listing limit: show the newest
-    // tabs, so the workspaces still list and the owner can delete tabs.
-    if (ordered.length > MAX_WORKSPACE_TABS) {
-      console.warn("[terminal-runtime] workspace has more tabs than a listing accepts; older tabs are not listed:", ordered.length);
-      ordered = ordered.slice(-MAX_WORKSPACE_TABS);
-    }
+    // Keep the public view bounded. Older tabs remain accessible by their refs.
+    ordered = ordered.slice(-MAX_WORKSPACE_TABS);
     const tabs = ordered.map((tab) => this.toPublicTab(tab));
     const common = {
       id: workspace.id,
