@@ -4,6 +4,7 @@ import {
   FREE_STARTER_CAMPAIGN_ID,
 } from '@matrix-os/contracts/growth';
 import type { PlatformDB } from '../db.js';
+import { backfillCampaignFromLedger } from './campaign-claim.js';
 import { createCampaign } from './campaign-repository.js';
 import { getFreeAiPolicy, patchFreeAiPolicy } from './free-ai-policy.js';
 
@@ -35,6 +36,8 @@ export async function seedFigmaFreeAiPolicy(db: PlatformDB, at: Date): Promise<v
         baseRevision: 1, starterCampaignId: FREE_STARTER_CAMPAIGN_ID,
         dailyOwnerCapMicrousd: FIGMA_FREE_DAILY_CAP_MICROUSD, updatedBy: 'growth-seed', at,
       });
+    } else if (policy.starterCampaignId && policy.starterCampaignId !== FREE_STARTER_CAMPAIGN_ID) {
+      await backfillCampaignFromLedger(trx, policy.starterCampaignId);
     }
   });
 }
