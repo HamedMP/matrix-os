@@ -18,7 +18,12 @@ export function viewDetailLine(view: ViewSummary): string {
 }
 
 
-/** Ordinary permissions start on; risky ones start off, and Matrix still asks at first use. */
+/**
+ * A fresh install: ordinary permissions start on, risky ones off (Matrix still asks at first use).
+ * An update: exactly what the installed version had; a new permission always starts off (B6).
+ */
 export function initialScopes(preview: ViewInstallPreview): string[] {
-  return preview.permissions.filter((permission) => !permission.risky).map((permission) => permission.scope);
+  return preview.permissions
+    .filter((permission) => preview.update ? permission.granted === true : !permission.risky)
+    .map((permission) => permission.scope);
 }

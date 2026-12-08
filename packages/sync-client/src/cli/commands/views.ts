@@ -47,18 +47,20 @@ const install = defineCommand({
       const client = await gatewayClient(args);
       const preview = await client.views.install.preview({ source: { git: String(args.git), ...(args.ref ? { ref: String(args.ref) } : {}) } });
       const asked = preview.permissions.map((permission) => permission.scope);
+      // Without flags: none for a fresh install; for an update, exactly what the installed version had (new ones stay off).
+      const kept = preview.update ? preview.permissions.filter((permission) => permission.granted === true).map((permission) => permission.scope) : [];
       const scopes = args["all-scopes"] === true ? asked
-        : typeof args.scopes === "string" && args.scopes.trim() ? args.scopes.split(",").map((scope) => scope.trim()).filter(Boolean) : [];
+        : typeof args.scopes === "string" && args.scopes.trim() ? args.scopes.split(",").map((scope) => scope.trim()).filter(Boolean) : kept;
       if (args.yes !== true) {
         if (json) { console.log(formatCliSuccess({ preview, installed: false })); return; }
-        console.log(`${preview.title} ${preview.version} by ${preview.publisher} (commit ${preview.sha.slice(0, 12)})`);
+        console.log(`${preview.title} ${preview.version} by ${preview.publisher} (commit ${preview.sha.slice(0, 12)})${preview.update ? `, updates v${preview.update.fromVersion}` : ""}`);
         for (const view of preview.views) console.log(`  view  ${view.id}  ${view.title}`);
-        for (const permission of preview.permissions) console.log(`  asks  ${permission.scope.padEnd(20)} ${permission.title}${permission.risky ? "  (asks you again at first use)" : ""}`);
+        for (const permission of preview.permissions) console.log(`  asks  ${permission.scope.padEnd(20)} ${permission.title}${preview.update && permission.granted !== true ? "  NEW" : ""}${permission.risky ? "  (asks you again at first use)" : ""}`);
         console.log(`Not installed. Run again with --yes, and --scopes <list> or --all-scopes to grant permissions.`);
         return;
       }
       const result = await client.views.install.commit({ previewId: preview.previewId, scopes });
-      console.log(json ? formatCliSuccess(result) : `Installed ${result.views.join(", ")} with ${result.scopes.length ? result.scopes.join(", ") : "no permissions"}`);
+      console.log(json ? formatCliSuccess(result) : `${preview.update ? "Updated" : "Installed"} ${result.views.join(", ")} with ${result.scopes.length ? result.scopes.join(", ") : "no permissions"}`);
     } catch (error: unknown) {
       reportApiFailure(error, json);
     }

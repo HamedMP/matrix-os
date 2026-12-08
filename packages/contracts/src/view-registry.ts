@@ -158,7 +158,10 @@ export const ViewInstallPreviewSchema = z.object({
   /** SHA-256 over the prebuilt files, checked again at commit. */
   digest: z.string().regex(/^[0-9a-f]{64}$/),
   views: z.array(z.object({ id: ViewIdSchema, title: SafeText(64) })).min(1).max(MAX_VIEW_CONTRIBUTIONS),
-  permissions: z.array(z.object({ scope: z.string().max(64), title: SafeText(120), risky: z.boolean() })).max(64),
+  /** `granted`: the installed version already has it (updates start with exactly these on); a new scope always starts off. */
+  permissions: z.array(z.object({ scope: z.string().max(64), title: SafeText(120), risky: z.boolean(), granted: z.boolean().optional() })).max(64),
+  /** Present when this replaces an installed version (B6). */
+  update: z.object({ fromVersion: z.string().max(32), fromCommit: z.string().regex(/^[0-9a-f]{40}$/).nullable() }).optional(),
 });
 export type ViewInstallPreview = z.infer<typeof ViewInstallPreviewSchema>;
 export const ViewInstallResultSchema = z.object({
