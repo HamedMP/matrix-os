@@ -3,6 +3,8 @@ import { BrowserApp, newBrowserTabId, type BrowserAppPersistence, type BrowserCo
 import { useWs9Flags } from "@matrix-os/ui/desktop";
 import { normalizeBrowserUrl, type BrowserTabsState } from "@matrix-os/contracts";
 import EmbedHost from "../embeds/EmbedHost";
+import { releaseParkedEmbed } from "../embeds/embed-parking";
+import { tabEmbedPersistence } from "../embeds/tab-embed-persistence";
 import BrowserTab from "./BrowserTab";
 import { useConnection } from "../../stores/connection";
 import { useRuntimeComputers } from "../../stores/runtime-computers";
@@ -55,7 +57,7 @@ const persistence: BrowserAppPersistence = {
   },
 };
 
-function Ws9NativeBrowser({ active, layoutRevision, visualScale }: { active: boolean; layoutRevision?: string; visualScale?: number }) {
+function Ws9NativeBrowser({ active, layoutRevision, visualScale, tabId }: { active: boolean; layoutRevision?: string; visualScale?: number; tabId?: string }) {
   const activeSlot = useConnection((state) => state.runtimeSlot);
   const runtimeComputers = useRuntimeComputers((state) => state.computers);
   const refresh = useRuntimeComputers((state) => state.refresh);
@@ -80,17 +82,19 @@ function Ws9NativeBrowser({ active, layoutRevision, visualScale }: { active: boo
       platform="electron"
       computers={computers}
       persistence={persistence}
+      onTabClosed={(pageTabId) => { if (tabId) releaseParkedEmbed(tabEmbedPersistence(tabId, pageTabId).persistKey); }}
       active={active}
       renderStreamed={() => null}
       renderPage={(tab, computer, pageActive) => computer?.kind === "this_mac"
-        ? <EmbedHost kind="browser" url={tab.url} active={pageActive} layoutRevision={layoutRevision} visualScale={visualScale} />
-        : <EmbedHost kind="browser" url={tab.url} route={tab.computerId.slice("computer:".length)} active={pageActive} layoutRevision={layoutRevision} visualScale={visualScale} />}
+        ? <EmbedHost kind="browser" url={tab.url} active={pageActive} layoutRevision={layoutRevision} visualScale={visualScale} {...(tabId ? tabEmbedPersistence(tabId, tab.tabId) : {})} />
+        : <EmbedHost kind="browser" url={tab.url} route={tab.computerId.slice("computer:".length)} active={pageActive} layoutRevision={layoutRevision} visualScale={visualScale} {...(tabId ? tabEmbedPersistence(tabId, tab.tabId) : {})} />}
     />
   );
 }
 
 /** WS-9 C1/C2: the routed Browser app while `studio_v2_ws9` is on (and routing is not killed); otherwise today's Browser. */
-export default function NativeBrowserGate(props: { active: boolean; layoutRevision?: string; visualScale?: number }) {
+/** `tabId` is the Desktop/Studio tab hosting the Browser; its pages survive a presentation switch (#4137). */
+export default function NativeBrowserGate({ tabId, ...props }: { active: boolean; layoutRevision?: string; visualScale?: number; tabId?: string }) {
   const api = useConnection((state) => state.api);
   const runtimeSlot = useConnection((state) => state.runtimeSlot);
   const loadFlags = useCallback(async () => {
@@ -98,6 +102,6 @@ export default function NativeBrowserGate(props: { active: boolean; layoutRevisi
     return api.get<unknown>("/api/ws9/flags");
   }, [api]);
   const flags = useWs9Flags(api ? `native:${runtimeSlot}` : null, api ? loadFlags : null);
-  if (flags?.studio_v2_ws9 && !flags.ws9_routed_browser_kill) return <Ws9NativeBrowser {...props} />;
+  if (flags?.studio_v2_ws9 && !flags.ws9_routed_browser_kill) return <Ws9NativeBrowser {...props} tabId={tabId} />;
   return <BrowserTab {...props} />;
 }
