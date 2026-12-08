@@ -46,9 +46,11 @@ function toItem(row: MemoryRow): MemoryItem {
 }
 
 interface Cursor { p: boolean; u: string; i: string }
-function encodeCursor(item: MemoryItem): string {
-  return Buffer.from(JSON.stringify({ p: item.pinned, u: item.updatedAt, i: item.id } satisfies Cursor)).toString("base64url");
+/** `u` is the database timestamp to the microsecond; a Date would cut it to milliseconds and skip rows. */
+function encodeCursor(item: MemoryItem, exactUpdatedAt: string): string {
+  return Buffer.from(JSON.stringify({ p: item.pinned, u: exactUpdatedAt, i: item.id } satisfies Cursor)).toString("base64url");
 }
+const EXACT_UPDATED = sql`to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_exact`;
 function decodeCursor(value: string): Cursor {
   const parsed = JSON.parse(Buffer.from(value, "base64url").toString("utf8")) as Partial<Cursor>;
   if (typeof parsed.p !== "boolean" || typeof parsed.u !== "string" || typeof parsed.i !== "string"
@@ -82,13 +84,31 @@ export class MemoryRepository {
 
   private where(owner: MemoryOwner) { return sql`owner_type = ${owner.type} AND owner_id = ${owner.ownerId}`; }
 
+  /** Serializes writes that check the pinned or active caps for one owner (count-then-write is otherwise racy). */
+  private async lockOwner(tx: Transaction<unknown>, owner: MemoryOwner) {
+    await sql`SELECT pg_advisory_xact_lock(hashtext(${`memory:${owner.type}:${owner.ownerId}`}))`.execute(tx);
+  }
+
+  /**
+   * Consumer recall (chat context, kernel, rabbits): scope is filtered in SQL before the limit, so other projects'
+   * newer memories never crowd out eligible ones. Private memories never reach shared chats or rabbits.
+   */
+  async listForConsumer(owner: MemoryOwner, consumer: { excludePrivate: boolean; projectId?: string; q?: string }, limit: number): Promise<MemoryItem[]> {
+    const project = consumer.projectId ? sql`(scope <> 'project' OR scope_ref = ${consumer.projectId})` : sql`scope <> 'project'`;
+    const rows = await sql<MemoryRow>`SELECT ${COLUMNS} FROM memory_items
+      WHERE ${this.where(owner)} AND state = 'active' AND ${project} ${consumer.excludePrivate ? sql`AND scope <> 'private'` : sql``}
+        ${searchFilter(consumer.q)}
+      ORDER BY pinned DESC, updated_at DESC, id DESC LIMIT ${Math.min(100, Math.max(1, limit))}`.execute(this.db);
+    return rows.rows.map(toItem);
+  }
+
   async list(owner: MemoryOwner, queryInput: MemoryListQuery): Promise<MemoryListResponse> {
     const query = MemoryListQuerySchema.parse(queryInput);
     const cursor = query.cursor ? decodeCursor(query.cursor) : null;
     const after = cursor
       ? sql`AND (pinned, updated_at, id) < (${cursor.p}, ${cursor.u}::timestamptz, ${cursor.i})`
       : sql``;
-    const rows = await sql<MemoryRow>`SELECT ${COLUMNS} FROM memory_items
+    const rows = await sql<MemoryRow & { updated_exact: string }>`SELECT ${COLUMNS}, ${EXACT_UPDATED} FROM memory_items
       WHERE ${this.where(owner)} AND state = ${query.state} ${tabFilter(query.tab)} ${searchFilter(query.q)} ${after}
       ORDER BY pinned DESC, updated_at DESC, id DESC LIMIT ${query.limit + 1}`.execute(this.db);
     const items = rows.rows.slice(0, query.limit).map(toItem);
@@ -104,7 +124,7 @@ export class MemoryRepository {
       items,
       counts: { all: Number(c.all), pinned: Number(c.pinned), work: Number(c.work), about_you: Number(c.all) - Number(c.work) },
       suggestedCount: Number(c.suggested),
-      ...(rows.rows.length > query.limit && items.length ? { nextCursor: encodeCursor(items.at(-1)!) } : {}),
+      ...(rows.rows.length > query.limit && items.length ? { nextCursor: encodeCursor(items.at(-1)!, rows.rows[query.limit - 1]!.updated_exact) } : {}),
       paused: settings.paused,
     };
   }
@@ -124,6 +144,7 @@ export class MemoryRepository {
     const value = MemoryRememberSchema.parse(input);
     const hash = memoryContentHash(value.content);
     const work = async (tx: Transaction<unknown>) => {
+      await this.lockOwner(tx, owner);
       if ((await this.settingsWithin(tx, owner)).paused) throw new MemoryNotStoredError("paused");
       const suppressed = await sql`SELECT 1 FROM memory_suppressions WHERE ${this.where(owner)} AND content_hash = ${hash}`.execute(tx);
       if (suppressed.rows.length) throw new MemoryNotStoredError("suppressed");
@@ -163,7 +184,7 @@ export class MemoryRepository {
     const id = MemoryIdSchema.parse(idInput);
     const patch = MemoryPatchSchema.parse(patchInput);
     return this.db.transaction().execute(async (tx) => {
-      if (patch.pinned === true) await this.assertPinnedRoom(tx, owner);
+      if (patch.pinned === true) { await this.lockOwner(tx, owner); await this.assertPinnedRoom(tx, owner); }
       const content = patch.content === undefined ? sql`content` : sql`${patch.content}`;
       const hash = patch.content === undefined ? sql`content_hash` : sql`${memoryContentHash(patch.content)}`;
       const scopeRef = patch.scopeRef === undefined ? sql`scope_ref` : sql`${patch.scopeRef}`;
@@ -222,8 +243,12 @@ export class MemoryRepository {
     const id = MemoryIdSchema.parse(idInput);
     return this.db.transaction().execute(async (tx) => {
       try {
+        await this.lockOwner(tx, owner);
+        // At the pinned cap a restored pin comes back unpinned rather than exceeding it.
         const restored = await sql<MemoryRow & { content_hash: string }>`UPDATE memory_items
-          SET state = 'active', forgotten_at = NULL, revision = revision + 1, updated_at = now()
+          SET state = 'active', forgotten_at = NULL, revision = revision + 1, updated_at = now(),
+            pinned = pinned AND (SELECT count(*) FROM memory_items p WHERE p.owner_type = ${owner.type} AND p.owner_id = ${owner.ownerId}
+              AND p.pinned AND p.state <> 'forgotten' AND p.id <> ${id}) < ${MEMORY_MAX_PINNED}
           WHERE ${this.where(owner)} AND id = ${id} AND state = 'forgotten' AND revision = ${baseRevision}
           RETURNING ${COLUMNS}, content_hash`.execute(tx);
         const row = restored.rows[0];
@@ -232,6 +257,7 @@ export class MemoryRepository {
           throw current.rows[0] ? new MemoryConflictError(Number(current.rows[0].revision)) : new MemoryNotFoundError();
         }
         await sql`DELETE FROM memory_suppressions WHERE ${this.where(owner)} AND content_hash = ${row.content_hash}`.execute(tx);
+        await this.retireOverflow(tx, owner);
         return toItem(row);
       } catch (error: unknown) {
         if (isUniqueViolation(error)) throw new MemoryDuplicateError();
@@ -244,10 +270,11 @@ export class MemoryRepository {
   async confirm(owner: MemoryOwner, idInput: string, baseRevision: number): Promise<MemoryItem> {
     const id = MemoryIdSchema.parse(idInput);
     return this.db.transaction().execute(async (tx) => {
+      await this.lockOwner(tx, owner);
       const confirmed = await sql<MemoryRow>`UPDATE memory_items SET state = 'active', revision = revision + 1, updated_at = now()
         WHERE ${this.where(owner)} AND id = ${id} AND state = 'suggested' AND revision = ${baseRevision}
         RETURNING ${COLUMNS}`.execute(tx);
-      if (confirmed.rows[0]) return toItem(confirmed.rows[0]);
+      if (confirmed.rows[0]) { await this.retireOverflow(tx, owner); return toItem(confirmed.rows[0]); }
       throw await this.missOrConflict(tx, owner, id);
     });
   }
