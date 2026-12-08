@@ -1776,7 +1776,7 @@ export async function createGateway(config: GatewayConfig) {
   // Persistent collection is opt-in per computer until product review approves a general rollout (spec 651).
   const usageHistoryEnabled = process.env.MATRIX_AI_USAGE_HISTORY === "true";
   const usageHistory = usageHistoryEnabled && kyselyInstance && terminalRuntimeOwnerId ? startUsageHistory({db:kyselyInstance,owner:terminalRuntimeOwnerId,home:homePath}) : undefined;
-  const lifecycleRoutes = registerStudioLifecycleRoutes(app, { homePath, runtimeOwnerId: terminalRuntimeOwnerId, history: usageHistory, getOwnerId: (c) => getOptionalRequestPrincipal(c)?.userId ?? null });
+  const lifecycleRoutes = registerStudioLifecycleRoutes(app, { homePath, runtimeOwnerId: terminalRuntimeOwnerId, history: usageHistory, getOwnerId: (c) => getOptionalRequestPrincipal(c)?.userId ?? null, homeMirrorStatus: () => homeMirrorReadiness.getStatus() });
   registerSettingsRoutes({
     app, homePath, settingsRoutes, botServices, runtimeOwnerId: terminalRuntimeOwnerId, usageHistory, usageHistoryEnabled,
     getStartedEnabled: process.env.MATRIX_GET_STARTED_ENABLED === "true",

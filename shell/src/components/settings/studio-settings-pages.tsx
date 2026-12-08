@@ -93,7 +93,12 @@ const PAGES: SettingsPage[] = [
     },
   },
   {
-    id: "identity-personality", group: "account", order: 0, label: "Identity & personality", icon: UserIcon, keywords: ["soul"],
+    id: "account", group: "account", order: 0, label: "Account", icon: UserIcon, flag: HOSTED_ONLY_FLAG,
+    keywords: ["sign out", "delete", "profile"],
+    load: async () => (await import("./sections/AccountStudioPage")).AccountStudioPage,
+  },
+  {
+    id: "identity-personality", group: "account", order: 3, label: "Identity & personality", icon: UserIcon, keywords: ["soul"],
     load: async () => (await import("./sections/IdentityPersonalitySection")).IdentityPersonalitySection,
   },
   {
