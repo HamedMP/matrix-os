@@ -168,7 +168,7 @@
 .mx-system__action, .mx-system__confirm { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .mx-system__badge {
   border-radius: 6px; padding: 2px 6px; font-size: 12px;
-  color: var(--success, #15803d); background: color-mix(in srgb, var(--success, #15803d) 12%, transparent);
+  color: var(--success-text, currentColor); background: color-mix(in srgb, var(--success, #15803d) 12%, transparent);
 }
 .mx-system__value { font-size: 13px; color: var(--foreground); }
 .mx-system__details { border-top: 1px solid var(--border); padding-top: 12px; }
