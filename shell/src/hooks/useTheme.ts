@@ -1,7 +1,8 @@
 "use client";
 
 import { legacyThemeMode } from "@matrix-os/brand/themes/customization";
-import { RETIRED_THEME_IDS } from "@matrix-os/brand/themes";
+import { RETIRED_THEME_IDS, deriveThemeVariant, getThemeVariant, isDataThemeId } from "@matrix-os/brand/themes";
+import { ThemeFileSchema, type ThemeFile } from "@matrix-os/contracts/theme-file";
 import { buildWebTheme } from "@matrix-os/brand/themes/web-theme";
 import { normalizeAppearance, type AppearancePreferences } from "@matrix-os/brand/themes/preferences";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -21,6 +22,8 @@ export interface Theme {
   colors: Record<string, string>;
   fonts: Record<string, string>;
   radius: string;
+  /** The applied `file:`/`app:` theme's data, written by `themes.apply` (spec 2773 T4). */
+  dataTheme?: ThemeFile;
 }
 
 export const DEFAULT_THEME: Theme = buildWebTheme();
@@ -52,6 +55,7 @@ export function normalizeTheme(value: unknown, fallbackTheme: Theme = DEFAULT_TH
   }
   return {
     ...(isRecord(value.appearance) ? { appearance: normalizeAppearance(value.appearance) } : {}),
+    ...(() => { const parsed = ThemeFileSchema.safeParse(value.dataTheme); return parsed.success ? { dataTheme: parsed.data } : {}; })(),
     name: typeof value.name === "string" && value.name.trim() ? value.name : fallbackTheme.name,
     ...(value.mode === "light" || value.mode === "dark" ? { mode: value.mode } : {}),
     ...(value.style === "flat" ||
@@ -72,8 +76,19 @@ export function normalizeTheme(value: unknown, fallbackTheme: Theme = DEFAULT_TH
   };
 }
 
+/** The palette of an applied data theme, derived the same way the gateway checked its contrast. */
+function dataThemeVariant(saved: Theme, systemDark: boolean) {
+  const appearance = saved.appearance;
+  if (!appearance || !saved.dataTheme || !isDataThemeId(appearance.themeId)) return undefined;
+  const mode = appearance.mode === "system" ? (systemDark ? "dark" : "light") : appearance.mode;
+  // A data theme is designed for its base; the other mode keeps Matrix with the theme's accent.
+  return mode === saved.dataTheme.base
+    ? deriveThemeVariant(getThemeVariant("matrix", mode), saved.dataTheme)
+    : deriveThemeVariant(getThemeVariant("matrix", mode), { ...(saved.dataTheme.accent ? { accent: saved.dataTheme.accent } : {}) });
+}
+
 function resolveTheme(saved: Theme, systemDark: boolean): Theme {
-  const derived = saved.appearance ? buildWebTheme(saved.appearance, systemDark) : null;
+  const derived = saved.appearance ? buildWebTheme(saved.appearance, systemDark, dataThemeVariant(saved, systemDark)) : null;
   return derived ? { ...saved, ...derived, name: saved.name, colors: { ...saved.colors, ...derived.colors }, fonts: { ...saved.fonts, ...derived.fonts } } : saved;
 }
 
