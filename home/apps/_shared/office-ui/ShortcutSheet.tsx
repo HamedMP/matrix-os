@@ -28,7 +28,7 @@ export function useShortcutSheet(): [boolean, (open: boolean) => void] {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "?" || event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented || isTyping(event.target)) return;
       event.preventDefault();
-      setOpen((value) => !value);
+      if (!event.repeat) setOpen((value) => !value);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
