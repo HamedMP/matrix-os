@@ -2,10 +2,7 @@
 
 import {
   getMatrixDeveloperToolPreinstallLimit,
-  getMatrixBillingDefaultPlanSlug,
-  getMatrixBillingTrialDurationDays,
   MATRIX_LARGE_SHAPE_CONTACT,
-  MATRIX_SOLD_PLAN_SLUGS,
 } from "@matrix-os/contracts";
 import type { MatrixBillingActiveCheckout } from "@matrix-os/contracts";
 import {
@@ -48,15 +45,24 @@ import {
 import { DeveloperToolsSelector } from "@/components/onboarding/DefaultInstallsStep";
 import { BillingCheckoutPanel } from "./BillingCheckoutPanel";
 import { BillingStudioPlanPicker } from "./BillingStudioPlanPicker";
-import { fetchBillingOffers, isBillingPlanOffered, UNAVAILABLE_SAVED_CHECKOUT_MESSAGE } from "@matrix-os/ui/billing";
+import { fetchBillingOffers, UNAVAILABLE_SAVED_CHECKOUT_MESSAGE } from "@matrix-os/ui/billing";
 import type { BillingOffers } from "@matrix-os/contracts/lifecycle";
 import {
   captureBillingTelemetry,
   type BillingInterval,
   type BillingPanelMode,
-  type BillingTelemetryProperties,
   type ComputerSetupSelection,
 } from "./billing-checkout";
+
+import {
+  canReadCheckoutOffers,
+  getBillingPanelTelemetry,
+  getCheckoutTrialDays,
+  needsTrialPaymentRecovery,
+  profilePrice,
+  regionsForPlan,
+  resolvePlanConfiguration,
+} from "./billing-configurator-model";
 
 export type { BillingPanelMode, ComputerSetupSelection } from "./billing-checkout";
 
@@ -124,15 +130,6 @@ function BillingStatusUnavailablePanel({ onRetry }: { onRetry: () => void }) {
       </div>
     </div>
   );
-}
-
-function profilePrice(
-  profile: (typeof MATRIX_BILLING_SERVER_PROFILES)[number],
-  interval: BillingInterval,
-): string {
-  return interval === "annual"
-    ? profile.annualPriceUsd ?? profile.monthlyPriceUsd ?? ""
-    : profile.monthlyPriceUsd ?? "";
 }
 
 function getDefaultRegionSlug(): string {
@@ -234,13 +231,13 @@ function ProfileOptionRows({
       {/* 64 GB is not sold (Hamed, 2026-12-08): a contact tile, never a checkout. */}
       <a
         href={MATRIX_LARGE_SHAPE_CONTACT.contactHref}
-        className="flex min-w-0 flex-col rounded-xl border border-dashed border-[#E0E1CA] bg-[#FCFCF8] p-3 text-left transition-colors duration-200 hover:border-[#97D8B9]"
+        className="flex min-w-0 flex-col rounded-xl border border-dashed border-border bg-card p-3 text-left transition-colors duration-200 hover:border-success"
       >
-        <span className="font-[family-name:var(--font-bricolage)] text-sm font-semibold text-[#1F2D1D]">
+        <span className="font-[family-name:var(--font-bricolage)] text-sm font-semibold text-card-foreground">
           {MATRIX_LARGE_SHAPE_CONTACT.headline}
         </span>
-        <span className="mt-2 text-xs leading-4 text-[#635F5F]">{MATRIX_LARGE_SHAPE_CONTACT.detail}</span>
-        <span className="mt-auto pt-2 text-xs font-semibold text-[#0E3422] underline">{MATRIX_LARGE_SHAPE_CONTACT.contactLabel}</span>
+        <span className="mt-2 text-xs leading-4 text-muted-foreground">{MATRIX_LARGE_SHAPE_CONTACT.detail}</span>
+        <span className="mt-auto pt-2 text-xs font-semibold text-card-foreground underline">{MATRIX_LARGE_SHAPE_CONTACT.contactLabel}</span>
       </a>
     </div>
   );
@@ -562,21 +559,7 @@ function ManagedBillingPanel(props: {
   return <BillingPanelInner {...props} selectedPlan={user?.publicMetadata?.selectedPlan} />;
 }
 
-function BillingPanelInner({
-  active,
-  entitlement,
-  trialOffer,
-  activeCheckout,
-  accessReason,
-  accessIssue,
-  onRetry,
-  mode = "settings",
-  onCheckoutIntent,
-  onCheckoutNavigate,
-  checkoutReturnPath,
-  checkoutRuntimeSlot,
-  selectedPlan,
-}: {
+interface BillingPanelInnerProps {
   active: boolean | null;
   entitlement?: BillingEntitlementSummary | null;
   trialOffer?: BillingTrialOffer | null;
@@ -590,7 +573,12 @@ function BillingPanelInner({
   checkoutReturnPath?: string;
   checkoutRuntimeSlot?: string;
   selectedPlan?: unknown;
-}) {
+}
+
+function useBillingPanelConfiguration({
+  active, entitlement, trialOffer, activeCheckout, accessIssue,
+  mode = "settings", checkoutRuntimeSlot, selectedPlan,
+}: BillingPanelInnerProps) {
   const studioLifecycle = useStudioLifecycleEnabled();
   const [selectedProfileOverride, setSelectedProfileOverride] = useState<string | null>(null);
   const selectedProfileSlug = selectedProfileOverride ?? preselectedFeatureSlug(selectedPlan);
@@ -604,10 +592,10 @@ function BillingPanelInner({
   const billingInterval: BillingInterval = activeCheckout?.interval ?? "monthly";
   const [developerTools, setDeveloperTools] = useState<DeveloperToolId[]>(defaultDeveloperTools);
   const [openPicker, setOpenPicker] = useState<PickerKey>(null);
-  const checkoutBypassed = mode === "add-computer" && entitlement?.source === "override";
+  const granted = mode === "add-computer" && entitlement?.source === "override" ? entitlement : null;
+  const checkoutBypassed = granted !== null;
   const [offers, setOffers] = useState<BillingOffers | null>();
-  const loadOffers = studioLifecycle && !checkoutBypassed && !accessIssue
-    && active !== null && (!active || mode === "add-computer");
+  const loadOffers = studioLifecycle && !checkoutBypassed && canReadCheckoutOffers({ active, accessIssue, mode });
   // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- the request follows checkout visibility and aborts on cleanup, including Strict Mode remounts.
   useEffect(() => {
     if (!loadOffers) return;
@@ -622,86 +610,21 @@ function BillingPanelInner({
     });
     return () => controller.abort();
   }, [loadOffers]);
-  // Pickers sell Starter and Builder only (Max is not sold, Hamed 2026-12-08);
-  // an override entitlement (sales-assisted) keeps the plans it was granted.
-  const allowedProfiles = checkoutBypassed
-    ? MATRIX_BILLING_SERVER_PROFILES.filter((profile) =>
-        entitlement.allowedPlanSlugs.includes(profile.planSlug),
-      )
-    : MATRIX_BILLING_SERVER_PROFILES.filter((profile) => MATRIX_SOLD_PLAN_SLUGS.includes(profile.planSlug));
-  const selectedPlanProfile = activeCheckout
-    ? allowedProfiles.find((profile) => profile.planSlug === activeCheckout.planSlug)
-      ?? MATRIX_BILLING_SERVER_PROFILES.find((profile) => profile.planSlug === activeCheckout.planSlug)
-      ?? allowedProfiles[0]
-      ?? MATRIX_BILLING_SERVER_PROFILES[0]!
-    : allowedProfiles.find(
-      (profile) => selectedProfileSlug !== null
-        ? profile.featureSlug === selectedProfileSlug
-        : profile.planSlug === getMatrixBillingDefaultPlanSlug(trialOffer),
-    ) ?? allowedProfiles[0] ?? MATRIX_BILLING_SERVER_PROFILES[0]!;
-  const allowedRegions = checkoutBypassed
-    ? MATRIX_BILLING_REGIONS.filter((region) =>
-        entitlement.allowedSelections.some(
-          (selection) => selection.planSlug === selectedPlanProfile.planSlug
-            && selection.regionSlug === region.featureSlug,
-        ),
-      )
-    : MATRIX_BILLING_REGIONS;
-  const selectedRegion =
-    allowedRegions.find((region) => region.featureSlug === selectedRegionSlug) ??
-    allowedRegions[0] ??
-    MATRIX_BILLING_REGIONS[0]!;
-  const selectedProfile = resolveMatrixServerProfile(selectedPlanProfile, selectedRegion);
-  const availableProfiles = loadOffers ? allowedProfiles.filter((profile) =>
-    isBillingPlanOffered(profile.planSlug, selectedRegion.featureSlug, offers?.machines),
-  ) : allowedProfiles;
-  const selectedPlanAvailable = !loadOffers || (activeCheckout
-    ? isBillingPlanOffered(activeCheckout.planSlug, selectedRegion.featureSlug, offers?.machines)
-    : availableProfiles.includes(selectedPlanProfile));
-  const checkoutSelection = selectedPlanAvailable ? selectedProfile : null;
-  const trialDurationDays = checkoutSelection && mode !== "add-computer"
-    && (checkoutRuntimeSlot === undefined || checkoutRuntimeSlot === "primary")
-    && !checkoutBypassed
-    ? getMatrixBillingTrialDurationDays(trialOffer, checkoutSelection.planSlug)
-    : null;
+  const {
+    allowedProfiles, allowedRegions, selectedPlanProfile, selectedRegion,
+    selectedProfile, availableProfiles, checkoutSelection,
+  } = resolvePlanConfiguration({
+    granted, selectedProfileSlug, selectedRegionSlug, activeCheckout, trialOffer, loadOffers, offers,
+  });
+  const trialDurationDays = getCheckoutTrialDays({
+    checkoutSelection, mode, checkoutRuntimeSlot, checkoutBypassed, trialOffer,
+  });
   const developerToolLimit = getMatrixDeveloperToolPreinstallLimit(selectedProfile.hetznerType);
   const effectiveDeveloperTools = activeCheckout?.developerTools
     ?? constrainDeveloperToolsSelection(developerTools, developerToolLimit);
-  const telemetryProperties = ((): BillingTelemetryProperties => {
-    const billingState = active === null ? "checking" : active ? "active" : "inactive";
-    if (active === true && entitlement) {
-      const recurringPrice = entitlement.recurringPrice;
-      const placement = entitlement.runtimePlacement;
-      return {
-        mode,
-        billing_state: billingState,
-        plan_slug: entitlement.planSlug,
-        billing_interval: recurringPrice?.interval ?? entitlement.billingInterval ?? undefined,
-        recurring_unit_amount_minor: recurringPrice?.unitAmountMinor,
-        recurring_total_amount_minor: recurringPrice
-          ? recurringPrice.unitAmountMinor * recurringPrice.quantity
-          : undefined,
-        currency: recurringPrice?.currency,
-        price_interval_count: recurringPrice?.intervalCount,
-        price_quantity: recurringPrice?.quantity,
-        region_slug: placement?.regionSlug,
-        location_label: placement?.label,
-        country: placement?.countryLabel,
-        network_zone: placement?.networkZone,
-      };
-    }
-    return {
-      mode,
-      billing_state: billingState,
-      selected_profile_slug: selectedProfile.featureSlug,
-      selected_billing_interval: billingInterval,
-      selected_monthly_price_usd: selectedProfile.monthlyPriceUsd ?? undefined,
-      selected_annual_price_usd: selectedProfile.annualPriceUsd ?? undefined,
-      selected_price_usd: profilePrice(selectedProfile, billingInterval) || undefined,
-      selected_region_slug: selectedRegion.featureSlug,
-      selected_region_zone: selectedRegion.networkZone,
-    };
-  })();
+  const telemetryProperties = getBillingPanelTelemetry({
+    active, mode, entitlement, selectedProfile, selectedRegion, billingInterval,
+  });
   const initialViewTracked = useRef(false);
   const telemetryPropertiesRef = useRef(telemetryProperties);
 
@@ -722,14 +645,7 @@ function BillingPanelInner({
     const nextPlanProfile =
       allowedProfiles.find((profile) => profile.featureSlug === featureSlug) ??
       selectedPlanProfile;
-    const nextAllowedRegions = checkoutBypassed
-      ? MATRIX_BILLING_REGIONS.filter((region) =>
-          entitlement.allowedSelections.some(
-            (selection) => selection.planSlug === nextPlanProfile.planSlug
-              && selection.regionSlug === region.featureSlug,
-          ),
-        )
-      : MATRIX_BILLING_REGIONS;
+    const nextAllowedRegions = regionsForPlan(nextPlanProfile, granted);
     const nextRegion = nextAllowedRegions.some(
       (region) => region.featureSlug === selectedRegion.featureSlug,
     ) ? selectedRegion : nextAllowedRegions[0] ?? selectedRegion;
@@ -761,6 +677,23 @@ function BillingPanelInner({
     });
   };
 
+  return {
+    studioLifecycle, openPicker, checkoutBypassed, offers, loadOffers,
+    allowedProfiles, allowedRegions, selectedRegion, selectedProfile, availableProfiles,
+    checkoutSelection, trialDurationDays, effectiveDeveloperTools, telemetryProperties, billingInterval,
+    handleProfileSelect, handleRegionSelect,
+    toggleRegion: () => setOpenPicker((current) => current === "region" ? null : "region"),
+    closePicker: () => setOpenPicker(null),
+    toggleDeveloperTool: (tool: DeveloperToolId) => setDeveloperTools(
+      (current) => nextDeveloperToolsSelection(current, tool, developerToolLimit === 1),
+    ),
+    clearDeveloperTools: () => setDeveloperTools([]),
+  };
+}
+
+function BillingPanelInner(props: BillingPanelInnerProps) {
+  const { active, entitlement, accessReason, accessIssue, onRetry, mode = "settings" } = props;
+  const config = useBillingPanelConfiguration(props);
   if (active === true && mode !== "add-computer") {
     return <ActiveBillingPanel entitlement={entitlement ?? null} accessReason={accessReason ?? null} />;
   }
@@ -784,22 +717,49 @@ function BillingPanelInner({
     );
   }
 
-  if (
-    mode !== "add-computer"
-    && entitlement?.source === "stripe"
-    && Boolean(entitlement.firstTrialPaymentFailedAt)
-    && !entitlement.trialConvertedAt
-  ) {
+  if (entitlement && needsTrialPaymentRecovery(mode, entitlement)) {
     return <TrialPaymentRecoveryPanel entitlement={entitlement} />;
   }
 
-  if (checkoutBypassed && (allowedProfiles.length === 0 || allowedRegions.length === 0)) {
+  if (config.checkoutBypassed && (config.allowedProfiles.length === 0 || config.allowedRegions.length === 0)) {
     return (
       <div className="rounded-xl border border-ember/25 bg-ember/10 p-4 text-sm text-deep" role="alert">
         Computer configuration is unavailable for this account. Refresh billing and try again.
       </div>
     );
   }
+
+  return <BillingConfigurator props={props} config={config} />;
+}
+
+function BillingConfiguratorHeading({ mode }: { mode: BillingPanelMode }) {
+  const section = mode === "provisioning" ? "Provisioning" : mode === "add-computer" ? "New computer" : "Billing";
+  return (
+    <div>
+      <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-forest/60">
+        {section}
+      </p>
+      <h3 className="mt-1.5 font-[family-name:var(--font-bricolage)] text-2xl font-semibold tracking-tight text-deep sm:text-[28px]">
+        {mode === "device-setup" ? "Finish billing" : "Choose your Matrix computer"}
+      </h3>
+    </div>
+  );
+}
+
+function BillingConfigurator({ props, config }: {
+  props: BillingPanelInnerProps;
+  config: ReturnType<typeof useBillingPanelConfiguration>;
+}) {
+  const {
+    entitlement, activeCheckout, onRetry, mode = "settings",
+    onCheckoutIntent, onCheckoutNavigate, checkoutReturnPath, checkoutRuntimeSlot,
+  } = props;
+  const {
+    studioLifecycle, openPicker, checkoutBypassed, offers, loadOffers,
+    allowedProfiles, allowedRegions, selectedRegion, selectedProfile, availableProfiles,
+    checkoutSelection, trialDurationDays, effectiveDeveloperTools, telemetryProperties, billingInterval,
+    handleProfileSelect, handleRegionSelect, toggleRegion, closePicker, toggleDeveloperTool, clearDeveloperTools,
+  } = config;
 
   return (
     <div
@@ -816,20 +776,7 @@ function BillingPanelInner({
             <BillingPortalButton entitlement={entitlement} label="View receipts" />
           </section>
         )}
-        <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[#0E3422]/60">
-            {mode === "provisioning"
-              ? "Provisioning"
-              : mode === "add-computer"
-              ? "New computer"
-              : "Billing"}
-          </p>
-          <h3 className="mt-1.5 font-[family-name:var(--font-bricolage)] text-2xl font-semibold tracking-tight text-[#1F2D1D] sm:text-[28px]">
-            {mode === "device-setup"
-              ? "Finish billing"
-              : "Choose your Matrix computer"}
-          </h3>
-        </div>
+        <BillingConfiguratorHeading mode={mode} />
 
         {activeCheckout ? (
           <p className="rounded-xl border border-forest/20 bg-cream px-4 py-3 text-sm text-forest">
@@ -853,10 +800,8 @@ function BillingPanelInner({
               developerTools={effectiveDeveloperTools}
               onSelectProfile={handleProfileSelect}
               onSelectRegion={handleRegionSelect}
-              onToggleDeveloperTool={(tool) => setDeveloperTools(
-                (current) => nextDeveloperToolsSelection(current, tool, developerToolLimit === 1),
-              )}
-              onClearDeveloperTools={() => setDeveloperTools([])}
+              onToggleDeveloperTool={toggleDeveloperTool}
+              onClearDeveloperTools={clearDeveloperTools}
             />
           ) : <SelectionTriggerCards
             profiles={allowedProfiles}
@@ -866,16 +811,12 @@ function BillingPanelInner({
             developerTools={effectiveDeveloperTools}
             billingInterval={billingInterval}
             openPicker={openPicker}
-            onToggleRegion={() =>
-              setOpenPicker((current) => (current === "region" ? null : "region"))
-            }
-            onClose={() => setOpenPicker(null)}
+            onToggleRegion={toggleRegion}
+            onClose={closePicker}
             onSelectProfile={handleProfileSelect}
             onSelectRegion={handleRegionSelect}
-            onToggleDeveloperTool={(tool) => setDeveloperTools(
-              (current) => nextDeveloperToolsSelection(current, tool, developerToolLimit === 1),
-            )}
-            onClearDeveloperTools={() => setDeveloperTools([])}
+            onToggleDeveloperTool={toggleDeveloperTool}
+            onClearDeveloperTools={clearDeveloperTools}
           />}
         </fieldset>
       </div>
