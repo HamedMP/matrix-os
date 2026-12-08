@@ -347,6 +347,7 @@ export {
   type ConnectPollOptions,
 } from "./integrations/connect-poll.js";
 export { WhatsAppSettingsPanel } from './messaging/WhatsAppSettingsPanel.js';
+export { SlackStorageNotice, useMessagingV2 } from './messaging/index.js';
 export type { LocalChatgptPlanClient, LocalChatgptPlanStatus } from "./agents-providers/local-chatgpt-plan-client.js";
 export { createMatrixAnthropicConnectionClient, type MatrixAnthropicConnectionClient } from "./agents-providers/matrix-anthropic-connection-client.js";
 

@@ -21,6 +21,7 @@ import { createSlackCanonicalReaders } from "../slack/canonical-readers.js";
 import { SlackCompanyError } from "../slack/schemas.js";
 import type { createSlackOwnerClient } from "./slack-owner-client.js";
 import { SlackEphemeralContext } from "../slack/ephemeral-context.js";
+import { runSlackStorageScrub } from "../slack/storage-scrub.js";
 
 export function createCompanyBotSetup(options:{homePath:string;ownerId:string;repository:ChatRepository;collaboration:GatewayCollaborationRuntime;
   providers:AiProviderSnapshotReader;getBots():BotServices|undefined;modelId?:string}) {
@@ -59,8 +60,14 @@ export async function startSlackCompany(options:{ownerId:string;repository:ChatR
   await bootstrapCompanyBrainDatabase(brainDb);
   const brain=new CompanyBrainService({db:brainDb,authority:collaboration.authority,ownerId:options.ownerId});
   const routes=createCompanyBrainRoutes({service:brain});
+  // Spec 2795 A2: remove Slack thread context stored by earlier releases, in the background.
+  const scrubStop=new AbortController();
+  const scrub=runSlackStorageScrub({db:repository.kysely as unknown as Kysely<unknown>,ownerId:options.ownerId,brain,signal:scrubStop.signal})
+    .then((result)=>{ if(!result.skipped) console.info("[slack-storage-scrub] finished",{inbox:result.inbox,brain:result.brain,chatMessages:result.chatMessages,queuedTurns:result.queuedTurns,failures:result.failures}); })
+    .catch((error:unknown)=>{ console.warn("[slack-storage-scrub] unavailable",error instanceof Error ? error.name : "UnknownError"); });
+  const stopScrub=async()=>{ scrubStop.abort(); await scrub; };
   if(!collaboration.chatExecutionAdapter || !collaboration.sharedAiCapability?.eligibility.matrixBot || !options.bots.adapter) {
-    return {brain,routes,service:undefined,async close(){}};
+    return {brain,routes,service:undefined,async close(){await stopScrub();}};
   }
   await bootstrapSlackCompanyDatabase(slackDb);
   const execution=collaboration.chatExecutionAdapter;
@@ -97,5 +104,5 @@ export async function startSlackCompany(options:{ownerId:string;repository:ChatR
   const ephemeral=new SlackEphemeralContext();
   const service=new SlackCompanyService({db:slackDb,ownerId:options.ownerId,authority:collaboration.authority,execution,resolveThread,...readers,
     brain,ephemeral,readThread:options.client.readThread,sendReply:options.client.sendReply,onAdmitted:options.client.react});
-  return{service,brain,routes,async close(){await service.close();}};
+  return{service,brain,routes,async close(){await stopScrub();await service.close();}};
 }
