@@ -9,7 +9,7 @@ import type { TerminalAgentStatus } from "../terminal-agent/verbs.js";
 export type WaitUntil = TerminalWaitRequest["until"][number];
 
 /** What a wait knows about one child: whether its terminal runs and what its agent last reported. */
-export interface ChildFact { ref: TerminalRef; live: boolean; status?: TerminalAgentStatus }
+export interface ChildFact { ref: TerminalRef; live: boolean; status?: TerminalAgentStatus; reports?: number }
 export type ChildBaseline = ReadonlyMap<string, ChildFact>;
 
 export interface ChildEvent {
@@ -34,6 +34,19 @@ function childEvent(before: ChildFact, after: ChildFact | undefined): ChildEvent
   // The same kind of stop (done then idle, blocked then error) is one event, not two.
   if (events.length === 0 || events[0] === statusEvents(before.status)[0]) return null;
   return { child: after.ref, events, exited: false, ...(after.status ? { status: after.status } : {}) };
+}
+
+/** Consume one report, leaving simultaneous reports and status changes for the next wait. */
+export function takeChildReport(baseline: ChildBaseline, current: ChildBaseline) {
+  for (const [key, child] of current) {
+    const before = baseline.get(key) ?? { ref: child.ref, live: true };
+    const seen = before.reports ?? 0;
+    if (child.reports === undefined || child.reports === seen) continue;
+    // The producer can evict a counter, in which case its new value may be lower.
+    const reports = child.reports > seen ? seen + 1 : child.reports;
+    return { child: child.ref, next: new Map(baseline).set(key, { ...before, reports }) };
+  }
+  return undefined;
 }
 
 /**
@@ -73,7 +86,7 @@ export function observeChildStatus(
   const key = `${child.workspaceId}:${child.tabId}`;
   const before = baseline.get(key);
   if (!before?.live) return { next: baseline };
-  const after: ChildFact = { ref: before.ref, live: true, status };
+  const after: ChildFact = { ...before, status };
   const event = childEvent(before.status === status ? { ref: before.ref, live: true } : before, after);
   const next = new Map(baseline).set(key, after);
   return { ...(event && event.events.some((name) => until.has(name)) ? { match: event } : {}), next };

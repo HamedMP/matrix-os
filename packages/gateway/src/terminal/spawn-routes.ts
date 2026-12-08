@@ -32,7 +32,7 @@ import { reportPredatesSend, type TerminalAgentStatusSource } from "../terminal-
 import { TERMINAL_SEND_TEXT_MAX_CHARS, TerminalAgentVerbError, type TerminalAgentStatus } from "../terminal-agent/verbs.js";
 import { TERMINAL_WAIT_MAX_MS as WAIT_CHECK_IN_MAX_MS, TerminalWaitCapacityError, type TerminalWaitResult } from "../terminal-agent/wait.js";
 import { agentSpace, isOwnerSession, type AgentSpace } from "./agent-space.js";
-import { advanceChildBaseline, ChildWaitCursors, observeChildStatus, statusEvents, type ChildFact, type WaitUntil } from "./child-wait.js";
+import { advanceChildBaseline, ChildWaitCursors, observeChildStatus, statusEvents, takeChildReport, type ChildFact, type WaitUntil } from "./child-wait.js";
 import { studioV2TerminalsEnabled } from "./studio-v2-flag.js";
 import { WaitCapacityError, WaitCycleError, WaitGraph, type OpenWaitHandle } from "./wait-graph.js";
 
@@ -68,6 +68,7 @@ interface TargetOutcome { target: TerminalRef; result: TerminalWaitResult; match
 export interface TerminalSpawnDeps {
   agents: {
     run(input: TerminalRunInput): Promise<TerminalRunResult>;
+    childReportCounts?(parent: TerminalRef): Promise<ReadonlyMap<string, number>>;
     waitChildren(parent: TerminalRef, input: {
       mode: "any" | "all"; timeoutMs: number; signal?: AbortSignal; cursor?: string;
     }): Promise<TerminalChildrenWaitResult>;
@@ -286,8 +287,10 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
   });
 
   /** Each child's current facts: whether its terminal runs and what its agent last reported. */
-  async function childFacts(children: readonly TerminalAgentRecord[]): Promise<Map<string, ChildFact>> {
-    const [workspaces, statuses] = await Promise.all([deps.workspaces.list(), deps.status.list()]);
+  async function childFacts(parent: TerminalRef, children: readonly TerminalAgentRecord[]): Promise<Map<string, ChildFact>> {
+    const [workspaces, statuses, counts] = await Promise.all([
+      deps.workspaces.list(), deps.status.list(), deps.agents.childReportCounts?.(parent),
+    ]);
     const live = new Set(workspaces.flatMap((workspace) => workspace.tabs
       .filter((tab) => tab.accessScope === "owner" && tab.status !== "exited" && tab.status !== "failed")
       .map((tab) => refKey({ workspaceId: workspace.id, tabId: tab.id }))));
@@ -299,7 +302,7 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
       const previousTurn = entry !== undefined && sentAt !== undefined
         && reportPredatesSend(entry, sentAt) && now() - sentAt < SEND_TURN_GRACE_MS;
       const status = previousTurn ? "working" : entry?.status;
-      facts.set(key, { ref: child.ref, live: live.has(key), ...(status ? { status } : {}) });
+      facts.set(key, { ref: child.ref, live: live.has(key), ...(counts ? { reports: counts.get(key) ?? 0 } : {}), ...(status ? { status } : {}) });
     }
     return facts;
   }
@@ -326,7 +329,14 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
     for (;;) {
       const children = (await deps.registry.children(parent)).filter((record) => watched(record.ref));
       open.update(children.map((record) => refKey(record.ref)));
-      const current = await childFacts(children);
+      const current = await childFacts(parent, children);
+      if (baseline && REPORT_EVENTS.some((event) => until.has(event))) {
+        const report = takeChildReport(baseline, current);
+        if (report) {
+          baseline = report.next;
+          return end({ reason: "changed", child: report.child, reported: true });
+        }
+      }
       const step = advanceChildBaseline(baseline ?? current, current, until);
       baseline = step.next;
       if (step.match) {
@@ -349,7 +359,7 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
         continue;
       }
       if (result.reason !== "changed") return { result: { reason: result.reason } };
-      if (result.reported && baseline.has(refKey(result.child)) && REPORT_EVENTS.some((event) => until.has(event))) {
+      if (result.reported && !deps.agents.childReportCounts && baseline.has(refKey(result.child)) && REPORT_EVENTS.some((event) => until.has(event))) {
         return end({ reason: "changed", child: result.child, reported: true });
       }
       if (result.status && !result.exited) {

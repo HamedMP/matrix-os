@@ -290,6 +290,25 @@ describe("terminal spawn primitives", () => {
     expect(waitChildren).toHaveBeenCalledTimes(2);
   });
 
+  it("returns both children's reports across two waits and consumes each only once", async () => {
+    const reports = new Map<string, number>();
+    const waitChildren = vi.fn(async () => {
+      if (reports.size) return { reason: "timeout" as const };
+      reports.set(key(2), 1);
+      reports.set(key(3), 1);
+      return { reason: "changed" as const, child: ref(2), reported: true };
+    });
+    const ctx = setup({ agents: { run: vi.fn(), waitChildren, childReportCounts: async () => new Map(reports) } });
+    const wait = async (cursor?: string) => (await ctx.post("wait", {
+      waiter: ref(1), children: true, until: ["done"], timeoutMs: 1_000, cursor,
+    })).json();
+    const first = await wait();
+    expect(first.result).toEqual({ reason: "changed", child: ref(2), reported: true });
+    const second = await wait(first.cursor);
+    expect(second.result).toEqual({ reason: "changed", child: ref(3), reported: true });
+    expect((await wait(second.cursor)).result).toEqual({ reason: "timeout" });
+  });
+
   it("a child's report ends a wait for done, blocked or needs-you, never a wait for exit only", async () => {
     let clock = 0;
     const waitChildren = vi.fn(async (_parent: unknown, input: { timeoutMs: number }) => {
