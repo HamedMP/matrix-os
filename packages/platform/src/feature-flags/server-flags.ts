@@ -39,6 +39,17 @@ export const PLATFORM_FEATURE_FLAGS = {
   orgConnectors: 'org-connectors',
   taskSources: 'task-sources',
   fdeFleets: 'fde-fleets',
+  /** Studio v2 WS-16 kill switches (spec 2793 §9); each fails closed when unknown. */
+  growthWaitlist: 'growth-waitlist',
+  growthStarterCampaigns: 'growth-starter-campaigns',
+  growthAbuseAutopause: 'growth-abuse-autopause',
+  growthFirstAgent: 'growth-first-agent',
+  growthActivation: 'growth-activation',
+  growthRunShares: 'growth-run-shares',
+  growthReferrals: 'growth-referrals',
+  growthExportImports: 'growth-export-imports',
+  growthImportInsights: 'growth-import-insights',
+  gmailPublicAccess: 'gmail-public-access',
 } as const;
 
 export type PlatformFeatureFlag = (typeof PLATFORM_FEATURE_FLAGS)[keyof typeof PLATFORM_FEATURE_FLAGS];

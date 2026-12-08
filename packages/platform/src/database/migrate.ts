@@ -20,6 +20,7 @@ import { migrateMetalSleep } from './migrations/metal-sleep.js';
 import { migrateFreeFunding } from './migrations/free-funding.js';
 import { migrateOnboardingGuardian } from './migrations/onboarding-guardian.js';
 import { migrateMatrixStore } from './migrations/matrix-store.js';
+import { migrateGrowth } from './migrations/growth.js';
 
 export interface PlatformMigrationStep {
   readonly name: string;
@@ -56,6 +57,7 @@ export const PLATFORM_MIGRATION_STEPS: readonly PlatformMigrationStep[] = [
   { name: 'free-tier-admission-refusals', run: migrateFreeTierAdmissionRefusals },
   { name: 'onboarding-guardian', run: migrateOnboardingGuardian },
   { name: 'matrix-store', run: migrateMatrixStore },
+  { name: 'growth', run: migrateGrowth },
 ];
 
 export async function migratePlatformSchema(db: PlatformMigrationExecutor): Promise<void> {

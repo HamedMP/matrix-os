@@ -76,6 +76,7 @@ import { createPrebillingProvisioningCoordinator } from './prebilling-provisioni
 import { loadPrebillingProvisioningConfig } from './prebilling-provisioning-config.js';
 import { createJourneyRoutes, createJourneyUserResolver } from './journey-routes.js';
 import { createGuardianInternalRoutes } from './guardian/internal-routes.js';
+import { registerGrowthRoutes } from './growth/register.js';
 import { createJourneyLoader } from './journey-loader.js';
 import { createJourneyProvisioner } from './journey-provisioning.js';
 import {
@@ -327,6 +328,7 @@ export function createApp(deps: {
   ownerPlanSync?: Pick<OwnerPlanSync, 'schedule'>;
   /** Spec 2707: owned machine enrollment, machine and owner routes. */
   ownedMachineRoutes?: Hono;
+  growthFlags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
   env?: NodeJS.ProcessEnv;
 }) {
   const { db, docker, orchestrator, matrixProvisioner } = deps;
@@ -737,6 +739,7 @@ export function createApp(deps: {
     app.route('/api/operator/ai/funded', deps.internalFundedAiOperatorRoutes);
   }
   registerFreeTierOperatorRoutes(app, { db, platformSecret, config: deps.freeTier?.config });
+  registerGrowthRoutes(app, { db, env: appEnv, resolveUserId: resolveJourneyUser, capture: capturePlatformEvent, flags: deps.growthFlags });
 
   registerSiteRoutesIfConfigured(app, { db, platformSecret, storage: deps.sitesObjectStore,
     edgeSecret: appEnv.SITES_EDGE_SECRET, edgePreviousSecret: appEnv.SITES_EDGE_SECRET_PREVIOUS,

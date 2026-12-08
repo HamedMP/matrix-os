@@ -58,7 +58,8 @@
     "./store": "./src/store/index.ts",
     "./studio": "./src/studio/index.ts",
     "./agents-orchestration": "./src/agents-orchestration/index.ts",
-    "./brain": "./src/brain/index.ts"
+    "./brain": "./src/brain/index.ts",
+    "./growth": "./src/growth/index.ts"
   },
   "imports": {
     "#notifications": "./src/notifications.ts",
@@ -72,6 +73,7 @@
     "#chatgpt-plan-wire": "./src/chatgpt-plan-wire.ts",
     "#canonical-chat-import-parts": "./src/canonical-chat-import-parts.ts",
     "#local-chat-import/*": "./src/local-chat-import/*.ts",
+    "#growth/*": "./src/growth/*.ts",
     "#chat-subagent": "./src/chat-subagent.ts",
     "#private-preview": "./src/private-preview.ts",
     "#bots": "./src/bots/index.ts",
