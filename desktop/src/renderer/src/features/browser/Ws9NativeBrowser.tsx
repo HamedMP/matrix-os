@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { BrowserApp, type BrowserAppPersistence, type BrowserComputer } from "@matrix-os/ui/browser-app";
-import { useWs9Flags } from "@matrix-os/ui/desktop";
+import { useNativeWs9Flags } from "../desktop-shell/use-native-ws9-flags";
 import EmbedHost from "../embeds/EmbedHost";
 import { invoke } from "../../lib/operator";
 import { releaseParkedEmbed } from "../embeds/embed-parking";
@@ -142,13 +142,7 @@ function Ws9NativeBrowser({ active, layoutRevision, visualScale, tabId }: { acti
 /** WS-9 C1/C2: the routed Browser app while `studio_v2_ws9` is on (and routing is not killed); otherwise today's Browser. */
 /** `tabId` is the Desktop/Studio tab hosting the Browser; its pages survive a presentation switch (#4137). */
 export default function NativeBrowserGate({ tabId, ...props }: { active: boolean; layoutRevision?: string; visualScale?: number; tabId?: string }) {
-  const api = useConnection((state) => state.api);
-  const runtimeSlot = useConnection((state) => state.runtimeSlot);
-  const loadFlags = useCallback(async () => {
-    if (!api) throw new Error("not connected");
-    return api.get<unknown>("/api/ws9/flags");
-  }, [api]);
-  const flags = useWs9Flags(api ? `native:${runtimeSlot}` : null, api ? loadFlags : null);
+  const flags = useNativeWs9Flags();
   if (flags?.studio_v2_ws9 && !flags.ws9_routed_browser_kill) return <Ws9NativeBrowser {...props} tabId={tabId} />;
   return <BrowserTab {...props} />;
 }

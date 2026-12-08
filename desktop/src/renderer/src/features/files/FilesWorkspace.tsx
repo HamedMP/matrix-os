@@ -23,7 +23,7 @@ import { useFilesActions } from "./use-files-actions";
 import { useFileTrash } from "./use-file-trash";
 import { FileDownloadStatus } from "./FileDownloadStatus";
 import { InspectorFilesPanel, InspectorFilePreview, type InspectorFileTarget } from "../panels/InspectorFilesPanel";
-import { useWs9Flags } from "@matrix-os/ui/desktop";
+import { useNativeWs9Flags } from "../desktop-shell/use-native-ws9-flags";
 import { Ws9NativeFiles } from "./Ws9NativeFiles";
 
 const MAX_FILE_TABS = 12;
@@ -52,13 +52,7 @@ function joinPath(parent: string, name: string): string {
 
 /** WS-9: the shared multi-computer explorer replaces this one while `studio_v2_ws9` is on. */
 export default function FilesWorkspace() {
-  const api = useConnection((state) => state.api);
-  const runtimeSlot = useConnection((state) => state.runtimeSlot);
-  const loadFlags = useCallback(async () => {
-    if (!api) throw new Error("not connected");
-    return api.get<unknown>("/api/ws9/flags");
-  }, [api]);
-  const flags = useWs9Flags(api ? `native:${runtimeSlot}` : null, api ? loadFlags : null);
+  const flags = useNativeWs9Flags();
   // Organization Drives aren't in the shared explorer yet: a drive link turns this window
   // back into today's Files (which opens the drive) for as long as the window lives.
   const driveRequested = useFilesNavigation((state) => Boolean(state.request?.driveScopeId));
