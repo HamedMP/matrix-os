@@ -205,3 +205,12 @@ describe("inbox reads share the request limit without holding a slot (Codex P1)"
     expect(peak).toBeLessThanOrEqual(6);
   });
 });
+
+describe("approval revoke through the client (D16)", () => {
+  it("sends Undo to the computer that holds the approval", async () => {
+    const revokeApproval = jest.fn(async () => ({ outcome: "revoked" as const }));
+    const client = createMobileMatrixClient(deps({ revokeApproval } as Partial<MobileClientDeps>));
+    await expect(client.computer("alice:primary").agents.approvals.revoke("apr_1", { decisionId: "dec_1" } as never)).resolves.toEqual({ outcome: "revoked" });
+    expect(revokeApproval).toHaveBeenCalledWith("https://app.matrix-os.com/vm/alice", expect.any(Function), "apr_1", expect.objectContaining({ decisionId: "dec_1" }));
+  });
+});
