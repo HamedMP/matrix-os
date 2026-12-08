@@ -1,3 +1,4 @@
+import type { ApiAccessKeys } from './access-keys.js';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import {
@@ -28,6 +29,7 @@ export interface ApiTokenRouteDeps {
   db: PlatformDB;
   clerkAuth?: ClerkAuth;
   platformJwtSecret: string;
+  apiAccessKeys: ApiAccessKeys | null;
   legacyContainerRoutingEnabled: boolean;
   gate: PlatformFeatureGate;
   logRouteError: (route: string, err: unknown) => void;
@@ -134,7 +136,7 @@ export function createApiTokenRoutes(deps: ApiTokenRouteDeps): Hono {
       if (result === 'not_found') return fail(c, 404, 'Not found');
       // A second revoke pushes again: the push is idempotent and an earlier one may have missed computers.
       if (deps.pushRevocation) {
-        void deps.pushRevocation(who, id).catch((err: unknown) => deps.logRouteError('/api/tokens revoke push', err));
+        await deps.pushRevocation(who, id).catch((err: unknown) => deps.logRouteError('/api/tokens revoke push', err));
       }
       c.header('Cache-Control', 'no-store');
       return c.json({ id, revoked: true });
@@ -157,7 +159,7 @@ export function createApiTokenRoutes(deps: ApiTokenRouteDeps): Hono {
     }
     const parsed = ApiTokenExchangeRequestSchema.safeParse(body);
     if (!parsed.success || !isWellFormedTokenSecret(parsed.data.token)) return fail(c, 401, 'Unauthorized');
-    if (!deps.platformJwtSecret || deps.platformJwtSecret.length < 32) return fail(c, 503, 'Unavailable');
+    if (!deps.apiAccessKeys) return fail(c, 503, 'Unavailable');
     const bucketKey = parsed.data.token.slice(-12);
     const at = now();
     const bucket = exchanges.get(bucketKey);
@@ -174,7 +176,7 @@ export function createApiTokenRoutes(deps: ApiTokenRouteDeps): Hono {
       const token = await repository.useSecret(parsed.data.token);
       if (!token) return fail(c, 401, 'Unauthorized');
       if (!(await deps.gate.resolved(token.owner)).studio_v2_api) return fail(c, 503, 'Unavailable');
-      const issued = await issueApiAccessJwt({ secret: deps.platformJwtSecret, owner: token.owner, token });
+      const issued = await issueApiAccessJwt({ keys: deps.apiAccessKeys, owner: token.owner, token });
       // The token ends within the verifier's clock tolerance: nothing safe to issue.
       if (!issued) return fail(c, 401, 'Unauthorized');
       c.header('Cache-Control', 'no-store');

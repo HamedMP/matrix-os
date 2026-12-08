@@ -1,3 +1,4 @@
+import { sql } from "kysely";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createClerkAuth } from "../../packages/platform/src/clerk-auth.js";
 import { insertUserMachine, type PlatformDB } from "../../packages/platform/src/db.js";
@@ -137,6 +138,35 @@ describe("tokens on platform operations", () => {
     expect((await list(narrow.jwt)).status).toBe(403);
     await repo.revoke("user_alice", reader.id, "test");
     expect((await list(reader.jwt)).status).toBe(403);
+  });
+
+  it("records platform successes, scoped denials and errors in the external action log", async () => {
+    const { issueApiAccessJwt } = await import("../../packages/platform/src/api-tokens/exchange.js");
+    const { createApiTokenRepository } = await import("../../packages/platform/src/api-tokens/repository.js");
+    process.env.PLATFORM_JWT_SECRET = "j".repeat(40);
+    await machine("primary");
+    const repo = createApiTokenRepository(db);
+    const reader = await repo.create("user_alice", { name: "agent", bundle: "read_only", computers: "all", expiresInDays: 30 }, "test");
+    const jwt = (await issueApiAccessJwt({ secret: "j".repeat(40), owner: "user_alice", token: reader.token }))!.accessToken;
+    const target = createApp({ db, orchestrator: stubOrchestrator(), platformSecret: SECRET, env: { ...process.env, MATRIX_FLAGS: "studio_v2,studio_v2_api" } });
+    const send = (op: string, body = "{}") => target.request(`/api/v1/${op}`, {
+      method: "POST", headers: { authorization: `Bearer ${jwt}`, "content-type": "application/json" }, body,
+    });
+    expect((await send("computers.get", '{"computer":"primary"}')).status).toBe(200);
+    expect((await send("tokens.list")).status).toBe(403);
+    expect((await send("computers.list", "{")).status).toBe(400);
+    expect((await call(app(), "computers.list")).status).toBe(200);
+
+    const rows = await sql`
+      SELECT owner_clerk_id, token_id, token_name, operation, target_summary, computer, result, error_code
+      FROM external_action_log ORDER BY id
+    `.execute(db.executor);
+    const base = { owner_clerk_id: "user_alice", token_id: reader.token.id, token_name: "agent", computer: "platform" };
+    expect(rows.rows).toEqual([
+      { ...base, operation: "computers.get", target_summary: "computer=primary", result: "ok", error_code: null },
+      { ...base, operation: "tokens.list", target_summary: "", result: "denied", error_code: "denied" },
+      { ...base, operation: "computers.list", target_summary: "", result: "error", error_code: "invalid_request" },
+    ]);
   });
 
   // Codex P1: a token limited to one computer could list and look up all of its owner's computers.

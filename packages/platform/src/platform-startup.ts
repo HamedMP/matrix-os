@@ -1,3 +1,4 @@
+import { startPlatformExternalActionSweep } from './public-api/external-action-log.js';
 import { registerMcpServerOperations, type McpBrokerServer } from './public-api/mcp-servers.js';
 import { createGoogleQualifiedPlatformRuntime } from './google-qualified-startup.js';
 import { loadNativeMobileTarget, type NativeMobileTarget } from '@matrix-os/contracts';
@@ -1338,6 +1339,8 @@ async function startPlatformServerWithCleanup(
     await customMcpShutdown?.();
   });
 
+  const stopExternalActionSweep = backgroundWorkersEnabled ? startPlatformExternalActionSweep(db) : undefined;
+  if (stopExternalActionSweep) registerCustomMcpStartupCleanup(stopExternalActionSweep);
   const stopGooglePurchaseWorker = startGooglePurchaseWorker(db, appEnv, backgroundWorkersEnabled);
   registerCustomMcpStartupCleanup(stopGooglePurchaseWorker);
   const whatsappRuntime = createConfiguredWhatsAppRuntime({ db, env: appEnv, clerkAuth });
@@ -1502,6 +1505,7 @@ async function startPlatformServerWithCleanup(
         await metalShutdown;
         await Promise.allSettled([
           stopGooglePurchaseWorker(),
+          stopExternalActionSweep?.(),
           freeOwnerBilling.stop(),
           collaboration?.shutdown(),
           slack.close(),
