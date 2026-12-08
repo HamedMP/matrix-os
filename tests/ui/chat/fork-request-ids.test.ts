@@ -43,9 +43,17 @@ it("keeps the request id after a failure so the retry replays the same fork", as
 // Runs last: it fills the module's bounded id table.
 it("never evicts an unresolved fork id; a new chat's fork is refused at capacity instead", async () => {
   const first = wholeChatForkRequestId("chat_cap_unresolved");
+  let filled = 0;
   for (let i = 0; i < 60; i++) {
-    try { wholeChatForkRequestId(`chat_cap_other_${i}`); } catch { break; }
+    try {
+      wholeChatForkRequestId(`chat_cap_other_${i}`);
+      filled += 1;
+    } catch (error: unknown) {
+      expect((error as Error).name).toBe("ForkBusy");
+      break;
+    }
   }
+  expect(filled).toBeLessThan(60);
   expect(wholeChatForkRequestId("chat_cap_unresolved")).toBe(first);
   expect(() => wholeChatForkRequestId("chat_cap_brand_new")).toThrow("ForkBusy");
   await expect(forkWholeChatOnce("chat_cap_brand_new", async () => "never")).rejects.toThrow("ForkBusy");
