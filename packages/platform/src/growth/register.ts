@@ -1,5 +1,6 @@
 import type { Context, Hono } from 'hono';
 import type { MatrixTelemetryEvent } from '@matrix-os/observability/events';
+import { loadPilotCohortPolicy } from '@matrix-os/contracts';
 import type { PlatformDB } from '../db.js';
 import { PLATFORM_FEATURE_FLAGS, type ServerFeatureFlags } from '../feature-flags/server-flags.js';
 import { createClerkVerifiedEmailReader } from './clerk-email.js';
@@ -12,6 +13,7 @@ import { createCampaignOperatorRoutes } from './campaign-operator-routes.js';
 import { seedFigmaFreeAiPolicy } from './campaign-seed.js';
 import { setFreeAiPolicyGate } from './free-ai-policy.js';
 import { createMilestoneRuntimeRoutes } from './milestone-runtime-routes.js';
+import { createGmailGrantRoutes } from './gmail-grant-routes.js';
 import { pruneMilestoneReceipts } from './milestone-repository.js';
 import { createRuntimeStateRoutes } from './runtime-state-routes.js';
 import { createCreditStateRoutes } from './credit-state.js';
@@ -67,6 +69,7 @@ export function registerGrowthRoutes(app: Hono<any>, deps: RegisterGrowthDeps): 
   }));
   if (deps.env.PLATFORM_SECRET) {
     const grant = deps.fundedRepository?.grantCreditInTransaction;
+    app.route('/', createGmailGrantRoutes({ db: deps.db, platformSecret: deps.env.PLATFORM_SECRET, gates, pilot: loadPilotCohortPolicy(deps.env) }));
     app.route('/', createMilestoneRuntimeRoutes({
       db: deps.db, platformSecret: deps.env.PLATFORM_SECRET, gates,
       ...(deps.capture ? { capture: (event, distinctId, properties) => deps.capture!(event, properties, { distinctId }) } : {}),

@@ -945,6 +945,7 @@ export interface PlatformDatabase {
   growth_waitlist_entries: import('./database/migrations/growth.js').GrowthWaitlistEntriesTable;
   growth_waitlist_holds: import('./database/migrations/growth.js').GrowthWaitlistHoldsTable;
   growth_outbox: import('./database/migrations/growth.js').GrowthOutboxTable;
+  growth_gmail_grants: import('./database/migrations/growth.js').GrowthGmailGrantsTable;
   ai_funded_promotion_campaigns: import('./database/migrations/growth.js').AiFundedPromotionCampaignsTable;
   ai_funded_promotion_claims: import('./database/migrations/growth.js').AiFundedPromotionClaimsTable;
   growth_free_ai_policy: import('./database/migrations/growth.js').GrowthFreeAiPolicyTable;
