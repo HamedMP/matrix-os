@@ -115,6 +115,21 @@ describe("useNativeStudioPresentation", () => {
     });
   });
 
+  // WS-15's applied palette is the source once Appearance hydrates; it also updates on a same-mode
+  // theme or accent change, which the root's data-theme alone would miss.
+  it("sends WS-15's applied palette and re-sends on a same-mode palette change", async () => {
+    const applied = (bg: string) => ({ mode: "dark" as const, variables: { "--matrix-bg": bg, "--matrix-fg": "#f0f0f0", "--matrix-color-scheme": "dark" } });
+    useAppearance.setState({ appliedTheme: applied("#202020") });
+    try {
+      render(<Probe embedId="embed-1" />);
+      expect(lastPresentation().presentation.variables).toMatchObject({ "--matrix-bg": "#202020", "--matrix-fg": "#f0f0f0" });
+      await act(async () => { useAppearance.setState({ appliedTheme: applied("#303030") }); });
+      expect(lastPresentation().presentation.variables).toMatchObject({ "--matrix-bg": "#303030", "--matrix-color-scheme": "dark" });
+    } finally {
+      useAppearance.setState({ appliedTheme: null });
+    }
+  });
+
   it("sends nothing while disabled or before the embed opens", () => {
     render(<><Probe embedId="embed-1" enabled={false} /><Probe embedId={null} /></>);
     expect(presentationCalls()).toHaveLength(0);

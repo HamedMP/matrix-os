@@ -5,6 +5,7 @@
 import { useEffect, type RefObject } from "react";
 import { invoke } from "../../lib/operator";
 import { useAppearance } from "../../stores/appearance";
+import type { AppliedAppearanceTheme } from "../../stores/appearance-app-theme";
 import {
   MAX_PRESENTATION_VARIABLES,
   isPresentationVariableName,
@@ -13,8 +14,8 @@ import {
   type StudioTheme,
 } from "../../../../shared/studio-presentation";
 
-// swarm-stub: appliedTheme from WS-15 (654a03199b). Until
-// `useAppearance((s) => s.appliedTheme)` lands, project the palette Appearance
+// WS-15's `useAppearance((s) => s.appliedTheme)` is the source of the app
+// palette. Before Appearance hydrates (appliedTheme null), project the palette
 // painted on the root (chromeToSemanticVars names) onto the same --matrix-*
 // keys the Web AppViewer sends (shell/src/lib/os-bridge.ts getThemeVariables).
 const DESKTOP_TO_APP_THEME: ReadonlyArray<readonly [string, string]> = [
@@ -84,13 +85,18 @@ export function readNativeStudioPresentation(
   root: HTMLElement,
   resolvedMode: StudioTheme,
   style: CSSStyleDeclaration = getComputedStyle(root),
+  applied: AppliedAppearanceTheme | null = null,
 ): StudioPresentation {
   const inStudio = root.hasAttribute("data-studio-active");
   const studioTheme = themeAttribute(root, "data-studio-theme") ?? resolvedMode;
   const variables: Record<string, string> = {};
-  project(variables, style, DESKTOP_TO_APP_THEME);
+  if (applied) {
+    for (const [name, value] of Object.entries(applied.variables)) if (isSafePresentationValue(value)) variables[name] = value;
+  } else {
+    project(variables, style, DESKTOP_TO_APP_THEME);
+  }
   if (inStudio) project(variables, style, STUDIO_TO_APP_THEME);
-  variables["--matrix-color-scheme"] = inStudio ? studioTheme : themeAttribute(root, "data-theme") ?? resolvedMode;
+  variables["--matrix-color-scheme"] = inStudio ? studioTheme : applied?.mode ?? themeAttribute(root, "data-theme") ?? resolvedMode;
   const bounded = Object.entries(variables)
     .filter(([name]) => isPresentationVariableName(name))
     .slice(0, MAX_PRESENTATION_VARIABLES);
@@ -107,6 +113,7 @@ export function useNativeStudioPresentation(
   enabled: boolean,
 ): void {
   const resolvedMode = useAppearance((state) => state.resolvedMode);
+  const applied = useAppearance((state) => state.appliedTheme);
   useEffect(() => {
     if (!enabled || typeof document === "undefined") return;
     const root = document.documentElement;
@@ -114,7 +121,7 @@ export function useNativeStudioPresentation(
     const send = () => {
       const embedId = embedIdRef.current;
       if (!embedId) return;
-      const presentation = readNativeStudioPresentation(root, resolvedMode);
+      const presentation = readNativeStudioPresentation(root, resolvedMode, getComputedStyle(root), applied);
       const key = `${embedId}\n${JSON.stringify(presentation)}`;
       if (key === lastSent) return;
       lastSent = key;
@@ -127,5 +134,5 @@ export function useNativeStudioPresentation(
     const observer = new MutationObserver(send);
     observer.observe(root, { attributes: true, attributeFilter: OBSERVED_ROOT_ATTRIBUTES });
     return () => observer.disconnect();
-  }, [embedIdRef, enabled, openedRevision, resolvedMode]);
+  }, [applied, embedIdRef, enabled, openedRevision, resolvedMode]);
 }
