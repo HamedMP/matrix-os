@@ -111,7 +111,10 @@ export const viewsCommand = defineCommand({
             return;
           }
           for (const view of list.items) {
-            const flags = [view.isDefault ? "default" : null, view.enabled ? null : "disabled", view.state !== "ready" && view.enabled ? view.state : null].filter(Boolean).join(", ");
+            // Codex P3: a killed or crashed view says so (killed views are also disabled), with the reason.
+            const state = view.state === "killed" ? `killed${view.killReason ? `: ${view.killReason}` : ""}`
+              : view.state === "crashed" ? "crashed" : !view.enabled ? "disabled" : view.state !== "ready" ? view.state : null;
+            const flags = [view.isDefault ? "default" : null, state].filter(Boolean).join(", ");
             console.log(`${view.id.padEnd(32)} ${view.tier.padEnd(12)} ${view.title}${flags ? `  (${flags})` : ""}`);
           }
           for (const excluded of list.excluded) console.log(`${excluded.app.padEnd(32)} excluded: ${excluded.reason}`);

@@ -134,9 +134,28 @@ export function InstalledViews({ views, loading, error, onToggle, onRetry, onUni
           </div>
         );
       })}
-      {!views.items.some((view) => view.tier === "sandboxed") ? (
+      {!views.items.some((view) => view.tier === "sandboxed") && views.excluded.length === 0 ? (
         <div className="px-4 py-3 text-[12px]" style={{ borderTop: `1px solid ${LINE}`, color: SECONDARY }}>No installed views from other publishers yet</div>
       ) : null}
+      <ExcludedViews excluded={views.excluded} />
     </div>
+  );
+}
+
+const EXCLUSION_COPY: Record<ViewList["excluded"][number]["reason"], string> = {
+  invalid_contribution: "its view description isn't valid",
+  duplicate_id: "another view already uses its id",
+  too_many: "it adds more views than an app may",
+};
+
+/** Codex P2: an app whose view was refused shows why, instead of the list just looking empty. */
+function ExcludedViews({ excluded }: { excluded: ViewList["excluded"] }) {
+  if (excluded.length === 0) return null;
+  return (
+    <ul aria-label="Views not shown" className="px-4 py-3 text-[12px]" style={{ borderTop: `1px solid ${LINE}`, color: SECONDARY }}>
+      {excluded.slice(0, 20).map((entry, index) => (
+        <li key={`${entry.app}:${entry.reason}:${index}`}>{entry.app}: not shown, because {EXCLUSION_COPY[entry.reason]}.</li>
+      ))}
+    </ul>
   );
 }
