@@ -25,14 +25,20 @@ const post = (app: Hono, body: unknown) => app.request(`/api/chats/${chatId}/rew
 
 // Fault (Codex P1-6): rewinding during a run can only fail, or a confirmed rewind hides messages under a live run,
 // or a replayed rewind stops a newer run.
-it.each(["confirmed", "metadata-only", "replaced", "intervening completion"] as const)(
+it.each(["confirmed", "metadata-only", "replaced", "intervening completion", "queued turn"] as const)(
   "binds Stop and rewind to the original run and revision (%s)", async (scenario) => {
   let starts = 0;
+  let queuedPrompt: string | undefined;
   let afterCancel: (() => Promise<void>) | undefined;
-  // The first reply completes; every later one stays running until its run is cancelled.
+  // The second reply stays running until cancelled. The queued follow-up can complete on its own.
   const provider = adapter(async function* (input) {
     starts += 1;
     yield { type: "assistant.delta", delta: `reply ${starts}` };
+    if (scenario === "queued turn" && starts === 3) {
+      queuedPrompt = input.prompt;
+      yield { type: "run.completed", outcome: "completed" };
+      return;
+    }
     if (starts === 1) { yield { type: "run.completed", outcome: "completed" }; return; }
     await new Promise<void>((resolve) => {
       if (input.signal.aborted) resolve();
@@ -44,6 +50,7 @@ it.each(["confirmed", "metadata-only", "replaced", "intervening completion"] as 
     orchestrator: (chats) => {
       orchestrator = new CanonicalChatOrchestrator({ repository: chats, catalog: { getCatalog: async () => catalog() }, adapters: new CanonicalChatProviderRegistry([provider]) });
       return {
+        holdQueuedDispatch: (owner, chat) => orchestrator!.holdQueuedDispatch(owner, chat),
         async cancelRun(owner, chat, run) {
           const result = await orchestrator!.cancelRun(owner, chat, run);
           await afterCancel?.();
@@ -67,6 +74,14 @@ it.each(["confirmed", "metadata-only", "replaced", "intervening completion"] as 
   const second = await send("req_turn_two", "second question");
   await vi.waitFor(async () => { expect(await runStatus(second.run.id)).toBe("running"); expect(await messages()).toHaveLength(4); });
   const target = (await messages())[1]!.id;
+  if (scenario === "queued turn") {
+    await orchestrator!.enqueueQueuedTurn(principal, owner, chatId, {
+      clientRequestId: "req_turn_queued", baseRevision: (await record()).chat.revision,
+      parts: [{ type: "text", text: "queued question" }], selection, interactionMode: "default", permissionMode: "supervised",
+    });
+    // Let cancellation cleanup try to dispatch the queue before the request can apply the rewind.
+    afterCancel = () => orchestrator!.drain();
+  }
   const staleRevision = (await record()).chat.revision;
 
   const busy = await post(app.app, { clientRequestId: "req_rw_plain", baseRevision: staleRevision, throughMessageId: target });
@@ -113,6 +128,17 @@ it.each(["confirmed", "metadata-only", "replaced", "intervening completion"] as 
   const applied = CanonicalRewindChatResponseSchema.parse(await confirmed.json());
   expect(applied.rewind).toMatchObject({ throughMessageId: target, hiddenMessages: 2, status: "applied" });
   expect(await runStatus(second.run.id)).toBe("aborted");
+  if (scenario === "queued turn") {
+    await vi.waitFor(async () => {
+      expect(queuedPrompt).toContain("first question");
+      expect(queuedPrompt).toContain("Current user request:\nqueued question");
+      expect(queuedPrompt).not.toContain("second question");
+      expect(await app.chats.listQueuedTurns(owner, chatId)).toEqual([]);
+      expect((await record()).activeRun ?? null).toBeNull();
+    });
+    expect((await messages()).map((message) => message.rewound_by)).toEqual([null, null, applied.rewind.id, applied.rewind.id, null, null]);
+    return;
+  }
   expect((await messages()).map((message) => message.rewound_by)).toEqual([null, null, applied.rewind.id, applied.rewind.id]);
 
   const third = await send("req_turn_three", "third question");
@@ -138,12 +164,15 @@ async function seededRunningChat() {
   return { app, ids, revision: (await sql<{ revision: string }>`SELECT revision::text AS revision FROM chats WHERE id=${chatId}`.execute(app.fixture.db)).rows[0]!.revision };
 }
 
+// Route fixtures below exercise cancellation failures without a queue dispatcher.
+const holdQueuedDispatch = () => () => undefined;
+
 // Fault: a cancel that hangs holds the request open, or the rewind hides messages while the run is still going.
 it("answers 409 and hides nothing when the run does not stop in time", async () => {
   const { app, ids, revision } = await seededRunningChat();
   const cancelRun = vi.fn(() => new Promise<never>(() => {}));
   const routes = new Hono().route("/", createChatBranchingRoutes({
-    fork: null, rewind: new ChatRewindRepository(app.chats), cancelRun, cancelTimeoutMs: 40,
+    fork: null, rewind: new ChatRewindRepository(app.chats), execution: { cancelRun, holdQueuedDispatch }, cancelTimeoutMs: 40,
     getPrincipal: () => principal, env: WS5_TEST_ENV,
   }));
   const response = await post(routes, { clientRequestId: "req_rw_stuck", baseRevision: Number(revision), throughMessageId: ids[1], cancelRunId: "run_stuck_x" });
@@ -162,7 +191,7 @@ it("answers 503 without a run canceller and never cancels for another owner", as
   expect((await post(app.app, body)).status).toBe(503);
   const cancelRun = vi.fn(async () => undefined);
   const routes = new Hono().route("/", createChatBranchingRoutes({
-    fork: null, rewind: new ChatRewindRepository(app.chats), cancelRun,
+    fork: null, rewind: new ChatRewindRepository(app.chats), execution: { cancelRun, holdQueuedDispatch },
     getPrincipal: () => ({ userId: "user_intruder", source: "jwt" as const }), env: WS5_TEST_ENV,
   }));
   expect((await post(routes, body)).status).toBe(404);
@@ -174,9 +203,12 @@ it("leaves the transcript untouched when cancellation fails after the run become
   const { app, ids, revision } = await seededRunningChat();
   const routes = new Hono().route("/", createChatBranchingRoutes({
     fork: null, rewind: new ChatRewindRepository(app.chats),
-    cancelRun: async () => {
-      await sql`UPDATE chat_runs SET status='completed' WHERE id='run_stuck_x'`.execute(app.fixture.db);
-      throw new Error("cancel failed");
+    execution: {
+      holdQueuedDispatch,
+      cancelRun: async () => {
+        await sql`UPDATE chat_runs SET status='completed' WHERE id='run_stuck_x'`.execute(app.fixture.db);
+        throw new Error("cancel failed");
+      },
     },
     getPrincipal: () => principal, env: WS5_TEST_ENV,
   }));
