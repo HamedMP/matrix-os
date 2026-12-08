@@ -38,13 +38,20 @@ export function ViewsPluginsSection() {
   }, [load]);
 
   const onPreview = useCallback((git: string) => getShellMatrixClient().views.install.preview({ source: { git } }).catch(fail), []);
+  const onUninstall = useCallback((view: string) => {
+    const client = getShellMatrixClient();
+    return client.views.uninstall({ view }).then(
+      (result) => { void load(); return { undo: () => client.views.restore({ token: result.undo.token }).then(() => load(), fail) }; },
+      fail,
+    );
+  }, [load]);
   const onInstall = useCallback((previewId: string, scopes: string[]) => getShellMatrixClient().views.install.commit({ previewId, scopes }).catch(fail), []);
 
   return (
     <div className="mx-auto flex max-w-2xl flex-col gap-4 p-6">
       <p className="text-[13px] text-muted-foreground">Views, skins and themes built on the public Matrix API.</p>
       <h2 className="text-[15px] font-semibold">Installed views</h2>
-      <InstalledViews views={views} loading={loading} error={error} onToggle={onToggle} onRetry={() => void load()} />
+      <InstalledViews views={views} loading={loading} error={error} onToggle={onToggle} onRetry={() => void load()} onUninstall={onUninstall} />
       <h2 className="text-[15px] font-semibold">Install from Git URL</h2>
       <InstallViewFromGit onPreview={onPreview} onInstall={onInstall} onInstalled={() => { void load(); }} />
     </div>
