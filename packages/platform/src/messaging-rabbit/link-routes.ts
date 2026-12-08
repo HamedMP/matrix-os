@@ -17,6 +17,8 @@ export interface RabbitLinkRouteOptions {
     businessNumber: string | null;
   };
   now?: () => Date;
+  /** Account deletion admission: true while the owner's deletion blocks new work. */
+  isDeletionPending?(owner: string): Promise<boolean>;
 }
 
 function fail(c: Context, error: MessagingErrorCode, status: 401 | 403 | 409 | 413 | 422 | 429 | 503) {
@@ -39,7 +41,10 @@ export function createRabbitLinkRoutes(options: RabbitLinkRouteOptions): Hono<{ 
     if (c.req.method !== "GET" && c.req.header("origin") !== options.publicOrigin) return fail(c, "forbidden", 403);
     const owner = await options.resolveOwner(c);
     if (!owner) return fail(c, "forbidden", 401);
-    if (!await options.gate.isEnabled("messaging_whatsapp_rabbit", owner)) return fail(c, "unavailable", 503);
+    // The kill switch is evaluated for the same subject as the worker, so Settings and delivery agree.
+    if (!await options.gate.isEnabled("messaging_whatsapp_rabbit", "platform:whatsapp")) return fail(c, "unavailable", 503);
+    // Writes are refused while the account is being deleted (same rule as /api/whatsapp/*).
+    if (c.req.method !== "GET" && options.isDeletionPending && await options.isDeletionPending(owner)) return fail(c, "conflict", 409);
     if (!options.whatsapp) return fail(c, "misconfigured", 503);
     c.set("rabbitOwner", owner);
     await next();
