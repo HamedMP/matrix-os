@@ -43,7 +43,7 @@
 .her-body { flex: 1; min-height: 0; overflow: auto; display: flex; justify-content: center; padding: 48px 24px; }
 .her-stage { width: 100%; max-width: 640px; display: flex; flex-direction: column; align-items: center; gap: 16px; text-align: center; }
 .her-stage--wide { max-width: 960px; }
-.her-avatar { width: 120px; height: 120px; border-radius: 50%; display: grid; place-items: center; background: var(--her-surface); color: var(--her-ok); }
+.her-avatar { width: 120px; height: 120px; border-radius: 50%; display: grid; place-items: center; background: var(--her-surface); color: var(--her-ok-text); }
 .her-title { font-size: 24px; font-weight: 600; margin: 8px 0 0; }
 .her-subtitle { color: var(--her-muted); margin: 0; max-width: 460px; line-height: 1.5; }
 .her-error { color: var(--her-danger); margin: 0; }
