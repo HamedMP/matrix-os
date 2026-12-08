@@ -289,7 +289,7 @@ Decisions made while the swarm runs. Each names the request, the contract, and w
   - `agent.toggle` is ⌘J / Ctrl+J, and opens the overlay everywhere.
   - `chat.new-thread` moves to ⌘⇧J.
   - `agent.side-panel` is ⌘⌥J / Ctrl+Alt+J, not ⌘⇧K, which is "Ask about this" on Web.
-  - `voice.talk` is ⌘⇧Space with `keyUp: true`. `voice.dictate` is ⌘E on Mac and Ctrl+Alt+E elsewhere, with `keyUp: true`. Both are in the group `voice`.
+  - `voice.talk` is ⌘⇧Space with `keyUp: true`. `voice.dictate` ships unbound until dictation-anywhere exists (it swallowed ⌘E from apps; #4083 e91f7be904). Both are in the group `voice`.
   - Brain quick capture is ⌘⇧C.
   - Action definitions get `keyUp?: true`, and `desktop/src/main/shortcuts/input-matcher.ts` passes key-up only for those actions.
 
