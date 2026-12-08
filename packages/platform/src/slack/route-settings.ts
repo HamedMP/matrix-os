@@ -1,4 +1,4 @@
-import { sql, type Kysely } from "kysely";
+import { sql, type Kysely, type Transaction } from "kysely";
 import { DEFAULT_SLACK_ROUTE_SWITCHES, type SlackRoute, type SlackRouteSettingsUpdate } from "@matrix-os/contracts";
 
 /** Spec 2795 tables (migrations/messaging-v2.ts) plus the Slack tables this module reads. */
@@ -54,6 +54,11 @@ export class SlackRouteSettingsRepository {
   }
 
   /** True once per key per 24 h: the caller may send its fixed notice now. */
+  /** Undo a claim whose send Slack refused or never confirmed, so the next message can try again. */
+  async releaseNotice(appId: string, teamId: string, key: string): Promise<void> {
+    await this.db.deleteFrom("slack_route_notices").where("app_id", "=", appId).where("team_id", "=", teamId).where("notice_key", "=", key.slice(0, 200)).execute();
+  }
+
   async claimNotice(appId: string, teamId: string, key: string): Promise<boolean> {
     const now = this.now();
     const claimed = await this.db.insertInto("slack_route_notices").values({ app_id: appId, team_id: teamId, notice_key: key.slice(0, 200), sent_at: now })
@@ -83,12 +88,15 @@ export class SlackRouteSettingsRepository {
   }
 
   /** Uninstall or account deletion: drop settings, notices and held messages for the workspace. */
-  async purgeWorkspace(appId: string, teamId: string): Promise<void> {
-    await this.db.transaction().execute(async (trx) => {
+  /** Pass `inTransaction` to purge inside the revocation's own transaction (one atomic removal). */
+  async purgeWorkspace(appId: string, teamId: string, inTransaction?: Transaction<SlackMessagingV2Database>): Promise<void> {
+    const purge = async (trx: Transaction<SlackMessagingV2Database>) => {
       await trx.deleteFrom("slack_pending_replays").where("app_id", "=", appId).where("team_id", "=", teamId).execute();
       await trx.deleteFrom("slack_route_notices").where("app_id", "=", appId).where("team_id", "=", teamId).execute();
       await trx.deleteFrom("slack_route_settings").where("app_id", "=", appId).where("team_id", "=", teamId).execute();
-    });
+    };
+    if (inTransaction) await purge(inTransaction);
+    else await this.db.transaction().execute(purge);
   }
 
   async sweepNotices(): Promise<void> {

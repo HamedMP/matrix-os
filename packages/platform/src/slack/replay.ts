@@ -40,7 +40,7 @@ function open(key: MessagingPayloadKey, sealed: string, aad: string): string {
   return Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString("utf8");
 }
 
-export type HoldOutcome = "held" | "duplicate" | "full";
+export type HoldOutcome = "held" | "duplicate" | "full" | "expired";
 
 export class SlackReplayStore {
   private readonly now: () => Date;
@@ -51,6 +51,9 @@ export class SlackReplayStore {
 
   async hold(event: SlackInboundEvent, reason: "unlinked" | "at_cap" = "unlinked"): Promise<HoldOutcome> {
     const now = this.now();
+    // A message put back after a failed replay keeps its original 24 h expiry; past it, it is dropped.
+    const until = this.heldUntil.get(event);
+    if (until && until <= now) return "expired";
     const key = this.keys[0]!;
     return this.db.transaction().execute(async (trx) => {
       // Caps are enforced in the insert's transaction, serialized per workspace (the workspace cap spans users).
@@ -63,13 +66,16 @@ export class SlackReplayStore {
       const inserted = await trx.insertInto("slack_pending_replays").values({ event_id: event.eventId, app_id: event.appId, team_id: event.teamId,
         slack_user_id: event.userId, channel_id: event.channelId, ts: event.ts, thread_ts: event.threadTs ?? null, kind: event.kind,
         text_cipher: seal(key, event.text, `${event.appId}:${event.teamId}:${event.eventId}`), key_id: key.id, reason,
-        expires_at: new Date(now.getTime() + SLACK_REPLAY_TTL_MS), created_at: now })
+        expires_at: until ?? new Date(now.getTime() + SLACK_REPLAY_TTL_MS), created_at: now })
         .onConflict((oc) => oc.column("event_id").doNothing()).returning("event_id").executeTakeFirst();
       return inserted ? "held" : "duplicate";
     });
   }
 
   /** Remove and return this user's live held messages, oldest first. Each is returned to exactly one caller. */
+  /** Expiry of each message handed out by take(); weakly held, so it never outlives the message object. */
+  private readonly heldUntil = new WeakMap<SlackInboundEvent, Date>();
+
   async take(appId: string, teamId: string, slackUserId: string): Promise<SlackInboundEvent[]> {
     const rows = await this.db.deleteFrom("slack_pending_replays").where("app_id", "=", appId).where("team_id", "=", teamId)
       .where("slack_user_id", "=", slackUserId).where("expires_at", ">", this.now()).returningAll().execute();
@@ -78,8 +84,10 @@ export class SlackReplayStore {
       const key = this.keys.find((candidate) => candidate.id === row.key_id);
       if (!key) { console.warn("[slack] held message key unavailable"); continue; }
       try {
-        events.push({ eventId: row.event_id, appId: row.app_id, teamId: row.team_id, userId: row.slack_user_id, channelId: row.channel_id, ts: row.ts,
-          ...(row.thread_ts ? { threadTs: row.thread_ts } : {}), kind: row.kind, text: open(key, row.text_cipher, `${row.app_id}:${row.team_id}:${row.event_id}`) });
+        const event: SlackInboundEvent = { eventId: row.event_id, appId: row.app_id, teamId: row.team_id, userId: row.slack_user_id, channelId: row.channel_id, ts: row.ts,
+          ...(row.thread_ts ? { threadTs: row.thread_ts } : {}), kind: row.kind, text: open(key, row.text_cipher, `${row.app_id}:${row.team_id}:${row.event_id}`) };
+        this.heldUntil.set(event, new Date(row.expires_at));
+        events.push(event);
       } catch (error: unknown) {
         console.warn("[slack] held message unreadable", error instanceof Error ? error.name : "UnknownError");
       }

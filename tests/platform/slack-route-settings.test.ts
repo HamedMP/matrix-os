@@ -182,6 +182,31 @@ describe("Connect DM and replay for unlinked people (R-S2)", () => {
     await scoped.shutdownSlack();
   });
 
+  it("retries the connect DM when Slack refused the first send, instead of going silent for a day (Greptile #4144)", async () => {
+    await routeSettings.update("A123", "T123", { ...routesOn(), baseRevision: 0 }, "user_admin");
+    api.postMessage.mockRejectedValueOnce(new Error("rate limited"));
+    await event(dm("first"), "Ev1");
+    await event(dm("second"), "Ev2");
+    const connects = api.postMessage.mock.calls.filter((call) => String(call[0].text).includes("/slack/link"));
+    expect(connects).toHaveLength(2);
+  });
+
+  it("keeps a put-back message's original expiry and drops it after 24 hours (Greptile #4144)", async () => {
+    await routeSettings.update("A123", "T123", { ...routesOn(), baseRevision: 0 }, "user_admin");
+    await event(dm("question"), "Ev1");
+    await link();
+    dispatch.mockRejectedValue(new Error("owner offline"));
+    await app.replayPending();
+    await vi.waitFor(() => expect(dispatch).toHaveBeenCalledTimes(1));
+    const rows = () => (db as unknown as Kysely<SlackMessagingV2Database>).selectFrom("slack_pending_replays").select("expires_at").execute();
+    await vi.waitFor(async () => expect(await rows()).toHaveLength(1));
+    expect(new Date((await rows())[0]!.expires_at).getTime()).toBe(clock.getTime() + 24 * 3_600_000);
+    clock = new Date(clock.getTime() + 23 * 3_600_000);
+    await app.replayPending();
+    await vi.waitFor(() => expect(dispatch).toHaveBeenCalledTimes(2));
+    await vi.waitFor(async () => expect(new Date((await rows())[0]!.expires_at).getTime()).toBe(clock.getTime() + 3_600_000));
+  });
+
   it("puts a message back when its replay fails, and the periodic pass replays it", async () => {
     await routeSettings.update("A123", "T123", { ...routesOn(), baseRevision: 0 }, "user_admin");
     await event(dm("question"), "Ev1");
