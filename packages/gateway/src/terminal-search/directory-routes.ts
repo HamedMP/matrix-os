@@ -20,6 +20,31 @@ export interface TerminalDirectoryRouteDeps {
   enabled?: () => boolean | Promise<boolean>;
   rateLimiter?: RateLimiter;
   now?: () => number;
+  /**
+   * Which `workspaceId:tabId` keys (at most 100 per call) are bound to a Chat. The
+   * WebSocket route refuses those without Chat context, so links to them cannot attach.
+   */
+  listChatBoundRefs?(principal: RequestPrincipal, refKeys: readonly string[]): Promise<readonly string[]>;
+}
+
+const CHAT_BOUND_LOOKUP_BATCH = 100;
+
+function refKey(entry: TerminalDirectoryEntry): string {
+  return `${entry.ref.workspaceId}:${entry.ref.tabId}`;
+}
+
+async function withoutChatBound(
+  entries: TerminalDirectoryEntry[],
+  principal: RequestPrincipal,
+  listChatBoundRefs: NonNullable<TerminalDirectoryRouteDeps["listChatBoundRefs"]>,
+): Promise<TerminalDirectoryEntry[]> {
+  const visible: TerminalDirectoryEntry[] = [];
+  for (let start = 0; start < entries.length; start += CHAT_BOUND_LOOKUP_BATCH) {
+    const chunk = entries.slice(start, start + CHAT_BOUND_LOOKUP_BATCH);
+    const bound = new Set((await listChatBoundRefs(principal, chunk.map(refKey))).slice(0, CHAT_BOUND_LOOKUP_BATCH));
+    visible.push(...chunk.filter((entry) => !bound.has(refKey(entry))));
+  }
+  return visible;
 }
 
 function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
@@ -54,6 +79,9 @@ export function createTerminalDirectoryRoutes(deps: TerminalDirectoryRouteDeps):
     let entries: TerminalDirectoryEntry[];
     try {
       entries = await withTimeout(deps.runtime.directory(), RUNTIME_TIMEOUT_MS);
+      if (deps.listChatBoundRefs) {
+        entries = await withTimeout(withoutChatBound(entries, principal, deps.listChatBoundRefs), RUNTIME_TIMEOUT_MS);
+      }
     } catch (error: unknown) {
       console.warn("[terminal-directory] runtime directory failed:", error instanceof Error ? error.name : "UnknownError");
       return c.json({ error: "runtime_unavailable" }, 503);

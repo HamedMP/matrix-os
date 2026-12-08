@@ -182,6 +182,12 @@ export function registerShellTerminalRoutes(options: ShellTerminalRouteOptions) 
     runtime: terminalWorkspaceRuntime,
     getPrincipal: (c) => requireRequestPrincipal(c),
     terminalOwnerIds: terminalRuntimeOwnerIds,
+    ...(chatRepository
+      ? {
+          listChatBoundRefs: (principal: RequestPrincipal, refKeys: readonly string[]) =>
+            chatRepository.listBoundTerminalSessionIds({ type: "personal", ownerId: principal.userId }, refKeys),
+        }
+      : {}),
   }));
   app.route("/api/terminal", createTerminalWorkspaceRoutes({
     runtime: terminalWorkspaceRuntime,
