@@ -55,7 +55,7 @@ describe("matrix mcp registry tools", () => {
   it("calls an operation on a computer through the SDK, end to end over MCP", async () => {
     const client = await connect(["system.read", "terminal.list"]);
     const listed = (await client.listTools()).tools.map((tool) => tool.name);
-    expect(listed).toEqual(expect.arrayContaining(["list_computers", "system_describe", "terminal_tabs_list"]));
+    expect(listed).toEqual(registryTools({ scopes: ["system.read", "terminal.list"] }).map((tool) => tool.name));
     const tool = (await client.listTools()).tools.find((t) => t.name === "terminal_tabs_list")!;
     expect(tool.title).toBe("matrix · terminal.tabs.list");
     const result = await client.callTool({ name: "terminal_tabs_list", arguments: { computer: "primary" } });
@@ -63,6 +63,13 @@ describe("matrix mcp registry tools", () => {
     expect(body).toMatchObject({ ok: true, computer: "primary", result: { workspaces: [{ tabs: [{ ref: { workspaceId: WS, tabId: TAB } }] }] } });
     const describe = JSON.parse(((await client.callTool({ name: "system_describe", arguments: {} })).content as { text: string }[])[0]!.text);
     expect(describe.result.version).toBe("4.2.0");
+  });
+
+  it("keeps all legacy tools when an owner session starts MCP", async () => {
+    const client = await connect(null);
+    const names = (await client.listTools()).tools.map((tool) => tool.name);
+    expect(names).toEqual(expect.arrayContaining([...LEGACY_TOOL_NAMES, "system_describe"]));
+    await client.close();
   });
 
   it("refuses bad input with a fixed message", async () => {
