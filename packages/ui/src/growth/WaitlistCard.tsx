@@ -5,6 +5,7 @@ import {
   WAITLIST_USE_CASES,
   WAITLIST_USE_CASE_LABELS,
   type FreeCapacity,
+  type HoldClaimResponse,
   type WaitlistEntry,
   type WaitlistUseCase,
 } from "@matrix-os/contracts/growth";
@@ -14,6 +15,7 @@ import { RecipeRabbit } from "../chat-agents/RecipeRabbit.js";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select.js";
 import { GrowthClientError, type GrowthClient } from "./growth-client.js";
 import { deriveWaitlistView, type WaitlistView } from "./waitlist-view.js";
+import { ClaimHoldCard } from "./ClaimHoldCard.js";
 
 /**
  * 81.1 "Free plan at capacity · join the waitlist" (Figma `3209:183576`, spec
@@ -30,6 +32,8 @@ export interface WaitlistCardProps {
   onUpgradeStarter?: () => void;
   /** Reports joins to the host (e.g. to refresh the journey). */
   onJoined?: (entry: WaitlistEntry) => void;
+  /** After an in-app claim (81.2): start the free provisioning (L4.3). */
+  onClaimed?: (result: HoldClaimResponse) => void;
 }
 
 const SKELETON_DELAY_MS = 150;
@@ -140,14 +144,29 @@ function useWaitlistState(client: GrowthClient, region: string | undefined, onJo
   }, [capacity, client, onJoined, pending]);
 
   return {
+    entry,
     view: deriveWaitlistView({ capacity, entry, errorCode: loadError }),
     joinError, pending, showSkeleton, join, reload: () => setReloadKey((key) => key + 1),
   };
 }
 
-export function WaitlistCard({ client, region, onStartOwnMachines, onUpgradeStarter, onJoined }: WaitlistCardProps) {
+export function WaitlistCard({ client, region, onStartOwnMachines, onUpgradeStarter, onJoined, onClaimed }: WaitlistCardProps) {
   const state = useWaitlistState(client, region, onJoined);
   const titleId = useId();
+  const hold = state.entry?.hold;
+  if (hold && state.entry) {
+    // An invited owner reaches 81.2 in-app even when no invite email was sent (Q14).
+    const { useCase } = state.entry;
+    return (
+      <ClaimHoldCard
+        client={client}
+        hold={hold}
+        claim={{ region: hold.region.id }}
+        onClaimed={(result) => onClaimed?.(result)}
+        onJoinAgain={() => { void state.join(useCase); }}
+      />
+    );
+  }
   if (state.view.kind === "open") return null;
   return (
     <section style={styles.card} aria-labelledby={titleId} data-testid="growth-waitlist-card">

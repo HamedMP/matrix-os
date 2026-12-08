@@ -6,7 +6,13 @@ import { createClerkVerifiedEmailReader } from './clerk-email.js';
 import { loadGrowthConfig } from './config.js';
 import { createGrowthGates } from './flags.js';
 import { ensureFreeRegion } from './regions-repository.js';
-import { createWaitlistRoutes } from './waitlist-routes.js';
+import { createWaitlistRoutes, type GrowthTelemetry } from './waitlist-routes.js';
+import { createClaimRoutes } from './claim-routes.js';
+import { releaseExpiredHolds } from './holds-repository.js';
+import { paceInvites } from './invite-pacer.js';
+import { sendDueInvites } from './outbox-sender.js';
+import type { GrowthMailer } from './growth-mailer.js';
+import { startGrowthWorkers, type GrowthWorker } from './workers.js';
 
 /**
  * WS-16 platform composition (spec 2793 §9): one call from `main.ts`. With the
@@ -42,10 +48,67 @@ export function registerGrowthRoutes(app: Hono<any>, deps: RegisterGrowthDeps): 
   };
   retryDefaultSeed();
   const maxProvisionAttempts = Number(deps.env.CUSTOMER_VPS_MAX_PROVISION_ATTEMPTS) || undefined;
+  const telemetry = telemetryFor(deps.capture);
   app.route('/', createWaitlistRoutes({
     db: deps.db, config, env: deps.env, retryDefaultSeed, gates, resolveUserId: deps.resolveUserId,
     ...(config.clerkSecretKey ? { emails: createClerkVerifiedEmailReader({ secretKey: config.clerkSecretKey }) } : {}),
-    ...(deps.capture ? { telemetry: { capture: (event, distinctId, properties) => deps.capture!(event, properties, { distinctId }) } } : {}),
+    ...(telemetry ? { telemetry } : {}),
     ...(maxProvisionAttempts ? { maxProvisionAttempts } : {}),
   }));
+  app.route('/', createClaimRoutes({
+    db: deps.db, gates, resolveUserId: deps.resolveUserId,
+    ...(telemetry ? { telemetry } : {}),
+    ...(deps.env.PLATFORM_SECRET ? { operatorSecret: deps.env.PLATFORM_SECRET } : {}),
+    ...(maxProvisionAttempts ? { maxProvisionAttempts } : {}),
+  }));
+}
+
+function telemetryFor(capture: RegisterGrowthDeps['capture']): GrowthTelemetry | undefined {
+  if (!capture) return undefined;
+  return { capture: (event, distinctId, properties) => capture(event, properties, { distinctId }) };
+}
+
+/**
+ * Background passes (spec 2793 §9): hold sweeper (60 s), invite pacer
+ * (5 min) and, once a mailer exists (Q14), the outbox sender (30 s). Only on
+ * worker-role platforms; one line in platform-startup registers the stop.
+ */
+export function registerGrowthWorkers(input: {
+  db: PlatformDB;
+  env: NodeJS.ProcessEnv;
+  flags?: ServerFeatureFlags;
+  enabled: boolean;
+  registerCleanup: (cleanup: () => Promise<void>) => void;
+  capture?: RegisterGrowthDeps['capture'];
+  mailer?: GrowthMailer;
+}): void {
+  const gates = createGrowthGates({ env: input.env, ...(input.flags ? { flags: input.flags } : {}) });
+  if (!input.enabled || !gates.umbrellaOn) return;
+  const loaded = loadGrowthConfig(input.env);
+  if (!loaded.ok) return;
+  const maxProvisionAttempts = Number(input.env.CUSTOMER_VPS_MAX_PROVISION_ATTEMPTS) || undefined;
+  const telemetry = telemetryFor(input.capture);
+  const gated = (run: GrowthWorker['run']): GrowthWorker['run'] => async (db, at) => {
+    if (await gates.enabled('waitlist', 'matrix-platform')) await run(db, at);
+  };
+  const workers: GrowthWorker[] = [
+    { name: 'hold-sweeper', intervalMs: 60_000, run: gated(async (db, at) => {
+      for (const hold of await releaseExpiredHolds(db, { at })) {
+        telemetry?.capture('matrix_waitlist_hold_expired', hold.clerkUserId, { region: hold.regionId });
+      }
+    }) },
+    { name: 'invite-pacer', intervalMs: 5 * 60_000, run: gated(async (db, at) => {
+      await paceInvites(db, { at, ...(maxProvisionAttempts ? { maxProvisionAttempts } : {}) });
+    }) },
+  ];
+  const appOrigin = input.env.MATRIX_APP_ORIGIN ?? 'https://app.matrix-os.com';
+  if (input.mailer && loaded.config.clerkSecretKey) {
+    const emails = createClerkVerifiedEmailReader({ secretKey: loaded.config.clerkSecretKey });
+    const mailer = input.mailer;
+    workers.push({ name: 'outbox-sender', intervalMs: 30_000, singleFlight: false, run: gated(async (db, at) => {
+      await sendDueInvites({ db, mailer, emails, now: () => at, claimUrl: (token) => `${appOrigin}/claim/${token}` });
+    }) });
+  }
+  const running = startGrowthWorkers({ db: input.db, workers });
+  input.registerCleanup(() => running.stop());
 }

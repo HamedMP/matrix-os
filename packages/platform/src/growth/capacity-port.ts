@@ -11,7 +11,8 @@ import { toRegion, type FreeRegion } from './regions-repository.js';
  * and the global ceiling are checked by the same serialized step.
  *
  * Only EU metal exists today (Q6), so every admitted free owner counts against
- * the default region. Holds (A2) will count against the cap too.
+ * the default region. Unclaimed holds count against the cap too, except the
+ * admitting owner's own hold, so a claim can never be refused as busy.
  */
 export interface FreeCapacityPort {
   /** Inside the admission transaction, after the capacity lock: 'busy' refuses the owner. */
@@ -32,25 +33,55 @@ export interface RegionOccupancy {
   state: FreeRegionState;
 }
 
+/** A claim already in flight when the hold expires still wins within this grace. */
+export const HOLD_CLAIM_GRACE_MS = 2 * 60_000;
+/** A claimed hold keeps its place until the owner is admitted, at most this long. */
+export const CLAIMED_HOLD_RESERVE_MS = 30 * 60_000;
+
+/**
+ * Holds that still take a place in the region: unclaimed and not past the
+ * claim grace, or claimed recently by an owner who is not admitted yet.
+ * `excludeOwner` leaves out the caller's own hold during their admission.
+ */
+export async function countActiveHolds(
+  db: PlatformDB,
+  input: { regionId: string; at: Date; excludeOwner?: string },
+): Promise<number> {
+  const graceCutoff = new Date(input.at.getTime() - HOLD_CLAIM_GRACE_MS).toISOString();
+  const claimedCutoff = new Date(input.at.getTime() - CLAIMED_HOLD_RESERVE_MS).toISOString();
+  let query = db.executor.selectFrom('growth_waitlist_holds as h')
+    .select(sql<string>`count(*)`.as('count'))
+    .where('h.region_id', '=', input.regionId)
+    .where('h.released_at', 'is', null)
+    .where(sql<boolean>`(
+      (h.claimed_at IS NULL AND h.expires_at::timestamptz > ${graceCutoff}::timestamptz)
+      OR (h.claimed_at IS NOT NULL AND h.claimed_at::timestamptz > ${claimedCutoff}::timestamptz
+        AND NOT EXISTS (SELECT 1 FROM billing_entitlements e WHERE e.clerk_user_id = h.clerk_user_id AND e.source = 'free'))
+    )`);
+  if (input.excludeOwner) query = query.where('h.clerk_user_id', '<>', input.excludeOwner);
+  const row = await query.executeTakeFirstOrThrow();
+  return Number(row.count);
+}
+
+
 export async function readRegionOccupancy(
   db: PlatformDB,
-  input: { regionId: string; at: Date; maxProvisionAttempts?: number },
+  input: { regionId: string; at: Date; maxProvisionAttempts?: number; excludeOwner?: string },
 ): Promise<RegionOccupancy | null> {
-  const row = await db.executor.selectFrom('growth_free_regions').selectAll()
-    .select(countedFreeOwners(db, input.at, input.maxProvisionAttempts).select(sql<string>`count(*)`.as('n')).as('admitted'))
-    .where('region_id', '=', input.regionId).executeTakeFirst();
-  if (!row) return null;
-  const region = toRegion(row);
-  const admitted = Number(row.admitted);
-  const holds = 0;
+  const region = await getFreeRegion(db, input.regionId);
+  if (!region) return null;
+  const [admitted, holds] = await Promise.all([
+    countFreeOwners(db, input.at, input.maxProvisionAttempts),
+    countActiveHolds(db, { regionId: input.regionId, at: input.at, ...(input.excludeOwner ? { excludeOwner: input.excludeOwner } : {}) }),
+  ]);
   const state: FreeRegionState = !region.open ? 'closed' : admitted + holds >= region.cap ? 'full' : 'open';
   return { region, admitted, holds, state };
 }
 
 export function createFreeCapacityPort(input: { regionId: string; maxProvisionAttempts?: number }): FreeCapacityPort {
-  async function decide(db: PlatformDB, at: Date): Promise<'ok' | 'busy'> {
+  async function decide(db: PlatformDB, clerkUserId: string, at: Date): Promise<'ok' | 'busy'> {
     const occupancy = await readRegionOccupancy(db, {
-      regionId: input.regionId, at,
+      regionId: input.regionId, at, excludeOwner: clerkUserId,
       ...(input.maxProvisionAttempts === undefined ? {} : { maxProvisionAttempts: input.maxProvisionAttempts }),
     });
     // A missing region row means growth is not configured: never refuse on that.
@@ -58,14 +89,14 @@ export function createFreeCapacityPort(input: { regionId: string; maxProvisionAt
     return occupancy.state === 'open' ? 'ok' : 'busy';
   }
   return {
-    async admit(trx, { at }) {
+    async admit(trx, { clerkUserId, at }) {
       // Serialised with every other admission by the caller's capacity lock;
       // the row lock also orders this read after a concurrent cap edit.
       await sql`SELECT 1 FROM growth_free_regions WHERE region_id = ${input.regionId} FOR SHARE`.execute(trx.executor);
-      return decide(trx, at);
+      return decide(trx, clerkUserId, at);
     },
-    async peek(db, { at }) {
-      return decide(db, at);
+    async peek(db, { clerkUserId, at }) {
+      return decide(db, clerkUserId, at);
     },
   };
 }

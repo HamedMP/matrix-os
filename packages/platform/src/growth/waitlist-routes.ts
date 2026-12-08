@@ -19,6 +19,7 @@ import { GrowthUnavailable, type VerifiedEmailReader } from './clerk-email.js';
 import { readRegionOccupancy } from './capacity-port.js';
 import type { GrowthGates } from './flags.js';
 import { getFreeRegion } from './regions-repository.js';
+import { getOwnerHold } from './holds-repository.js';
 import {
   countWaitlistEntries, joinWaitlist, leaveWaitlist, listActiveEntries, regionEta, waitingPosition, type WaitlistEntryRecord,
 } from './waitlist-repository.js';
@@ -29,8 +30,11 @@ import {
  * on every mutation (DELETE included); 10 requests a minute per owner.
  */
 
+export type GrowthTelemetryEvent =
+  | 'matrix_waitlist_joined' | 'matrix_waitlist_invited' | 'matrix_waitlist_claimed' | 'matrix_waitlist_hold_expired';
+
 export interface GrowthTelemetry {
-  capture(event: 'matrix_waitlist_joined', distinctId: string, properties: Record<string, string | number | boolean>): void;
+  capture(event: GrowthTelemetryEvent, distinctId: string, properties: Record<string, string | number | boolean>): void;
 }
 
 export interface WaitlistRouteDeps {
@@ -81,9 +85,13 @@ export function createWaitlistRoutes(deps: WaitlistRouteDeps): Hono {
     if (!region) return null;
     const eta = await regionEta(deps.db, entry.regionId, at);
     const position = entry.status === 'waiting' ? await waitingPosition(deps.db, entry.regionId, entry.seq) : undefined;
+    const hold = entry.status === 'invited' || entry.status === 'expired'
+      ? await getOwnerHold(deps.db, { clerkUserId: entry.clerkUserId, regionId: entry.regionId, at })
+      : null;
     return {
       id: entry.id, region: { id: region.id, label: region.label }, useCase: entry.useCase, status: entry.status,
       ...(position ? { position } : {}), eta, joinedAt: entry.createdAt,
+      ...(hold ? { hold: { region: { id: region.id, label: region.label }, state: hold.state, expiresAt: hold.expiresAt } } : {}),
     };
   }
 
@@ -174,7 +182,7 @@ export function createWaitlistRoutes(deps: WaitlistRouteDeps): Hono {
     if (userId instanceof Response) return userId;
     try {
       const at = now();
-      const records = await listActiveEntries(deps.db, userId);
+      const records = await listActiveEntries(deps.db, userId, at);
       const entries = (await Promise.all(records.map((record) => toEntry(record, at))))
         .filter((entry): entry is WaitlistEntry => entry !== null);
       return c.json({ entries });
