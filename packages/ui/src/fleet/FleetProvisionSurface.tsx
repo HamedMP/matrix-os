@@ -3,6 +3,7 @@ import type { FdeEngagement, TeamRosterPage } from "@matrix-os/contracts";
 import type { TeamClient } from "../team/team-client.js";
 import { ProvisionWizard } from "./ProvisionWizard.js";
 import { FleetView } from "./FleetView.js";
+import { PayerSettings } from "./PayerSettings.js";
 
 /**
  * The provision wizard bound to one customer organization: works out whether the user acts as
@@ -59,6 +60,23 @@ export function FleetProvisionSurface({ client, organizationId }: { client: Team
       templateOwnerOrganizationId={engagement?.homeOrganizationId ?? organizationId}
       {...(engagement ? { fdeBadge: fdeBadgeFor(engagement)! } : {})}
       members={roster.members}
+    />
+  );
+}
+
+/** Frame 23.6 "Who pays" for one customer org. */
+export function PayerSettingsSurface({ client, organizationId }: { client: TeamClient; organizationId: string }) {
+  const context = useFleetContext(client, organizationId);
+  if (context === "loading") return <p role="status" style={{ padding: 24, color: "var(--matrix-muted-fg)" }}>Loading…</p>;
+  if (context === "failed") return <p role="alert" style={{ padding: 24 }}>Couldn't open billing for this organization.</p>;
+  const { engagement } = context;
+  return (
+    <PayerSettings
+      client={client}
+      organizationId={organizationId}
+      organizationName={context.roster.organization.name}
+      {...(engagement?.homeOrganizationName ? { fdeOrganizationName: engagement.homeOrganizationName } : {})}
+      {...(engagement ? { fdeBadge: "Viewing as FDE" } : {})}
     />
   );
 }

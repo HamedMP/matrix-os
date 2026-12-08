@@ -62,7 +62,21 @@ export interface FleetBatchItemsTable {
   updated_at: ColumnType<Date, Date | string | undefined, Date | string>;
 }
 
+export interface OrganizationPayersTable {
+  organization_id: string;
+  payer_kind: "customer" | "fde_org";
+  payer_organization_id: string | null;
+  pending_kind: "customer" | "fde_org" | null;
+  pending_payer_organization_id: string | null;
+  pending_requested_by: string | null;
+  pending_expires_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  pending_state: "waiting" | "applying" | null;
+  applying_since: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  revision: Generated<number>;
+}
+
 export interface FdeFleetDatabase extends TeamOrgDatabase {
+  organization_payers: OrganizationPayersTable;
   organization_fde_engagements: OrganizationFdeEngagementsTable;
   fleet_templates: FleetTemplatesTable;
   fleet_quotes: FleetQuotesTable;
@@ -71,7 +85,7 @@ export interface FdeFleetDatabase extends TeamOrgDatabase {
 }
 
 /** Bump the generation on every DDL change: a reused generation makes a started platform refuse the new DDL. */
-export const FDE_FLEET_SCHEMA_REVISION = { generation: 3, fingerprint: "ws11-fde-fleet-d4-batch-machine-text-v3" } as const;
+export const FDE_FLEET_SCHEMA_REVISION = { generation: 4, fingerprint: "ws11-fde-fleet-d5-payers-v4" } as const;
 
 export async function bootstrapFdeFleetDatabase(db: Kysely<FdeFleetDatabase>): Promise<void> {
   await runPlatformMigration(db, (transaction) => createTables(transaction), { scope: "fde-fleet", revision: FDE_FLEET_SCHEMA_REVISION });
@@ -146,4 +160,20 @@ async function createTables(db: Transaction<FdeFleetDatabase>): Promise<void> {
   `.execute(db);
   // Generation 2 created machine_id as UUID; user_machines.machine_id is TEXT (idempotent upgrade).
   await sql`ALTER TABLE fleet_batch_items ALTER COLUMN machine_id TYPE TEXT USING machine_id::text`.execute(db);
+  await sql`
+    CREATE TABLE IF NOT EXISTS organization_payers (
+      organization_id TEXT PRIMARY KEY CHECK (char_length(organization_id) BETWEEN 1 AND 128),
+      payer_kind TEXT NOT NULL DEFAULT 'customer' CHECK (payer_kind IN ('customer', 'fde_org')),
+      payer_organization_id TEXT CHECK (payer_organization_id IS NULL OR char_length(payer_organization_id) BETWEEN 1 AND 128),
+      pending_kind TEXT CHECK (pending_kind IS NULL OR pending_kind IN ('customer', 'fde_org')),
+      pending_payer_organization_id TEXT CHECK (pending_payer_organization_id IS NULL OR char_length(pending_payer_organization_id) BETWEEN 1 AND 128),
+      pending_requested_by TEXT CHECK (pending_requested_by IS NULL OR char_length(pending_requested_by) BETWEEN 1 AND 128),
+      pending_expires_at TIMESTAMPTZ,
+      pending_state TEXT CHECK (pending_state IS NULL OR pending_state IN ('waiting', 'applying')),
+      applying_since TIMESTAMPTZ,
+      revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0),
+      CHECK ((payer_kind = 'fde_org') = (payer_organization_id IS NOT NULL)),
+      CHECK ((pending_kind IS NULL) = (pending_state IS NULL))
+    )
+  `.execute(db);
 }
