@@ -1,0 +1,105 @@
+import { sql, type Kysely, type Transaction } from "kysely";
+
+/**
+ * Rabbit tables use their own ledger, never `BOT_MIGRATIONS`: the bot runner
+ * refuses a database with versions it does not know (`newer_schema`), so a
+ * host-bundle rollback would break bots. This runner tolerates newer rabbit
+ * versions and keeps running read-compatible.
+ */
+export interface RabbitMigration {
+  version: number;
+  name: string;
+  up(trx: Transaction<unknown>): Promise<void>;
+}
+
+const LOCK = sql`SELECT pg_advisory_xact_lock(hashtextextended('matrix-rabbit-schema', 0))`;
+
+export const RABBIT_MIGRATIONS: readonly RabbitMigration[] = [
+  {
+    version: 1,
+    name: "rabbit_profiles",
+    async up(trx) {
+      await sql`
+        CREATE TABLE rabbit_profiles (
+          owner_id TEXT NOT NULL CHECK (char_length(owner_id) BETWEEN 1 AND 160),
+          rabbit_id TEXT NOT NULL CHECK (rabbit_id ~ '^bot_[a-z0-9]{8,64}$'),
+          handle TEXT NOT NULL CHECK (handle ~ '^[a-z0-9][a-z0-9-]{0,31}$'),
+          is_matrix_rabbit BOOLEAN NOT NULL DEFAULT false,
+          pronouns TEXT CHECK (pronouns IS NULL OR char_length(pronouns) <= 32),
+          career TEXT NOT NULL CHECK (char_length(career) BETWEEN 1 AND 40),
+          purpose TEXT CHECK (purpose IS NULL OR octet_length(purpose) <= 1024),
+          aspirations JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(aspirations) = 'array' AND jsonb_array_length(aspirations) <= 8),
+          trait_chips TEXT[] NOT NULL DEFAULT '{}' CHECK (cardinality(trait_chips) <= 5),
+          sliders JSONB CHECK (sliders IS NULL OR jsonb_typeof(sliders) = 'object'),
+          look JSONB NOT NULL CHECK (jsonb_typeof(look) = 'object' AND octet_length(look::text) <= 512),
+          voice_id TEXT CHECK (voice_id IS NULL OR char_length(voice_id) <= 128),
+          home_computer_id TEXT CHECK (home_computer_id IS NULL OR char_length(home_computer_id) <= 128),
+          autonomy TEXT NOT NULL DEFAULT 'ask_risky' CHECK (autonomy IN ('ask_all', 'ask_risky', 'act_report', 'full')),
+          action_overrides JSONB NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(action_overrides) = 'object'),
+          daily_budget_micro_usd BIGINT CHECK (daily_budget_micro_usd IS NULL OR daily_budget_micro_usd >= 0),
+          paused_until TIMESTAMPTZ,
+          scope TEXT NOT NULL DEFAULT 'personal' CHECK (scope IN ('personal', 'org')),
+          template_ref JSONB,
+          revision BIGINT NOT NULL DEFAULT 1 CHECK (revision > 0),
+          created_at TIMESTAMPTZ NOT NULL,
+          updated_at TIMESTAMPTZ NOT NULL,
+          archived_at TIMESTAMPTZ,
+          PRIMARY KEY (owner_id, rabbit_id)
+        )
+      `.execute(trx);
+      await sql`CREATE UNIQUE INDEX rabbit_profiles_live_handle ON rabbit_profiles(owner_id, handle) WHERE archived_at IS NULL`.execute(trx);
+      await sql`CREATE UNIQUE INDEX rabbit_profiles_matrix_rabbit ON rabbit_profiles(owner_id) WHERE is_matrix_rabbit`.execute(trx);
+      await sql`CREATE INDEX rabbit_profiles_gallery ON rabbit_profiles(owner_id, is_matrix_rabbit DESC, created_at, rabbit_id) WHERE archived_at IS NULL`.execute(trx);
+    },
+  },
+];
+
+export type RabbitSchemaMode = "current" | "read_compatible";
+
+function assertOrdered(migrations: readonly RabbitMigration[]): void {
+  migrations.forEach((migration, index) => {
+    if (migration.version !== index + 1 || !/^[a-z][a-z0-9_]{0,63}$/.test(migration.name)) throw new Error("invalid_rabbit_migrations");
+  });
+}
+
+/**
+ * Applies pending rabbit migrations, one transaction per version under an
+ * advisory lock. A recorded version newer than this code is logged and
+ * tolerated: the runner reports `read_compatible` instead of throwing.
+ */
+export async function runRabbitMigrations(
+  db: Kysely<unknown>,
+  migrations: readonly RabbitMigration[] = RABBIT_MIGRATIONS,
+): Promise<{ applied: number[]; mode: RabbitSchemaMode }> {
+  assertOrdered(migrations);
+  await sql`
+    CREATE TABLE IF NOT EXISTS rabbit_schema_migrations (
+      version INTEGER PRIMARY KEY CHECK (version > 0),
+      name TEXT NOT NULL CHECK (name ~ '^[a-z][a-z0-9_]{0,63}$'),
+      applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `.execute(db);
+  const applied: number[] = [];
+  for (const migration of migrations) {
+    const ran = await db.transaction().execute(async (trx) => {
+      await LOCK.execute(trx);
+      const existing = await sql<{ name: string }>`SELECT name FROM rabbit_schema_migrations WHERE version = ${migration.version}`.execute(trx);
+      const row = existing.rows[0];
+      if (row) {
+        if (row.name !== migration.name) throw new Error("invalid_rabbit_migrations");
+        return false;
+      }
+      await migration.up(trx);
+      await sql`INSERT INTO rabbit_schema_migrations (version, name) VALUES (${migration.version}, ${migration.name})`.execute(trx);
+      return true;
+    });
+    if (ran) applied.push(migration.version);
+  }
+  const newest = await sql<{ version: number | null }>`SELECT max(version) AS version FROM rabbit_schema_migrations`.execute(db);
+  const recorded = Number(newest.rows[0]?.version ?? 0);
+  if (recorded > migrations.length) {
+    console.warn("[rabbits] database has newer rabbit schema; running read-compatible", { recorded, known: migrations.length });
+    return { applied, mode: "read_compatible" };
+  }
+  return { applied, mode: "current" };
+}
