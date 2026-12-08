@@ -1,5 +1,10 @@
 /* Rabbits (spec 2784, Figma 75 R.1/R.13). Colours come from theme variables and brand
    tokens passed in as --rabbit-tone; no raw hex here. */
+/* M6.10 parity: Works (custom days and times) and Reports to. */
+.matrix-rabbit-works-custom { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: 12px; }
+.matrix-rabbit-works-days { display: flex; flex-wrap: wrap; gap: 4px; }
+.matrix-rabbit-works-days label { display: inline-flex; align-items: center; gap: 3px; padding: 2px 6px; border: 1px solid var(--border); border-radius: 999px; }
+.matrix-rabbit-works-custom input[type="time"], .matrix-rabbit-reports-to input { padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--background); color: var(--foreground); font: inherit; }
 [data-studio-v2] :is([data-rabbits-studio], .matrix-rabbits-rail-pane) {
   --background: var(--studio-surface-base);
   --card: var(--studio-surface-raised);

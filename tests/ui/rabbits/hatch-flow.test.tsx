@@ -16,6 +16,7 @@ function draftServer(options: { existing?: boolean; hatchRequestId?: string } = 
   const updates: Array<{ baseRevision: number; payload?: HatchDraftPayload; step?: string }> = [];
   let live = options.existing ?? false;
   const client = {
+    list: vi.fn(async () => ({ rabbits: [], nextCursor: null, asOf: at })),
     drafts: {
       list: vi.fn(async () => live ? [draft] : []),
       discard: vi.fn(async () => { live = false; }),

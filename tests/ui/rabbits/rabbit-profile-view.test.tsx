@@ -21,6 +21,7 @@ function client(update: (patch: RabbitPatchRequest) => Promise<RabbitMutation>) 
   const call = (_rabbitId: string, patch: RabbitPatchRequest) => update(patch);
   return {
     profile: vi.fn(async () => profile(3)),
+    list: vi.fn(async () => ({ rabbits: [], nextCursor: null, asOf: at })),
     lifeEvents: vi.fn(async () => [{ kind: "hatched" as const, at, label: "Hatched" }]),
     skills: vi.fn(async () => [{ area: "Frontend", level: 1, progress: 0, points: 0, caption: null }]),
     needsYou: vi.fn(async () => []),
