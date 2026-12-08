@@ -2,10 +2,13 @@
 // Every change applies to open terminals at once (through the appearance hook).
 import { useState, type ReactElement } from "react";
 import { TerminalAppearancePatchSchema, type TerminalAppearance, type TerminalAppearancePatch } from "@matrix-os/contracts/terminal-appearance";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select";
+import { Switch } from "../Switch";
 
 /** Web offers a curated list plus free text (T5); Electron may pass installed fonts instead. */
 export const CURATED_TERMINAL_FONTS = ["Geist Mono", "JetBrains Mono", "Fira Code", "Berkeley Mono", "MesloLGS NF", "SF Mono", "Menlo"];
 const LIGATURE_SAMPLE = "=> -> != === <= >= :: |> <|>";
+const CUSTOM_FONT = "__custom__";
 
 function Row(props: { label: string; hint?: string; children: ReactElement }): ReactElement {
   return (
@@ -32,7 +35,7 @@ function Segmented<T extends string>(props: { label: string; value: T; options: 
 }
 
 function Toggle(props: { label: string; checked: boolean; onChange(checked: boolean): void }): ReactElement {
-  return <input type="checkbox" role="switch" aria-label={props.label} checked={props.checked} onChange={(event) => props.onChange(event.target.checked)} />;
+  return <Switch aria-label={props.label} checked={props.checked} onCheckedChange={props.onChange} />;
 }
 
 export function FontCursorBehavior(props: {
@@ -57,11 +60,14 @@ export function FontCursorBehavior(props: {
       </div>
       <Row label="Font family">
         <span className="matrix-terminal-font-family">
-          <select aria-label="Font family" value={custom ? "__custom__" : appearance.font.family}
-            onChange={(event) => { if (event.target.value !== "__custom__") send({ font: { family: event.target.value } }); }}>
-            {fonts.map((font) => <option key={font} value={font}>{font}</option>)}
-            <option value="__custom__">Other…</option>
-          </select>
+          <Select value={custom ? CUSTOM_FONT : appearance.font.family}
+            onValueChange={(value) => { if (value !== CUSTOM_FONT) send({ font: { family: value } }); }}>
+            <SelectTrigger aria-label="Font family" size="sm" className="matrix-terminal-select"><SelectValue /></SelectTrigger>
+            <SelectContent position="popper">
+              {fonts.map((font) => <SelectItem key={font} value={font}>{font}</SelectItem>)}
+              <SelectItem value={CUSTOM_FONT}>Other…</SelectItem>
+            </SelectContent>
+          </Select>
           <input aria-label="Other font family" placeholder="Font name" value={draftFamily} maxLength={64}
             onChange={(event) => setDraftFamily(event.target.value)}
             onBlur={() => { if (draftFamily.trim()) send({ font: { family: draftFamily.trim() } }); }} />
