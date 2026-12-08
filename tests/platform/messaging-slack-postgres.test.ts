@@ -44,6 +44,19 @@ describe.skipIf(!url)("messaging v2 Slack races on PostgreSQL", () => {
     expect(outcomes.filter((o) => o === "held")).toHaveLength(3);
   });
 
+  it("replays held messages across Slack payload key rotation, including legacy key IDs", async () => {
+    const fallback = Buffer.alloc(32, 7).toString("base64");
+    const previous = Buffer.alloc(32, 8).toString("base64");
+    const current = Buffer.alloc(32, 9).toString("base64");
+    const before = new SlackReplayStore(db, [{ id: "old-custom", key: Buffer.from(previous, "base64") }]);
+    const event = { appId: "A1", teamId: "T1", userId: "U1", channelId: "D1", kind: "direct_message" as const, text: "held before rotation", eventId: "EvOld", ts: "1.0" };
+    await before.hold(event);
+    const after = new SlackReplayStore(db, loadMessagingPayloadKeys({ MESSAGING_PAYLOAD_KEY: current, MESSAGING_PAYLOAD_KEY_PREVIOUS: previous }, fallback));
+    const newer = { ...event, eventId: "EvNew", text: "held after rotation", ts: "2.0" };
+    await after.hold(newer);
+    expect((await after.claim("A1", "T1", "U1")).map((row) => row.event)).toEqual([event, newer]);
+  });
+
   it("leases each held message to exactly one of eight racing replay workers and deletes nothing up front (codex P0-3)", async () => {
     const store = new SlackReplayStore(db, loadMessagingPayloadKeys({}, Buffer.alloc(32, 7).toString("base64")));
     const base = { appId: "A1", teamId: "T1", userId: "U1", channelId: "D1", kind: "direct_message" as const, text: "hi" };
