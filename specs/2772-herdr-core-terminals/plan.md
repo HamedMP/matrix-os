@@ -245,7 +245,7 @@ Size check: every layer below is estimated under 40 files and 2,500 additions. Z
   - `packages/terminal-runtime/src/engine-routing-adapter.ts`
   - `packages/terminal-runtime/src/herdr-labels.ts`
 - Edit:
-  - `packages/terminal-runtime/src/workspace-store.ts`: add `engine` and `herdrTerminal`; branch the runtime-id assignment.
+  - `packages/terminal-runtime/src/workspace-store.ts`: add workspace `engine`, per-tab `engine` (defaults to the workspace's) and `herdrTerminal`; branch the runtime-id assignment.
   - `packages/terminal-runtime/src/service.ts` (lines 83-120): build both adapters, plus `resolveTerminalEngine(env)`.
   - `packages/terminal-runtime/src/runtime.ts`: adapter interface comments only.
 - Tests:
@@ -260,7 +260,7 @@ Size check: every layer below is estimated under 40 files and 2,500 additions. Z
 - `reattaches or reports runtime_unavailable when the core restarts`.
 - `bounds every hc call at 5s`.
 - `returns credit only after onData returns`.
-- `routes each call by the workspace engine`.
+- `routes each per-tab call by the tab engine`: in one mixed workspace with a moved idle shell (herdr) and a waiting agent (Zellij), read, write, resize and observe each reach the right terminal, and `subscribeWorkspace` delivers events from both (E2).
 - `new workspaces take the flag's engine; existing ones keep theirs`.
 - `loads pre-2772 state as engine zellij`.
 - `ignores unlabeled herdr terminals` (E6).
@@ -293,7 +293,7 @@ Size check: every layer below is estimated under 40 files and 2,500 additions. Z
 - `no sweep or scroll query for herdr workspaces over 10s` (fake timers, zero adapter calls).
 - `exit fact archives the ended tab`.
 - `managed agent launch on herdr creates no native host unit`.
-- `admission counts herdr terminals against maxTabsTotal`.
+- `herdr tab creation over the route rate limit returns 429 rate_limited with Retry-After, and no tab count ceiling applies` (E4).
 - `5 idle attached terminals send 0 bytes in 60s after first paint`. It asserts at least 1 byte before idle, so the test cannot pass on an empty stream.
 
 **Acceptance:**
@@ -375,7 +375,10 @@ Size check: every layer below is estimated under 40 files and 2,500 additions. Z
 - `migrates a busy non-agent command only after 24h, notifying at 23h, printing "Was running · <command>"` (auto re-run waits on spec open question 7).
 - `a tab waiting 7 days is reported as needs-you in the migration event`.
 - `a tab whose step exceeds 30s is marked failed with a reason and retried`.
-- `rechecks idleness immediately before closing`.
+- `rechecks idleness under the input fence before switching the runtime id` (M1 steps 5-7).
+- `input typed during capture or seeding fails the re-check: the saved reference stays on zellij, held input reaches the zellij tab, and the herdr terminal is ended`.
+- `input typed after a passing re-check is held and delivered to the herdr terminal after the commit`.
+- `ends an orphan labelled herdr terminal left by a crash before the commit`.
 - `closes a leftover zellij tab after a crash mid-migration`.
 - `a failed tab stays on zellij and is retried next pass`.
 - `seed strips every escape sequence (OSC 52, OSC 0, OSC 7501) and prints the marker`.
@@ -918,3 +921,12 @@ Size check: every layer below is estimated under 40 files and 2,500 additions. Z
   - PR ≤ 50 files and ≤ 3,000 additions (CI `PR Size`);
   - the ENG-757 ticket, the stack link and the folded ticket in the PR body.
 - Hamed approves each merge. Agents never merge, publish or deploy.
+
+## Public docs deliverable
+
+Required by the constitution (documentation-driven development) and the 2780 quality bar §7.
+
+- **What:** a separate PR in `FinnaAI/matrix-os-site` under `content/docs/` covering the terminal engine move (what happens to running agents, the migration banner, rollback), terminal themes and theme import, and the direct link. Copy follows the shipped UI; no provider names or internal paths.
+- **Owner:** the WS-1 builder (ENG-757), reviewed by Hamed. ENG-702 (website) does not cover it.
+- **When:** drafted with the last user-visible layer of each stack, merged before `studio_v2_terminals` passes internal rollout.
+- **Done when:** the pages are live on matrix-os.com/docs and the site PR is linked from ENG-757 and from that last layer's PR body.
