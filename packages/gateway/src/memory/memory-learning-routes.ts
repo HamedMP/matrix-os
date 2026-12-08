@@ -55,13 +55,14 @@ export function createMemoryLearningRoutes(options: {
 
   routes.post("/api/memory/remember", bodyLimit({ maxSize: 8 * 1024 }), async (context) => {
     try {
-      const { owner, run, learning, mayRemember } = access(context);
+      const { owner, run, delegated, learning, mayRemember } = access(context);
       if (!mayRemember) return context.json({ error: { code: "forbidden", message: "This run cannot save memories." } }, 403);
-      const outcome = await learning.remember(owner, run, MemoryRememberToolInputSchema.parse(await context.req.json()));
+      const outcome = await learning.remember(owner, run, MemoryRememberToolInputSchema.parse(await context.req.json()), delegated);
       if (!outcome.stored) return context.json({ stored: false, reason: outcome.reason, text: outcome.text });
-      return context.json({ stored: true, created: outcome.created, state: outcome.state, item: MemoryItemSchema.parse(outcome.item),
-        text: outcome.state === "active" ? "Remembered. The owner can change it any time in Memory."
-          : "Saved as a suggestion. The owner decides whether Matrix keeps it." });
+      const text = outcome.state === "active" ? "Remembered. The owner can change it any time in Memory."
+        : "Saved as a suggestion. The owner decides whether Matrix keeps it.";
+      if (delegated) return context.json({ stored: true, state: outcome.state, text });
+      return context.json({ stored: true, created: outcome.created, state: outcome.state, item: MemoryItemSchema.parse(outcome.item), text });
     } catch (error: unknown) { return fail(context, error); }
   });
 

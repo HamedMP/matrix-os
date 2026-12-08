@@ -95,7 +95,10 @@ it.each(["start", "resume"] as const)("honours the chat's memory switch for a ca
   await learning.setChatLearning(h.owner(), chatId, "on", 1);
   // Sourced to the chat, so the chat shows its "Remembered" notice, and grounded in what the owner said there.
   const on = await call(token, "/api/memory/remember", { content: "I prefer short answers", kind: "preference" });
-  expect(on).toMatchObject({ stored: true, state: "active", item: { source: { kind: "chat", ref: chatId, label: "Refactor the parser" } } });
+  expect(on).toEqual({ stored: true, state: "active", text: expect.any(String) });
+  expect((await memory.list(owner, {})).items).toMatchObject([
+    { source: { kind: "chat", ref: chatId, label: "Refactor the parser" } },
+  ]);
 });
 
 // Fault: a shared chat's coding run learns into the owner's memory or recalls the owner's private memories.
@@ -123,5 +126,6 @@ it("keeps a Core session issued outside any chat run standalone", async () => {
   const session = registry.issue({ owner, runId: "codex_ws_session_1", scope: "call" })!;
   await learning.setChatLearning(h.owner(), chatId, "off", 0);
   const offered = await gateway()(session.token, "/api/memory/remember", { content: "Prefers tabs over spaces", kind: "preference" });
-  expect(offered).toMatchObject({ stored: true, state: "suggested", item: { source: { kind: "app" } } });
+  expect(offered).toEqual({ stored: true, state: "suggested", text: expect.any(String) });
+  expect((await memory.list(owner, { includeSuggested: true })).items).toMatchObject([{ source: { kind: "app" } }]);
 });
