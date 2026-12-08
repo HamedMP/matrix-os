@@ -8,7 +8,7 @@ import {
   DecisionResponseSchema, InboxActRequestSchema, InboxActResponseSchema, InboxCountsSchema, InboxListResponseSchema,
   NodeChildrenResponseSchema, NodeIdSchema, NodesListResponseSchema, NotesResponseSchema, PickRaceRequestSchema,
   RaceResponseSchema, RacesListResponseSchema, SpaceNoteSchema, SpawnRequestSchema, SpawnResponseSchema, WaitGraphSchema,
-} from "../../agents-orchestration/index.js";
+} from "#agents-orchestration";
 
 /**
  * WS-4 agents (spec 2782) as App OS operations: the Activity inbox, spawning and
