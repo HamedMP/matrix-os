@@ -17,14 +17,15 @@ const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const close of cleanups.splice(0).reverse()) await close(); });
 const day = 86_400_000;
 
-async function setup({ timeoutMs, requestedEngine = "herdr" }: {
-  timeoutMs?: number; requestedEngine?: "zellij" | "herdr";
+async function setup({ timeoutMs, requestedEngine = "herdr", shell }: {
+  shell?: string; timeoutMs?: number; requestedEngine?: "zellij" | "herdr";
 } = {}) {
   const core = await createScratchCore(hc!);
   cleanups.push(() => core.dispose());
   const bin = join(core.root, "bin");
   await mkdir(bin);
   core.env.PATH = `${bin}:${core.env.PATH}`;
+  if (shell) core.env.SHELL = shell;
   await core.start();
   const cwd = join(core.root, "project");
   await mkdir(cwd);
@@ -111,21 +112,29 @@ describe.skipIf(skip)("terminal engine migration with real herdr-core", () => {
     const h = await setup();
     expect(await h.migration.run()).toMatchObject({ moved: 1 });
     const first = await h.current();
-    const second = await h.runtime.createTab(h.ref.workspaceId, { name: "second", cwd: "" });
+    await h.store.setZellijTabDefaults();
+    const second = await h.store.createTab(h.ref.workspaceId, { name: "second", cwd: "" });
+    await h.store.activateTab({ workspaceId: h.ref.workspaceId, tabId: second.id }, await h.zellij.createTab());
+    expect(await h.migration.run()).toMatchObject({ moved: 1 });
     const before = (await h.store.getRuntimeWorkspace(h.ref.workspaceId))!.tabs[second.id]!;
     if (failure === "persistence") {
       const finalize = h.store.finalizeEngineRollback.bind(h.store);
       vi.spyOn(h.store, "finalizeEngineRollback").mockImplementationOnce((targets, guard) =>
         finalize(targets, () => { guard(); throw new Error("storage unavailable"); }));
     }
+    let attempted = 0;
     const staged = new Map<string, { tabId: number; paneId: string }>();
     Object.assign(h.zellij, {
       findTabByInternalName: async (_session: string, name: string) => staged.get(name),
       closeTab: async (_session: string, _id: number, name: string) => { staged.delete(name); },
       createTab: async (_session: string, input: { internalName: string; command: string[] }) => {
-        if (input.internalName === before.zellijTabName) {
+        attempted++;
+        if (attempted === 2) {
           if (failure === "staging") throw new Error("target unavailable");
-          if (failure === "recheck") await h.herdr.writeToPane(h.session, before.zellijPaneId!, Buffer.from("exec sleep 120\r"), before.zellijTabName);
+          if (failure === "recheck") {
+            const source = [first, before].find((tab) => tab.zellijTabName === input.internalName)!;
+            await h.herdr.writeToPane(h.session, source.zellijPaneId!, Buffer.from("exec sleep 120\r"), source.zellijTabName);
+          }
         }
         const id = 100 + staged.size;
         const ids = { tabId: id, paneId: `terminal_${id}` };
@@ -140,6 +149,7 @@ describe.skipIf(skip)("terminal engine migration with real herdr-core", () => {
       expect(current).toMatchObject({ engine: "herdr", zellijTabId: original.zellijTabId, zellijPaneId: original.zellijPaneId });
       expect(await h.herdr.findTabByInternalName(h.session, original.zellijTabName)).toMatchObject({ paneId: original.zellijPaneId });
     }
+    expect(attempted).toBe(2);
     expect(staged.size).toBe(0);
     expect(await h.migration.pinned()).toBe(false);
   });
@@ -206,8 +216,31 @@ describe.skipIf(skip)("terminal engine migration with real herdr-core", () => {
     expect(await h.herdr.findTabByInternalName(h.session, saved.zellijTabName)).toMatchObject({ paneId: saved.zellijPaneId });
   });
 
-  it("rolls an idle Herdr shell back in its verified live directory", async () => {
+  it("preserves an existing Herdr shell without primary prompt evidence", async () => {
     const h = await setup();
+    expect(await h.migration.run()).toMatchObject({ moved: 1 });
+    const native = await h.runtime.createTab(h.ref.workspaceId, { name: "existing", cwd: "" });
+    const saved = (await h.store.getRuntimeWorkspace(h.ref.workspaceId))!.tabs[native.id]!;
+    await expect(h.migration.rollback()).rejects.toThrow();
+    expect(h.zellij.createTab).not.toHaveBeenCalled();
+    expect(await h.herdr.findTabByInternalName(h.session, saved.zellijTabName)).toMatchObject({ paneId: saved.zellijPaneId });
+  });
+
+  it.each(["/bin/dash", "/bin/bash"])("keeps %s alive while its read builtin waits for input", async (shell) => {
+    const h = await setup({ shell });
+    expect(await h.migration.run()).toMatchObject({ moved: 1 });
+    const saved = await h.current();
+    const send = (text: string) => h.herdr.writeToPane(h.session, saved.zellijPaneId!, Buffer.from(text + "\r"), h.internalName);
+    const screen = () => h.herdr.dumpPaneText(h.session, saved.zellijPaneId!, true, h.internalName);
+    await send('echo waiting-$$; read answer; echo "resumed-$answer"');
+    await expect.poll(screen).toMatch(/waiting-[0-9]+/);
+    await expect(h.migration.rollback()).rejects.toThrow();
+    await send("confirmed");
+    await expect.poll(screen).toContain("resumed-confirmed");
+  });
+
+  it.each(["/bin/dash", "/bin/bash"])("rolls an idle Herdr %s back in its verified live directory", async (shell) => {
+    const h = await setup({ shell });
     expect(await h.migration.run()).toMatchObject({ moved: 1 });
     const saved = await h.current();
     await h.herdr.writeToPane(h.session, saved.zellijPaneId!, Buffer.from("cd .. && echo ready-$$\r"), h.internalName);

@@ -403,12 +403,12 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
     return got.data;
   }
 
-  async rollbackShell(session: string, paneId: string, name: string) {
+  async rollbackShell(session: string, paneId: string, name: string, directory: string) {
     const terminal = await this.ownTerminal(session, paneId, name);
     if (!terminal.pid || terminal.state !== "live" || terminal.status && !["idle", "done"].includes(terminal.status.state)) {
       throw new Error("Terminal workload prevents rollback");
     }
-    return inspectRollbackShell(terminal.pid);
+    return inspectRollbackShell(terminal.pid, directory);
   }
 
   async openAttachment(sessionName: string, input: {

@@ -24,14 +24,17 @@ test("sweeps snapshots after 7 days and skips symlinks", async () => {
   const root = await mkdtemp(join(tmpdir(), "mxseed-"));
   try {
     const snapshot = join(root, "seed-aaaa");
+    const retiredPrompt = join(root, "seed-aaaa.prompt.4294967295");
     const link = join(root, "seed-bbbb");
     const directory = join(root, "seed-cccc");
     await writeFile(snapshot, "old");
+    await writeFile(retiredPrompt, "");
+    await utimes(retiredPrompt, 1, 1);
     await mkdir(directory);
     await symlink(directory, link);
     await utimes(snapshot, 1, 1);
     await lutimes(link, 1, 1);
-    expect(await sweepMigrationSnapshots(root, 8 * 86_400_000)).toBe(1);
+    expect(await sweepMigrationSnapshots(root, 8 * 86_400_000)).toBe(2);
     expect(await sweepMigrationSnapshots(root, 8 * 86_400_000)).toBe(0);
     expect((await lstat(link)).isSymbolicLink()).toBe(true);
   } finally { await rm(root, { recursive: true, force: true }); }

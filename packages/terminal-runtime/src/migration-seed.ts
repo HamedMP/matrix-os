@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, opendir, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, opendir, readlink, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -35,11 +35,21 @@ export async function sweepMigrationSnapshots(directory: string, now: number): P
   if (!info?.isDirectory()) return 0;
   let removed = 0;
   for await (const entry of await opendir(directory)) {
-    if (!entry.isFile() || !SNAPSHOT_NAME.test(entry.name.replace(/\.go$/, ""))) continue;
+    if (!entry.isFile() || !SNAPSHOT_NAME.test(entry.name.replace(/\.(?:go|prompt\.\d+)$/, ""))) continue;
     const path = join(directory, entry.name);
     try {
       const file = await lstat(path);
       if (!file.isFile() || now - file.mtimeMs < MIGRATION_RETENTION_MS) continue;
+      const owner = /\.prompt\.(\d+)$/.exec(entry.name);
+      if (owner) {
+        const held = await readlink(`/proc/${owner[1]}/fd/9`).then((descriptor) => descriptor === path, (error: unknown) => {
+          if (missing(error)) return false;
+          const code = (error as NodeJS.ErrnoException).code;
+          if (code === "EACCES" || code === "EPERM") return true;
+          throw error;
+        });
+        if (held) continue;
+      }
       await unlink(path);
       removed++;
     } catch (error) {

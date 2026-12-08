@@ -2,6 +2,7 @@ import { lstat, realpath, rm } from "node:fs/promises";
 import { basename, isAbsolute, join, relative } from "node:path";
 import type { TerminalRef } from "@matrix-os/contracts";
 import type { TerminalEngine, TerminalMigrationReport, TerminalMigrationReason } from "@matrix-os/contracts/terminal-engine";
+import { rollbackShellLaunch } from "./rollback-shell.js";
 import { migrationAgent, resolveAgentResume } from "./agent-resume.js";
 import { engineSessionName, storedTabEngine } from "./engine-routing-adapter.js";
 import { buildMigrationSeed, MIGRATION_RETENTION_MS, releaseMigrationSeed, stageMigrationSeed, waitForMigrationSeed } from "./migration-seed.js";
@@ -104,6 +105,8 @@ export class TerminalEngineMigration {
     await Promise.allSettled([this.active, this.rollingBack]);
   }
 
+  // Admission projects bindings for a target with TERMINAL_RUNTIME_GENERATION.
+  // A pre-generation target can destroy those sessions with its legacy rollback.
   rollback(caller?: AbortSignal): Promise<void> {
     if (this.rollingBack) return this.rollingBack;
     const signals = [this.shutdown.signal, AbortSignal.timeout(PASS_BUDGET)];
@@ -189,7 +192,7 @@ export class TerminalEngineMigration {
       const session = engineSessionName(workspace.zellijSessionName, "herdr");
       const holder = await this.deps.herdr.findTabByInternalName(session, tab.zellijTabName);
       if (!holder || holder.tabId !== tab.zellijTabId || holder.paneId !== tab.zellijPaneId) throw new Error("Terminal source changed");
-      const shell = await this.deps.herdr.rollbackShell(session, tab.zellijPaneId!, tab.zellijTabName);
+      const shell = await this.deps.herdr.rollbackShell(session, tab.zellijPaneId!, tab.zellijTabName, this.deps.directory);
       const cwd = relative(await realpath(this.deps.homePath), await realpath(shell.cwd));
       if (!isAbsolute(shell.cwd) || cwd === ".." || cwd.startsWith("../") || isAbsolute(cwd)) throw new Error("Terminal cwd unavailable");
       return { cwd, processIdentity: shell.processIdentity };
@@ -304,7 +307,7 @@ export class TerminalEngineMigration {
     try {
       ids = await this.step(async (signal) => {
         const created = await this.deps.herdr.createMigrationTab(target, {
-          internalName: tab.zellijTabName, cwd, command: [this.deps.seed, file, ...(launch ? ["--after-cutover", ...launch] : [])],
+          internalName: tab.zellijTabName, cwd, command: [this.deps.seed, file, ...(launch ? ["--after-cutover", ...launch] : rollbackShellLaunch(file + ".prompt"))],
         });
         if (signal.aborted) {
           await this.deps.herdr.closeTab(target, created.tabId, tab.zellijTabName);
@@ -411,7 +414,7 @@ export class TerminalEngineMigration {
       throw new Error("Terminal destination cannot be verified");
     }
     if (holder && engine === "herdr") {
-      const shell = await this.step(() => this.deps.herdr.rollbackShell(engineSessionName(workspace.zellijSessionName, engine), holder.paneId, name));
+      const shell = await this.step(() => this.deps.herdr.rollbackShell(engineSessionName(workspace.zellijSessionName, engine), holder.paneId, name, this.deps.directory));
       if (source.processIdentity && (shell.processIdentity !== source.processIdentity
         || relative(await realpath(this.deps.homePath), await realpath(shell.cwd)) !== source.cwd)) throw new Error("Rollback source changed");
     }
