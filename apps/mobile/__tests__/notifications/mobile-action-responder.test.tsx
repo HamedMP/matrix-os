@@ -86,6 +86,27 @@ describe("an action tap during startup (Codex run 3 P1-1)", () => {
     expect(notifications().clearLastNotificationResponse).not.toHaveBeenCalled();
   });
 
+  it("lets the same button try again after a send that failed, but not while one is in flight (Greptile #4217)", async () => {
+    notifications().getLastNotificationResponse.mockReturnValue(null);
+    mockFlag = async () => true;
+    let finish: () => void = () => undefined;
+    mockAnswer.mockImplementationOnce(async (_response: unknown, options?: unknown) => {
+      await new Promise<void>((resolve) => { finish = resolve; });
+      (options as { onOutcome: (outcome: { result: string }) => void }).onOutcome({ result: "failed" });
+      return "submitted" as const;
+    });
+    render(<MobileActionResponder />);
+    await flush();
+    const listener = notifications().addNotificationResponseReceivedListener.mock.calls[0][0];
+    act(() => { listener(tap); listener(tap); });
+    expect(mockAnswer).toHaveBeenCalledTimes(1);
+    await act(async () => { finish(); });
+    await flush();
+    act(() => { listener(tap); });
+    await flush();
+    expect(mockAnswer).toHaveBeenCalledTimes(2);
+  });
+
   it("tells the user once when a disabled action arrives twice, and opens a screen that exists without Studio", async () => {
     mockFlag = async () => false;
     mockStudio = false;

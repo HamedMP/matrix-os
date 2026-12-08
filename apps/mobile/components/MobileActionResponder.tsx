@@ -66,11 +66,22 @@ export function MobileActionResponder() {
       open(studio ? "/inbox" : LEGACY_SHELL_HREF);
     };
 
-    const answer = async (response: ActionResponse) => {
+    const answer = async (response: ActionResponse, key: string) => {
+      let failed = false;
       const answered = await answerPushAction(response, {
-        onOutcome: (outcome) => capture("mobile_approval_decided", { source: "push", result: outcome.result }),
+        onOutcome: (outcome) => {
+          failed = outcome.result === "failed";
+          capture("mobile_approval_decided", { source: "push", result: outcome.result });
+        },
       });
+      // Not delivered (offline, 503): the same button may be pressed again. Only a request in flight blocks a repeat.
+      if (failed) forget(key);
       if (active && answered === "open") open("/inbox");
+    };
+
+    const forget = (key: string) => {
+      const index = seen.indexOf(key);
+      if (index >= 0) seen.splice(index, 1);
     };
 
     const handle = (response: ActionResponse) => {
@@ -78,7 +89,7 @@ export function MobileActionResponder() {
       if (seen.includes(key)) return;
       seen.push(key);
       if (seen.length > MAX_SEEN) seen.shift();
-      void (enabled ? answer(response) : refuse(response)).finally(() => clearIfLast(key));
+      void (enabled ? answer(response, key) : refuse(response)).finally(() => clearIfLast(key));
     };
 
     const receive = (response: Notifications.NotificationResponse) => {
