@@ -139,6 +139,40 @@ describe("AppearanceSection", () => {
     expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
   });
 
+  it("publishes the painted light and dark scheme to appearance consumers", async () => {
+    useAppearance.setState({ resolvedMode: "light", serverTheme: null });
+    renderSection();
+    const root = document.documentElement;
+    const observed: string[][] = [];
+    const unsubscribe = useAppearance.subscribe((state, previous) => {
+      if (state.resolvedMode !== previous.resolvedMode) {
+        observed.push([state.resolvedMode, root.dataset.theme ?? "", root.style.colorScheme]);
+      }
+    });
+    try {
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Dark" })); });
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Light" })); });
+      expect(observed).toEqual([["dark", "dark", "dark"], ["light", "light", "light"]]);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it("publishes a new hosted-app palette when the theme changes within Light", async () => {
+    renderSection();
+    const root = document.documentElement;
+    await act(async () => { fireEvent.click(screen.getByRole("radio", { name: "Use Dracula theme" })); });
+    const old = useAppearance.getState().appliedTheme;
+    expect(old).toMatchObject({ mode: "light", variables: { "--matrix-color-scheme": "light", "--matrix-accent": root.style.getPropertyValue("--accent") } });
+
+    await act(async () => { fireEvent.click(screen.getByRole("radio", { name: "Use Nord theme" })); });
+    const next = useAppearance.getState().appliedTheme;
+    expect(next?.mode).toBe("light");
+    expect(next?.variables["--matrix-accent"]).toBe(root.style.getPropertyValue("--accent"));
+    expect(next?.variables["--matrix-bg"]).toBe(root.style.getPropertyValue("--bg-app"));
+    expect(next?.variables["--matrix-accent"]).not.toBe(old?.variables["--matrix-accent"]);
+  });
+
   it("saves independent custom light and dark colors with the selected font", async () => {
     renderSection();
     await act(async () => { fireEvent.change(screen.getByLabelText("Interface font"), { target: { value: "inter" } }); });

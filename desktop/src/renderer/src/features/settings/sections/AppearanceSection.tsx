@@ -1,7 +1,6 @@
 import { Minus, Plus } from "@renderer/lib/hugeicons";
 import { desktopShortcutLabel } from "@renderer/lib/platform-labels";
 import { Button, IconButton } from "../../../design/primitives";
-import { resolveThemeMode } from "../../../design/themes/apply";
 import { MAX_ZOOM, MIN_ZOOM, useAppearance, ZOOM_STEP } from "../../../stores/appearance";
 import { AppearanceControls } from "@matrix-os/ui/appearance";
 import { Card, SettingsSectionHeader } from "./section-kit";
@@ -12,7 +11,7 @@ export default function AppearanceSection() {
   return <>
     <SettingsSectionHeader title="Appearance" description="Make Matrix feel like home." />
     <StudioThemesBlock />
-    <Card>{!appearance.hydrated ? <p role={appearance.error ? "alert" : "status"}>{appearance.error ?? "Loading appearance…"}</p> : <AppearanceControls value={appearance} resolvedMode={resolveThemeMode(appearance.mode)} pending={appearance.pending || !appearance.hydrated} error={appearance.error} onChange={appearance.update} />}</Card>
+    <Card>{!appearance.hydrated ? <p role={appearance.error ? "alert" : "status"}>{appearance.error ?? "Loading appearance…"}</p> : <AppearanceControls value={appearance} resolvedMode={appearance.resolvedMode} pending={appearance.pending || !appearance.hydrated} error={appearance.error} onChange={appearance.update} />}</Card>
       <Card>
         <span className="text-sm" style={{ color: "var(--text-secondary)" }}>Zoom</span>
         <div className="flex items-center gap-2">

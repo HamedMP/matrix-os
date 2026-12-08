@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { applyUnifiedTheme, resolveThemeMode, type ThemeMode } from '../design/themes/apply';
+import { applyUnifiedTheme, type ResolvedThemeMode, type ThemeMode } from '../design/themes/apply';
 import { FONT_OPTIONS, MONO_FONT_OPTIONS, isThemeId } from '../design/themes';
 import { DEFAULT_APPEARANCE, normalizeAppearance, type AppearancePreferences } from '@matrix-os/brand/themes/preferences';
 import { invoke, onEvent } from '../lib/operator';
@@ -8,6 +8,7 @@ import { syncsNativeTitlebarOverlay } from '../lib/titlebar-chrome';
 import type { ThemeActive } from '@matrix-os/contracts/theme-file';
 import { useConnection } from './connection';
 import { ThemeRevisionConflict, applyActiveTheme, paintActiveTheme, readActiveTheme, serverThemesEnabled, takeThemeNotice } from './appearance-server-theme';
+import { hostedAppTheme, type AppliedAppearanceTheme } from './appearance-app-theme';
 import { toast } from 'sonner';
 
 export const MIN_ZOOM = 0.5;
@@ -18,7 +19,8 @@ function clampZoom(factor: number): number {
   return Number.isFinite(factor) ? Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(factor * 10) / 10)) : DEFAULT_ZOOM;
 }
 interface AppearanceState extends AppearancePreferences {
-  resolvedMode: "light" | "dark"; zoom: number; hydrated: boolean; pending: boolean; error: string | null;
+  resolvedMode: ResolvedThemeMode; zoom: number; hydrated: boolean; pending: boolean; error: string | null;
+  appliedTheme: AppliedAppearanceTheme | null;
   /** The owner's theme from system/theme.json (studio_v2_api); null keeps local appearance. */
   serverTheme: ThemeActive | null;
   refreshServerTheme: () => Promise<void>;
@@ -28,14 +30,21 @@ interface AppearanceState extends AppearancePreferences {
   setThemeId: (themeId: string) => Promise<void>;
   setZoom: (factor: number) => void;
 }
-function apply(value: AppearancePreferences, serverTheme: ThemeActive | null = null): void {
-  const overlay = serverTheme ? paintActiveTheme(serverTheme) : applyUnifiedTheme(value.themeId, value.mode, value.customTheme);
+function apply(value: AppearancePreferences, serverTheme: ThemeActive | null = null): Pick<AppearanceState, 'resolvedMode' | 'appliedTheme'> {
+  const painted = serverTheme
+    ? paintActiveTheme(serverTheme)
+    : applyUnifiedTheme(value.themeId, value.mode, value.customTheme);
   if (syncsNativeTitlebarOverlay(desktopPlatform(), window.location.search)) {
-    void invoke('window:set-titlebar-overlay', overlay).catch(error => console.warn('[appearance] titlebar overlay failed:', error));
+    void invoke('window:set-titlebar-overlay', { color: painted.chrome.surface0, symbolColor: painted.chrome.foreground })
+      .catch(error => console.warn('[appearance] titlebar overlay failed:', error));
   }
   const root = document.documentElement;
-  root.style.setProperty('--font-ui', (FONT_OPTIONS.find(f => f.id === value.fontId) ?? FONT_OPTIONS[0]).family);
-  root.style.setProperty('--font-mono', (MONO_FONT_OPTIONS.find(f => f.id === value.monoFontId) ?? MONO_FONT_OPTIONS[0]).family);
+  const font = (FONT_OPTIONS.find(f => f.id === value.fontId) ?? FONT_OPTIONS[0]).family;
+  const monoFont = (MONO_FONT_OPTIONS.find(f => f.id === value.monoFontId) ?? MONO_FONT_OPTIONS[0]).family;
+  root.style.colorScheme = painted.mode;
+  root.style.setProperty('--font-ui', font);
+  root.style.setProperty('--font-mono', monoFont);
+  return { resolvedMode: painted.mode, appliedTheme: hostedAppTheme(painted, font, monoFont) };
 }
 function payload(value: AppearancePreferences, zoom: number) {
   return { theme: value.mode, themeId: value.themeId, fontId: value.fontId, monoFontId: value.monoFontId, customTheme: value.customTheme, zoom };
@@ -75,7 +84,10 @@ export const useAppearance = create<AppearanceState>()((set, get) => {
     });
     unsubscribeMode?.();
     media = window.matchMedia?.('(prefers-color-scheme: dark)') ?? null;
-    const listener = () => { if (get().mode === 'system') { apply(get(), get().serverTheme); set({ resolvedMode: resolveThemeMode(get().mode) }); } };
+    const listener = () => {
+      const current = get();
+      if (current.mode === 'system') set(apply(current, current.serverTheme));
+    };
     media?.addEventListener?.('change', listener);
     // Theme changes from Web or another device (system/theme.json) show when the window comes back.
     const onFocus = () => { void get().refreshServerTheme(); };
@@ -86,15 +98,14 @@ export const useAppearance = create<AppearanceState>()((set, get) => {
     };
   }
   return {
-    ...DEFAULT_APPEARANCE, resolvedMode: "light", zoom: DEFAULT_ZOOM, hydrated: false, pending: false, error: null,
+    ...DEFAULT_APPEARANCE, resolvedMode: "light", appliedTheme: null, zoom: DEFAULT_ZOOM, hydrated: false, pending: false, error: null,
     serverTheme: null,
     refreshServerTheme: async () => {
       const api = useConnection.getState().api;
       if (!serverThemesEnabled() || !api) return;
       try {
         const active = await readActiveTheme(api);
-        set({ serverTheme: active, mode: active.mode, resolvedMode: resolveThemeMode(active.mode) });
-        apply(get(), active);
+        set({ serverTheme: active, mode: active.mode, ...apply(get(), active) });
         const notice = takeThemeNotice();
         if (notice) toast(notice);
       } catch (error) {
@@ -110,11 +121,13 @@ export const useAppearance = create<AppearanceState>()((set, get) => {
         const value = result.value && typeof result.value === 'object' ? result.value as Record<string, unknown> : {};
         const preferences = normalizeAppearance({ ...value, mode: value.theme });
         const zoom = typeof value.zoom === 'number' ? clampZoom(value.zoom) : 1;
-        set({ ...preferences, resolvedMode: resolveThemeMode(preferences.mode), zoom, hydrated: true }); apply(preferences); applyZoomFactor(zoom);
+        set({ ...preferences, ...apply(preferences), zoom, hydrated: true });
+        applyZoomFactor(zoom);
         void get().refreshServerTheme();
       } catch (error) {
         console.warn('[appearance] load failed:', error);
-        set({ hydrated: false, error: 'Could not load appearance. Reload before making changes.' }); apply(get()); applyZoomFactor(get().zoom);
+        set({ hydrated: false, error: 'Could not load appearance. Reload before making changes.', ...apply(get()) });
+        applyZoomFactor(get().zoom);
       }
       wireEvents();
     },
@@ -131,8 +144,7 @@ export const useAppearance = create<AppearanceState>()((set, get) => {
             ...(patch.themeId !== undefined ? { themeId: patch.themeId } : {}),
             ...(patch.mode !== undefined ? { mode: patch.mode } : {}),
           });
-          set({ serverTheme: next, mode: next.mode, resolvedMode: resolveThemeMode(next.mode), pending: false });
-          apply(get(), next);
+          set({ serverTheme: next, mode: next.mode, ...apply(get(), next), pending: false });
         } catch (error) {
           set({ pending: false, error: error instanceof ThemeRevisionConflict ? 'Theme changed on another device. Showing the latest.' : 'Could not save appearance. Please try again.' });
           if (error instanceof ThemeRevisionConflict) await get().refreshServerTheme();
@@ -146,7 +158,7 @@ export const useAppearance = create<AppearanceState>()((set, get) => {
         await zoomWriter;
         const savedZoom = get().zoom;
         await invoke('state:set', { key: 'appearance', value: payload(next, savedZoom) });
-        set({ ...next, resolvedMode: resolveThemeMode(next.mode), pending: false }); apply(next, get().serverTheme);
+        set({ ...next, ...apply(next, get().serverTheme), pending: false });
         if (get().zoom !== savedZoom) zoomDirty = true;
       } catch (error) {
         console.warn('[appearance] persist failed:', error);
@@ -163,4 +175,4 @@ export const useAppearance = create<AppearanceState>()((set, get) => {
     setZoom: factor => { if (get().pending || !get().hydrated) return; const zoom = clampZoom(factor); set({ zoom }); applyZoomFactor(zoom); persistZoom(); },
   };
 });
-export function resolvedAppearanceMode(): 'dark' | 'light' { return resolveThemeMode(useAppearance.getState().mode); }
+export function resolvedAppearanceMode(): ResolvedThemeMode { return useAppearance.getState().resolvedMode; }

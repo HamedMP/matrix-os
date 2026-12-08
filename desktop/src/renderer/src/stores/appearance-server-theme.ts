@@ -3,7 +3,7 @@ import { z } from 'zod/v4';
 import { deriveThemeVariant, getThemeVariant } from '@matrix-os/brand/themes';
 import { chromeToSemanticVars } from '@matrix-os/brand/themes/desktop-theme';
 import type { ApiClient } from '../lib/api';
-import { resolveThemeMode } from '../design/themes/apply';
+import { resolveThemeMode, type PaintedTheme } from '../design/themes/apply';
 
 /**
  * Electron Desktop paints the owner's theme from `system/theme.json` through
@@ -74,15 +74,18 @@ export async function applyActiveTheme(
 }
 
 /** Paints the active theme: a file theme's data or a built-in, then the accent override. */
-export function paintActiveTheme(active: ThemeActive): { color: string; symbolColor: string } {
+export function paintActiveTheme(active: ThemeActive): PaintedTheme {
   const root = document.documentElement;
-  let effective = resolveThemeMode(active.mode);
+  const effective = resolveThemeMode(active.mode);
   let paletteId = active.themeId;
   let variant;
   if (active.dataTheme) {
-    effective = active.dataTheme.base;
     paletteId = 'matrix';
-    variant = deriveThemeVariant(getThemeVariant('matrix', effective), active.dataTheme);
+    // Match Web: the opposite mode keeps the file's accent over Matrix's palette.
+    const overrides = active.dataTheme.base === effective
+      ? active.dataTheme
+      : { accent: active.dataTheme.accent };
+    variant = deriveThemeVariant(getThemeVariant('matrix', effective), overrides);
   } else {
     variant = getThemeVariant(active.themeId, effective);
   }
@@ -90,5 +93,5 @@ export function paintActiveTheme(active: ThemeActive): { color: string; symbolCo
   root.setAttribute('data-theme', effective);
   root.setAttribute('data-theme-id', paletteId);
   for (const [name, value] of Object.entries(chromeToSemanticVars(variant.chrome, paletteId))) root.style.setProperty(name, value);
-  return { color: variant.chrome.surface0, symbolColor: variant.chrome.foreground };
+  return { mode: effective, chrome: variant.chrome, paletteId };
 }

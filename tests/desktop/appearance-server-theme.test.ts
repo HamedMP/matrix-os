@@ -21,6 +21,7 @@ afterEach(() => {
 const active = (overrides: Record<string, unknown> = {}) => ({
   themeId: "matrix", mode: "light", accent: null, revision: 3, fellBack: false, dataTheme: null, ...overrides,
 });
+const darkFile = { schemaVersion: 1, id: "sunrise", name: "Sunrise", base: "dark", canvas: "#1a1033", accent: "#f59e0b" };
 
 describe("Electron server themes", () => {
   it("is on only with studio_v2 and studio_v2_api", () => {
@@ -38,13 +39,20 @@ describe("Electron server themes", () => {
   });
 
   it("paints a file theme from its data (canvas and base)", () => {
-    paintActiveTheme(active({
-      themeId: "file:sunrise", mode: "light",
-      dataTheme: { schemaVersion: 1, id: "sunrise", name: "Sunrise", base: "dark", canvas: "#1a1033", accent: "#f59e0b" },
-    }) as never);
+    paintActiveTheme(active({ themeId: "file:sunrise", mode: "dark", dataTheme: darkFile }) as never);
     expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
     const css = document.documentElement.style.cssText.toLowerCase();
     expect(css).toContain("#1a1033");
+    expect(css).toContain("#f59e0b");
+  });
+
+  it("changes a dark file theme to Light while keeping its accent", () => {
+    paintActiveTheme(active({ themeId: "file:sunrise", mode: "dark", dataTheme: darkFile }) as never);
+    paintActiveTheme(active({ themeId: "file:sunrise", mode: "light", dataTheme: darkFile }) as never);
+
+    expect(document.documentElement.dataset.theme).toBe("light");
+    const css = document.documentElement.style.cssText.toLowerCase();
+    expect(css).not.toContain("#1a1033");
     expect(css).toContain("#f59e0b");
   });
 
