@@ -108,6 +108,7 @@ type ChatServiceRepository = Pick<ChatRepository,
   | "list"
   | "search"
   | "getDetailPage"
+  | "getApprovalOutcome"
   | "cancelQueuedTurn"
   | "reorderQueuedTurns"
   | "updateQueuedTurn"
@@ -392,6 +393,8 @@ export function createCanonicalChatService(
       });
     },
 
+    getApprovalOutcome: (owner, chatId, runId, approvalId) => repository.getApprovalOutcome(owner, chatId, runId, approvalId),
+
     async getTurnAdmission(owner, chatId, clientRequestId, requestHash) {
       const parsedChatId = CanonicalChatIdSchema.parse(chatId);
       const parsedRequestId = CanonicalChatRequestIdSchema.parse(clientRequestId);
@@ -624,6 +627,7 @@ export function createUnavailableCanonicalChatService(): CanonicalChatRouteServi
     list: unavailable,
     search: unavailable,
     getDetail: unavailable,
+    getApprovalOutcome: unavailable,
     getTurnAdmission: unavailable,
     admitTurn: unavailable,
     enqueueQueuedTurn: unavailable,

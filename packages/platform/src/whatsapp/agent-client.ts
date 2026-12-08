@@ -5,7 +5,7 @@ import {
   CanonicalChatIdSchema, CanonicalChatRunIdSchema, CanonicalChatRecordSchema,
   CanonicalChatDetailResponseSchema, CanonicalChatTurnAdmissionResponseSchema,
   CanonicalCreateChatRequestSchema, CanonicalCreateChatTurnRequestSchema,
-  CanonicalProviderCatalogSchema, CanonicalChatApprovalSubmissionResponseSchema,
+  CanonicalProviderCatalogSchema, CanonicalChatApprovalSubmissionResponseSchema, CanonicalChatApprovalOutcomeResponseSchema,
   MATRIX_PI_CHAT_INSTANCE_ID,
   type CanonicalChatDetailResponse, type CanonicalChatRecord,
   type CanonicalProviderCatalog, type CanonicalChatModelSelection,
@@ -278,12 +278,13 @@ export function createWhatsAppAgentClient(
       } catch (error: unknown) {
         // A 409 also covers "not allowed" or "not submittable now": only a resolved approval means another surface won (R-X3).
         if (error instanceof WhatsAppAgentClientError && error.code === "conflict") {
-          const current = await detail(target, owner, input.chatId);
-          const resolved = current.activities.filter((activity): activity is Extract<typeof activity, { type: "approval.resolved" }> =>
-            activity.type === "approval.resolved" && activity.runId === input.runId && activity.approvalId === input.approvalId).at(-1);
-          // The canonical record decides what happened, not this visitor's attempted choice. Expired and
-          // cancelled approvals were not approved.
-          if (resolved) return { decided: "already_decided", decision: !resolved.reason && (resolved.decision === "approve" || resolved.decision === "approve_for_session") ? "approve" : "decline" };
+          try {
+            const resolved = await request(target, path, CanonicalChatApprovalOutcomeResponseSchema, undefined, true);
+            const approved = !resolved.reason && (resolved.decision === "approve" || resolved.decision === "approve_for_session");
+            return { decided: "already_decided", decision: approved ? "approve" : "decline" };
+          } catch (lookupError: unknown) {
+            if (!(lookupError instanceof WhatsAppAgentClientError && lookupError.code === "chat_not_found")) throw lookupError;
+          }
         }
         throw error;
       }
