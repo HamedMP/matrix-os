@@ -42,4 +42,13 @@ describe("Electron announced talk shortcut", () => {
     expect(announcedTalkAction({ open: true, phase: "listening", turnMode: "hands_free" }, false)).toBe("press");
     expect(announcedTalkAction({ open: false, phase: "idle", turnMode: "push_to_talk" }, true)).toBe("press");
   });
+
+  it("sends a held push-to-talk turn when main reports the key's release", () => {
+    expect(announcedTalkAction({ open: true, phase: "listening", turnMode: "push_to_talk" }, true, "up")).toBe("release");
+  });
+
+  it("ignores a release with no hold in progress", () => {
+    expect(announcedTalkAction({ open: true, phase: "listening", turnMode: "push_to_talk" }, false, "up")).toBe("ignore");
+    expect(announcedTalkAction({ open: false, phase: "idle", turnMode: "hands_free" }, false, "up")).toBe("ignore");
+  });
 });

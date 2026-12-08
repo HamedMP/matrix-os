@@ -33,18 +33,26 @@ function TalkLayer({ transport, preferencesClient }: { transport: VoiceTransport
   // No fixed ⌘⇧Space listener here: main matches the owner's (re)bound key and announces voice.talk.
   const holdingTurn = useRef(false);
   useEffect(() => {
-    // The main process takes ⌘⇧Space before the page and announces only the press; its release can land in
-    // an embedded app. So on Electron the announced shortcut toggles a push-to-talk turn: press opens it,
-    // the next press sends it. Hands-free taps behave as everywhere else.
+    // Main takes ⌘⇧Space before the page: it announces the press and, for a hold, the release
+    // (also on focus loss). Hold to talk, release to send; hands-free taps behave as everywhere else.
+    const release = () => { holdingTurn.current = false; controller.release(); };
     const onShortcut = (event: Event) => {
-      const detail = (event as CustomEvent<{ id?: unknown }>).detail;
+      const detail = (event as CustomEvent<{ id?: unknown; phase?: unknown }>).detail;
       if (detail?.id !== "voice.talk") return;
-      if (announcedTalkAction(talkStore.getState(), holdingTurn.current) === "release") { holdingTurn.current = false; controller.release(); return; }
+      const action = announcedTalkAction(talkStore.getState(), holdingTurn.current, detail.phase === "up" ? "up" : "down");
+      if (action === "ignore") return;
+      if (action === "release") { release(); return; }
       holdingTurn.current = true;
       void controller.press();
     };
+    // A hold never outlives the window's focus, even if main's release is lost.
+    const onBlur = () => { if (holdingTurn.current) release(); };
     window.addEventListener(OWNED_SHORTCUT_EVENT, onShortcut);
-    return () => window.removeEventListener(OWNED_SHORTCUT_EVENT, onShortcut);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener(OWNED_SHORTCUT_EVENT, onShortcut);
+      window.removeEventListener("blur", onBlur);
+    };
   }, [controller]);
   return <TalkBar controller={controller} zIndex={DESKTOP_Z_INDEX.matrixAgent} captions={saved.preferences.voice.captions}
     interruptBySpeaking={saved.preferences.talk.interruptBySpeaking} onPersonaChange={saved.setPersona} voiceNotice={saved.voiceNotice} />;
