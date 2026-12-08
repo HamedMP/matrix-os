@@ -138,6 +138,30 @@ describe.skipIf(process.platform !== "linux")("Publishing journey (79.12 → 79.
     expect(await readdir(join(homePath, "data/store-staging/drafts"))).toEqual([]);
   });
 
+  it("Check again keeps the refreshed draft when the check cannot start, so the next choice does not conflict (Greptile #4174)", async () => {
+    const real = client();
+    let failNextScrub = false;
+    const flaky = { ...real, draftAction: (id: string, action: "scrub" | "refresh" | "submit" | "new-version") => {
+      if (action === "scrub" && failNextScrub) { failNextScrub = false; return Promise.reject(new StoreRequestError("busy")); }
+      return real.draftAction(id, action);
+    } };
+    render(<Publishing client={flaky as typeof real} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Publish" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    expect(await screen.findByText("google calendar")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await screen.findByRole("heading", { name: "Review what the check found" }, { timeout: 5000 });
+    // The creator removes the key from the built file, then asks for a fresh check that cannot start.
+    await writeFile(join(homePath, "apps/garden/dist/assets/index.js"), "var s=1;");
+    failNextScrub = true;
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(screen.queryByText("Blocks publish.")).toBeNull());
+    const personal = screen.getByRole("region", { name: "Personal data" });
+    fireEvent.click(within(personal).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(within(personal).getByRole("button", { name: "Restore" })).toBeTruthy());
+    expect(screen.queryByText("Changed elsewhere · Review")).toBeNull();
+  }, 20_000);
+
   it("when the check cannot start after a save, the retry uses the saved revision (Greptile #4174)", async () => {
     const real = client();
     let scrubFailures = 1;

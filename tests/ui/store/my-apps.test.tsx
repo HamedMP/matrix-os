@@ -82,6 +82,41 @@ describe("My apps (79.11)", () => {
     expect(screen.getByRole("button", { name: "Open Folio" })).toBeTruthy();
   });
 
+  it("overlapping removals keep one Undo offer per app, and a finished restore leaves the newer offer (Greptile #4111)", async () => {
+    const notes: StoreInstalledApp = { ...folio, slug: "notes", listingId: "matrix:notes", name: "Notes", launchPath: "apps/notes", worksWith: [] };
+    let apps = [folio, notes];
+    const pending: Record<string, () => void> = {};
+    let finishRestore!: () => void;
+    const entry = (n: number) => `8d2a0f1e-4c3b-4e5d-9f6a-7b8c9d0e1f2${n}`;
+    const port = {
+      installed: async () => ({ items: apps, nextCursor: null, computer: { name: "Maya's Matrix" } }),
+      uninstall: (slug: string) => new Promise(resolve => {
+        pending[slug] = () => { apps = apps.filter(a => a.slug !== slug); resolve({ slug, undo: { trashPath: `.trash/0b9b1c8e-2f7a-4a59-9e8e-3d1c7a5f6b2${slug === "folio" ? 1 : 2}`, entryId: entry(slug === "folio" ? 1 : 2), expiresAt: "2026-12-08T02:00:05.000Z" } }); };
+      }),
+      restore: (slug: string) => new Promise(resolve => { finishRestore = () => { apps = [...apps, slug === "folio" ? folio : notes]; resolve({ slug, restored: true }); }; }),
+      iconUrl: () => "",
+      openApp: vi.fn(),
+      updates: async () => ({ items: [] }),
+    } as unknown as StorePort;
+    render(<MyApps client={createStoreClient(port)} port={port} inventory={[]} onBrowse={() => undefined} onChanged={() => undefined} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Uninstall Folio" }));
+    fireEvent.click(screen.getByRole("button", { name: "Move to Trash" }));
+    // Another row stays usable while Folio is being removed.
+    fireEvent.click(screen.getByRole("button", { name: "Uninstall Notes" }));
+    expect(screen.getByText("Removing…")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Move to Trash" }));
+    await act(async () => { pending.folio!(); });
+    const folioToast = await screen.findByText("Folio moved to Trash.");
+    fireEvent.click(within(folioToast.parentElement!).getByRole("button", { name: "Undo" }));
+    await act(async () => { pending.notes!(); });
+    expect(screen.getByText("Notes moved to Trash.")).toBeTruthy();
+    await act(async () => { finishRestore(); });
+    await screen.findByRole("button", { name: "Open Folio" });
+    expect(screen.queryByText("Folio moved to Trash.")).toBeNull();
+    const notesToast = screen.getByText("Notes moved to Trash.");
+    expect(within(notesToast.parentElement!).getByRole("button", { name: "Undo" })).toBeTruthy();
+  });
+
   it("the Undo offer disappears after 5 seconds", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { client, port, release } = setup();
@@ -92,6 +127,28 @@ describe("My apps (79.11)", () => {
     await screen.findByText("Folio moved to Trash.");
     await act(async () => { await vi.advanceTimersByTimeAsync(5_100); });
     expect(screen.queryByText("Folio moved to Trash.")).toBeNull();
+  });
+
+  it("keeps Undo available during an installed-list refresh without extending its deadline", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { client, port, release } = setup();
+    const props = { client, port, inventory: [], onBrowse: () => undefined, onChanged: () => undefined };
+    const { rerender } = render(<MyApps {...props} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Uninstall Folio" }));
+    fireEvent.click(screen.getByRole("button", { name: "Move to Trash" }));
+    await release();
+    await screen.findByRole("button", { name: "Undo" });
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+    let finishRefresh = () => { throw new Error("Installed list refresh did not start"); };
+    port.installed = () => new Promise(resolve => {
+      finishRefresh = () => resolve({ items: [], nextCursor: null, computer: { name: "Maya's Matrix" } });
+    });
+    await act(async () => { rerender(<MyApps {...props} refresh={1} />); });
+    expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_100); });
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    await act(async () => { finishRefresh(); });
   });
 
   it("shows Updates available only when there are updates; new access asks first; edited apps say Update manually", async () => {
@@ -108,6 +165,19 @@ describe("My apps (79.11)", () => {
     await screen.findByText("1 app installed on Maya's Matrix · 2 updates");
     // Allow names exactly the access the owner was shown (Codex P0).
     expect(calls).toEqual(["update:folio:true:gmail.send_email"]);
+  });
+
+  it("shows the returned updates and tells the owner when there are more", async () => {
+    const { port } = setup();
+    const items = Array.from({ length: 50 }, (_, index) => ({
+      slug: `app-${index}`, name: `App ${index}`, fromVersion: "1.0.0", toVersion: "2.0.0", edited: false, newAccess: [],
+    }));
+    port.updates = async () => ({ items, incomplete: true });
+    render(<MyApps client={createStoreClient(port)} port={port} inventory={[]} onBrowse={() => undefined} onChanged={() => undefined} />);
+
+    expect(await screen.findByText(/50 updates shown/)).toBeTruthy();
+    expect(screen.getByText("More updates are available.")).toBeTruthy();
+    expect(screen.getByText("App 49")).toBeTruthy();
   });
 
   it("no updates means no panel, not a zero badge", async () => {
@@ -178,8 +248,8 @@ describe("My apps (79.11)", () => {
   it("an update adding more than 64 actions still parses, so other updates stay visible (Greptile #4111)", async () => {
     const newAccess = Array.from({ length: 100 }, (_, i) => `gmail.action_${i}`);
     const port = { updates: async () => ({ items: [{ slug: "folio", name: "Folio", fromVersion: "1.0.0", toVersion: "2.0.0", edited: false, newAccess }] }) } as unknown as StorePort;
-    const updates = await createStoreClient(port).updates(new AbortController().signal);
-    expect(updates[0]!.newAccess).toHaveLength(100);
+    const { items } = await createStoreClient(port).updates(new AbortController().signal);
+    expect(items[0]!.newAccess).toHaveLength(100);
   });
 
   it("a quarantined app says it was removed for safety, cannot be opened and can still be uninstalled (kill list)", async () => {

@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { storeErrorCopy } from "@matrix-os/contracts/store";
-import { StoreRequestError, type StoreClient, type StoreUpdate } from "./store-port.js";
+import { storeErrorCopy, type StoreUpdate } from "@matrix-os/contracts/store";
+import { StoreRequestError, type StoreClient } from "./store-port.js";
 import { Button } from "../Button.js";
 
 function readable(access: string): string {

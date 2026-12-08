@@ -15,8 +15,10 @@ import {
   type StorePublishableApp,
   StoreInstalledPageSchema,
   StoreUninstallResultSchema,
+  StoreUpdatesPageSchema,
   type StoreInstalledPage,
   type StoreUninstallResult,
+  type StoreUpdatesPage,
   StoreReviewPageSchema,
   StoreRatingSummarySchema,
   type StoreReviewPage,
@@ -117,7 +119,7 @@ export interface StoreClient {
   draftAction(id: string, action: "scrub" | "refresh" | "submit" | "new-version"): Promise<StorePublishDraft>;
   /** null when this computer cannot reach the Store platform (never an empty success). */
   publisherListings(signal: AbortSignal): Promise<StorePublisherListing[] | null>;
-  updates(signal: AbortSignal): Promise<StoreUpdate[]>;
+  updates(signal: AbortSignal): Promise<StoreUpdatesPage>;
   orgs(signal: AbortSignal): Promise<{ id: string; name: string; role: "admin" | "member" }[]>;
   orgStore(orgId: string, signal: AbortSignal): Promise<StoreOrgStore>;
   orgAction(orgId: string, action: StoreOrgAction): Promise<unknown>;
@@ -138,9 +140,6 @@ function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   if (!parsed.success) throw new StoreRequestError("unknown");
   return parsed.data;
 }
-
-const UpdateSchema = z.object({ slug: z.string().max(48), name: z.string().max(80), fromVersion: z.string().max(16), toVersion: z.string().max(16), edited: z.boolean(), newAccess: z.array(z.string().max(130)).max(128) });
-export type StoreUpdate = z.infer<typeof UpdateSchema>;
 
 const CatalogViewPageSchema = StoreCatalogPageSchema.extend({ items: z.array(StoreListingViewSchema).max(24) });
 
@@ -179,7 +178,7 @@ export function createStoreClient(port: StorePort): StoreClient {
     orgs: async signal => parse(z.object({ items: z.array(StoreOrgMembershipSchema).max(20) }), await port.orgs(signal)).items,
     orgStore: async (orgId, signal) => parse(StoreOrgStoreSchema, await port.orgStore(orgId, signal)),
     orgAction: (orgId, action) => port.orgAction(orgId, action),
-    updates: async signal => parse(z.object({ items: z.array(UpdateSchema).max(50) }), await port.updates(signal)).items,
+    updates: async signal => parse(StoreUpdatesPageSchema, await port.updates(signal)),
     updateApp: async (slug, allow, version, newAccess) => parse(z.object({ version: z.string().max(16) }), await port.updateApp(slug, allow, version, newAccess)),
     draftDiscard: async id => { await port.draftAction(id, "discard"); },
     installed: async signal => parse(StoreInstalledPageSchema, await port.installed(signal)),
