@@ -8,3 +8,4 @@ export * from "./project-tests.js";
 export * from "./decisions.js";
 export * from "./broadcast.js";
 export * from "./review.js";
+export * from "./handoffs.js";

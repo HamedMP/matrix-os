@@ -7,10 +7,10 @@
 import { randomRequestId } from "./request-id.js";
 import {
   AgentNodeSchema, ArchivedSessionsResponseSchema, RaceBenchmarkSchema, WaitGraphSchema,
-  ProjectCiSchema, ProjectTestsStateSchema, RunProjectTestsResponseSchema, DecisionResponseSchema, BroadcastResponseSchema, SpawnResponseSchema, RaceResponseSchema, RacesListResponseSchema, NodesListResponseSchema, NotesResponseSchema, SpaceNoteSchema, AgentApprovalSchema, AgentsErrorCodeSchema, DecideApprovalResponseSchema, InboxActResponseSchema, InboxCountsSchema, InboxListResponseSchema,
+  ProjectCiSchema, ProjectTestsStateSchema, RunProjectTestsResponseSchema, DecisionResponseSchema, BroadcastResponseSchema, ReviewBatchResponseSchema, SpawnResponseSchema, RaceResponseSchema, RacesListResponseSchema, NodesListResponseSchema, NotesResponseSchema, SpaceNoteSchema, AgentApprovalSchema, AgentsErrorCodeSchema, DecideApprovalResponseSchema, InboxActResponseSchema, InboxCountsSchema, InboxListResponseSchema,
   parseAgentsServerFrame,
   type ActivityInboxItem, type AgentsErrorCode, type AgentsServerFrame, type InboxActRequest, type InboxCounts,
-  type InboxFilter, type InboxListResponse, type AgentApproval, type SpawnRequest, type SpawnResponse, type AgentNode, type SpaceNote, type CreateRaceRequest, type Race, type RaceBenchmark, type WaitGraph, type ProjectCi, type ProjectTestRun, type ProjectTestsState, type ChooseDecisionRequest, type DecisionGate, type Broadcast, type BroadcastRequest, type DecideApprovalRequest, type DecideApprovalResponse,
+  type InboxFilter, type InboxListResponse, type AgentApproval, type SpawnRequest, type SpawnResponse, type AgentNode, type SpaceNote, type CreateRaceRequest, type Race, type RaceBenchmark, type WaitGraph, type ProjectCi, type ProjectTestRun, type ProjectTestsState, type ChooseDecisionRequest, type DecisionGate, type Broadcast, type BroadcastRequest, type ReviewBatch, type ReviewCommentInput, type DecideApprovalRequest, type DecideApprovalResponse,
 } from "@matrix-os/contracts/agents-orchestration";
 
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -47,6 +47,13 @@ export interface AgentsClient {
     markRead(input: { itemIds?: string[]; upToSeq?: number; device: string }): Promise<{ itemIds: string[] }>;
   };
   spawn(request: SpawnRequest): Promise<SpawnResponse>;
+  /** BRD-2 review batches (WS-5/WS-9 diff surfaces create and add; the panel reads and sends). */
+  reviewBatches: {
+    create(input: { title: string; clientRequestId: string }): Promise<ReviewBatch>;
+    get(batchId: string): Promise<ReviewBatch>;
+    add(batchId: string, comments: ReviewCommentInput[]): Promise<ReviewBatch>;
+    send(batchId: string, nodeIds: string[]): Promise<ReviewBatch>;
+  };
   /** BRD-1 broadcast to many agents. */
   broadcasts: {
     send(request: BroadcastRequest): Promise<Broadcast>;
@@ -177,6 +184,20 @@ export function createAgentsClient(transport: AgentsTransport): AgentsClient {
       appendNote(nodeId, text) {
         return request(`/api/agents/nodes/${encodeURIComponent(nodeId)}/notes`, { method: "POST", body: JSON.stringify({ text }) },
           (value) => SpaceNoteSchema.parse((value as { note?: unknown }).note));
+      },
+    },
+    reviewBatches: {
+      async create(body) {
+        return (await request("/api/agents/review-batches", { method: "POST", body: JSON.stringify(body) }, (value) => ReviewBatchResponseSchema.parse(value))).batch;
+      },
+      async get(batchId) {
+        return (await request(`/api/agents/review-batches/${encodeURIComponent(batchId)}`, { method: "GET" }, (value) => ReviewBatchResponseSchema.parse(value))).batch;
+      },
+      async add(batchId, comments) {
+        return (await request(`/api/agents/review-batches/${encodeURIComponent(batchId)}/comments`, { method: "POST", body: JSON.stringify({ comments }) }, (value) => ReviewBatchResponseSchema.parse(value))).batch;
+      },
+      async send(batchId, nodeIds) {
+        return (await request(`/api/agents/review-batches/${encodeURIComponent(batchId)}/send`, { method: "POST", body: JSON.stringify({ nodeIds }) }, (value) => ReviewBatchResponseSchema.parse(value))).batch;
       },
     },
     broadcasts: {

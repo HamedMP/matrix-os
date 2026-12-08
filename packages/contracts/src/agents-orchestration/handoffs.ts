@@ -1,0 +1,23 @@
+import { z } from "zod/v4";
+import { TerminalCallerInputSchema } from "./approvals.js";
+import { ClientRequestIdSchema } from "./inbox.js";
+import { NodeIdSchema } from "./spawn.js";
+
+/** Spec 2782 ORC-2: an agent hands its work to another; recorded, delivered, shown as a card naming both. */
+export const HandoffRequestSchema = z.object({
+  caller: TerminalCallerInputSchema,
+  toNodeId: NodeIdSchema,
+  note: z.string().trim().min(1).max(4_000),
+  clientRequestId: ClientRequestIdSchema,
+}).strict();
+
+const Party = z.object({ nodeId: NodeIdSchema, name: z.string().max(64), computerId: z.string().max(64).nullable() }).strict();
+export const HandoffSchema = z.object({
+  id: z.string().uuid(),
+  from: Party,
+  to: Party,
+  delivered: z.boolean(),
+  createdAt: z.string().datetime(),
+}).strict();
+export type Handoff = z.infer<typeof HandoffSchema>;
+export const HandoffResponseSchema = z.object({ handoff: HandoffSchema }).strict();
