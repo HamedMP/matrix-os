@@ -29,7 +29,7 @@ import { z } from "zod/v4";
 import type { CollaborationControlAuthority } from "../collaboration/control-authority.js";
 import { logicalRuntimeIdFor } from "../collaboration/runtime-identity.js";
 import { resolveValidatedActor } from "./actor.js";
-import { applyClerkOrganizationEvent } from "./commands.js";
+import { applyClerkOrganizationEvent, type MembershipProjectionHook } from "./commands.js";
 import { MAX_INFLIGHT_RECONCILIATIONS, type OrganizationMembershipProjection } from "./projection.js";
 import { MEMBERSHIP_PAGE_LIMIT, type PlatformOrganizationRepository } from "./repository.js";
 import { parseClerkOrganizationWebhook } from "./roles.js";
@@ -62,6 +62,8 @@ export function createPlatformOrganizationRoutes(options: {
   managementDirectory?: OrganizationManagementDirectory;
   managementUpstream?: OrganizationManagementUpstream;
   webhookSigningSecret?: string;
+  /** Read on every delivery, so a package composed later can still register its hook. */
+  membershipHook?(): MembershipProjectionHook | undefined;
   resolveActor(c: Context): Promise<string | null>;
   authenticateRuntime(input: { runtimeId: string; bearerToken: string }): Promise<{ runtimeId: string; ownerId: string } | null>;
   /** A fixed-copy reason the org can't be deleted yet (WS-11 org billing, WS-15 review R5), or null. */
@@ -354,8 +356,10 @@ export function createPlatformOrganizationRoutes(options: {
     c.header("Cache-Control", "no-store");
     if (parsed.kind === "ignored") return c.json({ received: true, outcome: "ignored" });
     try {
+      const hook = options.membershipHook?.();
       const result = await applyClerkOrganizationEvent(options.repository, parsed.event, {
         payloadHash: createHash("sha256").update(body).digest("hex"),
+        ...(hook ? { hook } : {}),
       });
       if (result.outcome === "conflict") return safeJson(c, "Conflicting delivery", 409);
       // The membership transition and its revocation intent are already durable; draining

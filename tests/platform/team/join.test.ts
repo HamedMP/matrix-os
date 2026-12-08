@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -10,6 +11,7 @@ import {
   OrganizationGroupSchema,
   OrganizationInviteListSchema,
 } from "../../../packages/contracts/src/team-org.js";
+import { applyClerkOrganizationEvent } from "../../../packages/platform/src/organizations/commands.js";
 import { bootstrapPlatformOrganizationDatabase } from "../../../packages/platform/src/organizations/database.js";
 import { createOrganizationMembershipProjection } from "../../../packages/platform/src/organizations/projection.js";
 import { PlatformOrganizationRepository } from "../../../packages/platform/src/organizations/repository.js";
@@ -33,6 +35,10 @@ describe("Join page and acceptance (spec 2789 A3)", () => {
   let upstreamMembers: string[];
   /** When Clerk created each membership; one missing here existed long before any join. */
   let clerkCreatedAt: Map<string, Date>;
+  /** Clerk's id for each membership it made during a test; an older one is `orgmem_<actor>`. */
+  let clerkIds: Map<string, string>;
+  const membershipId = (actorId: string) => clerkIds.get(actorId) ?? `orgmem_${actorId}`;
+  let revokeAtClerk: ReturnType<typeof vi.fn>;
   let clerk: JoinUpstream & { createMembership: ReturnType<typeof vi.fn>; listVerifiedEmails: ReturnType<typeof vi.fn>; removeMembership: ReturnType<typeof vi.fn>; getMembership: ReturnType<typeof vi.fn> };
   let sentLinks: string[];
 
@@ -43,6 +49,7 @@ describe("Join page and acceptance (spec 2789 A3)", () => {
     await bootstrapTeamOrgDatabase(db);
     clock = new Date("2026-12-08T03:00:00.000Z");
     upstreamMembers = [admin, member];
+    clerkIds = new Map();
     const repository = new PlatformOrganizationRepository(db, { now: () => clock });
     projection = createOrganizationMembershipProjection({
       repository, now: () => clock,
@@ -50,7 +57,7 @@ describe("Join page and acceptance (spec 2789 A3)", () => {
         listOrganizationsForActor: async (actorId) => (upstreamMembers.includes(actorId) ? [org] : []),
         listMembers: async () => ({
           organization: { organizationId: org, name: "Northwind", slug: "northwind", aiSubmission: "members", sourceUpdatedAt: new Date(1_000) },
-          members: upstreamMembers.map((actorId) => ({ membershipId: `orgmem_${actorId}`, actorId, role: actorId === admin ? "org:admin" : "org:member", sourceUpdatedAt: new Date(1_000) })),
+          members: upstreamMembers.map((actorId) => ({ membershipId: membershipId(actorId), actorId, role: actorId === admin ? "org:admin" : "org:member", sourceUpdatedAt: new Date(1_000) })),
         }),
       },
     });
@@ -59,14 +66,15 @@ describe("Join page and acceptance (spec 2789 A3)", () => {
     env = { MATRIX_FLAGS: "all", MATRIX_APP_ORIGIN: "https://app.matrix-os.com" };
     sentLinks = [];
     clerkCreatedAt = new Map();
+    revokeAtClerk = vi.fn(async () => undefined);
     clerk = {
       createMembership: vi.fn(async (_org: string, actorId: string) => {
         const created = !upstreamMembers.includes(actorId);
-        if (created) { upstreamMembers.push(actorId); clerkCreatedAt.set(actorId, clock); }
-        return { created };
+        if (created) { upstreamMembers.push(actorId); clerkCreatedAt.set(actorId, clock); clerkIds.set(actorId, `orgmem_made${clerkIds.size + 1}`); }
+        return { created, membershipId: membershipId(actorId) };
       }),
       removeMembership: vi.fn(async (_org: string, actorId: string) => { upstreamMembers = upstreamMembers.filter((id) => id !== actorId); }),
-      getMembership: vi.fn(async (_org: string, actorId: string) => (upstreamMembers.includes(actorId) ? { createdAt: clerkCreatedAt.get(actorId) ?? new Date(0) } : null)),
+      getMembership: vi.fn(async (_org: string, actorId: string) => (upstreamMembers.includes(actorId) ? { membershipId: membershipId(actorId), createdAt: clerkCreatedAt.get(actorId) ?? new Date(0) } : null)),
       listVerifiedEmails: vi.fn(async () => ["ava@northwind.test"]),
     };
   });
@@ -82,7 +90,7 @@ describe("Join page and acceptance (spec 2789 A3)", () => {
       env, db, organizations: { repository: new PlatformOrganizationRepository(db, { now: () => clock }), projection },
       resolveActor: async () => actor, now: () => clock,
       resolveMemberProfiles: async (ids) => new Map(ids.map((id) => [id, { displayName: id === admin ? "Rosa" : "Someone" }])),
-      inviteUpstream: { createInvitation: async ({ redirectUrl }) => { sentLinks.push(redirectUrl); return { invitationId: `orginv_${sentLinks.length}` }; }, revokeInvitation: async () => undefined },
+      inviteUpstream: { createInvitation: async ({ redirectUrl }) => { sentLinks.push(redirectUrl); return { invitationId: `orginv_${sentLinks.length}` }; }, revokeInvitation: (...args: unknown[]) => revokeAtClerk(...args) as Promise<void> },
       joinUpstream: clerk,
     });
     const call = (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => composition.routes.request(path, {
@@ -294,8 +302,8 @@ describe("Join page and acceptance (spec 2789 A3)", () => {
       const calls = clerk.createMembership.mock.calls.length;
       clerk.createMembership.mockImplementationOnce(async (_org: string, actorId: string) => {
         await new Promise<void>((resolve) => { release = resolve; });
-        if (created) upstreamMembers.push(actorId);
-        return { created };
+        if (created) { upstreamMembers.push(actorId); clerkIds.set(actorId, `orgmem_made${clerkIds.size + 1}`); }
+        return { created, membershipId: membershipId(actorId) };
       });
       actor = newcomer;
       const accepting = call("POST", "/api/join/accept", { code: link.code });
@@ -336,7 +344,7 @@ describe("Join page and acceptance (spec 2789 A3)", () => {
       actor = newcomer;
       expect(await accept(call, other.code)).toEqual({ status: "pending", organizationName: "Northwind" });
       expect(clerk.createMembership).toHaveBeenCalledTimes(1);
-      clock = new Date(clock.getTime() + 16_000);
+      clock = new Date(clock.getTime() + 31_000);
       expect(await composition.cleanups!.run()).toEqual({ done: 1, failed: 0 });
       expect(clerk.removeMembership).toHaveBeenCalledTimes(2);
       expect(await cleanups()).toEqual([]);
@@ -558,6 +566,131 @@ describe("Join page and acceptance (spec 2789 A3)", () => {
       actor = newcomer;
       expect(await accept(call, code)).toEqual({ status: "failed" });
       expect(clerk.createMembership).toHaveBeenCalledTimes(1);
+    });
+
+    describe("round 2", () => {
+      type Run = Awaited<ReturnType<typeof app>>;
+      /** Clerk's webhook for a membership it just made, projected the way the webhook route projects it. */
+      const clerkJoined = (run: Run, actorId: string, eventId: string) => applyClerkOrganizationEvent(new PlatformOrganizationRepository(db, { now: () => clock }), {
+        eventId, type: "organizationMembership.created", occurredAt: clock,
+        organization: { organizationId: org, name: "Northwind", slug: "northwind", aiSubmission: "members", sourceUpdatedAt: new Date(1_000) },
+        membership: { membershipId: membershipId(actorId), actorId, role: "org:member", sourceUpdatedAt: clock },
+      }, { hook: run.composition.membershipHook! });
+      const leaveClerk = async (actorId: string) => { upstreamMembers = upstreamMembers.filter((id) => id !== actorId); await projection.reconcile(org); };
+
+      it("P0-1: an invite revoked in Matrix but accepted at Clerk: the revoke stays unresolved and the membership that invitation made is removed", async () => {
+        const run = await app();
+        await run.call("POST", `/api/organizations/${org}/invites`, { emailAddresses: ["leo@northwind.test"], role: "org:member" });
+        const invite = await db.selectFrom("organization_invites").select("invite_id").executeTakeFirstOrThrow();
+        // Clerk: the invitation is no longer pending. That can mean it was accepted.
+        revokeAtClerk.mockRejectedValue(Object.assign(new Error("Clerk upstream responded 400"), { status: 400 }));
+        expect((await run.call("DELETE", `/api/organizations/${org}/invites/${invite.invite_id}`)).status).toBe(200);
+        expect(await cleanups()).toEqual([{ kind: "revoke_invitation", target_id: "orginv_1", state: "failed", attempts: 1 }]);
+        // It was: Clerk made a membership for the person who holds that address.
+        upstreamMembers.push(newcomer);
+        clerkIds.set(newcomer, "orgmem_fromInvitation");
+        clerk.listVerifiedEmails.mockResolvedValue(["leo@northwind.test"]);
+        await clerkJoined(run, newcomer, "evt_accept");
+        expect(clerk.removeMembership).toHaveBeenCalledWith(org, newcomer);
+        expect(upstreamMembers).not.toContain(newcomer);
+        expect(await redemptions()).toEqual([]);
+      });
+
+      it("P0-2: a former member's old joined record does not protect the membership a revoked rejoin made", async () => {
+        const run = await app();
+        const [first, second] = [await createLink(run.call, { maxUses: 3 }), await createLink(run.call, { maxUses: 3 })];
+        actor = newcomer;
+        expect((await accept(run.call, first.code)).status).toBe("joined");
+        await leaveClerk(newcomer);
+        expect(await acceptWhileRevoked(run.call, second, true)).toEqual({ status: "invalid" });
+        expect(clerk.removeMembership).toHaveBeenCalledWith(org, newcomer);
+        expect(upstreamMembers).not.toContain(newcomer);
+      });
+
+      it("P0-3: a removal that is still queued never deletes the membership that replaced the one it was queued for", async () => {
+        const run = await app();
+        const link = await createLink(run.call, { maxUses: 3 });
+        clerk.removeMembership.mockRejectedValueOnce(new Error("Clerk upstream responded 503"));
+        expect(await acceptWhileRevoked(run.call, link, true)).toEqual({ status: "invalid" });
+        expect(await cleanups()).toHaveLength(1);
+        // That membership is removed and the person is admitted again another way: Clerk gives a new id.
+        clerkIds.set(newcomer, "orgmem_replacement");
+        clock = new Date(clock.getTime() + 31_000);
+        expect(await run.composition.cleanups!.run()).toEqual({ done: 1, failed: 0 });
+        expect(clerk.removeMembership).toHaveBeenCalledTimes(1);
+        expect(upstreamMembers).toContain(newcomer);
+      });
+
+      it("P1-1: Clerk's membership webhook uses up the matching email invite and applies its team in the same transaction, once", async () => {
+        const run = await app();
+        const group = OrganizationGroupSchema.parse(await (await run.call("POST", `/api/organizations/${org}/groups`, { name: "Finance" })).json());
+        await run.call("POST", `/api/organizations/${org}/invites`, { emailAddresses: ["leo@northwind.test"], role: "org:member", groupIds: [group.groupId] });
+        // The invite went to one of the person's verified addresses, not the one Clerk shows for them.
+        upstreamMembers.push(newcomer);
+        clerk.listVerifiedEmails.mockResolvedValue(["ava@northwind.test", "leo@northwind.test"]);
+        await clerkJoined(run, newcomer, "evt_join");
+        await clerkJoined(run, newcomer, "evt_join");
+        expect(await db.selectFrom("organization_invite_redemptions").select(["actor_id", "state", "membership_id"]).execute())
+          .toEqual([{ actor_id: newcomer, state: "joined", membership_id: `orgmem_${newcomer}` }]);
+        expect(await db.selectFrom("organization_invites").select(["state", "use_count"]).executeTakeFirstOrThrow()).toEqual({ state: "exhausted", use_count: 1 });
+        expect(await teamMembers()).toEqual([{ actor_id: newcomer }]);
+        expect(clerk.createMembership).not.toHaveBeenCalled();
+      });
+
+      it("P1-3: a used-up link that a denial can reopen still counts toward the 500 pending invites", async () => {
+        const run = await app();
+        const { code, inviteId } = await createLink(run.call, { requireApproval: true, maxUses: 1 });
+        actor = newcomer;
+        expect((await accept(run.call, code)).status).toBe("awaiting_approval");
+        await db.insertInto("organization_invites").values(Array.from({ length: 499 }, (_, index) => ({
+          invite_id: randomUUID(), organization_id: org, kind: "link" as const, email_lower: null,
+          code_hash: Buffer.from(index.toString(16).padStart(64, "0"), "hex"), code_preview: "AAAA", role: "org:member" as const,
+          max_uses: 1, state: "pending" as const, created_by: admin, expires_at: new Date(clock.getTime() + 86_400_000),
+        }))).execute();
+        actor = admin;
+        expect((await run.call("POST", `/api/organizations/${org}/invite-links`, {})).status).toBe(409);
+        expect((await run.call("POST", `/api/organizations/${org}/invites/${inviteId}/decide`, { decision: "deny", actorId: newcomer, revision: 1 })).status).toBe(200);
+        const pending = await db.selectFrom("organization_invites").select((eb) => eb.fn.countAll<string>().as("count")).where("state", "=", "pending").executeTakeFirstOrThrow();
+        expect(Number(pending.count)).toBe(500);
+      });
+
+      it("P1-4: link joins that wait while links are off do not hold back the retry of an email join", async () => {
+        const run = await app();
+        const link = await createLink(run.call, { maxUses: 3 });
+        await run.call("POST", `/api/organizations/${org}/invites`, { emailAddresses: ["ava@northwind.test"], role: "org:member" });
+        const emailCode = sentLinks.at(-1)!.split("/").pop()!;
+        clerk.createMembership.mockRejectedValue(new Error("Clerk upstream responded 503"));
+        for (const who of [applicant(1), applicant(2), newcomer]) {
+          actor = who;
+          clock = new Date(clock.getTime() + 1_000);
+          expect((await accept(run.call, who === newcomer ? emailCode : link.code)).status).toBe("pending");
+        }
+        env = { ...env, MATRIX_FLAGS: "all,-team_invite_links" };
+        const off = await app();
+        clock = new Date(clock.getTime() + 61_000);
+        clerk.createMembership.mockClear();
+        expect(await off.composition.join!.retryAwaitingUpstream(2)).toEqual({ retried: 1, failed: 0 });
+        expect(clerk.createMembership).toHaveBeenCalledWith(org, newcomer, "org:member");
+      });
+
+      it("P1-5: accept answers joined only while the membership is there, and reports a join that ended", async () => {
+        const run = await app();
+        const used = await createLink(run.call, { maxUses: 3 });
+        actor = newcomer;
+        expect((await accept(run.call, used.code)).status).toBe("joined");
+        await leaveClerk(newcomer);
+        expect(await accept(run.call, used.code)).toEqual({ status: "invalid" });
+        // A projected member whose waiting join is on a revoked invite is told so, not "joined".
+        const revoked = await createLink(run.call, { maxUses: 3 });
+        answerLost();
+        actor = applicant(1);
+        expect((await accept(run.call, revoked.code)).status).toBe("pending");
+        await projection.reconcile(org);
+        actor = admin;
+        await run.call("DELETE", `/api/organizations/${org}/invites/${revoked.inviteId}`);
+        actor = applicant(1);
+        expect(await accept(run.call, revoked.code)).toEqual({ status: "invalid" });
+      });
     });
   });
 });

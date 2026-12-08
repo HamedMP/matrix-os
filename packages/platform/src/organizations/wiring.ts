@@ -12,6 +12,7 @@ import type { Context } from "hono";
 import { createCollaborationControlAuthority, type CollaborationControlAuthority } from "../collaboration/control-authority.js";
 import { logicalRuntimeIdFor } from "../collaboration/runtime-identity.js";
 import { ClerkOrganizationUpstreamClient } from "./clerk-resolver.js";
+import type { MembershipProjectionHook } from "./commands.js";
 import { bootstrapPlatformOrganizationDatabase, type OrganizationPlatformDatabase } from "./database.js";
 import { createOrganizationMembershipProjection, type ClerkOrganizationUpstream, type OrganizationMembershipProjection } from "./projection.js";
 import { PlatformOrganizationRepository } from "./repository.js";
@@ -30,6 +31,8 @@ export interface PlatformOrganizations {
   repository: PlatformOrganizationRepository;
   projection: OrganizationMembershipProjection;
   controlAuthority: CollaborationControlAuthority;
+  /** Registers the hook the Clerk webhook runs for each membership it projects (WS-11 invites). */
+  setMembershipHook(hook: MembershipProjectionHook): void;
   register(app: Hono<any>): void;
   /** Set once org billing exists (it is composed later): refuses deleting an org that still has billing. */
   setDeletionBlocker(blocker: (organizationId: string) => Promise<string | null>): void;
@@ -61,6 +64,7 @@ export async function createPlatformOrganizations(options: {
   if (!upstream) console.warn("[organizations] no Clerk upstream configured: organization membership can never be verified");
 
   let controlAuthority: CollaborationControlAuthority | undefined;
+  let membershipHook: MembershipProjectionHook | undefined;
   const projection = createOrganizationMembershipProjection({
     repository,
     ...(upstream ? { upstream } : {}),
@@ -92,6 +96,7 @@ export async function createPlatformOrganizations(options: {
     ...(options.managementDirectory ? { managementDirectory: options.managementDirectory } : {}),
     ...(managementUpstream ? { managementUpstream } : {}),
     ...(options.webhookSigningSecret ? { webhookSigningSecret: options.webhookSigningSecret } : {}),
+    membershipHook: () => membershipHook,
     resolveActor: options.resolveActor,
     authenticateRuntime: options.authenticateRuntime,
     now,
@@ -111,6 +116,7 @@ export async function createPlatformOrganizations(options: {
     repository,
     projection,
     controlAuthority,
+    setMembershipHook(hook) { membershipHook = hook; },
     register(app) {
       if (registered || closing) throw new Error("Platform organization routes are already registered or shutting down");
       registered = true;

@@ -17,6 +17,7 @@ const MAX_ACTOR_ORGANIZATIONS = 100;
 const MAX_MEMBERS = 2_000;
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 const InvitationIdSchema = z.string().min(1).max(128).regex(/^[A-Za-z0-9_:-]+$/);
+const MembershipIdSchema = z.string().regex(/^[A-Za-z0-9_:-]{1,128}$/);
 
 /** A Clerk response that was not OK. Carries only the status, so a caller can tell a final refusal from an outage. */
 export class ClerkUpstreamError extends Error {
@@ -186,8 +187,9 @@ export class ClerkOrganizationUpstreamClient implements ClerkOrganizationUpstrea
   /**
    * Adds a member directly (link invites, spec 2789 R-17). An existing membership is success, and
    * `created` is true only when this call made it, so a caller undoes nothing it did not create.
+   * `membershipId` is Clerk's id of that one membership: a later one for the same person differs.
    */
-  async createMembership(organizationId: string, actorId: string, role: OrganizationManagementRole): Promise<{ created: boolean }> {
+  async createMembership(organizationId: string, actorId: string, role: OrganizationManagementRole): Promise<{ created: boolean; membershipId: string }> {
     const id = ClerkOrganizationIdSchema.parse(organizationId);
     const response = await this.fetchImpl(`${CLERK_API_BASE}/organizations/${encodeURIComponent(id)}/memberships`, {
       method: "POST",
@@ -196,11 +198,15 @@ export class ClerkOrganizationUpstreamClient implements ClerkOrganizationUpstrea
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       redirect: "error",
     });
+    if (response.ok) {
+      const body = z.object({ id: MembershipIdSchema }).loose().parse(JSON.parse(await readBounded(response, MAX_RESPONSE_BYTES)));
+      return { created: true, membershipId: body.id };
+    }
     await response.body?.cancel();
-    if (response.ok) return { created: true };
     // A 422 counts as success only when Clerk confirms the membership exists (a retried accept);
     // any other 422 is a failure the caller retries.
-    if (response.status === 422 && await this.hasMembership(id, actorId)) return { created: false };
+    const existing = response.status === 422 ? await this.getMembership(id, actorId) : null;
+    if (existing) return { created: false, membershipId: existing.membershipId };
     throw new Error(`Clerk upstream responded ${response.status}`);
   }
 
@@ -218,27 +224,24 @@ export class ClerkOrganizationUpstreamClient implements ClerkOrganizationUpstrea
     if (!response.ok && response.status !== 404) throw new Error(`Clerk upstream responded ${response.status}`);
   }
 
-  private async hasMembership(organizationId: string, actorId: string): Promise<boolean> {
-    return (await this.getMembership(organizationId, actorId)) !== null;
-  }
-
   /**
-   * One person's membership and when Clerk created it; null when they have none. `createdAt` is
-   * null when Clerk sent no creation time, so a caller that needs the date treats it as unknown.
+   * One person's membership, its Clerk id and when Clerk created it; null when they have none.
+   * `createdAt` is null when Clerk sent no creation time, so a caller that needs it treats it as unknown.
    */
-  async getMembership(organizationId: string, actorId: string): Promise<{ createdAt: Date | null } | null> {
+  async getMembership(organizationId: string, actorId: string): Promise<{ membershipId: string; createdAt: Date | null } | null> {
     const url = new URL(`${CLERK_API_BASE}/organizations/${encodeURIComponent(ClerkOrganizationIdSchema.parse(organizationId))}/memberships`);
     url.searchParams.set("user_id", ClerkActorIdSchema.parse(actorId));
     url.searchParams.set("limit", "1");
     const page = z.object({
       data: z.array(z.object({
+        id: MembershipIdSchema,
         created_at: z.number().int().nonnegative().optional(),
         public_user_data: z.object({ user_id: z.string().max(128) }).loose(),
       }).loose()).max(10),
     }).loose().parse(await this.getJson(url.toString()));
     const entry = page.data.find((candidate) => candidate.public_user_data.user_id === actorId);
     if (!entry) return null;
-    return { createdAt: entry.created_at === undefined ? null : new Date(entry.created_at) };
+    return { membershipId: entry.id, createdAt: entry.created_at === undefined ? null : new Date(entry.created_at) };
   }
 
   /** Lower-cased verified email addresses of a user (email invites must match one). */

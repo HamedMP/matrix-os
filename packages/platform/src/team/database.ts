@@ -71,6 +71,8 @@ export interface OrganizationInviteRedemptionsTable {
    */
   first_claimed_at: NullableTimestamp;
   member_at_first_claim: ColumnType<boolean | null, boolean | null | undefined, boolean | null>;
+  /** Clerk's id of the one membership this join stands on (set when it becomes `joined`). */
+  membership_id: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 export type ClerkCleanupKind = "revoke_invitation" | "remove_membership";
@@ -83,10 +85,13 @@ export interface OrganizationClerkCleanupsTable {
   /** The Clerk invitation id, or the actor whose membership is removed. */
   target_id: string;
   /**
-   * `remove_membership` only. Null: remove it. Set: look the membership up first and remove it only
-   * if Clerk created it at or after this time (a join's first claim); an older one is left alone.
+   * `remove_membership` only. The removal is fenced to one Clerk membership: `membership_id` when
+   * the join learned it, otherwise the membership Clerk created at or after `created_since` (a
+   * join's first claim), whose id is then stored here. Any other membership is left alone.
    */
+  membership_id: ColumnType<string | null, string | null | undefined, string | null>;
   created_since: NullableTimestamp;
+  /** `failed`: Clerk never confirmed it (gave up, or refused for good). The row stays as that record. */
   state: Generated<"pending" | "failed">;
   attempts: Generated<number>;
   created_at: Timestamp;
@@ -153,10 +158,11 @@ export interface TeamOrgDatabase extends OrganizationPlatformDatabase {
 }
 
 export const TEAM_ORG_SCHEMA_REVISION = {
-  // 4 was dev before the A3 and B2 review fixes; 5 and 6 belong to the stack's own A3 and B2
-  // layers, with other fingerprints. Never reuse a generation with a different fingerprint.
-  generation: 7,
-  fingerprint: "ws11-team-org-dev-codex-a3-b2-v7",
+  // Dev was 4, then 7 (round-1 review fixes). The stack's own layers use 5 to 8 with other
+  // fingerprints, so dev moves above them and skips 8 and 9. Never reuse a generation with a
+  // different fingerprint.
+  generation: 10,
+  fingerprint: "ws11-team-org-dev-codex-r2-v10",
 } as const;
 
 export async function bootstrapTeamOrgDatabase(db: Kysely<TeamOrgDatabase>): Promise<void> {
@@ -256,6 +262,10 @@ async function createTeamOrgTables(db: Transaction<TeamOrgDatabase>): Promise<vo
   await sql`ALTER TABLE organization_invite_redemptions ADD COLUMN IF NOT EXISTS first_claimed_at TIMESTAMPTZ`.execute(db);
   await sql`ALTER TABLE organization_invite_redemptions ADD COLUMN IF NOT EXISTS member_at_first_claim BOOLEAN`.execute(db);
   await sql`ALTER TABLE organization_clerk_cleanups ADD COLUMN IF NOT EXISTS created_since TIMESTAMPTZ`.execute(db);
+  await sql`ALTER TABLE organization_invite_redemptions ADD COLUMN IF NOT EXISTS membership_id TEXT
+    CHECK (membership_id IS NULL OR char_length(membership_id) BETWEEN 1 AND 128)`.execute(db);
+  await sql`ALTER TABLE organization_clerk_cleanups ADD COLUMN IF NOT EXISTS membership_id TEXT
+    CHECK (membership_id IS NULL OR char_length(membership_id) BETWEEN 1 AND 128)`.execute(db);
   await sql`
     CREATE UNIQUE INDEX IF NOT EXISTS uq_organization_clerk_cleanups_pending
       ON organization_clerk_cleanups(organization_id, kind, target_id) WHERE state = 'pending'
@@ -327,7 +337,7 @@ async function createTeamOrgTables(db: Transaction<TeamOrgDatabase>): Promise<vo
 }
 
 /**
- * Layer B2 (generation 6 in the stack, part of 7 here): an approved app-access request is `approving` until the owner's computer
+ * Layer B2 (generation 6 in the stack; on dev since 7): an approved app-access request is `approving` until the owner's computer
  * has turned the org audience on. Expand-only: one more allowed state and a retry counter.
  */
 async function addAccessApprovalActivation(db: Transaction<TeamOrgDatabase>): Promise<void> {
