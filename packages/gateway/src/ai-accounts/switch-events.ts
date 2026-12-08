@@ -12,6 +12,7 @@ import {
 } from "@matrix-os/contracts/ai-accounts";
 import { lifecycleFlagEnabled } from "@matrix-os/contracts/lifecycle";
 import type { AccountPoolRepository } from "./repository.js";
+import { resolveHarnessAccountEnv } from "./profile-dirs.js";
 
 /**
  * Account switching at a limit (spec 2792 LC-19). The switch event row is
@@ -97,9 +98,12 @@ export interface AccountSwitchPort {
   onLimitSignal(signal: HarnessLimitSignal): Promise<AccountSwitchEvent>;
   /** Members the spawn picker may offer (`accountPool.choices`). */
   choices(harness: HarnessLimitSignal["harness"]): Promise<Array<{ memberId: string; label: string; kind: string }>>;
+  /** Env a spawner adds to run `harness` on a pool member: CLAUDE_CONFIG_DIR / CODEX_HOME (spec 2792 E3). */
+  resolveHarnessAccountEnv(harness: HarnessLimitSignal["harness"], memberId: string): Promise<Record<string, string>>;
 }
 
 export function createAccountSwitcher(deps: {
+  homePath: string;
   pool: () => Promise<AccountPoolRepository | null>;
   events: () => Promise<SwitchEventRepository | null>;
   env: NodeJS.ProcessEnv;
@@ -123,6 +127,9 @@ export function createAccountSwitcher(deps: {
         fromMemberId: signal.memberId, toMemberId: decision.to?.id ?? null, toLabel: decision.to?.label ?? null,
         model: signal.model, outcome: decision.outcome, resetsAt: signal.resetsAt, decidedAt: now().toISOString(),
       });
+    },
+    async resolveHarnessAccountEnv(harness, memberId) {
+      return resolveHarnessAccountEnv(deps.homePath, harness, memberId);
     },
     async choices(harness) {
       const pool = await deps.pool();

@@ -38,7 +38,7 @@ const signal = async (limitEventId: string) => ({
 
 describe("account switching", () => {
   it("skips personal subscriptions, records once, and replays the same decision", async () => {
-    const switcher = createAccountSwitcher({ pool: async () => pool, events: async () => events, env: { MATRIX_FLAGS: "all" } });
+    const switcher = createAccountSwitcher({ homePath: "/tmp/ws15-unused", pool: async () => pool, events: async () => events, env: { MATRIX_FLAGS: "all" } });
     const input = await signal("11111111-1111-4111-8111-111111111111");
     const first = await switcher.onLimitSignal(input);
     expect(first).toMatchObject({ outcome: "switched", toLabel: "Team seat", model: "claude-opus-5" });
@@ -48,7 +48,7 @@ describe("account switching", () => {
   });
 
   it("asks instead of switching while account_pool_autoswitch is off", async () => {
-    const switcher = createAccountSwitcher({ pool: async () => pool, events: async () => events, env: { MATRIX_FLAGS: "all,-account_pool_autoswitch" } });
+    const switcher = createAccountSwitcher({ homePath: "/tmp/ws15-unused", pool: async () => pool, events: async () => events, env: { MATRIX_FLAGS: "all,-account_pool_autoswitch" } });
     expect(await switcher.onLimitSignal(await signal("22222222-2222-4222-8222-222222222222"))).toMatchObject({ outcome: "asked", toMemberId: null });
   });
 
@@ -56,12 +56,12 @@ describe("account switching", () => {
     const current = await pool.get("claude");
     await pool.update({ harness: "claude", onLimit: "switch", autoContinue: false, baseRevision: current.revision,
       members: current.members.filter((member) => member.kind === "personal_subscription") });
-    const switcher = createAccountSwitcher({ pool: async () => pool, events: async () => events, env: { MATRIX_FLAGS: "all" } });
+    const switcher = createAccountSwitcher({ homePath: "/tmp/ws15-unused", pool: async () => pool, events: async () => events, env: { MATRIX_FLAGS: "all" } });
     expect((await switcher.onLimitSignal(await signal("33333333-3333-4333-8333-333333333333"))).outcome).toBe("exhausted");
   });
 
   it("undoes a switch once, only for the owner", async () => {
-    const switcher = createAccountSwitcher({ pool: async () => pool, events: async () => events, env: { MATRIX_FLAGS: "all" } });
+    const switcher = createAccountSwitcher({ homePath: "/tmp/ws15-unused", pool: async () => pool, events: async () => events, env: { MATRIX_FLAGS: "all" } });
     const event = await switcher.onLimitSignal(await signal("44444444-4444-4444-8444-444444444444"));
     const app = (owner: string) => {
       const root = new Hono();
@@ -76,7 +76,7 @@ describe("account switching", () => {
   });
 
   it("offers enabled members as spawn choices", async () => {
-    const switcher = createAccountSwitcher({ pool: async () => pool, events: async () => events, env: { MATRIX_FLAGS: "all" } });
+    const switcher = createAccountSwitcher({ homePath: "/tmp/ws15-unused", pool: async () => pool, events: async () => events, env: { MATRIX_FLAGS: "all" } });
     expect((await switcher.choices("claude")).map((choice) => choice.label)).toEqual(["Ava Max", "Ava Pro", "Team seat"]);
   });
 });

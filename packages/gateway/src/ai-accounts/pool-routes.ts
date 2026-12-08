@@ -27,6 +27,8 @@ export function createAccountPoolRoutes(options: {
   getOwnerId(c: Context): string | null;
   /** Accounts the owner can add for a harness (Provider V3 plus Matrix AI credit). */
   candidates?: (harness: PoolHarness) => Promise<PoolCandidate[]>;
+  /** Deletes the member's harness profile after the row is gone (best effort, logged). */
+  onMemberRemoved?: (memberId: string) => Promise<void>;
   env?: NodeJS.ProcessEnv;
 }) {
   const routes = new Hono();
@@ -75,7 +77,11 @@ export function createAccountPoolRoutes(options: {
     const param = MemberParam.safeParse(c.req.param());
     if (!param.success) return c.json({ error: "invalid_request" }, 400);
     try {
-      return await repo(c).remove(param.data.memberId) ? c.json({ removed: true }) : c.json({ error: "not_found" }, 404);
+      if (!await repo(c).remove(param.data.memberId)) return c.json({ error: "not_found" }, 404);
+      await options.onMemberRemoved?.(param.data.memberId).catch((error: unknown) => {
+        console.warn("[ai-accounts] profile cleanup failed", error instanceof Error ? error.name : typeof error);
+      });
+      return c.json({ removed: true });
     } catch (error: unknown) { return fail(c, error); }
   });
 
