@@ -159,9 +159,9 @@ describe("WS-9 C2 route session", () => {
 describe("WS-9 C2 routed-browser switch", () => {
   it("is on with all, off with the named kill flag or the host env", async () => {
     const { routedBrowserEnabled } = await import("../../packages/gateway/src/server/ws9-routes.js");
-    expect(routedBrowserEnabled({ MATRIX_FLAGS: "all" })).toBe(true);
-    expect(routedBrowserEnabled({ MATRIX_FLAGS: "all,ws9_routed_browser_kill" })).toBe(false);
-    expect(routedBrowserEnabled({ MATRIX_FLAGS: "all", MATRIX_WS9_ROUTED_BROWSER: "off" })).toBe(false);
-    expect(routedBrowserEnabled({ MATRIX_FLAGS: "studio_v2" })).toBe(false);
+    expect(await routedBrowserEnabled({ MATRIX_FLAGS: "all" })).toBe(true);
+    expect(await routedBrowserEnabled({ MATRIX_FLAGS: "all,ws9_routed_browser_kill" })).toBe(false);
+    expect(await routedBrowserEnabled({ MATRIX_FLAGS: "all", MATRIX_WS9_ROUTED_BROWSER: "off" })).toBe(false);
+    expect(await routedBrowserEnabled({ MATRIX_FLAGS: "studio_v2" })).toBe(false);
   });
 });
