@@ -66,6 +66,20 @@ describe("Calendar Today home", () => {
     act(() => { vi.advanceTimersByTime(200); });
     expect(store.getSnapshot().proposals).toHaveLength(0);
   });
+
+  // Fault: a second Decline, or leaving the home, cancels the first Decline without Undo.
+  it("keeps every pending Decline, and applies them when the home is left", async () => {
+    const { store } = await setup({ officeBridge: on });
+    act(() => { store.receiveProposals([proposal, { ...proposal, id: "p2", start: "2026-11-26T16:00:00Z", end: "2026-11-26T16:30:00Z", title: "Review with Bo" }]); });
+    await settle();
+    vi.useFakeTimers();
+    const [first, second] = screen.getAllByRole("button", { name: "Decline" });
+    fireEvent.click(first!);
+    fireEvent.click(second!);
+    expect(screen.getByText("2 proposals declined")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Open week view" }));
+    expect(store.getSnapshot().proposals).toHaveLength(0);
+  });
 });
 
 describe("Calendar Ask a rabbit", () => {
@@ -80,6 +94,12 @@ describe("Calendar Ask a rabbit", () => {
     fireEvent.click(within(box).getByRole("button", { name: /Draft it/ }));
     expect(screen.getByRole("toolbar", { name: "Calendar" })).toBeTruthy();
     await waitFor(() => expect(prompts.some((prompt) => prompt.includes("Find an hour with Ana"))).toBe(true));
+    // Fault: closing and reopening the Agent runs the home's request again.
+    const asked = prompts.length;
+    fireEvent.click(screen.getByRole("button", { name: "Agent", pressed: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Agent", pressed: false }));
+    await settle();
+    expect(prompts.length).toBe(asked);
     delete (window as unknown as { MatrixOS?: unknown }).MatrixOS;
   });
 });

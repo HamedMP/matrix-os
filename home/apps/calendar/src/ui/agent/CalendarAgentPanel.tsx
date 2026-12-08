@@ -41,6 +41,10 @@ export interface CalendarAgentPanelProps {
   onClose?: () => void;
   /** A request from the Today home's Ask a rabbit (spec 2788 CAL-3); each new object runs once. */
   initialRequest?: { text: string } | null;
+  /** Called once `initialRequest` was taken, so a reopened panel does not run it again. */
+  onRequestTaken?: () => void;
+  /** Past agent proposals cannot be opened (spec 2788 CAL-2). */
+  expireProposals?: boolean;
   now?: () => number;
   className?: string;
 }
@@ -71,7 +75,10 @@ interface ActiveChip {
   id: string;
 }
 
-export function CalendarAgentPanel({ store, generate, getFreeBusy, onHighlight, onClose, now = Date.now, className, initialRequest = null }: CalendarAgentPanelProps) {
+/** Shown when an agent proposal's time has passed (spec 2788 CAL-2). */
+export const PROPOSAL_EXPIRED_MESSAGE = "This proposed time has passed. Ask again for a new one.";
+
+export function CalendarAgentPanel({ store, generate, getFreeBusy, onHighlight, onClose, now = Date.now, className, initialRequest = null, onRequestTaken, expireProposals = false }: CalendarAgentPanelProps) {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [busy, setBusy] = useState(false);
   const [active, setActive] = useState<ActiveChip | null>(null);
@@ -112,7 +119,8 @@ export function CalendarAgentPanel({ store, generate, getFreeBusy, onHighlight, 
     if (initialRequest === null || ranRequest.current === initialRequest) return;
     ranRequest.current = initialRequest;
     void submit(initialRequest.text);
-  }, [initialRequest, submit]);
+    onRequestTaken?.();
+  }, [initialRequest, submit, onRequestTaken]);
 
   const cancel = useCallback(() => {
     token.current += 1;
@@ -151,8 +159,9 @@ export function CalendarAgentPanel({ store, generate, getFreeBusy, onHighlight, 
               ? openRescheduleDraft(store, answer.eventId, slot)
               : openSlotDraft(store, slot, answer.kind === "slots" ? answer.attendees : [])),
             openProposal: (proposal: Proposal) => {
-              const result = openProposalDraft(store, proposal);
+              const result = openProposalDraft(store, proposal, expireProposals ? now() : null);
               if (result === "used") setNotice(PROPOSAL_USED_MESSAGE);
+              else if (result === "expired") setNotice(PROPOSAL_EXPIRED_MESSAGE);
               else opened(result === "opened");
             },
           }}

@@ -65,3 +65,33 @@ describe("free-busy across accounts (CAL-4)", () => {
     expect(work?.busy).toEqual([{ from: 0.1, to: 0.15 }, { from: 0.5, to: 0.6 }]);
   });
 });
+
+describe("Today home busy time follows the free-time rule", () => {
+  const allDayToday = event({ id: "ooo", title: "Out of office", allDay: true, showAs: "outOfOffice", start: "2026-11-23T00:00:00Z", end: "2026-11-24T00:00:00Z" });
+  // Fault: a day marked out of office shows free time.
+  it("draws no free time on an all-day busy day", () => {
+    const timeline = todayTimeline({ events: [...events, allDayToday], proposals: [], timeZone: ZONE, now: NOW, allAccountsAnswered: true });
+    expect(timeline.some((entry) => entry.kind === "free")).toBe(false);
+  });
+
+  // Fault: an event that began yesterday leaves this morning looking free.
+  it("counts an overnight event that began yesterday", () => {
+    const overnight = event({ id: "night", title: "Release", start: "2026-11-23T03:00:00Z", end: "2026-11-23T16:00:00Z" });
+    const timeline = todayTimeline({ events: [...events, overnight], proposals: [], timeZone: ZONE, now: NOW, allAccountsAnswered: true });
+    expect(timeline.filter((entry) => entry.kind === "free").map((entry) => `${entry.minute}+${(entry as { minutes: number }).minutes}`)).toEqual(["660+120", "840+240"]);
+  });
+
+  // Fault: an all-day busy day is not named as a clash.
+  it("names an all-day clash", () => {
+    const [item] = toApprove([proposal("p", "2026-11-23T19:30:00Z", "2026-11-23T20:00:00Z")], [allDayToday], NOW, ZONE);
+    expect(item?.clash).toBe("Clashes with Out of office");
+  });
+
+  // Fault: all-day dates shift a day west of UTC, or declined invitations crowd Upcoming.
+  it("keeps all-day dates as dates and leaves declined invitations out of Upcoming", () => {
+    const tomorrow = event({ id: "t", title: "Offsite", allDay: true, start: "2026-11-24T00:00:00Z", end: "2026-11-25T00:00:00Z" });
+    const declined = event({ id: "d", title: "Declined sync", myResponse: "declined", start: "2026-11-24T17:00:00Z", end: "2026-11-24T17:30:00Z" });
+    const next = upcoming([tomorrow, declined], [], ZONE, NOW);
+    expect(next.map((item) => [item.title, item.day])).toEqual([["Offsite", "2026-11-24"]]);
+  });
+});
