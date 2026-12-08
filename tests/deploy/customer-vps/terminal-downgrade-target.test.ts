@@ -9,7 +9,7 @@ import { stageTerminalTargetGeneration } from "./helpers/terminal-target-generat
 
 const exec = promisify(execFile);
 
-it.each(["pre-generation", "dormant", "no-health", "non-executable", "active-zellij"] as const)(
+it.each(["pre-generation", "dormant", "no-health", "non-executable", "missing-generation", "missing-app", "empty-legacy-target", "active-zellij"] as const)(
   "checks a %s target before converting generation-owned sessions", async (format) => {
     const root = await mkdtemp(join(tmpdir(), "mx-terminal-target-"));
     try {
@@ -22,9 +22,17 @@ it.each(["pre-generation", "dormant", "no-health", "non-executable", "active-zel
       // The Zellij-only source owns a generation descriptor even if its workspace index is missing.
       await writeFile(join(home, "system/terminal-runtimes/fixture.json"), JSON.stringify({ generation: generation.trim() }));
       await writeFile(join(root, "app/TERMINAL_RUNTIME_GENERATION"), generation);
-      if (format !== "pre-generation") await writeFile(join(target, "TERMINAL_RUNTIME_GENERATION"), generation);
+      if (format === "empty-legacy-target") {
+        await rm(join(home, "system/terminal-runtimes"), { recursive: true });
+        await writeFile(join(root, "app/TERMINAL_USER_SYSTEMD_ENABLED"), "1\n");
+      }
+      if (format === "missing-app") await rm(join(root, "app"), { recursive: true });
+      if (format === "missing-generation" || format === "missing-app") {
+        await rm(join(root, "terminal-runtime/generations", generation.trim(), "GENERATION"));
+      }
+      if (format !== "pre-generation" && format !== "empty-legacy-target") await writeFile(join(target, "TERMINAL_RUNTIME_GENERATION"), generation);
       if (format === "non-executable") await chmod(join(root, "terminal-runtime/generations", generation.trim(), "zellij"), 0o644);
-      if (format === "no-health" || format === "active-zellij" || format === "non-executable") {
+      if (!["pre-generation", "empty-legacy-target", "dormant"].includes(format)) {
         await writeFile(join(target, "TERMINAL_USER_SYSTEMD_ENABLED"), "1\n");
       }
       if (format === "no-health") {

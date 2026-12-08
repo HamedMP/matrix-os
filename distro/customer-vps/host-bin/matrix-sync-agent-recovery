@@ -45,25 +45,41 @@ terminal_target_activates_generation() {
     cmp -s "$marker" <(printf '%s\n' "$generation") && cmp -s "$activation" <(printf '1\n')
 }
 
+terminal_downgrade_generation_is_ready() {
+  local dir="$1" generation="$2" asset
+  [ -f "$dir/GENERATION" ] && [ ! -L "$dir/GENERATION" ] &&
+    cmp -s "$dir/GENERATION" <(printf '%s\n' "$generation") || return 1
+  for asset in zellij matrix-terminal-user-keeper.mjs matrix-terminal-attach.mjs; do
+    [ -s "$dir/$asset" ] && [ -x "$dir/$asset" ] || return 1
+  done
+  [ "$(terminal_runtime_generation_for_dir "$dir")" = "$generation" ]
+}
+
 admit_terminal_engine_downgrade() {
   local target="$1" staged_root="${2:-}" system_dir="${MATRIX_HOME:-/home/matrix/home}/system" path generation retained
   if terminal_target_activates_generation "$target"; then
     # The installed verifier checks both bytes the updater will consume: the
     # extracted payload and any generation already retained under that ID.
-    if terminal_app_has_engine_support "$APP_DIR" || [ -f "$APP_DIR/$TERMINAL_RUNTIME_GENERATION_FILE" ]; then
+    if [ -z "$staged_root" ] || terminal_app_has_engine_support "$APP_DIR" || [ -f "$APP_DIR/$TERMINAL_RUNTIME_GENERATION_FILE" ]; then
       IFS= read -r generation <"$target/$TERMINAL_RUNTIME_GENERATION_FILE" || return 1
       retained="$TERMINAL_RUNTIME_ROOT/generations/$generation"
-      if [ -n "$staged_root" ] && [ "$(terminal_runtime_generation_for_dir "$staged_root/$generation")" != "$generation" ]; then
+      if [ -n "$staged_root" ] && ! terminal_downgrade_generation_is_ready "$staged_root/$generation" "$generation"; then
         log "ERROR: rollback target terminal generation payload could not be verified"
         return 1
       fi
       if { [ -z "$staged_root" ] || [ -e "$retained" ] || [ -L "$retained" ]; } &&
-        { [ ! -x "$retained/zellij" ] || [ "$(terminal_runtime_generation_for_dir "$retained")" != "$generation" ]; }; then
+        ! terminal_downgrade_generation_is_ready "$retained" "$generation"; then
         log "ERROR: retained terminal generation could not be verified"
         return 1
       fi
     fi
   else
+    # Even an empty workspace can acquire generation state during the installed
+    # command. A generation-aware source cannot fence a legacy target.
+    if terminal_target_activates_generation "$APP_DIR" || terminal_app_has_engine_support "$APP_DIR"; then
+      log "ERROR: running terminal generation cannot admit this legacy target"
+      return 1
+    fi
     for path in terminal-workspaces.json terminal-workspaces.staged.json terminal-workspaces terminal-runtimes terminal-migration-journal.json; do
       if [ -e "$system_dir/$path" ] || [ -L "$system_dir/$path" ]; then
         log "ERROR: rollback target cannot restore the installed terminal generation's workspace data"
@@ -234,7 +250,7 @@ recover_interrupted_update() {
         if do_rollback false; then
           write_update_error "apply_interrupted" "The interrupted update was rolled back to the previous runtime." "$version"
         else
-          write_update_error "post_install_rollback_failed" "The interrupted update could not be rolled back completely." "$version"
+          write_rollback_failure "$?" "The interrupted update could not be rolled back completely." "$version"
         fi
         return 0
         ;;
@@ -255,11 +271,11 @@ recover_interrupted_update() {
             if do_rollback false; then
               write_update_error "apply_interrupted" "The interrupted update was rolled back to the previous runtime." "$version"
             else
-              write_update_error "post_install_rollback_failed" "The interrupted update could not be rolled back completely." "$version"
+              write_rollback_failure "$?" "The interrupted update could not be rolled back completely." "$version"
             fi
           else
             log "ERROR: interrupted legacy update metadata does not identify the rollback app"
-            write_update_error "post_install_rollback_failed" "The interrupted update could not be rolled back completely." "$version"
+            write_rollback_failure "$?" "The interrupted update could not be rolled back completely." "$version"
           fi
           return 0
         fi
@@ -289,6 +305,15 @@ record_nginx_https_baseline() {
 
 nginx_https_is_healthy() {
   [ ! -f "$UPDATE_TRANSACTION_DIR/nginx-https" ] || nginx_serves_https
+}
+
+# Exit 75 from do_rollback means admission refused before service shutdown.
+write_rollback_failure() {
+  if [ "$1" -eq 75 ]; then
+    write_update_error "terminal_rollback_blocked" "The running terminals could not be moved safely. The installed version was kept." "${3:-}"
+  else
+    write_update_error "post_install_rollback_failed" "$2" "${3:-}"
+  fi
 }
 
 do_rollback() {
@@ -328,7 +353,7 @@ do_rollback() {
     fi
   fi
   if [ "$has_app_rollback" = true ]; then
-    admit_terminal_engine_downgrade "$APP_DIR.rollback" || return 1
+    admit_terminal_engine_downgrade "$APP_DIR.rollback" || return 75
   fi
   log "Rolling back..."
   if ! stop_runtime_services; then

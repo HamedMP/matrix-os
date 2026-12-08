@@ -1544,7 +1544,7 @@ apply_update() {
     if do_rollback false; then
       write_update_error "terminal_runtime_helper_install_failed" "The terminal runtime verification helpers could not be installed and the previous runtime was restored." "$version"
     else
-      write_update_error "post_install_rollback_failed" "The terminal runtime helpers failed and rollback did not complete." "$version"
+      write_rollback_failure "$?" "The terminal runtime helpers failed and rollback did not complete." "$version"
     fi
     cleanup_staged_release_metadata
     cleanup_staged_update_artifacts "$extract_dir" "$bundle_file"
@@ -1556,7 +1556,7 @@ apply_update() {
     if do_rollback false; then
       write_update_error "terminal_runtime_install_failed" "The terminal runtime assets could not be installed and the previous runtime was restored." "$version"
     else
-      write_update_error "post_install_rollback_failed" "The terminal runtime installation failed and rollback did not complete." "$version"
+      write_rollback_failure "$?" "The terminal runtime installation failed and rollback did not complete." "$version"
     fi
     cleanup_staged_release_metadata
     cleanup_staged_update_artifacts "$extract_dir" "$bundle_file"
@@ -1584,7 +1584,7 @@ apply_update() {
       if do_rollback false; then
         write_update_error "post_install_host_bin_failed" "The host update helpers could not be installed and the previous release was restored." "$version"
       else
-        write_update_error "post_install_rollback_failed" "The host update helpers could not be installed and rollback did not complete." "$version"
+        write_rollback_failure "$?" "The host update helpers could not be installed and rollback did not complete." "$version"
       fi
       cleanup_staged_release_metadata
       cleanup_staged_update_artifacts "$extract_dir" "$bundle_file"
@@ -1656,7 +1656,7 @@ apply_update() {
     if do_rollback false; then
       write_update_error "post_install_terminal_start_failed" "The updated terminal runtime failed to start and the previous release was restored." "$version"
     else
-      write_update_error "post_install_rollback_failed" "The updated terminal runtime failed to start and rollback did not complete." "$version"
+      write_rollback_failure "$?" "The updated terminal runtime failed to start and rollback did not complete." "$version"
     fi
     cleanup_staged_release_metadata
     cleanup_staged_update_artifacts "$extract_dir" "$bundle_file"
@@ -1667,7 +1667,7 @@ apply_update() {
     if do_rollback false; then
       write_update_error "post_install_service_start_failed" "The updated services failed to start and the previous release was restored." "$version"
     else
-      write_update_error "post_install_rollback_failed" "The updated services failed to start and rollback did not complete." "$version"
+      write_rollback_failure "$?" "The updated services failed to start and rollback did not complete." "$version"
     fi
     cleanup_staged_release_metadata
     cleanup_staged_update_artifacts "$extract_dir" "$bundle_file"
@@ -1735,7 +1735,7 @@ apply_update() {
       if do_rollback false; then
         write_update_error "post_install_release_metadata_failed" "The release metadata could not be committed and the previous release was restored." "$version"
       else
-        write_update_error "post_install_rollback_failed" "The release metadata could not be committed and rollback did not complete." "$version"
+        write_rollback_failure "$?" "The release metadata could not be committed and rollback did not complete." "$version"
       fi
       cleanup_staged_release_metadata
       cleanup_staged_update_artifacts "$extract_dir" "$bundle_file"
@@ -1763,7 +1763,7 @@ apply_update() {
     if do_rollback false; then
       write_update_error "$verification_error_code" "$verification_error_message" "$version"
     else
-      write_update_error "post_install_rollback_failed" "The updated gateway failed its health check and rollback did not complete." "$version"
+      write_rollback_failure "$?" "The updated gateway failed its health check and rollback did not complete." "$version"
     fi
     cleanup_staged_release_metadata
     cleanup_staged_update_artifacts "$extract_dir" "$bundle_file"
@@ -1969,6 +1969,12 @@ else
   log "WARN: bootstrap attestation unavailable"
 fi
 
+process_rollback_trigger() {
+  [ -f "$ROLLBACK_TRIGGER" ] || return 0
+  sudo rm -f "$ROLLBACK_TRIGGER" || return 1
+  do_rollback || write_rollback_failure "$?" "The requested rollback could not be completed."
+}
+
 # ── Main loop ────────────────────────────────────────────────────────
 log "Started for ${MATRIX_MACHINE_ID} (version: $(current_version))"
 if sudo systemctl enable matrix-sync-agent.service; then
@@ -2017,10 +2023,7 @@ while true; do
       log "Requested update could not be prepared"
     fi
   fi
-  if [ -f "$ROLLBACK_TRIGGER" ]; then
-    sudo rm -f "$ROLLBACK_TRIGGER"
-    do_rollback || log "Rollback failed"
-  fi
+  process_rollback_trigger
   if [ -f "$UPDATE_REPAIR_TRIGGER" ]; then
     sudo rm -f "$UPDATE_REPAIR_TRIGGER"
     perform_update_repair

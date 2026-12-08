@@ -30,6 +30,7 @@ if (process.env.MATRIX_REQUIRE_REAL_HC === "1" && !process.env.MATRIX_TEST_ZELLI
 // socket real. Replace platform downloads and privileged service control at the host boundary.
 const host = `
 sudo() {
+  if [ "$*" = "rm -f $ROLLBACK_TRIGGER" ]; then rm -f -- "$ROLLBACK_TRIGGER"; return; fi
   if [ "$*" = "rm -f -- $UPDATE_TRIGGER" ]; then rm -f -- "$UPDATE_TRIGGER"; return; fi
   if [ "$*" = "rm -rf -- $UPDATE_TRANSACTION_DIR" ]; then rm -rf -- "$UPDATE_TRANSACTION_DIR"; return; fi
   if [ "$*" = "rm -rf $APP_DIR.rollback" ]; then rm -rf -- "$APP_DIR.rollback"; return; fi
@@ -93,7 +94,7 @@ it.for([
   ["health", "verified"], ["health", "stale-holder"],
   ["explicit", "late-refusal"], ["recovery", "late-refusal"],
   ["explicit", "bad-payload"], ["recovery", "bad-payload"],
-  ["explicit", "waiting-shell"], ["recovery", "waiting-shell"],
+  ["explicit", "waiting-shell"], ["recovery", "waiting-shell"], ["manual", "waiting-shell"],
 ] as const)("preserves the mixed workspace during %s with a %s install", async ([entry, format], context) => {
   const reachable = format === "bad-payload" || format === "admitted" || format === "verified" || format === "stale-holder" || format === "late-refusal" || format === "waiting-shell";
   context.skip(reachable && !process.env.MATRIX_TEST_ZELLIJ_BIN, "needs pinned Zellij and hc");
@@ -212,6 +213,10 @@ it.for([
       }));
       invoke = format === "admitted" ? "apply_update explicit" :
         'if apply_update explicit; then exit 91; fi; recover_interrupted_update';
+    } else if (entry === "manual") {
+      await exec(join(root, "bin/matrix-update"), ["--no-tail", "rollback"], { env });
+      await writeFile(join(root, "release.json.rollback"), JSON.stringify({ version: older }));
+      invoke = "process_rollback_trigger";
     } else if (entry === "recovery") {
       await writeFile(join(root, "staging/update-phase"), "health\n");
       invoke = format === "admitted" ? "write_update_transaction_state prepared && seal_update_transaction && recover_interrupted_update" : "recover_interrupted_update || true";
@@ -244,7 +249,7 @@ it.for([
       expect(stdout + stderr).toMatch(/generation/i);
     } else if (format === "failed-startup") {
       expect(dispatch).not.toHaveBeenCalled();
-      expect(JSON.parse(await readFile(join(root, "app/.update-error.json"), "utf8")).code).toBe("post_install_rollback_failed");
+      expect(JSON.parse(await readFile(join(root, "app/.update-error.json"), "utf8")).code).toBe("terminal_rollback_blocked");
     } else {
       expect(dispatch, stdout + stderr).toHaveBeenCalledWith("rollback", expect.any(AbortSignal));
     }
@@ -252,7 +257,7 @@ it.for([
     if (format === "late-refusal") expect(replacementCount).toBe(2);
     expect(await readFile(join(root, "app/BUNDLE_VERSION"), "utf8")).toBe(installed + "\n");
     expect(await readFile(join(root, "release.json"), "utf8")).toBe(metadata);
-    if (entry === "explicit") {
+    if (entry !== "health") {
       expect(JSON.parse(await readFile(join(root, "app/.update-error.json"), "utf8")).code).toBe("terminal_rollback_blocked");
     }
     expect(await readFile(snapshot, "utf8")).toBe(previousLauncher);
