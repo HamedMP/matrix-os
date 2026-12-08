@@ -52,4 +52,36 @@ describe("Agent tabs in the Browser", () => {
     await waitFor(() => expect(client.list).toHaveBeenCalled());
     expect(document.querySelector("[data-agent-tab]")).toBeNull();
   });
+
+  it("keeps a finished agent tab gone when a delayed control response arrives", async () => {
+    const active: BrowserAgentTabEvent = { computerId: "computer-1", tabId: "t1", agent: true, phase: "agent", revision: 2 };
+    const { client, emit, tab } = fakeClient([active]);
+    const takeover = Promise.withResolvers<BrowserAgentTabEvent>();
+    vi.mocked(client.takeControl).mockReturnValueOnce(takeover.promise);
+    render(<BrowserApp platform="web" computers={[main]} renderStreamed={() => <p>stream</p>} agentTabsFor={() => client} />);
+
+    await screen.findByRole("status");
+    fireEvent.click(screen.getByRole("button", { name: "Take control" }));
+    act(() => emit(tab("idle", 11)));
+    await waitFor(() => expect(document.querySelector("[data-agent-tab]")).toBeNull());
+
+    await act(async () => { takeover.resolve(tab("human", 10)); });
+    expect(document.querySelector("[data-agent-tab]")).toBeNull();
+  });
+
+  it("ignores an old list that resolves after reconnecting to a new client", async () => {
+    const previous = fakeClient([]);
+    const delayed = Promise.withResolvers<Awaited<ReturnType<BrowserAgentTabsClient["list"]>>>();
+    vi.mocked(previous.client.list).mockReturnValueOnce(delayed.promise);
+    const next = fakeClient([]);
+    const props = { platform: "web" as const, computers: [main], renderStreamed: () => <p>stream</p> };
+    const page = render(<BrowserApp {...props} agentTabsFor={() => previous.client} />);
+    await waitFor(() => expect(previous.client.list).toHaveBeenCalledOnce());
+
+    page.rerender(<BrowserApp {...props} agentTabsFor={() => next.client} />);
+    await waitFor(() => expect(next.client.subscribe).toHaveBeenCalledOnce());
+    await act(async () => { delayed.resolve({ revision: 2, tabs: [previous.tab("agent", 2)] }); });
+    expect(document.querySelector("[data-agent-tab]")).toBeNull();
+    expect(previous.client.subscribe).not.toHaveBeenCalled();
+  });
 });

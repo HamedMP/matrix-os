@@ -7,6 +7,13 @@ import { BrowserAgentTabsError, type BrowserAgentTabsClient } from "./agent-tabs
 const MAX_TABS = 64;
 const RECONNECT_MS = [1_000, 2_000, 5_000, 15_000];
 
+interface AgentTabWatch {
+  client: BrowserAgentTabsClient;
+  signal: AbortSignal;
+  feedRevision: number;
+  controlPending: boolean;
+}
+
 export interface AgentTabsState {
   /** The computer's current agent tabs (an `idle` event removes one). */
   tabs: BrowserAgentTabEvent[];
@@ -32,7 +39,7 @@ function apply(tabs: BrowserAgentTabEvent[], event: BrowserAgentTabEvent): Brows
 export function useAgentTabs(client: BrowserAgentTabsClient | null): AgentTabsState {
   const [tabs, setTabs] = useState<BrowserAgentTabEvent[]>([]);
   const [busy, setBusy] = useState(false);
-  const revision = useRef(0);
+  const watchRef = useRef<AgentTabWatch | null>(null);
   const [shownFor, setShownFor] = useState(client);
   if (shownFor !== client) {
     setShownFor(client);
@@ -43,14 +50,17 @@ export function useAgentTabs(client: BrowserAgentTabsClient | null): AgentTabsSt
   useEffect(() => {
     if (!client) return;
     const controller = new AbortController();
-    revision.current = 0;
+    const watch: AgentTabWatch = { client, signal: controller.signal, feedRevision: 0, controlPending: false };
+    watchRef.current = watch;
     const receive = (event: BrowserAgentTabEvent) => {
-      revision.current = Math.max(revision.current, event.revision);
+      if (watch.signal.aborted || event.revision <= watch.feedRevision) return;
+      watch.feedRevision = event.revision;
       setTabs((current) => apply(current, event));
     };
     const load = async () => {
       const listed = await client.list();
-      revision.current = listed.revision;
+      if (watch.signal.aborted) return;
+      watch.feedRevision = listed.revision;
       setTabs(listed.tabs.filter((tab) => tab.phase !== "idle").slice(-MAX_TABS));
     };
     void (async () => {
@@ -59,7 +69,8 @@ export function useAgentTabs(client: BrowserAgentTabsClient | null): AgentTabsSt
       while (!controller.signal.aborted) {
         try {
           if (needsList) { await load(); needsList = false; }
-          await client.subscribe(receive, { signal: controller.signal, afterRevision: revision.current });
+          if (watch.signal.aborted) return;
+          await client.subscribe(receive, { signal: watch.signal, afterRevision: watch.feedRevision });
           attempt = 0;
         } catch (error: unknown) {
           if (controller.signal.aborted) return;
@@ -71,27 +82,42 @@ export function useAgentTabs(client: BrowserAgentTabsClient | null): AgentTabsSt
         const delay = RECONNECT_MS[Math.min(attempt, RECONNECT_MS.length - 1)]!;
         attempt += 1;
         await new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, delay);
-          controller.signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+          const end = () => {
+            clearTimeout(timer);
+            watch.signal.removeEventListener("abort", end);
+            resolve();
+          };
+          const timer = setTimeout(end, delay);
+          watch.signal.addEventListener("abort", end, { once: true });
         });
       }
     })();
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      if (watchRef.current === watch) watchRef.current = null;
+    };
   }, [client]);
 
   const control = useCallback((tabId: string, action: "take" | "hand") => {
-    if (!client) return;
+    const watch = watchRef.current;
+    if (!client || !watch || watch.client !== client || watch.signal.aborted || watch.controlPending) return;
+    watch.controlPending = true;
     setBusy(true);
     void (action === "take" ? client.takeControl(tabId) : client.handBack(tabId))
       .then((event) => {
-        revision.current = Math.max(revision.current, event.revision);
+        // A control reply can arrive behind the feed. Keep the feed cursor
+        // independent so a reply can neither revive a removed tab nor skip replay.
+        if (watch.signal.aborted || event.revision <= watch.feedRevision) return;
         setTabs((current) => apply(current, event));
       })
       .catch((error: unknown) => {
         // The feed carries the real state; a refused transition (control_conflict) changes nothing here.
-        console.warn("[browser] Agent tab control failed:", error instanceof BrowserAgentTabsError ? error.code : error instanceof Error ? error.name : "UnknownError");
+        if (!watch.signal.aborted) console.warn("[browser] Agent tab control failed:", error instanceof BrowserAgentTabsError ? error.code : error instanceof Error ? error.name : "UnknownError");
       })
-      .finally(() => setBusy(false));
+      .finally(() => {
+        watch.controlPending = false;
+        if (!watch.signal.aborted) setBusy(false);
+      });
   }, [client]);
 
   return {
