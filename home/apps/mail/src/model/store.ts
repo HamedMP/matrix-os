@@ -2,6 +2,7 @@ import { applyCache, clearSelection, initialMailState, moveFocus, selectAll, sel
 import { selectTargetKeys, selectVisibleThreadKeys } from "./selectors";
 import { createStoreContext, type MailStoreOptions } from "./store-core";
 import { createListActions } from "./store-lists";
+import { createDraftActions } from "./store-drafts";
 import { createTriageActions, type ProviderTriageKind, type TriageOptions } from "./store-triage";
 import type { MailCommand } from "./keyboard";
 import type { ThreadKey } from "./ids";
@@ -14,6 +15,7 @@ export function createMailStore(options: MailStoreOptions) {
   const ctx = createStoreContext(initialMailState(options.accounts.map(({ account }) => account)), options);
   const lists = createListActions(ctx);
   const triage = createTriageActions(ctx);
+  const drafts = createDraftActions(ctx, lists);
   let snoozeTimer: unknown = null;
   lists.onOpened = (key) => {
     if (ctx.markReadOnOpen && ctx.get().threads[key]?.unread) void triage.triage("markRead", { keys: [key], recordUndo: false });
@@ -42,6 +44,7 @@ export function createMailStore(options: MailStoreOptions) {
     async dispose() {
       if (snoozeTimer !== null) ctx.timers.clearInterval(snoozeTimer);
       snoozeTimer = null;
+      drafts.dispose();
       await triage.drain();
       await ctx.flushCache();
       ctx.dispose();
@@ -75,6 +78,15 @@ export function createMailStore(options: MailStoreOptions) {
     unsnooze: triage.unsnooze,
     undo: triage.undo,
     dismissUndo: triage.dismissUndo,
+    compose: drafts.compose,
+    respond: drafts.respond,
+    editProviderDraft: drafts.editProviderDraft,
+    editDraft: drafts.editDraft,
+    saveDraft: drafts.saveDraft,
+    closeDraft: drafts.closeDraft,
+    openDraft: drafts.openDraft,
+    discardDraft: drafts.discardDraft,
+    sendDraft: drafts.sendDraft,
 
     async runCommand(command: MailCommand): Promise<{ handled: boolean; effect: MailCommandEffect }> {
       const state = ctx.get();
@@ -109,6 +121,12 @@ export function createMailStore(options: MailStoreOptions) {
         }
         case "search":
           return { handled: true, effect: "focusSearch" };
+        case "compose":
+          return { handled: Boolean(drafts.compose()), effect: "showComposer" };
+        case "reply":
+        case "replyAll":
+        case "forward":
+          return { handled: Boolean(await drafts.respond(command)), effect: "showComposer" };
         case "toggleSelect":
           if (state.focused) ctx.set((current) => toggleSelected(current, state.focused!));
           break;

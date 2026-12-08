@@ -1,13 +1,15 @@
-import { AlertCircle, Archive, Flag, Mail, MailOpen, Trash2, X } from "lucide-react";
+import { AlertCircle, Archive, Flag, Mail, MailOpen, Reply, Trash2, X } from "lucide-react";
 import { EmptyState, Spinner, Toolbar, ToolbarButton } from "../../../_shared/office-ui";
 import type { MailThread } from "../../../_shared/office-accounts/types/mail";
 import type { MailState } from "../model";
 import { useMailUi } from "./context";
 import { useState } from "react";
 import { MessageCard } from "./MessageCard";
+import { sanitizeForQuote } from "../html";
+import type { ThreadKey } from "../model";
 
-export function ConversationMessages({ thread }: { thread: MailThread }) {
-  const { entries } = useMailUi();
+export function ConversationMessages({ thread, threadKey }: { thread: MailThread; threadKey: ThreadKey }) {
+  const { entries, store } = useMailUi();
   const provider = entries.find((entry) => entry.account.id === thread.accountId)?.provider;
   const [expanded, setExpanded] = useState<string[]>(() => thread.messages.length ? [thread.messages[thread.messages.length - 1].id] : []);
   function toggle(id: string) {
@@ -16,7 +18,11 @@ export function ConversationMessages({ thread }: { thread: MailThread }) {
   return (
     <div className="mail-reading__messages">
       {thread.messages.map((message) => (
-        <MessageCard key={message.id} message={message} provider={provider} expanded={expanded.includes(message.id)} onToggle={() => toggle(message.id)} />
+        <MessageCard key={message.id} message={message} provider={provider} expanded={expanded.includes(message.id)} onToggle={() => toggle(message.id)}
+          onEditDraft={message.draftId ? () => void store.editProviderDraft(threadKey, message.id, {
+            bodyHtml: message.bodyHtml ? sanitizeForQuote(message.bodyHtml) : undefined,
+          }) : undefined}
+        />
       ))}
     </div>
   );
@@ -31,6 +37,7 @@ export function ReadingPane({ state }: { state: MailState }) {
     <div className="mail-reading">
       <Toolbar label="Conversation actions">
         {thread && <>
+          <ToolbarButton label="Reply" icon={<Reply size={15} />} onClick={() => void store.respond("reply", { key: open.key })} />
           <ToolbarButton label="Archive" icon={<Archive size={15} />} onClick={() => void store.archive([open.key])} />
           <ToolbarButton label="Move to trash" icon={<Trash2 size={15} />} onClick={() => void store.trash([open.key])} />
           <ToolbarButton label="Mark as unread" icon={<MailOpen size={15} />} onClick={() => void store.markRead(false, [open.key])} />
@@ -47,7 +54,7 @@ export function ReadingPane({ state }: { state: MailState }) {
         {!thread && !open.error && <Spinner label="Loading conversation" />}
         {thread && <>
           <h2 className="mail-reading__subject">{thread.subject.trim() || "(no subject)"}</h2>
-          <ConversationMessages key={open.key} thread={thread} />
+          <ConversationMessages key={open.key} thread={thread} threadKey={open.key} />
         </>}
       </div>
     </div>

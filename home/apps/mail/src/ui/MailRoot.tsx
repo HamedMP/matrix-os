@@ -1,8 +1,10 @@
-import { AlertCircle, Keyboard, Mail, RefreshCw, X } from "lucide-react";
+import { AlertCircle, Keyboard, Mail, PenSquare, RefreshCw, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { AppFrame, Dialog, EmptyState, Spinner, SplitPane, useToast } from "../../../_shared/office-ui";
-import { MAIL_KEY_BINDINGS, selectActiveView, type MailAccountEntry, type MailStore, type ThreadKey } from "../model";
+import { MAIL_KEY_BINDINGS, selectActiveDraft, selectActiveView, type MailAccountEntry, type MailStore, type ThreadKey } from "../model";
 import { BulkBar } from "./BulkBar";
+import { DraftChips } from "./DraftChips";
+import { FallbackComposer } from "./FallbackComposer";
 import { MailUiContext } from "./context";
 import { FolderRail } from "./FolderRail";
 import { createLayoutStore, DEFAULT_LAYOUT, LAYOUT_LIMITS } from "./layout-prefs";
@@ -37,6 +39,7 @@ function Workspace({ entries, store }: { entries: MailAccountEntry[]; store: Mai
   const checkedAt = view?.status === "ready" && !view.error ? view.loadedAt : null;
   const ownAddresses = entries.map(({ account }) => account.address.toLowerCase());
   const visible = store.visibleThreadKeys();
+  const draft = selectActiveDraft(state);
   return (
     <MailUiContext.Provider value={{
       store, entries, bridge: window.MatrixOS, now: Date.now, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, ownAddresses, dragKeys,
@@ -47,6 +50,7 @@ function Workspace({ entries, store }: { entries: MailAccountEntry[]; store: Mai
         title="Mail"
         titleIcon={<Mail size={18} />}
         titleActions={<>
+          <button type="button" className="oui-button oui-button--primary" onClick={() => store.compose()}><PenSquare size={15} /> New message</button>
           <button type="button" className="oui-icon-button" aria-label="Refresh" onClick={() => void store.refresh()}><RefreshCw size={15} /></button>
           <button type="button" className="oui-icon-button" aria-label="Keyboard shortcuts" onClick={() => setHelp(true)}><Keyboard size={15} /></button>
         </>}
@@ -72,8 +76,11 @@ function Workspace({ entries, store }: { entries: MailAccountEntry[]; store: Mai
           />
         </div>
         <UndoBar undo={state.undo} />
+        {draft?.open && <div className="mail-composer-dock" data-mail-keys="off"><FallbackComposer key={draft.localId}
+          store={store} draft={draft} onClose={() => store.closeDraft(draft.localId)} /></div>}
+        <DraftChips state={state} />
         <Dialog open={help} onClose={() => setHelp(false)} title="Keyboard shortcuts">
-          <dl>{MAIL_KEY_BINDINGS.filter(({ command }) => !["compose", "reply", "replyAll", "forward"].includes(command)).map(({ key, label }) => (
+          <dl>{MAIL_KEY_BINDINGS.map(({ key, label }) => (
             <div key={key}><dt>{label}</dt><dd><kbd>{key}</kbd></dd></div>
           ))}</dl>
         </Dialog>

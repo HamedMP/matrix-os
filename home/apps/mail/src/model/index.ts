@@ -6,4 +6,5 @@ export * from "./types";
 export { createMailStore } from "./store";
 export type { MailCommandEffect, MailStore } from "./store";
 export type { MailAccountEntry, MailStoreOptions } from "./store-core";
+export type { DraftEdit } from "./store-drafts";
 export { createDbMailCache, noMailCache } from "./cache";
