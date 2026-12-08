@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import type { TeamRosterPage } from "@matrix-os/contracts";
+import { TEAM_STALE_AFTER_MS, type TeamRosterPage } from "@matrix-os/contracts";
 import { TeamClientError, type TeamClient, type TeamClientErrorKind } from "./team-client.js";
 import {
   applyRosterPage,
@@ -28,8 +28,9 @@ type Action =
 function reduce(state: TeamRosterState, action: Action): TeamRosterState {
   if (action.type === "start") return state.status === "ready" ? state : initialTeamRosterState(action.now);
   if (action.type === "page") return applyRosterPage(state, action.page, action.mode);
-  // A refresh failure keeps the last roster (shown as stale), never blanks the page.
-  return state.status === "ready" ? state : { status: "failed", error: action.error };
+  // A temporary failure keeps the last roster (shown as stale); losing access clears it.
+  const accessLost = action.error === "not_found" || action.error === "forbidden" || action.error === "unauthenticated";
+  return state.status === "ready" && !accessLost ? state : { status: "failed", error: action.error };
 }
 
 function errorKind(error: unknown): TeamClientErrorKind {
@@ -91,6 +92,16 @@ export function useTeamRoster(options: {
     const timer = setTimeout(() => setTick((value) => value + 1), TEAM_SKELETON_DELAY_MS);
     return () => clearTimeout(timer);
   }, [state.status]);
+
+  // A ready roster turns stale two minutes after it was observed, even with no new data.
+  const staleAt = state.status === "ready" ? Date.parse(state.observedAt) + TEAM_STALE_AFTER_MS : null;
+  useEffect(() => {
+    if (staleAt === null || Number.isNaN(staleAt)) return;
+    const wait = staleAt - Date.now();
+    if (wait <= 0) return;
+    const timer = setTimeout(() => setTick((value) => value + 1), wait + 50);
+    return () => clearTimeout(timer);
+  }, [staleAt]);
 
   void tick;
   return {

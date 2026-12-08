@@ -20,7 +20,6 @@ function rosterPage(names: string[], overrides: Partial<TeamRosterPage> = {}): T
       actorId: `user_${name.toLowerCase()}${index}`,
       displayName: name,
       role: index === 0 ? "org:admin" : "org:member",
-      joinedAt: "2026-12-01T00:00:00.000Z",
     })),
     observedAt: new Date(NOW - 10_000).toISOString(),
     ...overrides,
@@ -112,5 +111,48 @@ describe("Team page (spec 2789 A1, frames 15.1 and L6.2)", () => {
   it("refuses a server body that does not match the roster contract", async () => {
     const client = createTeamClient(async () => ({ status: 200, body: { members: "nope" } }));
     await expect(client.members.list({ organizationId: org })).rejects.toBeInstanceOf(TeamClientError);
+  });
+});
+
+describe("Team page review fixes (#4124)", () => {
+  it("clears a loaded roster when the viewer loses access, instead of showing old members", async () => {
+    const { transport } = transportReturning([rosterPage(["Rosa", "Leo"]), 404]);
+    const events = membershipEvents();
+    render(<TeamView client={createTeamClient(transport)} organizationId={org} events={events.source} />);
+    await waitFor(() => expect(screen.getAllByTestId("team-member")).toHaveLength(2));
+    act(() => events.emit(99));
+    await waitFor(() => expect(screen.queryAllByTestId("team-member")).toHaveLength(0));
+    expect(screen.getByText("Couldn't load your team")).toBeTruthy();
+  });
+
+  it("keeps the roster through a temporary failure", async () => {
+    const { transport } = transportReturning([rosterPage(["Rosa", "Leo"]), 503]);
+    const events = membershipEvents();
+    render(<TeamView client={createTeamClient(transport)} organizationId={org} events={events.source} />);
+    await waitFor(() => expect(screen.getAllByTestId("team-member")).toHaveLength(2));
+    act(() => events.emit(99));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.getAllByTestId("team-member")).toHaveLength(2);
+  });
+
+  it("marks an open roster stale when it passes two minutes, with no new data", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { transport } = transportReturning([rosterPage(["Rosa", "Leo"], { observedAt: new Date(Date.now() - 119_000).toISOString() })]);
+      render(<TeamView client={createTeamClient(transport)} organizationId={org} />);
+      await waitFor(() => expect(screen.getAllByTestId("team-member")).toHaveLength(2));
+      expect(screen.queryByText(/may be out of date/)).toBeNull();
+      await act(async () => { vi.advanceTimersByTime(2_000); });
+      expect(screen.getByText(/may be out of date/)).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("refuses a response larger than the read cap", async () => {
+    const huge = "x".repeat(1024 * 1024 + 10);
+    const { createFetchTeamTransport } = await import("../../../packages/ui/src/team/team-client.js");
+    const transport = createFetchTeamTransport({ baseUrl: "https://app.test", fetchImpl: async () => new Response(huge, { status: 200 }) });
+    await expect(createTeamClient(transport).members.list({ organizationId: org })).rejects.toBeInstanceOf(TeamClientError);
   });
 });
