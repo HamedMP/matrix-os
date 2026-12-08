@@ -325,3 +325,7 @@ Decisions made while the swarm runs. Each names the request, the contract, and w
   - Modules start in list order and close in reverse, and the composer closes them at the start of shutdown. A start that throws or runs past 30 s is logged and skipped.
   - Edits to existing `server.ts` lines, such as WS-7 replacing company-brain or WS-1 adding fields, stay as they are.
 - **D19 · `MATRIX_FLAGS=all` never turns on kill switches (amends D5).** Any flag whose name ends in `_kill` is a kill switch. `all` skips it, and it turns on only when named explicitly, as `MATRIX_FLAGS=all,ws9_routed_browser_kill`. WS-2's `parseMatrixFlagsEnv` and every stub implement this rule.
+- **D20 · Module ports (request `ws17-ctx-approval-port`).** Composer `9ba74049ab` gives every module `ctx.ports`. A producer calls `ctx.ports.provide(PORT, value)` during start, and a consumer reads `ctx.ports.get(PORT)` lazily at request time, so start order does not matter. Tokens are `defineStudioV2Port<T>("<domain>.<name>")`, at most 64, one provider each.
+  - WS-4 provides `agents.approvals` as `{ port: ApprovalDecisionPort, approvalForPush(attention) }`.
+  - WS-17 reads it for push Approve/Deny. Until then it answers 503 and sends plain pushes.
+  - Ports replace one-off context fields for workstream-to-workstream services. Context fields stay for things `server.ts` owns.
