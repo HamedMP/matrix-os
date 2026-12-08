@@ -3,6 +3,7 @@ import type { AppOsCallName } from "@matrix-os/contracts/app-os";
 import type { ExtraApiRoute } from "./openapi.js";
 import type { PublicApiHandle } from "./routes.js";
 import { clearOperationHandlers } from "./operation-handlers.js";
+import { clearStreamSources } from "./streams.js";
 
 /**
  * The gateway's public API, bound once at startup before route factories run.
@@ -17,8 +18,10 @@ export function bindPublicApi(handle: PublicApiHandle): void {
 
 /** For tests that build more than one gateway in one process. Also forgets registered operation handlers. */
 export function unbindPublicApi(): void {
+  bound?.closeStreams();
   bound = null;
   clearOperationHandlers();
+  clearStreamSources();
 }
 
 /**

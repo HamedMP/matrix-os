@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { KeyRound } from "lucide-react";
 import { TOKEN_SCOPE_BUNDLES, type ApiToken, type CreateApiTokenRequest, type TokenBundle } from "@matrix-os/contracts/public-api";
 import { AGENT_CLIENTS, agentConfigSnippet, isTokenExpired, maskedToken, tokenRowDetail, type AgentClient } from "./model.js";
@@ -19,6 +19,8 @@ export interface ConnectAgentSectionProps {
   /** Resolves after the server confirmed; rows clear only then. */
   onRevoke(id: string): Promise<void>;
   onOpenApi?(): void;
+  /** The 22.3 Activity tab content (an `ActivityLog` the host feeds). */
+  activity?: ReactNode;
 }
 
 const PRIMARY = "var(--text-primary, var(--foreground, #171717))";
@@ -158,8 +160,20 @@ export function ConnectAgentSection(props: ConnectAgentSectionProps) {
     }
   }
 
+  const [page, setPage] = useState<"setup" | "activity">("setup");
   return (
     <div className="flex flex-col gap-6">
+      {props.activity ? (
+        <div role="tablist" aria-label="Connect your agent" className="flex gap-4 text-[13px]">
+          {(["setup", "activity"] as const).map((id) => (
+            <button key={id} type="button" role="tab" aria-selected={page === id} onClick={() => setPage(id)}
+              style={{ color: page === id ? PRIMARY : SECONDARY, borderBottom: page === id ? `2px solid ${PRIMARY}` : "2px solid transparent" }}>
+              {id === "setup" ? "Setup & tokens" : "Activity"}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {page === "activity" && props.activity ? props.activity : <>
       <p className="text-[13px]" style={{ color: SECONDARY }}>
         Let a coding agent on your computer control Matrix: list computers, open terminals, start agents, read results and manage apps. Uses MCP or the REST API with scoped tokens.
       </p>
@@ -216,6 +230,7 @@ export function ConnectAgentSection(props: ConnectAgentSectionProps) {
         )}
         {revokeError ? <p role="alert" className="text-[12px]" style={{ color: "#dc2626" }}>{revokeError}</p> : null}
       </section>
+      </>}
     </div>
   );
 }

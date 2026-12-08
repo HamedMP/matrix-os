@@ -57,6 +57,8 @@ export async function authorizeAppOs(
   const parsed = APP_OS_OPERATIONS[operation].input.safeParse(input);
   if (!parsed.success) return appOsFailure("invalid_request");
   const scope = requiredAppOsScope(operation, parsed.data);
+  // Human-only scopes (spec 2773 A5; models/scopes.als) are never an app's, whatever it declares.
+  if (APP_OS_SCOPES[scope].humanOnly) return appOsFailure("denied");
   try {
     const resolved = await resolveEligibleApp(deps.homePath, app);
     if (!resolved) {
@@ -116,6 +118,7 @@ export async function describeAppOs(
   const state = async (name: AppOsOperationName): Promise<AppOsOperationState> => {
     if (!resolved) return "denied";
     const { scope } = APP_OS_OPERATIONS[name];
+    if (scope !== null && APP_OS_SCOPES[scope].humanOnly) return "denied";
     // Its input names the scope, so it is usable once there is a risky one to ask for.
     if (scope === null) {
       if (!resolved.declared.some(declared => APP_OS_SCOPES[declared].tier === "risky")) return "undeclared";

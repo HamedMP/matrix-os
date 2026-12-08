@@ -29,6 +29,8 @@ export interface ApiTokenRouteDeps {
   logRouteError: (route: string, err: unknown) => void;
   resolveIdentity?: typeof resolveAppDomainIdentity;
   now?: () => number;
+  /** Tells the owner's computers about a revoke (K4); best effort, never awaited by the request. */
+  pushRevocation?: (owner: string, tokenId: string) => Promise<unknown>;
 }
 
 /**
@@ -107,6 +109,9 @@ export function createApiTokenRoutes(deps: ApiTokenRouteDeps): Hono {
     try {
       const result = await repository.revoke(who, id, 'owner');
       if (result === 'not_found') return fail(c, 404, 'Not found');
+      if (result === 'revoked' && deps.pushRevocation) {
+        void deps.pushRevocation(who, id).catch((err: unknown) => deps.logRouteError('/api/tokens revoke push', err));
+      }
       c.header('Cache-Control', 'no-store');
       return c.json({ id, revoked: true });
     } catch (err: unknown) {

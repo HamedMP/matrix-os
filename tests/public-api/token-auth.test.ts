@@ -8,6 +8,7 @@ import { unbindPublicApi } from "../../packages/gateway/src/public-api/define-ro
 import { registerPublicApi } from "../../packages/gateway/src/public-api/register";
 import { markApiTokenRevoked } from "../../packages/gateway/src/public-api/token-auth";
 import { createTokenRateLimiter } from "../../packages/gateway/src/public-api/rate-limit";
+import { ExternalActionLog } from "../../packages/gateway/src/public-api/external-action-log";
 import { issueApiAccessJwt } from "../../packages/platform/src/api-tokens/exchange";
 
 const SECRET = "s".repeat(40);
@@ -28,7 +29,7 @@ function gateway() {
   const app = new Hono();
   app.use("*", authMiddleware("owner-runtime-token"));
   registerPublicApi(app, {
-    env: { NODE_ENV: "production", MATRIX_FLAGS: "studio_v2,studio_v2_api", MATRIX_CLERK_USER_ID: OWNER, MATRIX_RUNTIME_SLOT: "build" },
+    env: { NODE_ENV: "production", MATRIX_FLAGS: "studio_v2,studio_v2_api", MATRIX_CLERK_USER_ID: OWNER, MATRIX_RUNTIME_SLOT: "build", UPGRADE_TOKEN: "machine-token" },
     version: "1.0.0", terminal: null, terminalOwnerIds: [OWNER], ownerDb: () => kysely,
   });
   app.get("/api/chats", (c) => c.json({ user: requireRequestPrincipal(c).userId }));
@@ -92,5 +93,26 @@ describe("scoped tokens on the gateway", () => {
     expect(limiter.size()).toBeLessThanOrEqual(10_000);
     const one = createTokenRateLimiter({ perMinute: 2 });
     expect([one.take("t"), one.take("t"), one.take("t")]).toEqual([true, true, false]);
+  });
+
+  // Fault: a revoked token keeps working until its JWT expires.
+  it("stops a token at once when the platform pushes its revocation", async () => {
+    const app = gateway();
+    const jwt = await token(["system.read"], null, "tok_dddddddddddddddddddd");
+    expect((await call(app, "system.describe", jwt)).status).toBe(200);
+    const push = (bearer: string) => app.request("/api/internal/api-tokens/revoked", { method: "POST", headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" }, body: JSON.stringify({ tokenIds: ["tok_dddddddddddddddddddd"] }) });
+    expect((await push("wrong")).status).toBe(401);
+    expect((await push("machine-token")).status).toBe(200);
+    expect((await call(app, "system.describe", jwt)).status).toBe(401);
+  });
+
+  it("lists external activity, denied rows included, to the owner only", async () => {
+    const app = gateway();
+    await call(app, "system.describe", await token(["system.read"]));
+    await call(app, "system.describe", await token(["terminal.list"]));
+    const page = await new ExternalActionLog(kysely).page();
+    expect(page.map((row) => [row.operation, row.result, row.computer])).toEqual([["system.describe", "denied", "build"], ["system.describe", "ok", "build"]]);
+    expect((await new ExternalActionLog(kysely).page({ tokenId: "tok_zzzzzzzzzzzzzzzzzzzz" }))).toEqual([]);
+    expect((await call(app, "tokens.activity", await token(["tokens.manage"]))).status).toBe(403);
   });
 });

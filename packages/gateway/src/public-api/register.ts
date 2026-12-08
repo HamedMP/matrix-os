@@ -9,6 +9,9 @@ import { registerViewOperations } from "../views/operations.js";
 import { registerThemeOperations } from "../themes/operations.js";
 import type { Kysely } from "kysely";
 import { ExternalActionLog } from "./external-action-log.js";
+import { createRevocationRoutes, REVOCATION_PATH } from "./revocation.js";
+import { registerOperationHandler } from "./operation-handlers.js";
+import { appOsFailure } from "@matrix-os/contracts/app-os";
 import { createOperationHandlerLookup } from "./operation-handlers.js";
 import type { AppOsOperationHandler } from "../app-os/dispatch.js";
 import type { AppOsCallName } from "@matrix-os/contracts/app-os";
@@ -68,6 +71,18 @@ export function registerPublicApi(app: Hono, deps: Omit<AppOsDispatchDeps, "desc
   app.route(PUBLIC_API_PREFIX, handle.routes);
   bindPublicApi(handle);
   registerViewOperations({ kysely: ownerDb });
+  app.route(REVOCATION_PATH, createRevocationRoutes({ machineToken: () => deps.env.UPGRADE_TOKEN }));
+  // 22.3: owner only (the binding grants it to no token, app or view).
+  registerOperationHandler("tokens.activity", async (_principal, input, ctx) => {
+    if (!await ctx.isEnabled("studio_v2_api")) return appOsFailure("unavailable");
+    const log = await auditLog().catch((error: unknown) => {
+      console.warn("[public-api] audit log unavailable", error instanceof Error ? error.name : "UnknownError");
+      return null;
+    });
+    if (!log) return appOsFailure("unavailable");
+    const items = await log.page({ ...(input.tokenId ? { tokenId: input.tokenId } : {}), ...(input.before ? { before: input.before } : {}) });
+    return { ok: true, result: { items, nextBefore: items.length === 50 ? items.at(-1)!.id : null } };
+  });
   registerThemeOperations({ homePath: deps.homePath ?? null });
   return { gate, describeSystem, handle, operationHandler, auditLog };
 }
