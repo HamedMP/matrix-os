@@ -22,10 +22,33 @@ function mutationId(): string {
   return `tam_${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 }
 
+/** Merges two patches; nested font and cursor fields merge too. */
+export function mergeTerminalAppearancePatches(base: TerminalAppearancePatch | null, next: TerminalAppearancePatch): TerminalAppearancePatch {
+  const merged: TerminalAppearancePatch = { ...base, ...next };
+  if (base?.font || next.font) merged.font = { ...base?.font, ...next.font };
+  if (base?.cursor || next.cursor) merged.cursor = { ...base?.cursor, ...next.cursor };
+  return merged;
+}
+
+function overlay(appearance: TerminalAppearance, ...patches: Array<TerminalAppearancePatch | null>): TerminalAppearance {
+  return patches.reduce<TerminalAppearance>((shown, patch) => (patch ? applyTerminalAppearancePatch(shown, patch) : shown), appearance);
+}
+
 export function useTerminalAppearance(request: AppearanceRequest, options: { refreshOnFocus?: boolean } = {}) {
   const [state, setState] = useState<TerminalAppearanceState>({ status: "loading" });
   const server = useRef<TerminalAppearanceDocument | null>(null);
-  const pending = useRef<TerminalAppearancePatch | null>(null);
+  // Writes are serialized: `sending` is the one write in flight, `queued` holds
+  // edits made since. Each write uses the revision the previous one returned,
+  // so quick changes are neither lost nor turned into a false conflict.
+  const sending = useRef<TerminalAppearancePatch | null>(null);
+  const queued = useRef<TerminalAppearancePatch | null>(null);
+  // Set on a 409: queued edits wait for keep mine or use theirs.
+  const held = useRef(false);
+
+  const adopt = useCallback((document: TerminalAppearanceDocument) => {
+    // Revisions only grow; an older read that lands after a write never rewinds.
+    if (!server.current || document.revision >= server.current.revision) server.current = document;
+  }, []);
 
   const load = useCallback(async (signal?: AbortSignal) => {
     let document: TerminalAppearanceDocument | null = null;
@@ -41,15 +64,16 @@ export function useTerminalAppearance(request: AppearanceRequest, options: { ref
       setState((current) => (current.status === "ready" ? current : { status: "unavailable" }));
       return;
     }
-    server.current = document;
-    // A pending local edit stays visible over a refetch.
-    const shown = pending.current ? applyTerminalAppearancePatch(document.appearance, pending.current) : document.appearance;
+    adopt(document);
+    const latest = server.current ?? document;
+    // Unconfirmed local edits stay visible over a refetch.
+    const shown = overlay(latest.appearance, sending.current, queued.current);
     setState((current) => ({
-      status: "ready", appearance: shown, revision: document.revision,
+      status: "ready", appearance: shown, revision: latest.revision,
       saving: current.status === "ready" ? current.saving : false,
       conflict: current.status === "ready" ? current.conflict : false, error: false,
     }));
-  }, [request]);
+  }, [adopt, request]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -60,38 +84,59 @@ export function useTerminalAppearance(request: AppearanceRequest, options: { ref
     return () => { controller.abort(); window.removeEventListener("focus", onFocus); };
   }, [load, options.refreshOnFocus]);
 
-  const write = useCallback(async (patch: TerminalAppearancePatch, baseRevision: number) => {
-    const result = await patchTerminalAppearance(request, { baseRevision, mutationId: mutationId(), patch }).catch((error: unknown) => {
-      console.warn("[terminal-appearance] save failed", error instanceof Error ? error.name : "unknown_error");
-      return { kind: "unavailable" as const };
-    });
-    if (result.kind === "ok") {
-      server.current = result.document;
-      pending.current = null;
-      setState({ status: "ready", appearance: result.document.appearance, revision: result.document.revision, saving: false, conflict: false, error: false });
-    } else if (result.kind === "conflict") {
-      setState((current) => (current.status === "ready" ? { ...current, saving: false, conflict: true, revision: result.latestRevision } : current));
-    } else {
-      // The user's value stays on screen; the save can be retried.
-      setState((current) => (current.status === "ready" ? { ...current, saving: false, error: true } : current));
+  const flush = useCallback(async (): Promise<void> => {
+    while (!sending.current && !held.current && queued.current && server.current) {
+      const patch = queued.current;
+      sending.current = patch;
+      queued.current = null;
+      const result = await patchTerminalAppearance(request, { baseRevision: server.current.revision, mutationId: mutationId(), patch }).catch((error: unknown) => {
+        console.warn("[terminal-appearance] save failed", error instanceof Error ? error.name : "unknown_error");
+        return { kind: "unavailable" as const };
+      });
+      sending.current = null;
+      if (result.kind === "ok") {
+        adopt(result.document);
+        const confirmed = server.current;
+        // Only the edits this write carried are confirmed; later ones stay shown and go next.
+        setState({
+          status: "ready", appearance: overlay(confirmed.appearance, queued.current), revision: confirmed.revision,
+          saving: queued.current !== null, conflict: false, error: false,
+        });
+        continue;
+      }
+      // Nothing is dropped: the failed edits go back in front of any newer ones.
+      queued.current = queued.current ? mergeTerminalAppearancePatches(patch, queued.current) : patch;
+      if (result.kind === "conflict") {
+        held.current = true;
+        setState((current) => (current.status === "ready" ? { ...current, saving: false, conflict: true, revision: result.latestRevision } : current));
+      } else {
+        // The user's value stays on screen; the next change or keep mine retries.
+        setState((current) => (current.status === "ready" ? { ...current, saving: false, error: true } : current));
+      }
+      return;
     }
-  }, [request]);
+  }, [adopt, request]);
 
   const update = useCallback((patch: TerminalAppearancePatch) => {
     if (state.status !== "ready") return;
-    pending.current = { ...pending.current, ...patch, font: { ...pending.current?.font, ...patch.font }, cursor: { ...pending.current?.cursor, ...patch.cursor } };
-    setState({ ...state, appearance: applyTerminalAppearancePatch(state.appearance, patch), saving: true, error: false });
-    void write(pending.current, state.revision);
-  }, [state, write]);
+    queued.current = mergeTerminalAppearancePatches(queued.current, patch);
+    setState((current) => (current.status === "ready"
+      ? { ...current, appearance: applyTerminalAppearancePatch(current.appearance, patch), saving: !held.current, error: false }
+      : current));
+    void flush();
+  }, [state.status, flush]);
 
   const keepMine = useCallback(async () => {
-    if (!pending.current) return;
+    if (!queued.current && !sending.current) return;
     await load();
-    if (server.current) void write(pending.current, server.current.revision);
-  }, [load, write]);
+    held.current = false;
+    setState((current) => (current.status === "ready" ? { ...current, conflict: false, saving: true, error: false } : current));
+    await flush();
+  }, [load, flush]);
 
   const acceptTheirs = useCallback(async () => {
-    pending.current = null;
+    queued.current = null;
+    held.current = false;
     await load();
     setState((current) => (current.status === "ready" ? { ...current, conflict: false, saving: false } : current));
   }, [load]);
