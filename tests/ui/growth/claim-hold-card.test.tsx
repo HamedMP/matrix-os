@@ -74,6 +74,37 @@ describe("ClaimHoldCard (81.2)", () => {
   });
 });
 
+describe("ClaimHoldCard connectivity", () => {
+  it("disables Claim as soon as the device goes offline and enables it again when back online", () => {
+    render(<ClaimHoldCard client={client()} hold={HOLD} claim={{ region: "eu-de" }} onClaimed={vi.fn()} now={() => NOW} />);
+    expect(screen.getByRole("button", { name: "Claim my computer" })).toBeEnabled();
+    const setOnline = (value: boolean) => {
+      Object.defineProperty(window.navigator, "onLine", { configurable: true, get: () => value });
+      act(() => { window.dispatchEvent(new Event(value ? "online" : "offline")); });
+    };
+    setOnline(false);
+    expect(screen.getByRole("button", { name: "Reconnect to claim" })).toBeDisabled();
+    setOnline(true);
+    expect(screen.getByRole("button", { name: "Claim my computer" })).toBeEnabled();
+  });
+});
+
+describe("ClaimHoldCard server clock", () => {
+  it("counts down from the server's clock, so a device clock that runs ahead does not end the hold early", () => {
+    const expiresAt = new Date(NOW + 10 * 60_000).toISOString();
+    // The device clock reads an hour later than the server.
+    render(<ClaimHoldCard client={client()} hold={{ ...HOLD, expiresAt, serverNow: new Date(NOW).toISOString() }} claim={{ region: "eu-de" }} onClaimed={vi.fn()} now={() => NOW + 3_600_000} />);
+    expect(screen.getByRole("button", { name: "Claim my computer" })).toBeInTheDocument();
+    expect(screen.queryByText("This invite has expired")).not.toBeInTheDocument();
+  });
+
+  it("uses the device clock when the response has no server time", () => {
+    const expiresAt = new Date(NOW + 10 * 60_000).toISOString();
+    render(<ClaimHoldCard client={client()} hold={{ ...HOLD, expiresAt }} claim={{ region: "eu-de" }} onClaimed={vi.fn()} now={() => NOW + 3_600_000} />);
+    expect(screen.getByText("This invite has expired")).toBeInTheDocument();
+  });
+});
+
 describe("ClaimHoldCard edge cases", () => {
   it("shows Continue setup for a claimed hold even after its deadline", () => {
     render(<ClaimHoldCard client={client()} hold={{ ...HOLD, state: "claimed" }} claim={{ region: "eu-de" }} onClaimed={vi.fn()} now={() => NOW + 72 * 3_600_000} />);
@@ -112,5 +143,30 @@ describe("WaitlistCard with a hold", () => {
     });
     render(<WaitlistCard client={c} onClaimed={vi.fn()} />);
     expect(await screen.findByRole("button", { name: "Claim my computer" })).toBeInTheDocument();
+  });
+
+  it("never shows a join that failed for the previous region on the next region's card", async () => {
+    const expired: WaitlistEntry = {
+      id: "8d3c2a52-5b7e-4f7e-9d2b-7c1f3a1d2e4f", region: HOLD.region, useCase: "coding", status: "invited",
+      eta: { kind: "email" }, joinedAt: "2026-12-01T09:00:00.000Z", hold: { ...HOLD, state: "expired", expiresAt: new Date(Date.now() - 60_000).toISOString() },
+    };
+    let failJoin!: (error: unknown) => void;
+    const capacity = (id: string) => ({
+      region: { id, label: id }, state: "full" as const, wouldBePosition: 3, eta: { kind: "email" as const },
+      waitlistFull: false, accountEmail: "ava@example.com", computedAt: "2026-12-08T09:00:00.000Z",
+    });
+    const c = client({
+      getFreeCapacity: vi.fn(async (input?: { region?: string }) => capacity(input?.region ?? "eu-de")),
+      getMyWaitlist: vi.fn(async () => ({ entries: [expired] })),
+      joinWaitlist: vi.fn(() => new Promise<WaitlistEntry>((_resolve, reject) => { failJoin = reject; })),
+    });
+    const { rerender } = render(<WaitlistCard client={c} region="eu-de" onClaimed={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Join again" }));
+    rerender(<WaitlistCard client={c} region="us-east" onClaimed={vi.fn()} />);
+    await screen.findByText("You would be #3");
+    const { GrowthClientError } = await import("../../../packages/ui/src/growth/growth-client.js");
+    await act(async () => { failJoin(new GrowthClientError("waitlist_full")); });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText("Joining…")).not.toBeInTheDocument();
   });
 });

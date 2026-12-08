@@ -25,19 +25,25 @@ const numberFormat = new Intl.NumberFormat("en-US");
 /**
  * Rows for 3g.7/81.10. `discovery` is the desktop's local discovery (null on
  * the web, where browsers cannot read `~/.codex`). Export uploads are offered
- * only when export import is on (D2); until then they say so.
+ * only for the export kinds that work (D2: ChatGPT); the others say "coming soon".
  */
+export type ExportSourceKind = "chatgpt_export" | "claude_export" | "gemini_takeout";
+
 export function deriveImportSources(input: {
   discovery: { loading: boolean; error: boolean; counts: Partial<Record<"codex" | "claude", number>> } | null;
-  exportsEnabled: boolean;
+  /** `true` enables every export kind; a list enables only those kinds. */
+  exportsEnabled: boolean | readonly ExportSourceKind[];
   deviceLabel?: string;
 }): ImportSourceRow[] {
   const device = input.deviceLabel ?? "this computer";
-  const exportDetail = (detail: string) => (input.exportsEnabled ? detail : `${detail} · coming soon`);
+  const enabled = (kind: ExportSourceKind) => input.exportsEnabled === true || (Array.isArray(input.exportsEnabled) && input.exportsEnabled.includes(kind));
+  const exportRow = (kind: ExportSourceKind, title: string, detail: string): ImportSourceRow => ({
+    kind, title, detail: enabled(kind) ? detail : `${detail} · coming soon`, action: "upload", enabled: enabled(kind),
+  });
   const rows: ImportSourceRow[] = [
-    { kind: "chatgpt_export", title: "ChatGPT export", detail: exportDetail("Upload the .zip from Settings → Data controls → Export data"), action: "upload", enabled: input.exportsEnabled },
-    { kind: "claude_export", title: "Claude export", detail: exportDetail("Upload conversations.json or the .zip from Settings → Privacy → Export data"), action: "upload", enabled: input.exportsEnabled },
-    { kind: "gemini_takeout", title: "Gemini (Google Takeout)", detail: exportDetail("Upload the Takeout archive with Gemini Apps selected"), action: "upload", enabled: input.exportsEnabled },
+    exportRow("chatgpt_export", "ChatGPT export", "Upload the .zip from Settings → Data controls → Export data"),
+    exportRow("claude_export", "Claude export", "Upload conversations.json or the .zip from Settings → Privacy → Export data"),
+    exportRow("gemini_takeout", "Gemini (Google Takeout)", "Upload the Takeout .zip with Gemini Apps selected (My Activity format: JSON)"),
   ];
   for (const [kind, harness, label] of [["codex_local", "codex", "Codex"], ["claude_local", "claude", "Claude Code"]] as const) {
     const path = LOCAL_SOURCE_PATHS[kind];

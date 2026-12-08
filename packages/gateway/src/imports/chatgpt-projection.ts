@@ -18,11 +18,14 @@ export function chatgptSourceUuid(sourceId: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
-export function projectChatGptConversation(conversation: ChatGptImportedConversation): ImportProjection[] {
+/** Harnesses whose conversations arrive as staged export archives (not local transcripts). */
+export type ExportHarness = 'chatgpt' | 'claude_ai' | 'gemini';
+
+export function projectChatGptConversation(conversation: ChatGptImportedConversation, harness: ExportHarness = 'chatgpt'): ImportProjection[] {
   const sessionId = chatgptSourceUuid(conversation.sourceId);
   return conversation.messages.map((message, index): ImportProjection => ({
     kind: 'message',
-    conversation: { harness: 'chatgpt', sessionId },
+    conversation: { harness, sessionId },
     source: { line: index + 1, offset: index, end: index + 1, recordId: message.key, ...(message.createdAt ? { timestamp: message.createdAt } : {}) },
     messageKey: message.key,
     role: message.role,

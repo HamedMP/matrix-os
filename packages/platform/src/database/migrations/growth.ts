@@ -57,14 +57,39 @@ export async function migrateGrowth(db: PlatformMigrationExecutor): Promise<void
     CREATE INDEX IF NOT EXISTS growth_waitlist_entries_claims
     ON growth_waitlist_entries (region_id, claimed_at) WHERE claimed_at IS NOT NULL
   `.execute(db);
+  // Early growth builds indexed only the owner. Replace that index once so
+  // account export can page by owner and id on upgraded databases as well.
+  await sql`
+    DO $$ BEGIN
+      IF EXISTS (SELECT 1 FROM pg_index
+        WHERE indexrelid = to_regclass('growth_waitlist_entries_owner') AND indnkeyatts = 1) THEN
+        DROP INDEX growth_waitlist_entries_owner;
+      END IF;
+    END $$
+  `.execute(db);
   await sql`
     CREATE INDEX IF NOT EXISTS growth_waitlist_entries_owner
-    ON growth_waitlist_entries (clerk_user_id)
+    ON growth_waitlist_entries (clerk_user_id, id)
+  `.execute(db);
+  await sql`
+    CREATE TABLE IF NOT EXISTS growth_waitlist_rejoin_positions (
+      clerk_user_id TEXT NOT NULL CHECK (clerk_user_id ~ '^user_[A-Za-z0-9_-]{1,150}$'),
+      region_id TEXT NOT NULL REFERENCES growth_free_regions(region_id),
+      seq BIGINT NOT NULL,
+      PRIMARY KEY (clerk_user_id, region_id)
+    )
   `.execute(db);
 
   // A2: 48 h holds. A hold counts against its region's cap until it is
   // claimed (and the owner is admitted) or released. Only the sha256 of the
-  // claim token is stored; it is rotated each time an invite email is sent.
+  // claim token is stored; invite retries reuse the same token generation.
+  await sql`
+    INSERT INTO growth_waitlist_rejoin_positions (clerk_user_id, region_id, seq)
+    SELECT clerk_user_id, region_id, MAX(seq) FROM growth_waitlist_entries
+    WHERE status = 'expired' GROUP BY clerk_user_id, region_id
+    ON CONFLICT (clerk_user_id, region_id) DO UPDATE
+    SET seq = GREATEST(growth_waitlist_rejoin_positions.seq, excluded.seq)
+  `.execute(db);
   await sql`
     CREATE TABLE IF NOT EXISTS growth_waitlist_holds (
       id UUID PRIMARY KEY,
@@ -79,8 +104,25 @@ export async function migrateGrowth(db: PlatformMigrationExecutor): Promise<void
       created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     )
   `.execute(db);
-  // Expand: an expired hold removes only the free-tier invite it created itself.
+  // Preview databases used a boolean to mark which hold created an invite.
   await sql`ALTER TABLE growth_waitlist_holds ADD COLUMN IF NOT EXISTS created_invite BOOLEAN NOT NULL DEFAULT false`.execute(db);
+  await sql`ALTER TABLE free_tier_invites ADD COLUMN IF NOT EXISTS growth_invite_id UUID UNIQUE`.execute(db);
+  await sql`ALTER TABLE growth_waitlist_holds ADD COLUMN IF NOT EXISTS growth_invite_id UUID`.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS growth_waitlist_holds_invite
+    ON growth_waitlist_holds (growth_invite_id) WHERE released_at IS NULL
+  `.execute(db);
+  await sql`
+    WITH migrated AS (
+      UPDATE free_tier_invites i SET growth_invite_id = gen_random_uuid()
+      WHERE i.growth_invite_id IS NULL AND i.invited_by IN ('growth-pacer', 'growth-operator')
+        AND EXISTS (SELECT 1 FROM growth_waitlist_holds h WHERE h.clerk_user_id = i.clerk_user_id AND h.created_invite)
+      RETURNING i.clerk_user_id, i.growth_invite_id
+    )
+    UPDATE growth_waitlist_holds h SET growth_invite_id = migrated.growth_invite_id
+    FROM migrated WHERE h.clerk_user_id = migrated.clerk_user_id AND h.released_at IS NULL
+  `.execute(db);
+  await sql`UPDATE growth_waitlist_holds SET created_invite = false WHERE created_invite`.execute(db);
   await sql`
     CREATE UNIQUE INDEX IF NOT EXISTS growth_waitlist_holds_open_entry
     ON growth_waitlist_holds (entry_id) WHERE released_at IS NULL
@@ -199,6 +241,27 @@ export async function migrateGrowth(db: PlatformMigrationExecutor): Promise<void
     CREATE INDEX IF NOT EXISTS growth_referrals_pending ON growth_referrals (signed_up_at)
     WHERE friend_reward_state = 'pending' OR referrer_reward_state = 'pending'
   `.execute(db);
+  // E2 (R-GM-2): one active public Gmail grant per owner.
+  await sql`
+    CREATE TABLE IF NOT EXISTS growth_gmail_grants (
+      clerk_user_id TEXT PRIMARY KEY CHECK (clerk_user_id ~ '^user_[A-Za-z0-9_-]{1,150}$'),
+      granted_at TIMESTAMPTZ NOT NULL
+    )
+  `.execute(db);
+  await sql`
+    CREATE TABLE IF NOT EXISTS growth_milestone_analytics_outbox (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      clerk_user_id TEXT NOT NULL CHECK (clerk_user_id ~ '^user_[A-Za-z0-9_-]{1,150}$'),
+      event TEXT NOT NULL CHECK (event IN ('matrix_agent_started', 'matrix_agent_task_completed', 'matrix_activated', 'matrix_week2_return')),
+      properties JSONB NOT NULL,
+      occurred_at TIMESTAMPTZ NOT NULL,
+      next_at TIMESTAMPTZ NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      lease_token UUID
+    )
+  `.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS growth_milestone_analytics_due ON growth_milestone_analytics_outbox (next_at, id)`.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS growth_milestone_analytics_owner ON growth_milestone_analytics_outbox (clerk_user_id)`.execute(db);
 }
 
 /**
@@ -238,6 +301,34 @@ async function migrateGrowthCampaigns(db: PlatformMigrationExecutor): Promise<vo
       claimed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       PRIMARY KEY (campaign_id, clerk_user_id, reason_key)
     )
+  `.execute(db);
+  await sql`
+    ALTER TABLE ai_funded_promotion_campaigns ADD COLUMN IF NOT EXISTS history_backfilled BOOLEAN NOT NULL DEFAULT false
+  `.execute(db);
+  // Match the legacy funded promotion parser, including punctuation and safe integer amounts.
+  await sql`
+    ALTER TABLE ai_funded_promotion_campaigns
+      ADD COLUMN IF NOT EXISTS credit_expires_at TIMESTAMPTZ,
+      DROP CONSTRAINT IF EXISTS ai_funded_promotion_campaigns_campaign_id_check,
+      DROP CONSTRAINT IF EXISTS ai_funded_promotion_campaigns_amount_microusd_check,
+      ADD CONSTRAINT ai_funded_promotion_campaigns_campaign_id_check CHECK (campaign_id ~ '^[a-z0-9][a-z0-9._-]{0,79}$'),
+      ADD CONSTRAINT ai_funded_promotion_campaigns_amount_microusd_check CHECK (amount_microusd BETWEEN 1 AND 9007199254740991)
+  `.execute(db);
+  // An older backfill could leave a claim for a deleted grant. Erase those
+  // claims before adding the FK, while preserving the campaign's totals.
+  await sql`
+    DO $$ BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'ai_funded_promotion_claims'::regclass
+          AND conname = 'ai_funded_promotion_claims_ledger_entry_id_fkey'
+      ) THEN
+        DELETE FROM ai_funded_promotion_claims c
+        WHERE NOT EXISTS (SELECT 1 FROM ai_funded_credit_ledger l WHERE l.entry_id = c.ledger_entry_id);
+        ALTER TABLE ai_funded_promotion_claims ADD CONSTRAINT ai_funded_promotion_claims_ledger_entry_id_fkey
+          FOREIGN KEY (ledger_entry_id) REFERENCES ai_funded_credit_ledger(entry_id) ON DELETE CASCADE;
+      END IF;
+    END $$
   `.execute(db);
   await sql`
     CREATE INDEX IF NOT EXISTS ai_funded_promotion_claims_owner ON ai_funded_promotion_claims (clerk_user_id, claimed_at)
@@ -283,6 +374,12 @@ export interface GrowthWaitlistEntriesTable {
   updated_at: ColumnType<string, string | undefined, string>;
 }
 
+export interface GrowthWaitlistRejoinPositionsTable {
+  clerk_user_id: string;
+  region_id: string;
+  seq: string;
+}
+
 export interface GrowthWaitlistHoldsTable {
   id: string;
   entry_id: string;
@@ -293,7 +390,7 @@ export interface GrowthWaitlistHoldsTable {
   claimed_at: string | null;
   released_at: string | null;
   revision: ColumnType<number, number | undefined, number>;
-  created_invite: ColumnType<boolean, boolean | undefined, boolean>;
+  growth_invite_id: ColumnType<string | null, string | null | undefined, string | null>;
   created_at: ColumnType<string, string | undefined, never>;
 }
 
@@ -312,6 +409,17 @@ export interface GrowthOutboxTable {
   created_at: ColumnType<string, string | undefined, never>;
 }
 
+export interface GrowthMilestoneAnalyticsOutboxTable {
+  id: ColumnType<string, string | undefined, never>;
+  clerk_user_id: string;
+  event: import('../../growth/milestone-analytics.js').MilestoneAnalyticsEvent;
+  properties: Record<string, string | number | boolean>;
+  occurred_at: string;
+  next_at: string;
+  attempts: ColumnType<number, number | undefined, number>;
+  lease_token: ColumnType<string | null, string | null | undefined, string | null>;
+}
+
 export interface AiFundedPromotionCampaignsTable {
   campaign_id: string;
   audience: 'free' | 'paid' | 'referral';
@@ -321,9 +429,11 @@ export interface AiFundedPromotionCampaignsTable {
   claimed_count: ColumnType<number, number | undefined, number>;
   claimed_microusd: ColumnType<string, number | undefined, number>;
   state: ColumnType<'active' | 'paused' | 'ended', 'active' | 'paused' | 'ended' | undefined, 'active' | 'paused' | 'ended'>;
+  history_backfilled: ColumnType<boolean, boolean | undefined, boolean>;
   valid_from: ColumnType<string, string | undefined, string>;
   valid_until: string | null;
   credit_ttl_days: number | null;
+  credit_expires_at: ColumnType<string | null, string | null | undefined, never>;
   revision: ColumnType<number, number | undefined, number>;
   updated_by: ColumnType<string, string | undefined, string>;
   created_at: ColumnType<string, string | undefined, never>;
@@ -397,4 +507,9 @@ export interface GrowthMilestoneReceiptsTable {
   activated: boolean;
   count: number;
   created_at: ColumnType<string, string | undefined, never>;
+}
+
+export interface GrowthGmailGrantsTable {
+  clerk_user_id: string;
+  granted_at: ColumnType<string, string, never>;
 }

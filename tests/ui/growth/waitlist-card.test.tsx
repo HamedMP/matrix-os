@@ -45,9 +45,10 @@ describe("WaitlistCard (81.1)", () => {
     expect(email.readOnly).toBe(true);
   });
 
-  it("says \"We'll email you\" without enough samples, never a number", async () => {
+  it("says \"We'll let you know\" without enough samples, never a number (invites are in-app, not email)", async () => {
     render(<WaitlistCard client={fakeClient({ getFreeCapacity: vi.fn(async () => ({ ...FULL, eta: { kind: "email" as const } })) })} />);
-    expect(await screen.findByText("We'll email you")).toBeInTheDocument();
+    expect(await screen.findByText("We'll let you know")).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/email you/i);
     expect(screen.queryByText(/Usually/)).not.toBeInTheDocument();
   });
 

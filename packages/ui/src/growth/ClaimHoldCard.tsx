@@ -5,6 +5,7 @@ import { formatHoldRemaining, type HoldClaimRequest, type HoldClaimResponse, typ
 import { Button } from "../Button.js";
 import { RecipeRabbit } from "../chat-agents/RecipeRabbit.js";
 import { GrowthClientError, type GrowthClient } from "./growth-client.js";
+import { useOnline } from "./use-online.js";
 
 /**
  * 81.2 "Waitlist · you're in" (Figma `3209:183623`, spec 2793 R-WL-6, R-WL-7).
@@ -56,6 +57,17 @@ function useNow(now: () => number): number {
   return value;
 }
 
+/** Server minus device time when the hold was read, so a device clock that is off never ends a hold early or late. */
+function useServerOffset(serverNow: string | undefined, now: () => number): number {
+  const [offset, setOffset] = useState(() => (serverNow && Number.isFinite(Date.parse(serverNow)) ? Date.parse(serverNow) - now() : 0));
+  const [seen, setSeen] = useState(serverNow);
+  if (seen !== serverNow) {
+    setSeen(serverNow);
+    setOffset(serverNow && Number.isFinite(Date.parse(serverNow)) ? Date.parse(serverNow) - now() : 0);
+  }
+  return offset;
+}
+
 function creditCopy(microusd: number | undefined): string {
   if (microusd === undefined || microusd <= 0) return "";
   const dollars = microusd / 1_000_000;
@@ -87,7 +99,8 @@ function ClaimedHold({ onContinue }: { onContinue: () => void }) {
 }
 
 export function ClaimHoldCard({ client, hold, claim, onClaimed, onJoinAgain, joiningAgain = false, joinAgainError = null, now = defaultNow }: ClaimHoldCardProps) {
-  const current = useNow(now);
+  const offset = useServerOffset(hold.serverNow, now);
+  const current = useNow(now) + offset;
   const [pending, setPending] = useState(false);
   const [refused, setRefused] = useState<"expired" | "error" | null>(null);
   const mounted = useRef(true);
@@ -98,7 +111,7 @@ export function ClaimHoldCard({ client, hold, claim, onClaimed, onJoinAgain, joi
   }, []);
 
   const expired = hold.state !== "claimed" && (refused === "expired" || hold.state === "expired" || Date.parse(hold.expiresAt) <= current);
-  const online = typeof navigator === "undefined" || navigator.onLine !== false;
+  const online = useOnline();
 
   async function onClaim() {
     if (pending) return;

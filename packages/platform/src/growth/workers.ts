@@ -10,7 +10,7 @@ import type { PlatformDB } from '../db.js';
 export interface GrowthWorker {
   name: string;
   intervalMs: number;
-  run: (db: PlatformDB, at: Date) => Promise<unknown>;
+  run: (db: PlatformDB, at: Date, signal: AbortSignal) => Promise<unknown>;
   /**
    * False for passes that make external calls (email, Clerk): they must not
    * run inside the lock's transaction, and use row leases (SKIP LOCKED) instead.
@@ -23,17 +23,18 @@ export interface RunningWorkers {
 }
 
 /** Runs one pass if no other instance holds its lock; returns false when skipped. */
-export async function runSingleFlight(db: PlatformDB, worker: GrowthWorker, at: Date): Promise<boolean> {
+export async function runSingleFlight(db: PlatformDB, worker: GrowthWorker, at: Date, signal = new AbortController().signal): Promise<boolean> {
+  if (signal.aborted) return false;
   if (worker.singleFlight === false) {
-    await worker.run(db, at);
+    await worker.run(db, at, signal);
     return true;
   }
   return db.transaction(async (trx) => {
     const lock = await sql<{ locked: boolean }>`
       SELECT pg_try_advisory_xact_lock(hashtextextended(${`matrix:growth:worker:${worker.name}`}, 0)) AS locked
     `.execute(trx.executor);
-    if (!lock.rows[0]?.locked) return false;
-    await worker.run(trx, at);
+    if (!lock.rows[0]?.locked || signal.aborted) return false;
+    await worker.run(trx, at, signal);
     return true;
   });
 }
@@ -46,27 +47,26 @@ export function startGrowthWorkers(input: {
 }): RunningWorkers {
   const now = input.now ?? (() => new Date());
   const log = input.log ?? ((message: string) => console.warn(message));
-  const timers: NodeJS.Timeout[] = [];
-  const inFlight = new Set<Promise<unknown>>();
-  let stopped = false;
-  for (const worker of input.workers) {
+  const controller = new AbortController();
+  const workers = input.workers.map((worker) => {
+    let pass: Promise<unknown> | undefined;
     const tick = () => {
-      if (stopped) return;
-      const pass = runSingleFlight(input.db, worker, now()).catch((error: unknown) => {
+      if (pass || controller.signal.aborted) return;
+      pass = runSingleFlight(input.db, worker, now(), controller.signal).catch((error: unknown) => {
         log(`[growth] worker ${worker.name} failed: ${error instanceof Error ? error.name : 'unknown'}`);
+      }).finally(() => {
+        pass = undefined;
       });
-      inFlight.add(pass);
-      void pass.finally(() => inFlight.delete(pass));
     };
     const timer = setInterval(tick, worker.intervalMs);
     timer.unref?.();
-    timers.push(timer);
-  }
+    return { timer, drain: () => pass };
+  });
   return {
     async stop() {
-      stopped = true;
-      for (const timer of timers) clearInterval(timer);
-      await Promise.allSettled([...inFlight]);
+      controller.abort();
+      for (const { timer } of workers) clearInterval(timer);
+      await Promise.allSettled(workers.map(({ drain }) => drain()));
     },
   };
 }

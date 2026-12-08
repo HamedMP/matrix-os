@@ -21,7 +21,18 @@ describe('growth gates', () => {
   });
 
   it('follows the umbrella when no PostHog key is configured (dev build)', async () => {
-    expect(await createGrowthGates({ env: UMBRELLA }).enabled('waitlist', 'user_a')).toBe(true);
+    const env = { ...UMBRELLA, NODE_ENV: 'development' };
+    expect(await createGrowthGates({ env }).enabled('starterCampaigns', 'matrix-platform')).toBe(true);
+    expect(await createGrowthGates({ env: { ...env, MATRIX_FLAGS: 'studio_v2' } })
+      .enabled('starterCampaigns', 'matrix-platform')).toBe(false);
+  });
+
+  it('keeps unconfigured production growth flags closed even with both umbrella flags on', async () => {
+    const env = { ...UMBRELLA, NODE_ENV: 'production' };
+    const unconfigured = { ...flags(true), configured: false };
+    expect(await createGrowthGates({ env }).enabled('starterCampaigns', 'matrix-platform')).toBe(false);
+    expect(await createGrowthGates({ env, flags: unconfigured }).enabled('waitlist', 'user_a')).toBe(false);
+    expect(await createGrowthGates({ env, flags: flags(true) }).enabled('starterCampaigns', 'matrix-platform')).toBe(true);
   });
 
   it('fails closed for an unknown kill switch and honours an explicit off', async () => {

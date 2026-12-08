@@ -138,7 +138,7 @@ Each requirement is testable. "Owner" means the authenticated Clerk user who own
 - **R-ATT-1** First-touch storage and `lifecycle_signup_attributed` come from WS-15 C1. WS-16 adds the `ref` key to that contract (through a WS-2 contract PR) and reads it for referrals. Keys are `utm_*`, the referring domain, the landing path and `ref`, each at most 256 characters; the first write wins.
 - **R-ATT-2** Electron identifies at sign-in (the same distinct id as shell). Internal-org members and test accounts get the person property `matrix_internal=true`.
 - **R-FUN-1** Server-side events go to PostHog with distinct id = Clerk user id. Capture is fire-and-forget through the bounded `OwnerTelemetryCapture` (`platform/src/owner-telemetry-runtime.ts`).
-- **R-FUN-2** `bun run observability:posthog-funnel` idempotently creates the "Matrix launch funnel" dashboard (J15). It has the 7-step funnel by `utm_source` and by plan (free/$20/$100/$200), the activation rate, time to first task (p50 and p90), and week-2 retention, all with `matrix_internal != true`.
+- **R-FUN-2** `bun run observability:posthog-funnel` idempotently creates the "Matrix launch funnel" dashboard (J15). It has the 7-step funnel by `utm_source` and by plan (Free / Starter $20 / Builder $100), the activation rate, time to first task (p50 and p90), and week-2 retention, all with `matrix_internal != true`.
 - **R-FUN-3** A synthetic journey test reconciles each step's server events with the platform tables. The counts must match one for one, duplicate retries count once, and the test fails if it saw zero owners.
 - **R-FUN-4** The funnel uses WS-15's events for sign-up, computer ready, sleep, wake, checkout and plan change (81.6, 81.7). There is no trial step. WS-16 adds none of those UI paths.
 
@@ -245,6 +245,7 @@ The platform migration file is `packages/platform/src/database/migrations/growth
 | `growth_owner_milestones` | PK (`clerk_user_id`, `milestone`), `first_at`, `last_at`, `count`, `harness` | Milestones: computer_ready, agent_started, agent_task_completed, activated, active_day, week2_return, run_shared, referral_signup, chats_imported |
 | `growth_run_shares` | `id` (slug + 10 base62), `clerk_user_id`, `snapshot` jsonb (≤ 64 KiB), `show_name`, `ref_code`, `indexable`, `created_at`, `revoked_at`, `view_count` | At most 50 active shares per owner |
 | `growth_referral_codes` / `growth_referrals` | `code` PK, `clerk_user_id` unique / `referee_clerk_user_id` PK, `code`, `referrer`, `signed_up_at`, `computer_ready_at`, `activated_at`, `reward_state`, `reject_reason` | Monthly cap counted from `ai_funded_promotion_claims` |
+| `growth_gmail_grants` | `clerk_user_id` PK, `granted_at` | At most 90 public grants under one advisory lock |
 
 Attribution has no WS-16 table: it lives in WS-15's `lifecycle_attribution` with the added `ref` key (Q0).
 
@@ -290,6 +291,7 @@ On the gateway (bootstrapped like `bootstrapChatSharing`), `growth_milestone_out
 | `/api/admin/growth/*` | Fleet-admin staff (spec 2789) + role | 4 KiB | Every mutation is audited |
 | `/internal/ai-funded/campaigns` | Operator bearer (existing pattern) | 4 KiB | |
 | `POST /internal/growth/runtimes/:handle/milestones` and `/run-shares[/:id]` | Runtime bearer (`authenticatedRuntimeMachine`) | 8 KiB / 80 KiB | Handle checked against the bearer's machine |
+| `POST /internal/growth/runtimes/:handle/gmail-grant` and `/gmail-grant/release` | Runtime bearer (`authenticateRuntime`) | 1 KiB | Handle and slot select the owner. Public acquisition requires the owner's Gmail flag. Release is allowed while acquisition is paused. |
 | `GET matrix.page/s/:shareId` (edge → platform) | Public | n/a | Per-source limiter of 60 per minute (`createBoundedRateLimiter`); CSP `default-src 'none'; img-src 'self'; style-src 'self'`; `X-Robots-Tag: noindex` unless `indexable`; `Cache-Control: no-store` |
 | `matrix-os.com/r/:code` (site repo) | Public | n/a | Redirect only; code validated by regex; unknown code redirects without `ref` |
 | Gateway `GET /api/growth/{first-run,credit-state,milestones}`, `POST /api/growth/first-run/dismiss`, `POST /api/agent-runs/:runRef/share[/publish]`, `DELETE /api/run-shares/:id` | Request-principal owner helpers | 2 KiB (DELETE included) | Zod on params; `runRef` matches `^[A-Za-z0-9_-]{1,64}$` |

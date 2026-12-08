@@ -9,9 +9,12 @@ import { readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ChatGptExportError } from '@matrix-os/contracts/growth';
 import type { LocalChatImportPublisher } from '../chat/local-import/publication.js';
-import { readChatGptExport } from './chatgpt-export-reader.js';
-import { chatgptSourceUuid, projectChatGptConversation } from './chatgpt-projection.js';
-import { ImportStagingError, type ImportStaging, type StagedJob } from './staging.js';
+import { readChatExport } from './chatgpt-export-reader.js';
+import { chatgptSourceUuid, projectChatGptConversation, type ExportHarness } from './chatgpt-projection.js';
+import { ImportStagingError, type ImportStaging, type StagedExportKind, type StagedJob } from './staging.js';
+
+/** The Chat harness each export kind publishes as (import provenance and the Chat's source label). */
+const EXPORT_HARNESS: Record<StagedExportKind, ExportHarness> = { chatgpt_export: 'chatgpt', claude_export: 'claude_ai', gemini_takeout: 'gemini' };
 
 export type ExportJobState = 'uploading' | 'importing' | 'done' | 'failed' | 'cancelled';
 
@@ -21,6 +24,8 @@ export interface ExportJobProgress {
   deduplicated: number;
   failed: number;
   errorCode?: 'import_too_large' | 'import_invalid_archive' | 'unavailable';
+  /** The export kind; routes answer only for their own source. */
+  kind?: StagedExportKind;
 }
 
 export interface ExportJobStatus extends ExportJobProgress {
@@ -80,24 +85,28 @@ export function createChatGptExportJobs(options: {
   async function run(jobId: string, signal: AbortSignal): Promise<void> {
     const progress: ExportJobProgress = { state: 'importing', imported: 0, deduplicated: 0, failed: 0 };
     const owner = { type: 'personal' as const, ownerId: options.ownerId };
+    let kind: StagedExportKind = 'chatgpt_export';
     try {
       const path = await options.staging.archivePath(jobId);
+      kind = (await options.staging.status(jobId)).kind;
+      progress.kind = kind;
+      const harness = EXPORT_HARNESS[kind];
       await writeProgress(jobId, progress);
       let seen = 0;
-      for await (const conversation of readChatGptExport(path, { signal })) {
+      for await (const conversation of readChatExport(path, { signal, kind })) {
         if (signal.aborted) break;
         try {
           const result = await options.publisher.publishProjected(owner, {
-            harness: 'chatgpt', sourceId: chatgptSourceUuid(conversation.sourceId), sourceHash: conversation.sourceHash,
+            harness, sourceId: chatgptSourceUuid(conversation.sourceId), sourceHash: conversation.sourceHash,
             title: conversation.title, rawSize: Math.max(1, conversation.messages.reduce((sum, message) => sum + message.text.length, 0)),
-            events: projectChatGptConversation(conversation), signal,
+            events: projectChatGptConversation(conversation, harness), signal,
           });
           if (result.deduplicated) progress.deduplicated += 1;
           else progress.imported += 1;
         } catch (error: unknown) {
           if (signal.aborted) break;
           progress.failed += 1;
-          log(`[growth] chatgpt conversation import failed: ${error instanceof Error ? error.name : 'unknown'}`);
+          log(`[growth] export conversation import failed: ${error instanceof Error ? error.name : 'unknown'}`);
         }
         seen += 1;
         if (seen % PROGRESS_EVERY === 0) await writeProgress(jobId, progress);
@@ -108,11 +117,12 @@ export function createChatGptExportJobs(options: {
       if (signal.aborted) return;
       progress.state = 'failed';
       progress.errorCode = error instanceof ChatGptExportError ? error.code : 'unavailable';
-      log(`[growth] chatgpt export import failed: ${error instanceof Error ? error.name : 'unknown'}`);
+      log(`[growth] export import failed: ${error instanceof Error ? error.name : 'unknown'}`);
     }
+    progress.kind = kind;
     remember(jobId, progress);
     options.capture?.('matrix_chat_import_completed', {
-      source: 'chatgpt_export', state: progress.state, imported: progress.imported, deduplicated: progress.deduplicated, failed: progress.failed,
+      source: kind, state: progress.state, imported: progress.imported, deduplicated: progress.deduplicated, failed: progress.failed,
     });
     // The staged archive is removed once the job ends, done or failed.
     await rm(join(options.staging.root, jobId), { recursive: true, force: true });
@@ -135,19 +145,20 @@ export function createChatGptExportJobs(options: {
       const upload = await options.staging.status(jobId);
       const progress = await readProgress(jobId);
       return {
-        jobId, ...(progress ?? { state: 'uploading' as const, imported: 0, deduplicated: 0, failed: 0 }),
+        jobId, ...(progress ?? { state: 'uploading' as const, imported: 0, deduplicated: 0, failed: 0 }), kind: upload.kind,
         upload: { sizeBytes: upload.sizeBytes, partBytes: upload.partBytes, partCount: upload.partCount, received: upload.received },
       };
     },
 
     async start(jobId) {
       await options.staging.assemble(jobId);
+      const { kind } = await options.staging.status(jobId);
       if (!running.has(jobId)) {
-        options.capture?.('matrix_chat_import_started', { source: 'chatgpt_export' });
-        await writeProgress(jobId, { state: 'importing', imported: 0, deduplicated: 0, failed: 0 });
+        options.capture?.('matrix_chat_import_started', { source: kind });
+        await writeProgress(jobId, { state: 'importing', imported: 0, deduplicated: 0, failed: 0, kind });
         launch(jobId);
       }
-      return { jobId, state: 'importing', imported: 0, deduplicated: 0, failed: 0 };
+      return { jobId, state: 'importing', imported: 0, deduplicated: 0, failed: 0, kind };
     },
 
     async cancel(jobId) {

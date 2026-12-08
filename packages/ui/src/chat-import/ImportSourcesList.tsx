@@ -1,20 +1,21 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { LockKeyhole, MessageSquare, SquareTerminal } from "lucide-react";
-import { deriveImportSources, IMPORT_MAIN_COMPUTER_NOTE, type ImportSourceRow } from "@matrix-os/contracts/growth";
+import { deriveImportSources, IMPORT_MAIN_COMPUTER_NOTE, type ExportSourceKind, type ImportSourceRow } from "@matrix-os/contracts/growth";
 import type { LocalChatLibraryState } from "./import-state.js";
 
 /**
  * 3g.7 / 81.10 source list (spec 2793 R-IMP-1, R-IMP-3). Each row says where
  * it looks and what it found; counts come from the desktop's own discovery.
- * The count skeleton appears only after 150 ms. Export rows wait for export
- * import (D2) and say so.
+ * The count skeleton appears only after 150 ms. Export rows that work (D2:
+ * ChatGPT) open a file picker; the others say "coming soon".
  */
 export interface ImportSourcesListProps {
   library: LocalChatLibraryState | null;
-  exportsEnabled: boolean;
+  exportsEnabled: boolean | readonly ExportSourceKind[];
   deviceLabel?: string;
   onImportLocal?: (harness: "codex" | "claude") => void;
-  onUpload?: (kind: "chatgpt_export" | "claude_export" | "gemini_takeout") => void;
+  /** Called with the chosen file; absent (or busy) leaves the row's button disabled. */
+  onUploadFile?: (kind: ExportSourceKind, file: File) => void;
 }
 
 function countByHarness(library: LocalChatLibraryState): Partial<Record<"codex" | "claude", number>> {
@@ -35,10 +36,17 @@ function useDelayed(active: boolean, ms = 150): boolean {
   return shown;
 }
 
-function RowAction({ row, onImportLocal, onUpload }: { row: ImportSourceRow } & Pick<ImportSourcesListProps, "onImportLocal" | "onUpload">) {
-  if (row.action === "upload") {
-    return <button type="button" className="matrix-import-button" disabled={!row.enabled || !onUpload} onClick={() => onUpload?.(row.kind)}>Choose file</button>;
-  }
+function UploadButton({ kind, enabled, onUploadFile }: { kind: ExportSourceKind; enabled: boolean; onUploadFile: ImportSourcesListProps["onUploadFile"] }) {
+  const input = useRef<HTMLInputElement>(null);
+  return <>
+    <input ref={input} type="file" accept={kind === "claude_export" ? ".zip,.json,application/zip,application/json" : ".zip,application/zip"} hidden aria-hidden="true" tabIndex={-1}
+      onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; if (file) onUploadFile?.(kind, file); }}/>
+    <button type="button" className="matrix-import-button" disabled={!enabled || !onUploadFile} onClick={() => input.current?.click()}>Choose file</button>
+  </>;
+}
+
+function RowAction({ row, onImportLocal, onUploadFile }: { row: ImportSourceRow } & Pick<ImportSourcesListProps, "onImportLocal" | "onUploadFile">) {
+  if (row.action === "upload") return <UploadButton kind={row.kind} enabled={row.enabled} onUploadFile={onUploadFile}/>;
   if (row.action === "import") {
     const harness = row.kind === "codex_local" ? "codex" : "claude";
     return <button type="button" className="matrix-import-button" disabled={row.state !== "found" || !onImportLocal} onClick={() => onImportLocal?.(harness)}>Import</button>;
@@ -46,7 +54,7 @@ function RowAction({ row, onImportLocal, onUpload }: { row: ImportSourceRow } & 
   return null;
 }
 
-export function ImportSourcesList({ library, exportsEnabled, deviceLabel, onImportLocal, onUpload }: ImportSourcesListProps) {
+export function ImportSourcesList({ library, exportsEnabled, deviceLabel, onImportLocal, onUploadFile }: ImportSourcesListProps) {
   const rows = deriveImportSources({
     discovery: library ? { loading: library.loading, error: Boolean(library.error), counts: countByHarness(library) } : null,
     exportsEnabled, ...(deviceLabel ? { deviceLabel } : {}),
@@ -61,7 +69,7 @@ export function ImportSourcesList({ library, exportsEnabled, deviceLabel, onImpo
           <strong>{row.title}</strong>
           {"state" in row && row.state === "counting" && !showSkeleton ? <small aria-hidden="true">&nbsp;</small> : <small>{row.detail}</small>}
         </span>
-        <RowAction row={row} onImportLocal={onImportLocal} onUpload={onUpload}/>
+        <RowAction row={row} onImportLocal={onImportLocal} onUploadFile={onUploadFile}/>
       </li>)}
     </ul>
     <p className="matrix-import-note"><LockKeyhole size={14} aria-hidden="true"/> {IMPORT_MAIN_COMPUTER_NOTE}</p>

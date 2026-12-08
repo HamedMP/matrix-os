@@ -37,13 +37,18 @@ export interface StagedJob {
   received: number[];
   assembled: boolean;
   createdAt: string;
+  /** Which export the job holds (older jobs without one are ChatGPT exports). */
+  kind: StagedExportKind;
 }
 
-interface JobMeta { sizeBytes: number; createdAt: string; kind: 'chatgpt_export' }
+export type StagedExportKind = 'chatgpt_export' | 'claude_export' | 'gemini_takeout';
+const STAGED_KINDS: ReadonlySet<string> = new Set(['chatgpt_export', 'claude_export', 'gemini_takeout']);
+
+interface JobMeta { sizeBytes: number; createdAt: string; kind?: StagedExportKind }
 
 export interface ImportStaging {
   root: string;
-  begin(input: { sizeBytes: number }): Promise<StagedJob>;
+  begin(input: { sizeBytes: number; kind?: StagedExportKind }): Promise<StagedJob>;
   putPart(jobId: string, index: number, body: ReadableStream<Uint8Array> | Readable): Promise<StagedJob>;
   status(jobId: string): Promise<StagedJob>;
   /** Joins the parts into one archive file and returns its path. */
@@ -97,6 +102,7 @@ export function createImportStaging(options: ImportStagingOptions): ImportStagin
     return {
       jobId, sizeBytes: meta.sizeBytes, partBytes, partCount: Math.ceil(meta.sizeBytes / partBytes), received,
       assembled: names.includes('export.zip'), createdAt: meta.createdAt,
+      kind: meta.kind && STAGED_KINDS.has(meta.kind) ? meta.kind : 'chatgpt_export',
     };
   }
 
@@ -111,7 +117,7 @@ export function createImportStaging(options: ImportStagingOptions): ImportStagin
 
   return {
     root,
-    async begin({ sizeBytes }) {
+    async begin({ sizeBytes, kind = 'chatgpt_export' }) {
       if (!Number.isSafeInteger(sizeBytes) || sizeBytes <= 0) throw new ImportStagingError('invalid_request');
       if (sizeBytes > CHATGPT_EXPORT_LIMITS.maxArchiveBytes) throw new ImportStagingError('import_too_large');
       await mkdir(root, { recursive: true, mode: 0o700 });
@@ -120,7 +126,7 @@ export function createImportStaging(options: ImportStagingOptions): ImportStagin
       if (await freeBytes(root) < sizeBytes * 2 + DISK_MARGIN_BYTES) throw new ImportStagingError('import_disk_full');
       const jobId = randomBytes(16).toString('hex');
       await mkdir(jobDir(jobId), { mode: 0o700 });
-      const meta: JobMeta = { sizeBytes, createdAt: now().toISOString(), kind: 'chatgpt_export' };
+      const meta: JobMeta = { sizeBytes, createdAt: now().toISOString(), kind };
       await writeFile(join(jobDir(jobId), 'meta.json'), JSON.stringify(meta), { flag: 'wx', mode: 0o600 });
       return describe(jobId);
     },

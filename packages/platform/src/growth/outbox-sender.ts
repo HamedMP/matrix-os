@@ -2,7 +2,7 @@ import { sql } from 'kysely';
 import type { PlatformDB } from '../db.js';
 import { GROWTH_MAIL_TIMEOUT_MS, GrowthMailError, type GrowthMailer } from './growth-mailer.js';
 import type { VerifiedEmailReader } from './clerk-email.js';
-import { rotateClaimToken } from './holds-repository.js';
+import { prepareInviteClaimToken } from './holds-repository.js';
 import { getFreeRegion } from './regions-repository.js';
 
 /**
@@ -21,13 +21,14 @@ export interface OutboxSenderDeps {
   db: PlatformDB;
   mailer: GrowthMailer;
   emails: VerifiedEmailReader;
+  claimTokenKey: Buffer;
   /** Absolute claim page URL for a token, e.g. `${appOrigin}/claim/${token}`. */
   claimUrl: (token: string) => string;
   now?: () => Date;
   log?: (message: string) => void;
 }
 
-type Claimed = { id: string; hold_id: string; clerk_user_id: string; attempts: number; lease_token: string };
+type Claimed = { id: string; hold_id: string; clerk_user_id: string; generation: number; attempts: number; lease_token: string };
 
 /** One attempt leases one row, so a slow batch never lets another pass take rows it has not started. */
 const ROW_LEASE_MS = 2 * 60_000;
@@ -52,11 +53,12 @@ export async function sendDueInvites(deps: OutboxSenderDeps): Promise<{ sent: nu
         WHERE sent_at IS NULL AND failed_at IS NULL AND next_at <= ${leaseAt.toISOString()}::timestamptz AND attempts < ${MAX_OUTBOX_ATTEMPTS}
         ORDER BY next_at LIMIT 1 FOR UPDATE SKIP LOCKED
       )
-      RETURNING id, hold_id, clerk_user_id, attempts, lease_token
+      RETURNING id, hold_id, clerk_user_id, generation, attempts, lease_token
     `.execute(deps.db.executor)).rows[0];
     if (!row) break;
     const outcome = await sendOne(deps, row);
-    const doneAt = now().toISOString();
+    const done = now();
+    const doneAt = done.toISOString();
     // Every completion write is guarded by the lease: a pass that lost the row writes nothing.
     const owned = deps.db.executor.updateTable('growth_outbox').where('id', '=', row.id).where('lease_token', '=', row.lease_token);
     if (outcome === 'sent') {
@@ -64,15 +66,14 @@ export async function sendDueInvites(deps: OutboxSenderDeps): Promise<{ sent: nu
       result.sent += 1;
       continue;
     }
-    if (outcome === 'skip') {
-      // The hold was claimed or released meanwhile: nothing to send.
-      await owned.set({ failed_at: doneAt, last_error_code: 'hold_closed', lease_token: null }).execute();
+    if (outcome === 'hold_closed' || outcome === 'token_unavailable') {
+      await owned.set({ failed_at: doneAt, last_error_code: outcome, lease_token: null }).execute();
       continue;
     }
     const final = row.attempts >= MAX_OUTBOX_ATTEMPTS;
     await owned.set({
       last_error_code: outcome, lease_token: null,
-      ...(final ? { failed_at: doneAt } : { next_at: new Date(at.getTime() + BACKOFF_BASE_MS * 2 ** (row.attempts - 1)).toISOString() }),
+      ...(final ? { failed_at: doneAt } : { next_at: new Date(done.getTime() + BACKOFF_BASE_MS * 2 ** (row.attempts - 1)).toISOString() }),
     }).execute();
     if (final) {
       result.failed += 1;
@@ -82,11 +83,11 @@ export async function sendDueInvites(deps: OutboxSenderDeps): Promise<{ sent: nu
   return result;
 }
 
-async function sendOne(deps: OutboxSenderDeps, row: Claimed): Promise<'sent' | 'skip' | 'no_email' | GrowthMailError['code'] | 'unavailable'> {
+async function sendOne(deps: OutboxSenderDeps, row: Claimed): Promise<'sent' | 'hold_closed' | 'token_unavailable' | 'no_email' | GrowthMailError['code'] | 'unavailable'> {
   const hold = await deps.db.executor.selectFrom('growth_waitlist_holds')
     .select(['region_id', 'expires_at']).where('id', '=', row.hold_id)
     .where('claimed_at', 'is', null).where('released_at', 'is', null).executeTakeFirst();
-  if (!hold) return 'skip';
+  if (!hold) return 'hold_closed';
   let to: string | null;
   try {
     to = await deps.emails.read(row.clerk_user_id);
@@ -95,13 +96,16 @@ async function sendOne(deps: OutboxSenderDeps, row: Claimed): Promise<'sent' | '
     return 'unavailable';
   }
   if (!to) return 'no_email';
-  const token = await rotateClaimToken(deps.db, row.hold_id);
-  if (!token) return 'skip';
+  const token = await prepareInviteClaimToken(deps.db, {
+    holdId: row.hold_id, outboxId: row.id, generation: row.generation, leaseToken: row.lease_token, key: deps.claimTokenKey,
+  });
+  if (!token) return 'token_unavailable';
   const region = await getFreeRegion(deps.db, hold.region_id);
   try {
     await deps.mailer.sendWaitlistInvite({
       to, claimUrl: deps.claimUrl(token), regionLabel: region?.label ?? hold.region_id,
       expiresAt: new Date(hold.expires_at).toISOString(), signal: AbortSignal.timeout(GROWTH_MAIL_TIMEOUT_MS),
+      idempotencyKey: `waitlist-invite/${row.hold_id}/${row.generation}`,
     });
     return 'sent';
   } catch (error: unknown) {

@@ -7,12 +7,14 @@ import { KyselyPGlite } from 'kysely-pglite';
 import { ChatRepository } from '../../packages/gateway/src/chat/repository.js';
 import { registerLocalChatImports } from '../../packages/gateway/src/chat/local-import/runtime.js';
 import { uploadChatGptExport } from '../../packages/sync-client/src/import/chatgpt-export-upload.js';
+import { ChatGptUploadError, chatGptUploadErrorCode, runChatGptExportUpload } from '../../packages/contracts/src/growth/index.js';
 import { buildZip, chatgptConversation } from '../gateway/imports/zip-fixture.js';
 
 const OWNER = 'user_cli_owner';
 
 /** `matrix chats import chatgpt` against the real gateway routes: upload to the computer, import, nothing left staged. */
-describe('ChatGPT export upload (CLI)', () => {
+// End to end through PGlite: slow under a loaded machine, so allow 30 s per test.
+describe('ChatGPT export upload (CLI)', { timeout: 30_000 }, () => {
   let chats: ChatRepository;
   let home: string;
   let runtime: { close(): Promise<void> };
@@ -51,10 +53,38 @@ describe('ChatGPT export upload (CLI)', () => {
     expect(await readdir(join(home, '.cache', 'imports'))).toEqual([]);
   });
 
+  it('imports a Claude conversations.json through the Claude route (matrix chats import claude-export)', async () => {
+    const path = join(home, 'conversations.json');
+    await writeFile(path, JSON.stringify([{ uuid: '1b4e28ba-2fa1-41d2-883f-0016d3cca427', name: 'Launch', chat_messages: [
+      { uuid: 'm1', sender: 'human', text: 'Hi', content: [{ type: 'text', text: 'Hi' }], created_at: '2026-11-30T10:00:00Z' },
+    ] }]));
+    const result = await uploadChatGptExport({ path, kind: 'claude_export', gatewayUrl: 'http://computer.test', token: 'cli-token', fetchImpl, pollMs: 20 });
+    expect(result).toMatchObject({ state: 'done', imported: 1 });
+    const items = (await chats.list({ type: 'personal', ownerId: OWNER }, { limit: 10 })).items;
+    expect(items.map((item) => item.importSource?.harness)).toEqual(['claude_ai']);
+  });
+
   it('reports a typed failure for a file that is not an export', async () => {
     const path = join(home, 'notes.zip');
     await writeFile(path, buildZip([{ name: 'notes.txt', data: 'hello' }]));
     const result = await uploadChatGptExport({ path, gatewayUrl: 'http://computer.test', token: 'cli-token', fetchImpl, pollMs: 20 });
     expect(result).toMatchObject({ state: 'failed', errorCode: 'import_invalid_archive' });
+  });
+
+  it('cancels the staged job when a part fails, and keeps only allowlisted error codes', async () => {
+    const calls: string[] = [];
+    const transport = {
+      json: vi.fn(async (method: string, path: string) => {
+        calls.push(`${method} ${path}`);
+        return method === 'POST' && path === '/api/chats/imports/chatgpt' ? { jobId: 'a'.repeat(32), partBytes: 4, partCount: 2 } : {};
+      }),
+      putPart: vi.fn(async () => { throw new ChatGptUploadError('import_disk_full'); }),
+    };
+    const failure = await runChatGptExportUpload({ size: 8, readPart: async (start, end) => new Uint8Array(end - start), transport })
+      .catch((error: unknown) => error);
+    expect(chatGptUploadErrorCode(failure)).toBe('import_disk_full');
+    expect(calls).toEqual(['POST /api/chats/imports/chatgpt', `DELETE /api/chats/imports/chatgpt/${'a'.repeat(32)}`]);
+    expect(chatGptUploadErrorCode(new ChatGptUploadError('/home/ava/secret path'))).toBe('unavailable');
+    expect(chatGptUploadErrorCode(new Error('ECONNREFUSED 10.0.0.1'))).toBe('unavailable');
   });
 });

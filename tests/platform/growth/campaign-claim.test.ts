@@ -1,10 +1,12 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { sql } from 'kysely';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PlatformDB } from '../../../packages/platform/src/db.js';
 import { backfillCampaignFromLedger, campaignLedgerEntryId, claimCampaign } from '../../../packages/platform/src/growth/campaign-claim.js';
 import { createCampaign, getCampaign, patchCampaign } from '../../../packages/platform/src/growth/campaign-repository.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from '../platform-db-test-helper.js';
 import { createScopedPlatformDbs, freeTierPostgresUrl, type ScopedPlatformDbs } from '../free-tier-postgres-helper.js';
 import { addRuntime, enableGlobalPolicy, fundedHarness, USD } from './funded-fixture.js';
+import { claimFreeStarterIfConfigured, getLiveFreeAiPolicy, patchFreeAiPolicy, setFreeAiPolicyGate } from '../../../packages/platform/src/growth/free-ai-policy.js';
 
 /**
  * Authoritative promotion campaigns (spec 2793 R-CR-1..3, ENG-275). Faults
@@ -35,7 +37,7 @@ describe('campaign claims', () => {
     ({ db } = await createTestPlatformDb());
     grant = fundedHarness(db, { now: T0 }).repo.grantCreditInTransaction;
   });
-  afterEach(async () => { await destroyTestPlatformDb(db); });
+  afterEach(async () => { setFreeAiPolicyGate(null); await destroyTestPlatformDb(db); });
 
   it('grants once per owner across runtimes, idempotent on retry', async () => {
     await setup(db);
@@ -104,6 +106,46 @@ describe('campaign claims', () => {
     expect(await ledgerFor(db, 'user_env')).toHaveLength(1);
   });
 
+  it('guards the free claim even when the stored starter points to a paid campaign', async () => {
+    await enableGlobalPolicy(db);
+    await createCampaign(db, { campaignId: 'starter-test', audience: 'paid', amountMicrousd: 5 * USD,
+      budgetMicrousd: 5 * USD, maxClaims: 1, updatedBy: 'test', at: T0 });
+    await db.executor.updateTable('growth_free_ai_policy').set({ starter_campaign_id: 'starter-test' }).execute();
+    setFreeAiPolicyGate({ enabled: async () => true });
+    const identity = await addRuntime(db, 'user_free', 'customer', T0);
+    expect(await db.transaction(async (trx) => {
+      const { starterCampaignId } = await getLiveFreeAiPolicy(trx.executor, identity.ownerId);
+      return claimFreeStarterIfConfigured(trx, { identity, at: T0, grant, starterCampaignId });
+    })).toEqual({ kind: 'inactive' });
+    expect(await ledgerFor(db, 'user_free')).toHaveLength(0);
+    expect(await getCampaign(db, 'starter-test')).toMatchObject({ claimedCount: 0 });
+  });
+
+  it('counts historical credit on campaign creation and replays its recorded amount and expiry', async () => {
+    await enableGlobalPolicy(db);
+    const identity = await addRuntime(db, 'user_legacy', 'customer', T0);
+    const expiresAt = new Date(T0.getTime() + 86_400_000).toISOString();
+    const entryId = campaignLedgerEntryId('starter-test', identity.ownerId);
+    await grant(db, { entryId, identity, kind: 'promotional_grant', amountMicrousd: 2 * USD,
+      sourceReference: 'starter-test', expiresAt }, T0.toISOString());
+    await setup(db, { maxClaims: 1 });
+    const replay = await claimCampaign(db, { campaignId: 'starter-test', identity, at: T0, grant });
+    expect(replay).toEqual({ kind: 'already_claimed', ledgerEntryId: entryId });
+    expect(await getCampaign(db, 'starter-test')).toMatchObject({ claimedCount: 1, claimedMicrousd: 2 * USD });
+    const next = await addRuntime(db, 'user_next', 'customer', T0);
+    expect(await claimCampaign(db, { campaignId: 'starter-test', identity: next, at: T0, grant })).toEqual({ kind: 'exhausted' });
+    expect(await ledgerFor(db, 'user_legacy')).toHaveLength(1);
+  });
+
+  it('accounts for historical grants before saving the starter policy', async () => {
+    await setup(db, { maxClaims: 1 });
+    const identity = await addRuntime(db, 'user_migrated', 'customer', T0);
+    await grant(db, { entryId: campaignLedgerEntryId('starter-test', identity.ownerId), identity, kind: 'promotional_grant',
+      amountMicrousd: 2 * USD, sourceReference: 'starter-test', expiresAt: null }, T0.toISOString());
+    await patchFreeAiPolicy(db, { baseRevision: 1, starterCampaignId: 'starter-test', updatedBy: 'operator', at: T0 });
+    expect(await getCampaign(db, 'starter-test')).toMatchObject({ claimedCount: 1, claimedMicrousd: 2 * USD });
+  });
+
   it('applies the credit lifetime when a campaign sets one', async () => {
     await enableGlobalPolicy(db);
     await createCampaign(db, { campaignId: 'starter-test', audience: 'paid', amountMicrousd: 10 * USD, budgetMicrousd: 100 * USD,
@@ -147,5 +189,46 @@ describe.skipIf(!freeTierPostgresUrl)('campaign claims against real Postgres', (
       claimCampaign(index % 2 ? a : b, { campaignId: 'race-one', identity, at: T0, grant: index % 2 ? grantA : grantB })));
     expect(results.filter((result) => result.kind === 'claimed')).toHaveLength(1);
     expect(await getCampaign(a, 'race-one')).toMatchObject({ claimedCount: 1 });
+  });
+
+  it('retries backfill when a ledger grant disappears and cascades later claim erasure', async () => {
+    const [a, b] = scoped.pools as [PlatformDB, PlatformDB];
+    await enableGlobalPolicy(a);
+    const campaignId = 'erasure-race';
+    await createCampaign(a, { campaignId, audience: 'free', amountMicrousd: 5 * USD,
+      budgetMicrousd: 100 * USD, maxClaims: 10, updatedBy: 'test', at: T0 });
+    const grant = fundedHarness(a, { now: T0 }).repo.grantCreditInTransaction;
+    const gone = campaignLedgerEntryId(campaignId, 'user_gone');
+    const retained = campaignLedgerEntryId(campaignId, 'user_retained');
+    for (const [ownerId, entryId] of [['user_gone', gone], ['user_retained', retained]] as const) {
+      const identity = await addRuntime(a, ownerId, 'customer', T0);
+      await grant(a, { entryId, identity, kind: 'promotional_grant', amountMicrousd: 5 * USD,
+        sourceReference: campaignId, expiresAt: null }, T0.toISOString());
+    }
+    let backfill: Promise<number> | undefined;
+    let completed = false;
+    await a.transaction(async (trx) => {
+      await trx.executor.deleteFrom('ai_funded_credit_ledger').where('entry_id', '=', gone).execute();
+      backfill = backfillCampaignFromLedger(b, campaignId);
+      void backfill.then(() => { completed = true; }, () => { completed = true; });
+      // The old implementation inserts both claims immediately. With the FK,
+      // backfill waits for this delete before retrying against the surviving rows.
+      await vi.waitFor(async () => {
+        await sql`SELECT pg_stat_clear_snapshot()`.execute(trx.executor);
+        const blocked = await sql<{ blocked: boolean }>`
+          SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+            WHERE application_name = 'growth_campaigns-1' AND wait_event_type = 'Lock'
+              AND query LIKE '%INSERT INTO ai_funded_promotion_claims%') AS blocked
+        `.execute(trx.executor);
+        expect(completed || blocked.rows[0]?.blocked).toBe(true);
+      });
+    });
+    expect(await backfill).toBe(1);
+    const claims = a.executor.selectFrom('ai_funded_promotion_claims').select('ledger_entry_id')
+      .where('campaign_id', '=', campaignId);
+    expect(await claims.execute()).toEqual([{ ledger_entry_id: retained }]);
+    await a.executor.deleteFrom('ai_funded_credit_ledger').where('entry_id', '=', retained).execute();
+    expect(await claims.execute()).toEqual([]);
+    expect(await getCampaign(a, campaignId)).toMatchObject({ claimedCount: 1, claimedMicrousd: 5 * USD });
   });
 });

@@ -28,7 +28,7 @@ describe('invite outbox sender', () => {
 
   function deps(mailer: GrowthMailer, now = T0) {
     return {
-      db, mailer, emails: { read: async () => ADDRESS }, now: () => now,
+      db, mailer, emails: { read: async () => ADDRESS }, now: () => now, claimTokenKey: Buffer.alloc(32, 1),
       claimUrl: (token: string) => `https://app.example/claim/${token}`, log: (message: string) => logs.push(message),
     };
   }
@@ -42,6 +42,35 @@ describe('invite outbox sender', () => {
     const token = call.claimUrl.split('/').pop()!;
     expect((await getHoldByToken(db, token, T0))?.clerkUserId).toBe('user_a');
     expect(await sendDueInvites(deps({ sendWaitlistInvite: send }))).toEqual({ sent: 0, failed: 0, retried: 0 });
+  });
+
+  it('retries a lost mail acknowledgment with the original claim link and delivery key', async () => {
+    type Delivery = Parameters<GrowthMailer['sendWaitlistInvite']>[0];
+    const send = vi.fn<(delivery: Delivery) => Promise<void>>()
+      .mockRejectedValueOnce(new GrowthMailError('timeout')).mockResolvedValue(undefined);
+    const mailer = { sendWaitlistInvite: send };
+    expect(await sendDueInvites(deps(mailer))).toMatchObject({ retried: 1 });
+    expect(await sendDueInvites(deps(mailer, new Date(T0.getTime() + 60_000)))).toMatchObject({ sent: 1 });
+
+    const [first, retry] = send.mock.calls.map(([delivery]) => delivery);
+    expect(retry?.claimUrl).toBe(first?.claimUrl);
+    expect(first?.idempotencyKey).toEqual(expect.any(String));
+    expect(retry?.idempotencyKey).toBe(first?.idempotencyKey);
+    const token = first!.claimUrl.split('/').pop()!;
+    expect((await getHoldByToken(db, token, T0))?.clerkUserId).toBe('user_a');
+  });
+
+  it('backs off from the completion of a slow failed delivery', async () => {
+    let clock = T0;
+    const done = new Date(T0.getTime() + 121_000);
+    const send = vi.fn(async () => {
+      clock = done;
+      throw new GrowthMailError('timeout');
+    });
+    await sendDueInvites({ ...deps({ sendWaitlistInvite: send }), now: () => clock });
+    const row = await db.executor.selectFrom('growth_outbox').select(['next_at', 'attempts']).executeTakeFirstOrThrow();
+    expect(row.attempts).toBe(1);
+    expect(new Date(row.next_at).getTime()).toBe(done.getTime() + 60_000);
   });
 
   it('retries with backoff, stops after 5 attempts, keeps the hold valid and never logs the address', async () => {

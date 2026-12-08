@@ -79,6 +79,8 @@ import { loadPrebillingProvisioningConfig } from './prebilling-provisioning-conf
 import { createJourneyRoutes, createJourneyUserResolver } from './journey-routes.js';
 import { createGuardianInternalRoutes } from './guardian/internal-routes.js';
 import { registerGrowthRoutes } from './growth/register.js';
+import { createInternalGrowthClassifier } from './growth/internal-analytics.js';
+import { CLAIM_PATH, captureClaimArrival } from './growth/claim-routes.js';
 import { createJourneyLoader } from './journey-loader.js';
 import { createJourneyProvisioner } from './journey-provisioning.js';
 import {
@@ -347,6 +349,7 @@ export function createApp(deps: {
   growthFlags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
   /** PostHog runtime switches (the Store rollout switch reads it). */
   featureFlags?: ServerFeatureFlags;
+  growthLegacyPromotion?: import('./ai-funded-policy-routes.js').AiFundedPromotionalGrantConfig;
   env?: NodeJS.ProcessEnv;
 }) {
   const { db, docker, orchestrator, matrixProvisioner } = deps;
@@ -379,14 +382,19 @@ export function createApp(deps: {
     service: 'matrix-platform',
   });
   const posthogShutdowns: Array<() => Promise<void>> = [() => posthogErrorTracker.shutdown()];
+  const classifyInternalGrowth = createInternalGrowthClassifier(appEnv);
   function capturePlatformEvent(
     event: MatrixTelemetryEvent,
     properties: Record<string, string | number | boolean | null | undefined>,
     options?: { distinctId?: string },
   ): void {
-    void posthogErrorTracker.captureEvent(event, {
-      distinctId: options?.distinctId ?? 'matrix-platform',
-      properties,
+    const distinctId = options?.distinctId ?? 'matrix-platform';
+    void classifyInternalGrowth(event, posthogErrorTracker.enabled ? distinctId : undefined).then((internal) => {
+      return posthogErrorTracker.captureEvent(event, {
+        distinctId,
+        properties,
+        ...(internal === undefined ? {} : { set: { matrix_internal: internal } }),
+      });
     }).catch((err: unknown) => {
       const kind = err instanceof Error ? err.name : typeof err;
       console.warn(`[posthog] Failed to queue platform event ${event}: ${kind}`);
@@ -460,6 +468,7 @@ export function createApp(deps: {
     }
   });
 
+  app.use(CLAIM_PATH, captureClaimArrival());
   app.use('*', createPilotCohortAccessGuard({ policy: pilotCohortPolicy, clerkAuth: deps.clerkAuth,
     jwtSecret: process.env.PLATFORM_JWT_SECRET ?? '' }));
 
@@ -770,7 +779,8 @@ export function createApp(deps: {
     app.route('/api/operator/ai/funded', deps.internalFundedAiOperatorRoutes);
   }
   registerFreeTierOperatorRoutes(app, { db, platformSecret, config: deps.freeTier?.config });
-  registerGrowthRoutes(app, { db, env: appEnv, resolveUserId: resolveJourneyUser, capture: capturePlatformEvent, flags: deps.growthFlags, fundedRepository: deps.fundedAiRepository });
+  registerGrowthRoutes(app, { db, env: appEnv, resolveUserId: resolveJourneyUser, capture: capturePlatformEvent,
+    flags: deps.growthFlags, legacyPromotion: deps.growthLegacyPromotion, fundedRepository: deps.fundedAiRepository });
 
   registerSiteRoutesIfConfigured(app, { db, platformSecret, storage: deps.sitesObjectStore,
     edgeSecret: appEnv.SITES_EDGE_SECRET, edgePreviousSecret: appEnv.SITES_EDGE_SECRET_PREVIOUS,

@@ -2,7 +2,11 @@ import { sql } from 'kysely';
 import type { FreeAiPolicy } from '@matrix-os/contracts/growth';
 import type { PlatformDB } from '../db.js';
 import { AiFundedPolicyError } from '../ai-funded-policy-errors.js';
-import { claimCampaignInTransaction, type CampaignClaimResult, type CampaignLedgerGrant } from './campaign-claim.js';
+import type { GrowthGates } from './flags.js';
+import {
+  backfillCampaignFromLedger, claimCampaignInTransaction, lockCampaignFundingPolicy,
+  type CampaignClaimResult, type CampaignGrantInput, type CampaignLedgerGrant,
+} from './campaign-claim.js';
 
 /**
  * The free AI policy (spec 2793 R-CR-4, Figma 81.4/81.8). A singleton row:
@@ -19,16 +23,17 @@ type Executor = PlatformDB['executor'];
  * registered by the growth composition. Unset means off (fail closed): the
  * saved policy then changes nothing and today's daily allowance applies.
  */
-let policyGate: (() => Promise<boolean>) | null = null;
+type PolicyGate = Pick<GrowthGates, 'enabled'>;
+let policyGate: PolicyGate | null = null;
 
-export function setFreeAiPolicyGate(gate: (() => Promise<boolean>) | null): void {
+export function setFreeAiPolicyGate(gate: PolicyGate | null): void {
   policyGate = gate;
 }
 
-async function policyLive(): Promise<boolean> {
-  if (!policyGate) return false;
+async function policyLive(ownerId: string, gate: PolicyGate | null): Promise<boolean> {
+  if (!gate) return false;
   try {
-    return await policyGate();
+    return await gate.enabled('starterCampaigns', ownerId);
   } catch (error: unknown) {
     console.warn('[growth] free AI policy gate failed', error instanceof Error ? error.name : 'unknown');
     return false;
@@ -36,9 +41,9 @@ async function policyLive(): Promise<boolean> {
 }
 
 /** The saved policy as it applies right now: an off switch reads as the inert policy. */
-export async function getLiveFreeAiPolicy(executor: Executor): Promise<FreeAiPolicy> {
+export async function getLiveFreeAiPolicy(executor: Executor, ownerId: string, gate = policyGate): Promise<FreeAiPolicy> {
   const policy = await getFreeAiPolicy(executor);
-  return await policyLive() ? policy : { ...policy, dailyOwnerCapMicrousd: null, starterCampaignId: null };
+  return await policyLive(ownerId, gate) ? policy : { ...policy, dailyOwnerCapMicrousd: null, starterCampaignId: null };
 }
 
 export async function getFreeAiPolicy(executor: Executor): Promise<FreeAiPolicy> {
@@ -56,13 +61,22 @@ export async function getFreeAiPolicy(executor: Executor): Promise<FreeAiPolicy>
 export async function patchFreeAiPolicy(db: PlatformDB, input: {
   baseRevision: number; dailyOwnerCapMicrousd?: number | null; starterCampaignId?: string | null; updatedBy: string; at: Date;
 }): Promise<FreeAiPolicy | null> {
-  const row = await db.executor.updateTable('growth_free_ai_policy').set({
-    ...(input.dailyOwnerCapMicrousd === undefined ? {} : { daily_owner_cap_microusd: input.dailyOwnerCapMicrousd }),
-    ...(input.starterCampaignId === undefined ? {} : { starter_campaign_id: input.starterCampaignId }),
-    revision: sql<number>`revision + 1`, updated_by: input.updatedBy, updated_at: input.at.toISOString(),
-  }).where('policy_id', '=', 'default').where('revision', '=', input.baseRevision)
-    .returning('revision').executeTakeFirst();
-  return row ? getFreeAiPolicy(db.executor) : null;
+  return db.transaction(async (trx) => {
+    await lockCampaignFundingPolicy(trx);
+    let update = trx.executor.updateTable('growth_free_ai_policy').set({
+      ...(input.dailyOwnerCapMicrousd === undefined ? {} : { daily_owner_cap_microusd: input.dailyOwnerCapMicrousd }),
+      ...(input.starterCampaignId === undefined ? {} : { starter_campaign_id: input.starterCampaignId }),
+      revision: sql<number>`revision + 1`, updated_by: input.updatedBy, updated_at: input.at.toISOString(),
+    }).where('policy_id', '=', 'default').where('revision', '=', input.baseRevision);
+    const campaignId = input.starterCampaignId;
+    if (campaignId) {
+      update = update.where((eb) => eb.exists(trx.executor.selectFrom('ai_funded_promotion_campaigns')
+        .select('campaign_id').where('campaign_id', '=', campaignId).where('audience', '=', 'free')));
+    }
+    if (!await update.returning('revision').executeTakeFirst()) return null;
+    if (campaignId) await backfillCampaignFromLedger(trx, campaignId);
+    return getFreeAiPolicy(trx.executor);
+  });
 }
 
 export function utcDayStartIso(at: Date): string {
@@ -104,14 +118,14 @@ export async function readOwnerPromotionalSpendToday(executor: Executor, ownerId
  * UTC midnight. A null cap is a no-op.
  */
 export async function enforceFreeOwnerDailyCap(executor: Executor, input: {
-  ownerId: string; promotionalMicrousd: number; addonBalanceMicrousd: number; at: Date;
+  ownerId: string; promotionalMicrousd: number; addonBalanceMicrousd: number; at: Date; dailyOwnerCapMicrousd: number | null;
 }): Promise<void> {
   if (input.promotionalMicrousd <= 0 || input.addonBalanceMicrousd > 0) return;
-  const { dailyOwnerCapMicrousd: cap } = await getLiveFreeAiPolicy(executor);
+  const { dailyOwnerCapMicrousd: cap } = input;
   if (cap === null) return;
   const spent = await readOwnerPromotionalSpendToday(executor, input.ownerId, input.at);
   if (spent + input.promotionalMicrousd > cap) {
-    throw new AiFundedPolicyError('busy', undefined, nextUtcMidnight(input.at));
+    throw new AiFundedPolicyError('daily_limit', undefined, nextUtcMidnight(input.at));
   }
 }
 
@@ -123,11 +137,11 @@ export async function enforceFreeOwnerDailyCap(executor: Executor, input: {
  */
 export async function claimFreeStarterIfConfigured(
   trx: PlatformDB,
-  input: { identity: { ownerId: string; machineId: string; runtimeSlot: string }; at: Date; grant: CampaignLedgerGrant },
+  input: { identity: CampaignGrantInput['identity']; at: Date; grant: CampaignLedgerGrant; starterCampaignId: string | null },
 ): Promise<CampaignClaimResult | null> {
-  const policy = await getLiveFreeAiPolicy(trx.executor);
-  if (!policy.starterCampaignId) return null;
+  const { starterCampaignId, ...claim } = input;
+  if (!starterCampaignId) return null;
   // Refusals (exhausted/inactive) are results, not rollbacks: the caller's
   // funding read still succeeds when the starter budget is used up.
-  return claimCampaignInTransaction(trx, { campaignId: policy.starterCampaignId, ...input });
+  return claimCampaignInTransaction(trx, { campaignId: starterCampaignId, requiredAudience: 'free', ...claim });
 }

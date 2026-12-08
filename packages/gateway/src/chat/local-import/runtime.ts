@@ -27,7 +27,7 @@ export function registerLocalChatImports(options: { app: Hono; repository: ChatR
     async sweep() { await jobs!.recoverPending(); await jobs!.expire(); await publisher!.sweepPrivateArtifacts(); },
     async step(signal) {
       const row = await options.repository!.kysely.selectFrom("local_chat_import_jobs").select("id").where("owner_id", "=", ownerId!)
-        .where("harness", "!=", "chatgpt")
+        .where("harness", "in", ["codex", "claude"])
         .where("expires_at", ">", new Date()).where(eb => eb.or([
           eb("status", "=", "uploaded"), eb.and([eb("status", "=", "verifying"), eb("lease_expires_at", "<=", new Date())]),
         ])).orderBy("created_at").limit(1).executeTakeFirst();

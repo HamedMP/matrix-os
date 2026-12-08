@@ -1,5 +1,5 @@
 import type { LocalChatSourceIssue } from "#local-chat-import/jsonl";
-export type ImportHarness = "codex" | "claude" | "chatgpt";
+export type ImportHarness = "codex" | "claude" | "chatgpt" | "claude_ai" | "gemini";
 /** Harnesses whose transcripts are local JSONL files (preview, upload, reconstruct). ChatGPT exports are staged archives. */
 export type LocalTranscriptHarness = "codex" | "claude";
 export interface ImportSource {
