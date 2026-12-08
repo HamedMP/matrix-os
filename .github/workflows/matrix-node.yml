@@ -120,8 +120,11 @@ jobs:
           binary="target/$TARGET/release/matrix-node"
           export HOME="$RUNNER_TEMP/node-home" && mkdir -p "$HOME"
           if [ -n "$QEMU" ]; then
-            sudo apt-get update -qq && sudo apt-get install -y -qq qemu-user-static
-            runner="$QEMU"
+            # Newer Ubuntu images ship the emulators as qemu-user
+            # (qemu-aarch64), older ones as qemu-user-static.
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq qemu-user-static || sudo apt-get install -y -qq qemu-user
+            runner="$(command -v "$QEMU" || command -v "${QEMU%-static}")"
           elif [ "$TARGET" = "x86_64-apple-darwin" ]; then
             runner="arch -x86_64"
           else
