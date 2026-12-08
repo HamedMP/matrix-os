@@ -235,6 +235,26 @@ describe("Session view (M3.1, M3.2, M3.11, M3.12)", () => {
     }
   });
 
+  it("a watcher whose reconnects keep failing shows Can't reach with Retry after 5 s, and watches again when one succeeds (Codex run 4 P1-7)", async () => {
+    renderView();
+    await act(async () => undefined);
+    await attach("observer");
+    jest.useFakeTimers();
+    try {
+      await drop();
+      act(() => { jest.advanceTimersByTime(4_900); });
+      expect(screen.queryByTestId("session-failed")).toBeNull();
+      act(() => { jest.advanceTimersByTime(200); });
+      expect(screen.getByTestId("session-failed")).toBeTruthy();
+      expect(screen.getByTestId("session-retry")).toBeTruthy();
+      await reattach();
+      expect(screen.queryByTestId("session-failed")).toBeNull();
+      expect(screen.getByText("Main computer · Watching")).toBeTruthy();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it("starts the 5 s window when the socket drops, not at the first held key (Codex P0-3)", async () => {
     renderView();
     await act(async () => undefined);
