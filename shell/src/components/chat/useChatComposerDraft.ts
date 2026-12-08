@@ -7,6 +7,8 @@ import type { ChatSubmitOptions } from "@/hooks/useChatState";
 
 export type PreparedChatSubmission = Omit<ChatSubmitOptions, "onAccepted" | "onShown" | "onAdmissionUnconfirmed">;
 export type WebChatSubmitOptions = ChatSubmitOptions & {
+  /** WS-5 Approve plan sends in Act mode before the selection state has caught up. */
+  interactionMode?: string;
   onPrepared?: (submission: PreparedChatSubmission) => void;
   retrySubmission?: PreparedChatSubmission;
 };
