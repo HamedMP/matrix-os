@@ -1,13 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SignJWT } from 'jose';
 import { createClerkAuth } from '../../packages/platform/src/clerk-auth.js';
 import { getVpsBootPage } from '../../packages/platform/src/auth-pages.js';
 import { insertUserMachine, type NewUserMachine, type PlatformDB } from '../../packages/platform/src/db.js';
 import { createApp } from '../../packages/platform/src/main.js';
 import { createSubstrateRegistry } from '../../packages/platform/src/substrates/registry.js';
 import { createVpsSubstrate } from '../../packages/platform/src/substrates/vps-substrate.js';
+import { issueSyncJwt } from '../../packages/platform/src/sync-jwt.js';
 import type { RuntimeSubstrate } from '../../packages/platform/src/substrates/types.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from './native-platform-db-test-helper.js';
-import { stubOrchestrator } from './proxy-routing-test-utils.js';
+import { JWT_SECRET, stubOrchestrator } from './proxy-routing-test-utils.js';
 
 const CLERK_SESSION = { host: 'app.matrix-os.com', authorization: 'Bearer clerk-session' };
 
@@ -52,6 +54,7 @@ describe('session routing through runtime substrates', () => {
 
   afterEach(async () => {
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
     await destroyTestPlatformDb(db);
   });
 
@@ -78,6 +81,38 @@ describe('session routing through runtime substrates', () => {
       url: 'https://203.0.113.50:443/api/projects?view=list',
       host: 'alice.matrix-os.com',
     });
+  });
+
+  it.each([
+    { name: 'a forged inbound header', sessionProvenance: 'clerk-device', expiresInSec: 120, deviceClaim: false, forged: true },
+    { name: 'an expired device JWT inside clock tolerance', sessionProvenance: 'clerk-device', expiresInSec: -1, deviceClaim: true, forged: false },
+    { name: 'a Clerk browser JWT', sessionProvenance: 'clerk-browser', expiresInSec: 120, deviceClaim: true, forged: false },
+  ] as const)('forwards no human-device proof for $name', async ({ sessionProvenance, expiresInSec, deviceClaim, forged }) => {
+    await insertUserMachine(db, machine());
+    vi.stubEnv('PLATFORM_JWT_SECRET', JWT_SECRET);
+    const platform = app(db, {
+      clerkAuth: createClerkAuth({ verifyToken: vi.fn().mockResolvedValue(null) }),
+    });
+    const issued = await issueSyncJwt({
+      secret: JWT_SECRET, clerkUserId: 'user_alice', handle: 'alice',
+      gatewayUrl: 'https://alice.matrix-os.com', sessionProvenance, expiresInSec,
+    });
+    const token = deviceClaim ? await new SignJWT({
+      ...issued.claims, client: 'matrix-os-desktop', verified_human_device: true,
+    }).setProtectedHeader({ alg: 'HS256' }).sign(new TextEncoder().encode(JWT_SECRET)) : issued.token;
+    for (const path of ['/vm/alice/api/projects', '/api/projects']) {
+      fetchMock.mockResolvedValueOnce(new Response('runtime'));
+      const res = await platform.request(path, { headers: {
+        host: 'app.matrix-os.com',
+        authorization: `Bearer ${token}`,
+        ...(forged ? { 'x-matrix-verified-human-device': 'untrusted-input' } : {}),
+      } });
+      expect(res.status, path).toBe(200);
+      const forwarded = new Headers(fetchMock.mock.lastCall?.[1]?.headers);
+      expect(forwarded.get('x-matrix-native-app-session')).toBe('1');
+      expect(forwarded.get('x-matrix-verified-human-device')).toBeNull();
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('keeps recovery traffic on the predecessor for both route kinds', async () => {

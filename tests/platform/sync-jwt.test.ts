@@ -31,6 +31,36 @@ function signHs256Jwt(
 
 const SECRET = "test-secret-at-least-32-characters-long";
 
+describe("signed verified human-device provenance", () => {
+  const input = {
+    secret: SECRET, clerkUserId: "user_owner", handle: "alice",
+    gatewayUrl: "https://alice.matrix-os.com",
+  };
+
+  it("refuses to issue device provenance on a verified browser session", async () => {
+    await expect(issueSyncJwt({
+      ...input, sessionProvenance: "clerk-browser", verifiedHumanBrowser: true,
+      client: "matrix-os-desktop", verified_human_device: true,
+    })).rejects.toThrow("Invalid sync JWT claims");
+  });
+
+  it.each([
+    { name: "unknown client", client: "matrixos-cli", marker: true, expOffset: 120 },
+    { name: "missing client", client: undefined, marker: true, expOffset: 120 },
+    { name: "string marker", client: "matrix-os-desktop", marker: "true", expOffset: 120 },
+    { name: "fractional expiry", client: "matrix-os-desktop", marker: true, expOffset: 120.5 },
+  ])("ignores device proof with $name on a signed JWT", async ({ client, marker, expOffset }) => {
+    const now = 1_700_000_000;
+    const issued = await issueSyncJwt({ ...input, sessionProvenance: "clerk-device", now });
+    const token = signHs256Jwt({
+      ...issued.claims, client, verified_human_device: marker, exp: now + expOffset,
+    }, new TextEncoder().encode(SECRET));
+    const claims = await verifySyncJwt(token, { secret: SECRET, now });
+    expect(claims.client).toBe(client === "matrix-os-desktop" ? client : undefined);
+    expect(claims.verified_human_device).toBeUndefined();
+  });
+});
+
 describe("signed verified human-browser provenance", () => {
   const input = { secret: SECRET, clerkUserId: "user_owner", handle: "owner-pc", gatewayUrl: "https://app.example.test/vm/owner-pc" };
   it("adds the stronger marker only on an explicit server-issued browser session", async () => {

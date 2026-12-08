@@ -12,6 +12,35 @@ import { runPlatformStartupMigrations } from "../../packages/platform/src/databa
 import { bootstrapSlackDatabase, type SlackDatabase } from "../../packages/platform/src/slack/database.js";
 
 describe("versioned platform migration transaction", () => {
+  it("adds device claim evidence when upgrading generation 42 and keeps existing device codes", async () => {
+    const instance = await KyselyPGlite.create();
+    const db = new Kysely<PlatformDatabase>({ dialect: instance.dialect });
+    const previous = {
+      generation: 42,
+      fingerprint: "4f22eaa12fba1cac83ec7c38b2e2925db9537b694e0c76224f6a8d2fb958baf0",
+    };
+    try {
+      await runPlatformMigration(db, async (trx) => {
+        for (const step of PLATFORM_MIGRATION_STEPS) await step.run(trx);
+        await sql`ALTER TABLE device_codes DROP COLUMN IF EXISTS trusted_native_client_id,
+          DROP COLUMN IF EXISTS approved_via_clerk`.execute(trx);
+        await sql`INSERT INTO device_codes (device_code, user_code, clerk_user_id, expires_at, created_at)
+          VALUES ('retained-code', 'BCDFGHJK', 'retained-owner', 2400000000000, 1700000000000)`.execute(trx);
+      }, { revision: previous });
+
+      await runPlatformStartupMigrations(db);
+      const code = await db.selectFrom('device_codes')
+        .select(['clerk_user_id', 'trusted_native_client_id', 'approved_via_clerk'])
+        .where('device_code', '=', 'retained-code')
+        .executeTakeFirstOrThrow();
+      expect(code).toEqual({
+        clerk_user_id: 'retained-owner',
+        trusted_native_client_id: null,
+        approved_via_clerk: null,
+      });
+    } finally { await db.destroy(); }
+  });
+
   it.each([
     { generation: 14, fingerprint: "d5f4cba6cafb18bf74fa30cc097032f8c9ae7ac83bcead2aaf70b7252d207ef4" },
     { generation: 15, fingerprint: "c8ae79e3d365a70548fba1de45bf84b58d259e43bd0a255c2d2476bc564e4950" },

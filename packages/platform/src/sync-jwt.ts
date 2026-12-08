@@ -10,6 +10,11 @@ export function isUserSessionProvenance(value: unknown): value is UserSessionPro
   return value === 'clerk-device' || value === 'clerk-browser';
 }
 
+export type TrustedNativeDeviceClient = 'matrix-os-desktop' | 'matrix-os-macos';
+export function isTrustedNativeDeviceClient(value: unknown): value is TrustedNativeDeviceClient {
+  return value === 'matrix-os-desktop' || value === 'matrix-os-macos';
+}
+
 export interface SyncJwtClaims extends JWTPayload {
   sub: string; // clerkUserId
   handle: string;
@@ -18,6 +23,8 @@ export interface SyncJwtClaims extends JWTPayload {
   session_provenance?: UserSessionProvenance;
   /** Server-issued positive human provenance, never inferred from an older label. */
   verified_human_browser?: true;
+  client?: TrustedNativeDeviceClient;
+  verified_human_device?: true;
   aud?: string | string[];
   iat: number;
   exp: number;
@@ -32,6 +39,8 @@ export interface IssueOpts {
   runtimeSlot?: string;
   sessionProvenance?: UserSessionProvenance;
   verifiedHumanBrowser?: true;
+  client?: TrustedNativeDeviceClient;
+  verified_human_device?: true;
   expiresInSec?: number;
   now?: number; // epoch seconds; defaults to current time
 }
@@ -66,11 +75,17 @@ export async function issueSyncJwt(opts: IssueOpts): Promise<IssuedJwt> {
   if (opts.verifiedHumanBrowser !== undefined && (opts.verifiedHumanBrowser !== true || opts.sessionProvenance !== 'clerk-browser')) {
     throw new Error('Invalid sync JWT claims');
   }
+  if ((opts.client !== undefined || opts.verified_human_device !== undefined)
+    && (!isTrustedNativeDeviceClient(opts.client) || opts.verified_human_device !== true
+      || opts.sessionProvenance !== 'clerk-device')) {
+    throw new Error('Invalid sync JWT claims');
+  }
   const key = secretToKey(opts.secret);
   const now = opts.now ?? Math.floor(Date.now() / 1000);
   const expiresInSec = opts.expiresInSec ?? DEFAULT_EXPIRES_IN_SEC;
   const exp = now + expiresInSec;
-  if (opts.verifiedHumanBrowser === true && (!Number.isSafeInteger(exp) || exp <= 0 || exp <= now)) {
+  if ((opts.verifiedHumanBrowser === true || opts.verified_human_device === true)
+    && (!Number.isSafeInteger(exp) || exp <= 0 || exp <= now)) {
     throw new Error('Invalid sync JWT claims');
   }
 
@@ -81,6 +96,7 @@ export async function issueSyncJwt(opts: IssueOpts): Promise<IssuedJwt> {
     ...(opts.runtimeSlot ? { runtime_slot: opts.runtimeSlot } : {}),
     ...(opts.sessionProvenance ? { session_provenance: opts.sessionProvenance } : {}),
     ...(opts.verifiedHumanBrowser === true ? { verified_human_browser: true as const } : {}),
+    ...(opts.verified_human_device === true ? { client: opts.client, verified_human_device: true as const } : {}),
     aud: SYNC_JWT_AUDIENCE,
     iat: now,
     exp,
@@ -140,6 +156,12 @@ export async function verifySyncJwt(
     throw new Error(
       `JWT handle "${payload.handle}" does not match expected "${opts.expectedHandle}"`,
     );
+  }
+
+  if (!isTrustedNativeDeviceClient(payload.client)) delete payload.client;
+  if (payload.verified_human_device !== true || payload.client === undefined
+    || payload.session_provenance !== 'clerk-device' || !Number.isSafeInteger(payload.exp) || payload.exp <= 0) {
+    delete payload.verified_human_device;
   }
 
   return payload as SyncJwtClaims;
