@@ -402,6 +402,6 @@ textarea.oui-input { resize: vertical; line-height: 1.45; }
   .oui-hitstop { animation: oui-hitstop-pulse 420ms ease-out; }
 }
 @keyframes oui-hitstop-pulse {
-  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--oui-accent) 45%, transparent); }
-  100% { box-shadow: 0 0 0 10px color-mix(in srgb, var(--oui-accent) 0%, transparent); }
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--oui-accent-ink) 45%, transparent); }
+  100% { box-shadow: 0 0 0 10px color-mix(in srgb, var(--oui-accent-ink) 0%, transparent); }
 }
