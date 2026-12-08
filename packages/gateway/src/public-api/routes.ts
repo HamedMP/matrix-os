@@ -3,8 +3,9 @@ import { bodyLimit } from "hono/body-limit";
 import {
   APP_OS_OPERATIONS, APP_OS_SCOPE_NAMES, appOsFailure, type AppOsCallName, type AppOsCallReply, type AppOsOperation, type AppOsOperationName,
 } from "@matrix-os/contracts/app-os";
-import { PUBLIC_API_BINDINGS, isPublicApiOperationName, isTokenGrantableScope, type ApiAccessClaims } from "@matrix-os/contracts/public-api";
-import { appOsScopeSatisfied, requiredAppOsScope, type AppOsScope } from "@matrix-os/contracts/app-os";
+import { isPublicApiOperationName, type ApiAccessClaims } from "@matrix-os/contracts/public-api";
+import { requiredAppOsScope, type AppOsScope } from "@matrix-os/contracts/app-os";
+import { decideTokenCall } from "./token-admission.js";
 import type { ExternalActionLog } from "./external-action-log.js";
 import { createTokenRateLimiter } from "./rate-limit.js";
 import { API_TOKEN_CLAIMS_CONTEXT_KEY } from "./token-auth.js";
@@ -130,12 +131,7 @@ export function createPublicCallRunner(deps: Pick<PublicApiDeps, "dispatch" | "t
     const log = deps.auditLog ? await deps.auditLog().catch(() => null) : null;
     if (!log) return appOsFailure("unavailable");
     const entry = { tokenId: caller.claims.tid, tokenName: caller.claims.tname, operation, targetSummary: targetSummary(parsed.data), computer: runtimeSlot };
-    const binding = (PUBLIC_API_BINDINGS as Record<string, { grantableTo: readonly string[] }>)[operation];
-    const allowed = binding?.grantableTo.includes("token") === true
-      && isTokenGrantableScope(scope)
-      && appOsScopeSatisfied(caller.claims.scp as AppOsScope[], scope)
-      && (caller.claims.cmp === null || caller.claims.cmp.includes(runtimeSlot));
-    if (!allowed) {
+    if (!decideTokenCall({ claims: caller.claims, operation, scope, runtimeSlot }).allowed) {
       await log.record(entry, "denied", "denied");
       return appOsFailure("denied");
     }
