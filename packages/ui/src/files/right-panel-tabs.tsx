@@ -1,0 +1,66 @@
+"use client";
+
+import { FolderTree, Search, type LucideIcon } from "lucide-react";
+import type { ComponentType } from "react";
+import { FilesExplorer, type FilesExplorerProps } from "./FilesExplorer";
+import type { FilesComputer } from "./files-provider";
+import { ProjectSearchPanel } from "./ProjectSearchPanel";
+
+/** F-15 Files tab: the same explorer, rows, previews and menus as the window, in the panel variant. */
+export function FilesPanelTab({ computer, projectPath, onOpenFile }: {
+  computer: FilesComputer;
+  projectPath: string;
+  onOpenFile: FilesExplorerProps["onOpenFile"];
+}) {
+  // A new project or computer starts a new explorer: its initial location is read only when it mounts.
+  return <FilesExplorer key={`${computer.id}\u0000${projectPath}`} variant="panel" computers={[computer]} initialLocation={{ computerId: computer.id, path: projectPath }} onOpenFile={onOpenFile} />;
+}
+
+// swarm-stub: WS-3 `RightPanelTab` context prop (D22). Same fields WS-3 passes to `component`.
+export interface StudioRightPanelContext {
+  computerId: string | null;
+  /** The active project's folder, home-relative. */
+  projectPath: string | null;
+  openFile: (path: string, options?: { line?: number }) => void;
+}
+
+export interface Ws9RightPanelDeps {
+  /** The Files provider of a Studio computer id (WS-3 `clientFor(computerId)`), or null. */
+  computerFor: (computerId: string) => FilesComputer | null;
+}
+
+/** WS-3 `RightPanelTab` shape: `{ id, label, icon, component({ context }), order?, flag? }`. */
+export interface Ws9RightPanelTab {
+  id: "files" | "search";
+  label: string;
+  icon: LucideIcon;
+  component: ComponentType<{ context: StudioRightPanelContext }>;
+  order?: number;
+  flag?: string;
+}
+
+function NothingFocused({ what }: { what: string }) {
+  return <p role="status" className="p-4 text-[12px] opacity-60">Open a project to see its {what}.</p>;
+}
+
+/**
+ * F-15 / F-16: the Files and Search tabs for WS-3's right panel. Each host
+ * registers them with one line:
+ * `for (const tab of createWs9RightPanelTabs({ computerFor })) registerRightPanelTab(tab)`.
+ */
+export function createWs9RightPanelTabs(deps: Ws9RightPanelDeps): readonly Ws9RightPanelTab[] {
+  function FilesTab({ context }: { context: StudioRightPanelContext }) {
+    const computer = context.computerId ? deps.computerFor(context.computerId) : null;
+    if (!computer || context.projectPath === null) return <NothingFocused what="files" />;
+    return <FilesPanelTab computer={computer} projectPath={context.projectPath} onOpenFile={(_target, path) => context.openFile(path)} />;
+  }
+  function SearchTab({ context }: { context: StudioRightPanelContext }) {
+    const computer = context.computerId ? deps.computerFor(context.computerId) : null;
+    if (!computer || context.projectPath === null) return <NothingFocused what="search" />;
+    return <ProjectSearchPanel computer={computer} root={context.projectPath} onOpenAt={(path, line) => context.openFile(path, { line })} />;
+  }
+  return [
+    { id: "files", label: "Files", icon: FolderTree, component: FilesTab, order: 20, flag: "studio_v2_ws9" },
+    { id: "search", label: "Search", icon: Search, component: SearchTab, order: 30, flag: "studio_v2_ws9" },
+  ];
+}

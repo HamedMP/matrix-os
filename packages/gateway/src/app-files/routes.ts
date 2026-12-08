@@ -11,6 +11,7 @@ import { AppFileError, appFileErrorCodeFor, logAppFileFailure } from "./errors.j
 import { createProjectWriteGuard, unguardedProjectWrite, type ProjectWriteGuard } from "./project-write-fence.js";
 import { listAppFiles, readAppFile, statAppFile } from "./read-ops.js";
 import { mkdirAppFile, writeAppFile } from "./write-ops.js";
+import { listAppFileVersions, readAppFileVersion } from "./version-ops.js";
 
 export interface AppFileRouteOptions {
   /** Owner home. Empty or missing means the server is misconfigured: every request is `unavailable`. */
@@ -51,6 +52,8 @@ async function runOperation(homePath: string, input: AppFileInput, guard: Projec
     case "files.read": return readAppFile(homePath, input.path);
     case "files.write": return writeAppFile(homePath, input, guard);
     case "files.mkdir": return mkdirAppFile(homePath, input.path, guard);
+    case "files.versions.list": return listAppFileVersions(homePath, input.path, input.limit);
+    case "files.versions.read": return readAppFileVersion(homePath, input.path, input.commit);
   }
 }
 
