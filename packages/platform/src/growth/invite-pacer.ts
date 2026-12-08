@@ -9,6 +9,7 @@ import { listFreeRegions } from './regions-repository.js';
  */
 export async function paceInvites(db: PlatformDB, input: {
   at: Date;
+  maxRuntimes?: number;
   maxProvisionAttempts?: number;
   env?: NodeJS.ProcessEnv;
   signal?: AbortSignal;

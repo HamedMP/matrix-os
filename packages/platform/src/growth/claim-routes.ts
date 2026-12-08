@@ -24,6 +24,7 @@ export interface ClaimRouteDeps {
   resolveUserId: (c: Context) => Promise<string | null>;
   telemetry?: GrowthTelemetry;
   operatorSecret?: string;
+  maxRuntimes?: number;
   maxProvisionAttempts?: number;
   sleepAfterMinutes?: number;
   now?: () => Date;
@@ -132,7 +133,7 @@ export function createClaimRoutes(deps: ClaimRouteDeps): Hono {
       if (!region.success || !body.success) return growthError(c, 400, 'invalid_request');
       try {
         const result = await inviteNext(deps.db, {
-          regionId: region.data, count: body.data.count, at: now(), invitedBy: 'growth-operator',
+          regionId: region.data, count: body.data.count, at: now(), invitedBy: 'growth-operator', maxRuntimes: deps.maxRuntimes,
           isOwnerEligible: (ownerId) => deps.gates.enabled('waitlist', ownerId),
           ...(deps.maxProvisionAttempts ? { maxProvisionAttempts: deps.maxProvisionAttempts } : {}),
         });

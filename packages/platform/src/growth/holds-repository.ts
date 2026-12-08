@@ -7,7 +7,7 @@ import { countsAsFreeOwner, freeOwnerAdmissionExists } from '../free-tier/invite
 import { hasOtherLiveRuntime, paidRightsEnded, storedEntitlementEnded } from '../free-tier/former-paid-owner.js';
 import { MAX_HOLD_REVISION, releaseHold } from './hold-release.js';
 export { releaseStaffInviteHolds } from './hold-release.js';
-import { CLAIMED_HOLD_RESERVE_MS, HOLD_CLAIM_GRACE_MS, liveHoldWindow, readRegionOccupancy } from './capacity-port.js';
+import { CLAIMED_HOLD_RESERVE_MS, HOLD_CLAIM_GRACE_MS, countActiveHolds, liveHoldWindow, readRegionOccupancy } from './capacity-port.js';
 
 export { CLAIMED_HOLD_RESERVE_MS, HOLD_CLAIM_GRACE_MS };
 
@@ -58,7 +58,7 @@ type HoldTime = { at: Date; maxProvisionAttempts?: number };
  */
 export async function inviteNext(
   db: PlatformDB,
-  input: HoldTime & { regionId: string; count: number; invitedBy: string; env?: NodeJS.ProcessEnv;
+  input: HoldTime & { regionId: string; count: number; invitedBy: string; maxRuntimes?: number; env?: NodeJS.ProcessEnv;
     paced?: boolean; signal?: AbortSignal; isOwnerEligible?: (ownerId: string) => Promise<boolean>;
     onInvited?: (hold: CreatedHold) => void },
 ): Promise<InviteNextResult> {
@@ -97,7 +97,7 @@ export async function inviteNext(
  */
 async function inviteOne(
   db: PlatformDB,
-  input: { regionId: string; at: Date; invitedBy: string; maxProvisionAttempts?: number; env?: NodeJS.ProcessEnv; paced?: boolean },
+  input: { regionId: string; at: Date; invitedBy: string; maxRuntimes?: number; maxProvisionAttempts?: number; env?: NodeJS.ProcessEnv; paced?: boolean },
   candidate: { id: string; clerk_user_id: string },
 ): Promise<CreatedHold | 'full' | null> {
   return withAccountDeletionOwnerLock(db, candidate.clerk_user_id, async (trx, admission) => {
@@ -109,6 +109,10 @@ async function inviteOne(
       ...(input.maxProvisionAttempts === undefined ? {} : { maxProvisionAttempts: input.maxProvisionAttempts }),
     });
     if (!occupancy || !occupancy.region.open || occupancy.region.cap - occupancy.admitted - occupancy.holds < 1) return 'full';
+    if (input.maxRuntimes !== undefined) {
+      const globalHolds = await countActiveHolds(trx, { at: input.at, maxProvisionAttempts: input.maxProvisionAttempts });
+      if (occupancy.admitted + globalHolds >= input.maxRuntimes) return 'full';
+    }
     if (input.paced && occupancy.region.inviteMode === 'auto'
       && occupancy.admitted + occupancy.holds >= Math.floor(occupancy.region.cap * AUTO_TARGET_FRACTION)) return 'full';
     if (input.paced && occupancy.region.inviteMode === 'fixed') {

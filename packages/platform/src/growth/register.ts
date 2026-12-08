@@ -109,7 +109,7 @@ export function registerGrowthRoutes(app: Hono<any>, deps: RegisterGrowthDeps): 
     log(`[growth] campaign seed failed: ${error instanceof Error ? error.name : 'unknown'}`);
   });
   app.route('/', createClaimRoutes({
-    db: deps.db, gates, resolveUserId: deps.resolveUserId, sleepAfterMinutes: config.sleepAfterMinutes,
+    db: deps.db, gates, resolveUserId: deps.resolveUserId, sleepAfterMinutes: config.sleepAfterMinutes, maxRuntimes: config.defaultRegionCap,
     ...(telemetry ? { telemetry } : {}),
     ...(deps.env.PLATFORM_SECRET ? { operatorSecret: deps.env.PLATFORM_SECRET } : {}),
     ...(maxProvisionAttempts ? { maxProvisionAttempts } : {}),
@@ -163,7 +163,7 @@ export function registerGrowthWorkers(input: {
     // is re-read under the capacity lock for every hold and entries are taken with SKIP LOCKED.
     { name: 'invite-pacer', intervalMs: 5 * 60_000, singleFlight: false, run: async (db, at, signal) => {
       await paceInvites(db, {
-        at, env: input.env, maxProvisionAttempts, signal,
+        at, env: input.env, maxProvisionAttempts, maxRuntimes: loaded.config.defaultRegionCap, signal,
         isOwnerEligible: (ownerId) => gates.enabled('waitlist', ownerId),
         onInvited: (ownerId, regionId) => telemetry?.capture('matrix_waitlist_invited', ownerId, { region: regionId, source: 'pacer' }),
       });
