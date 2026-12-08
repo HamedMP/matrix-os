@@ -49,6 +49,21 @@ describe("AiUsagePage", () => {
     await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2));
   });
 
+  it("marks the priced subtotal and each model with unpriced requests", async () => {
+    const mixed = [
+      event("priced", "claude-opus-5", 100_000),
+      event("long", "claude-opus-5", 250_000),
+      event("unknown", "claude-unknown", 1_000),
+      event("fully-priced", "gpt-5.5", 10_000),
+    ];
+    render(<AiUsagePage computers={[computers[0]!]} load={async () => snapshot(mixed)} timeZone="UTC" />);
+    expect(await screen.findByText(/Partial: 2 requests have no price yet/)).toBeTruthy();
+    const cost = (model: string) => within(screen.getByRole("row", { name: new RegExp(model) })).getAllByRole("cell")[1];
+    expect(cost("claude-opus-5")?.textContent).toMatch(/\$0\.53.*Partial.*1 unpriced request/);
+    expect(cost("claude-unknown")?.textContent).toContain("1 unpriced request");
+    expect(cost("gpt-5.5")?.textContent).toBe("$0.08");
+  });
+
   it("shows cache writes as a separate category that reconciles to processed tokens", async () => {
     const claude = { ...event("cache", "claude-opus-5", 2_000), cachedInput: 3_000, cacheWrite: 4_000 };
     render(<AiUsagePage computers={[computers[0]!]} load={async () => snapshot([claude])} timeZone="UTC" />);
