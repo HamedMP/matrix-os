@@ -121,6 +121,61 @@ export const RABBIT_MIGRATIONS: readonly RabbitMigration[] = [
       `.execute(trx);
     },
   },
+  {
+    version: 5,
+    name: "rabbit_warrens",
+    async up(trx) {
+      await sql`
+        CREATE TABLE rabbit_warrens (
+          owner_id TEXT NOT NULL CHECK (char_length(owner_id) BETWEEN 1 AND 160),
+          warren_id TEXT NOT NULL CHECK (warren_id ~ '^wrn_[a-z0-9]{16,40}$'),
+          client_request_id TEXT NOT NULL CHECK (char_length(client_request_id) BETWEEN 1 AND 160),
+          name TEXT NOT NULL CHECK (char_length(name) BETWEEN 1 AND 60),
+          revision BIGINT NOT NULL DEFAULT 1 CHECK (revision > 0),
+          created_at TIMESTAMPTZ NOT NULL,
+          updated_at TIMESTAMPTZ NOT NULL,
+          deleted_at TIMESTAMPTZ,
+          PRIMARY KEY (owner_id, warren_id),
+          UNIQUE (owner_id, client_request_id)
+        )
+      `.execute(trx);
+      await sql`
+        CREATE TABLE rabbit_warren_members (
+          owner_id TEXT NOT NULL, warren_id TEXT NOT NULL,
+          kind TEXT NOT NULL CHECK (kind IN ('rabbit', 'person')),
+          ref TEXT NOT NULL CHECK (char_length(ref) BETWEEN 1 AND 80),
+          added_at TIMESTAMPTZ NOT NULL,
+          PRIMARY KEY (owner_id, warren_id, kind, ref),
+          FOREIGN KEY (owner_id, warren_id) REFERENCES rabbit_warrens(owner_id, warren_id) ON DELETE CASCADE
+        )
+      `.execute(trx);
+      await sql`
+        CREATE TABLE rabbit_warren_cards (
+          owner_id TEXT NOT NULL, warren_id TEXT NOT NULL,
+          card_id TEXT NOT NULL CHECK (card_id ~ '^wcd_[a-z0-9]{16,40}$'),
+          title TEXT NOT NULL CHECK (char_length(title) BETWEEN 1 AND 200),
+          col TEXT NOT NULL CHECK (col IN ('up_next', 'doing', 'waiting_on_people', 'done_today')),
+          rank DOUBLE PRECISION NOT NULL,
+          assignee_kind TEXT CHECK (assignee_kind IS NULL OR assignee_kind IN ('rabbit', 'person')),
+          assignee_ref TEXT CHECK (assignee_ref IS NULL OR char_length(assignee_ref) BETWEEN 1 AND 80),
+          revision BIGINT NOT NULL DEFAULT 1 CHECK (revision > 0),
+          created_at TIMESTAMPTZ NOT NULL, updated_at TIMESTAMPTZ NOT NULL, done_at TIMESTAMPTZ,
+          PRIMARY KEY (owner_id, warren_id, card_id),
+          FOREIGN KEY (owner_id, warren_id) REFERENCES rabbit_warrens(owner_id, warren_id) ON DELETE CASCADE
+        )
+      `.execute(trx);
+      await sql`
+        CREATE TABLE rabbit_warren_memory (
+          owner_id TEXT NOT NULL, warren_id TEXT NOT NULL,
+          item_id TEXT NOT NULL CHECK (item_id ~ '^wmm_[a-z0-9]{16,40}$'),
+          text TEXT NOT NULL CHECK (char_length(text) BETWEEN 1 AND 500),
+          created_at TIMESTAMPTZ NOT NULL,
+          PRIMARY KEY (owner_id, warren_id, item_id),
+          FOREIGN KEY (owner_id, warren_id) REFERENCES rabbit_warrens(owner_id, warren_id) ON DELETE CASCADE
+        )
+      `.execute(trx);
+    },
+  },
 ];
 
 export type RabbitSchemaMode = "current" | "read_compatible";

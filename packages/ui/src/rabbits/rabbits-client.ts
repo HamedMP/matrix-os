@@ -5,7 +5,9 @@ import {
   RabbitConflictBodySchema, RabbitErrorBodySchema, RabbitGetResponseSchema, RabbitLifeEventSchema, RabbitListResponseSchema,
   RabbitMemoryItemResponseSchema, RabbitMemoryListResponseSchema, RabbitProfileResponseSchema,
   HatchCommitResponseSchema, HatchDraftResponseSchema, RabbitActivityResponseSchema, RabbitNeedsYouResponseSchema, RabbitSkillsResponseSchema,
-  type RabbitNeedsYouItem, type RabbitRun, type RabbitSkill,
+  RabbitTemplateListResponseSchema, WarrenCardSchema, WarrenListResponseSchema, WarrenResponseSchema,
+  type Warren, type WarrenCard, type WarrenColumn, type WarrenMember, type WarrenSummary,
+  type RabbitNeedsYouItem, type RabbitRun, type RabbitSkill, type RabbitTemplateSummary,
   type HatchCommitResponse, type HatchDraft, type HatchDraftPayload, type HatchStep,
   type RabbitErrorCode, type RabbitLifeEvent, type RabbitListResponse, type RabbitMemoryItem, type RabbitPatchRequest,
   type RabbitProfile, type RabbitSummary,
@@ -37,11 +39,21 @@ export interface RabbitsClient {
   lifeEvents(rabbitId: string, signal?: AbortSignal): Promise<RabbitLifeEvent[]>;
   skills(rabbitId: string, signal?: AbortSignal): Promise<RabbitSkill[]>;
   needsYou(rabbitId: string, signal?: AbortSignal): Promise<RabbitNeedsYouItem[]>;
+  templates(signal?: AbortSignal): Promise<RabbitTemplateSummary[]>;
+  warrens: {
+    list(signal?: AbortSignal): Promise<WarrenSummary[]>;
+    create(input: { clientRequestId: string; name: string }): Promise<Warren>;
+    get(warrenId: string, signal?: AbortSignal): Promise<Warren>;
+    addMember(warrenId: string, baseRevision: number, member: WarrenMember): Promise<Warren>;
+    addCard(warrenId: string, input: { title: string; column: WarrenColumn }): Promise<WarrenCard>;
+    moveCard(warrenId: string, cardId: string, input: { baseRevision: number; column: WarrenColumn }): Promise<WarrenCard>;
+    addMemory(warrenId: string, text: string): Promise<Warren>;
+  };
   /** One-click approve (FR-15) through the existing bot interaction route; it admits the continuation once. */
   approve(item: { chatId: string; interactionId: string; baseRevision: number }): Promise<void>;
   activity(rabbitId: string, cursor?: string, signal?: AbortSignal): Promise<{ runs: RabbitRun[]; nextCursor: string | null }>;
   drafts: {
-    create(input: { clientRequestId: string; source?: HatchDraft["source"]; payload?: HatchDraftPayload }): Promise<HatchDraft>;
+    create(input: { clientRequestId: string; source?: HatchDraft["source"]; payload?: HatchDraftPayload; templateId?: string }): Promise<HatchDraft>;
     update(draftId: string, input: { baseRevision: number; step?: HatchStep; payload?: HatchDraftPayload }): Promise<HatchDraft>;
     hatch(draftId: string, input: { baseRevision: number; clientRequestId: string }): Promise<HatchCommitResponse>;
   };
@@ -59,6 +71,7 @@ export type RabbitsSender = (method: "POST" | "PATCH", path: string, body: unkno
 export type RabbitsTransport = (path: string, signal?: AbortSignal) => Promise<unknown>;
 
 const ArchivedSchema = z.strictObject({ archived: z.literal(true) });
+const CardResponseSchema = z.strictObject({ card: WarrenCardSchema });
 const LifeEventsSchema = z.strictObject({ events: z.array(RabbitLifeEventSchema).max(32) });
 
 export function createRabbitsClient(options: {
@@ -164,6 +177,32 @@ export function createRabbitsClient(options: {
     },
     async unarchive(rabbitId) {
       return parse(RabbitProfileResponseSchema, await send("POST", `/api/rabbits/${id(rabbitId)}/unarchive`, {})).profile;
+    },
+    warrens: {
+      async list(signal) {
+        return parse(WarrenListResponseSchema, await request("/api/rabbits/warrens", signal)).warrens;
+      },
+      async create(input) {
+        return parse(WarrenResponseSchema, await send("POST", "/api/rabbits/warrens", input)).warren;
+      },
+      async get(warrenId, signal) {
+        return parse(WarrenResponseSchema, await request(`/api/rabbits/warrens/${id(warrenId)}`, signal)).warren;
+      },
+      async addMember(warrenId, baseRevision, member) {
+        return parse(WarrenResponseSchema, await send("POST", `/api/rabbits/warrens/${id(warrenId)}/members`, { baseRevision, member })).warren;
+      },
+      async addCard(warrenId, input) {
+        return parse(CardResponseSchema, await send("POST", `/api/rabbits/warrens/${id(warrenId)}/cards`, input)).card;
+      },
+      async moveCard(warrenId, cardId, input) {
+        return parse(CardResponseSchema, await send("PATCH", `/api/rabbits/warrens/${id(warrenId)}/cards/${id(cardId)}`, input)).card;
+      },
+      async addMemory(warrenId, text) {
+        return parse(WarrenResponseSchema, await send("POST", `/api/rabbits/warrens/${id(warrenId)}/memory`, { text })).warren;
+      },
+    },
+    async templates(signal) {
+      return parse(RabbitTemplateListResponseSchema, await request("/api/rabbits/templates", signal)).templates;
     },
     async needsYou(rabbitId, signal) {
       return parse(RabbitNeedsYouResponseSchema, await request(`/api/rabbits/${id(rabbitId)}/needs/items`, signal)).items;

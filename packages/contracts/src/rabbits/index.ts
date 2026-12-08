@@ -12,3 +12,5 @@ export * from "./needs.js";
 export * from "./autonomy.js";
 export * from "./activity.js";
 export * from "./skills.js";
+export * from "./templates.js";
+export * from "./warrens.js";

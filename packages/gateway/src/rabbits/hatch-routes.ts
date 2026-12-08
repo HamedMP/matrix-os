@@ -6,6 +6,7 @@ import type { z } from "zod/v4";
 import { RabbitError } from "./errors.js";
 import { publicDraft, type HatchDraftRepository } from "./drafts.js";
 import type { RabbitHatchService } from "./hatch-service.js";
+import { templatePayload, templateSummaries } from "./template-catalog.js";
 
 type Principal = { userId: string; scopes?: readonly string[] };
 
@@ -39,8 +40,14 @@ export function registerRabbitHatchRoutes(routes: Hono, options: {
   routes.post("/api/rabbits/drafts", options.limit, async (context) => {
     const { userId } = principal(context, "rabbits.write");
     const request = await body(context, HatchDraftCreateRequestSchema);
-    const result = await options.drafts.create(userId, { clientRequestId: request.clientRequestId, source: request.source, payload: request.payload ?? {} });
+    const fromTemplate = request.templateId ? templatePayload(request.templateId) : null;
+    if (request.templateId && !fromTemplate) throw new RabbitError("not_found");
+    const result = await options.drafts.create(userId, { clientRequestId: request.clientRequestId, source: request.source, payload: fromTemplate ?? request.payload ?? {} });
     return json(context, { draft: publicDraft(result.draft) }, result.created ? 201 : 200);
+  });
+  routes.get("/api/rabbits/templates", (context) => {
+    principal(context, "rabbits.read");
+    return json(context, { templates: templateSummaries() });
   });
   routes.get("/api/rabbits/drafts", async (context) =>
     json(context, { drafts: (await options.drafts.listLive(principal(context, "rabbits.read").userId)).map(publicDraft) }));

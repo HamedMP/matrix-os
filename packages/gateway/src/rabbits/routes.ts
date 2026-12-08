@@ -9,6 +9,8 @@ import type { RabbitService } from "./service.js";
 import { registerRabbitProfileRoutes } from "./profile-routes.js";
 import { registerRabbitHatchRoutes } from "./hatch-routes.js";
 import { registerRabbitActivityRoutes } from "./activity-routes.js";
+import { registerRabbitWarrenRoutes } from "./warren-routes.js";
+import type { RabbitWarrenService } from "./warrens.js";
 import type { HatchDraftRepository } from "./drafts.js";
 import type { RabbitHatchService } from "./hatch-service.js";
 import type { RabbitProfileService } from "./profile-service.js";
@@ -26,6 +28,7 @@ export function createRabbitRoutes(options: {
   service: RabbitService;
   profiles?: RabbitProfileService;
   hatching?: { drafts: HatchDraftRepository; hatch: RabbitHatchService };
+  warrens?: RabbitWarrenService;
   /** Owner database for activity and skills reads. */
   db?: import("kysely").Kysely<unknown>;
   gate: RabbitFeatureGate;
@@ -73,6 +76,7 @@ export function createRabbitRoutes(options: {
   };
 
   routes.get("/api/rabbits", async (context) => json(context, await list(options.getPrincipal(context), context.req.query())));
+  if (options.warrens) registerRabbitWarrenRoutes(routes, { warrens: options.warrens, rabbits: options.service, getPrincipal: options.getPrincipal, limit });
   if (options.hatching) registerRabbitHatchRoutes(routes, { ...options.hatching, getPrincipal: options.getPrincipal, limit });
   routes.get("/api/rabbits/resolve-handle", async (context) => {
     const principal = options.getPrincipal(context);

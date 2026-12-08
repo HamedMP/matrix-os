@@ -16,6 +16,7 @@ import { FREE_MANAGED_MODEL_ID, MATRIX_PI_CHAT_INSTANCE_ID } from "@matrix-os/co
 import { HatchDraftRepository } from "../rabbits/drafts.js";
 import { RabbitHatchService, type RabbitHatcher } from "../rabbits/hatch-service.js";
 import { RabbitError } from "../rabbits/errors.js";
+import { RabbitWarrenService } from "../rabbits/warrens.js";
 
 export interface RabbitsRuntime {
   routes: Hono;
@@ -91,6 +92,7 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
     profiles,
     hatching,
     db,
+    warrens: new RabbitWarrenService(db, lockOwner),
     // Turning the flag off is live; turning it on needs a restart so the ledger migrates first.
     gate: enabled ? gate : { isEnabled: async () => false },
     getPrincipal: options.getPrincipal,

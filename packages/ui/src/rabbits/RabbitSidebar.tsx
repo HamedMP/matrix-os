@@ -1,11 +1,52 @@
-import type { RabbitSummary } from "@matrix-os/contracts/rabbits";
+import { useState, type FormEvent } from "react";
+import type { RabbitSummary, WarrenSummary } from "@matrix-os/contracts/rabbits";
 import { RabbitAvatar } from "./RabbitAvatar.js";
 import { RabbitStatusDot } from "./RabbitStatePill.js";
 import { RABBIT_STATE_LABEL, formatRabbitToday, rabbitRoleLine } from "./rabbit-format.js";
 import { avatarStatusFor } from "./rabbit-presentation.js";
 
 /** R.1 sidebar pane: Your rabbits, Org rabbits (Wave 3) and Templates. */
-export function RabbitSidebar({ rabbits, currentId, onOpen, onNewRabbit, onHatchByChat }: {
+function WarrensSection({ warrens, rabbits, onOpenWarren, onNewWarren }: {
+  warrens: readonly WarrenSummary[]; rabbits: readonly RabbitSummary[];
+  onOpenWarren?: (warrenId: string) => void; onNewWarren?: (name: string) => void;
+}) {
+  const [naming, setNaming] = useState<string | null>(null);
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (naming?.trim()) onNewWarren?.(naming.trim());
+    setNaming(null);
+  };
+  return (
+    <>
+      <h2 className="matrix-rabbits-sidebar-heading">Warrens</h2>
+      <ul>
+        {warrens.map((warren) => {
+          const memberIds = new Set(warren.rabbitIds);
+          const members = rabbits.filter((rabbit) => memberIds.has(rabbit.rabbitId)).slice(0, 3);
+          return (
+            <li key={warren.warrenId}>
+              <button type="button" className="matrix-rabbit-row" onClick={() => onOpenWarren?.(warren.warrenId)} disabled={!onOpenWarren}
+                aria-label={`${warren.name}, ${warren.rabbitIds.length} rabbits`}>
+                <span className="matrix-warren-stack" aria-hidden="true">{members.map((rabbit) => <RabbitAvatar key={rabbit.rabbitId} look={rabbit.look} size={20} />)}</span>
+                <span className="matrix-rabbit-row-copy"><span className="matrix-rabbit-row-name">{warren.name}</span></span>
+                <span className="matrix-rabbit-row-cost">{warren.rabbitIds.length}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {onNewWarren ? (naming === null
+        ? <button type="button" className="matrix-rabbits-new-warren" onClick={() => setNaming("")}>New warren</button>
+        : <form onSubmit={submit}><input aria-label="Warren name" placeholder="Warren name" maxLength={60} value={naming} onChange={(event) => setNaming(event.target.value)} /></form>)
+        : null}
+    </>
+  );
+}
+
+export function RabbitSidebar({ rabbits, currentId, onOpen, onNewRabbit, onHatchByChat, warrens = [], onOpenWarren, onNewWarren }: {
+  warrens?: readonly WarrenSummary[];
+  onOpenWarren?: (warrenId: string) => void;
+  onNewWarren?: (name: string) => void;
   rabbits: readonly RabbitSummary[];
   currentId?: string;
   onOpen?: (rabbit: RabbitSummary) => void;
@@ -35,6 +76,7 @@ export function RabbitSidebar({ rabbits, currentId, onOpen, onNewRabbit, onHatch
       </div> : null}
       <h2 className="matrix-rabbits-sidebar-heading">Your rabbits</h2>
       <ul>{personal.map(row)}</ul>
+      <WarrensSection warrens={warrens} rabbits={rabbits} onOpenWarren={onOpenWarren} onNewWarren={onNewWarren} />
       {org.length ? <><h2 className="matrix-rabbits-sidebar-heading">Org rabbits</h2><ul>{org.map(row)}</ul></> : null}
     </nav>
   );

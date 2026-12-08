@@ -46,12 +46,14 @@ function AdvancedPanel({ payload }: { payload: HatchDraftPayload }) {
 }
 
 /** R.3–R.5c Hatch: five steps, a live preview, Advanced collapsed, then the hatch moment. */
-export function HatchFlow({ client, onHatched, onCancel }: {
+export function HatchFlow({ client, onHatched, onCancel, templateId }: {
   client: RabbitsClient;
+  /** Start from a server-owned template (34.1). */
+  templateId?: string;
   onHatched: (result: HatchCommitResponse) => void;
   onCancel: () => void;
 }) {
-  const hatch = useHatchDraft(client);
+  const hatch = useHatchDraft(client, templateId ? { templateId } : {});
   const [egg, setEgg] = useState<HatchCommitResponse | null>(null);
   const index = HATCH_STEPS.indexOf(hatch.step);
   const back = () => { if (index > 0) hatch.go(HATCH_STEPS[index - 1]!); };
