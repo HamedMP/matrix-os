@@ -38,6 +38,8 @@ export interface SettingsPage {
 }
 
 export const SETTINGS_REGISTRY_CAP = 64;
+/** Mounted Settings views subscribe; a 257th subscriber is a leak, refused rather than evicting a live one. */
+export const SETTINGS_LISTENER_CAP = 256;
 const ID = /^[a-z0-9][a-z0-9-]{0,47}$/;
 
 export interface SettingsRegistry {
@@ -72,6 +74,7 @@ function createSettingsRegistry(): SettingsRegistry {
     list: () => snapshot,
     get: (id) => entries.get(id),
     subscribe(listener) {
+      if (listeners.size >= SETTINGS_LISTENER_CAP) throw new Error(`[settings] too many registry subscribers (${SETTINGS_LISTENER_CAP})`);
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },

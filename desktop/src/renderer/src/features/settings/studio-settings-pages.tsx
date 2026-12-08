@@ -1,5 +1,5 @@
 import type { ComponentType } from "react";
-import { registerSettingsPage, type SettingsHostContext, type SettingsPage } from "@matrix-os/ui/settings";
+import { registerSettingsPage, settingsPages, type SettingsHostContext, type SettingsPage } from "@matrix-os/ui/settings";
 import {
   AppWindow,
   Bell,
@@ -89,5 +89,6 @@ let registered = false;
 export function ensureDesktopSettingsPages(): void {
   if (registered) return;
   registered = true;
-  for (const page of PAGES) registerSettingsPage(page);
+  // A hot reload re-runs this module while the shared registry keeps its pages: skip ids already there.
+  for (const page of PAGES) if (!settingsPages.get(page.id)) registerSettingsPage(page);
 }
