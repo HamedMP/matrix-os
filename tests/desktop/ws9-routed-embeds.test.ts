@@ -53,7 +53,7 @@ describe("WS-9 C2 routed browser embeds", () => {
     const { embeds, open } = service(async (slot) => `persist:computer-${slot}`);
     const result = await embeds.open({ kind: "browser", url: "http://localhost:5173/recipes", route: "build", bounds: BOUNDS });
     expect(result.state).toBe("loading");
-    expect(open).toHaveBeenCalledWith("browser", null, BOUNDS, "http://localhost:5173/recipes", expect.objectContaining({ partition: "persist:computer-build" }));
+    expect(open).toHaveBeenCalledWith("browser", null, BOUNDS, "http://localhost:5173/recipes", expect.objectContaining({ partition: "persist:computer-build", routedNavigation: true }));
   });
 
   it("fails instead of going direct when the route cannot be set up, and refuses non-web schemes", async () => {
