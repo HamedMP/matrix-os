@@ -2,6 +2,8 @@ import { z } from "zod/v4";
 import { ProgrammeIdSchema } from "./ids.js";
 
 export const PROGRAMME_LIMITS = {
+  /** Programmes per owner (archived included), so owner-wide reads are complete. */
+  programmesPerOwnerMax: 1_000,
   titleMax: 120,
   purposeMax: 1_000,
   teamsMax: 20,

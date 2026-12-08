@@ -2,10 +2,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Kysely } from "kysely";
 import { runDiscoveryMigrations } from "../../../packages/gateway/src/discovery/database.js";
 import { appendDiscoveryEvent, listDiscoveryEvents } from "../../../packages/gateway/src/discovery/events.js";
+import { ProgrammeService } from "../../../packages/gateway/src/discovery/programme-service.js";
 import { createPostgresSchema, POSTGRES_URL, sql } from "./postgres-helpers.js";
 import { randomBytes } from "node:crypto";
 import { Hono } from "hono";
-import { CONSENT_POLICY_VERSION, defaultInterviewDraft } from "../../../packages/contracts/src/discovery/index.js";
+import { CONSENT_POLICY_VERSION, defaultInterviewDraft, PROGRAMME_LIMITS } from "../../../packages/contracts/src/discovery/index.js";
 import { hostKeyFromBytes } from "../../../packages/gateway/src/discovery/host-key.js";
 import { startDiscovery, type DiscoveryRuntime } from "../../../packages/gateway/src/startup/discovery.js";
 import { headerActor, programmeBody, req, staticGate } from "./helpers.js";
@@ -22,6 +23,22 @@ describe.skipIf(!POSTGRES_URL)("Discover on real PostgreSQL: concurrency", () =>
     const [a, b] = [connect(), connect()];
     const results = await Promise.all([runDiscoveryMigrations(a), runDiscoveryMigrations(b)]);
     expect([...results[0], ...results[1]].sort((x, y) => x - y)).toEqual((await a.selectFrom("discovery_schema_migrations").select("version").orderBy("version").execute()).map((r) => r.version));
+  });
+
+  it("holds the per-owner programme cap under concurrent creates", async () => {
+    const db = connect();
+    const limits = PROGRAMME_LIMITS as { programmesPerOwnerMax: number };
+    const saved = limits.programmesPerOwnerMax;
+    limits.programmesPerOwnerMax = 2;
+    try {
+      await runDiscoveryMigrations(db);
+      const programmes = new ProgrammeService({ db: db as never, ownerId: "owner_1", host: { kind: "creator_computer", label: "x" } });
+      const results = await Promise.allSettled([0, 1, 2, 3].map(() => programmes.create("owner_1", { title: "P", teams: ["Ops"], weeks: 4 })));
+      expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(2);
+      expect(Number((await db.selectFrom("discovery_programmes").select((eb) => eb.fn.countAll<string>().as("n")).executeTakeFirstOrThrow()).n)).toBe(2);
+    } finally {
+      limits.programmesPerOwnerMax = saved;
+    }
   });
 
   it("never lets a cursor pass an event whose transaction commits later", async () => {
