@@ -1,4 +1,6 @@
-import { useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { useState, type CSSProperties, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
+
+type RowElement = ReactElement<{ onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void }>;
 import type { SidebarRow } from "../model/session-tree.js";
 import { VirtualList } from "../primitives/VirtualList.js";
 import { ComputerRow, ProjectRow, SessionRow, SidebarItem } from "./SidebarRows.js";
@@ -18,7 +20,7 @@ export interface SidebarTreeProps {
   onHover?: (row: SidebarRow | null) => void;
   onNewInComputer?: (computerId: string) => void;
   /** Wraps a row with its context menu (right-click, ⇧F10). */
-  wrapRow?: (row: SidebarRow, element: ReactNode) => ReactNode;
+  wrapRow?: (row: SidebarRow, element: RowElement) => ReactNode;
   sectionActions?: (section: "pinned" | "chats") => ReactNode;
   initialHeight?: number;
 }
@@ -89,7 +91,7 @@ export function SidebarTree({ rows, selectedKey, label = "Computers and chats", 
         else onOpen(row);
       },
     };
-    let element: ReactNode;
+    let element: RowElement;
     switch (row.type) {
       case "computer":
         element = <ComputerRow {...common} tree level={1} expanded={row.expanded} label={row.computer.label} kind={row.computer.kind} connection={row.computer.connection} meta={row.meta} stale={row.computer.stale} onNew={onNewInComputer ? () => onNewInComputer(row.computer.id) : undefined} />;

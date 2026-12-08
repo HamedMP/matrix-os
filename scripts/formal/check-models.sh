@@ -20,16 +20,20 @@ command -v java >/dev/null || { echo "Java 17+ is required" >&2; exit 2; }
 fetch() { # path sha url
   if [ ! -f "$1" ] || [ "$(sha256sum "$1" | cut -d' ' -f1)" != "$2" ]; then
     mkdir -p "$cache"
-    curl -fsSL --max-time 180 -o "$1.tmp" "$3"
-    [ "$(sha256sum "$1.tmp" | cut -d' ' -f1)" = "$2" ] || { rm -f "$1.tmp"; echo "checksum mismatch for $3" >&2; exit 2; }
-    mv "$1.tmp" "$1"
+    local tmp; tmp="$(mktemp "$1.XXXXXX")"
+    if ! curl -fsSL --max-time 180 -o "$tmp" "$3"; then rm -f "$tmp"; echo "download failed for $3" >&2; exit 2; fi
+    [ "$(sha256sum "$tmp" | cut -d' ' -f1)" = "$2" ] || { rm -f "$tmp"; echo "checksum mismatch for $3" >&2; exit 2; }
+    mv -f "$tmp" "$1"
   fi
 }
 
 roots=("$@"); [ ${#roots[@]} -eq 0 ] && roots=("$repo/specs")
-mapfile -t tla < <(find "${roots[@]}" -path '*/models/*' -name '*.tla' | sort)
-mapfile -t als < <(find "${roots[@]}" -path '*/models/*' -name '*.als' | sort)
 out="$(mktemp -d)"; trap 'rm -rf "$out"' EXIT
+for root in "${roots[@]}"; do [ -e "$root" ] || { echo "FAIL  no such path: $root" >&2; exit 2; }; done
+# A failed search must fail the run, never look like "no models".
+find "${roots[@]}" -path '*/models/*' \( -name '*.tla' -o -name '*.als' \) > "$out/found" || { echo "FAIL  model search failed" >&2; exit 2; }
+mapfile -t tla < <(grep '\.tla$' "$out/found" | sort)
+mapfile -t als < <(grep '\.als$' "$out/found" | sort)
 checked=0; failed=0
 
 for m in "${tla[@]}"; do
@@ -38,10 +42,11 @@ for m in "${tla[@]}"; do
     [ -f "$cfg" ] || continue
     fetch "$tlc" "$tlc_sha" "$tlc_url"
     log="$out/$(basename "$cfg").log"
+    rc=0
     ( cd "$(dirname "$m")" && java -XX:+UseParallelGC -cp "$tlc" tlc2.TLC -workers 2 \
-        -config "$(basename "$cfg")" -metadir "$out/states-$(basename "$cfg")" "$(basename "$m")" ) > "$log" 2>&1 || true
+        -config "$(basename "$cfg")" -metadir "$out/states-$(basename "$cfg")" "$(basename "$m")" ) > "$log" 2>&1 || rc=$?
     checked=$((checked+1))
-    if grep -q "Model checking completed. No error has been found." "$log"; then
+    if [ "$rc" -eq 0 ] && grep -q "Model checking completed. No error has been found." "$log"; then
       echo "PASS  TLC   ${m#$repo/} [$(basename "$cfg")] ($(grep -o '[0-9]* distinct states found' "$log" | tail -1))"
     else
       failed=$((failed+1)); echo "FAIL  TLC   ${m#$repo/} [$(basename "$cfg")]"; tail -40 "$log"
@@ -52,7 +57,8 @@ done
 for m in "${als[@]}"; do
   fetch "$alloy" "$alloy_sha" "$alloy_url"
   log="$out/$(basename "$m").log"
-  java -jar "$alloy" exec --output "$out/alloy-$(basename "$m")" --type text "$m" > "$log" 2>&1 || true
+  rc=0
+  java -jar "$alloy" exec --output "$out/alloy-$(basename "$m")" --type text "$m" > "$log" 2>&1 || rc=$?
   # One result line per command, e.g. "00. check NoNonMentionRows   0   UNSAT".
   bad="$(awk '
     /^[[:space:]]*[0-9]+\.[[:space:]]+(check|run)[[:space:]]/ {
@@ -61,6 +67,8 @@ for m in "${als[@]}"; do
       if (kind=="run"   && res!="SAT")   print "vacuous run: " $0
     }
     END { if (n==0) print "no command results parsed" }' "$log")"
+  [ "$rc" -eq 0 ] || bad="${bad:+$bad
+}alloy exited with status $rc"
   checked=$((checked+1))
   if [ -z "$bad" ]; then echo "PASS  Alloy ${m#$repo/}"
   else failed=$((failed+1)); echo "FAIL  Alloy ${m#$repo/}"; echo "$bad"; tail -40 "$log"; fi

@@ -17,7 +17,7 @@ describe("Studio tokens", () => {
 
   it("has all 73 Studio variables in both Light and Dark", () => {
     expect(exportJson.variables).toHaveLength(73);
-    expect(STUDIO_TOKEN_KEYS).toHaveLength(73);
+    expect(STUDIO_TOKEN_KEYS).toHaveLength(73 + (exportJson.brandAliases?.length ?? 0));
     for (const key of STUDIO_TOKEN_KEYS) {
       expect(STUDIO_TOKENS.light[key]).toBeTruthy();
       expect(STUDIO_TOKENS.dark[key]).toBeTruthy();
