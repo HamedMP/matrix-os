@@ -18,6 +18,13 @@ describe("reduceTalk", () => {
     expect(ready).toMatchObject({ phase: "listening", persona: "sage" });
   });
 
+  it("shows why talk failed even when speech was buffered before ready", () => {
+    const buffering = reduceTalk(opened(), { type: "buffering", value: true });
+    const failed = reduceTalk(buffering, { type: "fail", error: { code: "provider_unavailable", message: "Voice couldn't connect. Try again.", retryable: true } });
+    expect(failed.bufferingBeforeReady).toBe(false);
+    expect(talkPhaseLabel(failed)).toBe("Voice couldn't connect. Try again.");
+  });
+
   it("drops frames from an older epoch and replayed seqs", () => {
     const state = opened(2);
     const stale = reduceTalk(state, { type: "frame", frame: { type: "state", epoch: 1, seq: 9, state: "speaking" } });

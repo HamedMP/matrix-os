@@ -22,6 +22,14 @@ function mount(store = createMatrixAgentStore({ now: () => NOW }), hold = { star
 }
 
 describe("Web Mobile rabbit and agent sheet", () => {
+  it("opens the sheet in the shared modal Dialog, so focus cannot reach the page behind it", () => {
+    const { store } = mount();
+    act(() => store.open());
+    const sheet = screen.getByTestId("agent-sheet");
+    expect(sheet.closest("dialog")).toHaveClass("matrix-dialog-overlay");
+    expect(sheet).toHaveClass("ph-no-capture");
+  });
+
   it("keeps a hold tied to the finger that started it when a second finger lands", () => {
     vi.useFakeTimers();
     const { store, hold } = mount();

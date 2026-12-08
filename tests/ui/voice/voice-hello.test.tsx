@@ -7,10 +7,24 @@ import { VoiceHello } from "../../../packages/ui/src/voice/VoiceHello";
 import { NotedChips } from "../../../packages/ui/src/voice/NotedChips";
 import { voicePrivacyLine } from "../../../packages/ui/src/voice/privacy-line";
 import { reduceTalk, INITIAL_TALK_STATE } from "../../../packages/ui/src/voice/talk-model";
+import { productColors } from "@matrix-os/brand/tokens";
+
+function hexToRgb(hex: string): string {
+  const value = Number.parseInt(hex.slice(1), 16);
+  return `rgb(${(value >> 16) & 255}, ${(value >> 8) & 255}, ${value & 255})`;
+}
 
 afterEach(cleanup);
 
 describe("voice kit for Her onboarding", () => {
+  it("draws the waveform in brand greens, light and dark", () => {
+    const { container, rerender } = render(<VoiceHello body="x" outputLevel={0.4} audioLocality="cloud" onStartTalking={vi.fn()} onTypeInstead={vi.fn()} />);
+    const bar = () => container.querySelector(".matrix-voice-hello span[style]") as HTMLElement;
+    expect(bar().style.background).toBe(hexToRgb(productColors.green));
+    rerender(<VoiceHello body="x" outputLevel={0.4} audioLocality="cloud" theme="dark" onStartTalking={vi.fn()} onTypeInstead={vi.fn()} />);
+    expect(bar().style.background).toBe(hexToRgb(productColors.greenLight));
+  });
+
   it("only claims on-device when the engine is on-device", () => {
     expect(voicePrivacyLine("on_device")).toContain("on your computer");
     expect(voicePrivacyLine("cloud")).not.toContain("on your computer");
