@@ -91,3 +91,23 @@ describe("status from the task state machine", () => {
     expect(states).toEqual({ "The rabbit": "idle", Worker: "working", Blocked: "needs_you", Failed: "error" });
   });
 });
+
+describe("needs from real interaction and grant rows (FR-14)", () => {
+  it("blocks Permissions on a pending approval and scores Access from live grants", async () => {
+    harness = await createRabbitHarness();
+    const pixel = await harness.createAgent(OWNER, "Pixel", 1);
+    await insertChat(harness.db, "chat_needs0001", OWNER);
+    await sql`INSERT INTO bot_tasks (task_id, owner_id, bot_id, chat_id, status, budget, created_at, updated_at)
+      VALUES ('task_needs0001', ${OWNER}, ${pixel.id}, 'chat_needs0001', 'waiting_person', '{}'::jsonb, now(), now())`.execute(harness.db);
+    await sql`INSERT INTO bot_interactions (interaction_id, owner_id, bot_id, chat_id, task_id, kind, payload, responder_actor_id, blocking, status, expires_at, created_at)
+      VALUES ('in_needs00001', ${OWNER}, ${pixel.id}, 'chat_needs0001', 'task_needs0001', 'approval', '{}'::jsonb, ${OWNER}, true, 'pending', now() + interval '1 hour', now())`.execute(harness.db);
+    const rabbit = (await gallery(harness)).find((entry) => entry.rabbitId === pixel.id)!;
+    expect(rabbit.status.state).toBe("needs_you");
+    expect(rabbit.needs?.permissions).toMatchObject({ value: 10, blocking: true });
+    expect(rabbit.needs?.access).toMatchObject({ value: null, note: "nothing_connected" });
+    expect(rabbit.needs?.budget).toMatchObject({ value: null, note: "no_daily_limit" });
+    await sql`UPDATE bot_interactions SET status = 'expired', resolved_at = now() WHERE interaction_id = 'in_needs00001'`.execute(harness.db);
+    const after = (await gallery(harness)).find((entry) => entry.rabbitId === pixel.id)!;
+    expect(after.needs?.permissions.blocking).toBe(false);
+  });
+});

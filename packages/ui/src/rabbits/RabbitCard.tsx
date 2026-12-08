@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { RabbitMenu } from "./RabbitMenu.js";
+import { NeedsBar } from "./NeedsMeters.js";
 import type { RabbitMenuActions } from "./rabbit-menu-model.js";
 import { isRabbitStatusStale, type RabbitSummary } from "@matrix-os/contracts/rabbits";
 import { RabbitAvatar } from "./RabbitAvatar.js";
@@ -49,12 +50,7 @@ export function RabbitCard({ rabbit, now, stale = false, onOpen, onIntent, menu 
         </span>
         <span className="matrix-rabbit-card-today">Today {formatRabbitToday(rabbit.today)}</span>
       </div>
-      {/* A5 replaces this with a real <meter> once needs are derived; until then there is no value to claim. */}
-      <div className="matrix-rabbit-needs" data-needs="unmeasured">
-        <span className="matrix-rabbit-needs-label">Needs</span>
-        <span className="matrix-rabbit-needs-value">Not measured yet</span>
-        <span className="matrix-rabbit-needs-track" aria-hidden="true" />
-      </div>
+      <NeedsBar needs={rabbit.needs} />
     </article>
   );
 }

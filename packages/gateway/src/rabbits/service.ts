@@ -1,8 +1,10 @@
 import {
   MATRIX_RABBIT_ID, MATRIX_RABBIT_LOOK, RabbitCursorSchema, lookFromSeed, RabbitLookSchema, deriveRabbitHandle, deriveRabbitStatus,
+  anyNeedBlocking, deriveRabbitNeeds,
   type RabbitListQuery, type RabbitListResponse, type RabbitSummary,
 } from "@matrix-os/contracts/rabbits";
 import type { ChatAgent } from "@matrix-os/contracts";
+import { BotBlockedReasonSchema } from "@matrix-os/contracts/bots";
 import type { Transaction } from "kysely";
 import { botAvatarSeed } from "../bots/instantiation.js";
 import { RabbitError } from "./errors.js";
@@ -140,6 +142,23 @@ export class RabbitService {
   private summary(row: RabbitProfileRow, live: Map<string, ChatAgent>, signals: RabbitTaskSignals | undefined, now: Date): RabbitSummary[] {
     const agent = live.get(row.rabbit_id);
     if (!row.is_matrix_rabbit && !agent) return [];
+    const needs = deriveRabbitNeeds({
+      now,
+      pendingQuestions: signals?.questions ?? { blocking: 0, nonBlocking: 0 },
+      pendingApprovals: signals?.approvals ?? 0,
+      pendingAccountRequests: signals?.accountRequests ?? 0,
+      grantsExpiringWithin24h: signals?.grants.expiringWithin24h ?? 0,
+      blockedReasons: (signals?.blockedReasons ?? []).flatMap((reason) => {
+        const parsed = BotBlockedReasonSchema.safeParse(reason);
+        return parsed.success ? [parsed.data] : [];
+      }),
+      // Spend attribution is not recorded yet (A3 ledger); never treat unknown as zero.
+      spentTodayMicroUsd: null,
+      dailyBudgetMicroUsd: row.daily_budget_micro_usd === null ? null : Number(row.daily_budget_micro_usd),
+      inventory: { usable: signals?.grants.usable ?? 0, total: signals?.grants.total ?? 0 },
+      // The record computer answers this request, so its own queue is reachable.
+      homeOfflineWithQueuedWork: false,
+    });
     return [{
       rabbitId: row.rabbit_id,
       handle: row.handle,
@@ -154,7 +173,7 @@ export class RabbitService {
         pausedUntil: row.paused_until === null ? null : iso(row.paused_until),
         // The record computer is answering this request, so its own runs are reachable.
         computer: { state: "online" },
-        needsBlocking: signals?.needsBlocking ?? false,
+        needsBlocking: (signals?.needsBlocking ?? false) || anyNeedBlocking(needs),
         lastTaskFailed: signals?.lastTaskFailed ?? false,
         working: signals?.working ?? false,
       }),
@@ -162,6 +181,7 @@ export class RabbitService {
         ? { computerId: null, label: "Everywhere", kind: "matrix" }
         : { computerId: row.home_computer_id, label: this.options.computerLabel, kind: "matrix" },
       today: { kind: "unknown" },
+      needs,
       revision: Number(row.revision),
       createdAt: iso(row.created_at),
       updatedAt: iso(row.updated_at),

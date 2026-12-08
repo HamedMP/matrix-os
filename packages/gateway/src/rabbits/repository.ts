@@ -10,6 +10,7 @@ export interface RabbitProfileRow {
   look: RabbitLook;
   home_computer_id: string | null;
   paused_until: string | Date | null;
+  daily_budget_micro_usd: string | number | null;
   scope: "personal" | "org";
   revision: number | string;
   created_at: string | Date;
@@ -22,6 +23,12 @@ export interface RabbitTaskSignals {
   working: boolean;
   needsBlocking: boolean;
   lastTaskFailed: boolean;
+  /** Raw inputs for deriveRabbitNeeds (pending interactions, grants, blocked reasons). */
+  questions: { blocking: number; nonBlocking: number };
+  approvals: number;
+  accountRequests: number;
+  grants: { usable: number; total: number; expiringWithin24h: number };
+  blockedReasons: string[];
 }
 
 export interface NewRabbitProfile {
@@ -37,7 +44,7 @@ type Db = Kysely<unknown> | Transaction<unknown>;
 
 export interface GalleryCursor { matrix: boolean; createdAt: string; rabbitId: string }
 
-const PROFILE_COLUMNS = sql`owner_id, rabbit_id, handle, is_matrix_rabbit, career, look, home_computer_id, paused_until, scope, revision, created_at, updated_at, archived_at`;
+const PROFILE_COLUMNS = sql`owner_id, rabbit_id, handle, is_matrix_rabbit, career, look, home_computer_id, paused_until, daily_budget_micro_usd, scope, revision, created_at, updated_at, archived_at`;
 
 /** SQL for rabbit profiles. Every statement is owner-scoped. */
 export class RabbitRepository {
@@ -116,7 +123,36 @@ export class RabbitRepository {
       WHERE owner_id = ${ownerId} AND bot_id IN (${ids}) AND status IN ('completed', 'failed', 'cancelled')
       ORDER BY bot_id, updated_at DESC, task_id DESC
     `.execute(this.db);
-    for (const id of rabbitIds) signals.set(id, { rabbitId: id, working: false, needsBlocking: false, lastTaskFailed: false });
+    const at = new Date().toISOString();
+    const interactions = await sql<{ bot_id: string; blocking_q: string | number; open_q: string | number; approvals: string | number; accounts: string | number }>`
+      SELECT bot_id,
+        count(*) FILTER (WHERE kind = 'question' AND blocking) AS blocking_q,
+        count(*) FILTER (WHERE kind = 'question' AND NOT blocking) AS open_q,
+        count(*) FILTER (WHERE kind = 'approval') AS approvals,
+        count(*) FILTER (WHERE kind IN ('account_choice', 'connect_request')) AS accounts
+      FROM bot_interactions
+      WHERE owner_id = ${ownerId} AND bot_id IN (${ids}) AND status = 'pending' AND expires_at > ${at}
+      GROUP BY bot_id
+    `.execute(this.db);
+    const grants = await sql<{ bot_id: string; total: string | number; usable: string | number; expiring: string | number }>`
+      SELECT bot_id, count(*) AS total,
+        count(*) FILTER (WHERE expires_at IS NULL OR expires_at > ${at}) AS usable,
+        count(*) FILTER (WHERE expires_at > ${at} AND expires_at <= ${at}::timestamptz + interval '24 hours') AS expiring
+      FROM bot_grants WHERE owner_id = ${ownerId} AND bot_id IN (${ids}) AND revoked_at IS NULL
+      GROUP BY bot_id
+    `.execute(this.db);
+    const blocked = await sql<{ bot_id: string; blocked_reason: string }>`
+      SELECT DISTINCT bot_id, blocked_reason FROM bot_tasks
+      WHERE owner_id = ${ownerId} AND bot_id IN (${ids}) AND status = 'blocked' AND blocked_reason IS NOT NULL
+    `.execute(this.db);
+    for (const id of rabbitIds) {
+      signals.set(id, { rabbitId: id, working: false, needsBlocking: false, lastTaskFailed: false, questions: { blocking: 0, nonBlocking: 0 },
+        approvals: 0, accountRequests: 0, grants: { usable: 0, total: 0, expiringWithin24h: 0 }, blockedReasons: [] });
+    }
+    for (const row of interactions.rows) Object.assign(signals.get(row.bot_id)!, {
+      questions: { blocking: Number(row.blocking_q), nonBlocking: Number(row.open_q) }, approvals: Number(row.approvals), accountRequests: Number(row.accounts) });
+    for (const row of grants.rows) signals.get(row.bot_id)!.grants = { total: Number(row.total), usable: Number(row.usable), expiringWithin24h: Number(row.expiring) };
+    for (const row of blocked.rows) signals.get(row.bot_id)!.blockedReasons.push(row.blocked_reason);
     for (const row of open.rows) Object.assign(signals.get(row.bot_id)!, { working: row.working, needsBlocking: row.blocked });
     for (const row of last.rows) {
       const entry = signals.get(row.bot_id)!;

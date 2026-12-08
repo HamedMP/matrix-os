@@ -8,3 +8,4 @@ export * from "./patch.js";
 export * from "./memory.js";
 export * from "./hatch.js";
 export * from "./instructions.js";
+export * from "./needs.js";

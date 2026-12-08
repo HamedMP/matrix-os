@@ -3,6 +3,7 @@ import { canonicalSafeLabel } from "#canonical-chat-primitives";
 import { RabbitComputerIdSchema, RabbitHandleSchema, RabbitIdSchema } from "#rabbits/ids";
 import { RabbitLookSchema } from "#rabbits/look";
 import { RabbitStatusSchema } from "#rabbits/status";
+import { RabbitNeedsSchema } from "#rabbits/needs";
 
 export const RABBIT_LIST_MAX = 100;
 export const RABBIT_LIST_DEFAULT = 50;
@@ -37,6 +38,8 @@ export const RabbitSummarySchema = z.object({
   status: RabbitStatusSchema,
   home: RabbitHomeComputerSchema,
   today: RabbitTodayCostSchema,
+  /** FR-14 meters, computed on the server (the gateway always sends them). */
+  needs: RabbitNeedsSchema.optional(),
   revision: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
   createdAt: z.iso.datetime({ offset: true }),
   updatedAt: z.iso.datetime({ offset: true }),
