@@ -19,6 +19,8 @@ describe("Interviews: plan, publish and invite (78.2, 78.3)", () => {
   let inviteRequests: number;
   let pid: string;
   let failInvites: boolean;
+  /** When set, publish requests wait on it (a slow network). */
+  let publishGate: Promise<void> | null = null;
   function client() {
     const app = new Hono().route("/api/discovery", runtime.routes);
     return createDiscoveryClient({
@@ -26,6 +28,7 @@ describe("Interviews: plan, publish and invite (78.2, 78.3)", () => {
       headers: () => ({ "x-test-actor": "admin" }),
       fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
         const request = new Request(input, init);
+        if (request.method === "POST" && new URL(request.url).pathname.endsWith("/publish") && publishGate) await publishGate;
         if (request.method === "POST" && new URL(request.url).pathname.endsWith("/invitations")) {
           inviteRequests += 1;
           if (failInvites) return new Response(JSON.stringify({ error: "server_error" }), { status: 500, headers: { "content-type": "application/json" } });
@@ -122,6 +125,33 @@ describe("Interviews: plan, publish and invite (78.2, 78.3)", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Old process/ }));
     await screen.findByRole("button", { name: "Interviews" });
     expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+  });
+
+  it("keeps a newer draft open when an earlier publish settles after its wizard closed", async () => {
+    const draft = { ...defaultInterviewDraft(["Finance"]), title: "Slow publish", goals: ["Map it"], topics: [{ id: "receiving", title: "Receiving", required: true, questions: [] }] };
+    await runtime.interviews!.create(pid, "owner_1", draft);
+    let release!: () => void;
+    publishGate = new Promise<void>((r) => { release = r; });
+    try {
+      render(<DiscoverApp client={client()} pollMs={60_000} />);
+      fireEvent.click(await screen.findByRole("button", { name: /^Interviews/ }));
+      fireEvent.click(await screen.findByRole("button", { name: /Slow publish/ }));
+      fireEvent.click(await screen.findByRole("button", { name: "Publish" }));
+      expect(await screen.findByRole("button", { name: "Publishing…" })).toBeTruthy();
+      expect((screen.getByRole("button", { name: "Close" }) as HTMLButtonElement).disabled).toBe(true);
+      // Leave through the sidebar instead, then start a new draft.
+      const nav = screen.getByRole("navigation", { name: "Discovery" });
+      fireEvent.click(within(nav).getByRole("button", { name: /^Programmes/ }));
+      fireEvent.click(within(nav).getByRole("button", { name: /^Interviews/ }));
+      fireEvent.click(await screen.findByRole("button", { name: /New interview/ }));
+      expect(await screen.findByText("New interview", { selector: "strong" })).toBeTruthy();
+      release();
+      await waitFor(async () => expect((await runtime.interviews!.list(pid))[0]!.status).toBe("published"));
+      await new Promise((r) => setTimeout(r, 50));
+      expect(screen.getByText("New interview", { selector: "strong" })).toBeTruthy();
+    } finally {
+      publishGate = null;
+    }
   });
 
   it("does not fire N while typing in a field", async () => {
