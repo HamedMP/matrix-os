@@ -12,7 +12,8 @@ export interface PlanCardsProps {
   onSelect(choice: PlanChoice): void;
   /** Free card state from `GET /billing/offers`; null while loading. Omit to hide the Free card. */
   freeOffer?: FreeOfferState | null;
-  waitlist?: (state: "full" | "closed") => ReactNode;
+  /** WS-16 `WaitlistCard` mount (81.1), shown when free is full or closed (decision D6). */
+  waitlist?: () => ReactNode;
   /** Paid plans the owner may not pick here (for example above an entitlement). */
   disabledPlans?: readonly MatrixHostedBillingPlanSlug[];
 }
@@ -49,6 +50,7 @@ function Card({
 /** L4.1 plan cards (Figma 3183:123715): Free, Starter, Builder, Max, monthly only. */
 export function PlanCards({ regionSlug, selected, onSelect, freeOffer, waitlist, disabledPlans = [] }: PlanCardsProps) {
   const plans = planCardModels(regionSlug);
+  const disabled = new Set(disabledPlans);
   return (
     <div className="mx-plan-cards" role="group" aria-label="Plans">
       {freeOffer !== undefined ? (
@@ -75,7 +77,7 @@ export function PlanCards({ regionSlug, selected, onSelect, freeOffer, waitlist,
           detail={plan.detail}
           badge={plan.badge}
           selected={selected === plan.slug}
-          disabled={disabledPlans.includes(plan.slug)}
+          disabled={disabled.has(plan.slug)}
           onSelect={() => onSelect(plan.slug)}
         />
       ))}

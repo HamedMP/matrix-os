@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { platform } from "node:os";
+import { hostname, platform } from "node:os";
 import { z } from "zod/v4";
 import { AuthDataSchema, saveAuth, type AuthData } from "./token-store.js";
 import { cliError, cliFetchError } from "../cli/output.js";
@@ -59,7 +59,8 @@ export async function requestDeviceCode(
     res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ clientId: config.clientId }),
+      // Spec 2792 LC-2: what the approval page shows; older platforms ignore it.
+      body: JSON.stringify({ clientId: config.clientId, client: cliClientMetadata() }),
       signal: AbortSignal.timeout(10_000),
     });
   } catch (err: unknown) {
@@ -161,6 +162,11 @@ export async function pollForToken(
       continue;
     }
 
+    if (res.status === 400 && await isAccessDenied(res)) {
+      // The owner pressed Deny on the approval page (spec 2792 LC-2).
+      throw cliError("login_failed", "Sign-in denied.");
+    }
+
     if (res.status === 410) {
       throw Object.assign(new Error("Device code expired before authorization completed"), { code: "login_failed" });
     }
@@ -169,6 +175,22 @@ export async function pollForToken(
   }
 
   throw cliError("login_failed", "Device authorization timed out");
+}
+
+/** The approval page's view of this CLI: kind, command and a sanitized host name, each at most 64 chars. */
+export function cliClientMetadata(host: string = hostname()): { kind: "cli"; label: string; hostLabel?: string } {
+  const hostLabel = host.replace(/[^\p{L}\p{N} ._:@()/+-]/gu, "").trim().slice(0, 64);
+  return { kind: "cli", label: "matrix login", ...(hostLabel ? { hostLabel } : {}) };
+}
+
+async function isAccessDenied(res: Response): Promise<boolean> {
+  try {
+    const body: unknown = await res.json();
+    return typeof body === "object" && body !== null && (body as { error?: unknown }).error === "access_denied";
+  } catch (err: unknown) {
+    if (err instanceof SyntaxError) return false;
+    throw err;
+  }
 }
 
 function sleep(ms: number): Promise<void> {

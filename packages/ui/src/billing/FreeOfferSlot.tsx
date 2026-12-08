@@ -12,12 +12,12 @@ import type { FreeOfferState } from "@matrix-os/contracts/lifecycle";
 export interface FreeOfferSlotProps {
   state: FreeOfferState | null;
   freeCard: ReactNode;
-  /** WS-16 `WaitlistCard` mount (81.1). */
-  waitlist?: (state: "full" | "closed") => ReactNode;
+  /** WS-16 `WaitlistCard` mount (81.1), decision D6. */
+  waitlist?: () => ReactNode;
 }
 
 export function FreeOfferSlot({ state, freeCard, waitlist }: FreeOfferSlotProps) {
   if (state === null || state === "open") return <>{freeCard}</>;
   if (state === "unavailable") return null;
-  return <>{waitlist?.(state) ?? null}</>;
+  return <>{waitlist?.() ?? null}</>;
 }

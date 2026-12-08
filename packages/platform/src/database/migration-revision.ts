@@ -8,4 +8,6 @@
 export const PLATFORM_SCHEMA_REVISION = {
   generation: 43,
   fingerprint: "ae063c7a9b9f557defd2b5b11391005c127aa658e11d4a2ed25f8ad581b00cd7",
+  generation: 42,
+  fingerprint: "4f22eaa12fba1cac83ec7c38b2e2925db9537b694e0c76224f6a8d2fb958baf0",
 } as const;
