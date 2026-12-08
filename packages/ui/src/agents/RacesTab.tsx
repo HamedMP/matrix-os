@@ -2,6 +2,7 @@ import { useEffect, useState, type CSSProperties } from "react";
 import type { Race, RaceEntry } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentsClient } from "./agents-client.js";
 import { RaceView } from "./RaceView.js";
+import { PickWinnerDialog } from "./PickWinnerDialog.js";
 
 const muted: CSSProperties = { color: "var(--text-tertiary, var(--muted-foreground))" };
 /** Diff stats move without stream events; refresh a running race this often. */
@@ -21,6 +22,9 @@ export function RacesTab({ client, version, onOpenEntry, onNewRace }: {
   const [error, setError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   const anyRunning = races?.some((race) => race.state === "running") ?? false;
+  const [picking, setPicking] = useState<Race | null>(null);
+  const [notice, setNotice] = useState<{ text: string; undo?: () => void } | null>(null);
+  const [rerun, setRerun] = useState<string | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -45,6 +49,37 @@ export function RacesTab({ client, version, onOpenEntry, onNewRace }: {
     return () => clearInterval(timer);
   }, [anyRunning]);
 
+  async function benchmark(race: Race) {
+    try {
+      const saved = await client.races.saveBenchmark(race.id);
+      setNotice({ text: "Saved as a benchmark" });
+      setRerun(saved.id);
+    } catch (failure: unknown) {
+      console.warn("[agents] benchmark save failed:", failure instanceof Error ? failure.name : "unknown_error");
+      setNotice({ text: "Could not save the benchmark" });
+    }
+  }
+  async function runBenchmark(benchmarkId: string) {
+    try {
+      await client.races.rerunBenchmark(benchmarkId);
+      setRerun(null);
+      setTick((value) => value + 1);
+    } catch (failure: unknown) {
+      console.warn("[agents] benchmark rerun failed:", failure instanceof Error ? failure.name : "unknown_error");
+      setNotice({ text: "Could not rerun · Retry" });
+    }
+  }
+
+  async function unpick(picked: Race) {
+    try {
+      await client.races.unpick(picked.id, picked.revision);
+      setTick((value) => value + 1);
+    } catch (failure: unknown) {
+      console.warn("[agents] unpick failed:", failure instanceof Error ? failure.name : "unknown_error");
+      setNotice({ text: "Too late to undo" });
+    }
+  }
+
   async function cancel(race: Race) {
     try {
       await client.races.cancel(race.id, race.revision);
@@ -65,7 +100,18 @@ export function RacesTab({ client, version, onOpenEntry, onNewRace }: {
     </div>;
   }
   return <div className="flex flex-col gap-4 p-4">
+    {notice ? <p role="status" className="text-xs" style={muted}>{notice.text}{notice.undo ? <> · <button type="button" className="underline" onClick={notice.undo}>Undo</button></> : null}
+      {rerun ? <> · <button type="button" className="underline" onClick={() => { void runBenchmark(rerun); }}>Rerun now</button></> : null}</p> : null}
     {races.map((race) => <RaceView key={race.id} race={race} onOpenEntry={onOpenEntry}
-      onCancel={() => { void cancel(race); }} />)}
+      onCancel={() => { void cancel(race); }} onPick={() => setPicking(race)} onBenchmark={() => { void benchmark(race); }} />)}
+    {picking ? <PickWinnerDialog open onClose={() => setPicking(null)} client={client} race={picking} onPicked={(picked) => {
+      setTick((value) => value + 1);
+      const timer = setTimeout(() => setNotice(null), 5_000);
+      setNotice({ text: "Kept one branch · the others go in 5 s", undo: () => {
+        clearTimeout(timer);
+        setNotice(null);
+        void unpick(picked);
+      } });
+    }} /> : null}
   </div>;
 }

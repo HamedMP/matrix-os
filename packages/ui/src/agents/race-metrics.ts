@@ -1,4 +1,4 @@
-import type { RaceMetrics } from "@matrix-os/contracts/agents-orchestration";
+import type { RaceEntry, RaceMetrics } from "@matrix-os/contracts/agents-orchestration";
 
 /** RAC-3: an unknown value is "—", never 0. */
 export function formatMetric(metric: keyof RaceMetrics | "tests" | "diff", metrics: RaceMetrics): string {
@@ -13,3 +13,8 @@ export function formatMetric(metric: keyof RaceMetrics | "tests" | "diff", metri
   }
 }
 
+
+/** An entry can win once it ran (RAC-6); its tests decide whether the person must confirm "No tests ran". */
+export function pickable(entry: RaceEntry): boolean {
+  return entry.state === "done" || entry.state === "running";
+}

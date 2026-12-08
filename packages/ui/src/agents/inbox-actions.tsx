@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { ActivityInboxItem, InboxActionType, InboxTarget } from "@matrix-os/contracts/agents-orchestration";
 import { AgentsClientError } from "./agents-client.js";
 import { ApprovalCard } from "./ApprovalCard.js";
+import { DeadlockCard } from "./DeadlockCard.js";
 import type { InboxRowModel } from "./inbox-model.js";
 import type { AgentsInboxStore } from "./inbox-store.js";
 
@@ -74,6 +75,8 @@ export function useInboxActions(store: AgentsInboxStore, onOpen: InboxOpenHandle
 /** The bound approval card for an approval item, on the computer that raised it. */
 export function approvalFor(store: AgentsInboxStore, row: InboxRowModel, device: string, autoFocus = false) {
   const client = store.clientFor(row.computerId);
+  // 80.8: a deadlock item shows the cycle and how to break it.
+  if (row.item.kind === "deadlock" && client) return <DeadlockCard client={client} />;
   if (row.item.target.kind !== "approval" || !client) return undefined;
   return <ApprovalCard client={client} approvalId={row.item.target.approvalId} device={device} autoFocus={autoFocus} />;
 }
