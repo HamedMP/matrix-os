@@ -184,6 +184,34 @@ describe('platform store review pipeline (S-B4, R-RV-1..3)', () => {
     expect((await db.executor.selectFrom('store_listing_versions').select('state').where('id', '=', versionId).executeTakeFirstOrThrow()).state).toBe('rejected');
   });
 
+  it('refuses an org-only or link-only submission: nobody but the publisher could install it (Codex P0-4)', async () => {
+    const ownerId = 'user_unlisted';
+    const machine = { handle: 'unlisted-visibility', machineId: '4bad2c15-4f4a-4bfc-9815-e6f039965503', runtimeSlot: 'primary' };
+    const platformSecret = 'unlisted-visibility-test-secret'.repeat(2);
+    await insertUserMachine(db, { ...machine, clerkUserId: ownerId, status: 'running', provisionedAt: new Date().toISOString() });
+    const stored: string[] = [];
+    const memory = memoryArtifacts();
+    const counted = { ...memory, put: async (sha256: string, bytes: Uint8Array) => { stored.push(sha256); await memory.put(sha256, bytes); } };
+    const hono = new Hono();
+    hono.route('/internal/containers/:handle/store', createStoreMachineRoutes({ db, platformSecret, artifacts: counted, signer: testSigner }));
+    const client = createStorePlatformClient({
+      url: 'https://platform.example', machine: { ...machine, token: buildPlatformSyncVerificationToken(machine, platformSecret, 1) },
+      fetchImpl: async (target, init) => hono.request(new Request(target, init)),
+    });
+
+    for (const visibility of ['org', 'link'] as const) {
+      await expect(client.submit!(submission(`unlisted-${visibility}`, goodFiles, { visibility }))).rejects.toMatchObject({ code: 'invalid_request' });
+    }
+    expect(stored).toEqual([]);
+    expect(await listPublisherListings(db, ownerId)).toEqual([]);
+
+    const listed = submission('listed-public', goodFiles);
+    const accepted = await client.submit!(listed);
+    expect(accepted).toMatchObject({ version: '1.0.0', reviewRequired: true });
+    expect(stored).toEqual([listed.artifact.sha256]);
+    expect(await runChecksOnce(db, counted, testSigner)).toBe(accepted.versionId);
+  });
+
   it('an object the store no longer has is a failed integrity check; a transient read failure is retried', async () => {
     const missing = () => Object.assign(new Error('The specified key does not exist.'), { name: 'NoSuchKey', $metadata: { httpStatusCode: 404 } });
     let failure: Error = missing();
@@ -335,15 +363,17 @@ describe('25 MB Store artifact limits', () => {
       url: 'https://platform.example', machine: { ...machine, token },
       fetchImpl: async (target, init) => hono.request(new Request(target, init)),
     });
-    const submitted = submission('large-artifact', filesAtSize(rawLimit), { visibility: 'link' });
+    const submitted = submission('large-artifact', filesAtSize(rawLimit));
     submitted.listing.integrations = [];
     const result = await client.submit!(submitted);
     expect(await runChecksOnce(db, backed, testSigner)).toBe(result.versionId);
+    const { revision } = await db.executor.selectFrom('store_listing_versions').select('revision').where('id', '=', result.versionId).executeTakeFirstOrThrow();
+    expect(await decideStoreReview(db, { versionId: result.versionId, baseRevision: revision, reviewerId: 'r', signer: testSigner, decision: 'approved', ruleId: null, message: '' })).toEqual({ state: 'live' });
     const delivered = await client.artifact!(result.listingId);
     const verified = verifySignedArtifact(delivered, new Map([[testSigner.keyId, testSigner.publicKeyPem]]));
     expect(verified.files.reduce((size, file) => size + file.bytes.length, 0)).toBe(rawLimit);
 
-    const over = submission('oversize-artifact', filesAtSize(rawLimit + 1), { visibility: 'link' });
+    const over = submission('oversize-artifact', filesAtSize(rawLimit + 1));
     await expect(client.submit!(over)).rejects.toMatchObject({ code: 'too_large' });
     expect(stored?.key).toBe(`store/v1/${submitted.artifact.sha256}`);
   });

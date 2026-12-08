@@ -43,4 +43,11 @@ describe("Submitted timeline (R-RV-3, no vacuous success)", () => {
     const steps = timelineSteps(draft, listing({ state: "withdrawn" }));
     expect(steps[3]).toMatchObject({ label: "Live", state: "failed", detail: "Withdrawn" });
   });
+
+  it.each(["org", "link"] as const)("a version published %s-only is never shown as Live: nobody else can install it yet (Codex P0-4)", visibility => {
+    const passed = [{ checkId: "manifest" as const, status: "passed" as const, detail: "" }];
+    const steps = timelineSteps({ ...draft, visibility }, { ...listing({ state: "live", reviewRequired: false, checks: passed }), visibility, status: "live" });
+    expect(steps[3]).toEqual({ label: "Live", state: "skipped", detail: "Not available yet · sharing with your org or by link is coming soon. Publish a new version as Public to list it." });
+    expect(steps.some(step => step.detail.includes("Live in the Matrix Store"))).toBe(false);
+  });
 });

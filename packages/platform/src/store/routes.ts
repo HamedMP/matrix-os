@@ -5,7 +5,7 @@ import { STORE_ARTIFACT_HTTP_MAX_BYTES, StorePlatformCatalogQuerySchema, StoreEr
 import { authenticateStoreMachine, type StoreMachine } from './machine-auth.js';
 import { listStoreReviews, recordStoreInstall, recordStoreUninstall, setStoreRating } from './ratings-repository.js';
 import type { StoreArtifactStore } from './artifact-store.js';
-import { decideStoreReview, listPublisherListings, reviewQueue, signedArtifactFor, submitStoreVersion } from './submissions.js';
+import { decideStoreReview, listPublisherListings, requireSubmittableVisibility, reviewQueue, signedArtifactFor, submitStoreVersion } from './submissions.js';
 import type { StoreSigner } from './signing.js';
 import { decideOrgRequest, getOrgStore, listUserOrgs, orgInstallGate, requestOrgApproval, setOrgApproval, setOrgPolicy } from './org-store.js';
 import { searchPublicCatalog, storeCursorKey } from './search-repository.js';
@@ -188,6 +188,7 @@ export function createStoreMachineRoutes(options: { db: PlatformDB | null; platf
       if (!options.artifacts) throw new StoreError('unavailable');
       const body = StoreSubmissionSchema.safeParse(await readJson(c));
       if (!body.success) throw new StoreError('invalid_request');
+      requireSubmittableVisibility(body.data.visibility);
       return c.json(await submitStoreVersion(options.db!, options.artifacts, { ownerId: machine.ownerId, handle: machine.handle, submission: body.data }), 201);
     } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
   });

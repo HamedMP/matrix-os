@@ -56,20 +56,31 @@ function PickApp({ client, onPick, busy }: { client: StoreClient; onPick(slug: s
   );
 }
 
+/**
+ * Who a listing can be published to. The platform accepts Public only: an org-only or link-only
+ * listing has no way yet for anyone but its publisher to install it, so those are shown and
+ * cannot be chosen.
+ */
+const VISIBILITY_OPTIONS: { id: StorePublishDraft["visibility"]; label: string; detail: string; available: boolean }[] = [
+  { id: "public", label: "Public", detail: "Anyone can find it in the Matrix Store.", available: true },
+  { id: "org", label: "Your org only", detail: "Only people in your org can see and install it.", available: false },
+  { id: "link", label: "Anyone with the link", detail: "Not listed; people need the link.", available: false },
+];
+const canPublishAs = (visibility: StorePublishDraft["visibility"]) => VISIBILITY_OPTIONS.some(option => option.id === visibility && option.available);
+
 function Visibility({ draft, busy, onSave }: { draft: StorePublishDraft; busy: boolean; onSave(visibility: StorePublishDraft["visibility"], autoUpdate: boolean): void }) {
-  const [visibility, setVisibility] = useState(draft.visibility);
+  // A draft saved with a choice that is not available opens on Public.
+  const [visibility, setVisibility] = useState<StorePublishDraft["visibility"]>(canPublishAs(draft.visibility) ? draft.visibility : "public");
   const [autoUpdate, setAutoUpdate] = useState(draft.autoUpdate);
-  const options: { id: StorePublishDraft["visibility"]; label: string; detail: string }[] = [
-    { id: "public", label: "Public", detail: "Anyone can find it in the Matrix Store." },
-    { id: "org", label: "Your org only", detail: "Only people in your org can see and install it." },
-    { id: "link", label: "Anyone with the link", detail: "Not listed; people need the link." },
-  ];
   return (
     <section aria-labelledby="mxs-visibility" className="mxs-form">
       <h3 id="mxs-visibility" className="mxs-section-title">Who can get it</h3>
       <div role="radiogroup" aria-labelledby="mxs-visibility" className="mxs-radio-list">
-        {options.map(option => (
-          <label key={option.id} className="mxs-radio"><input type="radio" name="visibility" checked={visibility === option.id} onChange={() => setVisibility(option.id)} /> <strong>{option.label}</strong> <span className="mxs-muted">{option.detail}</span></label>
+        {VISIBILITY_OPTIONS.map(option => (
+          <label key={option.id} className="mxs-radio" data-disabled={option.available ? undefined : "true"}>
+            <input type="radio" name="visibility" disabled={!option.available} checked={visibility === option.id} onChange={() => setVisibility(option.id)} /> <strong>{option.label}</strong> <span className="mxs-muted">{option.detail}</span>
+            {option.available ? null : <> <span className="mxs-badge">Coming soon</span></>}
+          </label>
         ))}
       </div>
       <label className="mxs-inline-check"><input type="checkbox" checked={autoUpdate} onChange={e => setAutoUpdate(e.target.checked)} /> Send updates automatically</label>
@@ -238,6 +249,7 @@ function PublishStep({ current, draft, busy, client, run, patch, setStep, onSave
 function ReadyToSubmit({ draft, busy, onSubmit }: { draft: StorePublishDraft; busy: boolean; onSubmit(): void }) {
   const removed = draft.findings.filter(f => f.state === "removed").length;
   const kept = draft.findings.filter(f => f.state === "kept").length;
+  const publishable = canPublishAs(draft.visibility);
   return (
     <section aria-labelledby="mxs-ready" className="mxs-form">
       <h3 id="mxs-ready" className="mxs-section-title">Ready to submit</h3>
@@ -247,7 +259,8 @@ function ReadyToSubmit({ draft, busy, onSubmit }: { draft: StorePublishDraft; bu
         <li>Privacy check: {removed} removed · {kept} kept · {draft.scrub.filesChecked} files checked</li>
       </ul>
       <p className="mxs-muted">Matrix uploads the checked copy only. Every listing gets automated checks{draft.visibility === "public" ? ", and a public app gets a human review on first publish" : ""}.</p>
-      <div className="mxs-dialog__actions"><Button variant="primary" size="sm" disabled={busy || !draft.canSubmit.ok} onClick={onSubmit}>Submit for review</Button></div>
+      {publishable ? null : <p className="mxs-inline-error" role="alert">Sharing with your org only or by link is coming soon. Choose Public in Visibility to submit.</p>}
+      <div className="mxs-dialog__actions"><Button variant="primary" size="sm" disabled={busy || !draft.canSubmit.ok || !publishable} onClick={onSubmit}>Submit for review</Button></div>
     </section>
   );
 }

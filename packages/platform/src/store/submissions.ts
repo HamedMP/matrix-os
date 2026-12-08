@@ -26,6 +26,18 @@ function nextVersion(previous: string | undefined): string {
 type SubmissionResult = { listingId: string; versionId: string; version: string; reviewRequired: boolean };
 
 /**
+ * What a computer may ask for when it submits. Org-only and link-only stay in the contract and are
+ * refused here: a listing has no org on record and no link token yet, so only its publisher could
+ * download it (mayDownloadArtifact), and it would read as published while nobody can install it.
+ * Add a value here only together with the recipient's detail and install path.
+ */
+const SUBMITTABLE_VISIBILITY: readonly StoreSubmission['visibility'][] = ['public'];
+
+export function requireSubmittableVisibility(visibility: StoreSubmission['visibility']): void {
+  if (!SUBMITTABLE_VISIBILITY.includes(visibility)) throw new StoreError('invalid_request');
+}
+
+/**
  * Whether a listing takes a new version, from what is on record: a removed listing and a listing
  * with a pending version refuse (`conflict`), 200 versions is the limit (`busy`), and a request id
  * already accepted is answered with that version (`replay`). It writes nothing. It runs before the

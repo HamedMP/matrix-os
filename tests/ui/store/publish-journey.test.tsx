@@ -43,7 +43,7 @@ function client() {
     fetchImpl: async url => {
       if (String(url).includes("/store/submissions")) { versionId = crypto.randomUUID(); return Response.json({ listingId: "abc:garden", versionId, version: "1.0.0", reviewRequired: true }, { status: 201 }); }
       if (String(url).includes("/store/publisher/listings")) {
-        return Response.json({ items: versionId ? [{ listingId: "abc:garden", slug: "garden", name: "Garden Planner", visibility: "link", status: "draft", installCount: 0, rating: { average: 0, count: 0 },
+        return Response.json({ items: versionId ? [{ listingId: "abc:garden", slug: "garden", name: "Garden Planner", visibility: "public", status: "draft", installCount: 0, rating: { average: 0, count: 0 },
           latest: { versionId, version: "1.0.0", state: "in_review", reviewRequired: true, submittedAt: new Date().toISOString(), decidedAt: null,
             checks: ["manifest", "runtime", "secret_rescan", "capabilities", "remote_code", "size"].map(checkId => ({ checkId, status: "passed", detail: "ok" })), review: null } }] : [] });
       }
@@ -96,14 +96,20 @@ describe.skipIf(process.platform !== "linux")("Publishing journey (79.12 → 79.
     fireEvent.click(within(personal).getByRole("button", { name: "Mark reviewed" }));
     await waitFor(() => expect((screen.getByRole("button", { name: "Looks good · continue" }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole("button", { name: "Looks good · continue" }));
-    fireEvent.click(await screen.findByRole("radio", { name: /Anyone with the link/ }));
+    // Codex P0-4: org-only and link-only cannot be chosen until others can install such a listing.
+    for (const name of [/Your org only/, /Anyone with the link/]) {
+      const unavailable = await screen.findByRole("radio", { name }) as HTMLInputElement;
+      expect(unavailable.disabled).toBe(true);
+      expect(unavailable.closest("label")?.textContent).toContain("Coming soon");
+    }
+    expect((screen.getByRole("radio", { name: /Public/ }) as HTMLInputElement).checked).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     expect(await screen.findByRole("heading", { name: "Ready to submit" })).toBeTruthy();
-    expect(screen.getByText("Visibility: Anyone with the link")).toBeTruthy();
+    expect(screen.getByText("Visibility: Public")).toBeTruthy();
     expect(screen.getByText(/Privacy check: 1 removed · 0 kept · \d+ files checked/)).toBeTruthy();
     // Greptile #4111: earlier steps stay reachable from the stepper.
     fireEvent.click(within(screen.getByRole("list", { name: "Publish steps" })).getByRole("button", { name: /Visibility/ }));
-    fireEvent.click(await screen.findByRole("radio", { name: /Anyone with the link/ }));
+    fireEvent.click(await screen.findByRole("radio", { name: /Public/ }));
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     expect(await screen.findByRole("heading", { name: "Ready to submit" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Submitted" })).toBeNull();
@@ -114,6 +120,22 @@ describe.skipIf(process.platform !== "linux")("Publishing journey (79.12 → 79.
     expect(screen.getByText(/Usually within 1 business day/)).toBeTruthy();
     expect(screen.queryByText("Live in the Matrix Store")).toBeNull();
   }, 20_000);
+
+  it("a draft saved as link-only earlier cannot be submitted, and says what to choose instead (Codex P0-4)", async () => {
+    const real = client();
+    const stale = {
+      ...real,
+      draftCreate: async (slug: string) => {
+        const draft = await real.draftCreate(slug);
+        return real.draftPatch(draft.id, { type: "visibility", baseRevision: draft.revision, visibility: "link", autoUpdate: true });
+      },
+    };
+    render(<Publishing client={stale as typeof real} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Publish" }));
+    expect(await screen.findByRole("heading", { name: "Ready to submit" })).toBeTruthy();
+    expect(screen.getByText("Sharing with your org only or by link is coming soon. Choose Public in Visibility to submit.")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Submit for review" }) as HTMLButtonElement).disabled).toBe(true);
+  });
 
   it("a failed progress poll says so and keeps polling until the check finishes (Greptile #4111)", async () => {
     const real = client();
