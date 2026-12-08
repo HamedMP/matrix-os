@@ -54,9 +54,10 @@ function logAsk(message: string, error: unknown): void {
   console.warn(message, error instanceof Error ? error.name : error);
 }
 
+/** Mod+Shift+K: accepted on every host (Mod+Shift+A too, but the browser takes it on Web). */
 function shortcutLabel(): string {
   const mac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
-  return mac ? "⌘⇧A" : "Ctrl+Shift+A";
+  return mac ? "⌘⇧K" : "Ctrl+Shift+K";
 }
 
 export function DocsAskAbout({ session, editor, assistantSlot, onOpenAssistant, generate }: DocsAskAboutProps) {
