@@ -61,3 +61,43 @@ describe("privacy facts without an AI route", () => {
     }
   });
 });
+
+describe("Greptile #4166 fixes", () => {
+  it("stops a reconcile between files once paused, removing nothing", async () => {
+    const { reconcileVault } = await import("../../../packages/gateway/src/brain/indexer/reconcile.js");
+    const { createBrainHarness: make } = await import("./brain-test-support.js");
+    const { writeFile: write, mkdir } = await import("node:fs/promises");
+    const { join: joinPath } = await import("node:path");
+    const h = await make({ watchVault: false });
+    try {
+      await h.request("/notes", { method: "PUT", body: JSON.stringify({ path: "Inbox/Seed.md", content: "seed", baseEtag: null }), headers: { "content-type": "application/json" } });
+      await mkdir(joinPath(h.home, "brain/Bulk"), { recursive: true });
+      for (let i = 0; i < 30; i++) await write(joinPath(h.home, `brain/Bulk/n${i}.md`), `note ${i}`);
+      const runtime = h.brain.runtime!;
+      let checks = 0;
+      const index = (runtime.index!.search as unknown as { options: { index: Parameters<typeof reconcileVault>[2] } }).options.index;
+      const result = await reconcileVault(h.home, runtime.vault, index, () => ++checks > 5);
+      expect(result.stopped).toBe(true);
+      expect(result.indexed).toBeLessThanOrEqual(5);
+      expect(result.removed).toBe(0);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("emits pause events with the committed revision, in commit order", async () => {
+    const { createBrainHarness: make } = await import("./brain-test-support.js");
+    const h = await make();
+    try {
+      const s1 = (await (await h.request("/settings")).json()).revision;
+      const p = await (await h.request("/pause", { method: "POST", body: JSON.stringify({ baseRevision: s1 }), headers: { "content-type": "application/json" } })).json();
+      const r = await (await h.request("/resume", { method: "POST", body: JSON.stringify({ baseRevision: p.revision }), headers: { "content-type": "application/json" } })).json();
+      const rows = async () => (await h.db.selectFrom("brain_events").select("payload").where("type", "=", "brain.paused").orderBy("seq").execute()).map((row) => row.payload);
+      const deadline = Date.now() + 2_000;
+      while ((await rows()).length < 2 && Date.now() < deadline) await new Promise((done) => setTimeout(done, 25));
+      expect(await rows()).toEqual([{ paused: true, revision: p.revision }, { paused: false, revision: r.revision }]);
+    } finally {
+      await h.close();
+    }
+  });
+});

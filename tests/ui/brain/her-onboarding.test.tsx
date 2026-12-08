@@ -29,9 +29,9 @@ function fakeClient(options: { notedBy?: BrainOnboardingState["notedBy"]; voiceB
     completed: false,
     get: async () => session,
     start: async () => session,
-    answer: vi.fn(async (_rev: number, text: string) => bump({ stage: "life", noted: [...session.noted, { id: `person-${session.noted.length}`, kind: "person", label: text.split(" ")[0]!, detail: null }], transcript: [...session.transcript, { role: "person", text, at }, { role: "matrix", text: "Where do you live?", at }] })),
-    updateNoted: vi.fn(async (_rev: number, noted) => bump({ noted })),
-    advance: vi.fn(async (rev: number, stage) => {
+    answer: vi.fn(async (_id: string, _rev: number, text: string) => bump({ stage: "life", noted: [...session.noted, { id: `person-${session.noted.length}`, kind: "person", label: text.split(" ")[0]!, detail: null }], transcript: [...session.transcript, { role: "person", text, at }, { role: "matrix", text: "Where do you live?", at }] })),
+    updateNoted: vi.fn(async (_id: string, _rev: number, noted) => bump({ noted })),
+    advance: vi.fn(async (_id: string, rev: number, stage) => {
       if (rev !== session.revision) throw new OnboardingRequestError(409, "conflict", session);
       return bump({ stage });
     }),
@@ -78,7 +78,7 @@ describe("Her onboarding (typed path)", () => {
 
   it("with nothing accepted says so, keeps suggestions one click away, and never shows an empty list", async () => {
     const client = fakeClient();
-    await client.advance(1, "suggestions"); // resumes at the stored stage (O-8)
+    await client.advance("s", 1, "suggestions"); // resumes at the stored stage (O-8)
     render(<HerOnboarding client={client} onClose={vi.fn()} onAsk={vi.fn()} />);
     const continueButton = await screen.findByRole("button", { name: "Continue" }, { timeout: 5_000 });
     await waitFor(() => expect(continueButton).toBeEnabled());
@@ -100,7 +100,7 @@ describe("Her onboarding (typed path)", () => {
     const client = fakeClient();
     render(<HerOnboarding client={client} onClose={vi.fn()} onAsk={vi.fn()} />);
     await screen.findByText("Hi, I'm Matrix.");
-    await act(async () => { await client.advance(1, "life"); }); // another window moved on
+    await act(async () => { await client.advance("s", 1, "life"); }); // another window moved on
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Start" })); });
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("changed in another window"));
     expect(screen.getByLabelText("Tell Matrix about your life")).toBeInTheDocument();

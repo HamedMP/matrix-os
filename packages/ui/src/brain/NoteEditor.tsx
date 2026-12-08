@@ -1,5 +1,8 @@
-import { useState, type KeyboardEvent } from "react";
-import { Sparkles, Trash2 } from "lucide-react";
+import { useRef, useState, type KeyboardEvent } from "react";
+import { Eye, PenLine, Sparkles, Trash2 } from "lucide-react";
+import { MarkdownView, type WikiLinkStatus } from "./MarkdownView.js";
+import { toggleTaskLine } from "./markdown-blocks.js";
+import { useNoteMode, type NoteMode } from "./use-note-mode.js";
 import { ConflictBanner } from "./ConflictBanner.js";
 import { formatAgo, noteBreadcrumb } from "./brain-format.js";
 import { NoteTitle } from "./NoteTitle.js";
@@ -21,7 +24,14 @@ export interface NoteEditorProps {
   onRename?(name: string): void;
   /** "Ask about this note": Ask scoped to this note and its 1-hop neighbours. */
   onAsk?(): void;
+  /** Opens a [[wiki link]] from the rendered view. Omitted: links render but do nothing. */
+  onOpenLink?(target: string): void;
+  linkStatus?(target: string): WikiLinkStatus;
   nowMs?: number;
+}
+
+function isToggleKey(event: KeyboardEvent): boolean {
+  return (event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === "e";
 }
 
 function saveLabel(save: BrainSaveState, saveError: string | null, updatedAt: string | null, nowMs: number): string {
@@ -31,26 +41,46 @@ function saveLabel(save: BrainSaveState, saveError: string | null, updatedAt: st
   return ago ? `Edited ${ago}` : "";
 }
 
+function ModeToggle({ mode, onToggle }: { mode: NoteMode; onToggle(): void }) {
+  const editing = mode === "edit";
+  return (
+    <button type="button" className="mxb-button" aria-pressed={editing} onClick={onToggle}
+      title={editing ? "Show the rendered note (⌘⇧E)" : "Edit the Markdown (⌘⇧E)"}>
+      {editing ? <Eye size={14} aria-hidden="true" /> : <PenLine size={14} aria-hidden="true" />}
+      {editing ? "Preview" : "Edit"}
+    </button>
+  );
+}
+
 /** Markdown note editor. Edits are optimistic; the store saves them with the note's etag. */
 export function NoteEditor(props: NoteEditorProps) {
   const { path, draft, updatedAt, save, saveError, conflict } = props;
   const [renderedAt] = useState(() => Date.now());
   const nowMs = props.nowMs ?? renderedAt;
   const crumbs = noteBreadcrumb(path);
+  const textRef = useRef<HTMLTextAreaElement>(null);
+  const { mode, setMode, toggle } = useNoteMode(path, draft, Boolean(conflict), textRef);
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
       event.preventDefault();
       props.onSaveNow();
     }
   };
+  const onSectionKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (!isToggleKey(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    toggle();
+  };
   return (
-    <section className="mxb-note" aria-label={crumbs.at(-1)}>
+    <section className="mxb-note" aria-label={crumbs.at(-1)} onKeyDown={onSectionKeyDown}>
       <header className="mxb-note__bar">
         <NoteTitle path={path} onRename={props.onRename} />
         <span className={`mxb-note__meta${save === "error" ? " mxb-note__meta--error" : ""}`} role="status">
           {saveLabel(save, saveError, updatedAt, nowMs)}{save !== "error" && " · Markdown"}
         </span>
         <span className="mxb-note__spacer" />
+        <ModeToggle mode={mode} onToggle={toggle} />
         {props.onAsk && (
           <button type="button" className="mxb-button" onClick={props.onAsk} title="Ask about this note">
             <Sparkles size={14} aria-hidden="true" /> Ask about this note
@@ -64,14 +94,21 @@ export function NoteEditor(props: NoteEditorProps) {
         <ConflictBanner deletedElsewhere={conflict.current === null} mine={draft} theirs={conflict.current?.content ?? null}
           onKeepMine={props.onKeepMine} onUseTheirs={props.onUseTheirs} />
       )}
-      <textarea
-        className="mxb-note__text"
-        value={draft}
-        onChange={(event) => props.onChange(event.target.value)}
-        onKeyDown={onKeyDown}
-        spellCheck
-        aria-label="Note text"
-      />
+      {mode === "edit" ? (
+        <textarea
+          ref={textRef}
+          className="mxb-note__text"
+          value={draft}
+          onChange={(event) => props.onChange(event.target.value)}
+          onKeyDown={onKeyDown}
+          spellCheck
+          aria-label="Note text"
+        />
+      ) : (
+        <MarkdownView content={draft} onEdit={() => setMode("edit")}
+          onToggleTask={(line) => props.onChange(toggleTaskLine(draft, line))}
+          onOpenLink={(target) => props.onOpenLink?.(target)} linkStatus={props.linkStatus} />
+      )}
     </section>
   );
 }

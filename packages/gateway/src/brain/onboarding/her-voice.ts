@@ -52,7 +52,7 @@ export class HerVoiceBridge {
       const state = await this.sessions.get(answer.ownerId);
       if (!state) return;
       try {
-        const next = await this.sessions.answerTurn(answer.ownerId, state.revision, text);
+        const next = await this.sessions.answerTurn(answer.ownerId, state.id, state.revision, text);
         const known = new Set(state.noted.map((chip) => chip.id));
         for (const chip of next.noted.filter((entry: BrainNotedChip) => !known.has(entry.id))) {
           ports.note(answer.sessionId, { noteId: chip.id, text: chip.label, ...(chip.detail ? { detail: chip.detail } : {}) });

@@ -128,6 +128,7 @@ function GraphHeader({ graph, settled, local, canLocal, openPath, onToggleLocal,
         <span className="mxb-graph__meta">
           {nodeCount.toLocaleString()} {nodeCount === 1 ? "note" : "notes"} · {graph.edges.length.toLocaleString()} links
           {graph.hiddenCount > 0 ? ` · ${graph.hiddenCount.toLocaleString()} more hidden` : ""}
+          {graph.linksTruncated ? " · some links not shown" : ""}
           {!settled ? " · arranging…" : ""}
         </span>
       ) : null}

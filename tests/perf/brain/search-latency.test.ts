@@ -3,14 +3,14 @@ import { sql } from "kysely";
 import { createBrainHarness, type BrainHarness } from "../../gateway/brain/brain-test-support.js";
 
 /**
- * Spec 2785 §10: search server p95 ≤ 300 ms at 100k items on the CI Postgres service, and an edit
- * through the API searchable within 1 s. This lane seeds 20k items into the real index and measures
- * the real HTTP route; on the in-process PGlite fallback it allows 2x (single-threaded WASM).
+ * PGlite lane for spec 2785 §10 (search p95, edit searchable within 1 s). It seeds 20k items into the
+ * real index on the in-process PGlite database (single-threaded WASM, so the budget is 2x the
+ * 300 ms Postgres target) and measures the real HTTP route. The CI Postgres benchmark at 100k
+ * items is a separate lane and is not claimed here.
  */
 const ITEMS = 20_000;
 const QUERIES = ["passport renewal", "lisbon trip", "pricing", "quarterly report", "birthday gift", "insurance", "plants", "dentist", "zxqv-nothing"];
-const realPostgres = Boolean(process.env.MATRIX_TEST_POSTGRES_URL);
-const P95_BUDGET_MS = realPostgres ? 300 : 600;
+const P95_BUDGET_MS = 600;
 
 const WORDS = ["passport", "renewal", "lisbon", "trip", "pricing", "report", "quarterly", "birthday", "gift", "insurance", "plants", "dentist", "meeting", "garden", "invoice", "flight", "hotel", "notes", "project", "launch"];
 
@@ -46,7 +46,7 @@ describe("Brain search latency (perf lane)", () => {
     }
     timings.sort((a, b) => a - b);
     const p95 = timings[Math.floor(timings.length * 0.95) - 1]!;
-    console.warn(`[perf] brain search p95 ${p95.toFixed(1)} ms over ${timings.length} queries (${realPostgres ? "postgres" : "pglite"})`);
+    console.warn(`[perf] brain search p95 ${p95.toFixed(1)} ms over ${timings.length} queries (pglite)`);
     // Never a vacuous pass: the corpus really matched.
     expect(matched).toBeGreaterThan(0);
     expect(p95).toBeLessThanOrEqual(P95_BUDGET_MS);
