@@ -27,7 +27,7 @@ export function TransferPanel({ from, to, move, progress, result, onCancel, onDi
       </div>
       {result ? (
         <p className="mt-1.5" data-transfer-result={result.status}>
-          {result.status === "done" ? `Done · ${result.copied} copied${result.skipped ? `, ${result.skipped} skipped` : ""}${result.sourceRemoved ? " · source removed" : ""}`
+          {result.status === "done" ? `Done · ${result.copied} copied${result.skipped ? `, ${result.skipped} skipped` : ""}${result.sourceRemoved ? " · source removed" : ""}${result.sourceChanged ? " · the source changed while moving, so it was kept" : ""}`
             : result.status === "cancelled" ? `Cancelled · ${result.copied} copied`
               : `${result.failed.length} couldn't be copied${result.failed.some((entry) => entry.reason === "too_large") ? " (files over 10 MB need the direct transfer)" : ""}. The source is unchanged.`}
         </p>
