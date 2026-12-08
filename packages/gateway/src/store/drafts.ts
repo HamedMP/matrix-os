@@ -93,8 +93,14 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
     const dir = join(root, draft.id);
     await mkdir(dir, { recursive: true, mode: 0o700 });
     const tmp = join(dir, `draft.json.${randomUUID()}.tmp`);
-    await writeFile(tmp, JSON.stringify(draft), { mode: 0o600, flag: "wx" });
-    await rename(tmp, join(dir, "draft.json"));
+    let renamed = false;
+    try {
+      await writeFile(tmp, JSON.stringify(draft), { mode: 0o600, flag: "wx" });
+      await rename(tmp, join(dir, "draft.json"));
+      renamed = true;
+    } finally {
+      if (!renamed) await rm(tmp, { force: true });
+    }
     cache.set(draft.id, draft);
   }
 
@@ -106,6 +112,15 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
       catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
       for (const id of ids.filter(i => DRAFT_ID.test(i)).slice(0, 50)) {
         try {
+          // Temporary files a crash left behind are swept on load (persist removes its own on failure).
+          const names = await readdir(join(root, id));
+          for (const name of names) {
+            if (/^draft\.json\.[0-9a-f-]{36}\.tmp$/.test(name)) await rm(join(root, id, name), { force: true });
+          }
+          // A crash during a clean-copy swap: put the checked copy back, drop the half-made one.
+          if (!names.includes("clean") && names.includes("clean.old")) await rename(join(root, id, "clean.old"), join(root, id, "clean"));
+          await rm(join(root, id, "clean.next"), { recursive: true, force: true });
+          await rm(join(root, id, "clean.old"), { recursive: true, force: true });
           const draft = JSON.parse(await readFile(join(root, id, "draft.json"), "utf8")) as StoredDraft;
           // A scrub or upload that was running when the gateway stopped resumes or can be retried.
           if (draft.scrub.status === "running") draft.scrub = { ...draft.scrub, status: "paused" };
@@ -113,7 +128,7 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
           cache.set(id, draft);
         } catch (error) {
           // A folder without a readable draft is a creation that failed part way: remove it.
-          if ((error as NodeJS.ErrnoException).code === "ENOENT" || error instanceof SyntaxError) { await rm(join(root, id), { recursive: true, force: true }); continue; }
+          if ((error as NodeJS.ErrnoException).code === "ENOENT" || (error as NodeJS.ErrnoException).code === "ENOTDIR" || error instanceof SyntaxError) { await rm(join(root, id), { recursive: true, force: true }); continue; }
           throw error;
         }
       }

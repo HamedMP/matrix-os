@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile, rename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
@@ -336,5 +336,16 @@ describe.skipIf(process.platform !== "linux")("gateway store publish drafts and 
     const app = build();
     const created = StorePublishDraftSchema.parse(await (await send(app, "POST", "/api/store/drafts", { type: "create", appSlug: "bigpage" })).json());
     expect(created.listing.integrations.map(i => i.service)).toEqual(["gmail"]);
+  });
+
+  it("leftover temporary files and a half-swapped clean copy are cleaned up on load (Greptile #4174)", async () => {
+    const created = StorePublishDraftSchema.parse(await (await send(build(), "POST", "/api/store/drafts", { type: "create", appSlug: "garden" })).json());
+    const dir = join(homePath, "data/store-staging/drafts", created.id);
+    await writeFile(join(dir, `draft.json.${crypto.randomUUID()}.tmp`), "{");
+    await rename(join(dir, "clean"), join(dir, "clean.old"));
+    await mkdir(join(dir, "clean.next"));
+    const fresh = build();
+    expect((await fresh.request(`/api/store/drafts/${created.id}`)).status).toBe(200);
+    expect((await readdir(dir)).sort()).toEqual(["clean", "draft.json"]);
   });
 });
