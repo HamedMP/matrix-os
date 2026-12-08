@@ -76,6 +76,7 @@
     "@radix-ui/react-popover": "^1.1.15",
     "@radix-ui/react-select": "2.2.6",
     "@radix-ui/react-tabs": "1.1.13",
+    "d3-force": "3.0.0",
     "lucide-react": "^0.563.0",
     "react-day-picker": "9.14.0",
     "react-markdown": "^10.1.0",
@@ -89,6 +90,7 @@
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
+    "@types/d3-force": "3.0.10",
     "@types/react": "~19.2.14",
     "@types/react-dom": "~19.2.3",
     "react": "^19.2.6",
