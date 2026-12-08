@@ -21,6 +21,15 @@ export function isStudioBuiltinPath(value: unknown): value is StudioBuiltinPath 
 export const StudioBuiltinPathSchema = z.string().max(64).refine(isStudioBuiltinPath, "Invalid built-in path");
 export type StudioBuiltinPath = string;
 
+const PARAM_KEY = /^[a-zA-Z][a-zA-Z0-9]{0,31}$/;
+const PARAM_SLUG = /^[a-z0-9][a-z0-9_-]{0,79}$/;
+const PARAM_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Bounded built-in params (≤ 8 keys; values a safe slug or a UUID), e.g. `{ organizationId }` for `__team__`. */
+export const StudioBuiltinParamsSchema = z.record(z.string().regex(PARAM_KEY), z.string().max(80).refine((v) => PARAM_SLUG.test(v) || PARAM_UUID.test(v), "Invalid param value"))
+  .refine((params) => Object.keys(params).length <= 8, "At most 8 params");
+export type StudioBuiltinParams = z.infer<typeof StudioBuiltinParamsSchema>;
+
 const SafeId = z.string().min(1).max(128).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/);
 const AppPath = z.string().min(1).max(256).refine((p) => !p.includes("..") && !p.startsWith("/") && !p.startsWith("__"), "Invalid app path");
 
@@ -30,7 +39,7 @@ export const StudioTabRefSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("app"), computerId: StudioComputerIdSchema, path: AppPath }),
   z.strictObject({ kind: z.literal("computer"), computerId: StudioComputerIdSchema }),
   z.strictObject({ kind: z.literal("project"), computerId: StudioComputerIdSchema, projectId: SafeId }),
-  z.strictObject({ kind: z.literal("builtin"), computerId: StudioComputerIdSchema, path: StudioBuiltinPathSchema, instance: SafeId.optional() }),
+  z.strictObject({ kind: z.literal("builtin"), computerId: StudioComputerIdSchema, path: StudioBuiltinPathSchema, instance: SafeId.optional(), params: StudioBuiltinParamsSchema.optional() }),
 ]);
 export type StudioTabRef = z.infer<typeof StudioTabRefSchema>;
 export type StudioTabKind = StudioTabRef["kind"];
@@ -43,7 +52,10 @@ export function studioTabKey(ref: StudioTabRef): string {
     case "app": return `app|${ref.computerId}|${ref.path}`;
     case "computer": return `computer|${ref.computerId}`;
     case "project": return `project|${ref.computerId}|${ref.projectId}`;
-    case "builtin": return `builtin|${ref.computerId}|${ref.path}|${ref.instance ?? ""}`;
+    case "builtin": {
+      const params = ref.params ? Object.keys(ref.params).sort().map((k) => `${k}=${ref.params![k]}`).join("&") : "";
+      return `builtin|${ref.computerId}|${ref.path}|${ref.instance ?? ""}|${params}`;
+    }
     default: {
       const never: never = ref;
       return never;
