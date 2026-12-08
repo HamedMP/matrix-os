@@ -159,8 +159,12 @@ export function createStoreInstallJobs(options: {
     return next;
   }
 
+  /**
+   * Whether the app this job installs is on the computer as this job would leave it: its record
+   * and its manifest name this listing and version. Read from disk, whatever the job says.
+   */
   async function committed(entry: JobEntry): Promise<boolean> {
-    if (!home || entry.job.state !== "publishing") return false;
+    if (!home) return false;
     const record = await readInstallRecord(home, entry.slug);
     if (record?.listingId !== entry.job.listingId || record.version !== entry.job.version) return false;
     const path = `apps/${entry.slug}`;
@@ -172,9 +176,11 @@ export function createStoreInstallJobs(options: {
     return provenance?.listingId === record.listingId && provenance.versionId === record.versionId;
   }
 
+  const publishingStep = (job: StoreInstallJob) => job.firstParty ? 3 : 4;
   const stalled = (job: StoreInstallJob) => ({
-    state: "failed" as const, errorCode: "stalled" as const, failedStep: Math.min(job.stepsDone, job.firstParty ? 3 : 4),
+    state: "failed" as const, errorCode: "stalled" as const, failedStep: Math.min(job.stepsDone, publishingStep(job)),
   });
+  const stalledWhilePublishing = (job: StoreInstallJob) => job.state === "failed" && job.errorCode === "stalled" && job.failedStep === publishingStep(job);
 
   /**
    * The app is published, so the job is installed: saved before anything else can fail or time
@@ -232,7 +238,9 @@ export function createStoreInstallJobs(options: {
         for (const [id, entry] of entries) if (now() - Date.parse(entry.job.updatedAt) >= JOB_RETENTION_MS) entries.delete(id);
       });
       for (const entry of [...jobs.values()]) {
-        if (terminal(entry.job)) continue;
+        // A finished job is final, except one saved as `stalled` at its publishing step: the
+        // watchdog of an earlier gateway could save that while the app was being published.
+        if (terminal(entry.job) && !stalledWhilePublishing(entry.job)) continue;
         // Published before the stop, with only the result unsaved: installed, nothing to run again.
         const installed = await committed(entry).catch((error: unknown) => {
           console.warn("[store] could not verify recovered install", error instanceof Error ? error.name : "UnknownError");
@@ -243,6 +251,7 @@ export function createStoreInstallJobs(options: {
           if (job) await reportInstalled(job);
           continue;
         }
+        if (terminal(entry.job)) continue;
         // Queued, or interrupted while it ran: `options.recovered` has put its half-done changes
         // back, so it runs again from its saved inputs. Not while installs are paused.
         const resumable = options.canResumeQueued?.() !== false && queue.length < MAX_RUNNING_INSTALLS + MAX_QUEUED_INSTALLS;
@@ -415,9 +424,21 @@ export function createStoreInstallJobs(options: {
     }
   }
 
+  /**
+   * The watchdog fired. A job that is publishing is left as it is: the publication cannot be
+   * aborted and may still succeed, so `stalled` would be a result nobody knows yet (a client stops
+   * polling on it, and a restart would keep it). Its task settles it either way (pump). Decided
+   * inside the save, in order with the transition that may be entering "publishing" right now.
+   */
   async function expire(id: string): Promise<void> {
-    const entry = jobs.get(id);
-    if (entry) await transition(id, stalled(entry.job));
+    const next = await save(entries => {
+      const entry = entries.get(id);
+      if (!entry || terminal(entry.job) || entry.job.state === "publishing") return undefined;
+      const job: StoreInstallJob = { ...entry.job, ...stalled(entry.job), revision: entry.job.revision + 1, updatedAt: new Date(now()).toISOString() };
+      entries.set(id, { ...entry, job });
+      return job;
+    });
+    if (next) options.onChange?.(next);
   }
 
   function pump(): void {
@@ -427,6 +448,7 @@ export function createStoreInstallJobs(options: {
       const controller = new AbortController();
       const run = listing.firstParty ? runFirstParty : runCommunity;
       let published = false;
+      let timedOut = false;
       let reporting: Promise<void> | undefined;
       const apply = async () => {
         controller.signal.throwIfAborted();
@@ -445,6 +467,7 @@ export function createStoreInstallJobs(options: {
       const task = options.mutateApp ? options.mutateApp(listing.slug, apply) : apply();
       const onTimeout = () => {
         if (controller.signal.aborted) return;
+        timedOut = true;
         controller.abort();
         void expire(id).catch((error: unknown) => console.warn("[store] install deadline could not be saved", error instanceof Error ? error.name : "UnknownError"))
           .finally(() => { active.delete(work); pump(); });
@@ -459,6 +482,10 @@ export function createStoreInstallJobs(options: {
           if (!published && !controller.signal.aborted) {
             await transition(id, { state: "failed", errorCode: failureCode(error), failedStep: 0 });
           }
+        }).then(async () => {
+          // The watchdog left a publication open (expire). Its outcome is known now: not published.
+          const entry = jobs.get(id);
+          if (timedOut && !published && entry) await transition(id, stalled(entry.job));
         }).catch((error: unknown) => {
           console.warn("[store] install failure could not be saved", error instanceof Error ? error.name : "UnknownError");
         }).finally(() => {
