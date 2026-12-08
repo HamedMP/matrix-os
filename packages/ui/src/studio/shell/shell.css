@@ -37,6 +37,9 @@
 .st-pane-divider { height: 6px; margin: 2px 8px; cursor: row-resize; display: flex; align-items: center; justify-content: center; }
 .st-pane-divider::after { content: ""; width: 24px; height: 2px; border-radius: var(--studio-radius-full); background: var(--studio-border-strong); }
 
+/* Electron Studio dialog content inside the Desktop Radix dialog (DesktopStudioDialog, Figma Dialog `3032:415`) */
+.st-desktop-dialog { display: flex; flex-direction: column; gap: 8px; padding: 20px; min-height: 0; overflow: auto; }
+
 /* Titlebar `3031:69` */
 /* While Studio shows, the dev-build / preview label sits in the middle of Studio's status bar instead of a
    separate strip above the window (Hamed P0 item 11), clear of the tab strip. It overrides the banner's inline
