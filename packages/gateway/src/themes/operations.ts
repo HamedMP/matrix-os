@@ -1,6 +1,6 @@
 import { appOsFailure } from "@matrix-os/contracts/app-os";
 import { registerOperationHandler } from "../public-api/operation-handlers.js";
-import { createThemeStore, ThemeConflictError, ThemeRejectedError } from "./apply.js";
+import { createThemeStore, ThemeAccentRejectedError, ThemeConflictError, ThemeRejectedError } from "./apply.js";
 import { listThemes } from "./catalog.js";
 import { startThemeWatcher } from "./watcher.js";
 
@@ -30,6 +30,7 @@ export function registerThemeOperations(deps: { homePath: string | null }): { cl
     } catch (error: unknown) {
       if (error instanceof ThemeConflictError) return appOsFailure("conflict");
       if (error instanceof ThemeRejectedError) return appOsFailure("not_found");
+      if (error instanceof ThemeAccentRejectedError) return appOsFailure("invalid_request");
       throw error;
     }
   });

@@ -1,7 +1,9 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
-import { BUILTIN_THEMES, THEME_ID_PATTERN, themeSourceOf, type ThemeActive, type ThemeFile } from "@matrix-os/contracts/theme-file";
+import {
+  BUILTIN_THEMES, THEME_ID_PATTERN, deriveThemeFilePalette, themeSourceOf, validateThemeContrast, type ThemeActive, type ThemeFile,
+} from "@matrix-os/contracts/theme-file";
 import { readAppTheme, readThemeFile, summarizeThemeFile } from "./catalog.js";
 import { capturePublicApiEvent } from "../public-api/analytics.js";
 
@@ -15,6 +17,28 @@ export class ThemeRejectedError extends Error {
   constructor() {
     super("Theme is not available");
     this.name = "ThemeRejectedError";
+  }
+}
+
+/** An accent whose effective palette fails the 4.5:1 text contrast on a base the owner can see. */
+export class ThemeAccentRejectedError extends Error {
+  constructor(readonly pair: string, readonly ratio: number) {
+    super("Accent is not readable");
+    this.name = "ThemeAccentRejectedError";
+  }
+}
+
+/**
+ * Checks the palette the renderers derive from this accent (the same derivation, deriveThemeFilePalette)
+ * on the data theme's base, or on the fixed mode's base, or on both for "system".
+ */
+export function assertReadableAccent(accent: string, dataTheme: ThemeFile | null, mode: unknown): void {
+  const bases: ("light" | "dark")[] = dataTheme ? [dataTheme.base] : mode === "light" || mode === "dark" ? [mode] : ["light", "dark"];
+  for (const base of bases) {
+    const palette = deriveThemeFilePalette({ base, accent, ...(dataTheme?.canvas ? { canvas: dataTheme.canvas } : {}),
+      ...(dataTheme?.tokens ? { tokens: dataTheme.tokens } : {}), ...(dataTheme?.terminal ? { terminal: dataTheme.terminal } : {}) });
+    const result = validateThemeContrast(palette);
+    if (!result.ok) throw new ThemeAccentRejectedError(result.pair, result.ratio);
   }
 }
 
@@ -102,6 +126,11 @@ export function createThemeStore(homePath: string) {
         if (patch.accent === null) delete appearance.accent;
         else appearance.accent = patch.accent.toLowerCase();
       }
+      // Codex P1: the effective palette must stay readable with the accent, on every base the owner sees.
+      const effectiveData = dataTheme !== undefined ? dataTheme : (json.dataTheme ?? null);
+      if (typeof appearance.accent === "string" && (patch.accent !== undefined || patch.themeId !== undefined || patch.mode !== undefined)) {
+        assertReadableAccent(appearance.accent, effectiveData, appearance.mode);
+      }
       const next: ThemeJson = { ...json, appearance, revision: revision + 1, ...(dataTheme !== undefined ? { dataTheme } : {}) };
       if (patch.mode === "light" || patch.mode === "dark") next.mode = patch.mode;
       await mkdir(dirname(path), { recursive: true });
@@ -118,7 +147,7 @@ export function createThemeStore(homePath: string) {
     }
     // The queue only orders writes; each caller sees its own failure through `run`.
     queue = run.catch((error: unknown) => {
-      if (!(error instanceof ThemeConflictError || error instanceof ThemeRejectedError)) {
+      if (!(error instanceof ThemeConflictError || error instanceof ThemeRejectedError || error instanceof ThemeAccentRejectedError)) {
         console.warn("[themes] apply failed", error instanceof Error ? error.name : "UnknownError");
       }
     });
