@@ -28,8 +28,14 @@ LOOPBACK.addSubnet("127.0.0.0", 8, "ipv4");
 LOOPBACK.addAddress("::1", "ipv6");
 
 const DENIED_PORTS = new Set([25, 465, 587]);
-/** System services on the routing computer itself; dev servers on other loopback ports stay reachable. */
-export const SYSTEM_LOOPBACK_PORTS: ReadonlySet<number> = new Set([22, 5432, 6379, 2019, 9090]);
+/**
+ * System and Matrix services on the routing computer itself; dev servers on other loopback ports
+ * stay reachable. Matrix's own: browser stack (Xvnc 6901, supervisor 8730, Chrome CDP 9222),
+ * code-server (8787, and its unauthenticated upstream 8788), the Matrix Connect tunnel (8790)
+ * and cloudflared metrics (20241); see distro/customer-vps and scripts/install-server.sh.
+ * Configured code-server ports also arrive through `selfPorts`.
+ */
+export const SYSTEM_LOOPBACK_PORTS: ReadonlySet<number> = new Set([22, 5432, 6379, 2019, 9090, 6901, 8730, 9222, 8787, 8788, 8790, 20241]);
 const LOOKUP_TIMEOUT_MS = 3_000;
 
 export type EgressDecision =

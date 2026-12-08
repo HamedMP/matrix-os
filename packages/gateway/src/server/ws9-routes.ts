@@ -137,7 +137,9 @@ export async function startDesktopFilesStudio(ctx: StudioV2ModuleContext): Promi
     requirePrincipal: ctx.requirePrincipal,
     enabled: () => routedBrowserEnabled(ctx.env),
     onRouteState: (state) => track("ws9_route_state", { state }),
-    selfPorts: [Number(ctx.env.PORT ?? 4000), Number(ctx.env.MATRIX_SHELL_PORT ?? 3000)].filter((port) => Number.isInteger(port) && port > 0),
+    // The gateway, the shell and code-server where they are configured away from their defaults.
+    selfPorts: [ctx.env.PORT ?? 4000, ctx.env.MATRIX_SHELL_PORT ?? 3000, ctx.env.MATRIX_CODE_SERVER_PORT ?? 8787, ctx.env.MATRIX_CODE_SERVER_UPSTREAM_PORT ?? 8788]
+      .map(Number).filter((port) => Number.isInteger(port) && port > 0),
   });
   const routes = registerWs9Routes(ctx.app, {
     env: ctx.env,

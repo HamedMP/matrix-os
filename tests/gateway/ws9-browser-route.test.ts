@@ -23,6 +23,12 @@ describe("WS-9 C2 egress policy", () => {
     expect(await decide("example.com", 443)).toEqual({ ok: true, address: "93.184.216.34", family: 4 });
   });
 
+  it("denies Matrix's own loopback services: browser stack, code-server, the Connect tunnel and cloudflared metrics", async () => {
+    for (const port of [6901, 8730, 9222, 8787, 8788, 8790, 20241]) {
+      expect(await decide("127.0.0.1", port)).toEqual({ ok: false, reason: "denied" });
+    }
+  });
+
   it("denies this computer's own system ports through its LAN address too", async () => {
     const own = createEgressPolicy({ selfPorts: [4000], ownAddresses: () => ["10.0.0.7"] });
     expect(await own("10.0.0.7", 22)).toEqual({ ok: false, reason: "denied" });
