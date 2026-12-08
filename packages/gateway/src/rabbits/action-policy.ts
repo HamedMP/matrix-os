@@ -27,25 +27,99 @@ export interface RabbitActionPolicy {
 
 const RULE_RANK = { allow: 0, ask: 1, deny: 2 } as const;
 
-/** `edit_path` glob: `**` any depth, `*` one segment, `{a,b}` alternatives. */
-export function matchesPathGlob(glob: string, path: string): boolean {
-  let pattern = "";
+/**
+ * One step of a compiled glob. `char` takes exactly that character, `segment` any character but `/`, `any` every
+ * character (a path may hold line separators and anything else the artifact writer accepts), and `split` takes
+ * nothing and continues at each of its targets.
+ */
+type GlobStep =
+  | { kind: "char"; char: string; next: number }
+  | { kind: "segment" | "any"; next: number }
+  | { kind: "split"; next: number[] }
+  | { kind: "end" };
+type GlobPart = { kind: "char"; char: string } | { kind: "star" | "globstar" | "globstarSlash" } | { kind: "group"; options: GlobPart[][] };
+
+/** Reads a glob into its parts, or null for an unclosed group (the contract refuses such globs on save). */
+function parsePathGlob(glob: string): GlobPart[] | null {
+  const parts: GlobPart[] = [];
   // A comma is an alternative only inside one brace group; anywhere else it is a literal comma in the file name.
-  let inBraces = false;
+  let group: GlobPart[][] | undefined;
   for (let index = 0; index < glob.length; index += 1) {
     const char = glob[index]!;
+    const into = group ? group[group.length - 1]! : parts;
     if (char === "*" && glob[index + 1] === "*") {
-      pattern += glob[index + 2] === "/" ? "(?:.*/)?" : ".*";
-      index += glob[index + 2] === "/" ? 2 : 1;
-    } else if (char === "*") pattern += "[^/]*";
-    else if (char === "{" && !inBraces) { pattern += "(?:"; inBraces = true; }
-    else if (char === "}" && inBraces) { pattern += ")"; inBraces = false; }
-    else if (char === "," && inBraces) pattern += "|";
-    else pattern += char.replace(/[.+^$(){}|[\]\\]/g, "\\$&");
+      const slash = glob[index + 2] === "/";
+      into.push({ kind: slash ? "globstarSlash" : "globstar" });
+      index += slash ? 2 : 1;
+    } else if (char === "*") into.push({ kind: "star" });
+    else if (char === "{" && !group) group = [[]];
+    else if (char === "}" && group) { parts.push({ kind: "group", options: group }); group = undefined; }
+    else if (char === "," && group) group.push([]);
+    else into.push({ kind: "char", char });
   }
-  // An unclosed group never matches anything (the contract refuses such globs on save).
-  if (inBraces) return false;
-  return new RegExp(`^${pattern}$`).test(path);
+  return group ? null : parts;
+}
+
+/** Appends the steps for `parts` so that they continue at step `next`; returns the step they start at. */
+function compilePathGlob(steps: GlobStep[], parts: readonly GlobPart[], next: number): number {
+  const add = (step: GlobStep) => steps.push(step) - 1;
+  /** Zero or more of one consuming step, then `after`. */
+  const repeat = (kind: "segment" | "any", after: number) => {
+    const loop = add({ kind: "split", next: [after] });
+    (steps[loop] as { next: number[] }).next.push(add({ kind, next: loop }));
+    return loop;
+  };
+  let start = next;
+  for (let index = parts.length - 1; index >= 0; index -= 1) {
+    const part = parts[index]!;
+    if (part.kind === "char") start = add({ kind: "char", char: part.char, next: start });
+    else if (part.kind === "star") start = repeat("segment", start);
+    else if (part.kind === "globstar") start = repeat("any", start);
+    // `**/` is any number of whole leading directories, including none.
+    else if (part.kind === "globstarSlash") start = add({ kind: "split", next: [start, repeat("any", add({ kind: "char", char: "/", next: start }))] });
+    else {
+      const after = start;
+      start = add({ kind: "split", next: part.options.map(option => compilePathGlob(steps, option, after)) });
+    }
+  }
+  return start;
+}
+
+/**
+ * `edit_path` glob: `**` any depth, `*` one segment, `{a,b}` alternatives; every other character is itself.
+ *
+ * Matched by walking the path once while tracking every step the glob could be at, so the work is bounded by
+ * glob length times path length whatever the pattern: no rule can make the gate backtrack. No regular expression
+ * is involved, so nothing in a path (a line separator, `?`, `$`) is read as anything but a character.
+ */
+export function matchesPathGlob(glob: string, path: string): boolean {
+  const parts = parsePathGlob(glob);
+  if (!parts) return false;
+  const steps: GlobStep[] = [{ kind: "end" }];
+  const start = compilePathGlob(steps, parts, 0);
+  /** Adds a step to the set, following splits through to the steps that take a character (or the end). */
+  const reach = (set: Set<number>, from: number) => {
+    const pending = [from];
+    while (pending.length > 0) {
+      const index = pending.pop()!;
+      if (set.has(index)) continue;
+      set.add(index);
+      const step = steps[index]!;
+      if (step.kind === "split") pending.push(...step.next);
+    }
+  };
+  let current = new Set<number>();
+  reach(current, start);
+  for (let index = 0; index < path.length && current.size > 0; index += 1) {
+    const char = path[index]!;
+    const following = new Set<number>();
+    for (const at of current) {
+      const step = steps[at]!;
+      if (step.kind === "any" || (step.kind === "segment" && char !== "/") || (step.kind === "char" && step.char === char)) reach(following, step.next);
+    }
+    current = following;
+  }
+  return current.has(0);
 }
 
 /** For a concrete `edit_path:<path>`, the most restrictive override whose glob matches it. */

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { sql } from "kysely";
 import fc from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { BotToolRequestSchema } from "@matrix-os/contracts";
 import { ensureBotWorkspace } from "../../../packages/gateway/src/bots/instantiation.js";
 import { createBotToolDispatcher } from "../../../packages/gateway/src/bots/tool-dispatcher.js";
 import { resolveBotWorkspaceRoot } from "../../../packages/gateway/src/chat/bot-workspace-root.js";
@@ -103,6 +104,23 @@ describe("rabbit action gate (FR-16 enforcement)", () => {
     await expect(gate.assert(bot(pixel.id), commit)).resolves.toBeUndefined();
     // An unknown bot (no profile yet) falls back to ask_all: never a refusal from the gate, never an allow-skip.
     await expect(gate.assert(bot("bot_unknownunknown01"), push)).resolves.toBeUndefined();
+  });
+
+  it("holds a recursive path Deny for every file name the artifact writer accepts (Codex P0)", async () => {
+    harness = await createRabbitHarness();
+    const pixel = await harness.createAgent(OWNER, "Pixel", 7);
+    expect((await harness.request("/api/rabbits")).status).toBe(200);
+    await sql`UPDATE rabbit_profiles SET autonomy = 'full', action_overrides = ${JSON.stringify({ "edit_path:secrets/**": { rule: "deny" } })}::jsonb
+      WHERE rabbit_id = ${pixel.id}`.execute(harness.db);
+    const gate = createRabbitActionGate(createRabbitActionPolicy(harness.db), { enabled: async () => true });
+    // The request contract is the only filter on a path before the gate reads it.
+    const request = (relPath: string) => BotToolRequestSchema.safeParse({ toolCallId: "call_8", capability: "artifact.write", args: { relPath, content: "x", mimeType: "text/plain" } });
+    const name = fc.array(fc.constantFrom("\n", "\r", " ", " ", "\u0085", "\t", " ", "a", "Z", "7", ".", "*", "$", "😀"), { minLength: 1, maxLength: 6 }).map(chars => chars.join(""));
+    const path = fc.array(name, { minLength: 1, maxLength: 3 }).map(parts => `secrets/${parts.join("/")}`).filter(relPath => request(relPath).success);
+    await fc.assert(fc.asyncProperty(path, async relPath => {
+      await expect(gate.assertEffect(bot(pixel.id), request(relPath).data as never)).rejects.toEqual(new BotBrokerActionError("denied"));
+    }), { numRuns: 60, examples: [["secrets/key\none.txt"], ["secrets/a b/c\rd"]] });
+    await expect(gate.assertEffect(bot(pixel.id), write("notes/today.md"))).resolves.toBeUndefined();
   });
 
   it("refuses an ask where no approval step exists, only for a bot with a rabbit profile", async () => {
