@@ -15,6 +15,23 @@ const server = (revision: number, overrides: Partial<RabbitProfile> = {}): Rabbi
 });
 const run = (actions: ProfileEditAction[]) => actions.reduce(profileEditReducer, initialProfileEdit);
 
+describe("acknowledged saves never replay over a newer edit (Codex r5 P1-4)", () => {
+  it("drops the sent value once saved, even when the readback already holds another window's newer value", () => {
+    const state = run([{ type: "loaded", profile: server(3) }, { type: "edit", fields: { career: "Designer" } }, { type: "sent" },
+      // The server applied ours (rev 4), then another window wrote Writer (rev 5) before our readback.
+      { type: "saved", profile: server(5, { career: "Writer" }) }]);
+    expect(pendingPatch(state)).toBeNull();
+    expect(visibleProfile(state)?.career).toBe("Writer");
+  });
+
+  it("keeps an edit made after the request was sent and sends it next", () => {
+    const state = run([{ type: "loaded", profile: server(3) }, { type: "edit", fields: { career: "Designer" } }, { type: "sent" },
+      { type: "edit", fields: { career: "Painter" } }, { type: "saved", profile: server(5, { career: "Writer" }) }]);
+    expect(visibleProfile(state)?.career).toBe("Painter");
+    expect(pendingPatch(state)).toEqual({ baseRevision: 5, career: "Painter" });
+  });
+});
+
 describe("optimistic profile edits (FR-4)", () => {
   it("shows the edit at once and sends it against the server revision", () => {
     const state = run([{ type: "loaded", profile: server(3) }, { type: "edit", fields: { career: "Designer" } }]);
@@ -46,7 +63,7 @@ describe("optimistic profile edits (FR-4)", () => {
     expect(pendingPatch(state)).toEqual({ baseRevision: 4, pronouns: "she/her" });
   });
 
-  it("never loses the latest local value, whatever the order of server answers", () => {
+  it("never loses the latest local value until the server acknowledges it, whatever the order of server answers", () => {
     const careers = ["Designer", "Writer", "Engineer", "Analyst"];
     const action: fc.Arbitrary<ProfileEditAction> = fc.oneof(
       fc.constantFrom(...careers).map((career) => ({ type: "edit" as const, fields: { career } })),
@@ -58,12 +75,18 @@ describe("optimistic profile edits (FR-4)", () => {
     fc.assert(fc.property(fc.array(action, { maxLength: 30 }), (actions) => {
       let state: ProfileEditState = profileEditReducer(initialProfileEdit, { type: "loaded", profile: server(1) });
       let lastEdit: string | null = null;
+      let acknowledged = false;
       for (const next of actions) {
+        // A successful save of a request that carried the latest edit acknowledges it: the server holds it, and any
+        // different value in the readback is a later write from elsewhere (Codex r5 P1-4).
+        if (next.type === "saved" && lastEdit !== null && state.inFlight?.career === lastEdit) acknowledged = true;
         state = profileEditReducer(state, next);
-        if (next.type === "edit") lastEdit = next.fields.career ?? null;
+        if (next.type === "edit") { lastEdit = next.fields.career ?? null; acknowledged = false; }
       }
-      // Without "Use theirs", the last thing the user typed is what they see.
-      if (lastEdit) expect(visibleProfile(state)?.career).toBe(lastEdit);
+      // Without "Use theirs", the last thing the user typed is what they see until the server acknowledges it.
+      if (lastEdit && !acknowledged) expect(visibleProfile(state)?.career).toBe(lastEdit);
+      // An acknowledged edit never replays over the server's value.
+      if (lastEdit && acknowledged) expect(pendingPatch(state)?.career).toBeUndefined();
     }));
   });
 });
