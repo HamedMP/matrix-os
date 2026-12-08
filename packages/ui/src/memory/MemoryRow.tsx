@@ -5,13 +5,13 @@ import { memoryScopeLabel, memorySourceLine, type MemoryItem } from "@matrix-os/
 import { Button } from "../Button.js";
 import { MEMORY_COPY } from "./memory-copy.js";
 
+/** Row action: the shared ghost icon Button, sized to the row (28 px). */
 function IconButton({ label, icon, onClick }: { label: string; icon: typeof PinIcon; onClick(): void }) {
   return (
-    <button type="button" aria-label={label} title={label} onClick={onClick}
-      className="inline-flex size-7 items-center justify-center rounded-md hover:bg-[var(--surface-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
-      style={{ color: "var(--text-secondary)" }}>
+    <Button type="button" variant="ghost" size="icon" aria-label={label} title={label} onClick={onClick}
+      style={{ width: 28, height: 28, padding: 0, color: "var(--text-secondary)" }}>
       <HugeiconsIcon icon={icon} size={15} strokeWidth={1.8} aria-hidden="true" />
-    </button>
+    </Button>
   );
 }
 
