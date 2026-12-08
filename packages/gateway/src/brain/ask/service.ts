@@ -27,6 +27,8 @@ export interface BrainAnswerRoute {
   available: boolean;
   label: string;
   allowsGoogleData: boolean;
+  /** Set by the dedicated free Her fallback. Selected app-AI routes use their own billing. */
+  freeOnboarding?: boolean;
   /** Stable identity of the destination (access source and model); completion refuses another one. */
   routeId?: string;
 }

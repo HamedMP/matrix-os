@@ -57,14 +57,14 @@ it("resolves Ask and Her independently through the owner's selected app-AI route
       const first = (await (await answer(session.revision)).json()).session;
       expect(first.notedBy).toMatchObject({ kind: "model" });
       expect(fetchImpl).toHaveBeenCalledOnce();
-      expect(reserve).toHaveBeenCalledExactlyOnceWith(OWNER, `${session.id}:${session.revision}`);
+      expect(reserve).not.toHaveBeenCalled();
       expect(await appAiRoutes.resolveRoute("brain", AbortSignal.timeout(1000))).toBeNull();
 
       await setPolicy({ "brain-onboarding": false });
       expect(await appAiRoutes.resolveRoute("brain", AbortSignal.timeout(1000))).toMatchObject({ label: `Matrix AI · ${model}` });
       expect((await (await answer(first.revision)).json()).session.notedBy).toMatchObject({ kind: "local_rules" });
       expect(fetchImpl).toHaveBeenCalledOnce();
-      expect(reserve).toHaveBeenCalledOnce();
+      expect(reserve).not.toHaveBeenCalled();
       expect(await isAppAiAllowed(h.home, "notes")).toBe(true);
     } finally {
       await started.close();

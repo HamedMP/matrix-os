@@ -66,7 +66,7 @@ export async function extractNoted(text: string, answer: BrainAnswerPort | null,
   if (!answer) return { chips: local, by: NOTED_BY_LOCAL_RULES };
   try {
     const route = await awaitBrainOperation(signal, () => answer.describe(signal));
-    if (!route.available || !(await reserve())) return { chips: local, by: NOTED_BY_LOCAL_RULES };
+    if (!route.available || (route.freeOnboarding && !(await reserve()))) return { chips: local, by: NOTED_BY_LOCAL_RULES };
     const prompt = [
       "Extract facts a personal assistant should remember from what the person just said.",
       "Return ONLY JSON: {\"noted\":[{\"kind\":\"person|place|work|pet|interest|routine|date\",\"label\":\"...\",\"detail\":\"... or null\"}]}",
