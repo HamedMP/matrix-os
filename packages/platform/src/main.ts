@@ -113,7 +113,7 @@ import { registerFreeTierOperatorRoutes } from './free-tier/invites.js';
 import { createAppSessionRoutes } from './app-session-routes.js';
 import { createComputerRoutes } from './computer-routes.js';
 import { createPlatformPublicApiRoutes } from './public-api/routes.js';
-import { createApiTokenRoutes } from './api-tokens/routes.js';
+import { createApiTokenRoutes, devTokenOwner } from './api-tokens/routes.js';
 import { createRevocationPush } from './api-tokens/revocation-push.js';
 import { listUserRuntimeComputersByClerkId } from './computer-repository.js';
 import { createPlatformFeatureGate } from './public-api/feature-gate.js';
@@ -570,6 +570,7 @@ export function createApp(deps: {
     gate: studioGate, logRouteError: logPlatformRouteError }));
   app.route('/', createApiTokenRoutes({ db, clerkAuth, platformJwtSecret, legacyContainerRoutingEnabled, gate: studioGate, logRouteError: logPlatformRouteError,
     edgeSecret: appEnv.EDGE_ROUTER_SECRET,
+    ...(devTokenOwner(appEnv) ? { devOwner: devTokenOwner(appEnv)! } : {}),
     pushRevocation: createRevocationPush({ platformSecret, computersOf: async (owner) => (await listUserRuntimeComputersByClerkId(db, owner, 21))
       .map((computer) => ({ handle: computer.handle, gatewayUrl: getGatewayUrlForHandle(computer.handle) })) }) }));
   if (deps.ownedMachineRoutes) app.route('/', deps.ownedMachineRoutes);

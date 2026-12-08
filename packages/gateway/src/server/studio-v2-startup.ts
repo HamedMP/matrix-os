@@ -22,6 +22,7 @@ import { startDesktopFilesStudio } from "./ws9-routes.js";
 import { startLifecycleStudio } from "../lifecycle/register.js";
 
 import { startVoiceStudio } from "../voice/live/studio.js";
+import { publicApiStudioModule } from "../public-api/studio-module.js";
 
 /**
  * Studio v2 startup composer (program spec 2780, ownership: gateway `server.ts` line budget).
@@ -127,6 +128,7 @@ export interface StudioV2Module {
  */
 export const STUDIO_V2_MODULES: readonly StudioV2Module[] = [
   { id: "ws4-agents", start: (ctx) => import("./agents-routes.js").then((module) => module.startAgentsStudio(ctx)) },
+  publicApiStudioModule,
   // ws<N>: { id: "ws<N>-<area>", start: start<Area>Studio },
   { id: "ws10-office", start: startOfficeStudio },
   { id: "ws12-discover", start: startDiscoveryStudio },
