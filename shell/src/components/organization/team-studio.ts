@@ -11,6 +11,7 @@ import type { StudioHost } from "@matrix-os/ui/studio";
 import { createFetchTeamTransport, createTeamClient, registerTeamStudioWith, type ActiveOrganization, type OrgMembershipEventSource } from "@matrix-os/ui/team";
 import { useEffect, useMemo, useState } from "react";
 import { getShellFeatureFlagSource } from "@/lib/posthog-client";
+import { useShellFlagLookup } from "../studio/use-shell-studio-flags";
 
 const client = createTeamClient(createFetchTeamTransport({ baseUrl: () => window.location.origin }));
 /** Last organization the pane rendered with, for rail and ⌘K handlers outside React. */
@@ -48,6 +49,7 @@ export function registerTeamStudio(host: StudioHost): () => void {
     useActiveOrganization,
     getActiveOrganization: () => lastActive,
     useInviteLinksEnabled,
+    useSidebarFlagLookup: useShellFlagLookup,
     events: focusEvents,
     copyText: (text) => {
       void navigator.clipboard?.writeText(text).catch((error: unknown) => {

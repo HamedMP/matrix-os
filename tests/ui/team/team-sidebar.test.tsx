@@ -7,6 +7,8 @@ import { createTeamClient } from "../../../packages/ui/src/team/team-client.js";
 import { registerTeamSidebarGroup, teamSidebarGroups } from "../../../packages/ui/src/team/team-sidebar-groups.js";
 import { deriveTeamSidebar, SECTION_ROW_CAP } from "../../../packages/ui/src/team/team-sidebar-model.js";
 import { TeamSidebar } from "../../../packages/ui/src/team/TeamSidebar.js";
+import { registerTeamStudioWith } from "../../../packages/ui/src/team/studio-registration.js";
+import { sidebarPanes } from "../../../packages/ui/src/studio/registry/registries.js";
 
 afterEach(() => {
   cleanup();
@@ -55,13 +57,41 @@ describe("Team sidebar pane with the group slot", () => {
     ? { status: 200, body: { groups: [group("Engineering", [yuhan, nima], 1)] } }
     : { status: 200, body: roster });
 
+  it("uses the current host flag and organization for contributions to the Team pane", async () => {
+    let activeOrg: string | null = org;
+    let discoverOn = false;
+    const active = () => activeOrg ? { organizationId: activeOrg, name: "Acme" } : null;
+    const dispose = registerTeamStudioWith({ openTab() {}, openSettings() {} }, {
+      client, useActiveOrganization: active, getActiveOrganization: active, useInviteLinksEnabled: () => false,
+      useSidebarFlagLookup: () => (flag: string) => flag === "studio_v2_discover" && discoverOn,
+    });
+    try {
+      registerTeamSidebarGroup({ id: "discovery", order: 10, flag: "studio_v2_discover",
+        component: ({ organizationId }) => <button>Interviews in {organizationId}</button> });
+      const Pane = sidebarPanes.get("team")!.component;
+      const pane = render(<Pane />);
+      await screen.findByText("Overview");
+      expect(screen.queryByRole("button", { name: /Interviews/ })).toBeNull();
+      discoverOn = true;
+      pane.rerender(<Pane />);
+      await screen.findByRole("button", { name: `Interviews in ${org}` });
+      fireEvent.change(screen.getByLabelText("Search team"), { target: { value: "private search" } });
+      activeOrg = "org_second00000000000000001";
+      pane.rerender(<Pane />);
+      expect(await screen.findByRole("button", { name: `Interviews in ${activeOrg}` })).toBeTruthy();
+      activeOrg = null;
+      pane.rerender(<Pane />);
+      expect(screen.queryByRole("navigation", { name: "Team" })).toBeNull();
+    } finally { dispose(); }
+  });
+
   it("renders a registered Discovery group above the people, and nothing when none is registered", async () => {
     render(<TeamSidebar client={client} organizationId={org} />);
     expect(await screen.findByText("ENGINEERING · 2")).toBeTruthy();
     expect(screen.queryByText("Discovery")).toBeNull();
     cleanup();
     registerTeamSidebarGroup({ id: "discovery", order: 10, flag: "studio_v2_discover", component: () => <p>Discovery</p> });
-    render(<TeamSidebar client={client} organizationId={org} />);
+    render(<TeamSidebar client={client} organizationId={org} isFlagOn={() => true} />);
     expect(await screen.findByText("Discovery")).toBeTruthy();
     cleanup();
     render(<TeamSidebar client={client} organizationId={org} isFlagOn={(flag) => flag !== "studio_v2_discover"} />);

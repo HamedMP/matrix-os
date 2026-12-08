@@ -50,9 +50,9 @@ function Section({ section }: { section: TeamSidebarSection }) {
   );
 }
 
-const ALL_FLAGS_ON = () => true;
+const FLAG_UNAVAILABLE = () => false;
 
-export function TeamSidebar({ client, organizationId, events, onOpenOverview, isFlagOn = ALL_FLAGS_ON }: {
+export function TeamSidebar({ client, organizationId, events, onOpenOverview, isFlagOn = FLAG_UNAVAILABLE }: {
   client: TeamClient;
   organizationId: string;
   events?: OrgMembershipEventSource;
