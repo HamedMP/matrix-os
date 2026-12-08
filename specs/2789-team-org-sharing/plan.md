@@ -77,7 +77,7 @@ Every layer is a vertical slice (contract, server, client, UI, tests) behind its
 - **Files:**
   - `packages/platform/src/team/database.ts` (groups, group_members, invites, redemptions, settings; `TEAM_ORG_SCHEMA_REVISION`)
   - `team/groups-routes.ts`, `team/invite-routes.ts`, `team/invite-codes.ts`, `team/invite-sweeper.ts`
-  - `packages/platform/src/organizations/clerk-resolver.ts` (adds `redirect_url`), `organizations/projection.ts` (applies invite groups on the membership webhook, one transaction)
+  - `packages/platform/src/organizations/clerk-resolver.ts` (hosted Clerk email acceptance while D51 is pending), `organizations/projection.ts` (binds groups to the accepted invitation and the same current membership in one transaction)
   - `packages/contracts/src/team-org.ts` (+ group and invite schemas)
   - `packages/client/src/team/index.ts`
   - `packages/ui/src/team/InvitePeopleDialog.tsx`, `InviteList.tsx`, `GroupPicker.tsx`
@@ -88,7 +88,7 @@ Every layer is a vertical slice (contract, server, client, UI, tests) behind its
     - A duplicate pending email in the same org is refused by the index.
     - Only the code hash is stored, and the code never appears in captured logs.
     - A batch that would pass 2,000 members plus pending invites is refused.
-    - A membership webhook for an invited email marks the invite Joined and inserts its groups in one transaction. A replay or an older Clerk event changes nothing. A Clerk-confirmed join after revoke projects the membership and displays the admin's Clerk-backed Remove action.
+    - A signed event with the accepted invitation and matching current membership marks the invitation Joined and applies its groups once. Replays, an email-only match, another invitation and a stale membership cannot assign groups or FDE access. A Clerk-confirmed join after revoke preserves membership and exposes the Clerk-backed Remove action.
   - `tests/platform/team/groups-postgres.test.ts`: concurrent creates of "Finance" produce one row (`ON CONFLICT`); the 200-group cap holds; a deleted group is absent from reads and a second delete is a no-op.
   - `tests/platform/team/invite-routes.test.ts`: a non-admin gets 403; an oversize body gets 413, including on DELETE; a Clerk failure gets a generic 503 with no provider text; an unknown `decision` value gets 422.
   - `tests/ui/team/invite-dialog.test.tsx`: optimistic Pending row; on a 409 the user's entry stays with "Changed elsewhere · Review"; unused Matrix link revoke offers 5 s Undo; ⌘K "Invite people" opens the dialog with focus in the email field.
@@ -112,7 +112,7 @@ Every layer is a vertical slice (contract, server, client, UI, tests) behind its
   - `tests/platform/team/join-routes.test.ts`: the public landing returns only the bounded fields; per-IP and per-code rate limits hold; request-new always returns 202 and the 4th request in an hour notifies nobody.
   - `tests/e2e/team/join.spec.ts`: E2E-02, E2E-03 and E2E-04, against the platform-served shell with no computer.
 - **Acceptance:** a new user signs up with the email locked. Onboarding and provisioning never run for that user. They land on Team with the tour. Release note in the PR: this layer reaches users only after a platform/app-shell deploy (Hamed).
-- **Dependencies:** WS-15 LC-1: `/sign-up?invite=<token>` locks the email field and returns to `/join/<code>` after verification.
+- **Dependencies:** WS-15 LC-1 resumes a Matrix shareable-link join after sign-in. Clerk hosts email invitation acceptance until the isolated D51 callback and deployed log policy are verified.
 
 ### A4 · Shared OrgSwitcher, Settings › Organization and Org analytics, with dead-code removal (Wave 3)
 
