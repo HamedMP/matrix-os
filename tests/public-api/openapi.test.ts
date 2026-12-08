@@ -1,8 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { APP_OS_OPERATIONS, type AppOsOperation } from "@matrix-os/contracts/app-os";
-import { PUBLIC_API_BINDINGS } from "@matrix-os/contracts/public-api";
+import { APP_OS_OPERATIONS, APP_OS_SOCKET_PATH, type AppOsOperation } from "@matrix-os/contracts/app-os";
+import { isPublicSocketStreamName, PUBLIC_API_BINDINGS } from "@matrix-os/contracts/public-api";
 import { buildMergedOpenApiDocument, serializeOpenApi } from "../../packages/gateway/src/public-api/openapi-artifact";
 
 type Doc = { openapi: string; paths: Record<string, Record<string, any>> };
@@ -17,7 +17,7 @@ describe("OpenAPI document", () => {
   });
 
   /** Calls are POST /api/v1/<op>; streams are GET /api/v1/stream/<op>, the route streams.ts serves (Codex P2). */
-  const pathOf = (name: string) => (APP_OS_OPERATIONS[name as keyof typeof APP_OS_OPERATIONS] as AppOsOperation).kind === "call"
+  const pathOf = (name: string) => isPublicSocketStreamName(name) ? APP_OS_SOCKET_PATH : (APP_OS_OPERATIONS[name as keyof typeof APP_OS_OPERATIONS] as AppOsOperation).kind === "call"
     ? `/api/v1/${name}` : `/api/v1/stream/${name}`;
 
   it("does not advertise an SSE GET for bidirectional terminal attach", () => {
@@ -45,16 +45,15 @@ describe("OpenAPI document", () => {
         expect(input.additionalProperties, name).toBe(false);
         expect(item.post.responses["200"], name).toBeDefined();
         expect(item.post.responses["503"], name).toBeDefined();
+      } else if (isPublicSocketStreamName(name)) {
+        expect(item["x-matrix-stream"]).toMatchObject({ transport: "websocket", socket: APP_OS_SOCKET_PATH });
+        expect(item.get).toBeUndefined();
       } else {
         expect(item.get.responses["200"].content["text/event-stream"], name).toBeDefined();
         expect(item.get.parameters.map((p: { name: string }) => p.name), name).toContain("after");
-        if (name === "views.events") {
-          expect(item.get["x-matrix-auth"]).toBe("owner-session");
-          expect(item["x-matrix-stream"]).toMatchObject({ transport: "sse", path: pathOf(name) });
-          expect(item["x-matrix-stream"].socket).toBeUndefined();
-        } else {
-          expect(item["x-matrix-stream"].socket, name).toBe("/ws/app-os");
-        }
+        if (name === "views.events") expect(item.get["x-matrix-auth"]).toBe("owner-session");
+        expect(item["x-matrix-stream"]).toMatchObject({ transport: "sse", path: pathOf(name) });
+        expect(item["x-matrix-stream"].socket).toBeUndefined();
         expect(item["x-matrix-stream"].event, name).toBeTypeOf("object");
       }
     }

@@ -2,7 +2,7 @@ import type { HttpBindings } from "@hono/node-server";
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { requiredAppOsScope } from "@matrix-os/contracts/app-os";
 import {
-  isPublicSseStreamName, parseStreamCursor, PUBLIC_SSE_STREAMS, type PublicSseInput, type PublicSseStreamName, type StreamFrame, type StreamReplayLog,
+  isPublicSseStreamName, parseStreamCursor, PUBLIC_SSE_ROUTE, PUBLIC_SSE_STREAMS, type PublicSseInput, type PublicSseStreamName, type StreamFrame, type StreamReplayLog,
 } from "@matrix-os/contracts/public-api";
 import type { RequestPrincipal } from "../request-principal.js";
 import { publicApiError, publicApiFailureResponse } from "./errors.js";
@@ -108,7 +108,7 @@ export function mountPublicStreams(routes: Hono, options: {
     for (const { stream } of subscribers) stream.heartbeat();
   }
 
-  routes.get("/stream/:operation", options.guards[0], options.guards[1], async (context) => {
+  routes.get(PUBLIC_SSE_ROUTE, options.guards[0], options.guards[1], async (context) => {
     const name = context.req.param("operation");
     if (!isPublicSseStreamName(name)) return publicApiError(context, "not_found");
     const input = parseInput(context, name);
