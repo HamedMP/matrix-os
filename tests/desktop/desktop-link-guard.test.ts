@@ -832,14 +832,24 @@ describe("Desktop link guard: the owner's consent", () => {
   });
 
   it("closes the owner's dialog when the stream ends, and forwards nothing after", async () => {
-    let seen: AbortSignal | null = null;
-    const c = createDesktopLinkConsent({ ask: (_request, signal) => { seen = signal; return new Promise<boolean>((resolve) => setTimeout(() => resolve(true), 20)); }, fullAccess: async () => false, dialogGapMs: 0, log: () => {} });
+    const shown = Promise.withResolvers<AbortSignal>();
+    const answer = Promise.withResolvers<boolean>();
+    const c = createDesktopLinkConsent({
+      ask: (_request, signal) => {
+        shown.resolve(signal);
+        return answer.promise;
+      },
+      fullAccess: async () => false,
+      dialogGapMs: 0,
+      log: () => {},
+    });
     const { g, written } = await wired({ consent: c, script: noTemplates });
     const pushed = await g.push(call(3, "terminal.run", { argv: ["claude"] }));
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    const signal = await shown.promise;
     const before = written.length;
     g.close();
-    expect(seen!.aborted).toBe(true);
+    expect(signal.aborted).toBe(true);
+    answer.resolve(true);
     expect((await settle(pushed)).forwarded).toEqual([]);
     expect(written).toHaveLength(before);
   });
