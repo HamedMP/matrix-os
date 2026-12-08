@@ -1,10 +1,12 @@
+import { createHash } from "node:crypto";
 import { ChatAgentInputFieldsSchema } from "@matrix-os/contracts";
 import {
-  DEFAULT_RABBIT_SLIDERS, MATRIX_RABBIT_ID, compileRabbitInstructions, mergeRabbitInstructions, RABBIT_PAUSED_INDEFINITELY, RabbitSlidersSchema,
-  type RabbitMemoryItem, type RabbitPatchRequest, type RabbitProfile,
+  DEFAULT_RABBIT_SLIDERS, MATRIX_RABBIT_ID, compileRabbitInstructions, isRabbitCharacterBlock, mergeRabbitInstructions, rabbitCharacterBlocks,
+  RABBIT_PAUSED_INDEFINITELY, RabbitSlidersSchema,
+  type RabbitInstructionInput, type RabbitMemoryItem, type RabbitPatchRequest, type RabbitProfile,
 } from "@matrix-os/contracts/rabbits";
 import { RabbitError } from "./errors.js";
-import type { RabbitMemoryRow, RabbitProfileFields, RabbitProfileRepository, WriteOutcome } from "./profile-repository.js";
+import type { RabbitCharacterEdit, RabbitMemoryRow, RabbitProfileFields, RabbitProfileRepository, WriteOutcome } from "./profile-repository.js";
 import type { RabbitService } from "./service.js";
 
 /** The agent file is the source of truth for whether a rabbit is live; retire archives it there first. */
@@ -19,18 +21,49 @@ export interface RabbitAgentArchiver {
 /** Profile fields the compiled instructions are made from. */
 const CHARACTER_FIELDS = ["career", "purpose", "aspirations", "traitChips", "sliders"] as const;
 
-/**
- * The agent's instructions with this profile's character block in them. What the owner wrote on the agent stays as
- * it is: only the block is replaced, or added when there is none. Refuses, instead of cutting the owner's text, when
- * the result is over the agent instructions limit.
- */
-function instructionsWithCharacter(profile: RabbitProfile, current: string): string {
-  const instructions = mergeRabbitInstructions(current, compileRabbitInstructions({
+/** Pending syncs retried in one background pass; the rest wait for the next pass. */
+const MAX_PENDING_SYNCS_PER_PASS = 20;
+/** After a pass in which a sync failed again, no new pass starts for this long. */
+const RETRY_BACKOFF_MS = 60_000;
+const SYNC_ATTEMPTS = 3;
+
+const blockHash = (block: string) => createHash("sha256").update(block).digest("hex");
+
+function characterOf(profile: RabbitProfile): RabbitInstructionInput {
+  return {
     name: profile.name, career: profile.career, purpose: profile.purpose ?? "", aspirations: profile.aspirations,
     traitChips: profile.traitChips, sliders: profile.sliders,
-  }));
+  };
+}
+
+/**
+ * The block in these instructions that the system wrote: the last one whose hash the profile row recorded. A marker
+ * pair proves nothing, because the owner can type one; a block that is not on record is the owner's text.
+ */
+function writtenBlock(instructions: string, hashes: readonly string[]): string | null {
+  return rabbitCharacterBlocks(instructions).findLast((block) => hashes.includes(blockHash(block))) ?? null;
+}
+
+/**
+ * The record to start from for a rabbit that has none. Only a hatch writes a block without recording it, and it saves
+ * the character it compiled, so the one block that is exactly the saved character (under any name: the rabbit may have
+ * been renamed) is the system's. Nothing else is.
+ */
+function hashesBeforeRecord(saved: RabbitProfile, instructions: string, hatched: boolean): string[] {
+  const block = hatched ? rabbitCharacterBlocks(instructions).findLast((candidate) => isRabbitCharacterBlock(candidate, characterOf(saved))) : undefined;
+  return block ? [blockHash(block)] : [];
+}
+
+/**
+ * The agent's instructions with this profile's character block in them. What the owner wrote on the agent stays as
+ * it is: only `written`, the block the system wrote before, is replaced; with none, the block is added. Refuses,
+ * instead of cutting the owner's text, when the result is over the agent instructions limit.
+ */
+function instructionsWithCharacter(profile: RabbitProfile, current: string, written: string | null): { instructions: string; block: string } {
+  const block = compileRabbitInstructions(characterOf(profile));
+  const instructions = mergeRabbitInstructions(current, block, written);
   if (!ChatAgentInputFieldsSchema.shape.instructions.safeParse(instructions).success) throw new RabbitError("invalid_request");
-  return instructions;
+  return { instructions, block };
 }
 
 export class RabbitConflictError extends RabbitError {
@@ -56,6 +89,11 @@ function memoryItem(row: RabbitMemoryRow): RabbitMemoryItem {
 /** R.2 profile: detail reads, optimistic revision-checked edits, pause, retire and memories. */
 export class RabbitProfileService {
   private readonly now: () => Date;
+  /** Syncs running now, one per rabbit; an entry is removed when its sync ends, so the map never outgrows the work in flight. */
+  private readonly syncing = new Map<string, Promise<RabbitError | null>>();
+  private retrying: Promise<void> | undefined;
+  private retryNotBefore = 0;
+  private closed = false;
 
   constructor(private readonly options: {
     rabbits: RabbitService;
@@ -91,10 +129,10 @@ export class RabbitProfileService {
     return this.profile(ownerId, rabbitId);
   }
 
-  private async write(ownerId: string, rabbitId: string, baseRevision: number, fields: RabbitProfileFields): Promise<RabbitProfile> {
+  private async write(ownerId: string, rabbitId: string, baseRevision: number, fields: RabbitProfileFields, character?: RabbitCharacterEdit): Promise<RabbitProfile> {
     // Reconcile first, so the row exists for a rabbit created since the last gallery read.
     await this.options.rabbits.reconcile(ownerId);
-    const outcome = await this.options.repository.patch(ownerId, rabbitId, baseRevision, fields, this.now().toISOString());
+    const outcome = await this.options.repository.patch(ownerId, rabbitId, baseRevision, fields, this.now().toISOString(), character);
     return this.settle(ownerId, rabbitId, outcome);
   }
 
@@ -105,9 +143,12 @@ export class RabbitProfileService {
       throw new RabbitError("invalid_request");
     }
     const character = rabbitId !== MATRIX_RABBIT_ID && CHARACTER_FIELDS.some((field) => field in fields);
-    if (character) await this.assertCharacterFits(ownerId, rabbitId, baseRevision, fields);
-    const profile = await this.write(ownerId, rabbitId, baseRevision, fields);
-    if (character) await this.syncInstructions(ownerId, profile);
+    if (!character) return this.write(ownerId, rabbitId, baseRevision, fields);
+    const edit = await this.prepareCharacterEdit(ownerId, rabbitId, baseRevision, fields);
+    // The pending mark is saved with the profile; from here a failure leaves a sync the next reconcile retries.
+    const profile = await this.write(ownerId, rabbitId, baseRevision, fields, edit);
+    const failure = await this.syncInstructions(ownerId, rabbitId);
+    if (failure) throw failure;
     return profile;
   }
 
@@ -115,14 +156,20 @@ export class RabbitProfileService {
    * Checked before the edit is saved, so an edit whose character block cannot fit beside the owner's instructions is
    * refused whole instead of saving a profile the agent never receives. A stale base revision or a retired agent is
    * left to the write and the sync, which answer those.
+   *
+   * Also decides, for a rabbit with no record yet, which block the system wrote before this edit. That needs the
+   * character as saved before the edit, so it is settled here and stored by the same statement that saves the edit.
    */
-  private async assertCharacterFits(ownerId: string, rabbitId: string, baseRevision: number, fields: RabbitProfileFields): Promise<void> {
+  private async prepareCharacterEdit(ownerId: string, rabbitId: string, baseRevision: number, fields: RabbitProfileFields): Promise<RabbitCharacterEdit> {
     // Reconcile first, so the row exists for a rabbit created since the last gallery read.
     await this.options.rabbits.reconcile(ownerId);
     const current = await this.profile(ownerId, rabbitId);
-    if (current.revision !== baseRevision) return;
+    if (current.revision !== baseRevision) return { blockHashes: null };
     const agent = await this.options.agents.get({ type: "personal", ownerId }, rabbitId);
-    if (!agent || agent.archived) return;
+    if (!agent || agent.archived) return { blockHashes: null };
+    const sync = await this.options.repository.instructionSync(ownerId, rabbitId);
+    if (!sync) return { blockHashes: null };
+    const hashes = sync.blockHashes ?? hashesBeforeRecord(current, agent.instructions, sync.hatched);
     instructionsWithCharacter({
       ...current,
       career: fields.career ?? current.career,
@@ -130,36 +177,92 @@ export class RabbitProfileService {
       aspirations: fields.aspirations ?? current.aspirations,
       traitChips: fields.traitChips ?? current.traitChips,
       sliders: fields.sliders ?? current.sliders,
-    }, agent.instructions);
+    }, agent.instructions, writtenBlock(agent.instructions, hashes));
+    return { blockHashes: sync.blockHashes === null ? hashes : null };
   }
 
   /**
-   * Character edits reach the runs. Each attempt compiles from the newest saved profile and writes it into the
-   * instructions read with the agent revision the write is checked against; if the profile moved on meanwhile, it
-   * compiles again, so an older save can never leave older instructions behind and an owner edit is never overwritten.
+   * Brings the agent's instructions in step with the saved character. Never rejects: answers the failure, logged here
+   * once, or null. One sync per rabbit runs at a time in this process, so an edit and a retry do not undo each other's
+   * agent writes; across processes the revision checks and the recorded hashes keep it correct.
    */
-  private async syncInstructions(ownerId: string, profile: RabbitProfile): Promise<void> {
+  private async syncInstructions(ownerId: string, rabbitId: string): Promise<RabbitError | null> {
+    const key = `${ownerId}\n${rabbitId}`;
+    for (let running = this.syncing.get(key); running; running = this.syncing.get(key)) await running;
+    const run = this.writeInstructions(ownerId, rabbitId).then(() => null, (error: unknown) => {
+      console.warn("[rabbits] instructions sync failed", error instanceof RabbitError ? error.code : error instanceof Error ? error.name : "UnknownError");
+      return error instanceof RabbitError ? error : new RabbitError("unavailable");
+    }).finally(() => { this.syncing.delete(key); });
+    this.syncing.set(key, run);
+    return run;
+  }
+
+  /**
+   * Each attempt compiles from the newest saved profile and writes it into the instructions read with the agent
+   * revision the write is checked against, so an owner edit of the agent is never overwritten. The pending mark is
+   * cleared only for the revision that was compiled; a newer character edit keeps it and is compiled next, so an
+   * older save can never leave older instructions behind.
+   */
+  private async writeInstructions(ownerId: string, rabbitId: string): Promise<void> {
     const owner = { type: "personal" as const, ownerId };
-    let latest = profile;
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      const agent = await this.options.agents.get(owner, latest.rabbitId);
+    for (let attempt = 0; attempt < SYNC_ATTEMPTS; attempt += 1) {
+      // The agent is read before the record: a block the system wrote was recorded before it reached the agent.
+      const agent = await this.options.agents.get(owner, rabbitId);
       if (!agent || agent.archived) throw new RabbitError("not_found");
+      const sync = await this.options.repository.instructionSync(ownerId, rabbitId);
+      if (!sync) throw new RabbitError("not_found");
+      // Another sync already wrote this edit or a newer one.
+      if (sync.pendingRevision === null) return;
+      const profile = await this.profile(ownerId, rabbitId);
+      const written = writtenBlock(agent.instructions, sync.blockHashes ?? []);
       // Outside the retry: an agent whose own instructions grew since the check is refused, not retried.
-      const instructions = instructionsWithCharacter(latest, agent.instructions);
-      try {
-        await this.options.agents.setInstructions(owner, latest.rabbitId, agent.revision, instructions);
-      } catch (error: unknown) {
-        // A concurrent agent write: try again from the newest profile; the saved profile always stays.
-        console.warn("[rabbits] instructions write retried", error instanceof Error ? error.name : "UnknownError");
-        latest = await this.profile(ownerId, latest.rabbitId);
-        continue;
+      const { instructions, block } = instructionsWithCharacter(profile, agent.instructions, written);
+      const replaced = written === null || written === block ? null : blockHash(written);
+      // Recorded before the agent write, so a crash right after the write still knows the new block as the system's.
+      await this.options.repository.recordBlockHashes(ownerId, rabbitId, replaced ? [replaced, blockHash(block)] : [blockHash(block)]);
+      // Unchanged when the write landed before a crash: only the record is behind.
+      if (instructions !== agent.instructions) {
+        try {
+          await this.options.agents.setInstructions(owner, rabbitId, agent.revision, instructions);
+        } catch (error: unknown) {
+          // A concurrent agent write, or a failed one: try again from the newest agent and profile; the saved profile always stays.
+          console.warn("[rabbits] instructions write retried", error instanceof Error ? error.name : "UnknownError");
+          continue;
+        }
       }
-      const now = await this.profile(ownerId, latest.rabbitId);
-      if (now.revision === latest.revision) return;
-      latest = now;
+      if (!(await this.options.repository.settleInstructions(ownerId, rabbitId, { replaced, revision: profile.revision }))) return;
     }
-    console.warn("[rabbits] instructions sync did not settle");
     throw new RabbitError("unavailable");
+  }
+
+  /**
+   * Retries the syncs a crash or a failed agent write left pending: for one owner after a reconcile, for every owner
+   * at startup. Background work: the promise never rejects and callers do not wait on it. One pass runs at a time
+   * over a bounded number of rabbits; a rabbit that fails again stays pending, and the next pass waits out a pause.
+   */
+  retryPendingInstructions(ownerId?: string): Promise<void> {
+    if (this.closed || this.now().getTime() < this.retryNotBefore) return Promise.resolve();
+    this.retrying ??= this.retryPending(ownerId).catch((error: unknown) => {
+      console.warn("[rabbits] pending instructions retry failed", error instanceof Error ? error.name : "UnknownError");
+    }).finally(() => { this.retrying = undefined; });
+    return this.retrying;
+  }
+
+  private async retryPending(ownerId?: string): Promise<void> {
+    const pending = await this.options.repository.pendingInstructionSyncs(ownerId ?? null, MAX_PENDING_SYNCS_PER_PASS);
+    let failed = false;
+    for (const row of pending) {
+      if (this.closed) return;
+      if (await this.syncInstructions(row.ownerId, row.rabbitId)) failed = true;
+    }
+    // A rabbit that cannot sync yet (a failing disk, instructions with no room) is not retried on every read.
+    if (failed) this.retryNotBefore = this.now().getTime() + RETRY_BACKOFF_MS;
+  }
+
+  /** Shutdown: starts no new background retry and waits for the one running, before the database goes away. */
+  async close(): Promise<void> {
+    this.closed = true;
+    await this.retrying;
   }
 
   /** FR-16 human-only: the route rejects every token before this runs. */

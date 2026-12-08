@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { sql } from "kysely";
 import {
   DEFAULT_RABBIT_SLIDERS, RABBIT_DEFAULT_BUDGET_MICRO_USD, MATRIX_RABBIT_ID, compileRabbitInstructions, lookFromSeed,
@@ -90,6 +91,8 @@ export class RabbitHatchService {
           home_computer_id = ${payload.homeComputerId ?? null}, voice_id = ${payload.voiceId ?? null},
           skill_areas = ${payload.skillAreas ?? []}::text[],
           template_ref = ${JSON.stringify({ draftId, source: draft.source })}::jsonb,
+          -- The hatched instructions are exactly this character block: record it as the system's own (P0 identity).
+          character_block_hashes = ARRAY[${createHash("sha256").update(instructions).digest("hex")}]::text[],
           revision = revision + 1, updated_at = ${(this.options.now?.() ?? new Date()).toISOString()}
         WHERE owner_id = ${ownerId} AND rabbit_id = ${created.agentId} AND archived_at IS NULL`.execute(trx);
       return true;

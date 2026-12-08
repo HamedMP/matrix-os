@@ -12,8 +12,8 @@ export interface RabbitInstructionInput {
 }
 
 /**
- * The generated character is one block inside the agent's instructions. Each marker is a whole line, so the rest of
- * the instructions (what the owner wrote on the agent) is never touched when the character is edited.
+ * The generated character is one block inside the agent's instructions. Each marker is a whole line. The markers only
+ * delimit a block; which block the system wrote is decided by the caller's record of it, never by the markers.
  */
 export const RABBIT_CHARACTER_BEGIN = "<matrix-rabbit-character>";
 export const RABBIT_CHARACTER_END = "</matrix-rabbit-character>";
@@ -68,26 +68,54 @@ export function compileRabbitInstructions(input: RabbitInstructionInput): string
 }
 
 /**
- * Puts a compiled character block into an agent's instructions. An existing block is replaced in place; when there
- * is none, the block goes after the instructions. Text outside the block is returned exactly as it was.
- *
- * A block is a begin line followed by an end line with no marker line between them, which is the only shape
- * `compileRabbitInstructions` produces. A marker line the owner typed without its pair therefore never selects
- * their text for replacement.
+ * True when `block` is what `compileRabbitInstructions` gives for this character under some name. A hatch writes the
+ * block before anything records it, and the rabbit may be renamed afterwards; this is how that block is recognised.
  */
-export function mergeRabbitInstructions(existing: string, block: string): string {
-  if (!existing.trim()) return block;
-  const lines = existing.split("\n");
+export function isRabbitCharacterBlock(block: string, character: Omit<RabbitInstructionInput, "name">): boolean {
+  const opening = block.split("\n")[1] ?? "";
+  const start = "You are ";
+  const tail = `, a Matrix rabbit (${fenced(character.career)}).`;
+  if (!opening.startsWith(start) || !opening.endsWith(tail)) return false;
+  return compileRabbitInstructions({ ...character, name: opening.slice(start.length, opening.length - tail.length) }) === block;
+}
+
+interface PairedBlock { begin: number; end: number; text: string }
+
+/**
+ * A paired block is a begin line followed by an end line with no marker line between them, which is the only shape
+ * `compileRabbitInstructions` produces. The owner can type that shape too, so a pair alone never proves who wrote it.
+ */
+function pairedBlocks(lines: readonly string[]): PairedBlock[] {
+  const found: PairedBlock[] = [];
   let begin = -1;
-  let found: { begin: number; end: number } | undefined;
   for (const [index, line] of lines.entries()) {
     const marker = line.trim();
     if (marker === RABBIT_CHARACTER_BEGIN) begin = index;
     else if (marker === RABBIT_CHARACTER_END && begin >= 0) {
-      found = { begin, end: index };
+      // Compared without the carriage returns an editor may have added.
+      found.push({ begin, end: index, text: lines.slice(begin, index + 1).map((entry) => entry.replace(/\r$/, "")).join("\n") });
       begin = -1;
     }
   }
+  return found;
+}
+
+/** Every paired block in an agent's instructions, in order, with plain line ends. */
+export function rabbitCharacterBlocks(instructions: string): string[] {
+  return pairedBlocks(instructions.split("\n")).map((block) => block.text);
+}
+
+/**
+ * Puts a compiled character block into an agent's instructions. `written` is the block the system put there before
+ * (one of `rabbitCharacterBlocks`), or null when it put none: only that block is replaced, in place. Any other block,
+ * paired or not, is the owner's text; then the new block goes after the instructions. Text outside the replaced block
+ * is returned exactly as it was.
+ */
+export function mergeRabbitInstructions(existing: string, block: string, written: string | null): string {
+  if (!existing.trim()) return block;
+  const lines = existing.split("\n");
+  // The last match: a copy of the block the owner pasted above it stays theirs.
+  const found = written === null ? undefined : pairedBlocks(lines).filter((candidate) => candidate.text === written).at(-1);
   if (!found) return `${existing}\n\n${block}`;
   return [...lines.slice(0, found.begin), block, ...lines.slice(found.end + 1)].join("\n");
 }
