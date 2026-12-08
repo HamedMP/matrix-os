@@ -1,6 +1,6 @@
 import type { z } from "zod/v4";
 import {
-  RabbitConnectionStatusSchema, RabbitLinkStartSchema, SlackChannelPageSchema, SlackSpendPageSchema, type RabbitChannel, type SlackSpendPage, SlackRouteSettingsSchema, SlackWorkspaceListSchema,
+  RabbitConnectionStatusSchema, RabbitLinkStartSchema, RabbitPreferencesSchema, SlackChannelPageSchema, SlackSpendPageSchema, type RabbitChannel, type RabbitPreferences, type SlackSpendPage, SlackRouteSettingsSchema, SlackWorkspaceListSchema,
   type RabbitConnectionStatus, type RabbitLinkStart, type SlackRouteSettings, type SlackRouteSettingsUpdate, type SlackWorkspaceSummary,
 } from "@matrix-os/contracts";
 
@@ -56,6 +56,10 @@ export interface MessagingClient {
     /** Telegram (R-T2): the owner confirms the account that pressed Start. */
     confirm(channel: "telegram", linkId: string): Promise<void>;
     unlink(channel: RabbitChannel): Promise<void>;
+    preferences: {
+      get(): Promise<RabbitPreferences>;
+      update(input: Omit<RabbitPreferences, "revision"> & { baseRevision: number }): Promise<{ status: "ok"; preferences: RabbitPreferences } | { status: "conflict" }>;
+    };
   };
 }
 
@@ -76,6 +80,16 @@ export function createMessagingClient(transport: MessagingTransport): MessagingC
         await transport.post(`/api/messaging/rabbit/${channel}/link/${linkId}/confirm`, {});
       },
       async unlink(channel) { await transport.delete(`/api/messaging/rabbit/${channel}/connection`); },
+      preferences: {
+        async get() { return RabbitPreferencesSchema.parse(await transport.get("/api/messaging/rabbit/preferences")); },
+        async update(input) {
+          try { return { status: "ok", preferences: RabbitPreferencesSchema.parse(await transport.put("/api/messaging/rabbit/preferences", input)) }; }
+          catch (error: unknown) {
+            if (error instanceof MessagingRequestError && error.status === 409) return { status: "conflict" };
+            throw error;
+          }
+        },
+      },
     },
     slack: {
       async workspaces() { return SlackWorkspaceListSchema.parse(await transport.get("/api/slack/workspaces")).workspaces; },

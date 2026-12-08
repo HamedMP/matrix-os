@@ -227,4 +227,23 @@ export async function migrateMessagingV2(db: PlatformMigrationExecutor): Promise
     PRIMARY KEY (app_id, team_id, event_id)
   )`.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS idx_slack_spend_events_sweep ON slack_spend_events(state, created_at)`.execute(db);
+  // C4 (R-W6): pings the rabbit sends first. Encrypted text; (owner, dedupe_key) unique for 7 days.
+  await sql`CREATE TABLE IF NOT EXISTS messaging_rabbit_outbox (
+    id TEXT PRIMARY KEY,
+    owner TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('reminder', 'done', 'needs_you')),
+    payload_cipher TEXT NOT NULL,
+    dedupe_key TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('pending', 'sending', 'sent', 'dropped', 'unknown')),
+    channel TEXT CHECK (channel IN ('whatsapp', 'telegram')),
+    reason TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    available_at TIMESTAMPTZ NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL,
+    sent_at TIMESTAMPTZ,
+    UNIQUE (owner, dedupe_key)
+  )`.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS idx_messaging_outbox_due ON messaging_rabbit_outbox(state, available_at)`.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS idx_messaging_outbox_owner_sent ON messaging_rabbit_outbox(owner, sent_at)`.execute(db);
 }

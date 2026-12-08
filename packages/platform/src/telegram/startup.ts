@@ -26,7 +26,7 @@ export function createConfiguredTelegramRuntime(deps: {
   const secret = deps.env.PLATFORM_JWT_SECRET ?? '';
   if (!config || secret.length < 32) {
     return { routes: new Hono().route('/', createTelegramLinkRoutes({ resolveOwner: deps.resolveOwner, gate: deps.gate, publicOrigin: deps.publicOrigin })),
-      start: () => undefined, shutdown: async () => undefined, eraseOwner: async () => undefined };
+      start: () => undefined, shutdown: async () => undefined, eraseOwner: async () => undefined, sendToOwner: async () => false };
   }
   const repository = createTelegramRepository(deps.db, payloadKey(deps.env, secret));
   const agent = createWhatsAppAgentClient(createPrimaryAgentTargetResolver({ db: deps.db, env: deps.env, secret, publicUrl: deps.publicOrigin }), fetch, 'telegram');
@@ -35,5 +35,13 @@ export function createConfiguredTelegramRuntime(deps: {
   const routes = new Hono().route('/', service.webhook())
     .route('/', createTelegramLinkRoutes({ resolveOwner: deps.resolveOwner, gate: deps.gate, publicOrigin: deps.publicOrigin,
       telegram: { repository, botUsername: config.botUsername } }));
-  return { routes, start: service.start, shutdown: service.shutdown, eraseOwner: repository.eraseOwner };
+  const api = createTelegramBotApi(config.botToken);
+  /** C4: a ping to the owner's linked Telegram account; false when none is linked. Throws TelegramSendError. */
+  const sendToOwner = async (owner: string, text: string): Promise<boolean> => {
+    const connection = await repository.getConnection(owner);
+    if (!connection) return false;
+    await api.sendMessage(connection.telegramUserId, text);
+    return true;
+  };
+  return { routes, start: service.start, shutdown: service.shutdown, eraseOwner: repository.eraseOwner, sendToOwner };
 }

@@ -112,27 +112,7 @@ export function SlackWorkspacePanel({ client }: { client: MessagingClient }) {
     void save(next, conflict?.revision ?? base.revision);
   };
 
-  if (load.state === "unavailable") return null;
-  if (load.state === "loading") {
-    return showSkeleton ? <section aria-label="Slack" aria-busy="true" style={{ ...group, height: 120 }} /> : null;
-  }
-  if (load.state === "error") {
-    return (
-      <section aria-label="Slack" style={{ ...group, padding: 16 }}>
-        <p style={{ margin: 0, fontSize: 13 }} role="alert">Slack settings are unavailable right now.</p>
-        <button type="button" onClick={() => void refresh()} style={{ marginTop: 8 }}>Try again</button>
-      </section>
-    );
-  }
-  if (load.state === "empty") {
-    return (
-      <section aria-label="Slack" style={{ ...group, padding: 16 }}>
-        <p style={{ margin: 0, fontSize: 13, fontWeight: 500 }}>Slack</p>
-        <p style={muted}>Slack isn't installed for your organization yet. An org admin can install it to let people @mention Matrix.</p>
-      </section>
-    );
-  }
-
+  if (load.state !== "ready") return <PanelStatus state={load.state} showSkeleton={showSkeleton} onRetry={() => void refresh()} />;
   const { workspace, settings } = load;
   const readOnly = !settings.canEdit;
   return (
@@ -204,5 +184,25 @@ function WorkspaceGroups({ workspace, settings, readOnly, change }: { workspace:
           })}
         </div>
     </>
+  );
+}
+
+/** Unavailable (hidden), loading (skeleton after 150 ms), error and empty are designed states. */
+function PanelStatus({ state, showSkeleton, onRetry }: { state: "loading" | "unavailable" | "error" | "empty"; showSkeleton: boolean; onRetry: () => void }) {
+  if (state === "unavailable") return null;
+  if (state === "loading") return showSkeleton ? <section aria-label="Slack" aria-busy="true" style={{ ...group, height: 120 }} /> : null;
+  if (state === "error") {
+    return (
+      <section aria-label="Slack" style={{ ...group, padding: 16 }}>
+        <p style={{ margin: 0, fontSize: 13 }} role="alert">Slack settings are unavailable right now.</p>
+        <button type="button" onClick={onRetry} style={{ marginTop: 8 }}>Try again</button>
+      </section>
+    );
+  }
+  return (
+    <section aria-label="Slack" style={{ ...group, padding: 16 }}>
+      <p style={{ margin: 0, fontSize: 13, fontWeight: 500 }}>Slack</p>
+      <p style={muted}>Slack isn't installed for your organization yet. An org admin can install it to let people @mention Matrix.</p>
+    </section>
   );
 }
