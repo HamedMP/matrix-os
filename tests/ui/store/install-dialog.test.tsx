@@ -1,0 +1,134 @@
+// @vitest-environment jsdom
+import React from "react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { Hono } from "hono";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import type { GalleryAppListing } from "../../../packages/contracts/src/app-gallery.js";
+import type { StoreConnectFailure } from "../../../packages/contracts/src/store/index.js";
+import type { AppGalleryService } from "../../../packages/gateway/src/app-gallery/service.js";
+import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
+import { registerStoreRoutes } from "../../../packages/gateway/src/store/routes.js";
+import { StoreView } from "../../../packages/ui/src/store/StoreView.js";
+import { storeRequestErrorFromBody, type StorePort } from "../../../packages/ui/src/store/store-port.js";
+
+beforeAll(() => {
+  // jsdom has no modal dialogs; the shared Dialog drives the native element.
+  HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); };
+  HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) { this.removeAttribute("open"); };
+});
+afterEach(cleanup);
+
+const base = { collection: "personal" as const, category: "Finance", description: "A ledger for receipts", tagline: "Your spending", accent: "forest" as const, view: "finance" as const, entity: "Expense", fields: [{ key: "amount", label: "Amount", kind: "money" as const }], importGoal: "Extract receipts", highlights: ["Currency totals"] };
+const apps = [
+  { ...base, id: "folio", name: "Folio", icon: "folio", services: [{ id: "gmail", name: "Gmail", actions: ["list_messages"] }, { id: "slack", name: "Slack", actions: ["post_message"], optional: true }] },
+  { ...base, id: "notes", name: "Notes", icon: "notes", services: [] },
+];
+
+function setup(options: { connectResult?: "connected" | StoreConnectFailure; failInstall?: boolean } = {}) {
+  const installed = new Set<string>();
+  const connections: { service: string; status: string }[] = [];
+  const gallery: AppGalleryService = {
+    async list(): Promise<GalleryAppListing[]> { return apps.map(a => ({ ...a, installed: installed.has(a.id), ...(installed.has(a.id) ? { launchPath: `apps/${a.id}`, installedName: a.name } : {}) })); },
+    async install(id) {
+      if (options.failInstall) throw new Error("disk full at /home/matrix");
+      installed.add(id);
+      return { status: "installed", slug: id, name: id, path: `apps/${id}` };
+    },
+  };
+  const app = new Hono();
+  app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
+  registerStoreRoutes(app, { homePath: "/x", ownerIds: ["owner"], env: { MATRIX_FLAGS: "all" } as NodeJS.ProcessEnv, platform: null, gallery, computer: () => ({ name: "Maya's Matrix", version: "2026.12.1" }) });
+  const call = async (path: string, init?: RequestInit) => {
+    const res = await app.request(path, init);
+    const body = await res.json();
+    if (!res.ok) throw storeRequestErrorFromBody(res.status, body);
+    return body;
+  };
+  const post = (path: string, body: unknown) => call(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const opened: string[] = [];
+  const port: StorePort = {
+    flags: () => call("/api/store/flags"),
+    home: () => call("/api/store/catalog/home"),
+    catalog: q => call(`/api/store/catalog?${new URLSearchParams(q as Record<string, string>)}`),
+    listing: id => call(`/api/store/listings/${encodeURIComponent(id)}`),
+    search: q => call(`/api/store/search?${new URLSearchParams({ ...q, worksWith: q.worksWith?.join(",") ?? "" } as Record<string, string>)}`.replace(/&worksWith=(?=&|$)/, "")),
+    buildWithMatrix: () => undefined,
+    connections: async () => connections,
+    iconUrl: () => "",
+    openApp: path => { opened.push(path); },
+    installPlan: listingId => post("/api/store/installs/plan", { listingId }),
+    installStart: body => post("/api/store/installs", body),
+    installJob: id => call(`/api/store/installs/${id}`),
+    connect: async service => {
+      const result = options.connectResult ?? "connected";
+      if (result === "connected") connections.push({ service, status: "active" });
+      return result;
+    },
+  };
+  return { port, opened, installed };
+}
+
+async function openGet(name: string) {
+  fireEvent.click((await screen.findAllByRole("button", { name: `Get ${name}` }))[0]!);
+  return screen.findByRole("dialog", { name: `Install ${name}` });
+}
+
+describe("Store install dialog (79.5-79.8)", () => {
+  it("installs with one inline connection: Integrations → Permissions → Install → Open", async () => {
+    const { port, opened, installed } = setup();
+    render(<StoreView port={port} />);
+    const dialog = await openGet("Folio");
+    await within(dialog).findByText(/It works with 2 integrations\. 0 are already connected\./);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Connect Gmail" }));
+    await within(dialog).findByLabelText("Gmail, connected");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
+    expect(within(dialog).getByRole("heading", { name: "Allow Folio to…" })).toBeTruthy();
+    expect(within(dialog).getByText("List messages")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Allow and install" }));
+    await within(dialog).findByRole("heading", { name: /Folio is installed · On Maya's Matrix · version 1\.0\.0/ }, { timeout: 4000 });
+    expect(installed.has("folio")).toBe(true);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Open Folio" }));
+    expect(opened).toEqual(["apps/folio"]);
+  });
+
+  it("skipping a required integration still installs, in limited mode (R-IN-4)", async () => {
+    const { port } = setup();
+    render(<StoreView port={port} />);
+    const dialog = await openGet("Folio");
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Install without Gmail and Slack" }));
+    expect(within(dialog).getByText(/Gmail isn't connected/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Allow and install" }));
+    await within(dialog).findByText("Limited until you connect Gmail.", {}, { timeout: 4000 });
+  });
+
+  it("an app with no integrations skips step 1 and says it uses only its own tables", async () => {
+    const { port } = setup();
+    render(<StoreView port={port} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Money" }));
+    const dialog = await openGet("Notes");
+    await within(dialog).findByText("This app uses only its own tables.");
+    expect(within(dialog).queryByText(/It works with/)).toBeNull();
+    expect(within(dialog).getAllByRole("listitem").map(li => li.textContent)).toEqual(["1Permissions", "2Install"]);
+  });
+
+  it("a failed sign-in shows only the allowlisted reason and offers Try again (79.29)", async () => {
+    const { port } = setup({ connectResult: "admin_approval" });
+    render(<StoreView port={port} />);
+    const dialog = await openGet("Folio");
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Connect Gmail" }));
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert.textContent).toBe("Gmail didn't connect. Your workspace needs an admin to approve Matrix.");
+    expect(within(dialog).getByRole("button", { name: "Try again" })).toBeTruthy();
+  });
+
+  it("a failed install says nothing was changed and never shows the server's error text (79.28)", async () => {
+    const { port } = setup({ failInstall: true });
+    render(<StoreView port={port} />);
+    const dialog = await openGet("Folio");
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Install without Gmail and Slack" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Allow and install" }));
+    await within(dialog).findByRole("heading", { name: "Folio didn't install · Nothing was changed on Maya's Matrix" }, { timeout: 4000 });
+    expect(dialog.textContent).not.toContain("disk full");
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Try again" })).toBeTruthy());
+  });
+});

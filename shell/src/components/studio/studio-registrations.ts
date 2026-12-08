@@ -8,6 +8,7 @@ import { registerStudioBuiltins, studioHost } from "@matrix-os/ui/studio";
 import { registerAgentsStudio } from "@/components/agents/studio-registrations";
 import { registerRabbitsWebStudio } from "@/components/rabbits/rabbits-registrations"; // WS-6
 import { registerBrainStudio } from "@/components/brain/brain-registrations";
+import { registerStoreStudio } from "@/components/store/store-studio-registrations";
 
 const host = studioHost.host;
 registerStudioBuiltins();
@@ -18,3 +19,4 @@ registerAgentsStudio(host);
 registerRabbitsWebStudio(host); // WS-6
 void host;
 registerBrainStudio(host);
+registerStoreStudio(host);

@@ -9,6 +9,7 @@ import { registerAgentsStudio } from "./agents/studio-registrations";
 import { bindDesktopStudioHost } from "./studio/desktop-studio-host";
 import { registerRabbitsDesktopStudio } from "./rabbits/rabbits-registrations"; // WS-6
 import { registerBrainStudio } from "./brain/brain-registrations";
+import { registerStoreStudio } from "./store/store-studio-registrations";
 
 const host = studioHost.host;
 registerStudioBuiltins();
@@ -20,3 +21,4 @@ registerAgentsStudio(host);
 registerRabbitsDesktopStudio(host); // WS-6
 void host;
 registerBrainStudio(host);
+registerStoreStudio(host);

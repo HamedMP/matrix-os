@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { StoreConnection } from "@matrix-os/contracts/store";
 import { StoreRequestError } from "./store-port.js";
 
@@ -26,7 +26,8 @@ export function useStoreLoad<T>(key: string, load: (signal: AbortSignal) => Prom
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
-    setState({ key, attempt, value: { status: "loading" } });
+    // A retry of the same key keeps showing the last good value until the new one lands.
+    setState(previous => ({ key, attempt, value: previous.key === key && previous.value.status === "ready" ? previous.value : { status: "loading" } }));
     load(controller.signal).then(
       value => { if (!controller.signal.aborted) setState({ key, attempt, value: { status: "ready", value } }); },
       (error: unknown) => {
@@ -40,8 +41,10 @@ export function useStoreLoad<T>(key: string, load: (signal: AbortSignal) => Prom
     // `load` is recreated each render by callers; the key identifies the request.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, attempt]);
-  const current: Loadable<T> = state.key === key && state.attempt === attempt ? state.value : { status: "loading" };
-  return [current, () => setAttempt(n => n + 1)];
+  const current: Loadable<T> = state.key !== key ? { status: "loading" }
+    : state.attempt === attempt || state.value.status === "ready" ? state.value : { status: "loading" };
+  const retry = useCallback(() => setAttempt(n => n + 1), []);
+  return [current, retry];
 }
 
 export type StoreInventory = StoreConnection[] | null;

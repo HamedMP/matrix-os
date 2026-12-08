@@ -117,3 +117,50 @@
   .mxs-hero__art { display: none; }
   .mxs-body { padding: 12px 14px 24px; }
 }
+
+/* Install dialog (79.5-79.8, 79.28-79.30) */
+.mxs-dialog { --matrix-card: var(--mxs-surface); display: flex; flex-direction: column; gap: 16px; height: auto; }
+.mxs-dialog__head { display: flex; align-items: center; gap: 12px; }
+.mxs-dialog__head > div { flex: 1; }
+.mxs-dialog__title { font-size: 16px; font-weight: 650; }
+.mxs-dialog__heading { font-size: 14px; font-weight: 600; margin-bottom: 12px !important; }
+.mxs-dialog__actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 16px; }
+.mxs-dialog__foot-note { font-size: 12px; margin-top: 8px !important; }
+.mxs-stepper { list-style: none; display: flex; gap: 16px; margin: 0; padding: 0; font-size: 12px; color: var(--mxs-muted); }
+.mxs-stepper li { display: flex; align-items: center; gap: 6px; }
+.mxs-stepper li[data-state="current"] { color: var(--mxs-text); font-weight: 600; }
+.mxs-stepper__dot { width: 18px; height: 18px; border-radius: 999px; display: grid; place-items: center; font-size: 10px; background: var(--mxs-sunken); }
+.mxs-stepper li[data-state="current"] .mxs-stepper__dot { background: var(--mxs-accent); color: var(--mxs-on-accent); }
+.mxs-stepper li[data-state="done"] .mxs-stepper__dot { background: var(--mxs-success); color: var(--mxs-on-accent); }
+.mxs-install-list { display: flex; flex-direction: column; gap: 8px; }
+.mxs-install-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--mxs-border); border-radius: 10px; }
+.mxs-install-row__error { color: var(--mxs-danger); font-size: 12px; margin-top: 4px !important; }
+.mxs-permission { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border: 1px solid var(--mxs-border); border-radius: 10px; }
+.mxs-banner { padding: 8px 12px; border-radius: 8px; background: color-mix(in srgb, var(--mxs-warning) 12%, var(--mxs-surface)); color: var(--mxs-text); margin: 8px 0 !important; }
+.mxs-progress { height: 6px; border-radius: 999px; background: var(--mxs-sunken); overflow: hidden; margin-bottom: 12px; }
+.mxs-progress span { display: block; height: 100%; background: var(--mxs-accent); transition: width 200ms ease; }
+.mxs-progress-lines { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; color: var(--mxs-muted); }
+.mxs-progress-lines li[data-state="done"] { color: var(--mxs-text); }
+.mxs-progress-lines li[data-state="done"]::before { content: "✓ "; color: var(--mxs-success); }
+.mxs-progress-lines li[data-state="failed"] { color: var(--mxs-danger); }
+@media (prefers-reduced-motion: no-preference) {
+  .mxs-settle { animation: mxs-settle 70ms ease-out 1, mxs-accent 600ms ease-out 70ms 1; }
+}
+@keyframes mxs-settle { from { transform: scale(0.98); } to { transform: scale(1); } }
+@keyframes mxs-accent { 0% { color: var(--mxs-success); } 100% { color: inherit; } }
+
+/* Search (79.2, 79.3, 79.26) */
+.mxs-toolbar { gap: 12px; }
+.mxs-searchbox { flex: 1; max-width: 360px; display: flex; align-items: center; gap: 6px; border: 1px solid var(--mxs-border); border-radius: 8px; padding: 4px 8px; background: var(--mxs-surface); }
+.mxs-searchbox:focus-within { outline: 2px solid var(--mxs-focus); outline-offset: 1px; }
+.mxs-searchbox input { flex: 1; border: 0; background: transparent; color: inherit; font: inherit; outline: none; min-width: 0; }
+.mxs-searchbox kbd { font-size: 11px; color: var(--mxs-faint); border: 1px solid var(--mxs-border); border-radius: 4px; padding: 0 4px; }
+.mxs-toolbar__note { margin-left: auto; }
+.mxs-search { display: flex; flex-direction: column; gap: 12px; }
+.mxs-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.mxs-filter-chip { border: 1px solid var(--mxs-border); border-radius: 8px; padding: 4px 10px; background: var(--mxs-surface); cursor: pointer; font-size: 12px; }
+.mxs-filter-chip[aria-pressed="true"] { background: var(--mxs-text); color: var(--mxs-surface); border-color: var(--mxs-text); }
+.mxs-result .mxs-row__main { align-items: flex-start; }
+.mxs-matched { font-size: 11px; color: var(--mxs-faint); }
+.mxs-empty-state { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 24px 0; }
+.mxs-build-hint { color: var(--mxs-muted); display: flex; align-items: center; gap: 4px; }

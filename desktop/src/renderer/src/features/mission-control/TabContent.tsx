@@ -123,8 +123,6 @@ export function TabPane({
         : null;
     case "settings":
       return <SettingsView automaticCreditRefreshEnabled={visible} active={active && visible} section={settingsSection} onSectionChange={onSettingsSectionChange} />;
-    case "store":
-      return <ElectronStoreHost />;
     case "shared":
       return <DesktopChatCollaboration />;
     case "studio":

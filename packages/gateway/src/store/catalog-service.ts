@@ -1,4 +1,8 @@
 import {
+  matchStoreListing,
+  storeSearchTerms,
+  type StoreSearchPage,
+  type StoreSearchQuery,
   firstPartyListingFromGalleryApp,
   isFirstPartyListingId,
   StoreError,
@@ -22,6 +26,7 @@ export interface StoreCatalogService {
   home(): Promise<StoreHome>;
   list(query: StoreCatalogQuery): Promise<Omit<StoreCatalogPage, "items"> & { items: StoreListingView[] }>;
   listing(id: string): Promise<StoreListingView>;
+  search(query: StoreSearchQuery): Promise<StoreSearchPage>;
 }
 
 interface CommunityResult { page: StoreCatalogPage | null; failed: boolean }
@@ -116,6 +121,45 @@ export function createStoreCatalogService(options: {
         return { items: query.cursor ? [] : items.slice(0, 24), nextCursor: null, asOf: new Date(now()).toISOString(), stale: false };
       }
       return { ...result.page, items: result.page.items.map(l => view(l, byId)) };
+    },
+
+    async search(query) {
+      const mode = query.match ?? "all";
+      const terms = storeSearchTerms(query.q);
+      if (terms.length === 0) throw new StoreError("invalid_request");
+      const local = await firstParty();
+      const byId = new Map(local.map(l => [l.id, l]));
+      const passesFilters = (l: StoreListingView) => (!query.category || l.category === query.category)
+        && (!query.worksWith?.length || query.worksWith.every(id => l.worksWith.some(s => s.id === id)));
+      // Only bundled starters are searched locally; community listings come from the platform search (S-A2 platform).
+      let remote: StoreSearchPage | null = null;
+      let failed = false;
+      if (options.platform?.search) {
+        try { remote = await options.platform.search(query); }
+        catch (error) { if (!(error instanceof StoreError)) throw error; failed = true; }
+      }
+      const seen = new Set<string>();
+      const hits: { listing: StoreListingView; matched: StoreSearchPage["items"][number]["matched"]; score: number }[] = [];
+      if (!query.cursor) {
+        for (const listing of local) {
+          if (!passesFilters(listing)) continue;
+          const match = matchStoreListing(listing, terms, mode);
+          if (match) { hits.push({ listing, ...match }); seen.add(listing.id); }
+        }
+      }
+      for (const item of remote?.items ?? []) {
+        if (seen.has(item.listing.id)) continue;
+        seen.add(item.listing.id);
+        hits.push({ listing: view(item.listing, byId), matched: item.matched, score: 0 });
+      }
+      hits.sort((a, b) => b.score - a.score || b.listing.installCount - a.listing.installCount);
+      return {
+        items: hits.slice(0, 24).map(({ listing, matched }) => ({ listing, matched })),
+        nextCursor: remote?.nextCursor ?? null,
+        asOf: remote?.asOf ?? new Date(now()).toISOString(),
+        stale: failed || (remote?.stale ?? false),
+        match: mode,
+      };
     },
 
     async listing(id) {

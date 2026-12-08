@@ -1,4 +1,9 @@
-import type { StoreCatalogQuery, StoreIcon } from "@matrix-os/contracts/store";
+import type { StoreCatalogQuery, StoreConnectFailure, StoreIcon, StoreInstallStart, StoreSearchQuery } from "@matrix-os/contracts/store";
+import { useCreateAppRequest } from "../../stores/create-app-request";
+import { openChatIndex } from "../mission-control/navigation-roots";
+import { activeConnectionIds, hasNewActiveConnection, startConnectPoll } from "@matrix-os/ui";
+import { invoke } from "../../lib/operator";
+import { useIntegrations } from "../integrations/integrations-store";
 import { isStoreErrorCode } from "@matrix-os/contracts/store";
 import { StoreRequestError, type StorePort } from "@matrix-os/ui/store";
 import { AppError } from "../../../../shared/app-error";
@@ -17,7 +22,7 @@ function toStoreError(error: unknown): never {
   throw error;
 }
 
-function query(params: StoreCatalogQuery): string {
+function query(params: StoreCatalogQuery | Record<string, string | undefined>): string {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) if (typeof value === "string") search.set(key, value);
   const text = search.toString();
@@ -26,15 +31,61 @@ function query(params: StoreCatalogQuery): string {
 
 /** Electron Desktop transport for the Store, bound to one computer's runtime slot. */
 export function createElectronStorePort(api: ApiClient, runtimeSlot: string, platformHost: string, openApp: (path: string, name: string) => void): StorePort {
-  const runtime = api.forRuntime(runtimeSlot);
-  const get = (path: string, signal: AbortSignal) => runtime.get<unknown>(path, { cache: "no-store", signal, timeoutMs: REQUEST_TIMEOUT_MS }).catch(toStoreError);
+  let runtime: ApiClient | null = null;
+  // Bound on first request, so merely rendering the launcher never touches the runtime client.
+  const get = async (path: string, signal: AbortSignal) => {
+    runtime ??= api.forRuntime(runtimeSlot);
+    return runtime.get<unknown>(path, { cache: "no-store", signal, timeoutMs: REQUEST_TIMEOUT_MS }).catch(toStoreError);
+  };
+  const post = async (path: string, body: unknown) => {
+    runtime ??= api.forRuntime(runtimeSlot);
+    return runtime.post<unknown>(path, body, { timeoutMs: REQUEST_TIMEOUT_MS }).catch(toStoreError);
+  };
   return {
+    installPlan: (listingId, signal) => {
+      if (signal.aborted) return Promise.reject(signal.reason);
+      return post("/api/store/installs/plan", { listingId });
+    },
+    installStart: (body: StoreInstallStart) => post("/api/store/installs", body),
+    installJob: (jobId, signal) => get(`/api/store/installs/${encodeURIComponent(jobId)}`, signal),
+    connect: (service, signal) => connectElectron(api, service, signal),
     flags: signal => get("/api/store/flags", signal),
     home: signal => get("/api/store/catalog/home", signal),
     catalog: (params, signal) => get(`/api/store/catalog${query(params)}`, signal),
+    search: (params: StoreSearchQuery, signal) => get(`/api/store/search${query({ ...params, worksWith: params.worksWith?.join(",") })}`, signal),
+    buildWithMatrix: prompt => {
+      // R-BR-9: prefill New app's composer with the gallery build request; the user sends it.
+      useCreateAppRequest.setState({ request: { id: Date.now(), prompt } });
+      openChatIndex();
+    },
     listing: (id, signal) => get(`/api/store/listings/${encodeURIComponent(id)}`, signal),
     connections: signal => get("/api/integrations", signal),
     iconUrl: (icon: StoreIcon) => icon.type === "system" ? appIconUrl(platformHost, icon.slug, runtimeSlot) ?? "" : "",
     openApp,
   };
+}
+
+const CONNECT_WINDOW_MS = 5 * 60_000;
+
+/** R-IN-3 on Electron: the existing integration connect flow in the system browser, then the sync poll. */
+async function connectElectron(api: ApiClient, service: string, signal: AbortSignal): Promise<"connected" | StoreConnectFailure> {
+  const integrations = useIntegrations.getState();
+  const before = activeConnectionIds(integrations.connections, service);
+  const url = await integrations.startConnect(service, api);
+  if (signal.aborted) return "cancelled";
+  if (!url) return "unavailable";
+  try { await invoke("shell:open-external", { url }); }
+  catch (error) {
+    console.warn("[store] sign-in window unavailable", error instanceof Error ? error.name : "UnknownError");
+    return "unavailable";
+  }
+  return await new Promise(resolve => {
+    const deadline = setTimeout(() => { cancel(); resolve("timeout"); }, CONNECT_WINDOW_MS);
+    const cancel = startConnectPoll({
+      tick: async () => { await useIntegrations.getState().syncNow(api); },
+      isDone: () => hasNewActiveConnection(useIntegrations.getState().connections, service, before),
+      onSettled: found => { clearTimeout(deadline); resolve(found ? "connected" : "timeout"); },
+    });
+    signal.addEventListener("abort", () => { clearTimeout(deadline); cancel(); }, { once: true });
+  });
 }

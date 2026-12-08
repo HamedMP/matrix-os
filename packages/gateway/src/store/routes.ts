@@ -1,12 +1,15 @@
 import type { Context, Hono } from "hono";
 import { z } from "zod/v4";
-import { StoreCatalogQuerySchema, StoreError, StoreListingIdSchema, storeErrorStatus } from "@matrix-os/contracts/store";
+import { bodyLimit } from "hono/body-limit";
+import { StoreCatalogQuerySchema, StoreError, StoreInstallPlanRequestSchema, StoreInstallStartSchema, StoreListingIdSchema, StoreSearchQuerySchema, storeErrorStatus } from "@matrix-os/contracts/store";
 import { isRequestPrincipalError, mapRequestPrincipalError, requireRequestPrincipal } from "../request-principal.js";
 import type { AppGalleryService } from "../app-gallery/service.js";
 import { GalleryError } from "../app-gallery/filesystem.js";
 import { createStoreCatalogService, type StoreCatalogService } from "./catalog-service.js";
 import { createStorePlatformClient, type StorePlatformClient } from "./platform-client.js";
-import { isStoreEnabled } from "./feature-gate.js";
+import { isStoreEnabled, isStoreFlagEnabled } from "./feature-gate.js";
+import { createStoreInstallPlans } from "./install-plan.js";
+import { createStoreInstallJobs, type StoreInstallJobs } from "./install-jobs.js";
 
 export interface StoreRouteOptions {
   homePath: string;
@@ -16,9 +19,11 @@ export interface StoreRouteOptions {
   /** null: no platform configured (local dev, self-host without a platform). */
   platform?: StorePlatformClient | null;
   catalog?: StoreCatalogService;
+  /** The target computer's display name and Matrix version (R-DT-1, R-ER-4). */
+  computer?: () => { name: string; version: string };
 }
 
-export interface StoreRuntime { catalog: StoreCatalogService; gallery: AppGalleryService }
+export interface StoreRuntime { catalog: StoreCatalogService; gallery: AppGalleryService; jobs: StoreInstallJobs }
 
 function platformFromEnv(env: NodeJS.ProcessEnv): StorePlatformClient | null {
   const url = env.PLATFORM_INTERNAL_URL;
@@ -90,6 +95,14 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
     } catch (error) { return mapStoreError(c, error); }
   });
 
+  app.get("/api/store/search", async c => {
+    try {
+      const query = StoreSearchQuerySchema.safeParse(c.req.query());
+      if (!query.success) throw new StoreError("invalid_request");
+      return c.json(await catalog.search(query.data));
+    } catch (error) { return mapStoreError(c, error); }
+  });
+
   app.get("/api/store/listings/:id", async c => {
     try {
       const id = StoreListingIdSchema.safeParse(c.req.param("id"));
@@ -98,7 +111,51 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
     } catch (error) { return mapStoreError(c, error); }
   });
 
-  return { catalog, gallery };
+  const plans = createStoreInstallPlans({ computer: options.computer ?? (() => ({ name: env.MATRIX_HANDLE || "This computer", version: "unknown" })) });
+  const jobs = createStoreInstallJobs({ gallery });
+  const smallBody = bodyLimit({ maxSize: 4096, onError: c => c.json({ error: "too_large" }, 413) });
+  const UuidSchema = z.uuid();
+
+  async function readBody(c: Context): Promise<unknown> {
+    try { return await c.req.json(); }
+    catch (error) {
+      if (error instanceof SyntaxError) throw new StoreError("invalid_request");
+      throw error;
+    }
+  }
+  const requireInstallSwitch = () => { if (!isStoreFlagEnabled("matrix_store_install", env)) throw new StoreError("paused"); };
+
+  app.post("/api/store/installs/plan", smallBody, async c => {
+    try {
+      requireInstallSwitch();
+      const body = StoreInstallPlanRequestSchema.safeParse(await readBody(c));
+      if (!body.success) throw new StoreError("invalid_request");
+      const listing = await catalog.listing(body.data.listingId);
+      return c.json(plans.create(listing));
+    } catch (error) { return mapStoreError(c, error); }
+  });
+
+  app.post("/api/store/installs", smallBody, async c => {
+    try {
+      requireInstallSwitch();
+      const body = StoreInstallStartSchema.safeParse(await readBody(c));
+      if (!body.success) throw new StoreError("invalid_request");
+      const stored = plans.take(body.data.planId, body.data.planRevision);
+      return c.json(jobs.start(stored, body.data.skipped), 202);
+    } catch (error) { return mapStoreError(c, error); }
+  });
+
+  app.get("/api/store/installs/:jobId", c => {
+    try {
+      const id = UuidSchema.safeParse(c.req.param("jobId"));
+      if (!id.success) throw new StoreError("invalid_request");
+      const job = jobs.get(id.data);
+      if (!job) throw new StoreError("not_found");
+      return c.json(job);
+    } catch (error) { return mapStoreError(c, error); }
+  });
+
+  return { catalog, gallery, jobs };
 }
 
 export const StoreFlagsResponseSchema = z.strictObject({ enabled: z.boolean() });

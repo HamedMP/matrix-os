@@ -1,0 +1,103 @@
+import { randomUUID } from "node:crypto";
+import { StoreError, type StoreInstallFailureCode, type StoreInstallJob } from "@matrix-os/contracts/store";
+import type { AppGalleryService } from "../app-gallery/service.js";
+import { GalleryError } from "../app-gallery/filesystem.js";
+import type { StoredPlan } from "./install-plan.js";
+
+export const MAX_RUNNING_INSTALLS = 2;
+export const MAX_QUEUED_INSTALLS = 8;
+const MAX_RETAINED_JOBS = 64;
+
+/**
+ * The install job runner: the only writer of job state, every write revision-checked
+ * (`transition` refuses a stale base). A second start for the same listing and version
+ * attaches to the running job (R-IN-10). Runs at most 2 at once with 8 queued.
+ *
+ * swarm-stub: jobs live in a bounded in-memory map until the owner-Postgres
+ * `store_install_jobs` table lands with community installs (S-A5); a gateway restart
+ * forgets finished jobs, and the installed app itself stays the source of truth.
+ */
+export function createStoreInstallJobs(options: { gallery: AppGalleryService; now?: () => number; onChange?: (job: StoreInstallJob) => void }) {
+  const now = options.now ?? Date.now;
+  const jobs = new Map<string, StoreInstallJob>();
+  const queue: { id: string; stored: StoredPlan }[] = [];
+  let running = 0;
+  let closed = false;
+
+  function transition(id: string, baseRevision: number, patch: Partial<StoreInstallJob>): StoreInstallJob {
+    const current = jobs.get(id);
+    if (!current || current.revision !== baseRevision) throw new StoreError("conflict");
+    const next = { ...current, ...patch, revision: current.revision + 1, updatedAt: new Date(now()).toISOString() };
+    jobs.set(id, next);
+    options.onChange?.(next);
+    return next;
+  }
+
+  function evictFinished(): void {
+    if (jobs.size <= MAX_RETAINED_JOBS) return;
+    for (const [id, job] of jobs) {
+      if (jobs.size <= MAX_RETAINED_JOBS) break;
+      if (job.state === "installed" || job.state === "failed") jobs.delete(id);
+    }
+  }
+
+  function failureCode(error: unknown): StoreInstallFailureCode {
+    if (error instanceof GalleryError && error.status === 503 && /busy/i.test(error.message)) return "busy";
+    if (error instanceof StoreError && error.code === "busy") return "busy";
+    return "publish_failed";
+  }
+
+  async function runFirstParty(id: string, stored: StoredPlan): Promise<void> {
+    let job = jobs.get(id)!;
+    job = transition(id, job.revision, { state: "staging", stepsDone: 1 });
+    try {
+      // R-IN-9a: bundled listings keep the existing gallery installer (atomic: staged privately, published last).
+      job = transition(id, job.revision, { state: "tables", stepsDone: 1 });
+      const result = await options.gallery.install(stored.listing.slug);
+      if (closed) return;
+      job = transition(id, jobs.get(id)!.revision, { state: "grants", stepsDone: 3 });
+      job = transition(id, job.revision, { state: "installed", stepsDone: 4, launchPath: result.path });
+    } catch (error) {
+      if (closed) return;
+      console.warn("[store] first-party install failed", error instanceof Error ? error.name : "UnknownError");
+      const current = jobs.get(id)!;
+      transition(id, current.revision, { state: "failed", errorCode: failureCode(error), failedStep: Math.min(current.stepsDone, 3) });
+    }
+  }
+
+  function pump(): void {
+    while (!closed && running < MAX_RUNNING_INSTALLS && queue.length > 0) {
+      const next = queue.shift()!;
+      running += 1;
+      void runFirstParty(next.id, next.stored).finally(() => { running -= 1; pump(); });
+    }
+  }
+
+  return {
+    start(stored: StoredPlan, skipped: readonly string[]): StoreInstallJob {
+      if (closed) throw new StoreError("busy");
+      if (!stored.listing.firstParty) throw new StoreError("unavailable");
+      for (const job of jobs.values()) {
+        if (job.listingId === stored.listing.id && job.version === stored.listing.version && job.state !== "installed" && job.state !== "failed") return job;
+      }
+      if (queue.length >= MAX_QUEUED_INSTALLS) throw new StoreError("busy");
+      const skippedSet = new Set(skipped);
+      const job: StoreInstallJob = {
+        id: randomUUID(), listingId: stored.listing.id, name: stored.listing.name, version: stored.listing.version,
+        firstParty: stored.listing.firstParty, state: "planned", stepsDone: 0, errorCode: null, failedStep: null, launchPath: null,
+        limitedBy: stored.listing.worksWith.filter(s => !s.optional && skippedSet.has(s.id)).map(s => s.id),
+        revision: 1, updatedAt: new Date(now()).toISOString(),
+      };
+      jobs.set(job.id, job);
+      evictFinished();
+      queue.push({ id: job.id, stored });
+      pump();
+      return jobs.get(job.id)!;
+    },
+    get(id: string): StoreInstallJob | undefined { return jobs.get(id); },
+    /** Shutdown: accept nothing new and never write after close. */
+    close(): void { closed = true; queue.length = 0; },
+  };
+}
+
+export type StoreInstallJobs = ReturnType<typeof createStoreInstallJobs>;

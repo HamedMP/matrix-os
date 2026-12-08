@@ -1,5 +1,6 @@
 import { Hono, type Context } from 'hono';
-import { StoreCatalogQuerySchema, StoreError, StoreListingIdSchema, storeErrorStatus } from '@matrix-os/contracts/store';
+import { StoreCatalogQuerySchema, StoreError, StoreListingIdSchema, StoreSearchQuerySchema, storeErrorStatus } from '@matrix-os/contracts/store';
+import { searchPublicCatalog } from './search-repository.js';
 import type { PlatformDB } from '../db.js';
 import { createBoundedRateLimiter, runtimeSelectionSourceKey } from '../request-admission.js';
 import { getPublicListing, listPublicCatalog } from './catalog-repository.js';
@@ -40,6 +41,14 @@ export function createStoreRoutes(options: StoreRoutesOptions): Hono {
       const query = StoreCatalogQuerySchema.safeParse(c.req.query());
       if (!query.success) throw new StoreError('invalid_request');
       return c.json(await listPublicCatalog(options.db!, query.data));
+    } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
+  });
+
+  app.get('/search', async c => {
+    try {
+      const query = StoreSearchQuerySchema.safeParse(c.req.query());
+      if (!query.success) throw new StoreError('invalid_request');
+      return c.json(await searchPublicCatalog(options.db!, query.data));
     } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
   });
 

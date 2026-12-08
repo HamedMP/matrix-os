@@ -10,7 +10,7 @@ import {
 import type { PlatformDB } from '../db.js';
 
 /** Rows the public catalog may ever return: live public listings with a live version. */
-function publicListings(db: PlatformDB) {
+export function publicListingsQuery(db: PlatformDB) {
   return db.executor.selectFrom('store_listings as l')
     .innerJoin('store_publishers as p', 'p.id', 'l.publisher_id')
     .innerJoin('store_listing_versions as v', 'v.id', 'l.live_version_id')
@@ -24,7 +24,7 @@ function publicListings(db: PlatformDB) {
     ]);
 }
 
-type ListingRow = Awaited<ReturnType<ReturnType<typeof publicListings>['executeTakeFirstOrThrow']>>;
+type ListingRow = Awaited<ReturnType<ReturnType<typeof publicListingsQuery>['executeTakeFirstOrThrow']>>;
 
 function json(value: unknown): unknown {
   return typeof value === 'string' ? JSON.parse(value) : value;
@@ -67,7 +67,7 @@ function decodeCursor(value: string, sort: 'top' | 'new'): Cursor {
 
 export async function listPublicCatalog(db: PlatformDB, query: StoreCatalogQuery, now: () => Date = () => new Date()): Promise<StoreCatalogPage> {
   const sort = query.sort ?? 'top';
-  let q = publicListings(db);
+  let q = publicListingsQuery(db);
   if (query.kind) q = q.where('l.kind', '=', query.kind);
   if (query.category) q = q.where('l.category', '=', query.category);
   if (query.cursor) {
@@ -94,6 +94,6 @@ export async function listPublicCatalog(db: PlatformDB, query: StoreCatalogQuery
 }
 
 export async function getPublicListing(db: PlatformDB, id: string): Promise<StoreListing | null> {
-  const row = await publicListings(db).where('l.id', '=', id).executeTakeFirst();
+  const row = await publicListingsQuery(db).where('l.id', '=', id).executeTakeFirst();
   return row ? listingFromRow(row) : null;
 }

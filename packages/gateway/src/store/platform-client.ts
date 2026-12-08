@@ -1,4 +1,4 @@
-import { StoreCatalogPageSchema, StoreError, StoreListingSchema, type StoreCatalogPage, type StoreCatalogQuery, type StoreListing } from "@matrix-os/contracts/store";
+import { StoreCatalogPageSchema, StoreError, StoreListingSchema, StoreSearchPageSchema, type StoreCatalogPage, type StoreCatalogQuery, type StoreListing, type StoreSearchPage, type StoreSearchQuery } from "@matrix-os/contracts/store";
 
 export const STORE_PLATFORM_TIMEOUT_MS = 5_000;
 const MAX_RESPONSE_BYTES = 512 * 1024;
@@ -6,6 +6,7 @@ const MAX_RESPONSE_BYTES = 512 * 1024;
 export interface StorePlatformClient {
   catalog(query: StoreCatalogQuery): Promise<StoreCatalogPage>;
   listing(id: string): Promise<StoreListing | null>;
+  search?(query: StoreSearchQuery): Promise<StoreSearchPage>;
 }
 
 export interface StorePlatformClientOptions {
@@ -60,6 +61,12 @@ export function createStorePlatformClient(options: StorePlatformClientOptions): 
     async catalog(query) {
       const body = await get("/api/store/v2/catalog", { kind: query.kind, category: query.category, sort: query.sort, cursor: query.cursor }, false);
       const parsed = StoreCatalogPageSchema.safeParse(body);
+      if (!parsed.success) throw new StoreError("unavailable", parsed.error);
+      return parsed.data;
+    },
+    async search(query) {
+      const body = await get("/api/store/v2/search", { q: query.q, category: query.category, worksWith: query.worksWith?.join(","), match: query.match, cursor: query.cursor }, false);
+      const parsed = StoreSearchPageSchema.safeParse(body);
       if (!parsed.success) throw new StoreError("unavailable", parsed.error);
       return parsed.data;
     },

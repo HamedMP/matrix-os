@@ -9,6 +9,7 @@ import { withoutApprovals, type AppRemoval } from "../app-os/grant-store.js";
 import { registerAppGalleryRoutes } from "../app-gallery/routes.js";
 import { registerStoreRoutes } from "../store/routes.js";
 import { createAppGalleryService } from "../app-gallery/service.js";
+import { getVersion } from "../system-info.js";
 import { listApps } from "../apps.js";
 import { renameApp, deleteApp } from "../app-ops.js";
 import { buildShellBootstrap } from "../shell-bootstrap.js";
@@ -28,7 +29,7 @@ export function registerAppManagementRoutes(app: Hono, options: { homePath: stri
   const { homePath } = options;
   const removal = options.appRemoval ?? withoutApprovals;
   registerAppGalleryRoutes(app, { homePath });
-  registerStoreRoutes(app, { homePath, gallery: createAppGalleryService({ homePath }) });
+  registerStoreRoutes(app, { homePath, gallery: createAppGalleryService({ homePath }), computer: () => ({ name: process.env.MATRIX_HANDLE || "This computer", version: getVersion() }) });
   const renameAppBodyLimit = bodyLimit({ maxSize: 4096 });
   const deleteAppBodyLimit = bodyLimit({ maxSize: 4096 });
   const appIconBodyLimit = bodyLimit({ maxSize: 4096 });
