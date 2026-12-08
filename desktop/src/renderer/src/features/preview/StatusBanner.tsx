@@ -10,7 +10,7 @@ export function StatusBanner({ children, fullText, platform = currentNavigatorPl
   const kind = desktopPlatform(platform);
   const paddingLeft = kind === "mac" ? MAC_TRAFFIC_LIGHT_INSET_PX : undefined;
   const insetClass = kind === "windows" ? ` ${WINDOWS_CAPTION_INSET_CLASS}` : "";
-  return <div role="status" title={fullText} className={`titlebar-drag shrink-0 truncate border-b px-4 py-2 text-right text-xs${insetClass}`} style={{ paddingLeft, borderColor: "var(--border-default)", background: "var(--bg-overlay)", color: "var(--text-primary)" }}>
+  return <div role="status" data-status-banner="" title={fullText} className={`titlebar-drag shrink-0 truncate border-b px-4 py-2 text-right text-xs${insetClass}`} style={{ paddingLeft, borderColor: "var(--border-default)", background: "var(--bg-overlay)", color: "var(--text-primary)" }}>
     {children}
   </div>;
 }
