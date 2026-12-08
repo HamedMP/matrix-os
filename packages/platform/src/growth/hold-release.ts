@@ -37,8 +37,14 @@ export async function releaseHold(trx: PlatformDB, eligible: RawBuilder<boolean>
 
 /** Retire all holds backed by the removed operator grant under its owner and capacity locks. */
 export async function releaseStaffInviteHolds(trx: PlatformDB, clerkUserId: string, at: Date): Promise<void> {
-  if (!trx.executor.isTransaction) throw new Error('Staff invite removal requires an admission transaction');
-  const eligible = sql<boolean>`clerk_user_id = ${clerkUserId} AND growth_invite_id IS NULL AND released_at IS NULL`;
+  return releaseInviteHolds(trx, clerkUserId, null, at);
+}
+
+/** Release only the generation read from the locked, unconsumed grant. Null identifies a staff grant. */
+export async function releaseInviteHolds(trx: PlatformDB, clerkUserId: string, generation: string | null, at: Date): Promise<void> {
+  if (!trx.executor.isTransaction) throw new Error('Invite removal requires an admission transaction');
+  const matchesGrant = generation === null ? sql`growth_invite_id IS NULL` : sql`growth_invite_id = ${generation}`;
+  const eligible = sql<boolean>`clerk_user_id = ${clerkUserId} AND ${matchesGrant} AND released_at IS NULL`;
   const batchSize = 64;
   let holds;
   do {
