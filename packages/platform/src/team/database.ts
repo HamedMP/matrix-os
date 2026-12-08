@@ -71,6 +71,17 @@ export interface OrganizationSettingsTable {
   revision: Generated<number>;
 }
 
+export interface OrganizationAuditTable {
+  entry_id: Generated<string>;
+  organization_id: string;
+  actor_kind: "person" | "app" | "agent" | "system";
+  actor_id: string;
+  action: string;
+  subject_ref: string;
+  detail: ColumnType<unknown, string, string>;
+  created_at: Generated<Date>;
+}
+
 export type AccessRequestKind = "app_access" | "new_invite";
 export type AccessRequestState = "pending" | "approved" | "denied" | "expired";
 
@@ -100,6 +111,7 @@ export interface ShareLinkDefaultsTable {
 export interface TeamOrgDatabase extends OrganizationPlatformDatabase {
   share_link_defaults: ShareLinkDefaultsTable;
   organization_access_requests: OrganizationAccessRequestsTable;
+  organization_audit: OrganizationAuditTable;
   organization_groups: OrganizationGroupsTable;
   organization_group_members: OrganizationGroupMembersTable;
   organization_invites: OrganizationInvitesTable;
@@ -108,8 +120,8 @@ export interface TeamOrgDatabase extends OrganizationPlatformDatabase {
 }
 
 export const TEAM_ORG_SCHEMA_REVISION = {
-  generation: 3,
-  fingerprint: "ws11-team-org-c1-share-link-defaults-v3",
+  generation: 4,
+  fingerprint: "ws11-team-org-audit-v4",
 } as const;
 
 export async function bootstrapTeamOrgDatabase(db: Kysely<TeamOrgDatabase>): Promise<void> {
@@ -230,6 +242,19 @@ async function createTeamOrgTables(db: Transaction<TeamOrgDatabase>): Promise<vo
       revision INTEGER NOT NULL CHECK (revision > 0)
     )
   `.execute(db);
+  await sql`
+    CREATE TABLE IF NOT EXISTS organization_audit (
+      entry_id BIGSERIAL PRIMARY KEY,
+      organization_id TEXT NOT NULL CHECK (char_length(organization_id) BETWEEN 1 AND 128),
+      actor_kind TEXT NOT NULL CHECK (actor_kind IN ('person', 'app', 'agent', 'system')),
+      actor_id TEXT NOT NULL CHECK (char_length(actor_id) BETWEEN 1 AND 128),
+      action TEXT NOT NULL CHECK (char_length(action) BETWEEN 1 AND 64),
+      subject_ref TEXT NOT NULL CHECK (char_length(subject_ref) BETWEEN 1 AND 256),
+      detail JSONB NOT NULL DEFAULT '{}'::jsonb CHECK (octet_length(detail::text) <= 4096),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS idx_organization_audit_org_created ON organization_audit(organization_id, created_at DESC)`.execute(db);
   await sql`
     CREATE TABLE IF NOT EXISTS organization_settings (
       organization_id TEXT PRIMARY KEY CHECK (char_length(organization_id) BETWEEN 1 AND 128),

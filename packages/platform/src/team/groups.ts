@@ -10,6 +10,7 @@ import { randomUUID } from "node:crypto";
 import { TEAM_GROUPS_PER_ORG, TEAM_MAX_MEMBERS, type OrganizationGroup } from "@matrix-os/contracts";
 import { sql, type Kysely } from "kysely";
 import type { TeamOrgDatabase } from "./database.js";
+import { recordOrgAudit } from "./audit.js";
 import { TeamOrgError } from "./http.js";
 
 export class TeamGroups {
@@ -71,31 +72,35 @@ export class TeamGroups {
         .onConflict((conflict) => conflict.expression(sql`organization_id, lower(name)`).where("deleted_at", "is", null).doNothing())
         .returning(["group_id"])
         .executeTakeFirst();
+      if (inserted) await recordOrgAudit(trx, { organizationId: input.organizationId, actorId: input.actorId, action: "team.group.created", subjectRef: inserted.group_id });
       const row = inserted ? await findLiveById(trx, input.organizationId, inserted.group_id) : existing ?? await findLiveByName(trx, input.organizationId, name);
       if (!row) throw new TeamOrgError("conflict", "Changed elsewhere");
       return { group: { groupId: row.group_id, name: row.name, revision: Number(row.revision), memberCount: 0, memberActorIds: [] }, created: Boolean(inserted) };
     });
   }
 
-  async rename(input: { organizationId: string; groupId: string; name: string; revision: number }): Promise<void> {
-    const result = await this.db.updateTable("organization_groups")
-      .set({ name: input.name.trim(), revision: sql`revision + 1` })
-      .where("group_id", "=", input.groupId)
-      .where("organization_id", "=", input.organizationId)
-      .where("deleted_at", "is", null)
-      .where("revision", "=", input.revision)
-      .returning("group_id")
-      .executeTakeFirst()
-      .catch((error: unknown) => {
-        if (isUniqueViolation(error)) throw new TeamOrgError("conflict", "A team with that name already exists");
-        throw error;
-      });
+  async rename(input: { organizationId: string; groupId: string; name: string; revision: number; actorId: string }): Promise<void> {
+    const result = await this.db.transaction().execute(async (trx) => {
+      const updated = await trx.updateTable("organization_groups")
+        .set({ name: input.name.trim(), revision: sql`revision + 1` })
+        .where("group_id", "=", input.groupId)
+        .where("organization_id", "=", input.organizationId)
+        .where("deleted_at", "is", null)
+        .where("revision", "=", input.revision)
+        .returning("group_id")
+        .executeTakeFirst();
+      if (updated) await recordOrgAudit(trx, { organizationId: input.organizationId, actorId: input.actorId, action: "team.group.renamed", subjectRef: input.groupId });
+      return updated;
+    }).catch((error: unknown) => {
+      if (isUniqueViolation(error)) throw new TeamOrgError("conflict", "A team with that name already exists");
+      throw error;
+    });
     if (result) return;
     const exists = await findLiveById(this.db, input.organizationId, input.groupId);
     throw exists ? new TeamOrgError("conflict", "Changed elsewhere") : new TeamOrgError("not_found", "Team not found");
   }
 
-  async remove(input: { organizationId: string; groupId: string }): Promise<void> {
+  async remove(input: { organizationId: string; groupId: string; actorId: string }): Promise<void> {
     await this.db.transaction().execute(async (trx) => {
       const result = await trx.updateTable("organization_groups")
         .set({ deleted_at: this.now(), revision: sql`revision + 1` })
@@ -106,6 +111,7 @@ export class TeamGroups {
         .executeTakeFirst();
       if (!result) return;
       await trx.deleteFrom("organization_group_members").where("group_id", "=", input.groupId).execute();
+      await recordOrgAudit(trx, { organizationId: input.organizationId, actorId: input.actorId, action: "team.group.deleted", subjectRef: input.groupId });
     });
   }
 
@@ -124,10 +130,11 @@ export class TeamGroups {
         .onConflict((conflict) => conflict.columns(["group_id", "actor_id"]).doNothing())
         .execute();
       await trx.updateTable("organization_groups").set({ revision: sql`revision + 1` }).where("group_id", "=", input.groupId).execute();
+      await recordOrgAudit(trx, { organizationId: input.organizationId, actorId: input.actorId, action: "team.group.member_added", subjectRef: input.groupId, detail: { member: input.memberActorId } });
     });
   }
 
-  async removeMember(input: { organizationId: string; groupId: string; memberActorId: string }): Promise<void> {
+  async removeMember(input: { organizationId: string; groupId: string; memberActorId: string; actorId: string }): Promise<void> {
     await this.db.transaction().execute(async (trx) => {
       const group = await trx.selectFrom("organization_groups").select("group_id")
         .where("group_id", "=", input.groupId).where("organization_id", "=", input.organizationId).where("deleted_at", "is", null)
@@ -137,6 +144,7 @@ export class TeamGroups {
         .where("group_id", "=", input.groupId).where("actor_id", "=", input.memberActorId).returning("actor_id").executeTakeFirst();
       if (removed) {
         await trx.updateTable("organization_groups").set({ revision: sql`revision + 1` }).where("group_id", "=", input.groupId).execute();
+        await recordOrgAudit(trx, { organizationId: input.organizationId, actorId: input.actorId, action: "team.group.member_removed", subjectRef: input.groupId, detail: { member: input.memberActorId } });
       }
     });
   }
