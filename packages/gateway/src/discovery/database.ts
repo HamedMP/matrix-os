@@ -1,6 +1,7 @@
 import { sql, type ColumnType, type Generated, type Kysely, type Transaction } from "kysely";
 import { migrateDiscoveryCoreV1 } from "./migrations/v1-core.js";
 import { migrateDiscoveryInterviewsV2 } from "./migrations/v2-interviews.js";
+import { migrateDiscoverySessionsV3 } from "./migrations/v3-sessions.js";
 import { migrateDiscoveryReminderClaimsV4 } from "./migrations/v4-reminder-claims.js";
 
 type Timestamp = ColumnType<Date, Date | string, Date | string>;
@@ -102,6 +103,49 @@ export interface DiscoveryInvitationsTable {
   updated_at: Timestamp;
 }
 
+export interface DiscoverySessionsTable {
+  id: string;
+  programme_id: string;
+  interview_id: string;
+  invitation_id: string;
+  participant_id: string;
+  state: "pending" | "consented" | "active" | "paused" | "ended" | "shared" | "declined" | "abandoned" | "failed" | "deleted";
+  mode: "text" | "voice";
+  question_index: number;
+  revision: ColumnType<string | number, number, number>;
+  show_name: boolean;
+  keep_audio: boolean;
+  started_at: Timestamp | null;
+  last_active_at: Timestamp | null;
+  ended_at: Timestamp | null;
+  shared_at: Timestamp | null;
+  resume_expires_at: Timestamp | null;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface DiscoverySegmentsTable {
+  session_id: string;
+  seq: number;
+  speaker: "interviewer" | "respondent";
+  text: string;
+  topic_id: string | null;
+  edited: boolean;
+  at: Timestamp;
+}
+
+export interface DiscoveryConsentsTable {
+  id: Generated<string>;
+  programme_id: string;
+  participant_id: string;
+  subject: string;
+  decision: "agreed" | "declined" | "withdrawn";
+  policy_version: string;
+  text_sha256: string;
+  channel: "matrix" | "public_link" | "email";
+  at: Timestamp;
+}
+
 export interface DiscoverySchemaMigrationsTable {
   version: number;
   applied_at: Timestamp;
@@ -117,6 +161,9 @@ export interface DiscoveryDatabase {
   discovery_settings: DiscoverySettingsTable;
   discovery_interviews: DiscoveryInterviewsTable;
   discovery_invitations: DiscoveryInvitationsTable;
+  discovery_interview_sessions: DiscoverySessionsTable;
+  discovery_transcript_segments: DiscoverySegmentsTable;
+  discovery_consents: DiscoveryConsentsTable;
 }
 
 export type DiscoveryDb = Kysely<DiscoveryDatabase>;
@@ -131,6 +178,7 @@ export interface DiscoveryMigration {
 export const DISCOVERY_MIGRATIONS: readonly DiscoveryMigration[] = [
   { version: 1, up: migrateDiscoveryCoreV1 },
   { version: 2, up: migrateDiscoveryInterviewsV2 },
+  { version: 3, up: migrateDiscoverySessionsV3 },
   { version: 4, up: migrateDiscoveryReminderClaimsV4 },
 ];
 

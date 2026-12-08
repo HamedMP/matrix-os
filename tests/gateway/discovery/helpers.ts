@@ -16,6 +16,7 @@ export function headerActor(c: Context): DiscoveryActor {
   const role = c.req.header("x-test-actor");
   if (role === "admin") return { actorId: "owner_1", role: "admin" };
   if (role === "member") return { actorId: "member_1", role: "member" };
+  if (role?.startsWith("member:")) return { actorId: role.slice(7), role: "member" };
   throw new DiscoveryError("unauthorized");
 }
 
@@ -29,7 +30,7 @@ export function staticGate(on: readonly DiscoveryFlag[] | "all"): DiscoveryFeatu
 
 export const programmeBody = { title: "Finance ops discovery", purpose: "Find what to automate", teams: ["Finance", "Operations", "Sales", "HR"], weeks: 6 };
 
-export function req(path: string, init: { method?: string; actor?: "admin" | "member" | "none"; body?: unknown; raw?: string } = {}) {
+export function req(path: string, init: { method?: string; actor?: "admin" | "member" | "none" | `member:${string}`; body?: unknown; raw?: string } = {}) {
   const headers: Record<string, string> = { "x-test-actor": init.actor ?? "admin" };
   if (init.body !== undefined || init.raw !== undefined) headers["content-type"] = "application/json";
   return new Request(`http://gateway.test${path}`, {
