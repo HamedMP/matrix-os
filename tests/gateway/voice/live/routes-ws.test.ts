@@ -47,10 +47,10 @@ async function gateway(env: NodeJS.ProcessEnv = ENV_ON) {
   return { port: address.port, voice };
 }
 
-async function createSession(port: number) {
+async function createSession(port: number, extra: Record<string, unknown> = {}) {
   const response = await fetch(`http://127.0.0.1:${port}/api/voice/sessions`, {
     method: "POST", headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ turnMode: "hands_free", surface: "web_desktop" }), signal: AbortSignal.timeout(5_000),
+    body: JSON.stringify({ turnMode: "hands_free", surface: "web_desktop", ...extra }), signal: AbortSignal.timeout(5_000),
   });
   return { status: response.status, body: await response.json() as { ticket: string; sessionId: string } };
 }
@@ -98,6 +98,28 @@ describe("voice session routes and socket (real Hono route, real ws client)", ()
     const created = await createSession(port);
     const anonymous = connect(port, created.body.ticket, false);
     await expect.poll(() => anonymous.state.status).toBe(401);
+  });
+
+  it("runs an owner interview on a registered brief over the same ticket, socket and answer path", async () => {
+    const { port, voice } = await gateway();
+    expect((await createSession(port, { mode: "interview", briefId: "her-life" })).status).toBe(400);
+    expect((await createSession(port, { mode: "interview", briefId: "Her Life!" })).status).toBe(400);
+    voice.registerBrief("her-life");
+    const answers: unknown[] = [];
+    voice.onInterviewAnswer((answer) => answers.push(answer));
+    const created = await createSession(port, { mode: "interview", briefId: "her-life" });
+    expect(created.status).toBe(201);
+    const client = connect(port, created.body.ticket);
+    await client.opened;
+    client.socket.send(JSON.stringify({ type: "start", turnMode: "hands_free", input: { codec: "pcm_s16le", sampleRateHz: 16000 } }));
+    await expect.poll(() => client.frames.some((frame) => frame.type === "ready")).toBe(true);
+    client.socket.send(JSON.stringify({ type: "text_input", text: "I live with Sam" }));
+    await expect.poll(() => answers).toEqual([expect.objectContaining({ ownerId: OWNER, briefId: "her-life", answer: "I live with Sam", source: "typed" })]);
+    // One talk or interview session per owner: a new talk session supersedes the interview.
+    const talk = await createSession(port);
+    const second = connect(port, talk.body.ticket);
+    await second.opened;
+    await expect.poll(() => client.frames.at(-1)).toMatchObject({ type: "ended", reason: "superseded" });
   });
 
   it("answers 503 unavailable, never 404, with the flag off", async () => {

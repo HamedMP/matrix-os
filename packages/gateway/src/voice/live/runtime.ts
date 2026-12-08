@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import {
-  CreateVoiceSessionRequestSchema, CreateVoiceSessionResponseSchema, VOICE_SESSION_LIMITS, VoiceSessionIdSchema,
+  CreateVoiceSessionRequestSchema, CreateVoiceSessionResponseSchema, VOICE_SESSION_LIMITS, VoiceBriefIdSchema, VoiceSessionIdSchema,
 } from "@matrix-os/contracts/voice-session";
 import { isRequestPrincipalError, mapRequestPrincipalError, type RequestPrincipal } from "../../request-principal.js";
 import type { VoiceMediaAdapter } from "./adapter.js";
@@ -60,6 +60,8 @@ export function createVoiceRuntime(options: VoiceRuntimeOptions) {
   const ticketSweep = setInterval(() => tickets.sweep(), VOICE_SESSION_LIMITS.ticketTtlMs);
   ticketSweep.unref?.();
   const enabled = () => isVoiceFlagEnabled("studio_v2_voice", options.env);
+  /** Brief ids WS-7/WS-12 registered; an interview session needs one. Bounded. */
+  const briefs = new Set<string>();
   /** WS-7's onboarding service (and WS-12) listen for interview answers; at most 8 listeners. */
   const answerListeners = new Set<(answer: InterviewAnswer) => void>();
   const emitAnswer = (answer: InterviewAnswer) => {
@@ -141,6 +143,8 @@ export function createVoiceRuntime(options: VoiceRuntimeOptions) {
     }
     const parsed = CreateVoiceSessionRequestSchema.safeParse(raw);
     if (!parsed.success) return c.json({ error: "invalid_request" }, 400);
+    // An owner interview (Her onboarding) runs on a brief its service registered; one talk or interview session per owner.
+    if (parsed.data.mode === "interview" && !briefs.has(parsed.data.briefId ?? "")) return c.json({ error: "invalid_request" }, 400);
     // Supersede churn must not run up platform reservations: 10 creates a minute per owner.
     if (!limiter.take(result.principal.userId)) return c.json({ error: "session_limit_reached" }, 429);
     const sessionId = newSessionId();
@@ -231,6 +235,13 @@ export function createVoiceRuntime(options: VoiceRuntimeOptions) {
      */
     say: (sessionId: string, text: string): boolean => registry.get(sessionId)?.say(text) ?? false,
     note: (sessionId: string, note: { noteId: string; text: string; detail?: string }): boolean => registry.get(sessionId)?.note(note) ?? false,
+    /** WS-7/WS-12 register the briefs their interviews may use (SAFE_SLUG ids, at most 256). */
+    registerBrief(briefId: string): () => void {
+      const id = VoiceBriefIdSchema.parse(briefId);
+      if (!briefs.has(id) && briefs.size >= 256) throw new Error("Too many interview briefs");
+      briefs.add(id);
+      return () => { briefs.delete(id); };
+    },
     onInterviewAnswer(listener: (answer: InterviewAnswer) => void): () => void {
       if (answerListeners.size >= 8) throw new Error("Too many interview listeners");
       answerListeners.add(listener);
@@ -242,6 +253,7 @@ export function createVoiceRuntime(options: VoiceRuntimeOptions) {
      * is the caller's decision (WS-12 public links, WS-7 onboarding for the owner).
      */
     openForRespondent(input: { principalId: string; briefId: string; turnMode?: "hands_free" | "push_to_talk"; locale?: string }) {
+      if (!briefs.has(input.briefId)) throw new Error("Unknown interview brief");
       const request = CreateVoiceSessionRequestSchema.parse({ mode: "interview", turnMode: input.turnMode ?? "hands_free", surface: "web_desktop", briefId: input.briefId, ...(input.locale ? { locale: input.locale } : {}) });
       const sessionId = newSessionId();
       const ticket = tickets.issue({ ownerId: input.principalId, sessionId, epoch: 1, request });
@@ -252,6 +264,8 @@ export function createVoiceRuntime(options: VoiceRuntimeOptions) {
     /** Stop admitting, end every session with server_shutdown, then clear timers. */
     shutdown(): void {
       registry.shutdown();
+      briefs.clear();
+      answerListeners.clear();
       clearInterval(ticketSweep);
       tickets.clear();
     },

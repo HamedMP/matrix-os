@@ -13,7 +13,7 @@ import { createBargeInDetector } from "./barge-in.js";
 // Renderers adapt their authenticated gateway transport to this until it lands.
 export interface VoiceTransport {
   capabilities(signal: AbortSignal): Promise<VoiceCapabilities>;
-  createSession(body: { mode: "talk"; turnMode: "hands_free" | "push_to_talk"; surface: z.infer<typeof VoiceSurfaceSchema> }, signal: AbortSignal): Promise<CreateVoiceSessionResponse>;
+  createSession(body: { mode: "talk" | "interview"; turnMode: "hands_free" | "push_to_talk"; surface: z.infer<typeof VoiceSurfaceSchema>; briefId?: string }, signal: AbortSignal): Promise<CreateVoiceSessionResponse>;
   openSocket(wsPath: string, ticket: string): VoiceSocketLike | Promise<VoiceSocketLike>;
   endSession(sessionId: string): Promise<void>;
 }
@@ -171,7 +171,11 @@ export function createTalkController({ transport, audio, store, surface, onLevel
   }
 
   return {
-    async start(requestedMode?: "hands_free" | "push_to_talk", requestedPersona?: VoicePersonaId): Promise<void> {
+    /**
+     * Starts talk, or an owner interview (Her onboarding) when `interview` names a
+     * brief WS-7 registered: same ticket, socket and answer path as respondents.
+     */
+    async start(requestedMode?: "hands_free" | "push_to_talk", requestedPersona?: VoicePersonaId, options: { interview?: { briefId: string } } = {}): Promise<void> {
       const saved = defaults();
       const turnMode = requestedMode ?? saved.turnMode;
       const persona = requestedPersona ?? saved.persona;
@@ -194,7 +198,9 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       playback = audio.createPlayback((level) => { levels.output = level; onLevels?.(levels); });
       let session: CreateVoiceSessionResponse;
       try {
-        session = await transport.createSession({ mode: "talk", turnMode, surface }, signal);
+        session = await transport.createSession(options.interview
+          ? { mode: "interview", turnMode, surface, briefId: options.interview.briefId }
+          : { mode: "talk", turnMode, surface }, signal);
       } catch (error: unknown) {
         if (mine !== generation) return;
         fail(error instanceof VoiceTransportError ? talkError(error.code) : talkError(signal.aborted ? "timeout" : "provider_unavailable"));
@@ -225,6 +231,7 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       opened.onclose = () => { if (mine === generation && store.getState().phase !== "ended" && store.getState().phase !== "error") fail(talkError("provider_unavailable")); };
       opened.onerror = () => { if (mine === generation) console.warn("[voice] socket error"); };
     },
+    /** Typed input; in an interview it is the whole answer (the mic-unavailable fallback). */
     sendText(text: string): void {
       const trimmed = text.trim().slice(0, VOICE_SESSION_LIMITS.maxTextInputChars);
       if (trimmed) sendFrame({ type: "text_input", text: trimmed });

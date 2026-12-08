@@ -73,6 +73,7 @@ describe("interview mode (HR-2, HR-3)", () => {
         expect(response.status, path).toBe(404);
       }
       expect(runtime.say("vs_unknown", "hello")).toBe(false);
+      runtime.registerBrief("brief_life");
       const respondent = runtime.openForRespondent({ principalId: "owner", briefId: "brief_life" });
       expect(respondent).toMatchObject({ wsPath: "/ws/voice/session", epoch: 1 });
       expect(runtime.tickets.consume(respondent.ticket, "owner")?.request).toMatchObject({ mode: "interview", briefId: "brief_life" });

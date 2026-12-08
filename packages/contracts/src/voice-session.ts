@@ -56,8 +56,10 @@ export const VoiceConfirmationIdSchema = prefixedId("vconf_");
 export const VoiceEpochSchema = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 export const VoiceSeqSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 export const VoiceDurationMsSchema = z.number().int().nonnegative().max(VOICE_SESSION_LIMITS.maxSessionMs);
-/** Chat and brief ids are opaque, SAFE_SLUG-style. */
+/** Chat ids are opaque, SAFE_SLUG-style. */
 export const VoiceOpaqueIdSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
+/** Interview brief ids are SAFE_SLUG (`@matrix-os/contracts` primitives) and opaque to WS-14. */
+export const VoiceBriefIdSchema = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,79}$/);
 
 export const VoiceAudioDataSchema = z.string().min(4).max(Math.ceil(VOICE_SESSION_LIMITS.maxAudioFrameBytes / 3) * 4).regex(BASE64);
 
@@ -168,9 +170,11 @@ export const CreateVoiceSessionRequestSchema = z.object({
   turnMode: VoiceTurnModeSchema,
   surface: VoiceSurfaceSchema,
   chatId: VoiceOpaqueIdSchema.optional(),
-  briefId: VoiceOpaqueIdSchema.optional(),
+  briefId: VoiceBriefIdSchema.optional(),
   locale: z.string().regex(/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/).optional(),
-}).strict().refine((body) => body.mode === "interview" || body.briefId === undefined, { message: "briefId is only for interview mode", path: ["briefId"] });
+}).strict()
+  .refine((body) => body.mode === "interview" || body.briefId === undefined, { message: "briefId is only for interview mode", path: ["briefId"] })
+  .refine((body) => body.mode !== "interview" || body.briefId !== undefined, { message: "Interview mode needs a briefId", path: ["briefId"] });
 export type CreateVoiceSessionRequest = z.infer<typeof CreateVoiceSessionRequestSchema>;
 
 export const VoiceSessionTicketSchema = z.string().regex(/^[A-Za-z0-9_-]{32,256}$/);

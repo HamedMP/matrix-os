@@ -154,3 +154,11 @@ describe("pause (HR-5)", () => {
     expect(transport.createSession).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("owner interview (WS-7 Her onboarding)", () => {
+  it("opens an interview session on the brief, through the same transport", async () => {
+    const { controller, transport } = setup();
+    await controller.start(undefined, undefined, { interview: { briefId: "her-life" } });
+    expect(transport.createSession).toHaveBeenCalledWith({ mode: "interview", turnMode: "hands_free", surface: "web_desktop", briefId: "her-life" }, expect.anything());
+  });
+});
