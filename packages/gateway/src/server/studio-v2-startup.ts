@@ -178,6 +178,27 @@ async function startWithTimeout(module: StudioV2Module, ctx: StudioV2ModuleConte
   }
 }
 
+const ROUTE_METHODS = new Set(["route", "get", "post", "put", "patch", "delete", "all", "use", "on", "options", "mount", "basePath"]);
+
+/**
+ * The app a module sees. Route registration works only while that module's start is
+ * running; after it times out, fails, or startup ends, registering throws, so no route
+ * appears after the gateway starts serving.
+ */
+function sealableApp(app: StudioV2StartupContext["app"], moduleId: string, state: { open: boolean }) {
+  if (typeof app !== "object" || app === null) return app;
+  return new Proxy(app, {
+    get(target, prop, receiver) {
+      const value = Reflect.get(target, prop, receiver);
+      if (typeof prop !== "string" || !ROUTE_METHODS.has(prop) || typeof value !== "function") return value;
+      return (...args: unknown[]) => {
+        if (!state.open) throw new Error(`Studio v2 module ${moduleId} registered a route after startup ended`);
+        return Reflect.apply(value, target, args);
+      };
+    },
+  });
+}
+
 export async function runStudioV2Modules(
   ctx: StudioV2StartupContext,
   modules: readonly StudioV2Module[],
@@ -193,16 +214,22 @@ export async function runStudioV2Modules(
   const started: string[] = [];
   const failed: string[] = [];
   const handles: Array<{ id: string; handle: StudioV2ModuleHandle }> = [];
+  const routeStates: Array<{ open: boolean }> = [];
   for (const module of modules) {
+    const routeState = { open: true };
+    routeStates.push(routeState);
+    const perModuleCtx: StudioV2ModuleContext = { ...moduleCtx, app: sealableApp(ctx.app, module.id, routeState) };
     try {
-      const handle = await startWithTimeout(module, moduleCtx, timeoutMs, options.log);
+      const handle = await startWithTimeout(module, perModuleCtx, timeoutMs, options.log);
       started.push(module.id);
       if (handle) handles.push({ id: module.id, handle });
     } catch (error: unknown) {
+      routeState.open = false;
       failed.push(module.id);
       options.log("Studio v2 module failed to start", module.id, error);
     }
   }
+  for (const state of routeStates) state.open = false;
   return {
     started,
     failed,
