@@ -278,6 +278,36 @@ describe.skipIf(process.platform !== "linux")("gateway store publish drafts and 
     expect(next.listing.integrations.map(i => i.service).sort()).toEqual(["gmail", "google_calendar"]);
   });
 
+  it.each([
+    { endpoint: "refresh", type: "refresh" },
+    { endpoint: "new-version", type: "new_version" },
+  ])("$endpoint drops removed services and actions while keeping wording for surviving services", async ({ endpoint, type }) => {
+    await makeApp("clock", {}, { "app.js": [
+      "MatrixOS.integrations.google_calendar.list_events({});",
+      "MatrixOS.integrations.google_calendar.create_event({});",
+      "MatrixOS.integrations.gmail.send_email({});",
+    ].join("\n") });
+    const app = build("all", true);
+    const created = StorePublishDraftSchema.parse(await (await send(app, "POST", "/api/store/drafts", { type: "create", appSlug: "clock" })).json());
+    const path = `/api/store/drafts/${created.id}`;
+    const integrations = created.listing.integrations.map(integration => ({
+      ...integration, required: false, withoutIt: `Works without ${integration.service}.`,
+    }));
+    expect(integrations).toHaveLength(2);
+    expect((await send(app, "PATCH", path, { type: "details", baseRevision: created.revision, listing: { ...created.listing, integrations } })).status).toBe(200);
+    if (endpoint === "new-version") {
+      await send(app, "POST", `${path}/scrub`, { type: "start" });
+      await waitScrub(app, created.id);
+      expect((await send(app, "POST", `${path}/submit`, { type: "submit" })).status).toBe(200);
+    }
+
+    await writeFile(join(appDir("clock"), "app.js"), "MatrixOS.integrations.google_calendar.list_events({});");
+    const rebuilt = StorePublishDraftSchema.parse(await (await send(app, "POST", `${path}/${endpoint}`, { type })).json());
+    expect(rebuilt.listing.integrations).toEqual([
+      { service: "google_calendar", actions: ["list_events"], required: false, withoutIt: "Works without google_calendar." },
+    ]);
+  });
+
   it("while a submit is unconfirmed, edits wait; the retry sends the same content (Greptile #4174)", async () => {
     submitted.length = 0;
     const app = build("all", true, { loseReplies: 1 });

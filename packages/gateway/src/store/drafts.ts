@@ -225,7 +225,7 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
       if (step === "details") scrub.filesChecked = files.filter(f => state.files[f.path]?.scannedSha === f.sha256).length;
       next = {
         ...draft, cleanGeneration, files, state, scrub, step, analysis: analysisSummary(analysis),
-        listing: { ...draft.listing, integrations: mergeIntegrations(draft.listing.integrations, analysis) },
+        listing: { ...draft.listing, integrations: declaredIntegrations(analysis, draft.listing.integrations) },
         revision: draft.revision + 1, updatedAt: new Date(now()).toISOString(),
         ...(step === "details" ? { submission: null } : {}),
       };
@@ -253,15 +253,15 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
     return analyzeAppCapabilities(texts);
   }
 
-  /** Keeps the owner's choices (required, without-it text) and adds what new code calls. */
-  function mergeIntegrations(current: StoredDraft["listing"]["integrations"], analysis: ReturnType<typeof analyzeAppCapabilities>): StoredDraft["listing"]["integrations"] {
-    const merged = current.map(i => ({ ...i, actions: [...i.actions] }));
-    for (const found of analysis.integrations) {
-      const existing = merged.find(i => i.service === found.service);
-      if (existing) existing.actions = [...new Set([...existing.actions, ...found.actions])].slice(0, 16);
-      else merged.push({ service: found.service, actions: found.actions.slice(0, 16), required: true, withoutIt: "" });
-    }
-    return merged.slice(0, 8);
+  /** Declare current capabilities and carry forward the owner's choices for surviving services. */
+  function declaredIntegrations(
+    analysis: ReturnType<typeof analyzeAppCapabilities>,
+    previous: StoredDraft["listing"]["integrations"] = [],
+  ): StoredDraft["listing"]["integrations"] {
+    return analysis.integrations.slice(0, 8).map(({ service, actions }) => {
+      const choice = previous.find(integration => integration.service === service);
+      return { service, actions: actions.slice(0, 16), required: choice?.required ?? true, withoutIt: choice?.withoutIt ?? "" };
+    });
   }
 
   function analysisSummary(analysis: ReturnType<typeof analyzeAppCapabilities>): StoredDraft["analysis"] {
@@ -381,7 +381,7 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
       }
       const draft: StoredDraft = {
         id, appSlug, revision: 1, step: "details",
-        listing: { name: app.name.slice(0, 40), category: "work", tagline: `${app.name}, made with Matrix`.slice(0, 80), about: "", integrations: analysis.integrations.map(i => ({ service: i.service, actions: i.actions.slice(0, 16), required: true, withoutIt: "" })).slice(0, 8) },
+        listing: { name: app.name.slice(0, 40), category: "work", tagline: `${app.name}, made with Matrix`.slice(0, 80), about: "", integrations: declaredIntegrations(analysis) },
         analysis: { ok: analysis.ok, filesAnalyzed: analysis.filesAnalyzed, notes: analysis.notes.map(n => n.slice(0, 300)) },
         scrub: idleScrub(files.length),
         state: applyFileHashes(emptyScrubState(), Object.fromEntries(files.map(f => [f.path, f.sha256]))),
