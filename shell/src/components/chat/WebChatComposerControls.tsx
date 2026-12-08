@@ -1,7 +1,9 @@
 "use client";
 import type { CanonicalProviderInstanceDescriptor, CanonicalProviderSetupAction } from "@matrix-os/contracts";
 import { canonicalProviderModelRouteLabel, isChatgptPlanChatRoute, isManagedPiBotRoute, isMatrixAnthropicChatRoute } from "@matrix-os/contracts";
-import { ChatComposerOptionControls, ChatModelPicker, chatPermissionModeLabel, type ChatComposerOptionControl } from "@matrix-os/ui";
+import { useState } from "react";
+import { ChatComposerOptionControls, ChatModelPicker, chatPermissionModeLabel, nextPlanInteractionMode, PlanModeControl, PLAN_INTERACTION_MODE, planModeSupported, useStudioV2Chat, type ChatComposerOptionControl } from "@matrix-os/ui";
+import { getShellFeatureFlagSource } from "@/lib/posthog-client";
 import { Cpu } from "@/lib/hugeicons";
 import { openProviderSettings } from "@/lib/canonical-provider-setup";
 import { SHELL_Z_INDEX } from "@/lib/shell-layering";
@@ -14,7 +16,7 @@ function glyphKind(route: { instanceId: string; driverKind: CanonicalProviderIns
 }
 
 /** Model, effort and access pickers for the Web Chat composer toolbar, matching Electron Desktop. */
-export function WebChatComposerControls({ providerState, lockedInstanceId, permissionModeRequest = 0, modelPickerRequest = 0, onSetupAction }: {
+export function WebChatComposerControls({ providerState, lockedInstanceId, permissionModeRequest = 0, modelPickerRequest = 0, onSetupAction, plan }: {
   providerState: ChatProviderState;
   lockedInstanceId?: string;
   /** Bumping this opens the Permission mode picker (or the narrow Chat settings menu). */
@@ -22,8 +24,12 @@ export function WebChatComposerControls({ providerState, lockedInstanceId, permi
   /** Bumping this opens the model and provider picker. */
   modelPickerRequest?: number;
   onSetupAction: (instance: CanonicalProviderInstanceDescriptor, action: CanonicalProviderSetupAction) => void;
+  /** WS-5 Plan mode: Approve sends a follow-up in Act mode. */
+  plan?: { canApprove: boolean; draftEmpty: boolean; onApprove(): void };
 }) {
   const { selected, activeInstance } = providerState;
+  const [flagSource] = useState(() => getShellFeatureFlagSource());
+  const planEnabled = useStudioV2Chat(flagSource) === true;
   const label = canonicalProviderModelRouteLabel(activeInstance ?? undefined, providerState.displayModelLabel ?? "Choose model");
   const statusLabel = providerState.loading && providerState.selectionStatus !== "Credit reserved" ? null : providerState.selectionStatus;
   const controls: ChatComposerOptionControl[] = selected ? [
@@ -67,6 +73,12 @@ export function WebChatComposerControls({ providerState, lockedInstanceId, permi
         onOpenSettings={openProviderSettings}
       />
       <ChatComposerOptionControls controls={controls} openRequest={permissionModeRequest} menuSide="top" menuZIndex={SHELL_Z_INDEX.popover} />
+      {planEnabled && selected ? (
+        <PlanModeControl supported={planModeSupported(selected.interactionModes)} on={selected.interactionMode === PLAN_INTERACTION_MODE}
+          onToggle={() => providerState.selectInteractionMode(nextPlanInteractionMode(selected.interactionMode))}
+          canApprove={plan?.canApprove} draftEmpty={plan?.draftEmpty}
+          onApprove={plan ? () => { providerState.selectInteractionMode("default"); plan.onApprove(); } : undefined} />
+      ) : null}
     </>
   );
 }
