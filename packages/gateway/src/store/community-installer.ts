@@ -227,10 +227,20 @@ export async function readRecordFile(path: string): Promise<string | null> {
  * its slug. Callers hold withOwnerFileMutation(homePath).
  */
 export async function assertSlugNotHeldByAnotherListing(homePath: string, slug: string, listingId: string): Promise<boolean> {
-  if (!await pathExists(installRecordPath(homePath, slug))) return false;
-  const record = await readInstallRecord(homePath, slug);
-  if (record?.listingId !== listingId) throw new StoreError("conflict");
+  if (await pathExists(installRecordPath(homePath, slug))) {
+    const record = await readInstallRecord(homePath, slug);
+    if (record?.listingId !== listingId) throw new StoreError("conflict");
+    return true;
+  }
+  const path = namespaceReservationPath(homePath, slug);
+  if (!await pathExists(path)) return false;
+  const reservation = await readBoundedJsonFileWithIdentity(path, 1024);
+  if (reservation?.value !== listingId) throw new StoreError("conflict");
   return true;
+}
+
+function namespaceReservationPath(homePath: string, slug: string): string {
+  return join(homePath, "data/store-reservations", `${StoreSlugSchema.parse(slug)}.json`);
 }
 
 async function writeInstallRecord(homePath: string, slug: string, record: InstallRecord): Promise<void> {
@@ -336,12 +346,19 @@ export async function installCommunityApp(options: { homePath: string; signed: S
       await assertNoAppStorageAlias(homePath, namespace);
       await options.checkReplacement?.();
       options.decideGrant?.(await readCapabilityGrant(homePath, slug));
-      return owned;
+      if (owned) return true;
+      if (await options.namespaceExists?.(namespace)) throw new StoreError("conflict");
+      signal?.throwIfAborted();
+      const tables = StorageManifestSchema.safeParse(manifest).data?.storage?.tables;
+      if (!options.tables || !tables || Object.keys(tables).length === 0 || Object.keys(tables).length > MAX_APP_TABLES) return false;
+      // The registry can leave a namespace behind even if provisioning or publication fails.
+      const reservation = namespaceReservationPath(homePath, slug);
+      await mkdir(dirname(reservation), { recursive: true, mode: 0o700 });
+      await writeAtomic(reservation, JSON.stringify(signed.listingId));
+      return true;
     });
-    if (!owned && await options.namespaceExists?.(namespace)) throw new StoreError("conflict");
     signal?.throwIfAborted();
-    // Outside the owner-file lock (a database call). Tables left by an install that fails later are
-    // empty or already this app's, and the next attempt reuses them.
+    // Provision outside the owner-file lock. A retry of this listing can reuse its namespace.
     const provisioned = await provisionStoreAppTables(options.tables, { slug, name: signed.name, version: signed.version, manifest });
     if (!owned && !provisioned && await options.namespaceExists?.(namespace)) throw new StoreError("conflict");
     await options.onProgress?.("tables");

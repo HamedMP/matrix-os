@@ -532,6 +532,32 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
       expect(await readdir(join(homePath, "data"))).not.toContain("store-installs");
     });
 
+    it("lets the same listing retry after provisioning leaves a namespace, while other listings conflict", async () => {
+      const policyPath = join(homePath, "system/app-capabilities.json");
+      const policy = await readFile(policyPath, "utf8");
+      appRegistry = { register: async app => {
+        registered.push(app);
+        if (registered.length === 1) await writeFile(policyPath, "{");
+      } };
+      let artifact = signed(WITH_TABLES);
+      const app = build(() => artifact, async () => registered.length > 0);
+      const failed = await install(app);
+      expect(failed).toMatchObject({ state: "failed", errorCode: "grants_failed" });
+      expect(await readdir(homePath)).not.toContain("apps");
+      await writeFile(policyPath, policy);
+
+      const other = "other:garden";
+      artifact = signed(WITH_TABLES, {}, privateKey, undefined, other);
+      currentListing = { ...listing, id: other };
+      expect(await install(app, [], other)).toMatchObject({ state: "failed", errorCode: "conflict" });
+      expect(registered).toHaveLength(1);
+
+      artifact = signed(WITH_TABLES);
+      currentListing = listing;
+      expect(await install(app)).toMatchObject({ state: "installed", launchPath: "apps/garden" });
+      expect(registered).toHaveLength(2);
+    });
+
     it("an app that declares tables is not installed on a computer without a database; one without tables is", async () => {
       appRegistry = null;
       expect(await install(build(signed(WITH_TABLES)))).toMatchObject({ state: "failed", errorCode: "tables_failed", failedStep: 2 });
