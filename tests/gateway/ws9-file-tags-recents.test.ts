@@ -68,6 +68,16 @@ describe("WS-9 B3 file tags and recents", () => {
     await expect(repository.setTag("owner-1", "f1", "red", true)).resolves.toBeUndefined();
   });
 
+  it("moves Recent entries with a rename, including files inside a renamed folder", async () => {
+    await repository.recordOpen("owner-1", "notes/a.md");
+    await repository.recordOpen("owner-1", "notes/sub/b.md");
+    await repository.recordOpen("owner-1", "archive/old.md");
+    await repository.recordOpen("owner-1", "archive");
+    await repository.moveTags("owner-1", "notes", "archive");
+    const paths = (await repository.recents("owner-1")).recents.map((entry) => entry.path).sort();
+    expect(paths).toEqual(["archive/a.md", "archive/sub/b.md"]);
+  });
+
   it("keeps the 200 most recent opens, newest first, even with concurrent writers", async () => {
     for (let index = 0; index < 205; index += 1) await repository.recordOpen("owner-1", `f${index}.md`);
     await Promise.all([repository.recordOpen("owner-1", "x.md"), repository.recordOpen("owner-1", "y.md")]);

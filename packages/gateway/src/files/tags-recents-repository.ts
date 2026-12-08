@@ -80,6 +80,12 @@ export function createFileTagsRecentsRepository(db: Kysely<any>) {
         await lockOwner(trx, "file_tags", ownerId);
         await sql`UPDATE file_tags SET path = ${to} || substr(path, ${from.length + 1})
           WHERE owner_id = ${ownerId} AND (path = ${from} OR left(path, ${from.length + 1}) = ${`${from}/`})`.execute(trx);
+        // Recent files follow the rename too (a stale row at the new path gives way first).
+        await lockOwner(trx, "file_recents", ownerId);
+        await sql`DELETE FROM file_recents WHERE owner_id = ${ownerId}
+          AND (path = ${to} OR left(path, ${to.length + 1}) = ${`${to}/`})`.execute(trx);
+        await sql`UPDATE file_recents SET path = ${to} || substr(path, ${from.length + 1})
+          WHERE owner_id = ${ownerId} AND (path = ${from} OR left(path, ${from.length + 1}) = ${`${from}/`})`.execute(trx);
       });
     },
 
