@@ -32,6 +32,12 @@ export function noteNameFromPath(path: string): string {
   return leaf.replace(/\.md$/i, "");
 }
 
+/** A qualified link to a root note uses ./ to distinguish it from a bare name. */
+export function qualifiedLinkTarget(path: string): string {
+  const relative = withoutExtension(path);
+  return relative.includes("/") ? relative : `./${relative}`;
+}
+
 /**
  * The one link resolver: every normalized target that resolves to the note at `path`. Its own path
  * (qualified links), then its file name and title (bare links, shared by same-named notes). A title
@@ -40,7 +46,7 @@ export function noteNameFromPath(path: string): string {
  */
 export function linkTargetsFor(path: string, title: string): string[] {
   const names = [noteNameFromPath(path), title].map((name) => name.trim().toLowerCase()).filter((name) => name && !name.includes("/"));
-  return [...new Set([withoutExtension(path).toLowerCase(), ...names])].filter(Boolean);
+  return [...new Set([qualifiedLinkTarget(path).toLowerCase(), ...names])].filter(Boolean);
 }
 
 const WIKI_LINK = /\[\[([^\[\]\n]{1,300})\]\]/g;
@@ -179,42 +185,42 @@ export function findUnlinkedMentions(content: string, term: string): Array<{ ind
 }
 
 /** Wraps every unlinked mention of `term` in `[[...]]`, keeping the original casing as an alias when it differs. */
-export function linkMentions(content: string, term: string, target: string): { content: string; linked: number } {
+export function linkMentions(content: string, term: string, target: string, displayName = target): { content: string; linked: number } {
   const mentions = findUnlinkedMentions(content, term);
   let result = content;
   for (const mention of [...mentions].reverse()) {
     const original = result.slice(mention.index, mention.index + mention.length);
-    const link = original === target ? `[[${target}]]` : `[[${target}|${original}]]`;
+    const link = original === displayName ? `[[${target}]]` : `[[${target}|${original}]]`;
     result = result.slice(0, mention.index) + link + result.slice(mention.index + mention.length);
   }
   return { content: result, linked: mentions.length };
 }
 
-/**
- * Rewrites the links that resolve to the moved note, `from` → `to` (vault paths): bare links
- * (`[[Old]]`, `[[Old|alias]]`, `[[Old#h]]`) take the new name, and links that spell the exact old
- * path (`[[Projects/Old]]`) take the new path. A link with an explicit path to another folder
- * (`[[Archive/Old]]`) names a different note and is left alone. Prose only: frontmatter, fenced
- * and inline code (examples) are left as written. Targets are read with `normalizeTarget`, the
- * same reading the index and `linkTargetsFor` use.
- */
-export function rewriteLinks(content: string, from: string, to: string): { content: string; rewritten: number } {
-  const oldPath = withoutExtension(from).toLowerCase();
-  const oldName = noteNameFromPath(from).toLowerCase();
-  const newPath = withoutExtension(to);
+/** Rewrite links that follow this move, preserving aliases, headings and code examples. */
+export function rewriteLinks(
+  content: string, from: string, to: string,
+  options: { title?: string; ambiguous?: ReadonlySet<string>; qualifyDestination?: boolean } = {},
+): { content: string; rewritten: number; ambiguousTargets?: string[] } {
+  const targets = linkTargetsFor(from, options.title ?? noteNameFromPath(from));
+  const newPath = qualifiedLinkTarget(to);
   const newName = noteNameFromPath(to);
-  const renamed = oldName !== newName.toLowerCase();
   const { bodyStart, blocked } = nonProseRanges(content, false);
+  const ambiguousTargets = new Set<string>();
   let rewritten = 0;
   const next = content.replace(WIKI_LINK, (whole, inner: string, index: number) => {
     if (index < bodyStart || blocked.some(([start, end]) => index >= start && index < end)) return whole;
-    const written = inner.split(/[|#]/)[0] ?? "";
     const target = normalizeTarget(inner);
+    if (!targets.includes(target)) return whole;
+    if (options.ambiguous?.has(target)) {
+      ambiguousTargets.add(target);
+      return whole;
+    }
     const explicit = target.includes("/");
-    // A bare link follows the name; an explicit path follows only its own note.
-    if (explicit ? target !== oldPath : target !== oldName || !renamed) return whole;
+    const destination = explicit || options.qualifyDestination ? newPath : newName;
+    if (normalizeTarget(destination) === target) return whole;
+    const written = inner.split(/[|#]/)[0] ?? "";
     rewritten++;
-    return `[[${explicit ? newPath : newName}${inner.slice(written.length)}]]`;
+    return `[[${destination}${inner.slice(written.length)}]]`;
   });
-  return { content: next, rewritten };
+  return { content: next, rewritten, ...(ambiguousTargets.size ? { ambiguousTargets: [...ambiguousTargets] } : {}) };
 }

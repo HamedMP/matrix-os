@@ -15,7 +15,7 @@ describe("Codex round 2: a qualified wiki link names one note (P1-5)", () => {
 
   it("resolves a note by its path, its file name and its title, never by a title that looks like a path", () => {
     expect(linkTargetsFor("Projects/Launch.md", "Go live")).toEqual(["projects/launch", "launch", "go live"]);
-    expect(linkTargetsFor("Launch.md", "Launch")).toEqual(["launch"]);
+    expect(linkTargetsFor("Launch.md", "Launch")).toEqual(["./launch", "launch"]);
     expect(linkTargetsFor("Notes/X.md", "Projects/Launch")).toEqual(["notes/x", "x"]);
   });
 

@@ -33,9 +33,9 @@ describe("Codex review: rename rewrites only links to the moved note (P1-6)", ()
       await put("Archive/Launch.md", "# Launch (2025)");
       await put("Inbox/A.md", "New: [[Launch]] and [[Projects/Launch|the plan]]. Old: [[Archive/Launch]].");
       const res = await h.request("/notes/move", { method: "POST", body: json({ from: "Projects/Launch.md", to: "Projects/Go Live.md", baseEtag: target.etag }) });
-      expect(await res.json()).toMatchObject({ rewrittenNotes: 1, rewrittenLinks: 2, skippedNotes: [] });
+      expect(await res.json()).toMatchObject({ rewrittenNotes: 1, rewrittenLinks: 1, skippedNotes: ["Inbox/A.md"], ambiguousLinks: [{ path: "Inbox/A.md", target: "launch" }] });
       expect(await readFile(join(h.home, "brain/Inbox/A.md"), "utf8"))
-        .toBe("New: [[Go Live]] and [[Projects/Go Live|the plan]]. Old: [[Archive/Launch]].");
+        .toBe("New: [[Launch]] and [[Projects/Go Live|the plan]]. Old: [[Archive/Launch]].");
     });
   });
 });

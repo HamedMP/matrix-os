@@ -93,6 +93,8 @@ export const BrainMoveNoteResultSchema = z.object({
   rewrittenLinks: z.number().int().nonnegative(),
   /** Notes that changed concurrently and kept their old links. */
   skippedNotes: z.array(BrainNotePathSchema).max(200),
+  /** Ambiguous written targets preserved for the owner to resolve. */
+  ambiguousLinks: z.array(z.object({ path: BrainNotePathSchema, target: z.string().max(300) })).max(200).optional(),
   /** More notes linked here than one rename rewrites (10,000) or than skippedNotes can list. */
   rewriteTruncated: z.boolean().optional(),
 });

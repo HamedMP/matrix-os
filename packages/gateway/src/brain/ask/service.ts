@@ -173,7 +173,7 @@ export class BrainAskService {
     const neighbours = await this.options.db.selectFrom("brain_items as i").select("i.path")
       .where("i.source_id", "=", sourceId).where("i.deleted_at", "is", null)
       .where((eb) => eb.or([
-        ...(written.length ? [eb(sql`lower(regexp_replace(i.external_id, '\\.md$', '', 'i'))`, "in", written)] : []),
+        ...(written.length ? [eb(sql`lower(CASE WHEN strpos(i.external_id, '/') = 0 THEN './' ELSE '' END || regexp_replace(i.external_id, '\\.md$', '', 'i'))`, "in", written)] : []),
         ...(bare.length ? [eb(sql`lower(i.title)`, "in", bare), eb(sql`lower(regexp_replace(i.external_id, '^.*/|\\.md$', '', 'gi'))`, "in", bare)] : []),
         eb.exists(eb.selectFrom("brain_links as l").select("l.from_item_id").whereRef("l.from_item_id", "=", "i.id").where("l.to_target", "in", targets)),
       ]))
