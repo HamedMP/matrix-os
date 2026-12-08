@@ -12,8 +12,9 @@ export function parseBase16(text: string, fallbackName: string): ImportedTheme {
     const line = raw.replace(/\s+#.*$/, "").trim();
     if (!line || line.startsWith("#") || line === "---") continue;
     if (/[&*!]/.test(line.split(":")[1] ?? "")) throw new ThemeImportError("unsafe");
-    const match = /^([A-Za-z0-9_-]{1,32})\s*:\s*"?([^"]*)"?\s*$/.exec(line);
-    if (match) values.set(match[1]!.toLowerCase(), match[2]!.trim());
+    // YAML scalars: double-quoted, single-quoted or plain.
+    const match = /^([A-Za-z0-9_-]{1,32})\s*:\s*(?:"([^"]*)"|'([^']*)'|([^"'\s][^"']*?))\s*$/.exec(line);
+    if (match) values.set(match[1]!.toLowerCase(), (match[2] ?? match[3] ?? match[4] ?? "").trim());
   }
   const base = (n: string) => hex(values.get(`base0${n}`) ?? values.get(`base0${n.toLowerCase()}`));
   if (!base("0") || !base("5")) throw new ThemeImportError("unsupported");
