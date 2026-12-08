@@ -179,7 +179,7 @@ Every layer: failing tests (red proof recorded in the PR) → implementation →
 - Files: `gateway/src/discovery/{responses-service,integrations-status}.ts`, `ui/src/discovery/questionnaires/Responses.tsx`, `ui/src/discovery/settings/IntegrationsSettings.tsx`.
 - Tests first:
   - summaries for scale/multi/number against independent expected values; empty-set summaries show the empty state, not "avg 0";
-  - with one completed respondent, progress is visible and the overall answer summary, team summaries and CSV answer cells are withheld. Verify cells at and below three distinct respondents. The CSV carries aggregate answers only and applies R12 labels to completion metadata;
+  - with one completed respondent, progress is visible and the overall answer summary, team summaries and CSV answer cells are withheld. Verify cells at and below three distinct respondents. With four respondents split 3+1, the API, UI and CSV together must not reveal the single answer through totals or counts. Cover overlapping team and role cuts and keep their export identical to the permitted cells. The CSV carries aggregate answers only and applies R12 labels to completion metadata;
   - remind idempotency;
   - a missing connector shows "Connect"; the Slack row is hidden while WS-13 is off; "Require SSO for staff" is read-only; no provider name is rendered (Risk 8 default).
 - Acceptance: E6 complete; E14 (integrations part).

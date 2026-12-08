@@ -283,10 +283,10 @@ WS-7 also deletes these, by agreement with WS-15:
   - reminders at 14 d, 2 d and on the day at 09:00 local, across DST;
   - "add to calendar" needs confirmation and goes through WS-10; with WS-10 absent it is hidden and the row offers "Open mail" only;
   - per-date reminder toggles persist and each reminder fires once;
-  - a Pip draft is never sent without review;
+  - without WS-6 C6 hide Pip drafting and leave existing manual actions available. With the real C6 port enabled, verify its draft is never sent without the user's review;
   - "Leave by" is hidden with the sub-flag off.
 - **Frames:** D3 `3166:111624`, D4 `3166:112072`.
-- **Consumes:** WS-10 `calendar.createEvent` (Wave 3; hidden until then), WS-6 rabbit draft-message task.
+- **Consumes:** WS-10 `calendar.createEvent` (Wave 3; hidden until then), WS-6 C6 rabbit draft-message task (Wave 3; Pip drafting is hidden until then).
 - **Wave:** 2 (calendar write switched on in Wave 3).
 
 ### 7C-L4 `feat(apps): add Chores and link Todo tasks to their sources`
