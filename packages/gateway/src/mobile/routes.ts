@@ -104,8 +104,7 @@ export function registerMobileRoutes(app: Hono, deps: MobileRouteDeps): void {
     try {
       const row = await deps.tokens.lookup(tokenHash);
       if (!row) return fail(c, 401, "unauthorized");
-      // A token answers only for the registration it was minted for; the capability row outlives that
-      // until the hourly sweep. This read refuses early, and the claim checks again in its own statement.
+      // Check the issuing registration early. The claim locks it and rechecks the verified grant.
       if (!row.deviceRegistered) {
         await deps.tokens.revokeUnregisteredDevice({ ownerId: row.ownerId, deviceTokenHash: row.deviceTokenHash });
         return fail(c, 401, "unauthorized");
@@ -121,9 +120,8 @@ export function registerMobileRoutes(app: Hono, deps: MobileRouteDeps): void {
       const port = deps.approvals();
       if (!port) return fail(c, 503, "unavailable");
 
-      const claim = await deps.tokens.claim(tokenHash, request.decision);
-      // "unregistered": the device was removed after the read above.
-      if (claim.kind === "not_found" || claim.kind === "unregistered") return fail(c, 401, "unauthorized");
+      const claim = await deps.tokens.claim(tokenHash, request.decision, device.deviceSecret);
+      if (claim.kind === "not_found" || claim.kind === "unregistered" || claim.kind === "unauthorized") return fail(c, 401, "unauthorized");
       if (claim.kind === "not_allowed") return fail(c, 400, "invalid_request");
       if (claim.kind === "expired") return c.json({ result: "expired" } satisfies MobileActionResult);
       if (claim.kind === "settled") return c.json(claim.result satisfies MobileActionResult);
@@ -133,11 +131,11 @@ export function registerMobileRoutes(app: Hono, deps: MobileRouteDeps): void {
       let result: MobileActionResult;
       try {
         const decided = await port.decide({
-          approvalId: row.approval.approvalId,
-          revision: row.approval.revision,
+          approvalId: claim.row.approval.approvalId,
+          revision: claim.row.approval.revision,
           decision: request.decision === "approve" ? "allow_once" : "deny",
-          actionDigest: row.approval.actionDigest,
-          sessionGeneration: row.approval.sessionGeneration,
+          actionDigest: claim.row.approval.actionDigest,
+          sessionGeneration: claim.row.approval.sessionGeneration,
           clientRequestId: clientRequestIdForToken(tokenHash),
           actor: { kind: "human", via: "mobile_action", device: "phone" },
         });

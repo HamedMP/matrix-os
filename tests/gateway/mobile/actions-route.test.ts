@@ -7,10 +7,13 @@ import { MobileActionResultSchema, PushApprovalPayloadSchema } from "../../../pa
 import { createPushTokenStore } from "../../../packages/gateway/src/notifications/push-tokens.js";
 import { bootstrapNotificationDatabase, type NotificationDatabase } from "../../../packages/gateway/src/notifications/schema.js";
 import type { MobileDatabase } from "../../../packages/gateway/src/mobile/schema.js";
+import { createActionTokenStore, createDeviceStore } from "../../../packages/gateway/src/mobile/action-tokens.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
 import type { ApprovalDecideInput, ApprovalDecisionPort } from "../../../packages/gateway/src/mobile/approval-port.js";
 import { computeDeviceProof, sha256Hex } from "../../../packages/gateway/src/mobile/device-proof.js";
 import { createMobileFeatureGate } from "../../../packages/gateway/src/mobile/feature-gate.js";
+import { createRateLimiter } from "../../../packages/gateway/src/mobile/rate-limit.js";
+import { registerMobileRoutes } from "../../../packages/gateway/src/mobile/routes.js";
 import { createMobileServices, type MobileServices } from "../../../packages/gateway/src/mobile/services.js";
 import { createTestPGlite } from "../../helpers/pglite-test-helper.js";
 
@@ -222,9 +225,51 @@ describe("POST /api/mobile/actions (spec 2794 §6)", () => {
     expect(refused.status).toBe(401);
     expect(await refused.json()).toEqual({ error: "unauthorized" });
     expect(decide).not.toHaveBeenCalled();
+    expect(await pushToken()).toEqual({ threadId: "alice:primary" });
+    expect((await registerDevice()).status).toBe(200);
     const fresh = (await pushToken()).mobileAction!.actionToken;
     expect(await (await act(fresh, "approve")).json()).toEqual({ result: "applied" });
     expect(fake.applies).toEqual(["allow_once"]);
+  });
+
+  it.each(["secret rotation", "capability removal"] as const)("refuses a tap if %s commits before its claim", async (change) => {
+    await setup();
+    await registerDevice();
+    const token = (await pushToken()).mobileAction!.actionToken;
+    const mobileDb = db as unknown as Kysely<MobileDatabase>;
+    const tokens = createActionTokenStore({ db: mobileDb, now: () => clock });
+    const devices = createDeviceStore({ db: mobileDb, now: () => clock });
+    app = new Hono();
+    registerMobileRoutes(app, {
+      tokens: {
+        ...tokens,
+        async claim(...args) {
+          expect(await devices.upsert({
+            ownerId: "owner_a",
+            tokenHash: sha256Hex(PUSH_TOKEN),
+            capabilities: change === "capability removal" ? [] : ["actions_v1"],
+            deviceSecret: change === "secret rotation" ? Buffer.alloc(32, 3) : SECRET,
+            appBuild: "58.2",
+          })).toBe("saved");
+          return tokens.claim(...args);
+        },
+      },
+      devices,
+      approvals: () => fake.port,
+      gate: ON,
+      perToken: createRateLimiter({ limit: 10, windowMs: 60_000 }),
+      perOwner: createRateLimiter({ limit: 60, windowMs: 60_000 }),
+      ownerIds: ["owner_a"],
+      isClosed: () => false,
+      now: () => clock,
+    });
+
+    const response = await act(token, "approve");
+
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ error: "unauthorized" });
+    expect(fake.applies).toEqual([]);
+    await expect(tokens.lookup(sha256Hex(token))).resolves.toMatchObject({ claimedDecision: null });
   });
 
   const setPlatform = (platform: string) => db.updateTable("notification_push_tokens").set({ platform }).where("token", "=", PUSH_TOKEN).execute();
