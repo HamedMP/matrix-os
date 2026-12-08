@@ -30,7 +30,7 @@ const apps = [
   { ...base, id: "notes", name: "Notes", icon: "notes", services: [] },
 ];
 
-function setup(options: { connectResult?: "connected" | StoreConnectFailure; failInstall?: boolean; slowInventory?: boolean; gate?: Promise<void> } = {}) {
+function setup(options: { connectResult?: "connected" | StoreConnectFailure; failInstall?: boolean; slowInventory?: boolean; gate?: Promise<void>; startGate?: Promise<void> } = {}) {
   const starts: { skipped: string[] }[] = [];
   const installed = new Set<string>();
   const connections: { service: string; status: string }[] = [];
@@ -81,7 +81,7 @@ function setup(options: { connectResult?: "connected" | StoreConnectFailure; fai
     iconUrl: () => "",
     openApp: path => { opened.push(path); },
     installPlan: listingId => post("/api/store/installs/plan", { listingId }),
-    installStart: body => { starts.push(body as { skipped: string[] }); return post("/api/store/installs", body); },
+    installStart: async body => { starts.push(body as { skipped: string[] }); const started = await post("/api/store/installs", body); if (options.startGate) await options.startGate; return started; },
     installJob: id => call(`/api/store/installs/${id}`),
     connect: async service => {
       const result = options.connectResult ?? "connected";
@@ -211,5 +211,19 @@ describe("Store install dialog (79.5-79.8)", () => {
     await waitFor(() => expect(installedLoads).toBe(1));
     release();
     await waitFor(() => expect(installedLoads).toBe(2), { timeout: 5000 });
+  }, 10_000);
+
+  it("closing the dialog while the start request is pending still turns Get into Open (Greptile #4111)", async () => {
+    let releaseStart!: () => void;
+    let releaseInstall!: () => void;
+    const { port } = setup({ startGate: new Promise<void>(r => { releaseStart = r; }), gate: new Promise<void>(r => { releaseInstall = r; }) });
+    render(<StoreView port={port} />);
+    const dialog = await openGet("Notes");
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Allow and install" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Install Notes" })).toBeNull());
+    releaseStart();
+    releaseInstall();
+    expect((await screen.findAllByRole("button", { name: "Open Notes" }, { timeout: 5000 })).length).toBeGreaterThan(0);
   }, 10_000);
 });

@@ -161,4 +161,11 @@ describe("My apps (79.11)", () => {
     view.rerender(<MyApps client={client} port={port} inventory={[]} refresh={1} onBrowse={() => undefined} onChanged={() => undefined} />);
     expect(await screen.findByRole("button", { name: "Undo" })).toBeTruthy();
   });
+
+  it("an update adding more than 64 actions still parses, so other updates stay visible (Greptile #4111)", async () => {
+    const newAccess = Array.from({ length: 100 }, (_, i) => `gmail.action_${i}`);
+    const port = { updates: async () => ({ items: [{ slug: "folio", name: "Folio", fromVersion: "1.0.0", toVersion: "2.0.0", edited: false, newAccess }] }) } as unknown as StorePort;
+    const updates = await createStoreClient(port).updates(new AbortController().signal);
+    expect(updates[0]!.newAccess).toHaveLength(100);
+  });
 });

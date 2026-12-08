@@ -27,6 +27,8 @@ export interface InstallDialogProps {
   onOpen(path: string, name: string): void;
   /** `pendingJobId` names an install still running when the dialog is hidden, so the page can keep following it. */
   onClose(pendingJobId?: string | null): void;
+  /** A job that started after the dialog was closed (the start request was still pending). */
+  onBackgroundJob?(jobId: string): void;
 }
 
 type ConnectState = { service: string; status: "connecting" } | { service: string; status: "failed"; reason: StoreConnectFailure } | null;
@@ -193,7 +195,7 @@ function InstallBody({ client, planError, plan, step, steps, job, inventory, con
   );
 }
 
-export function InstallDialog({ listing, client, port, inventory, refreshInventory, onInstalled, onOpen, onClose }: InstallDialogProps) {
+export function InstallDialog({ listing, client, port, inventory, refreshInventory, onInstalled, onOpen, onClose, onBackgroundJob }: InstallDialogProps) {
   const [plan, setPlan] = useState<StoreInstallPlan | null>(null);
   const [planError, setPlanError] = useState<string | null>(null);
   const [step, setStep] = useState<InstallStep | null>(null);
@@ -208,6 +210,8 @@ export function InstallDialog({ listing, client, port, inventory, refreshInvento
     : [...(inventory ?? []), ...confirmed.map(service => ({ service, status: "active" }))], [inventory, confirmed]);
   const connectAbort = useRef<AbortController | null>(null);
   const installedJobId = useRef<string | null>(null);
+  // Closed while the start request was in flight: its answer is handed to the page, not this dialog.
+  const closedRef = useRef(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -259,14 +263,18 @@ export function InstallDialog({ listing, client, port, inventory, refreshInvento
     setStarting(true);
     client.installStart({ type: "start", planId: plan.planId, planRevision: plan.planRevision, skipped: skippedServices(plan.integrations, effectiveInventory).map(s => s.id), shareWithOrg: false }).then(
       next => {
-        setJob(next); setStep("progress"); setStarting(false);
         if (next.state === "installed" && installedJobId.current !== next.id) { installedJobId.current = next.id; onInstalled(next); }
+        if (closedRef.current) {
+          if (!isTerminal(next)) onBackgroundJob?.(next.id);
+          return;
+        }
+        setJob(next); setStep("progress"); setStarting(false);
       },
-      (error: unknown) => { setStarting(false); setPlanError(codeOf(error)); },
+      (error: unknown) => { if (closedRef.current) return; setStarting(false); setPlanError(codeOf(error)); },
     );
   };
 
-  const close = () => onClose(job && !isTerminal(job) ? job.id : null);
+  const close = () => { closedRef.current = true; onClose(job && !isTerminal(job) ? job.id : null); };
   const steps = plan ? installSteps(plan) : [];
   return (
     <Dialog open onClose={close} aria-label={`Install ${listing.name}`} className="matrix-store mxs-dialog" style={{ maxWidth: 560 }}>

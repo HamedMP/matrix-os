@@ -291,6 +291,7 @@ export function StoreView({ port, initialView = "discover" }: StoreViewProps) {
           onInstalled={onInstalled}
           onOpen={(path, name) => port.openApp(path, name)}
           onClose={pendingJobId => { if (pendingJobId) trackInstall(pendingJobId); setInstalling(null); }}
+          onBackgroundJob={trackInstall}
         />
       ) : null}
     </div>

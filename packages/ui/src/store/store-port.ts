@@ -139,7 +139,7 @@ function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   return parsed.data;
 }
 
-const UpdateSchema = z.object({ slug: z.string().max(48), name: z.string().max(80), fromVersion: z.string().max(16), toVersion: z.string().max(16), edited: z.boolean(), newAccess: z.array(z.string().max(130)).max(64) });
+const UpdateSchema = z.object({ slug: z.string().max(48), name: z.string().max(80), fromVersion: z.string().max(16), toVersion: z.string().max(16), edited: z.boolean(), newAccess: z.array(z.string().max(130)).max(128) });
 export type StoreUpdate = z.infer<typeof UpdateSchema>;
 
 const CatalogViewPageSchema = StoreCatalogPageSchema.extend({ items: z.array(StoreListingViewSchema).max(24) });
