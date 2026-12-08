@@ -42,8 +42,15 @@ export const RespondentRelaySchema = z.discriminatedUnion("action", [
 ]);
 export type RespondentRelayRequest = z.infer<typeof RespondentRelaySchema>;
 
-export function signRelayBody(secret: string, timestamp: string, body: string): string {
-  return createHmac("sha256", secret).update(`${timestamp}.${body}`).digest("hex");
+export const RELAY_KEY_PURPOSE = "matrix-discovery-relay-v1";
+
+/** A purpose-bound key, so a relay signature cannot be replayed into any other use of the runtime token. */
+export function relayKey(runtimeToken: string): Buffer {
+  return createHmac("sha256", runtimeToken).update(RELAY_KEY_PURPOSE).digest();
+}
+
+export function signRelayBody(runtimeToken: string, timestamp: string, body: string): string {
+  return createHmac("sha256", relayKey(runtimeToken)).update(`${timestamp}.${body}`).digest("hex");
 }
 
 export function verifyRelaySignature(secret: string | undefined, timestamp: string | undefined, signature: string | undefined, body: string, now: number): boolean {

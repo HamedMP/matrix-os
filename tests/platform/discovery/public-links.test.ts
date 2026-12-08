@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { migrateDiscoveryPublic } from '../../../packages/platform/src/discovery/migration.js';
@@ -120,5 +121,8 @@ describe('Discover public interview links (platform, A3)', () => {
     expect(verifyRelaySignature('runtime-token', timestamp, signature, raw, clock.getTime())).toBe(true);
     expect(verifyRelaySignature('other-token', timestamp, signature, raw, clock.getTime())).toBe(false);
     expect(verifyRelaySignature('runtime-token', timestamp, signature, `${raw} `, clock.getTime())).toBe(false);
+    // A signature keyed with the raw runtime token (any other token use) is not a relay signature.
+    const rawKeyed = createHmac('sha256', 'runtime-token').update(`${timestamp}.${raw}`).digest('hex');
+    expect(verifyRelaySignature('runtime-token', timestamp, rawKeyed, raw, clock.getTime())).toBe(false);
   });
 });

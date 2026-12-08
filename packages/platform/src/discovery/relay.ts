@@ -10,9 +10,13 @@ export const RELAY_PATH = '/api/internal/discovery/respondent';
 export const RELAY_TIMEOUT_MS = 10_000;
 export const RELAY_RESPONSE_MAX_BYTES = 512 * 1024;
 
-/** The gateway verifies exactly this (packages/gateway/src/discovery/routes/respondent.ts). */
+/**
+ * The gateway verifies exactly this (packages/gateway/src/discovery/routes/respondent.ts): HMAC over
+ * `<timestamp>.<body>` with a key derived for this purpose only from the machine's runtime token.
+ */
 export function signRelay(token: string, timestamp: string, raw: string): string {
-  return createHmac('sha256', token).update(`${timestamp}.${raw}`).digest('hex');
+  const key = createHmac('sha256', token).update('matrix-discovery-relay-v1').digest();
+  return createHmac('sha256', key).update(`${timestamp}.${raw}`).digest('hex');
 }
 
 export type RelayOutcome = { ok: true; status: number; body: unknown } | { ok: false; status: number; code: string };
