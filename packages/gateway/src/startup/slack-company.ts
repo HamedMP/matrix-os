@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import type { Kysely } from "kysely";
 import type { ChatRepository } from "../chat/repository.js";
 import type { ChatExecutionRootResolver } from "../chat/execution-root.js";
@@ -62,6 +63,9 @@ export async function startSlackCompany(options:{ownerId:string;repository:ChatR
   await bootstrapCompanyBrainDatabase(brainDb);
   const brain=new CompanyBrainService({db:brainDb,authority:collaboration.authority,ownerId:options.ownerId});
   const routes=createCompanyBrainRoutes({service:brain});
+  const execution=collaboration.chatExecutionAdapter;
+  const hasCompanyExecution=execution && collaboration.sharedAiCapability?.eligibility.matrixBot && options.bots.adapter;
+  if(hasCompanyExecution) await bootstrapSlackCompanyDatabase(slackDb);
   // Spec 2795 A2: remove Slack thread context stored by earlier releases, in the background.
   const scrubStop=new AbortController();
   // Passes repeat every 10 minutes until one completes (unsettled receipts and Brain conflicts defer completion).
@@ -74,15 +78,18 @@ export async function startSlackCompany(options:{ownerId:string;repository:ChatR
           previews:result.previews,deferred:result.deferred,failures:result.failures});
         if(!result.failures && !result.deferred)return;
       }catch(error:unknown){ console.warn("[slack-storage-scrub] unavailable",error instanceof Error ? error.name : "UnknownError"); }
-      await new Promise<void>((resolve)=>{ const timer=setTimeout(resolve,600_000); scrubStop.signal.addEventListener("abort",()=>{clearTimeout(timer);resolve();},{once:true}); });
+      if(scrubStop.signal.aborted)return;
+      try {
+        await delay(600_000, undefined, { signal: scrubStop.signal, ref: false });
+      } catch (error: unknown) {
+        if (!(error instanceof Error && error.name === "AbortError")) throw error;
+      }
     }
   })();
   const stopScrub=async()=>{ scrubStop.abort(); await scrub; };
-  if(!collaboration.chatExecutionAdapter || !collaboration.sharedAiCapability?.eligibility.matrixBot || !options.bots.adapter) {
+  if(!hasCompanyExecution) {
     return {brain,routes,service:undefined,async close(){await stopScrub();}};
   }
-  await bootstrapSlackCompanyDatabase(slackDb);
-  const execution=collaboration.chatExecutionAdapter;
   const readers=createSlackCanonicalReaders(repository.kysely);
   const resolveThread=createSlackThreadResolver({db,chats:repository,authority:collaboration.authority,executionRoots:options.executionRoots,
     async getEligibility(){const capability=collaboration.sharedAiCapability;if(!capability)throw new Error("Company execution unavailable");return capability;},

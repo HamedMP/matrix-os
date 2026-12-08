@@ -15,6 +15,7 @@ interface SlackInboxTransport {
 export function registerOwnerSlack(options:{
   app:Hono;ownerId:string;token?:string;authority:Pick<CollaborationAuthority,"authorize">;
   personal?:SlackInboxTransport;company?:SlackInboxTransport;brainRoutes?:Hono;
+  closeCompany?:()=>Promise<void>;
   now?:()=>Date;startDrain?:boolean;
   decideApproval?:Parameters<typeof createSlackBridgeRoutes>[0]["decideApproval"];
 }) {
@@ -49,7 +50,7 @@ export function registerOwnerSlack(options:{
   timer?.unref();
   return {async close(){
     stopping=true;if(timer)clearInterval(timer);await active;
-    const results=await Promise.allSettled(services.map(service=>service.close()));
+    const results=await Promise.allSettled([options.personal?.close(),options.closeCompany?options.closeCompany():options.company?.close()]);
     for(const result of results)if(result.status==="rejected")console.warn("[slack] shutdown unavailable",result.reason instanceof Error?result.reason.name:"UnknownError");
   }};
 }
@@ -119,5 +120,6 @@ export async function startOwnerSlack(options:{app:Hono;ownerId?:string;token?:s
       throw error;
     }
   }:undefined;
-  return registerOwnerSlack({app:options.app,ownerId,token:options.token,authority,personal,company:company?.service,brainRoutes:company?.routes,decideApproval});
+  return registerOwnerSlack({app:options.app,ownerId,token:options.token,authority,personal,company:company?.service,
+    closeCompany:company?.close,brainRoutes:company?.routes,decideApproval});
 }

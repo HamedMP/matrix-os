@@ -11,6 +11,15 @@ vi.mock("../../packages/gateway/src/slack/personal-service.js",()=>({
 import {startOwnerSlack} from "../../packages/gateway/src/startup/slack-owner.js";
 import {signSlackBridgeRequest} from "../../packages/contracts/src/slack-bridge.js";
 describe("Slack startup dependency isolation",()=>{
+ it("closes background company resources even when company Chat execution is unavailable",async()=>{
+  const close=vi.fn().mockResolvedValue(undefined);
+  hooks.company.mockResolvedValueOnce({service:undefined,close});
+  const runtime=await startOwnerSlack({app:new Hono(),ownerId:"user_host",token:"a".repeat(64),platformUrl:"https://platform.example",handle:"host",
+   repository:{kysely:{}} as never,orchestrator:{} as never,executionRoots:{} as never,
+   collaboration:{authority:{authorize:vi.fn()}} as never,bots:{instantiation:{}} as never});
+  await runtime.close();
+  expect(close).toHaveBeenCalledOnce();
+ });
  it("keeps personal DMs available when company database or collaboration startup fails",async()=>{
   hooks.company.mockRejectedValue(new Error("CompanyDatabaseUnavailable"));const app=new Hono(),token="a".repeat(64);
   const runtime=await startOwnerSlack({app,ownerId:"user_host",token,platformUrl:"https://platform.example",handle:"host",
