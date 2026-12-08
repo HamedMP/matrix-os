@@ -231,6 +231,8 @@ it("returns the same fork only for the same parent, cut, selection and normalize
   const { id: forkId, title } = (await first.json()).record.chat;
   expect(title).toBe(request.title);
   expect((await fork({ ...request, throughMessageId: ids[5] })).status).toBe(409);
+  // A whole-chat fork is a different cut, so it cannot reuse this request id.
+  expect((await fork({ ...request, throughMessageId: undefined })).status).toBe(409);
   expect((await fork({ ...request, selection })).status).toBe(409);
   const changedTitle = await fork({ ...request, title: "A different title" });
   expect(changedTitle.status).toBe(409);
