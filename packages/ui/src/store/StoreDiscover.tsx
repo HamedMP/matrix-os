@@ -51,9 +51,9 @@ export interface StoreDiscoverProps {
 
 function SectionHead({ id, title, action, onAction, children }: { id?: string; title: string; action: string; onAction?: () => void; children?: ReactNode }) {
   return (
-    <div className="mxs-section-head">
+    <div className="mxst-section-head">
       <div>
-        <h2 id={id} className="mxs-section-title">{title}</h2>
+        <h2 id={id} className="mxst-section-title">{title}</h2>
         {children}
       </div>
       {onAction ? <Button variant="ghost" size="sm" aria-label={action === "See all" ? `See all ${title}` : action} onClick={onAction}>{action}</Button> : null}
@@ -76,10 +76,10 @@ export function StoreSectionPage({ home, inventory, section, iconUrl, onSelect, 
   const title = STORE_SECTION_TITLES[section];
   const items = sectionItems(home, inventory, section);
   return (
-    <section className="mxs-section-page" aria-label={title}>
-      <h2 className="mxs-page-title">{title}</h2>
-      {items === null ? <SectionError /> : items.length === 0 ? <p className="mxs-muted">Nothing here yet.</p> : (
-        <ul className="mxs-rows mxs-rows--grid">
+    <section className="mxst-section-page" aria-label={title}>
+      <h2 className="mxst-page-title">{title}</h2>
+      {items === null ? <SectionError /> : items.length === 0 ? <p className="mxst-muted">Nothing here yet.</p> : (
+        <ul className="mxst-rows mxst-rows--grid">
           {items.map(listing => <StoreAppRow key={listing.id} listing={listing} iconUrl={iconUrl(listing)} onSelect={onSelect} onGet={onGet} onOpen={onOpen} />)}
         </ul>
       )}
@@ -96,18 +96,18 @@ function joinNames(names: readonly string[]): string {
 function Featured({ listing, inventory, iconUrl, onSelect, onGet, onOpen }: Omit<StoreDiscoverProps, "home" | "onCategory" | "onRetry"> & { listing: StoreListingView }) {
   const states = deriveStoreIntegrationStates(listing.worksWith, inventory ?? null);
   return (
-    <section className="mxs-hero" aria-labelledby="mxs-hero-title" data-accent={listing.accent}>
-      <div className="mxs-hero__text">
-        <p className="mxs-hero__eyebrow"><span className="mxs-badge">Featured</span>{listing.firstParty ? <span className="mxs-hero__by">Made by Matrix</span> : null}</p>
-        <h2 id="mxs-hero-title" className="mxs-hero__title">{listing.name}</h2>
-        <p className="mxs-hero__description">{listing.description}</p>
+    <section className="mxst-hero" aria-labelledby="mxst-hero-title" data-accent={listing.accent}>
+      <div className="mxst-hero__text">
+        <p className="mxst-hero__eyebrow"><span className="mxst-badge">Featured</span>{listing.firstParty ? <span className="mxst-hero__by">Made by Matrix</span> : null}</p>
+        <h2 id="mxst-hero-title" className="mxst-hero__title">{listing.name}</h2>
+        <p className="mxst-hero__description">{listing.description}</p>
         {listing.worksWith.length > 0 ? (
-          <p className="mxs-hero__works">
-            <span className="mxs-muted">Works with</span>
+          <p className="mxst-hero__works">
+            <span className="mxst-muted">Works with</span>
             {listing.worksWith.map((service, index) => <StoreIntegrationChip key={service.id} service={service} state={states[index]?.state ?? "unknown"} />)}
           </p>
         ) : null}
-        <p className="mxs-hero__actions">
+        <p className="mxst-hero__actions">
           {listing.installed
             ? <Button variant="primary" size="sm" onClick={() => onOpen(listing)}>Open</Button>
             : <Button variant="primary" size="sm" onClick={() => onGet(listing)}>Get</Button>}
@@ -115,13 +115,13 @@ function Featured({ listing, inventory, iconUrl, onSelect, onGet, onOpen }: Omit
           <StoreMeta listing={listing} />
         </p>
       </div>
-      <div className="mxs-hero__art"><StoreAppIcon src={iconUrl(listing)} name={listing.name} size={120} /></div>
+      <div className="mxst-hero__art"><StoreAppIcon src={iconUrl(listing)} name={listing.name} size={120} /></div>
     </section>
   );
 }
 
 function SectionError() {
-  return <p className="mxs-inline-error" role="status">{storeErrorCopy("unavailable")} This section will be back soon.</p>;
+  return <p className="mxst-inline-error" role="status">{storeErrorCopy("unavailable")} This section will be back soon.</p>;
 }
 
 function RowSection({ sectionKey, section, props }: { sectionKey: Exclude<StoreHomeSectionKey, "forYou">; section: StoreHomeSection; props: StoreDiscoverProps }) {
@@ -129,10 +129,10 @@ function RowSection({ sectionKey, section, props }: { sectionKey: Exclude<StoreH
   const title = STORE_SECTION_TITLES[sectionKey];
   const seeAll = props.onSeeAll && section.status === "ok" && section.items.length > 0 ? () => props.onSeeAll?.(sectionKey) : undefined;
   return (
-    <section className="mxs-column" aria-label={title}>
+    <section className="mxst-column" aria-label={title}>
       <SectionHead title={title} action="See all" onAction={seeAll} />
-      {section.status === "error" ? <SectionError /> : section.items.length === 0 ? <p className="mxs-muted">Nothing here yet.</p> : (
-        <ul className="mxs-rows">
+      {section.status === "error" ? <SectionError /> : section.items.length === 0 ? <p className="mxst-muted">Nothing here yet.</p> : (
+        <ul className="mxst-rows">
           {section.items.slice(0, DISCOVER_PREVIEW).map(listing => (
             <StoreAppRow key={listing.id} listing={listing} iconUrl={props.iconUrl(listing)} onSelect={props.onSelect} onGet={props.onGet} onOpen={props.onOpen} />
           ))}
@@ -154,22 +154,22 @@ export function StoreDiscover(props: StoreDiscoverProps) {
   }, [inventory, madeForYou]);
 
   return (
-    <div className="mxs-discover">
+    <div className="mxst-discover">
       {home.offline ? (
-        <div className="mxs-banner" role="status">
+        <div className="mxst-banner" role="status">
           <span>You’re offline · Cached from {new Date(home.asOf).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} · installs require connection. Your apps work offline.</span>
           {props.onRetry ? <Button variant="secondary" size="sm" onClick={props.onRetry}>Try again</Button> : null}
         </div>
-      ) : home.stale ? <p className="mxs-stale" role="status">Showing the Store from {new Date(home.asOf).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. Some sections may be out of date.</p> : null}
+      ) : home.stale ? <p className="mxst-stale" role="status">Showing the Store from {new Date(home.asOf).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. Some sections may be out of date.</p> : null}
       {home.featured ? <Featured listing={home.featured} {...props} /> : null}
 
-      <section aria-labelledby="mxs-categories">
-        <SectionHead id="mxs-categories" title="Categories" action="All categories" onAction={props.onAllCategories} />
-        <ul className="mxs-categories">
+      <section aria-labelledby="mxst-categories">
+        <SectionHead id="mxst-categories" title="Categories" action="All categories" onAction={props.onAllCategories} />
+        <ul className="mxst-categories">
           {STORE_CATEGORIES.map(category => (
             <li key={category.id}>
-              <button type="button" className="mxs-category" onClick={() => props.onCategory(category.id)}>
-                <span className="mxs-category__icon" aria-hidden="true">{CATEGORY_ICONS[category.id]}</span>
+              <button type="button" className="mxst-category" onClick={() => props.onCategory(category.id)}>
+                <span className="mxst-category__icon" aria-hidden="true">{CATEGORY_ICONS[category.id]}</span>
                 {category.label}
               </button>
             </li>
@@ -179,11 +179,11 @@ export function StoreDiscover(props: StoreDiscoverProps) {
 
       {/* R-BR-2: hidden, not empty, when the inventory is unknown or nothing is ready. */}
       {madeForYou && madeForYou.length > 0 ? (
-        <section aria-labelledby="mxs-for-you">
-          <SectionHead id="mxs-for-you" title="Made for you" action="See all" onAction={props.onSeeAll ? () => props.onSeeAll?.("forYou") : undefined}>
-            {usedNames.length > 0 ? <p className="mxs-section-subtitle">Ready with {joinNames(usedNames)}</p> : null}
+        <section aria-labelledby="mxst-for-you">
+          <SectionHead id="mxst-for-you" title="Made for you" action="See all" onAction={props.onSeeAll ? () => props.onSeeAll?.("forYou") : undefined}>
+            {usedNames.length > 0 ? <p className="mxst-section-subtitle">Ready with {joinNames(usedNames)}</p> : null}
           </SectionHead>
-          <div className="mxs-tiles">
+          <div className="mxst-tiles">
             {madeForYou.map(listing => (
               <StoreAppTile key={listing.id} listing={listing} iconUrl={props.iconUrl(listing)} onSelect={props.onSelect} onGet={props.onGet} onOpen={props.onOpen} />
             ))}
@@ -191,7 +191,7 @@ export function StoreDiscover(props: StoreDiscoverProps) {
         </section>
       ) : null}
 
-      <div className="mxs-columns">
+      <div className="mxst-columns">
         <RowSection sectionKey="topApps" section={home.sections.topApps} props={props} />
         <RowSection sectionKey="newThisWeek" section={home.sections.newThisWeek} props={props} />
         <RowSection sectionKey="madeByMatrix" section={home.sections.madeByMatrix} props={props} />

@@ -44,10 +44,10 @@ function Stepper({ steps, current }: { steps: InstallStep[]; current: InstallSte
   const labels: Record<InstallStep, string> = { integrations: "Integrations", permissions: "Permissions", progress: "Install" };
   const index = steps.indexOf(current);
   return (
-    <ol className="mxs-stepper" aria-label="Install steps">
+    <ol className="mxst-stepper" aria-label="Install steps">
       {steps.map((step, i) => (
         <li key={step} data-state={i < index ? "done" : i === index ? "current" : "todo"} aria-current={i === index ? "step" : undefined}>
-          <span className="mxs-stepper__dot" aria-hidden="true">{i < index ? "✓" : i + 1}</span>{labels[step]}
+          <span className="mxst-stepper__dot" aria-hidden="true">{i < index ? "✓" : i + 1}</span>{labels[step]}
         </li>
       ))}
     </ol>
@@ -58,10 +58,10 @@ function Stepper({ steps, current }: { steps: InstallStep[]; current: InstallSte
 type InventoryGate = "ready" | "loading" | "failed";
 
 function InventoryNotice({ gate, onRetry }: { gate: InventoryGate; onRetry(): void }) {
-  if (gate === "loading") return <p className="mxs-muted" aria-busy="true">Checking which integrations are connected…</p>;
+  if (gate === "loading") return <p className="mxst-muted" aria-busy="true">Checking which integrations are connected…</p>;
   if (gate === "failed") {
     return (
-      <div className="mxs-banner" role="alert">
+      <div className="mxst-banner" role="alert">
         <p>Couldn't check which integrations are connected.</p>
         <Button variant="secondary" size="sm" onClick={onRetry}>Check again</Button>
       </div>
@@ -77,20 +77,20 @@ function IntegrationsStep({ plan, inventory, gate, connect, onConnect, onRetryIn
   const connected = plan.integrations.filter(s => isServiceConnected(s.id, inventory));
   const missing = skippedServices(plan.integrations, inventory);
   return (
-    <section aria-labelledby="mxs-install-integrations">
-      <h3 id="mxs-install-integrations" className="mxs-dialog__heading">
+    <section aria-labelledby="mxst-install-integrations">
+      <h3 id="mxst-install-integrations" className="mxst-dialog__heading">
         It works with {plan.integrations.length} integration{plan.integrations.length === 1 ? "" : "s"}.{inventory ? ` ${connected.length} ${connected.length === 1 ? "is" : "are"} already connected.` : ""}
       </h3>
-      <ul className="mxs-install-list">
+      <ul className="mxst-install-list">
         {plan.integrations.map(service => {
           const accounts = (inventory ?? []).filter(c => c.service === service.id && c.status === "active");
           const state = inventory === null || inventory === undefined ? "unknown" : accounts.length > 0 ? "connected" : service.optional ? "optional" : "needs_connecting";
           const failed = connect?.service === service.id && connect.status === "failed" ? connect.reason : null;
           return (
-            <li key={service.id} className="mxs-install-row" data-failed={failed ? "" : undefined}>
-              <div className="mxs-install-row__main">
+            <li key={service.id} className="mxst-install-row" data-failed={failed ? "" : undefined}>
+              <div className="mxst-install-row__main">
                 <StoreIntegrationChip service={service} state={failed ? "failed" : state} />
-                {failed ? <p className="mxs-install-row__error" role="alert">{service.name} didn't connect. {STORE_CONNECT_FAILURE_COPY[failed]}</p> : null}
+                {failed ? <p className="mxst-install-row__error" role="alert">{service.name} didn't connect. {STORE_CONNECT_FAILURE_COPY[failed]}</p> : null}
               </div>
               {state !== "connected" ? (
                 <Button variant="secondary" size="sm" disabled={connect?.status === "connecting"} aria-busy={connect?.service === service.id && connect.status === "connecting"} onClick={() => onConnect(service.id)}>
@@ -102,9 +102,9 @@ function IntegrationsStep({ plan, inventory, gate, connect, onConnect, onRetryIn
         })}
       </ul>
       <InventoryNotice gate={gate} onRetry={onRetryInventory} />
-      {missing.length > 0 && gate === "ready" ? <p className="mxs-muted">Without {joinNames(missing.map(s => s.name))}, the app is installed with limited access. {restoreAccessCopy(missing.map(s => s.name))}</p> : null}
-      <p className="mxs-muted mxs-dialog__foot-note">Uses Matrix integrations. Revoke any time in Settings → Integrations.</p>
-      <div className="mxs-dialog__actions">
+      {missing.length > 0 && gate === "ready" ? <p className="mxst-muted">Without {joinNames(missing.map(s => s.name))}, the app is installed with limited access. {restoreAccessCopy(missing.map(s => s.name))}</p> : null}
+      <p className="mxst-muted mxst-dialog__foot-note">Uses Matrix integrations. Revoke any time in Settings → Integrations.</p>
+      <div className="mxst-dialog__actions">
         {missing.length > 0 && gate !== "loading" ? <Button variant="ghost" size="sm" onClick={onSkip}>Install without {joinNames(missing.map(s => s.name))}</Button> : null}
         <Button variant="primary" size="sm" disabled={gate !== "ready" || (missing.length > 0 && connect?.status === "connecting")} onClick={onContinue}>Continue</Button>
       </div>
@@ -117,26 +117,26 @@ function PermissionsStep({ plan, skipped, gate, onRetryInventory, onInstall, bus
   plan: StoreInstallPlan; skipped: StoreWorksWith[]; gate: InventoryGate; onRetryInventory(): void; onInstall(): void; busy: boolean;
 }) {
   return (
-    <section aria-labelledby="mxs-install-permissions">
-      <h3 id="mxs-install-permissions" className="mxs-dialog__heading">Allow {plan.name} to…</h3>
+    <section aria-labelledby="mxst-install-permissions">
+      <h3 id="mxst-install-permissions" className="mxst-dialog__heading">Allow {plan.name} to…</h3>
       {/* R-IN-5: never "no permissions" while the app has some. */}
-      {plan.permissions.length === 0 ? <p className="mxs-muted">This app uses only its own tables.</p> : (
-        <ul className="mxs-install-list">
+      {plan.permissions.length === 0 ? <p className="mxst-muted">This app uses only its own tables.</p> : (
+        <ul className="mxst-install-list">
           {plan.permissions.map(permission => (
-            <li key={permission.service} className="mxs-permission">
+            <li key={permission.service} className="mxst-permission">
               <strong>{permission.serviceName}</strong>
-              <span className="mxs-muted">{permission.actions.map(humanizeAction).join(" · ")}</span>
+              <span className="mxst-muted">{permission.actions.map(humanizeAction).join(" · ")}</span>
             </li>
           ))}
         </ul>
       )}
       {skipped.map(service => (
-        <p key={service.id} className="mxs-banner" role="note">{service.name} isn't connected, so {plan.name} is installed without it.</p>
+        <p key={service.id} className="mxst-banner" role="note">{service.name} isn't connected, so {plan.name} is installed without it.</p>
       ))}
-      {skipped.length > 0 ? <p className="mxs-muted">Connecting later doesn't give {plan.name} access. {restoreAccessCopy(skipped.map(s => s.name))}</p> : null}
+      {skipped.length > 0 ? <p className="mxst-muted">Connecting later doesn't give {plan.name} access. {restoreAccessCopy(skipped.map(s => s.name))}</p> : null}
       <InventoryNotice gate={gate} onRetry={onRetryInventory} />
-      <p className="mxs-muted">Runs on {plan.computer.name}, in the sandboxed app runtime. Its data lives in your Matrix database.</p>
-      <div className="mxs-dialog__actions">
+      <p className="mxst-muted">Runs on {plan.computer.name}, in the sandboxed app runtime. Its data lives in your Matrix database.</p>
+      <div className="mxst-dialog__actions">
         <Button variant="primary" size="sm" disabled={busy || gate !== "ready"} onClick={onInstall}>{plan.alreadyInstalled ? "Reinstall" : "Allow and install"}</Button>
       </div>
     </section>
@@ -155,9 +155,9 @@ const FAILURE_DETAIL: Partial<Record<NonNullable<StoreInstallJob["errorCode"]>, 
 };
 
 function ProgressHeading({ plan, job }: { plan: StoreInstallPlan; job: StoreInstallJob }) {
-  if (job.state === "installed") return <h3 id="mxs-install-progress" className="mxs-dialog__heading mxs-settle">{plan.name} is installed · On {plan.computer.name} · version {job.version}</h3>;
-  if (job.state === "failed") return <h3 id="mxs-install-progress" className="mxs-dialog__heading">{plan.name} didn't install · Nothing was changed on {plan.computer.name}{(job.errorCode && FAILURE_DETAIL[job.errorCode]) ?? ""}</h3>;
-  return <h3 id="mxs-install-progress" className="mxs-dialog__heading">Installing {plan.name}…</h3>;
+  if (job.state === "installed") return <h3 id="mxst-install-progress" className="mxst-dialog__heading mxst-settle">{plan.name} is installed · On {plan.computer.name} · version {job.version}</h3>;
+  if (job.state === "failed") return <h3 id="mxst-install-progress" className="mxst-dialog__heading">{plan.name} didn't install · Nothing was changed on {plan.computer.name}{(job.errorCode && FAILURE_DETAIL[job.errorCode]) ?? ""}</h3>;
+  return <h3 id="mxst-install-progress" className="mxst-dialog__heading">Installing {plan.name}…</h3>;
 }
 
 function ProgressStep({ plan, job, stalled, onHide, onRetry, onCheckAgain, onOpen }: {
@@ -168,23 +168,23 @@ function ProgressStep({ plan, job, stalled, onHide, onRetry, onCheckAgain, onOpe
   const done = job.state === "installed";
   const failed = job.state === "failed";
   return (
-    <section aria-labelledby="mxs-install-progress" aria-live="polite">
+    <section aria-labelledby="mxst-install-progress" aria-live="polite">
       <ProgressHeading plan={plan} job={job} />
-      {!done ? <div className="mxs-progress" role="progressbar" aria-valuemin={0} aria-valuemax={lines.length} aria-valuenow={job.stepsDone}><span style={{ width: `${(job.stepsDone / lines.length) * 100}%` }} /></div> : null}
-      <ol className="mxs-progress-lines">
+      {!done ? <div className="mxst-progress" role="progressbar" aria-valuemin={0} aria-valuemax={lines.length} aria-valuenow={job.stepsDone}><span style={{ width: `${(job.stepsDone / lines.length) * 100}%` }} /></div> : null}
+      <ol className="mxst-progress-lines">
         {lines.map((line, i) => (
           <li key={line} data-state={i < job.stepsDone ? "done" : failed && job.failedStep === i ? "failed" : "todo"}>{line}{failed && job.failedStep === i ? " · didn't finish" : ""}</li>
         ))}
       </ol>
       {done && job.limitedBy.length > 0 ? (
-        <p className="mxs-banner" role="note">Installed without {joinNames(limitedNames(plan, job))}, so {plan.name} stays limited. {restoreAccessCopy(limitedNames(plan, job))}</p>
+        <p className="mxst-banner" role="note">Installed without {joinNames(limitedNames(plan, job))}, so {plan.name} stays limited. {restoreAccessCopy(limitedNames(plan, job))}</p>
       ) : null}
-      {stalled && !done && !failed ? <p className="mxs-banner" role="alert">Can't check on this install right now. It may still be running.</p> : null}
-      <div className="mxs-dialog__actions">
+      {stalled && !done && !failed ? <p className="mxst-banner" role="alert">Can't check on this install right now. It may still be running.</p> : null}
+      <div className="mxst-dialog__actions">
         {done ? <Button variant="primary" size="sm" onClick={onOpen}>Open {plan.name}</Button>
           : failed ? <Button variant="primary" size="sm" onClick={onRetry}>Try again</Button>
           : stalled ? <><Button variant="ghost" size="sm" onClick={onHide}>Hide</Button><Button variant="primary" size="sm" onClick={onCheckAgain}>Check again</Button></>
-          : <><span className="mxs-muted">You can close this. It keeps installing.</span><Button variant="ghost" size="sm" onClick={onHide}>Hide</Button></>}
+          : <><span className="mxst-muted">You can close this. It keeps installing.</span><Button variant="ghost" size="sm" onClick={onHide}>Hide</Button></>}
       </div>
     </section>
   );
@@ -199,16 +199,16 @@ function InstallBody({ client, planError, plan, step, steps, job, stalled, inven
 }) {
   if (planError) {
     return (
-      <div className="mxs-error" role="alert">
+      <div className="mxst-error" role="alert">
         <p>{storeErrorCopy(planError)}</p>
         <Button variant="secondary" size="sm" onClick={onRetryPlan}>Try again</Button>
       </div>
     );
   }
-  if (!plan || !step) return <p className="mxs-muted" aria-busy="true">Preparing the install…</p>;
+  if (!plan || !step) return <p className="mxst-muted" aria-busy="true">Preparing the install…</p>;
   if (plan.org?.decision === "approval_required") return <OrgApprovalRequest client={client} plan={{ ...plan, org: plan.org }} />;
   if (plan.incompatible) {
-    return <div className="mxs-banner" role="alert">Needs Matrix {plan.incompatible.minVersion} or newer · {plan.computer.name} runs {plan.incompatible.currentVersion}. Update {plan.computer.name} from Settings → System.</div>;
+    return <div className="mxst-banner" role="alert">Needs Matrix {plan.incompatible.minVersion} or newer · {plan.computer.name} runs {plan.incompatible.currentVersion}. Update {plan.computer.name} from Settings → System.</div>;
   }
   return (
     <>
@@ -344,11 +344,11 @@ export function InstallDialog({ listing, client, port, inventory, refreshInvento
   const close = () => { closedRef.current = true; onClose(job && !isTerminal(job) ? job.id : null); };
   const steps = plan ? installSteps(plan) : [];
   return (
-    <Dialog open onClose={close} aria-label={`Install ${listing.name}`} className="matrix-store mxs-dialog" style={{ maxWidth: 560 }}>
-      <header className="mxs-dialog__head">
+    <Dialog open onClose={close} aria-label={`Install ${listing.name}`} className="matrix-store mxst-dialog" style={{ maxWidth: 560 }}>
+      <header className="mxst-dialog__head">
         <StoreAppIcon src={port.iconUrl(listing.icon)} name={listing.name} size={40} />
-        <div><h2 className="mxs-dialog__title">Get {listing.name}</h2>{plan ? <p className="mxs-muted">Installs on {plan.computer.name}</p> : null}</div>
-        <Button variant="ghost" size="sm" className="mxs-dialog__close" aria-label="Close" onClick={close}>✕</Button>
+        <div><h2 className="mxst-dialog__title">Get {listing.name}</h2>{plan ? <p className="mxst-muted">Installs on {plan.computer.name}</p> : null}</div>
+        <Button variant="ghost" size="sm" className="mxst-dialog__close" aria-label="Close" onClick={close}>✕</Button>
       </header>
       <InstallBody client={client} planError={planError} plan={plan} step={step} steps={steps} job={job} stalled={poll.stalled} onCheckAgain={() => setPoll(POLL_HEALTHY)} inventory={effectiveInventory} skipped={skipped} gate={gate} connect={connect} starting={starting}
         onRetryPlan={() => setAttempt(n => n + 1)} onConnect={startConnect} onRetryInventory={refreshInventory} onSkip={skip} onStep={setStep} onInstall={install} onClose={close}

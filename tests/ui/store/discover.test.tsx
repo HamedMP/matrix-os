@@ -102,7 +102,7 @@ describe("StoreView Discover (79.1)", () => {
     render(<StoreView port={port} />);
     const section = await screen.findByRole("heading", { name: "Made for you" });
     expect(screen.getByText("Ready with Gmail")).toBeTruthy();
-    const tiles = section.closest("section")!.querySelectorAll(".mxs-tile");
+    const tiles = section.closest("section")!.querySelectorAll(".mxst-tile");
     expect(tiles.length).toBeGreaterThan(0);
     expect(tiles.length).toBeLessThanOrEqual(4);
   });
@@ -162,10 +162,10 @@ describe("StoreView Discover (79.1)", () => {
     const { port } = gatewayPort();
     render(<StoreView port={port} />);
     const column = (await screen.findByRole("region", { name: "Made by Matrix" }));
-    expect(column.querySelectorAll(".mxs-rows > li").length).toBe(4);
+    expect(column.querySelectorAll(".mxst-rows > li").length).toBe(4);
     fireEvent.click(within(column).getByRole("button", { name: "See all Made by Matrix" }));
     const page = await screen.findByRole("region", { name: "Made by Matrix" });
-    expect(page.querySelectorAll(".mxs-rows > li").length).toBeGreaterThan(4);
+    expect(page.querySelectorAll(".mxst-rows > li").length).toBeGreaterThan(4);
     fireEvent.click(screen.getByRole("button", { name: "← Back" }));
     await screen.findByRole("heading", { name: "Categories" });
   });

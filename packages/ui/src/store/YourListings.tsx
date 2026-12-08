@@ -8,15 +8,15 @@ export function YourListings({ client }: { client: StoreClient }) {
   const listings = state.value;
   const installs = listings.reduce((sum, l) => sum + l.installCount, 0);
   return (
-    <section aria-labelledby="mxs-your-listings" className="mxs-your-listings">
-      <h3 id="mxs-your-listings" className="mxs-section-title">Your listings <span className="mxs-muted">· {listings.length} app{listings.length === 1 ? "" : "s"} · {installs} install{installs === 1 ? "" : "s"}</span></h3>
-      <ul className="mxs-rows">
+    <section aria-labelledby="mxst-your-listings" className="mxst-your-listings">
+      <h3 id="mxst-your-listings" className="mxst-section-title">Your listings <span className="mxst-muted">· {listings.length} app{listings.length === 1 ? "" : "s"} · {installs} install{installs === 1 ? "" : "s"}</span></h3>
+      <ul className="mxst-rows">
         {listings.map(listing => {
           const line = listingStateLine(listing);
           return (
-            <li key={listing.listingId} className="mxs-row" data-tone={line.tone}>
-              <span className="mxs-row__text"><strong>{listing.name}</strong><span className="mxs-meta">{line.detail}</span></span>
-              <span className="mxs-state-pill" data-tone={line.tone}>{line.label}</span>
+            <li key={listing.listingId} className="mxst-row" data-tone={line.tone}>
+              <span className="mxst-row__text"><strong>{listing.name}</strong><span className="mxst-meta">{line.detail}</span></span>
+              <span className="mxst-state-pill" data-tone={line.tone}>{line.label}</span>
             </li>
           );
         })}

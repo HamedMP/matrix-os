@@ -43,17 +43,17 @@ export interface StoreViewProps {
 
 function Skeleton({ loading }: { loading: boolean }) {
   const show = useDelayedTrue(loading);
-  if (!show) return <div className="mxs-pending" aria-busy="true" />;
+  if (!show) return <div className="mxst-pending" aria-busy="true" />;
   return (
-    <div className="mxs-skeleton" aria-busy="true" aria-label="Loading the Matrix Store">
-      {Array.from({ length: 6 }, (_, i) => <div key={i} className="mxs-skeleton__row" />)}
+    <div className="mxst-skeleton" aria-busy="true" aria-label="Loading the Matrix Store">
+      {Array.from({ length: 6 }, (_, i) => <div key={i} className="mxst-skeleton__row" />)}
     </div>
   );
 }
 
 function ErrorState({ code, onRetry }: { code: string; onRetry(): void }) {
   return (
-    <div className="mxs-error" role="alert">
+    <div className="mxst-error" role="alert">
       <p>{code === "offline" ? "You're offline. Installing needs a connection." : storeErrorCopy(code)}</p>
       <Button variant="secondary" size="sm" onClick={onRetry}>Try again</Button>
     </div>
@@ -77,10 +77,10 @@ function CategoryPage({ client, category, refresh, iconUrl, actions }: {
   const [state, retry] = useStoreLoad(`category:${category ?? "all"}:${refresh}`, signal => client.catalog(category ? { category } : {}, signal));
   const title = category ? storeCategoryLabel(category) : "All apps";
   return (
-    <section aria-labelledby="mxs-category-title">
-      <h2 id="mxs-category-title" className="mxs-page-title">{title}</h2>
+    <section aria-labelledby="mxst-category-title">
+      <h2 id="mxst-category-title" className="mxst-page-title">{title}</h2>
       {render(state, retry, page => page.items.length === 0
-        ? <p className="mxs-empty">{category ? `No ${title} apps yet.` : "No apps yet."} Ask Matrix to build one from New app.</p>
+        ? <p className="mxst-empty">{category ? `No ${title} apps yet.` : "No apps yet."} Ask Matrix to build one from New app.</p>
         : <CategoryRows client={client} category={category} page={page} iconUrl={iconUrl} actions={actions} />)}
     </section>
   );
@@ -94,7 +94,7 @@ function CategoryRows({ client, category, page, iconUrl, actions }: {
   const more = useMorePages(page, fetchPage);
   return (
     <>
-      <ul className="mxs-rows mxs-rows--grid">
+      <ul className="mxst-rows mxst-rows--grid">
         {more.items.map(listing => <StoreAppRow key={listing.id} listing={listing} iconUrl={iconUrl(listing)} {...actions} />)}
       </ul>
       <StoreShowMore more={more} />
@@ -128,45 +128,45 @@ function ListingPage({ client, id, inventory, iconUrl, actions }: {
     const states = deriveStoreIntegrationStates(listing.worksWith, inventory ?? null);
     const connected = states.filter(s => s.state === "connected").length;
     return (
-      <article className="mxs-detail" aria-labelledby="mxs-detail-title">
-        <header className="mxs-detail__head">
+      <article className="mxst-detail" aria-labelledby="mxst-detail-title">
+        <header className="mxst-detail__head">
           <StoreAppIcon src={iconUrl(listing)} name={listing.name} size={72} />
-          <div className="mxs-detail__title">
-            <h2 id="mxs-detail-title">{listing.name}</h2>
-            <p className="mxs-muted">{listing.tagline}</p>
-            <p className="mxs-detail__by"><StoreCreatorAvatar creator={listing.creator} /> <StoreMeta listing={listing} withCategory /> <span className="mxs-muted">· v{listing.version}</span></p>
+          <div className="mxst-detail__title">
+            <h2 id="mxst-detail-title">{listing.name}</h2>
+            <p className="mxst-muted">{listing.tagline}</p>
+            <p className="mxst-detail__by"><StoreCreatorAvatar creator={listing.creator} /> <StoreMeta listing={listing} withCategory /> <span className="mxst-muted">· v{listing.version}</span></p>
           </div>
-          <div className="mxs-detail__actions">
+          <div className="mxst-detail__actions">
             <ShareButton listing={listing} />
             <StoreGetButton listing={listing} {...actions} />
           </div>
         </header>
         {/* R-DT-3: "N of M connected" only when M > 0 and the inventory is known. */}
         {listing.worksWith.length > 0 ? (
-          <section aria-labelledby="mxs-works-with">
-            <h3 id="mxs-works-with" className="mxs-section-title">Works with{inventory ? ` · ${connected} of ${listing.worksWith.length} connected` : ""}</h3>
-            <ul className="mxs-works">
+          <section aria-labelledby="mxst-works-with">
+            <h3 id="mxst-works-with" className="mxst-section-title">Works with{inventory ? ` · ${connected} of ${listing.worksWith.length} connected` : ""}</h3>
+            <ul className="mxst-works">
               {listing.worksWith.map((service, index) => (
                 <li key={service.id}><StoreIntegrationChip service={service} state={states[index]?.state ?? "unknown"} /></li>
               ))}
             </ul>
             {/* Codex r4 P1-2: connecting later doesn't widen an installed app's grant (re-consent is unbuilt). */}
-            <p className="mxs-muted">Missing one? You can still install it with limited access. {restoreAccessCopy(["it"])}</p>
+            <p className="mxst-muted">Missing one? You can still install it with limited access. {restoreAccessCopy(["it"])}</p>
           </section>
         ) : null}
         <StoreReviews client={client} listing={listing} />
-        <section aria-labelledby="mxs-about">
-          <h3 id="mxs-about" className="mxs-section-title">About</h3>
+        <section aria-labelledby="mxst-about">
+          <h3 id="mxst-about" className="mxst-section-title">About</h3>
           <p>{listing.description}</p>
-          {listing.highlights.length > 0 ? <ul className="mxs-highlights">{listing.highlights.map(h => <li key={h}>{h}</li>)}</ul> : null}
+          {listing.highlights.length > 0 ? <ul className="mxst-highlights">{listing.highlights.map(h => <li key={h}>{h}</li>)}</ul> : null}
         </section>
-        <section aria-labelledby="mxs-versions">
-          <h3 id="mxs-versions" className="mxs-section-title">Version</h3>
-          <p className="mxs-muted">Version {listing.version} · updated {new Date(listing.updatedAt).toLocaleDateString()}</p>
+        <section aria-labelledby="mxst-versions">
+          <h3 id="mxst-versions" className="mxst-section-title">Version</h3>
+          <p className="mxst-muted">Version {listing.version} · updated {new Date(listing.updatedAt).toLocaleDateString()}</p>
         </section>
-        <section aria-labelledby="mxs-where">
-          <h3 id="mxs-where" className="mxs-section-title">Where it runs</h3>
-          <p className="mxs-muted">On your Matrix computer, in the sandboxed app runtime. Its data lives in your Matrix database, not the creator's.</p>
+        <section aria-labelledby="mxst-where">
+          <h3 id="mxst-where" className="mxst-section-title">Where it runs</h3>
+          <p className="mxst-muted">On your Matrix computer, in the sandboxed app runtime. Its data lives in your Matrix database, not the creator's.</p>
         </section>
       </article>
     );
@@ -268,36 +268,36 @@ export function StoreView({ port, initialView = "discover" }: StoreViewProps) {
 
   return (
     <div className="matrix-store" ref={rootRef}>
-      <header className="mxs-header">
-        <h1 className="mxs-header__title">Matrix Store</h1>
-        <nav className="mxs-tabs" aria-label="Matrix Store">
-          <button type="button" className="mxs-tab" aria-current={route.kind !== "my-apps" && route.kind !== "publishing" && route.kind !== "org" && (route.kind !== "listing" || route.from.kind !== "my-apps") ? "page" : undefined} onClick={() => setRoute({ kind: "discover" })}>Discover</button>
-          <button type="button" className="mxs-tab" aria-current={route.kind === "my-apps" ? "page" : undefined} onClick={() => setRoute({ kind: "my-apps" })}>My apps</button>
-          <button type="button" className="mxs-tab" aria-current={route.kind === "publishing" ? "page" : undefined} onClick={() => setRoute({ kind: "publishing" })}>Publishing</button>
+      <header className="mxst-header">
+        <h1 className="mxst-header__title">Matrix Store</h1>
+        <nav className="mxst-tabs" aria-label="Matrix Store">
+          <button type="button" className="mxst-tab" aria-current={route.kind !== "my-apps" && route.kind !== "publishing" && route.kind !== "org" && (route.kind !== "listing" || route.from.kind !== "my-apps") ? "page" : undefined} onClick={() => setRoute({ kind: "discover" })}>Discover</button>
+          <button type="button" className="mxst-tab" aria-current={route.kind === "my-apps" ? "page" : undefined} onClick={() => setRoute({ kind: "my-apps" })}>My apps</button>
+          <button type="button" className="mxst-tab" aria-current={route.kind === "publishing" ? "page" : undefined} onClick={() => setRoute({ kind: "publishing" })}>Publishing</button>
           {orgs.status === "ready" && orgs.value[0] ? (
-            <button type="button" className="mxs-tab" aria-current={route.kind === "org" ? "page" : undefined} onClick={() => setRoute({ kind: "org", orgId: orgs.value[0]!.id })}>{orgs.value[0].name} store</button>
+            <button type="button" className="mxst-tab" aria-current={route.kind === "org" ? "page" : undefined} onClick={() => setRoute({ kind: "org", orgId: orgs.value[0]!.id })}>{orgs.value[0].name} store</button>
           ) : null}
         </nav>
         {route.kind !== "publishing" ? (
-          <Button className="mxs-header__publish" variant="outline" size="sm" onClick={() => setRoute({ kind: "publishing" })}>
+          <Button className="mxst-header__publish" variant="outline" size="sm" onClick={() => setRoute({ kind: "publishing" })}>
             <ArrowUp size={12} aria-hidden="true" />
             Publish an app
           </Button>
         ) : null}
       </header>
-      <div className="mxs-toolbar">
+      <div className="mxst-toolbar">
         {route.kind !== "discover" ? (
           <Button variant="ghost" size="sm" onClick={() => setRoute(route.kind === "listing" ? route.from : { kind: "discover" })}>← Back</Button>
         ) : null}
-        <form className="mxs-searchbox" role="search" onSubmit={event => { event.preventDefault(); submitSearch(query); }}>
-          <Search size={14} className="mxs-muted" aria-hidden="true" />
+        <form className="mxst-searchbox" role="search" onSubmit={event => { event.preventDefault(); submitSearch(query); }}>
+          <Search size={14} className="mxst-muted" aria-hidden="true" />
           <input ref={searchRef} type="search" value={query} maxLength={100} placeholder="Search apps" aria-label="Search the Matrix Store"
             onChange={event => { setQuery(event.target.value); if (route.kind === "search" || event.target.value.trim()) submitSearch(event.target.value); }} />
           <kbd aria-hidden="true">/</kbd>
         </form>
-        <span className="mxs-muted mxs-toolbar__note">Apps run on your Matrix computer</span>
+        <span className="mxst-muted mxst-toolbar__note">Apps run on your Matrix computer</span>
       </div>
-      <main className="mxs-body">
+      <main className="mxst-body">
         <RouteBody route={route} setRoute={setRoute} client={client} port={port} home={home} retryHome={retryHome} inventory={inventoryValue}
           iconUrl={iconUrl} actions={actions} listingRevision={listingRevision} />
       </main>

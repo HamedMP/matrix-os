@@ -23,23 +23,23 @@ function InstalledRow({ app, port, inventory, confirming, removing, onConfirm, o
   const limited = app.worksWith.filter((service, i) => !service.optional
     && (states[i] === "not_granted" || (inventory && states[i] !== "connected"))).map(service => service.name);
   return (
-    <li className="mxs-installed" aria-busy={removing}>
+    <li className="mxst-installed" aria-busy={removing}>
       <StoreAppIcon src={port.iconUrl(app.icon)} name={app.name} size={36} />
-      <span className="mxs-installed__name"><strong>{app.name}</strong><span className="mxs-meta">v{app.version} · {app.creator.name}</span></span>
-      <span className="mxs-installed__chips">
+      <span className="mxst-installed__name"><strong>{app.name}</strong><span className="mxst-meta">v{app.version} · {app.creator.name}</span></span>
+      <span className="mxst-installed__chips">
         {app.worksWith.map((service, i) => <StoreIntegrationChip key={service.id} service={service} state={states[i] ?? "unknown"} />)}
-        {app.quarantined ? <span className="mxs-limited" role="note">Removed from the Matrix Store for safety · Your data is kept</span>
-          : limited.length > 0 ? <span className="mxs-limited" title={`Requires access to ${limited.join(", ")}`}>Limited</span> : null}
+        {app.quarantined ? <span className="mxst-limited" role="note">Removed from the Matrix Store for safety · Your data is kept</span>
+          : limited.length > 0 ? <span className="mxst-limited" title={`Requires access to ${limited.join(", ")}`}>Limited</span> : null}
       </span>
-      {removing ? <span className="mxs-muted" role="status">Removing…</span>
+      {removing ? <span className="mxst-muted" role="status">Removing…</span>
         : confirming ? (
-          <span className="mxs-installed__confirm" role="group" aria-label={`Uninstall ${app.name}`}>
-            <span className="mxs-muted">Move to Trash? Its data stays in your Matrix database.</span>
+          <span className="mxst-installed__confirm" role="group" aria-label={`Uninstall ${app.name}`}>
+            <span className="mxst-muted">Move to Trash? Its data stays in your Matrix database.</span>
             <Button variant="secondary" size="sm" onClick={() => onUninstall(app)}>Move to Trash</Button>
             <Button variant="ghost" size="sm" onClick={() => onConfirm(null)}>Cancel</Button>
           </span>
         ) : (
-          <span className="mxs-installed__actions">
+          <span className="mxst-installed__actions">
             {/* The gateway refuses a quarantined app's documents, so Open is not offered. */}
             {app.quarantined ? null : <Button variant="secondary" size="sm" aria-label={`Open ${app.name}`} onClick={() => port.openApp(app.launchPath, app.name)}>Open</Button>}
             <Button variant="ghost" size="sm" aria-label={`Uninstall ${app.name}`} onClick={() => onConfirm(app.slug)}>Uninstall</Button>
@@ -96,15 +96,15 @@ export function MyApps({ client, port, inventory, refresh = 0, onBrowse, onChang
   };
 
   return (
-    <section aria-labelledby="mxs-my-apps" className="mxs-my-apps">
-      <h2 id="mxs-my-apps" className="mxs-page-title">My apps</h2>
+    <section aria-labelledby="mxst-my-apps" className="mxst-my-apps">
+      <h2 id="mxst-my-apps" className="mxst-page-title">My apps</h2>
       <MyAppsBody state={state} reload={reload} updates={updates}
         onReloadUpdates={reloadUpdates} client={client} port={port} inventory={inventory} confirmingSlug={confirmingSlug}
         removing={removing} onConfirm={setConfirmingSlug} uninstall={uninstall} onBrowse={onBrowse}
         onUpdated={() => { reloadUpdates(); reload(); onChanged(); }} />
-      {error ? <p className="mxs-inline-error" role="alert">{error}</p> : null}
+      {error ? <p className="mxst-inline-error" role="alert">{error}</p> : null}
       {undos.length > 0 ? (
-        <div className="mxs-toasts">
+        <div className="mxst-toasts">
           {undos.map(undo => <UndoToast key={undo.id} undo={undo} restore={restore} expire={expire} />)}
         </div>
       ) : null}
@@ -120,7 +120,7 @@ function UndoToast({ undo, restore, expire }: { undo: Undo; restore(undo: Undo):
     return () => clearTimeout(timer);
   }, [undo.id, undo.status, expire]);
   return (
-    <div className="mxs-toast" role="status">
+    <div className="mxst-toast" role="status">
       {undo.status === "failed" ? <>Couldn't restore {undo.app.name}. It's in Trash.</> : <>{undo.app.name} moved to Trash.</>}
       {undo.status !== "failed" ? <Button variant="secondary" size="sm" disabled={undo.status === "restoring"} onClick={() => restore(undo)}>Undo</Button> : null}
     </div>
@@ -138,14 +138,14 @@ function AppUpdates({ state, client, onUpdated, onRefresh }: {
 }) {
   if (state.status === "loading") return null;
   if (state.status === "error") {
-    return <p className="mxs-inline-error" role="alert">Couldn't check for updates. <Button variant="ghost" size="sm" onClick={onRefresh}>Try again</Button></p>;
+    return <p className="mxst-inline-error" role="alert">Couldn't check for updates. <Button variant="ghost" size="sm" onClick={onRefresh}>Try again</Button></p>;
   }
   return (
     <>
-      {state.value.incomplete ? <p className="mxs-muted" role="status">More updates are available.</p> : null}
+      {state.value.incomplete ? <p className="mxst-muted" role="status">More updates are available.</p> : null}
       {/* Not an empty success: these apps are not known to be up to date. */}
       {state.value.unchecked ? (
-        <p className="mxs-muted" role="status">Couldn't check {state.value.unchecked} app{state.value.unchecked === 1 ? "" : "s"} for updates. <Button variant="ghost" size="sm" onClick={onRefresh}>Check again</Button></p>
+        <p className="mxst-muted" role="status">Couldn't check {state.value.unchecked} app{state.value.unchecked === 1 ? "" : "s"} for updates. <Button variant="ghost" size="sm" onClick={onRefresh}>Check again</Button></p>
       ) : null}
       <UpdatesPanel client={client} updates={state.value.items} onUpdated={onUpdated} onRefresh={onRefresh} />
     </>
@@ -157,27 +157,27 @@ function MyAppsBody({ state, reload, updates, onReloadUpdates, client, port, inv
   inventory: readonly StoreConnection[] | null | undefined; confirmingSlug: string | null; removing: Readonly<Record<string, true>>; onConfirm(slug: string | null): void;
   uninstall(app: StoreInstalledApp): void; onBrowse(): void; onUpdated(): void;
 }) {
-  if (state.status === "loading") return <div className="mxs-pending" aria-busy="true" />;
+  if (state.status === "loading") return <div className="mxst-pending" aria-busy="true" />;
   if (state.status === "error") {
-    return <div className="mxs-error" role="alert"><p>{storeErrorCopy(state.code)}</p><Button variant="secondary" size="sm" onClick={reload}>Try again</Button></div>;
+    return <div className="mxst-error" role="alert"><p>{storeErrorCopy(state.code)}</p><Button variant="secondary" size="sm" onClick={reload}>Try again</Button></div>;
   }
   const { items, computer } = state.value;
   const updatePage = updates.status === "ready" ? updates.value : null;
   return (
     <>
       {items.length === 0 ? (
-        <div className="mxs-empty-state">
+        <div className="mxst-empty-state">
           <p><strong>No Store apps on {computer.name} yet.</strong></p>
-          <p className="mxs-muted">Apps you get from the Matrix Store show up here, with what they connect to.</p>
+          <p className="mxst-muted">Apps you get from the Matrix Store show up here, with what they connect to.</p>
           <Button variant="primary" size="sm" onClick={onBrowse}>Browse the Store</Button>
         </div>
       ) : (
         <>
-          <p className="mxs-muted">{items.length} app{items.length === 1 ? "" : "s"} installed on {computer.name}
+          <p className="mxst-muted">{items.length} app{items.length === 1 ? "" : "s"} installed on {computer.name}
             {updateSummary(updatePage)}
           </p>
           <AppUpdates state={updates} client={client} onUpdated={onUpdated} onRefresh={onReloadUpdates} />
-          <ul className="mxs-installed-list">
+          <ul className="mxst-installed-list">
             {items.map(app => <InstalledRow key={app.slug} app={app} port={port} inventory={inventory} confirming={confirmingSlug === app.slug} removing={Object.hasOwn(removing, app.slug)} onConfirm={onConfirm} onUninstall={uninstall} />)}
           </ul>
         </>
