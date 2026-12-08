@@ -23,6 +23,7 @@
     "ai_funded_upstream_preferences",
     "ai_funded_usage_reservations",
     "ai_runtime_credentials",
+    "api_token_revocation_jobs",
     "app_installs",
     "app_ratings",
     "apps_registry",
@@ -43,6 +44,7 @@
     "discovery_public_links",
     "discovery_rate_buckets",
     "discovery_respondent_sessions",
+    "external_action_log",
     "free_tier_admission_refusals",
     "free_tier_invites",
     "golden_snapshot_audit_events",
@@ -2557,6 +2559,86 @@
       "numeric_scale": null
     },
     {
+      "table_name": "api_token_revocation_jobs",
+      "column_name": "token_id",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": null,
+      "character_maximum_length": null,
+      "numeric_precision": null,
+      "numeric_scale": null
+    },
+    {
+      "table_name": "api_token_revocation_jobs",
+      "column_name": "owner_clerk_id",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": null,
+      "character_maximum_length": null,
+      "numeric_precision": null,
+      "numeric_scale": null
+    },
+    {
+      "table_name": "api_token_revocation_jobs",
+      "column_name": "state",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": "'pending'::text",
+      "character_maximum_length": null,
+      "numeric_precision": null,
+      "numeric_scale": null
+    },
+    {
+      "table_name": "api_token_revocation_jobs",
+      "column_name": "attempts",
+      "data_type": "integer",
+      "is_nullable": "NO",
+      "column_default": "0",
+      "character_maximum_length": null,
+      "numeric_precision": 32,
+      "numeric_scale": 0
+    },
+    {
+      "table_name": "api_token_revocation_jobs",
+      "column_name": "missed_count",
+      "data_type": "integer",
+      "is_nullable": "YES",
+      "column_default": null,
+      "character_maximum_length": null,
+      "numeric_precision": 32,
+      "numeric_scale": 0
+    },
+    {
+      "table_name": "api_token_revocation_jobs",
+      "column_name": "next_attempt_at",
+      "data_type": "timestamp with time zone",
+      "is_nullable": "NO",
+      "column_default": "now()",
+      "character_maximum_length": null,
+      "numeric_precision": null,
+      "numeric_scale": null
+    },
+    {
+      "table_name": "api_token_revocation_jobs",
+      "column_name": "created_at",
+      "data_type": "timestamp with time zone",
+      "is_nullable": "NO",
+      "column_default": "now()",
+      "character_maximum_length": null,
+      "numeric_precision": null,
+      "numeric_scale": null
+    },
+    {
+      "table_name": "api_token_revocation_jobs",
+      "column_name": "updated_at",
+      "data_type": "timestamp with time zone",
+      "is_nullable": "NO",
+      "column_default": "now()",
+      "character_maximum_length": null,
+      "numeric_precision": null,
+      "numeric_scale": null
+    },
+    {
       "table_name": "app_installs",
       "column_name": "app_id",
       "data_type": "text",
@@ -4542,6 +4624,116 @@
       "data_type": "timestamp with time zone",
       "is_nullable": "NO",
       "column_default": null,
+      "character_maximum_length": null,
+      "numeric_precision": null,
+      "numeric_scale": null
+    },
+    {
+      "table_name": "external_action_log",
+      "column_name": "id",
+      "data_type": "bigint",
+      "is_nullable": "NO",
+      "column_default": "nextval('external_action_log_id_seq'::regclass)",
+      "character_maximum_length": null,
+      "numeric_precision": 64,
+      "numeric_scale": 0
+    },
+    {
+      "table_name": "external_action_log",
+      "column_name": "owner_clerk_id",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": null,
+      "character_maximum_length": null,
+      "numeric_precision": null,
+      "numeric_scale": null
+    },
+    {
+      "table_name": "external_action_log",
+      "column_name": "token_id",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": null,
+      "character_maximum_length": null,
+      "numeric_precision": null,
+      "numeric_scale": null
+    },
+    {
+      "table_name": "external_action_log",
+      "column_name": "token_name",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": null,
+      "character_maximum_length": null,
+      "numeric_precision": null,
+      "numeric_scale": null
+    },
+    {
+      "table_name": "external_action_log",
+      "column_name": "view_id",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "character_maximum_length": null,
+      "numeric_precision": null,
+      "numeric_scale": null
+    },
+    {
+      "table_name": "external_action_log",
+      "column_name": "operation",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": null,
+      "character_maximum_length": null,
+      "numeric_precision": null,
+      "numeric_scale": null
+    },
+    {
+      "table_name": "external_action_log",
+      "column_name": "target_summary",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": null,
+      "character_maximum_length": null,
+      "numeric_precision": null,
+      "numeric_scale": null
+    },
+    {
+      "table_name": "external_action_log",
+      "column_name": "computer",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": null,
+      "character_maximum_length": null,
+      "numeric_precision": null,
+      "numeric_scale": null
+    },
+    {
+      "table_name": "external_action_log",
+      "column_name": "result",
+      "data_type": "text",
+      "is_nullable": "NO",
+      "column_default": null,
+      "character_maximum_length": null,
+      "numeric_precision": null,
+      "numeric_scale": null
+    },
+    {
+      "table_name": "external_action_log",
+      "column_name": "error_code",
+      "data_type": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "character_maximum_length": null,
+      "numeric_precision": null,
+      "numeric_scale": null
+    },
+    {
+      "table_name": "external_action_log",
+      "column_name": "at",
+      "data_type": "timestamp with time zone",
+      "is_nullable": "NO",
+      "column_default": "now()",
       "character_maximum_length": null,
       "numeric_precision": null,
       "numeric_scale": null
@@ -15887,6 +16079,18 @@
       "definition": "UNIQUE (token_hash)"
     },
     {
+      "table_name": "api_token_revocation_jobs",
+      "name": "api_token_revocation_jobs_pkey",
+      "type": "p",
+      "definition": "PRIMARY KEY (token_id)"
+    },
+    {
+      "table_name": "api_token_revocation_jobs",
+      "name": "api_token_revocation_jobs_state_check",
+      "type": "c",
+      "definition": "CHECK ((state = ANY (ARRAY['pending'::text, 'delivered'::text, 'missed'::text])))"
+    },
+    {
       "table_name": "app_installs",
       "name": "app_installs_app_id_user_id_key",
       "type": "u",
@@ -16233,6 +16437,24 @@
       "name": "discovery_respondent_sessions_slug_fkey",
       "type": "f",
       "definition": "FOREIGN KEY (slug) REFERENCES discovery_public_links(slug) ON DELETE CASCADE"
+    },
+    {
+      "table_name": "external_action_log",
+      "name": "external_action_log_pkey",
+      "type": "p",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table_name": "external_action_log",
+      "name": "external_action_log_result_check",
+      "type": "c",
+      "definition": "CHECK ((result = ANY (ARRAY['ok'::text, 'denied'::text, 'error'::text, 'pending'::text, 'unknown'::text])))"
+    },
+    {
+      "table_name": "external_action_log",
+      "name": "external_action_log_target_summary_check",
+      "type": "c",
+      "definition": "CHECK ((char_length(target_summary) <= 200))"
     },
     {
       "table_name": "free_tier_admission_refusals",
@@ -19299,6 +19521,21 @@
       "definition": "CREATE INDEX idx_ai_runtime_credentials_machine_issued ON public.ai_runtime_credentials USING btree (machine_id, issued_at DESC)"
     },
     {
+      "table_name": "api_token_revocation_jobs",
+      "name": "api_token_revocation_due",
+      "definition": "CREATE INDEX api_token_revocation_due ON public.api_token_revocation_jobs USING btree (next_attempt_at, token_id) WHERE (state = 'pending'::text)"
+    },
+    {
+      "table_name": "api_token_revocation_jobs",
+      "name": "api_token_revocation_jobs_pkey",
+      "definition": "CREATE UNIQUE INDEX api_token_revocation_jobs_pkey ON public.api_token_revocation_jobs USING btree (token_id)"
+    },
+    {
+      "table_name": "api_token_revocation_jobs",
+      "name": "api_token_revocation_terminal",
+      "definition": "CREATE INDEX api_token_revocation_terminal ON public.api_token_revocation_jobs USING btree (updated_at) WHERE (state <> 'pending'::text)"
+    },
+    {
       "table_name": "app_installs",
       "name": "app_installs_app_id_user_id_key",
       "definition": "CREATE UNIQUE INDEX app_installs_app_id_user_id_key ON public.app_installs USING btree (app_id, user_id)"
@@ -19547,6 +19784,26 @@
       "table_name": "discovery_respondent_sessions",
       "name": "idx_discovery_respondent_sessions_expiry",
       "definition": "CREATE INDEX idx_discovery_respondent_sessions_expiry ON public.discovery_respondent_sessions USING btree (expires_at)"
+    },
+    {
+      "table_name": "external_action_log",
+      "name": "external_action_log_at",
+      "definition": "CREATE INDEX external_action_log_at ON public.external_action_log USING btree (at DESC)"
+    },
+    {
+      "table_name": "external_action_log",
+      "name": "external_action_log_owner_at",
+      "definition": "CREATE INDEX external_action_log_owner_at ON public.external_action_log USING btree (owner_clerk_id, at DESC)"
+    },
+    {
+      "table_name": "external_action_log",
+      "name": "external_action_log_owner_token_at",
+      "definition": "CREATE INDEX external_action_log_owner_token_at ON public.external_action_log USING btree (owner_clerk_id, token_id, at DESC)"
+    },
+    {
+      "table_name": "external_action_log",
+      "name": "external_action_log_pkey",
+      "definition": "CREATE UNIQUE INDEX external_action_log_pkey ON public.external_action_log USING btree (id)"
     },
     {
       "table_name": "free_tier_admission_refusals",
