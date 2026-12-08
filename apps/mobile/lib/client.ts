@@ -248,7 +248,7 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
             return deps.decideApproval(entry.computer.baseUrl, entry.token, approvalId, ApprovalDecisionRequestSchema.parse(request));
           },
           revoke: async (approvalId, request) => {
-            const entry = entryOf();
+            const entry = await entryOf();
             return deps.revokeApproval(entry.computer.baseUrl, entry.token, approvalId, ApprovalRevokeRequestSchema.parse(request));
           },
         },
