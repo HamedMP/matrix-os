@@ -1341,7 +1341,7 @@ export async function createGateway(config: GatewayConfig) {
     getOwnerScope: (c) => ({ type: "user", id: requireRequestPrincipal(c).userId }),
   });
 
-  const homeUtilityRoutes = await registerHomeUtilityRoutes({
+  const homeUtilityRoutes = registerHomeUtilityRoutes({
     app, homePath, conversations, canvasService, dispatcher, cronService,
     channelManager, interactionLogger, broadcast, logBestEffortFailure, appRegistry, runningVersion,
   });

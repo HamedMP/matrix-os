@@ -32,7 +32,7 @@ export interface HomeUtilityRouteOptions {
 }
 
 /** Returns the shutdown of the app management routes (the Matrix Store), for the gateway's close path. */
-export async function registerHomeUtilityRoutes(options: HomeUtilityRouteOptions): Promise<{ close(): Promise<void> }> {
+export function registerHomeUtilityRoutes(options: HomeUtilityRouteOptions): { close(): Promise<void> } {
   const { app, homePath, conversations, canvasService, dispatcher, cronService,
     channelManager, interactionLogger, broadcast, logBestEffortFailure } = options;
   const conversationBodyLimit = bodyLimit({ maxSize: 4096 });
@@ -200,7 +200,7 @@ export async function registerHomeUtilityRoutes(options: HomeUtilityRouteOptions
     return c.json(task);
   });
 
-  const appManagement = await registerAppManagementRoutes(app, { homePath, appRegistry: options.appRegistry, runningVersion: options.runningVersion });
+  const appManagement = registerAppManagementRoutes(app, { homePath, appRegistry: options.appRegistry, runningVersion: options.runningVersion });
 
   app.get("/api/cron", (c) => {
     return c.json(cronService.listJobs());

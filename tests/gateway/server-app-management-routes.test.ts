@@ -19,7 +19,7 @@ async function createApp() {
   await mkdir(join(homePath, "apps"));
   const app = new Hono();
   app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
-  await registerAppManagementRoutes(app, { homePath });
+  registerAppManagementRoutes(app, { homePath });
   return app;
 }
 
@@ -109,7 +109,7 @@ describe("gateway app management route registration", () => {
     const app = new Hono();
     app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
     // The gateway registers these routes through registerHomeUtilityRoutes.
-    const routes = await registerHomeUtilityRoutes({ app, homePath, appRegistry: { register: async () => undefined } } as never);
+    const routes = registerHomeUtilityRoutes({ app, homePath, appRegistry: { register: async () => undefined } } as never);
     const post = (path: string, body: unknown) => app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     const catalog = await (await app.request("/api/store/catalog")).json() as { items: { id: string }[] };
     const plan = await (await post("/api/store/installs/plan", { listingId: catalog.items[0]!.id })).json() as { planId: string };
@@ -120,7 +120,7 @@ describe("gateway app management route registration", () => {
     expect(await refused.json()).toEqual({ error: "busy" });
 
     const server = await readFile("packages/gateway/src/server.ts", "utf8");
-    expect(server).toContain("const homeUtilityRoutes = await registerHomeUtilityRoutes({");
+    expect(server).toContain("const homeUtilityRoutes = registerHomeUtilityRoutes({");
     expect(server.slice(server.indexOf("async close() {"))).toContain("await homeUtilityRoutes.close()");
   });
 

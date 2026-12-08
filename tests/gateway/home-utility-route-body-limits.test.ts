@@ -10,7 +10,7 @@ afterEach(() => {
   for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
 });
 
-async function mountedRoutes() {
+function mountedRoutes() {
   const homePath = mkdtempSync(join(tmpdir(), "home-utility-routes-"));
   homes.push(homePath);
   // Register the module the proxy test targets, so the handler would reach its
@@ -23,7 +23,7 @@ async function mountedRoutes() {
   );
   const app = new Hono();
   const removeJob = vi.fn(() => false);
-  await registerHomeUtilityRoutes({
+  registerHomeUtilityRoutes({
     app,
     homePath,
     conversations: {} as never,
@@ -40,7 +40,7 @@ async function mountedRoutes() {
 
 describe("home utility route body limits", () => {
   it("limits a forwarded module proxy body before any upstream request", async () => {
-    const { app } = await mountedRoutes();
+    const { app } = mountedRoutes();
     const fetcher = vi.spyOn(globalThis, "fetch");
     try {
       const response = await app.request("/modules/reporting/ingest", {
@@ -56,7 +56,7 @@ describe("home utility route body limits", () => {
   });
 
   it("limits a cron delete body before removing the job", async () => {
-    const { app, removeJob } = await mountedRoutes();
+    const { app, removeJob } = mountedRoutes();
     const response = await app.request("/api/cron/job_1", {
       method: "DELETE",
       headers: { "content-type": "application/json", "content-length": String(128 * 1024) },

@@ -11,12 +11,12 @@ describe("owner layout route persistence", () => {
   beforeEach(async () => { homePath = await mkdtemp(join(tmpdir(), "home-layout-persistence-")); });
   afterEach(async () => { await rm(homePath, { recursive: true, force: true }); });
 
-  async function mountedRoutes() {
+  function mountedRoutes() {
     const app = new Hono();
     const unrelated = new Proxy({}, {
       get(_target, key) { throw new Error(`Layout request accessed unrelated dependency: ${String(key)}`); },
     }) as never;
-    await registerHomeUtilityRoutes({
+    registerHomeUtilityRoutes({
       app, homePath, conversations: unrelated, canvasService: null, dispatcher: unrelated,
       cronService: unrelated, channelManager: unrelated, interactionLogger: unrelated,
       broadcast() { throw new Error("Layout request unexpectedly broadcast"); },
@@ -41,11 +41,11 @@ describe("owner layout route persistence", () => {
   };
 
   it("persists the exact submitted layout for a freshly registered app reading the same home", async () => {
-    const response = await save(await mountedRoutes(), layout);
+    const response = await save(mountedRoutes(), layout);
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true });
 
-    const rehydrated = await (await mountedRoutes()).request("/api/layout");
+    const rehydrated = await mountedRoutes().request("/api/layout");
     expect(rehydrated.status).toBe(200);
     expect(await rehydrated.json()).toEqual(layout);
     expect(JSON.parse(await readFile(join(homePath, "system/layout.json"), "utf8"))).toEqual(layout);
@@ -53,21 +53,21 @@ describe("owner layout route persistence", () => {
 
   it.each([null, {}, { windows: {} }, { windows: "invalid" }])(
     "rejects invalid layout %j without replacing the saved owner state", async invalid => {
-      const app = await mountedRoutes();
+      const app = mountedRoutes();
       expect((await save(app, layout)).status).toBe(200);
       const savedBytes = await readFile(join(homePath, "system/layout.json"), "utf8");
 
       expect((await save(app, invalid)).status).toBe(400);
 
       expect(await readFile(join(homePath, "system/layout.json"), "utf8")).toBe(savedBytes);
-      const response = await (await mountedRoutes()).request("/api/layout");
+      const response = await mountedRoutes().request("/api/layout");
       expect(response.status).toBe(200);
       expect(await response.json()).toEqual(layout);
     },
   );
 
   it("returns an empty layout for a new owner home with no saved layout", async () => {
-    const response = await (await mountedRoutes()).request("/api/layout");
+    const response = await mountedRoutes().request("/api/layout");
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({});
   });

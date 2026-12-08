@@ -8,7 +8,7 @@ import { createImageClient, loadIconStyle, buildIconPrompt, generateIconBatch } 
 import { registerAppGalleryRoutes } from "../app-gallery/routes.js";
 import { registerStoreRoutes, type StoreRouteOptions } from "../store/routes.js";
 import { createAppGalleryService } from "../app-gallery/service.js";
-import { resolveRunningVersion } from "../system-info.js";
+import { getVersion } from "../system-info.js";
 import { listApps } from "../apps.js";
 import { renameApp, deleteApp } from "../app-ops.js";
 import { buildShellBootstrap } from "../shell-bootstrap.js";
@@ -25,10 +25,10 @@ function isSafeIconStem(value: unknown): value is string {
 }
 
 /** Returns the shutdown for what these routes started (the Matrix Store's timers and job runner). */
-export async function registerAppManagementRoutes(app: Hono, options: { homePath: string; appRegistry?: StoreRouteOptions["appRegistry"]; runningVersion?: string }): Promise<{ close(): Promise<void> }> {
+export function registerAppManagementRoutes(app: Hono, options: { homePath: string; appRegistry?: StoreRouteOptions["appRegistry"]; runningVersion?: string }): { close(): Promise<void> } {
   const { homePath } = options;
   registerAppGalleryRoutes(app, { homePath });
-  const version = options.runningVersion ?? await resolveRunningVersion();
+  const version = options.runningVersion ?? getVersion();
   const computer = { name: process.env.MATRIX_HANDLE || "This computer", version };
   const store = registerStoreRoutes(app, { homePath, appRegistry: options.appRegistry, gallery: createAppGalleryService({ homePath }), computer });
   const renameAppBodyLimit = bodyLimit({ maxSize: 4096 });
