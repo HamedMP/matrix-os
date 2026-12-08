@@ -238,13 +238,14 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
     cwd: string;
     nativeHost?: import("@matrix-os/contracts").TerminalNativeHostRef;
     command?: string[];
+    migration?: true;
   }): Promise<{ tabId: number; paneId: string }> {
     // Managed native launches move to herdr facts in A3; refuse rather than run them unmanaged.
     if (input.nativeHost) throw new TerminalRuntimeError("unavailable");
     const result = RunSchema.parse(await this.call("terminal.run", {
       argv: input.command ?? [],
       cwd: await this.resolveCwd(input.cwd),
-      labels: matrixTabLabels(sessionName, input.internalName),
+      labels: { ...matrixTabLabels(sessionName, input.internalName), ...(input.migration ? { "matrix.migration": "zellij" } : {}) },
       no_parent: true,
       no_notify: true,
       outlive_parent: true,
@@ -252,6 +253,23 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
     const located = locate({ address: result.address, labels: null });
     if (!located) throw new TerminalRuntimeError("failed");
     return located;
+  }
+
+  createMigrationTab(session: string, input: { internalName: string; cwd: string; command?: string[] }) {
+    return this.createTab(session, { ...input, migration: true });
+  }
+
+  async migrationTerminals(): Promise<Array<{ session: string; name: string; tabId: number; paneId: string }>> {
+    const listed = terminals(await this.call("terminal.list", {
+      all: true, labels: { [HERDR_LABEL.owner]: MATRIX_OWNER_VALUE, "matrix.migration": "zellij" },
+    }));
+    return listed.flatMap((terminal) => {
+      const session = terminal.labels?.[HERDR_LABEL.workspace];
+      const name = terminal.labels?.[HERDR_LABEL.tab];
+      const ids = locate(terminal);
+      return session && isHerdrSessionName(session) && name && /^matrix-tab-[a-f0-9]{32}$/.test(name) && ids
+        ? [{ session, name, ...ids }] : [];
+    });
   }
 
   /** The tab's live terminal; with `includeEnded`, a finished one too (live first), so deletion can remove it. */
