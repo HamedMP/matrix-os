@@ -82,6 +82,7 @@ export async function migrateMatrixStore(db: PlatformMigrationExecutor): Promise
       UNIQUE (listing_id, version)
     )
   `.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS idx_store_versions_artifact ON store_listing_versions(artifact_sha256)`.execute(db);
 
   await sql`
     CREATE TABLE IF NOT EXISTS store_ratings (
