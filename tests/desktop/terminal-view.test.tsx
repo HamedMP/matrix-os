@@ -2,6 +2,7 @@
 import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { BUILTIN_TERMINAL_THEMES } from "@matrix-os/terminal-themes";
 import { assertSoftResizeLifecycle, installSoftResizeGeometry, type SoftResizeTerminal } from "../helpers/terminal-soft-resize-regression";
 import type { ShellSocketEvents } from "@desktop/renderer/src/lib/shell-socket";
 import TerminalView from "@desktop/renderer/src/features/terminal/TerminalView";
@@ -211,7 +212,7 @@ describe("TerminalView session switching", () => {
     attachmentResize.mockReset();
     attachmentWrite.mockReset();
     attachmentWriteBinary.mockReset();
-    useAppearance.setState({ mode: "light", themeId: "operator", hydrated: true });
+    useAppearance.setState({ mode: "light", resolvedMode: "light", themeId: "operator", hydrated: true });
     useTerminalAppearance.setState({
       ...useTerminalAppearance.getInitialState(),
       themeId: "dark",
@@ -304,6 +305,21 @@ describe("TerminalView session switching", () => {
     font: { family: "Fira Code", size: 15, lineHeight: 1.5, ligatures: false },
     cursor: { style: "underline" as const, blink: false }, scrollback: 20_000, optionAsMeta: true,
   };
+
+  it("repaints a Studio terminal with the app mode until an account look is available", () => {
+    const light = BUILTIN_TERMINAL_THEMES.find((theme) => theme.id === "matrix-light")!;
+    const dark = BUILTIN_TERMINAL_THEMES.find((theme) => theme.id === "matrix-night")!;
+    render(<TerminalView sessionName="local:alpha" followAppTheme />);
+
+    const terminal = createdTerminals.at(-1)!;
+    expect(terminal.initialOptions.theme).toMatchObject({ background: light.background });
+    act(() => { useAppearance.setState({ resolvedMode: "dark" }); });
+    expect(terminal.options.theme).toMatchObject({ background: dark.background });
+
+    act(() => { useTerminalAppearance.getState().setAccount(accountLook); });
+    expect(terminal.options.theme).toMatchObject({ background: accountLook.xtermTheme.background });
+    expect(createdTerminals).toHaveLength(1);
+  });
 
   it("returns to the desktop font, cursor, scrollback and Option-as-Meta when the account look goes away", () => {
     render(<TerminalView sessionName="alpha" />);

@@ -201,6 +201,21 @@ describe("CommandPalette", () => {
     expect(input.className).toContain("focus-visible:shadow-none");
   });
 
+  // Visual QA P1 (bugs/ux-shortcuts-focus-215a05d947.md): Escape closed the palette but left focus on <body>.
+  it("Escape returns focus to where it was before the palette opened", async () => {
+    useUi.setState({ paletteOpen: false });
+    const before = document.createElement("textarea");
+    document.body.appendChild(before);
+    before.focus();
+    render(<CommandPalette />);
+    act(() => { useUi.setState({ paletteOpen: true }); });
+    const input = screen.getByPlaceholderText("Type a command or search…");
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    fireEvent.keyDown(input, { key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(before));
+    before.remove();
+  });
+
   it("provides the categorized command-center design without losing command behavior", async () => {
     useBoard.setState({
       activeProjectSlug: null,

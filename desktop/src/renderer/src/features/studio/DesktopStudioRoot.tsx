@@ -25,8 +25,9 @@ import type { LocalMachine, LocalTerminalFact } from "../../../../shared/local-t
 import { TabErrorBoundary, TabPane } from "../mission-control/TabContent";
 import { StudioSurfaceChrome } from "./StudioSurfaceChrome";
 import { matrixClientFor } from "../../lib/matrix-client";
+import { InStudioPaneContext } from "./studio-pane-context";
 import { desktopTabViews } from "./desktop-tab-views";
-import { useChecklistObservation, useOverlayLease, useShowReopenedHiddenTab, useStudioKeys } from "./desktop-studio-hooks";
+import { useChecklistObservation, useFocusActivePane, useOverlayLease, useShowReopenedHiddenTab, useStudioKeys } from "./desktop-studio-hooks";
 import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, isNativeEmbedTab, openNewStudioTerminal, openStudioRow, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
 import { desktopStudioMaterial, desktopTrafficLights, useDesktopFlagLookup } from "./use-desktop-studio-flags";
 import DesktopRabbitMark from "../matrix-agent/DesktopRabbitMark";
@@ -128,6 +129,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const railPane = useRailPane(isFlagOn);
   useOverlayLease(sheetOpen);
   useShowReopenedHiddenTab(activeTabId);
+  useFocusActivePane(activeTabId);
   useChecklistObservation({ status, connected: data.connected, tabs, sessions: data.namedSessions, hydrated: firstRunHydrated });
   useStudioKeys({ onViewChange, setLayout, openSheet: () => setSheetOpen(true) });
 
@@ -192,6 +194,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         })}
       />
       {connection === "reconnecting" ? <ReconnectBanner computer={data.label} /> : null}
+      <InStudioPaneContext.Provider value>
       <div className="st-tab-panels">
         {connection === "offline" && visibleTabs.length > 0 ? (
           <OfflineCard computer={data.label} retry={currentEntry?.retry} stopped={currentEntry?.retryStopped} onReconnect={() => desktopComputersStore.reconnect(computerId)} />
@@ -224,6 +227,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
           </div>
         ))}
       </div>
+      </InStudioPaneContext.Provider>
     </>
   );
 

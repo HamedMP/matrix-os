@@ -1,11 +1,10 @@
 import type { ShortcutActionId } from "@matrix-os/contracts/keyboard-shortcuts";
 import { create } from "zustand";
 import { useTabs, type Tab } from "../../stores/tabs";
-import { useConnection } from "../../stores/connection";
-import { useShellSessions } from "../../stores/shell-sessions";
 import { closeApp, focusApp } from "../desktop-shell/app-switching";
 import type { SidebarRow } from "@matrix-os/ui/studio";
 import { localSessionName } from "../terminal-window/use-local-terminals";
+import { openSingleTerminalTab } from "../terminal/open-single-terminal-tab";
 
 const MAX_HIDDEN = 50;
 
@@ -46,28 +45,12 @@ export function closeStudioTab(id: string): void {
   }
 }
 
-function openTerminalsFallback(): void {
-  useTabs.getState().openTab({ kind: "terminals", title: "Terminal" });
-  const active = useTabs.getState().activeTabId;
-  if (active) activateStudioTab(active);
-}
-
 /**
- * Studio's New terminal (D42, Figma 3b.1): creates one session on the current computer and opens it as a
- * single terminal pane, so Studio's sidebar stays the session navigator. Without a connection, or when the
- * create fails, it opens the Terminals tab, which shows the failure and its retry.
+ * Studio's New terminal (D42, Figma 3b.1): one session opened as a single terminal pane, so Studio's sidebar
+ * stays the session navigator (falls back to the Terminals tab and its retry when no session can be created).
  */
 export async function openNewStudioTerminal(): Promise<void> {
-  const api = useConnection.getState().api;
-  if (!api) return openTerminalsFallback();
-  let created: Awaited<ReturnType<ReturnType<typeof useShellSessions.getState>["create"]>> = null;
-  try {
-    created = await useShellSessions.getState().create(api);
-  } catch (error) {
-    console.warn("[studio] new terminal failed:", error instanceof Error ? error.name : typeof error);
-  }
-  if (!created) return openTerminalsFallback();
-  useTabs.getState().openTab({ kind: "terminal", title: created.name, sessionName: created.name });
+  await openSingleTerminalTab();
   const active = useTabs.getState().activeTabId;
   if (active) activateStudioTab(active);
 }
@@ -104,12 +87,10 @@ export function runStudioShortcut(id: ShortcutActionId): boolean {
     return true;
   }
   if (id === "tabs.new-context") {
-    // Desktop's handler needs a desktop surface record, which Studio-opened tabs do not have.
-    const active = useTabs.getState().tabs.find((t) => t.id === useTabs.getState().activeTabId);
-    if (active && (active.kind === "chat" || (active.kind === "work" && active.workRoute === "chat"))) {
-      const created = useTabs.getState().openTabInstance({ kind: "chat", title: "Chat", chatView: "draft", closable: true });
-      activateStudioTab(created);
-    }
+    // ⌘N in Studio is a new chat draft from any tab or none (Figma 3b.13 "⌘N chat"); Desktop's handler needs
+    // a desktop surface record, which Studio-opened tabs do not have.
+    const created = useTabs.getState().openTabInstance({ kind: "chat", title: "Chat", chatView: "draft", closable: true });
+    activateStudioTab(created);
     return true;
   }
   if (id === "tabs.new") {

@@ -14,6 +14,11 @@ import { useTabs } from "../../desktop/src/renderer/src/stores/tabs";
 import { clearDesktopApps } from "./apps-query-test-utils";
 import { useDesktopStudioGate } from "../../desktop/src/renderer/src/features/studio/use-desktop-studio-flags";
 import { useStudioShell } from "../../desktop/src/renderer/src/stores/studio/studio-shell";
+import { useDesktopAccountTerminalAppearance } from "../../desktop/src/renderer/src/features/terminal/desktop-account-appearance";
+vi.mock("../../desktop/src/renderer/src/features/terminal/desktop-account-appearance", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useDesktopAccountTerminalAppearance: vi.fn(),
+}));
 vi.mock("../../desktop/src/renderer/src/features/desktop-shell/NativeDesktopShell", () => ({
   default: () => <div data-testid="native-desktop-shell" />,
 }));
@@ -54,6 +59,15 @@ describe("MissionControl", () => {
       ...useShellSessions.getInitialState(),
       load: vi.fn().mockResolvedValue([]),
     });
+  });
+
+  // D42: the account terminal look loaded only inside TerminalsTab, so Studio's single terminal pane (and any
+  // Desktop terminal without that tab) never got it. It loads once for the signed-in window.
+  it("loads the account terminal look once for the signed-in window", () => {
+    vi.mocked(useDesktopAccountTerminalAppearance).mockClear();
+    render(<MissionControl />);
+    expect(useDesktopAccountTerminalAppearance).toHaveBeenCalled();
+    expect(new Set(vi.mocked(useDesktopAccountTerminalAppearance).mock.calls.map(([api]) => api)).size).toBe(1);
   });
 
   // Fault (Hamed P0, 215a05d947): DesktopViewHost provided the Studio entry only around the Desktop shell, but

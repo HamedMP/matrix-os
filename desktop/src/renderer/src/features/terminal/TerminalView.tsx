@@ -10,9 +10,10 @@ import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import { WebglAddon } from "@xterm/addon-webgl";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import "@xterm/xterm/css/xterm.css";
 import { Button } from "../../design/primitives";
+import { useAppearance } from "../../stores/appearance";
 import { useConnection } from "../../stores/connection";
 import { useTerminalAppearance } from "../../stores/terminal-appearance";
 import { buildTerminalFontStack } from "../../lib/terminal/terminal-fonts";
@@ -135,6 +136,8 @@ interface TerminalViewProps {
   snapshotKey?: string;
   /** Takes keyboard focus when it attaches or becomes focused. Defaults to `active`. */
   focused?: boolean;
+  /** Uses the app's color mode when the pane has no account look. */
+  followAppTheme?: boolean;
   /**
    * Keys the surrounding window's menu owns: the terminal neither sends them
    * to its program nor cancels them, so the menu accelerator still fires.
@@ -187,6 +190,7 @@ export default function TerminalView({
   attachManager: attachManagerProp,
   snapshotKey: snapshotKeyProp,
   focused,
+  followAppTheme,
   reservedKeys,
 }: TerminalViewProps) {
   const snapshotKey = snapshotKeyProp ?? sessionName;
@@ -212,11 +216,11 @@ export default function TerminalView({
   const accountCursor = useTerminalAppearance((state) => state.account?.cursor ?? null);
   const accountScrollback = useTerminalAppearance((state) => state.account?.scrollback ?? null);
   const accountOptionAsMeta = useTerminalAppearance((state) => state.account?.optionAsMeta ?? null);
-  const terminalTheme = getDesktopTerminalXtermTheme(terminalThemeId, accountXtermTheme);
-  const latestTerminalThemeIdRef = useRef(terminalThemeId);
-  latestTerminalThemeIdRef.current = terminalThemeId;
-  const latestAccountThemeRef = useRef(accountXtermTheme);
-  latestAccountThemeRef.current = accountXtermTheme;
+  const appMode = useAppearance((state) => followAppTheme ? state.resolvedMode : undefined);
+  const terminalTheme = useMemo(() => getDesktopTerminalXtermTheme(terminalThemeId, accountXtermTheme, appMode),
+    [terminalThemeId, accountXtermTheme, appMode]);
+  const terminalThemeRef = useRef(terminalTheme);
+  useLayoutEffect(() => { terminalThemeRef.current = terminalTheme; }, [terminalTheme]);
   // Read by a terminal created later (session switch) and by the grid's configured font size.
   // A layout effect: it runs before the passive effect that creates the terminal.
   const latestAccountLookRef = useRef({ font: accountFont, cursor: accountCursor, scrollback: accountScrollback, optionAsMeta: accountOptionAsMeta });
@@ -244,7 +248,7 @@ export default function TerminalView({
     const terminal = termRef.current;
     const attachment = attachmentRef.current;
     if (!terminal || !attachment) return;
-    const facts = terminalDisplayFacts(terminal, getDesktopTerminalXtermTheme(latestTerminalThemeIdRef.current, latestAccountThemeRef.current));
+    const facts = terminalDisplayFacts(terminal, terminalThemeRef.current);
     const key = JSON.stringify(facts);
     if (key === sentFactsRef.current) return;
     sentFactsRef.current = key;
@@ -329,7 +333,7 @@ export default function TerminalView({
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    const theme = getDesktopTerminalXtermTheme(latestTerminalThemeIdRef.current, latestAccountThemeRef.current);
+    const theme = terminalThemeRef.current;
     const screenReaderMode = navigator.webdriver === true;
     const terminal = new Terminal({
       allowProposedApi: true,
@@ -634,12 +638,11 @@ export default function TerminalView({
   useEffect(() => {
     const terminal = termRef.current;
     if (!terminal) return;
-    const theme = getDesktopTerminalXtermTheme(terminalThemeId, accountXtermTheme);
-    terminal.options.theme = theme;
-    applyTerminalSurfaceTheme(terminal.element, theme.background);
+    terminal.options.theme = terminalTheme;
+    applyTerminalSurfaceTheme(terminal.element, terminalTheme.background);
     gridPresentationRef.current?.schedule();
     sendDisplayFacts();
-  }, [accountXtermTheme, sendDisplayFacts, terminalThemeId]);
+  }, [sendDisplayFacts, terminalTheme]);
 
   // The account font, cursor and behavior (spec 2772 T5), applied live; when the
   // account look goes away the terminal returns to the desktop values.
