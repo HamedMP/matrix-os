@@ -100,6 +100,12 @@ export interface FreeRuntimeProvisionerDeps {
 
 export interface FreeCapacityPort {
   admit(trx: PlatformDB, input: { clerkUserId: string; at: Date }): Promise<'ok' | 'busy'>;
+  /**
+   * The same decision for the Free offer (`GET /billing/offers`), asked
+   * outside any transaction: it must take no lock and write nothing. Advisory;
+   * `admit` still decides under the capacity lock.
+   */
+  peek(db: PlatformDB, input: { clerkUserId: string; at: Date }): Promise<'ok' | 'busy'>;
 }
 
 const CAPACITY_LOCK_KEY = 'matrix:free-tier:runtime-capacity';
@@ -288,35 +294,42 @@ export function createFreeRuntimeProvisioner(deps: FreeRuntimeProvisionerDeps) {
   return {
     /**
      * Read-only state of the Free card for this owner (spec 2792 LC-5,
-     * `GET /billing/offers`): `open` while a new owner would be admitted and for
-     * an owner already on the free plan, `unavailable` where admission would
-     * refuse the owner for a paid plan, another computer or a pending checkout,
-     * `closed` while admission is off or an invite is needed, `full` at the
-     * global ceiling. Advisory: admission
-     * re-checks everything under its locks. Writes nothing and takes no locks.
+     * `GET /billing/offers`), from admission's own checks in admission's order:
+     * `unavailable` where it would refuse the owner for a paid plan, another
+     * computer or a pending checkout; `closed` while admission is off or an
+     * invite is needed (new owners only); `full` where the WS-16 capacity port
+     * or the global ceiling would answer busy, which includes a returning free
+     * owner who no longer holds a place; otherwise `open`. An owner whose free
+     * computer is live always sees `open`. Advisory: admission re-checks
+     * everything under its locks. Writes nothing and takes no locks.
      */
     async offerState(clerkUserId: string): Promise<'open' | 'full' | 'closed' | 'unavailable'> {
+      const current = await getActiveUserMachineByClerkId(db, clerkUserId, FREE_RUNTIME_SLOT);
+      if (current && current.substrate !== 'metal') return 'unavailable';
       const entitlement = await db.executor.selectFrom('billing_entitlements').select('source')
         .where('clerk_user_id', '=', clerkUserId).executeTakeFirst();
-      if (entitlement?.source === 'free') return 'open';
-      // The same refusals as admission, in the same order: a paid owner, another
-      // live computer or a pending checkout is never offered the Free card.
+      const free = entitlement?.source === 'free';
       const at = now();
       const atIso = at.toISOString();
-      if (entitlement && !await storedEntitlementEnded(db, clerkUserId, atIso)) return 'unavailable';
-      const current = await getActiveUserMachineByClerkId(db, clerkUserId, FREE_RUNTIME_SLOT);
-      if (current && current.status !== 'failed') return 'unavailable';
+      if (entitlement && !free && !await storedEntitlementEnded(db, clerkUserId, atIso)) return 'unavailable';
+      // Admission answers `existing` here for a free owner, before any capacity check.
+      if (current && current.status !== 'failed') return free ? 'open' : 'unavailable';
       if (await hasOtherLiveRuntime(db, clerkUserId)) return 'unavailable';
       if (!await paidRightsEnded(db, clerkUserId, atIso)) return 'unavailable';
       if (await paidCheckoutPending(db, clerkUserId, at)) return 'unavailable';
-      const [admissionOpen, inviteRequired] = await Promise.all([
-        switches.admissionOpen(clerkUserId), switches.inviteRequired(clerkUserId),
-      ]);
-      if (!admissionOpen) return 'closed';
-      if (inviteRequired) {
-        const invite = await getFreeTierInvite(db, clerkUserId);
-        if (!invite || invite.consumedAt) return 'closed';
+      if (!free) {
+        const [admissionOpen, inviteRequired] = await Promise.all([
+          switches.admissionOpen(clerkUserId), switches.inviteRequired(clerkUserId),
+        ]);
+        if (!admissionOpen) return 'closed';
+        if (inviteRequired) {
+          const invite = await getFreeTierInvite(db, clerkUserId);
+          if (!invite || invite.consumedAt) return 'closed';
+        }
       }
+      // The build claim's decision (claimFreeSlot), read without its lock.
+      if (deps.capacity && await deps.capacity.peek(db, { clerkUserId, at }) === 'busy') return 'full';
+      if (free && await countsAsFreeOwner(db, clerkUserId, at, config.maxProvisionAttempts)) return 'open';
       return await countFreeOwners(db, at, config.maxProvisionAttempts) >= config.maxRuntimes ? 'full' : 'open';
     },
     /**

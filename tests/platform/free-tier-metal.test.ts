@@ -389,7 +389,7 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
       expect(input).toEqual({ clerkUserId: OWNER, at: NOW });
       return 'busy';
     });
-    const response = await request(routesFor({ capacity: { admit } }).routes);
+    const response = await request(routesFor({ capacity: { admit, peek: async () => 'ok' } }).routes);
     expect(response.status).toBe(503);
     expect(await response.json()).toMatchObject({ code: 'busy' });
     expect(admit).toHaveBeenCalledTimes(1);
@@ -400,7 +400,7 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
   it('admits and builds when the WS-16 capacity port says ok, asking it at admission and at the build claim', async () => {
     await addFreeTierInvite(db, { clerkUserId: OWNER, invitedBy: 'ops' });
     const admit = vi.fn<FreeCapacityPort['admit']>(async () => 'ok');
-    const response = await request(routesFor({ capacity: { admit } }).routes);
+    const response = await request(routesFor({ capacity: { admit, peek: async () => 'ok' } }).routes);
     expect(response.status).toBe(202);
     expect(admit).toHaveBeenCalledTimes(2);
     expect(await metalRows()).toHaveLength(1);
@@ -409,7 +409,7 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
   it('refuses at the build claim when the port turns busy after admission', async () => {
     await addFreeTierInvite(db, { clerkUserId: OWNER, invitedBy: 'ops' });
     const admit = vi.fn<FreeCapacityPort['admit']>().mockResolvedValueOnce('ok').mockResolvedValue('busy');
-    const response = await request(routesFor({ capacity: { admit } }).routes);
+    const response = await request(routesFor({ capacity: { admit, peek: async () => 'ok' } }).routes);
     expect(response.status).toBe(503);
     expect(await metalRows()).toHaveLength(0);
   });
@@ -427,6 +427,44 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
     // Admission would refuse a paid owner: never offered the Free card.
     await upsertBillingEntitlement(db, paidEntitlement());
     expect(await provisioner.offerState(OWNER)).toBe('unavailable');
+  });
+
+  // Codex review P1: the offer said `open` for every free entitlement and never
+  // asked the capacity port, so the owner chose Free and was then refused as busy.
+  it('offers Free as full to a returning owner whose place was taken, and where the capacity port would refuse', async () => {
+    const admit = vi.fn<FreeCapacityPort['admit']>(async () => 'ok');
+    const peek = vi.fn<FreeCapacityPort['peek']>(async () => 'ok');
+    const provisioner = createFreeRuntimeProvisioner({
+      db, config: { maxRuntimes: 1, inviteRequired: false }, metal: metalProvisioner(), env: {}, now: () => NOW,
+      capacity: { admit, peek },
+    });
+    // Admitted long ago and never built: this owner no longer holds a place.
+    const longAgo = new Date(NOW.getTime() - FREE_ADMISSION_ABANDONED_AFTER_MS - 60_000);
+    await upsertBillingEntitlement(db, buildFreeEntitlement(OWNER, longAgo));
+    expect(await provisioner.offerState(OWNER)).toBe('open');
+    await upsertBillingEntitlement(db, buildFreeEntitlement('user_other', NOW));
+    expect(await provisioner.offerState(OWNER)).toBe('full');
+    // The owner who holds the place keeps an open offer.
+    expect(await provisioner.offerState('user_other')).toBe('open');
+
+    peek.mockResolvedValue('busy');
+    expect(await provisioner.offerState('user_other')).toBe('full');
+    expect(await provisioner.offerState('user_new')).toBe('full');
+    // Read-only: the pool, not a transaction, and never the locking admit.
+    expect(peek).toHaveBeenLastCalledWith(db, { clerkUserId: 'user_new', at: NOW });
+    expect(admit).not.toHaveBeenCalled();
+  });
+
+  it('keeps the offer open for an owner whose free computer is already live, whatever capacity says', async () => {
+    await addFreeTierInvite(db, { clerkUserId: OWNER, invitedBy: 'ops' });
+    expect((await request(routesFor().routes)).status).toBe(202);
+    const peek = vi.fn<FreeCapacityPort['peek']>(async () => 'busy');
+    const provisioner = createFreeRuntimeProvisioner({
+      db, config: { maxRuntimes: 1, inviteRequired: true }, metal: metalProvisioner(), env: {},
+      capacity: { admit: async () => 'busy', peek },
+    });
+    expect(await provisioner.offerState(OWNER)).toBe('open');
+    expect(peek).not.toHaveBeenCalled();
   });
 
   it('keeps an admitted owner entitled after a metal capacity failure, so a retry provisions', async () => {
