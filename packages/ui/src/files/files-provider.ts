@@ -1,4 +1,6 @@
 import {
+  FileEntrySchema,
+  type FileEntry,
   FilesJobResultSchema,
   type FilesJobResult,
   FilesSearchResultSchema,
@@ -30,6 +32,46 @@ export class FilesProviderError extends Error {
   }
 }
 
+/**
+ * The computer no longer has the listing a cursor was paging through (it
+ * expired, or the folder was listed afresh too many times since). The pages
+ * read so far may not line up with a new listing, so paging starts over.
+ */
+export class FilesListingChangedError extends FilesProviderError {
+  constructor() {
+    super("unavailable");
+    this.name = "FilesListingChangedError";
+  }
+}
+
+/**
+ * Reads a folder page by page, up to `max` entries. When the computer answers
+ * that the listing changed under the cursor, it starts again from page one,
+ * once; a second time is an error like any other.
+ */
+export async function listWholeFolder(
+  provider: Pick<FilesProvider, "list">,
+  path: string,
+  options: { max: number; signal?: AbortSignal; onPartial?: (entries: FileEntry[]) => void },
+): Promise<{ entries: FileEntry[]; truncated: boolean }> {
+  for (let attempt = 0; ; attempt += 1) {
+    const collected: FileEntry[] = [];
+    let cursor: string | undefined;
+    try {
+      do {
+        const page = await provider.list(path, { cursor, signal: options.signal });
+        if (options.signal?.aborted) throw new DOMException("Cancelled", "AbortError");
+        collected.push(...page.entries);
+        cursor = page.nextCursor ?? undefined;
+        if (cursor && collected.length < options.max) options.onPartial?.(collected);
+      } while (cursor && collected.length < options.max);
+      return { entries: collected.slice(0, options.max), truncated: Boolean(cursor) || collected.length > options.max };
+    } catch (error: unknown) {
+      if (!(error instanceof FilesListingChangedError) || attempt > 0) throw error;
+    }
+  }
+}
+
 export interface FilesListOptions {
   cursor?: string;
   limit?: number;
@@ -38,6 +80,8 @@ export interface FilesListOptions {
 
 export interface FilesProvider {
   list(path: string, options?: FilesListOptions): Promise<FilesListPage>;
+  /** One entry as it is right now (hidden files included); null when nothing is there. */
+  stat?(path: string, signal?: AbortSignal): Promise<Pick<FileEntry, "type" | "size" | "modified"> | null>;
   /** A URL an <img> can load, when the provider serves raw files without extra headers. */
   rawUrl?(path: string): string;
   /** Up to `maxBytes` of a file, for previews and Quick Look. */
@@ -128,6 +172,7 @@ export interface FilesComputer {
 }
 
 const REQUEST_TIMEOUT_MS = 10_000;
+const FileStatSchema = FileEntrySchema.pick({ type: true, size: true, modified: true });
 
 /** `Range` for the first `maxBytes` bytes of a file (preview and relay reads). An empty file answers 416. */
 export function previewRangeHeader(maxBytes: number): Record<string, string> {
@@ -162,8 +207,25 @@ export function createGatewayFilesProvider(
         if (options.signal?.aborted) throw error;
         throw new FilesProviderError("offline");
       }
+      if (response.status === 409 && options.cursor) throw new FilesListingChangedError();
       if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));
       return FilesListPageSchema.parse(await response.json());
+    },
+    async stat(path, signal) {
+      const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+      let response: Response;
+      try {
+        response = await fetchFn(`${gatewayUrl}/api/files/stat?${new URLSearchParams({ path })}`, {
+          cache: "no-store",
+          signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+        });
+      } catch (error: unknown) {
+        if (signal?.aborted) throw error;
+        throw new FilesProviderError("offline");
+      }
+      if (response.status === 404) return null;
+      if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));
+      return FileStatSchema.parse(await response.json());
     },
     rawUrl: (path) => `${gatewayUrl}/files/${path.split("/").map(encodeURIComponent).join("/")}`,
     async read(path, maxBytes, signal) {

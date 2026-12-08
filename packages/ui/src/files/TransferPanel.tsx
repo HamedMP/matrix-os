@@ -9,6 +9,15 @@ import { Dialog } from "../Dialog";
 import { DialogFooter } from "../DialogFooter";
 import { DialogTitle } from "../DialogTitle";
 
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** What a finished transfer did. A move says what it left on the source: folders always stay, and so does any file that changed mid-move. */
+function doneSummary(result: TransferResult): string {
+  if (result.sourceFilesRemoved === undefined) return `Done · ${result.copied} copied${result.skipped ? `, ${result.skipped} skipped` : ""}`;
+  const kept = result.sourceFilesKept ?? 0;
+  return `Moved ${count(result.sourceFilesRemoved, "file", "files")}${result.sourceFoldersKept ? "; folders kept" : ""}${kept ? ` · ${kept} changed while moving and ${kept === 1 ? "was" : "were"} kept` : ""}`;
+}
+
 /** F-9 progress panel: route, %, bytes, ETA and Cancel (36.5). */
 export function TransferPanel({ from, to, move, progress, result, onCancel, onDismiss }: {
   from: string;
@@ -32,7 +41,7 @@ export function TransferPanel({ from, to, move, progress, result, onCancel, onDi
       </div>
       {result ? (
         <p className="mt-1.5" data-transfer-result={result.status}>
-          {result.status === "done" ? `Done · ${result.copied} copied${result.skipped ? `, ${result.skipped} skipped` : ""}${result.sourceRemoved ? " · source removed" : ""}${result.sourceChanged ? " · the source changed while moving, so it was kept" : ""}`
+          {result.status === "done" ? doneSummary(result)
             : result.status === "cancelled" ? `Cancelled · ${result.copied} copied`
               : `${result.failed.length} couldn't be copied${result.failed.some((entry) => entry.reason === "too_large") ? " (files over 10 MB need the direct transfer)" : ""}. The source is unchanged.`}
         </p>

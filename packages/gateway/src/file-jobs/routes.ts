@@ -11,6 +11,7 @@ import {
 import { compressFiles, extractArchive, FileJobError } from "./archive.js";
 import { batchRename } from "./batch-rename.js";
 import type { ProjectWriteAdmit } from "../files/versions-routes.js";
+import { homeRelativePath, type FilesMovedListener } from "../files/files-moved.js";
 
 const parentOf = (path: string) => path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
 const joinRel = (folder: string, name: string) => folder ? `${folder}/${name}` : name;
@@ -38,6 +39,8 @@ export function registerFileJobRoutes(app: Hono, deps: {
   admitWrite?: ProjectWriteAdmit;
   /** Product analytics: `ws9_file_job {kind, outcome}` (enums only, no paths). */
   onJob?: (kind: "compress" | "extract" | "batch_rename", outcome: "ok" | FileJobError["code"]) => void;
+  /** Told once a batch rename committed (all its moves together), so tags and Recent files follow. A failure is logged; the rename stands. */
+  onMoved?: FilesMovedListener;
 }): void {
   const running = new Map<string, number>();
   const limit = bodyLimit({ maxSize: FILES_JSON_MUTATION_BODY_LIMIT, onError: (c) => c.json({ error: "Request body too large" }, 413) });
@@ -94,5 +97,22 @@ export function registerFileJobRoutes(app: Hono, deps: {
 
   app.post("/api/files/jobs/compress", limit, (c) => job(c, "compress", FilesCompressRequestSchema, (body) => body.paths.map(parentOf), async (body) => ({ path: await compressFiles(deps.homePath, body.paths) })));
   app.post("/api/files/jobs/extract", limit, (c) => job(c, "extract", FilesExtractRequestSchema, (body) => [parentOf(body.path)], async (body) => ({ path: await extractArchive(deps.homePath, body.path) })));
-  app.post("/api/files/jobs/batch-rename", limit, (c) => job(c, "batch_rename", FilesBatchRenameRequestSchema, (body) => body.renames.flatMap(({ from, to }) => [joinRel(body.folder, from), joinRel(body.folder, to)]), async (body) => ({ renamed: await batchRename(deps.homePath, body.folder, body.renames) })));
+  app.post("/api/files/jobs/batch-rename", limit, (c) => job(c, "batch_rename", FilesBatchRenameRequestSchema, (body) => body.renames.flatMap(({ from, to }) => [joinRel(body.folder, from), joinRel(body.folder, to)]), async (body) => {
+    const renamed = await batchRename(deps.homePath, body.folder, body.renames);
+    await reportMoved(c, body.folder, body.renames);
+    return { renamed };
+  }));
+
+  async function reportMoved(c: Context, folder: string, renames: ReadonlyArray<{ from: string; to: string }>): Promise<void> {
+    if (!deps.onMoved) return;
+    try {
+      const moves = renames.flatMap(({ from, to }) => {
+        const move = { from: homeRelativePath(deps.homePath, joinRel(folder, from)), to: homeRelativePath(deps.homePath, joinRel(folder, to)) };
+        return move.from !== null && move.to !== null ? [{ from: move.from, to: move.to }] : [];
+      });
+      await deps.onMoved(deps.ownerOf(c), moves);
+    } catch (error: unknown) {
+      console.warn("[file-jobs] Tags and recents didn't follow a batch rename:", error instanceof Error ? error.name : "UnknownError");
+    }
+  }
 }
