@@ -47,6 +47,96 @@ export interface AppDbWithKysely {
   kysely: Kysely<any>;
 }
 
+/** On `executor`: pass a transaction to make the statement part of it. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- a Kysely<any> or a Transaction<any>; the statements are raw SQL.
+export async function createAppSchemaOn(executor: Kysely<any>, slug: string): Promise<void> {
+  parseAppSlug(slug);
+  await sql.raw(`CREATE SCHEMA IF NOT EXISTS "${slug}"`).execute(executor);
+}
+
+/**
+ * Creates the table, adds newly declared columns and creates the declared indexes, on `executor`.
+ * `strict` is for a transaction: a column that cannot be added fails the call (a failed statement
+ * has already aborted the transaction). Without it, such a column is logged and skipped.
+ */
+export async function createAppTableOn(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- see createAppSchemaOn.
+  executor: Kysely<any>,
+  schema: string,
+  table: string,
+  columns: Record<string, string>,
+  indexes?: string[],
+  uniqueIndexes?: string[],
+  options: { strict?: boolean } = {},
+): Promise<void> {
+  parseAppSlug(schema);
+  if (!isSafeName(table)) throw new Error(`Invalid table name: ${table}`);
+
+  const colDefs = Object.entries(columns)
+    .filter(([name]) => !APP_DB_BUILTIN_COLUMNS.includes(name))
+    .map(([name, type]) => {
+      if (!isSafeName(name)) throw new Error(`Invalid column name: ${name}`);
+      return `"${name}" ${pgType(type)}`;
+    })
+    .join(", ");
+  const extraColumnsSql = colDefs ? `${colDefs},` : "";
+
+  const fullTable = `"${schema}"."${table}"`;
+  await sql
+    .raw(
+      `CREATE TABLE IF NOT EXISTS ${fullTable} (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        ${extraColumnsSql}
+        created_at timestamptz DEFAULT now(),
+        updated_at timestamptz DEFAULT now()
+      )`,
+    )
+    .execute(executor);
+
+  // Migrate existing tables: add any newly-declared columns. CREATE TABLE
+  // IF NOT EXISTS is a no-op when the table already exists, so without this
+  // an app that adds/renames a storage column would 500 on insert/find
+  // ("column X does not exist"). ADD COLUMN IF NOT EXISTS is idempotent.
+  for (const [name, type] of Object.entries(columns)) {
+    if (APP_DB_BUILTIN_COLUMNS.includes(name) || !isSafeName(name)) continue;
+    try {
+      await sql
+        .raw(`ALTER TABLE ${fullTable} ADD COLUMN IF NOT EXISTS "${name}" ${pgType(type)}`)
+        .execute(executor);
+    } catch (err) {
+      console.error(
+        `[app-db] Failed to migrate column "${schema}.${table}.${name}":`,
+        err instanceof Error ? err.message : String(err),
+      );
+      if (options.strict) throw err;
+    }
+  }
+
+  if (indexes) {
+    for (const col of indexes) {
+      if (!isSafeName(col)) throw new Error(`Invalid index column name: ${col}`);
+      const idxName = `idx_${schema}_${table}_${col}`.replace(/-/g, "_");
+      await sql
+        .raw(
+          `CREATE INDEX IF NOT EXISTS "${idxName}" ON ${fullTable} ("${col}")`,
+        )
+        .execute(executor);
+    }
+  }
+
+  if (uniqueIndexes) {
+    for (const col of uniqueIndexes) {
+      if (!isSafeName(col)) throw new Error(`Invalid unique index column name: ${col}`);
+      const idxName = `uidx_${schema}_${table}_${col}`.replace(/-/g, "_");
+      await sql
+        .raw(
+          `CREATE UNIQUE INDEX IF NOT EXISTS "${idxName}" ON ${fullTable} ("${col}")`,
+        )
+        .execute(executor);
+    }
+  }
+}
+
 export function createAppDb(opts: string | { dialect: any }, options: { connectionTimeoutMillis?: 2000 } = {}): AppDbWithKysely {
   // Explicit owner-host pilot composition only. Ordinary callers retain the deployed pool defaults.
   if (options.connectionTimeoutMillis !== undefined && (options.connectionTimeoutMillis !== 2000 || typeof opts !== 'string')) {
@@ -111,8 +201,7 @@ export function createAppDb(opts: string | { dialect: any }, options: { connecti
     },
 
     async createAppSchema(slug: string): Promise<void> {
-      parseAppSlug(slug);
-      await sql.raw(`CREATE SCHEMA IF NOT EXISTS "${slug}"`).execute(kysely);
+      await createAppSchemaOn(kysely, slug);
     },
 
     async dropAppSchema(slug: string): Promise<void> {
@@ -127,71 +216,7 @@ export function createAppDb(opts: string | { dialect: any }, options: { connecti
       indexes?: string[],
       uniqueIndexes?: string[],
     ): Promise<void> {
-      parseAppSlug(schema);
-      if (!isSafeName(table)) throw new Error(`Invalid table name: ${table}`);
-
-      const colDefs = Object.entries(columns)
-        .filter(([name]) => !APP_DB_BUILTIN_COLUMNS.includes(name))
-        .map(([name, type]) => {
-          if (!isSafeName(name)) throw new Error(`Invalid column name: ${name}`);
-          return `"${name}" ${pgType(type)}`;
-        })
-        .join(", ");
-      const extraColumnsSql = colDefs ? `${colDefs},` : "";
-
-      const fullTable = `"${schema}"."${table}"`;
-      await sql
-        .raw(
-          `CREATE TABLE IF NOT EXISTS ${fullTable} (
-            id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-            ${extraColumnsSql}
-            created_at timestamptz DEFAULT now(),
-            updated_at timestamptz DEFAULT now()
-          )`,
-        )
-        .execute(kysely);
-
-      // Migrate existing tables: add any newly-declared columns. CREATE TABLE
-      // IF NOT EXISTS is a no-op when the table already exists, so without this
-      // an app that adds/renames a storage column would 500 on insert/find
-      // ("column X does not exist"). ADD COLUMN IF NOT EXISTS is idempotent.
-      for (const [name, type] of Object.entries(columns)) {
-        if (APP_DB_BUILTIN_COLUMNS.includes(name) || !isSafeName(name)) continue;
-        try {
-          await sql
-            .raw(`ALTER TABLE ${fullTable} ADD COLUMN IF NOT EXISTS "${name}" ${pgType(type)}`)
-            .execute(kysely);
-        } catch (err) {
-          console.error(
-            `[app-db] Failed to migrate column "${schema}.${table}.${name}":`,
-            err instanceof Error ? err.message : String(err),
-          );
-        }
-      }
-
-      if (indexes) {
-        for (const col of indexes) {
-          if (!isSafeName(col)) throw new Error(`Invalid index column name: ${col}`);
-          const idxName = `idx_${schema}_${table}_${col}`.replace(/-/g, "_");
-          await sql
-            .raw(
-              `CREATE INDEX IF NOT EXISTS "${idxName}" ON ${fullTable} ("${col}")`,
-            )
-            .execute(kysely);
-        }
-      }
-
-      if (uniqueIndexes) {
-        for (const col of uniqueIndexes) {
-          if (!isSafeName(col)) throw new Error(`Invalid unique index column name: ${col}`);
-          const idxName = `uidx_${schema}_${table}_${col}`.replace(/-/g, "_");
-          await sql
-            .raw(
-              `CREATE UNIQUE INDEX IF NOT EXISTS "${idxName}" ON ${fullTable} ("${col}")`,
-            )
-            .execute(kysely);
-        }
-      }
+      await createAppTableOn(kysely, schema, table, columns, indexes, uniqueIndexes);
     },
 
     async raw(

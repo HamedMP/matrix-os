@@ -96,14 +96,38 @@ async function assertNoAppStorageAlias(homePath: string, slug: string): Promise<
  * One that does is not installed on a computer without an owner database (`unavailable`): its
  * tables could never exist there. Callers first check that the slug is not another listing's.
  */
-export async function provisionStoreAppTables(registry: StoreAppRegistry | null | undefined, app: { slug: string; name: string; version: string; manifest: Record<string, unknown> }): Promise<boolean> {
+export async function provisionStoreAppTables(
+  registry: StoreAppRegistry | null | undefined,
+  app: { slug: string; name: string; version: string; manifest: Record<string, unknown> },
+  /**
+   * The publication that depends on the tables. It runs inside the registry's transaction, after
+   * the tables exist and before they are committed: when it fails, the owner database is exactly
+   * as it was. It is not run at all for an app without tables (false is returned). When this
+   * rejects after the publication succeeded, the commit failed and the caller takes it back.
+   */
+  publish?: () => Promise<void>,
+): Promise<boolean> {
   const parsed = validateStoreStorage(app.manifest.storage);
   if (!parsed.success) throw new StoreError("incompatible", parsed.error);
   const tables = parsed.data?.tables ?? {};
   if (Object.keys(tables).length === 0) return false;
   if (!registry) throw new StoreError("unavailable");
-  try { await registry.register({ slug: normalizeAppStorageSlug(app.slug), name: app.name, version: app.version, tables }); }
-  catch (error) { throw new StoreError("unavailable", error); }
+  let ran = false;
+  let publication: { error: unknown } | null = null;
+  try {
+    await registry.register({ slug: normalizeAppStorageSlug(app.slug), name: app.name, version: app.version, tables }, publish && (async () => {
+      ran = true;
+      try { await publish(); }
+      catch (error) { publication = { error }; throw error; }
+    }));
+  } catch (error) {
+    // The publication's own failure keeps its meaning (a conflict, an abort); the rest is the database's.
+    const failed = publication as { error: unknown } | null;
+    if (failed) throw failed.error;
+    throw new StoreError("unavailable", error);
+  }
+  // A registry that returned without running the publication gave no transaction to publish in.
+  if (publish && !ran) throw new StoreError("unavailable");
   return true;
 }
 
@@ -357,11 +381,9 @@ export async function installCommunityApp(options: { homePath: string; signed: S
       return true;
     });
     signal?.throwIfAborted();
-    // Provision outside the owner-file lock. A retry of this listing can reuse its namespace.
-    const provisioned = await provisionStoreAppTables(options.tables, { slug, name: signed.name, version: signed.version, manifest });
-    if (!owned && !provisioned && await options.namespaceExists?.(namespace)) throw new StoreError("conflict");
-    await options.onProgress?.("tables");
-    await withOwnerFileMutation(homePath, async () => {
+    // Set once the app is published: how to take that back if the tables then fail to commit.
+    let takeBack: (() => Promise<void>) | null = null;
+    const publish = () => withOwnerFileMutation(homePath, async () => {
       signal?.throwIfAborted();
       const recordPath = installRecordPath(homePath, slug);
       const previousGrant = await readCapabilityGrant(homePath, slug);
@@ -390,7 +412,7 @@ export async function installCommunityApp(options: { homePath: string; signed: S
           restoreOld = replaced.restore;
           await writeInstallCheckpoint(homePath, { ...checkpoint, trash: replaced.trash });
         }
-        await writeCapabilityGrants(homePath, slug, granted, []);
+        const written = await writeCapabilityGrants(homePath, slug, granted, []);
         await options.onProgress?.("grants");
         // matrix.json is written last inside the staged folder; the record is committed before the
         // folder is published at once, so a visible app always has its record.
@@ -403,6 +425,21 @@ export async function installCommunityApp(options: { homePath: string; signed: S
         signal?.throwIfAborted();
         await rename(stage, target);
         settled = true;
+        const restorePrevious = restoreOld;
+        // Runs under a later hold of the lock. What the owner changed in between is theirs: the
+        // new version is moved back to private staging only while it is still the folder published
+        // here, and the grant is put back only while it is still the one written here.
+        takeBack = async () => {
+          const manifestNow = await readBoundedJsonFileWithIdentity(join(target, "matrix.json"), MAX_APP_MANIFEST_BYTES);
+          const versionNow = z.object({ installed_from: z.object({ store: VersionRefSchema }) }).safeParse(manifestNow?.value).data?.installed_from.store.versionId;
+          if (versionNow !== signed.versionId) throw new StoreError("conflict");
+          await writeInstallCheckpoint(homePath, checkpoint);
+          await rename(target, stage);
+          if (!await restoreCapabilityGrantIfUnchanged(homePath, slug, written, previousGrant)) console.warn("[store] grant changed during the install; the owner's grant is kept");
+          await writeRecordText(homePath, slug, previousRecord);
+          if (restorePrevious && !await restorePrevious()) throw new StoreError("unavailable");
+          await removeInstallCheckpoint(homePath, slug);
+        };
       } catch (error) {
         // Nothing was published. Put everything back: the grant entry, the previous record, and
         // the previous app.
@@ -421,6 +458,27 @@ export async function installCommunityApp(options: { homePath: string; signed: S
         if (settled) await removeInstallCheckpoint(homePath, slug).catch((cleanupError: unknown) => console.warn("[store] install checkpoint not removed", cleanupError instanceof Error ? cleanupError.name : "UnknownError"));
       }
     });
+    // The tables are created or migrated, the app is published, and only then are the tables
+    // committed: one transaction (provisionStoreAppTables). A migration or a publication that fails
+    // leaves the owner database as it was, so the installed version keeps the schema it runs on.
+    // The publication takes the owner-file lock itself; the migration runs outside it.
+    try {
+      const provisioned = await provisionStoreAppTables(options.tables, { slug, name: signed.name, version: signed.version, manifest }, async () => {
+        await options.onProgress?.("tables");
+        await publish();
+      });
+      if (!provisioned) {
+        if (!owned && await options.namespaceExists?.(namespace)) throw new StoreError("conflict");
+        await options.onProgress?.("tables");
+        await publish();
+      }
+    } catch (error) {
+      // Published, and then the tables did not commit: the previous state comes back. If that
+      // cannot finish, its checkpoint stays and the next start finishes it.
+      const undo = takeBack as (() => Promise<void>) | null;
+      if (undo) await withOwnerFileMutation(homePath, undo).catch((undoError: unknown) => console.warn("[store] publication could not be taken back", undoError instanceof Error ? undoError.name : "UnknownError"));
+      throw error;
+    }
     await options.onProgress?.("published");
     return { path: `apps/${slug}`, slug };
   } catch (error) {

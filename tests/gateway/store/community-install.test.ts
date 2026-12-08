@@ -1,5 +1,6 @@
 import { createTestPGlite } from "../../helpers/pglite-test-helper.js";
 import { createAppDb } from "../../../packages/gateway/src/app-db.js";
+import { createAppRegistry } from "../../../packages/gateway/src/app-db-registry.js";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { cpSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
@@ -58,7 +59,10 @@ const WITH_TABLES = { ...GOOD, "matrix.json": JSON.stringify({ ...JSON.parse(GOO
 /** The owner database's app registry (null: this computer has no owner database). */
 type Registered = { slug: string; tables: Record<string, { columns: Record<string, string> }> };
 let registered: Registered[];
-let appRegistry: { register(app: Registered): Promise<void> } | null;
+type Register = (app: Registered, beforeCommit?: () => Promise<void>) => Promise<void>;
+let appRegistry: { register: Register } | null;
+/** The registry's contract: create the tables, run the publication, then commit. */
+const transactional = (tables: (app: Registered) => void | Promise<void>): Register => async (app, beforeCommit) => { await tables(app); await beforeCommit?.(); };
 
 /** What this computer told the platform about its installs, in order. */
 let installReports: string[];
@@ -71,7 +75,7 @@ beforeEach(async () => {
   reportAttempts = [];
   reportsOffline = false;
   registered = [];
-  appRegistry = { register: async app => { registered.push({ slug: app.slug, tables: app.tables }); } };
+  appRegistry = { register: transactional(app => { registered.push({ slug: app.slug, tables: app.tables }); }) };
   root = await mkdtemp(join(await realpath(tmpdir()), "matrix-store-community-"));
   homePath = join(root, "home");
   await mkdir(join(homePath, "system"), { recursive: true });
@@ -724,7 +728,7 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
       const gate = new Promise<void>(r => { release = r; });
       const creating = new Promise<void>(r => { entered = r; });
       let visibleWhenCreating: boolean | null = null;
-      appRegistry = { register: async app => { visibleWhenCreating = (await readdir(homePath)).includes("apps"); entered(); await gate; registered.push({ slug: app.slug, tables: app.tables }); } };
+      appRegistry = { register: transactional(async app => { visibleWhenCreating = (await readdir(homePath)).includes("apps"); entered(); await gate; registered.push({ slug: app.slug, tables: app.tables }); }) };
       const app = build(signed(WITH_TABLES));
       const { id } = await start(app);
       await creating;
@@ -749,9 +753,11 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     it("lets the same listing retry after provisioning leaves a namespace, while other listings conflict", async () => {
       const policyPath = join(homePath, "system/app-capabilities.json");
       const policy = await readFile(policyPath, "utf8");
-      appRegistry = { register: async app => {
+      // The first attempt's tables are created outside a transaction here, so they stay behind.
+      appRegistry = { register: async (app, beforeCommit) => {
         registered.push(app);
         if (registered.length === 1) await writeFile(policyPath, "{");
+        await beforeCommit?.();
       } };
       let artifact = signed(WITH_TABLES);
       const app = build(() => artifact, async () => registered.length > 0);
@@ -832,7 +838,7 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
       live = { ...signed(files, {}, privateKey, "bbbbbbbb-2222-4333-8444-555555555555"), version: "1.1.0" };
       currentListing = { ...listing, version: "1.1.0" };
       let servedWhenCreating = "";
-      appRegistry!.register = async created => { servedWhenCreating = await readFile(join(homePath, "apps/garden/index.html"), "utf8"); registered.push({ slug: created.slug, tables: created.tables }); };
+      appRegistry!.register = transactional(async created => { servedWhenCreating = await readFile(join(homePath, "apps/garden/index.html"), "utf8"); registered.push({ slug: created.slug, tables: created.tables }); });
       expect((await post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: false })).status).toBe(200);
       expect(servedWhenCreating).toBe("<html>Garden</html>");
       expect(registered).toEqual([{ slug: "garden", tables: TABLES }, { slug: "garden", tables: next }]);
@@ -842,6 +848,108 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
       currentListing = { ...listing, version: "1.2.0" };
       expect((await post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: false })).status).toBe(503);
       expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>v2</html>");
+    });
+
+    describe("an update's tables and its files change together or not at all (ENG-764 P1-3)", () => {
+      // v2 adds a column, a table and a uniqueness rule the installed version does not have.
+      const NEXT = { plants: { columns: { name: "text", sown_on: "date" }, uniqueIndexes: ["name"] }, beds: { columns: { label: "text" } } };
+      const V2 = { ...WITH_TABLES, "index.html": "<html>v2</html>", "matrix.json": JSON.stringify({ ...JSON.parse(GOOD["matrix.json"]), storage: { tables: NEXT } }) };
+      const update = (app: Hono) => post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: false });
+      const v2 = () => ({ ...signed(V2, {}, privateKey, "bbbbbbbb-2222-4333-8444-555555555555"), version: "1.1.0" });
+
+      it("a failed publication leaves the installed version's schema as it was, on the real owner database", async () => {
+        const fixture = await createTestPGlite();
+        const { db, kysely } = createAppDb({ dialect: fixture.dialect });
+        try {
+          await db.bootstrap();
+          const registry = createAppRegistry(db, kysely);
+          appRegistry = registry as unknown as typeof appRegistry;
+          let live = signed(WITH_TABLES);
+          const app = build(() => live);
+          expect((await install(app)).state).toBe("installed");
+          const schema = async () => ({
+            version: (await registry.get("garden"))?.version,
+            tables: (await db.raw("SELECT tablename FROM pg_tables WHERE schemaname = 'garden' ORDER BY tablename")).rows.map(row => row.tablename),
+            indexes: (await db.raw("SELECT indexname FROM pg_indexes WHERE schemaname = 'garden' AND indexname NOT LIKE '%_pkey'")).rows.map(row => row.indexname),
+            columns: (await db.raw("SELECT column_name FROM information_schema.columns WHERE table_schema = 'garden' AND table_name = 'plants' ORDER BY column_name")).rows.map(row => row.column_name),
+          });
+          const before = await schema();
+          expect(before).toMatchObject({ version: "1.0.0", tables: ["plants"], indexes: [] });
+
+          live = v2();
+          currentListing = { ...listing, version: "1.1.0" };
+          const target = join(homePath, "apps/garden");
+          const renameMock = vi.mocked(rename);
+          const realRename = renameMock.getMockImplementation()!;
+          renameMock.mockImplementation(async (source, destination) => {
+            if (destination !== target || !String(source).includes("/data/store-staging/installs/update-garden-")) return realRename(source, destination);
+            throw Object.assign(new Error("Injected final update rename failure"), { code: "EIO" });
+          });
+          try { expect((await update(app)).status).toBe(503); }
+          finally { renameMock.mockImplementation(realRename); }
+          expect(await readFile(join(target, "index.html"), "utf8")).toBe("<html>Garden</html>");
+          expect(await schema()).toEqual(before);
+          // The installed version keeps its rules: two plants may still share a name.
+          await db.raw(`INSERT INTO "garden"."plants" (name) VALUES ('basil'), ('basil')`);
+
+          // With those rows the new uniqueness rule cannot be created: nothing of v2 is kept.
+          expect((await update(app)).status).toBe(503);
+          expect(await schema()).toEqual(before);
+          expect(await readFile(join(target, "index.html"), "utf8")).toBe("<html>Garden</html>");
+
+          await db.raw(`DELETE FROM "garden"."plants"`);
+          expect((await update(app)).status).toBe(200);
+          expect(await schema()).toMatchObject({ version: "1.1.0", tables: ["beds", "plants"], indexes: ["uidx_garden_plants_name"], columns: expect.arrayContaining(["sown_on"]) });
+          expect(await readFile(join(target, "index.html"), "utf8")).toBe("<html>v2</html>");
+        } finally { await db.destroy(); }
+      });
+
+      it("the new files are published before the tables are committed, and taken back when the commit fails", async () => {
+        let live = signed(WITH_TABLES);
+        const app = build(() => live);
+        expect((await install(app)).state).toBe("installed");
+        const record = join(homePath, "data/store-installs/garden.json");
+        const previous = { record: await readFile(record, "utf8"), grant: await gardenGrant(), manifest: await readFile(join(homePath, "apps/garden/matrix.json"), "utf8") };
+        live = v2();
+        currentListing = { ...listing, version: "1.1.0" };
+        let servedBeforeCommit = "";
+        appRegistry!.register = async (_app, beforeCommit) => {
+          await beforeCommit?.();
+          servedBeforeCommit = await readFile(join(homePath, "apps/garden/index.html"), "utf8");
+          throw new Error("commit failed: connection lost");
+        };
+        expect((await update(app)).status).toBe(503);
+        expect(servedBeforeCommit).toBe("<html>v2</html>");
+        expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>Garden</html>");
+        expect(await readFile(join(homePath, "apps/garden/matrix.json"), "utf8")).toBe(previous.manifest);
+        expect(await readFile(record, "utf8")).toBe(previous.record);
+        expect(await gardenGrant()).toEqual(previous.grant);
+        expect(await readdir(join(homePath, "apps"))).toEqual(["garden"]);
+        expect(await readdir(join(homePath, "data/store-staging/installs"))).toEqual([]);
+        await expect(readdir(join(homePath, "data/store-staging/checkpoints"))).resolves.toEqual([]);
+      });
+
+      it("a first install whose tables do not commit leaves no app, grant or record", async () => {
+        appRegistry!.register = async (_app, beforeCommit) => { await beforeCommit?.(); throw new Error("commit failed"); };
+        let visibleBeforeCommit: string[] = [];
+        appRegistry!.register = async (_app, beforeCommit) => {
+          await beforeCommit?.();
+          visibleBeforeCommit = await readdir(join(homePath, "apps"));
+          throw new Error("commit failed");
+        };
+        expect(await install(build(signed(WITH_TABLES)))).toMatchObject({ state: "failed", launchPath: null });
+        expect(visibleBeforeCommit).toEqual(["garden"]);
+        expect(await readdir(join(homePath, "apps"))).toEqual([]);
+        expect(Object.keys(JSON.parse(await readFile(join(homePath, "system/app-capabilities.json"), "utf8")).apps)).toEqual(["my-crm"]);
+        await expect(readFile(join(homePath, "data/store-installs/garden.json"))).rejects.toMatchObject({ code: "ENOENT" });
+        expect(await readdir(join(homePath, "data/store-staging/installs"))).toEqual([]);
+      });
+
+      it("a registry that does not run the publication inside its transaction installs nothing", async () => {
+        appRegistry!.register = async () => undefined;
+        expect(await install(build(signed(WITH_TABLES)))).toMatchObject({ state: "failed", launchPath: null });
+        expect(await readdir(homePath)).not.toContain("apps");
+      });
     });
   });
 
