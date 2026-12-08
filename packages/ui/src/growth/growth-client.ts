@@ -4,6 +4,9 @@ import {
   HoldClaimResponseSchema,
   CelebrationResponseSchema,
   MilestoneListSchema,
+  FirstRunStateSchema,
+  FirstRunStartResponseSchema,
+  CreditStateSchema,
   HoldViewSchema,
   MyWaitlistSchema,
   WaitlistEntrySchema,
@@ -14,6 +17,10 @@ import {
   type HoldView,
   type CelebrationResponse,
   type MilestoneList,
+  type FirstRunHarness,
+  type FirstRunStartResponse,
+  type FirstRunState,
+  type CreditState,
   type MyWaitlist,
   type WaitlistEntry,
   type WaitlistJoinRequest,
@@ -47,6 +54,11 @@ export interface GatewayGrowthClient {
   getCelebration(): Promise<CelebrationResponse>;
   acknowledgeCelebration(): Promise<void>;
   listMilestones(): Promise<MilestoneList>;
+  getFirstRun(): Promise<FirstRunState>;
+  dismissFirstRun(): Promise<void>;
+  reopenFirstRun(): Promise<void>;
+  startFirstRun(input: { harness: FirstRunHarness }): Promise<FirstRunStartResponse>;
+  getCreditState(): Promise<CreditState>;
 }
 
 export interface GrowthClientOptions {
@@ -73,7 +85,11 @@ async function errorCode(response: Response): Promise<GrowthErrorCode> {
 
 export function createGatewayGrowthClient(options: GrowthClientOptions = {}): GatewayGrowthClient {
   const client = createGrowthClient(options) as GrowthClient & GatewayGrowthClient;
-  return { getCelebration: client.getCelebration, acknowledgeCelebration: client.acknowledgeCelebration, listMilestones: client.listMilestones };
+  return {
+    getCelebration: client.getCelebration, acknowledgeCelebration: client.acknowledgeCelebration, listMilestones: client.listMilestones,
+    getFirstRun: client.getFirstRun, dismissFirstRun: client.dismissFirstRun, reopenFirstRun: client.reopenFirstRun,
+    startFirstRun: client.startFirstRun, getCreditState: client.getCreditState,
+  };
 }
 
 export function createGrowthClient(options: GrowthClientOptions = {}): GrowthClient {
@@ -138,6 +154,21 @@ export function createGrowthClient(options: GrowthClientOptions = {}): GrowthCli
     },
     async listMilestones() {
       return parsed(await request("/api/growth/milestones"), MilestoneListSchema);
+    },
+    async getCreditState() {
+      return parsed(await request("/api/growth/credit-state"), CreditStateSchema);
+    },
+    async getFirstRun() {
+      return parsed(await request("/api/growth/first-run"), FirstRunStateSchema);
+    },
+    async dismissFirstRun() {
+      await request("/api/growth/first-run/dismiss", { method: "POST", body: {} });
+    },
+    async reopenFirstRun() {
+      await request("/api/growth/first-run/reopen", { method: "POST", body: {} });
+    },
+    async startFirstRun(input) {
+      return parsed(await request("/api/growth/first-run/start", { method: "POST", body: input }), FirstRunStartResponseSchema);
     },
     async leaveWaitlist(input) {
       await request(`/api/growth/waitlist/me?region=${encodeURIComponent(input.region)}`, { method: "DELETE" });

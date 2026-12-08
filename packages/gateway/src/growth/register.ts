@@ -6,6 +6,8 @@ import { growthUmbrellaOn } from './flags.js';
 import { bootstrapGrowthMilestones, createMilestoneOutbox, type MilestoneOutbox } from './milestone-outbox.js';
 import { loadGrowthPlatformClient, type GrowthPlatformClient } from './platform-client.js';
 import { attachActivationDetector, createActivationDetector } from './activation-detector.js';
+import { bootstrapFirstRun, createFirstRunService } from './first-run.js';
+import { FirstRunStartRequestSchema, type FirstRunStartResponse } from '@matrix-os/contracts/growth';
 import type { TerminalAgentServices } from '../terminal-agent/services.js';
 import { bodyLimit } from 'hono/body-limit';
 import type { StudioV2ModuleHandle, StudioV2StartupContext } from '../server/studio-v2-startup.js';
@@ -26,8 +28,9 @@ export interface RegisterGrowthOptions {
   db: Kysely<any> | null;
   env?: NodeJS.ProcessEnv;
   platform?: GrowthPlatformClient;
-  /** Terminal agent services: the activation detector subscribes to their event hub (B2). */
-  terminals?: Pick<TerminalAgentServices, 'events' | 'status' | 'inputActivity'> | null;
+  /** Terminal agent services: the activation detector subscribes to their event hub (B2); Start opens tabs (B3). */
+  terminals?: Pick<TerminalAgentServices, 'events' | 'status' | 'inputActivity'> & Partial<Pick<TerminalAgentServices, 'agents'>> | null;
+  homePath?: string;
   log?: (message: string) => void;
 }
 
@@ -41,12 +44,19 @@ export async function registerGrowth(options: RegisterGrowthOptions): Promise<Ga
   if (!growthUmbrellaOn(env) || !options.db) return { async close() {} };
   try {
     await bootstrapGrowthMilestones(options.db);
+    await bootstrapFirstRun(options.db);
   } catch (error: unknown) {
     log(`[growth] milestone outbox bootstrap failed: ${error instanceof Error ? error.name : 'unknown'}`);
     return { async close() {} };
   }
-  const milestones = createMilestoneOutbox({
-    db: options.db, platform: options.platform ?? loadGrowthPlatformClient(env), log,
+  const platform = options.platform ?? loadGrowthPlatformClient(env);
+  const milestones = createMilestoneOutbox({ db: options.db, platform, log });
+  const sleepMinutes = Number(env.MATRIX_FREE_SLEEP_AFTER_MINUTES);
+  const agents = options.terminals?.agents;
+  const firstRun = createFirstRunService({
+    db: options.db, platform, homePath: options.homePath ?? env.MATRIX_HOME ?? '/home/matrix/home',
+    run: agents ? (input) => agents.run(input) : undefined,
+    ...(Number.isInteger(sleepMinutes) && sleepMinutes > 0 && sleepMinutes <= 10_080 ? { sleepAfterMinutes: sleepMinutes } : {}),
   });
   milestones.start();
   const detach = options.terminals ? attachActivationDetector(options.terminals.events, createActivationDetector({
@@ -81,8 +91,73 @@ export async function registerGrowth(options: RegisterGrowthOptions): Promise<Ga
       return c.json(unavailable(), 503);
     }
   });
-  options.app.post('/api/growth/celebration/ack', bodyLimit({ maxSize: 2 * 1024,
-    onError: (c) => c.json({ error: GROWTH_ERROR_MESSAGES.invalid_request, code: 'invalid_request' }, 400) }), async (c) => {
+  const smallBody = bodyLimit({ maxSize: 2 * 1024,
+    onError: (c) => c.json({ error: GROWTH_ERROR_MESSAGES.invalid_request, code: 'invalid_request' }, 400) });
+  const ownerId = (c: Parameters<typeof requireRequestPrincipal>[0]) => requireRequestPrincipal(c).userId;
+
+  // 81.8 credit state (R-CR-5, R-CR-6): proxied from the platform, cached 5 s.
+  let credit: { at: number; body: unknown } | undefined;
+  options.app.get('/api/growth/credit-state', async (c) => {
+    if (!owner(c)) return c.json({ error: GROWTH_ERROR_MESSAGES.unauthorized, code: 'unauthorized' }, 401);
+    if (!platform?.creditState) return c.json(unavailable(), 503);
+    try {
+      if (!credit || Date.now() - credit.at > 5_000) credit = { at: Date.now(), body: await platform.creditState() };
+      return c.json(credit.body);
+    } catch (error: unknown) {
+      log(`[growth] credit state failed: ${error instanceof Error ? error.name : 'unknown'}`);
+      return c.json(unavailable(), 503);
+    }
+  });
+
+  // 81.4 first-run card (R-FR-1..5).
+  options.app.get('/api/growth/first-run', async (c) => {
+    if (!owner(c)) return c.json({ error: GROWTH_ERROR_MESSAGES.unauthorized, code: 'unauthorized' }, 401);
+    try {
+      return c.json(await firstRun.state(ownerId(c)));
+    } catch (error: unknown) {
+      log(`[growth] first-run read failed: ${error instanceof Error ? error.name : 'unknown'}`);
+      return c.json(unavailable(), 503);
+    }
+  });
+  options.app.post('/api/growth/first-run/dismiss', smallBody, async (c) => {
+    if (!owner(c)) return c.json({ error: GROWTH_ERROR_MESSAGES.unauthorized, code: 'unauthorized' }, 401);
+    try {
+      await firstRun.dismiss(ownerId(c));
+      return c.body(null, 204);
+    } catch (error: unknown) {
+      log(`[growth] first-run dismiss failed: ${error instanceof Error ? error.name : 'unknown'}`);
+      return c.json(unavailable(), 503);
+    }
+  });
+  options.app.post('/api/growth/first-run/reopen', smallBody, async (c) => {
+    if (!owner(c)) return c.json({ error: GROWTH_ERROR_MESSAGES.unauthorized, code: 'unauthorized' }, 401);
+    try {
+      await firstRun.reopen(ownerId(c));
+      return c.body(null, 204);
+    } catch (error: unknown) {
+      log(`[growth] first-run reopen failed: ${error instanceof Error ? error.name : 'unknown'}`);
+      return c.json(unavailable(), 503);
+    }
+  });
+  options.app.post('/api/growth/first-run/start', smallBody, async (c) => {
+    if (!owner(c)) return c.json({ error: GROWTH_ERROR_MESSAGES.unauthorized, code: 'unauthorized' }, 401);
+    let raw: unknown;
+    try { raw = await c.req.json(); } catch (error: unknown) {
+      void error;
+      return c.json({ error: GROWTH_ERROR_MESSAGES.invalid_request, code: 'invalid_request' }, 400);
+    }
+    const parsed = FirstRunStartRequestSchema.safeParse(raw);
+    if (!parsed.success) return c.json({ error: GROWTH_ERROR_MESSAGES.invalid_request, code: 'invalid_request' }, 400);
+    try {
+      const body: FirstRunStartResponse = { ref: await firstRun.start(parsed.data.harness) };
+      return c.json(body, 201);
+    } catch (error: unknown) {
+      log(`[growth] first-run start failed: ${error instanceof Error ? error.name : 'unknown'}`);
+      return c.json(unavailable(), 503);
+    }
+  });
+
+  options.app.post('/api/growth/celebration/ack', smallBody, async (c) => {
     if (!owner(c)) return c.json({ error: GROWTH_ERROR_MESSAGES.unauthorized, code: 'unauthorized' }, 401);
     try {
       await milestones.acknowledgeCelebration();
@@ -116,7 +191,7 @@ export async function registerGrowth(options: RegisterGrowthOptions): Promise<Ga
 /** Studio v2 composer entry (D18): mounts growth from `STUDIO_V2_MODULES`, closed in reverse order. */
 export async function startGrowthStudio(ctx: StudioV2StartupContext): Promise<StudioV2ModuleHandle> {
   const growth = await registerGrowth({
-    app: ctx.app, db: ctx.chatKysely, env: ctx.env as NodeJS.ProcessEnv, terminals: ctx.terminalAgents,
+    app: ctx.app, db: ctx.chatKysely, env: ctx.env as NodeJS.ProcessEnv, terminals: ctx.terminalAgents, homePath: ctx.homePath,
   });
   return { close: () => growth.close() };
 }

@@ -7,3 +7,6 @@ export { ActivationCelebration, type ActivationCelebrationProps } from "./Activa
 export { deriveCelebration, formatDuration, type CelebrationView } from "./celebration.js";
 export { createGatewayGrowthClient, type GatewayGrowthClient } from "./growth-client.js";
 export { registerGrowthStudioSurfaces } from "./studio-registrations.js";
+export { FirstAgentCard, type FirstAgentCardProps } from "./FirstAgentCard.js";
+export { CreditNotices, type CreditNoticesProps } from "./CreditNotices.js";
+export { deriveCreditBanner, describeReset, formatUsd, isDailyLimitReached, lowCreditThreshold } from "./credit.js";
