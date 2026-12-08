@@ -6,7 +6,7 @@ import { withAccountDeletionOwnerLock } from '../account-deletion/admission.js';
 import { countsAsFreeOwner, freeOwnerAdmissionExists } from '../free-tier/invites.js';
 import { hasOtherLiveRuntime, paidRightsEnded, storedEntitlementEnded } from '../free-tier/former-paid-owner.js';
 import { MAX_HOLD_REVISION, releaseHold } from './hold-release.js';
-export { releaseStaffInviteHolds } from './hold-release.js';
+export { releaseInviteHolds, releaseStaffInviteHolds } from './hold-release.js';
 import { CLAIMED_HOLD_RESERVE_MS, HOLD_CLAIM_GRACE_MS, countActiveHolds, liveHoldWindow, readRegionOccupancy } from './capacity-port.js';
 
 export { CLAIMED_HOLD_RESERVE_MS, HOLD_CLAIM_GRACE_MS };

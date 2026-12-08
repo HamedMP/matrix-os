@@ -125,6 +125,29 @@ describe('redeeming a regional Free reservation', () => {
     expect(await port.reservation(db, { clerkUserId: owner, at })).toBe('none');
   });
 
+  it('releases only the removed growth generation and restores its queue position', async () => {
+    const { entryId } = await issue(db, at);
+    const invite = await db.executor.selectFrom('free_tier_invites').select('growth_invite_id')
+      .where('clerk_user_id', '=', owner).executeTakeFirstOrThrow();
+    const generation = invite.growth_invite_id;
+    if (!generation) throw new Error('test expected a generation-bound hold');
+    const entry = db.executor.selectFrom('growth_waitlist_entries').where('id', '=', entryId);
+    const position = await entry.select('seq').executeTakeFirstOrThrow();
+    await db.transaction(async trx => {
+      await takeFreeCapacityLock(trx);
+      await port.releaseInviteHolds(trx, owner, '00000000-0000-0000-0000-000000000001', at);
+      await port.releaseInviteHolds(trx, owner, null, at);
+      expect(await port.reservation(trx, { clerkUserId: owner, at })).toBe('live');
+      await trx.executor.deleteFrom('free_tier_invites').where('clerk_user_id', '=', owner)
+        .where('growth_invite_id', '=', generation).where('consumed_at', 'is', null).executeTakeFirstOrThrow();
+      await port.releaseInviteHolds(trx, owner, generation, at);
+    });
+    expect(await entry.select('status').executeTakeFirstOrThrow()).toEqual({ status: 'expired' });
+    expect(await db.executor.selectFrom('growth_waitlist_rejoin_positions').select('seq')
+      .where('clerk_user_id', '=', owner).where('region_id', '=', regionId).executeTakeFirstOrThrow()).toEqual(position);
+    expect(await port.peek(db, { clerkUserId: 'user_waiting', at })).toBe('ok');
+  });
+
   it('redeems a live hold issued against the original staff grant after issuance pauses', async () => {
     await addFreeTierInvite(db, { clerkUserId: owner, invitedBy: 'ops' });
     await issue(db, at);

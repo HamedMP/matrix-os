@@ -4,7 +4,7 @@ import type { PlatformDB } from '../db.js';
 import { freeOwnerAdmissionExists, countFreeOwners } from '../free-tier/invites.js';
 import { CLAIMED_HOLD_RESERVE_MS, HOLD_CLAIM_GRACE_MS } from './hold-timing.js';
 import { getFreeRegion, type FreeRegion } from './regions-repository.js';
-import { releaseStaffInviteHolds } from './hold-release.js';
+import { releaseInviteHolds, releaseStaffInviteHolds } from './hold-release.js';
 import { readReservation, redeemReservation, type ReservationRedemption, type ReservationState } from './reservation-redemption.js';
 
 export { CLAIMED_HOLD_RESERVE_MS, HOLD_CLAIM_GRACE_MS };
@@ -20,6 +20,7 @@ export { CLAIMED_HOLD_RESERVE_MS, HOLD_CLAIM_GRACE_MS };
  * A matching reservation takes its promised place through transactional redemption.
  */
 export interface FreeCapacityPort {
+  releaseInviteHolds: typeof releaseInviteHolds;
   releaseStaffInviteHolds(trx: PlatformDB, clerkUserId: string, at: Date): Promise<void>;
   reservation(db: PlatformDB, input: { clerkUserId: string; at: Date }): Promise<ReservationState>;
   redeemReservation(trx: PlatformDB, input: { clerkUserId: string; at: Date }): Promise<ReservationRedemption>;
@@ -96,6 +97,7 @@ export function createFreeCapacityPort(input: { regionId: string; maxProvisionAt
     return occupancy.state === 'open' ? 'ok' : 'busy';
   }
   return {
+    releaseInviteHolds,
     releaseStaffInviteHolds,
     reservation,
     redeemReservation: (trx, owner) => redeemReservation(trx, { ...owner, regionId: input.regionId }),
