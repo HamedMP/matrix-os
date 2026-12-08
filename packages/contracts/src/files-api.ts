@@ -175,3 +175,26 @@ export const FilesTextSearchResultSchema = z.discriminatedUnion("status", [
 ]);
 export type FilesTextSearchResult = z.infer<typeof FilesTextSearchResultSchema>;
 export type FilesTextSearchMatch = z.infer<typeof FilesTextSearchMatchSchema>;
+
+/** F-1 / F-11 colour tags (Figma 36.1 sidebar, 36.6 Tags ›). */
+export const FILE_TAGS = ["red", "orange", "yellow", "green", "blue", "purple", "gray"] as const;
+export const FileTagSchema = z.enum(FILE_TAGS);
+export type FileTag = z.infer<typeof FileTagSchema>;
+export const FILE_TAGS_PER_OWNER = 10_000;
+export const FILE_RECENTS_LIMIT = 200;
+
+export const FilesTagSetRequestSchema = z.object({ path: RequiredPathSchema, tag: FileTagSchema, on: z.boolean() }).strict();
+export const FilesTagsQuerySchema = z.union([
+  z.object({ dir: FilesPathSchema }).strict(),
+  z.object({ tag: FileTagSchema }).strict(),
+]);
+export const FilesTagsResponseSchema = z.object({
+  tags: z.array(z.object({ path: z.string(), tag: FileTagSchema })).max(FILE_TAGS_PER_OWNER),
+  truncated: z.boolean(),
+}).strict();
+export const FilesRecentRequestSchema = z.object({ path: RequiredPathSchema }).strict();
+export const FilesRecentsResponseSchema = z.object({
+  recents: z.array(z.object({ path: z.string(), openedAt: z.string() })).max(FILE_RECENTS_LIMIT),
+}).strict();
+export type FilesTagsResponse = z.infer<typeof FilesTagsResponseSchema>;
+export type FilesRecentsResponse = z.infer<typeof FilesRecentsResponseSchema>;

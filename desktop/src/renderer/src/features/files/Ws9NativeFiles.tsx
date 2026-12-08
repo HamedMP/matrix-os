@@ -5,6 +5,8 @@ import {
   FilesListPageSchema,
   FilesSearchResultSchema,
   FilesTextSearchResultSchema,
+  FilesRecentsResponseSchema,
+  FilesTagsResponseSchema,
   FilesVersionRestoreResponseSchema,
   type MatrixComputer,
 } from "@matrix-os/contracts";
@@ -59,6 +61,16 @@ function nativeFilesProvider(api: ApiClient): FilesProvider {
       } catch (error: unknown) {
         throw asFilesError(error);
       }
+    },
+    tags: {
+      async inDir(dir) { try { return FilesTagsResponseSchema.parse(await api.get<unknown>(`/api/files/tags?${new URLSearchParams({ dir })}`)); } catch (error: unknown) { throw asFilesError(error); } },
+      async withTag(tag) { try { return FilesTagsResponseSchema.parse(await api.get<unknown>(`/api/files/tags?${new URLSearchParams({ tag })}`)); } catch (error: unknown) { throw asFilesError(error); } },
+      async set(path, tag, on) { try { await api.post("/api/files/tags", { path, tag, on }); } catch (error: unknown) { throw asFilesError(error); } },
+      async move(from, to) { try { await api.post("/api/files/tags/move", { from, to }); } catch (error: unknown) { throw asFilesError(error); } },
+    },
+    recents: {
+      async list() { try { return FilesRecentsResponseSchema.parse(await api.get<unknown>("/api/files/recents")); } catch (error: unknown) { throw asFilesError(error); } },
+      async record(path) { try { await api.post("/api/files/recents", { path }); } catch (error: unknown) { throw asFilesError(error); } },
     },
     async textSearch(query, signal) {
       try {
