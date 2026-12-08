@@ -16,7 +16,7 @@ import { organizationDriveNavigationIdentity } from "@/stores/organization-drive
 import { capturePostHogEvent } from "@/lib/posthog-client";
 import { MATRIX_TELEMETRY_EVENTS } from "@matrix-os/observability/events";
 
-import { Desktop } from "@/components/Desktop";
+import { WebViewHost } from "@/components/studio/WebViewHost";
 import { MobileShell } from "@/components/mobile/MobileShell";
 import { CommandPalette } from "@/components/CommandPalette";
 import { createNotificationChatPresence, NotificationChatPresenceContext } from "@/components/notifications/NotificationChatPresence";
@@ -236,7 +236,7 @@ function ShellHomeBody({
                 cacheScope={cacheScope}
               />
             ) : (
-              <Desktop
+              <WebViewHost
                 launchAppPath={launchAppPath}
                 sharedTerminalScopeId={sharedTerminalScopeId}
                 onOpenCommandPalette={() => setPaletteOpen(true)}

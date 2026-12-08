@@ -1451,7 +1451,6 @@ export {
   osViewIconUrlForApp,
   normalizeOsViewDesktopAppPath,
   normalizeOsViewDesktopIcons,
-  otherOsViewMode,
   createDefaultOsViewDocument,
   createDefaultOsViewDesktopIcons,
   mergeOsViewStatePatch,
