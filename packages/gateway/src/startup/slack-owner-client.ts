@@ -1,5 +1,6 @@
 import { z } from "zod/v4";
 import type { SlackBridgeEnvelope } from "@matrix-os/contracts/slack-bridge";
+import { SlackProgressResultSchema } from "@matrix-os/contracts";
 
 const ContextSchema=z.object({available:z.literal(true),untrusted:z.literal(true),partial:z.boolean(),messages:z.array(z.object({
   user:z.string().max(80).optional(),ts:z.string().max(32),thread_ts:z.string().max(32).optional(),text:z.string().max(16_384).optional(),
@@ -38,9 +39,11 @@ export function createSlackOwnerClient(options:{platformUrl:string;handle:string
       }
     },
     /** Spec 2795 R-S4: post or edit this request's progress checklist. */
-    async progress(envelope:SlackBridgeEnvelope,items:Array<{label:string;done:boolean}>){
-      const result=await rpc("/internal/slack/progress",{teamId:envelope.event.teamId,eventId:envelope.event.eventId,items});
-      if(result.status<200 || result.status>=300)throw new Error("SlackProgressUnavailable");
+    async progress(envelope:SlackBridgeEnvelope,items:Array<{label:string;done:boolean}>,prompt?:{kind:"approval"|"opt_in";chatId:string;runId:string;approvalId:string;summary:string}){
+      const result=await rpc("/internal/slack/progress",{teamId:envelope.event.teamId,eventId:envelope.event.eventId,items,...(prompt?{prompt}:{})});
+      const parsed=SlackProgressResultSchema.safeParse(result.body);
+      if(result.status<200 || result.status>=300 || !parsed.success)throw new Error("SlackProgressUnavailable");
+      return parsed.data.status;
     },
     async readThread(envelope:SlackBridgeEnvelope){
       try{
