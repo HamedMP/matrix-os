@@ -123,17 +123,17 @@ export class RecentFilesStore {
    * The owner saved the document in place: the office home records the edit
    * (time and who) without reordering; this slot is unchanged.
    */
-  saved(path: string, editedAt?: string): void {
+  saved(path: string, editedAt: string): void {
     if (!this.mirror || !isBridgePath(path)) return;
     void this.mirror(path, "saved", editedAt).catch((error: unknown) => this.log("docs: could not update the office home", error));
   }
 
-  /** Puts a document at the top of the list; `edited` when the owner just saved it under this path. */
-  touch(file: { path: string; name: string }, options: { edited?: boolean } = {}): Promise<void> {
+  /** Puts a document at the top of the list. Save As includes the write's timestamp. */
+  touch(file: { path: string; name: string }, { editedAt }: { editedAt?: string } = {}): Promise<void> {
     if (!isBridgePath(file.path)) return Promise.resolve();
     const name = file.name.slice(0, MAX_NAME_LENGTH) || file.path;
     if (this.mirror) {
-      void this.mirror(file.path, options.edited === true ? "saved-as" : "open").catch((error: unknown) => this.log("docs: could not update the office home", error));
+      void this.mirror(file.path, editedAt === undefined ? "open" : "saved-as", editedAt).catch((error: unknown) => this.log("docs: could not update the office home", error));
     }
     return this.enqueue(
       () =>

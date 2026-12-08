@@ -34,7 +34,12 @@ export function useDocsSession(bridge: MatrixOSBridge | undefined, author: strin
       db: bridge.db,
       ...(officeHome ? {
         mirror: (path: string, kind: RecentMirrorKind, editedAt?: string) =>
-          officeHome.touch(kind === "saved" ? { path, intent: "save", ...(editedAt ? { editedAt } : {}) } : { path, intent: "open", edited: kind === "saved-as" }),
+          officeHome.touch({
+            path,
+            intent: kind === "saved" ? "save" : "open",
+            ...(kind === "saved-as" ? { edited: true } : {}),
+            ...(editedAt === undefined ? {} : { editedAt }),
+          }),
       } : {}),
     });
     const session = new DocumentSession({ files, author, recents, autosave });
