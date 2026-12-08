@@ -302,7 +302,6 @@ import {
 import { startTerminalPasteAssetCleanup } from "./shell/paste-asset-cleanup-runtime.js";
 import { initializeGatewayChannels } from "./startup/channels.js";
 import { createGatewayOfficeDocuments, createGatewayOfficeHome } from "./office/gateway-wiring.js";
-import { createGatewayOfficeDocuments } from "./office/gateway-wiring.js";
 import { startStudioV2 } from "./server/studio-v2-startup.js";
 
 export {
