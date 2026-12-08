@@ -143,7 +143,7 @@ export { EmptyHome, type EmptyHomeAction, type EmptyHomeProps } from "./home/Emp
 export { AskAboutCard, AskAboutChip, AskContextChip, type AskAboutCardProps, type AskAboutChipProps, type AskCardStatus, type AskContextChipProps } from "./ask/AskAbout";
 export {
   ASK_ABOUT_DEADLINE_MS, ASK_ABOUT_HISTORY_MAX, ASK_ABOUT_MAX_SURROUNDING, ASK_ABOUT_MAX_TEXT, askCardTitle, askContextLabel, boundAskContext,
-  isAskAboutShortcut, wrapAskContext, type AskAboutContext, type AskAboutKind,
+  isAskAboutShortcut, placeAskCard, wrapAskContext, type AskAboutContext, type AskAboutKind,
 } from "./ask/ask-context";
 export { ASK_RABBIT_MAX_CHARS, AskRabbitBox, type AskRabbitBoxProps } from "./home/AskRabbitBox";
 export { SETTINGS_INTEGRATIONS_LINK, openIntegrationsSettings, type ConnectBridge } from "./home/connect";
