@@ -12,6 +12,7 @@ import { render } from "@testing-library/react";
 import React from "react";
 import { CalendarHome } from "../../../../home/apps/calendar/src/ui/home/CalendarHome";
 import { NOW, setup, settle } from "./helpers";
+import { event } from "../model/fixtures";
 
 afterEach(() => { cleanup(); clearOfficeHomeMemory(); vi.useRealTimers(); });
 
@@ -88,7 +89,10 @@ describe("Calendar Today home", () => {
     expect(screen.getByText("2 proposals declined")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Open week view" }));
     expect(store.getSnapshot().proposals).toHaveLength(2);
+    // Fault (Codex P1): during Undo the declined proposals still drew on the grid and could open the composer.
+    expect(document.querySelectorAll("[data-proposal-id]")).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(document.querySelectorAll("[data-proposal-id]")).toHaveLength(1);
     expect(screen.getByText("Proposal declined")).toBeTruthy();
     act(() => { vi.advanceTimersByTime(5_100); });
     expect(store.getSnapshot().proposals.map((item) => item.title)).toEqual(["Review with Bo"]);
@@ -116,6 +120,21 @@ describe("Calendar Today home coverage (Codex P1)", () => {
     act(() => { store.setCalendarVisible("family", false); });
     await settle();
     expect(screen.getByText("Couldn't check clashes for this day.")).toBeTruthy();
+  });
+});
+
+describe("Calendar Today home reads its own day (Codex P1)", () => {
+  // Fault: with the grid left in a Mon–Fri Work Week, Today on a Saturday read nothing for
+  // Saturday and drew it as Free.
+  it("shows Saturday's meeting, and no Free time over it, when the grid is a work week", async () => {
+    const saturday = Date.parse("2026-11-28T15:00:00Z"); // Saturday 10:00 in New York
+    await setup({
+      officeBridge: on, now: saturday, preferences: { view: "workWeek" },
+      events: [event({ id: "work/sat", calendarId: "work", title: "Saturday review", start: "2026-11-28T17:00:00Z", end: "2026-11-28T18:00:00Z" })],
+    });
+    await settle();
+    await waitFor(() => expect(screen.getByText("Saturday review")).toBeTruthy());
+    expect(screen.queryAllByText(/^Free ·/).map((node) => node.textContent)).not.toContain("Free · 8 h");
   });
 });
 
@@ -153,6 +172,16 @@ describe("Calendar Today home Upcoming", () => {
 });
 
 describe("Calendar Ask a rabbit", () => {
+  // Fault (Codex P1): with AI off for Calendar, Today still offered a request that cannot run.
+  it("shows the AI access message instead of the request box when AI is not allowed", async () => {
+    (window as unknown as { MatrixOS: unknown }).MatrixOS = { ai: { generate: async () => ({ text: "{}" }) }, capabilities: async () => ({ ai: false }) };
+    await setup({ officeBridge: { ...on, ai: { generate: async () => ({ text: "{}" }) }, capabilities: async () => ({ ai: false }) } as never });
+    const box = await screen.findByRole("region", { name: "Ask a rabbit" });
+    await waitFor(() => expect(box.textContent).toMatch(/AI access is not turned on for Calendar|needs AI access/));
+    expect(within(box).queryByRole("button", { name: /Draft it/ })).toBeNull();
+    delete (window as unknown as { MatrixOS?: unknown }).MatrixOS;
+  });
+
   // Fault: React StrictMode's double effect cancels the home's request, so it never runs.
   it("runs the home's request once under StrictMode", async () => {
     const prompts: string[] = [];

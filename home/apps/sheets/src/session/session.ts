@@ -477,10 +477,29 @@ export class SheetSession {
   /** Last save in place reported to the office home, so autosave does not write it every second. */
   private lastSavedReport: { path: string; at: number } | null = null;
 
+  /** A save inside the throttle window, sent when the window ends or the workbook is left. */
+  private pendingSavedReport: string | null = null;
+  private savedReportTimer: ReturnType<typeof setTimeout> | null = null;
+
   private recordSaved(path: string): void {
     const at = this.now();
-    if (this.lastSavedReport?.path === path && at - this.lastSavedReport.at < SAVED_REPORT_INTERVAL_MS) return;
+    if (this.lastSavedReport?.path === path && at - this.lastSavedReport.at < SAVED_REPORT_INTERVAL_MS) {
+      // Coalesced, not dropped: the latest save still reaches the home.
+      this.pendingSavedReport = path;
+      this.savedReportTimer ??= setTimeout(() => this.flushSavedReport(), SAVED_REPORT_INTERVAL_MS - (at - this.lastSavedReport.at));
+      return;
+    }
     this.lastSavedReport = { path, at };
+    this.recents.saved?.(path);
+  }
+
+  private flushSavedReport(): void {
+    if (this.savedReportTimer !== null) clearTimeout(this.savedReportTimer);
+    this.savedReportTimer = null;
+    const path = this.pendingSavedReport;
+    this.pendingSavedReport = null;
+    if (path === null) return;
+    this.lastSavedReport = { path, at: this.now() };
     this.recents.saved?.(path);
   }
 
@@ -576,6 +595,8 @@ export class SheetSession {
   /** Stops timers and listeners. Pending edits are not saved: call {@link flush} first. */
   dispose(): void {
     if (this.disposed) return;
+    // A save coalesced by the throttle still reaches the office home.
+    this.flushSavedReport();
     this.disposed = true;
     this.saver.dispose();
     this.recorder.detach();
