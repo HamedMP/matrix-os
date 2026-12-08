@@ -31,6 +31,16 @@ type Row = Selectable<OfficeHomeDatabase["office_home_items"]>;
 /** A removed row is kept this long for its undo, then deleted by the next touch. */
 export const OFFICE_HOME_REMOVED_TTL_MS = 30_000;
 
+/** Database-side bounds of every write: the wait for a lock, and each statement. */
+export const OFFICE_HOME_LOCK_TIMEOUT_MS = 2_000;
+export const OFFICE_HOME_STATEMENT_TIMEOUT_MS = 5_000;
+
+/** How long the caller of a write still waits (an `OfficeDeadline`). */
+export interface OfficeHomeBudget { remainingMs(): number }
+
+/** Postgres `query_canceled` (statement timeout) and `lock_not_available` (lock timeout). */
+const TIMEOUT_CODES = new Set(["57014", "55P03"]);
+
 export const OFFICE_SOURCE_LABELS: Record<OfficeSource, string> = {
   this_computer: "This computer",
   matrix_home: "Matrix home",
@@ -94,6 +104,34 @@ export interface OfficeHomePage { records: OfficeHomeRecord[]; last: OfficeHomeK
 export class OfficeHomeRepository {
   constructor(private readonly db: OfficeHomeDb, private readonly clock: () => Date = () => new Date()) {}
 
+  /**
+   * Runs one write transaction under database timeouts, so a stalled write
+   * ends in the database and not only for its caller. With a `budget`, no
+   * statement outlives it, the write is not started once it is spent, and a
+   * write that finishes after it is rolled back instead of committing behind
+   * a caller that was told it failed. A timeout is `unavailable`.
+   */
+  private async write<T>(budget: OfficeHomeBudget | undefined, work: (trx: OfficeHomeTrx) => Promise<T>): Promise<T> {
+    const left = () => budget?.remainingMs() ?? OFFICE_HOME_STATEMENT_TIMEOUT_MS;
+    if (left() <= 0) throw new OfficeHomeError("unavailable");
+    try {
+      return await this.db.transaction().execute(async (trx) => {
+        const statementMs = Math.max(1, Math.ceil(Math.min(OFFICE_HOME_STATEMENT_TIMEOUT_MS, left())));
+        await sql`SELECT set_config('lock_timeout', ${sql.lit(String(Math.min(OFFICE_HOME_LOCK_TIMEOUT_MS, statementMs)))}, true),
+          set_config('statement_timeout', ${sql.lit(String(statementMs))}, true)`.execute(trx);
+        const result = await work(trx);
+        // Throwing rolls the write back.
+        if (left() <= 0) throw new OfficeHomeError("unavailable");
+        return result;
+      });
+    } catch (error: unknown) {
+      const code = (error as { code?: unknown } | null)?.code;
+      if (typeof code !== "string" || !TIMEOUT_CODES.has(code)) throw error;
+      console.warn("[office-home] write timed out", code);
+      throw new OfficeHomeError("unavailable");
+    }
+  }
+
   /** Recent (newest open first) or Pinned (newest pin first), one keyset page. */
   async page(ownerId: string, app: OfficeApp, view: "recent" | "pinned", options: { after?: OfficeHomeKeyset; limit: number; source?: OfficeSource }): Promise<OfficeHomePage> {
     const sortColumn = view === "pinned" ? "pinned_at" : "last_opened_at";
@@ -126,22 +164,28 @@ export class OfficeHomeRepository {
   /**
    * Records an open or a save of (owner, app, path); an `anchor` touch goes to
    * {@link moveAnchor}. Upserts the row, bumps its revision and clears a
-   * removal, so reopening (or saving) a removed file brings it back. Only an
-   * `open` moves the row in Recent: a `save` keeps `last_opened_at` and records
+   * removal, so reopening (or saving) a removed file brings it back. An edit
+   * report whose `editedAt` is not after the removal describes a write from
+   * before it and is refused (`not_found`), leaving the tombstone and its
+   * revision for the Undo. Only an `open` moves the row in Recent: a `save` keeps `last_opened_at` and records
    * the edit and who made it. In the same transaction, rows beyond
    * {@link OFFICE_HOME_MAX_ROWS} are evicted, oldest unpinned first. The
    * touched row is never evicted.
    */
-  async touch(input: OfficeHomeTouch): Promise<OfficeHomeRecord> {
+  async touch(input: OfficeHomeTouch, budget?: OfficeHomeBudget): Promise<OfficeHomeRecord> {
     const at = input.at ?? this.clock();
     const intent = input.intent ?? "open";
-    if (intent === "anchor") return this.moveAnchor(input, at);
+    if (intent === "anchor") return this.moveAnchor(input, at, budget);
     const name = posix.basename(input.path).slice(0, 255);
     const by = intent === "save" || input.edited === true ? (input.by ?? OWNER_ACTOR) : null;
     const editedAt = input.editedAt && input.editedAt.getTime() < at.getTime() ? input.editedAt : at;
     // Edit metadata moves only forward in time: a late report of an older write keeps the newer one.
     const newerEdit = sql<boolean>`(office_home_items.last_edited_at IS NULL OR office_home_items.last_edited_at <= ${editedAt})`;
-    return this.db.transaction().execute(async (trx) => {
+    // Only a dated edit report can be stale; a plain open happens now and always brings the row back.
+    const afterRemoval = by && input.editedAt
+      ? sql<boolean>`(office_home_items.removed_at IS NULL OR office_home_items.removed_at < ${editedAt})`
+      : sql<boolean>`true`;
+    return this.write(budget, async (trx) => {
       await lockOwnerApp(trx, input.ownerId, input.app);
       const row = await trx.insertInto("office_home_items").values({
         owner_id: input.ownerId, id: randomUUID(), app: input.app, path: input.path, name,
@@ -162,7 +206,8 @@ export class OfficeHomeRepository {
         removed_at: null,
         revision: sql`office_home_items.revision + 1`,
         updated_at: at,
-      }))).returningAll().executeTakeFirstOrThrow();
+      })).where(afterRemoval)).returningAll().executeTakeFirst();
+      if (!row) throw new OfficeHomeError("not_found");
       await makeRoom(trx, input.ownerId, input.app, row.id);
       await purgeRemoved(trx, input.ownerId, input.app, at);
       return toRecord(row);
@@ -175,13 +220,14 @@ export class OfficeHomeRepository {
    * anchor that lands after another file's open cannot move Recent. A file
    * with no live row is `not_found`.
    */
-  private async moveAnchor(input: OfficeHomeTouch, at: Date): Promise<OfficeHomeRecord> {
+  private async moveAnchor(input: OfficeHomeTouch, at: Date, budget?: OfficeHomeBudget): Promise<OfficeHomeRecord> {
     if (!input.anchor) throw new OfficeHomeError("invalid_request");
-    const row = await this.db.updateTable("office_home_items")
-      .set({ anchor: JSON.stringify(input.anchor), revision: sql`revision + 1`, updated_at: at })
+    const anchor = JSON.stringify(input.anchor);
+    const row = await this.write(budget, (trx) => trx.updateTable("office_home_items")
+      .set({ anchor, revision: sql`revision + 1`, updated_at: at })
       .where("owner_id", "=", input.ownerId).where("app", "=", input.app).where("path", "=", input.path)
       .where("removed_at", "is", null)
-      .returningAll().executeTakeFirst();
+      .returningAll().executeTakeFirst());
     if (!row) throw new OfficeHomeError("not_found");
     return toRecord(row);
   }
@@ -195,9 +241,9 @@ export class OfficeHomeRepository {
    * first, so they hold a pin no longer than that. A missing or stale row
    * keeps its own answer (`not_found`, `conflict`) at the cap.
    */
-  async pin(ownerId: string, app: OfficeApp, id: string, pinned: boolean, baseRevision: number): Promise<OfficeHomeRecord> {
+  async pin(ownerId: string, app: OfficeApp, id: string, pinned: boolean, baseRevision: number, budget?: OfficeHomeBudget): Promise<OfficeHomeRecord> {
     const at = this.clock();
-    return this.db.transaction().execute(async (trx) => {
+    return this.write(budget, async (trx) => {
       if (pinned) {
         await lockOwnerApp(trx, ownerId, app);
         await purgeRemoved(trx, ownerId, app, at);
@@ -219,13 +265,13 @@ export class OfficeHomeRepository {
   }
 
   /** Removes one live row from Recent, only at `baseRevision`. A repeated remove never refreshes the tombstone. */
-  async remove(ownerId: string, app: OfficeApp, id: string, baseRevision: number): Promise<number> {
+  async remove(ownerId: string, app: OfficeApp, id: string, baseRevision: number, budget?: OfficeHomeBudget): Promise<number> {
     const at = this.clock();
-    const row = await this.db.updateTable("office_home_items")
+    const row = await this.write(budget, (trx) => trx.updateTable("office_home_items")
       .set({ removed_at: at, revision: sql`revision + 1`, updated_at: at })
       .where("owner_id", "=", ownerId).where("app", "=", app).where("id", "=", id)
       .where("revision", "=", baseRevision).where("removed_at", "is", null)
-      .returning("revision").executeTakeFirst();
+      .returning("revision").executeTakeFirst());
     if (row) return Number(row.revision);
     throw new OfficeHomeError(await missOrConflict(this.db, ownerId, app, id));
   }
@@ -238,9 +284,9 @@ export class OfficeHomeRepository {
    * list to the cap meanwhile, the oldest unpinned row goes, never the
    * restored one.
    */
-  async restore(ownerId: string, app: OfficeApp, id: string, baseRevision: number): Promise<OfficeHomeRecord> {
+  async restore(ownerId: string, app: OfficeApp, id: string, baseRevision: number, budget?: OfficeHomeBudget): Promise<OfficeHomeRecord> {
     const at = this.clock();
-    return this.db.transaction().execute(async (trx) => {
+    return this.write(budget, async (trx) => {
       await lockOwnerApp(trx, ownerId, app);
       const row = await trx.updateTable("office_home_items")
         .set({ removed_at: null, revision: sql`revision + 1`, updated_at: at })
@@ -262,7 +308,7 @@ export class OfficeHomeRepository {
    * CONFLICT DO NOTHING, so two windows importing at once insert each row
    * once and an existing row is never overwritten.
    */
-  async import(ownerId: string, app: OfficeApp, entries: readonly { path: string; openedAt: string; source?: OfficeSource | undefined }[]): Promise<number> {
+  async import(ownerId: string, app: OfficeApp, entries: readonly { path: string; openedAt: string; source?: OfficeSource | undefined }[], budget?: OfficeHomeBudget): Promise<number> {
     if (entries.length === 0) return 0;
     const now = this.clock();
     const seen = new Set<string>();
@@ -276,7 +322,7 @@ export class OfficeHomeRepository {
         last_opened_at: new Date(entry.openedAt), created_at: now, updated_at: now,
       };
     });
-    return this.db.transaction().execute(async (trx) => {
+    return this.write(budget, async (trx) => {
       await lockOwnerApp(trx, ownerId, app);
       const inserted = await trx.insertInto("office_home_items").values(values)
         .onConflict((oc) => oc.columns(["owner_id", "app", "path"]).doNothing())

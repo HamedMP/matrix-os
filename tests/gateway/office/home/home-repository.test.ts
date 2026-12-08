@@ -165,6 +165,55 @@ describe("OfficeHomeRepository", () => {
     expect((await repo.page(OWNER, "docs", "pinned", { limit: 10 })).records.map((r) => r.id)).toEqual([row.id]);
   });
 
+  // Fault (Codex r8 P1 #5): a save written before Remove from Recent and reported after it brings the row back unpinned, so Undo conflicts.
+  it("ignores a save report written before the removal and keeps its Undo; a later save brings the row back", async () => {
+    const row = await touch("docs/a.docx");
+    const pinned = await repo.pin(OWNER, "docs", row.id, true, row.revision);
+    const savedAt = clock();
+    const revision = await repo.remove(OWNER, "docs", row.id, pinned.revision);
+    await expect(touch("docs/a.docx", { intent: "save", editedAt: savedAt })).rejects.toMatchObject({ code: "not_found" });
+    expect(await livePaths()).toEqual([]);
+    const restored = await repo.restore(OWNER, "docs", row.id, revision);
+    expect(restored.pinnedAt).toBe(pinned.pinnedAt);
+    await repo.remove(OWNER, "docs", row.id, restored.revision);
+    const back = await touch("docs/a.docx", { intent: "save", editedAt: clock() });
+    expect(back.id).toBe(row.id);
+    expect(await livePaths()).toEqual(["docs/a.docx"]);
+  });
+
+  // Fault (Codex r8 P1 #2): a write runs with no database timeout, starts after its caller gave up, or commits after the caller was told it failed.
+  it("bounds a write in the database and never commits past its caller's budget", async () => {
+    const statements: string[] = [];
+    let spent = false;
+    const logged = new Kysely<OfficeHomeDatabase>({ dialect: (await createTestPGlite()).dialect, log: (event) => {
+      statements.push(event.query.sql);
+      if (event.query.sql.startsWith("update")) spent = true;
+    } });
+    try {
+      await bootstrapOfficeHomeDatabase(logged);
+      const bounded = new OfficeHomeRepository(logged, clock);
+      const row = await bounded.touch({ ownerId: OWNER, app: "docs", path: "docs/a.docx", source: "matrix_home", edited: false });
+      await expect(bounded.pin(OWNER, "docs", row.id, true, row.revision, { remainingMs: () => 0 })).rejects.toMatchObject({ code: "unavailable" });
+      statements.length = 0;
+      // The budget runs out while the UPDATE is in flight: the pin is rolled back.
+      await expect(bounded.pin(OWNER, "docs", row.id, true, row.revision, { remainingMs: () => (spent ? 0 : 1_000) })).rejects.toMatchObject({ code: "unavailable" });
+      expect(statements.slice(0, 2)).toEqual(["BEGIN", expect.stringMatching(/lock_timeout.*statement_timeout/s)]);
+      expect((await bounded.page(OWNER, "docs", "recent", { limit: 1 })).records[0]).toMatchObject({ pinnedAt: null, revision: row.revision });
+      for (const write of [
+        () => bounded.touch({ ownerId: OWNER, app: "docs", path: "docs/a.docx", source: "matrix_home", intent: "anchor", anchor: { kind: "paragraph", index: 1, label: "p1" } }),
+        () => bounded.remove(OWNER, "docs", row.id, row.revision + 1),
+        () => bounded.restore(OWNER, "docs", row.id, row.revision + 2),
+        () => bounded.import(OWNER, "docs", [{ path: "docs/b.docx", openedAt: "2026-12-01T00:00:00.000Z" }]),
+      ]) {
+        statements.length = 0;
+        await write();
+        expect(statements[1]).toMatch(/lock_timeout.*statement_timeout/s);
+      }
+    } finally {
+      await logged.destroy();
+    }
+  });
+
   // Fault: imported microsecond timestamps make the next page skip rows.
   it("pages through imported rows that share a sub-millisecond timestamp", async () => {
     const entries = Array.from({ length: 5 }, (_, i) => ({ path: `docs/same-${i}.docx`, openedAt: "2026-12-01T00:00:00.123456Z" }));
