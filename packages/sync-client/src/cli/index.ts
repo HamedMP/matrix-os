@@ -16,6 +16,7 @@ import { apiCommand } from "./commands/api.js";
 import { computersCommand } from "./commands/computers.js";
 import { viewsCommand } from "./commands/views.js";
 import { themeCommand } from "./commands/theme.js";
+import { tokensCommand } from "./commands/tokens.js";
 import { coreCommand } from "./commands/core.js";
 import { updateCommand } from "./commands/update.js";
 import { previewCommand } from "./commands/preview.js";
@@ -60,6 +61,7 @@ const subCommands = {
   computers: computersCommand,
   views: viewsCommand,
   theme: themeCommand,
+  tokens: tokensCommand,
   core: coreCommand,
   preview: previewCommand,
   update: updateCommand,

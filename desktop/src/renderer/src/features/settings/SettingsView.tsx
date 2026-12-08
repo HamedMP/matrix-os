@@ -20,6 +20,7 @@ import { useEffect, useState } from "react";
 import AccountSection from "./sections/AccountSection";
 import AppearanceSection from "./sections/AppearanceSection";
 import ViewsPluginsSection from "./sections/ViewsPluginsSection";
+import ConnectAgentSection from "./sections/ConnectAgentSection";
 import { useDesktopStudioFlag } from "../../lib/matrix-client";
 import RuntimeSection from "./sections/RuntimeSection";
 import AgentsProvidersAdapter from "./AgentsProvidersAdapter";
@@ -47,6 +48,7 @@ export type SettingsSectionId =
   | "account"
   | "appearance"
   | "views-plugins"
+  | "connect-agent"
   | "notifications"
   | "shortcuts"
   | "installed-apps"
@@ -74,6 +76,7 @@ const SECTIONS: { id: SettingsSectionId; label: string; icon: React.ReactNode; g
   { id: "ai-usage", label: "AI usage", icon: <Sparkles size={15} />, group: "AI" },
   { id: "chat-import", label: "Import chats", icon: <Upload size={15} />, group: "Integrations" },
   { id: "cli", label: "CLI", icon: <SquareTerminal size={15} />, group: "Integrations" },
+  { id: "connect-agent", label: "Connect your agent", icon: <SquareTerminal size={15} />, group: "Integrations" },
   { id: "notifications", label: "Notifications", icon: <Bell size={15} />, group: "You" },
   { id: "appearance", label: "Appearance", icon: <Palette size={15} />, group: "You" },
   { id: "views-plugins", label: "Views & plugins", icon: <AppWindow size={15} />, group: "You" },
@@ -124,7 +127,7 @@ export function SettingsSidebar({
           <span className="px-2.5 pt-2 pb-1 text-xs font-normal" style={{ color: "var(--text-tertiary)" }}>
             {group}
           </span>
-          {SECTIONS_BY_GROUP[group]?.filter((s) => (installsAvailable || s.id !== "installed-apps") && (viewsPluginsEnabled || s.id !== "views-plugins")).map((s) => {
+          {SECTIONS_BY_GROUP[group]?.filter((s) => (installsAvailable || s.id !== "installed-apps") && (viewsPluginsEnabled || (s.id !== "views-plugins" && s.id !== "connect-agent"))).map((s) => {
             const active = s.id === section;
             return (
               <button
@@ -184,6 +187,7 @@ export default function SettingsView({
           {section === "notifications" ? <NotificationsSection /> : null}
           {section === "appearance" ? <AppearanceSection /> : null}
           {section === "views-plugins" ? <ViewsPluginsSection /> : null}
+          {section === "connect-agent" ? <ConnectAgentSection /> : null}
           {section === "shortcuts" ? <ShortcutsSection /> : null}
           {section === "installed-apps" ? <InstalledAppsSection /> : null}
           {section === "organization" ? <OrganizationSection /> : null}

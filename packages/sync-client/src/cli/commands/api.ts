@@ -1,6 +1,7 @@
 import { defineCommand } from "citty";
-import { createMatrixClient, isMatrixClientError, type ClientErrorCode } from "@matrix-os/client";
+import { isMatrixClientError, type ClientErrorCode } from "@matrix-os/client";
 import { formatCliError, formatCliSuccess } from "../output.js";
+import { cliApiClient } from "../api-client.js";
 import { resolveCliProfile } from "../profiles.js";
 import { requireCliAuthToken } from "../auth-state.js";
 
@@ -25,11 +26,7 @@ const profileArgs = {
   json: { type: "boolean", required: false, default: false },
 } as const;
 
-async function clientFor(args: Record<string, unknown>) {
-  const profile = await resolveCliProfile(args);
-  const token = await requireCliAuthToken(profile);
-  return createMatrixClient({ platformUrl: profile.platformUrl, gatewayUrl: profile.gatewayUrl, auth: { kind: "bearer", token } });
-}
+const clientFor = (args: Record<string, unknown>) => cliApiClient(args);
 
 /** Prints the fixed message of a failure and sets the mapped exit code. */
 export function reportApiFailure(error: unknown, json: boolean): void {

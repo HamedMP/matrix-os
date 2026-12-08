@@ -15,6 +15,7 @@ import {
   readJwtKeyConfig,
   validateSyncJwt,
 } from "./auth-jwt.js";
+import { API_TOKEN_CLAIMS_CONTEXT_KEY, verifyApiAccessJwt } from "./public-api/token-auth.js";
 import {
   AUTH_CONTEXT_READY_CONTEXT_KEY,
   InvalidRequestPrincipalError,
@@ -383,6 +384,17 @@ export function authMiddleware(
         return tooManyRequests(c);
       }
       return nextWithReady(c, next);
+    }
+
+    // Spec 2773 K3: `matrix-os-api` access tokens are accepted on the public API only;
+    // its routes check scope and computer. Anywhere else this audience fails below.
+    if (normalizedPath.startsWith("/api/v1/") && jwtKey) {
+      const bearer = c.req.header("Authorization")?.match(/^Bearer (\S+)$/)?.[1];
+      const claims = bearer && looksLikeJwt(bearer) ? await verifyApiAccessJwt(bearer, jwtKey) : null;
+      if (claims) {
+        c.set(API_TOKEN_CLAIMS_CONTEXT_KEY as never, claims as never);
+        return nextWithReady(c, next);
+      }
     }
 
     if (!token) {
