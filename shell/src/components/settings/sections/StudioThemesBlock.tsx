@@ -1,10 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { clientErrorMessage, isMatrixClientError } from "@matrix-os/client";
 import type { ThemeActive, ThemeList } from "@matrix-os/contracts/theme-file";
 import { ThemeGallery } from "@matrix-os/ui/theme-gallery";
-import { getShellMatrixClient } from "@/lib/matrix-client";
+import { getShellMatrixClient, useStudioFlag } from "@/lib/matrix-client";
 
 type Patch = { themeId?: string; mode?: ThemeActive["mode"]; accent?: string | null };
 
@@ -13,10 +13,10 @@ type Patch = { themeId?: string; mode?: ThemeActive["mode"]; accent?: string | n
  * behind `studio_v2_api`. Applies optimistically; a conflict re-reads the
  * revision and re-applies the user's choice, which is their latest action.
  */
-export function StudioThemesBlock({ onOpenFolder }: { onOpenFolder?: () => void }) {
+export function StudioThemesBlock({ onOpenFolder, children }: { onOpenFolder?: () => void; children?: (galleryReady: boolean) => ReactNode }) {
+  const enabled = useStudioFlag("studio_v2_api");
   const [themes, setThemes] = useState<ThemeList | null>(null);
   const [active, setActive] = useState<ThemeActive | null>(null);
-  const [offline, setOffline] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const loadGeneration = useRef(0);
 
@@ -28,17 +28,19 @@ export function StudioThemesBlock({ onOpenFolder }: { onOpenFolder?: () => void 
         if (generation !== loadGeneration.current) return;
         setThemes(list);
         setActive(current);
-        setOffline(false);
+        setError(null);
       },
       (err: unknown) => {
         if (generation !== loadGeneration.current) return;
         console.warn("[themes] load failed", isMatrixClientError(err) ? err.code : "unknown");
-        setOffline(isMatrixClientError(err) && (err.code === "offline" || err.code === "timeout"));
+        setThemes(null);
+        setError(clientErrorMessage(isMatrixClientError(err) ? err.code : "unknown"));
       },
     );
   }, []);
 
   useEffect(() => {
+    if (!enabled) return;
     void load();
     // A dropped theme file or a change from another device shows without a reload (T4).
     const subscription = getShellMatrixClient().subscribe("themes.events", {
@@ -51,7 +53,7 @@ export function StudioThemesBlock({ onOpenFolder }: { onOpenFolder?: () => void 
       loadGeneration.current++;
       subscription.close();
     };
-  }, [load]);
+  }, [enabled, load]);
 
   const apply = useCallback((patch: Patch) => {
     if (!active) return;
@@ -73,10 +75,10 @@ export function StudioThemesBlock({ onOpenFolder }: { onOpenFolder?: () => void 
       );
   }, [active]);
 
-  return (
-    <section className="space-y-3">
-      <ThemeGallery themes={themes} active={active} offline={offline} onApply={apply} {...(onOpenFolder ? { onOpenFolder } : {})} />
-      {error ? <p role="alert" className="text-[12px] text-destructive">{error}</p> : null}
-    </section>
-  );
+  const galleryReady = Boolean(enabled && themes && active);
+  return <>
+    {galleryReady && <ThemeGallery themes={themes} active={active} onApply={apply} {...(onOpenFolder ? { onOpenFolder } : {})} />}
+    {enabled && error && <p role="alert" className="text-[12px] text-destructive">{error}</p>}
+    {children?.(galleryReady)}
+  </>;
 }

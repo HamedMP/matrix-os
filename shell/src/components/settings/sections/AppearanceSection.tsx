@@ -2,7 +2,6 @@
 
 import { useState, useEffect, useCallback, useId } from "react";
 import { StudioThemesBlock } from "./StudioThemesBlock";
-import { useStudioFlag } from "@/lib/matrix-client";
 import { useTheme } from "@/hooks/useTheme";
 import { saveDesktopConfigPatch, useDesktopConfig, buildMeshGradient, BUNDLED_WALLPAPERS, wallpaperUrl, type DesktopConfig } from "@/hooks/useDesktopConfig";
 import { useDesktopConfigStore, type DockConfig } from "@/stores/desktop-config";
@@ -21,7 +20,6 @@ type BgMode = "pattern" | "solid" | "image";
 // react-doctor-disable-next-line react-doctor/prefer-useReducer -- background-mode/color/wallpaper inputs are independent appearance controls, not a single cohesive state machine; a reducer would not simplify them
 // react-doctor-disable-next-line react-doctor/no-giant-component -- cohesive single-purpose appearance panel (background, dock) whose JSX sections share local state and handlers; splitting would scatter that state across props/context without reducing complexity. Real decomposition is out of scope for this behavior-preserving pass.
 export function AppearanceSection() {
-  const studioThemes = useStudioFlag("studio_v2_api");
   useTheme(); // keep theme applied
   const config = useDesktopConfig();
   const dock = useDesktopConfigStore((s) => s.dock);
@@ -161,10 +159,7 @@ export function AppearanceSection() {
   return (
     <div className="space-y-8">
       <h2 className="text-lg font-semibold">Appearance</h2>
-      {studioThemes && <StudioThemesBlock />}
-
-      {/* ── Design ───────────────────────────── */}
-      <ThemeSettings showThemePickers={!studioThemes} />
+      <StudioThemesBlock>{(galleryReady) => <ThemeSettings showThemePickers={!galleryReady} />}</StudioThemesBlock>
       <DesignPicker />
 
       {/* ── Background ─────────────────────────── */}

@@ -4,11 +4,12 @@ import React from "react";
 import { fireEvent, render, waitFor } from "@testing-library/react";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { useStudioFlag } from "@/lib/matrix-client";
+const catalog = vi.hoisted(() => vi.fn(async () => ({ items: [], skipped: 0 })));
 
 vi.mock("@/lib/matrix-client", () => ({
   useStudioFlag: vi.fn(() => false),
   getShellMatrixClient: () => ({
-    themes: { list: async () => ({ items: [], skipped: 0 }), active: async () => null },
+    themes: { list: catalog, active: async () => ({ themeId: "matrix", mode: "light", revision: 1, accent: null, fellBack: false }) },
     subscribe: () => ({ close: vi.fn() }),
   }),
 }));
@@ -120,6 +121,16 @@ describe("AppearanceSection warning logs", () => {
     expect(getByLabelText("Interface font")).toBeTruthy();
     expect(getByRole("button", { name: "Edit custom theme" })).toBeTruthy();
     expect(getByRole("heading", { name: "Dock" })).toBeTruthy();
+  });
+
+  it("keeps the existing pickers usable when the theme catalog fails to load", async () => {
+    vi.mocked(useStudioFlag).mockReturnValue(true);
+    catalog.mockRejectedValueOnce(new Error("unavailable"));
+    const { getByRole, queryByRole, findByAltText } = render(<AppearanceSection />);
+    await findByAltText("forest.png");
+    expect(queryByRole("radiogroup", { name: "Mode" })).toBeNull();
+    expect(getByRole("button", { name: "Dark" })).toHaveProperty("disabled", false);
+    expect(getByRole("radiogroup", { name: "Theme" })).toBeTruthy();
   });
 
   it("renders the design picker instead of the old global theme presets", async () => {

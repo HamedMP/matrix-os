@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { clientErrorMessage, isMatrixClientError } from "@matrix-os/client";
 import type { ThemeActive, ThemeList } from "@matrix-os/contracts/theme-file";
 import { ThemeGallery } from "@matrix-os/ui/theme-gallery";
 import { useConnection } from "../../../stores/connection";
 import { useAppearance } from "../../../stores/appearance";
-import { matrixClientFor } from "../../../lib/matrix-client";
+import { matrixClientFor, useDesktopStudioFlag } from "../../../lib/matrix-client";
 
 type Patch = { themeId?: string; mode?: ThemeActive["mode"]; accent?: string | null };
 
@@ -13,11 +13,12 @@ type Patch = { themeId?: string; mode?: ThemeActive["mode"]; accent?: string | n
  * the same component as Web. Built-in themes and mode also go to the local appearance store so
  * this window repaints; file themes and the accent paint once WS-15's appearance store reads `themes.active`.
  */
-export default function StudioThemesBlock() {
+export default function StudioThemesBlock({ children }: { children?: (galleryReady: boolean) => ReactNode }) {
+  const enabled = useDesktopStudioFlag("studio_v2_api");
   const api = useConnection((state) => state.api);
   const setThemeId = useAppearance((state) => state.setThemeId);
   const setMode = useAppearance((state) => state.setMode);
-  const [themes, setThemes] = useState<ThemeList | null>(null);
+  const [catalog, setCatalog] = useState<{ api: typeof api; themes: ThemeList } | null>(null);
   const [active, setActive] = useState<ThemeActive | null>(null);
   const [error, setError] = useState<string | null>(null);
   const loadGeneration = useRef(0);
@@ -29,18 +30,20 @@ export default function StudioThemesBlock() {
     return Promise.all([client.themes.list({}), client.themes.active()]).then(
       ([list, current]) => {
         if (generation !== loadGeneration.current) return;
-        setThemes(list);
+        setCatalog({ api, themes: list });
         setActive(current);
+        setError(null);
       },
       (err: unknown) => {
         if (generation !== loadGeneration.current) return;
+        setCatalog(null);
         setError(clientErrorMessage(isMatrixClientError(err) ? err.code : "unknown"));
       },
     );
   }, [api]);
 
   useEffect(() => {
-    if (!api) return;
+    if (!enabled || !api) return;
     void load();
     const subscription = matrixClientFor(api).subscribe("themes.events", {
       onEvent: () => { void load(); },
@@ -52,7 +55,7 @@ export default function StudioThemesBlock() {
       loadGeneration.current++;
       subscription.close();
     };
-  }, [api, load]);
+  }, [enabled, api, load]);
 
   const apply = useCallback((patch: Patch) => {
     if (!api || !active) return;
@@ -78,10 +81,11 @@ export default function StudioThemesBlock() {
       );
   }, [api, active, setThemeId, setMode]);
 
-  return (
-    <div className="flex flex-col gap-3">
-      <ThemeGallery themes={themes} active={active} offline={!api} onApply={apply} />
-      {error ? <p role="alert" className="text-[12px]" style={{ color: "#dc2626" }}>{error}</p> : null}
-    </div>
-  );
+  const themes = catalog && catalog.api === api ? catalog.themes : null;
+  const galleryReady = Boolean(enabled && themes && active);
+  return <>
+    {galleryReady && <ThemeGallery themes={themes} active={active} onApply={apply} />}
+    {enabled && error && <p role="alert" className="text-[12px]" style={{ color: "#dc2626" }}>{error}</p>}
+    {children?.(galleryReady)}
+  </>;
 }
