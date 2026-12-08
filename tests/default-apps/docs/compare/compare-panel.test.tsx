@@ -156,6 +156,8 @@ describe("Compare with siblings (spec 2788 OFF-2)", () => {
   it("matches files that share the document's stem", async () => {
     const { documentStem, siblingCandidates } = await import("../../../../home/apps/docs/src/ui/compare/version-sources");
     expect(["contract-v2.docx", "Contract (3).docx", "contract_final.docx", "contract copy.docx"].map(documentStem)).toEqual(["contract", "contract", "contract", "contract"]);
+    // Fault (Codex P2): a name that merely ends in a version word ("Renew", "Bold") is not a version of a shorter one.
+    expect(["Renew.docx", "Re.docx", "Unsigned.docx", "Scaffold.docx"].map(documentStem)).toEqual(["renew", "re", "unsigned", "scaffold"]);
     const entry = (name: string, modifiedAt: string) => ({ name, path: `Documents/${name}`, kind: "file" as const, size: 1, modifiedAt });
     const found = siblingCandidates("Documents/contract.docx", [
       entry("contract.docx", "2026-12-01T00:00:00Z"), entry("contract-v2.docx", "2026-12-03T00:00:00Z"),
@@ -238,6 +240,22 @@ describe("Compare with earlier versions (OFF-2, WS-9 files.versions)", () => {
     };
     render(<ComparePanel session={session} editor={fakeEditor() as unknown as DocumentEditorController} files={{ ...files, versions } as never} suggestVersions onClose={() => undefined} />);
     await until(() => screen.queryByRole("button", { name: /First draft/ }) !== null);
+  });
+
+  // Fault (Codex P1): with unsaved edits the newest commit (equal to the file on disk) is the useful
+  // comparison, since Compare uses the edited document, yet it was hidden.
+  it("keeps the newest version while the document has unsaved edits", async () => {
+    const { session, files } = await contractSession();
+    const saved = files.bytes("Documents/contract.docx")!;
+    const versions = {
+      list: async (path: string) => ({ status: "ok" as const, path, versions: [{ commit: commit(4), message: "Last commit", date: "2026-12-07T10:00:00Z", author: "Owner" }] }),
+      read: async () => ({ bytes: saved }),
+    };
+    const paragraph = session.requireDocument().getView().body.blocks.find((block) => block.type === "paragraph")!;
+    session.apply([{ type: "insertText", at: { blockId: paragraph.id, offset: 0 }, text: "Edited " }]);
+    expect(session.getState().dirty).toBe(true);
+    render(<ComparePanel session={session} editor={fakeEditor() as unknown as DocumentEditorController} files={{ ...files, versions } as never} suggestVersions onClose={() => undefined} />);
+    await until(() => screen.queryByRole("button", { name: /Last commit/ }) !== null);
   });
 
   // Fault: a home without history shows an empty "Earlier versions" list as if there were none to find.

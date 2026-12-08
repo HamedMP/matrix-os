@@ -75,7 +75,7 @@ async function newestIsSaved(api: FilesVersionsApi, files: Pick<MatrixOSFiles, "
   }
 }
 
-function useVersions(path: string | null, api: FilesVersionsApi | null, files: Pick<MatrixOSFiles, "read"> | undefined, enabled: boolean): FileVersionEntry[] {
+function useVersions(path: string | null, api: FilesVersionsApi | null, files: Pick<MatrixOSFiles, "read"> | undefined, enabled: boolean, dirty: boolean): FileVersionEntry[] {
   const [found, setFound] = useState<{ path: string; versions: FileVersionEntry[] } | null>(null);
   useEffect(() => {
     if (!enabled || path === null || api === null) return undefined;
@@ -83,13 +83,14 @@ function useVersions(path: string | null, api: FilesVersionsApi | null, files: P
     api.list(path, { limit: 11 }).then(
       async (reply) => {
         const newest = reply.status === "ok" ? reply.versions[0] : undefined;
-        const saved = await newestIsSaved(api, files, path, newest);
+        // With unsaved edits Compare uses the edited document, so even a commit equal to the file on disk is useful.
+        const saved = !dirty && await newestIsSaved(api, files, path, newest);
         if (live) setFound({ path, versions: earlierVersions(reply, saved) });
       },
       (error: unknown) => console.warn("docs compare: versions are unavailable", error instanceof Error ? error.name : error),
     );
     return () => { live = false; };
-  }, [path, api, files, enabled]);
+  }, [path, api, files, enabled, dirty]);
   return enabled && found !== null && found.path === path ? found.versions : [];
 }
 
@@ -101,10 +102,10 @@ function bridgeFiles(): Pick<MatrixOSFiles, "read"> | undefined {
 export function ComparePanel({ session, editor, pickDocument, files, setViewMode, suggestVersions }: ComparePanelProps) {
   const [state, setState] = useState<PanelState>({ status: "idle" });
   // Re-render when a document is opened or closed elsewhere.
-  const { documentKey: openKey, path: openPath } = useSyncExternalStore(session.subscribe, session.getState);
+  const { documentKey: openKey, path: openPath, dirty: openDirty } = useSyncExternalStore(session.subscribe, session.getState);
   const officeOn = useOfficeHomeFlag(hostBridge()) === true;
   const versionsApi = versionsApiOf(files ?? (hostBridge() as { files?: unknown } | undefined)?.files);
-  const versions = useVersions(openPath, versionsApi, files ?? bridgeFiles(), suggestVersions ?? officeOn);
+  const versions = useVersions(openPath, versionsApi, files ?? bridgeFiles(), suggestVersions ?? officeOn, openDirty);
   const siblings = useSiblings(openPath, files ?? (hostBridge() as { files?: Partial<Pick<MatrixOSFiles, "list">> } | undefined)?.files, suggestVersions ?? officeOn);
   const input = useRef<HTMLInputElement>(null);
   const log = (message: string, error: unknown) => console.warn(message, error);

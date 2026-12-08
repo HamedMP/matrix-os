@@ -118,6 +118,22 @@ describe("recent files", () => {
     expect(mirror.mock.calls.filter(([, kind]) => kind === "saved")).toEqual([["Documents/a.docx", "saved"]]);
   });
 
+  // Fault (Codex P1): a save inside the minute was dropped for good, so after an Assistant edit
+  // between two owner saves the home could still credit the Assistant.
+  it("reports the last throttled save when the document is left", async () => {
+    const mirror = vi.fn(async () => undefined);
+    const recents = new RecentFilesStore({ db: createFakeDb(), log: () => undefined, mirror });
+    const { session } = await harness({ "Documents/a.docx": ["Alpha"], "Documents/b.docx": ["Beta"] }, { recents });
+    await session.open("Documents/a.docx");
+    session.apply([{ type: "insertText", at: { blockId: firstId(session), offset: 0 }, text: "x" }]);
+    await session.save();
+    session.apply([{ type: "insertText", at: { blockId: firstId(session), offset: 0 }, text: "y" }]);
+    await session.save();
+    expect(mirror.mock.calls.filter(([, kind]) => kind === "saved")).toHaveLength(1);
+    await session.open("Documents/b.docx");
+    expect(mirror.mock.calls.filter(([path, kind]) => path === "Documents/a.docx" && kind === "saved")).toHaveLength(2);
+  });
+
   it("does not stop a document from opening when the store fails", async () => {
     const db = createFakeDb();
     const recents = new RecentFilesStore({ db, log: () => undefined });

@@ -223,6 +223,7 @@ export class DocumentSession {
     const token = await this.leaveCurrent(options);
     if (typeof token !== "number") return token;
     if (this.superseded(token)) return { status: "superseded" };
+    this.flushSavedReport();
     this.activate(doc, { path: null, name: options.name, version: null, dirty: options.dirty ?? true, source: "matrix" });
     return { status: "opened", path: null };
   }
@@ -232,6 +233,7 @@ export class DocumentSession {
     const token = await this.leaveCurrent(options);
     if (typeof token !== "number") return token;
     if (this.superseded(token)) return { status: "superseded" };
+    this.flushSavedReport();
     this.saver.cancel();
     this.documentToken++;
     this.doc = null;
@@ -243,6 +245,7 @@ export class DocumentSession {
 
   /** Stops timers and listeners. The session cannot be used afterwards. */
   dispose(): void {
+    this.flushSavedReport();
     this.disposed = true;
     this.loadToken++;
     this.documentToken++;
@@ -514,15 +517,36 @@ export class DocumentSession {
   /** Last save reported to the office home, so autosave does not write it every few seconds. */
   private lastSavedReport: { path: string; at: number } | null = null;
 
+  /** A save inside the throttle window, sent when the window ends or the document is left. */
+  private pendingSavedReport: string | null = null;
+  private savedReportTimer: ReturnType<typeof setTimeout> | null = null;
+
   private recordSaved(path: string): void {
     if (this.recents === null) return;
     const now = Date.now();
-    if (this.lastSavedReport?.path === path && now - this.lastSavedReport.at < SAVED_REPORT_INTERVAL_MS) return;
+    if (this.lastSavedReport?.path === path && now - this.lastSavedReport.at < SAVED_REPORT_INTERVAL_MS) {
+      // Coalesced, not dropped: the latest save still reaches the home.
+      this.pendingSavedReport = path;
+      this.savedReportTimer ??= setTimeout(() => this.flushSavedReport(), SAVED_REPORT_INTERVAL_MS - (now - this.lastSavedReport.at));
+      return;
+    }
     this.lastSavedReport = { path, at: now };
     this.recents.saved(path);
   }
 
+  /** Sends a coalesced save now (another document opens, the document closes, the session ends). */
+  private flushSavedReport(): void {
+    if (this.savedReportTimer !== null) clearTimeout(this.savedReportTimer);
+    this.savedReportTimer = null;
+    const path = this.pendingSavedReport;
+    this.pendingSavedReport = null;
+    if (path === null || this.recents === null) return;
+    this.lastSavedReport = { path, at: Date.now() };
+    this.recents.saved(path);
+  }
+
   private touchRecent(path: string, edited = false): void {
+    this.flushSavedReport();
     if (this.recents === null) return;
     // The store logs and swallows its own failures.
     void this.recents.touch({ path, name: fileName(path) }, { edited });

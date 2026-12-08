@@ -14,7 +14,8 @@ export function documentStem(name: string): string {
     .replace(/\.docx$/i, "")
     .toLowerCase()
     .replace(/\s*\(\d+\)$/, "")
-    .replace(/[\s._-]*(?:v\d+|version\s*\d+|final|draft|copy|redline[sd]?|signed|old|new)$/g, "")
+    // A separator must come first, so "Renew" or "Unsigned" keep their own stem.
+    .replace(/[\s._-]+(?:v\d+|version\s*\d+|final|draft|copy|redline[sd]?|signed|old|new)$/g, "")
     .replace(/[\s._-]+$/, "")
     .trim();
 }
