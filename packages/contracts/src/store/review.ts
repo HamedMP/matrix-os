@@ -1,4 +1,6 @@
 import { z } from "zod/v4";
+import { CollaborativeAppManifestDeclarationSchema } from "../collaboration-capabilities.js";
+import { SitePublishingSchema } from "../sites.js";
 import { StoreCategoryIdSchema, StoreListingIdSchema, StoreServiceIdSchema, StoreSlugSchema } from "./listing.js";
 
 export const STORE_ARTIFACT_MAX_BYTES = 8 * 1024 * 1024;
@@ -23,16 +25,55 @@ export type StoreArtifactValidation =
   | { ok: true; manifest: Record<string, unknown>; runtime: "static" | "vite"; entry: string }
   | ({ ok: false } & StoreArtifactProblem);
 
-const BUILD_OUTPUT_SEGMENT = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$/;
+// Mirror app-runtime/manifest-schema.ts. The installer fills in missing identity and runtime
+// fields. Keep other fields in the original manifest so the installer can use them.
+const CommunityRuntimeManifestSchema = z.object({
+  name: z.string().min(1).optional(),
+  slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/).optional(),
+  version: z.string().regex(/^\d+\.\d+\.\d+/).optional(),
+  runtimeVersion: z.string().regex(/^[\^~]?\d+\.\d+\.\d+$/).optional(),
+  description: z.string().optional(),
+  category: z.string().optional(),
+  icon: z.string().optional(),
+  author: z.string().optional(),
+  database: z.literal("postgres").optional(),
+  scope: z.literal("personal").optional(),
+  build: z.object({
+    install: z.string().optional(),
+    command: z.string(),
+    output: z.string(),
+    timeout: z.number().int().positive().optional(),
+    sourceGlobs: z.array(z.string()).optional(),
+  }).optional(),
+  serve: z.object({
+    start: z.string(),
+    healthCheck: z.string().optional(),
+    startTimeout: z.number().int().positive().optional(),
+    idleShutdown: z.number().int().positive().optional(),
+  }).optional(),
+  resources: z.object({
+    memoryMb: z.number().int().positive().optional(),
+    cpuShares: z.number().int().positive().optional(),
+    maxFileHandles: z.number().int().positive().optional(),
+  }).optional(),
+  permissions: z.array(z.string()).optional(),
+  publishing: SitePublishingSchema.optional(),
+  collaboration: CollaborativeAppManifestDeclarationSchema.optional(),
+  listingTrust: z.string().optional(),
+  hidden: z.boolean().optional(),
+  designs: z.array(z.enum(["flat", "neumorphic", "macos-glass", "winxp", "win11"])).min(1).optional(),
+  dev: z.boolean().optional(),
+  distributionStatus: z.never().optional(),
+});
 
 /**
  * The one definition of an installable artifact, used by the platform's automated checks and by
  * the computer's verifier, so a version never goes live that a computer then refuses. Pure.
  * - Paths: relative, "/" separated, no empty, "." or ".." segment, no dotfile or dot-folder, at
  *   most 16 segments, no duplicate, and no matrix.json below the root (one app per listing).
- * - Manifest (matrix.json, optional): a JSON object. `runtime` is static (the default) or vite.
- *   A vite app has `build.command` and `build.output` (a folder inside the app) and ships
- *   `<output>/index.html`; a static app ships `index.html`.
+ * - Manifest (matrix.json, optional): valid runtime fields with personal scope. Static apps
+ *   ship `index.html`. Vite apps must declare their build and ship `dist/index.html`,
+ *   the entry the runtime serves.
  */
 export function validateStoreArtifact(files: readonly { path: string; bytes: Uint8Array }[]): StoreArtifactValidation {
   if (files.length > STORE_ARTIFACT_LIMITS.maxFiles) return { ok: false, check: "size", detail: "too_many_files" };
@@ -60,16 +101,19 @@ export function validateStoreArtifact(files: readonly { path: string; bytes: Uin
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return { ok: false, check: "manifest", detail: "invalid_manifest" };
     manifest = parsed as Record<string, unknown>;
   }
-  const runtime = manifest.runtime ?? "static";
+  const runtime = manifest.runtime === undefined ? "static" : manifest.runtime;
   if (runtime !== "static" && runtime !== "vite") return { ok: false, check: "runtime", detail: "needs_server" };
+  const parsed = CommunityRuntimeManifestSchema.safeParse(manifest);
+  if (!parsed.success) {
+    const buildInvalid = runtime === "vite" && parsed.error.issues.every(issue => issue.path[0] === "build");
+    return { ok: false, check: "manifest", detail: buildInvalid ? "invalid_build" : "invalid_manifest" };
+  }
   if (runtime === "static") {
     return paths.has("index.html") ? { ok: true, manifest, runtime, entry: "index.html" } : { ok: false, check: "manifest", detail: "missing_index_html" };
   }
-  const build = (typeof manifest.build === "object" && manifest.build !== null ? manifest.build : {}) as { command?: unknown; output?: unknown };
-  const segments = typeof build.output === "string" ? build.output.replace(/^\.\//, "").replace(/\/+$/, "").split("/") : [];
-  // The app runtime's manifest schema requires both `build.command` and `build.output` for vite.
-  if (typeof build.command !== "string" || segments.length === 0 || segments.length >= STORE_ARTIFACT_LIMITS.maxDepth || !segments.every(s => BUILD_OUTPUT_SEGMENT.test(s))) return { ok: false, check: "manifest", detail: "invalid_build" };
-  const entry = `${segments.join("/")}/index.html`;
+  const output = parsed.data.build?.output.replace(/^\.\//, "").replace(/\/+$/, "");
+  if (output !== "dist") return { ok: false, check: "manifest", detail: "invalid_build" };
+  const entry = "dist/index.html";
   return paths.has(entry) ? { ok: true, manifest, runtime, entry } : { ok: false, check: "manifest", detail: "missing_built_entry" };
 }
 
