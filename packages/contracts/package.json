@@ -40,6 +40,7 @@
     "./app-files": "./src/app-files.ts",
     "./app-os": "./src/app-os/index.ts",
     "./public-api": "./src/public-api/index.ts",
+    "./public-api/mcp": "./src/public-api/domains/mcp.ts",
     "./view-registry": "./src/view-registry.ts",
     "./theme-file": "./src/theme-file.ts",
     "./cli-map": "./src/cli-map.ts",

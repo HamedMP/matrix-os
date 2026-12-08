@@ -10,15 +10,19 @@ import type { PublicApiBinding } from "#public-api/bindings";
  */
 // Domain imports, one line each:
 // import * as growth from "#public-api/domains/growth";
+import * as mcp from "#public-api/domains/mcp";
 
 export const DOMAIN_SCOPES = {
   // ...growth.SCOPES,
+  ...mcp.SCOPES,
 } as const satisfies Record<string, AppOsScopeDefinition>;
 
 export const DOMAIN_OPERATIONS = {
   // ...growth.OPERATIONS,
+  ...mcp.OPERATIONS,
 } as const satisfies Record<string, AppOsOperation & { scope: string }>;
 
 export const DOMAIN_BINDINGS = {
   // ...growth.BINDINGS,
+  ...mcp.BINDINGS,
 } as const satisfies Record<string, PublicApiBinding>;

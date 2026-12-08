@@ -56,7 +56,7 @@ const coreBindings = {
     title: "Show the applied theme", stability: "stable", grantableTo: ["app", "view", "token"], http: true,
     cli: { group: "theme", verb: "show" }, mcp: { server: "core" },
   },
-  "themes.events": { title: "Follow theme changes", stability: "beta", grantableTo: ["app", "view", "token"], http: true },
+  "themes.events": { title: "Follow theme changes", stability: "beta", grantableTo: ["app", "view", "token"], http: true, mcp: { server: "core", name: "themes_events_read" } },
   "themes.apply": {
     title: "Apply a theme, mode or accent", stability: "stable", grantableTo: ["view", "token"], http: true,
     cli: { group: "theme", verb: "set" },
@@ -71,6 +71,7 @@ const coreBindings = {
   },
   "terminal.events": {
     title: "Follow terminal tab changes", stability: "beta", grantableTo: ["app", "view", "token"], http: true,
+    mcp: { server: "core", name: "terminal_events_read" },
   },
   "terminal.tab.attach": {
     title: "Attach to a terminal tab", stability: "beta", grantableTo: ["app", "view", "token"], http: true,

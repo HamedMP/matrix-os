@@ -3,6 +3,7 @@ import { appOsFailure } from "@matrix-os/contracts/app-os";
 import { DEFAULT_VIEW_ID } from "@matrix-os/contracts/view-registry";
 import { registerOperationHandler } from "../public-api/operation-handlers.js";
 import { listViews } from "./registry.js";
+import { listInstalledViews } from "./installed.js";
 import { ViewSlotConflictError, ViewSlotLimitError, ViewSlotRepository, ViewSlotTooLargeError } from "./slot-repository.js";
 
 /**
@@ -10,7 +11,7 @@ import { ViewSlotConflictError, ViewSlotLimitError, ViewSlotRepository, ViewSlot
  * created on first use, because the owner database may start after the
  * public API; without it every view operation answers `unavailable`.
  */
-export function registerViewOperations(deps: { kysely: () => Kysely<any> | null }): void {
+export function registerViewOperations(deps: { kysely: () => Kysely<any> | null; homePath?: string | null }): void {
   let ready: Promise<ViewSlotRepository> | null = null;
   async function slots(): Promise<ViewSlotRepository | null> {
     const kysely = deps.kysely();
@@ -31,7 +32,12 @@ export function registerViewOperations(deps: { kysely: () => Kysely<any> | null 
     const off = await gated(ctx.isEnabled("studio_v2_api"));
     if (off) return off;
     const repository = await slots();
-    return { ok: true, result: await listViews({ disabled: async () => repository ? repository.disabled(principal.userId) : new Set() }) };
+    const third = await ctx.isEnabled("studio_v2_third_party_views");
+    return { ok: true, result: await listViews({
+      disabled: async () => repository ? repository.disabled(principal.userId) : new Set(),
+      // MATRIX_THIRD_PARTY_VIEWS=off (or the flag off) hides sandboxed views; built-in and first-party ones stay.
+      ...(deps.homePath && third ? { installed: () => listInstalledViews(deps.homePath!) } : {}),
+    }) };
   });
 
   registerOperationHandler("views.state.get", async (principal, input, ctx) => {

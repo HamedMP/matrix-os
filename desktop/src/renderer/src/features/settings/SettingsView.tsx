@@ -29,6 +29,7 @@ import BillingSection from "./sections/BillingSection";
 import IntegrationsSettingsSection from "../integrations/IntegrationsSettingsSection";
 import CliSection from "../plugins/CliSection";
 import McpServersSection from "../plugins/McpServersSection";
+import { McpStatusPanel } from "../plugins/McpStatusPanel";
 import ExternalMcpApprovalsSection from "../plugins/ExternalMcpApprovalsSection";
 import SkillsSection from "../plugins/SkillsSection";
 import CronSection from "./sections/CronSection";
@@ -196,7 +197,7 @@ export default function SettingsView({
           {section === "identity-personality" ? <IdentityPersonalitySection /> : null}
           {section === "messaging" ? <MessagingSection /> : null}
           {section === "services" ? <IntegrationsSettingsSection active={active} /> : null}
-          {section === "mcps" ? <><McpServersSection /><ExternalMcpApprovalsSection /></> : null}
+          {section === "mcps" ? <><McpStatusPanel /><McpServersSection /><ExternalMcpApprovalsSection /></> : null}
           {section === "skills" ? <SkillsSection /> : null}
           {section === "ai-usage" ? <AiUsageSection /> : null}
           {section === "chat-import" ? <ChatImportSection /> : null}

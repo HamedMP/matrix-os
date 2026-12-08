@@ -2,7 +2,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { BUILTIN_THEMES, themeSourceOf, type ThemeActive, type ThemeFile } from "@matrix-os/contracts/theme-file";
-import { readThemeFile, summarizeThemeFile } from "./catalog.js";
+import { readAppTheme, readThemeFile, summarizeThemeFile } from "./catalog.js";
 
 export class ThemeConflictError extends Error {
   constructor(readonly latestRevision: number) {
@@ -56,8 +56,12 @@ export function createThemeStore(homePath: string) {
       const read = await readThemeFile(homePath, requested.slice(5));
       if (read.ok) dataTheme = read.file;
       else { themeId = "matrix"; fellBack = true; }
-    } else if (themeSourceOf(requested) === "app" || !isBuiltin(requested)) {
-      // App themes arrive with view installs (B5); an unknown id shows Matrix, never silently.
+    } else if (themeSourceOf(requested) === "app") {
+      const read = await readAppTheme(homePath, requested);
+      if (read.ok) dataTheme = read.file;
+      else { themeId = "matrix"; fellBack = true; }
+    } else if (!isBuiltin(requested)) {
+      // An unknown id shows Matrix, never silently.
       themeId = "matrix";
       fellBack = requested !== "matrix";
     }
@@ -74,10 +78,11 @@ export function createThemeStore(homePath: string) {
       if (patch.baseRevision !== revision) throw new ThemeConflictError(revision);
       let dataTheme: ThemeFile | null | undefined;
       if (patch.themeId !== undefined) {
-        if (themeSourceOf(patch.themeId) === "file") {
-          const read = await readThemeFile(homePath, patch.themeId.slice(5));
+        if (themeSourceOf(patch.themeId) === "file" || themeSourceOf(patch.themeId) === "app") {
+          const app = themeSourceOf(patch.themeId) === "app";
+          const read = app ? await readAppTheme(homePath, patch.themeId) : await readThemeFile(homePath, patch.themeId.slice(5));
           if (!read.ok) throw new ThemeRejectedError();
-          if (summarizeThemeFile(patch.themeId.slice(5), read)?.status !== "ok") throw new ThemeRejectedError();
+          if (summarizeThemeFile(patch.themeId.slice(5), read, patch.themeId)?.status !== "ok") throw new ThemeRejectedError();
           dataTheme = read.file;
         } else if (!isBuiltin(patch.themeId)) {
           throw new ThemeRejectedError();

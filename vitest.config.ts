@@ -105,6 +105,7 @@ export default defineConfig({
       "@matrix-os/contracts/preview-pair": path.resolve(__dirname, "packages/contracts/src/preview-pair.ts"),
       "@matrix-os/contracts/app-files": path.resolve(__dirname, "packages/contracts/src/app-files.ts"),
       "@matrix-os/contracts/app-os": path.resolve(__dirname, "packages/contracts/src/app-os/index.ts"),
+      "@matrix-os/contracts/public-api/mcp": path.resolve(__dirname, "packages/contracts/src/public-api/domains/mcp.ts"),
       "@matrix-os/contracts/public-api": path.resolve(__dirname, "packages/contracts/src/public-api/index.ts"),
       "@matrix-os/contracts/view-registry": path.resolve(__dirname, "packages/contracts/src/view-registry.ts"),
       "@matrix-os/contracts/theme-file": path.resolve(__dirname, "packages/contracts/src/theme-file.ts"),

@@ -23,6 +23,7 @@ skills=(
   app-ui-patterns
   apple-design
   browser-admin
+  build-matrix-view
   chat-import
   collaborative-app-builder
   css-animations
