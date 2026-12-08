@@ -109,12 +109,13 @@ export function createMilestoneOutbox(input: {
   let closed = false;
 
   async function trim(db: Db): Promise<void> {
-    // Drop ordinary confirmed rows before pending rows. Keep completion evidence
-    // ahead of other pending rows, and evict confirmed activations last.
+    // Drop failed reports first, then ordinary confirmed rows. Keep pending
+    // completions ahead of other pending reports and confirmed activations last.
     await sql`DELETE FROM growth_milestone_outbox WHERE (milestone, run_ref) IN (
       SELECT milestone, run_ref FROM growth_milestone_outbox
       WHERE lease_token IS NULL
       ORDER BY (confirmed_at IS NOT NULL AND activated IS TRUE),
+        (failed_at IS NULL),
         (confirmed_at IS NULL AND milestone = 'agent_task_completed'), (confirmed_at IS NULL), created_at, milestone, run_ref
       LIMIT GREATEST(0, (SELECT count(*) FROM growth_milestone_outbox) - ${MILESTONE_OUTBOX_MAX_ROWS})
       FOR UPDATE SKIP LOCKED
