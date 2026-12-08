@@ -52,6 +52,8 @@ export const PLATFORM_FEATURE_FLAGS = {
   gmailPublicAccess: 'gmail-public-access',
   /** Studio v2 program flag and WS-13 messaging flags (spec 2795); read through messaging-rabbit/feature-gate.ts. */
   /** Studio v2 program flag and WS-13 messaging flags (spec 2795); read through messaging-rabbit/feature-gate.ts. */
+  /** Studio v2 program flag and WS-13 messaging flags (spec 2795); read through messaging-rabbit/feature-gate.ts. */
+  studioV2: 'studio-v2',
   studioV2Messaging: 'studio-v2-messaging',
   messagingWhatsappRabbit: 'messaging-whatsapp-rabbit',
   messagingTelegramRabbit: 'messaging-telegram-rabbit',
