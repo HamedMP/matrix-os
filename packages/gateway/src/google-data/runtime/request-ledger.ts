@@ -11,6 +11,9 @@ const LIFETIME_MS = 30000;
 const MAX_IN_FLIGHT = 64;
 const SIDE_ROWS = 10000;
 const STALE = sql`interval '1 hour'`;
+// Transaction-scoped advisory locks. Each serializes one table's row count with its insert across every instance.
+const RECEIPTS = sql`SELECT pg_advisory_xact_lock(5510357)`, NEW_LEASE = sql`SELECT pg_advisory_xact_lock(5510359)`;
+const NEW_GRANT = sql`SELECT pg_advisory_xact_lock(5510360)`;
 export class GoogleRequestLedgerError extends Error {
   constructor(readonly code: 'unavailable' | 'replay' | 'capacity' = 'unavailable') { super('Google data request unavailable'); this.name = 'GoogleRequestLedgerError'; }
 }
@@ -41,7 +44,7 @@ export function createGoogleRequestLedger<DB>(db: Kysely<DB>, options: { now?: (
   let sweeping: Promise<unknown> | undefined;
   let closed = false, active = 0;
   let idle: Promise<void> | undefined, resolveIdle: (() => void) | undefined;
-  const locked = async <T>(work: (tx: Transaction<DB>) => Promise<T>) => {
+  const locked = async <T>(work: (tx: Transaction<DB>) => Promise<T>, ...locks: Array<typeof RECEIPTS>) => {
     if (closed) throw new GoogleRequestLedgerError();
     if (active >= MAX_IN_FLIGHT) throw new GoogleRequestLedgerError('capacity');
     if (active++ === 0) idle = new Promise<void>(resolve => { resolveIdle = resolve; });
@@ -50,7 +53,7 @@ export function createGoogleRequestLedger<DB>(db: Kysely<DB>, options: { now?: (
         await sql`SET LOCAL statement_timeout = '5s'`.execute(tx);
         await sql`SET LOCAL lock_timeout = '2s'`.execute(tx);
         // Serialize count, expired deletion and insert across all gateway instances.
-        await sql`SELECT pg_advisory_xact_lock(5510357)`.execute(tx);
+        for (const lock of locks.length ? locks : [RECEIPTS]) await lock.execute(tx);
         return work(tx);
       });
     } finally { if (--active === 0) { resolveIdle!(); idle = undefined; resolveIdle = undefined; } }
@@ -89,33 +92,46 @@ export function createGoogleRequestLedger<DB>(db: Kysely<DB>, options: { now?: (
       }));
       await cleanup();
     },
-    /** One atomic statement on the database clock: take a free or expired lease. A crashed holder's lease
-     * expires by itself and the recurring cleanup removes it. At the row cap only an existing lease can be taken. */
+    /** Takes a free or expired lease on the database clock. A crashed holder's lease expires by itself and the
+     * recurring cleanup removes it. A lease whose row exists is taken or refused in one statement, with no lock.
+     * A new row is counted and inserted under the table's admission lock, so instances cannot pass the row cap
+     * together; at the cap it is refused. */
     async acquireDraftLock(key: string, holder: string, leaseMs: number): Promise<boolean> {
-      return guarded(async () => (await sql`INSERT INTO gmail_draft_locks(lock_key,holder,expires_at)
-        SELECT ${key}::text,${holder}::uuid,now()+${leaseMs}*interval '1 millisecond'
-        WHERE EXISTS(SELECT 1 FROM gmail_draft_locks WHERE lock_key=${key}) OR (SELECT count(*) FROM gmail_draft_locks)<${sideRows}
-        ON CONFLICT(lock_key) DO UPDATE SET holder=EXCLUDED.holder,expires_at=EXCLUDED.expires_at
-        WHERE gmail_draft_locks.expires_at<=now() RETURNING holder`.execute(db)).rows.length === 1);
+      return guarded(async () => {
+        const known = (await sql<{ taken: boolean; present: boolean }>`WITH taken AS (
+          UPDATE gmail_draft_locks SET holder=${holder}::uuid,expires_at=now()+${leaseMs}*interval '1 millisecond'
+          WHERE lock_key=${key} AND expires_at<=now() RETURNING 1)
+          SELECT EXISTS(SELECT 1 FROM taken) AS taken,EXISTS(SELECT 1 FROM gmail_draft_locks WHERE lock_key=${key}) AS present`.execute(db)).rows[0]!;
+        if (known.taken || known.present) return known.taken;
+        return locked(async tx => (await sql`INSERT INTO gmail_draft_locks(lock_key,holder,expires_at)
+          SELECT ${key}::text,${holder}::uuid,now()+${leaseMs}*interval '1 millisecond'
+          WHERE EXISTS(SELECT 1 FROM gmail_draft_locks WHERE lock_key=${key}) OR (SELECT count(*) FROM gmail_draft_locks)<${sideRows}
+          ON CONFLICT(lock_key) DO UPDATE SET holder=EXCLUDED.holder,expires_at=EXCLUDED.expires_at
+          WHERE gmail_draft_locks.expires_at<=now() RETURNING holder`.execute(tx)).rows.length === 1, NEW_LEASE);
+      });
     },
     async releaseDraftLock(key: string, holder: string): Promise<void> {
       await guarded(() => sql`DELETE FROM gmail_draft_locks WHERE lock_key=${key} AND holder=${holder}`.execute(db));
     },
     /** Records the newest app-grant revision a runtime has signed or reported, and says whether `grantRevision`
-     * is still it. One atomic statement. A row matters only while a 30 s claim and its call live; the recurring
-     * cleanup removes rows idle for an hour. At a row cap a new row is refused, so its claim is too, while a
-     * row that exists still takes a newer revision: a withdrawal for a call in flight is always recorded. */
+     * is still it. A row matters only while a 30 s claim and its call live; the recurring cleanup removes rows
+     * idle for an hour. A row that exists takes a newer revision in one statement, with no lock, so a withdrawal
+     * for a call in flight is always recorded. A new row is counted and inserted under the table's admission
+     * lock, so instances cannot pass a row cap together; at a cap it is refused, and its claim with it. */
     async appGrantCurrent(value: unknown): Promise<boolean> {
       return guarded(async () => {
         const { ownerId, appId, grantSource, grantRevision } = AppGrant.parse(value);
-        const row = (await sql<{ revision: string }>`INSERT INTO google_app_grant_revisions(owner_id,app_id,source,revision,updated_at)
+        const known = (await sql<{ revision: string }>`UPDATE google_app_grant_revisions
+          SET revision=GREATEST(revision,${grantRevision}::bigint),updated_at=now()
+          WHERE owner_id=${ownerId} AND app_id=${appId} AND source=${grantSource} RETURNING revision`.execute(db)).rows[0];
+        const row = known ?? await locked(async tx => (await sql<{ revision: string }>`INSERT INTO google_app_grant_revisions(owner_id,app_id,source,revision,updated_at)
           SELECT ${ownerId}::text,${appId}::text,${grantSource}::uuid,${grantRevision}::bigint,now()
           WHERE EXISTS(SELECT 1 FROM google_app_grant_revisions WHERE owner_id=${ownerId} AND app_id=${appId} AND source=${grantSource})
             OR (SELECT count(*) FROM google_app_grant_revisions)<${sideRows}
               AND (SELECT count(*) FROM google_app_grant_revisions WHERE owner_id=${ownerId})<${ownerGrants}
           ON CONFLICT(owner_id,app_id,source) DO UPDATE
             SET revision=GREATEST(google_app_grant_revisions.revision,EXCLUDED.revision),updated_at=now()
-          RETURNING revision`.execute(db)).rows[0];
+          RETURNING revision`.execute(tx)).rows[0], NEW_GRANT);
         return Number(row?.revision) === grantRevision;
       });
     },

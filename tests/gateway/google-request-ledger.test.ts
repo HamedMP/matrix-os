@@ -213,5 +213,18 @@ describe.runIf(Boolean(process.env.MATRIX_PLATFORM_FIXTURE_POSTGRES_URL))('real 
     expect.soft(await count('gmail_draft_locks')).toBe(1);
     expect(await count('google_app_grant_revisions')).toBe(1);
   });
+  it('holds the lease and grant row caps when instances add different rows at once', async () => {
+    const instances = Array.from({ length: 8 }, () => createGoogleRequestLedger(db.sql, { maxSideRows: 3 }));
+    const leases = await Promise.all(instances.map((one, n) => one.acquireDraftLock(lockKey(n + 1), grant.grantSource, 60000)));
+    const grants = await Promise.all(instances.map((one, n) => one.appGrantCurrent({ ...grant, appId: `app${n}` })));
+    expect.soft(leases.filter(Boolean)).toHaveLength(3); expect.soft(await count('gmail_draft_locks')).toBe(3);
+    expect.soft(grants.filter(Boolean)).toHaveLength(3); expect.soft(await count('google_app_grant_revisions')).toBe(3);
+    // A row that exists is still taken or updated at the cap, without the admission lock.
+    await sql`UPDATE gmail_draft_locks SET expires_at=now()-interval '1 second'`.execute(db.sql);
+    const held = (await sql<{ lock_key: string }>`SELECT lock_key FROM gmail_draft_locks LIMIT 1`.execute(db.sql)).rows[0]!.lock_key;
+    expect.soft(await instances[0]!.acquireDraftLock(held, grant.grantSource, 60000)).toBe(true);
+    expect(await instances[0]!.acquireDraftLock(held, grant.grantSource, 60000)).toBe(false);
+    await Promise.all(instances.map(one => one.close()));
+  });
 
 });
