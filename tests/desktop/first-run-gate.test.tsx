@@ -62,11 +62,11 @@ describe("FirstRunGate", () => {
     expect(stored.firstRun).toMatchObject({ completed: true, choice: "ssh" });
   });
 
-  it("Get a Matrix computer asks for sign-in; Back returns to Welcome", async () => {
+  it("Get a Matrix computer asks for an account; Not now returns to Welcome", async () => {
     await loadGate("all");
     fireEvent.click(screen.getByRole("button", { name: /Get a Matrix computer/ }));
-    expect(screen.getByText("today's sign in")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByRole("button", { name: "Create an account in the browser" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
     expect(screen.getByRole("heading", { name: "Welcome to Matrix" })).toBeInTheDocument();
   });
 });
