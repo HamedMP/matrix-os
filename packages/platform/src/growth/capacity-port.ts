@@ -16,6 +16,12 @@ import { getFreeRegion, type FreeRegion } from './regions-repository.js';
 export interface FreeCapacityPort {
   /** Inside the admission transaction, after the capacity lock: 'busy' refuses the owner. */
   admit(trx: PlatformDB, input: { clerkUserId: string; at: Date }): Promise<'ok' | 'busy'>;
+  /**
+   * The same decision as `admit`, read-only: no lock, no writes, no hold taken.
+   * For offers (WS-15 /billing/offers) so the Free card never says open when
+   * admission would refuse. Only `admit` under the capacity lock is authoritative.
+   */
+  peek?(db: PlatformDB, input: { clerkUserId: string; at: Date }): Promise<'ok' | 'busy'>;
 }
 
 export interface RegionOccupancy {
@@ -47,18 +53,24 @@ export async function readRegionOccupancy(
 }
 
 export function createFreeCapacityPort(input: { regionId: string; maxProvisionAttempts?: number }): FreeCapacityPort {
+  async function decide(db: PlatformDB, at: Date): Promise<'ok' | 'busy'> {
+    const occupancy = await readRegionOccupancy(db, {
+      regionId: input.regionId, at,
+      ...(input.maxProvisionAttempts === undefined ? {} : { maxProvisionAttempts: input.maxProvisionAttempts }),
+    });
+    // A missing region row means growth is not configured: never refuse on that.
+    if (!occupancy) return 'ok';
+    return occupancy.state === 'open' ? 'ok' : 'busy';
+  }
   return {
     async admit(trx, { at }) {
       // Serialised with every other admission by the caller's capacity lock;
       // the row lock also orders this read after a concurrent cap edit.
       await sql`SELECT 1 FROM growth_free_regions WHERE region_id = ${input.regionId} FOR SHARE`.execute(trx.executor);
-      const occupancy = await readRegionOccupancy(trx, {
-        regionId: input.regionId, at,
-        ...(input.maxProvisionAttempts === undefined ? {} : { maxProvisionAttempts: input.maxProvisionAttempts }),
-      });
-      // A missing region row means growth is not configured: never refuse on that.
-      if (!occupancy) return 'ok';
-      return occupancy.state === 'open' ? 'ok' : 'busy';
+      return decide(trx, at);
+    },
+    async peek(db, { at }) {
+      return decide(db, at);
     },
   };
 }
