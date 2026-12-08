@@ -1,16 +1,16 @@
 import { GoogleDataAuthorityError, GoogleDataRequestSchema, GoogleDataStampSchema, ResolvedGoogleRouteSchema, routeDigest, routeMatchesProfile,
   type GoogleDataRequest, type GoogleDataStamp } from './profiles.js';
-import type { GoogleDataRepository, ReviewedGoogleProfile } from './repository.js';
+import type { GoogleDataRepository, GoogleLiveChecks, ReviewedGoogleProfile } from './repository.js';
 
 /** No provider defaults or approval cache. Inputs come from authenticated server composition. */
 export function createGoogleDataAuthority(repository: GoogleDataRepository, options: { now?: () => Date } = {}) {
   const now = options.now ?? (() => new Date());
-  async function lookup(value: unknown, activeGmailUserId?: string) {
+  async function lookup(value: unknown, live?: GoogleLiveChecks) {
     const parsed = GoogleDataRequestSchema.safeParse(value);
     if (!parsed.success) throw new GoogleDataAuthorityError();
     const request = parsed.data;
     const snapshot = await repository.snapshot({ ownerId: request.ownerId, googleAccountId: request.googleAccountId,
-      purposeId: request.purposeId, profileId: request.profileId }, activeGmailUserId);
+      purposeId: request.purposeId, profileId: request.profileId }, live);
     const profile = snapshot.profile;
     // Read the clock after the awaited durable lookup; queue time cannot extend authority.
     const at = now().getTime();
@@ -27,8 +27,8 @@ export function createGoogleDataAuthority(repository: GoogleDataRepository, opti
     purpose: profile.input.disclosure.purpose, recipients: profile.input.disclosure.recipients,
     dataKinds: request.dataKinds, retention: profile.input.retention, expiresAt: profile.input.evidence.expiresAt,
   });
-  async function assertAuthorized(value: unknown, activeGmailUserId?: string): Promise<GoogleDataStamp> {
-    const { request, profile, consent, at } = await lookup(value, activeGmailUserId);
+  async function assertAuthorized(value: unknown, live?: GoogleLiveChecks): Promise<GoogleDataStamp> {
+    const { request, profile, consent, at } = await lookup(value, live);
     if (!consent || consent.status !== 'active' || consent.input.ownerId !== request.ownerId
       || consent.input.googleAccountId !== request.googleAccountId || consent.input.purposeId !== request.purposeId
       || consent.input.profileId !== profile.id || consent.input.profileRevision !== profile.revision
@@ -48,14 +48,14 @@ export function createGoogleDataAuthority(repository: GoogleDataRepository, opti
   return {
     async disclose(value: unknown) { const { request, profile } = await lookup(value); return disclosure(request, profile); },
     assertAuthorized,
-    async revalidate(value: unknown, resolvedValue: unknown, activeGmailUserId?: string): Promise<GoogleDataStamp> {
+    async revalidate(value: unknown, resolvedValue: unknown, live?: GoogleLiveChecks): Promise<GoogleDataStamp> {
       const parsed = GoogleDataStampSchema.safeParse(value);
       const route = ResolvedGoogleRouteSchema.safeParse(resolvedValue);
       if (!parsed.success || !route.success || Date.parse(parsed.data.expiresAt) <= now().getTime()
         || routeDigest(route.data) !== parsed.data.routeDigest) throw new GoogleDataAuthorityError();
       const stamp = parsed.data;
       const current = await assertAuthorized({ ownerId: stamp.ownerId, googleAccountId: stamp.googleAccountId,
-        purposeId: stamp.purposeId, profileId: stamp.profileId, dataKinds: stamp.dataKinds, resolvedRoute: route.data }, activeGmailUserId);
+        purposeId: stamp.purposeId, profileId: stamp.profileId, dataKinds: stamp.dataKinds, resolvedRoute: route.data }, live);
       if (JSON.stringify(current) !== JSON.stringify(stamp)) throw new GoogleDataAuthorityError();
       return current;
     },

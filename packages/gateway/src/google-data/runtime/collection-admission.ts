@@ -89,16 +89,12 @@ export function createGoogleCollectionAdmission(deps: GoogleCollectionAdmissionD
         if (action?.service !== 'gmail' || typeof action.action !== 'string') deny();
         const chatClaim = 'appId' in envelope ? undefined : envelope;
         const appClaim = 'appId' in envelope ? envelope : undefined;
-        // The runtime owns the app grant. A claim signed under a revision it has since replaced is refused
-        // here and again before every provider request, so a withdrawn grant stops a call still in flight.
-        async function grantCurrent(sendSignal?: AbortSignal) {
-          if (appClaim && await deps.app?.grantCurrent(appClaim) !== true) deny();
-          current(sendSignal);
-        }
         let request: GoogleDataRequest;
         if ('appId' in envelope) {
-          if (!deps.app || action.connectionId !== googleAccountId) deny();
-          await grantCurrent();
+          // The runtime owns the app grant. A claim signed under a revision it has since replaced is refused
+          // here, where its revision is recorded, and again in the final snapshot before every provider request.
+          if (!deps.app || action.connectionId !== googleAccountId || await deps.app.grantCurrent(envelope) !== true) deny();
+          current();
           const resolved = await resolveGmailAppCollectionRequest(deps.app.repository, envelope, action.action, deps.app.route);
           if (!resolved) deny();
           request = resolved;
@@ -123,11 +119,13 @@ export function createGoogleCollectionAdmission(deps: GoogleCollectionAdmissionD
         stamp = GoogleDataStampSchema.parse(await deps.authority.assertAuthorized(request));
         await activeAccount(); matchesClaim(stamp);
         const original: GoogleDataStamp = stamp;
-        async function revalidate(sendSignal?: AbortSignal) {
+        async function revalidate(sendSignal?: AbortSignal, appGrant?: GmailAppCollectionClaim) {
           await activeAccount(sendSignal);
-          // The final durable read covers both consent and connection status for
-          // hosted Gmail, including account changes during the lookup above.
-          const checked = GoogleDataStampSchema.parse(await deps.authority.revalidate(original, request.resolvedRoute, activeGmailUserId));
+          // The final durable read is one statement: consent, connection status and, before a provider request,
+          // the app grant's newest revision. It covers changes during the lookup above, and nothing durable is
+          // awaited after it, so no later change can be missed by an earlier approval.
+          const checked = GoogleDataStampSchema.parse(await deps.authority.revalidate(original, request.resolvedRoute,
+            { gmailUserId: activeGmailUserId, appGrant }));
           matchesClaim(checked, sendSignal);
           if (JSON.stringify(checked) !== JSON.stringify(original)) deny();
         }
@@ -135,8 +133,7 @@ export function createGoogleCollectionAdmission(deps: GoogleCollectionAdmissionD
         // intentionally burns this nonce; no collection or fresh grant follows.
         await deps.ledger.consume(envelope);
         await revalidate();
-        return { beforeSend: signal => guarded(async () => { await revalidate(signal); await grantCurrent(signal); }),
-          release: () => guarded(revalidate) };
+        return { beforeSend: signal => guarded(() => revalidate(signal, appClaim)), release: () => guarded(revalidate) };
       });
     },
   };

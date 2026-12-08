@@ -8,6 +8,9 @@ import { GoogleDataAuthorityError, GoogleDataConsentInputSchema, GoogleDataProfi
 export interface ReviewedGoogleProfile { id: string; revision: number; status: 'reviewed' | 'revoked'; input: GoogleDataProfileInput }
 export interface RecordedGoogleConsent { id: string; revision: number; status: 'active' | 'revoked'; input: GoogleDataConsentInput }
 export type GoogleConsentKey = Pick<GoogleDataConsentInput, 'ownerId' | 'googleAccountId' | 'purposeId' | 'profileId'>;
+/** Live state a collection lease reads in the same statement as consent: the active Gmail connection of this
+ * user, and no app-grant revision newer than the claim's (rows written by the request ledger). */
+export interface GoogleLiveChecks { gmailUserId?: string; appGrant?: { appId: string; grantSource: string; grantRevision: number } }
 const keySchema = GoogleDataConsentInputSchema.pick({ ownerId: true, googleAccountId: true, purposeId: true, profileId: true });
 const expectedSchema = z.number().int().min(0).max(2_147_483_645);
 const RETAIN_MS = 7 * 86400_000;
@@ -228,7 +231,7 @@ export function createGoogleDataRepository<DB>(db: Kysely<DB>, options: { now?: 
         return rows.rows.map(row => profile(row)!).filter(row => current(row, at));
       });
     },
-    async snapshot(value: GoogleConsentKey, activeGmailUserId?: string) {
+    async snapshot(value: GoogleConsentKey, { gmailUserId: activeGmailUserId, appGrant }: GoogleLiveChecks = {}) {
       return guarded(() => db.transaction().execute(async tx => {
         const key = keySchema.parse(value);
         await sql`SET LOCAL statement_timeout = '5s'`.execute(tx);
@@ -241,9 +244,15 @@ export function createGoogleDataRepository<DB>(db: Kysely<DB>, options: { now?: 
           WHERE c.id=${key.googleAccountId} AND c.user_id=${activeGmailUserId} AND u.clerk_id=${key.ownerId}
             AND c.service='gmail' AND c.status='active'
         )`;
+        // The same statement refuses a claim once its runtime has recorded a newer app-grant revision, so the
+        // grant, the consent and the account are read from one snapshot with nothing awaited between them.
+        const grantCurrent = appGrant === undefined ? sql`` : sql`AND NOT EXISTS (
+          SELECT 1 FROM google_app_grant_revisions g WHERE g.owner_id=${key.ownerId} AND g.app_id=${appGrant.appId}
+            AND g.source=${appGrant.grantSource} AND g.revision>${appGrant.grantRevision}
+        )`;
         const recorded = reviewed ? consent((await sql<ConsentRow>`SELECT * FROM google_data_consents
           WHERE owner_id=${key.ownerId} AND google_account_id=${key.googleAccountId}
-            AND purpose_id=${key.purposeId} AND profile_id=${key.profileId} ${activeAccount} FOR SHARE`.execute(tx)).rows[0]) : null;
+            AND purpose_id=${key.purposeId} AND profile_id=${key.profileId} ${activeAccount} ${grantCurrent} FOR SHARE`.execute(tx)).rows[0]) : null;
         return { profile: reviewed, consent: recorded };
       }));
     },

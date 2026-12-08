@@ -343,6 +343,26 @@ describe("native Gmail through the app capability route", () => {
     expect(f.fetchGmail).toHaveBeenCalledTimes(phase === "dispatch" ? 0 : 1);
   });
 
+  it.each(["consent", "account"])("reads the app grant in the same final snapshot as %s", async changed => {
+    const f = await fixture();
+    const { requestLedger: ledger, repository } = db.googleData!;
+    const grantLookup = ledger.appGrantCurrent.bind(ledger), snapshot = repository.snapshot.bind(repository);
+    let armed = false;
+    // Durable state changes just before whichever dispatch read answers "is this grant still current".
+    const change = async () => {
+      if (!armed) return;
+      armed = false;
+      if (changed === "consent") await f.revoke();
+      else await db.raw("UPDATE connected_services SET status = 'expired' WHERE id = $1", [f.account.id]);
+    };
+    vi.spyOn(ledger, "appGrantCurrent").mockImplementation(async value => { await change(); return grantLookup(value); });
+    vi.spyOn(repository, "snapshot").mockImplementation(async (key, live) => { if (live?.appGrant) await change(); return snapshot(key, live); });
+    f.token.mockImplementationOnce(async () => { armed = true; return "synthetic-google-token"; });
+    expect.soft((await f.call("list_threads_query")).status).toBe(503);
+    expect.soft(armed).toBe(false);
+    expect(f.fetchGmail).not.toHaveBeenCalled();
+  });
+
   it.each([false, true])("rejects expanded Gmail URL parameters before admission (legacy=%s)", async legacy => {
     const f = await fixture({ legacy });
     for (const action of ["list_threads_query", "list_drafts"]) {
