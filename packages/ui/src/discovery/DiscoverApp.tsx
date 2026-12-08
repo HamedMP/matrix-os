@@ -8,6 +8,7 @@ import { CreateProgrammeDialog } from "./home/CreateProgrammeDialog.js";
 import { DiscoveryHome } from "./home/DiscoveryHome.js";
 import { FirstDiscovery } from "./home/FirstDiscovery.js";
 import { DiscoverySidebarGroup } from "./sidebar/DiscoverySidebarGroup.js";
+import { DiscoverNavigationLocation } from "./DiscoverTeamNavigation.js";
 import { InterviewsView } from "./interviews/InterviewsView.js";
 import { FilteredInvitations } from "./interviews/FilteredInvitations.js";
 import { PrivacySettings } from "./settings/PrivacySettings.js";
@@ -84,10 +85,10 @@ function DiscoverWorkspace({ state, client, captureAvailable, hideNav, now, init
     <DiscoverScopeContext value={rootRef}>
     <div className="mdisc-root" ref={rootRef} tabIndex={-1}>
       {hideNav ? null : (
-        <aside className="mdisc-aside">
+        <DiscoverNavigationLocation>
           <DiscoverySidebarGroup title="Discovery" counts={status.counts} active={view} onSelect={setView} />
           <ProgrammePicker state={state} />
-        </aside>
+        </DiscoverNavigationLocation>
       )}
       <main className="mdisc-main">
         {programme ? <ProgrammeHeader programme={programme} now={now} stale={state.stale} onNew={isAdmin ? () => setCreating(true) : null} /> : null}

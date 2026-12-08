@@ -10,6 +10,7 @@ import { useState } from "react";
 import { useConnection } from "../../stores/connection";
 import { useDesktopOrganizations } from "../collaboration/useDesktopOrganizations";
 import { createDesktopFeatureFlagSource } from "../support/desktop-feature-flags";
+import { useDesktopFlagLookup } from "../studio/use-desktop-studio-flags";
 
 const client = createTeamClient(createFetchTeamTransport({ baseUrl: () => useConnection.getState().platformHost }));
 
@@ -46,6 +47,7 @@ export function registerTeamStudio(host: StudioHost): () => void {
     useActiveOrganization,
     getActiveOrganization: () => activeFrom(useConnection.getState().organizationId, undefined),
     useInviteLinksEnabled,
+    useSidebarFlagLookup: useDesktopFlagLookup,
     events: focusEvents,
     copyText: (text) => {
       void navigator.clipboard?.writeText(text).catch((error: unknown) => {

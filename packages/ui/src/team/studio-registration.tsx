@@ -59,6 +59,7 @@ export interface TeamStudioEnvironment {
   getActiveOrganization(): ActiveOrganization | null;
   /** Hook: whether invite links are on (`team_invite_links`). */
   useInviteLinksEnabled(): boolean;
+  useSidebarFlagLookup?(): (flag: string) => boolean;
   events?(organizationId: string): OrgMembershipEventSource;
   copyText?(text: string): void;
 }
@@ -75,6 +76,7 @@ function readOrganizationId(ref: TabSurfaceProps["tabRef"]): string | null {
 }
 
 export function registerTeamStudioWith(host: StudioHost, environment: TeamStudioEnvironment): () => void {
+  const useSidebarFlagLookup = environment.useSidebarFlagLookup ?? (() => undefined);
   const openTeam = () => {
     host.openTab(teamTabRef(environment.getActiveOrganization()?.organizationId), { title: "Team" });
   };
@@ -85,9 +87,12 @@ export function registerTeamStudioWith(host: StudioHost, environment: TeamStudio
 
   const SidebarPane: ComponentType = () => {
     const organization = environment.useActiveOrganization();
+    const isFlagOn = useSidebarFlagLookup();
     if (!organization) return null;
     return (
       <TeamSidebar
+        key={organization.organizationId}
+        {...(isFlagOn ? { isFlagOn } : {})}
         client={environment.client}
         organizationId={organization.organizationId}
         onOpenOverview={() => host.openTab(teamTabRef(organization.organizationId), { title: "Team" })}
