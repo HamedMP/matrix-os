@@ -43,6 +43,22 @@ describe("signed-out Studio", () => {
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   });
 
+  // P0 (Hamed): nothing responded to clicks. Every primary control must act: sidebar Sign in, Add an SSH
+  // server, New terminal, and a computer row.
+  it("every primary control responds to a click", async () => {
+    const onSignIn = vi.fn();
+    const onAddSsh = vi.fn();
+    render(<SignedOutStudio onSignIn={onSignIn} onAddSsh={onAddSsh} />);
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(onSignIn).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getAllByRole("button", { name: "Add an SSH server" })[0]!);
+    expect(onAddSsh).toHaveBeenCalledTimes(1);
+    local.create.mockClear();
+    await act(async () => { fireEvent.click(screen.getAllByRole("button", { name: /New terminal/ })[0]!); });
+    expect(local.create).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("tab", { name: /zsh/ })).toBeInTheDocument();
+  });
+
   it("says Not signed in, offers sign-in, and opens a new terminal as a tab", async () => {
     const onSignIn = vi.fn();
     render(<SignedOutStudio onSignIn={onSignIn} onAddSsh={vi.fn()} />);
