@@ -88,43 +88,50 @@ export function InstallViewFromGit({ onPreview, onInstall, onInstalled }: Instal
       {error ? <p role="alert" className="text-[13px]" style={{ color: DANGER }}>{error}</p> : null}
       {done ? <p role="status" className="text-[13px]" style={{ color: PRIMARY }}>{done}</p> : null}
       {preview ? (
-        <div className="flex flex-col gap-2" aria-label={`Install ${preview.title}`}>
-          <div className="text-[14px] font-semibold" style={{ color: PRIMARY }}>{preview.title}</div>
-          <div className="text-[12px]" style={{ color: SECONDARY }}>
-            {preview.update ? `Update from v${preview.update.fromVersion} · ` : ""}{preview.publisher} · v{preview.version} · commit {preview.sha.slice(0, 12)} · {preview.views.length} {preview.views.length === 1 ? "view" : "views"}
-          </div>
-          {preview.permissions.length === 0 ? (
-            <p className="text-[13px]" style={{ color: SECONDARY }}>It asks for no permissions.</p>
-          ) : (
-            <ul className="flex flex-col gap-1" aria-label="Permissions">
-              {preview.permissions.map((permission) => (
-                <li key={permission.scope}>
-                  <label className="flex items-center gap-2 text-[13px]" style={{ color: PRIMARY }}>
-                    <input
-                      type="checkbox"
-                      checked={ticked.has(permission.scope)}
-                      onChange={(event) => setScopes((current) => event.target.checked ? [...current, permission.scope] : current.filter((scope) => scope !== permission.scope))}
-                    />
-                    {permission.title}
-                    {preview.update && permission.granted !== true ? <span className="text-[12px]" style={{ color: DANGER }}>· new</span> : null}
-                    {permission.risky ? <span className="text-[12px]" style={{ color: SECONDARY }}>· asks you again at first use</span> : null}
-                  </label>
-                </li>
-              ))}
-            </ul>
-          )}
-          <div className="flex gap-2">
-            <button type="button" onClick={() => { void install(); }} disabled={pending !== null}
-              className="rounded-md px-3 py-1 text-[13px] disabled:opacity-50" style={{ background: PRIMARY, color: "var(--background, #ffffff)" }}>
-              {pending === "install" ? "Installing…" : preview.update ? "Update" : "Install"}
-            </button>
-            <button type="button" onClick={() => { setPreview(null); setError(null); }} disabled={pending !== null}
-              className="rounded-md border px-3 py-1 text-[13px]" style={{ borderColor: LINE, color: PRIMARY }}>
-              Cancel
-            </button>
-          </div>
-        </div>
+        <PreviewPanel preview={preview} ticked={ticked} pending={pending}
+          onTick={(scope, on) => setScopes((current) => on ? [...current, scope] : current.filter((value) => value !== scope))}
+          onInstall={() => { void install(); }} onCancel={() => { setPreview(null); setError(null); }} />
       ) : null}
     </section>
+  );
+}
+
+function PreviewPanel({ preview, ticked, pending, onTick, onInstall, onCancel }: {
+  preview: ViewInstallPreview; ticked: ReadonlySet<string>; pending: "preview" | "install" | null;
+  onTick(scope: string, on: boolean): void; onInstall(): void; onCancel(): void;
+}) {
+  return (
+    <div className="flex flex-col gap-2" aria-label={`Install ${preview.title}`}>
+      <div className="text-[14px] font-semibold" style={{ color: PRIMARY }}>{preview.title}</div>
+      <div className="text-[12px]" style={{ color: SECONDARY }}>
+        {preview.update ? `Update from v${preview.update.fromVersion} · ` : ""}{preview.publisher} · v{preview.version} · commit {preview.sha.slice(0, 12)} · {preview.views.length} {preview.views.length === 1 ? "view" : "views"}
+      </div>
+      {preview.permissions.length === 0 ? (
+        <p className="text-[13px]" style={{ color: SECONDARY }}>It asks for no permissions.</p>
+      ) : (
+        <ul className="flex flex-col gap-1" aria-label="Permissions">
+          {preview.permissions.map((permission) => (
+            <li key={permission.scope}>
+              <label className="flex items-center gap-2 text-[13px]" style={{ color: PRIMARY }}>
+                <input type="checkbox" checked={ticked.has(permission.scope)} onChange={(event) => onTick(permission.scope, event.target.checked)} />
+                {permission.title}
+                {preview.update && permission.granted !== true ? <span className="text-[12px]" style={{ color: DANGER }}>· new</span> : null}
+                {permission.risky ? <span className="text-[12px]" style={{ color: SECONDARY }}>· asks you again at first use</span> : null}
+              </label>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="flex gap-2">
+        <button type="button" onClick={onInstall} disabled={pending !== null}
+          className="rounded-md px-3 py-1 text-[13px] disabled:opacity-50" style={{ background: PRIMARY, color: "var(--background, #ffffff)" }}>
+          {pending === "install" ? "Installing…" : preview.update ? "Update" : "Install"}
+        </button>
+        <button type="button" onClick={onCancel} disabled={pending !== null}
+          className="rounded-md border px-3 py-1 text-[13px]" style={{ borderColor: LINE, color: PRIMARY }}>
+          Cancel
+        </button>
+      </div>
+    </div>
   );
 }

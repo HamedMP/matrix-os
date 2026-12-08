@@ -40,13 +40,21 @@ export default function ViewsPluginsSection() {
   }, [api, load]);
 
   const onPreview = useCallback((git: string) => api ? matrixClientFor(api).views.install.preview({ source: { git } }).catch(fail) : Promise.reject(new Error(clientErrorMessage("offline"))), [api]);
+  const onUninstall = useCallback((view: string) => {
+    if (!api) return Promise.reject(new Error(clientErrorMessage("offline")));
+    const client = matrixClientFor(api);
+    return client.views.uninstall({ view }).then(
+      (result) => { void load(); return { undo: () => client.views.restore({ token: result.undo.token }).then(() => load(), fail) }; },
+      fail,
+    );
+  }, [api, load]);
   const onInstall = useCallback((previewId: string, scopes: string[]) => api ? matrixClientFor(api).views.install.commit({ previewId, scopes }).catch(fail) : Promise.reject(new Error(clientErrorMessage("offline"))), [api]);
 
   return (
     <div className="flex flex-col gap-4">
       <p className="text-[13px] opacity-70">Views, skins and themes built on the public Matrix API.</p>
       <h2 className="text-[15px] font-semibold">Installed views</h2>
-      <InstalledViews views={views} loading={loading} error={error} onToggle={onToggle} onRetry={() => void load()} />
+      <InstalledViews views={views} loading={loading} error={error} onToggle={onToggle} onRetry={() => void load()} onUninstall={onUninstall} />
       <h2 className="text-[15px] font-semibold">Install from Git URL</h2>
       <InstallViewFromGit onPreview={onPreview} onInstall={onInstall} onInstalled={() => { void load(); }} />
     </div>
