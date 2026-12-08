@@ -166,3 +166,16 @@ describe("voice session registry", () => {
     expect(admit(registry, "c", "vs_c").result).toBe("closing");
   });
 });
+
+describe("mock adapter utterance cap", () => {
+  it("replies to 12 s of speech without a pause", async () => {
+    vi.useFakeTimers();
+    const { s, send } = host();
+    send(START);
+    await vi.waitFor(() => expect(s.frames.some((frame) => frame.type === "ready")).toBe(true));
+    // Real-time pacing: the inbound gate refuses audio faster than a person can speak.
+    for (let index = 0; index < 600; index += 1) { send({ type: "audio", seq: index, data: pcm(20, 8000) }); vi.advanceTimersByTime(20); }
+    expect(s.frames.filter((frame) => frame.type === "error")).toEqual([]);
+    expect(s.frames.find((frame) => frame.type === "transcript.final")).toMatchObject({ text: "(mock) 12.0 s of speech" });
+  });
+});
