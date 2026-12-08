@@ -248,10 +248,9 @@ export function Ws9NativeFiles({ transfersDisabled = false }: { transfersDisable
     return { location: { computerId: `computer:${activeSlot}`, path } };
   }, [activeSlot, current, navigation]);
   useEffect(() => {
-    if (!navigation) return;
+    // Drive links are left for today's Files, which FilesWorkspace shows for them.
+    if (!navigation || navigation.driveScopeId) return;
     useFilesNavigation.getState().consume(navigation);
-    // Organization drives stay in today's Files until the shared explorer lists them.
-    if (navigation.driveScopeId) toast("Organization drives are not in this Files view yet.");
   }, [navigation]);
 
   const initial = computers.find((computer) => computer.id === `computer:${activeSlot}`);

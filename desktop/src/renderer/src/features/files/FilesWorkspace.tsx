@@ -59,7 +59,12 @@ export default function FilesWorkspace() {
     return api.get<unknown>("/api/ws9/flags");
   }, [api]);
   const flags = useWs9Flags(api ? `native:${runtimeSlot}` : null, api ? loadFlags : null);
-  if (flags?.studio_v2_ws9) return <Ws9NativeFiles transfersDisabled={flags.ws9_file_transfer_kill === true} />;
+  // Organization Drives aren't in the shared explorer yet: a drive link turns this window
+  // back into today's Files (which opens the drive) for as long as the window lives.
+  const driveRequested = useFilesNavigation((state) => Boolean(state.request?.driveScopeId));
+  const [showingDrives, setShowingDrives] = useState(false);
+  if (driveRequested && !showingDrives) setShowingDrives(true);
+  if (flags?.studio_v2_ws9 && !showingDrives) return <Ws9NativeFiles transfersDisabled={flags.ws9_file_transfer_kill === true} />;
   return <LegacyFilesWorkspace />;
 }
 
