@@ -142,6 +142,7 @@ describe('platform billing entitlements', () => {
       addonRuntimeSlots: 0,
       maxRuntimeSlots: 1,
       defaultServerType: 'cpx42',
+      // The runtime catalog's Hetzner shapes; Studio v2 Builder runs on bare metal, so it adds no Hetzner type (spec 2792 LC-3).
       allowedServerTypes: ['cpx22', 'cpx21', 'cpx42', 'cpx31'],
       stripeSubscriptionId: 'sub_123',
       stripePriceId: 'price_builder_monthly',
