@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { MATRIX_HOSTED_BILLING_PLANS, MATRIX_HOSTED_BILLING_REGIONS, type FleetBatch, type FleetQuote, type FleetTemplate, type TeamMember } from "@matrix-os/contracts";
 import { Button } from "../Button.js";
 import { randomUUID } from "../random-uuid.js";
@@ -92,6 +92,48 @@ function CostPreview({ quote, state, quoteError, onRetry }: { quote: FleetQuote 
   );
 }
 
+function ComputersStep({ state, setState, organizationName, memberCount }: { state: WizardState; setState(next: WizardState): void; organizationName: string; memberCount: number }) {
+  return (
+    <div>
+      <label style={{ ...row, flexDirection: "column", alignItems: "stretch" }}>
+        <span style={{ display: "flex", justifyContent: "space-between" }}><span>How many computers</span><strong>{state.count}</strong></span>
+        <input type="range" min={3} max={100} value={state.count} aria-label="How many computers" onChange={(event) => setState({ ...state, count: clampCount(Number(event.target.value)) })} />
+      </label>
+      <div style={row}>
+        <span>Assign to people</span>
+        <Select value={state.assign} onValueChange={(assign) => setState({ ...state, assign: assign as WizardState["assign"] })}>
+          <SelectTrigger aria-label="Assign to people"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="directory">{`From ${organizationName} directory · ${memberCount} members`}</SelectItem>
+            <SelectItem value="shared">Shared computers (unassigned)</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+    </div>
+  );
+}
+
+function RegionPlanStep({ state, setState }: { state: WizardState; setState(next: WizardState): void }) {
+  return (
+    <>
+      <div style={row}>
+        <span>Region</span>
+        <Select value={state.region} onValueChange={(region) => setState({ ...state, region: region as WizardState["region"] })}>
+          <SelectTrigger aria-label="Region"><SelectValue /></SelectTrigger>
+          <SelectContent>{MATRIX_HOSTED_BILLING_REGIONS.map((region) => <SelectItem key={region.slug} value={region.slug}>{region.label}</SelectItem>)}</SelectContent>
+        </Select>
+      </div>
+      <div style={row}>
+        <span>Plan</span>
+        <Select value={state.plan} onValueChange={(plan) => setState({ ...state, plan: plan as WizardState["plan"] })}>
+          <SelectTrigger aria-label="Plan"><SelectValue /></SelectTrigger>
+          <SelectContent>{MATRIX_HOSTED_BILLING_PLANS.map((plan) => <SelectItem key={plan.slug} value={plan.slug}>{`${plan.label} · ${usd(plan.monthlyUsd)}/month`}</SelectItem>)}</SelectContent>
+        </Select>
+      </div>
+    </>
+  );
+}
+
 function BatchResult({ batch, organizationName }: { batch: FleetBatch; organizationName: string }) {
   return (
     <div role="status" data-testid="batch-result">
@@ -105,7 +147,9 @@ function BatchResult({ batch, organizationName }: { batch: FleetBatch; organizat
   );
 }
 
-export function ProvisionWizard({ client, organizationId, organizationName, templateOwnerOrganizationId, fdeBadge, members = [] }: ProvisionWizardProps) {
+const NO_MEMBERS: readonly TeamMember[] = [];
+
+export function ProvisionWizard({ client, organizationId, organizationName, templateOwnerOrganizationId, fdeBadge, members = NO_MEMBERS }: ProvisionWizardProps) {
   const [state, setState] = useState<WizardState>(INITIAL_WIZARD);
   const [templates, setTemplates] = useState<FleetTemplate[] | null>(null);
   const [quote, setQuote] = useState<FleetQuote | null>(null);
@@ -114,7 +158,8 @@ export function ProvisionWizard({ client, organizationId, organizationName, temp
   const [batch, setBatch] = useState<FleetBatch | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const idempotencyKey = useRef(randomUUID());
+  // One key per wizard: a retried Provision returns the same batch.
+  const [idempotencyKey] = useState(() => randomUUID());
 
   // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- template list for the owner org; stale responses are dropped.
   useEffect(() => {
@@ -162,7 +207,7 @@ export function ProvisionWizard({ client, organizationId, organizationName, temp
     if (!quote) return;
     setBusy(true);
     setError(null);
-    client.fleet.provision(organizationId, { quoteId: quote.quoteId, digest: quote.digest, idempotencyKey: idempotencyKey.current })
+    client.fleet.provision(organizationId, { quoteId: quote.quoteId, digest: quote.digest, idempotencyKey })
       .then(setBatch, (failure: unknown) => {
         console.warn("[fleet] provision failed", failure instanceof Error ? failure.name : "UnknownError");
         setError("The price or template changed. Review the new price.");
@@ -182,44 +227,10 @@ export function ProvisionWizard({ client, organizationId, organizationName, temp
           <>
             <Steps step={state.step} />
             {state.step === "template" ? <TemplateStep templates={templates} state={state} setState={setState} onCreateStarter={createStarter} /> : null}
-            {state.step === "computers" ? (
-              <div>
-                <label style={{ ...row, flexDirection: "column", alignItems: "stretch" }}>
-                  <span style={{ display: "flex", justifyContent: "space-between" }}><span>How many computers</span><strong>{state.count}</strong></span>
-                  <input type="range" min={3} max={100} value={state.count} aria-label="How many computers" onChange={(event) => setState({ ...state, count: clampCount(Number(event.target.value)) })} />
-                </label>
-                <div style={row}>
-                  <span>Assign to people</span>
-                  <Select value={state.assign} onValueChange={(assign) => setState({ ...state, assign: assign as WizardState["assign"] })}>
-                    <SelectTrigger aria-label="Assign to people"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="directory">{`From ${organizationName} directory · ${members.length} members`}</SelectItem>
-                      <SelectItem value="shared">Shared computers (unassigned)</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-            ) : null}
+            {state.step === "computers" ? <ComputersStep state={state} setState={setState} organizationName={organizationName} memberCount={members.length} /> : null}
             {state.step === "region" || state.step === "review" ? (
               <div>
-                {state.step === "region" ? (
-                  <>
-                    <div style={row}>
-                      <span>Region</span>
-                      <Select value={state.region} onValueChange={(region) => setState({ ...state, region: region as WizardState["region"] })}>
-                        <SelectTrigger aria-label="Region"><SelectValue /></SelectTrigger>
-                        <SelectContent>{MATRIX_HOSTED_BILLING_REGIONS.map((region) => <SelectItem key={region.slug} value={region.slug}>{region.label}</SelectItem>)}</SelectContent>
-                      </Select>
-                    </div>
-                    <div style={row}>
-                      <span>Plan</span>
-                      <Select value={state.plan} onValueChange={(plan) => setState({ ...state, plan: plan as WizardState["plan"] })}>
-                        <SelectTrigger aria-label="Plan"><SelectValue /></SelectTrigger>
-                        <SelectContent>{MATRIX_HOSTED_BILLING_PLANS.map((plan) => <SelectItem key={plan.slug} value={plan.slug}>{`${plan.label} · ${usd(plan.monthlyUsd)}/month`}</SelectItem>)}</SelectContent>
-                      </Select>
-                    </div>
-                  </>
-                ) : <p style={{ ...muted, fontSize: 13 }}>Nothing is created until you press Provision.</p>}
+                {state.step === "region" ? <RegionPlanStep state={state} setState={setState} /> : <p style={{ ...muted, fontSize: 13 }}>Nothing is created until you press Provision.</p>}
                 <CostPreview quote={quote} state={state} quoteError={quoteError} onRetry={() => setQuoteTick((value) => value + 1)} />
               </div>
             ) : null}

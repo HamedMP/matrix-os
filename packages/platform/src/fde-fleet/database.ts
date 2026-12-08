@@ -70,7 +70,7 @@ export interface FdeFleetDatabase extends TeamOrgDatabase {
   fleet_batch_items: FleetBatchItemsTable;
 }
 
-export const FDE_FLEET_SCHEMA_REVISION = { generation: 2, fingerprint: "ws11-fde-fleet-d3-templates-quotes-batches-v2" } as const;
+export const FDE_FLEET_SCHEMA_REVISION = { generation: 2, fingerprint: "ws11-fde-fleet-d4-batch-machine-text-v2" } as const;
 
 export async function bootstrapFdeFleetDatabase(db: Kysely<FdeFleetDatabase>): Promise<void> {
   await runPlatformMigration(db, (transaction) => createTables(transaction), { scope: "fde-fleet", revision: FDE_FLEET_SCHEMA_REVISION });
@@ -136,7 +136,7 @@ async function createTables(db: Transaction<FdeFleetDatabase>): Promise<void> {
       ordinal INTEGER NOT NULL CHECK (ordinal >= 0 AND ordinal < 100),
       assigned_actor_id TEXT,
       assigned_email TEXT,
-      machine_id UUID,
+      machine_id TEXT CHECK (machine_id IS NULL OR char_length(machine_id) BETWEEN 1 AND 128),
       state TEXT NOT NULL CHECK (state IN ('queued', 'creating', 'created', 'failed')),
       attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),

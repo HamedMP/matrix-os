@@ -133,3 +133,42 @@ export type FleetTemplate = z.infer<typeof FleetTemplateSchema>;
 export type FleetQuoteInput = z.infer<typeof FleetQuoteInputSchema>;
 export type FleetQuote = z.infer<typeof FleetQuoteSchema>;
 export type FleetBatch = z.infer<typeof FleetBatchSchema>;
+
+// ---------------------------------------------------------------------------
+// D4 customer fleet view (spec 2789 R-45, frame 23.5)
+// ---------------------------------------------------------------------------
+
+export const FleetComputerStatusSchema = z.enum(["healthy", "updating", "offline", "waiting", "creating", "failed"]);
+
+export const FleetComputerRowSchema = z.object({
+  key: z.string().min(1).max(80),
+  /** The computer handle once it exists. */
+  computer: z.string().min(1).max(80).nullable(),
+  /** Assigned person's name, or "Shared" for an unassigned computer. */
+  person: z.string().min(1).max(200),
+  status: FleetComputerStatusSchema,
+  version: z.string().max(64).nullable(),
+  /** Null until host metrics exist; rendered as "—". */
+  cpuPercent: z.number().min(0).max(100).nullable(),
+  aiThisMonthUsd: z.number().nonnegative().nullable(),
+  lastSeenAt: z.iso.datetime().nullable(),
+}).strict();
+
+export const FleetViewSchema = z.object({
+  summary: z.object({
+    computers: z.number().int().nonnegative(),
+    healthy: z.number().int().nonnegative(),
+    offline: z.number().int().nonnegative(),
+    waiting: z.number().int().nonnegative(),
+    failed: z.number().int().nonnegative(),
+    /** The most common version among existing computers, with how many run it. */
+    version: z.object({ current: z.string().max(64), onCurrent: z.number().int().nonnegative(), other: z.number().int().nonnegative() }).strict().nullable(),
+    needsYou: z.number().int().nonnegative(),
+  }).strict(),
+  rows: z.array(FleetComputerRowSchema).max(100),
+  nextCursor: z.string().min(1).max(256).optional(),
+  observedAt: z.iso.datetime(),
+}).strict();
+
+export type FleetComputerRow = z.infer<typeof FleetComputerRowSchema>;
+export type FleetView = z.infer<typeof FleetViewSchema>;

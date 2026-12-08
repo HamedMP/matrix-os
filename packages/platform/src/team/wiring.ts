@@ -95,13 +95,19 @@ export async function createTeamOrg(options: {
   let appAccess: TeamAppAccess | null = null;
   if (options.db) {
     await bootstrapTeamOrgDatabase(options.db);
+    const resolveProfiles = options.resolveMemberProfiles;
     await bootstrapFdeFleetDatabase(options.db as unknown as Kysely<FdeFleetDatabase>);
     engagements = new FdeEngagements(options.db as unknown as Kysely<FdeFleetDatabase>);
     routes.route("/", createFdeRoutes({ gate, resolveActor: options.resolveActor, engagements }));
     const fleetDb = options.db as unknown as Kysely<FdeFleetDatabase>;
     const templates = new FleetTemplates(fleetDb);
     orders = new FleetQuotesAndBatches({ db: fleetDb, templates, ...(options.now ? { now: options.now } : {}) });
-    routes.route("/", createFleetRoutes({ gate, resolveActor: options.resolveActor, db: fleetDb, templates, orders, ...access }));
+    routes.route("/", createFleetRoutes({
+      gate, resolveActor: options.resolveActor, db: fleetDb, templates, orders, ...access,
+      ...(options.now ? { now: options.now } : {}),
+      ...(resolveProfiles ? { resolveNames: async (actorIds: readonly string[]) => new Map([...(await resolveProfiles(actorIds)).entries()]
+        .flatMap(([actorId, profile]) => (profile.displayName ? [[actorId, profile.displayName] as const] : []))) } : {}),
+    }));
     routes.route("/", createShareLinkRoutes({ gate, resolveActor: options.resolveActor, db: options.db }));
     const now = options.now ?? (() => new Date());
     groups = new TeamGroups(options.db, now);
@@ -109,7 +115,6 @@ export async function createTeamOrg(options: {
     const upstream = options.inviteUpstream ?? clerk;
     const joinUpstream = options.joinUpstream ?? clerk;
     invites = new TeamInvites({ db: options.db, groups, appOrigin: resolveAppOrigin(options.env), now, ...(upstream ? { upstream } : {}) });
-    const resolveProfiles = options.resolveMemberProfiles;
     join = new TeamJoin({
       db: options.db,
       now,

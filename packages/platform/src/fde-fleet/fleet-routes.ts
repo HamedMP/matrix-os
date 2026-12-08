@@ -10,6 +10,7 @@ import {
   FleetQuoteSchema,
   FleetTemplateListSchema,
   FleetTemplateSchema,
+  FleetViewSchema,
   UpdateFleetTemplateInputSchema,
 } from "@matrix-os/contracts";
 import { Hono, type Context } from "hono";
@@ -24,6 +25,7 @@ import { requireFleetPermission } from "./access.js";
 import type { FdeFleetDatabase } from "./database.js";
 import type { FleetQuotesAndBatches } from "./quotes-batches.js";
 import type { FleetTemplates } from "./templates.js";
+import { readFleet } from "./fleet-read.js";
 
 const IdSchema = z.uuid();
 
@@ -33,6 +35,8 @@ export function createFleetRoutes(options: OrgAccessDeps & {
   db: Kysely<FdeFleetDatabase>;
   templates: FleetTemplates;
   orders: FleetQuotesAndBatches;
+  resolveNames?(actorIds: readonly string[]): Promise<Map<string, string>>;
+  now?: () => Date;
 }): Hono {
   const app = new Hono();
   const jsonLimit = bodyLimit({ maxSize: 16 * 1024, onError: (c) => teamJson(c, "Request too large", 413) });
@@ -118,6 +122,25 @@ export function createFleetRoutes(options: OrgAccessDeps & {
       return c.json(FleetBatchSchema.parse(await options.orders.createBatch({ ...input, ...context })), 201);
     } catch (error: unknown) {
       return mapTeamError(c, "fleet batch", error);
+    }
+  });
+
+  app.get("/api/organizations/:orgId/fleet", async (c) => {
+    const context = await preamble(c);
+    if (context instanceof Response) return context;
+    const cursor = c.req.query("cursor");
+    if (cursor !== undefined && !/^[A-Za-z0-9_-]{1,256}$/.test(cursor)) return teamJson(c, "Invalid request", 422);
+    try {
+      await fleet(context, "fleet.read");
+      const view = await readFleet(options.db, {
+        organizationId: context.organizationId, now: (options.now ?? (() => new Date()))(),
+        ...(cursor ? { cursor } : {}), ...(options.resolveNames ? { resolveNames: options.resolveNames } : {}),
+      });
+      if (view === "invalid_cursor") return teamJson(c, "Invalid request", 422);
+      noStore(c);
+      return c.json(FleetViewSchema.parse(view));
+    } catch (error: unknown) {
+      return mapTeamError(c, "fleet read", error);
     }
   });
 
