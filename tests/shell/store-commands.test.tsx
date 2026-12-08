@@ -1,0 +1,32 @@
+// @vitest-environment jsdom
+import { renderHook } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { useCommandStore } from "../../shell/src/stores/commands";
+import { useWebStoreCommands, withMatrixStoreEntry } from "../../shell/src/components/store/use-web-store-launcher";
+
+afterEach(() => { useCommandStore.getState().unregister(["action:open-matrix-store"]); });
+
+describe("Web ⌘K and launcher entries for the Matrix Store (R-UI-1, R-UI-3)", () => {
+  it("registers Open Matrix Store only while the Store flag is on, and it opens __matrix-store__", () => {
+    const opened: string[] = [];
+    const { rerender, unmount } = renderHook(({ enabled }) => useWebStoreCommands(enabled, path => { opened.push(path); }), { initialProps: { enabled: false } });
+    const find = () => useCommandStore.getState().commands.get("action:open-matrix-store");
+    expect(find()).toBeUndefined();
+    rerender({ enabled: true });
+    const command = find();
+    expect(command?.label).toBe("Open Matrix Store");
+    expect(command?.keywords).toContain("store");
+    command?.execute();
+    expect(opened).toEqual(["__matrix-store__"]);
+    rerender({ enabled: false });
+    expect(find()).toBeUndefined();
+    unmount();
+  });
+
+  it("adds one launcher entry when enabled and none when off", () => {
+    expect(withMatrixStoreEntry([], false)).toEqual([]);
+    const apps = withMatrixStoreEntry([], true);
+    expect(apps.map(a => a.path)).toEqual(["__matrix-store__"]);
+    expect(withMatrixStoreEntry(apps, true)).toHaveLength(1);
+  });
+});
