@@ -2,6 +2,7 @@ import { Hono, type Context } from 'hono';
 import { BillingOffersSchema, type FreeOfferState } from '@matrix-os/contracts/lifecycle';
 import { LIFECYCLE_UNAVAILABLE, lifecycleSwitchOpen } from './feature-gate.js';
 import type { ServerFeatureFlags } from '../feature-flags/server-flags.js';
+import { selectedMachineCatalog } from '../billing.js';
 
 /**
  * `GET /billing/offers` (spec 2792 LC-5): which Free card this owner sees.
@@ -39,7 +40,7 @@ export function createBillingOffersRoutes(deps: BillingOffersRouteDeps): Hono {
         state = 'unavailable';
       }
     }
-    const body = BillingOffersSchema.parse({ free: { state, region: 'eu' }, observedAt: now().toISOString() });
+    const body = BillingOffersSchema.parse({ free: { state, region: 'eu' }, catalog: selectedMachineCatalog(deps.env), observedAt: now().toISOString() });
     c.header('Cache-Control', 'private, no-store');
     return c.json(body);
   });

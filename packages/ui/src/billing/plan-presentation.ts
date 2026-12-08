@@ -1,13 +1,14 @@
 import {
   MATRIX_HOSTED_BILLING_PLANS,
   MATRIX_HOSTED_BILLING_REGIONS,
+  MATRIX_HOSTED_MACHINE_PROFILES,
   MATRIX_STUDIO_V2_MACHINE_PROFILES,
   resolveMatrixMachineProfile,
   type MatrixHostedBillingPlanSlug,
   type MatrixHostedBillingRegion,
   type MatrixHostedBillingRegionSlug,
 } from "@matrix-os/contracts";
-import { FREE_PLAN_PRESENTATION, PLAN_PRESENTATIONS } from "@matrix-os/contracts/lifecycle";
+import { FREE_PLAN_PRESENTATION, PLAN_PRESENTATIONS, type MachineCatalog } from "@matrix-os/contracts/lifecycle";
 
 /**
  * Plan and region cards derived only from the bundled catalog (spec 2792
@@ -21,9 +22,11 @@ export interface PlanCardModel {
   badge: string | null;
 }
 
-export function planCardModels(regionSlug: MatrixHostedBillingRegionSlug): PlanCardModel[] {
+/** Cards follow the catalog checkout sells (from `/billing/offers`); unknown means today's shapes, never more memory than delivered. */
+export function planCardModels(regionSlug: MatrixHostedBillingRegionSlug, catalog: MachineCatalog = "current"): PlanCardModel[] {
+  const profiles = catalog === "studio-v2" ? MATRIX_STUDIO_V2_MACHINE_PROFILES : MATRIX_HOSTED_MACHINE_PROFILES;
   return MATRIX_HOSTED_BILLING_PLANS.flatMap((plan) => {
-    const machine = resolveMatrixMachineProfile(plan.slug, regionSlug, MATRIX_STUDIO_V2_MACHINE_PROFILES);
+    const machine = resolveMatrixMachineProfile(plan.slug, regionSlug, profiles);
     if (!machine) return [];
     const presentation = PLAN_PRESENTATIONS[plan.slug];
     const parts = [`${machine.memoryGb} GB`, presentation.alwaysOn ? "always on" : "sleeps when idle", presentation.agentsEstimate];

@@ -18,8 +18,8 @@ afterEach(cleanup);
 // was measured. Faults caught: an error card in place of Free, a fabricated
 // latency, or a stale RAM value.
 describe("PlanCards", () => {
-  it("renders Free, Starter, Builder and Max from the bundled catalog", () => {
-    render(<PlanCards regionSlug="region_fsn1" selected="matrix_builder" onSelect={() => undefined} freeOffer={null} />);
+  it("renders Free, Starter, Builder and Max from the catalog checkout sells", () => {
+    render(<PlanCards regionSlug="region_fsn1" selected="matrix_builder" onSelect={() => undefined} freeOffer={null} catalog="studio-v2" />);
     const cards = screen.getAllByRole("button");
     expect(cards.map((card) => card.querySelector(".mx-plan-card__name")?.textContent)).toEqual(["Free", "Starter", "Builder", "Max"]);
     expect(cards[2]!.textContent).toContain("32 GB · always on · about 12 agents");
@@ -27,6 +27,13 @@ describe("PlanCards", () => {
     expect(cards[0]!.textContent).toContain("Runs in Europe");
     expect(cards[2]!.getAttribute("aria-pressed")).toBe("true");
     expect(cards[2]!.textContent).toContain("Selected");
+  });
+
+  it("never promises the Studio v2 memory unless the server sells that catalog", () => {
+    render(<PlanCards regionSlug="region_fsn1" selected={null} onSelect={() => undefined} />);
+    const text = screen.getAllByRole("button").map((card) => card.textContent ?? "").join(" | ");
+    expect(text).not.toContain("32 GB");
+    expect(text).not.toContain("64 GB");
   });
 
   it("reports the chosen plan", () => {
@@ -91,7 +98,7 @@ describe("lifecycle flag stub and offers client", () => {
     expect(await fetchBillingOffers(async () => new Response("{}", { status: 503 }))).toBeNull();
     expect(await fetchBillingOffers(async () => Response.json({ free: { state: "weird", region: "eu" } }))).toBeNull();
     expect(await fetchBillingOffers(async () => { throw new TypeError("offline"); })).toBeNull();
-    const ok = { free: { state: "full", region: "eu" }, observedAt: "2026-12-08T01:00:00.000Z" };
+    const ok = { free: { state: "full", region: "eu" }, catalog: "current", observedAt: "2026-12-08T01:00:00.000Z" };
     expect(await fetchBillingOffers(async () => Response.json(ok))).toEqual(ok);
     warn.mockRestore();
   });
