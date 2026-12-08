@@ -108,12 +108,17 @@ export function AiUsagePage({ computers, load, timeZone = Intl.DateTimeFormat().
   return (
     <div className="mx-usage">
       <div className="mx-usage-filters">
-        <UsageSelect
-          label="Computer"
-          value={computer}
-          onChange={setComputer}
-          options={[{ value: ALL, label: "All computers" }, ...computers.map((row) => ({ value: row.id, label: row.label }))]}
-        />
+        {computers.length > 1 ? (
+          <UsageSelect
+            label="Computer"
+            value={computer}
+            onChange={setComputer}
+            options={[{ value: ALL, label: "All computers" }, ...computers.map((row) => ({ value: row.id, label: row.label }))]}
+          />
+        ) : computers[0] ? (
+          // One computer is all the host can read today: name it, never claim "All computers".
+          <span className="mx-usage-sub">Usage on {computers[0].label}</span>
+        ) : null}
         <SettingsSegmented<View> label="Measure" value={view} options={MEASURES} onChange={setView} />
         <SettingsSegmented<UsageRange> label="Range" value={range} options={USAGE_RANGES} onChange={setRange} />
         <Button variant="ghost" size="icon" className="mx-usage-refresh" onClick={refresh} disabled={loading} aria-label="Refresh usage">↻</Button>
@@ -127,6 +132,8 @@ export function AiUsagePage({ computers, load, timeZone = Intl.DateTimeFormat().
         <p className="mx-settings-error" role="alert">Usage is unavailable right now. Your computers didn’t answer; try Refresh.</p>
       ) : usage.empty && usage.incomplete ? (
         <p className="mx-usage-stale" role="status">Usage history is still being read on this computer. Refresh in a minute.</p>
+      ) : usage.empty && rangeNote ? (
+        <p className="mx-usage-stale" role="status">{rangeNote}</p>
       ) : usage.empty ? (
         <SettingsEmptyCard
           title="AI usage"

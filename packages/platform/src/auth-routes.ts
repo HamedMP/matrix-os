@@ -16,6 +16,7 @@ import {
 import {
   issueSyncJwt,
   isSyncJwtConfigError,
+  isTrustedNativeDeviceClient,
   verifySyncJwt,
   type SyncJwtClaims,
 } from './sync-jwt.js';
@@ -164,10 +165,6 @@ function verifiedNativeRedirectUri(
   return timingSafeTokenEquals(expected, signatureValue) ? redirectUri : null;
 }
 
-function isTrustedNativeDesktopClient(clientId: unknown): boolean {
-  return clientId === 'matrix-os-desktop';
-}
-
 function normalizeNativeRedirectUri(value: unknown): string | null {
   if (typeof value !== 'string' || value.length > 512) return null;
   try {
@@ -232,6 +229,8 @@ function logDeviceApprovalAuthFailure(
 export function createAuthRoutes(config: AuthRoutesConfig): Hono {
   const app = new Hono();
   const rateLimit = createRateLimiter();
+  const deviceDetailsRateLimit = createRateLimiter();
+  const deviceDenyRateLimit = createRateLimiter();
 
   function captureAuthEvent(
     event: string,
@@ -263,7 +262,7 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
       }
       return { handle: machine.handle, runtimeSlot: machine.runtimeSlot };
     },
-    issueToken: async ({ clerkUserId, runtimeSlot, handle: approvedHandle }) => {
+    issueToken: async ({ clerkUserId, runtimeSlot, handle: approvedHandle, verifiedHumanDeviceClient }) => {
       assertPilotCohortActor(config.pilotCohortPolicy ?? { status: 'disabled' }, clerkUserId);
       const container = config.ignoreLegacyContainers || runtimeSlot
         ? undefined
@@ -282,6 +281,7 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
         handle,
         gatewayUrl,
         sessionProvenance: 'clerk-device',
+        ...(verifiedHumanDeviceClient ? { client: verifiedHumanDeviceClient, verified_human_device: true } : {}),
         runtimeSlot: runtimeSlot ?? machine?.runtimeSlot,
       });
       // Best-effort display profile; never let it break sign-in.
@@ -331,10 +331,12 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
       }
 
       try {
-        const issued = await flow.createDeviceCode(await deviceCodeRequestContext(body, verifiedClientIp(c), { env: process.env, flags: config.flags }));
+        const requestContext = await deviceCodeRequestContext(body, verifiedClientIp(c), { env: process.env, flags: config.flags });
+        const trustedNativeClient = isTrustedNativeDeviceClient(body.clientId) ? body.clientId : undefined;
+        const issued = await flow.createDeviceCode({ ...requestContext, trustedNativeClient });
         const nativeRedirectUri = normalizeNativeRedirectUri(body.redirectUri);
         const verificationUrl = new URL(issued.verificationUri);
-        if (nativeRedirectUri && isTrustedNativeDesktopClient(body.clientId)) {
+        if (nativeRedirectUri && body.clientId === 'matrix-os-desktop') {
           verificationUrl.searchParams.set('redirect_uri', nativeRedirectUri);
           verificationUrl.searchParams.set(
             'redirect_sig',
@@ -536,7 +538,7 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
       }
 
       try {
-        await flow.approveDeviceCode(userCode, verifyResult.userId, parsedRuntimeSlot.data);
+        await flow.approveDeviceCode(userCode, verifyResult.userId, parsedRuntimeSlot.data, 'clerk');
         captureAuthEvent("cli_device_approved");
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'approval failed';
@@ -554,7 +556,16 @@ export function createAuthRoutes(config: AuthRoutesConfig): Hono {
     },
   );
 
-  registerDeviceDenyRoute(app, { flow, clerkAuth: config.clerkAuth, env: process.env, flags: config.flags, readCsrfCookie, csrfMatches: csrfCookieMatchesForm, allowSource: (c) => rateLimit.check(runtimeSelectionSourceKey(c, process.env.EDGE_ROUTER_SECRET)) });
+  registerDeviceDenyRoute(app, {
+    flow,
+    clerkAuth: config.clerkAuth,
+    env: process.env,
+    flags: config.flags,
+    readCsrfCookie,
+    csrfMatches: csrfCookieMatchesForm,
+    allowDetailsSource: (c) => deviceDetailsRateLimit.check(runtimeSelectionSourceKey(c, process.env.EDGE_ROUTER_SECRET)),
+    allowDenySource: (c) => deviceDenyRateLimit.check(runtimeSelectionSourceKey(c, process.env.EDGE_ROUTER_SECRET)),
+  });
   registerSupportIdentityRoute(app, config);
 
   // GET /api/me -- authed via sync JWT. Returns handle + gatewayUrl.

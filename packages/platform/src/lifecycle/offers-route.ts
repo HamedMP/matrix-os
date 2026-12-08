@@ -3,7 +3,7 @@ import { BillingOffersSchema, type FreeOfferState } from '@matrix-os/contracts/l
 import { LIFECYCLE_UNAVAILABLE, lifecycleSwitchOpen } from './feature-gate.js';
 import type { ServerFeatureFlags } from '../feature-flags/server-flags.js';
 import { loadRuntimeCatalog, offeredMachines, selectedMachineCatalog } from '../billing.js';
-import { loadFreeTierIdleSleepMinutes } from '../free-tier/config.js';
+import { createFreeTierIdleSleepMinutesResolver } from '../free-tier/config.js';
 import { resolveBuilderAvailability, type BuilderAvailabilityReader } from './builder-availability.js';
 
 /**
@@ -27,9 +27,9 @@ export interface BillingOffersRouteDeps {
 
 export function createBillingOffersRoutes(deps: BillingOffersRouteDeps): Hono {
   const app = new Hono();
+  const runtimeCatalog = loadRuntimeCatalog(deps.env);
   const now = deps.now ?? (() => new Date());
-  // The same value the sleeper reads; an invalid setting fails here at startup, as it does there.
-  const idleSleepMinutes = loadFreeTierIdleSleepMinutes(deps.env);
+  const resolveIdleSleepMinutes = createFreeTierIdleSleepMinutesResolver(deps);
   const logError = deps.logError ?? ((message: string, error: unknown) => {
     console.error(message, error instanceof Error ? error.name : typeof error);
   });
@@ -50,11 +50,11 @@ export function createBillingOffersRoutes(deps: BillingOffersRouteDeps): Hono {
     }
     const availability = await resolveBuilderAvailability({ env: deps.env, read: deps.builderAvailability, logError });
     const body = BillingOffersSchema.parse({
-      free: { state, region: 'eu', idleSleepMinutes },
+      free: { state, region: 'eu', idleSleepMinutes: await resolveIdleSleepMinutes() },
       builder: { availability },
       catalog: selectedMachineCatalog(deps.env),
       // From the catalog checkout reads, so a custom catalog's memory is the one shown.
-      machines: offeredMachines(loadRuntimeCatalog(deps.env)),
+      machines: offeredMachines(runtimeCatalog),
       observedAt: now().toISOString(),
     });
     c.header('Cache-Control', 'private, no-store');

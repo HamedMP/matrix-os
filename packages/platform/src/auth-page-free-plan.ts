@@ -1,6 +1,6 @@
 import { FREE_CAPACITY_FULL_CODE, FREE_PLAN_COPY, freePlanSleepSentence } from '@matrix-os/contracts/free-plan-copy';
 import { escapeHtml } from './html-escaping.js';
-import { loadFreeTierIdleSleepMinutes } from './free-tier/config.js';
+import { FREE_TIER_IDLE_SLEEP_MINUTES_LEGACY } from './free-tier/config.js';
 
 /**
  * Free plan pieces of the platform pre-VPS page (spec 2691, ENG-520), kept out
@@ -19,13 +19,12 @@ export interface AuthPageFreePlanOptions {
   freePlanAvailable?: boolean;
   /** Free signup is open to everyone, so the public sign-up hero may promise it. */
   freeSignupOffer?: boolean;
-  /** The sleeper's idle threshold (`MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES`), so the page promises what the sleeper does. */
+  /** The effective idle threshold from the same resolver the sleeper uses. */
   freeSleepMinutes?: number;
 }
 
-/** The same threshold the sleeper reads at startup (it throws there on an invalid value). */
 function sleepCopy(options: AuthPageFreePlanOptions): string {
-  return freePlanSleepSentence(options.freeSleepMinutes ?? loadFreeTierIdleSleepMinutes(process.env));
+  return freePlanSleepSentence(options.freeSleepMinutes ?? FREE_TIER_IDLE_SLEEP_MINUTES_LEGACY);
 }
 
 const JOURNEY_TIMEOUT_MS = 10_000;
