@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { StoreInstallJobSchema, StoreInstallPlanSchema, StoreInstalledPageSchema, storeSignaturePayload, type StoreInstallJob, type StoreListing, type StoreSignedArtifact } from "../../../packages/contracts/src/store/index.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
 import { createStorePlatformClient } from "../../../packages/gateway/src/store/platform-client.js";
+import { AppManifestSchema } from "../../../packages/gateway/src/app-runtime/manifest-schema.js";
 import { registerStoreRoutes } from "../../../packages/gateway/src/store/routes.js";
 
 const { privateKey, publicKey } = generateKeyPairSync("ed25519");
@@ -35,7 +36,7 @@ const listing: StoreListing = {
   worksWith: [{ id: "google_calendar", name: "Google Calendar", optional: false, actions: ["list_events"] }, { id: "gmail", name: "Gmail", optional: true, actions: ["send_email"] }],
   highlights: [], publishedAt: "2026-12-08T00:00:00.000Z", updatedAt: "2026-12-08T00:00:00.000Z",
 };
-const GOOD = { "index.html": "<html>Garden</html>", "dist/index.html": "<html>built</html>", "matrix.json": JSON.stringify({ name: "Garden", slug: "garden", runtime: "vite", listingTrust: "first_party" }) };
+const GOOD = { "index.html": "<html>Garden</html>", "dist/index.html": "<html>built</html>", "matrix.json": JSON.stringify({ name: "Garden", slug: "garden", runtime: "vite", runtimeVersion: "^1.0.0", version: "0.0.1", build: { command: "vite build", output: "dist" }, listingTrust: "first_party" }) };
 
 beforeEach(async () => {
   root = await mkdtemp(join(await realpath(tmpdir()), "matrix-store-community-"));
@@ -199,5 +200,33 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>Garden</html>");
     expect((await post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: true, version: "1.1.0" })).status).toBe(200);
     expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>v2</html>");
+  });
+
+  it("installs a manifest the app runtime accepts, and refuses one it would skip (Greptile #4109)", async () => {
+    const { ["matrix.json"]: _omit, ...noManifest } = GOOD;
+    const app = build(signed(noManifest));
+    expect((await install(app)).state).toBe("installed");
+    const manifest = JSON.parse(await readFile(join(homePath, "apps/garden/matrix.json"), "utf8")) as Record<string, unknown>;
+    expect(AppManifestSchema.safeParse(manifest).success).toBe(true);
+    expect(manifest).toMatchObject({ version: "1.0.0", runtime: "static", runtimeVersion: "^1.0.0" });
+  });
+
+  it("a vite app without a build section fails before anything is visible", async () => {
+    const app = build(signed({ ...GOOD, "matrix.json": JSON.stringify({ name: "Garden", slug: "garden", runtime: "vite" }) }));
+    expect((await install(app)).state).toBe("failed");
+    expect(await readdir(join(homePath))).not.toContain("apps");
+  });
+
+  it("a grant that would push the policy past the reader's limit fails the install and leaves the policy as it was", async () => {
+    // A valid policy just under the reader's 64 KiB limit; garden's grant would push it over.
+    const big = { apps: { "my-crm": { services: { hubspot: ["x".repeat(65_400)] } } } };
+    const text = JSON.stringify(big, null, 2) + "\n";
+    expect(Buffer.byteLength(text)).toBeLessThan(65_536);
+    expect(Buffer.byteLength(text)).toBeGreaterThan(65_400);
+    await writeFile(join(homePath, "system/app-capabilities.json"), text);
+    const job = await install(build(signed(GOOD)));
+    expect(job.state).toBe("failed");
+    expect(await readFile(join(homePath, "system/app-capabilities.json"), "utf8")).toBe(text);
+    expect((await readdir(join(homePath, "system"))).filter(f => f.endsWith(".tmp"))).toEqual([]);
   });
 });

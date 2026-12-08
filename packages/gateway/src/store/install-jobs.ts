@@ -6,6 +6,7 @@ import type { StoredPlan } from "./install-plan.js";
 import type { StoreSignedArtifact } from "@matrix-os/contracts/store";
 import { verifySignedArtifact, type StoreKeyring } from "./artifact-verify.js";
 import { installCommunityApp, writeCapabilityGrants } from "./community-installer.js";
+import { withOwnerFileMutation } from "../owner-file-mutations.js";
 
 export const MAX_RUNNING_INSTALLS = 2;
 export const MAX_QUEUED_INSTALLS = 8;
@@ -79,7 +80,9 @@ export function createStoreInstallJobs(options: { gallery: AppGalleryService; ho
       // service. With nothing skipped the gallery's first-party default stays as it is today.
       if (skipped.length > 0) {
         if (!options.homePath) throw new StoreError("unavailable");
-        await writeCapabilityGrants(options.homePath, result.slug, stored.listing.worksWith, skipped);
+        const homePath = options.homePath;
+        // The same owner-file lock as community installs and the File API: no lost policy writes.
+        await withOwnerFileMutation(homePath, () => writeCapabilityGrants(homePath, result.slug, stored.listing.worksWith, skipped));
       }
       if (closed) return;
       job = transition(id, jobs.get(id)!.revision, { state: "installed", stepsDone: 4, launchPath: result.path });

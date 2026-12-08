@@ -4,10 +4,33 @@ import { dirname, join } from "node:path";
 import { z } from "zod/v4";
 import { StoreError, type StoreSignedArtifact } from "@matrix-os/contracts/store";
 import { withOwnerFileMutation } from "../owner-file-mutations.js";
+import { AppManifestSchema } from "../app-runtime/manifest-schema.js";
 import type { VerifiedFile } from "./artifact-verify.js";
 
 const STAGING_SLOTS = 4;
 const PolicySchema = z.object({ apps: z.record(z.string(), z.object({ services: z.record(z.string(), z.array(z.string())) }).loose()) }).loose();
+
+/** The app capability reader rejects a larger policy file, so a write never makes it larger. */
+const MAX_POLICY_BYTES = 65_536;
+
+/** tmp + rename; the temporary file is removed when the write or the rename fails. */
+async function writeAtomic(path: string, text: string): Promise<void> {
+  const tmp = `${path}.${randomUUID()}.tmp`;
+  let renamed = false;
+  try {
+    await writeFile(tmp, text, { mode: 0o600, flag: "wx" });
+    await rename(tmp, path);
+    renamed = true;
+  } finally {
+    if (!renamed) await rm(tmp, { force: true });
+  }
+}
+
+function serializePolicy(policy: z.infer<typeof PolicySchema>): string {
+  const text = JSON.stringify(policy, null, 2) + "\n";
+  if (Buffer.byteLength(text) > MAX_POLICY_BYTES) throw new StoreError("busy");
+  return text;
+}
 
 async function exists(path: string): Promise<boolean> {
   try { await lstat(path); return true; }
@@ -35,11 +58,10 @@ async function restoreCapabilityGrant(homePath: string, slug: string, previous: 
   const policy = PolicySchema.parse(JSON.parse(await readFile(path, "utf8")));
   const apps = { ...policy.apps };
   if (previous) apps[slug] = previous; else delete apps[slug];
-  const tmp = `${path}.${randomUUID()}.tmp`;
-  await writeFile(tmp, JSON.stringify({ ...policy, apps }, null, 2) + "\n", { mode: 0o600, flag: "wx" });
-  await rename(tmp, path);
+  await writeAtomic(path, serializePolicy({ ...policy, apps }));
 }
 
+/** Callers hold withOwnerFileMutation(homePath): the read and the replace are one critical section. */
 export async function writeCapabilityGrants(homePath: string, slug: string, capabilities: StoreSignedArtifact["capabilities"], skipped: readonly string[]): Promise<void> {
   const path = join(homePath, "system/app-capabilities.json");
   const skip = new Set(skipped);
@@ -47,17 +69,16 @@ export async function writeCapabilityGrants(homePath: string, slug: string, capa
   let policy: z.infer<typeof PolicySchema> = { apps: {} };
   try {
     const raw = await readFile(path, "utf8");
-    if (raw.length > 65_536) throw new StoreError("unavailable");
+    if (Buffer.byteLength(raw) > MAX_POLICY_BYTES) throw new StoreError("unavailable");
     policy = PolicySchema.parse(JSON.parse(raw));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error instanceof StoreError ? error : new StoreError("unavailable", error);
   }
   const apps = { ...policy.apps, [slug]: { services } };
   if (Object.keys(apps).length > 100) throw new StoreError("busy");
+  const text = serializePolicy({ ...policy, apps });
   await mkdir(dirname(path), { recursive: true });
-  const tmp = `${path}.${randomUUID()}.tmp`;
-  await writeFile(tmp, JSON.stringify({ ...policy, apps }, null, 2) + "\n", { mode: 0o600, flag: "wx" });
-  await rename(tmp, path);
+  await writeAtomic(path, text);
 }
 
 /** Per-file hashes of what the Store installed, kept outside the app folder (R-MY-5 edit detection). */
@@ -76,9 +97,7 @@ async function readRecordFile(path: string): Promise<string | null> {
 async function writeInstallRecord(homePath: string, slug: string, record: InstallRecord): Promise<void> {
   const path = installRecordPath(homePath, slug);
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  const tmp = `${path}.${randomUUID()}.tmp`;
-  await writeFile(tmp, JSON.stringify(record), { flag: "wx", mode: 0o600 });
-  await rename(tmp, path);
+  await writeAtomic(path, JSON.stringify(record));
 }
 
 export type InstallProgress = (step: "verified" | "staged" | "grants" | "published") => void;
@@ -107,11 +126,16 @@ export async function installCommunityApp(options: { homePath: string; signed: S
       await writeFile(destination, file.bytes, { flag: "wx", mode: 0o600 });
     }
     options.onProgress?.("staged");
+    // A complete manifest the app runtime accepts: the Store version is authoritative, and an
+    // artifact without its own runtime version gets today's default. Anything else fails here,
+    // before anything is visible, instead of installing an app that cannot open.
     const manifest = {
-      ...options.manifest, name: signed.name, slug, runtime: options.manifest.runtime ?? "static",
+      ...options.manifest, name: signed.name, slug, version: signed.version,
+      runtime: options.manifest.runtime ?? "static", runtimeVersion: options.manifest.runtimeVersion ?? "^1.0.0",
       installed_from: { store: { listingId: signed.listingId, versionId: signed.versionId, version: signed.version } },
     };
     delete (manifest as Record<string, unknown>).listingTrust;
+    if (!AppManifestSchema.safeParse(manifest).success) throw new StoreError("incompatible");
     await withOwnerFileMutation(homePath, async () => {
       const recordPath = installRecordPath(homePath, slug);
       const previousGrant = await readCapabilityGrant(homePath, slug);
