@@ -74,6 +74,7 @@ import { loadPrebillingProvisioningConfig } from './prebilling-provisioning-conf
 import { createJourneyRoutes, createJourneyUserResolver } from './journey-routes.js';
 import { createGuardianInternalRoutes } from './guardian/internal-routes.js';
 import { registerGrowthRoutes } from './growth/register.js';
+import { createInternalGrowthClassifier } from './growth/internal-analytics.js';
 import { createJourneyLoader } from './journey-loader.js';
 import { createJourneyProvisioner } from './journey-provisioning.js';
 import {
@@ -356,14 +357,19 @@ export function createApp(deps: {
     service: 'matrix-platform',
   });
   const posthogShutdowns: Array<() => Promise<void>> = [() => posthogErrorTracker.shutdown()];
+  const classifyInternalGrowth = createInternalGrowthClassifier(appEnv);
   function capturePlatformEvent(
     event: MatrixTelemetryEvent,
     properties: Record<string, string | number | boolean | null | undefined>,
     options?: { distinctId?: string },
   ): void {
-    void posthogErrorTracker.captureEvent(event, {
-      distinctId: options?.distinctId ?? 'matrix-platform',
-      properties,
+    const distinctId = options?.distinctId ?? 'matrix-platform';
+    void classifyInternalGrowth(event, posthogErrorTracker.enabled ? distinctId : undefined).then((internal) => {
+      return posthogErrorTracker.captureEvent(event, {
+        distinctId,
+        properties,
+        ...(internal === undefined ? {} : { set: { matrix_internal: internal } }),
+      });
     }).catch((err: unknown) => {
       const kind = err instanceof Error ? err.name : typeof err;
       console.warn(`[posthog] Failed to queue platform event ${event}: ${kind}`);
