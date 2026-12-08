@@ -16,7 +16,7 @@ export type TerminalAppearanceState =
   | { status: "unavailable" }
   | { status: "ready"; appearance: TerminalAppearance; revision: number; saving: boolean; conflict: boolean; error: boolean };
 
-function mutationId(): string {
+function newMutationId(): string {
   const bytes = new Uint8Array(12);
   globalThis.crypto.getRandomValues(bytes);
   return `tam_${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
@@ -50,12 +50,13 @@ export interface TerminalAppearanceSession {
   queued: TerminalAppearancePatch | null;
   // Set on a 409: queued edits wait for keep mine or use theirs.
   held: boolean;
+  retry: { baseRevision: number; mutationId: string; patch: TerminalAppearancePatch } | null;
   /** Mounted hooks reading this session; one per mounted owner. */
   readonly listeners: Set<() => void>;
 }
 
 export function createTerminalAppearanceSession(): TerminalAppearanceSession {
-  return { state: { status: "loading" }, server: null, sending: null, queued: null, held: false, listeners: new Set() };
+  return { state: { status: "loading" }, server: null, sending: null, queued: null, held: false, retry: null, listeners: new Set() };
 }
 
 /** Forgets the loaded document so the next owner loads afresh; unsaved edits and an open conflict stay. */
@@ -98,12 +99,21 @@ export function useTerminalAppearance(
       const patch = session.queued;
       session.sending = patch;
       session.queued = null;
-      const result = await patchTerminalAppearance(request, { baseRevision: session.server.revision, mutationId: mutationId(), patch }).catch((error: unknown) => {
+      // An unknown outcome may have committed. Retry that mutation unchanged,
+      // or keep its original revision when newer local edits are included.
+      const retry = session.retry;
+      const submission = retry?.patch === patch ? retry : {
+        baseRevision: retry?.baseRevision ?? session.server.revision,
+        mutationId: newMutationId(),
+        patch,
+      };
+      const result = await patchTerminalAppearance(request, submission).catch((error: unknown) => {
         console.warn("[terminal-appearance] save failed", error instanceof Error ? error.name : "unknown_error");
         return { kind: "unavailable" as const };
       });
       session.sending = null;
       if (result.kind === "ok") {
+        session.retry = null;
         adopt(result.document);
         const confirmed = session.server ?? result.document;
         // Only the edits this write carried are confirmed; later ones stay shown and go next.
@@ -114,6 +124,7 @@ export function useTerminalAppearance(
         continue;
       }
       // Nothing is dropped: the failed edits go back in front of any newer ones.
+      session.retry = submission;
       session.queued = session.queued ? mergeTerminalAppearancePatches(patch, session.queued) : patch;
       if (result.kind === "conflict") {
         session.held = true;
@@ -176,6 +187,7 @@ export function useTerminalAppearance(
   const keepMine = useCallback(async () => {
     if (!session.queued && !session.sending) return;
     await load();
+    session.retry = null;
     session.held = false;
     setState((current) => (current.status === "ready" ? { ...current, conflict: false, saving: true, error: false } : current));
     await flush();
@@ -194,6 +206,7 @@ export function useTerminalAppearance(
       return;
     }
     session.queued = null;
+    session.retry = null;
     session.held = false;
     adopt(document);
     const latest = session.server ?? document;

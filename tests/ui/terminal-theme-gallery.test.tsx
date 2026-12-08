@@ -202,6 +202,62 @@ describe("useTerminalAppearance", () => {
     expect(sent.at(-1)).toEqual({ padding: 20 });
   });
 
+  it("a refetch after a failed save preserves both devices' edits until the user resolves the conflict", async () => {
+    let remote = doc(1);
+    const bases: number[] = [];
+    const request = vi.fn(async (_path: string, init?: { method?: string; body?: string }) => {
+      if (init?.method !== "PATCH") return Response.json(remote);
+      const input = JSON.parse(init.body!) as { baseRevision: number; patch: { padding: number } };
+      bases.push(input.baseRevision);
+      if (bases.length === 1) return new Response(null, { status: 503 });
+      if (input.baseRevision !== remote.revision) {
+        return Response.json({ error: "terminal_appearance_conflict", latestRevision: remote.revision }, { status: 409 });
+      }
+      remote = doc(remote.revision + 1, input.patch.padding);
+      return Response.json(remote);
+    });
+    const { result } = renderHook(() => useTerminalAppearance(request));
+    await waitFor(() => expect(result.current.state.status).toBe("ready"));
+    act(() => result.current.update({ padding: 20 }));
+    await waitFor(() => expect(result.current.state).toMatchObject({ error: true, saving: false }));
+
+    remote = doc(2, 4);
+    await act(async () => { await result.current.reload(); });
+    expect(remote).toMatchObject({ revision: 2, appearance: { padding: 4 } });
+    expect(result.current.state).toMatchObject({ appearance: { padding: 20 }, conflict: true, saving: false });
+
+    await act(async () => { await result.current.keepMine(); });
+    expect(bases.at(-1)).toBe(2);
+    expect(result.current.state).toMatchObject({ revision: 3, appearance: { padding: 20 }, conflict: false, saving: false });
+  });
+
+  it("retries the same mutation when the save response was lost after the server committed", async () => {
+    let remote = doc(1);
+    let appliedMutation: string | null = null;
+    const request = vi.fn(async (_path: string, init?: { method?: string; body?: string }) => {
+      if (init?.method !== "PATCH") return Response.json(remote);
+      const { baseRevision, mutationId } = JSON.parse(init.body!) as { baseRevision: number; mutationId: string };
+      if (!appliedMutation) {
+        appliedMutation = mutationId;
+        remote = doc(2, 20);
+        return new Response(null, { status: 503 });
+      }
+      if (mutationId !== appliedMutation) {
+        if (baseRevision !== remote.revision) {
+          return Response.json({ error: "terminal_appearance_conflict", latestRevision: remote.revision }, { status: 409 });
+        }
+        remote = doc(3, 20);
+      }
+      return Response.json(remote);
+    });
+    const { result } = renderHook(() => useTerminalAppearance(request));
+    await waitFor(() => expect(result.current.state.status).toBe("ready"));
+    act(() => result.current.update({ padding: 20 }));
+    await waitFor(() => expect(result.current.state).toMatchObject({ error: true, saving: false }));
+    await act(async () => { await result.current.reload(); });
+    expect(result.current.state).toMatchObject({ revision: 2, appearance: { padding: 20 }, conflict: false, error: false, saving: false });
+  });
+
   it("use theirs keeps the conflict and the user's edits when the other device's settings cannot be read", async () => {
     let readFails = false;
     const request = vi.fn(async (_path: string, init?: { method?: string }) => {
