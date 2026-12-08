@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import { isLegacyDiscoveryHostKeyPath } from "./discovery/host-key-paths.js";
+import { isLegacyDiscoveryHostKeyPath, LEGACY_DISCOVERY_HOST_KEY_PATH } from "./discovery/host-key-paths.js";
 
 export function resolveWithinHome(
   homePath: string,
@@ -18,10 +18,10 @@ export function resolveWithinHome(
 }
 
 const DENIED_FILE_API_PREFIXES = ["data/browser-profiles", "data/app-gallery-staging",
-  // The Discover key that protects respondent emails; it must stay on this host.
-  "data/discovery/secrets",
   // Notification config has an owner/revision boundary; generic files must not bypass it.
-  "system/notifications.json", "system/coding-agents/notification-preferences"];
+  "system/notifications.json", "system/coding-agents/notification-preferences",
+  // The keys that protect Discover respondent emails stay on this host.
+  "data/discovery/secrets", LEGACY_DISCOVERY_HOST_KEY_PATH];
 
 function isDeniedRelativePath(path: string): boolean {
   return isLegacyDiscoveryHostKeyPath(path)
