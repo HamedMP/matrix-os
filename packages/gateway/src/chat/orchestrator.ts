@@ -9,6 +9,7 @@ import { settleSteerCallbackFailure } from "./steering-delivery.js";
 import type { BrowserApprovalControl } from "./browser-approval-control.js";
 import { submitCanonicalApproval, type ApprovalProvenance } from "./approval-submission.js";
 import { QueuedChatRecovery } from "./queue-recovery.js";
+import { QueuedChatDispatchHolds } from "./queue-dispatch-holds.js";
 import { BotEntryError } from "../bots/custom-direct-chat.js";
 import type { ExecutionAdmissionFence } from "../execution-admission-fence.js";
 import { contextForChatSession, SESSION_HISTORY_MESSAGE_LIMIT, withChatSessionHistory } from "./session-history.js";
@@ -176,7 +177,8 @@ export class CanonicalChatOrchestrator {
   private resolveDispatchDrain: (() => void) | undefined;
   private readonly pendingDispatch = new Set<string>();
   private readonly reservedDispatch = new Set<string>();
-  private readonly queueDispatches = new Set<string>();
+  private readonly queueDispatches = new Map<string, { resume: boolean }>();
+  private readonly queueDispatchHolds = new QueuedChatDispatchHolds();
   private readonly reconciliation = new Map<string, Promise<number>>();
   private readonly shutdownDrainMs: number;
   private readonly sharedExecution: SharedChatExecutionCoordinator;
@@ -455,6 +457,21 @@ export class CanonicalChatOrchestrator {
     }, principal, owner, chatId, turnId, inputValue);
   }
 
+  private trackDispatch(): () => void {
+    if (this.dispatchesInFlight === 0) {
+      this.dispatchDrain = new Promise<void>(resolve => { this.resolveDispatchDrain = resolve; });
+    }
+    this.dispatchesInFlight += 1;
+    return () => {
+      this.dispatchesInFlight -= 1;
+      if (this.dispatchesInFlight === 0) {
+        const resolve = this.resolveDispatchDrain;
+        this.resolveDispatchDrain = undefined;
+        resolve?.();
+      }
+    };
+  }
+
   private startDispatch(
     owner: ChatOwner,
     message: CanonicalChatMessage,
@@ -470,10 +487,7 @@ export class CanonicalChatOrchestrator {
   ): Promise<void> {
     this.assertOpen(run.chatId);
     this.reserveDispatchSlot(run.id, run.chatId);
-    if (this.dispatchesInFlight === 0) {
-      this.dispatchDrain = new Promise<void>(resolve => { this.resolveDispatchDrain = resolve; });
-    }
-    this.dispatchesInFlight += 1;
+    const finishDispatch = this.trackDispatch();
     const controller = new AbortController();
     const completion = this.dispatch(
       owner, message, run, adapter, controller, resolvedRoot, resumeState, promptOverride, sharedScopeId, nativeScheduled,
@@ -495,12 +509,7 @@ export class CanonicalChatOrchestrator {
             );
           }
         } finally {
-          this.dispatchesInFlight -= 1;
-          if (this.dispatchesInFlight === 0) {
-            const resolve = this.resolveDispatchDrain;
-            this.resolveDispatchDrain = undefined;
-            resolve?.();
-          }
+          finishDispatch();
         }
       });
     this.active.set(run.id, {
@@ -528,8 +537,30 @@ export class CanonicalChatOrchestrator {
     await this.sharedExecution.dispatchNextQueued(owner, chatId, scopeId, createAdapter);
   }
 
+  holdQueuedDispatch(owner: ChatOwner, chatId: string): (() => void) | undefined {
+    if (this.closing) return undefined;
+    const key = `${owner.type}:${owner.ownerId}:${chatId}`;
+    return this.queueDispatchHolds.acquire(key, () => this.resumeQueuedDispatch(owner, chatId, key));
+  }
+
+  private resumeQueuedDispatch(owner: ChatOwner, chatId: string, key: string): void {
+    if (this.closing) return;
+    const pending = this.queueDispatches.get(key);
+    if (pending) {
+      // An in-flight claim may have observed the hold and still be returning from the repository.
+      pending.resume = true;
+      return;
+    }
+    const finishDispatch = this.trackDispatch();
+    void this.dispatchNextQueued(owner, chatId).catch((error: unknown) => {
+      console.error("[chat/orchestrator] Queued Run resumption failed:", error instanceof Error ? error.name : "UnknownError");
+    }).finally(finishDispatch);
+  }
+
   private async dispatchNextQueued(owner: ChatOwner, chatId: string): Promise<void> {
-    if (this.closing || this.atCapacity(undefined, chatId)) return;
+    const key = `${owner.type}:${owner.ownerId}:${chatId}`;
+    const mayClaim = () => !this.closing && !this.queueDispatchHolds.has(key);
+    if (!mayClaim() || this.atCapacity(undefined, chatId)) return;
     try {
       await this.assertPersonalExecutionAllowed(owner, chatId);
     } catch (error: unknown) {
@@ -540,11 +571,11 @@ export class CanonicalChatOrchestrator {
       if (entry.chatId === chatId && entry.owner.type === owner.type
         && entry.owner.ownerId === owner.ownerId) return;
     }
-    const key = `${owner.type}:${owner.ownerId}:${chatId}`;
-    if (this.queueDispatches.has(key) || this.queueDispatches.size >= MAX_ACTIVE_RUNS_GLOBAL) return;
-    this.queueDispatches.add(key);
+    if (!mayClaim() || this.queueDispatches.has(key) || this.queueDispatches.size >= MAX_ACTIVE_RUNS_GLOBAL) return;
+    const dispatch = { resume: false };
+    this.queueDispatches.set(key, dispatch);
     try {
-      for (let offset = 0; offset < 20 && !this.closing && !this.atCapacity(undefined, chatId); offset += 1) {
+      for (let offset = 0; offset < 20 && mayClaim() && !this.atCapacity(undefined, chatId); offset += 1) {
         const runId = id("run_");
         this.reserveDispatchSlot(runId, chatId);
         try {
@@ -562,7 +593,7 @@ export class CanonicalChatOrchestrator {
             runId,
             messageId: id("msg_"),
             claimedAt: timestamp,
-          });
+          }, undefined, mayClaim);
           if (!claimed) return;
           const adapter = this.options.adapters.get(claimed.run.driverKind);
           let resolvedRoot: ResolvedChatExecutionRoot | undefined;
@@ -613,6 +644,7 @@ export class CanonicalChatOrchestrator {
       }
     } finally {
       this.queueDispatches.delete(key);
+      if (dispatch.resume) this.resumeQueuedDispatch(owner, chatId, key);
     }
   }
 
@@ -1284,6 +1316,7 @@ export class CanonicalChatOrchestrator {
 
   async close(): Promise<void> {
     this.closing = true;
+    this.queueDispatchHolds.close();
     this.queuedRecovery.close();
     this.orderedControls.close();
     const active = [...this.active.values()];

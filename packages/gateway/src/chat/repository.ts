@@ -1299,13 +1299,14 @@ export class ChatRepository {
     owner: ChatOwner,
     input: ClaimNextQueuedTurnInput,
     signal?: AbortSignal,
+    mayClaim?: () => boolean,
   ): Promise<ClaimedQueuedTurn | null> {
     if (this.repositoryOptions.contextWrites) {
       owner = validateOwner(owner); input = snapshotContextWriteInput(input);
       return this.contextMutation({ owner, chatId: input.chatId, runIds: [input.runId], discoverQueued: true },
-        scoped => scoped.claimNextQueuedTurn(owner, input), signal);
+        scoped => scoped.claimNextQueuedTurn(owner, input, signal, mayClaim), signal);
     }
-    return this.queue.claimNext(owner, input);
+    return this.queue.claimNext(owner, input, mayClaim);
   }
 
   async listQueuedChatIds(owner: ChatOwner, limit?: number, afterChatId?: string): Promise<string[]> {

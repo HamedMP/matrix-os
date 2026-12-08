@@ -878,6 +878,7 @@ export class ChatQueueRepository {
   async claimNext(
     ownerInput: ChatOwner,
     input: ClaimNextQueuedTurnInput,
+    mayClaim?: () => boolean,
   ): Promise<ClaimedQueuedTurn | null> {
     const owner = CanonicalOwnerScopeSchema.parse(ownerInput);
     const chatId = CanonicalChatIdSchema.parse(input.chatId);
@@ -1111,7 +1112,8 @@ export class ChatQueueRepository {
         .where("queued_turn_id", "=", candidate.id)
         .where("status", "=", "pending")
         .executeTakeFirst();
-      if (pendingSteer) return null;
+      // Recheck with the chat row locked in case a rewind began while this claim waited for the DB.
+      if (pendingSteer || mayClaim?.() === false) return null;
       const row = await trx.updateTable("chat_queued_turns").set({
         status: "claimed",
         updated_at: claimedAt,
