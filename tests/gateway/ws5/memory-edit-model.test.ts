@@ -6,9 +6,11 @@ import { MemoryConflictError } from "../../../packages/gateway/src/memory/errors
 import { createWs5TestApp } from "./ws5-test-app.js";
 
 /**
- * Model-based test of the implementation against specs/2783-chat-and-memory/models/OptimisticEdit.tla:
- * random interleavings of two clients' edits, Keep mine, Use theirs and refreshes, run against the real
- * MemoryRepository, checked against the model's invariants after every step.
+ * Model-based test of the server against specs/2783-chat-and-memory/models/OptimisticEdit.tla: random interleavings
+ * of two clients' edits, Keep mine, Use theirs and refreshes against the real MemoryRepository, checking the server's
+ * revision rules after every step (no lost update, 409 only for a stale base, stored state matches). The clients here
+ * only choose which base revision each write sends; the UI's own conflict behaviour (the owner's text stays visible,
+ * Keep mine after a newer change) is tested through the real view in tests/ui/memory/memory-page.test.tsx.
  */
 let h: Awaited<ReturnType<typeof createWs5TestApp>>;
 let memory: MemoryRepository;
@@ -30,7 +32,7 @@ const step: fc.Arbitrary<Step> = fc.oneof(
   fc.record({ kind: fc.constant("refresh" as const), client }),
 );
 
-// Fault: a stale write wins (lost update), a conflict is swallowed, or a user's text disappears without "Use theirs".
+// Fault: a stale write wins (lost update), a conflict is swallowed, or the stored text differs from the last accepted write.
 it("never loses an edit and never applies a stale one, for any interleaving", async () => {
   let run = 0;
   await fc.assert(fc.asyncProperty(fc.array(step, { minLength: 1, maxLength: 12 }), async (steps) => {
@@ -59,10 +61,7 @@ it("never loses an edit and never applies a stale one, for any interleaving", as
       if (s.kind === "keepMine" && c.conflict !== null) await write(c, c.conflict, server.rev);
       if (s.kind === "useTheirs" && c.conflict !== null) Object.assign(c, { shown: server.content, base: server.rev, conflict: null });
       if (s.kind === "refresh" && c.conflict === null) Object.assign(c, { shown: server.content, base: server.rev });
-      for (const each of clients) {
-        if (each.conflict !== null) expect(each.shown).toBe(each.conflict);   // NoSilentRevert
-        expect(each.base).toBeLessThanOrEqual(server.rev);                  // BaseNeverAhead
-      }
+      for (const each of clients) expect(each.base).toBeLessThanOrEqual(server.rev);   // BaseNeverAhead
       const stored = await memory.get(h.owner(), item.id);
       expect({ content: stored.content, rev: stored.revision }).toEqual(server);
     }
