@@ -122,7 +122,7 @@ describe("POST /api/mobile/actions (spec 2794 §6)", () => {
     expect((await pushToken(200)).mobileAction).toBeDefined();
   });
 
-  it("applies once; a replay of the same token reads already_decided", async () => {
+  it("applies once; a retry reads applied again and the other button reads what won", async () => {
     await setup();
     await registerDevice();
     const token = (await pushToken()).mobileAction!.actionToken;
@@ -130,7 +130,8 @@ describe("POST /api/mobile/actions (spec 2794 §6)", () => {
     expect(first.status).toBe(200);
     expect(MobileActionResultSchema.parse(await first.json())).toEqual({ result: "applied" });
     const again = await act(token, "approve");
-    expect(await again.json()).toEqual({ result: "already_decided", decision: "approve" });
+    expect(await again.json()).toEqual({ result: "applied" });
+    expect(await (await act(token, "deny")).json()).toEqual({ result: "already_decided", decision: "approve" });
     expect(fake.applies).toEqual(["allow_once"]);
   });
 
@@ -150,6 +151,8 @@ describe("POST /api/mobile/actions (spec 2794 §6)", () => {
     const token = (await pushToken()).mobileAction!.actionToken;
     await fake.decideInApp("deny");
     expect(await (await act(token, "approve")).json()).toEqual({ result: "already_decided", decision: "deny" });
+    // Repeating the push action never turns into "Approved".
+    expect(await (await act(token, "approve")).json()).toEqual({ result: "already_decided", decision: "deny" });
     expect(fake.applies).toEqual(["deny"]);
   });
 
@@ -159,8 +162,10 @@ describe("POST /api/mobile/actions (spec 2794 §6)", () => {
     const token = (await pushToken()).mobileAction!.actionToken;
     fake.failOnce();
     expect((await act(token, "approve")).status).toBe(503);
-    expect(await (await act(token, "deny")).json()).toEqual({ result: "already_decided", decision: "approve" });
+    // Approve is claimed but has not applied: Deny is told to try again, not that Approve won.
+    expect((await act(token, "deny")).status).toBe(503);
     expect(await (await act(token, "approve")).json()).toEqual({ result: "applied" });
+    expect(await (await act(token, "deny")).json()).toEqual({ result: "already_decided", decision: "approve" });
     expect(fake.applies).toEqual(["allow_once"]);
   });
 

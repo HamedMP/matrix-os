@@ -8,9 +8,17 @@ import { bootstrapMobileDatabase, type MobileDatabase } from "../../../packages/
 import { createTestPGlite } from "../../helpers/pglite-test-helper.js";
 
 /** The claim/consume rules of specs/2794-mobile/models/MobileActionTokens.tla, as a tiny reference model. */
-interface Model { claimed: "approve" | "deny" | null; consumed: boolean; expired: boolean }
+type Decision = "approve" | "deny";
+type Outcome = { result: "applied" } | { result: "already_decided"; decision?: Decision } | { result: "expired" };
+interface Model { claimed: Decision | null; outcome: Outcome | null; expired: boolean }
 
-type Command = { op: "claim"; decision: "approve" | "deny" } | { op: "consume" } | { op: "expire" };
+type Command = { op: "claim"; decision: Decision } | { op: "consume"; outcome: Outcome } | { op: "expire" };
+
+/** What a consumed token reports to a later request for `decision`. */
+function settledFor(outcome: Outcome, claimed: Decision, decision: Decision): Outcome {
+  if (outcome.result !== "applied") return outcome;
+  return decision === claimed ? outcome : { result: "already_decided", decision: claimed };
+}
 
 describe("action token store follows the TLA+ model (model-based property)", () => {
   let db: Kysely<MobileDatabase>;
@@ -25,30 +33,35 @@ describe("action token store follows the TLA+ model (model-based property)", () 
   it("agrees with the model on every command sequence", async () => {
     const command = fc.oneof(
       fc.constantFrom("approve" as const, "deny" as const).map((decision): Command => ({ op: "claim", decision })),
-      fc.constant<Command>({ op: "consume" }),
+      fc.constantFrom<Outcome>({ result: "applied" }, { result: "already_decided", decision: "approve" }, { result: "already_decided", decision: "deny" }, { result: "already_decided" }, { result: "expired" })
+        .map((outcome): Command => ({ op: "consume", outcome })),
       fc.constant<Command>({ op: "expire" }),
     );
     await fc.assert(fc.asyncProperty(fc.array(command, { maxLength: 12 }), async (commands) => {
       let clock = 1_000_000;
       const store = createActionTokenStore({ db, now: () => clock });
       const { tokenHash } = await store.mint({ ownerId: "u", deviceTokenHash: "e".repeat(64), approval: { approvalId: "a", revision: 1, actionDigest: "d".repeat(64), sessionGeneration: 1 }, allowed: ["approve", "deny"], expiresAt: clock + 1_000 });
-      const model: Model = { claimed: null, consumed: false, expired: false };
+      const model: Model = { claimed: null, outcome: null, expired: false };
       for (const c of commands) {
         if (c.op === "expire") {
           clock += 2_000;
           model.expired = true;
         } else if (c.op === "consume") {
-          const consumed = await store.consume(tokenHash);
-          expect(consumed).toBe(!model.consumed);
-          model.consumed = true;
+          // The route consumes only after its own claim.
+          if (model.claimed === null) continue;
+          const consumed = await store.consume(tokenHash, c.outcome);
+          expect(consumed).toBe(model.outcome === null);
+          model.outcome ??= c.outcome;
         } else {
           const result = await store.claim(tokenHash, c.decision);
-          const canClaim = !model.consumed && !model.expired && (model.claimed === null || model.claimed === c.decision);
+          const canClaim = model.outcome === null && !model.expired && (model.claimed === null || model.claimed === c.decision);
           if (canClaim) {
             expect(result.kind).toBe("claimed");
             model.claimed = c.decision;
-          } else if (model.claimed !== null) {
-            expect(result).toEqual({ kind: "already_decided", decision: model.claimed });
+          } else if (model.outcome !== null && model.claimed !== null) {
+            expect(result).toEqual({ kind: "settled", result: settledFor(model.outcome, model.claimed, c.decision) });
+          } else if (model.claimed !== null && !model.expired) {
+            expect(result).toEqual({ kind: "in_flight" });
           } else {
             expect(result.kind).toBe("expired");
           }
