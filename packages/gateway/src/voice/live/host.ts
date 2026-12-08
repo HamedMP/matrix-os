@@ -51,6 +51,8 @@ export function createVoiceSessionHost(options: {
   let seq = 0;
   let ended = false;
   let paused = false;
+  /** When the owner paused (HR-5): the registry keeps a paused session for the resume window, not the idle one. */
+  let pausedAt: number | null = null;
   let started = false;
   let backpressureNotified = false;
   let media: VoiceMediaAdapterSession | null = null;
@@ -167,6 +169,8 @@ export function createVoiceSessionHost(options: {
     ownerId: options.ownerId,
     startedAt,
     lastActivity: () => lastActivity,
+    /** Null unless paused; a repeated pause keeps the first time. */
+    pausedAt: () => pausedAt,
     isEnded: () => ended,
     end,
     /** HR-3: a server-side caller speaks a line; bounded, never reachable from a client frame. */
@@ -219,8 +223,8 @@ export function createVoiceSessionHost(options: {
         case "playback_ack": return;
         // Confirmations are issued by the approvals bridge (B4, with WS-5); until then there is nothing to answer.
         case "confirmation.answer": log("confirmation answer without a pending card"); return;
-        case "pause": paused = true; media.setCapture("stopped"); send({ type: "state", state: "paused" }); return;
-        case "resume": paused = false; send({ type: "state", state: "listening" }); return;
+        case "pause": paused = true; pausedAt ??= lastActivity; media.setCapture("stopped"); send({ type: "state", state: "paused" }); return;
+        case "resume": paused = false; pausedAt = null; send({ type: "state", state: "listening" }); return;
         default: { const unreachable: never = frame; return unreachable; }
       }
     },
