@@ -171,8 +171,6 @@ import { enableOwnerSharedAi } from "./startup/collaboration.js";
 import type { ScopeRuntimeHost } from "./scope-runtime-host/index.js";
 import { startScopeRuntimeHost } from "./startup/scope-runtime-host.js";
 import { startBots, type BotServices } from "./startup/bots.js";
-import { startRabbits } from "./startup/rabbits.js";
-import { startDiscovery } from "./startup/discovery.js";
 import { createCompanyBotSetup } from "./startup/slack-company.js";
 import { startOwnerSlack } from "./startup/slack-owner.js";
 import { startChatUsageAnalytics } from "./startup/chat-usage.js";
@@ -240,7 +238,6 @@ import { createHermesRoutes } from "./routes/hermes.js";
 import { createSettingsRoutes } from "./routes/settings.js";
 import { startGatewayPlugins } from "./server/plugin-startup.js";
 import { registerSettingsRoutes } from "./server/settings-routes.js";
-import { registerWs9Routes } from "./server/ws9-routes.js";
 import { registerStudioLifecycleRoutes } from "./lifecycle/register.js";
 import { createGatewayHomeMirrorLifecycle } from "./sync/home-mirror-lifecycle.js";
 import { initializeSyncInfrastructure } from "./sync/infrastructure.js";
@@ -288,7 +285,6 @@ import { createHerdrSessionsFromEnv } from "./herdr/register.js";
 import { createTerminalWorkspaceProjectAdmission } from "./shell/workspace-routes.js";
 import type { GatewayConfig, ServerMessage } from "./server/types.js";
 import { registerVoiceWebSocketRoutes } from "./server/voice-ws-routes.js";
-import { createVoiceRuntime } from "./voice/live/runtime.js";
 import {
   createShellRoutes,
   ShellPreferencesStore,
@@ -296,7 +292,6 @@ import {
 } from "./shell/index.js";
 import { startTerminalPasteAssetCleanup } from "./shell/paste-asset-cleanup-runtime.js";
 import { initializeGatewayChannels } from "./startup/channels.js";
-import { createGatewayOfficeDocuments, createGatewayOfficeHome } from "./office/gateway-wiring.js";
 import { createGatewayOfficeDocuments } from "./office/gateway-wiring.js";
 import { startStudioV2 } from "./server/studio-v2-startup.js";
 
@@ -318,8 +313,6 @@ export async function createGateway(config: GatewayConfig) {
     env: process.env,
     getPrincipal: (c) => requireRequestPrincipal(c),
   });
-  // WS-14 live voice: owner-only; a configured owner id must match, local dev has one principal.
-  const voiceRuntime = createVoiceRuntime({ env: process.env, getPrincipal: (c) => requireRequestPrincipal(c), isOwner: (p) => !process.env.MATRIX_USER_ID || p.userId === process.env.MATRIX_USER_ID });
   const runningVersion = getVersion(
     config.runningVersion ? { version: config.runningVersion } : undefined,
   );
@@ -341,8 +334,6 @@ export async function createGateway(config: GatewayConfig) {
   // Assigned once collaboration is known (project fences); a startup failure before
   // then must still be able to run shutdown.
   let terminalAgentServices: TerminalAgentServices | null = null;
-  let agentOrchestration: AgentOrchestrationMount | null = null;
-  let growthRuntime: GatewayGrowth | null = null;
   const herdrSessions = createHerdrSessionsFromEnv(process.env); // Owner's herdr-core (spec 2701); null unless MATRIX_HERDR=on.
   let herdrViewers: ReturnType<typeof registerTerminalSockets> | null = null;
   // Lets `matrix shell …` inside this machine's terminals call the gateway (spec 2692).
@@ -1217,7 +1208,6 @@ export async function createGateway(config: GatewayConfig) {
   app.route("/api/desktop-pairing", await createRuntimeDesktopPairingRoutes({ ownerDatabase: kyselyInstance }));
   app.route("/api/system/private-network", privateNetwork.routes);
   app.route("/api/speech", speechRuntime.routes);
-  app.route("/api/voice", voiceRuntime.routes);
   const isManagedFeatureRestartIdle = () => dispatcher.activeCount === 0 && dispatcher.queueLength === 0
     && (canonicalChatOrchestrator?.activeCount ?? 0) === 0
     && (canonicalChatOrchestrator?.pendingCount ?? 0) === 0;
@@ -1307,7 +1297,7 @@ export async function createGateway(config: GatewayConfig) {
 
   registerVoiceWebSocketRoutes({
     app, upgradeWebSocket, homePath, geminiLiveConnection, readinessService,
-    captureGatewayProductEvent, nativeProviderProfileGuard, voiceRuntime,
+    captureGatewayProductEvent, nativeProviderProfileGuard,
   });
 
   registerGatewayProjectFileRoutes(app, {
@@ -1323,7 +1313,7 @@ export async function createGateway(config: GatewayConfig) {
     app, homePath, dispatcher, logBestEffortFailure, logUnexpectedJsonParseFailure,
   });
 
-  const publicApi = registerPublicApi(app, { env: process.env, version: runningVersion, terminal: terminalWorkspaceRuntime, terminalOwnerIds: terminalRuntimeOwnerIds });
+  const publicApi = registerPublicApi(app, { env: process.env, version: runningVersion, terminal: terminalWorkspaceRuntime, terminalOwnerIds: terminalRuntimeOwnerIds, ownerDb: () => ownerDatabaseServices?.kyselyInstance ?? null });
   const appOs = registerAppOs(app, { homePath, grants: appGrants, terminal: terminalWorkspaceRuntime, terminalOwnerIds: terminalRuntimeOwnerIds, describeSystem: publicApi.describeSystem, operationHandler: publicApi.operationHandler });
   registerBridgeDataRoutes(app, {
     homePath, queryEngine, appRegistry, kvStore, ensureAppProvisioned,
@@ -1788,8 +1778,6 @@ export async function createGateway(config: GatewayConfig) {
   // Persistent collection is opt-in per computer until product review approves a general rollout (spec 651).
   const usageHistoryEnabled = process.env.MATRIX_AI_USAGE_HISTORY === "true";
   const usageHistory = usageHistoryEnabled && kyselyInstance && terminalRuntimeOwnerId ? startUsageHistory({db:kyselyInstance,owner:terminalRuntimeOwnerId,home:homePath}) : undefined;
-  const ws9Routes = registerWs9Routes(app, { homePath, ownerId: process.env.MATRIX_USER_ID, watcher, osViewState: osViewStateRepository, onOsViewChanged: (ownerId, state) => broadcastToOwner(ownerId, { type: "os-view:changed", revision: state.revision, updatedAt: state.updatedAt }) });
-  const lifecycleRoutes = registerStudioLifecycleRoutes(app, { homePath, runtimeOwnerId: terminalRuntimeOwnerId, history: usageHistory, getOwnerId: (c) => getOptionalRequestPrincipal(c)?.userId ?? null, homeMirrorStatus: () => homeMirrorReadiness.getStatus() });
   const lifecycleRoutes = registerStudioLifecycleRoutes(app, { homePath, runtimeOwnerId: terminalRuntimeOwnerId, history: usageHistory, getOwnerId: (c) => getOptionalRequestPrincipal(c)?.userId ?? null, homeMirrorStatus: () => homeMirrorReadiness.getStatus(), ownerDb: kyselyInstance ?? undefined, providerAccounts: async () => (await aiProviderService.getSnapshot()).accounts });
   registerSettingsRoutes({
     app, homePath, settingsRoutes, botServices, runtimeOwnerId: terminalRuntimeOwnerId, usageHistory, usageHistoryEnabled,
@@ -1862,9 +1850,6 @@ export async function createGateway(config: GatewayConfig) {
     async close() {
       nativeClaudeRecovery = undefined;
       nativeClaudeChatRuntime?.beginShutdown();
-      // Voice first: every live session gets ended{server_shutdown} while its dependencies still exist.
-      voiceRuntime.shutdown();
-      await studioV2.close();
       await managedFeatureRestart.close();
       await githubDeveloperSetup.close();
       await studioV2.close();
@@ -1941,8 +1926,6 @@ export async function createGateway(config: GatewayConfig) {
       // Herdr viewers, terminal event subscribers and waiters, then herdr-core, before the runtime client goes.
       herdrViewers?.drain();
       await appOs.close();
-      await agentOrchestration?.close();
-      await growthRuntime?.close();
       await terminalAgentServices?.close();
       await herdrSessions?.close();
       await localTerminalAgentToken?.close();
