@@ -45,25 +45,33 @@ export class BrainGraphService {
     const linksTruncated = links.length > MAX_LINK_ROWS;
     if (linksTruncated) links.length = MAX_LINK_ROWS;
 
-    const byName = new Map<string, string>();
+    // A link resolves to every note with that file name or title, the same rule backlinks use, so two
+    // notes sharing a name both show the link (neither looks orphaned).
+    const byName = new Map<string, string[]>();
+    const addName = (name: string, id: string) => {
+      const ids = byName.get(name);
+      if (!ids) byName.set(name, [id]);
+      else if (!ids.includes(id)) ids.push(id);
+    };
     for (const item of items) {
-      byName.set(noteNameFromPath(item.path!).toLowerCase(), item.id);
-      if (!byName.has(item.title.toLowerCase())) byName.set(item.title.toLowerCase(), item.id);
+      addName(noteNameFromPath(item.path!).toLowerCase(), item.id);
+      addName(item.title.toLowerCase(), item.id);
     }
     const adjacency = new Map<string, Set<string>>();
     const edgeKeys = new Set<string>();
     const allEdges: Array<{ source: string; target: string }> = [];
     for (const link of links) {
-      const target = byName.get(link.to_target);
-      if (!target || target === link.from_item_id) continue;
-      const key = `${link.from_item_id}>${target}`;
-      if (edgeKeys.has(key)) continue;
-      edgeKeys.add(key);
-      allEdges.push({ source: link.from_item_id, target });
-      for (const [a, b] of [[link.from_item_id, target], [target, link.from_item_id]] as const) {
-        let set = adjacency.get(a);
-        if (!set) { set = new Set(); adjacency.set(a, set); }
-        set.add(b);
+      for (const target of byName.get(link.to_target) ?? []) {
+        if (target === link.from_item_id) continue;
+        const key = `${link.from_item_id}>${target}`;
+        if (edgeKeys.has(key)) continue;
+        edgeKeys.add(key);
+        allEdges.push({ source: link.from_item_id, target });
+        for (const [a, b] of [[link.from_item_id, target], [target, link.from_item_id]] as const) {
+          let set = adjacency.get(a);
+          if (!set) { set = new Set(); adjacency.set(a, set); }
+          set.add(b);
+        }
       }
     }
 
