@@ -73,25 +73,23 @@ export function createStoreInstalled(options: {
   return {
     list,
     async uninstall(slug: string): Promise<StoreUninstallResult> {
-      const app = (await list()).find(item => item.slug === slug);
-      // Only apps the Store installed: an owner-built app with the same folder name is never touched here.
-      if (!app) throw new StoreError("not_found");
-      // Only the folder moves. The app's data stays, and so does its install record
-      // (data/store-installs/<slug>.json): it says whose data that is, so no other listing can
-      // install under this slug and open it (assertSlugNotHeldByAnotherListing).
-      // A Made by Matrix app installed before the Store kept records for them gets its record
-      // now, before its folder goes, so its slug is held from here on too.
-      if (app.firstParty) {
-        await withOwnerFileMutation(options.homePath, async () => {
-          if (!await hasInstallRecord(options.homePath, slug)) await writeFirstPartyInstallRecord(options.homePath, slug, { id: app.listingId, version: app.version, worksWith: app.worksWith }, []);
-        });
-      }
-      const moved = await fileDelete(options.homePath, `apps/${slug}`, { withUndo: true });
-      if (!moved.ok || !moved.trashPath || !moved.entryId) {
-        throw new StoreError(moved.status === 404 ? "not_found" : moved.status === 409 ? "conflict" : "unavailable");
-      }
+      const { app, trashPath, entryId } = await withOwnerFileMutation(options.homePath, async () => {
+        // File API writes use the same lock. Check Store ownership before moving the folder.
+        const app = (await list()).find(item => item.slug === slug);
+        if (!app) throw new StoreError("not_found");
+        // Keep the app's data and install record so no other listing can reuse this slug.
+        // For older Made by Matrix installs, write the missing record before the move.
+        if (app.firstParty && !await hasInstallRecord(options.homePath, slug)) {
+          await writeFirstPartyInstallRecord(options.homePath, slug, { id: app.listingId, version: app.version, worksWith: app.worksWith }, []);
+        }
+        const moved = await fileDelete(options.homePath, `apps/${slug}`, { withUndo: true });
+        if (!moved.ok || !moved.trashPath || !moved.entryId) {
+          throw new StoreError(moved.status === 404 ? "not_found" : moved.status === 409 ? "conflict" : "unavailable");
+        }
+        return { app, trashPath: moved.trashPath, entryId: moved.entryId };
+      });
       await options.onUninstalled?.({ slug, listingId: app.listingId });
-      return { slug, undo: { trashPath: moved.trashPath, entryId: moved.entryId, expiresAt: new Date(now() + STORE_UNDO_MS).toISOString() } };
+      return { slug, undo: { trashPath, entryId, expiresAt: new Date(now() + STORE_UNDO_MS).toISOString() } };
     },
     async restore(slug: string, trashPath: string, entryId: string): Promise<void> {
       // Check the entry's destination first: a token for another app must change nothing. The entry

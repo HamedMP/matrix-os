@@ -2,7 +2,7 @@ import { createTestPGlite } from "../../helpers/pglite-test-helper.js";
 import { createAppDb } from "../../../packages/gateway/src/app-db.js";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { cpSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
@@ -15,6 +15,7 @@ import type { StoreInstallJobTiming } from "../../../packages/gateway/src/store/
 import { registerStoreRoutes, type StoreRuntime } from "../../../packages/gateway/src/store/routes.js";
 import { verifySignedArtifact } from "../../../packages/gateway/src/store/artifact-verify.js";
 import { installCommunityApp, ownerDatabaseHasStoreNamespace, replaceWithTrash } from "../../../packages/gateway/src/store/community-installer.js";
+import * as ownerFileMutations from "../../../packages/gateway/src/owner-file-mutations.js";
 import { fileDelete, trashEmpty, trashList } from "../../../packages/gateway/src/trash.js";
 import { registerAppRuntimeRoutes } from "../../../packages/gateway/src/server/app-runtime-routes.js";
 import { isTrustedFirstPartyApp, readAppCapabilityAccess } from "../../../packages/gateway/src/app-capabilities/policy.js";
@@ -464,6 +465,34 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     expect(result.status).toBe(409);
     expect(await result.json()).toEqual({ error: "conflict" });
     expect(await readdir(join(homePath, "apps"))).not.toContain("garden");
+  });
+
+  it("keeps an owner replacement that wins the file lock before Store uninstall", async () => {
+    const app = build(signed(GOOD));
+    expect((await install(app)).state).toBe("installed");
+    const target = join(homePath, "apps/garden");
+    const ownerManifest = JSON.stringify({ name: "Owner Garden", runtime: "static" });
+    const withMutation = ownerFileMutations.withOwnerFileMutation;
+    // Give the queued owner write the first turn before uninstall's first mutation lock.
+    const queuedWrite = vi.spyOn(ownerFileMutations, "withOwnerFileMutation").mockImplementationOnce(async (path, operation) => {
+      await withMutation(homePath, async () => {
+        await rename(target, join(root, "previous-install"));
+        await mkdir(target);
+        await writeFile(join(target, "matrix.json"), ownerManifest);
+        await writeFile(join(target, "index.html"), "owner app");
+      });
+      return withMutation(path, operation);
+    });
+    try {
+      const response = await app.request("/api/store/installed/garden", {
+        method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "uninstall", data: "keep" }),
+      });
+      expect(await readFile(join(target, "index.html"), "utf8")).toBe("owner app");
+      expect(await readFile(join(target, "matrix.json"), "utf8")).toBe(ownerManifest);
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual({ error: "not_found" });
+      expect((await trashList(homePath)).entries).toEqual([]);
+    } finally { queuedWrite.mockRestore(); }
   });
 
   it("an uninstall of the same slug is busy while an update owns it", async () => {
