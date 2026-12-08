@@ -4,6 +4,7 @@ import { createTestPGlite } from "../../../helpers/pglite-test-helper.js";
 import { bootstrapOfficeHomeDatabase, type OfficeHomeDatabase } from "../../../../packages/gateway/src/office/home/database.js";
 import { OfficeHomeRepository } from "../../../../packages/gateway/src/office/home/repository.js";
 import { OfficeHomeError } from "../../../../packages/gateway/src/office/home/errors.js";
+import { OFFICE_HOME_MAX_PINNED } from "../../../../packages/contracts/src/office-home";
 
 const OWNER = "user_owner";
 let db: Kysely<OfficeHomeDatabase>;
@@ -21,6 +22,18 @@ afterEach(async () => { await db.destroy(); });
 
 const touch = (path: string, extra: Partial<Parameters<OfficeHomeRepository["touch"]>[0]> = {}) =>
   repo.touch({ ownerId: OWNER, app: "docs", path, source: "matrix_home", edited: false, at: clock(), ...extra });
+
+/** Imports `docs/<prefix>-000.docx` … in opening order, oldest first. */
+async function seed(count: number, prefix: string): Promise<void> {
+  const entries = Array.from({ length: count }, (_, i) => ({ path: `docs/${prefix}-${String(i).padStart(3, "0")}.docx`, openedAt: new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString() }));
+  for (let i = 0; i < entries.length; i += 100) await repo.import(OWNER, "docs", entries.slice(i, i + 100));
+}
+/** Pins the newest rows in the table directly, so a test at the pin cap does not make hundreds of pin calls. */
+const pinNewest = (count: number) => sql`
+  UPDATE office_home_items SET pinned_at = last_opened_at
+  WHERE id IN (SELECT id FROM office_home_items ORDER BY last_opened_at DESC, id DESC LIMIT ${count})`.execute(db);
+const liveCount = async () => Number((await db.selectFrom("office_home_items").select(sql<string>`count(*)`.as("n")).where("removed_at", "is", null).executeTakeFirstOrThrow()).n);
+const livePaths = async () => (await db.selectFrom("office_home_items").select("path").where("removed_at", "is", null).execute()).map((r) => r.path);
 
 describe("OfficeHomeRepository", () => {
   // Fault: touch inserts a duplicate row per open instead of upserting.
@@ -152,17 +165,101 @@ describe("OfficeHomeRepository", () => {
     expect(seen.sort()).toEqual(entries.map((e) => e.path).sort());
   });
 
-  // Fault: at the cap, eviction deletes a removed row inside its Undo window.
-  it("keeps a removed row restorable at the 500-row cap", async () => {
-    const entries = Array.from({ length: 500 }, (_, i) => ({ path: `docs/c-${String(i).padStart(3, "0")}.docx`, openedAt: new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString() }));
-    for (let i = 0; i < entries.length; i += 100) await repo.import(OWNER, "docs", entries.slice(i, i + 100));
+  // Fault: at the cap, eviction deletes a removed row inside its Undo window, or the Undo leaves the list at 501 live rows.
+  it("keeps a removed row restorable at the 500-row cap, and the restore makes room for itself", async () => {
+    await seed(500, "c");
     const victim = (await repo.page(OWNER, "docs", "recent", { limit: 1 })).records[0]!;
     const revision = await repo.remove(OWNER, "docs", victim.id, victim.revision);
     await touch("docs/new-after-remove.docx");
     const restored = await repo.restore(OWNER, "docs", victim.id, revision);
     expect(restored.id).toBe(victim.id);
-    const live = await db.selectFrom("office_home_items").select(sql<string>`count(*)`.as("n")).where("removed_at", "is", null).executeTakeFirstOrThrow();
-    expect(Number(live.n)).toBeLessThanOrEqual(501);
+    expect(await liveCount()).toBe(500);
+    const paths = await livePaths();
+    expect(paths).toContain(victim.path);
+    expect(paths).toContain("docs/new-after-remove.docx");
+    // The room comes from the oldest unpinned row, never from the restored one.
+    expect(paths).not.toContain("docs/c-000.docx");
+    expect(paths).toContain("docs/c-001.docx");
+  });
+
+  // Fault: pins are unbounded, so 500 pinned rows leave nothing to evict and every new file grows the list (501, 502, ...).
+  it("refuses a pin past the pin cap, so a new file always finds room", async () => {
+    await seed(500, "p");
+    await pinNewest(OFFICE_HOME_MAX_PINNED - 1);
+    const unpinned = (await db.selectFrom("office_home_items").selectAll().where("pinned_at", "is", null).orderBy("last_opened_at", "desc").limit(2).execute());
+    const [last, over] = unpinned as [typeof unpinned[number], typeof unpinned[number]];
+    const filled = await repo.pin(OWNER, "docs", last.id, true, Number(last.revision));
+    expect(await repo.countPinned(OWNER, "docs")).toBe(OFFICE_HOME_MAX_PINNED);
+    await expect(repo.pin(OWNER, "docs", over.id, true, Number(over.revision))).rejects.toMatchObject({ code: "limit" });
+    const untouched = await db.selectFrom("office_home_items").select(["pinned_at", "revision"]).where("id", "=", over.id).executeTakeFirstOrThrow();
+    expect([untouched.pinned_at, Number(untouched.revision)]).toEqual([null, Number(over.revision)]);
+    // A stale or unknown row keeps its own answer at the cap.
+    await expect(repo.pin(OWNER, "docs", over.id, true, Number(over.revision) + 5)).rejects.toMatchObject({ code: "conflict" });
+    await expect(repo.pin(OWNER, "docs", "4f9f0a0e-4a8c-4a39-9d4c-0b1c1d1e1f10", true, 1)).rejects.toMatchObject({ code: "not_found" });
+    // Pinning a row that is already pinned adds no pin, so the cap does not refuse it.
+    const again = await repo.pin(OWNER, "docs", last.id, true, filled.revision);
+    expect(again.pinnedAt).not.toBeNull();
+
+    // The loop of the finding: open a new file at the cap, pin it, repeat. The open finds room; the pin is refused.
+    const opened = await touch("docs/new.docx");
+    expect(await liveCount()).toBe(500);
+    expect(await repo.countPinned(OWNER, "docs")).toBe(OFFICE_HOME_MAX_PINNED);
+    expect(await livePaths()).toContain("docs/new.docx");
+    await expect(repo.pin(OWNER, "docs", opened.id, true, opened.revision)).rejects.toMatchObject({ code: "limit" });
+    // Unpinning frees a pin.
+    const freed = await repo.pin(OWNER, "docs", last.id, false, again.revision);
+    expect(freed.pinnedAt).toBeNull();
+    expect((await repo.pin(OWNER, "docs", opened.id, true, opened.revision)).pinnedAt).not.toBeNull();
+  });
+
+  // Fault: a pin takes the place of a removed pinned row, so its Undo brings back one pin too many.
+  it("keeps the pin of a removed row reserved for its Undo, then frees it", async () => {
+    await seed(450, "u");
+    await pinNewest(OFFICE_HOME_MAX_PINNED);
+    const pinned = (await repo.page(OWNER, "docs", "pinned", { limit: 1 })).records[0]!;
+    const other = await db.selectFrom("office_home_items").selectAll().where("pinned_at", "is", null).limit(1).executeTakeFirstOrThrow();
+    const revision = await repo.remove(OWNER, "docs", pinned.id, pinned.revision);
+    await expect(repo.pin(OWNER, "docs", other.id, true, Number(other.revision))).rejects.toMatchObject({ code: "limit" });
+    expect((await repo.restore(OWNER, "docs", pinned.id, revision)).pinnedAt).toBe(pinned.pinnedAt);
+    expect(await repo.countPinned(OWNER, "docs")).toBe(OFFICE_HOME_MAX_PINNED);
+    // Once the removal is past its retention the pin is free again.
+    await repo.remove(OWNER, "docs", pinned.id, revision + 1);
+    tick += 60;
+    expect((await repo.pin(OWNER, "docs", other.id, true, Number(other.revision))).pinnedAt).not.toBeNull();
+    expect(await repo.countPinned(OWNER, "docs")).toBe(OFFICE_HOME_MAX_PINNED);
+  });
+
+  // Fault: a growth path trusts that something is evictable; with every live row pinned the list grows past 500.
+  it("refuses to grow a list whose 500 live rows are all pinned", async () => {
+    await seed(500, "g");
+    // Rows pinned before the pin cap existed (the state of the finding).
+    await sql`UPDATE office_home_items SET pinned_at = last_opened_at`.execute(db);
+    await expect(touch("docs/one-more.docx")).rejects.toMatchObject({ code: "limit" });
+    await expect(touch("docs/one-more.docx", { intent: "save" })).rejects.toMatchObject({ code: "limit" });
+    // An imported row is unpinned, so it is the one that makes room: nothing is kept of it.
+    await repo.import(OWNER, "docs", [{ path: "docs/imported.docx", openedAt: "2026-12-01T00:00:00.000Z" }]);
+    expect(await liveCount()).toBe(500);
+    expect(await livePaths()).not.toContain("docs/imported.docx");
+    // Reopening a file already on the home adds no row, so it still works.
+    expect((await touch("docs/g-010.docx")).path).toBe("docs/g-010.docx");
+    // A removed row cannot come back once its place is taken by another pinned row.
+    const row = (await repo.page(OWNER, "docs", "recent", { limit: 1 })).records[0]!;
+    const revision = await repo.remove(OWNER, "docs", row.id, row.revision);
+    await touch("docs/fills-the-gap.docx");
+    await sql`UPDATE office_home_items SET pinned_at = last_opened_at WHERE removed_at IS NULL`.execute(db);
+    await expect(repo.restore(OWNER, "docs", row.id, revision)).rejects.toMatchObject({ code: "limit" });
+    expect(await liveCount()).toBe(500);
+    expect((await db.selectFrom("office_home_items").select("removed_at").where("id", "=", row.id).executeTakeFirstOrThrow()).removed_at).not.toBeNull();
+  });
+
+  // Fault: an import at the cap leaves the list over 500 live rows.
+  it("an import at the cap keeps 500 live rows and every pin", async () => {
+    await seed(500, "i");
+    await pinNewest(10);
+    const imported = await repo.import(OWNER, "docs", Array.from({ length: 100 }, (_, i) => ({ path: `docs/late-${i}.docx`, openedAt: new Date(Date.UTC(2026, 5, 1) + i * 1000).toISOString() })));
+    expect(imported).toBe(100);
+    expect(await liveCount()).toBe(500);
+    expect(await repo.countPinned(OWNER, "docs")).toBe(10);
   });
 
   // Fault: removed rows are kept forever.

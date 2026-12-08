@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   OfficeAnchorSchema, OfficeBridgeRequestSchema, OfficeHomeListRequestSchema, OfficeHomeListResponseSchema, OfficeHomeTouchRequestSchema,
   OfficeHomeBridgeError, createOfficeHomeClient, officeHomeErrorBody,
+  OFFICE_HOME_ERROR_CODES, OFFICE_HOME_ERROR_STATUS, OFFICE_HOME_MAX_PINNED, OFFICE_HOME_MAX_ROWS, OfficeHomeErrorBodySchema, officeHomeErrorCodeForStatus,
 } from "../../packages/contracts/src/office-home";
 
 describe("office home contract", () => {
@@ -37,6 +38,14 @@ describe("office home contract", () => {
       expect(parsed.success && parsed.data.input).toMatchObject({ kind: "home.touch", intent });
     }
     expect(OfficeBridgeRequestSchema.safeParse({ app: "docs", input: { kind: "home.touch", path: "docs/a.docx", intent: "reorder" } }).success).toBe(false);
+  });
+
+  // Fault: the pin limit shares a status with another code, so a host that only sees the status reports "changed elsewhere".
+  it("gives every error code its own status, and the pin limit its own code", () => {
+    expect(OFFICE_HOME_ERROR_STATUS.limit).toBe(422);
+    for (const code of OFFICE_HOME_ERROR_CODES) expect(officeHomeErrorCodeForStatus(OFFICE_HOME_ERROR_STATUS[code])).toBe(code);
+    expect(OfficeHomeErrorBodySchema.safeParse(officeHomeErrorBody("limit")).success).toBe(true);
+    expect(OFFICE_HOME_MAX_PINNED).toBeLessThan(OFFICE_HOME_MAX_ROWS);
   });
 
   // Fault: an unknown count rendered as 0 (vacuous success).

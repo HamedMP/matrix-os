@@ -21,8 +21,20 @@ export const OFFICE_HOME_ROUTES = {
   thumbnail: "/thumbnail",
 } as const;
 
-/** Rows kept per (owner, app); the oldest unpinned rows beyond this are evicted on touch. */
+/**
+ * Live rows kept per (owner, app). Every write that can add a live row (an
+ * open or save of a new file, an import, the Undo of a remove) evicts the
+ * oldest unpinned rows beyond this in its own transaction. Removed rows inside
+ * their Undo retention are not counted.
+ */
 export const OFFICE_HOME_MAX_ROWS = 500;
+/**
+ * Pinned rows per (owner, app). A pin past this answers `limit`. Pinned rows
+ * are never evicted, so the cap keeps at least
+ * `OFFICE_HOME_MAX_ROWS - OFFICE_HOME_MAX_PINNED` rows evictable: a new file
+ * always finds room, whatever is pinned.
+ */
+export const OFFICE_HOME_MAX_PINNED = 400;
 export const OFFICE_HOME_PAGE_MAX = 50;
 export const OFFICE_HOME_PAGE_DEFAULT = 24;
 export const OFFICE_HOME_IMPORT_MAX = 100;
@@ -190,15 +202,23 @@ export type OfficeHomeChangedEvent = z.infer<typeof OfficeHomeChangedEventSchema
 
 // ------------------------------------------------------------------ errors
 
-export const OFFICE_HOME_ERROR_CODES = ["invalid_request", "forbidden", "not_found", "conflict", "too_large", "unavailable", "internal"] as const;
+/**
+ * `conflict` means the row changed elsewhere and a retry on the fresh revision
+ * can work. `limit` means the home is at a cap (a pin past
+ * {@link OFFICE_HOME_MAX_PINNED}); a retry cannot work until the owner frees
+ * room. Each code has its own status, so a host that only sees the status
+ * still names the right code.
+ */
+export const OFFICE_HOME_ERROR_CODES = ["invalid_request", "forbidden", "not_found", "conflict", "limit", "too_large", "unavailable", "internal"] as const;
 export const OfficeHomeErrorCodeSchema = z.enum(OFFICE_HOME_ERROR_CODES);
 export type OfficeHomeErrorCode = z.infer<typeof OfficeHomeErrorCodeSchema>;
 
-export const OFFICE_HOME_ERROR_STATUS: Record<OfficeHomeErrorCode, 400 | 403 | 404 | 409 | 413 | 503 | 500> = {
+export const OFFICE_HOME_ERROR_STATUS: Record<OfficeHomeErrorCode, 400 | 403 | 404 | 409 | 413 | 422 | 503 | 500> = {
   invalid_request: 400,
   forbidden: 403,
   not_found: 404,
   conflict: 409,
+  limit: 422,
   too_large: 413,
   unavailable: 503,
   internal: 500,
@@ -209,6 +229,7 @@ export const OFFICE_HOME_ERROR_MESSAGES: Record<OfficeHomeErrorCode, string> = {
   forbidden: "Not allowed",
   not_found: "Not found",
   conflict: "Changed elsewhere",
+  limit: "The limit is reached",
   too_large: "The request is too large",
   unavailable: "Office home is unavailable",
   internal: "Something went wrong",

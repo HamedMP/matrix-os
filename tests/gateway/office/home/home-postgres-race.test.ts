@@ -8,6 +8,7 @@ import { Kysely, PostgresDialect, sql } from "kysely";
 import pg from "pg";
 import { bootstrapOfficeHomeDatabase, type OfficeHomeDatabase } from "../../../../packages/gateway/src/office/home/database.js";
 import { OfficeHomeRepository } from "../../../../packages/gateway/src/office/home/repository.js";
+import { OFFICE_HOME_MAX_PINNED } from "../../../../packages/contracts/src/office-home";
 
 const url = process.env.MATRIX_TEST_POSTGRES_URL;
 const OWNER = "race_owner";
@@ -77,6 +78,42 @@ describe.runIf(Boolean(url))("office home on real Postgres", () => {
       .touch({ ownerId: OWNER, app: "docs", path: `docs/race-${i}.docx`, source: "matrix_home", edited: false })));
     const live = await a.selectFrom("office_home_items").select(sql<string>`count(*)`.as("n")).where("removed_at", "is", null).executeTakeFirstOrThrow();
     expect(Number(live.n)).toBe(500);
+  });
+
+  // Fault: two pins near the pin cap both see room, so the pinned rows end over the cap.
+  it("never exceeds the pin cap under concurrent pins", async () => {
+    await bootstrapOfficeHomeDatabase(a);
+    const entries = Array.from({ length: OFFICE_HOME_MAX_PINNED + 20 }, (_, i) => ({ path: `docs/pin-${String(i).padStart(3, "0")}.docx`, openedAt: new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString() }));
+    for (let i = 0; i < entries.length; i += 100) await new OfficeHomeRepository(a).import(OWNER, "docs", entries.slice(i, i + 100));
+    await sql`
+      UPDATE office_home_items SET pinned_at = last_opened_at
+      WHERE id IN (SELECT id FROM office_home_items ORDER BY last_opened_at DESC, id DESC LIMIT ${OFFICE_HOME_MAX_PINNED - 2})`.execute(a);
+    const unpinned = await a.selectFrom("office_home_items").select(["id", "revision"]).where("pinned_at", "is", null).limit(8).execute();
+    const results = await Promise.allSettled(unpinned.map((row, i) => new OfficeHomeRepository(i % 2 ? a : b).pin(OWNER, "docs", row.id, true, Number(row.revision))));
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(2);
+    expect(results.filter((result) => result.status === "rejected").map((result) => (result as PromiseRejectedResult).reason.code)).toEqual(Array.from({ length: 6 }, () => "limit"));
+    expect(await new OfficeHomeRepository(a).countPinned(OWNER, "docs")).toBe(OFFICE_HOME_MAX_PINNED);
+  });
+
+  // Fault: an Undo at the cap is not serialized with the opens, so the restores and touches together leave more than 500 live rows.
+  it("never exceeds 500 live rows when restores and touches race at the cap", async () => {
+    await bootstrapOfficeHomeDatabase(a);
+    const entries = Array.from({ length: 500 }, (_, i) => ({ path: `docs/undo-${String(i).padStart(3, "0")}.docx`, openedAt: new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString() }));
+    for (let i = 0; i < entries.length; i += 100) await new OfficeHomeRepository(a).import(OWNER, "docs", entries.slice(i, i + 100));
+    const newest = (await new OfficeHomeRepository(a).page(OWNER, "docs", "recent", { limit: 4 })).records;
+    const removed = await Promise.all(newest.map(async (row) => ({ id: row.id, revision: await new OfficeHomeRepository(a).remove(OWNER, "docs", row.id, row.revision) })));
+    const results = await Promise.allSettled([
+      ...removed.map((row, i) => new OfficeHomeRepository(i % 2 ? a : b).restore(OWNER, "docs", row.id, row.revision)),
+      ...Array.from({ length: 6 }, (_, i) => new OfficeHomeRepository(i % 2 ? b : a)
+        .touch({ ownerId: OWNER, app: "docs", path: `docs/undo-race-${i}.docx`, source: "matrix_home", edited: false })),
+    ]);
+    expect(results.filter((result) => result.status === "rejected")).toHaveLength(0);
+    const rows = await a.selectFrom("office_home_items").select(["id", "path", "removed_at"]).execute();
+    const live = rows.filter((row) => row.removed_at === null);
+    expect(live).toHaveLength(500);
+    // Every restored row and every opened file is on the home; the room came from the oldest rows.
+    for (const row of removed) expect(live.map((entry) => entry.id)).toContain(row.id);
+    for (let i = 0; i < 6; i++) expect(live.map((entry) => entry.path)).toContain(`docs/undo-race-${i}.docx`);
   });
 
   // Fault: concurrent touches of a new path create two rows or lose a revision bump.

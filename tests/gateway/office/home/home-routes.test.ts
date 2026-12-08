@@ -3,9 +3,9 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono, type Context } from "hono";
-import { Kysely } from "kysely";
+import { Kysely, sql } from "kysely";
 import {
-  OFFICE_HOME_BASE_PATH, OFFICE_HOME_BRIDGE_PATH, OfficeHomeListResponseSchema, OFFICE_HOME_ERROR_MESSAGES,
+  OFFICE_HOME_BASE_PATH, OFFICE_HOME_BRIDGE_PATH, OFFICE_HOME_MAX_PINNED, OfficeHomeListResponseSchema, OFFICE_HOME_ERROR_MESSAGES,
 } from "../../../../packages/contracts/src/office-home";
 import { createTestPGlite } from "../../../helpers/pglite-test-helper.js";
 import { bootstrapOfficeHomeDatabase, type OfficeHomeDatabase } from "../../../../packages/gateway/src/office/home/database.js";
@@ -137,6 +137,20 @@ describe("/api/office/home", () => {
   // Fault: Shared/Org/Trash claim an empty success before their sources exist.
   it("answers unavailable for views whose source does not exist yet", async () => {
     expect((await post(`${OFFICE_HOME_BASE_PATH}/list`, { app: "docs", view: "shared" })).status).toBe(503);
+  });
+
+  // Fault: a pin past the pin cap is reported as "changed elsewhere" (409) or as a server fault, so the home offers a retry that can never work.
+  it("maps a pin past the pin cap to 422 limit with a generic body", async () => {
+    const repository = new OfficeHomeRepository(db);
+    const entries = Array.from({ length: OFFICE_HOME_MAX_PINNED + 1 }, (_, i) => ({ path: `docs/pin-${i}.docx`, openedAt: new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString() }));
+    for (let i = 0; i < entries.length; i += 100) await repository.import(OWNER, "docs", entries.slice(i, i + 100));
+    await sql`UPDATE office_home_items SET pinned_at = last_opened_at WHERE path <> 'docs/pin-0.docx'`.execute(db);
+    const row = await db.selectFrom("office_home_items").select(["id", "revision"]).where("path", "=", "docs/pin-0.docx").executeTakeFirstOrThrow();
+    const refused = await post(`${OFFICE_HOME_BASE_PATH}/pin`, { app: "docs", id: row.id, pinned: true, baseRevision: Number(row.revision) });
+    expect(refused.status).toBe(422);
+    expect(await refused.json()).toEqual({ error: { code: "limit", message: OFFICE_HOME_ERROR_MESSAGES.limit } });
+    const viaBridge = await bridge({ app: "docs", input: { kind: "home.pin", id: row.id, pinned: true, baseRevision: Number(row.revision) } });
+    expect(viaBridge.status).toBe(422);
   });
 
   // Fault: a stale pin is accepted over the REST route.
