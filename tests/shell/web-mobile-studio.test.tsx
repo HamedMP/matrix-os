@@ -232,3 +232,18 @@ describe("Web Mobile Rabbits, Brain and Store (C5, D4)", () => {
     expect(screen.queryByText("New this week")).toBeNull();
   });
 });
+
+describe("Web Mobile overlay slot (WS-14 rabbit parity)", () => {
+  afterEach(() => cleanup());
+  it("mounts every registered overlay with Chat and the tab-bar clearance", async () => {
+    const { WebMobileOverlays, WEB_MOBILE_OVERLAYS } = await import("../../shell/src/components/mobile/studio/web-mobile-overlays");
+    expect(new Set(WEB_MOBILE_OVERLAYS.map((overlay) => overlay.id)).size).toBe(WEB_MOBILE_OVERLAYS.length);
+    const openChat = vi.fn();
+    const Probe = ({ openChat: open, tabBarHeightPx }: { openChat: () => void; tabBarHeightPx: number }) => (
+      <button type="button" onClick={open}>{`rabbit above ${tabBarHeightPx}`}</button>
+    );
+    render(<WebMobileOverlays openChat={openChat} overlays={[{ id: "ws14-matrix-agent", Component: Probe }]} />);
+    fireEvent.click(screen.getByText("rabbit above 49"));
+    expect(openChat).toHaveBeenCalledTimes(1);
+  });
+});

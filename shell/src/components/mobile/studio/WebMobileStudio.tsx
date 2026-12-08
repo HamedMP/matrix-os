@@ -12,6 +12,7 @@ import { InboxTab } from "./InboxTab";
 import { BrainTab, RabbitsTab, StoreScreen } from "./ReachTabs";
 import { StudioTab } from "./StudioTab";
 import { useWebDecide, useWebMobileData } from "./use-web-mobile-data";
+import { WebMobileOverlays } from "./web-mobile-overlays";
 import { WebPushPrePrompt } from "../web-push/WebPushPrePrompt";
 import { WebPushSettingsRow } from "../web-push/WebPushSettingsRow";
 
@@ -73,6 +74,7 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background text-foreground" data-testid="web-mobile-studio">
+      <WebMobileOverlays openChat={onClassic} />
       {tab === "studio" ? <StudioTab data={data} onOpen={open} /> : null}
       {tab === "studio" ? (
         <WebPushPrePrompt agentStarted={allSessions(data.states).some((session) => Boolean(session.agent))} needsYouNow={needsYouCount(data.inbox) > 0} />

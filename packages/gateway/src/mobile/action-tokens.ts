@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { sql, type Kysely } from "kysely";
 
-import type { MobileActionDecision, MobileCapability } from "@matrix-os/contracts/mobile";
+import type { MobileActionDecision, MobileActionResult, MobileCapability } from "@matrix-os/contracts/mobile";
 
 import type { MobileDatabase } from "./schema.js";
 import { sha256Hex } from "./device-proof.js";
@@ -39,7 +39,10 @@ export interface ActionTokenRow {
 
 export type ClaimResult =
   | { kind: "claimed"; row: ActionTokenRow }
-  | { kind: "already_decided"; decision: MobileActionDecision }
+  /** The token was used: what its decision actually did, as seen by this request. */
+  | { kind: "settled"; result: MobileActionResult }
+  /** The other decision holds the claim and has not applied yet: try again. */
+  | { kind: "in_flight" }
   | { kind: "expired" }
   | { kind: "not_found" }
   | { kind: "not_allowed" };
@@ -51,6 +54,18 @@ export interface DeviceRecord {
 }
 
 type Row = MobileDatabase["mobile_action_tokens"];
+
+/**
+ * What a used token reports. "applied" belongs to the decision that claimed it;
+ * the other decision reads that it was already decided that way.
+ */
+function settledResult(row: Row, decision: MobileActionDecision): MobileActionResult {
+  const claimed = row.claimed_decision as MobileActionDecision | null;
+  if (row.outcome === "applied" && claimed) return decision === claimed ? { result: "applied" } : { result: "already_decided", decision: claimed };
+  if (row.outcome === "expired") return { result: "expired" };
+  const won = row.outcome_decision as MobileActionDecision | null;
+  return won ? { result: "already_decided", decision: won } : { result: "already_decided" };
+}
 
 function toRow(row: Row): ActionTokenRow {
   return {
@@ -88,49 +103,66 @@ export function createActionTokenStore(options: ActionTokenStoreOptions) {
   const { db } = options;
   const now = options.now ?? Date.now;
   const random = options.random ?? randomBytes;
+  // Mints run one at a time in this process (pushes fan out with Promise.all);
+  // the advisory lock below covers other processes on the same database.
+  let mintQueue: Promise<unknown> = Promise.resolve();
+
+  async function mintNow(input: MintInput): Promise<{ token: string; tokenHash: string; expiresAt: number } | null> {
+    const token = random(32).toString("base64url");
+    const tokenHash = sha256Hex(token);
+    const at = new Date(now());
+    const minted = await db.transaction().execute(async (trx) => {
+      // One mint per owner at a time, so concurrent pushes cannot both pass the cap.
+      await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`matrix-mobile-mint:${input.ownerId}`}, 0))`.execute(trx);
+      // Make room: expired tokens go first, then the oldest unclaimed ones.
+      const outstanding = await trx.selectFrom("mobile_action_tokens")
+        .select((eb) => eb.fn.countAll<string>().as("n"))
+        .where("owner_id", "=", input.ownerId)
+        .where("consumed_at", "is", null)
+        .executeTakeFirstOrThrow();
+      let excess = Number(outstanding.n) - MAX_OUTSTANDING_ACTION_TOKENS + 1;
+      if (excess > 0) {
+        const expired = await trx.deleteFrom("mobile_action_tokens")
+          .where("owner_id", "=", input.ownerId).where("consumed_at", "is", null).where("expires_at", "<=", at)
+          .returning("token_hash")
+          .execute();
+        excess -= expired.length;
+      }
+      if (excess > 0) {
+        const oldest = await trx.selectFrom("mobile_action_tokens").select("token_hash")
+          .where("owner_id", "=", input.ownerId).where("consumed_at", "is", null).where("claimed_decision", "is", null)
+          .orderBy("created_at", "asc").orderBy("token_hash", "asc").limit(excess).execute();
+        if (oldest.length > 0) {
+          await trx.deleteFrom("mobile_action_tokens").where("token_hash", "in", oldest.map((row) => row.token_hash)).execute();
+        }
+        excess -= oldest.length;
+      }
+      if (excess > 0) return false;
+      await trx.insertInto("mobile_action_tokens").values({
+        token_hash: tokenHash,
+        owner_id: input.ownerId,
+        device_token_hash: input.deviceTokenHash,
+        approval_id: input.approval.approvalId,
+        approval_revision: input.approval.revision,
+        action_digest: input.approval.actionDigest,
+        session_generation: input.approval.sessionGeneration,
+        allowed: [...input.allowed],
+        expires_at: new Date(input.expiresAt),
+        created_at: at,
+      }).execute();
+      return true;
+    });
+    return minted ? { token, tokenHash, expiresAt: input.expiresAt } : null;
+  }
 
   return {
-    async mint(input: MintInput): Promise<{ token: string; tokenHash: string; expiresAt: number }> {
-      const token = random(32).toString("base64url");
-      const tokenHash = sha256Hex(token);
-      const at = new Date(now());
-      await db.transaction().execute(async (trx) => {
-        // Make room: expired tokens go first, then the oldest unclaimed ones.
-        const outstanding = await trx.selectFrom("mobile_action_tokens")
-          .select((eb) => eb.fn.countAll<string>().as("n"))
-          .where("owner_id", "=", input.ownerId)
-          .where("consumed_at", "is", null)
-          .executeTakeFirstOrThrow();
-        let excess = Number(outstanding.n) - MAX_OUTSTANDING_ACTION_TOKENS + 1;
-        if (excess > 0) {
-          const expired = await trx.deleteFrom("mobile_action_tokens")
-            .where("owner_id", "=", input.ownerId).where("consumed_at", "is", null).where("expires_at", "<=", at)
-            .returning("token_hash")
-            .execute();
-          excess -= expired.length;
-        }
-        if (excess > 0) {
-          const oldest = await trx.selectFrom("mobile_action_tokens").select("token_hash")
-            .where("owner_id", "=", input.ownerId).where("consumed_at", "is", null).where("claimed_decision", "is", null)
-            .orderBy("created_at", "asc").orderBy("token_hash", "asc").limit(excess).execute();
-          if (oldest.length > 0) {
-            await trx.deleteFrom("mobile_action_tokens").where("token_hash", "in", oldest.map((row) => row.token_hash)).execute();
-          }
-        }
-        await trx.insertInto("mobile_action_tokens").values({
-          token_hash: tokenHash,
-          owner_id: input.ownerId,
-          device_token_hash: input.deviceTokenHash,
-          approval_id: input.approval.approvalId,
-          approval_revision: input.approval.revision,
-          action_digest: input.approval.actionDigest,
-          session_generation: input.approval.sessionGeneration,
-          allowed: [...input.allowed],
-          expires_at: new Date(input.expiresAt),
-          created_at: at,
-        }).execute();
+    /** Returns null when the owner has no room: every outstanding token is claimed and live. */
+    mint(input: MintInput): Promise<{ token: string; tokenHash: string; expiresAt: number } | null> {
+      const run = mintQueue.then(() => mintNow(input));
+      mintQueue = run.catch((error: unknown) => {
+        console.warn("[mobile] action token mint failed", error instanceof Error ? error.name : typeof error);
       });
-      return { token, tokenHash, expiresAt: input.expiresAt };
+      return run;
     },
 
     async lookup(tokenHash: string): Promise<ActionTokenRow | null> {
@@ -153,16 +185,21 @@ export function createActionTokenStore(options: ActionTokenStoreOptions) {
       if (claimed) return { kind: "claimed", row: toRow(claimed) };
       const row = await db.selectFrom("mobile_action_tokens").selectAll().where("token_hash", "=", tokenHash).executeTakeFirst();
       if (!row) return { kind: "not_found" };
+      if (row.consumed_at !== null) return { kind: "settled", result: settledResult(row, decision) };
       const current = toRow(row);
-      if (current.claimedDecision) return { kind: "already_decided", decision: current.claimedDecision };
       if (!current.allowed.includes(decision)) return { kind: "not_allowed" };
+      if (current.claimedDecision && current.expiresAt > at.getTime()) return { kind: "in_flight" };
       return { kind: "expired" };
     },
 
-    /** Step 3: marks the token used; later requests read already_decided. */
-    async consume(tokenHash: string): Promise<boolean> {
+    /** Step 3: marks the token used with what the decision actually did; later requests read it. */
+    async consume(tokenHash: string, outcome: MobileActionResult): Promise<boolean> {
       const updated = await db.updateTable("mobile_action_tokens")
-        .set({ consumed_at: new Date(now()) })
+        .set({
+          consumed_at: new Date(now()),
+          outcome: outcome.result,
+          outcome_decision: outcome.result === "already_decided" ? outcome.decision ?? null : null,
+        })
         .where("token_hash", "=", tokenHash)
         .where("consumed_at", "is", null)
         .returning("token_hash")

@@ -43,28 +43,39 @@ describe("mobile action tokens (spec 2794 §6)", () => {
     expect(tokenHash).toBe(sha256Hex(token));
   });
 
-  it("is single use: claim, consume, then already_decided", async () => {
+  it("is single use: claim, consume, then every request reads the stored outcome", async () => {
     const { tokenHash } = await mint();
     await expect(store().claim(tokenHash, "approve")).resolves.toMatchObject({ kind: "claimed" });
-    await expect(store().consume(tokenHash)).resolves.toBe(true);
-    await expect(store().claim(tokenHash, "approve")).resolves.toEqual({ kind: "already_decided", decision: "approve" });
-    await expect(store().consume(tokenHash)).resolves.toBe(false);
+    await expect(store().consume(tokenHash, { result: "applied" })).resolves.toBe(true);
+    await expect(store().claim(tokenHash, "approve")).resolves.toEqual({ kind: "settled", result: { result: "applied" } });
+    await expect(store().claim(tokenHash, "deny")).resolves.toEqual({ kind: "settled", result: { result: "already_decided", decision: "approve" } });
+    await expect(store().consume(tokenHash, { result: "applied" })).resolves.toBe(false);
+  });
+
+  it("a claim that lost to another surface keeps reporting what actually won", async () => {
+    const { tokenHash } = await mint();
+    await store().claim(tokenHash, "approve");
+    await store().consume(tokenHash, { result: "already_decided", decision: "deny" });
+    await expect(store().claim(tokenHash, "approve")).resolves.toEqual({ kind: "settled", result: { result: "already_decided", decision: "deny" } });
+    await expect(store().claim(tokenHash, "deny")).resolves.toEqual({ kind: "settled", result: { result: "already_decided", decision: "deny" } });
   });
 
   it("lets only one of Approve and Deny win on one token", async () => {
     const { tokenHash } = await mint();
     const [a, b] = await Promise.all([store().claim(tokenHash, "approve"), store().claim(tokenHash, "deny")]);
     const kinds = [a.kind, b.kind].sort();
-    expect(kinds).toEqual(["already_decided", "claimed"]);
+    expect(kinds).toEqual(["claimed", "in_flight"]);
     const winner = a.kind === "claimed" ? "approve" : "deny";
     const loser = a.kind === "claimed" ? b : a;
-    expect(loser).toEqual({ kind: "already_decided", decision: winner });
+    expect(winner).toMatch(/approve|deny/);
+    expect(loser).toEqual({ kind: "in_flight" });
   });
 
   it("after a crash between claim and consume, only the same decision can retry", async () => {
     const { tokenHash } = await mint();
     await store().claim(tokenHash, "deny");
-    await expect(store().claim(tokenHash, "approve")).resolves.toEqual({ kind: "already_decided", decision: "deny" });
+    // Nothing applied yet: the other decision is told to try again, never that one won.
+    await expect(store().claim(tokenHash, "approve")).resolves.toEqual({ kind: "in_flight" });
     await expect(store().claim(tokenHash, "deny")).resolves.toMatchObject({ kind: "claimed" });
   });
 
@@ -97,10 +108,31 @@ describe("mobile action tokens (spec 2794 §6)", () => {
     await expect(store().lookup(claimedEarly)).resolves.not.toBeNull();
   });
 
+  it("refuses a new token when every outstanding one is claimed, and serializes concurrent mints", async () => {
+    const hashes: string[] = [];
+    for (let i = 0; i < MAX_OUTSTANDING_ACTION_TOKENS; i += 1) {
+      clock += 1;
+      const minted = await mint();
+      hashes.push(minted!.tokenHash);
+    }
+    for (const hash of hashes) await store().claim(hash, "approve");
+    await expect(mint()).resolves.toBeNull();
+    await db.deleteFrom("mobile_action_tokens").execute();
+    for (let i = 0; i < MAX_OUTSTANDING_ACTION_TOKENS - 1; i += 1) {
+      clock += 1;
+      await mint();
+    }
+    // The gateway keeps one store (services.ts); its mints never interleave.
+    const shared = store();
+    await Promise.all(Array.from({ length: 6 }, () => shared.mint({ ownerId: "user_1", deviceTokenHash: DEVICE, approval, allowed: ["approve", "deny"], expiresAt: clock + 60_000 })));
+    const count = await db.selectFrom("mobile_action_tokens").select((eb) => eb.fn.countAll<string>().as("n")).where("consumed_at", "is", null).executeTakeFirstOrThrow();
+    expect(Number(count.n)).toBeLessThanOrEqual(MAX_OUTSTANDING_ACTION_TOKENS);
+  });
+
   it("sweeps rows 24 h after use or expiry", async () => {
     const used = await mint();
-    await store().claim(used.tokenHash, "approve");
-    await store().consume(used.tokenHash);
+    await store().claim(used!.tokenHash, "approve");
+    await store().consume(used!.tokenHash, { result: "applied" });
     const live = await mint(["approve"], clock + 48 * 3_600_000);
     clock += 25 * 3_600_000;
     await expect(store().sweep()).resolves.toBe(1);

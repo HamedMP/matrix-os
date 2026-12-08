@@ -95,4 +95,20 @@ describe("deciding an approval (MB-I4, APR-8)", () => {
     await act(async () => { await result.current.undo({ ...item, id: "u2" }); });
     expect(result.current.viewOf({ ...item, id: "u2" })).toMatchObject({ phase: "applied", undo: "gone" });
   });
+
+  it("keeps Undo after the refresh drops the approval from the item (Greptile #4133)", async () => {
+    mockResult = async () => ({ outcome: "applied", decisionId: "dec_3", revision: 10 });
+    mockRevokeOutcome = "revoked";
+    mockRevoke.mockClear();
+    const { result } = renderHook(() => useDecide());
+    await act(async () => { await result.current.decide({ ...item, id: "u3" }, "allow_once"); });
+    // After the refresh the item no longer carries `approval`, or is gone from the list.
+    const refreshed: MergedInboxItem = { ...item, id: "u3", approval: undefined, state: "resolved" as MergedInboxItem["state"] };
+    expect(result.current.decidedItem("a:primary", "u3")).toMatchObject({ id: "u3", approval: { approvalId: "apr_1" } });
+    let outcome = "";
+    await act(async () => { outcome = await result.current.undo(refreshed); });
+    expect(outcome).toBe("revoked");
+    expect(mockRevoke).toHaveBeenCalledWith("apr_1", expect.objectContaining({ decisionId: "dec_3", revision: 10 }));
+    expect(result.current.decidedItem("a:primary", "u3")).toBeUndefined();
+  });
 });
