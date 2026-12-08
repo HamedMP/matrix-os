@@ -35,6 +35,8 @@ export interface BrowserAppProps {
    * `reload` counts this tab's Reload clicks: a new value asks the page to reload in place.
    */
   renderPage?: (tab: BrowserTab, computer: BrowserComputer | undefined, active: boolean, reload: number) => ReactNode;
+  /** Electron: the state of a computer's route, so a routed tab can say it lost its route. */
+  routeState?: (computer: BrowserComputer) => "connected" | "reconnecting" | "lost" | undefined;
   persistence?: BrowserAppPersistence;
   /** An address another surface asked to open (chat or help links); each new id opens one tab. */
   navigationRequest?: { id: number; url: string } | null;
@@ -159,6 +161,25 @@ const iconButton = "rounded p-1 hover:bg-[var(--bg-hover,rgba(0,0,0,.06))] disab
  * Desktop: a tab strip mixing computers with via chips, a URL bar and the
  * new-tab page. On the web every tab is streamed (PE-1).
  */
+/** A routed tab whose route dropped: it never falls back to another network on its own; the user chooses. */
+function RouteLostBar({ computer, state, thisMac, onRetry, onOpenOn }: {
+  computer: BrowserComputer;
+  state: "reconnecting" | "lost";
+  thisMac: BrowserComputer | undefined;
+  onRetry: () => void;
+  onOpenOn: (mac: BrowserComputer) => void;
+}) {
+  return (
+    <div role="alert" className="flex shrink-0 items-center gap-2 border-b px-3 py-1.5 text-[12px]" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))", background: "var(--bg-hover, rgba(0,0,0,.04))" }}>
+      <span className="min-w-0 flex-1 truncate">
+        {state === "lost" ? `The route to ${computer.name} was lost.` : `Reconnecting to ${computer.name}…`}
+      </span>
+      {state === "lost" ? <button type="button" className="rounded border px-2 py-0.5" onClick={onRetry}>Retry</button> : null}
+      {thisMac ? <button type="button" className="rounded border px-2 py-0.5" onClick={() => onOpenOn(thisMac)}>Open via This Mac</button> : null}
+    </div>
+  );
+}
+
 function modeFor(computer: BrowserComputer, platform: BrowserAppProps["platform"]): BrowserTabMode {
   if (platform === "web") return "streamed";
   return computer.kind === "this_mac" ? "this_mac" : "routed";
@@ -190,7 +211,7 @@ function AddressBar({ tab, onNavigate }: { tab: BrowserTab; onNavigate: (url: st
   );
 }
 
-export function BrowserApp({ computers, platform, renderStreamed, renderPage, persistence, filesFor, routedTools, onTabClosed, navigationRequest, onNavigationHandled, initialUrl, active = true }: BrowserAppProps) {
+export function BrowserApp({ computers, platform, renderStreamed, renderPage, routeState, persistence, filesFor, routedTools, onTabClosed, navigationRequest, onNavigationHandled, initialUrl, active = true }: BrowserAppProps) {
   const [state, dispatch] = useReducer(reduceBrowserTabs, undefined, () => persistence ? parseBrowserTabs(persistence.load()) : EMPTY_BROWSER_TABS);
   /** Reload clicks per tab id (bounded by the tab cap; closed tabs' entries are harmless and few). */
   const [reloads, setReloads] = useState<Record<string, number>>({});
@@ -321,6 +342,16 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, pe
         <div className="shrink-0 border-b px-3 py-2" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
           <OpenOnPicker computers={computers} platform={platform} selectedId={tab.computerId} onPick={(next, mode) => { setPickerOpen(null); dispatch({ kind: "move", tabId: tab.tabId, computerId: next.id, mode }); }} />
         </div>
+      ) : null}
+      {/* In the layout flow, not over the page: Electron's native page view would cover an overlay. */}
+      {tab?.mode === "routed" && computer && routeState && routeState(computer) !== undefined && routeState(computer) !== "connected" ? (
+        <RouteLostBar
+          computer={computer}
+          state={routeState(computer)!}
+          thisMac={computers.find((candidate) => candidate.kind === "this_mac" && candidate.status !== "offline")}
+          onRetry={() => setReloads((current) => ({ ...current, [tab.tabId]: (current[tab.tabId] ?? 0) + 1 }))}
+          onOpenOn={(mac) => dispatch({ kind: "move", tabId: tab.tabId, computerId: mac.id, mode: "this_mac" })}
+        />
       ) : null}
       <div className="relative min-h-0 flex-1">
         {tab === null ? (
