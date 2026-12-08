@@ -1,4 +1,4 @@
-import { createMatrixClient, MatrixClientError, type ClientErrorCode, type ClientTransport, type MatrixClient } from "@matrix-os/client";
+import { createMatrixClient, MatrixClientError, MAX_STREAM_MS, type ClientErrorCode, type ClientTransport, type MatrixClient } from "@matrix-os/client";
 import { AppError } from "../../../shared/app-error";
 import type { ApiClient } from "./api";
 import { useEffect, useSyncExternalStore } from "react";
@@ -36,6 +36,22 @@ export function apiClientTransport(api: ApiClient): ClientTransport {
 const jsonResponse = (body: unknown, status: number) =>
   new Response(JSON.stringify(body ?? null), { status, headers: { "content-type": "application/json" } });
 
+/** How long a stream may take to answer with headers; its body then lives up to the SDK's MAX_STREAM_MS. */
+export const ELECTRON_STREAM_HEADER_TIMEOUT_MS = 15_000;
+
+/** An event stream through the ApiClient: the caller's signal closes it (re-review P1), with separate header and body deadlines. */
+async function openSdkStream(api: ApiClient, path: string, callerSignal: AbortSignal | null | undefined): Promise<Response> {
+  const headerDeadline = new AbortController();
+  const timer = setTimeout(() => headerDeadline.abort(), ELECTRON_STREAM_HEADER_TIMEOUT_MS);
+  const signal = callerSignal ? AbortSignal.any([callerSignal, headerDeadline.signal]) : headerDeadline.signal;
+  try {
+    return await api.openStream(path, { accept: "text/event-stream", signal, timeoutMs: MAX_STREAM_MS });
+  } finally {
+    // Headers arrived (or failed): the deadline must not cut the body short.
+    clearTimeout(timer);
+  }
+}
+
 /**
  * A `fetch` for `@matrix-os/client` that goes through Electron's signed-in ApiClient
  * (Codex P1): event streams via openStream, JSON via get/post/delete. The renderer's own
@@ -49,7 +65,7 @@ export function electronFetch(api: ApiClient): typeof fetch {
     const method = (init?.method ?? "GET").toUpperCase();
     try {
       if (method === "GET" && headers.get("accept")?.includes("text/event-stream")) {
-        return await api.openStream(path, { accept: "text/event-stream" });
+        return await openSdkStream(api, path, init?.signal);
       }
       const body = typeof init?.body === "string" && init.body.length > 0 ? JSON.parse(init.body) as unknown : undefined;
       if (method === "GET") return jsonResponse(await api.get<unknown>(path), 200);

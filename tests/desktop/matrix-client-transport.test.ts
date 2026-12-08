@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { AppError } from "../../desktop/src/shared/app-error";
-import { electronFetch, matrixClientFor } from "../../desktop/src/renderer/src/lib/matrix-client";
+import { MAX_STREAM_MS } from "@matrix-os/client";
+import { ELECTRON_STREAM_HEADER_TIMEOUT_MS, electronFetch, matrixClientFor } from "../../desktop/src/renderer/src/lib/matrix-client";
 import type { ApiClient } from "../../desktop/src/renderer/src/lib/api";
 
 function fakeApi(over: Partial<ApiClient> = {}): ApiClient {
@@ -29,6 +30,39 @@ describe("Electron @matrix-os/client transports (Codex P1)", () => {
     const response = await electronFetch(api)("/api/v1/stream/themes.events?after=e1.2", { headers: { accept: "text/event-stream" } });
     expect(openStream).toHaveBeenCalledWith("/api/v1/stream/themes.events?after=e1.2", expect.objectContaining({ accept: "text/event-stream" }));
     expect(response.headers.get("content-type")).toBe("text/event-stream");
+  });
+
+  // Codex re-review P1: closing Appearance aborted the SDK subscription, but the signal never reached
+  // the ApiClient, so the connection stayed open and the 10 s JSON deadline cut the stream short.
+  it("forwards the caller's cancellation to the stream and gives it a stream lifetime", async () => {
+    let seen: { signal?: AbortSignal; timeoutMs?: number } = {};
+    const openStream = vi.fn(async (_path: string, options: { signal?: AbortSignal; timeoutMs?: number }) => {
+      seen = options;
+      return new Response("", { headers: { "content-type": "text/event-stream" } });
+    });
+    const api = fakeApi({ openStream: openStream as never });
+    const caller = new AbortController();
+    await electronFetch(api)("/api/v1/stream/themes.events", { headers: { accept: "text/event-stream" }, signal: caller.signal });
+    expect(seen.timeoutMs).toBe(MAX_STREAM_MS);
+    expect(seen.signal?.aborted).toBe(false);
+    caller.abort();
+    expect(seen.signal?.aborted).toBe(true);
+  });
+
+  it("gives up on a stream whose headers never arrive", async () => {
+    vi.useFakeTimers();
+    try {
+      const openStream = vi.fn((_path: string, options: { signal?: AbortSignal }) => new Promise<Response>((_resolve, reject) => {
+        options.signal?.addEventListener("abort", () => reject(new AppError("timeout")));
+      }));
+      const api = fakeApi({ openStream: openStream as never });
+      const pending = electronFetch(api)("/api/v1/stream/themes.events", { headers: { accept: "text/event-stream" } });
+      const outcome = expect(pending).rejects.toThrow(TypeError);
+      await vi.advanceTimersByTimeAsync(ELECTRON_STREAM_HEADER_TIMEOUT_MS);
+      await outcome;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("maps JSON requests and their errors to responses", async () => {
