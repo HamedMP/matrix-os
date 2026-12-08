@@ -7,8 +7,19 @@ const TerminalRefSchema = z.strictObject({
   tabId: z.string().regex(/^tt_[0-9a-f]{32}$/),
 });
 
+/** The core built-ins every renderer handles; other workstreams add their own (`__brain__`, `__discover__`). */
 export const STUDIO_BUILTIN_PATHS = ["__terminal__", "__file-browser__", "__chat__", "__preview-window__"] as const;
-export type StudioBuiltinPath = (typeof STUDIO_BUILTIN_PATHS)[number];
+export const STUDIO_BUILTIN_PATH_PATTERN = /^__[a-z0-9-]+__$/;
+/** Retired surfaces are refused everywhere (`__workspace__`, AGENTS.md "Workspace Canvas is retired"). */
+export const STUDIO_RETIRED_BUILTIN_PATHS = ["__workspace__"] as const;
+
+export function isStudioBuiltinPath(value: unknown): value is StudioBuiltinPath {
+  return typeof value === "string" && value.length <= 64 && STUDIO_BUILTIN_PATH_PATTERN.test(value)
+    && !(STUDIO_RETIRED_BUILTIN_PATHS as readonly string[]).includes(value);
+}
+
+export const StudioBuiltinPathSchema = z.string().max(64).refine(isStudioBuiltinPath, "Invalid built-in path");
+export type StudioBuiltinPath = string;
 
 const SafeId = z.string().min(1).max(128).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/);
 const AppPath = z.string().min(1).max(256).refine((p) => !p.includes("..") && !p.startsWith("/") && !p.startsWith("__"), "Invalid app path");
@@ -19,7 +30,7 @@ export const StudioTabRefSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("app"), computerId: StudioComputerIdSchema, path: AppPath }),
   z.strictObject({ kind: z.literal("computer"), computerId: StudioComputerIdSchema }),
   z.strictObject({ kind: z.literal("project"), computerId: StudioComputerIdSchema, projectId: SafeId }),
-  z.strictObject({ kind: z.literal("builtin"), computerId: StudioComputerIdSchema, path: z.enum(STUDIO_BUILTIN_PATHS), instance: SafeId.optional() }),
+  z.strictObject({ kind: z.literal("builtin"), computerId: StudioComputerIdSchema, path: StudioBuiltinPathSchema, instance: SafeId.optional() }),
 ]);
 export type StudioTabRef = z.infer<typeof StudioTabRefSchema>;
 export type StudioTabKind = StudioTabRef["kind"];
