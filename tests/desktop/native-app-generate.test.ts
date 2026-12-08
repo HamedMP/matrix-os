@@ -74,7 +74,7 @@ it("has the exact kernel text accepted, and refuses a task whose text is too lon
   await bridge.generate(sender, longest);
   await expect(bridge.generate(sender, `${longest}x`)).rejects.toThrow();
   expect(submit).toHaveBeenCalledTimes(2);
-  expect(generate).toHaveBeenLastCalledWith("owner/brain", longest);
+  expect(generate).toHaveBeenLastCalledWith("owner/brain", longest, expect.any(Function));
 });
 it("rejects child-frame IPC and normalizes dispatcher failures", async () => {
   const { bridge, generate } = fixture();
@@ -138,7 +138,7 @@ it("waits for a deferred task dispatch so a reopened main window can still recei
   const bridge = new NativeAppBridge({ authGeneration: () => 0, generate, appOs: accepting, aiRequest: vi.fn(), request: vi.fn(), gatewayRequest: vi.fn(), gatewayOrigin: () => "https://gateway.test" });
   bridge.register(1, "owner/brain", "brain");
   const handlers = new Map<string, (event: unknown, context: unknown) => Promise<unknown>>();
-  bridge.registerIpc({ handle: (channel: string, handler: never) => handlers.set(channel, handler) } as unknown as IpcMain);
+  bridge.registerIpc({ handle: (channel: string, handler: never) => handlers.set(channel, handler), on: vi.fn() } as unknown as IpcMain);
   const frame = {};
   const event = { senderFrame: frame, sender: { id: 1, mainFrame: frame, getURL: () => sender.url, isDestroyed: () => false } };
   let settled = false;
