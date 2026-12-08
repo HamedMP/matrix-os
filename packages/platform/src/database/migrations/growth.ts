@@ -84,6 +84,13 @@ export async function migrateGrowth(db: PlatformMigrationExecutor): Promise<void
   // claimed (and the owner is admitted) or released. Only the sha256 of the
   // claim token is stored; it is rotated each time an invite email is sent.
   await sql`
+    INSERT INTO growth_waitlist_rejoin_positions (clerk_user_id, region_id, seq)
+    SELECT clerk_user_id, region_id, MAX(seq) FROM growth_waitlist_entries
+    WHERE status = 'expired' GROUP BY clerk_user_id, region_id
+    ON CONFLICT (clerk_user_id, region_id) DO UPDATE
+    SET seq = GREATEST(growth_waitlist_rejoin_positions.seq, excluded.seq)
+  `.execute(db);
+  await sql`
     CREATE TABLE IF NOT EXISTS growth_waitlist_holds (
       id UUID PRIMARY KEY,
       entry_id UUID NOT NULL REFERENCES growth_waitlist_entries(id) ON DELETE CASCADE,

@@ -35,9 +35,9 @@ export async function ensureFreeRegion(db: PlatformDB, input: { id: string; labe
     .execute();
 }
 
-export async function getFreeRegion(db: PlatformDB, regionId: string): Promise<FreeRegion | null> {
-  const row = await db.executor.selectFrom('growth_free_regions').selectAll()
-    .where('region_id', '=', regionId).executeTakeFirst();
+export async function getFreeRegion(db: PlatformDB, regionId: string, lockForShare = false): Promise<FreeRegion | null> {
+  const query = db.executor.selectFrom('growth_free_regions').selectAll().where('region_id', '=', regionId);
+  const row = await (lockForShare ? query.forShare() : query).executeTakeFirst();
   return row ? toRegion(row) : null;
 }
 

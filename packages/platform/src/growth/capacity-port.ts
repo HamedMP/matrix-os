@@ -68,9 +68,9 @@ export async function countActiveHolds(
 
 export async function readRegionOccupancy(
   db: PlatformDB,
-  input: { regionId: string; at: Date; maxProvisionAttempts?: number; excludeOwner?: string },
+  input: { regionId: string; at: Date; maxProvisionAttempts?: number; excludeOwner?: string; lockRegion?: boolean },
 ): Promise<RegionOccupancy | null> {
-  const region = await getFreeRegion(db, input.regionId);
+  const region = await getFreeRegion(db, input.regionId, input.lockRegion);
   if (!region) return null;
   const [admitted, holds] = await Promise.all([
     countFreeOwners(db, input.at, input.maxProvisionAttempts),
