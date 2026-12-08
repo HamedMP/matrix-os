@@ -15,10 +15,12 @@ import { DESKTOP_Z_INDEX } from "../../design/layering";
 import type { ApiClient } from "../../lib/api";
 import { createCanonicalChatClient } from "../../lib/canonical-chat-client";
 import { useConnection } from "../../stores/connection";
+import { useStudioShell } from "../../stores/studio/studio-shell";
 import { useUi } from "../../stores/ui";
 import { createLegacyGlobalProviderCatalog } from "../chat/canonical-composer-adapter";
 import { useChatProviderCatalog } from "../chat/chat-provider-catalog";
 import { useIntegrations } from "../integrations/integrations-store";
+import { useDesktopStudioGate } from "../studio/use-desktop-studio-flags";
 import { closeDesktopSupport } from "../support/DesktopSupportWidget";
 import { showOnboardingTab as showTab } from "./onboarding-widget-navigation";
 import { createDesktopOnboardingChatPort, createDesktopOnboardingRepoSource } from "./onboarding-widget-runner";
@@ -35,9 +37,11 @@ export default function OnboardingWidgetHost() {
   const api = useConnection((state) => state.api);
   const handle = useConnection((state) => state.handle);
   const runtimeSlot = useConnection((state) => state.runtimeSlot);
+  const studioAvailable = useDesktopStudioGate((state) => state.shell === true);
+  const studioActive = useStudioShell((state) => state.hydrated && state.active);
   const signedIn = status === "signed-in" && !!api && !!handle;
   useGettingStartedAutoOpenSuppression(signedIn);
-  if (!signedIn) return null;
+  if (!signedIn || (studioAvailable && studioActive)) return null;
   const prefsKey = onboardingPrefsKey(handle, runtimeSlot);
   return <OnboardingWidgetLoader key={prefsKey} api={api} prefsKey={prefsKey} />;
 }
