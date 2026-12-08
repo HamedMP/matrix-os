@@ -22,6 +22,8 @@
 @import "@fontsource/jetbrains-mono/500.css";
 @import "./tokens.css";
 @import "@matrix-os/ui/onboarding-widget.css";
+@import "@matrix-os/ui/matrix-agent.css";
+@import "@matrix-os/ui/voice-settings.css";
 @import "@matrix-os/ui/get-started.css";
 @import "./brand-fonts.css";
 @import "@matrix-os/ui/chat-agents.css";

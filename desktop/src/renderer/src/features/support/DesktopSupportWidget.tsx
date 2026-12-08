@@ -11,6 +11,7 @@ import {
   DesktopAnalyticsDetailSchema,
   type DesktopAnalyticsDetail,
 } from "../../lib/desktop-analytics";
+import { isVoiceDesktopEvent, voiceAnalyticsProperties } from "../../../../shared/desktop-analytics";
 import type { ApiClient } from "../../lib/api";
 import { invoke, onEvent } from "../../lib/operator";
 import { useEffect } from "react";
@@ -118,6 +119,7 @@ function captureActive(
         ? { app_kind: detail.appKind }
         : {}),
       ...(detail.name === "desktop_launcher_toggled" ? { open: detail.open } : {}),
+      ...(isVoiceDesktopEvent(detail) ? voiceAnalyticsProperties(detail) : {}),
       ...(detail.name === "desktop_support_send_failed"
         ? { failure_kind: detail.failureKind }
         : {}),
