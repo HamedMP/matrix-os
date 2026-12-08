@@ -1877,6 +1877,7 @@ export async function createGateway(config: GatewayConfig) {
       await studioV2.close();
       await managedFeatureRestart.close();
       await githubDeveloperSetup.close();
+      await studioV2.close();
       privateNetwork.close();
       await jevInboxRuntime?.close();
       chatDriveContext.close();
