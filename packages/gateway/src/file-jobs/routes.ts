@@ -10,6 +10,10 @@ import {
 } from "@matrix-os/contracts";
 import { compressFiles, extractArchive, FileJobError } from "./archive.js";
 import { batchRename } from "./batch-rename.js";
+import type { ProjectWriteAdmit } from "../files/versions-routes.js";
+
+const parentOf = (path: string) => path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+const joinRel = (folder: string, name: string) => folder ? `${folder}/${name}` : name;
 
 const MESSAGES: Record<FileJobError["code"], { status: 400 | 404 | 409 | 413 | 422 | 429 | 503; error: string }> = {
   invalid_path: { status: 400, error: "Invalid path" },
@@ -30,13 +34,21 @@ export function registerFileJobRoutes(app: Hono, deps: {
   homePath: string;
   enabled: () => boolean | Promise<boolean>;
   ownerOf: (c: Context) => string;
+  /** The project write fence the write routes use: jobs inside a shared or recovering project are refused the same way. */
+  admitWrite?: ProjectWriteAdmit;
   /** Product analytics: `ws9_file_job {kind, outcome}` (enums only, no paths). */
   onJob?: (kind: "compress" | "extract" | "batch_rename", outcome: "ok" | FileJobError["code"]) => void;
 }): void {
   const running = new Map<string, number>();
   const limit = bodyLimit({ maxSize: FILES_JSON_MUTATION_BODY_LIMIT, onError: (c) => c.json({ error: "Request body too large" }, 413) });
 
-  async function job<T>(c: Context, kind: "compress" | "extract" | "batch_rename", schema: z.ZodType<T>, run: (body: T) => Promise<Record<string, unknown>>): Promise<Response> {
+  async function job<T>(
+    c: Context,
+    kind: "compress" | "extract" | "batch_rename",
+    schema: z.ZodType<T>,
+    writes: (body: T) => string[],
+    run: (body: T) => Promise<Record<string, unknown>>,
+  ): Promise<Response> {
     if (!(await deps.enabled())) return c.json({ error: "unavailable" }, 503);
     let ownerId: string;
     try {
@@ -58,9 +70,13 @@ export function registerFileJobRoutes(app: Hono, deps: {
     if (count >= FILE_JOBS_PER_OWNER) return c.json({ error: MESSAGES.busy.error }, 429);
     running.set(ownerId, count + 1);
     try {
-      const result = await run(body.data);
-      deps.onJob?.(kind, "ok");
-      return c.json({ ok: true, ...result });
+      const work = async () => {
+        const result = await run(body.data);
+        deps.onJob?.(kind, "ok");
+        return c.json({ ok: true, ...result });
+      };
+      // The fence is held through the whole job, like the write routes hold it through a write.
+      return deps.admitWrite ? await deps.admitWrite(c, writes(body.data), work) : await work();
     } catch (error: unknown) {
       deps.onJob?.(kind, error instanceof FileJobError ? error.code : "unavailable");
       if (error instanceof FileJobError) {
@@ -76,7 +92,7 @@ export function registerFileJobRoutes(app: Hono, deps: {
     }
   }
 
-  app.post("/api/files/jobs/compress", limit, (c) => job(c, "compress", FilesCompressRequestSchema, async (body) => ({ path: await compressFiles(deps.homePath, body.paths) })));
-  app.post("/api/files/jobs/extract", limit, (c) => job(c, "extract", FilesExtractRequestSchema, async (body) => ({ path: await extractArchive(deps.homePath, body.path) })));
-  app.post("/api/files/jobs/batch-rename", limit, (c) => job(c, "batch_rename", FilesBatchRenameRequestSchema, async (body) => ({ renamed: await batchRename(deps.homePath, body.folder, body.renames) })));
+  app.post("/api/files/jobs/compress", limit, (c) => job(c, "compress", FilesCompressRequestSchema, (body) => body.paths.map(parentOf), async (body) => ({ path: await compressFiles(deps.homePath, body.paths) })));
+  app.post("/api/files/jobs/extract", limit, (c) => job(c, "extract", FilesExtractRequestSchema, (body) => [parentOf(body.path)], async (body) => ({ path: await extractArchive(deps.homePath, body.path) })));
+  app.post("/api/files/jobs/batch-rename", limit, (c) => job(c, "batch_rename", FilesBatchRenameRequestSchema, (body) => body.renames.flatMap(({ from, to }) => [joinRel(body.folder, from), joinRel(body.folder, to)]), async (body) => ({ renamed: await batchRename(deps.homePath, body.folder, body.renames) })));
 }
