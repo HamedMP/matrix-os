@@ -30,6 +30,8 @@ export function createEnvDiscoveryFeatureGate(env: Readonly<Record<string, strin
   const own = (flag: DiscoveryFlag) => {
     const entries = (env.MATRIX_FLAGS ?? "").split(",").map((entry) => entry.trim()).filter(Boolean);
     if (entries.includes(`-${flag}`)) return false;
+    // Kill switches (`*_kill`) turn on only by explicit name, never through `all` (program D19).
+    if (flag.endsWith("_kill")) return entries.includes(flag);
     return entries.includes("all") || entries.includes("*") || entries.includes(flag);
   };
   return {

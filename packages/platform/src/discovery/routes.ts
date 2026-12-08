@@ -16,7 +16,8 @@ const Email = z.string().trim().toLowerCase().max(254).pipe(z.email());
 /** swarm-stub: platform twin of WS-2 featureGate. `discover_public_links` and its parents, from MATRIX_FLAGS. */
 export function publicLinksEnabled(env: Readonly<Record<string, string | undefined>>): boolean {
   const entries = (env.MATRIX_FLAGS ?? '').split(',').map((e) => e.trim()).filter(Boolean);
-  const on = (flag: string) => !entries.includes(`-${flag}`) && (entries.includes('all') || entries.includes('*') || entries.includes(flag));
+  // Kill switches (`*_kill`) turn on only by explicit name, never through `all` (program D19).
+  const on = (flag: string) => !entries.includes(`-${flag}`) && (flag.endsWith('_kill') ? entries.includes(flag) : entries.includes('all') || entries.includes('*') || entries.includes(flag));
   return on('studio_v2') && on('studio_v2_discover') && on('discover_public_links');
 }
 
