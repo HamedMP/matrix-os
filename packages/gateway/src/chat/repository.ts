@@ -82,7 +82,7 @@ import {
   toOutbox,
   toRun,
   toTurn,
-  nextRunActivityWriteSeq, notRewoundChatMessage, visibleChatMessagePredicate, visibleChatMessageRef, visibleRunActivityPredicate, visibleRunPredicate,
+  nextRunActivityWriteSeq, notRewoundChatMessage, visibleChatMessagePredicate, visibleChatMessageRef, visibleRunActivityPredicate, visibleRunEventColumns, visibleRunPredicate,
   withChatFollowUpSuggestion,
   type ChatExport,
   type ChatLegacyImportRecord,
@@ -1768,7 +1768,7 @@ export class ChatRepository {
       this.kysely.selectFrom("chat_messages").selectAll().where("chat_id", "=", chatId).where(visibleChatMessagePredicate()).orderBy("seq").execute(),
       this.kysely.selectFrom("chat_turns").selectAll().where("chat_id", "=", chatId).where(visibleChatMessageRef("chat_turns.input_message_id")).orderBy("created_at").execute(),
       this.kysely.selectFrom("chat_runs").selectAll().where("chat_id", "=", chatId).where(visibleRunPredicate()).orderBy("created_at").execute(),
-      this.kysely.selectFrom("chat_run_events").selectAll().where("chat_id", "=", chatId).where(visibleRunActivityPredicate())
+      this.kysely.selectFrom("chat_run_events").select(visibleRunEventColumns()).where("chat_id", "=", chatId).where(visibleRunActivityPredicate())
         .orderBy("occurred_at").orderBy("run_id").orderBy("run_seq").orderBy("id").execute(),
       this.kysely.selectFrom("chat_attachments").selectAll().where("chat_id", "=", chatId).where(visibleChatMessageRef("chat_attachments.message_id")).orderBy("created_at").execute(),
     ]);

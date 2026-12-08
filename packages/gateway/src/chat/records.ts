@@ -152,12 +152,44 @@ export function notRewoundAttempt(runAlias = "chat_runs"): RawBuilder<boolean> {
       AND ${ref("attempt")} > attempt_cut.hidden_after_attempt AND ${ref("attempt")} <= attempt_cut.hidden_through_attempt)`;
 }
 
-/** Activity a retained Run recorded after the reply an applied rewind cut to. Undo brings it back. */
-export function notAfterRewindCut(eventAlias = "chat_run_events"): RawBuilder<boolean> {
+/** The activity row's current state was written at or before every applied cut that retains its Run. */
+function currentStateBeforeRewindCut(eventAlias: string): RawBuilder<boolean> {
   const ref = (column: string) => sql.ref(`${eventAlias}.${column}`);
   return sql<boolean>`NOT EXISTS (SELECT 1 FROM chat_rewinds AS activity_cut
     WHERE activity_cut.chat_id = ${ref("chat_id")} AND activity_cut.status = 'applied'
       AND activity_cut.retained_run_id = ${ref("run_id")} AND ${runEventWritePosition(eventAlias)} > activity_cut.retained_run_seq)`;
+}
+
+/** The newest kept state of an activity at or before the tightest applied cut retaining its Run. */
+function keptStateAtRewindCut(eventAlias: string, column: "event" | "write_seq"): RawBuilder<unknown> {
+  const ref = (name: string) => sql.ref(`${eventAlias}.${name}`);
+  return sql`(SELECT ${sql.ref(`cut_version.${column}`)} FROM chat_run_event_versions AS cut_version
+    WHERE cut_version.event_id = ${ref("id")} AND cut_version.write_seq <= (SELECT min(activity_cut.retained_run_seq)
+      FROM chat_rewinds AS activity_cut WHERE activity_cut.chat_id = ${ref("chat_id")} AND activity_cut.status = 'applied'
+        AND activity_cut.retained_run_id = ${ref("run_id")})
+    ORDER BY cut_version.write_seq DESC LIMIT 1)`;
+}
+
+/**
+ * Activity a retained Run recorded after the reply an applied rewind cut to. An activity rewritten after the cut stays
+ * when it existed at the cut (`runEventAtRewindCut` shows that state). Undo brings the rest back.
+ */
+export function notAfterRewindCut(eventAlias = "chat_run_events"): RawBuilder<boolean> {
+  return sql<boolean>`(${currentStateBeforeRewindCut(eventAlias)} OR ${keptStateAtRewindCut(eventAlias, "write_seq")} IS NOT NULL)`;
+}
+
+/** The activity payload a reader shows: its state at an applied cut that retains its Run, else its current state. */
+export function runEventAtRewindCut(eventAlias = "chat_run_events"): RawBuilder<Selectable<ChatRunEventsTable>["event"]> {
+  return sql<Selectable<ChatRunEventsTable>["event"]>`CASE WHEN ${currentStateBeforeRewindCut(eventAlias)} THEN ${sql.ref(`${eventAlias}.event`)}
+    ELSE ${keptStateAtRewindCut(eventAlias, "event")} END`;
+}
+
+/** `chat_run_events` columns for a reader that applies rewind cuts; `event` is the state at the cut. */
+export function visibleRunEventColumns(eventAlias = "chat_run_events") {
+  const column = <C extends "id" | "chat_id" | "run_id" | "run_seq" | "write_seq" | "occurred_at">(name: C) =>
+    sql.ref<Selectable<ChatRunEventsTable>[C]>(`${eventAlias}.${name}`).as(name);
+  return [column("id"), column("chat_id"), column("run_id"), column("run_seq"), column("write_seq"), column("occurred_at"),
+    runEventAtRewindCut(eventAlias).as("event")] as const;
 }
 
 /**
