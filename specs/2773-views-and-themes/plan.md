@@ -201,11 +201,11 @@
 ### B4 · refactor(views): Win11 view and retiring the `style` union (wave 2)
 - **Files:**
   - `packages/ui/src/views/win11/**` (taskbar, caption buttons, `Win11LockScreen`);
-  - delete `shell/src/components/settings/DesignPicker.tsx`, the shell XP/Win11 originals (`os-session/**` included) and `Theme.style` winxp/win11;
+  - keep `shell/src/components/settings/DesignPicker.tsx`, the shell XP/Win11 originals (`os-session/**` included) and `Theme.style` winxp/win11 as the flag-off path; they are deleted in C6, only after `studio_v2` and `studio_v2_api` default on (flag rollback must still restore the old skin and picker);
   - map `designs` (`manifest-schema.ts:57`) to view ids in `apps.ts:235` and `app-gallery/owner-index.ts:69`;
   - Appearance Skins row and Layout · Default view (V11).
 - **Failing tests first:**
-  - `tests/views/design-migration.test.ts`: `theme.json` with `style: "winxp"` opens XP Classic once, then the view choice persists and `style` is no longer written;
+  - `tests/views/design-migration.test.ts`: `theme.json` with `style: "winxp"` opens XP Classic once, then the view choice persists and `style` is no longer written; with `studio_v2` or `studio_v2_api` off, an existing XP or Win11 choice still renders the old skin and `DesignPicker` works;
   - an app with `designs: ["win11"]` stays visible under the Win11 view;
   - `tests/ui/win11-view.test.tsx`: the real view on an SDK fake transport validated by the contract schemas renders chats and terminals by id.
 - **Acceptance:** 3g.13 Skins row and Default view switch XP Classic and Win11 on Web and Electron.
@@ -214,7 +214,7 @@
 
 ### B5 · feat(views): sandboxed views installed from Git with permission grants (wave 2)
 - **Files:**
-  - `packages/gateway/src/views/{install-preview,install-commit,git-fetch,install-sweeper,watchdog}.ts`;
+  - `packages/gateway/src/views/{install-preview,install-commit,git-fetch,isolated-build,install-sweeper,watchdog}.ts`;
   - `contributes` in `manifest-schema.ts`;
   - view host wiring on top of the ENG-635 Web/Electron app hosts;
   - `packages/ui/src/views-plugins/{InstallViewDialog,ViewPermissions}.tsx`;
@@ -222,6 +222,7 @@
   - `cli views install|enable|disable|uninstall`.
 - **Failing tests first:**
   - `tests/views/git-fetch.test.ts`: a non-allowlisted host is refused; a 301 to another host is refused (`http.followRedirects=false`); hooks are disabled; > 50 MB is aborted; 60 s timeout; a `local` source outside `~/apps` or via a symlink is refused;
+  - `tests/views/isolated-build.test.ts`: a hostile build script that reads `~/.ssh`, `~/matrixos` and `/opt/matrix/env/host.env`, writes into the owner home and prints its environment gets permission errors and an empty environment, leaves owner files unchanged, and is killed at the time limit;
   - `tests/views/install.test.ts`: the preview TTL; commit with toggled-off scopes grants only what was left on; the SHA is pinned; a grant-store failure after the rename leaves no installed view; the sweeper skips symlinks and its timer is cleared on shutdown;
   - `tests/views/kill-switch.test.ts`: `MATRIX_THIRD_PARTY_VIEWS=off` refuses install and launch of sandboxed views; built-ins and first-party views keep working;
   - `tests/views/watchdog.test.ts`: 2 missed heartbeats unload the view and fall back to Studio; 3 crashes in 10 minutes → `crashed`;
@@ -256,7 +257,7 @@ Each layer adds `cli` and `mcp` bindings for operations that the owning workstre
 | C3 · feat(cli): apps, files across computers, routed browser | `matrix apps …` (A.1-A.3), `matrix files ls\|cp\|mv` (36.4-36.5), `matrix browser open --via\|ls` (39.4 3152:111587) | WS-8 apps/store, WS-9 `files.transfer`, `browser.tabs.open` | 3 |
 | C4 · feat(cli): rabbits, triggers, factory, policy and secrets | `matrix rabbits …`, `triggers ls\|add\|test`, `factory ls\|dispatch\|merge`, `policy show`, `secrets ls\|rotate` | WS-6, WS-11, policy owner (open question 4) | 3 |
 | C5 · feat(cli): team, fleet, discover and voice | `matrix team ls\|assign`, `fleet provision`, `discover`, `voice` | WS-11, WS-12, WS-14. Rows whose operations are not merged stay `missing` with owner and reason, never stubs. | 3 |
-| C6 · feat(mcp): org-audience tokens and contract cleanup | `createScopedMcpEndpoint` and org tokens with `constraints` (1-90 days) for WS-7's `/mcp/org/:orgSlug` (B3 3160:128802); remove legacy MCP aliases and `mcp/schemas.ts`; remove the `style` read path (B4 contract step); delete `route-inventory.ts` and its test once 2783 no longer writes to it | WS-7 brain tools and route | 3 |
+| C6 · feat(mcp): org-audience tokens and contract cleanup | `createScopedMcpEndpoint` and org tokens with `constraints` (1-90 days) for WS-7's `/mcp/org/:orgSlug` (B3 3160:128802); remove legacy MCP aliases and `mcp/schemas.ts`; remove the `style` read path and delete `DesignPicker.tsx` and the shell XP/Win11 originals (B4 contract step, only after `studio_v2` and `studio_v2_api` default on); delete `route-inventory.ts` and its test once 2783 no longer writes to it | WS-7 brain tools and route | 3 |
 
 Failing tests per C layer:
 - `tests/cli/api-commands/<group>.test.ts`: `--json` equals the operation output, exit codes are mapped, and approval returns exit 5 (C2);

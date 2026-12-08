@@ -385,6 +385,7 @@ Size check: every layer below is estimated under 40 files and 2,500 additions. Z
 - `banner absent when nothing moved`.
 - `stops matrix-zellij units once no zellij tabs remain`.
 - `rollback restores zellij workspaces`.
+- `after rollback, advancing fake timers past two scheduled passes moves nothing back to herdr`, both with `MATRIX_TERMINAL_ENGINE=zellij` and with the env still `herdr` plus the rollback marker; `--migrate-engine` clears the marker and resumes migration.
 - `sweeps snapshots after 7 days and skips symlinks`.
 - `single-flight: overlapping passes do not double-migrate`.
 
