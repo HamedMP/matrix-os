@@ -44,7 +44,9 @@ export function TicketedTalkSurface({ open, onConnected, onClose, transport, sur
     };
     const unsubscribe = store.subscribe(() => {
       const state = store.getState();
-      if (!connected && state.phase === "listening") { connected = true; callbacks.current.onConnected(); }
+      // Only the accepted `ready` frame sets audioLocality; an adapter's early "listening" state does not,
+      // and the host's first say() only works after ready.
+      if (!connected && state.audioLocality !== null && state.phase !== "error" && state.phase !== "ended") { connected = true; callbacks.current.onConnected(); }
       if (state.phase === "error") finish("failed");
       else if (state.phase === "ended") finish("ended");
     });
