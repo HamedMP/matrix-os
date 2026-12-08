@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Reac
 import type { SlackRoute, SlackRouteSettings, SlackWorkspaceSummary } from "@matrix-os/contracts";
 import { MessagingRequestError, type MessagingClient } from "../messaging-client.js";
 import { Switch } from "./MessagingSwitch.js";
+import { SlackChannelsTable } from "./SlackChannelsTable.js";
 
 /**
  * Spec 2795 B1, Figma 42.2 (3141:87813): Slack status pill, Workspace group (3141:87783)
@@ -60,6 +61,7 @@ export function SlackWorkspacePanel({ client }: { client: MessagingClient }) {
   const [conflict, setConflict] = useState<SlackRouteSettings | null>(null);
   const [saveError, setSaveError] = useState(false);
   const pending = useRef<SlackRouteSettings | null>(null);
+  const [tab, setTab] = useState<"workspace" | "channels">("workspace");
 
   const refresh = useCallback(async () => {
     setLoad({ state: "loading" });
@@ -140,6 +142,15 @@ export function SlackWorkspacePanel({ client }: { client: MessagingClient }) {
           {`Installed · ${workspace.teamName ?? workspace.teamId}`}
         </span>
       </div>
+      <div role="tablist" aria-label="Slack settings" style={{ display: "flex", gap: 12, marginBottom: 16 }}>
+        {(["workspace", "channels"] as const).map((id) => (
+          <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}
+            style={{ fontSize: 13, fontWeight: tab === id ? 600 : 400, borderBottom: tab === id ? "2px solid currentColor" : "2px solid transparent", background: "none" }}>
+            {id === "workspace" ? "Workspace" : "Channels"}
+          </button>
+        ))}
+      </div>
+      {tab === "channels" ? <SlackChannelsTable client={client} teamId={workspace.teamId} /> : <>
       {readOnly ? <p style={{ ...muted, marginBottom: 12 }}>Only org admins can change these settings.</p> : null}
       {conflict ? (
         <div role="alert" style={{ ...group, padding: 12, display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
@@ -179,6 +190,7 @@ export function SlackWorkspacePanel({ client }: { client: MessagingClient }) {
           );
         })}
       </div>
+      </>}
     </section>
   );
 }
