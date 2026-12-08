@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { sql } from 'kysely';
 import type { PlatformDB } from '../db.js';
+import { withAccountDeletionOwnerLock } from '../account-deletion/admission.js';
 import { CLAIMED_HOLD_RESERVE_MS, HOLD_CLAIM_GRACE_MS, readRegionOccupancy } from './capacity-port.js';
 
 export { CLAIMED_HOLD_RESERVE_MS, HOLD_CLAIM_GRACE_MS };
@@ -51,50 +52,73 @@ export type InviteNextResult = { kind: 'invited'; holds: CreatedHold[] } | { kin
  */
 export async function inviteNext(
   db: PlatformDB,
-  input: { regionId: string; count: number; at: Date; invitedBy: string; maxProvisionAttempts?: number },
+  input: { regionId: string; count: number; at: Date; invitedBy: string; maxProvisionAttempts?: number; env?: NodeJS.ProcessEnv },
 ): Promise<InviteNextResult> {
-  return db.transaction(async (trx) => {
+  const region = await db.executor.selectFrom('growth_free_regions').select('region_id')
+    .where('region_id', '=', input.regionId).executeTakeFirst();
+  if (!region) return { kind: 'region_missing' };
+  const wanted = Math.min(Math.max(0, Math.floor(input.count)), MAX_INVITES_PER_ACTION);
+  const holds: CreatedHold[] = [];
+  // Entries lost to a concurrent inviter or skipped for a deleting owner; bounded by the attempt cap.
+  const skipped: string[] = [];
+  for (let attempt = 0; holds.length < wanted && attempt < wanted * 3; attempt += 1) {
+    let next = db.executor.selectFrom('growth_waitlist_entries').select(['id', 'clerk_user_id'])
+      .where('region_id', '=', input.regionId).where('status', '=', 'waiting');
+    if (skipped.length > 0) next = next.where('id', 'not in', skipped);
+    const candidate = await next.orderBy('seq').limit(1).executeTakeFirst();
+    if (!candidate) break;
+    const hold = await inviteOne(db, input, candidate);
+    if (hold === 'full') break;
+    if (hold) holds.push(hold);
+    else skipped.push(candidate.id);
+  }
+  return { kind: 'invited', holds };
+}
+
+/**
+ * One invitation in its own transaction, in the program lock order: the
+ * owner's account-deletion fence, then the free capacity lock, then the entry
+ * row. A deleted (or deleting) owner is skipped, so erasure never races a new
+ * grant; the room is re-read under the capacity lock for every hold.
+ */
+async function inviteOne(
+  db: PlatformDB,
+  input: { regionId: string; at: Date; invitedBy: string; maxProvisionAttempts?: number; env?: NodeJS.ProcessEnv },
+  candidate: { id: string; clerk_user_id: string },
+): Promise<CreatedHold | 'full' | null> {
+  return withAccountDeletionOwnerLock(db, candidate.clerk_user_id, async (trx, admission) => {
+    if (!admission.newWorkAllowed) return null;
     await takeFreeCapacityLock(trx);
     const occupancy = await readRegionOccupancy(trx, {
       regionId: input.regionId, at: input.at,
       ...(input.maxProvisionAttempts === undefined ? {} : { maxProvisionAttempts: input.maxProvisionAttempts }),
     });
-    if (!occupancy) return { kind: 'region_missing' };
-    const room = Math.max(0, occupancy.region.cap - occupancy.admitted - occupancy.holds);
-    const limit = Math.min(Math.max(0, Math.floor(input.count)), MAX_INVITES_PER_ACTION, room);
-    if (limit === 0 || !occupancy.region.open) return { kind: 'invited', holds: [] };
-    const entries = await trx.executor.selectFrom('growth_waitlist_entries')
-      .select(['id', 'clerk_user_id'])
-      .where('region_id', '=', input.regionId).where('status', '=', 'waiting')
-      .orderBy('seq').limit(limit)
-      .forUpdate().skipLocked()
-      .execute();
+    if (!occupancy || !occupancy.region.open || occupancy.region.cap - occupancy.admitted - occupancy.holds < 1) return 'full';
+    const entry = await trx.executor.selectFrom('growth_waitlist_entries').select(['id', 'clerk_user_id'])
+      .where('id', '=', candidate.id).where('status', '=', 'waiting').forUpdate().skipLocked().executeTakeFirst();
+    if (!entry) return null;
     const atIso = input.at.toISOString();
     const expiresAt = new Date(input.at.getTime() + HOLD_DURATION_MS).toISOString();
-    const holds: CreatedHold[] = [];
-    for (const entry of entries) {
-      const holdId = randomUUID();
-      // The existing redeem path admits the owner; an older invite (staff-granted) is kept as is
-      // and the hold records that it did not create it.
-      const createdInvite = Boolean(await trx.executor.insertInto('free_tier_invites')
-        .values({ clerk_user_id: entry.clerk_user_id, invited_by: input.invitedBy })
-        .onConflict((oc) => oc.column('clerk_user_id').doNothing())
-        .returning('clerk_user_id').executeTakeFirst());
-      await trx.executor.insertInto('growth_waitlist_holds').values({
-        id: holdId, entry_id: entry.id, region_id: input.regionId, clerk_user_id: entry.clerk_user_id,
-        token_hash: null, expires_at: expiresAt, claimed_at: null, released_at: null, created_at: atIso, created_invite: createdInvite,
-      }).execute();
-      await trx.executor.updateTable('growth_waitlist_entries')
-        .set({ status: 'invited', invited_at: atIso, updated_at: atIso })
-        .where('id', '=', entry.id).execute();
-      await trx.executor.insertInto('growth_outbox').values({
-        id: randomUUID(), kind: 'waitlist_invite', hold_id: holdId, clerk_user_id: entry.clerk_user_id,
-        sent_at: null, failed_at: null, last_error_code: null, next_at: atIso, created_at: atIso,
-      }).execute();
-      holds.push({ holdId, entryId: entry.id, clerkUserId: entry.clerk_user_id, expiresAt });
-    }
-    return { kind: 'invited', holds };
-  });
+    const holdId = randomUUID();
+    // The existing redeem path admits the owner; an older invite (staff-granted) is kept as is
+    // and the hold records that it did not create it.
+    const createdInvite = Boolean(await trx.executor.insertInto('free_tier_invites')
+      .values({ clerk_user_id: entry.clerk_user_id, invited_by: input.invitedBy })
+      .onConflict((oc) => oc.column('clerk_user_id').doNothing())
+      .returning('clerk_user_id').executeTakeFirst());
+    await trx.executor.insertInto('growth_waitlist_holds').values({
+      id: holdId, entry_id: entry.id, region_id: input.regionId, clerk_user_id: entry.clerk_user_id,
+      token_hash: null, expires_at: expiresAt, claimed_at: null, released_at: null, created_at: atIso, created_invite: createdInvite,
+    }).execute();
+    await trx.executor.updateTable('growth_waitlist_entries')
+      .set({ status: 'invited', invited_at: atIso, updated_at: atIso })
+      .where('id', '=', entry.id).execute();
+    await trx.executor.insertInto('growth_outbox').values({
+      id: randomUUID(), kind: 'waitlist_invite', hold_id: holdId, clerk_user_id: entry.clerk_user_id,
+      sent_at: null, failed_at: null, last_error_code: null, next_at: atIso, created_at: atIso,
+    }).execute();
+    return { holdId, entryId: entry.id, clerkUserId: entry.clerk_user_id, expiresAt };
+  }, input.env);
 }
 
 export interface HoldView {
@@ -147,12 +171,15 @@ export type ClaimResult =
 
 /**
  * Claims the owner's hold. One guarded UPDATE decides the race: exactly one of
- * any number of concurrent claims sets `claimed_at`. A claim in flight at
- * expiry still wins within the 2 min grace. Owner mismatch reads as not found.
+ * any number of concurrent claims sets `claimed_at`. `at` is the server time
+ * the claim reached the route: a claim received before expiry still commits
+ * within the 2 min grace; one received after `expires_at` is refused even
+ * inside the grace (spec §10). `committedAt` defaults to the database clock.
+ * Owner mismatch reads as not found.
  */
 export async function claimHold(
   db: PlatformDB,
-  input: { clerkUserId: string; at: Date } & ({ holdId: string } | { regionId: string }),
+  input: { clerkUserId: string; at: Date; committedAt?: Date } & ({ holdId: string } | { regionId: string }),
 ): Promise<ClaimResult> {
   return db.transaction(async (trx) => {
     let holdQuery = trx.executor.selectFrom('growth_waitlist_holds')
@@ -165,12 +192,13 @@ export async function claimHold(
     if (!hold) return { kind: 'not_found' };
     if (hold.claimed_at) return { kind: 'already_claimed', holdId: hold.id, regionId: hold.region_id };
     const atIso = input.at.toISOString();
-    const graceCutoff = new Date(input.at.getTime() - HOLD_CLAIM_GRACE_MS).toISOString();
+    const committed = input.committedAt ? sql`${input.committedAt.toISOString()}::timestamptz` : sql`now()`;
     const claimed = await trx.executor.updateTable('growth_waitlist_holds')
       .set({ claimed_at: atIso, revision: sql<number>`LEAST(revision + 1, ${MAX_HOLD_REVISION})` })
       .where('id', '=', hold.id)
       .where('claimed_at', 'is', null).where('released_at', 'is', null)
-      .where(sql<boolean>`expires_at::timestamptz > ${graceCutoff}::timestamptz`)
+      .where(sql<boolean>`expires_at::timestamptz > ${atIso}::timestamptz`)
+      .where(sql<boolean>`${committed} < expires_at::timestamptz + make_interval(secs => ${HOLD_CLAIM_GRACE_MS / 1000})`)
       .returning('id')
       .executeTakeFirst();
     if (!claimed) {

@@ -64,19 +64,21 @@ describe('waitlist holds', () => {
     await join(db, 'user_a');
     await inviteNext(db, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'ops' });
     const results = await Promise.all(Array.from({ length: 20 }, () =>
-      claimHold(db, { clerkUserId: 'user_a', regionId: REGION.id, at: T0 })));
+      claimHold(db, { clerkUserId: 'user_a', regionId: REGION.id, at: T0, committedAt: T0 })));
     expect(results.filter((result) => result.kind === 'claimed')).toHaveLength(1);
     expect(results.filter((result) => result.kind === 'already_claimed')).toHaveLength(19);
   });
 
-  it('accepts a claim within the 2 min grace and refuses one after it', async () => {
-    await join(db, 'user_a');
-    await join(db, 'user_b');
-    await inviteNext(db, { regionId: REGION.id, count: 2, at: T0, invitedBy: 'ops' });
-    const late = at(HOLD_DURATION_MS + 60_000);
-    expect((await claimHold(db, { clerkUserId: 'user_a', regionId: REGION.id, at: late })).kind).toBe('claimed');
-    const tooLate = at(HOLD_DURATION_MS + 3 * 60_000);
-    expect((await claimHold(db, { clerkUserId: 'user_b', regionId: REGION.id, at: tooLate })).kind).toBe('expired');
+  it('gives the 2 min grace only to a claim received before expiry', async () => {
+    for (const owner of ['user_a', 'user_b', 'user_c']) await join(db, owner);
+    await inviteNext(db, { regionId: REGION.id, count: 3, at: T0, invitedBy: 'ops' });
+    const expiry = HOLD_DURATION_MS;
+    // Received a second before expiry, committed a minute after: wins.
+    expect((await claimHold(db, { clerkUserId: 'user_a', regionId: REGION.id, at: at(expiry - 1_000), committedAt: at(expiry + 60_000) })).kind).toBe('claimed');
+    // Received after the countdown ended, even inside the grace: refused.
+    expect((await claimHold(db, { clerkUserId: 'user_b', regionId: REGION.id, at: at(expiry + 1_000), committedAt: at(expiry + 1_000) })).kind).toBe('expired');
+    // Received before expiry but committed after the grace: refused.
+    expect((await claimHold(db, { clerkUserId: 'user_c', regionId: REGION.id, at: at(expiry - 1_000), committedAt: at(expiry + 3 * 60_000) })).kind).toBe('expired');
   });
 
   it('does not let another owner claim a hold', async () => {
@@ -110,12 +112,24 @@ describe('waitlist holds', () => {
   it('keeps a claimed hold visible until the owner is admitted (reload continues setup)', async () => {
     await join(db, 'user_a');
     await inviteNext(db, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'ops' });
-    await claimHold(db, { clerkUserId: 'user_a', regionId: REGION.id, at: T0 });
+    await claimHold(db, { clerkUserId: 'user_a', regionId: REGION.id, at: T0, committedAt: T0 });
     expect((await listActiveEntries(db, 'user_a', T0)).map((entry) => entry.status)).toEqual(['claimed']);
+    await admitFreeOwners(db, 0, T0);
     const { writeFreeEntitlement } = await import('../../../packages/platform/src/free-tier/former-paid-owner.js');
     const { buildFreeEntitlement } = await import('../../../packages/platform/src/free-tier/free-entitlement.js');
     await writeFreeEntitlement(db, buildFreeEntitlement('user_a', T0));
     expect(await listActiveEntries(db, 'user_a', T0)).toHaveLength(0);
+  });
+
+  it('skips an owner whose account deletion is pending and invites the next one', async () => {
+    const secret = 'growth-deletion-secret-with-32-bytes-min';
+    const { AccountDeletionRepository } = await import('../../../packages/platform/src/account-deletion/repository.js');
+    await join(db, 'user_deleting');
+    await join(db, 'user_next');
+    await new AccountDeletionRepository(db.kysely, { secret, now: () => T0 }).accept({ clerkUserId: 'user_deleting', appleTokens: [] }, false);
+    const result = await inviteNext(db, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'ops', env: { ACCOUNT_DELETION_SECRET: secret } });
+    expect(result.kind === 'invited' ? result.holds.map((hold) => hold.clerkUserId) : []).toEqual(['user_next']);
+    expect(await getFreeTierInvite(db, 'user_deleting')).toBeUndefined();
   });
 
   it('puts an owner who joins again after expiry back at their old place', async () => {

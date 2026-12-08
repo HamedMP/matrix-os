@@ -15,7 +15,8 @@ import { destroyTestPlatformDb, growthDb, REGION } from './growth-test-db.js';
  * reported as success, the operator route open without the secret, and the
  * invited owner not seeing their hold in-app when no email was sent.
  */
-const T0 = new Date('2026-12-08T09:00:00.000Z');
+// Relative to the real clock: claims commit against the database clock.
+const T0 = new Date(Math.floor(Date.now() / 1000) * 1000);
 const SECRET = 's'.repeat(32);
 
 describe('claim routes', () => {
