@@ -22,6 +22,8 @@ export function createGuardianMilestoneReporter(options: {
   const warn = options.warn ?? ((message, errorName) => console.warn(`[guardian] ${message}`, errorName));
   let reported = false;
   let inFlight: Promise<void> | undefined;
+  // The latest run that completed while a report was in flight; tried next if that report fails.
+  let pending: { chatId: string; runId: string } | undefined;
 
   async function report(platform: GuardianPlatformClient, chatId: string, runId: string): Promise<void> {
     if (await options.state.isFirstChatReported()) {
@@ -42,10 +44,19 @@ export function createGuardianMilestoneReporter(options: {
 
   function onRunCompleted(chatId: string, runId: string): void {
     const platform = options.platform;
-    if (!platform || reported || inFlight) return;
+    if (!platform || reported) return;
+    if (inFlight) {
+      pending = { chatId, runId };
+      return;
+    }
     inFlight = report(platform, chatId, runId)
       .catch((error: unknown) => warn("first chat milestone failed", error instanceof Error ? error.name : "UnknownError"))
-      .finally(() => { inFlight = undefined; });
+      .finally(() => {
+        inFlight = undefined;
+        const next = pending;
+        pending = undefined;
+        if (next) onRunCompleted(next.chatId, next.runId);
+      });
   }
 
   const onChatEvent: ChatOutboxSink = ({ owner, event }) => {
@@ -57,7 +68,7 @@ export function createGuardianMilestoneReporter(options: {
 
   return {
     onChatEvent,
-    /** Resolves when the current attempt, if any, settles. For shutdown and tests. */
+    /** Resolves when the current attempt, if any, settles (a queued retry may follow). For shutdown and tests. */
     settled: (): Promise<void> => inFlight ?? Promise.resolve(),
   };
 }

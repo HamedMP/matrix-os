@@ -404,6 +404,21 @@ describe("guardian gateway routes", () => {
       expect(fetchImpl).toHaveBeenCalledTimes(2);
     });
 
+    it("retries a run that completed while a failing report was in flight", async () => {
+      // Greptile review: a success seen during a failed attempt must not be dropped.
+      await finishedRun("completed");
+      let failFirst!: () => void;
+      fetchImpl.mockImplementationOnce(() => new Promise<Response>((_resolve, reject) => {
+        failFirst = () => reject(new TypeError("fetch failed"));
+      }));
+      runCompleted();
+      await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(1));
+      runCompleted();
+      failFirst();
+      await vi.waitFor(async () => expect(await firstChatReported()).toBe(true));
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+    });
+
     it("does not set the flag on a non-2xx answer", async () => {
       await finishedRun("completed");
       fetchImpl.mockResolvedValueOnce(new Response(null, { status: 401 }));
