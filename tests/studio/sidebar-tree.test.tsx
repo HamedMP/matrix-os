@@ -59,3 +59,26 @@ describe("SidebarTree", () => {
     expect(tabbable).toHaveLength(1);
   });
 });
+
+describe("keyboard review fixes", () => {
+  it("never focuses a heading: with only chats, the first chat is in the tab order and ↓/End skip headings", () => {
+    const rows = buildSessionTree({ computers: [], selection: "all", chats: [{ id: "c1", title: "Plan my week", status: "idle" }, { id: "c2", title: "Research", status: "idle" }] });
+    render(<SidebarTree rows={rows} onOpen={vi.fn()} onToggle={vi.fn()} />);
+    const tabbable = screen.getAllByRole("treeitem").filter((el) => el.getAttribute("tabindex") === "0");
+    expect(tabbable.map((el) => el.textContent)).toEqual([expect.stringContaining("Plan my week")]);
+    fireEvent.keyDown(screen.getByRole("tree"), { key: "End" });
+    expect(document.activeElement).toHaveAccessibleName("Research");
+    fireEvent.keyDown(screen.getByRole("tree"), { key: "Home" });
+    expect(document.activeElement).toHaveAccessibleName("Plan my week");
+  });
+
+  it("arrow keys move between computers in the top pane", async () => {
+    const { StudioSidebar, FIXTURE_COMPUTERS } = await import("@matrix-os/ui/studio");
+    const onSelect = vi.fn();
+    render(<StudioSidebar computers={FIXTURE_COMPUTERS.slice(0, 3)} rows={[]} selection="all" onSelect={onSelect} signedIn search="" onSearch={vi.fn()} split={0.35} onOpen={vi.fn()} onToggle={vi.fn()} />);
+    fireEvent.keyDown(screen.getByRole("listbox", { name: "Computers" }), { key: "ArrowDown" });
+    expect(onSelect).toHaveBeenCalledWith("computer:main");
+    fireEvent.keyDown(screen.getByRole("listbox", { name: "Computers" }), { key: "End" });
+    expect(onSelect).toHaveBeenLastCalledWith("ssh:build-server");
+  });
+});
