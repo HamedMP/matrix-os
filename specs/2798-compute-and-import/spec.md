@@ -36,6 +36,7 @@ Make Matrix Studio v2 the fastest way to (A) turn **any machine you already own*
 | **CI-D3** | **Non-destructive attach-in-place for RUNNING sessions, plus one-click Move later.** | Active Herdr, tmux, and zellij panes are attached via a same-UID socket proxy without killing or restarting the running agent/process. Each adopted pane shows an `Attached · <multiplexer>` chip and a one-click **Move to Matrix engine** action reusing WS-1 A5's idle-fenced scrollback+resume handoff when the user chooses. |
 | **CI-D4** | **Strip secrets across machines; optional encrypted same-desktop OS-Keychain → Matrix Vault handoff.** | Secrets and inline env tokens in MCP/provider configs are never copied in clear across machines or written into Postgres; affected MCPs are flagged with a one-click Vault fix, while already-signed-in local CLIs (`claude`, `codex`, `agy`) continue working in place on that machine. When migrating on the same Electron desktop, users may explicitly opt in per secret to transfer keys via OS Keychain (`safeStorage`) directly into encrypted Matrix Vault. |
 | **CI-D5** | **Unified owner-computer history pipeline + AI Insights Welcome Report.** | Transcripts stream directly to `~/history/<source>/` on the owner's Matrix computer (never R2, unifying WS-16 D2 and Academy D2). All imported sessions are indexed for instant search and analyzed locally by pinned `ai-insights` to render the Welcome Report and auto-seed Matrix Academy. Only the **recent 30 days** (or explicitly selected projects) materialize as active Studio Chat threads; older sessions remain searchable and one-click "Open as chat". |
+| **CI-D6** | **`matrix-node` is a single static Rust binary (like `herdr-core`); core stays TypeScript.** | The lightweight compute node (`matrix-node`: pairing, CJ-1 capacity & memory-pressure reporting, health, self-update, same-UID live-pane proxy) ships as a single static Rust binary for macOS (`arm64`/`x86_64`), Linux (`x86_64`/`arm64`/`armv7` Pi), and WSL. Gateway, kernel, platform, and shell remain TypeScript. `matrix-sync-agent` is noted as a later Rust candidate; Laravel Rust is explicitly out of scope for core. |
 
 ---
 
@@ -67,9 +68,9 @@ Verified against `https://www.superlogical.com/rex/docs/llms-full.txt`, `/instal
 | Target Platform | Arch | Oldest Supported Version | Default Footprint (`matrix-node`) | Init / Persistence | Sleep / Lid-Closed Handling | Root Required? | Optional Upgrades |
 |---|---|---|---|---|---|---|---|
 | **macOS (MacBook / Mac mini)** | Apple Silicon (`arm64`), Intel (`x86_64`) | **macOS 13 Ventura** (CLI/launchd node); **macOS 14 Sonoma** (Electron Desktop); macOS 15+ for Rex material | Mac app bundled `herdr-core` + `matrix-node` OR CLI (`brew` / `install.sh --user`) + LaunchAgent (`~/Library/LaunchAgents/com.matrixos.node.plist`) | `launchd` user agent (auto-starts at login; survives app quit) | `caffeinate -i -s` while agents run on AC power; optional Clamshell AC warning; pauses new placements on battery sleep (never kills active work) | **No** | `--browser` (Chrome/Electron profile, ≥4 GB RAM); Direct Link (C4–C6) |
-| **Linux servers & old laptops** | `x86_64` (SSE4.2), `arm64` | `glibc >= 2.26` (Ubuntu 20.04+, Debian 11+, RHEL/Rocky/Alma 8+, Fedora 36+, AL2023, Arch/Omarchy, openSUSE) OR `musl` (Alpine 3.21+, static fallback) | `matrix-node` + `herdr-core` + capacity reporter in `~/.local/bin` (native `.deb`/`.rpm`/`.apk`/`.pkg.tar.zst` optional with sudo; image-based read-only `/usr` like Silverblue/CoreOS/Bazzite/SteamOS auto-select `--user`) | `systemd --user` + `loginctl enable-linger` (no sudo when polkit allows); OpenRC user/service on Alpine; no-init/container on-demand start (`matrix node start`) | Laptop battery/lid detected via `/sys/class/power_supply` + `logind`: runs `systemd-inhibit --what=idle:handle-lid-switch --mode=block` on AC while agents run (no root needed for `idle`; prints exact `logind.conf` snippet if lid-switch inhibit requires polkit); pauses placements on suspend | **No** (`--user` default); Yes only for system repo / `--full` | `--full` (spec 2707/2701: Debian 12 / Ubuntu 22.04+, systemd, root, ≥4 GB RAM, ≥20 GB disk); `--browser` (≥4 GB RAM) |
-| **Windows (WSL2)** | `x86_64`, `arm64` | Windows 10 1903+ / Windows 11 with **WSL2** (Ubuntu/Debian/Fedora distro) | Standard Linux `matrix-node` + `herdr-core` inside WSL2 (`~/.local/bin`) | WSL2 `systemd` (when enabled in `/etc/wsl.conf`) OR login-triggered daemon + Windows keep-alive task (`matrix-wsl-keepalive`) | Detects WSL2 idle termination; recommends `/etc/wsl.conf` `[boot] systemd=true` + Windows power profile on AC; handles Windows sleep cleanly | **No** (inside WSL2) | Native Windows fallback (Windows 10 1809+) via Electron Desktop Link ConPTY (`node-pty`, spec 2716) when WSL2 absent |
-| **Raspberry Pi / SBC** | `arm64` (64-bit OS only; 32-bit `armv7` unsupported) | Raspberry Pi OS 64-bit (Bookworm/Debian 12+) or Ubuntu Server arm64; Pi 4 / Pi 5 / Pi Zero 2 W (≥1 GB RAM) | `matrix-node` + `herdr-core` arm64 in **Low-RAM Profile** automatically when RAM < 4 GB | `systemd --user` + `loginctl enable-linger` | Always-on SBC (no lid/battery); SD-card write-sparing mode (reduces scrollback/log flushes to `/tmp` tmpfs) | **No** | `--full` only on Pi 5 8 GB+ with SSD/NVMe; `--browser` disabled < 4 GB RAM |
+| **Linux servers & old laptops** | `x86_64`, `arm64`, `armv7` | Static musl Rust binary (runs on Ubuntu 18.04+/20.04+, Debian 10+/11+, RHEL/Rocky/Alma 8+, Fedora 36+, AL2023, Arch/Omarchy, openSUSE, Alpine 3.18+, NixOS — zero glibc runtime dependency for `matrix-node`; `herdr-core` needs glibc ≥ 2.26 or musl) | Single static Rust `matrix-node` + `herdr-core` in `~/.local/bin` (native `.deb`/`.rpm`/`.apk`/`.pkg.tar.zst` optional with sudo; image-based read-only `/usr` like Silverblue/CoreOS/Bazzite/SteamOS auto-select `--user`) | `systemd --user` + `loginctl enable-linger` (no sudo when polkit allows); OpenRC user/service on Alpine; no-init/container on-demand start (`matrix node start`) | Laptop battery/lid detected via `/sys/class/power_supply` + `logind`: runs `systemd-inhibit --what=idle:handle-lid-switch --mode=block` on AC while agents run (no root needed for `idle`; prints exact `logind.conf` snippet if lid-switch inhibit requires polkit); pauses placements on suspend | **No** (`--user` default); Yes only for system repo / `--full` | `--full` (spec 2707/2701: Debian 12 / Ubuntu 22.04+, systemd, root, ≥4 GB RAM, ≥20 GB disk); `--browser` (≥4 GB RAM) |
+| **Windows (WSL2)** | `x86_64`, `arm64` | Windows 10 1903+ / Windows 11 with **WSL2** (Ubuntu/Debian/Fedora distro) | Single static Linux musl Rust `matrix-node` + `herdr-core` inside WSL2 (`~/.local/bin`) | WSL2 `systemd` (when enabled in `/etc/wsl.conf`) OR login-triggered daemon + Windows keep-alive task (`matrix-wsl-keepalive`) | Detects WSL2 idle termination; recommends `/etc/wsl.conf` `[boot] systemd=true` + Windows power profile on AC; handles Windows sleep cleanly | **No** (inside WSL2) | Native Windows fallback (Windows 10 1809+) via Electron Desktop Link ConPTY (`node-pty`, spec 2716) when WSL2 absent |
+| **Raspberry Pi / SBC** | `arm64` **and** `armv7` (32-bit Pi 3/4/Zero 2 W) | Raspberry Pi OS 64-bit (`arm64`) or 32-bit (`armv7`, Bookworm/Bullseye) or Ubuntu Server arm64; ≥512 MB RAM (1 GB+ recommended) | Single static Rust `matrix-node` (`aarch64-unknown-linux-musl` or `armv7-unknown-linux-musleabihf`) + `herdr-core` in **Low-RAM Profile** automatically when RAM < 4 GB | `systemd --user` + `loginctl enable-linger` | Always-on SBC (no lid/battery); SD-card write-sparing mode (reduces scrollback/log flushes to `/tmp` tmpfs) | **No** | `--full` only on Pi 5 8 GB+ 64-bit with SSD/NVMe; `--browser` disabled < 4 GB RAM or on `armv7` |
 
 ### 3.2 Operational Constraints Matrix
 
@@ -79,7 +80,7 @@ Verified against `https://www.superlogical.com/rex/docs/llms-full.txt`, `/instal
 | **Headless vs Desktop** | Headless (no `DISPLAY`/`WAYLAND_DISPLAY` and not macOS GUI) defaults to terminal + CLI + headless/container tasks; `--browser` runs isolated Xvfb/headless Chrome sidecar (`matrix-browser` user, spec 2701) only when explicitly enabled and ≥4 GB RAM. Desktop machines also support Electron Desktop Link (2716) and local tool detection. |
 | **Behind NAT (CI-D2)** | No router port forwarding required. Reachability order: (1) **Tailscale / Headscale** (uses existing `tailscaled` if logged in, OR user-space built-in Tailscale node via `matrix node tailscale on`, supporting `tailscale://` / `tailnet-serve://` / Headscale `--login-server`), (2) **SSH** (existing keys & `~/.ssh/config`, direct or via Tailnet/jump host, with mandatory SHA-256 host-key pin), (3) **Electron Desktop Link** (local/LAN when Electron Desktop runs). `--full` gateways additionally support Cloudflare Tunnel (spec 2707). |
 | **No Root / Read-Only `/usr`** | Default installer NEVER requires `sudo`. Writes strictly under `~/.local/bin/matrix-node`, `~/.local/bin/matrix`, `~/.local/share/matrix-node/herdr-core`, `~/.config/matrix-node/`, and `~/.local/state/matrix-node/` (mode `0700`). Auto-detects Silverblue/CoreOS/Bazzite/SteamOS read-only `/usr` and containers without systemd. |
-| **What Matrix Installs** | **Default (Compute Node, ~28 MB total):** `matrix-node` binary (pairing, health, 15 s capacity reporter, SSH/Tailscale listener, running-pane proxy), pinned `herdr-core` (`0.1.23`, SHA-256 verified), and `matrix` CLI shim. **Opt-in `--browser`:** `matrix-browser-runtime` + pinned Chromium profile (spec 2701/2787). **Opt-in `--full`:** Full Matrix OS host bundle (gateway, Postgres, shell, nginx, optional Cloudflare Tunnel — spec 2707/2701). |
+| **What Matrix Installs** | **Default (Compute Node, ~18–24 MB total, zero Node.js required):** `matrix-node` single static Rust binary (pairing, health, 15 s CJ-1 capacity & memory-pressure reporter, self-updater, SSH/Tailscale listener, same-UID live-pane proxy) + pinned `herdr-core` (`0.1.23`, SHA-256 verified) + thin `matrix` CLI shim. **Opt-in `--browser`:** `matrix-browser-runtime` + pinned Chromium profile (spec 2701/2787). **Opt-in `--full`:** Full Matrix OS host bundle (TypeScript gateway/kernel/shell, Postgres, nginx, optional Cloudflare Tunnel — spec 2707/2701). |
 
 ### 3.3 End-to-End Compute Onboarding Flow (Frames `87.1`–`87.4`, `M19.1`–`M19.5`)
 
@@ -108,8 +109,68 @@ Verified against `https://www.superlogical.com/rex/docs/llms-full.txt`, `/instal
      - `profile: "standard" | "low_ram" | "shell_only"`, `maxConcurrentAgents`
    - Directly feeds WS-4 `PlacementService` (20% memory free rule, CJ-7 early pressure pause, CJ-8 one-tap reclaim).
 6. **Update & Remove (`87.3`):**
-   - **Update:** `matrix node update` or UI **Update** downloads SHA-256 verified binary, runs `herdr-core` live handover (running terminals & agents survive), and records version in `GET /api/computers`. Supports `matrix node rollback` if the new binary fails self-check within 30 s.
+   - **Update:** `matrix node update` or UI **Update** downloads SHA-256 + Ed25519 verified static Rust binary, swaps atomically, runs `herdr-core` live handover (running terminals & agents survive), and records version in `GET /api/computers`. Supports `matrix node rollback` if the new binary fails self-check within 30 s.
    - **Remove:** Requires typing the computer's display name in Desktop/Mobile UI or `matrix node disconnect --yes`. Immediately revokes the node's Ed25519 key in Platform Postgres, stops `matrix-node` services on the machine (if reachable), and removes it from the sidebar. **Never deletes user files, git repos, or transcripts on that machine.**
+
+### 3.4 `matrix-node` Single Static Rust Binary Architecture (CI-D6)
+
+Modeled directly on `herdr-core`'s zero-runtime distribution model so any old laptop, headless Linux server, Raspberry Pi (`arm64` or `armv7`), WSL2 distro, or Mac can join as compute in seconds with **zero Node.js/Bun runtime requirement**, tiny RSS footprint (~12–20 MB idle), and zero glibc-version breakage.
+
+#### Language & Architectural Boundary
+- **`matrix-node` (Rust):** Single static binary owning pairing/enrollment, Ed25519 node identity, 15 s `CJ-1` capacity & memory-pressure reporting, health probes, power/lid inhibit, device-policy enforcement, signed self-update/rollback, and same-UID live-pane socket proxying.
+- **Core OS stays TypeScript:** Gateway (`packages/gateway`), AI Kernel (`packages/kernel`), Platform (`packages/platform`), Contracts (`packages/contracts`), and Shell (`shell/`, `packages/ui`, `desktop/`) remain **TypeScript** per the Matrix OS Constitution.
+- **Later Rust candidate:** `matrix-sync-agent` (the background file-mirroring daemon currently in `packages/sync-client`) is explicitly noted as a **later Rust candidate** for low-RAM/SBC memory reduction, separate from v1 scope.
+- **Out of scope:** Laravel Rust is explicitly **out of scope** for Matrix core.
+
+#### Crate Layout (`crates/matrix-node/`)
+```text
+crates/
+  matrix-node/
+    Cargo.toml                 # Workspace member, locked Cargo.lock, release profile (LTO=thin, strip=symbols, panic=abort)
+    src/
+      main.rs                  # CLI entrypoint (`join`, `run`, `status`, `health`, `capacity`, `update`, `rollback`, `disconnect`, `tailscale`, `power`, `device-policy`)
+      identity.rs              # Ed25519 keypair gen (O_EXCL / 0600), domain-separated signing (`matrix-compute-node-v1`)
+      enroll.rs                # Device-code enrollment, ASCII QR rendering (`matrix join --qr`), single-delivery CAS poll
+      capacity/
+        mod.rs                 # CJ-1 15 s headroom sampler (RAM, swap, swap growth, CPU load, disk free, per-agent RSS)
+        linux.rs               # /proc/meminfo, /proc/pressure/memory (PSI some/full avg10), cgroup v2 memory.current
+        macos.rs               # Mach host_statistics64, sysctl vm.swapusage, DISPATCH_SOURCE_TYPE_MEMORYPRESSURE
+        fallback.rs            # WSL / container / armv7 fallback (`pressure.kind = "unknown"`, proc-tree RSS)
+      health.rs                # 5 readiness probes, heartbeat loop (15 s active / 60 s idle), herdr-core liveness check
+      transport.rs             # SSH known_hosts SHA-256 verification, Tailscale / Headscale status & user-space toggle
+      policy.rs                # Root-owned non-symlink device-policy reader (Linux /etc/matrix, macOS /Library & MDM); fail closed
+      power.rs                 # AC/battery detection, Linux systemd-inhibit, macOS caffeinate -i -s, WSL keep-alive hint
+      live_adopt.rs            # Same-UID Unix socket verification (lstat <= 0600 + SO_PEERCRED / LOCAL_PEERCRED) & allowlisted tmux/zellij/herdr proxy
+      updater.rs               # Channel manifest fetch (timeout 10 s), SHA-256 + Ed25519 sig verify, atomic rename, 30 s self-check + .prev rollback, herdr-core handover
+```
+
+#### Build & Release Targets (CI Matrix)
+Built reproducibly with `cargo build --release --locked` in a dedicated GitHub Actions release workflow (`.github/workflows/matrix-node-release.yml`, matching `scripts/host-bundle/herdr-core-artifact.mjs` pinning conventions):
+
+| Target Triple | Platform | Linking / Notes |
+|---|---|---|
+| `aarch64-apple-darwin` | macOS Apple Silicon (macOS 13+) | Universal or per-arch Mach-O; bundled in Mac app & standalone archive |
+| `x86_64-apple-darwin` | macOS Intel (macOS 13+) | Mach-O; bundled in Mac app & standalone archive |
+| `x86_64-unknown-linux-musl` | Linux `x86_64` + WSL2 `x86_64` | Fully static binary (`+crt-static`), zero glibc dependency |
+| `aarch64-unknown-linux-musl` | Linux `arm64` + WSL2 `arm64` + Raspberry Pi 64-bit | Fully static binary (`+crt-static`), zero glibc dependency |
+| `armv7-unknown-linux-musleabihf` | Raspberry Pi 32-bit (`armv7`: Pi 3 / Pi 4 / Pi Zero 2 W) | Fully static hard-float musl binary; forces Low-RAM profile (`--browser` & `--full` disabled) |
+
+#### Signing & Supply-Chain Verification
+- **macOS:** Signed with Apple Developer ID Application certificate (hardened runtime) and notarized via `notarytool` before publication; Gatekeeper-clean on macOS 13+.
+- **All targets (manifest signing):** CI computes SHA-256 for every target archive and signs `manifest.json` with an offline/HSM-held release **Ed25519 signing key** (`manifest.json.sig`). The corresponding Ed25519 verifying public key is compiled directly into `matrix-node` (and embedded in `install.sh` + `desktop/matrix-node.json` pin).
+- **Tamper rejection:** Both `install.sh` (`--tarball-file` included) and `matrix node update` refuse to extract or swap any binary whose SHA-256 or Ed25519 signature fails verification.
+
+#### Update Channels & Safe Self-Update
+- **Channels:** `stable` (default, tagged releases) and `preview` (pre-release channel), published to immutable R2/CDN paths:
+  - `https://releases.matrix-os.com/node/<channel>/manifest.json` (+ `.sig`)
+  - `https://releases.matrix-os.com/node/<channel>/<version>/matrix-node-<target>.tar.gz`
+- **Channel persistence:** Re-running `install.sh` or `matrix node update` preserves the installed channel unless `--channel <name>` is passed explicitly.
+- **Zero-downtime swap + auto-rollback:**
+  1. Downloads archive with 30 s timeout and verifies Ed25519 manifest signature + SHA-256 checksum.
+  2. Unpacks to `~/.local/bin/.matrix-node.new` (`0755`), runs `.matrix-node.new --self-check` (verifies binary executes on host arch and passes ABI/policy sanity).
+  3. Preserves current binary at `~/.local/bin/.matrix-node.prev`, atomically `rename()`s new binary into `~/.local/bin/matrix-node`.
+  4. Signals running daemon for graceful reload + `herdr-core` live handover (existing terminals & agents stay alive).
+  5. If the reloaded daemon fails health check within 30 s, automatically restores `.matrix-node.prev` and emits `node_update_rolled_back`. Manual rollback anytime via `matrix node rollback`.
 
 ---
 
@@ -339,7 +400,7 @@ Every mutating route (`POST`, `PATCH`, `PUT`, `DELETE`) enforces Hono `bodyLimit
 
 | Area | Failure Scenario | Plain User Message | Concrete Fix / Recovery |
 |---|---|---|---|
-| **Install** | `glibc < 2.26` (e.g. CentOS 7) | "This Linux system is too old for the standard binary (glibc 2.17 < 2.26). Nothing was changed." | Offer static musl build (`--musl`) or link to OS upgrade guide. |
+| **Install** | Unsupported CPU arch (e.g. `armv6` Pi Zero 1, `i386`) or old glibc for `herdr-core` | "`matrix-node` needs `x86_64`, `arm64`, or `armv7`; `herdr-core` needs glibc ≥ 2.26 or musl. Nothing was changed." | Static musl `matrix-node` runs on old Linux & `armv7` Pi with zero glibc requirement; if `herdr-core` isn't available on the arch, prints exact compatibility note. |
 | **Install** | Missing `tar` or `gzip` in minimal image | "Install needs `tar` and `gzip`, which aren't installed. Nothing was changed." | Prints exact distro install command (`apt/dnf/apk install -y tar gzip`). |
 | **Install** | Read-only `/usr` (Silverblue / CoreOS / SteamOS) or no `sudo` | "Installed cleanly into `~/.local/bin` without sudo." | If `~/.local/bin` not on PATH, prints 1-line shell profile export + Verify button. |
 | **Install** | Machine has < 512 MB RAM | "This machine has 384 MB RAM; Matrix Compute Node needs at least 512 MB. Nothing was installed." | Suggests using a 1 GB+ machine or free cloud computer. |
@@ -379,8 +440,8 @@ Every required lane must execute real assertions against production paths (no si
 
 | Workstream | Owns |
 |---|---|
-| **WS-1 (Terminal Engine · 2772)** | Same-UID live-pane proxy (`adopted_herdr` / `adopted_tmux` / `adopted_zellij`), `POST /api/terminal/adopted/:paneId/move` wiring into A5 idle-fenced migration, `herdr-core` live handover on `matrix-node` update, Herdr/Orca/Cursor theme/keybinding reuse of B5 parsers. |
-| **WS-2 (Client SDK & CLI · 2773)** | `matrix join` (incl. `--qr`, `ssh://`), `matrix node *`, `matrix computers check|rm`, `matrix import scan|preview|apply|undo|report`, `install.sh` (`get.matrix-os.com`) with zero-mutation pre-flight & `--user`/`--dry-run`/`--tarball-file`, SDK namespaces `client.computeNodes.*` & `client.setupImport.*`. |
+| **WS-1 (Terminal Engine · 2772)** | `crates/matrix-node` Rust live-pane proxy (`live_adopt.rs`: same-UID `adopted_herdr` / `adopted_tmux` / `adopted_zellij`), `POST /api/terminal/adopted/:paneId/move` wiring into A5 idle-fenced migration, `herdr-core` live handover on `matrix-node` update, Herdr/Orca/Cursor theme/keybinding reuse of B5 parsers. |
+| **WS-2 (Client SDK & CLI · 2773)** | `crates/matrix-node` Rust binary build/release workflow (`.github/workflows/matrix-node-release.yml`: macOS `arm64`/`x86_64`, Linux `x86_64`/`arm64`/`armv7` musl, signing & update channels), `install.sh` (`get.matrix-os.com`) with zero-mutation pre-flight & `--user`/`--dry-run`/`--tarball-file`, `matrix join` (incl. `--qr`, `ssh://`), `matrix node *`, `matrix computers check|rm`, `matrix import scan|preview|apply|undo|report`, SDK namespaces `client.computeNodes.*` & `client.setupImport.*`. (`matrix-sync-agent` noted as a later Rust candidate; gateway/kernel/shell stay TypeScript.) |
 | **WS-3 (Studio Shell · 2781)** | Frames `87.1`–`87.4`, `87.9`–`87.10` (`Add a computer` wizard, live 5-check pairing UI, mixed fleet capacity/power rows, failure fix cards, adopted-pane header chip + Move button), merging compute nodes into `StudioComputerId` store & fleet health. |
 | **WS-15 (Lifecycle, Billing & Platform · 2792)** | Platform `compute_nodes` + `compute_node_enrollments` tables & routes (unlimited free compute nodes CI-D2, keeping 2707's 3-host cap for `--full` Cloudflare gateways), device approval metadata & Deny, `GET /api/system/capacity` ingestion of compute-node `CJ-1` samples, encrypted Matrix Vault same-desktop Keychain handoff endpoint, Settings › Computers & Bring your setup nav entries. |
 | **WS-16 (Launch, Growth & Import · 2793)** | Frames `87.5`–`87.8`, `87.11`–`87.12` (`Bring your setup` detector, Preview with secret guard & conflict UI, streaming owner-computer import into `~/history/<source>/`, `setup_import_runs` / `setup_import_items` idempotent undo ledger, parsers for all 12 sources, local `ai-insights` Welcome Report & Academy seed handoff). |
