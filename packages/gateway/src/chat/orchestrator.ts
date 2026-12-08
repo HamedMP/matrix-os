@@ -668,14 +668,13 @@ export class CanonicalChatOrchestrator {
         resolvedRoot = await this.options.executionRoots.revalidate(owner, provenance);
       }
       const parts = chatMessageContentParts(message.parts);
+      // Run-only context never joins the prompt, which harnesses keep; only a transient channel may carry it.
+      const ephemeralContext = adapter.transientContext ? await this.options.ephemeralContext?.forRun(owner, run) : undefined;
       // Owner memories are read now, for this attempt only, and never stored on the run.
       const dispatchContext = (recordUsage: boolean) => chatDispatchContext(this.options.agentContext, owner, run,
         { shared: Boolean(sharedScopeId), requestHash: () => chatContextRequestHash({ ...run, parts }), recordUsage });
       const context = await dispatchContext(true);
-      const ephemeral = await this.options.ephemeralContext?.forRun(owner, run);
-      const preparePrompt = (prompt: string) => contextPrompt(prompt, context, {
-        deferIntegrationGuidance: run.driverKind === "claude_code", ...(ephemeral?.length ? { ephemeral } : {}),
-      });
+      const preparePrompt = (prompt: string) => contextPrompt(prompt, context, { deferIntegrationGuidance: run.driverKind === "claude_code" });
       const candidate = typeof promptOverride === "object" ? preparePrompt(promptOverride.text) : undefined;
       const followUpFiltering = candidate !== undefined && fitsCanonicalProviderPrompt(candidate, adapter.driverKind);
       await this.options.repository.markRunRunning(owner, {
@@ -697,6 +696,7 @@ export class CanonicalChatOrchestrator {
         prompt: followUpFiltering ? candidate
           : preparePrompt(typeof promptOverride === "string" ? promptOverride : promptFor(parts)),
         parts,
+        ...(ephemeralContext?.length ? { ephemeralContext } : {}),
         selection: run.selection,
         interactionMode: run.interactionMode,
         permissionMode: run.permissionMode,
