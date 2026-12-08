@@ -73,6 +73,14 @@ describe("terminal status sidebar", () => {
     expect(within(screen.getByRole("button", { name: "build" })).getByLabelText("Working")).toBeTruthy();
     expect(within(screen.getByRole("button", { name: "zsh" })).queryByLabelText("Working")).toBeNull();
   });
+
+  // Hamed (2026-12-08): Working read as Needs you; Working is the Studio info blue, Needs you stays amber.
+  it("paints Working blue, not the amber Needs you", () => {
+    render(<TerminalStatusSidebar rail now={NOW} folded={[]} onToggleFold={vi.fn()} onSelect={vi.fn()}
+      rows={[{ key: "w", name: "build", machine: mac, status: "working" }]} />);
+    const spinner = within(screen.getByRole("button", { name: "build" })).getByLabelText("Working") as unknown as SVGElement;
+    expect(spinner.getAttribute("style")).toContain("var(--studio-status-working, #3b82f6)");
+  });
 });
 
 describe("one machine's terminal list", () => {

@@ -11,7 +11,8 @@ import { COMPACT_ICON_BUTTON, COMPACT_ICON_BUTTON_CLASS } from "./compact-icon-b
 
 const secondaryText = { color: "var(--text-secondary, var(--color-muted-foreground))" };
 const STATUS_LABEL: Record<string, string> = { working: "Working", blocked: "Needs you", error: "Error", done: "Done", idle: "Idle" };
-const STATUS_COLOR: Record<string, string> = { working: "#d97706", blocked: "#d97706", error: "#dc2626", done: "#10b981" };
+// Working is the info blue (Hamed, 2026-12-08); blocked keeps the amber "needs you".
+const STATUS_COLOR: Record<string, string> = { working: "var(--studio-status-working, #3b82f6)", blocked: "#d97706", error: "#dc2626", done: "#10b981" };
 
 function StatusPill({ row }: { row: TerminalSidebarRow }) {
   const status = row.status === "done" && row.seen ? "idle" : row.status ?? "idle";
