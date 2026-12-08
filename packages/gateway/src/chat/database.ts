@@ -95,6 +95,8 @@ export interface ChatMessagesTable {
   byte_count: number;
   search_text: string;
   created_at: Timestamp;
+  /** Assistant replies: the Run's latest activity sequence when the reply last changed. Added by `bootstrapChatRewoundColumn`. */
+  run_activity_seq?: string | number | null;
 }
 
 export interface ChatSideThreadsTable {

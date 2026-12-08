@@ -39,6 +39,15 @@ function toRewind(row: RewindRow): CanonicalChatRewind {
 
 export interface ChatRewindResult { rewind: CanonicalChatRewind; record: ChatRecord }
 
+interface RewindTarget {
+  id: string; seq: string; search_text: string; turn_id: string | null; run_id: string | null; run_activity_seq: string | null;
+}
+
+interface RewindCut {
+  anchorTurnId: string | null; hiddenAfterAttempt: number | null; hiddenThroughAttempt: number | null;
+  retainedRunId: string | null; retainedRunSeq: string | null;
+}
+
 /**
  * R2 rewind with Undo. Every write takes the chat row lock first (chat → messages → adapter state), checks the
  * revision in the same transaction, and never runs a cancel, git or harness call inside it. Rewound messages are
@@ -71,10 +80,11 @@ export class ChatRewindRepository {
       await this.assertRewindBoundary(tx, chatId, chat, request);
       const target = await this.rewindTarget(tx, chatId, request.throughMessageId);
       const id = `rwd_${randomUUID().replaceAll("-", "")}`;
-      const hidden = await sql<{ id: string }>`UPDATE chat_messages SET rewound_by=${id}
-        WHERE chat_id=${chatId} AND seq > ${target.seq}::bigint AND rewound_by IS NULL RETURNING id`.execute(tx);
+      const hidden = await sql<{ id: string; run_id: string | null }>`UPDATE chat_messages SET rewound_by=${id}
+        WHERE chat_id=${chatId} AND seq > ${target.seq}::bigint AND rewound_by IS NULL RETURNING id, run_id`.execute(tx);
       const hiddenCount = hidden.rows.length;
       if (hiddenCount === 0) throw new ChatRewindUnavailableError("nothing_to_rewind");
+      const cut = await this.turnCut(tx, chatId, target, hidden.rows);
       // The stale native session must never be resumed: the next run starts fresh with canonical replay.
       await sql`UPDATE chat_run_adapter_state SET invalidated_at=now()
         WHERE invalidated_at IS NULL AND run_id IN (SELECT id FROM chat_runs WHERE chat_id=${chatId})`.execute(tx);
@@ -82,9 +92,11 @@ export class ChatRewindRepository {
       await sql`UPDATE chats SET revision=${revisionAfter}, last_message_preview=${target.search_text.slice(0, 280) || null},
         updated_at=now() WHERE id=${chatId} AND revision=${chat.revision}`.execute(tx);
       await sql`INSERT INTO chat_rewinds (id, chat_id, owner_type, owner_id, client_request_id, through_message_id, through_seq,
-          hidden_messages, revision_after, status)
+          hidden_messages, revision_after, status, anchor_turn_id, hidden_after_attempt, hidden_through_attempt,
+          retained_run_id, retained_run_seq)
         VALUES (${id}, ${chatId}, ${owner.type}, ${owner.ownerId}, ${request.clientRequestId}, ${request.throughMessageId},
-          ${target.seq}::bigint, ${hiddenCount}, ${revisionAfter}, 'applied')`.execute(tx);
+          ${target.seq}::bigint, ${hiddenCount}, ${revisionAfter}, 'applied', ${cut.anchorTurnId}, ${cut.hiddenAfterAttempt},
+          ${cut.hiddenThroughAttempt}, ${cut.retainedRunId}, ${cut.retainedRunSeq}::bigint)`.execute(tx);
       await scoped.appendOutboxEvent(owner, chatId, revisionAfter, "chat.updated", { rewound: hiddenCount });
       return id;
     });
@@ -108,8 +120,39 @@ export class ChatRewindRepository {
     });
   }
 
-  private async rewindTarget(tx: Transaction<ChatDatabase>, chatId: string, messageId: string) {
-    const result = await sql<{ seq: string; search_text: string; has_suffix: boolean }>`SELECT target.seq::text AS seq, target.search_text,
+  /**
+   * What the cut hides inside its own Turn, read under the rewind's Chat lock. Attempts of the anchor Turn that ran
+   * after the cut are hidden by number, so a retry admitted after the rewind stays visible. A Run cut between two of
+   * its replies keeps the activity it recorded up to the retained reply's last text.
+   */
+  private async turnCut(
+    tx: Transaction<ChatDatabase>, chatId: string, target: RewindTarget, hidden: Array<{ run_id: string | null }>,
+  ): Promise<RewindCut> {
+    const none: RewindCut = { anchorTurnId: null, hiddenAfterAttempt: null, hiddenThroughAttempt: null, retainedRunId: null, retainedRunSeq: null };
+    if (!target.turn_id) return none;
+    const attempts = await sql<{ after: number | null; through: number | null }>`SELECT
+        CASE WHEN ${target.run_id}::text IS NOT NULL
+          THEN (SELECT attempt FROM chat_runs WHERE chat_id=${chatId} AND id=${target.run_id})
+          WHEN turn.input_message_id = ${target.id} THEN 0 END AS after,
+        (SELECT max(attempt) FROM chat_runs WHERE chat_id=${chatId} AND turn_id=turn.id) AS through
+      FROM chat_turns turn WHERE turn.chat_id=${chatId} AND turn.id=${target.turn_id}`.execute(tx);
+    const after = attempts.rows[0]?.after ?? null;
+    const through = attempts.rows[0]?.through ?? null;
+    const hidesAttempts = after !== null && through !== null && Number(through) > Number(after);
+    const retainsRun = target.run_id !== null && target.run_activity_seq !== null
+      && hidden.some((row) => row.run_id === target.run_id);
+    return {
+      anchorTurnId: hidesAttempts ? target.turn_id : null,
+      hiddenAfterAttempt: hidesAttempts ? Number(after) : null,
+      hiddenThroughAttempt: hidesAttempts ? Number(through) : null,
+      retainedRunId: retainsRun ? target.run_id : null,
+      retainedRunSeq: retainsRun ? target.run_activity_seq : null,
+    };
+  }
+
+  private async rewindTarget(tx: Transaction<ChatDatabase>, chatId: string, messageId: string): Promise<RewindTarget> {
+    const result = await sql<RewindTarget & { has_suffix: boolean }>`SELECT target.id, target.seq::text AS seq, target.search_text,
+      target.turn_id, target.run_id, target.run_activity_seq::text AS run_activity_seq,
       EXISTS (SELECT 1 FROM chat_messages suffix WHERE suffix.chat_id = target.chat_id AND suffix.seq > target.seq
         AND ${visibleChatMessagePredicate("suffix")}) AS has_suffix
       FROM chat_messages target WHERE target.chat_id = ${chatId} AND target.id = ${messageId}
