@@ -110,6 +110,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const tabs = useTabs((s) => s.tabs);
   const activeTabId = useTabs((s) => s.activeTabId);
   const hidden = useStudioTabsView((s) => s.hidden);
+  const paneFocusRequest = useStudioTabsView((s) => s.paneFocusRequest);
   const status = useConnection((s) => s.status);
   const api = useConnection((s) => s.api);
   const data = useCurrentComputerData();
@@ -137,7 +138,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const [settingsSection, setSettingsSection] = useHostedSettingsSection(tabs.some((t) => t.kind === "settings"));
   useOverlayLease(sheetOpen);
   useShowReopenedHiddenTab(activeTabId);
-  useFocusActivePane(activeTabId);
+  useFocusActivePane(activeTabId, paneFocusRequest);
   useChecklistObservation({ status, connected: data.connected, tabs, sessions: data.namedSessions, hydrated: firstRunHydrated });
   useStudioKeys({ onViewChange, setLayout, openSheet: () => setSheetOpen(true) });
 
@@ -156,7 +157,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const computers = useMemo(() => [computer, ...localComputers, ...computersToTree(fleet, Date.now(), new Set([computerId]))], [computer, localComputers, fleet, computerId]);
   const rows = useMemo(() => buildSessionTree({ computers, selection: selection === "all" ? "all" : selection, collapsed, filter: search }), [computers, selection, collapsed, search]);
   const visibleTabs = useMemo(() => visibleStudioTabs(tabs, hidden), [tabs, hidden]);
-  const tabViews = useMemo(() => desktopTabViews(visibleTabs, { name: data.label, kind: data.kind, connection }), [visibleTabs, data.label, data.kind, connection]);
+  const tabViews = useMemo(() => desktopTabViews(visibleTabs, { name: data.label, kind: data.kind, connection }, localComputers), [visibleTabs, data.label, data.kind, connection, localComputers]);
   const activeTabEntry = tabs.find((t) => t.id === activeTabId);
   const activeProject = activeTabEntry?.projectSlug ?? null;
   const projectPath = data.projects.find((p) => p.slug === activeProject)?.localPath ?? null;

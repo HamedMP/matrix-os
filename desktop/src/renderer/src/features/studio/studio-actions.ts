@@ -12,6 +12,8 @@ interface StudioTabsView {
   /** Tabs that cannot be closed (Chat, Files) hide from the Studio strip instead; focusing one shows it again. */
   hidden: string[];
   mounted: boolean;
+  paneFocusRequest: number;
+  requestPaneFocus(): void;
   setMounted(mounted: boolean): void;
   hide(id: string): void;
   show(id: string): void;
@@ -20,6 +22,8 @@ interface StudioTabsView {
 export const useStudioTabsView = create<StudioTabsView>()((set) => ({
   hidden: [],
   mounted: false,
+  paneFocusRequest: 0,
+  requestPaneFocus: () => set((state) => ({ paneFocusRequest: state.paneFocusRequest + 1 })),
   setMounted: (mounted) => set({ mounted }),
   hide: (id) => set((state) => (state.hidden.includes(id) ? state : { hidden: [...state.hidden, id].slice(-MAX_HIDDEN) })),
   show: (id) => set((state) => (state.hidden.includes(id) ? { hidden: state.hidden.filter((h) => h !== id) } : state)),
@@ -128,6 +132,16 @@ export function runStudioShortcut(id: ShortcutActionId): boolean {
   }
   if (id === "tabs.new") {
     void openNewStudioTerminal();
+    return true;
+  }
+  if (id === "terminal.focus") {
+    const { tabs, activeTabId } = useTabs.getState();
+    const isTerminal = (tab: Tab) => tab.kind === "terminal" || tab.kind === "terminals";
+    const terminal = tabs.find((tab) => tab.id === activeTabId && isTerminal(tab)) ?? tabs.find(isTerminal);
+    if (terminal) {
+      activateStudioTab(terminal.id);
+      useStudioTabsView.getState().requestPaneFocus();
+    } else void openNewStudioTerminal();
     return true;
   }
   if (id === "app.launcher") {
