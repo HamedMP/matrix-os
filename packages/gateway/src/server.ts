@@ -282,6 +282,7 @@ import { createHerdrSessionsFromEnv } from "./herdr/register.js";
 import { createTerminalWorkspaceProjectAdmission } from "./shell/workspace-routes.js";
 import type { GatewayConfig, ServerMessage } from "./server/types.js";
 import { registerVoiceWebSocketRoutes } from "./server/voice-ws-routes.js";
+import { createVoiceRuntime } from "./voice/live/runtime.js";
 import {
   createShellRoutes,
   ShellPreferencesStore,
@@ -315,6 +316,8 @@ export async function createGateway(config: GatewayConfig) {
     env: process.env,
     getPrincipal: (c) => requireRequestPrincipal(c),
   });
+  // WS-14 live voice: owner-only; a configured owner id must match, local dev has one principal.
+  const voiceRuntime = createVoiceRuntime({ env: process.env, getPrincipal: (c) => requireRequestPrincipal(c), isOwner: (p) => !process.env.MATRIX_USER_ID || p.userId === process.env.MATRIX_USER_ID });
   const runningVersion = getVersion(
     config.runningVersion ? { version: config.runningVersion } : undefined,
   );
@@ -1207,6 +1210,7 @@ export async function createGateway(config: GatewayConfig) {
   app.route("/api/desktop-pairing", await createRuntimeDesktopPairingRoutes({ ownerDatabase: kyselyInstance }));
   app.route("/api/system/private-network", privateNetwork.routes);
   app.route("/api/speech", speechRuntime.routes);
+  app.route("/api/voice", voiceRuntime.routes);
   const isManagedFeatureRestartIdle = () => dispatcher.activeCount === 0 && dispatcher.queueLength === 0
     && (canonicalChatOrchestrator?.activeCount ?? 0) === 0
     && (canonicalChatOrchestrator?.pendingCount ?? 0) === 0;
@@ -1297,7 +1301,7 @@ export async function createGateway(config: GatewayConfig) {
 
   registerVoiceWebSocketRoutes({
     app, upgradeWebSocket, homePath, geminiLiveConnection, readinessService,
-    captureGatewayProductEvent, nativeProviderProfileGuard,
+    captureGatewayProductEvent, nativeProviderProfileGuard, voiceRuntime,
   });
 
   registerGatewayProjectFileRoutes(app, {
@@ -1843,6 +1847,8 @@ export async function createGateway(config: GatewayConfig) {
     async close() {
       nativeClaudeRecovery = undefined;
       nativeClaudeChatRuntime?.beginShutdown();
+      // Voice first: every live session gets ended{server_shutdown} while its dependencies still exist.
+      voiceRuntime.shutdown();
       await managedFeatureRestart.close();
       await githubDeveloperSetup.close();
       privateNetwork.close();
