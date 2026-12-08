@@ -96,14 +96,19 @@ export function InviteManager({ client, programmeId, interview, teams, now, chan
     let reminded = 0;
     let delivered = 0;
     let notDelivered = 0;
+    let deliveryUnconfirmed = 0;
     for (const part of chunks(ids)) {
       // react-doctor-disable-next-line react-doctor/async-await-in-loop -- sequential on purpose: one bounded request at a time, stop at the first failure
       const result = await client.invitations.remind(programmeId, interview.id, part);
       reminded += result.reminded.length;
       delivered += result.delivered;
       notDelivered += result.notDelivered;
+      deliveryUnconfirmed += result.skipped.filter(({ reason }) => reason === "delivery_unknown").length;
     }
-    return reminded ? `Reminded ${reminded} ${reminded === 1 ? "person" : "people"}${deliveryNote(delivered, notDelivered)}` : "Nobody could be reminded yet";
+    const messages: string[] = [];
+    if (reminded) messages.push(`Reminded ${reminded} ${reminded === 1 ? "person" : "people"}${deliveryNote(delivered, notDelivered)}`);
+    if (deliveryUnconfirmed) messages.push(`Delivery could not be confirmed for ${deliveryUnconfirmed} ${deliveryUnconfirmed === 1 ? "person" : "people"}.`);
+    return messages.join(" · ") || "Nobody could be reminded yet";
   }).then(() => undefined);
 
   return (

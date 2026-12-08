@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { defaultInterviewDraft } from "../../../packages/contracts/src/discovery/interview.js";
 import { DiscoverApp } from "../../../packages/ui/src/discovery/DiscoverApp.js";
 import { createDiscoveryClient } from "../../../packages/ui/src/discovery/client/discovery-client.js";
+import { InviteManager } from "../../../packages/ui/src/discovery/interviews/InviteManager.js";
 import { hostKeyFromBytes } from "../../../packages/gateway/src/discovery/host-key.js";
 import { startDiscovery, type DiscoveryRuntime } from "../../../packages/gateway/src/startup/discovery.js";
 import { createTestDb, headerActor, staticGate } from "../../gateway/discovery/helpers.js";
@@ -19,6 +20,7 @@ describe("Interviews: plan, publish and invite (78.2, 78.3)", () => {
   let inviteRequests: number;
   let pid: string;
   let failInvites: boolean;
+  let loseReminders: boolean;
   /** When set, publish requests wait on it (a slow network). */
   let publishGate: Promise<void> | null = null;
   function client() {
@@ -51,10 +53,14 @@ describe("Interviews: plan, publish and invite (78.2, 78.3)", () => {
     sent = [];
     inviteRequests = 0;
     failInvites = false;
+    loseReminders = false;
     handle = await createTestDb();
     runtime = await startDiscovery({
       kysely: handle.db, ownerId: "owner_1", hostLabel: "this computer", gate: staticGate("all"), resolveActor: headerActor,
-      hostKey: hostKeyFromBytes(randomBytes(32)), mailer: { sendInvite: async ({ to }) => { sent.push(to); } },
+      hostKey: hostKeyFromBytes(randomBytes(32)), mailer: { sendInvite: async ({ to, reminder }) => {
+        if (reminder && loseReminders) throw new Error("Delivery acknowledgement was lost");
+        sent.push(to);
+      } },
     });
     pid = (await runtime.programmes!.create("owner_1", { title: "Finance ops discovery", teams: ["Finance", "Operations"], weeks: 6 })).programme.id;
   });
@@ -62,6 +68,20 @@ describe("Interviews: plan, publish and invite (78.2, 78.3)", () => {
     cleanup();
     await runtime.close();
     await handle.destroy();
+  });
+
+  it("reports when a reminder's delivery could not be confirmed", async () => {
+    const draft = { ...defaultInterviewDraft(["Finance"]), title: "Invoices", goals: ["Map invoices"], topics: [{ id: "t", title: "Invoices", required: true, questions: ["Where does it arrive?"] }] };
+    const created = await runtime.interviews!.create(pid, "owner_1", draft);
+    const interview = await runtime.interviews!.publish(pid, created.id, created.revision);
+    await runtime.interviews!.invite(pid, interview.id, { people: [{ kind: "external", email: "invited@example.com", roleLabel: "", teamLabel: "Finance" }] });
+    await handle.db.updateTable("discovery_invitations").set({ invited_at: new Date(Date.now() - 2 * 86_400_000) }).where("interview_id", "=", interview.id).execute();
+    loseReminders = true;
+
+    render(<InviteManager client={client()} programmeId={pid} interview={interview} teams={["Finance"]} now={Date.now} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Remind 1 person" }));
+    expect(await screen.findByText("Delivery could not be confirmed for 1 person.")).toBeTruthy();
+    expect(sent).toEqual(["invited@example.com"]);
   });
 
   it("plans an interview with N, publishes it, invites two people and shows their status by name only", async () => {
