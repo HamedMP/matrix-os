@@ -21,6 +21,9 @@ import { useTransfer } from "../../packages/ui/src/files/use-transfer";
 HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.open = true; };
 HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) { this.open = false; };
 
+/** A home's own entries, without the gateway's owner-file publish lock directory (`.cache`). */
+const homeEntries = (home: string) => readdirSync(home).filter((name) => name !== ".cache").sort();
+
 const homes: string[] = [];
 
 function makeComputer(id: string, name: string, files: Record<string, string> = {}, failWrites = false): { computer: FilesComputer; home: string } {
@@ -85,7 +88,7 @@ describe("WS-9 B5 relay copy and move between computers", () => {
       destFolder: "", move: false, signal: new AbortController().signal, onProgress: () => {},
       onConflict: async () => ({ action: "keep_both", applyToAll: false }),
     });
-    expect(readdirSync(dest.home).sort()).toEqual(["r (2).md", "r.md"]);
+    expect(homeEntries(dest.home)).toEqual(["r (2).md", "r.md"]);
     expect(readFileSync(join(dest.home, "r.md"), "utf8")).toBe("old");
   });
 
@@ -380,7 +383,7 @@ describe("WS-9 B5 relay copy and move between computers", () => {
       destFolder: "", move: true, signal: new AbortController().signal, onProgress: () => {}, onConflict: async () => ({ action: "skip", applyToAll: true }),
     });
     expect(result.status).toBe("failed");
-    expect(readdirSync(home)).toEqual([]);
+    expect(homeEntries(home)).toEqual([]);
     expect(readFileSync(join(source.home, "t/a.txt"), "utf8")).toBe("a");
   });
 
@@ -475,6 +478,6 @@ describe("WS-9 B5 Copy to from the Files menu", () => {
     expect(panel.textContent).toContain("Main computer");
     expect(panel.textContent).toContain("Build box");
     await waitFor(() => expect(panel.querySelector("[data-transfer-result='done']")).toBeTruthy(), slow);
-    expect(readdirSync(build.home).sort()).toEqual(["plan (2).md", "plan.md"]);
+    expect(homeEntries(build.home)).toEqual(["plan (2).md", "plan.md"]);
   });
 });
