@@ -66,9 +66,47 @@ const HEX = /^#[0-9a-fA-F]{6}$/;
  * serialized in process, checked against the top-level `revision`, and written
  * atomically (temp file + rename). Every other field of the file is kept.
  */
+/**
+ * One write queue per theme.json, shared by every store and by the legacy
+ * Appearance writer (Codex P1: the legacy PUT replaced the file outside the
+ * queue and reset its revision). The tail never rejects; callers see their own result.
+ */
+const MAX_THEME_QUEUES = 64;
+const themeQueues = new Map<string, Promise<unknown>>();
+function enqueueThemeWrite<T>(path: string, run: () => Promise<T>, onError: (error: unknown) => void): Promise<T> {
+  if (!themeQueues.has(path) && themeQueues.size >= MAX_THEME_QUEUES) {
+    const oldest = themeQueues.keys().next().value;
+    if (oldest !== undefined) themeQueues.delete(oldest);
+  }
+  const result = (themeQueues.get(path) ?? Promise.resolve()).then(run);
+  themeQueues.set(path, result.catch(onError));
+  return result;
+}
+
+/**
+ * The legacy Appearance writer (PUT /api/theme): merges its fields into
+ * theme.json instead of replacing it, keeps the fields only the theme store
+ * writes (dataTheme, notice, accent), and bumps the revision so a stale
+ * themes.apply is refused.
+ */
+export function writeLegacyTheme(homePath: string, body: Record<string, unknown>): Promise<void> {
+  const path = join(homePath, "system", "theme.json");
+  return enqueueThemeWrite(path, async () => {
+    const current = await readThemeJson(path);
+    const revision = typeof current.revision === "number" ? current.revision : 0;
+    const { revision: _ignored, dataTheme: _data, notice: _notice, ...legacy } = body;
+    const appearance = typeof legacy.appearance === "object" && legacy.appearance !== null
+      ? { ...(current.appearance ?? {}), ...(legacy.appearance as Record<string, unknown>) } : current.appearance;
+    const next: ThemeJson = { ...current, ...legacy, ...(appearance ? { appearance } : {}), revision: revision + 1 };
+    await mkdir(dirname(path), { recursive: true });
+    const temp = `${path}.${randomUUID()}.tmp`;
+    await writeFile(temp, `${JSON.stringify(next, null, 2)}\n`, { flag: "wx" });
+    await rename(temp, path);
+  }, (error: unknown) => console.warn("[themes] legacy write failed", error instanceof Error ? error.name : "UnknownError"));
+}
+
 export function createThemeStore(homePath: string) {
   const path = join(homePath, "system", "theme.json");
-  let queue: Promise<unknown> = Promise.resolve();
 
   async function active(): Promise<ThemeActive & { dataTheme: ThemeFile | null }> {
     const json = await readThemeJson(path);
@@ -101,7 +139,7 @@ export function createThemeStore(homePath: string) {
   }
 
   async function apply(patch: { baseRevision: number; themeId?: string; mode?: "light" | "dark" | "system"; accent?: string | null }) {
-    const run = queue.then(async () => {
+    const run = enqueueThemeWrite(path, async () => {
       const json = await readThemeJson(path);
       const revision = typeof json.revision === "number" ? json.revision : 0;
       if (patch.baseRevision !== revision) throw new ThemeConflictError(revision);
@@ -137,6 +175,11 @@ export function createThemeStore(homePath: string) {
       const temp = `${path}.${randomUUID()}.tmp`;
       await writeFile(temp, `${JSON.stringify(next, null, 2)}\n`, { flag: "wx" });
       await rename(temp, path);
+    }, (error: unknown) => {
+      // The queue only orders writes; each caller sees its own failure through `run`.
+      if (!(error instanceof ThemeConflictError || error instanceof ThemeRejectedError || error instanceof ThemeAccentRejectedError)) {
+        console.warn("[themes] apply failed", error instanceof Error ? error.name : "UnknownError");
+      }
     });
     const source = patch.themeId === undefined ? null : themeSourceOf(patch.themeId) === "app" ? "app" as const : themeSourceOf(patch.themeId) === "file" ? "file" as const : "builtin" as const;
     if (source) {
@@ -145,12 +188,6 @@ export function createThemeStore(homePath: string) {
         (error: unknown) => { if (error instanceof ThemeRejectedError) capturePublicApiEvent({ event: "theme_rejected", properties: { source } }); },
       );
     }
-    // The queue only orders writes; each caller sees its own failure through `run`.
-    queue = run.catch((error: unknown) => {
-      if (!(error instanceof ThemeConflictError || error instanceof ThemeRejectedError || error instanceof ThemeAccentRejectedError)) {
-        console.warn("[themes] apply failed", error instanceof Error ? error.name : "UnknownError");
-      }
-    });
     await run;
     return active();
   }
@@ -161,7 +198,7 @@ export function createThemeStore(homePath: string) {
    * shells turn into a toast. Queued with apply; returns whether it fell back.
    */
   async function fallBackIfMissing(): Promise<boolean> {
-    const run = queue.then(async () => {
+    return enqueueThemeWrite(path, async () => {
       const json = await readThemeJson(path);
       const themeId = typeof json.appearance?.themeId === "string" ? json.appearance.themeId : null;
       const source = themeId ? themeSourceOf(themeId) : null;
@@ -177,9 +214,7 @@ export function createThemeStore(homePath: string) {
       await writeFile(temp, `${JSON.stringify(next, null, 2)}\n`, { flag: "wx" });
       await rename(temp, path);
       return true;
-    });
-    queue = run.catch((error: unknown) => console.warn("[themes] fallback failed", error instanceof Error ? error.name : "UnknownError"));
-    return await run;
+    }, (error: unknown) => console.warn("[themes] fallback failed", error instanceof Error ? error.name : "UnknownError"));
   }
 
   return { active, apply, fallBackIfMissing };

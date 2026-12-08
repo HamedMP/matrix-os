@@ -37,6 +37,7 @@ import {
   type AgentConfigErrorKind,
 } from "../agent-config/errors.js";
 import type { AgentRuntimeController } from "../agent-config/runtime-controller.js";
+import { writeLegacyTheme } from "../themes/apply.js";
 import type { AiProviderSnapshotReader } from "../ai-providers/service.js";
 
 const DESKTOP_DEFAULTS = {
@@ -601,7 +602,9 @@ export function createSettingsRoutes(opts: {
       }
       return c.json({ error: "Invalid JSON" }, 400);
     }
-    await writeJsonAtomic(themePath, body);
+    if (body === null || typeof body !== "object" || Array.isArray(body)) return c.json({ error: "Invalid JSON" }, 400);
+    // Through the theme store's queue: merges, keeps dataTheme/notice/accent and bumps the revision (Codex P1).
+    await writeLegacyTheme(homePath, body);
     return c.json({ ok: true });
   });
 
