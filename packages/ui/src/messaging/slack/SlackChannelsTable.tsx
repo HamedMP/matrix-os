@@ -1,0 +1,151 @@
+import { useCallback, useEffect, useState, type CSSProperties } from "react";
+import { SLACK_CHANNELS_EMPTY, type SlackChannelRouteRow } from "@matrix-os/contracts";
+import type { MessagingClient } from "../messaging-client.js";
+
+/**
+ * Spec 2795 B3 (R-S10), Figma 42.3 (3141:88153): channels the bot is in, what each runs on, its
+ * route-3 tool grants and who can ask. Admins change a route in place (revision-checked, keep mine /
+ * use theirs on a conflict) and add or remove grants; everyone else reads. Pages of 50.
+ */
+type Route = SlackChannelRouteRow["route"];
+export const RUNS_ON: Record<Route, string> = { project: "Project computer", org_agent: "Org agent computer", disabled: "Not enabled", unbound: "Not bound" };
+const cell: CSSProperties = { padding: "10px 12px", fontSize: 13, textAlign: "left", verticalAlign: "middle" };
+const head: CSSProperties = { ...cell, fontSize: 11, fontWeight: 500, textTransform: "uppercase", letterSpacing: 0.4, color: "var(--matrix-muted-fg, var(--muted-foreground))" };
+const chip: CSSProperties = { display: "inline-flex", gap: 4, alignItems: "center", fontSize: 11, padding: "1px 6px", borderRadius: 5, background: "var(--matrix-muted, #f1f1f1)", marginRight: 4 };
+
+type Load = { state: "loading" } | { state: "error" } | { state: "ready"; rows: SlackChannelRouteRow[]; nextCursor: string | null; canEdit: boolean };
+
+function RouteCell({ row, canEdit, onChange }: { row: SlackChannelRouteRow; canEdit: boolean; onChange: (route: "org_agent" | "disabled" | "unbound") => void }) {
+  if (!canEdit || row.route === "project") return <span>{RUNS_ON[row.route]}</span>;
+  return (
+    <select aria-label={`Runs on for #${row.name ?? row.channelId}`} value={row.route} onChange={(event) => onChange(event.target.value as "org_agent" | "disabled" | "unbound")}>
+      <option value="org_agent">{RUNS_ON.org_agent}</option>
+      <option value="disabled">{RUNS_ON.disabled}</option>
+      <option value="unbound">{RUNS_ON.unbound}</option>
+    </select>
+  );
+}
+
+function GrantsCell({ row, canEdit, onAdd, onRemove }: { row: SlackChannelRouteRow; canEdit: boolean; onAdd: (grantId: string) => void; onRemove: (grantId: string) => void }) {
+  const [draft, setDraft] = useState("");
+  if (row.route === "disabled") return <span>—</span>;
+  return (
+    <span>
+      {row.grants.map((grant) => (
+        <span key={grant.grantId} style={chip}>
+          {`${grant.grantId} ${grant.access}`}
+          {canEdit ? <button type="button" aria-label={`Remove ${grant.grantId} from #${row.name ?? row.channelId}`} onClick={() => onRemove(grant.grantId)}>×</button> : null}
+        </span>
+      ))}
+      {canEdit && row.route === "org_agent" ? (
+        <form style={{ display: "inline-flex", gap: 4 }} onSubmit={(event) => { event.preventDefault(); if (/^[a-z0-9][a-z0-9_-]{0,63}$/.test(draft)) { onAdd(draft); setDraft(""); } }}>
+          <input aria-label={`Add a read grant to #${row.name ?? row.channelId}`} placeholder="integration" value={draft} maxLength={64}
+            onChange={(event) => setDraft(event.target.value.toLowerCase())} style={{ width: 96, fontSize: 12 }} />
+        </form>
+      ) : null}
+    </span>
+  );
+}
+
+export function SlackChannelsTable({ client, teamId }: { client: MessagingClient; teamId: string }) {
+  const [load, setLoad] = useState<Load>({ state: "loading" });
+  const [conflict, setConflict] = useState<{ channelId: string; route: "org_agent" | "disabled" | "unbound" } | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  const refresh = useCallback(async () => {
+    try {
+      const page = await client.slack.channels.list(teamId);
+      setLoad({ state: "ready", rows: page.channels, nextCursor: page.nextCursor, canEdit: page.canEdit });
+    } catch (error: unknown) {
+      console.warn("[messaging] Slack channels unavailable", error instanceof Error ? error.name : "UnknownError");
+      setLoad({ state: "error" });
+    }
+  }, [client, teamId]);
+  useEffect(() => { void refresh(); }, [refresh]);
+
+  const more = async () => {
+    if (load.state !== "ready" || !load.nextCursor) return;
+    try {
+      const page = await client.slack.channels.list(teamId, load.nextCursor);
+      setLoad({ ...load, rows: [...load.rows, ...page.channels], nextCursor: page.nextCursor });
+    } catch (error: unknown) {
+      console.warn("[messaging] more Slack channels unavailable", error instanceof Error ? error.name : "UnknownError");
+      setFailed(true);
+    }
+  };
+  const patchRow = (channelId: string, patch: Partial<SlackChannelRouteRow>) =>
+    setLoad((current) => current.state === "ready" ? { ...current, rows: current.rows.map((row) => row.channelId === channelId ? { ...row, ...patch } : row) } : current);
+
+  const changeRoute = async (row: SlackChannelRouteRow, route: "org_agent" | "disabled" | "unbound", baseRevision = row.revision) => {
+    patchRow(row.channelId, { route });
+    setFailed(false);
+    try {
+      const result = await client.slack.channels.setRoute(teamId, row.channelId, { route, baseRevision });
+      if (result === "conflict") { setConflict({ channelId: row.channelId, route }); return; }
+      setConflict(null);
+      patchRow(row.channelId, { revision: route === "unbound" ? 0 : baseRevision + 1 });
+    } catch (error: unknown) {
+      console.warn("[messaging] Slack channel route save failed", error instanceof Error ? error.name : "UnknownError");
+      setFailed(true);
+    }
+  };
+  const keepMine = async () => {
+    if (!conflict) return;
+    const latest = await client.slack.channels.list(teamId);
+    const row = latest.channels.find((candidate) => candidate.channelId === conflict.channelId);
+    if (row) await changeRoute(row, conflict.route, row.revision);
+  };
+  const grant = async (row: SlackChannelRouteRow, grantId: string, add: boolean) => {
+    setFailed(false);
+    try {
+      if (add) await client.slack.grants.set(teamId, row.channelId, grantId, "read");
+      else await client.slack.grants.remove(teamId, row.channelId, grantId);
+      // The row changes only after the server confirms.
+      patchRow(row.channelId, { grants: add ? [...row.grants.filter((g) => g.grantId !== grantId), { grantId, access: "read" }] : row.grants.filter((g) => g.grantId !== grantId) });
+    } catch (error: unknown) {
+      console.warn("[messaging] Slack grant save failed", error instanceof Error ? error.name : "UnknownError");
+      setFailed(true);
+    }
+  };
+
+  if (load.state === "loading") return <p style={{ fontSize: 13 }} aria-busy="true">Loading channels…</p>;
+  if (load.state === "error") {
+    return (
+      <div role="alert">
+        <p style={{ fontSize: 13 }}>Slack channels are unavailable right now.</p>
+        <button type="button" onClick={() => void refresh()}>Try again</button>
+      </div>
+    );
+  }
+  // An empty table is its own state, never "All channels bound".
+  if (!load.rows.length) return <p style={{ fontSize: 13 }}>{SLACK_CHANNELS_EMPTY}</p>;
+  return (
+    <section aria-label="Slack channels">
+      <p style={{ fontSize: 12, color: "var(--matrix-muted-fg, var(--muted-foreground))", margin: "0 0 12px" }}>
+        Binding a channel to a project runs it on that project's computer. Unbound channels use the org agent computer with only the tools granted here.
+      </p>
+      {conflict ? (
+        <div role="alert" style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8 }}>
+          <span style={{ fontSize: 13 }}>Changed elsewhere.</span>
+          <button type="button" onClick={() => void keepMine()}>Keep mine</button>
+          <button type="button" onClick={() => { setConflict(null); void refresh(); }}>Use theirs</button>
+        </div>
+      ) : null}
+      {failed ? <p role="alert" style={{ fontSize: 12 }}>Couldn't save. Your change is still shown; try again.</p> : null}
+      <table style={{ width: "100%", borderCollapse: "collapse", border: "1px solid var(--matrix-border, var(--border))", borderRadius: 12 }}>
+        <thead><tr><th style={head}>Channel</th><th style={head}>Runs on</th><th style={head}>Tool grants</th><th style={head}>Who can ask</th></tr></thead>
+        <tbody>
+          {load.rows.map((row) => (
+            <tr key={row.channelId} style={{ borderTop: "1px solid var(--matrix-border, var(--border))" }}>
+              <td style={{ ...cell, fontWeight: 500 }}>{`# ${row.name ?? row.channelId}`}</td>
+              <td style={cell}><RouteCell row={row} canEdit={load.canEdit} onChange={(route) => void changeRoute(row, route)} /></td>
+              <td style={cell}><GrantsCell row={row} canEdit={load.canEdit} onAdd={(id) => void grant(row, id, true)} onRemove={(id) => void grant(row, id, false)} /></td>
+              <td style={cell}>{row.route === "disabled" ? "—" : row.whoCanAsk === "group" ? "One group" : "Channel members"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {load.nextCursor ? <button type="button" onClick={() => void more()} style={{ marginTop: 8 }}>Load more channels</button> : null}
+    </section>
+  );
+}
