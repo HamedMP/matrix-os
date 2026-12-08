@@ -416,7 +416,7 @@ Events on `/ws/terminal/events` (each frame type has a bounded Zod schema in `te
 5. `HerdrCoreRuntimeAdapter`, wrapped in `EngineRoutingAdapter` together with the existing `ZellijCliRuntimeAdapter` (`service.ts:83-92`).
 6. `restoreAll` (`service.ts:114`).
 7. The socket server (`service.ts:115-120`).
-8. The engine-migration pass and its 10 min timer (M1), only when any Zellij workspace exists.
+8. The engine-migration pass and its 10 min timer (M1), only when the effective engine is herdr and any Zellij workspace exists. The effective engine is `MATRIX_TERMINAL_ENGINE`, except that `--rollback-engine` writes a persisted rollback marker in the runtime store that pins it to Zellij until an explicit `--migrate-engine` clears it. With Zellij selected or the marker present, no pass is scheduled and a running timer is cleared, so a rollback stays rolled back.
 
 **New socket ops:** `search`, `directory`, `engineStatus`, `migrateNow`, `runChild`, `children`, `wait`, `send`.
 
