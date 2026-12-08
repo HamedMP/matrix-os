@@ -40,6 +40,18 @@ it("renders nothing without a chat or when nothing was learned", async () => {
   expect(container.innerHTML).toBe("");
 });
 
+// Fault (Codex P2): dismissing a suggestion in the chat only hid it there, so it stayed pending in Memory.
+it("dismisses a suggestion for real, like Memory's Dismiss, and only hides a remembered fact", async () => {
+  const guess = await memory.remember(h.owner(), { content: "Might live in Oslo", kind: "fact", source: fromChat("chat_dismiss"), state: "suggested" });
+  const fact = await memory.remember(h.owner(), { content: "Prefers short answers", kind: "preference", source: fromChat("chat_dismiss"), state: "active" });
+  render(<MemoryRememberedNotices client={createMemoryClient(h.request)} chatId="chat_dismiss" refreshKey={1} />);
+  await screen.findByText("Matrix suggests remembering: “Might live in Oslo”");
+  for (const button of screen.getAllByLabelText("Dismiss")) fireEvent.click(button);
+  await waitFor(() => expect(screen.queryByTestId("memory-remembered-notices")).toBeNull());
+  expect((await memory.list(h.owner(), { state: "suggested" })).items.map((item) => item.id)).not.toContain(guess.item.id);
+  expect((await memory.get(h.owner(), fact.item.id)).state).toBe("active");
+});
+
 // Fault (Electron): the notices remount under each new last message and dismissed cards come back.
 it("keeps a host-held dismissal across a remount", async () => {
   await memory.remember(h.owner(), { content: "Prefers short answers", kind: "preference", source: fromChat("chat_held"), state: "active" });

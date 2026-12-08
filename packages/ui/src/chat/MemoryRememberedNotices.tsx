@@ -43,11 +43,12 @@ export function MemoryRememberedNotices({ client, chatId, refreshKey, onOpenMemo
     if (onDismiss) onDismiss(id);
     else setDismissed((value) => [...value.slice(-(MAX_DISMISSED - 1)), id]);
   }, [onDismiss]);
-  const act = useCallback(async (item: MemoryItem, action: "undo" | "keep") => {
+  const act = useCallback(async (item: MemoryItem, action: "undo" | "keep" | "dismiss") => {
     if (!client) return;
     setError(null);
     try {
-      if (action === "undo") await client.forget(item.id, { baseRevision: item.revision, suppress: false, clientRequestId: requestId() });
+      // Dismissing a suggestion forgets it, like Dismiss in Memory, so it does not stay pending there.
+      if (action === "undo" || action === "dismiss") await client.forget(item.id, { baseRevision: item.revision, suppress: false, clientRequestId: requestId() });
       else await client.confirm(item.id, item.revision);
       dismiss(item.id);
     } catch (cause: unknown) {
@@ -74,7 +75,7 @@ export function MemoryRememberedNotices({ client, chatId, refreshKey, onOpenMemo
           {item.state === "active"
             ? <button type="button" className="text-xs font-medium underline-offset-2 hover:underline" onClick={() => void act(item, "undo")}>Undo</button>
             : <button type="button" className="text-xs font-medium underline-offset-2 hover:underline" onClick={() => void act(item, "keep")}>Keep</button>}
-          <button type="button" aria-label="Dismiss" className="text-xs" style={{ color: "var(--text-secondary)" }} onClick={() => dismiss(item.id)}>✕</button>
+          <button type="button" aria-label="Dismiss" className="text-xs" style={{ color: "var(--text-secondary)" }} onClick={() => { if (item.state === "suggested") void act(item, "dismiss"); else dismiss(item.id); }}>✕</button>
         </div>
       ))}
       {error ? <p role="alert" className="text-xs" style={{ color: "var(--danger)" }}>{error}</p> : null}
