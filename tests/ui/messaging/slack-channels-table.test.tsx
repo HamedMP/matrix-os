@@ -37,6 +37,14 @@ describe("SlackChannelsTable (42.3)", () => {
     expect(screen.getAllByText("—").length).toBeGreaterThanOrEqual(2);
   });
 
+  it("never offers the unbuilt org agent computer for a channel that does not already have it (Codex run 2 P1-4)", async () => {
+    render(<SlackChannelsTable client={createMessagingClient(transport(() => page()))} teamId="T123" />);
+    await flush();
+    fireEvent.pointerDown(screen.getByRole("combobox", { name: "Runs on for #general" }), { button: 0, ctrlKey: false, pointerType: "mouse" });
+    await screen.findByRole("option", { name: "Not bound" });
+    expect(screen.queryByRole("option", { name: /Org agent computer/ })).toBeNull();
+  });
+
   it("changes a route at once and offers keep mine / use theirs on a conflict", async () => {
     const t = transport(() => page(), () => { throw new MessagingRequestError(409); });
     render(<SlackChannelsTable client={createMessagingClient(t)} teamId="T123" />);
