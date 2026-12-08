@@ -2,18 +2,34 @@ import { useState } from "react";
 import type { Programme } from "@matrix-os/contracts/discovery";
 import type { DiscoveryClient } from "../client/discovery-client.js";
 import { AutomationsLibrary } from "./AutomationsLibrary.js";
+import { MaturityPanel } from "./MaturityPanel.js";
+import { PlaybooksList } from "./PlaybooksList.js";
 import { ProjectsBoard } from "./ProjectsBoard.js";
+import { ReadinessForm } from "./ReadinessForm.js";
 
-/** Adoption (R27, R28): the projects board and the automations library. */
+const TABS = [
+  { id: "projects", label: "Projects" },
+  { id: "library", label: "Automations library" },
+  { id: "readiness", label: "Readiness", adminOnly: true },
+  { id: "playbooks", label: "Playbooks" },
+  { id: "maturity", label: "Maturity" },
+] as const;
+type Tab = (typeof TABS)[number]["id"];
+
+/** Adoption (R27–R31): projects board, automations library, readiness, playbooks and maturity. */
 export function AdoptionView({ client, programme, isAdmin }: { client: DiscoveryClient; programme: Programme; isAdmin: boolean }) {
-  const [tab, setTab] = useState<"projects" | "library">("projects");
+  const [tab, setTab] = useState<Tab>("projects");
+  const tabs = TABS.filter((t) => !("adminOnly" in t) || isAdmin);
   return (
     <div className="mdisc-results">
       <div className="mdisc-tabs" role="tablist" aria-label="Adoption">
-        <button type="button" role="tab" aria-selected={tab === "projects"} onClick={() => setTab("projects")}>Projects</button>
-        <button type="button" role="tab" aria-selected={tab === "library"} onClick={() => setTab("library")}>Automations library</button>
+        {tabs.map((t) => <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}>{t.label}</button>)}
       </div>
-      {tab === "projects" ? <ProjectsBoard client={client} programmeId={programme.id} isAdmin={isAdmin} /> : <AutomationsLibrary client={client} programmeId={programme.id} />}
+      {tab === "projects" ? <ProjectsBoard client={client} programmeId={programme.id} isAdmin={isAdmin} /> : null}
+      {tab === "library" ? <AutomationsLibrary client={client} programmeId={programme.id} /> : null}
+      {tab === "readiness" ? <ReadinessForm client={client} programmeId={programme.id} onFinished={() => setTab("maturity")} /> : null}
+      {tab === "playbooks" ? <PlaybooksList client={client} programmeId={programme.id} isAdmin={isAdmin} /> : null}
+      {tab === "maturity" ? <MaturityPanel client={client} programmeId={programme.id} onStart={() => setTab(isAdmin ? "readiness" : "playbooks")} /> : null}
     </div>
   );
 }
