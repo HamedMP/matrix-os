@@ -1,0 +1,93 @@
+import type { ComponentType } from "react";
+import { registerSettingsPage, type SettingsHostContext, type SettingsPage } from "@matrix-os/ui/settings";
+import {
+  AppWindow,
+  Bell,
+  Blocks,
+  Bot,
+  Clock,
+  CreditCard,
+  Cpu,
+  KeyboardIcon,
+  Palette,
+  Server,
+  Sparkles,
+  SquareTerminal,
+  Upload,
+  UserRound,
+  UsersIcon,
+} from "@renderer/lib/hugeicons";
+
+/**
+ * Electron Desktop pages for the Studio v2 Settings frame (spec 2792 LC-11,
+ * D1), the same frame Web uses. Today's sections mount unchanged until each
+ * owner registers its own page.
+ */
+export interface DesktopSettingsContext {
+  automaticCreditRefreshEnabled: boolean;
+  active: boolean;
+}
+
+/** Listed only where this computer can install apps (same rule as the old sidebar). */
+export const INSTALLED_APPS_FLAG = "installed_apps_available";
+
+type SizedIcon = ComponentType<{ size?: number; className?: string }>;
+const icon = (Icon: SizedIcon) => function NavIcon({ className }: { className?: string }) {
+  return <Icon size={15} className={className} />;
+};
+const ctx = (context: SettingsHostContext) => context as unknown as DesktopSettingsContext;
+
+const PAGES: SettingsPage[] = [
+  {
+    id: "agents-providers", group: "ai", order: 0, label: "Agents & providers", icon: icon(Bot),
+    load: async () => {
+      const { default: AgentsProvidersAdapter } = await import("./AgentsProvidersAdapter");
+      return function AgentsPage({ context }) {
+        return <AgentsProvidersAdapter automaticCreditRefreshEnabled={ctx(context).automaticCreditRefreshEnabled} />;
+      };
+    },
+  },
+  { id: "usage", group: "ai", order: 1, label: "AI usage", icon: icon(Sparkles), load: async () => (await import("./sections/AiUsageSection")).default },
+  {
+    id: "mcp", group: "ai", order: 2, label: "MCP & connectors", icon: icon(Server), keywords: ["mcps", "servers"],
+    load: async () => {
+      const [{ default: McpServersSection }, { default: ExternalMcpApprovalsSection }] = await Promise.all([
+        import("../plugins/McpServersSection"), import("../plugins/ExternalMcpApprovalsSection"),
+      ]);
+      return function McpPage() { return <><McpServersSection /><ExternalMcpApprovalsSection /></>; };
+    },
+  },
+  { id: "skills", group: "ai", order: 3, label: "Skills", icon: icon(Sparkles), load: async () => (await import("../plugins/SkillsSection")).default },
+  {
+    id: "integrations", group: "connect", order: 0, label: "Connect apps", icon: icon(Blocks), keywords: ["services"],
+    load: async () => {
+      const { default: IntegrationsSettingsSection } = await import("../integrations/IntegrationsSettingsSection");
+      return function ConnectPage({ context }) { return <IntegrationsSettingsSection active={ctx(context).active} />; };
+    },
+  },
+  { id: "messaging", group: "connect", order: 1, label: "Messaging", icon: icon(Blocks), load: async () => (await import("./sections/MessagingSection")).default },
+  { id: "cli", group: "connect", order: 2, label: "CLI", icon: icon(SquareTerminal), load: async () => (await import("../plugins/CliSection")).default },
+  { id: "chat-import", group: "workspace", order: 0, label: "Import chats", icon: icon(Upload), load: async () => (await import("./sections/ChatImportSection")).default },
+  { id: "runtime", group: "workspace", order: 1, label: "Computers", icon: icon(Server), load: async () => (await import("./sections/RuntimeSection")).default },
+  { id: "cron", group: "workspace", order: 2, label: "Schedules", icon: icon(Clock), load: async () => (await import("./sections/CronSection")).default },
+  {
+    id: "installed-apps", group: "workspace", order: 3, label: "Installed apps", icon: icon(AppWindow), flag: INSTALLED_APPS_FLAG,
+    load: async () => (await import("./sections/InstalledAppsSection")).default,
+  },
+  { id: "appearance", group: "interface", order: 0, label: "Appearance", icon: icon(Palette), load: async () => (await import("./sections/AppearanceSection")).default },
+  { id: "notifications", group: "interface", order: 1, label: "Notifications", icon: icon(Bell), load: async () => (await import("./sections/NotificationsSection")).default },
+  { id: "shortcuts", group: "interface", order: 2, label: "Shortcuts", icon: icon(KeyboardIcon), load: async () => (await import("./sections/ShortcutsSection")).default },
+  { id: "account", group: "account", order: 0, label: "Account", icon: icon(UserRound), load: async () => (await import("./sections/AccountSection")).default },
+  { id: "billing", group: "account", order: 1, label: "Billing", icon: icon(CreditCard), load: async () => (await import("./sections/BillingSection")).default },
+  { id: "organization", group: "account", order: 2, label: "Organization", icon: icon(UsersIcon), load: async () => (await import("../organization/OrganizationSection")).default },
+  { id: "identity-personality", group: "account", order: 3, label: "Identity & personality", icon: icon(Sparkles), load: async () => (await import("./sections/IdentityPersonalitySection")).default },
+  { id: "system", group: "advanced", order: 0, label: "System", icon: icon(Cpu), load: async () => (await import("./sections/SystemSection")).default },
+];
+
+let registered = false;
+
+export function ensureDesktopSettingsPages(): void {
+  if (registered) return;
+  registered = true;
+  for (const page of PAGES) registerSettingsPage(page);
+}
