@@ -295,6 +295,7 @@ Third-party data flow: Clerk receives invite emails, roles and the join URL (it 
   - For WS-6: `PersonRef` (`{ kind: "person", actorId } | { kind: "ai_employee", rabbitId }`) and org roles for org-computer rabbit writes.
   - For WS-13 (2795 table row 386): `resolveOrgAgentComputer(orgId)` (the org host, else null), the `org_service` principal, and `resolveGroupMembership(orgId, actorId)`.
   - For WS-15: `orgOwnership.blockingOrgs(actorId)` for the delete-account check (LC-22).
+  - For WS-10 (Q31, accepted 2026-12-08), in B1: `sharing.sharedWithMe({ kinds?, cursor?, limit ≤ 100 })`, a paged read-only list of items shared with the caller (apps and `ShareLinkSource` items such as documents), and `sharing.openDialog({ ref })`, which opens the one share dialog (R-20) for a file or app ref. `org.drive.list` and `team.freeBusy` are not produced in v1; Office hides Org drive and the team free-busy row.
   - For WS-9: `OrgAppsLauncherTab`, the teleport banner; for WS-8/WS-9's Apps pane: `OrgAppsSidebarGroup`.
   - `ShareLinkSource`, registered by WS-5 (chats), WS-1 (terminals), WS-16 (run pages), WS-6 (templates) and WS-9 (previews, artifacts).
   - The client namespaces and events in §8, which WS-2 turns into the CLI (`matrix team ls|assign`, `matrix fleet provision|status`) and MCP.
@@ -433,5 +434,5 @@ Applied by the program architect. Names follow `specs/2780-studio-v2-program/int
 - **Renamed (consumed):** `defineRoute` → `defineApiRoute`; `client.events.subscribe({ cursor })` → the S5 platform stream `client.subscribe(name, { after })` (added to WS-2 A4); clients read flags through `client.flags.get`; a disabled gate answers 503 (WS-2 F1), not 404.
 - **Path:** SDK namespaces move to `packages/client/src/{team,org-apps,fleet}/**`; WS-2 owns top-level `packages/client/src/*.ts`.
 - **Coordinator answers:** Q5 A1–A3 and B1–B2 move to Wave 2; Q7 WS-11 builds `billing.quoteComputers`, `billing.organizationAccount`, `billing.setOrganizationPayer` and `usage.orgRoi` with WS-15 review; Q9 WS-11 builds Settings › Share skills (C4); Q10 vault scope (list and audit only) is recorded, final approval in open question 54; Q12 WS-11 shepherds the ENG-623 stack unchanged; Q14 `TeamSidebarGroupSlot` is the Team sidebar registry. `matrix secrets` is generated from the vault operations.
-- **Added:** `orgOwnership.blockingOrgs(actorId)` lands in A1 (WS-15 C4 uses an interim check until then).
+- **Added:** `orgOwnership.blockingOrgs(actorId)` lands in A1 (WS-15 C4 uses an interim check until then). `sharing.sharedWithMe` and `sharing.openDialog` land in B1 for WS-10 (open question 31, accepted).
 - **Moved to Hamed:** Q1 Principle VII, Q2 org host billing, Q3 FDE chat access, Q4 connectors, Q6 Teleport take control, Q11 FDE timing, Q13 factory frames, Q15 Add people, Q10b mobile frames.
