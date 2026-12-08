@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { link, lstat, mkdir, readFile, rename as fsRename, rm, unlink, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, readFile, rename as fsRename, rm, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { z } from "zod/v4";
 import { FILE_BATCH_RENAME_MAX, FileNameSchema } from "@matrix-os/contracts";
@@ -34,48 +34,105 @@ const JournalSchema = z.object({
     undone: z.array(z.number().int().min(0)).max(FILE_BATCH_RENAME_MAX),
     restored: z.array(z.number().int().min(0)).max(FILE_BATCH_RENAME_MAX),
   }).optional(),
+  /**
+   * The empty folder the move in flight made to hold a name (a temporary name or
+   * a target), and which folder that was. A crash between making it and moving
+   * the real folder onto it leaves it behind; recovery removes exactly that one.
+   */
+  reserved: z.object({ name: z.string().min(1).max(300).refine((name) => !name.includes("/") && name !== "." && name !== ".."), node: z.string().max(96) }).optional(),
 });
 type Journal = z.infer<typeof JournalSchema>;
 
+/** Told the identity of an empty folder a move created to hold its target name, before the move relies on it. */
+export type ReservationRecorder = (node: string) => Promise<void>;
+
 export interface BatchRenameFs {
-  /** Moves `from` to `to`; must fail with `FileJobError("conflict")` instead of replacing an existing `to`. */
-  rename(from: string, to: string): Promise<void>;
+  /**
+   * Moves `from` to `to`; must fail with `FileJobError("conflict")` instead of replacing an existing `to`.
+   * A move that first holds `to` with a placeholder reports it through `reserved`, so a crash can be cleaned up.
+   */
+  rename(from: string, to: string, reserved?: ReservationRecorder): Promise<void>;
 }
 
 const errorCode = (error: unknown) => (error as NodeJS.ErrnoException).code ?? "";
 
-/** Filesystems without hard links answer `link` with one of these. */
+/** Filesystems without hard links (or that refuse this one) answer `link` with one of these. */
 const NO_HARD_LINKS = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EMLINK"]);
 
-async function renameUnlessTaken(from: string, to: string): Promise<void> {
-  if (await exists(to)) throw new FileJobError("conflict");
+/**
+ * Moves a folder to a name nothing holds. Folders cannot be hard-linked, so the
+ * name is taken first with an exclusive `mkdir` (it fails if anything is there,
+ * and from then on anyone else's create at that name fails). `rename(2)` then
+ * swaps the folder in over that empty reservation in one step; the kernel
+ * refuses if the reservation has since received an entry, and then nothing moves.
+ *
+ * What this proves: the move never replaces a file, a symlink, a folder with
+ * anything in it, or any folder that existed before the reservation. What is
+ * left: a process that removes the reservation and creates its own empty folder
+ * at the name between the identity check and the rename has that empty folder
+ * replaced. Node has no `renameat2(RENAME_NOREPLACE)` to close that.
+ */
+async function moveFolderWithoutReplacing(from: string, to: string, reserved?: ReservationRecorder): Promise<void> {
   try {
+    await mkdir(to);
+  } catch (error: unknown) {
+    if (errorCode(error) === "EEXIST") throw new FileJobError("conflict");
+    throw error;
+  }
+  const reservation = await nodeOf(to);
+  try {
+    if (reservation === null) throw new FileJobError("conflict");
+    await reserved?.(reservation);
+    if ((await nodeOf(to)) !== reservation) throw new FileJobError("conflict");
     await fsRename(from, to);
   } catch (error: unknown) {
+    await dropReservation(to, reservation);
     if (["EEXIST", "ENOTEMPTY", "ENOTDIR"].includes(errorCode(error))) throw new FileJobError("conflict");
     throw error;
   }
 }
 
+/** Removes a reservation that is still the empty folder the move made; `rmdir` leaves anything else alone. */
+async function dropReservation(path: string, reservation: string | null): Promise<void> {
+  try {
+    if (reservation !== null && (await nodeOf(path)) === reservation) await rmdir(path);
+  } catch (error: unknown) {
+    // Someone put an entry into it meanwhile: the folder is theirs now and stays.
+    if (!["ENOTEMPTY", "EEXIST", "ENOENT"].includes(errorCode(error))) throw error;
+  }
+}
+
 /**
  * A rename that never replaces. Node has no `renameat2(RENAME_NOREPLACE)`, so a
- * file is hard-linked at its new name (which fails if the name is taken) and
- * then unlinked at the old one. Folders cannot be hard-linked: they are checked
- * and then renamed, and the kernel itself refuses to replace a non-empty folder.
- * Anything else (a symlink, which some systems hard-link through to its target)
- * takes the folder path too.
+ * file or symlink is hard-linked at its new name (which fails if the name is
+ * taken) and then unlinked at the old one. A folder goes through a reserved name
+ * (`moveFolderWithoutReplacing`). Where neither guarantee holds the move is
+ * refused with `unavailable`: a filesystem without hard links, or a system whose
+ * `link` follows a symlink to its target. There is no check-then-rename path.
  */
-export async function moveWithoutReplacing(from: string, to: string): Promise<void> {
+export async function moveWithoutReplacing(from: string, to: string, reserved?: ReservationRecorder): Promise<void> {
   const source = await lstat(from, { bigint: true });
-  if (!source.isFile()) return renameUnlessTaken(from, to);
+  if (source.isDirectory()) return moveFolderWithoutReplacing(from, to, reserved);
   try {
     await link(from, to);
   } catch (error: unknown) {
-    if (NO_HARD_LINKS.has(errorCode(error))) return renameUnlessTaken(from, to);
+    if (NO_HARD_LINKS.has(errorCode(error))) throw new FileJobError("unavailable");
     if (errorCode(error) !== "EEXIST") throw error;
     // The same file under both names is this move, stopped by a crash between its two halves: finish it.
     const target = await lstat(to, { bigint: true });
     if (target.dev !== source.dev || target.ino !== source.ino) throw new FileJobError("conflict");
+  }
+  const linked = await lstat(to, { bigint: true });
+  if (linked.dev !== source.dev || linked.ino !== source.ino) {
+    // `link` followed a symlink: the new name is a second name for its target, not the symlink. Take it back and refuse.
+    let followed = null;
+    try {
+      if (source.isSymbolicLink()) followed = await stat(from, { bigint: true });
+    } catch (error: unknown) {
+      if (errorCode(error) !== "ENOENT") throw error;
+    }
+    if (followed && followed.dev === linked.dev && followed.ino === linked.ino) await unlink(to);
+    throw new FileJobError("unavailable");
   }
   await unlink(from);
 }
@@ -122,14 +179,28 @@ async function writeJournal(journalPath: string, journal: Journal): Promise<void
 
 const isConflict = (error: unknown) => error instanceof FileJobError && error.code === "conflict";
 
+/** Moves one entry of the batch's folder to another name in it (both are plain names). */
+type JournaledMove = (fromName: string, toName: string) => Promise<void>;
+
+/** A folder's name reservation reaches the journal before the move relies on it, so recovery can remove it. */
+function journaledMove(folder: string, journalPath: string, journal: Journal, fs: BatchRenameFs): JournaledMove {
+  return async (fromName, toName) => {
+    await fs.rename(join(folder, fromName), join(folder, toName), async (node) => {
+      journal.reserved = { name: toName, node };
+      await writeJournal(journalPath, journal);
+    });
+    delete journal.reserved;
+  };
+}
+
 /**
  * Puts a staged file back at its original name. If something else took that
  * name meanwhile, the original goes beside it as `name (recovered).ext` instead
  * of replacing it or staying hidden under its temporary name.
  */
-async function restore(folder: string, temp: string, name: string, fs: BatchRenameFs): Promise<void> {
+async function restore(folder: string, temp: string, name: string, move: JournaledMove): Promise<void> {
   try {
-    await fs.rename(temp, join(folder, name));
+    await move(temp, name);
     return;
   } catch (error: unknown) {
     if (!isConflict(error)) throw error;
@@ -138,7 +209,7 @@ async function restore(folder: string, temp: string, name: string, fs: BatchRena
   const stem = `${name.slice(0, name.length - extension.length).slice(0, 200)} (recovered)`;
   for (let attempt = 0; attempt < 5; attempt += 1) {
     try {
-      await fs.rename(temp, join(folder, await freeName(folder, stem, extension)));
+      await move(temp, await freeName(folder, stem, extension));
       console.warn("[file-jobs] A rolled-back file's name was taken; it was restored under a new name");
       return;
     } catch (error: unknown) {
@@ -157,7 +228,11 @@ async function restore(folder: string, temp: string, name: string, fs: BatchRena
 async function rollBack(homePath: string, journalPath: string, journal: Journal, fs: BatchRenameFs): Promise<void> {
   const folder = batchFolder(homePath, journal.folder).full;
   const progress = journal.rollback ??= { undone: [], restored: [] };
+  // A folder move that stopped between reserving its name and moving onto it left an empty folder: remove that one.
+  if (journal.reserved) await dropReservation(join(folder, journal.reserved.name), journal.reserved.node);
+  delete journal.reserved;
   await writeJournal(journalPath, journal);
+  const move = journaledMove(folder, journalPath, journal, fs);
   if (journal.phase === 2) {
     for (let index = Math.min(journal.done, journal.items.length - 1); index >= 0; index -= 1) {
       if (progress.undone.includes(index)) continue;
@@ -166,15 +241,15 @@ async function rollBack(homePath: string, journalPath: string, journal: Journal,
       const target = join(folder, item.to);
       const node = await nodeOf(target);
       const ours = node !== null && (item.node ? node === item.node : !(await exists(temp)));
-      if (ours) await fs.rename(target, temp);
+      if (ours) await move(item.to, tempName(journal, index));
       progress.undone.push(index);
       await writeJournal(journalPath, journal);
     }
   }
   for (const [index, item] of journal.items.entries()) {
     if (progress.restored.includes(index)) continue;
-    const temp = join(folder, tempName(journal, index));
-    if (await exists(temp)) await restore(folder, temp, item.from, fs);
+    const temp = tempName(journal, index);
+    if (await exists(join(folder, temp))) await restore(folder, temp, item.from, move);
     progress.restored.push(index);
     await writeJournal(journalPath, journal);
   }
@@ -239,9 +314,10 @@ export async function batchRename(
     throw error;
   }
   const record = () => writeJournal(journalPath, journal);
+  const move = journaledMove(folder.full, journalPath, journal, fs);
   try {
     for (const [index, item] of journal.items.entries()) {
-      await fs.rename(join(folder.full, item.from), join(folder.full, tempName(journal, index)));
+      await move(item.from, tempName(journal, index));
       journal.done = index + 1;
       await record();
     }
@@ -249,7 +325,7 @@ export async function batchRename(
     journal.done = 0;
     await record();
     for (const [index, item] of journal.items.entries()) {
-      await fs.rename(join(folder.full, tempName(journal, index)), join(folder.full, item.to));
+      await move(tempName(journal, index), item.to);
       journal.done = index + 1;
       await record();
     }
