@@ -1,0 +1,45 @@
+import {
+  ApiTokenListSchema, CreateApiTokenResponseSchema, type ApiToken, type CreateApiTokenRequest,
+} from "@matrix-os/contracts/public-api";
+import { MatrixClientError } from "./errors.js";
+import type { ClientAuth } from "./transport-http.js";
+
+const STATUS: Record<number, ConstructorParameters<typeof MatrixClientError>[0]> = {
+  400: "invalid_request", 401: "unauthorized", 403: "denied", 404: "not_found", 413: "too_large", 429: "busy", 503: "unavailable",
+};
+
+/** `client.tokens` (spec 2773 K1-K4): owner session only; a token can never manage tokens. */
+export function createTokensNamespace(options: { platformUrl: string; auth: ClientAuth; fetch?: typeof fetch }) {
+  const fetcher: typeof fetch = options.fetch ?? globalThis.fetch.bind(globalThis);
+  async function request(path: string, init: RequestInit = {}): Promise<unknown> {
+    const headers: Record<string, string> = { accept: "application/json", ...(init.body ? { "content-type": "application/json" } : {}) };
+    if (options.auth.kind === "bearer") headers.authorization = `Bearer ${typeof options.auth.token === "string" ? options.auth.token : await options.auth.token()}`;
+    let response: Response;
+    try {
+      response = await fetcher(`${options.platformUrl.replace(/\/+$/, "")}${path}`, {
+        ...init, headers, credentials: options.auth.kind === "session" ? "include" : "omit", signal: AbortSignal.timeout(10_000),
+      });
+    } catch (error: unknown) {
+      throw new MatrixClientError(error instanceof Error && error.name === "TimeoutError" ? "timeout" : "offline");
+    }
+    if (!response.ok) throw new MatrixClientError(STATUS[response.status] ?? "unavailable");
+    return response.json().catch(() => { throw new MatrixClientError("unavailable"); });
+  }
+  return {
+    async list(): Promise<ApiToken[]> {
+      const parsed = ApiTokenListSchema.safeParse(await request("/api/tokens"));
+      if (!parsed.success) throw new MatrixClientError("unavailable");
+      return parsed.data.items;
+    },
+    /** The secret is in the answer once; it is never shown again. */
+    async create(input: CreateApiTokenRequest): Promise<{ token: ApiToken; secret: string }> {
+      const parsed = CreateApiTokenResponseSchema.safeParse(await request("/api/tokens", { method: "POST", body: JSON.stringify(input) }));
+      if (!parsed.success) throw new MatrixClientError("unavailable");
+      return parsed.data;
+    },
+    async revoke(id: string): Promise<void> {
+      await request(`/api/tokens/${encodeURIComponent(id)}`, { method: "DELETE" });
+    },
+  };
+}
+export type TokensNamespace = ReturnType<typeof createTokensNamespace>;
