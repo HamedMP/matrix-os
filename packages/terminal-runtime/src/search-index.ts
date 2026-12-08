@@ -38,7 +38,7 @@ export interface TerminalSearchIndexOptions {
   refreshDeadlineMs?: number;
 }
 
-function key(entry: TerminalDirectoryEntry): string {
+export function searchIndexKey(entry: TerminalDirectoryEntry): string {
   return `${entry.ref.workspaceId}:${entry.ref.tabId}`;
 }
 
@@ -80,6 +80,11 @@ export class TerminalSearchIndex {
     }
   }
 
+  /** Whether the terminal's text is in the index (read and not evicted). */
+  holds(entry: TerminalDirectoryEntry): boolean {
+    return this.terminals.has(searchIndexKey(entry));
+  }
+
   drop(terminalKey: string): void {
     const existing = this.terminals.get(terminalKey);
     if (!existing) return;
@@ -94,15 +99,15 @@ export class TerminalSearchIndex {
 
   /**
    * Reads stale terminals' text until the refresh deadline. Returns how many
-   * could not be read: failed, unreadable (null) or not reached in time.
+   * could not be read, and which: failed, unreadable (null) or not reached in time.
    */
-  async refresh(entries: readonly TerminalDirectoryEntry[]): Promise<{ failed: number }> {
+  async refresh(entries: readonly TerminalDirectoryEntry[]): Promise<{ failed: number; failedKeys: ReadonlySet<string> }> {
     const stale = entries.filter((entry) => {
-      const indexed = this.terminals.get(key(entry));
+      const indexed = this.terminals.get(searchIndexKey(entry));
       return !indexed || this.now() - indexed.at > FRESH_MS;
     });
-    if (stale.length === 0) return { failed: 0 };
-    let read = 0;
+    if (stale.length === 0) return { failed: 0, failedKeys: new Set() };
+    const readKeys = new Set<string>();
     let next = 0;
     let expired = false;
     const worker = async () => {
@@ -111,8 +116,8 @@ export class TerminalSearchIndex {
         try {
           const lines = await withTimeout(this.options.capture(entry), CAPTURE_TIMEOUT_MS);
           if (lines) {
-            this.put(key(entry), lines);
-            if (!expired) read += 1;
+            this.put(searchIndexKey(entry), lines);
+            if (!expired) readKeys.add(searchIndexKey(entry));
           }
         } catch (error: unknown) {
           console.warn("[terminal-runtime] search capture failed", error instanceof Error ? error.name : "unknown_error");
@@ -124,7 +129,8 @@ export class TerminalSearchIndex {
     await Promise.race([Promise.all(Array.from({ length: Math.min(CAPTURE_CONCURRENCY, stale.length) }, worker)), deadline]);
     clearTimeout(timer);
     expired = true;
-    return { failed: stale.length - read };
+    const failedKeys = new Set(stale.map(searchIndexKey).filter((terminalKey) => !readKeys.has(terminalKey)));
+    return { failed: failedKeys.size, failedKeys };
   }
 
   /**
@@ -138,11 +144,11 @@ export class TerminalSearchIndex {
     const hits: TerminalSearchHit[] = [];
     const ordered = [...entries].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
     for (const entry of ordered) {
-      const indexed = this.terminals.get(key(entry));
+      const indexed = this.terminals.get(searchIndexKey(entry));
       if (indexed) {
         // Touch: a terminal searched is recently used.
-        this.terminals.delete(key(entry));
-        this.terminals.set(key(entry), indexed);
+        this.terminals.delete(searchIndexKey(entry));
+        this.terminals.set(searchIndexKey(entry), indexed);
       }
       const lines = indexed?.lines ?? [];
       const matchedName = entry.name.toLowerCase().includes(needle)
