@@ -149,6 +149,9 @@ export const InboxActRequestSchema = z.discriminatedUnion("type", [
   /** Undo a dismiss or snooze within its window: reopens the item. */
   z.object({ type: z.literal("reopen"), baseRevision: z.number().int().min(1) }).strict(),
   z.object({ type: z.literal("resolve"), baseRevision: z.number().int().min(1) }).strict(),
+  /** Stalled items (LIV-2): ask the agent for its status, or interrupt it. Only for items that target a terminal. */
+  z.object({ type: z.literal("nudge"), baseRevision: z.number().int().min(1) }).strict(),
+  z.object({ type: z.literal("interrupt"), baseRevision: z.number().int().min(1) }).strict(),
 ]);
 export type InboxActRequest = z.infer<typeof InboxActRequestSchema>;
 

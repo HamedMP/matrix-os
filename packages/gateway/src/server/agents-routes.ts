@@ -12,6 +12,7 @@ import { createAgentsInboxRoutes } from "../agents/routes/inbox.js";
 import { createAgentsApprovalRoutes } from "../agents/routes/approvals.js";
 import { createAgentsSpawnRoutes } from "../agents/routes/spawn.js";
 import { createAgentsNodeRoutes } from "../agents/routes/nodes.js";
+import { createAgentsWaitGraphRoutes } from "../agents/routes/wait-graph.js";
 import type { SpawnRunner, TabRef } from "../agents/spawn-service.js";
 import type { StudioV2StartupContext, StudioV2ModuleHandle } from "./studio-v2-startup.js";
 import { isInteractiveOwnerPrincipal, hasVerifiedRuntimeBearer } from "../request-principal.js";
@@ -57,6 +58,7 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
   const runner = options.runner ?? terminalAgents?.agents;
   const sendText = options.sendText ?? (terminalAgents ? async (ref: TabRef, text: string) => { await terminalAgents.verbs.send(ref, { text }); } : undefined);
   const terminate = options.terminate ?? (terminalAgents ? (ref: TabRef) => terminalAgents.agents.stop(ref) : undefined);
+  const interrupt = terminalAgents ? async (ref: TabRef) => { await terminalAgents.verbs.interrupt(ref); } : undefined;
   const flags = readAgentsFlags(env);
   const owners = [...new Set(options.ownerIds.map((id) => id.trim()).filter(Boolean))];
   const computerId = env.MATRIX_HANDLE?.trim() || null;
@@ -68,6 +70,7 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
       ...(options.homePath ? { homePath: options.homePath } : {}),
       ...(sendText ? { sendText } : {}),
       ...(terminate ? { terminate } : {}),
+      ...(interrupt ? { interrupt } : {}),
     }).catch((error: unknown) => {
       console.error("[agents] startup failed:", error instanceof Error ? error.name : "unknown_error", error instanceof Error ? error.message : "");
       return null;
@@ -82,6 +85,7 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
   options.app.route("/api/agents", createAgentsApprovalRoutes(context));
   options.app.route("/api/agents", createAgentsSpawnRoutes(context));
   options.app.route("/api/agents", createAgentsNodeRoutes(context));
+  options.app.route("/api/agents", createAgentsWaitGraphRoutes(context));
   registerAgentsStreamWebSocket({ app: options.app, upgradeWebSocket: options.upgradeWebSocket, context });
   return {
     services: () => ready,

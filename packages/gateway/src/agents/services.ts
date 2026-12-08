@@ -6,6 +6,8 @@ import { createApprovalsService, type ApprovalsService } from "./approvals-servi
 import { createApprovalDecisionPort, type ApprovalDecisionPort } from "./approvals/decision-port.js";
 import { createSpawnService, type SpawnRunner, type SpawnService, type TabRef } from "./spawn-service.js";
 import { createNodesService, type NodesService } from "./nodes-service.js";
+import { createWaitGraphService, type WaitGraphService } from "./wait-graph.js";
+import { startWatchdog, type Watchdog } from "./watchdog.js";
 import { terminalAgentEnvelope } from "../terminal-agent/envelope.js";
 import { createAgentsStreamHub, type AgentsStreamHub } from "./stream-hub.js";
 import { createTerminalStatusInboxSource } from "./sources/terminal-status.js";
@@ -23,6 +25,8 @@ export interface AgentOrchestrationServices {
   approvalDecisions: ApprovalDecisionPort;
   spawn: SpawnService;
   nodes: NodesService;
+  waitGraph: WaitGraphService;
+  watchdog: Watchdog;
   stream: AgentsStreamHub;
   close(): Promise<void>;
 }
@@ -44,6 +48,9 @@ export async function createAgentOrchestrationServices(options: {
   /** Terminal verbs for send/stop (terminal-agent verbs and the runtime). */
   sendText?: (ref: TabRef, text: string) => Promise<void>;
   terminate?: (ref: TabRef) => Promise<void>;
+  interrupt?: (ref: TabRef) => Promise<void>;
+  /** Tests drive the watchdog by hand. */
+  watchdogAutostart?: boolean;
   /** Extra sources injected at startup (never imported). */
   inboxSources?: ReadonlyArray<(deps: { inbox: InboxService; ownerId: string }) => GatewayInboxSource>;
   now?: () => Date;
@@ -63,7 +70,13 @@ export async function createAgentOrchestrationServices(options: {
   const unavailable = async () => { throw new AgentsError("unavailable"); };
   const nodes = createNodesService({
     db, sendText: options.sendText ?? unavailable, terminate: options.terminate ?? unavailable, envelope: terminalAgentEnvelope,
+    ...(options.interrupt ? { interrupt: options.interrupt } : {}),
     ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner),
+  });
+  const waitGraph = createWaitGraphService({ db, inbox, computerId: options.computerId, ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner) });
+  const watchdog = startWatchdog({
+    db, inbox, waitGraph, ownerId, computerId: options.computerId, ...(options.now ? { now: options.now } : {}),
+    ...(options.watchdogAutostart === false ? { autostart: false } : {}),
   });
   const sources: GatewayInboxSource[] = [];
   if (options.terminalEvents) {
@@ -95,6 +108,8 @@ export async function createAgentOrchestrationServices(options: {
     approvalDecisions: createApprovalDecisionPort(approvals, ownerId),
     spawn,
     nodes,
+    waitGraph,
+    watchdog,
     stream,
     async close() {
       if (closed) return;
@@ -102,6 +117,7 @@ export async function createAgentOrchestrationServices(options: {
       stream.shutdown();
       clearInterval(maintenance);
       clearInterval(holdSweep);
+      await watchdog.close();
       approvals.close();
       await spawn.close();
       await Promise.all(sources.map((source) => source.close()));
