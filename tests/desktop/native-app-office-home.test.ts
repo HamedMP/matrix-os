@@ -93,3 +93,28 @@ describe("MatrixOS.officeHome on Electron Desktop", () => {
     expect(missing).toEqual({ ok: false, code: "not_found", message: expect.any(String) });
   });
 });
+
+describe("Electron office home request slots", () => {
+  // Fault: one app's requests use up every slot, so Calendar's enabled() is refused.
+  it("counts in-flight requests per app", async () => {
+    const { registerNativeAppOfficeHomeIpc, MAX_PENDING_OFFICE_HOME_REQUESTS } = await import("../../desktop/src/main/embeds/native-app-office-home");
+    let handler!: Handler;
+    const releases: Array<() => void> = [];
+    const requester = {
+      officeHome: (_app: string, input: { kind: string }) => input.kind === "home.enabled"
+        ? Promise.resolve({ ok: true, value: { enabled: true } })
+        : new Promise((resolve) => { releases.push(() => resolve({ ok: true, value: { items: [] } })); }),
+    };
+    const identities = new Map<number, { appIdentity: string; controller: AbortController }>([
+      [1, { appIdentity: "docs", controller: new AbortController() }],
+      [2, { appIdentity: "calendar", controller: new AbortController() }],
+    ]);
+    registerNativeAppOfficeHomeIpc({ handle: (_channel, h) => { handler = h as never; } }, requester as never, (sender) => identities.get(sender.id)!);
+    const eventFor = (id: number) => { const frame = {}; return { senderFrame: frame, sender: { id, mainFrame: frame, getURL: () => "https://gateway.test/", isDestroyed: () => false } }; };
+    const docs = Array.from({ length: MAX_PENDING_OFFICE_HOME_REQUESTS }, () => handler(eventFor(1), { kind: "home.list", view: "recent" }));
+    await expect(handler(eventFor(1), { kind: "home.list", view: "recent" })).resolves.toEqual(officeHomeErrorBody("unavailable"));
+    await expect(handler(eventFor(2), { kind: "home.enabled" })).resolves.toEqual({ ok: true, value: { enabled: true } });
+    for (const release of releases) release();
+    await Promise.all(docs);
+  });
+});

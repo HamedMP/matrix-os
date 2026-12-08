@@ -16,8 +16,10 @@ import type { IpcMain, IpcMainInvokeEvent } from "electron";
 import { readBoundedResponse, type CapabilitySender, type NativeAppRequesterOptions } from "./native-app-capabilities";
 import { postJson, senderOf, withDeadline, type NativeAppFilesIdentity } from "./native-app-files";
 
-/** Office home requests one app process may have waiting at once (the gateway admits 4 per app). */
-const MAX_PENDING_OFFICE_HOME_REQUESTS = 4;
+/** Office home requests one app may have waiting at once (the gateway admits 4 per app). */
+export const MAX_PENDING_OFFICE_HOME_REQUESTS = 4;
+/** Apps tracked at once; the office apps are four, so this never evicts a live count. */
+const MAX_TRACKED_OFFICE_APPS = 32;
 
 export interface NativeAppOfficeHomeRequester {
   /** Resolves with the reply body or an `officeHomeErrorBody`; never rejects. */
@@ -76,7 +78,8 @@ export function registerNativeAppOfficeHomeIpc(
   requester: NativeAppOfficeHomeRequester,
   authorize: (sender: CapabilitySender) => NativeAppFilesIdentity,
 ): void {
-  let pending = 0;
+  // Counted per app, so Docs thumbnails never use up Calendar's slots.
+  const pending = new Map<string, number>();
   ipcMain.handle(APP_OFFICE_HOME_CHANNEL, async (event: IpcMainInvokeEvent, rawInput: unknown) => {
     let sender: CapabilitySender;
     let identity: NativeAppFilesIdentity;
@@ -89,8 +92,11 @@ export function registerNativeAppOfficeHomeIpc(
     }
     const input = OfficeBridgeAnyInputSchema.safeParse(rawInput);
     if (!input.success) return officeHomeErrorBody("invalid_request");
-    if (pending >= MAX_PENDING_OFFICE_HOME_REQUESTS) return officeHomeErrorBody("unavailable");
-    pending++;
+    const app = identity.appIdentity;
+    const inFlight = pending.get(app) ?? 0;
+    if (inFlight >= MAX_PENDING_OFFICE_HOME_REQUESTS) return officeHomeErrorBody("unavailable");
+    if (inFlight === 0 && pending.size >= MAX_TRACKED_OFFICE_APPS) return officeHomeErrorBody("unavailable");
+    pending.set(app, inFlight + 1);
     try {
       const reply = await requester.officeHome(identity.appIdentity, input.data, identity.controller.signal);
       let current = false;
@@ -98,7 +104,9 @@ export function registerNativeAppOfficeHomeIpc(
       catch (error: unknown) { console.warn("[native-app-office-home] app view changed", errorName(error)); }
       return current ? reply : officeHomeErrorBody("unavailable");
     } finally {
-      pending--;
+      const left = (pending.get(app) ?? 1) - 1;
+      if (left <= 0) pending.delete(app);
+      else pending.set(app, left);
     }
   });
 }

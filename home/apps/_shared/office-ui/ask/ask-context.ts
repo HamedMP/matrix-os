@@ -81,3 +81,31 @@ export function isAskAboutShortcut(event: Pick<KeyboardEvent, "key" | "shiftKey"
   const key = event.key.toLowerCase();
   return key === "a" || key === "k";
 }
+
+/** Room the Ask card keeps from the window edges. */
+export const ASK_CARD_MARGIN = 8;
+/** The card's widest size (matches `.oui-ask-card`) and the height assumed before it is measured. */
+export const ASK_CARD_WIDTH = 420;
+export const ASK_CARD_HEIGHT = 300;
+
+/**
+ * Where the Ask card goes for a selection (window coordinates): below it when
+ * there is room, above it when there is not, and always inside the window.
+ */
+export function placeAskCard(
+  anchor: { top: number; bottom: number; left: number },
+  viewport: { width: number; height: number },
+  gap: number,
+  size: { width: number; height: number } = { width: ASK_CARD_WIDTH, height: ASK_CARD_HEIGHT },
+): { top: number; left: number } {
+  const width = Math.min(size.width, viewport.width - 3 * ASK_CARD_MARGIN);
+  const height = Math.min(size.height, viewport.height - 2 * ASK_CARD_MARGIN);
+  const below = anchor.bottom + gap;
+  const above = anchor.top - gap - height;
+  const fitsBelow = below + height <= viewport.height - ASK_CARD_MARGIN;
+  const top = fitsBelow || above < ASK_CARD_MARGIN
+    ? Math.max(ASK_CARD_MARGIN, Math.min(below, viewport.height - ASK_CARD_MARGIN - height))
+    : above;
+  const left = Math.max(ASK_CARD_MARGIN, Math.min(anchor.left, viewport.width - ASK_CARD_MARGIN - width));
+  return { top, left };
+}
