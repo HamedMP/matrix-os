@@ -20,7 +20,7 @@ type Candidate = { pane: Pane; agent: ReturnType<typeof migrationAgent> };
 interface Dependencies {
   store: TerminalWorkspaceStore;
   runtime: TerminalRuntime;
-  herdr: Pick<HerdrCoreRuntimeAdapter, "createMigrationTab" | "migrationTerminals" | "closeTab" | "findTabByInternalName" | "dumpPaneText">;
+  herdr: Pick<HerdrCoreRuntimeAdapter, "createMigrationTab" | "migrationTerminals" | "closeTab" | "findTabByInternalName" | "dumpPaneText" | "rollbackShell">;
   zellij: ZellijRuntimeAdapter & { closeMigrationSource?(session: string, name: string, expected?: RuntimeIds): Promise<void> };
   stopZellijUnits(): Promise<void>;
   readStatus(session: string, tab: TerminalRuntimeTabState): Promise<AgentStatus | undefined>;
@@ -106,43 +106,77 @@ export class TerminalEngineMigration {
   }
 
   private async restoreZellij(): Promise<void> {
-    await writeTextAtomic(this.marker, "zellij\n");
-    this.deps.store.setNewWorkspaceEngine("zellij");
     await this.active?.catch((error: unknown) => this.log(error));
-    await this.deps.store.setZellijTabDefaults();
-    this.stoppedZellij = false;
-    this.report = undefined;
-    await this.reconcileOrphans(await this.deps.store.listRuntimeWorkspaces());
-    for (const workspace of await this.deps.store.listRuntimeWorkspaces()) {
+    const visible = await this.deps.store.listRuntimeWorkspaces();
+    const visibleIds = new Set(visible.map((workspace) => workspace.id));
+    const candidates = [];
+    for (const workspace of await this.deps.store.listRuntimeWorkspaces(true)) {
+      if (!visibleIds.has(workspace.id)) throw new Error("Hidden terminal workspace prevents rollback");
       for (const tab of Object.values(workspace.tabs)) {
-        if (this.stopping) throw new Error("Terminal runtime is shutting down");
-        if (!live(tab) || storedTabEngine(workspace, tab) !== "herdr") continue;
-        await this.restoreZellijTab(workspace, tab);
+        if (tab.previousEngine) throw new Error("Terminal migration recovery is pending");
+        if (storedTabEngine(workspace, tab) !== "herdr" || !live(tab)) continue;
+        candidates.push({ workspace, tab, shell: await this.rollbackShell(workspace, tab) });
       }
     }
+    for (const { workspace, tab, shell } of candidates) await this.restoreZellijTab(workspace, tab, shell);
     await this.deps.store.finalizeEngineRollback();
+    await writeTextAtomic(this.marker, "zellij\n");
+    this.deps.store.setNewWorkspaceEngine("zellij");
+    this.stoppedZellij = false;
+    this.report = undefined;
   }
 
-  private async restoreZellijTab(workspace: TerminalRuntimeWorkspaceState, tab: TerminalRuntimeTabState): Promise<void> {
-    if (tab.nativeHost || !tab.zellijPaneId) throw new Error("Terminal cannot be rolled back");
+  private async rollbackShell(workspace: TerminalRuntimeWorkspaceState, tab: TerminalRuntimeTabState) {
+    const ref = { workspaceId: workspace.id, tabId: tab.id };
+    if (this.stopping || tab.nativeHost || tab.agent || tab.zellijPaneId === null || tab.zellijTabId === null
+      || this.deps.runtime.recentlyTyped(ref, this.now())) throw new Error("Terminal workload prevents rollback");
+    return this.step(async () => {
+      const session = engineSessionName(workspace.zellijSessionName, "herdr");
+      const holder = await this.deps.herdr.findTabByInternalName(session, tab.zellijTabName);
+      if (!holder || holder.tabId !== tab.zellijTabId || holder.paneId !== tab.zellijPaneId) throw new Error("Terminal source changed");
+      const shell = await this.deps.herdr.rollbackShell(session, tab.zellijPaneId!, tab.zellijTabName);
+      const cwd = relative(await realpath(this.deps.homePath), await realpath(shell.cwd));
+      if (!isAbsolute(shell.cwd) || cwd === ".." || cwd.startsWith("../") || isAbsolute(cwd)) throw new Error("Terminal cwd unavailable");
+      return { cwd, processIdentity: shell.processIdentity };
+    });
+  }
+
+  private async restoreZellijTab(workspace: TerminalRuntimeWorkspaceState, tab: TerminalRuntimeTabState,
+    shell: { cwd: string; processIdentity: string }): Promise<void> {
     const ref = { workspaceId: workspace.id, tabId: tab.id };
     const session = engineSessionName(workspace.zellijSessionName, "zellij");
     const from = engineSessionName(workspace.zellijSessionName, "herdr");
     const capture = await this.step(() => this.deps.herdr.dumpPaneText(from, tab.zellijPaneId!, true, tab.zellijTabName));
     await this.step(() => this.deps.zellij.ensureSession(session, workspace.canonicalSize));
-    // A prior interrupted rollback may have left an uncommitted Zellij target.
-    await this.closeEngineTab(session, tab.zellijTabName, "zellij");
+    const find = this.deps.zellij.findTabByInternalNameReadOnly ?? this.deps.zellij.findTabByInternalName;
+    if (!find) throw new Error("Terminal inventory unavailable");
+    const target = () => this.step(() => find.call(this.deps.zellij, session, tab.zellijTabName));
+    if (await target()) throw new Error("Rollback target already exists");
     const file = await this.stageSeed(buildMigrationSeed(capture, new Date(this.now()), [], true));
+    let created: RuntimeIds | undefined;
     try {
-      const ids = await this.step(() => this.deps.zellij.createTab(session, {
-        internalName: tab.zellijTabName, cwd: tab.cwd, command: [this.deps.seed, file],
+      const ids = created = await this.step(() => this.deps.zellij.createTab(session, {
+        internalName: tab.zellijTabName, cwd: shell.cwd, command: [this.deps.seed, file],
       }));
       await this.step((signal) => waitForMigrationSeed(file, signal));
-      if (!await this.deps.runtime.moveEngine(ref, { ...ids, cwd: tab.cwd, engine: "zellij" }, tab,
-        async () => true, () => undefined)) throw new Error("Rollback could not switch terminal");
+      if (!await this.deps.runtime.moveEngine(ref, { ...ids, cwd: shell.cwd, engine: "zellij" }, tab,
+        async (signal) => {
+          const current = await this.rollbackShell(workspace, tab);
+          const dest = await target();
+          return !signal.aborted && !this.deps.runtime.recentlyTyped(ref, this.now())
+            && dest?.tabId === ids.tabId && dest.paneId === ids.paneId
+            && current.cwd === shell.cwd && current.processIdentity === shell.processIdentity;
+        }, () => { if (this.stopping) throw new Error("Terminal runtime is shutting down"); })) {
+        throw new Error("Rollback could not switch terminal");
+      }
       await this.closePrevious(workspace, ref, tab.zellijTabName, "herdr");
     } finally {
-      await rm(file, { force: true });
+      try {
+        const saved = (await this.deps.store.getRuntimeWorkspace(ref.workspaceId))?.tabs[ref.tabId];
+        if (created && saved && storedTabEngine(workspace, saved) === "herdr") {
+          await this.closeEngineTab(session, tab.zellijTabName, "zellij", created);
+        }
+      } finally { await rm(file, { force: true }); }
     }
   }
 
@@ -332,6 +366,9 @@ export class TerminalEngineMigration {
     }
     if (!destination || destination.tabId !== tab.zellijTabId || destination.paneId !== tab.zellijPaneId) {
       throw new Error("Terminal destination cannot be verified");
+    }
+    if (holder && engine === "herdr") {
+      await this.step(() => this.deps.herdr.rollbackShell(engineSessionName(workspace.zellijSessionName, engine), holder.paneId, name));
     }
     if (holder) await this.closeEngineTab(engineSessionName(workspace.zellijSessionName, engine), name, engine, source);
     if (seed) await releaseMigrationSeed(this.deps.directory, seed);

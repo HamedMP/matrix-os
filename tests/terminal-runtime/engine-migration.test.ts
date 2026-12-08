@@ -105,6 +105,44 @@ describe.skipIf(skip)("terminal engine migration with real herdr-core", () => {
     expect(await screen()).toContain("Relaunched · claude --resume resume-id");
   });
 
+  it("refuses rollback before moving any shell if another Herdr tab runs a workload", async () => {
+    const h = await setup();
+    expect(await h.migration.run()).toMatchObject({ moved: 1 });
+    const worker = await h.runtime.createTab(h.ref.workspaceId, { name: "worker", cwd: "", command: ["sleep", "120"] });
+    const saved = (await h.store.getRuntimeWorkspace(h.ref.workspaceId))!.tabs[worker.id]!;
+    await expect(h.migration.rollback()).rejects.toThrow();
+    expect(h.zellij.createTab).not.toHaveBeenCalled();
+    expect(await h.migration.pinned()).toBe(false);
+    expect(await h.current()).toMatchObject({ engine: "herdr" });
+    expect(await h.herdr.findTabByInternalName(h.session, saved.zellijTabName)).toMatchObject({ paneId: saved.zellijPaneId });
+  });
+
+  it("rolls an idle Herdr shell back in its verified live directory", async () => {
+    const h = await setup();
+    expect(await h.migration.run()).toMatchObject({ moved: 1 });
+    const saved = await h.current();
+    await h.herdr.writeToPane(h.session, saved.zellijPaneId!, Buffer.from("cd .. && echo ready-$$\r"), h.internalName);
+    await expect.poll(() => h.herdr.dumpPaneText(h.session, saved.zellijPaneId!, true, h.internalName)).toMatch(/ready-[0-9]+/);
+    await h.migration.rollback();
+    expect((await h.current()).cwd).toBe("");
+  });
+
+  it("keeps a workload that starts during rollback capture", async () => {
+    const h = await setup();
+    expect(await h.migration.run()).toMatchObject({ moved: 1 });
+    const saved = await h.current();
+    const dump = h.herdr.dumpPaneText.bind(h.herdr);
+    vi.spyOn(h.herdr, "dumpPaneText").mockImplementationOnce(async (...args) => {
+      await h.herdr.writeToPane(h.session, saved.zellijPaneId!, Buffer.from("exec sleep 120\r"), h.internalName);
+      await expect.poll(async () => (await dump(...args)).includes("exec sleep 120")).toBe(true);
+      return dump(...args);
+    });
+    await expect(h.migration.rollback()).rejects.toThrow();
+    expect(await h.herdr.findTabByInternalName(h.session, h.internalName)).toMatchObject({ paneId: saved.zellijPaneId });
+    expect((await h.current()).engine).toBe("herdr");
+    expect(await h.migration.pinned()).toBe(false);
+  });
+
   it.each(["zellij", "herdr"] as const)("rollback pins Zellij through two scheduled passes (%s)", async (requestedEngine) => {
     const h = await setup({ requestedEngine });
     // Keep an unlaunched Zellij tab so a successful pass still has an armed timer.

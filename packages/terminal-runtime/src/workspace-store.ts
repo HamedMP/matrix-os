@@ -556,6 +556,7 @@ export class TerminalWorkspaceStore {
 
   async finalizeEngineRollback(): Promise<void> {
     await this.mutate((state) => {
+      if (Object.keys(this.hiddenHerdrWorkspaces.get(state) ?? {}).length) throw new TerminalRuntimeError("conflict");
       for (const workspace of Object.values(state.workspaces)) {
         for (const tab of Object.values(workspace.tabs)) {
           if (tab.previousEngine) throw new TerminalRuntimeError("conflict");

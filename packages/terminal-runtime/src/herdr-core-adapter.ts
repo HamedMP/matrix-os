@@ -5,6 +5,7 @@
 // Mapping: a workspace is a label (`matrix.workspace=<session>`), a tab is one
 // herdr terminal labelled `matrix.tab=<internal name>` and `matrix.owner=matrix`.
 // Unlabelled terminals (the owner's own Herdr sessions) are never touched.
+import { inspectRollbackShell } from "./rollback-shell.js";
 import { realpath } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { isAbsolute, join, relative, sep } from "node:path";
@@ -48,6 +49,7 @@ const STATUS_READ_CONCURRENCY = 8;
 const LabelsSchema = z.record(z.string().max(128), z.string().max(1_024)).nullable().optional().catch(null);
 const TerminalSchema = z.object({
   address: z.string().max(64),
+  pid: z.number().int().positive().nullable().optional(),
   state: z.enum(["live", "finished"]).optional().catch(undefined),
   exit_code: z.number().int().nullable().optional().catch(null),
   finished_ms: z.number().nullable().optional().catch(null),
@@ -395,6 +397,14 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
       throw new TerminalRuntimeError("not_found");
     }
     return got.data;
+  }
+
+  async rollbackShell(session: string, paneId: string, name: string) {
+    const terminal = await this.ownTerminal(session, paneId, name);
+    if (!terminal.pid || terminal.state !== "live" || terminal.status && !["idle", "done"].includes(terminal.status.state)) {
+      throw new Error("Terminal workload prevents rollback");
+    }
+    return inspectRollbackShell(terminal.pid);
   }
 
   async openAttachment(sessionName: string, input: {
