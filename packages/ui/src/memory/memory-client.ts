@@ -11,6 +11,7 @@ import type { Ws5ChatRequest } from "../chat/ws5-chat-client.js";
 
 export interface MemoryClient {
   list(query?: MemoryListQuery): Promise<MemoryListResponse>;
+  get(id: string): Promise<MemoryItem>;
   update(id: string, patch: MemoryPatch): Promise<MemoryItem>;
   forget(id: string, input: MemoryForget): Promise<{ id: string; revision: number; suppressed: boolean }>;
   restore(id: string, baseRevision: number): Promise<MemoryItem>;
@@ -30,6 +31,7 @@ export function createMemoryClient(request: Ws5ChatRequest): MemoryClient {
       if (query.cursor) params.set("cursor", query.cursor);
       return MemoryListResponseSchema.parse(await request(`/api/memory?${params.toString()}`, "GET"));
     },
+    get: async (id) => MemoryItemResponseSchema.parse(await request(itemPath(id), "GET")).item,
     update: async (id, patch) => MemoryItemResponseSchema.parse(await request(itemPath(id), "PATCH", MemoryPatchSchema.parse(patch))).item,
     async forget(id, input) {
       const value = await request(`${itemPath(id)}/forget`, "POST", MemoryForgetSchema.parse(input)) as { id: string; revision: number; suppressed: boolean };

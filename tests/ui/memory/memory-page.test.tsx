@@ -271,3 +271,24 @@ it("does not blame the pin cap when a pin hits a stale revision", async () => {
   await screen.findByText("Couldn't save that change. Try again.");
   expect(screen.queryByText("You can pin up to 50 memories. Unpin one first.")).toBeNull();
 });
+
+// Fault (Greptile #4152): a pin that hit a stale revision reloaded the first 100 rows, dropping rows loaded with
+// Show more and unmounting an open editor with the owner's text.
+it("refreshes only the stale row after a pin conflict, keeping loaded rows and open edits", async () => {
+  const { item: oldest } = await memory.remember(h.owner(), fact("The oldest fact"));
+  for (let i = 0; i < 101; i++) await memory.remember(h.owner(), fact(`Fact number ${i}`));
+  render(<MemoryPage client={client()} />);
+  await screen.findByText("Fact number 100");
+  fireEvent.click(screen.getByText("Show more"));
+  await screen.findByText("The oldest fact");
+  fireEvent.click(within(screen.getByText("The oldest fact").closest("li")!).getByLabelText("Edit"));
+  fireEvent.change(screen.getByLabelText("Edit memory"), { target: { value: "The oldest fact, half typed" } });
+  const newest = (await memory.list(h.owner(), {})).items[0]!;
+  await memory.update(h.owner(), newest.id, { baseRevision: newest.revision, content: "Fact number 100, edited elsewhere" });
+  fireEvent.click(within(screen.getByText("Fact number 100").closest("li")!).getByLabelText("Pin"));
+  await screen.findByText("Couldn't save that change. Try again.");
+  await screen.findByText("Fact number 100, edited elsewhere");
+  expect(screen.getAllByTestId("memory-row")).toHaveLength(102);
+  expect((screen.getByLabelText("Edit memory") as HTMLTextAreaElement).value).toBe("The oldest fact, half typed");
+  void oldest;
+});
