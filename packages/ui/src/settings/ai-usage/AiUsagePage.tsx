@@ -1,13 +1,16 @@
 import { useMemo, useState } from "react";
 import { mergeFleetUsage, type FleetUsage } from "@matrix-os/contracts/ai-usage";
 import { agentName, money, number } from "../../ai-usage/format.js";
-import { USAGE_RANGES, type FleetComputer, type UsageRange, type UsageSnapshot } from "../../ai-usage/fleet-usage.js";
+import { USAGE_RANGES, usageNotes, type FleetComputer, type UsageRange, type UsageSnapshot } from "../../ai-usage/fleet-usage.js";
 import { SettingsEmptyCard } from "../SettingsEmptyCard.js";
 import { useFleetUsage } from "./use-fleet-usage.js";
 import { UsageSelect } from "../../ai-usage/UsageSelect.js";
+import { Button } from "../../Button.js";
+import { SettingsSegmented } from "../SettingsSegmented.js";
 
 type View = "cost" | "tokens";
 const ALL = "all";
+const MEASURES: ReadonlyArray<{ id: View; label: string }> = [{ id: "cost", label: "Cost" }, { id: "tokens", label: "Tokens" }];
 const lastSeen = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
 
 function UsageIcon({ className }: { className?: string }) {
@@ -20,6 +23,35 @@ function UsageIcon({ className }: { className?: string }) {
 
 function amount(view: View, row: { estimatedUsd: number | null; tokens: number }): string {
   return view === "cost" ? money(row.estimatedUsd) : `${number(row.tokens)} tokens`;
+}
+
+function share(view: View, row: { share: number; tokenShare: number }): number {
+  return Math.round((view === "cost" ? row.share : row.tokenShare) * 1000) / 10;
+}
+
+/** The total, its honesty notes (unknown sessions, unpriced requests, day zone) and the per-harness split. */
+function UsageHead({ usage, view, sessionsUnknown, dayZoneNote }: { usage: FleetUsage; view: View; sessionsUnknown: boolean; dayZoneNote: string | null }) {
+  const unpriced = usage.summary.unpriced;
+  return (
+    <section className="mx-usage-head">
+      <div>
+        <p className="mx-usage-total">{view === "cost" ? money(usage.summary.estimatedUsd) : number(usage.summary.tokens)}</p>
+        <p className="mx-usage-sub">{sessionsUnknown ? "Sessions unavailable" : `${usage.summary.sessions} sessions`} · API estimate</p>
+        {view === "cost" && unpriced > 0 ? (
+          <p className="mx-usage-stale" role="status">
+            Partial: {number(unpriced)} {unpriced === 1 ? "request has" : "requests have"} no price yet, so the total leaves them out.
+          </p>
+        ) : null}
+        {dayZoneNote ? <p className="mx-usage-sub">{dayZoneNote}</p> : null}
+        <ul className="mx-usage-agents">
+          {usage.agents.map((row) => (
+            <li key={row.agent}><span>{agentName(row.agent)}</span><span>{share(view, row)}% · {amount(view, row)}</span></li>
+          ))}
+        </ul>
+      </div>
+      <Daily usage={usage} view={view} />
+    </section>
+  );
 }
 
 function Totals({ usage }: { usage: FleetUsage }) {
@@ -70,6 +102,7 @@ export function AiUsagePage({ computers, load, timeZone = Intl.DateTimeFormat().
   );
 
   if (!usage) return loading ? <div className="mx-settings-skeleton" aria-busy="true" aria-label="Loading AI usage" /> : null;
+  const { sessionsUnknown, dayZoneNote } = usageNotes(parts ?? [], computer === ALL ? null : computer, timeZone);
   const stale = usage.computers.filter((row) => row.stale);
   const noneAnswered = usage.computers.length > 0 && usage.computers.every((row) => !row.answered);
   return (
@@ -81,17 +114,9 @@ export function AiUsagePage({ computers, load, timeZone = Intl.DateTimeFormat().
           onChange={setComputer}
           options={[{ value: ALL, label: "All computers" }, ...computers.map((row) => ({ value: row.id, label: row.label }))]}
         />
-        <div role="tablist" aria-label="Measure" className="mx-segmented">
-          {(["cost", "tokens"] as const).map((id) => (
-            <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => setView(id)}>{id === "cost" ? "Cost" : "Tokens"}</button>
-          ))}
-        </div>
-        <div role="tablist" aria-label="Range" className="mx-segmented">
-          {USAGE_RANGES.map((option) => (
-            <button key={option.id} type="button" role="tab" aria-selected={range === option.id} onClick={() => setRange(option.id)}>{option.label}</button>
-          ))}
-        </div>
-        <button type="button" className="mx-usage-refresh" onClick={refresh} disabled={loading} aria-label="Refresh usage">↻</button>
+        <SettingsSegmented<View> label="Measure" value={view} options={MEASURES} onChange={setView} />
+        <SettingsSegmented<UsageRange> label="Range" value={range} options={USAGE_RANGES} onChange={setRange} />
+        <Button variant="ghost" size="icon" className="mx-usage-refresh" onClick={refresh} disabled={loading} aria-label="Refresh usage">↻</Button>
       </div>
       {noneAnswered ? null : stale.map((row) => (
         <p key={row.computerId} className="mx-usage-stale" role="status">
@@ -111,21 +136,7 @@ export function AiUsagePage({ computers, load, timeZone = Intl.DateTimeFormat().
         />
       ) : (
         <>
-          <section className="mx-usage-head">
-            <div>
-              <p className="mx-usage-total">{view === "cost" ? money(usage.summary.estimatedUsd) : number(usage.summary.tokens)}</p>
-              <p className="mx-usage-sub">{usage.summary.sessions} sessions · API estimate</p>
-              <ul className="mx-usage-agents">
-                {usage.agents.map((row) => (
-                  <li key={row.agent}>
-                    <span>{agentName(row.agent)}</span>
-                    <span>{Math.round((view === "cost" ? row.share : row.tokenShare) * 1000) / 10}% · {amount(view, row)}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-            <Daily usage={usage} view={view} />
-          </section>
+          <UsageHead usage={usage} view={view} sessionsUnknown={sessionsUnknown} dayZoneNote={dayZoneNote} />
           {usage.incomplete ? <p className="mx-usage-stale" role="status">Some history is still being read, so totals may be incomplete.</p> : null}
           <h3 className="mx-settings-card__title">Totals</h3>
           <Totals usage={usage} />
@@ -134,7 +145,7 @@ export function AiUsagePage({ computers, load, timeZone = Intl.DateTimeFormat().
               <h3 className="mx-settings-card__title">By computer</h3>
               <ul className="mx-usage-agents">
                 {usage.computers.map((row) => (
-                  <li key={row.computerId}><span>{row.label}{row.stale ? " · stale" : ""}</span><span>{Math.round((view === "cost" ? row.share : row.tokenShare) * 1000) / 10}% · {amount(view, row)}</span></li>
+                  <li key={row.computerId}><span>{row.label}{row.stale ? " · stale" : ""}</span><span>{share(view, row)}% · {amount(view, row)}</span></li>
                 ))}
               </ul>
             </>

@@ -19,6 +19,7 @@ import { formatCliErrorMessage } from '../../../packages/sync-client/src/cli/out
  */
 const JWT_SECRET = 'test-secret-at-least-32-characters-long';
 const FLAGS = 'studio_v2,studio_v2_lifecycle';
+const EDGE_SECRET = 'edge-secret-for-device-deny-tests';
 
 describe('device approval: what is asking, and Deny', () => {
   let db: PlatformDB;
@@ -29,6 +30,7 @@ describe('device approval: what is asking, and Deny', () => {
     vi.stubEnv('PLATFORM_JWT_SECRET', JWT_SECRET);
     vi.stubEnv('NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY', 'pk_test_device_deny');
     vi.stubEnv('MATRIX_FLAGS', FLAGS);
+    vi.stubEnv('EDGE_ROUTER_SECRET', EDGE_SECRET);
     const docker = { listNetworks: vi.fn().mockResolvedValue([{ Name: 'matrixos-net' }]) };
     const clerkAuth = createClerkAuth({
       verifyToken: async (token) => {
@@ -44,10 +46,10 @@ describe('device approval: what is asking, and Deny', () => {
     await destroyTestPlatformDb(db);
   });
 
-  async function newCode(client?: unknown) {
+  async function newCode(client?: unknown, headers: Record<string, string> = { 'x-matrix-edge-secret': EDGE_SECRET }) {
     const res = await app.request('/api/auth/device/code', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.77' },
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.77', ...headers },
       body: JSON.stringify({ clientId: 'matrixos-cli', ...(client === undefined ? {} : { client }) }),
     });
     expect(res.status).toBe(200);
@@ -74,6 +76,25 @@ describe('device approval: what is asking, and Deny', () => {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ deviceCode, clientId: 'matrixos-cli' }),
     });
   }
+
+  it('never shows a network the caller chose through unverified forwarding headers', async () => {
+    const forged = await newCode({ kind: 'cli' }, { 'x-forwarded-for': '198.51.100.9', 'x-real-ip': '198.51.100.9' });
+    const { html } = await page(forged.userCode);
+    expect(html).not.toContain('203.0.113.0/24');
+    expect(html).not.toContain('198.51.100.0/24');
+    const wrongSecret = await newCode({ kind: 'cli' }, { 'x-matrix-edge-secret': 'guess' });
+    expect((await page(wrongSecret.userCode)).html).not.toContain('203.0.113.0/24');
+  });
+
+  it('Deny sends one request at a time and keeps a finished denial on screen', async () => {
+    const code = await newCode({ kind: 'cli' });
+    const { html } = await page(code.userCode);
+    const handler = html.slice(html.indexOf('async function submitDenial()'), html.indexOf("document.addEventListener('DOMContentLoaded'"));
+    expect(handler).toContain('if (!window.Clerk || denyInFlight || deviceDenied) return;');
+    // The token request sits inside try, so a Clerk failure shows the denial error.
+    expect(handler.indexOf('try {')).toBeLessThan(handler.indexOf('await clerkTokenOrNull()'));
+    expect(handler).toContain('if (deviceDenied) return;');
+  });
 
   it('shows the code, the client kind, the command, the computer and a /24 network, escaped', async () => {
     const code = await newCode({ kind: 'cli', label: 'matrix login', hostLabel: 'ava-mbp (work)' });
