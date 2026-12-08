@@ -22,7 +22,9 @@ pub const ACTIVE_INTERVAL: Duration = Duration::from_secs(15);
 pub const IDLE_INTERVAL: Duration = Duration::from_secs(60);
 const RATE_LIMIT_FLOOR: Duration = Duration::from_secs(30);
 const MAX_BACKOFF: Duration = Duration::from_secs(300);
-const CLOCK_RETRY: Duration = Duration::from_secs(1);
+/// The platform accepts one heartbeat per node every 10 s, so no retry,
+/// however urgent, is scheduled sooner than that.
+pub const MIN_GAP: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -56,6 +58,7 @@ pub enum Outcome {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct OkReply {
+    status: Option<String>,
     display_name: Option<String>,
 }
 
@@ -125,17 +128,17 @@ pub fn send(
         Err(err) => return Err(err),
     };
     Ok(match reply.status {
-        200..=299 => {
-            // A reply we cannot read is still a delivered heartbeat.
-            let display_name = reply
-                .json::<OkReply>()
-                .ok()
-                .and_then(|ok| ok.display_name)
-                .filter(|name| validate::is_display_text(name, 64));
-            Outcome::Ok { display_name }
-        }
-        404 | 410 => Outcome::Revoked,
-        401 | 403 => match reply.json::<ErrorReply>().ok() {
+        // Only the platform's own `{"status":"ok"}` counts as delivered: a
+        // proxy's or captive portal's 200 page must not read as healthy.
+        200..=299 => match reply.json::<OkReply>().ok() {
+            Some(ok) if ok.status.as_deref() == Some("ok") => Outcome::Ok {
+                display_name: ok.display_name.filter(|name| validate::is_display_text(name, 64)),
+            },
+            _ => Outcome::Failed("bad_reply".to_string()),
+        },
+        // Stopping for good needs the platform to say so in words. A bare
+        // 404 can be a route mid-rollout and is retried like any failure.
+        401 | 403 | 404 | 410 => match reply.json::<ErrorReply>().ok() {
             Some(ErrorReply { error: Some(code), .. }) if code == "revoked" => Outcome::Revoked,
             Some(ErrorReply { error: Some(code), server_time_ms: Some(server_time_ms) })
                 if code == "clock_skew" =>
@@ -183,9 +186,9 @@ impl Schedule {
             // objects, treat it like any other failure.
             Outcome::ClockSkew { .. } if !self.clock_retried => {
                 self.clock_retried = true;
-                CLOCK_RETRY
+                MIN_GAP
             }
-            Outcome::ClockSkew { .. } | Outcome::Failed(_) => self.backoff(jitter, Duration::ZERO),
+            Outcome::ClockSkew { .. } | Outcome::Failed(_) => self.backoff(jitter, MIN_GAP),
             Outcome::RateLimited => self.backoff(jitter, RATE_LIMIT_FLOOR),
             // The caller stops on `Revoked`; this only keeps the type total.
             Outcome::Revoked => MAX_BACKOFF,
@@ -270,17 +273,18 @@ mod tests {
         let failed = Outcome::Failed("network".into());
         let no_jitter: Vec<u64> =
             (0..8).map(|_| schedule.next_delay(&failed, true, 0.0).as_millis() as u64).collect();
-        assert_eq!(no_jitter, vec![7_500, 15_000, 30_000, 60_000, 120_000, 150_000, 150_000, 150_000]);
+        // The first step would be 7.5 s; the platform's rate limit lifts it to 10 s.
+        assert_eq!(no_jitter, vec![10_000, 15_000, 30_000, 60_000, 120_000, 150_000, 150_000, 150_000]);
         assert_eq!(schedule.failures(), 8);
         assert_eq!(schedule.next_delay(&Outcome::Ok { display_name: None }, true, 0.0), ACTIVE_INTERVAL);
         assert_eq!(schedule.failures(), 0);
-        assert_eq!(schedule.next_delay(&failed, true, 0.0), Duration::from_millis(7_500));
+        assert_eq!(schedule.next_delay(&failed, true, 0.0), Duration::from_secs(10));
     }
 
     #[test]
     fn jitter_spreads_each_step_between_half_and_the_full_cap() {
         let failed = Outcome::Failed("network".into());
-        for (jitter, expected_ms) in [(0.0, 7_500), (0.5, 11_250), (0.999, 14_992)] {
+        for (jitter, expected_ms) in [(0.0, 10_000), (0.5, 11_250), (0.999, 14_992)] {
             let mut schedule = Schedule::new();
             assert_eq!(schedule.next_delay(&failed, true, jitter).as_millis(), expected_ms);
         }
@@ -303,10 +307,10 @@ mod tests {
     fn clock_skew_gets_one_fast_retry_then_backs_off() {
         let mut schedule = Schedule::new();
         let skew = Outcome::ClockSkew { server_time_ms: 1 };
-        assert_eq!(schedule.next_delay(&skew, true, 0.0), Duration::from_secs(1));
-        assert_eq!(schedule.next_delay(&skew, true, 0.0), Duration::from_millis(7_500));
+        assert_eq!(schedule.next_delay(&skew, true, 0.0), MIN_GAP);
+        assert_eq!(schedule.next_delay(&skew, true, 0.0), Duration::from_secs(10));
         schedule.next_delay(&Outcome::Ok { display_name: None }, true, 0.0);
-        assert_eq!(schedule.next_delay(&skew, true, 0.0), Duration::from_secs(1));
+        assert_eq!(schedule.next_delay(&skew, true, 0.0), MIN_GAP);
     }
 
     #[test]

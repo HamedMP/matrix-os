@@ -24,8 +24,6 @@ use crate::node::NodeRecord;
 use crate::paths::NodePaths;
 use crate::reach::Reach;
 
-/// The platform accepts one heartbeat per node every 10 s.
-const MIN_SEND_GAP_MS: u64 = 10_000;
 const REACH_REFRESH_MS: u64 = 5 * 60 * 1000;
 /// Rewrite the state file at least this often while healthy. Otherwise it
 /// is only written when something changes, to spare SD cards.
@@ -138,7 +136,12 @@ extern "C" fn on_signal(_signal: libc::c_int) {
 
 pub struct SystemPacer {
     started: Instant,
+    /// The supervisor's pid when this node runs under the built-in one.
+    supervisor: Option<libc::pid_t>,
 }
+
+/// Set by the built-in supervisor on the node it starts.
+pub const SUPERVISED_ENV: &str = "MATRIX_NODE_SUPERVISED";
 
 impl SystemPacer {
     /// Installs SIGTERM and SIGINT handlers that ask the loop to stop.
@@ -150,7 +153,18 @@ impl SystemPacer {
                 libc::signal(signal, on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t);
             }
         }
-        SystemPacer { started: Instant::now() }
+        // SAFETY: getppid has no preconditions and cannot fail.
+        let supervisor =
+            (std::env::var(SUPERVISED_ENV).as_deref() == Ok("1")).then(|| unsafe { libc::getppid() });
+        SystemPacer { started: Instant::now(), supervisor }
+    }
+
+    /// True when the supervisor that started this node is gone (it crashed
+    /// or was killed): the node was then re-parented, and must stop rather
+    /// than run on with nothing able to stop or restart it.
+    fn orphaned(&self) -> bool {
+        // SAFETY: getppid has no preconditions and cannot fail.
+        self.supervisor.is_some_and(|parent| unsafe { libc::getppid() } != parent)
     }
 }
 
@@ -166,7 +180,7 @@ impl Pacer for SystemPacer {
     fn sleep(&mut self, duration: Duration) -> bool {
         let deadline = Instant::now() + duration;
         loop {
-            if SHUTDOWN.load(Ordering::SeqCst) {
+            if SHUTDOWN.load(Ordering::SeqCst) || self.orphaned() {
                 return false;
             }
             let now = Instant::now();
@@ -222,6 +236,7 @@ impl Daemon<'_, '_> {
         let mut next_sample = started_ms;
         let mut last_send: Option<u64> = None;
         let mut sent_level: Option<PressureLevel> = None;
+        let mut sent_active: Option<bool> = None;
         let mut latest: Option<CapacityReport> = None;
         // Added to the local clock when signing, once the platform has told
         // us ours is off (a Pi without a clock battery boots in the past).
@@ -242,6 +257,11 @@ impl Daemon<'_, '_> {
                         latest = Some(report);
                     }
                     Err(err) => {
+                        // Never report an old reading as current: with no
+                        // fresh sample there is no heartbeat, and the
+                        // platform sees the node go quiet.
+                        latest = None;
+                        state.last_error = Some("sample".to_string());
                         self.logger.warn("capacity_sample_failed", &[("error", json!(err.to_string()))])
                     }
                 }
@@ -252,9 +272,13 @@ impl Daemon<'_, '_> {
                 let level = report.pressure_state.level;
                 // A pressure change is reported early, but never faster than
                 // the platform's rate limit and never during back-off.
-                let early = sent_level.is_some_and(|sent| sent != level)
+                // So is an agent starting on an idle machine, which would
+                // otherwise wait out the rest of the idle minute.
+                let changed = sent_level.is_some_and(|sent| sent != level)
+                    || (report.is_active() && sent_active == Some(false));
+                let early = changed
                     && schedule.failures() == 0
-                    && last_send.is_none_or(|at| now.saturating_sub(at) >= MIN_SEND_GAP_MS);
+                    && last_send.is_none_or(|at| now.saturating_sub(at) >= millis(heartbeat::MIN_GAP));
                 if now >= next_send || early {
                     if now.saturating_sub(reach_at) >= REACH_REFRESH_MS {
                         reach = (self.reach)();
@@ -271,6 +295,7 @@ impl Daemon<'_, '_> {
                     match &outcome {
                         Outcome::Ok { display_name } => {
                             sent_level = Some(level);
+                            sent_active = Some(report.is_active());
                             state.last_ok_at = Some(rfc3339_utc(pacer.wall()));
                             state.last_ok_unix_ms = Some(wall_ms);
                             state.last_error = None;
@@ -316,7 +341,9 @@ impl Daemon<'_, '_> {
                 written = Some((state.clone(), now));
             }
 
-            let wake = next_sample.min(next_send);
+            // Without a sample there is nothing to send, so only the next
+            // sampling time matters (and the loop cannot spin on an overdue send).
+            let wake = if latest.is_some() { next_sample.min(next_send) } else { next_sample };
             let wait = wake.saturating_sub(pacer.now_ms()).max(1);
             if !pacer.sleep(Duration::from_millis(wait)) {
                 state.phase = Phase::Stopped;
@@ -333,6 +360,11 @@ impl Daemon<'_, '_> {
         let Some(name) = display_name.filter(|name| *name != self.node.display_name) else {
             return;
         };
+        // Only rename the pairing this loop was started for: a disconnect or
+        // a new pairing made meanwhile must not be written over.
+        if !matches!(NodeRecord::load(self.paths), Ok(Some(saved)) if saved == self.node) {
+            return;
+        }
         let renamed = NodeRecord { display_name: name.to_string(), ..self.node.clone() };
         match renamed.save(self.paths) {
             Ok(()) => self.node = renamed,

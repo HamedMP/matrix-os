@@ -285,9 +285,10 @@ fn failures_back_off_then_the_node_recovers_on_its_own() {
         }
     });
     let fixture = fixture(&platform.url);
-    run_for(&fixture, |_| busy(), 70_000);
-    // 0 s fails, +7.5 s fails, +15 s fails, +30 s succeeds, then every 15 s.
-    assert_eq!(uptimes(&platform), vec![0, 7, 22, 52, 67]);
+    run_for(&fixture, |_| busy(), 75_000);
+    // 0 s fails, +10 s fails (never sooner than the platform's rate limit),
+    // +15 s fails, +30 s succeeds, then every 15 s.
+    assert_eq!(uptimes(&platform), vec![0, 10, 25, 55, 70]);
     let state = state(&fixture.paths);
     assert_eq!(state.consecutive_failures, 0);
     assert_eq!(state.last_error, None);
@@ -329,22 +330,22 @@ fn a_wrong_clock_is_corrected_from_the_platform_reply() {
         }
     });
     let fixture = fixture(&platform.url);
-    run_for(&fixture, |_| busy(), 5_000);
+    run_for(&fixture, |_| busy(), 12_000);
     let sent = heartbeats(&platform);
-    assert_eq!(sent.len(), 2, "one fast retry");
+    assert_eq!(sent.len(), 2, "one retry, at the rate limit");
     let retried: u64 = sent[1].header("x-matrix-node-timestamp").parse().expect("timestamp");
     assert_eq!(
         retried,
-        server_time_ms + 1_000,
-        "the retry is signed with the corrected clock, one second later"
+        server_time_ms + 10_000,
+        "the retry is signed with the corrected clock, ten seconds later"
     );
     assert_eq!(state(&fixture.paths).last_error, None);
 }
 
 #[test]
 fn a_revoked_node_stops_for_good() {
-    for (status, body) in [(401, r#"{"error":"revoked"}"#), (404, r#"{"error":"Not found"}"#), (410, "gone")]
-    {
+    for status in [401, 403, 404, 410] {
+        let body = r#"{"error":"revoked"}"#;
         let platform = FakePlatform::start(move |_, _| (status, body.to_string()));
         let fixture = fixture(&platform.url);
         assert_eq!(run_for(&fixture, |_| healthy(), 600_000), Exit::Revoked, "HTTP {status}");
@@ -365,9 +366,96 @@ fn an_unexplained_401_is_retried_not_treated_as_revocation() {
         }
     });
     let fixture = fixture(&platform.url);
-    assert_eq!(run_for(&fixture, |_| busy(), 10_000), Exit::Stopped);
-    assert_eq!(uptimes(&platform), vec![0, 7]);
+    assert_eq!(run_for(&fixture, |_| busy(), 12_000), Exit::Stopped);
+    assert_eq!(uptimes(&platform), vec![0, 10]);
     assert_eq!(state(&fixture.paths).last_error, None);
+}
+
+#[test]
+fn a_bare_404_is_retried_not_treated_as_removal() {
+    // The heartbeat route missing for a moment (a platform rollout).
+    let platform = FakePlatform::start(|_, nth| {
+        if nth == 0 {
+            (404, r#"{"error":"Not found"}"#.to_string())
+        } else {
+            (200, r#"{"status":"ok"}"#.to_string())
+        }
+    });
+    let fixture = fixture(&platform.url);
+    assert_eq!(run_for(&fixture, |_| busy(), 12_000), Exit::Stopped);
+    assert_eq!(uptimes(&platform), vec![0, 10]);
+}
+
+#[test]
+fn an_agent_starting_on_an_idle_machine_is_reported_without_waiting_out_the_minute() {
+    let platform = ok_platform();
+    // Idle for the samples at 0 and 15 s; an agent runs from 30 s.
+    run_for(&fixture(&platform.url), |n| if n >= 2 { busy() } else { healthy() }, 62_000);
+    assert_eq!(uptimes(&platform), vec![0, 30, 45, 60]);
+}
+
+/// Counts how often the loop goes to sleep.
+struct CountingPacer {
+    inner: FakePacer,
+    sleeps: u32,
+}
+
+impl Pacer for CountingPacer {
+    fn now_ms(&self) -> u64 {
+        self.inner.now_ms()
+    }
+
+    fn wall(&self) -> SystemTime {
+        self.inner.wall()
+    }
+
+    fn sleep(&mut self, duration: Duration) -> bool {
+        self.sleeps += 1;
+        self.inner.sleep(duration)
+    }
+
+    fn jitter(&mut self) -> f64 {
+        0.0
+    }
+}
+
+/// Fails every sample except the first and the third.
+struct FlakySampler(usize);
+
+impl Sampler for FlakySampler {
+    fn sample(&mut self) -> matrix_node::error::Result<Sample> {
+        self.0 += 1;
+        if self.0 == 1 || self.0 == 3 {
+            Ok(busy())
+        } else {
+            Err(matrix_node::error::Error::local("meminfo unreadable"))
+        }
+    }
+}
+
+#[test]
+fn a_failing_sampler_sends_nothing_stale_and_does_not_spin() {
+    let platform = ok_platform();
+    let fixture = fixture(&platform.url);
+    let mut log: Vec<u8> = Vec::new();
+    let logger = Logger::new(Level::Error, &mut log);
+    let node = NodeRecord::load(&fixture.paths).expect("load").expect("paired");
+    let mut daemon = Daemon {
+        paths: &fixture.paths,
+        client: PlatformClient::new(&node.platform_url),
+        node,
+        identity: Identity::load(&fixture.paths).expect("load").expect("key"),
+        monitor: Monitor::new(Box::new(FlakySampler(0)), "x86_64"),
+        reach: Box::new(|| Reach { user: None, ssh: None, tailscale: None }),
+        logger: &logger,
+    };
+    let mut pacer = CountingPacer { inner: FakePacer { now_ms: 0, stop_at_ms: 100_000 }, sleeps: 0 };
+    daemon.run(&mut pacer).expect("loop");
+    // Samples at 0 s (sent) and 30 s (sent) work; the one at 15 s and all
+    // later ones fail, so nothing else is sent.
+    assert_eq!(uptimes(&platform), vec![0, 30]);
+    assert!(pacer.sleeps < 20, "the loop must wait for the next sample, not spin: {} sleeps", pacer.sleeps);
+    assert_eq!(state(&fixture.paths).last_error.as_deref(), Some("sample"));
 }
 
 #[test]
@@ -390,12 +478,15 @@ fn fixture_at(url: &str) -> Fixture {
 }
 
 #[test]
-fn an_unreadable_ok_reply_still_counts_as_delivered() {
+fn a_200_that_is_not_the_platforms_ok_is_not_mistaken_for_delivery() {
+    // A captive portal or proxy answering 200 with its own page.
     let platform = FakePlatform::start(|_, _| (200, "<html>ok</html>".to_string()));
     let fixture = fixture(&platform.url);
-    run_for(&fixture, |_| busy(), 20_000);
-    assert_eq!(uptimes(&platform), vec![0, 15]);
-    assert_eq!(state(&fixture.paths).last_error, None);
+    run_for(&fixture, |_| busy(), 12_000);
+    assert_eq!(uptimes(&platform), vec![0, 10], "retried with back-off, not on the healthy cadence");
+    let state = state(&fixture.paths);
+    assert_eq!(state.last_error.as_deref(), Some("bad_reply"));
+    assert_eq!(state.last_ok_at, None);
 }
 
 #[test]
