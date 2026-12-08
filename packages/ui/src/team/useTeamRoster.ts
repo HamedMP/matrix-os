@@ -21,16 +21,28 @@ export interface OrgMembershipEventSource {
 }
 
 type Action =
-  | { type: "start"; now: number }
-  | { type: "page"; page: TeamRosterPage; mode: "replace" | "append" }
-  | { type: "failed"; error: TeamClientErrorKind };
+  | { type: "start"; scope: string; now: number }
+  | { type: "page"; scope: string; page: TeamRosterPage; mode: "replace" | "append" }
+  | { type: "failed"; scope: string; error: TeamClientErrorKind };
 
-function reduce(state: TeamRosterState, action: Action): TeamRosterState {
+/** The roster is keyed by organization: stale data is only ever reused for a refresh of the same org. */
+interface ScopedRoster {
+  scope: string;
+  roster: TeamRosterState;
+}
+
+function reduceRoster(state: TeamRosterState, action: Action): TeamRosterState {
   if (action.type === "start") return state.status === "ready" ? state : initialTeamRosterState(action.now);
   if (action.type === "page") return applyRosterPage(state, action.page, action.mode);
   // A temporary failure keeps the last roster (shown as stale); losing access clears it.
   const accessLost = action.error === "not_found" || action.error === "forbidden" || action.error === "unauthenticated";
   return state.status === "ready" && !accessLost ? state : { status: "failed", error: action.error };
+}
+
+function reduce(state: ScopedRoster, action: Action): ScopedRoster {
+  if (action.type === "start" && action.scope !== state.scope) return { scope: action.scope, roster: initialTeamRosterState(action.now) };
+  if (action.scope !== state.scope) return state; // a response for an org we have left
+  return { scope: state.scope, roster: reduceRoster(state.roster, action) };
 }
 
 function errorKind(error: unknown): TeamClientErrorKind {
@@ -51,7 +63,9 @@ export function useTeamRoster(options: {
   now?: () => number;
 }): TeamRosterController {
   const now = options.now ?? Date.now;
-  const [state, dispatch] = useReducer(reduce, undefined, () => initialTeamRosterState(now()));
+  const [scoped, dispatch] = useReducer(reduce, undefined, () => ({ scope: options.organizationId, roster: initialTeamRosterState(now()) }));
+  // Until the load for a newly selected org starts, show it as loading, never the previous org's roster.
+  const state = scoped.scope === options.organizationId ? scoped.roster : initialTeamRosterState(now());
   const [tick, setTick] = useState(0);
   const stateRef = useRef(state);
   useEffect(() => {
@@ -61,13 +75,14 @@ export function useTeamRoster(options: {
 
   const load = useCallback((mode: "replace" | "append", cursor?: string) => {
     const request = ++generation.current;
-    dispatch({ type: "start", now: now() });
-    options.client.members.list({ organizationId: options.organizationId, ...(cursor ? { cursor } : {}) })
+    const scope = options.organizationId;
+    dispatch({ type: "start", scope, now: now() });
+    options.client.members.list({ organizationId: scope, ...(cursor ? { cursor } : {}) })
       .then((page) => {
-        if (request === generation.current) dispatch({ type: "page", page, mode });
+        if (request === generation.current) dispatch({ type: "page", scope, page, mode });
       })
       .catch((error: unknown) => {
-        if (request === generation.current) dispatch({ type: "failed", error: errorKind(error) });
+        if (request === generation.current) dispatch({ type: "failed", scope, error: errorKind(error) });
       });
   }, [now, options.client, options.organizationId]);
 
