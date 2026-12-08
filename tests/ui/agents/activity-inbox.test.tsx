@@ -97,3 +97,13 @@ describe("Activity inbox (real component, store, client and gateway routes)", ()
     expect(onOpen).toHaveBeenCalledWith({ kind: "terminal", workspaceId: "w1", tabId: "ask" }, expect.objectContaining({ computerId: "main" }));
   });
 });
+
+describe("open targets", () => {
+  it("a node target opens that agent's terminal tab; others pass through", async () => {
+    const { resolveOpenTarget } = await import("../../../packages/ui/src/agents/open-target");
+    const store = { getSnapshot: () => [{ computerId: "main", nodes: { "main:w1:t1:1": { workspaceId: "w1", tabId: "t1" } } }] } as never;
+    expect(resolveOpenTarget(store, "main", { kind: "node", nodeId: "main:w1:t1:1" })).toEqual({ kind: "terminal", workspaceId: "w1", tabId: "t1" });
+    expect(resolveOpenTarget(store, "main", { kind: "node", nodeId: "main:w1:gone:1" })).toEqual({ kind: "node", nodeId: "main:w1:gone:1" });
+    expect(resolveOpenTarget(store, "main", { kind: "race", raceId: "00000000-0000-4000-8000-000000000001" })).toMatchObject({ kind: "race" });
+  });
+});

@@ -97,3 +97,36 @@ describe("terminal status vs structured approvals: one item per blocked tab", ()
     }
   });
 });
+
+// Fault detected: a renamed, finished or removed agent tab leaves a stale or missing item.
+describe("terminal status source: title, finished and removed", () => {
+  it("follows renames, turns agent exits into done/failed, ignores plain shells, and resolves removed tabs", async () => {
+    const fixture = await createAgentsTestDb();
+    try {
+      await bootstrapAgentsDatabase(fixture.db);
+      const inbox = createInboxService({ db: fixture.db });
+      let send!: (frame: unknown) => void;
+      const hub = { subscribe: (subscriber: { send(frame: unknown): void }) => { send = subscriber.send; return { close() {}, touch() {} }; } };
+      const source = createTerminalStatusInboxSource({ hub: hub as never, inbox, ownerId: OWNER, computerId: "main" });
+      source.start();
+      const ref = (tabId: string) => ({ workspaceId: "w1", tabId });
+      const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+      const items = async () => (await inbox.list(OWNER, { filter: "all", limit: 50 })).items.map((item) => [item.title, item.kind]);
+      send({ type: "snapshot", tabs: [
+        { ref: ref("a"), name: "api", cwd: "", state: "live", agentStatus: "working" },
+        { ref: ref("s"), name: "shell", cwd: "", state: "live" },
+      ] });
+      send({ type: "event", event: { kind: "title", ref: ref("a"), name: "api-tests" } });
+      send({ type: "event", event: { kind: "finished", ref: ref("a"), exitCode: 1 } });
+      send({ type: "event", event: { kind: "finished", ref: ref("s"), exitCode: 0 } });
+      await settle();
+      expect(await items()).toEqual([["api-tests", "failed"]]);
+      send({ type: "event", event: { kind: "removed", ref: ref("a") } });
+      await settle();
+      expect(await items()).toEqual([]);
+      await source.close();
+    } finally {
+      await fixture.close();
+    }
+  });
+});

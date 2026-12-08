@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useSyncExternalStore } from "react";
 import { toast } from "sonner";
-import { AgentToastCard, approvalFor, useAgentToasts } from "@matrix-os/ui/agents";
+import { AgentToastCard, approvalFor, resolveOpenTarget, useAgentToasts } from "@matrix-os/ui/agents";
 import { studioHost } from "@matrix-os/ui/studio";
 import { useConnection } from "../../stores/connection";
 import { openTerminalSession } from "../mission-control/navigation-roots";
@@ -17,7 +17,7 @@ function Toasts() {
   const close = useEffectEvent((id: string) => dismiss(id));
   const open = useEffectEvent((id: string) => {
     const row = toasts.find((candidate) => candidate.item.id === id);
-    const target = row?.item.target;
+    const target = row ? resolveOpenTarget(store, row.computerId, row.item.target) : undefined;
     if (target && (target.kind === "terminal" || target.kind === "approval")) openTerminalSession(`${target.workspaceId}:${target.tabId}`);
     dismiss(id);
   });
