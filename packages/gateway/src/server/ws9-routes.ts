@@ -3,7 +3,7 @@ import { WS9_FLAGS, type OsViewStateResponse } from "@matrix-os/contracts";
 import { listApps } from "../apps.js";
 import { createAppsCreatedWatcher } from "../apps-created/watcher.js";
 import { createNewAppPlacer, type NewAppPlacementRepository } from "../apps-created/placement.js";
-import { ws9FlagEnabled } from "../os-view-state/ws9-feature-gate.js";
+import { FEATURE_GATE_PORT, setWs9FeatureGateSource, ws9FlagOn } from "../os-view-state/ws9-feature-gate.js";
 import { registerFileVersionRoutes } from "../files/versions-routes.js";
 import { registerBrowserRouteRoutes } from "../browser-route/routes.js";
 import { createFileTagsRecentsRepository } from "../files/tags-recents-repository.js";
@@ -46,21 +46,28 @@ export interface Ws9Routes {
 
 export function registerWs9Routes(app: Hono, deps: Ws9RouteDeps = {}): Ws9Routes {
   const env = deps.env ?? process.env;
-  app.get("/api/ws9/flags", (c) => {
+  // D25: every check reads the feature gate at request time (stub only when no gate is provided).
+  const on = (flag: string) => ws9FlagOn(flag, env);
+  const workstreamOn = async () => (await on(WS9_FLAGS.umbrella)) && on(WS9_FLAGS.workstream);
+  app.get("/api/ws9/flags", async (c) => {
     c.header("Cache-Control", "no-store");
+    const [umbrella, workstream, routedBrowserKill, fileTransferKill] = await Promise.all([
+      on(WS9_FLAGS.umbrella), on(WS9_FLAGS.workstream), on(WS9_FLAGS.routedBrowserKill), on(WS9_FLAGS.fileTransferKill),
+    ]);
+    // A child flag is on only under its parent chain, whichever source answered.
     return c.json({
       flags: {
-        [WS9_FLAGS.umbrella]: ws9FlagEnabled(WS9_FLAGS.umbrella, env),
-        [WS9_FLAGS.workstream]: ws9FlagEnabled(WS9_FLAGS.workstream, env),
-        [WS9_FLAGS.routedBrowserKill]: ws9FlagEnabled(WS9_FLAGS.routedBrowserKill, env),
-        [WS9_FLAGS.fileTransferKill]: ws9FlagEnabled(WS9_FLAGS.fileTransferKill, env),
+        [WS9_FLAGS.umbrella]: umbrella,
+        [WS9_FLAGS.workstream]: umbrella && workstream,
+        [WS9_FLAGS.routedBrowserKill]: routedBrowserKill,
+        [WS9_FLAGS.fileTransferKill]: fileTransferKill,
       },
     });
   });
 
   const { homePath, ownerId, watcher, osViewState } = deps;
-  if (homePath) registerFileVersionRoutes(app, { homePath, enabled: () => ws9FlagEnabled(WS9_FLAGS.workstream, env) });
-  if (!homePath || !ownerId || !watcher || !osViewState || !ws9FlagEnabled(WS9_FLAGS.workstream, env)) {
+  if (homePath) registerFileVersionRoutes(app, { homePath, enabled: workstreamOn });
+  if (!homePath || !ownerId || !watcher || !osViewState) {
     return { close() {}, placer: null };
   }
   const placer = createNewAppPlacer({
@@ -69,17 +76,21 @@ export function registerWs9Routes(app: Hono, deps: Ws9RouteDeps = {}): Ws9Routes
     listCatalog: () => listApps(homePath),
     onChanged: (state) => deps.onOsViewChanged?.(ownerId, state),
   });
-  const appsCreated = createAppsCreatedWatcher({ watcher, homePath, placeNew: placer.placeNew });
+  // The watcher always runs; placing an icon asks the gate each time, so a flag flip needs no restart.
+  const placeNew: typeof placer.placeNew = async (...args) => (await workstreamOn()) ? placer.placeNew(...args) : "disabled";
+  const appsCreated = createAppsCreatedWatcher({ watcher, homePath, placeNew });
   void appsCreated.reconcileRecent();
-  return { close: () => appsCreated.close(), placer: { placeNew: placer.placeNew } };
+  return { close: () => appsCreated.close(), placer: { placeNew } };
 }
 
 /** WS-9 entry in the Studio v2 startup composer (D18). */
 /** Routed browser on: the workstream flag, and neither the kill flag nor `MATRIX_WS9_ROUTED_BROWSER=off`. */
-export function routedBrowserEnabled(env: Readonly<Record<string, string | undefined>>): boolean {
-  return ws9FlagEnabled(WS9_FLAGS.workstream, env)
-    && !ws9FlagEnabled(WS9_FLAGS.routedBrowserKill, env)
-    && env.MATRIX_WS9_ROUTED_BROWSER?.trim().toLowerCase() !== "off";
+export async function routedBrowserEnabled(env: Readonly<Record<string, string | undefined>>): Promise<boolean> {
+  if (env.MATRIX_WS9_ROUTED_BROWSER?.trim().toLowerCase() === "off") return false;
+  const [umbrella, workstream, killed] = await Promise.all([
+    ws9FlagOn(WS9_FLAGS.umbrella, env), ws9FlagOn(WS9_FLAGS.workstream, env), ws9FlagOn(WS9_FLAGS.routedBrowserKill, env),
+  ]);
+  return umbrella && workstream && !killed;
 }
 
 export async function startDesktopFilesStudio(ctx: StudioV2ModuleContext): Promise<StudioV2ModuleHandle> {
@@ -95,6 +106,8 @@ export async function startDesktopFilesStudio(ctx: StudioV2ModuleContext): Promi
       console.error("[ws9] File tags and recents unavailable:", error instanceof Error ? error.message : String(error));
     }
   }
+  // D25: flags come from WS-2's gate through the composer port, read lazily on each check.
+  const releaseGate = setWs9FeatureGateSource(() => ctx.ports.get(FEATURE_GATE_PORT));
   const browserRoute = registerBrowserRouteRoutes({
     app: ctx.app,
     upgradeWebSocket: ctx.upgradeWebSocket,
@@ -116,13 +129,14 @@ export async function startDesktopFilesStudio(ctx: StudioV2ModuleContext): Promi
       homePath: ctx.homePath,
       repository: tagsRecents,
       ownerOf: (c) => ctx.requirePrincipal(c).userId,
-      enabled: () => ws9FlagEnabled(WS9_FLAGS.workstream, ctx.env),
+      enabled: async () => (await ws9FlagOn(WS9_FLAGS.umbrella, ctx.env)) && ws9FlagOn(WS9_FLAGS.workstream, ctx.env),
     });
   }
   return {
     close: () => {
       browserRoute.close();
       routes.close();
+      releaseGate();
     },
   };
 }
