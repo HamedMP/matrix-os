@@ -4,6 +4,7 @@ import { z } from "zod/v4";
 import {
   CanonicalChatMessagePartSchema,
   CanonicalChatMessageSchema,
+  CanonicalChatMessageIdSchema,
   CanonicalChatApprovalDecisionSchema,
   CanonicalChatActionDigestSchema,
   CanonicalChatModelSelectionSchema,
@@ -126,7 +127,14 @@ export const CanonicalSideChatSnapshotSchema = z.object({
     seq: z.number().int().min(1), role: z.enum(["user", "assistant"]),
     content: z.string().max(64_000), createdAt: IsoTimestampSchema,
   }).strict()).max(200),
+  /** WS-5 A5: the side chat reads the main chat only up to this message ("forked from turn N"). */
+  forkedFrom: z.object({ seq: z.number().int().min(1), turn: z.number().int().min(1) }).strict().optional(),
 }).strict();
+/** WS-5 A5: create (or re-seed) the side chat; `forkedFromMessageId` cuts the main chat context at that message. */
+export const CanonicalCreateSideChatRequestSchema = z.object({
+  forkedFromMessageId: CanonicalChatMessageIdSchema.optional(),
+}).strict();
+export type CanonicalCreateSideChatRequest = z.infer<typeof CanonicalCreateSideChatRequestSchema>;
 export type CanonicalSideChatTurnRequest = z.infer<typeof CanonicalSideChatTurnRequestSchema>;
 export type CanonicalSideChatSnapshot = z.infer<typeof CanonicalSideChatSnapshotSchema>;
 

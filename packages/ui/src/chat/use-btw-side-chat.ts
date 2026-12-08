@@ -1,0 +1,47 @@
+import { useCallback, useState } from "react";
+import type { Ws5ChatClient } from "./ws5-chat-client.js";
+import type { SideChatClient } from "./SideChatPanel.js";
+
+/** `/btw <question>` (R5): the composer text after the command. Null when the text is not a /btw command. */
+export function parseBtwCommand(text: string): string | null {
+  const match = /^\/btw(?:\s+([\s\S]*))?$/i.exec(text.trim());
+  if (!match) return null;
+  return (match[1] ?? "").trim();
+}
+
+export const BTW_FAILED = "The side chat couldn't answer. Try again.";
+
+/**
+ * Opens the `/btw` side chat. Everything runs from the user's action (no effects): re-seed the side thread
+ * (optionally forked at a message), send the question, then show the thread. The main chat run is never touched.
+ */
+export function useBtwSideChat(client: Pick<Ws5ChatClient, "sideChat"> | null, chatId: string | null) {
+  const [open, setOpen] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [revision, setRevision] = useState(0);
+  const ask = useCallback(async (question: string, forkedFromMessageId?: string) => {
+    if (!client || !chatId) return;
+    setOpen(true);
+    setError(null);
+    setAsking(true);
+    try {
+      await client.sideChat.create(chatId, forkedFromMessageId ? { forkedFromMessageId } : {});
+      if (question) {
+        await client.sideChat.ask(chatId, { clientRequestId: `req_btw_${globalThis.crypto.randomUUID().replaceAll("-", "")}`, text: question.slice(0, 8_000) });
+      }
+    } catch (cause: unknown) {
+      console.warn("[chat] /btw failed:", cause instanceof Error ? cause.name : "UnknownError");
+      setError(BTW_FAILED);
+    } finally {
+      setAsking(false);
+      setRevision((value) => value + 1);
+    }
+  }, [chatId, client]);
+  const panelClient: SideChatClient | null = client ? {
+    getSideChat: (id) => client.sideChat.get(id),
+    createSideChat: (id) => client.sideChat.create(id),
+    askSideChat: (id, input) => client.sideChat.ask(id, input),
+  } : null;
+  return { open, asking, error, revision, ask, close: () => setOpen(false), panelClient };
+}

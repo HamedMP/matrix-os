@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ChatMemorySwitch, createMemoryClient, createWs5ChatClient, MemoryRememberedNotices, MessageActionBar, RewindMarker, useChatBranching, useChatMemoryLearning, useStudioV2Chat, type Ws5ChatRequest } from "@matrix-os/ui";
+import { BtwSheet, ChatMemorySwitch, createMemoryClient, createWs5ChatClient, MemoryRememberedNotices, MessageActionBar, RewindMarker, useBtwSideChat, useChatBranching, useChatMemoryLearning, useStudioV2Chat, type Ws5ChatRequest } from "@matrix-os/ui";
 import type { ApiClient } from "../../lib/api";
 import type { ConversationMessagePresentation, ConversationPresentationCallbacks } from "../../components/conversation/presentation";
 import { createDesktopFeatureFlagSource } from "../support/desktop-feature-flags";
@@ -28,7 +28,14 @@ export function useDesktopChatBranching(api: ApiClient | null | undefined, chatI
   const client = useMemo(() => (api && enabled === true ? createWs5ChatClient(desktopWs5Request(api)) : null), [api, enabled]);
   const branching = useChatBranching({ client, chatId, ...(onTranscriptChanged ? { onTranscriptChanged } : {}) });
   const memoryClient = useMemo(() => (api && enabled === true ? createMemoryClient(desktopWs5Request(api)) : null), [api, enabled]);
-  return (openChat: (chatId: string, title?: string) => void): Pick<ConversationPresentationCallbacks, "renderMessageActions" | "renderMessageAfter"> => {
+  const btw = useBtwSideChat(client, chatId);
+  /** A5: the composer's /btw handler and the side sheet shown above the composer. */
+  const side = client && chatId ? {
+    onBtw: (question: string) => { void btw.ask(question); },
+    sheet: (onSendToMain: (text: string) => void) => <BtwSheet placement="composer" open={btw.open} asking={btw.asking} error={btw.error}
+      revision={btw.revision} chatId={chatId} client={btw.panelClient} onClose={btw.close} onSendToMain={onSendToMain} />,
+  } : null;
+  const callbacks = (openChat: (chatId: string, title?: string) => void): Pick<ConversationPresentationCallbacks, "renderMessageActions" | "renderMessageAfter"> => {
     if (!client) return {};
     return {
       renderMessageAfter: (message: ConversationMessagePresentation) => (
@@ -42,6 +49,7 @@ export function useDesktopChatBranching(api: ApiClient | null | undefined, chatI
       renderMessageActions: (message: ConversationMessagePresentation) => message.id.startsWith("msg_") ? (
         <MessageActionBar
           onRewind={() => { void branching.rewindTo(message.id); }}
+          onAskSide={() => { void btw.ask("", message.id); }}
           busy={branching.busyMessageId === message.id ? "fork" : branching.rewindBusy === message.id ? "rewind" : null}
           error={branching.errorFor(message.id)}
           onFork={() => {
@@ -53,6 +61,7 @@ export function useDesktopChatBranching(api: ApiClient | null | undefined, chatI
       ) : null,
     };
   };
+  return Object.assign(callbacks, { side });
 }
 
 /** Electron Desktop "Remember this chat" switch for the composer toolbar (WS-5 C2). Null when the flags are off. */

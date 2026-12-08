@@ -2,6 +2,7 @@
 import { ChatBusyIndicator } from "./chat/ChatBusyIndicator";
 import { WebMessageActions } from "./chat/WebMessageActions";
 import { WebChatBranchingScope } from "./chat/WebChatBranchingScope";
+import { routeBtw } from "./chat/web-btw-requests";
 import { PROJECT_SETUP_COLUMN_CLASS, PROJECT_SETUP_COMPOSER_CLASS } from "@matrix-os/ui";
 import { useWebProjectSetup } from "./chat/useWebProjectSetup";
 import { useRoutineOrigin, routineApprovalPlacement, RoutineOriginApprovals, RoutineReceipt, routineOriginChatEligible } from "@matrix-os/ui";
@@ -898,9 +899,9 @@ function ChatAppContent({
               onSelectChat={onSwitchConversation} active={active !== false} /> : undefined}
           /></>
         ) : (
-          <div className="flex flex-1 flex-col min-h-0">
+          <div className="relative flex flex-1 flex-col min-h-0">
             <ChatContextMenu chatId={sessionId} zIndex={SHELL_Z_INDEX.popover}>
-            <WebChatBranchingScope chatId={sessionId} refreshKey={messages.length}>
+            <WebChatBranchingScope chatId={sessionId} refreshKey={messages.length} onSendToMain={(text) => composer.setText(text)}>
             <Conversation className={setupView ? "min-h-0" : undefined}>
               <ConversationContent className={setupView
                 ? `${PROJECT_SETUP_COLUMN_CLASS} justify-start gap-4 py-4`
@@ -1035,7 +1036,7 @@ function ChatAppContent({
                 busy={busy || projectSetup.pending}
                 activeRunId={activeRunId}
                 onAbortCurrent={onAbortCurrent}
-                onSubmit={submitWithHermesSetup}
+                onSubmit={(text, files, options) => routeBtw(sessionId, text) ? Promise.resolve(true) : submitWithHermesSetup(text, files, options)}
                 draftRequest={activeDraftRequest}
                 onDraftConsumed={consumeDraftRequest}
                 setupAnswer={setupAnswer}

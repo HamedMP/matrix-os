@@ -9,6 +9,7 @@ import type {
 } from "@matrix-os/contracts";
 import { ChatFollowUpEditor, useChatFollowUpDraft, ChatComposerAttachButton, ChatComposerOptionControls, ChatSpeechInputButton, ChatSpeechQuotaStatus, chatPermissionModeLabel, platformSpeechControlState, type ChatComposerOptionControl } from "@matrix-os/ui";
 import { useDesktopPlanMode } from "./use-desktop-plan-mode";
+import { parseBtwCommand } from "@matrix-os/ui";
 import * as Popover from "@radix-ui/react-popover";
 import { Box, SquareTerminal } from "@renderer/lib/hugeicons";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
@@ -144,6 +145,7 @@ export function SharedChatComposer({
   speech,
   planApprovable = false,
   memorySwitch,
+  btw,
 }: {
   permissionModeRequest?: number;
   /** Bumping this opens the model and provider picker. */
@@ -198,6 +200,8 @@ export function SharedChatComposer({
   planApprovable?: boolean;
   /** WS-5 "Remember this chat" switch, built by the host that knows the chat. */
   memorySwitch?: ReactNode;
+  /** WS-5 A5: `/btw <question>` goes to the side chat instead of the main chat. */
+  btw?: { onBtw(question: string): void; sheet: ReactNode } | null;
 }) {
   const [dismissedSuggestionKey, setDismissedSuggestionKey] = useState<string | null>(null);
   const anchorRef = useRef<HTMLDivElement>(null);
@@ -205,6 +209,11 @@ export function SharedChatComposer({
   const [cursor, setCursor] = useState(value.length);
   const speechDraft = useConnectedDesktopSpeechInput(speech);
   const speechActive = speechDraft ? platformSpeechControlState(speechDraft).active : false;
+  const submitOrBtw = (submission: SharedChatComposerSubmission) => {
+    const question = btw ? parseBtwCommand(submission.text) : null;
+    if (btw && question !== null) { btw.onBtw(question); onChange(""); return; }
+    onSubmit(submission);
+  };
   const planControl = useDesktopPlanMode({ catalog, selection, onSelectionChange, onSubmit, canApprove: planApprovable && !busy, draftEmpty: !value.trim() });
   const lastEditorValueRef = useRef(value);
   const lastObservedValueRef = useRef(value);
@@ -390,7 +399,7 @@ export function SharedChatComposer({
           && !blockedDriveContext
           && (draftCanSubmit || canSendProjectSkill)
         ) {
-          if (!waitingForProvider) onSubmit(currentSubmission());
+          if (!waitingForProvider) submitOrBtw(currentSubmission());
         }
         return true;
       }
@@ -519,7 +528,7 @@ export function SharedChatComposer({
         onSubmit={() => {
           if (!blockedDriveContext && !speechActive) {
             const submission = currentSubmission();
-            if (!waitingForProvider) onSubmit(submission);
+            if (!waitingForProvider) submitOrBtw(submission);
           }
         }}
         onAbort={onAbort}
@@ -563,7 +572,7 @@ export function SharedChatComposer({
             {attachments ? <ComposerReferenceTokenRow tokens={[]} attachments={attachments} /> : null}
           </>
         ) : null}
-        footer={footer}
+        footer={<>{footer}{btw?.sheet}</>}
         status={speechDraft ? <ChatSpeechQuotaStatus speech={speechDraft} /> : undefined}
         controls={(
           <>
