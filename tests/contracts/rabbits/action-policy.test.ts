@@ -48,3 +48,23 @@ describe("resolveActionRule (FR-16)", () => {
     expect(RabbitActionOverridesSchema.safeParse({ nuke: { rule: "allow" } }).success).toBe(false);
   });
 });
+
+describe("override thresholds (round 2)", () => {
+  it("refuses a threshold on a non-spend rule, and applies a restrictive spend rule when the amount is unknown", async () => {
+    const { RabbitActionOverridesSchema, resolveActionRule } = await import("../../../packages/contracts/src/rabbits/index.js");
+    expect(RabbitActionOverridesSchema.safeParse({ "edit_path:secrets/**": { rule: "deny", thresholdMicroUsd: 0 } }).success).toBe(false);
+    expect(RabbitActionOverridesSchema.safeParse({ spend_money: { rule: "deny", thresholdMicroUsd: 1_000_000 } }).success).toBe(true);
+    const base = { level: "full" as const, ownerRules: {}, orgDenies: [] };
+    expect(resolveActionRule({ ...base, action: "spend_money", overrides: { spend_money: { rule: "deny", thresholdMicroUsd: 1_000_000 } } })).toBe("deny");
+    expect(resolveActionRule({ ...base, action: "spend_money", amountMicroUsd: 500_000, overrides: { spend_money: { rule: "deny", thresholdMicroUsd: 1_000_000 } } })).toBe("allow");
+  });
+});
+
+describe("needs bar keeps blocked work visible", () => {
+  it("chooses a blocking meter even when its level is unmeasured", async () => {
+    const { rabbitNeedsBar } = await import("../../../packages/contracts/src/rabbits/index.js");
+    const meter = (value: number | null, blocking = false) => ({ value, blocking, note: null });
+    const bar = rabbitNeedsBar({ budget: meter(null, true), information: meter(100), permissions: meter(80), access: meter(90) } as never);
+    expect(bar).toMatchObject({ kind: "budget", blocking: true });
+  });
+});

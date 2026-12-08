@@ -21,9 +21,13 @@ export const RabbitActionOverrideSchema = z.object({
   /** Spend classes only: the rule applies above this amount. */
   thresholdMicroUsd: z.number().int().min(0).max(1_000_000_000_000).optional(),
 }).strict();
+/** Action classes whose rules may carry an amount threshold. */
+export const RABBIT_SPEND_ACTIONS: ReadonlySet<string> = new Set(["spend_over_daily", "spend_money"]);
 export const RabbitActionOverridesSchema = z.record(z.string(), RabbitActionOverrideSchema)
   .refine((value) => Object.keys(value).length <= 32, { message: "At most 32 overrides" })
-  .refine((value) => Object.keys(value).every((key) => RabbitActionClassSchema.safeParse(key).success), { message: "Unknown action class" });
+  .refine((value) => Object.keys(value).every((key) => RabbitActionClassSchema.safeParse(key).success), { message: "Unknown action class" })
+  .refine((value) => Object.entries(value).every(([key, override]) => override.thresholdMicroUsd === undefined || RABBIT_SPEND_ACTIONS.has(key)),
+    { message: "Only spend rules take an amount" });
 export type RabbitActionOverrides = z.infer<typeof RabbitActionOverridesSchema>;
 
 const RISKY = new Set<string>(["merge_pr", "push_main", "spend_over_daily", "spend_money", "message_external", "use_saved_passwords"]);
@@ -66,7 +70,11 @@ export function resolveActionRule(input: ResolveActionRuleInput): RabbitActionRu
   const owner = input.ownerRules[input.action] ?? input.ownerRules[key];
   if (owner) return owner;
   const override = input.overrides[input.action] ?? input.overrides[key];
-  if (override && (override.thresholdMicroUsd === undefined || (input.amountMicroUsd ?? 0) > override.thresholdMicroUsd)) return override.rule;
+  if (override) {
+    // A threshold applies the rule above that amount; with no amount known, a restrictive rule still applies.
+    if (override.thresholdMicroUsd === undefined) return override.rule;
+    if (input.amountMicroUsd === undefined ? override.rule !== "allow" : input.amountMicroUsd > override.thresholdMicroUsd) return override.rule;
+  }
   return levelDefault(input.level, key);
 }
 
