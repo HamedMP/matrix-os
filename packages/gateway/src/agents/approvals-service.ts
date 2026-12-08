@@ -169,13 +169,17 @@ export function createApprovalsService(options: {
           .where("node_id", "=", nodeId).where("request_id", "=", input.requestId).executeTakeFirstOrThrow(), fresh: false };
         // Push previews never carry command text (spec Security: third-party data flow); the card shows the summary.
         // One item per blocked tab: the structured approval replaces the terminal's "blocked" item.
-        await inbox.resolveIn(trx, ownerId, "terminal", `${tab.workspaceId}:${tab.tabId}`);
-        await inbox.upsertIn(trx, ownerId, {
-          source: SOURCE, sourceRef: inserted.id, kind: "approval", title: tab.title,
-          preview: `${input.actionSummary}`.slice(0, 180), harness: input.harness, computerId: options.computerId,
-          target: { kind: "approval", approvalId: inserted.id, workspaceId: tab.workspaceId, tabId: tab.tabId },
-          actions: [{ type: "approve", label: "Approve" }, { type: "deny", label: "Deny" }, { type: "open", label: "Open" }],
-        });
+        // Both inbox rows first, then their events (LIV-6: no row lock after the event-sequence lock).
+        const staged = await inbox.stageIn(trx, ownerId, [
+          { type: "resolve", source: "terminal", sourceRef: `${tab.workspaceId}:${tab.tabId}` },
+          { type: "upsert", input: {
+            source: SOURCE, sourceRef: inserted.id, kind: "approval", title: tab.title,
+            preview: `${input.actionSummary}`.slice(0, 180), harness: input.harness, computerId: options.computerId,
+            target: { kind: "approval", approvalId: inserted.id, workspaceId: tab.workspaceId, tabId: tab.tabId },
+            actions: [{ type: "approve", label: "Approve" }, { type: "deny", label: "Deny" }, { type: "open", label: "Open" }],
+          } },
+        ]);
+        await staged.publish();
         await event(trx, ownerId, inserted, "approval.requested");
         return { row: inserted, fresh: true };
       });

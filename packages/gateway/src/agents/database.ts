@@ -172,6 +172,9 @@ export interface AgentBroadcastRecipientsTable {
   name: string;
   state: string;
   failure: string | null;
+  /** The send attempt that owns a `sending` recipient, and when that claim stops counting as in flight (v16). */
+  attempt_id: string | null;
+  attempt_expires_at: Timestamp | null;
   updated_at: Timestamp;
 }
 
@@ -695,6 +698,11 @@ async function createRaces(trx: Transaction<AgentsDatabase>): Promise<void> {
   )`.execute(trx);
 }
 
+/** BRD-1: a durable per-recipient send claim, so a retry can tell a send in flight from one that died. Additive. */
+async function addBroadcastAttemptClaims(trx: Transaction<AgentsDatabase>): Promise<void> {
+  await sql`ALTER TABLE agent_broadcast_recipients ADD COLUMN attempt_id uuid, ADD COLUMN attempt_expires_at timestamptz`.execute(trx);
+}
+
 /** Each version belongs to exactly one layer (A1 v1, A2 v2, A3 v3, A4 v4, A6 v5, B1 v6, C5 v7). */
 export const AGENTS_MIGRATIONS: readonly AgentsMigration[] = [
   { version: 1, name: "events_and_inbox", up: createEventsAndInbox },
@@ -711,6 +719,8 @@ export const AGENTS_MIGRATIONS: readonly AgentsMigration[] = [
   { version: 11, name: "race_merges", up: addRaceMerges },
   { version: 12, name: "race_cleanup_and_test_status", up: addRaceCleanupAndTestStatus },
   { version: 13, name: "parallel_wait_edges", up: allowParallelWaitEdges },
+  // v14 and v15 belong to other round-2 fixes; versions apply in ascending order whichever lands first.
+  { version: 16, name: "broadcast_attempt_claims", up: addBroadcastAttemptClaims },
 ];
 
 const SCHEMA_LOCK = "matrix-agents-schema";

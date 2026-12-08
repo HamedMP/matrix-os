@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { Kysely, PostgresDialect, sql } from "kysely";
+import { Kysely, PostgresDialect, sql, type Transaction } from "kysely";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AGENTS_MIGRATIONS, bootstrapAgentsDatabase, type AgentsDatabase } from "../../../packages/gateway/src/agents/database.js";
@@ -128,6 +128,85 @@ postgres("agents on real PostgreSQL connections", () => {
     expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
     expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
   });
+
+  /** Resolves `held` once `work` has run, then keeps its transaction open until `release`. */
+  function paused<T>(handle: Kysely<AgentsDatabase>, work: (trx: Transaction<AgentsDatabase>) => Promise<void>, after: (trx: Transaction<AgentsDatabase>) => Promise<T>) {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let reached!: () => void;
+    const held = new Promise<void>((resolve) => { reached = resolve; });
+    const done = handle.transaction().execute(async (trx) => {
+      await work(trx);
+      reached();
+      await gate;
+      return after(trx);
+    });
+    return { held, release, done };
+  }
+
+  // Round-2 P1-7. Fault: the upsert appended its event (taking the sequence lock) and only then
+  // resolved its soft-cap victim, while a dismiss held that row and waited for the sequence lock.
+  it("an upsert over the soft cap finishes while another writer holds its victim: no wait, no deadlock", async () => {
+    const owner = "lock-order-cap";
+    const service = createInboxService({ db, softCap: 1 });
+    const victim = (await service.upsert(owner, terminalItem("w9:victim", { kind: "info" })))!;
+    // A dismiss between its row write and its event, as `act` runs it.
+    const dismiss = paused(other,
+      async (trx) => { await trx.updateTable("agent_inbox_items").set({ state: "dismissed", revision: sql<number>`revision + 1` }).where("id", "=", victim.id).execute(); },
+      (trx) => appendAgentEvent(trx, { ownerId: owner, type: "inbox.read", subjectKind: "owner", subjectId: owner, revision: 0, payload: { itemIds: [victim.id], readAt: new Date().toISOString(), device: "b" } }));
+    await dismiss.held;
+    try {
+      // The old order waited here for the victim row with the sequence lock held (lock_timeout, or a deadlock once released).
+      const fresh = await service.upsert(owner, terminalItem("w9:fresh"));
+      expect(fresh).toMatchObject({ state: "open" });
+    } finally {
+      dismiss.release();
+    }
+    await expect(dismiss.done).resolves.toBeGreaterThan(0);
+    expect((await service.get(owner, victim.id)).state).toBe("dismissed");
+  });
+
+  it("two transactions staging the same two items in opposite orders both commit", async () => {
+    const owner = "lock-order-stage";
+    const a = createInboxService({ db });
+    const b = createInboxService({ db: other });
+    const stage = (service: typeof a, handle: Kysely<AgentsDatabase>, refs: string[], preview: string) => handle.transaction().execute(async (trx) =>
+      (await service.stageIn(trx, owner, refs.map((ref) => ({ type: "upsert" as const, input: terminalItem(ref, { preview }) })))).publish());
+    for (let round = 0; round < 10; round += 1) {
+      const results = await Promise.allSettled([
+        stage(a, db, ["w9:one", "w9:two"], `a${round}`),
+        stage(b, other, ["w9:two", "w9:one"], `b${round}`),
+      ]);
+      expect(results.map((result) => result.status)).toEqual(["fulfilled", "fulfilled"]);
+    }
+  });
+
+  // Round-2 P1-6. Fault: the renewal ran outside the graph lock with a clock read before its statement.
+  it("a renewal waits for the owner's wait-graph lock and is refused when the lease ran out meanwhile", async () => {
+    const { createWaitGraphService, WAIT_LEASE_MS } = await import("../../../packages/gateway/src/agents/wait-graph.js");
+    const owner = "renew-lock";
+    let clock = Date.now();
+    const graph = createWaitGraphService({ db, inbox: createInboxService({ db }), computerId: "main", now: () => new Date(clock) });
+    const party = (id: string) => ({ kind: "node" as const, id: `renew:${id}`, name: id });
+    const edge = await graph.register(owner, { waiter: party("A"), target: party("B"), reason: "wait" });
+    // Another registration holds the owner's graph lock.
+    const holder = paused(other,
+      async (trx) => { await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`matrix-agents-waitgraph:${owner}`}, 0))`.execute(trx); },
+      async () => undefined);
+    await holder.held;
+    let outcome: unknown = "waiting";
+    const renewal = graph.renew(owner, edge.id).then(() => { outcome = "renewed"; }, (error: unknown) => { outcome = error; });
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(outcome).toBe("waiting");
+      clock += WAIT_LEASE_MS + 1;
+    } finally {
+      holder.release();
+    }
+    await Promise.all([holder.done, renewal]);
+    expect(outcome).toMatchObject({ code: "not_found" });
+  });
+
   it("two concurrent picks on one decision gate: exactly one wins and the pane hears it once", async () => {
     const { createDecisionsService } = await import("../../../packages/gateway/src/agents/decisions-service.js");
     const sent: string[] = [];

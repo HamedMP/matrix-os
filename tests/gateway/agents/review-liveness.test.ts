@@ -205,6 +205,11 @@ describe("WS-4 review: liveness (wait graph, watchdog, decision gates, kernel to
 
   describe("watchdog", () => {
     const stalledItems = async () => (await items()).filter((item) => item.kind === "stalled");
+    /** A stall is confirmed by a screen read twice and found unchanged (round-2 P1-12): this is the first read. */
+    const idleScreenSeen = async () => {
+      screen = "$ ";
+      await services.watchdog.tick();
+    };
 
     // Codex P1-12: only status changes counted as progress, so ten minutes of output became a Stalled item.
     it("does not report an agent whose screen keeps changing, reports it once the screen stops, and clears on a hook report", async () => {
@@ -234,8 +239,11 @@ describe("WS-4 review: liveness (wait graph, watchdog, decision gates, kernel to
       await fixture.db.insertInto("agent_nodes").values(Array.from({ length: 250 }, (_, index) => ({
         ...row, id: `${row.id}-${index}`, tab_id: `bulk${index}`, name: `soak-${index}`, labels: JSON.stringify(row.labels),
       }))).execute();
+      // 200 screens are read per pass: two passes to see every screen once, two more to see them unchanged.
+      await idleScreenSeen();
+      await services.watchdog.tick();
       clock += 11 * 60_000;
-      expect((await services.watchdog.tick()).stalled).toBe(251);
+      expect((await services.watchdog.tick()).stalled + (await services.watchdog.tick()).stalled).toBe(251);
       expect((await services.watchdog.tick()).stalled).toBe(0);
       await fixture.db.updateTable("agent_nodes").set({ agent_status: "idle" }).execute();
       expect((await services.watchdog.tick()).recovered).toBe(251);
@@ -248,6 +256,7 @@ describe("WS-4 review: liveness (wait graph, watchdog, decision gates, kernel to
       const prefix = `main:${"w".repeat(120)}:${"t".repeat(60)}`;
       await fixture.db.updateTable("agent_nodes").set({ id: `${prefix}:one` }).where("id", "=", one.id).execute();
       await fixture.db.updateTable("agent_nodes").set({ id: `${prefix}:two` }).where("id", "=", two.id).execute();
+      await idleScreenSeen();
       clock += 11 * 60_000;
       expect(await services.watchdog.tick()).toMatchObject({ stalled: 2, recovered: 0 });
       expect((await stalledItems()).map((item) => item.title).sort()).toEqual(["long-one", "long-two"]);
@@ -261,6 +270,7 @@ describe("WS-4 review: liveness (wait graph, watchdog, decision gates, kernel to
       await sql`CREATE FUNCTION fail_stall() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
         IF NEW.type = 'watchdog.stall' THEN RAISE EXCEPTION 'injected'; END IF; RETURN NEW; END $$`.execute(fixture.db);
       await sql`CREATE TRIGGER fail_stall BEFORE INSERT ON agent_events FOR EACH ROW EXECUTE FUNCTION fail_stall()`.execute(fixture.db);
+      await idleScreenSeen();
       clock += 11 * 60_000;
       const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
       expect((await services.watchdog.tick()).stalled).toBe(0);
@@ -277,6 +287,7 @@ describe("WS-4 review: liveness (wait graph, watchdog, decision gates, kernel to
       const node = await working("soak");
       const ref = { workspaceId: node.workspaceId, tabId: node.tabId };
       const stalls = () => captured.filter((entry) => entry.event === "agents_watchdog_stall").length;
+      await idleScreenSeen();
       clock += 11 * 60_000;
       await services.watchdog.tick();
       clock += 10 * 60_000;
