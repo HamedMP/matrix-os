@@ -157,9 +157,10 @@ Every layer is a vertical slice (contract, server, client, UI, tests) behind its
   - Retire the tab layout in `SharePanel.tsx`, `OrganizationTab.tsx`, `PrivateTab.tsx` and `PublicTab.tsx`; logic moves to the model
   - `packages/contracts/src/org-apps.ts` (`AppShareStateSchema`)
   - `packages/gateway/src/collaboration/collaborative-app-share-service.ts` (a read that aggregates org, allowlist and public state)
-  - `packages/client/src/org-apps/index.ts` (`sharing.get` / `sharing.update`)
+  - `packages/client/src/org-apps/index.ts` (`sharing.get` / `sharing.update`, plus `sharing.sharedWithMe` and `sharing.openDialog` for WS-10, Q31)
 - **Failing tests first:**
-  - `tests/ui/share/share-dialog.test.tsx`: for a creator-hosted app the org row is on/off and shows Can use only when readiness is `ready` and View only when `blocked`, with no level picker; the public toggle is off by default; an optimistic org change keeps the user's value on a 409.
+  - `tests/platform/team/shared-with-me-postgres.test.ts`: lists only items shared with the caller, filtered by `kinds`, paged with an opaque cursor; an item whose share was removed disappears; another member's shares never show.
+  - `tests/ui/share/share-dialog.test.tsx`: `sharing.openDialog({ ref })` opens the same dialog as the Share button; for a creator-hosted app the org row is on/off and shows Can use only when readiness is `ready` and View only when `blocked`, with no level picker; the public toggle is off by default; an optimistic org change keeps the user's value on a 409.
   - `tests/gateway/collaborative-app-share-state.test.ts`: the real service output parses with the client schema.
   - `tests/e2e/team/perf.spec.ts` (extends): share dialog input-to-paint under 50 ms.
 - **Acceptance:** E2E-05 first half. Behavior is identical on Web Desktop, Web Canvas and Electron.
