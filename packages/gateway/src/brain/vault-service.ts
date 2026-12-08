@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, open, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
   BRAIN_NOTE_MAX_BYTES, BRAIN_TREE_PAGE_MAX, BRAIN_UNDO_WINDOW_MS, BRAIN_VAULT_DIR, BRAIN_VAULT_FOLDERS,
@@ -10,7 +10,10 @@ import { withOwnerFileMutation, withOwnerFilePublishLock } from "../owner-file-m
 import { fileDelete, trashList, trashRestore } from "../trash.js";
 import { BrainNotePathSchema } from "@matrix-os/contracts/brain";
 import { BrainError } from "./errors.js";
-import { BRAIN_TEMP_NAME, resolveVaultPath, toVaultPath, vaultRoot } from "./path-policy.js";
+import {
+  assertInsideVault, BRAIN_TEMP_NAME, createVaultTemp, readVaultFile, resolveVaultPath, toVaultPath, vaultRoot,
+  type InsideVaultCheck,
+} from "./path-policy.js";
 
 export const BRAIN_MAX_VAULT_FILES = 50_000;
 const TEMP_MAX_AGE_MS = 10 * 60_000;
@@ -52,6 +55,8 @@ export interface VaultServiceOptions {
   now?: () => Date;
   onChange?: (change: VaultChange) => void;
   hooks?: VaultIndexHooks;
+  /** Tests replace the inside-the-vault check to drive a folder swap between two steps of a save. */
+  checkInsideVault?: InsideVaultCheck;
 }
 
 /** The `~/brain` vault: Markdown files the owner owns. Saves are atomic and etag-checked. */
@@ -61,8 +66,10 @@ export class VaultService {
   private readonly now: () => Date;
   private readonly onChange: (change: VaultChange) => void;
   private hooks: VaultIndexHooks | null;
+  private readonly inside: InsideVaultCheck;
 
   constructor(options: VaultServiceOptions) {
+    this.inside = options.checkInsideVault ?? assertInsideVault;
     this.homePath = options.homePath;
     this.root = vaultRoot(options.homePath);
     this.now = options.now ?? (() => new Date());
@@ -124,16 +131,11 @@ export class VaultService {
   }
 
   private async readAbsolute(path: string, absolute: string): Promise<BrainNote | null> {
-    try {
-      const info = await lstat(absolute);
-      if (!info.isFile()) throw new BrainError("invalid");
-      if (info.size > BRAIN_NOTE_MAX_BYTES) throw new BrainError("too_large");
-      const bytes = await readFile(absolute);
-      return { path, content: bytes.toString("utf8"), etag: noteEtag(bytes), updatedAt: info.mtime.toISOString() };
-    } catch (error: unknown) {
-      if (errorCode(error) === "ENOENT") return null;
-      throw error;
-    }
+    // One no-follow handle for the type check, the size check and a read bounded by the note cap.
+    const file = await readVaultFile(this.homePath, absolute, BRAIN_NOTE_MAX_BYTES, this.inside);
+    if (!file) return null;
+    if (!file.bytes) throw new BrainError("too_large");
+    return { path, content: file.bytes.toString("utf8"), etag: noteEtag(file.bytes), updatedAt: file.info.mtime.toISOString() };
   }
 
   /**
@@ -147,9 +149,11 @@ export class VaultService {
     await mkdir(dirname(absolute), { recursive: true });
     // Parents may have been created just now; re-check no component became a link.
     await resolveVaultPath(this.homePath, input.path, "note");
+    await this.inside(this.homePath, absolute);
     // A short, name-independent temp, so a 255-byte note name never overflows the file-name limit.
     const temp = join(dirname(absolute), `.${randomUUID()}.tmp`);
-    const handle = await open(temp, "wx", 0o600);
+    // Exclusive, no-follow create; the folder and the new file are both checked to be in the vault.
+    const handle = await createVaultTemp(this.homePath, temp, this.inside);
     try {
       await handle.writeFile(input.content, "utf8");
       await handle.sync();
@@ -166,6 +170,9 @@ export class VaultService {
           throw new BrainNoteConflict(current);
         }
         await lock.assertHeld();
+        // Last check before the rename: the folder is still the vault's own. A swap after this line
+        // is the residual window described on assertInsideVault.
+        await this.inside(this.homePath, absolute);
         await rename(temp, absolute);
         renamed = true;
         return { created: current === null };
@@ -241,6 +248,8 @@ export class VaultService {
       }
       await firstLock.assertHeld();
       await secondLock.assertHeld();
+      await this.inside(this.homePath, source);
+      await this.inside(this.homePath, target);
       await rename(source, target);
       return current;
     })));
