@@ -2,7 +2,10 @@
 import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Hono } from "hono";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { GalleryAppListing } from "../../../packages/contracts/src/app-gallery.js";
 import type { StoreConnectFailure } from "../../../packages/contracts/src/store/index.js";
 import type { AppGalleryService } from "../../../packages/gateway/src/app-gallery/service.js";
@@ -11,7 +14,10 @@ import { registerStoreRoutes } from "../../../packages/gateway/src/store/routes.
 import { StoreView } from "../../../packages/ui/src/store/StoreView.js";
 import { storeRequestErrorFromBody, type StorePort } from "../../../packages/ui/src/store/store-port.js";
 
-beforeAll(() => {
+let homePath = "";
+afterAll(async () => { if (homePath) await rm(homePath, { recursive: true, force: true }); });
+beforeAll(async () => {
+  homePath = await mkdtemp(join(await realpath(tmpdir()), "matrix-store-dialog-"));
   // jsdom has no modal dialogs; the shared Dialog drives the native element.
   HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); };
   HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) { this.removeAttribute("open"); };
@@ -24,7 +30,8 @@ const apps = [
   { ...base, id: "notes", name: "Notes", icon: "notes", services: [] },
 ];
 
-function setup(options: { connectResult?: "connected" | StoreConnectFailure; failInstall?: boolean } = {}) {
+function setup(options: { connectResult?: "connected" | StoreConnectFailure; failInstall?: boolean; slowInventory?: boolean } = {}) {
+  const starts: { skipped: string[] }[] = [];
   const installed = new Set<string>();
   const connections: { service: string; status: string }[] = [];
   const gallery: AppGalleryService = {
@@ -37,7 +44,7 @@ function setup(options: { connectResult?: "connected" | StoreConnectFailure; fai
   };
   const app = new Hono();
   app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
-  registerStoreRoutes(app, { homePath: "/x", ownerIds: ["owner"], env: { MATRIX_FLAGS: "all" } as NodeJS.ProcessEnv, platform: null, gallery, computer: () => ({ name: "Maya's Matrix", version: "2026.12.1" }) });
+  registerStoreRoutes(app, { homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: "all" } as NodeJS.ProcessEnv, platform: null, gallery, computer: () => ({ name: "Maya's Matrix", version: "2026.12.1" }) });
   const call = async (path: string, init?: RequestInit) => {
     const res = await app.request(path, init);
     const body = await res.json();
@@ -73,15 +80,16 @@ function setup(options: { connectResult?: "connected" | StoreConnectFailure; fai
     iconUrl: () => "",
     openApp: path => { opened.push(path); },
     installPlan: listingId => post("/api/store/installs/plan", { listingId }),
-    installStart: body => post("/api/store/installs", body),
+    installStart: body => { starts.push(body as { skipped: string[] }); return post("/api/store/installs", body); },
     installJob: id => call(`/api/store/installs/${id}`),
     connect: async service => {
       const result = options.connectResult ?? "connected";
-      if (result === "connected") connections.push({ service, status: "active" });
+      // slowInventory: the sign-in succeeded but the inventory has not caught up yet.
+      if (result === "connected" && !options.slowInventory) connections.push({ service, status: "active" });
       return result;
     },
   };
-  return { port, opened, installed };
+  return { port, opened, installed, starts };
 }
 
 async function openGet(name: string) {
@@ -146,5 +154,17 @@ describe("Store install dialog (79.5-79.8)", () => {
     await within(dialog).findByRole("heading", { name: "Folio didn't install · Nothing was changed on Maya's Matrix" }, { timeout: 4000 });
     expect(dialog.textContent).not.toContain("disk full");
     await waitFor(() => expect(within(dialog).getByRole("button", { name: "Try again" })).toBeTruthy());
+  });
+
+  it("a service connected in the dialog is never sent as skipped while the inventory catches up (Greptile #4111)", async () => {
+    const { port, starts } = setup({ slowInventory: true });
+    render(<StoreView port={port} />);
+    const dialog = await openGet("Folio");
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Connect Gmail" }));
+    await within(dialog).findByLabelText("Gmail, connected");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Allow and install" }));
+    await within(dialog).findByRole("heading", { name: /Folio is installed/ }, { timeout: 4000 });
+    expect(starts[0]!.skipped).toEqual(["slack"]);
   });
 });

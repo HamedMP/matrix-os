@@ -85,13 +85,13 @@ export function MyApps({ client, port, inventory, onBrowse, onChanged }: {
     );
   };
 
-  return <MyAppsBody state={state} reload={reload} updateItems={updateItems} client={client} port={port} inventory={inventory} row={row} setRow={setRow}
+  return <MyAppsBody state={state} reload={reload} updateItems={updateItems} updatesFailed={updates.status === "error"} onReloadUpdates={reloadUpdates} client={client} port={port} inventory={inventory} row={row} setRow={setRow}
     uninstall={uninstall} error={error} undo={undo} restore={restore} onBrowse={onBrowse} onUpdated={() => { reloadUpdates(); reload(); onChanged(); }} />;
 }
 
 
-function MyAppsBody({ state, reload, updateItems, client, port, inventory, row, setRow, uninstall, error, undo, restore, onBrowse, onUpdated }: {
-  state: Loadable<StoreInstalledPage>; reload(): void; updateItems: StoreUpdate[]; client: StoreClient; port: Pick<StorePort, "iconUrl" | "openApp">;
+function MyAppsBody({ state, reload, updateItems, updatesFailed, onReloadUpdates, client, port, inventory, row, setRow, uninstall, error, undo, restore, onBrowse, onUpdated }: {
+  state: Loadable<StoreInstalledPage>; reload(): void; updateItems: StoreUpdate[]; updatesFailed: boolean; onReloadUpdates(): void; client: StoreClient; port: Pick<StorePort, "iconUrl" | "openApp">;
   inventory: readonly StoreConnection[] | null | undefined; row: RowState; setRow(row: RowState): void; uninstall(app: StoreInstalledApp): void;
   error: string | null; undo: Undo | null; restore(undo: Undo): void; onBrowse(): void; onUpdated(): void;
 }) {
@@ -112,7 +112,8 @@ function MyAppsBody({ state, reload, updateItems, client, port, inventory, row, 
       ) : (
         <>
           <p className="mxs-muted">{items.length} app{items.length === 1 ? "" : "s"} installed on {computer.name}{updateItems.length > 0 ? ` · ${updateItems.length} update${updateItems.length === 1 ? "" : "s"}` : ""}</p>
-          <UpdatesPanel client={client} updates={updateItems} onUpdated={onUpdated} />
+          {updatesFailed ? <p className="mxs-inline-error" role="alert">Couldn't check for updates. <button type="button" className="mxs-btn mxs-btn--ghost" onClick={onReloadUpdates}>Try again</button></p> : null}
+          <UpdatesPanel client={client} updates={updateItems} onUpdated={onUpdated} onRefresh={onReloadUpdates} />
           <ul className="mxs-installed-list">
             {items.map(app => <InstalledRow key={app.slug} app={app} port={port} inventory={inventory} row={row} setRow={setRow} onUninstall={uninstall} />)}
           </ul>

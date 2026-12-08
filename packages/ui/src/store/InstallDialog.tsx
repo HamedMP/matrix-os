@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useMemo } from "react";
 import {
   STORE_CONNECT_FAILURE_COPY,
   storeErrorCopy,
@@ -193,6 +193,11 @@ export function InstallDialog({ listing, client, port, inventory, refreshInvento
   const [starting, setStarting] = useState(false);
   const [connect, setConnect] = useState<ConnectState>(null);
   const [attempt, setAttempt] = useState(0);
+  // Services whose sign-in just succeeded count as connected while the inventory refresh is in
+  // flight, so they are never sent as skipped (and installed without their permissions).
+  const [confirmed, setConfirmed] = useState<string[]>([]);
+  const effectiveInventory = useMemo(() => confirmed.length === 0 ? inventory
+    : [...(inventory ?? []), ...confirmed.map(service => ({ service, status: "active" }))], [inventory, confirmed]);
   const connectAbort = useRef<AbortController | null>(null);
   const installedJobId = useRef<string | null>(null);
 
@@ -234,7 +239,7 @@ export function InstallDialog({ listing, client, port, inventory, refreshInvento
     port.connect(service, controller.signal).then(
       result => {
         if (controller.signal.aborted) return;
-        if (result === "connected") { setConnect(null); refreshInventory(); }
+        if (result === "connected") { setConfirmed(prev => (prev.includes(service) ? prev : [...prev, service])); setConnect(null); refreshInventory(); }
         else setConnect({ service, status: "failed", reason: result });
       },
       () => { if (!controller.signal.aborted) setConnect({ service, status: "failed", reason: "unknown" }); },
@@ -244,7 +249,7 @@ export function InstallDialog({ listing, client, port, inventory, refreshInvento
   const install = () => {
     if (!plan) return;
     setStarting(true);
-    client.installStart({ type: "start", planId: plan.planId, planRevision: plan.planRevision, skipped: skippedServices(plan.integrations, inventory).map(s => s.id), shareWithOrg: false }).then(
+    client.installStart({ type: "start", planId: plan.planId, planRevision: plan.planRevision, skipped: skippedServices(plan.integrations, effectiveInventory).map(s => s.id), shareWithOrg: false }).then(
       next => {
         setJob(next); setStep("progress"); setStarting(false);
         if (next.state === "installed" && installedJobId.current !== next.id) { installedJobId.current = next.id; onInstalled(next); }
@@ -261,7 +266,7 @@ export function InstallDialog({ listing, client, port, inventory, refreshInvento
         <div><h2 className="mxs-dialog__title">Get {listing.name}</h2>{plan ? <p className="mxs-muted">Installs on {plan.computer.name}</p> : null}</div>
         <button type="button" className="mxs-btn mxs-btn--ghost mxs-dialog__close" aria-label="Close" onClick={onClose}>✕</button>
       </header>
-      <InstallBody client={client} planError={planError} plan={plan} step={step} steps={steps} job={job} inventory={inventory} connect={connect} starting={starting}
+      <InstallBody client={client} planError={planError} plan={plan} step={step} steps={steps} job={job} inventory={effectiveInventory} connect={connect} starting={starting}
         onRetryPlan={() => setAttempt(n => n + 1)} onConnect={startConnect} onStep={setStep} onInstall={install} onClose={onClose}
         onRetryInstall={() => { setJob(null); setAttempt(n => n + 1); }} onOpen={onOpen} />
     </Dialog>
