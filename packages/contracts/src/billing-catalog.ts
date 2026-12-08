@@ -36,8 +36,24 @@ export interface MatrixHostedBillingRegion {
 export interface MatrixMachineProfile {
   planSlug: MatrixHostedBillingPlanSlug;
   regionSlug: MatrixHostedBillingRegionSlug;
-  serverType: "cpx21" | "cpx22" | "cpx31" | "cpx41" | "cpx42" | "cpx52" | "ccx33" | "ccx43";
+  /** A Hetzner server type, or "metal": a VM on Matrix bare metal (Studio v2 Builder and Max). */
+  serverType: MatrixHetznerServerType | "metal";
   architecture: "x86" | "arm";
+  vcpus: number;
+  memoryGb: number;
+  diskGb: number;
+  /**
+   * For a metal profile: the Hetzner machine used when no metal host can fit
+   * it (Max: 32 GB with a note, moved to metal later), or null when the plan
+   * never overflows (Builder waits in line). Absent on Hetzner profiles.
+   */
+  overflow?: MatrixOverflowShape | null;
+}
+
+export type MatrixHetznerServerType = "cpx21" | "cpx22" | "cpx31" | "cpx41" | "cpx42" | "cpx52" | "ccx33" | "ccx43" | "cx53";
+
+export interface MatrixOverflowShape {
+  serverType: MatrixHetznerServerType;
   vcpus: number;
   memoryGb: number;
   diskGb: number;
@@ -157,9 +173,27 @@ const US_MACHINE_SHAPES = {
  * catalog); with it off, purchases keep today's shapes. Machines keep their
  * recorded server type either way.
  */
-const STUDIO_V2_LARGE_SHAPES = {
-  matrix_builder: { serverType: "ccx33", architecture: "x86", vcpus: 8, memoryGb: 32, diskGb: 240 },
-  matrix_max: { serverType: "ccx43", architecture: "x86", vcpus: 16, memoryGb: 64, diskGb: 360 },
+/**
+ * Hamed 2026-12-08: Builder is a 32 GB VM on Matrix bare metal and never
+ * overflows to Hetzner (full metal = waitlist, every region). 64 GB is not
+ * sold; its metal shape stays here, dark behind the platform's
+ * `large-plan-sales` switch.
+ */
+const STUDIO_V2_METAL_SHAPES = {
+  matrix_builder: { serverType: "metal", architecture: "x86", vcpus: 8, memoryGb: 32, diskGb: 240, overflow: null },
+  matrix_max: { serverType: "metal", architecture: "x86", vcpus: 16, memoryGb: 64, diskGb: 360, overflow: null },
+} as const;
+
+/** Plans any picker offers for purchase. Max stays for existing subscribers and dark sales only. */
+export const MATRIX_SOLD_PLAN_SLUGS: readonly MatrixHostedBillingPlanSlug[] = ["matrix_starter", "matrix_builder"];
+
+/** The 64 GB card: a lead and waitlist capture, never a checkout. */
+export const MATRIX_LARGE_SHAPE_CONTACT = {
+  headline: "Need 64 GB?",
+  detail: "Larger computers are by request while we add capacity.",
+  contactLabel: "Contact us",
+  contactHref: "mailto:support@matrix-os.com?subject=64%20GB%20Matrix%20computer",
+  waitlistLabel: "Join the waitlist",
 } as const;
 
 function buildProfiles(
@@ -177,8 +211,8 @@ export const MATRIX_HOSTED_MACHINE_PROFILES: readonly MatrixMachineProfile[] = b
 
 /** The Studio v2 catalog (Builder 32 GB, Max 64 GB). */
 export const MATRIX_STUDIO_V2_MACHINE_PROFILES: readonly MatrixMachineProfile[] = buildProfiles(
-  { ...EU_MACHINE_SHAPES, ...STUDIO_V2_LARGE_SHAPES },
-  { ...US_MACHINE_SHAPES, ...STUDIO_V2_LARGE_SHAPES },
+  { ...EU_MACHINE_SHAPES, ...STUDIO_V2_METAL_SHAPES },
+  { ...US_MACHINE_SHAPES, ...STUDIO_V2_METAL_SHAPES },
 );
 
 /**
@@ -192,7 +226,8 @@ export function matrixServerTypesForPlan(
 ): string[] {
   return [...new Set([...MATRIX_HOSTED_MACHINE_PROFILES, ...MATRIX_STUDIO_V2_MACHINE_PROFILES]
     .filter((profile) => profile.planSlug === planSlug && (!regionSlug || profile.regionSlug === regionSlug))
-    .map((profile) => profile.serverType))];
+    // Hetzner types only: "metal" is a substrate, and a metal plan's Hetzner machine is its overflow.
+    .flatMap((profile) => (profile.serverType === "metal" ? (profile.overflow ? [profile.overflow.serverType] : []) : [profile.serverType])))];
 }
 
 export function resolveMatrixMachineProfile(

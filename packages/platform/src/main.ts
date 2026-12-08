@@ -643,6 +643,7 @@ export function createApp(deps: {
     env: appEnv,
     resolveClerkUserId: resolveBillingClerkUserId,
     captureEvent: captureFunnelEvent,
+    flags: deps.flags,
     ...(deps.ownerPlanSync ? { planSync: deps.ownerPlanSync } : {}),
     redditConversions: createRedditConversionsClient({ env: appEnv }),
     resolveFreePlanEligibility: deps.freeTier?.provisioner?.isEligible,

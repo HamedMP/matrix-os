@@ -2,6 +2,7 @@ import {
   MATRIX_HOSTED_BILLING_PLANS,
   MATRIX_HOSTED_BILLING_REGIONS,
   MATRIX_HOSTED_MACHINE_PROFILES,
+  MATRIX_SOLD_PLAN_SLUGS,
   MATRIX_STUDIO_V2_MACHINE_PROFILES,
   resolveMatrixMachineProfile,
   type MatrixHostedBillingPlanSlug,
@@ -22,10 +23,14 @@ export interface PlanCardModel {
   badge: string | null;
 }
 
-/** Cards follow the catalog checkout sells (from `/billing/offers`); unknown means today's shapes, never more memory than delivered. */
+/**
+ * Cards follow the catalog checkout sells (from `/billing/offers`); unknown
+ * means today's shapes, never more memory than delivered. Only sold plans
+ * get a card (Starter, Builder); 64 GB is the contact card instead.
+ */
 export function planCardModels(regionSlug: MatrixHostedBillingRegionSlug, catalog: MachineCatalog = "current"): PlanCardModel[] {
   const profiles = catalog === "studio-v2" ? MATRIX_STUDIO_V2_MACHINE_PROFILES : MATRIX_HOSTED_MACHINE_PROFILES;
-  return MATRIX_HOSTED_BILLING_PLANS.flatMap((plan) => {
+  return MATRIX_HOSTED_BILLING_PLANS.filter((plan) => MATRIX_SOLD_PLAN_SLUGS.includes(plan.slug)).flatMap((plan) => {
     const machine = resolveMatrixMachineProfile(plan.slug, regionSlug, profiles);
     if (!machine) return [];
     const presentation = PLAN_PRESENTATIONS[plan.slug];

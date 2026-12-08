@@ -1,3 +1,4 @@
+import { LARGE_PLAN_SLUGS, largePlanSalesOpen } from './lifecycle/large-plans.js';
 import { matrixServerTypesForPlan } from '@matrix-os/contracts';
 import { rememberGoogleAttribution } from './billing/google-attribution-store.js';
 import { createStripeWebhookHandler } from './billing/webhook-handler.js';
@@ -179,6 +180,8 @@ export function createBillingRoutes(options: {
   ) => void;
   /** Writes an owner's plan to Clerk metadata after their entitlement write commits (ENG-520). */
   planSync?: Pick<OwnerPlanSync, 'schedule'>;
+  /** Server PostHog flags: `large-plan-sales` gates plans above Builder. */
+  flags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
 }): Hono {
   const app = new Hono();
   const env = options.env ?? process.env;
@@ -266,6 +269,10 @@ export function createBillingRoutes(options: {
     }
     const parsed = CheckoutRequestSchema.safeParse(body);
     if (!parsed.success) return c.json({ error: 'Invalid request' }, 400);
+    // 64 GB is contact-us / waitlist only while large-plan-sales is off (fail closed).
+    if (LARGE_PLAN_SLUGS.has(parsed.data.planSlug) && !await largePlanSalesOpen(options.flags, clerkUserId)) {
+      return c.json({ error: 'plan_unavailable' }, 409);
+    }
 
     const selectedPlan = DEFAULT_BILLING_PLAN_DEFINITIONS.find((plan) => plan.slug === parsed.data.planSlug);
     const serverType = selectedPlan

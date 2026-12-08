@@ -18,30 +18,41 @@ afterEach(cleanup);
 // was measured. Faults caught: an error card in place of Free, a fabricated
 // latency, or a stale RAM value.
 describe("PlanCards", () => {
-  it("renders Free, Starter, Builder and Max from the catalog checkout sells", () => {
+  it("renders Free, Starter and Builder from the catalog checkout sells, and no Max", () => {
     render(<PlanCards regionSlug="region_fsn1" selected="matrix_builder" onSelect={() => undefined} freeOffer={null} catalog="studio-v2" />);
     const cards = screen.getAllByRole("button");
-    expect(cards.map((card) => card.querySelector(".mx-plan-card__name")?.textContent)).toEqual(["Free", "Starter", "Builder", "Max"]);
+    expect(cards.map((card) => card.querySelector(".mx-plan-card__name")?.textContent)).toEqual(["Free", "Starter", "Builder"]);
     expect(cards[2]!.textContent).toContain("32 GB · always on · about 12 agents");
-    expect(cards[3]!.textContent).toContain("64 GB");
     expect(cards[0]!.textContent).toContain("Runs in Europe");
     expect(cards[2]!.getAttribute("aria-pressed")).toBe("true");
     expect(cards[2]!.textContent).toContain("Selected");
+    expect(screen.queryByText("Max")).toBeNull();
+  });
+
+  it("offers 64 GB as Contact us and the waitlist, never as a checkout", () => {
+    const onSelect = vi.fn();
+    const { rerender } = render(<PlanCards regionSlug="region_ash" selected={null} onSelect={onSelect} catalog="studio-v2" />);
+    const card = screen.getByRole("group", { name: "Need 64 GB?" });
+    const contact = screen.getByRole("link", { name: "Contact us" });
+    expect(contact.getAttribute("href")).toMatch(/^mailto:support@matrix-os\.com\?subject=64/);
+    expect(card.querySelector("button")).toBeNull();
+    rerender(<PlanCards regionSlug="region_ash" selected={null} onSelect={onSelect} catalog="studio-v2" largeWaitlist={() => <button type="button">Join the waitlist</button>} />);
+    expect(screen.getByRole("button", { name: "Join the waitlist" })).toBeTruthy();
+    expect(onSelect).not.toHaveBeenCalled();
   });
 
   it("never promises the Studio v2 memory unless the server sells that catalog", () => {
     render(<PlanCards regionSlug="region_fsn1" selected={null} onSelect={() => undefined} />);
     const text = screen.getAllByRole("button").map((card) => card.textContent ?? "").join(" | ");
     expect(text).not.toContain("32 GB");
-    expect(text).not.toContain("64 GB");
   });
 
   it("reports the chosen plan", () => {
     const onSelect = vi.fn();
     render(<PlanCards regionSlug="region_ash" selected={null} onSelect={onSelect} freeOffer="open" />);
-    fireEvent.click(screen.getByText("Max").closest("button")!);
+    fireEvent.click(screen.getByText("Builder").closest("button")!);
     fireEvent.click(screen.getByText("Free").closest("button")!);
-    expect(onSelect.mock.calls).toEqual([["matrix_max"], ["matrix_free"]]);
+    expect(onSelect.mock.calls).toEqual([["matrix_builder"], ["matrix_free"]]);
   });
 
   it("puts WS-16's waitlist card in the Free slot when free capacity is full or closed", () => {
@@ -61,7 +72,7 @@ describe("PlanCards", () => {
 
   it("renders nothing in the slot while full when no waitlist card is mounted yet", () => {
     render(<PlanCards regionSlug="region_fsn1" selected={null} onSelect={() => undefined} freeOffer="closed" />);
-    expect(screen.getAllByRole("button")).toHaveLength(3);
+    expect(screen.getAllByRole("button")).toHaveLength(2);
   });
 });
 

@@ -61,6 +61,8 @@ export const PLATFORM_FEATURE_FLAGS = {
   studioV2Lifecycle: 'studio-v2-lifecycle',
   /** Matrix Store rollout and kill switch: public catalog, machine routes, checks worker (spec 2786). */
   matrixStore: 'matrix-store',
+  /** Sells plans above Builder (64 GB). Off: 64 GB is contact-us / waitlist only (Hamed, 2026-12-08). */
+  largePlanSales: 'large-plan-sales',
 } as const;
 
 export type PlatformFeatureFlag = (typeof PLATFORM_FEATURE_FLAGS)[keyof typeof PLATFORM_FEATURE_FLAGS];

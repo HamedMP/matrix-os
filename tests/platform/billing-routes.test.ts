@@ -38,6 +38,15 @@ const env = {
   STRIPE_WEBHOOK_SECRET: 'whsec_test',
 };
 
+function largePlanFlags(enabled: boolean | undefined) {
+  return {
+    configured: true,
+    evaluate: async (flag: string) => (flag === 'large-plan-sales' ? enabled : true),
+    onFlagChange: () => () => undefined,
+    shutdown: async () => undefined,
+  } as never;
+}
+
 describe('platform billing routes', () => {
   let db: PlatformDB;
   let stripe: StripeBillingClient;
@@ -65,6 +74,8 @@ describe('platform billing routes', () => {
     captureEvent?: Parameters<typeof createBillingRoutes>[0]['captureEvent'],
     now: () => Date = () => new Date('2026-05-30T00:00:00.000Z'),
     redditConversions?: Parameters<typeof createBillingRoutes>[0]['redditConversions'],
+    // Checkout mechanics tests sell every plan; the large-plan gate has its own tests below.
+    flags: Parameters<typeof createBillingRoutes>[0]['flags'] = largePlanFlags(true),
   ) {
     const app = new Hono();
     app.route('/billing', createBillingRoutes({
@@ -75,9 +86,33 @@ describe('platform billing routes', () => {
       now,
       captureEvent,
       redditConversions,
+      flags,
     }));
     return app;
   }
+
+  it('refuses a 64 GB (Max) checkout while large-plan-sales is off, unknown or unconfigured', async () => {
+    // Hamed 2026-12-08: no Max plan; 64 GB is contact us / waitlist.
+    const checkout = (flags: Parameters<typeof createBillingRoutes>[0]['flags']) => createApp('user_123', env, undefined, undefined, undefined, flags)
+      .request('/billing/checkout', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ planSlug: 'matrix_max', interval: 'monthly', regionSlug: 'region_nbg1', runtimeSlot: 'studio' }),
+      });
+    const unconfigured = { configured: false, evaluate: async () => true, onFlagChange: () => () => undefined, shutdown: async () => undefined } as never;
+    for (const flags of [largePlanFlags(false), largePlanFlags(undefined), unconfigured]) {
+      const res = await checkout(flags);
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: 'plan_unavailable' });
+    }
+    expect(stripe.createCheckoutSession).not.toHaveBeenCalled();
+    const builder = await createApp('user_123', env, undefined, undefined, undefined, largePlanFlags(false)).request('/billing/checkout', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ planSlug: 'matrix_builder', interval: 'monthly', regionSlug: 'region_nbg1', runtimeSlot: 'studio' }),
+    });
+    expect(builder.status).toBe(200);
+  });
 
   it('creates monthly checkout sessions from server-owned plan and region selections', async () => {
     const app = createApp();
@@ -1755,7 +1790,7 @@ describe('platform billing routes', () => {
       planSlug: 'matrix_max',
       maxRuntimeSlots: 1,
       defaultServerType: 'cpx52',
-      allowedServerTypes: ['cpx22', 'cpx21', 'cpx42', 'cpx31', 'cpx52', 'cpx41', 'ccx33', 'ccx43'],
+      allowedServerTypes: ['cpx22', 'cpx21', 'cpx42', 'cpx31', 'cpx52', 'cpx41'],
     });
     await expect(getBillingSubscription(db, 'user_123', 'studio', '2026-05-30T00:00:00.000Z')).resolves.toMatchObject({
       stripeSubscriptionId: 'sub_123',
