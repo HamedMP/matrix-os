@@ -4,19 +4,30 @@
 // terminal not opening a tab, the checklist fact not recorded from the real event.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const local = vi.hoisted(() => ({ create: vi.fn(async () => "t9") }));
+const local = vi.hoisted(() => ({
+  create: vi.fn(async () => "t9" as string | null),
+  retry: vi.fn(),
+  notice: null as null | "create-failed",
+  createFailure: null as null | "timeout",
+  status: "ready" as "ready" | "unavailable",
+}));
 vi.mock("@desktop/renderer/src/lib/operator", () => ({ invoke: vi.fn(async () => ({ value: null })), onEvent: vi.fn(() => () => {}) }));
 vi.mock("@desktop/renderer/src/features/terminal/TerminalView", () => ({ default: ({ sessionName }: { sessionName: string }) => <div>{`terminal ${sessionName}`}</div> }));
 vi.mock("@desktop/renderer/src/features/terminal/terminal-runtime", () => ({ createPaneAttachManager: () => ({ dispose: vi.fn() }) }));
 vi.mock("@desktop/renderer/src/features/terminal-window/use-local-terminals", () => ({
   localSessionName: (id: string) => `local:${id}`,
   useLocalTerminals: () => ({
-    state: { status: "ready", terminals: [], facts: [{ id: "t9", title: "zsh", status: "idle", statusAt: null, turn: 0, seenTurn: null, finished: false }] },
+    state: local.status === "ready"
+      ? { status: "ready", terminals: [], facts: [{ id: "t9", title: "zsh", status: "idle", statusAt: null, turn: 0, seenTurn: null, finished: false }] }
+      : { status: "unavailable" },
     creating: false,
     create: local.create,
+    retry: local.retry,
+    notice: local.notice,
+    createFailure: local.createFailure,
   }),
 }));
 vi.mock("@desktop/renderer/src/features/terminal-window/use-ssh-machines", () => ({ useSshMachines: () => ({ state: { status: "ready", machines: [] } }) }));
@@ -24,7 +35,11 @@ vi.mock("@desktop/renderer/src/features/terminal-window/use-ssh-machines", () =>
 import { SignedOutStudio } from "@desktop/renderer/src/features/first-run/SignedOutStudio";
 import { useFirstRun } from "@desktop/renderer/src/features/first-run/first-run-store";
 
-beforeEach(() => { vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} }); });
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  Object.assign(local, { notice: null, createFailure: null, status: "ready" });
+  local.retry.mockClear();
+});
 afterEach(cleanup);
 
 describe("signed-out Studio", () => {
@@ -57,6 +72,40 @@ describe("signed-out Studio", () => {
     await act(async () => { fireEvent.click(screen.getAllByRole("button", { name: /New terminal/ })[0]!); });
     expect(local.create).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("tab", { name: /zsh/ })).toBeInTheDocument();
+  });
+
+  // P0 root cause (bugs/electron-signed-out-studio-visual.md): New terminal failed ("unknown channel") and
+  // Studio never showed the hook's notice, so the button looked dead. Failures must say so, with Retry.
+  it("a failed start says why and offers Try again, which starts again", async () => {
+    local.notice = "create-failed";
+    local.createFailure = "timeout";
+    render(<SignedOutStudio onSignIn={vi.fn()} onAddSsh={vi.fn()} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("this device's terminal service did not answer");
+    local.create.mockClear();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Try again" })); });
+    expect(local.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("an unreachable terminal service says so and Try again watches again", () => {
+    local.status = "unavailable";
+    render(<SignedOutStudio onSignIn={vi.fn()} onAddSsh={vi.fn()} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't reach this Mac's terminal service");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(local.retry).toHaveBeenCalledTimes(1);
+  });
+
+  // Rail items that need an account did nothing when clicked while signed out; they are not offered.
+  it("the signed-out rail offers only Studio", async () => {
+    const { registerRailItem, railItems } = await import("@matrix-os/ui/studio");
+    const { Bot } = await import("lucide-react");
+    railItems.clear();
+    const { registerStudioBuiltins } = await import("@matrix-os/ui/studio");
+    registerStudioBuiltins();
+    registerRailItem({ id: "agents", label: "Agents", icon: Bot });
+    render(<SignedOutStudio onSignIn={vi.fn()} onAddSsh={vi.fn()} />);
+    const rail = screen.getByRole("navigation", { name: "Studio" });
+    expect(within(rail).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Studio"]);
+    railItems.clear();
   });
 
   it("says Not signed in, offers sign-in, and opens a new terminal as a tab", async () => {
