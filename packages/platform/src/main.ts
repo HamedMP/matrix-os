@@ -798,7 +798,7 @@ export function createApp(deps: {
   if (deps.internalFundedAiOperatorRoutes) {
     app.route('/api/operator/ai/funded', deps.internalFundedAiOperatorRoutes);
   }
-  registerFreeTierOperatorRoutes(app, { db, platformSecret, config: deps.freeTier?.config });
+  registerFreeTierOperatorRoutes(app, { db, platformSecret, env: appEnv, config: deps.freeTier?.config, releaseHolds: deps.freeTier?.capacity?.releaseStaffInviteHolds });
   registerGrowthRoutes(app, { db, env: appEnv, resolveUserId: resolveJourneyUser, capture: capturePlatformEvent,
     flags: deps.growthFlags, legacyPromotion: deps.growthLegacyPromotion, fundedRepository: deps.fundedAiRepository });
 

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { insertUserMachine, upsertBillingEntitlement, type PlatformDB } from '../../packages/platform/src/db.js';
 import { buildFreeEntitlement } from '../../packages/platform/src/free-tier/free-entitlement.js';
 import { createMetalHostsRepository } from '../../packages/platform/src/substrates/metal-hosts-repository.js';
@@ -13,6 +13,10 @@ import {
   removeFreeTierInvite,
 } from '../../packages/platform/src/free-tier/invites.js';
 import { loadFreeTierConfig } from '../../packages/platform/src/free-tier/config.js';
+import { createFreeTierRuntime } from '../../packages/platform/src/free-tier/provision-free-runtime.js';
+import { inviteNext } from '../../packages/platform/src/growth/holds-repository.js';
+import { joinWaitlist } from '../../packages/platform/src/growth/waitlist-repository.js';
+import { ensureFreeRegion } from '../../packages/platform/src/growth/regions-repository.js';
 import { eraseOwnerPlatformData } from '../../packages/platform/src/account-deletion/cleanup-data.js';
 import { createApp as createPlatformApp } from '../../packages/platform/src/main.js';
 import { shutdownPlatformApp } from '../../packages/platform/src/shutdown-platform-app.js';
@@ -248,14 +252,32 @@ describe('free tier operator routes', () => {
   });
 
   it('is mounted on the platform app behind the platform operator credential', async () => {
+    const regionId = 'eu-limited';
+    const env = {
+      PLATFORM_SECRET: SECRET, NODE_ENV: 'test', MATRIX_FLAGS: 'studio_v2,studio_v2_growth', GROWTH_DEFAULT_REGION: regionId,
+    };
+    const freeTier = createFreeTierRuntime({ db, config, env, metal: undefined, log: () => undefined });
+    if (!freeTier?.capacity) throw new Error('Configured growth capacity was not registered');
+    const release = vi.spyOn(freeTier.capacity, 'releaseStaffInviteHolds');
+    await ensureFreeRegion(db, { id: regionId, label: 'Limited', cap: 2 });
     const platformApp = createPlatformApp({
-      db, orchestrator: {} as never, platformSecret: SECRET, env: {}, freeTier: { config },
+      db, orchestrator: {} as never, platformSecret: SECRET, env, freeTier,
     });
     try {
       const created = await platformApp.request('/internal/free-tier/invites', {
         method: 'POST', headers: auth, body: JSON.stringify({ clerkUserId: OWNER, invitedBy: 'ops' }),
       });
       expect(created.status).toBe(201);
+      const now = new Date();
+      await joinWaitlist(db, { regionId, clerkUserId: OWNER, emailHmac: 'a'.repeat(64), useCase: 'coding', now });
+      expect(await inviteNext(db, { regionId, count: 1, at: now, invitedBy: 'ops' })).toMatchObject({
+        kind: 'invited', holds: [{ clerkUserId: OWNER }],
+      });
+      const removed = await platformApp.request(`/internal/free-tier/invites/${OWNER}`, { method: 'DELETE', headers: auth });
+      expect(removed.status).toBe(204);
+      expect(release).toHaveBeenCalledOnce();
+      expect(await db.executor.selectFrom('growth_waitlist_entries').select('status')
+        .where('clerk_user_id', '=', OWNER).executeTakeFirstOrThrow()).toEqual({ status: 'expired' });
       const denied = await platformApp.request('/internal/free-tier/capacity', { headers: { authorization: 'Bearer nope' } });
       expect(denied.status).toBe(401);
     } finally { await shutdownPlatformApp(platformApp); }
