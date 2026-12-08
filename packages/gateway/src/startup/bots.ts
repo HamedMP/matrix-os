@@ -9,7 +9,8 @@ import { createRoutineDirectChatContexts } from "../bots/routine-direct-chat-con
 import {createBotRoutineApprovals} from "../bots/routine-approval.js";
 import {createBotRoutineExecution,type BotRoutineExecution} from "../bots/routine-execution.js";
 import {BotStateError} from "../bots/repositories/shared.js";
-import { createGooglePurgeDeliveryPoller } from '../google-data/purge-delivery/poller.js';
+import { createGooglePurgeDeliveryPoller, type GoogleLocalPurgeCommand } from '../google-data/purge-delivery/poller.js';
+import { completeGooglePurgeWithBrain } from '../brain/sources/provenance.js';
 import { createGooglePilotCopyLifecycle, type GooglePilotPurgeCommand, type GooglePilotPurgeReceipt } from './google-pilot-copy-lifecycle.js';
 import type { ExecutionAdmissionFence } from '../execution-admission-fence.js';
 import { createGooglePilotArtifactAdmission } from './google-pilot-artifact-admission.js';
@@ -154,11 +155,14 @@ export async function runConnectionReconciliationPass(
   }
 }
 
+type BrainPurgeHandler = (command: GoogleLocalPurgeCommand, signal: AbortSignal) => Promise<readonly string[]>;
+
 export interface BotServices extends RoutineOriginStartup {
   routineCli?: RoutineCliRuntime;
   routineDestination?: ReturnType<typeof createRoutineCliDestinationService>;
   routines?: BotRoutineExecution;
   purgeGoogleAccount?(command: GooglePilotPurgeCommand, signal?: AbortSignal): Promise<GooglePilotPurgeReceipt>;
+  onBrainPurgeHandler?(handler: BrainPurgeHandler): void;
   providerConnections?: BotProviderConnectionsService;
   chatgptPlanPeers?: ChatGptPlanPeers;
   cancelOpenAiInference?(): void;
@@ -458,8 +462,12 @@ export async function startBots(options: {
     ownerId: pilot.ownerId, storage: options.googleCopies!, repository: options.repository, registry, homePath: options.homePath,
     fence: options.executionAdmissionFence!, pendingCount: options.pendingExecutionCount! }) : undefined;
   startupDrain.push(async () => { await copyLifecycle?.close(); });
+  let purgeBrainCopies: BrainPurgeHandler | undefined;
   const purgeDelivery = copyLifecycle ? createGooglePurgeDeliveryPoller({ ownerId: options.runtimeOwnerId!,
-    transport: options.integrations!, purgeAccount: copyLifecycle.purgeAccount, lifetime: lifetime.signal }) : undefined;
+    transport: options.integrations!, lifetime: lifetime.signal,
+    purgeAccount: (command, signal) => completeGooglePurgeWithBrain(options.repository.kysely, command,
+      () => copyLifecycle.purgeAccount(command, signal), purgeBrainCopies, signal),
+  }) : undefined;
   startupDrain.push(async () => { await purgeDelivery?.close(); });
   let brokerTool: import('../bots/broker-actions.js').BotBrokerActions['callTool'] = async () => { throw new Error('Bot broker not registered'); };
   const jevTools = options.jev ? createBotJevTools({ agents: options.agents, recipes, workflow: options.jev,
@@ -601,7 +609,8 @@ export async function startBots(options: {
   routineOriginRuntime.routineOrigin?.start();
   return {
     ...routineOriginRuntime, routineCli, routineDestination,
-    ...(copyLifecycle ? { purgeGoogleAccount: copyLifecycle.purgeAccount } : {}),
+    ...(copyLifecycle ? { purgeGoogleAccount: copyLifecycle.purgeAccount,
+      onBrainPurgeHandler(handler: BrainPurgeHandler) { purgeBrainCopies = handler; } } : {}),
     recipes,
     routines,
     rabbitInstructions,

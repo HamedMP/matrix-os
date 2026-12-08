@@ -2,11 +2,14 @@ import { hostname } from "node:os";
 import { Hono } from "hono";
 import { PRODUCT_ANALYTICS_PORT, type StudioV2ModuleContext, type StudioV2ModuleHandle } from "../server/studio-v2-startup.js";
 import { safeBrainAnalytics } from "../brain/analytics.js";
-import { BRAIN_CAPTURE_PORT, BRAIN_DAILY_PORT, BRAIN_ENTITIES_PORT, BRAIN_SEARCH_PORT, DESKTOP_PLACE_NEW_PORT, FEATURE_GATE_PORT, type BrainDailyPort, type BrainEntitiesPort } from "../brain/ports.js";
+import { BRAIN_CAPTURE_PORT, BRAIN_DAILY_PORT, BRAIN_ENTITIES_PORT, BRAIN_FILE_MOVES_PORT, BRAIN_SEARCH_PORT, DESKTOP_PLACE_NEW_PORT, FEATURE_GATE_PORT, type BrainDailyPort, type BrainEntitiesPort } from "../brain/ports.js";
 import { BrainDateSchema } from "@matrix-os/contracts/brain";
 import { createKernelBrainAnswer } from "../brain/ask/kernel-answer.js";
 import type { Kysely } from "kysely";
 import type { BrainDatabase } from "../brain/database.js";
+import { withOwnerFileMutation } from "../owner-file-mutations.js";
+import { createBrainFileMoves, type BrainFileMovesPort } from "../brain/file-moves.js";
+import { BrainSourcePurgeService } from "../brain/sources/purge-service.js";
 import { BrainEventBus } from "../brain/events.js";
 import { createBrainFeatureGate, isBrainIngestKilled, type BrainFeatureGate } from "../brain/flags.js";
 import { bootstrapBrainDatabase } from "../brain/migrations.js";
@@ -59,6 +62,7 @@ export interface StartBrainOptions {
 export interface BrainHandle {
   /** BrainCapturePort for WS-13 (Telegram/WhatsApp) and Chat; null while Brain is unavailable. */
   capturePort: BrainCapturePort | null;
+  fileMovesPort: BrainFileMovesPort | null;
   /** BrainSearchPort for WS-5 Chat and kernel memory_search; null while the index is unavailable. */
   searchPort: BrainSearchPort | null;
   /** brain.daily / brain.entities for WS-6 routines; null while Brain is unavailable. */
@@ -80,6 +84,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
   const flags = options.flags ?? createBrainFeatureGate(env);
   const computerName = () => env.MATRIX_COMPUTER_NAME ?? env.MATRIX_HANDLE ?? hostname();
   let runtime: BrainRuntime | null = null;
+  let fileMovesPort: BrainFileMovesPort | null = null;
   let watcher: VaultWatcher | null = null;
   let sweepTimer: NodeJS.Timeout | null = null;
   try {
@@ -89,8 +94,15 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
     await bootstrapBrainDatabase(db);
     const events = new BrainEventBus({ db });
     const ownerId = options.ownerIds[0];
+    const moves = ownerId ? createBrainFileMoves(db, ownerId, options.homePath) : null;
+    if (moves && ownerId) {
+      fileMovesPort = moves;
+      await withOwnerFileMutation(options.homePath, () => moves.recover(ownerId));
+    }
     const vault = new VaultService({
       homePath: options.homePath,
+      prepareMove: moves && ownerId ? (move, heldLocks) => moves.prepare(ownerId, [move], heldLocks) : undefined,
+      recoverMovePaths: moves && ownerId ? paths => moves.recoverPaths(ownerId, paths) : undefined,
       onChange: (change) => {
         if (!ownerId) return;
         void events.append(ownerId, { type: "brain.note.changed", payload: change }).catch((error: unknown) => {
@@ -126,7 +138,11 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
         await watcher?.idle();
       });
     }
-    runtime = { vault, events, index: null, capture: { captures, daily: new BrainDailyService(vault, captures), vault }, settings, answer: options.answer ?? null,
+    const sources = ownerId && moves ? new BrainSourcePurgeService({
+      db, ownerId, vault,
+      recoverFileMoves: sourceId => withOwnerFileMutation(options.homePath, () => moves.recover(ownerId, sourceId)),
+    }) : null;
+    runtime = { vault, sources, events, index: null, capture: { captures, daily: new BrainDailyService(vault, captures), vault }, settings, answer: options.answer ?? null,
       onboarding: null, entities: ownerId ? new BrainEntityRepository(db, vault, (owner, change) => events.append(owner, { type: "brain.entity.changed", payload: change })) : null };
     const sessions = new BrainOnboardingService(db, options.answer ?? null, undefined, analytics);
     runtime.onboarding = {
@@ -146,7 +162,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
             return Promise.resolve();
           }
           const next = (indexing.get(path) ?? Promise.resolve())
-            .then(async () => { await indexFromDisk(options.homePath, index, path); })
+            .then(async () => { await indexFromDisk(options.homePath, index, path, () => !stopLearning()); })
             .catch((error: unknown) => console.warn("[brain] index update failed:", error instanceof Error ? error.name : typeof error));
           indexing.set(path, next);
           void next.finally(() => { if (indexing.get(path) === next) indexing.delete(path); });
@@ -179,7 +195,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
         // Save hooks honour the ingest kill switch too, and never start the watcher while it is on.
         vault.setHooks({
           afterWrite: async (path) => {
-            if (isBrainIngestKilled(env)) return;
+            if (stopLearning()) return;
             await indexPath(path);
             ensureWatcher();
           },
@@ -212,12 +228,14 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
     console.warn("[brain] startup failed; Brain routes answer unavailable:", error instanceof Error ? error.message : typeof error);
   }
   const started = runtime;
+  started?.sources?.start();
   options.app.route("/api/brain", createBrainRoutes({
     runtime: () => started, flags, ownerIds: options.ownerIds,
     computerName,
   }));
   return {
     runtime: started,
+    fileMovesPort,
     capturePort: started?.capture.captures ?? null,
     searchPort: started?.index ? createBrainSearchPort(started.index.search) : null,
     dailyPort: started ? { get: (ownerId, localDate) => started.capture.daily.get(ownerId, BrainDateSchema.parse(localDate)) } : null,
@@ -227,6 +245,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
       if (sweepTimer) clearInterval(sweepTimer);
       sweepTimer = null;
       started?.onboarding?.voice?.close();
+      await started?.sources?.close();
       started?.events.close();
       await watcher?.close();
     },
@@ -259,6 +278,11 @@ export async function startBrainStudio(ctx: StudioV2ModuleContext): Promise<Stud
     voicePorts: () => ctx.ports.get(VOICE_INTERVIEW_PORT),
   });
   try {
+    ctx.botServices?.onBrainPurgeHandler?.((command, signal) => {
+      if (!brain.runtime?.sources) return Promise.reject(new Error("Brain source purge is unavailable"));
+      return brain.runtime.sources.purgeDelivery(command, signal);
+    });
+    if (brain.fileMovesPort) ctx.ports.provide(BRAIN_FILE_MOVES_PORT, brain.fileMovesPort);
     if (brain.capturePort) ctx.ports.provide(BRAIN_CAPTURE_PORT, brain.capturePort);
     if (brain.searchPort) ctx.ports.provide(BRAIN_SEARCH_PORT, brain.searchPort);
     if (brain.dailyPort) ctx.ports.provide(BRAIN_DAILY_PORT, brain.dailyPort);

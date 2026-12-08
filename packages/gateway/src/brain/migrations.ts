@@ -1,4 +1,5 @@
 import { sql, type Kysely, type Transaction } from "kysely";
+import { migrateGoogleProvenance } from "../google-data/provenance/index.js";
 import type { BrainDatabase } from "./database.js";
 
 /** Fixed advisory key for Brain schema changes; distinct from every other owner-database bootstrap. */
@@ -182,6 +183,80 @@ export const BRAIN_MIGRATIONS: readonly BrainMigration[] = [
         name_key text NOT NULL CHECK (octet_length(name_key) <= 400),
         created_at timestamptz NOT NULL DEFAULT now(),
         PRIMARY KEY (app, name_key)
+      )`.execute(trx);
+    },
+  },
+  {
+    id: "0012_personal_source_forget",
+    async up(trx) {
+      await sql`ALTER TABLE brain_sources ADD COLUMN forget_previous_status text, ADD COLUMN forget_lease_until timestamptz`.execute(trx);
+      await sql`CREATE TABLE brain_source_artifacts (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        source_id uuid NOT NULL REFERENCES brain_sources(id) ON DELETE CASCADE,
+        kind text NOT NULL CHECK (kind IN ('app', 'note', 'reminder')),
+        ref text NOT NULL CHECK (length(ref) BETWEEN 1 AND 1024),
+        app text CHECK (app IN ('brain-people', 'brain-subscriptions')),
+        CHECK ((kind = 'app') = (app IS NOT NULL)),
+        UNIQUE NULLS NOT DISTINCT (source_id, kind, ref, app)
+      )`.execute(trx);
+    },
+  },
+  {
+    id: "0013_personal_source_google_provenance",
+    async up(trx) {
+      await migrateGoogleProvenance<BrainDatabase>(trx);
+      await sql`ALTER TABLE brain_sources ADD COLUMN forget_revoke boolean NOT NULL DEFAULT true`.execute(trx);
+      await sql`ALTER TABLE brain_entities ADD COLUMN google_source_id uuid REFERENCES brain_sources(id)`.execute(trx);
+      await sql`CREATE INDEX brain_entities_google_source ON brain_entities (google_source_id) WHERE google_source_id IS NOT NULL`.execute(trx);
+      await sql`ALTER TABLE brain_source_artifacts ADD COLUMN write_until timestamptz, ADD COLUMN name_key text`.execute(trx);
+    },
+  },
+  {
+    id: "0015_personal_source_consent_origin",
+    async up(trx) {
+      await sql`ALTER TABLE brain_sources ADD COLUMN google_origin_id text`.execute(trx);
+    },
+  },
+  {
+    id: "0016_personal_source_consent_id",
+    async up(trx) {
+      await sql`ALTER TABLE brain_sources ADD COLUMN google_consent_id uuid`.execute(trx);
+    },
+  },
+  {
+    id: "0017_personal_source_retired_kind",
+    async up(trx) {
+      await sql`ALTER TABLE brain_sources ADD COLUMN retired_kind text CHECK (retired_kind IN ('gmail', 'calendar'))`.execute(trx);
+    },
+  },
+  {
+    id: "0019_personal_source_retention",
+    async up(trx) {
+      await sql`CREATE INDEX IF NOT EXISTS google_copy_brain_expiry
+        ON google_copy_registry (owner_id, retention_deadline)
+        WHERE kind = 'derived' AND entity_ref LIKE 'brain-%' AND state <> 'deleted'`.execute(trx);
+    },
+  },
+  {
+    id: "0020_require_consent_for_unbound_source_jobs",
+    async up(trx) {
+      // Old checkpoints contain scopes and a cursor. Resuming them requires the original grant,
+      // which an account-only source cannot establish from the provider's current consent.
+      await sql`UPDATE brain_sources SET status = 'consent_required', revision = revision + 1
+        WHERE scope_kind = 'personal' AND kind IN ('gmail', 'calendar') AND status IN ('queued', 'running')
+          AND google_origin_id IS NULL`.execute(trx);
+    },
+  },
+  {
+    id: "0021_tracked_file_move_intents",
+    async up(trx) {
+      await sql`CREATE TABLE brain_file_move_intents (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(), owner_id text NOT NULL,
+        from_path text NOT NULL CHECK (octet_length(from_path) BETWEEN 1 AND 1024),
+        to_path text NOT NULL CHECK (octet_length(to_path) BETWEEN 1 AND 1024),
+        disk_identity text NOT NULL,
+        refs jsonb NOT NULL CHECK (jsonb_typeof(refs) = 'array' AND jsonb_array_length(refs) BETWEEN 1 AND 1024),
+        UNIQUE (owner_id, from_path), UNIQUE (owner_id, to_path)
       )`.execute(trx);
     },
   },

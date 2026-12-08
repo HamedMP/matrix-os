@@ -2,6 +2,11 @@ import * as workspaceSaves from "../../../packages/gateway/src/bots/tool-dispatc
 import * as googleRuntime from "../../../packages/gateway/src/startup/google-data.js";
 import { createOwnerChatHistoryRepository } from '../../../packages/gateway/src/startup/chat-history.js';
 import { createExecutionAdmissionFence } from '../../../packages/gateway/src/execution-admission-fence.js';
+import { googleContextOriginId } from "../../../packages/gateway/src/google-data/runtime/contexts.js";
+import { bootstrapBrainDatabase } from "../../../packages/gateway/src/brain/migrations.js";
+import type { BrainDatabase } from "../../../packages/gateway/src/brain/database.js";
+import type { GoogleLocalPurgeCommand } from "../../../packages/gateway/src/google-data/purge-delivery/poller.js";
+import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -224,6 +229,55 @@ describe("bot services at gateway start", () => {
     let closed=false;const closing=services!.close().then(()=>{closed=true;}); await new Promise(resolve=>setTimeout(resolve,10));expect(closed).toBe(false);
     release(Response.json({commands:[]}));await closing;expect(closed).toBe(true);
     expect(await repository.kysely.selectFrom('chat_runs').select('id').execute()).toEqual([]);
+  });
+
+  it("includes the settled Brain purge receipt in the exact-owner delivery acknowledgement", async () => {
+    const history = createOwnerChatHistoryRepository(repository.kysely, { pilot: { enabled: true, ownerId: OWNER } });
+    await history.bootstrap();
+    const googleAccountId = randomUUID();
+    const consentId = randomUUID();
+    const command = { commandId: randomUUID(), revision: 1, ownerId: OWNER, googleAccountId, consentId,
+      originId: googleContextOriginId(OWNER, googleAccountId, consentId) };
+    const lease = { ...command, leaseToken: randomUUID(), leaseUntil: new Date(Date.now() + 60_000).toISOString() };
+    const retainedAccount = randomUUID();
+    const blocked = { ...lease, commandId: randomUUID(), googleAccountId: retainedAccount,
+      originId: googleContextOriginId(OWNER, retainedAccount, consentId), leaseToken: randomUUID() };
+    const brainDb = db as unknown as Kysely<BrainDatabase>;
+    await bootstrapBrainDatabase(brainDb);
+    const source = await brainDb.insertInto("brain_sources").values({ scope_id: OWNER, scope_kind: "personal", kind: "gmail",
+      connection_id: retainedAccount })
+      .returning("id").executeTakeFirstOrThrow();
+    await brainDb.insertInto("brain_items").values({ scope_id: OWNER, source_id: source.id, external_id: "mail", kind: "email",
+      title: "Retained", body: "Retained", content_hash: "test", google_origin: true, occurred_at: new Date() }).execute();
+    const brainRequest = randomUUID();
+    const purgeBrainCopies = vi.fn(async (input: GoogleLocalPurgeCommand) => {
+      if (input.googleAccountId === retainedAccount) throw new Error("Brain cleanup pending");
+      return [brainRequest];
+    });
+    const acknowledgements: unknown[] = [];
+    let deliver!: () => void;
+    const registered = new Promise<void>(resolve => { deliver = resolve; });
+    const services = await startBots({ ...base(), repository: history.repository, runtimeOwnerId: OWNER, host: host().host as never,
+      googlePilot: { enabled: true, ownerId: OWNER }, googleCopies: history.googleCopies,
+      executionAdmissionFence: createExecutionAdmissionFence(), pendingExecutionCount: () => 0,
+      integrations: async (_owner, request) => {
+        if (request.path === "/gmail/processing/purge-commands") {
+          await registered;
+          return Response.json({ commands: [blocked, lease] });
+        }
+        if (request.path !== "/gmail/processing/purge-ack") throw new Error("Unexpected request");
+        acknowledgements.push(request.body);
+        return Response.json({ acknowledged: true });
+      } });
+    try {
+      services?.onBrainPurgeHandler?.(purgeBrainCopies);
+      deliver();
+      await vi.waitFor(() => expect(acknowledgements).toHaveLength(1), { timeout: 5000 });
+      expect(purgeBrainCopies).toHaveBeenCalledWith(command, expect.any(AbortSignal));
+      expect(purgeBrainCopies).toHaveBeenCalledTimes(2);
+      expect(acknowledgements[0]).toMatchObject({ commandId: command.commandId,
+        receipt: { complete: true, requestIds: expect.arrayContaining([brainRequest]) } });
+    } finally { deliver(); await services?.close(); }
   });
 
   it("refuses enabled pilot startup when required transport or bot state is unavailable", async () => {

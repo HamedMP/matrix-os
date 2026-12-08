@@ -17,6 +17,19 @@ describe("Brain vault routes", () => {
     return (await res.json()) as { etag: string; created: boolean };
   }
 
+  it("reports incomplete Forget to the owner while the source view is enabled", async () => {
+    await h.db.insertInto("brain_sources").values({
+      scope_kind: "personal", scope_id: OWNER, kind: "gmail", status: "forgetting", error_code: "move_pending",
+    }).execute();
+    const statusPath = "/sources/gmail/status";
+    const response = await h.request(statusPath);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ status: "forgetting", error: "move_pending" });
+    expect((await h.request(statusPath, { as: "another-owner" })).status).toBe(403);
+    h.flags.off.add("brain_personal_apps");
+    expect((await h.request(statusPath)).status).toBe(503);
+  });
+
   it("creates the vault lazily and saves a note to ~/brain as a Markdown file", async () => {
     const status = await (await h.request("/status")).json();
     expect(status).toMatchObject({ enabled: true, state: "ready", initialized: false, noteCount: 0, computerName: "Test Mac" });

@@ -20,6 +20,9 @@ export interface BrainSourcesTable {
   scope_id: string;
   kind: string;
   connection_id: Nullable<string>;
+  google_origin_id: Nullable<string>;
+  google_consent_id: Nullable<string>;
+  retired_kind: Nullable<string>;
   consent: Generated<unknown>;
   status: Generated<string>;
   cursor: Nullable<string>;
@@ -30,6 +33,9 @@ export interface BrainSourcesTable {
   error_code: Nullable<string>;
   owner_member_id: Nullable<string>;
   forget_after: Nullable<Date>;
+  forget_previous_status: Nullable<string>;
+  forget_lease_until: Nullable<Date>;
+  forget_revoke: Generated<boolean>;
   revision: Generated<number>;
   created_at: Generated<Date>;
 }
@@ -114,6 +120,7 @@ export interface BrainEntitiesTable {
   data: ColumnType<unknown, string, string>;
   evidence: ColumnType<unknown, string | undefined, string>;
   note_path: Nullable<string>;
+  google_source_id: Nullable<string>;
   owner_edited: Generated<boolean>;
   revision: Generated<number>;
   created_at: Generated<Date>;
@@ -127,7 +134,26 @@ export interface BrainAppLinksTable {
   created_at: Generated<Date>;
 }
 
+export interface BrainSourceArtifactsTable {
+  id: Generated<string>;
+  source_id: string;
+  kind: "app" | "note" | "reminder";
+  ref: string;
+  app: Nullable<"brain-people" | "brain-subscriptions">;
+  write_until: Nullable<Date>;
+  name_key: Nullable<string>;
+}
+
 export interface BrainDatabase {
+  brain_file_move_intents: {
+    id: Generated<string>;
+    owner_id: string;
+    from_path: string;
+    to_path: string;
+    disk_identity: string;
+    refs: ColumnType<BrainMoveRef[], string, never>;
+  };
+  brain_source_artifacts: BrainSourceArtifactsTable;
   brain_app_links: BrainAppLinksTable;
   brain_entities: BrainEntitiesTable;
   brain_suggestions: BrainSuggestionsTable;
@@ -139,4 +165,12 @@ export interface BrainDatabase {
   brain_items: BrainItemsTable;
   brain_links: BrainLinksTable;
   brain_events: BrainEventsTable;
+}
+
+export interface BrainMoveRef {
+  kind: "artifact" | "capture" | "entity";
+  id: string;
+  path: string;
+  source_id: string | null;
+  identity: string;
 }

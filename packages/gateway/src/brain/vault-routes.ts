@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
 import {
-  BrainEventsQuerySchema, BrainNotePathSchema, BrainRestoreNoteRequestSchema, BrainTreeQuerySchema,
+  BrainEventsQuerySchema, BrainSourceRefSchema, BrainNotePathSchema, BrainRestoreNoteRequestSchema, BrainTreeQuerySchema,
   BrainPauseRequestSchema, BrainWriteNoteRequestSchema, type BrainEvent, type BrainPrivacyFacts,
   BRAIN_ASK_MAX_SNIPPETS, BRAIN_ASK_SNIPPET_MAX_CHARS, type BrainIndexState, type BrainStatus,
 } from "@matrix-os/contracts/brain";
@@ -11,6 +11,7 @@ import {
 } from "../request-principal.js";
 import { OwnerFileLockBusyError, OwnerFileMutationBusyError } from "../owner-file-mutations.js";
 import { BrainError, brainErrorResponse } from "./errors.js";
+import type { BrainSourcePurgeService } from "./sources/purge-service.js";
 import type { BrainEventBus } from "./events.js";
 import type { BrainFeatureGate } from "./flags.js";
 import { BrainNoteConflict, type VaultService } from "./vault-service.js";
@@ -29,6 +30,7 @@ import type { HerVoiceBridge } from "./onboarding/her-voice.js";
 /** The started Brain services. Null when startup failed: every route then answers 503 `unavailable`. */
 export interface BrainRuntime {
   vault: VaultService;
+  sources: BrainSourcePurgeService | null;
   events: BrainEventBus;
   /** Null when the index could not start; vault routes still work and search answers 503. */
   index: (BrainIndexRuntime & { state(): BrainIndexState }) | null;
@@ -117,6 +119,13 @@ export function createBrainRoutes(options: BrainRouteOptions): Hono {
       vaultPath: "~/brain", noteCount, initialized, checkedAt: now().toISOString(),
     };
     return c.json(status);
+  });
+
+  app.get("/sources/:source/status", async (c) => {
+    if (!(await options.flags.isEnabled("brain_personal_apps"))) throw new BrainError("unavailable");
+    const service = runtime().sources;
+    if (!service) throw new BrainError("unavailable");
+    return c.json(await service.status(owner(c), BrainSourceRefSchema.parse(c.req.param("source"))));
   });
 
   app.get("/vault/tree", async (c) => {

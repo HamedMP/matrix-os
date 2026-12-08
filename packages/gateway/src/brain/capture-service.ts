@@ -7,6 +7,7 @@ import {
 import type { BrainDatabase } from "./database.js";
 import { detectCapture } from "./detect.js";
 import { BrainError } from "./errors.js";
+import { assertBrainMoveWritable } from "./file-moves.js";
 import { BrainRateLimiter } from "./rate-limit.js";
 import { BRAIN_TEMPLATES, BrainNoteConflict, type VaultService } from "./vault-service.js";
 import { addCaptureTask } from "./todo-target.js";
@@ -93,16 +94,21 @@ export class BrainCaptureService implements BrainCapturePort {
     // A Todo capture is logged in today's note too, so the capture still has one place in the vault.
     const targetPath = input.target.kind === "note" ? input.target.path : dailyPath(localDate);
     const todo = input.target.kind === "todo";
-    const inserted = await this.options.db.insertInto("brain_captures")
-      .values({ owner_id: ownerId, client_capture_id: input.clientCaptureId, channel: input.channel, text: input.text, target_path: targetPath, local_date: localDate })
-      .onConflict((oc) => oc.columns(["owner_id", "client_capture_id"]).doNothing())
-      .returningAll().executeTakeFirst();
-    const row = inserted ?? await this.options.db.selectFrom("brain_captures").selectAll()
-      .where("owner_id", "=", ownerId).where("client_capture_id", "=", input.clientCaptureId).executeTakeFirstOrThrow();
-    if (inserted && !this.limiter.take(ownerId)) {
-      await this.options.db.deleteFrom("brain_captures").where("id", "=", inserted.id).execute();
-      throw new BrainError("capacity");
-    }
+    // Existing captures keep their recorded target after a move. Admit only new rows against
+    // the requested path, in the same transaction that reserves the capture.
+    const { row, inserted } = await this.options.vault.withOwnerMutation(() => this.options.db.transaction().execute(async (trx) => {
+      const existing = () => trx.selectFrom("brain_captures").selectAll()
+        .where("owner_id", "=", ownerId).where("client_capture_id", "=", input.clientCaptureId);
+      const known = await existing().executeTakeFirst();
+      if (known) return { row: known, inserted: false };
+      await assertBrainMoveWritable(trx, ownerId, targetPath);
+      const added = await trx.insertInto("brain_captures")
+        .values({ owner_id: ownerId, client_capture_id: input.clientCaptureId, channel: input.channel, text: input.text, target_path: targetPath, local_date: localDate })
+        .onConflict((oc) => oc.columns(["owner_id", "client_capture_id"]).doNothing())
+        .returningAll().executeTakeFirst();
+      if (added && !this.limiter.take(ownerId)) throw new BrainError("capacity");
+      return { row: added ?? await existing().executeTakeFirstOrThrow(), inserted: Boolean(added) };
+    }));
     // A replay of a capture that never finished appending finishes it; the markers keep it single.
     if (row.status === "pending" && todo) {
       try {
@@ -110,7 +116,7 @@ export class BrainCaptureService implements BrainCapturePort {
         await addCaptureTask(this.options.db, { captureId: row.id, text: row.text, due, dailyPath: row.target_path });
       } catch (error: unknown) {
         // No Todo table yet: refuse the whole capture rather than log a task that does not exist.
-        if (inserted) await this.options.db.deleteFrom("brain_captures").where("id", "=", inserted.id).where("status", "=", "pending").execute();
+        if (inserted) await this.options.db.deleteFrom("brain_captures").where("id", "=", row.id).where("status", "=", "pending").execute();
         throw error;
       }
     }
@@ -119,8 +125,8 @@ export class BrainCaptureService implements BrainCapturePort {
         // Re-read under the queue: an undo that ran first must not be followed by a re-append.
         const fresh = await this.options.db.selectFrom("brain_captures").select("status").where("id", "=", row.id).executeTakeFirst();
         if (fresh?.status !== "pending") return;
-        await this.mutateNote(row.target_path, (content) => appendCapture(content, row.id, localTime, todo ? `☐ ${row.text}` : row.text),
-          row.target_path === dailyPath(localDateOf(row.local_date)) ? localDateOf(row.local_date) : null);
+        await this.mutateNote(row.id, (content) => appendCapture(content, row.id, localTime, todo ? `☐ ${row.text}` : row.text),
+          localDateOf(row.local_date));
         await this.options.db.updateTable("brain_captures").set({ status: "saved" }).where("id", "=", row.id).where("status", "=", "pending").execute();
       });
     }
@@ -143,7 +149,7 @@ export class BrainCaptureService implements BrainCapturePort {
     if (row.status === "undone") return toCapture(row, true);
     if (this.now().getTime() - new Date(row.created_at).getTime() > BRAIN_UNDO_WINDOW_MS + UNDO_GRACE_MS) throw new BrainError("conflict");
     let modified = true;
-    await this.mutateNote(row.target_path, (content) => {
+    await this.mutateNote(row.id, (content) => {
       if (!content.includes(marker(row.id))) return content;
       const result = removeCapture(content, row.id);
       modified = result.removed;
@@ -175,14 +181,25 @@ export class BrainCaptureService implements BrainCapturePort {
    * Read-modify-write with the note's etag, retried on a concurrent edit; text is never lost. A
    * missing daily note is seeded from Templates/Daily.md; any other missing note starts empty.
    */
-  private async mutateNote(path: string, change: (content: string) => string, dailyDate: string | null): Promise<void> {
+  private async mutateNote(captureId: string, change: (content: string) => string, captureDate: string | null): Promise<void> {
+    const target = () => this.options.db.selectFrom("brain_captures").select(["target_path", "owner_id"])
+      .where("id", "=", captureId).executeTakeFirstOrThrow();
     for (let attempt = 0; attempt < APPEND_ATTEMPTS; attempt++) {
-      const base = await this.readOrSeed(path, dailyDate);
+      const { target_path: path, owner_id: ownerId } = await target();
+      const stillAtPath = async () => {
+        if ((await target()).target_path !== path) return false;
+        await assertBrainMoveWritable(this.options.db, ownerId, path);
+        return true;
+      };
+      const base = await this.readOrSeed(path, captureDate && path === dailyPath(captureDate) ? captureDate : null);
       const next = change(base.content);
-      if (next === base.content) return;
+      if (next === base.content) {
+        if (await stillAtPath()) return;
+        continue;
+      }
       if (Buffer.byteLength(next) > BRAIN_NOTE_MAX_BYTES) throw new BrainError("too_large");
       try {
-        await this.options.vault.write({ path, content: next, baseEtag: base.etag });
+        await this.options.vault.write({ path, content: next, baseEtag: base.etag }, stillAtPath);
         return;
       } catch (error: unknown) {
         if (!(error instanceof BrainNoteConflict)) throw error;
