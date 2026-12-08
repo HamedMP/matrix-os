@@ -1,0 +1,99 @@
+// @vitest-environment jsdom
+import React from "react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { TerminalSearchResult } from "@matrix-os/contracts/terminal-search";
+import { terminalSearchHeader } from "@matrix-os/contracts/terminal-search";
+import { fanoutSearch, QuickTerminalSearch, type SearchComputer } from "../../packages/ui/src/terminal-search";
+
+afterEach(() => { cleanup(); vi.useRealTimers(); });
+
+function hit(name: string, n: number, line: string) {
+  return {
+    entry: {
+      ref: { workspaceId: `tws_${"0".repeat(32)}`, tabId: `tt_${String(n).padStart(32, "0")}` },
+      name, space: "main", number: n, localAddress: `main/${n}`, status: "blocked" as const,
+      statusAt: "2026-12-08T01:56:00.000Z", cwd: "", updatedAt: "2026-12-08T01:56:00.000Z",
+    },
+    lineNumber: 4, line, before: [], after: [],
+  };
+}
+const result = (hits: ReturnType<typeof hit>[]): TerminalSearchResult => ({ hits, nextCursor: null, searchedTerminals: 2, partial: false, observedAt: "2026-12-08T02:00:00.000Z" });
+const computer = (slug: string, label: string, search: SearchComputer["search"]): SearchComputer => ({ slug, label, search });
+
+describe("search header", () => {
+  it('reads "<N> matches · <M> computers", adds "Searched 3 of 4 computers" only when one was skipped', () => {
+    expect(terminalSearchHeader({ matches: 4, searched: 3, total: 3 })).toBe("4 matches · 3 computers");
+    expect(terminalSearchHeader({ matches: 4, searched: 3, total: 4 })).toBe("4 matches · 3 computers · Searched 3 of 4 computers");
+  });
+
+  it('"No matches" only when ≥1 computer searched, else "No computers reachable · Retry"', () => {
+    expect(terminalSearchHeader({ matches: 0, searched: 2, total: 2 })).toBe("No matches");
+    expect(terminalSearchHeader({ matches: 0, searched: 0, total: 2 })).toBe("No computers reachable · Retry");
+  });
+});
+
+describe("fan-out search", () => {
+  it("per-computer 2s timeout yields partial results; a failed computer never blanks the others", async () => {
+    const computers = [
+      computer("main", "Main computer", async () => result([hit("deploy", 1, "deploy ok")])),
+      computer("slow", "build-server", () => new Promise(() => undefined)),
+      computer("down", "office-box", async () => { throw new Error("offline"); }),
+    ];
+    const started = Date.now();
+    const out = await fanoutSearch(computers, "deploy", new AbortController().signal, 200);
+    expect(Date.now() - started).toBeLessThan(1_500);
+    expect(out.groups.map((group) => group.computer.slug)).toEqual(["main"]);
+    expect(out.unreachable.sort()).toEqual(["down", "slow"]);
+    expect(out.header).toBe("1 match · 1 computer · Searched 1 of 3 computers");
+  });
+
+  it("newer query aborts the older", async () => {
+    const signals: AbortSignal[] = [];
+    const computers = [computer("main", "Main computer", (_q, signal) => { signals.push(signal); return new Promise(() => undefined); })];
+    const first = new AbortController();
+    void fanoutSearch(computers, "a", first.signal, 5_000);
+    first.abort();
+    expect(signals[0]!.aborted).toBe(true);
+  });
+});
+
+describe("QuickTerminalSearch", () => {
+  it("groups results by computer, and Enter attaches while ⌘Enter opens a split", async () => {
+    vi.useFakeTimers();
+    const onOpen = vi.fn();
+    const computers = [
+      computer("main", "Main computer", async () => result([hit("fix tests", 3, "FAIL src/a.test.ts")])),
+      computer("mac", "This Mac", async () => result([hit("dev server", 1, "FAIL nothing")])),
+    ];
+    render(<QuickTerminalSearch computers={computers} onOpen={onOpen} onClose={() => undefined} now={Date.parse("2026-12-08T02:00:00.000Z")} />);
+    fireEvent.change(screen.getByLabelText("Find terminal", { selector: "input" }), { target: { value: "FAIL" } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    expect(screen.getByText("2 matches · 2 computers")).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Main computer" })).toBeTruthy();
+    expect(screen.getByText("main:main/3")).toBeTruthy();
+    const input = screen.getByLabelText("Find terminal", { selector: "input" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onOpen).toHaveBeenLastCalledWith(expect.objectContaining({ address: "main:main/3", split: false }));
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter", metaKey: true });
+    expect(onOpen).toHaveBeenLastCalledWith(expect.objectContaining({ address: "mac:main/1", split: true }));
+  });
+
+  it("no skeleton before 150ms, and an unreachable world offers Retry instead of 'No matches'", async () => {
+    vi.useFakeTimers();
+    const onRetry = vi.fn();
+    const computers = [computer("main", "Main computer", () => new Promise((_, reject) => setTimeout(() => reject(new Error("down")), 400)))];
+    const { container } = render(<QuickTerminalSearch computers={computers} onOpen={() => undefined} onClose={() => undefined} onRetry={onRetry} />);
+    fireEvent.change(screen.getByLabelText("Find terminal", { selector: "input" }), { target: { value: "x" } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(120 + 100); });
+    expect(container.querySelector("[aria-busy='true']")).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(container.querySelector("[aria-busy='true']")).not.toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(container.textContent).toContain("No computers reachable");
+    expect(container.textContent).not.toContain("No matches");
+    fireEvent.click(screen.getByText("Retry"));
+    expect(onRetry).toHaveBeenCalled();
+  });
+});
