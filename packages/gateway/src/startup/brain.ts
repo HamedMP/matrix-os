@@ -1,7 +1,7 @@
 import { hostname } from "node:os";
 import type { Hono } from "hono";
 import type { StudioV2ModuleContext, StudioV2ModuleHandle } from "../server/studio-v2-startup.js";
-import { BRAIN_CAPTURE_PORT, BRAIN_SEARCH_PORT } from "../brain/ports.js";
+import { BRAIN_CAPTURE_PORT, BRAIN_SEARCH_PORT, DESKTOP_PLACE_NEW_PORT } from "../brain/ports.js";
 import { createKernelBrainAnswer } from "../brain/ask/kernel-answer.js";
 import type { Kysely } from "kysely";
 import type { BrainDatabase } from "../brain/database.js";
@@ -40,8 +40,8 @@ export interface StartBrainOptions {
   answer?: BrainAnswerPort | null;
   /** Tests and perf lanes may start without the vault watcher (default on). */
   watchVault?: boolean;
-  /** WS-9 desktop.icons.placeNew; null leaves accepted apps in the launcher only. */
-  appPlacer?: BrainAppPlacer | null;
+  /** WS-9 desktop.icons.placeNew, read when an app is accepted; null leaves it in the launcher only. */
+  appPlacer?: () => BrainAppPlacer | null;
 }
 
 export interface BrainHandle {
@@ -105,7 +105,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
       });
     }
     runtime = { vault, events, index: null, capture: { captures, daily: new BrainDailyService(vault, captures), vault }, settings, answer: options.answer ?? null,
-      onboarding: { sessions: new BrainOnboardingService(db, options.answer ?? null), suggestions: new BrainSuggestionService(db, options.appPlacer ?? null) } };
+      onboarding: { sessions: new BrainOnboardingService(db, options.answer ?? null), suggestions: new BrainSuggestionService(db, options.appPlacer ?? (() => null)) } };
     if (ownerId) {
       try {
         const index = new VaultIndex(db, ownerId);
@@ -186,6 +186,7 @@ export async function startBrainStudio(ctx: StudioV2ModuleContext): Promise<Stud
   const brain = await startBrain({
     app: ctx.app, homePath: ctx.homePath, db: ctx.kysely, ownerIds: ctx.ownerIds, env: ctx.env,
     answer: createKernelBrainAnswer({ homePath: ctx.homePath, fundedProvider: ctx.fundedCredentialProvider, env: ctx.env as NodeJS.ProcessEnv }),
+    appPlacer: () => ctx.ports.get(DESKTOP_PLACE_NEW_PORT),
   });
   if (brain.capturePort) ctx.ports.provide(BRAIN_CAPTURE_PORT, brain.capturePort);
   if (brain.searchPort) ctx.ports.provide(BRAIN_SEARCH_PORT, brain.searchPort);

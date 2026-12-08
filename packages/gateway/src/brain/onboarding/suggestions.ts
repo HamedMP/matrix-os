@@ -12,8 +12,8 @@ const APP_TITLES: Readonly<Record<App, string>> = {
 /** Server-side grace on top of the 5 s Undo the UI shows. */
 const UNDO_GRACE_MS = 3_000;
 
-// swarm-stub: desktop.icons.placeNew from WS-9 (createNewAppPlacer in apps-created/placement.ts, cf555f3034).
-// Same signature; the integrator passes WS-9's placer into startBrain once registerWs9Routes exposes it.
+// desktop.icons.placeNew from WS-9 (createNewAppPlacer, cf555f3034), read through the Studio v2 port
+// `desktop.icons.placeNew` (D20). Defined here with the same id and shape until WS-9 exports its token.
 export type BrainAppPlacementResult = "added" | "already-present" | "desktop-full" | "not-found" | "failed";
 export interface BrainAppPlacer {
   placeNew(slug: string): Promise<BrainAppPlacementResult>;
@@ -50,7 +50,8 @@ function toSuggestion(row: { id: string; payload: unknown; status: string; revis
 }
 
 export class BrainSuggestionService {
-  constructor(private readonly db: Kysely<BrainDatabase>, private readonly placer: BrainAppPlacer | null = null, private readonly now: () => Date = () => new Date()) {}
+  /** `placer` is read at decision time (WS-9 provides it as a Studio v2 port); null leaves apps in the launcher. */
+  constructor(private readonly db: Kysely<BrainDatabase>, private readonly placer: () => BrainAppPlacer | null = () => null, private readonly now: () => Date = () => new Date()) {}
 
   /** Creates the session's suggestions once (ON CONFLICT DO NOTHING), then lists them with exact counts. */
   async ensure(ownerId: string, sessionId: string, noted: readonly BrainNotedChip[]): Promise<BrainSuggestionsResponse> {
@@ -87,8 +88,9 @@ export class BrainSuggestionService {
     const suggestion = toSuggestion(row);
     // Placement runs after the decision committed; it is idempotent (WS-9), and a failure leaves the
     // decision standing: the app opens from the launcher either way.
-    if (suggestion.status === "accepted" && this.placer) {
-      const placed = await this.placer.placeNew(suggestion.app).catch((error: unknown) => {
+    const placer = suggestion.status === "accepted" ? this.placer() : null;
+    if (placer) {
+      const placed = await placer.placeNew(suggestion.app).catch((error: unknown) => {
         console.warn("[brain] app placement failed:", error instanceof Error ? error.name : typeof error);
         return "failed" as const;
       });
