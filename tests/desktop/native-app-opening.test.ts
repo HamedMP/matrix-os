@@ -69,7 +69,9 @@ it("opens a normal installed-app tab only in the matching signed-in scope and re
   receive({ ...event, runtimeSlot: "other" }); receive({ ...event, authGeneration: 6 });
   useConnection.setState({ status: "signed-out" }); receive(event);
   expect(openTab).toHaveBeenCalledTimes(1);
-  dispose(); expect(cleanup).toHaveBeenCalledTimes(3);
+  // app:open, app:open-settings (D29), app:open-chat and app:open-chat-cancel each remove their listener.
+  expect(native.onEvent.mock.calls.map(([name]) => name)).toContain("app:open-settings");
+  dispose(); expect(cleanup).toHaveBeenCalledTimes(4);
 });
 
 it.each([

@@ -552,6 +552,10 @@ if (!gotLock) {
           if (!mainWindow || mainWindow.isDestroyed()) throw new Error("App launch is unavailable");
           sendEvent("app:open", { ...app, ...authority });
         },
+        openSettings: async (link, isCurrent) => {
+          const authority = await mainWindowActions.ensure("Settings navigation is unavailable", isCurrent);
+          sendEvent("app:open-settings", { ...link, ...authority });
+        },
         openChat: async (request, signal, isCurrent) => {
           const authority = await mainWindowActions.ensure("Chat navigation is unavailable", isCurrent);
           if (!mainWindow || mainWindow.isDestroyed() || !nativeAppChatNavigation) {

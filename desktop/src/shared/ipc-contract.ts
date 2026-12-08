@@ -18,6 +18,7 @@ import { LOCAL_CHAT_IMPORT_INVOKE, LOCAL_CHAT_IMPORT_EVENTS } from "./local-chat
 import { CHAT_ELECTRON_PREVIEW_INVOKE } from "./chat-electron-preview-ipc";
 import { MAC_TERMINAL_PROBE_INVOKE } from "./mac-terminal-probe-ipc";
 import { NativeAppOpenEventSchema } from "./native-app-open";
+import { SettingsConnectServiceSchema } from "@matrix-os/contracts";
 import { SHARED_APP_DEEP_LINK_EVENTS, SHARED_APP_DEEP_LINK_INVOKE } from "./shared-app-deep-link-ipc";
 import { NativeAppChatCancellationSchema, NativeAppChatCompletionSchema, NativeAppOpenChatEventSchema } from "./native-app-chat";
 import {
@@ -593,6 +594,13 @@ export const EVENT_CHANNELS = {
   ...INSTALLED_APPS_EVENTS,
   "app:generate": AppGenerateEventSchema,
   "app:open": NativeAppOpenEventSchema,
+  // D29: an app opened Settings › Connect Apps with one service preselected.
+  "app:open-settings": z.object({
+    section: z.literal("integrations"),
+    connect: SettingsConnectServiceSchema,
+    runtimeSlot: z.string().min(1).max(64),
+    authGeneration: z.number().int().min(0),
+  }).strict(),
   "app:open-chat": NativeAppOpenChatEventSchema,
   "app:open-chat-cancel": NativeAppChatCancellationSchema,
   "analytics:capture": DesktopAnalyticsDetailSchema,
