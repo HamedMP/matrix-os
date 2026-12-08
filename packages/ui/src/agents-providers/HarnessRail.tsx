@@ -2,6 +2,8 @@ import { useLocalObservationExpiry } from "../local-observation-expiry.js";
 import { capabilityRowStatus, resolvedWorkflowRowStatus } from "./workflow-row-status.js";
 import { AgentRow } from "./AgentRow.js";
 import { StudioRoutesTable, type HarnessRow } from "./StudioRoutesTable.js";
+import { studioCatalogStatus, studioRoutePresentation } from "./studio-route-presentation.js";
+import { gatewayCreditStaleAfter } from "./utils.js";
 import { resolveHarnessConnection } from "./harness-connection.js";
 import {nativeClaudeConnection, nativeClaudeAuthenticationExpiry} from "./legacy-claude-connection.js";
 import type {NativeObservationTime} from "./use-native-observation-clock.js";
@@ -52,19 +54,20 @@ export function HarnessRail({
   onEnable: (harness: ProviderHarnessInstance) => void;
   renderDetails: (harness: ProviderHarnessInstance) => ReactNode;
 }) {
-  useLocalObservationExpiry([...sources.map(item => item.localObservation?.staleAfter), ...harnesses.map(item => item.localObservation?.staleAfter), ...accounts.map(nativeClaudeAuthenticationExpiry)]);
+  const now = useLocalObservationExpiry([
+    ...sources.map(item => item.localObservation?.staleAfter), ...harnesses.map(item => item.localObservation?.staleAfter),
+    ...accounts.map(nativeClaudeAuthenticationExpiry),
+    ...(studioModelProviders ? sources.flatMap(source => [source.readiness.staleAfter, gatewayCreditStaleAfter(source)]) : []),
+  ]);
   const rows: HarnessRow[] = harnesses.map(harness => {
     const source = resolveHarnessConnection(harness, accounts, sources).source;
     const native = nativeClaudeConnection(harness, accounts, sources, nativeObservationTime?.now, nativeObservationTime?.observedAt);
-    const provider = studioModelProviders?.find(item => item.id === harness.route.providerId);
+    const connection = resolvedWorkflowRowStatus(harness, source, statusOverride?.[harness.id]);
     return {
       id: harness.id, harness: harness.harness,
       name: harness.harness === "claude" && harness.displayName === "Claude" ? "Claude Code" : harness.displayName,
-      status: studioModelProviders && harness.routeAvailability === "catalog_unavailable" ? "Route unavailable"
-        : native && (!studioModelProviders || native.source.id === source?.id) ? "Connected"
-        : resolvedWorkflowRowStatus(harness, source, statusOverride?.[harness.id]),
-      paidThrough: source?.displayName,
-      model: provider?.models.find(item => item.id === harness.route.modelId)?.displayName ?? harness.route.modelId,
+      status: native ? "Connected" : connection,
+      ...(studioModelProviders ? studioRoutePresentation(harness, sources, studioModelProviders, connection, now ?? Date.now()) : {}),
       accent: harness.accentColor ?? "none",
       expanded: harness.id === selectedId,
       onToggle: () => onSelect(harness.id),
@@ -78,7 +81,7 @@ export function HarnessRail({
   for (const { item, id, details } of observed) {
     rows.push({
       id, harness: item.harness, name: item.displayName,
-      status: capabilityRowStatus(item.installState, statusOverride?.[id]),
+      status: studioModelProviders && "runnable" in item ? studioCatalogStatus(item, statusOverride?.[id]) : capabilityRowStatus(item.installState, statusOverride?.[id]),
       expanded: id === selectedId, onToggle: () => onSelect(id), children: details,
     });
   }

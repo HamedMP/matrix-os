@@ -18,6 +18,10 @@ import type { ProviderSettingsMutationIntent } from "./types.js";
 import { gatewayChatAvailableMicrousd, gatewayCreditLines, gatewayCreditStaleAfter, gatewayPolicyAllowsModel, localDateTimeWithZone, money, shortDate, titleCase } from "./utils.js";
 
 const CREDIT_CHECKOUT_FAILED_MESSAGE = "Checkout could not be opened. Try again.";
+function GatewayDetails({ controls, children }: { controls?: ReactNode; children: ReactNode }) {
+  if (!controls) return <>{children}</>;
+  return <details className="matrix-ap-route-accounts"><summary>Accounts and credit</summary>{controls}{children}</details>;
+}
 const upstreamOptions = [
   ["cloudflare", "Cloudflare"],
   ["aws_bedrock", "AWS Bedrock"],
@@ -106,7 +110,9 @@ export function GatewayPanel({
   onChooseAgent,
   onUsageHistory,
   subscriptions,
+  studioControls,
 }: {
+  studioControls?: ReactNode;
   source: ProviderAccessSource | null;
   policy: ProviderGatewayPolicy | null;
   provider: ProviderModelProvider | null;
@@ -251,7 +257,7 @@ export function GatewayPanel({
       role="region"
       aria-label="Matrix AI"
     >
-      <div className="matrix-ap-panel-head">
+      {!studioControls && <div className="matrix-ap-panel-head">
         <div>
           <h2 id="matrix-ap-gateway-title">
             Matrix AI{" "}
@@ -270,7 +276,7 @@ export function GatewayPanel({
           <i aria-hidden="true" />
           {status}
         </span>
-      </div>
+      </div>}
 
       {creditReserved ? <p className="matrix-ap-help">Your credit is reserved while usage is confirmed.</p> : null}
       {budgetExceeded ? <p className="matrix-ap-help">This computer has reached its Matrix AI monthly budget. Contact your workspace administrator or support.</p> : null}
@@ -317,6 +323,7 @@ export function GatewayPanel({
         </div>
       </div>
 
+      <GatewayDetails controls={studioControls}>
       {(source?.usage.kind === "managed_credit" && source.usage.previewQuota) || speechPreviewQuota ? (
         <div className="matrix-ap-preview-allowances" role="group" aria-label="Preview allowances">
           {source?.usage.kind === "managed_credit" && source.usage.previewQuota ? (
@@ -530,6 +537,7 @@ export function GatewayPanel({
         ) : null}
       </div>
 
+      </GatewayDetails>
       {creditDialogOpen ? (
         <div className="matrix-ap-dialog-backdrop" role="presentation">
           <section
