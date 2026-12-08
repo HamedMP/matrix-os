@@ -137,7 +137,7 @@ export function SkillsStep({ payload, update }: StepProps) {
 }
 
 export const HATCH_AUTONOMY_STEPS = [
-  { value: "ask_all", label: "Ask me first" }, { value: "ask_risky", label: "Ask before risky steps" },
+  { value: "ask_all", label: "Ask before everything" }, { value: "ask_risky", label: "Ask before risky" },
   { value: "act_report", label: "Act and report" }, { value: "full", label: "Full autonomy" },
 ] as const;
 
