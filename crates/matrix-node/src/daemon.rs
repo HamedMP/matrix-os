@@ -125,6 +125,11 @@ pub trait Pacer {
     fn sleep(&mut self, duration: Duration) -> bool;
     /// Uniform in `[0, 1)`.
     fn jitter(&mut self) -> f64;
+    /// True when the node must stop now, without waiting for a sleep:
+    /// checked before anything is sent.
+    fn should_stop(&self) -> bool {
+        false
+    }
 }
 
 static SHUTDOWN: AtomicBool = AtomicBool::new(false);
@@ -195,6 +200,10 @@ impl Pacer for SystemPacer {
     fn jitter(&mut self) -> f64 {
         heartbeat::random_jitter()
     }
+
+    fn should_stop(&self) -> bool {
+        SHUTDOWN.load(Ordering::SeqCst) || self.orphaned()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -250,6 +259,14 @@ impl Daemon<'_, '_> {
         );
 
         loop {
+            // Before sampling or sending anything: a node whose supervisor
+            // died while it was starting must not report even once.
+            if pacer.should_stop() {
+                state.phase = Phase::Stopped;
+                state.write(self.paths)?;
+                self.logger.info("node_stopped", &[]);
+                return Ok(Exit::Stopped);
+            }
             let now = pacer.now_ms();
             if latest.is_none() || now >= next_sample || now >= next_send {
                 match self.monitor.tick(now, pacer.wall()) {
@@ -402,6 +419,14 @@ pub const REVOKED_MESSAGE: &str = "This machine was removed from your Matrix, so
 /// running, then runs the loop until a signal or a revocation.
 pub fn run_command(ctx: &crate::cli::Context<'_, '_>) -> Result<()> {
     let env = ctx.env;
+    // The lock comes first, before the pairing and the key are read. A
+    // disconnect takes the same lock before it deletes them, so it can
+    // never remove credentials that a starting node has already loaded.
+    let Some(_lock) = try_lock(&ctx.paths)? else {
+        return Err(Error::local(
+            "matrix-node is already running for this user. Check it with `matrix-node status`.",
+        ));
+    };
     // An unpaired machine has nothing to run. Under a service manager this
     // must end like a revocation (no restart), or a disconnected machine
     // would be restarted every few seconds for ever.
@@ -415,11 +440,6 @@ pub fn run_command(ctx: &crate::cli::Context<'_, '_>) -> Result<()> {
             "This machine's key is missing. Run `matrix-node disconnect --yes --local`, then `matrix-node pair`.",
         )
     })?;
-    let Some(_lock) = try_lock(&ctx.paths)? else {
-        return Err(Error::local(
-            "matrix-node is already running for this user. Check it with `matrix-node status`.",
-        ));
-    };
     let arch = crate::hostinfo::arch_name(std::env::consts::ARCH);
     let mut daemon = Daemon {
         paths: &ctx.paths,
