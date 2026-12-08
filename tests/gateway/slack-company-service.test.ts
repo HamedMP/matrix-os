@@ -1,5 +1,5 @@
 import { claimSlackCompanyPrompt } from "./slack-company-queue-support.js";
-import { CanonicalChatQueuedTurnSchema } from "@matrix-os/contracts";
+import { CanonicalChatQueuedTurnSchema, SLACK_THREAD_CONTEXT_MARKER } from "@matrix-os/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fc from "fast-check";
 import { createHash } from "node:crypto";
@@ -457,6 +457,31 @@ describe("durable Slack company requests use canonical shared Chat admission", (
     expect(submit).toHaveBeenCalledTimes(1);
     expect((await db.selectFrom("slack_company_inbox").select("state").executeTakeFirstOrThrow()).state).toBe("pending");
   });
+  it.each([false, true])("sanitizes a pinned legacy Slack request and reconciles original admissions (%s)", async (alreadyAdmitted) => {
+    await service.receive(envelope);
+    const legacy = `${envelope.event.text}${SLACK_THREAD_CONTEXT_MARKER}):\nlegacy thread secret`;
+    const row = await db.updateTable("slack_company_inbox").set({ chat_id: ids.chat, scope_id: childId,
+      request_text: legacy, expected_revision: "0" }).returning("id").executeTakeFirstOrThrow();
+    const original = { clientRequestId: row.id, expectedRevision: "0", text: legacy };
+    const accepted = { queuedTurnId: "qturn_already_admitted", payloadHash: slackIdentity(original) };
+    service = new SlackCompanyService({ ...options, findAcceptedRequest: async () => alreadyAdmitted ? accepted : null });
+    await service.drain();
+    if (alreadyAdmitted) expect(submit).not.toHaveBeenCalled();
+    else expect(submit).toHaveBeenCalledWith(expect.anything(), { ...original, text: envelope.event.text });
+    expect(await db.selectFrom("slack_company_inbox").select(["state", "request_text", "queued_turn_id"]).executeTakeFirstOrThrow())
+      .toEqual({ state: "accepted", request_text: envelope.event.text, queued_turn_id: alreadyAdmitted ? accepted.queuedTurnId : "qturn_slack_test" });
+  });
+
+  it("claims a previously admitted legacy Slack turn without copying history into the preview", async () => {
+    const mention = "Summarize the launch";
+    const text = `${mention}${SLACK_THREAD_CONTEXT_MARKER}):\nlegacy thread secret`;
+    const { claimed, chatId } = await claimSlackCompanyPrompt(fixture, text, mention);
+    expect(claimed?.message.parts).toEqual([{ type: "text", text: mention }]);
+    expect((await fixture.db.selectFrom("chats").select("last_message_preview").where("id", "=", chatId).executeTakeFirstOrThrow()).last_message_preview).toBe(mention);
+    expect((await fixture.db.selectFrom("chat_queued_turns").select("parts").where("chat_id", "=", chatId).executeTakeFirstOrThrow()).parts)
+      .toEqual([{ type: "text", text: mention }]);
+  });
+
   it("does not reconcile a conflicting accepted request with a different payload",async()=>{
     submit.mockRejectedValueOnce(Object.assign(new Error("conflict"),{code:"conflict"}));
     service=new SlackCompanyService({...options,findAcceptedRequest:async()=>({queuedTurnId:"other_queue",payloadHash:"b".repeat(64)})});
