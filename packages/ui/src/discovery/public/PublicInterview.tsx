@@ -15,9 +15,9 @@ export function PublicInterview({ slug, baseUrl = "", now = Date.now }: { slug: 
   useEffect(() => {
     const controller = new AbortController();
     fetch(root, { credentials: "include", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]) })
-      .then(async (response) => {
-        const body = (await response.json()) as LinkState;
-        setLink(body.state ? body : { state: "expired", verified: false });
+      .then((response) => response.json() as Promise<LinkState>)
+      .then((body) => {
+        if (!controller.signal.aborted) setLink(body.state ? body : { state: "expired", verified: false });
       })
       .catch((cause: unknown) => {
         if (!controller.signal.aborted) {
