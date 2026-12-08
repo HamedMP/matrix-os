@@ -5,7 +5,7 @@ import { GalleryError } from "../app-gallery/filesystem.js";
 import type { StoredPlan } from "./install-plan.js";
 import type { StoreSignedArtifact } from "@matrix-os/contracts/store";
 import { verifySignedArtifact, type StoreKeyring } from "./artifact-verify.js";
-import { installCommunityApp, readCapabilityGrant, restoreCapabilityGrant, writeCapabilityGrants } from "./community-installer.js";
+import { assertSlugNotHeldByAnotherListing, installCommunityApp, readCapabilityGrant, restoreCapabilityGrant, writeCapabilityGrants } from "./community-installer.js";
 import { withOwnerFileMutation } from "../owner-file-mutations.js";
 
 export const MAX_RUNNING_INSTALLS = 2;
@@ -64,6 +64,8 @@ export function createStoreInstallJobs(options: { gallery: AppGalleryService; ho
   function failureCode(error: unknown): StoreInstallFailureCode {
     if (error instanceof GalleryError && error.status === 503 && /busy/i.test(error.message)) return "busy";
     if (error instanceof StoreError && error.code === "busy") return "busy";
+    // The slug is taken (an app folder, or another listing's kept data): retrying cannot help.
+    if (error instanceof StoreError && error.code === "conflict") return "conflict";
     return "publish_failed";
   }
 
@@ -82,6 +84,8 @@ export function createStoreInstallJobs(options: { gallery: AppGalleryService; ho
       const homePath = options.homePath;
       // The same owner-file lock as community installs and the File API: no lost policy writes.
       const previous = await withOwnerFileMutation(homePath, async () => {
+        // A community app that was uninstalled with its data kept still holds this slug.
+        await assertSlugNotHeldByAnotherListing(homePath, slug, stored.listing.id);
         const before = await readCapabilityGrant(homePath, slug);
         await writeCapabilityGrants(homePath, slug, stored.listing.worksWith, skipped);
         return before;
@@ -140,7 +144,7 @@ export function createStoreInstallJobs(options: { gallery: AppGalleryService; ho
       const code = codes[Math.min(step, 4)]!;
       console.warn("[store] community install failed", code, error instanceof StoreError ? error.code : error instanceof Error ? error.name : "UnknownError");
       const current = jobs.get(id)!;
-      transition(id, current.revision, { state: "failed", errorCode: error instanceof StoreError && error.code === "busy" ? "busy" : code, failedStep: Math.min(step, 4) });
+      transition(id, current.revision, { state: "failed", errorCode: error instanceof StoreError && (error.code === "busy" || error.code === "conflict") ? error.code : code, failedStep: Math.min(step, 4) });
     }
   }
 

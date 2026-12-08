@@ -100,6 +100,25 @@ async function readRecordFile(path: string): Promise<string | null> {
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
 }
 
+/**
+ * An app's data (its database namespace, its grant) is keyed by its slug and is kept when the app
+ * is uninstalled; the install record is kept with it as the evidence of whose data that is. So a
+ * slug with a record belongs to that record's listing: another listing with the same slug would
+ * open the first app's data, and is refused (`conflict`). A record that cannot be read still holds
+ * its slug. Callers hold withOwnerFileMutation(homePath).
+ */
+export async function assertSlugNotHeldByAnotherListing(homePath: string, slug: string, listingId: string): Promise<void> {
+  const raw = await readRecordFile(installRecordPath(homePath, slug));
+  if (raw === null) return;
+  let holder: unknown;
+  try { holder = (JSON.parse(raw) as { listingId?: unknown } | null)?.listingId; }
+  catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    throw new StoreError("conflict", error);
+  }
+  if (holder !== listingId) throw new StoreError("conflict");
+}
+
 async function writeInstallRecord(homePath: string, slug: string, record: InstallRecord): Promise<void> {
   const path = installRecordPath(homePath, slug);
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
@@ -156,6 +175,8 @@ export async function installCommunityApp(options: { homePath: string; signed: S
       const recordPath = installRecordPath(homePath, slug);
       const previousGrant = await readCapabilityGrant(homePath, slug);
       const previousRecord = await readRecordFile(recordPath);
+      // Checked before anything changes: a refusal leaves no app, no grant and the record as it was.
+      await assertSlugNotHeldByAnotherListing(homePath, slug, signed.listingId);
       const skip = new Set(options.skipped);
       const granted = options.decideGrant ? options.decideGrant(previousGrant) : signed.capabilities.filter(c => !skip.has(c.id));
       let restoreOld: (() => Promise<void>) | null = null;

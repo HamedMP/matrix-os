@@ -245,6 +245,16 @@ describe.skipIf(process.platform !== "linux")("gateway store install (first-part
     expect(JSON.parse(await readFile(join(homePath, "system/app-capabilities.json"), "utf8"))).toEqual(revoked);
   });
 
+  it("a Made by Matrix app never takes the slug of an uninstalled community app whose data was kept (Codex P0)", async () => {
+    // What uninstalling a community app called "notes" leaves behind: no folder, its install record.
+    await mkdirP(join(homePath, "data/store-installs"), { recursive: true });
+    const record = JSON.stringify({ listingId: "abc123:notes", versionId: "11111111-2222-4333-8444-555555555555", version: "1.0.0", capabilities: [], files: {} });
+    await writeFile(join(homePath, "data/store-installs/notes.json"), record);
+    expect(await installStarter(build(), "notes")).toMatchObject({ state: "failed", errorCode: "conflict", launchPath: null });
+    expect(await readdir(homePath)).toEqual(["data"]);
+    expect(await readFile(join(homePath, "data/store-installs/notes.json"), "utf8")).toBe(record);
+  });
+
   it("the grant is in place before the app is published, and a failed install puts the policy back (Codex P0)", async () => {
     await mkdirP(join(homePath, "system"), { recursive: true });
     const before = { apps: { other: { services: { slack: ["post_message"] } }, folio: { services: { gmail: ["send_email"] } } } };

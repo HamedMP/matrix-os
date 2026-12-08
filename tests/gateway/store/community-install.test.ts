@@ -20,12 +20,12 @@ let root: string, homePath: string;
 function artifactBytes(files: Record<string, string>): Buffer {
   return Buffer.from(JSON.stringify({ format: "matrix-store-artifact/1", files: Object.entries(files).map(([path, text]) => ({ path, base64: Buffer.from(text).toString("base64") })) }));
 }
-function signed(files: Record<string, string>, tamper: Partial<StoreSignedArtifact> = {}, key = privateKey, versionId = "11111111-2222-4333-8444-555555555555"): StoreSignedArtifact {
+function signed(files: Record<string, string>, tamper: Partial<StoreSignedArtifact> = {}, key = privateKey, versionId = "11111111-2222-4333-8444-555555555555", listingId = LISTING_ID): StoreSignedArtifact {
   const bytes = artifactBytes(files);
   const sha = createHash("sha256").update(bytes).digest("hex");
   return {
-    listingId: LISTING_ID, versionId, version: "1.0.0", slug: "garden", name: "Garden Planner", reviewState: "live", artifactSha256: sha,
-    signature: sign(null, Buffer.from(storeSignaturePayload({ listingId: LISTING_ID, versionId, artifactSha256: sha, reviewState: "live" })), key).toString("base64url"),
+    listingId, versionId, version: "1.0.0", slug: "garden", name: "Garden Planner", reviewState: "live", artifactSha256: sha,
+    signature: sign(null, Buffer.from(storeSignaturePayload({ listingId, versionId, artifactSha256: sha, reviewState: "live" })), key).toString("base64url"),
     signingKeyId: "test-key",
     capabilities: [{ id: "google_calendar", name: "Google Calendar", optional: false, actions: ["list_events"] }, { id: "gmail", name: "Gmail", optional: true, actions: ["send_email"] }],
     artifactBase64: bytes.toString("base64"),
@@ -59,7 +59,7 @@ function build(artifact: StoreSignedArtifact | (() => StoreSignedArtifact)) {
     fetchImpl: async url => {
       const path = decodeURIComponent(new URL(String(url)).pathname);
       if (path.endsWith("/artifact")) return Response.json(typeof artifact === "function" ? artifact() : artifact);
-      if (path === `/api/store/v2/listings/${LISTING_ID}`) return Response.json(currentListing);
+      if (path === `/api/store/v2/listings/${currentListing.id}`) return Response.json(currentListing);
       if (path.endsWith("/store/installs")) return Response.json({ recorded: true });
       if (path.endsWith("/store/orgs")) return Response.json({ items: orgGate ? [{ id: "org_acme", name: "Acme Studio", role: "member" }] : [] });
       if (path.endsWith("/store/gate")) return Response.json(orgGate);
@@ -70,8 +70,8 @@ function build(artifact: StoreSignedArtifact | (() => StoreSignedArtifact)) {
   return app;
 }
 const post = (app: Hono, path: string, body: unknown) => app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-async function install(app: Hono, skipped: string[] = []): Promise<StoreInstallJob> {
-  const plan = StoreInstallPlanSchema.parse(await (await post(app, "/api/store/installs/plan", { listingId: LISTING_ID })).json());
+async function install(app: Hono, skipped: string[] = [], listingId = LISTING_ID): Promise<StoreInstallJob> {
+  const plan = StoreInstallPlanSchema.parse(await (await post(app, "/api/store/installs/plan", { listingId })).json());
   let job = StoreInstallJobSchema.parse(await (await post(app, "/api/store/installs", { type: "start", planId: plan.planId, planRevision: 1, skipped })).json());
   for (let i = 0; i < 200 && job.state !== "installed" && job.state !== "failed"; i += 1) {
     await new Promise(r => setTimeout(r, 10));
@@ -274,6 +274,44 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     expect((await post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: false })).status).toBe(200);
     expect(await gardenGrant()).toEqual({ services: {} });
     expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>v3</html>");
+  });
+
+  it("another listing never reuses the slug of an uninstalled app whose data was kept; the same listing reinstalls (Codex P0)", async () => {
+    let live = signed(GOOD);
+    const app = build(() => live);
+    expect((await install(app)).state).toBe("installed");
+    const removed = await app.request("/api/store/installed/garden", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "uninstall", data: "keep" }) });
+    expect(removed.status).toBe(200);
+    expect(await readdir(join(homePath, "apps"))).toEqual([]);
+    // Uninstall keeps the record: it is the evidence that garden's data is still on this computer.
+    const recordPath = join(homePath, "data/store-installs/garden.json");
+    const record = await readFile(recordPath, "utf8");
+    expect(JSON.parse(record).listingId).toBe(LISTING_ID);
+    const grant = await gardenGrant();
+
+    // Another publisher's listing that also calls itself "garden".
+    const OTHER = "zzz999:garden";
+    live = signed({ ...GOOD, "index.html": "<html>Not your garden</html>" }, {}, privateKey, "aaaaaaaa-2222-4333-8444-555555555555", OTHER);
+    currentListing = { ...listing, id: OTHER };
+    const job = await install(app, [], OTHER);
+    expect(job).toMatchObject({ state: "failed", errorCode: "conflict", launchPath: null });
+    expect(await readdir(join(homePath, "apps"))).toEqual([]);
+    expect(await readFile(recordPath, "utf8")).toBe(record);
+    expect(await gardenGrant()).toEqual(grant);
+    expect(await readdir(join(homePath, "data/store-staging/installs"))).toEqual([]);
+
+    // The listing the data belongs to installs again.
+    live = signed(GOOD);
+    currentListing = listing;
+    expect(await install(app)).toMatchObject({ state: "installed", launchPath: "apps/garden" });
+    expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>Garden</html>");
+  });
+
+  it("an install record that cannot be read still holds its slug (Codex P0)", async () => {
+    await mkdir(join(homePath, "data/store-installs"), { recursive: true });
+    await writeFile(join(homePath, "data/store-installs/garden.json"), "{ not json");
+    expect(await install(build(signed(GOOD)))).toMatchObject({ state: "failed", errorCode: "conflict" });
+    expect(await readdir(homePath)).not.toContain("apps");
   });
 
   it("an update names the version the owner reviewed; a different live release asks again (Greptile #4111)", async () => {

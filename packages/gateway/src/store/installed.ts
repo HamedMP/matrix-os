@@ -53,6 +53,9 @@ export function createStoreInstalled(options: { homePath: string; gallery: AppGa
       const app = (await list()).find(item => item.slug === slug);
       // Only apps the Store installed: an owner-built app with the same folder name is never touched here.
       if (!app) throw new StoreError("not_found");
+      // Only the folder moves. The app's data stays, and so does its install record
+      // (data/store-installs/<slug>.json): it says whose data that is, so no other listing can
+      // install under this slug and open it (assertSlugNotHeldByAnotherListing).
       const moved = await fileDelete(options.homePath, `apps/${slug}`, { withUndo: true });
       if (!moved.ok || !moved.trashPath || !moved.entryId) {
         throw new StoreError(moved.status === 404 ? "not_found" : moved.status === 409 ? "conflict" : "unavailable");

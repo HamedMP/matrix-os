@@ -2,7 +2,7 @@
 import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Hono } from "hono";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -155,6 +155,21 @@ describe("Store install dialog (79.5-79.8)", () => {
     await within(dialog).findByRole("heading", { name: "Folio didn't install · Nothing was changed on Maya's Matrix" }, { timeout: 4000 });
     expect(dialog.textContent).not.toContain("disk full");
     await waitFor(() => expect(within(dialog).getByRole("button", { name: "Try again" })).toBeTruthy());
+  });
+
+  it("an install refused because the name is taken says why, and changes nothing (Codex P0)", async () => {
+    // What an uninstalled app from another listing leaves behind under the same slug.
+    const records = join(homePath, "data/store-installs");
+    await mkdir(records, { recursive: true });
+    await writeFile(join(records, "folio.json"), JSON.stringify({ listingId: "abc123:folio", versionId: "11111111-2222-4333-8444-555555555555", version: "1.0.0", capabilities: [], files: {} }));
+    try {
+      const { port } = setup();
+      render(<StoreView port={port} />);
+      const dialog = await openGet("Folio");
+      fireEvent.click(await within(dialog).findByRole("button", { name: "Install without Gmail and Slack" }));
+      fireEvent.click(within(dialog).getByRole("button", { name: "Allow and install" }));
+      await within(dialog).findByRole("heading", { name: "Folio didn't install · Nothing was changed on Maya's Matrix. Another app on this computer already uses this name, or still has data saved under it." }, { timeout: 4000 });
+    } finally { await rm(join(records, "folio.json"), { force: true }); }
   });
 
   it("a service connected in the dialog is never sent as skipped while the inventory catches up (Greptile #4111)", async () => {
