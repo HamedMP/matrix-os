@@ -97,7 +97,7 @@ it("the app bridge cannot present the built-in identity", async () => {
   for (const app of ["brain", "builtIn.brain", "builtIn:brain", "builtin/brain", "builtIn/brain"]) {
     const response = await appGenerate(app);
     expect([400, 403]).toContain(response.status);
-    expect(await isAppAiAllowed(home, app).catch(() => false)).toBe(false);
+    await expect(isAppAiAllowed(home, app)).resolves.toBe(false);
   }
   expect(fetchImpl).not.toHaveBeenCalled();
 });
