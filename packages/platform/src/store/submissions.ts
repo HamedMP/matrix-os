@@ -38,27 +38,32 @@ export async function submitStoreVersion(db: PlatformDB, artifacts: StoreArtifac
       .onConflict(oc => oc.column('id').doNothing()).execute();
     const listingId = `${publisherId.slice(7, 19)}:${s.appSlug}`;
     const capabilities = s.listing.integrations.map(i => ({ id: i.service, name: i.name, optional: !i.required, actions: i.actions }));
+    // A new listing starts as a hidden draft. An existing listing is not touched here: the pending
+    // version carries its own details and capabilities, applied only when it goes live (goLive).
     await trx.executor.insertInto('store_listings').values({
       id: listingId, publisher_id: publisherId, slug: s.appSlug, name: s.listing.name, tagline: s.listing.tagline,
       description: s.listing.about || s.listing.tagline, category: s.listing.category, icon: JSON.stringify({ type: 'system', slug: 'app' }),
-      accent: null, works_with: JSON.stringify(capabilities), works_with_names: capabilities.map(c => c.name).join(' '), highlights: '[]',
-      visibility: s.visibility, org_id: null, link_token_hash: null, status: 'draft', live_version_id: null, published_at: null, created_at: now, updated_at: now,
-    }).onConflict(oc => oc.column('id').doUpdateSet({
-      name: s.listing.name, tagline: s.listing.tagline, description: s.listing.about || s.listing.tagline, category: s.listing.category,
-      works_with: JSON.stringify(capabilities), works_with_names: capabilities.map(c => c.name).join(' '), visibility: s.visibility, updated_at: now,
-    })).execute();
-    const listing = await trx.executor.selectFrom('store_listings').select(['live_version_id', 'visibility']).where('id', '=', listingId).forUpdate().executeTakeFirstOrThrow();
+      accent: null, works_with: '[]', works_with_names: '', highlights: '[]',
+      visibility: 'link', org_id: null, link_token_hash: null, status: 'draft', live_version_id: null, published_at: null, created_at: now, updated_at: now,
+    }).onConflict(oc => oc.column('id').doNothing()).execute();
+    const listing = await trx.executor.selectFrom('store_listings').select(['live_version_id', 'status']).where('id', '=', listingId).forUpdate().executeTakeFirstOrThrow();
+    if (listing.status === 'removed') throw new StoreError('conflict');
     const versions = await trx.executor.selectFrom('store_listing_versions').select(['version', 'capabilities', 'state']).where('listing_id', '=', listingId).orderBy('submitted_at', 'desc').execute();
     if (versions.some(v => v.state === 'checks' || v.state === 'in_review')) throw new StoreError('conflict');
     if (versions.length >= 200) throw new StoreError('busy');
     const live = versions.find(v => v.state === 'live');
     const liveCaps = new Set(((typeof live?.capabilities === 'string' ? JSON.parse(live.capabilities) : live?.capabilities) as { id: string; actions: string[] }[] | undefined ?? []).flatMap(c => c.actions.map(a => `${c.id}.${a}`)));
     const grows = capabilities.some(c => c.actions.some(a => !liveCaps.has(`${c.id}.${a}`)));
-    const reviewRequired = (s.visibility === 'public' && !listing.live_version_id) || (live !== undefined && grows);
+    // Public needs a human review until a public version of this listing was actually approved:
+    // going live as a link first, then switching to public, does not skip it.
+    const publicApproval = await sql<{ n: number }>`SELECT count(*)::integer AS n FROM store_reviews r JOIN store_listing_versions v ON v.id = r.version_id
+      WHERE v.listing_id = ${listingId} AND r.decision = 'approved' AND v.manifest->>'visibility' = 'public'`.execute(trx.executor);
+    const reviewRequired = (s.visibility === 'public' && (publicApproval.rows[0]?.n ?? 0) === 0) || (live !== undefined && grows);
     const version = nextVersion(versions[0]?.version);
     const versionId = randomUUID();
     await trx.executor.insertInto('store_listing_versions').values({
-      id: versionId, listing_id: listingId, version, manifest: '{}', capabilities: JSON.stringify(capabilities), risk: 'low',
+      id: versionId, listing_id: listingId, version, risk: 'low', capabilities: JSON.stringify(capabilities),
+      manifest: JSON.stringify({ name: s.listing.name, tagline: s.listing.tagline, description: s.listing.about || s.listing.tagline, category: s.listing.category, visibility: s.visibility }),
       min_matrix_version: null, artifact_sha256: s.artifact.sha256, artifact_bytes: bytes.length, signature: null, signing_key_id: null,
       scrub_summary: JSON.stringify(s.scrubSummary), release_notes: null, state: 'checks', review_required: reviewRequired,
       auto_update: s.autoUpdate, submitted_at: now, decided_at: null,
@@ -109,16 +114,30 @@ export async function decideStoreReview(db: PlatformDB, input: { versionId: stri
       .returning(['listing_id']).executeTakeFirst();
     if (!updated) throw new StoreError('conflict');
     await trx.executor.insertInto('store_reviews').values({ id: randomUUID(), version_id: input.versionId, reviewer_id: input.reviewerId, decision: input.decision, rule_id: input.ruleId, message: input.message, created_at: now }).execute();
-    if (state === 'live') await goLive(trx, updated.listing_id, input.versionId, now);
+    if (state === 'live' && !await goLive(trx, updated.listing_id, input.versionId, now)) throw new StoreError('conflict');
     return { state };
   });
 }
 
-/** Points the listing at its new live version; older live versions are superseded, never deleted. */
-export async function goLive(trx: PlatformDB, listingId: string, versionId: string, now: string): Promise<void> {
+/**
+ * Points the listing at its new live version and applies that version's details, capabilities and
+ * visibility. A removed listing is never revived (returns false). Older live versions are
+ * superseded, never deleted.
+ */
+export async function goLive(trx: PlatformDB, listingId: string, versionId: string, now: string): Promise<boolean> {
+  const version = await trx.executor.selectFrom('store_listing_versions').select(['manifest', 'capabilities']).where('id', '=', versionId).executeTakeFirstOrThrow();
+  const details = (typeof version.manifest === 'string' ? JSON.parse(version.manifest) : version.manifest) as { name?: string; tagline?: string; description?: string; category?: string; visibility?: 'public' | 'org' | 'link' };
+  const caps = (typeof version.capabilities === 'string' ? JSON.parse(version.capabilities) : version.capabilities) as { name: string }[];
+  const updated = await trx.executor.updateTable('store_listings').set({
+    status: 'live', live_version_id: versionId, published_at: sql`coalesce(published_at, ${now})`, updated_at: now, revision: sql`revision + 1`,
+    works_with: JSON.stringify(caps), works_with_names: caps.map(c => c.name).join(' '),
+    ...(details.name ? { name: details.name } : {}), ...(details.tagline ? { tagline: details.tagline } : {}),
+    ...(details.description ? { description: details.description } : {}), ...(details.category ? { category: details.category } : {}),
+    ...(details.visibility ? { visibility: details.visibility } : {}),
+  }).where('id', '=', listingId).where('status', '<>', 'removed').returning('id').executeTakeFirst();
+  if (!updated) return false;
   await trx.executor.updateTable('store_listing_versions').set({ state: 'withdrawn' }).where('listing_id', '=', listingId).where('state', '=', 'live').where('id', '<>', versionId).execute();
-  await trx.executor.updateTable('store_listings').set({ status: 'live', live_version_id: versionId, published_at: sql`coalesce(published_at, ${now})`, updated_at: now, revision: sql`revision + 1` })
-    .where('id', '=', listingId).execute();
+  return true;
 }
 
 /**

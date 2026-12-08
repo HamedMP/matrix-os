@@ -749,6 +749,16 @@ export function createApp(deps: {
     app.route('/internal/containers/:handle/sync', deps.internalSyncRoutes);
   }
 
+  // --- Matrix Store (spec 2786): public catalog and machine routes authenticate themselves and
+  // keep their own body limits (submissions carry an 8 MB artifact), so they mount before the
+  // session router and its generic 10 MiB guard. Legacy /api/store keeps its GETs until S-R2. ---
+  const storeSigner = resolveStoreSigner(process.env);
+  app.route('/api/store/v2', createStoreRoutes({ db, edgeSecret: appEnv.EDGE_ROUTER_SECRET, cursorSecret: platformSecret || undefined, keyring: storeSigner ? [{ id: storeSigner.keyId, publicKeyPem: storeSigner.publicKeyPem }] : [] }));
+  const storeArtifacts = resolveStoreArtifacts(deps.sitesObjectStore, process.env);
+  app.route('/internal/containers/:handle/store', createStoreMachineRoutes({ db, platformSecret, artifacts: storeArtifacts, signer: storeSigner }));
+  if (storeArtifacts) { const storeChecks = createStoreChecksWorker({ db, artifacts: storeArtifacts }); app.shutdownStore = () => storeChecks.stop(); }
+  void db.ready.then(() => seedStoreFromBundledGallery(db)).catch((error: unknown) => console.warn('[store] first-party seed failed', error instanceof Error ? error.name : 'UnknownError'));
+
   // Session-based routing:
   // - app.matrix-os.com -> Clerk session -> Matrix OS shell/gateway
   // - code.matrix-os.com -> Clerk session -> code-server on the user's VPS
@@ -880,14 +890,6 @@ export function createApp(deps: {
     }),
     platformSecret,
   }));
-
-  // --- Matrix Store v2 public catalog (spec 2786); legacy /api/store keeps its GETs until S-R2 ---
-  const storeSigner = resolveStoreSigner(process.env);
-  app.route('/api/store/v2', createStoreRoutes({ db, edgeSecret: appEnv.EDGE_ROUTER_SECRET, keyring: storeSigner ? [{ id: storeSigner.keyId, publicKeyPem: storeSigner.publicKeyPem }] : [] }));
-  const storeArtifacts = resolveStoreArtifacts(deps.sitesObjectStore, process.env);
-  app.route('/internal/containers/:handle/store', createStoreMachineRoutes({ db, platformSecret, artifacts: storeArtifacts, signer: storeSigner }));
-  if (storeArtifacts) { const storeChecks = createStoreChecksWorker({ db, artifacts: storeArtifacts }); app.shutdownStore = () => storeChecks.stop(); }
-  void db.ready.then(() => seedStoreFromBundledGallery(db)).catch((error: unknown) => console.warn('[store] first-party seed failed', error instanceof Error ? error.name : 'UnknownError'));
 
   // Auth middleware for admin API routes below
   app.use('*', async (c, next) => {

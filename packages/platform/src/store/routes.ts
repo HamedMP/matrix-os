@@ -8,13 +8,15 @@ import type { StoreArtifactStore } from './artifact-store.js';
 import { decideStoreReview, listPublisherListings, reviewQueue, signedArtifactFor, submitStoreVersion } from './submissions.js';
 import type { StoreSigner } from './signing.js';
 import { decideOrgRequest, getOrgStore, listUserOrgs, orgInstallGate, requestOrgApproval, setOrgApproval, setOrgPolicy } from './org-store.js';
-import { searchPublicCatalog } from './search-repository.js';
+import { searchPublicCatalog, storeCursorKey } from './search-repository.js';
 import type { PlatformDB } from '../db.js';
 import { createBoundedRateLimiter, runtimeSelectionSourceKey } from '../request-admission.js';
 import { getPublicListing, listPublicCatalog } from './catalog-repository.js';
 
 export interface StoreRoutesOptions {
   db: PlatformDB | null;
+  /** Signs search cursors with a key shared by every instance (derived from the platform secret). */
+  cursorSecret?: string;
   /** Public keys of the artifact keyring (`GET /keys`); computers pin them. */
   keyring?: { id: string; publicKeyPem: string }[];
   edgeSecret?: string;
@@ -37,6 +39,7 @@ export function mapPlatformStoreError(c: Context, error: unknown): Response {
 export function createStoreRoutes(options: StoreRoutesOptions): Hono {
   const app = new Hono();
   const limiter = createBoundedRateLimiter(options.ratePerMinute ?? 60);
+  const cursorKey = storeCursorKey(options.cursorSecret);
   const sourceKey = options.sourceKey ?? ((c: Context) => runtimeSelectionSourceKey(c, options.edgeSecret));
 
   app.use('*', async (c, next) => {
@@ -58,7 +61,7 @@ export function createStoreRoutes(options: StoreRoutesOptions): Hono {
     try {
       const query = StoreSearchQuerySchema.safeParse(c.req.query());
       if (!query.success) throw new StoreError('invalid_request');
-      return c.json(await searchPublicCatalog(options.db!, query.data));
+      return c.json(await searchPublicCatalog(options.db!, query.data, cursorKey));
     } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
   });
 

@@ -11,13 +11,16 @@ import type { StoreArtifactStore } from './artifact-store.js';
 import { decodeArtifact, goLive } from './submissions.js';
 
 export const CHECK_LEASE_MS = 2 * 60_000;
-const TEXT = /\.(?:js|mjs|cjs|ts|tsx|jsx|json|md|html|htm|css|txt|svg)$/i;
+/** Every file that looks like text is checked, whatever its extension (.yaml, .pem, .env, ...). */
+function looksLikeText(bytes: Buffer): boolean {
+  return !bytes.subarray(0, 8192).includes(0);
+}
 
 type CheckRow = { checkId: StoreCheckId; status: 'passed' | 'failed' | 'skipped'; detail: string };
 
 /** R-RV-1 automated checks over the stored artifact. Pure over the files; fetches nothing. */
 export function runStoreChecks(files: { path: string; bytes: Buffer }[], declared: { id: string; actions: string[] }[], totalBytes: number): CheckRow[] {
-  const texts = files.filter(f => TEXT.test(f.path)).map(f => ({ path: f.path, text: f.bytes.toString('utf8') }));
+  const texts = files.filter(f => looksLikeText(f.bytes)).map(f => ({ path: f.path, text: f.bytes.toString('utf8') }));
   const rows: CheckRow[] = [];
   rows.push(files.some(f => f.path === 'index.html' || f.path === 'dist/index.html')
     ? { checkId: 'manifest', status: 'passed', detail: 'has_entry' } : { checkId: 'manifest', status: 'failed', detail: 'missing_index_html' });
@@ -80,7 +83,10 @@ export async function runChecksOnce(db: PlatformDB, artifacts: StoreArtifactStor
       .set({ state: next, lease_until: null, revision: sql`revision + 1`, ...(next === 'in_review' ? {} : { decided_at: at }) })
       .where('id', '=', claimed.id).where('state', '=', 'checks').where('revision', '=', claimed.revision)
       .returning('id').executeTakeFirst();
-    if (moved && next === 'live') await goLive(trx, claimed.listing_id, claimed.id, at);
+    // A removed listing is never revived: its version is withdrawn instead of going live.
+    if (moved && next === 'live' && !await goLive(trx, claimed.listing_id, claimed.id, at)) {
+      await trx.executor.updateTable('store_listing_versions').set({ state: 'withdrawn' }).where('id', '=', claimed.id).execute();
+    }
   });
   return claimed.id;
 }

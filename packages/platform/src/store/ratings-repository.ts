@@ -33,6 +33,10 @@ export async function recordStoreInstall(db: PlatformDB, input: { listingId: str
 export async function setStoreRating(db: PlatformDB, input: { listingId: string; userId: string; rating: number; review: string | null; now?: Date }): Promise<{ average: number; count: number }> {
   const now = (input.now ?? new Date()).toISOString();
   return db.transaction(async trx => {
+    // Lock the listing first: two concurrent first ratings by one user both see no previous row,
+    // and FOR UPDATE cannot lock a row that does not exist yet.
+    const locked = await trx.executor.selectFrom('store_listings').select('id').where('id', '=', input.listingId).forUpdate().executeTakeFirst();
+    if (!locked) throw new StoreError('not_found');
     const installed = await trx.executor.selectFrom('store_installs').select('listing_id')
       .where('listing_id', '=', input.listingId).where('owner_clerk_id', '=', input.userId).executeTakeFirst();
     if (!installed) throw new StoreError('forbidden');
