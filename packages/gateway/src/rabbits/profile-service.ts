@@ -131,7 +131,8 @@ export class RabbitProfileService {
 
   private async write(ownerId: string, rabbitId: string, baseRevision: number, fields: RabbitProfileFields, character?: RabbitCharacterEdit): Promise<RabbitProfile> {
     // Reconcile first, so the row exists for a rabbit created since the last gallery read.
-    await this.options.rabbits.reconcile(ownerId);
+    const live = await this.options.rabbits.reconcile(ownerId);
+    if (rabbitId !== MATRIX_RABBIT_ID && !live.has(rabbitId)) throw new RabbitError("not_found");
     const outcome = await this.options.repository.patch(ownerId, rabbitId, baseRevision, fields, this.now().toISOString(), character);
     return this.settle(ownerId, rabbitId, outcome);
   }
@@ -308,7 +309,7 @@ export class RabbitProfileService {
   async archive(ownerId: string, rabbitId: string, baseRevision: number): Promise<void> {
     if (rabbitId === MATRIX_RABBIT_ID) throw new RabbitError("forbidden");
     const owner = { type: "personal" as const, ownerId };
-    await this.options.rabbits.reconcile(ownerId);
+    if (!(await this.options.rabbits.reconcile(ownerId)).has(rabbitId)) throw new RabbitError("not_found");
     // Consumes the base revision in the write itself, so an edit racing the retire loses instead of slipping in.
     const claimed = await this.options.repository.consumeRevision(ownerId, rabbitId, baseRevision, this.now().toISOString());
     if (claimed === "not_found") throw new RabbitError("not_found");

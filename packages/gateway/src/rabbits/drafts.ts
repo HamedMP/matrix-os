@@ -111,7 +111,7 @@ export class HatchDraftRepository {
 
   /** Releases a claim after the hatcher refused, so the owner can edit and hatch again. */
   async release(ownerId: string, draftId: string, hatchRequestId: string): Promise<void> {
-    await sql`UPDATE rabbit_hatch_drafts SET hatch_request_id = NULL, updated_at = ${this.now().toISOString()}
+    await sql`UPDATE rabbit_hatch_drafts SET hatch_request_id = NULL, hatch_settings_confirmed = NULL, updated_at = ${this.now().toISOString()}
       WHERE owner_id = ${ownerId} AND draft_id = ${draftId} AND hatch_request_id = ${hatchRequestId} AND hatched_rabbit_id IS NULL`.execute(this.db);
   }
 
@@ -127,22 +127,25 @@ export class HatchDraftRepository {
     return result.rows.flatMap((row) => row.name ? [row.name] : []);
   }
 
-  async claim(ownerId: string, draftId: string, baseRevision: number, hatchRequestId: string, name: string,
+  async claim(ownerId: string, draftId: string, baseRevision: number, hatchRequestId: string, name: string, confirmedSettings: boolean,
     executor: Kysely<unknown> | Transaction<unknown> = this.db):
-    Promise<{ kind: "claimed"; name: string } | { kind: "conflict" } | { kind: "taken" }> {
-    // The first claim stores the chosen name; a retry of the same request reuses it, so the
-    // idempotent bot create sees an identical payload.
-    const result = await sql<{ name: string | null }>`
+    Promise<{ kind: "claimed"; name: string; confirmedSettings: boolean | null } | { kind: "replayed"; rabbitId: string }
+      | { kind: "conflict" } | { kind: "taken" }> {
+    // The first claim stores the chosen name and confirmation against the current revision.
+    // A replay of this request keeps both, regardless of which principal resumed it.
+    const result = await sql<{ name: string | null; hatch_settings_confirmed: boolean | null }>`
       UPDATE rabbit_hatch_drafts SET
         payload = CASE WHEN hatch_request_id IS NULL THEN payload || jsonb_build_object('name', ${name}::text) ELSE payload END,
+        hatch_settings_confirmed = CASE WHEN hatch_request_id IS NULL THEN ${confirmedSettings} ELSE hatch_settings_confirmed END,
         hatch_request_id = ${hatchRequestId}, updated_at = ${this.now().toISOString()}
       WHERE owner_id = ${ownerId} AND draft_id = ${draftId} AND revision = ${baseRevision} AND hatched_rabbit_id IS NULL
         AND (hatch_request_id IS NULL OR hatch_request_id = ${hatchRequestId}) AND expires_at > ${this.now().toISOString()}
-      RETURNING payload->>'name' AS name`.execute(executor);
+      RETURNING payload->>'name' AS name, hatch_settings_confirmed`.execute(executor);
     const row = result.rows[0];
-    if (row?.name) return { kind: "claimed", name: row.name };
+    if (row?.name) return { kind: "claimed", name: row.name, confirmedSettings: row.hatch_settings_confirmed };
     const current = await this.get(ownerId, draftId, executor);
     if (!current) return { kind: "conflict" };
+    if (current.hatchedRabbitId && current.hatchRequestId === hatchRequestId) return { kind: "replayed", rabbitId: current.hatchedRabbitId };
     return current.hatchRequestId && current.hatchRequestId !== hatchRequestId ? { kind: "taken" } : { kind: "conflict" };
   }
 
@@ -151,7 +154,8 @@ export class HatchDraftRepository {
     const result = await sql`
       UPDATE rabbit_hatch_drafts SET hatched_rabbit_id = ${rabbitId}, hatch_request_id = ${hatchRequestId}, step = 'hatch',
         revision = revision + 1, updated_at = ${this.now().toISOString()}
-      WHERE owner_id = ${ownerId} AND draft_id = ${draftId} AND revision = ${baseRevision} AND hatched_rabbit_id IS NULL
+      WHERE owner_id = ${ownerId} AND draft_id = ${draftId} AND revision = ${baseRevision}
+        AND hatch_request_id = ${hatchRequestId} AND hatched_rabbit_id IS NULL
       RETURNING draft_id`.execute(trx);
     return result.rows.length === 1;
   }

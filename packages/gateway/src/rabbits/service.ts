@@ -8,7 +8,7 @@ import { BotBlockedReasonSchema } from "@matrix-os/contracts/bots";
 import type { Transaction } from "kysely";
 import { botAvatarSeed } from "../bots/instantiation.js";
 import { RabbitError } from "./errors.js";
-import type { GalleryCursor, RabbitProfileRow, RabbitRepository, RabbitTaskSignals } from "./repository.js";
+import type { GalleryCursor, NewRabbitProfile, RabbitProfileRow, RabbitRepository, RabbitTaskSignals } from "./repository.js";
 
 export interface RabbitAgentSource {
   list(owner: { type: "personal"; ownerId: string }, includeArchived?: boolean): Promise<ChatAgent[]>;
@@ -73,18 +73,34 @@ export class RabbitService {
     return new Map(agents.filter((agent) => !agent.archived).map((agent) => [agent.id, agent]));
   }
 
+  /** Initializes the gallery row under the owner lock held by Hatch activation. */
+  async prepareHatchProfile(trx: Transaction<unknown>, ownerId: string, name: string,
+    profile: Pick<NewRabbitProfile, "rabbitId" | "career" | "look" | "at">): Promise<void> {
+    const rows = await this.options.repository.allProfiles(trx, ownerId);
+    if (rows.some((row) => row.rabbit_id === profile.rabbitId)) return;
+    const handles = new Set(rows.filter((row) => row.archived_at === null).map((row) => row.handle));
+    const handle = deriveRabbitHandle(name, handles);
+    await this.options.repository.insertProfile(trx, ownerId, { ...profile, handle, isMatrixRabbit: false });
+  }
+
   /** Idempotent backfill: one profile per live agent, "The rabbit" for every owner. */
   async reconcile(ownerId: string, force = false): Promise<Map<string, ChatAgent>> {
-    const liveOf = (agents: ChatAgent[]) => new Map(agents.filter((agent) => !agent.archived).map((agent) => [agent.id, agent]));
+    const visibleAgents = async (trx?: Transaction<unknown>) => {
+      const live = await this.liveAgents(ownerId);
+      const hatching = await this.options.repository.unfinishedHatchIds(ownerId, [...live.keys()], trx);
+      for (const id of hatching) live.delete(id);
+      return { live, hatching };
+    };
     const last = this.reconciledAt.get(ownerId);
     if (!force && last !== undefined && this.now().getTime() - last < RECONCILE_INTERVAL_MS) {
-      return liveOf(await this.options.agents.list({ type: "personal", ownerId }));
+      return (await visibleAgents()).live;
     }
     let live = new Map<string, ChatAgent>();
     await this.options.repository.transaction(async (trx) => {
       await this.options.lockOwner(trx, ownerId);
       // Read the agents under the same owner lock agent writes take, so a hatch that just finished is never archived.
-      live = liveOf(await this.options.agents.list({ type: "personal", ownerId }));
+      const projection = await visibleAgents(trx);
+      live = projection.live;
       const rows = await this.options.repository.allProfiles(trx, ownerId);
       const byId = new Map(rows.map((row) => [row.rabbit_id, row]));
       const liveHandles = new Set(rows.filter((row) => row.archived_at === null).map((row) => row.handle));
@@ -109,7 +125,8 @@ export class RabbitService {
         }
       }
       for (const row of rows) {
-        if (!row.is_matrix_rabbit && row.archived_at === null && !live.has(row.rabbit_id)) {
+        // A rolled-back bundle may have backfilled a pending Hatch. Hide it until activation.
+        if (!row.is_matrix_rabbit && row.archived_at === null && !live.has(row.rabbit_id) && !projection.hatching.includes(row.rabbit_id)) {
           await this.options.repository.setArchived(trx, ownerId, row.rabbit_id, at);
         }
       }

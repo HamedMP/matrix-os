@@ -1,5 +1,6 @@
 import { sql, type Kysely, type Transaction } from "kysely";
 import { RABBIT_EMPLOYEE_REQUIREMENTS, type RabbitLook, type RabbitWorkIdentity } from "@matrix-os/contracts/rabbits";
+import { MANAGED_CUSTOM_HATCH_PREFIX } from "../bots/custom-creation-authority.js";
 
 export interface RabbitProfileRow {
   owner_id: string;
@@ -71,6 +72,17 @@ export class RabbitRepository {
   async allProfiles(db: Db, ownerId: string): Promise<RabbitProfileRow[]> {
     const result = await sql<RabbitProfileRow>`SELECT ${PROFILE_COLUMNS} FROM rabbit_profiles WHERE owner_id = ${ownerId} LIMIT 1000`.execute(db);
     return result.rows;
+  }
+
+  /** The file can exist after an interrupted Hatch. Only its atomic activation publishes a profile. */
+  async unfinishedHatchIds(ownerId: string, rabbitIds: readonly string[], db: Db = this.db): Promise<string[]> {
+    if (!rabbitIds.length) return [];
+    const result = await sql<{ bot_id: string }>`
+      SELECT bot_id FROM bot_operations WHERE owner_id = ${ownerId}
+        AND bot_id IN (${sql.join(rabbitIds)}) AND status <> 'active'
+        AND left(client_request_id, ${MANAGED_CUSTOM_HATCH_PREFIX.length}) = ${MANAGED_CUSTOM_HATCH_PREFIX}
+    `.execute(db);
+    return result.rows.map((row) => row.bot_id);
   }
 
   async insertProfile(db: Db, ownerId: string, profile: NewRabbitProfile): Promise<void> {

@@ -73,7 +73,7 @@ describe("rabbit schema ledger", () => {
     harness = await createRabbitHarness({ migrate: (db) => runRabbitMigrations(db, RABBIT_MIGRATIONS.slice(0, 8)) });
     const pixel = await harness.createAgent(OWNER, "Pixel", 1);
     await seedOldProfile(harness, pixel.id);
-    expect(await runRabbitMigrations(harness.db as never)).toEqual({ applied: [9], mode: "current" });
+    expect(await runRabbitMigrations(harness.db as never)).toEqual({ applied: [9, 10], mode: "current" });
     const rows = await sql`SELECT role, work_identity, home_dedicated, revision
       FROM rabbit_profiles WHERE owner_id = ${OWNER} AND rabbit_id = ${pixel.id}`.execute(harness.db);
     expect(rows.rows).toEqual([{ role: null, work_identity: null, home_dedicated: false, revision: 1 }]);

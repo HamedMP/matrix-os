@@ -15,6 +15,7 @@
  * is never deleted or replaced to repair one.
  */
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { lstat, opendir } from "node:fs/promises";
 import {
   CreateManagedCustomBotRequestSchema, MANAGED_CUSTOM_BOT_RECIPE_REF,
@@ -37,7 +38,9 @@ import { createBotOperationsRepository, type BotOperation } from "./repositories
 import { BotStateError, type BotExecutor } from "./repositories/shared.js";
 import { MATRIX_BOT_SELECTION } from "./selection.js";
 import { ROUTINE_DIRECT_CHAT_RECIPE_REF } from "./routine-direct-chat-identity.js";
-import { isManagedCustomOperationRequestId, isManagedCustomRecoveryRequestId, managedCustomOperationRequestId } from "./custom-creation-authority.js";
+import {
+  isManagedCustomOperationRequestId, isManagedCustomRecoveryRequestId, managedCustomHatchRequestId, managedCustomOperationRequestId,
+} from "./custom-creation-authority.js";
 import { ManagedCustomDefinitionError, resolveManagedCustomDefinition } from "./custom-definition.js";
 import type { ChatAgentRecipeResolver } from "../chat/agent-recipe.js";
 
@@ -118,6 +121,8 @@ export async function ensureBotWorkspace(homePath: string, botId: string): Promi
   if (entry) throw new BotInstantiationError("unavailable");
 }
 
+export type BotActivationInitializer = (db: Kysely<OwnerBotDatabase>, agent: ChatAgent) => Promise<void>;
+
 export function createBotInstantiation(deps: {
   db: BotExecutor;
   chats: Pick<ChatRepository, "withTransaction">;
@@ -143,9 +148,11 @@ export function createBotInstantiation(deps: {
     }
   }
 
-  /** Transaction 2: the chat, its direct binding, and activation commit together. */
-  async function activate(operation: BotOperation, agent: ChatAgent): Promise<BotOperation> {
+  /** Transaction 2: the caller's initialization, direct chat, binding and activation commit together. */
+  async function activate(operation: BotOperation, agent: ChatAgent, initialize?: BotActivationInitializer): Promise<BotOperation> {
     return deps.chats.withTransaction(async (repository) => {
+      const trx = ownerBotExecutor(repository.kysely);
+      await initialize?.(trx, agent);
       const record = await repository.create(owner(operation.ownerId), {
         id: operation.chatId,
         // Derived from the reserved bot ID, so a person's own chat requests never collide with it.
@@ -154,7 +161,6 @@ export function createBotInstantiation(deps: {
         currentSelection: agent.selection,
       });
       if (record.chat.id !== operation.chatId) throw new BotInstantiationError("conflict");
-      const trx = ownerBotExecutor(repository.kysely);
       const at = now();
       await createBotBindingsRepository(trx).bindDirect({ ownerId: operation.ownerId, botId: operation.botId, chatId: operation.chatId, now: at }, trx);
       const active = await createBotOperationsRepository(trx).markActive({
@@ -174,7 +180,8 @@ export function createBotInstantiation(deps: {
    * workspace is checked on every attempt, so an operation is never
    * activated with its workspace missing.
    */
-  async function advance(operation: BotOperation, definition: () => Promise<ChatAgent | null>): Promise<{ operation: BotOperation; agent: ChatAgent }> {
+  async function advance(operation: BotOperation, definition: () => Promise<ChatAgent | null>,
+    initialize?: BotActivationInitializer): Promise<{ operation: BotOperation; agent: ChatAgent }> {
     let current = operation;
     let step: FailureCode = "definition_failed";
     try {
@@ -191,7 +198,7 @@ export function createBotInstantiation(deps: {
         });
       }
       step = "activation_failed";
-      return { operation: await activate(current, agent), agent };
+      return { operation: await activate(current, agent, initialize), agent };
     } catch (error: unknown) {
       // Another request for the same creation moved it forward first; it is not a failure.
       if (error instanceof BotStateError && (error.code === "revision_conflict" || error.code === "invalid_transition")) {
@@ -203,6 +210,7 @@ export function createBotInstantiation(deps: {
         console.warn("[bots] bot creation step failed:", step, error instanceof Error ? error.name : "UnknownError");
       }
       await fail(current, capacity ? "capacity_exceeded" : conflict ? "definition_conflict" : step);
+      if (initialize && error instanceof BotInstantiationError && error.code === "conflict") throw error;
       throw new BotInstantiationError(capacity ? "rate_limited" : "unavailable");
     }
   }
@@ -235,7 +243,8 @@ export function createBotInstantiation(deps: {
     });
   }
 
-  async function instantiate(ownerId: string, requestValue: unknown, custom?: import("@matrix-os/contracts").CreateManagedCustomBotRequest): Promise<InstantiateBotResponse> {
+  async function instantiate(ownerId: string, requestValue: unknown, custom?: import("@matrix-os/contracts").CreateManagedCustomBotRequest,
+    initialize?: BotActivationInitializer): Promise<InstantiateBotResponse> {
       const parsed = InstantiateBotRequestSchema.safeParse(requestValue);
       if (!parsed.success) throw new BotInstantiationError("invalid_request");
       const request = parsed.data;
@@ -297,7 +306,7 @@ export function createBotInstantiation(deps: {
         })
         : () => deps.agents.get(scope, operation.botId);
       try {
-        const finished = await advance(operation, definition);
+        const finished = await advance(operation, definition, initialize);
         return response(finished.operation, finished.agent, created);
       } catch (error: unknown) {
         if (error instanceof ConcurrentCreationError) return awaitConcurrent(ownerId, request.clientRequestId, created);
@@ -308,6 +317,19 @@ export function createBotInstantiation(deps: {
         throw error;
       }
     }
+  function parseCustom(requestValue: unknown) {
+    const parsed = CreateManagedCustomBotRequestSchema.safeParse(requestValue);
+    if (!parsed.success) {
+      const fields = CreateChatAgentRequestSchema.safeParse(requestValue);
+      throw new BotInstantiationError("invalid_request", fields.success && fields.data.recipe?.skills.includes("matrix-jev-email-triage") ? "unsupported_skill" : undefined);
+    }
+    return parsed.data;
+  }
+
+  function customRequest(clientRequestId: string, input: ReturnType<typeof parseCustom>) {
+    return { clientRequestId, recipe: MANAGED_CUSTOM_BOT_RECIPE_REF, name: input.name, selection: input.selection };
+  }
+
   return {
     instantiate: (ownerId: string, requestValue: unknown) => instantiate(ownerId, requestValue),
     /** The creation request with this ID: the bot it reserved, its payload, and whether it finished. */
@@ -338,12 +360,31 @@ export function createBotInstantiation(deps: {
       return true;
     },
     async createCustom(ownerId: string, requestValue: unknown): Promise<InstantiateBotResponse> {
-      const parsed = CreateManagedCustomBotRequestSchema.safeParse(requestValue);
-      if (!parsed.success) {
-        const fields = CreateChatAgentRequestSchema.safeParse(requestValue);
-        throw new BotInstantiationError("invalid_request", fields.success && fields.data.recipe?.skills.includes("matrix-jev-email-triage") ? "unsupported_skill" : undefined);
+      const input = parseCustom(requestValue);
+      return instantiate(ownerId, customRequest(managedCustomOperationRequestId(ownerId, input.clientRequestId), input), input);
+    },
+    /** Internal entry point. User-supplied creation requests cannot reach the Hatch operation namespace. */
+    async createHatched(ownerId: string, draftId: string, requestValue: unknown, initialize: BotActivationInitializer,
+      options: { resumeLegacy?: boolean } = {}): Promise<InstantiateBotResponse> {
+      const input = parseCustom(requestValue);
+      const initializeExact: BotActivationInitializer = async (trx, agent) => {
+        if (!isDeepStrictEqual(agent.selection, input.selection) || !isDeepStrictEqual(agent.recipe, input.recipe)) throw new BotInstantiationError("conflict");
+        await initialize(trx, agent);
+      };
+      // Old drafts used ordinary managed-custom IDs. Replay that exact payload where it exists rather than create a duplicate.
+      const legacy = options.resumeLegacy ? await operations.get(ownerId, managedCustomOperationRequestId(ownerId, input.clientRequestId)) : undefined;
+      const requestId = legacy?.clientRequestId ?? managedCustomHatchRequestId(ownerId, draftId, input.clientRequestId);
+      const result = await instantiate(ownerId, customRequest(requestId, input), input, initializeExact);
+      if (legacy && result.operation === "replayed") {
+        // The old release may have activated the operation without publishing the draft.
+        // The initializer verifies the claim and file and is also safe if another retry already completed it.
+        await deps.chats.withTransaction(async (repository) => {
+          const agent = await deps.agents.get(owner(ownerId), result.agent.id);
+          if (!agent) throw new BotInstantiationError("conflict");
+          await initializeExact(ownerBotExecutor(repository.kysely), agent);
+        });
       }
-      return instantiate(ownerId, { clientRequestId: managedCustomOperationRequestId(ownerId, parsed.data.clientRequestId), recipe: MANAGED_CUSTOM_BOT_RECIPE_REF, name: parsed.data.name, selection: parsed.data.selection }, parsed.data);
+      return result;
     },
     /**
      * Reconciliation: finishes an unfinished operation whose definition file

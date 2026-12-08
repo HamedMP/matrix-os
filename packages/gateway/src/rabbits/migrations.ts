@@ -236,6 +236,14 @@ export const RABBIT_MIGRATIONS: readonly RabbitMigration[] = [
       `.execute(trx);
     },
   },
+  {
+    version: 10,
+    name: "rabbit_hatch_confirmation",
+    // An older claim has no proof of confirmation and resumes with the safe defaults.
+    async up(trx) {
+      await sql`ALTER TABLE rabbit_hatch_drafts ADD COLUMN IF NOT EXISTS hatch_settings_confirmed BOOLEAN`.execute(trx);
+    },
+  },
 ];
 
 export type RabbitSchemaMode = "current" | "read_compatible";

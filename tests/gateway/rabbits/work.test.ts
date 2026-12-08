@@ -118,6 +118,22 @@ describe("rabbit work profiles", () => {
 });
 
 describe("rabbit work fields in Hatch", () => {
+  it("keeps a shared home when the draft has a dedicated marker without a computer ID", async () => {
+    harness = await createRabbitHarness();
+    const draftResponse = await send(harness, "POST", "/api/rabbits/drafts", {
+      clientRequestId: "req_shared_draft",
+      payload: { purpose: "Help with customer requests", homeDedicated: true },
+    });
+    expect(draftResponse.status).toBe(201);
+    const { draft } = HatchDraftResponseSchema.parse(await draftResponse.json());
+    const hatch = await send(harness, "POST", `/api/rabbits/drafts/${draft.draftId}/hatch`, {
+      baseRevision: draft.revision, clientRequestId: "req_shared_hatch", confirmSettings: true,
+    });
+    expect(hatch.status).toBe(201);
+    const { rabbitId } = HatchCommitResponseSchema.parse(await hatch.json());
+    expect((await getProfile(harness, rabbitId)).home).toMatchObject({ computerId: null, dedicated: false });
+  });
+
   it.each([
     ["owner session", undefined, workIdentity],
     ["scoped token", { scopes: "rabbits.write" }, null],
@@ -132,7 +148,7 @@ describe("rabbit work fields in Hatch", () => {
     const { draft } = HatchDraftResponseSchema.parse(await draftResponse.json());
     const path = `/api/rabbits/drafts/${draft.draftId}/hatch`;
     const body = { baseRevision: draft.revision, clientRequestId: "req_work_hatch" };
-    const response = await send(harness, "POST", path, body, options);
+    const response = await send(harness, "POST", path, { ...body, ...(expectedIdentity && { confirmSettings: true }) }, options);
     expect(response.status).toBe(201);
     const { rabbitId } = HatchCommitResponseSchema.parse(await response.json());
     const replay = await send(harness, "POST", path, body);

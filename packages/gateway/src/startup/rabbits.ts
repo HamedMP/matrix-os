@@ -16,7 +16,7 @@ import { FREE_MANAGED_MODEL_ID, MATRIX_PI_CHAT_INSTANCE_ID } from "@matrix-os/co
 import { HatchDraftRepository } from "../rabbits/drafts.js";
 import { RabbitHatchRefusedError, RabbitHatchService, type RabbitHatcher } from "../rabbits/hatch-service.js";
 import { RabbitError } from "../rabbits/errors.js";
-import { BotInstantiationError } from "../bots/instantiation.js";
+import { BotInstantiationError, type BotInstantiation } from "../bots/instantiation.js";
 import { RabbitWarrenService } from "../rabbits/warrens.js";
 import { RabbitRelationshipService } from "../rabbits/relationships.js";
 
@@ -37,7 +37,7 @@ export interface StartRabbitsOptions {
    * admission is connected to this module's instruction sync so a run never starts on instructions that are behind.
    */
   bots?: {
-    instantiation?: { createCustom(ownerId: string, request: unknown): Promise<{ agent: { id: string }; operation: "created" | "replayed" }> };
+    instantiation?: Pick<BotInstantiation, "createHatched">;
     rabbitInstructions?: Pick<RabbitInstructionAdmission, "connect">;
   };
   /** Test seam: replaces the schema migration step (single-flight either way). */
@@ -46,6 +46,28 @@ export interface StartRabbitsOptions {
   hatcher?: RabbitHatcher;
   /** Called once with the runtime close; lets the host drain rabbits with bot services. */
   onClose?: (close: () => Promise<void>) => void;
+}
+
+export function createRabbitHatcher(instantiation?: Pick<BotInstantiation, "createHatched">): RabbitHatcher {
+  return {
+    async create(ownerId, input, initialize) {
+      if (!instantiation) throw new RabbitHatchRefusedError("unavailable");
+      try {
+        const result = await instantiation.createHatched(ownerId, input.draftId, {
+          clientRequestId: input.clientRequestId, name: input.name, description: input.description, instructions: input.instructions,
+          selection: { instanceId: MATRIX_PI_CHAT_INSTANCE_ID, model: FREE_MANAGED_MODEL_ID },
+        }, initialize, { resumeLegacy: input.resumeLegacy });
+        return { agentId: result.agent.id, operation: result.operation };
+      } catch (error: unknown) {
+        const code = error instanceof BotInstantiationError ? error.code : null;
+        console.warn("[rabbits] hatch instantiation failed", { code: code ?? (error instanceof Error ? error.name : "UnknownError") });
+        if (code === "rate_limited") throw new RabbitHatchRefusedError("capacity");
+        if (code === "conflict") throw new RabbitError("conflict");
+        if (code === "invalid_request") throw new RabbitHatchRefusedError("invalid_request");
+        throw new RabbitError("unavailable");
+      }
+    },
+  };
 }
 
 /**
@@ -71,7 +93,11 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
     repository: new RabbitProfileRepository(db),
     agents: {
       get: (o, id) => options.agents.get(o, id),
-      listArchived: (o) => options.agents.list(owner(o.ownerId), true),
+      listArchived: async (o) => {
+        const archived = (await options.agents.list(owner(o.ownerId), true)).filter((agent) => agent.archived);
+        const hatching = await repository.unfinishedHatchIds(o.ownerId, archived.map((agent) => agent.id));
+        return archived.filter((agent) => !hatching.includes(agent.id));
+      },
       setArchived: async (o, id, baseRevision, archived) => { await options.agents.update(o, id, { baseRevision, archived }); },
       setInstructions: async (o, id, baseRevision, instructions) => { await options.agents.update(o, id, { baseRevision, instructions }); },
     },
@@ -80,29 +106,10 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
   const disconnectRunAdmission = options.bots?.rabbitInstructions?.connect((ownerId, rabbitId) => profiles.settlePendingInstructions(ownerId, rabbitId));
   const lockOwner = (trx: Transaction<unknown>, ownerId: string) => lockChatAgentOwner(trx as unknown as Transaction<ChatDatabase>, { type: "personal", ownerId });
   const drafts = new HatchDraftRepository(db, lockOwner);
-  const hatcher: RabbitHatcher = options.hatcher ?? {
-    async create(ownerId, input) {
-      const instantiation = options.bots?.instantiation;
-      if (!instantiation) throw new RabbitHatchRefusedError("unavailable");
-      let result;
-      try {
-        result = await instantiation.createCustom(ownerId, {
-          clientRequestId: input.clientRequestId, name: input.name, description: input.description, instructions: input.instructions,
-          selection: { instanceId: MATRIX_PI_CHAT_INSTANCE_ID, model: FREE_MANAGED_MODEL_ID },
-        });
-      } catch (error: unknown) {
-        // Map the bot runtime's typed codes; "unavailable" covers a computer without the managed Matrix AI runtime.
-        const code = error instanceof BotInstantiationError ? error.code : null;
-        console.warn("[rabbits] hatch instantiation failed", { code: code ?? (error instanceof Error ? error.name : "UnknownError") });
-        if (code === "rate_limited") throw new RabbitHatchRefusedError("capacity");
-        if (code === "conflict") throw new RabbitError("conflict");
-        if (code === "invalid_request") throw new RabbitHatchRefusedError("invalid_request");
-        throw new RabbitError("unavailable");
-      }
-      return { agentId: result.agent.id, operation: result.operation };
-    },
-  };
-  const hatching = { drafts, hatch: new RabbitHatchService({ drafts, rabbits: service, hatcher, db, lockOwner }) };
+  const hatcher = options.hatcher ?? createRabbitHatcher(options.bots?.instantiation);
+  const hatching = { drafts, hatch: new RabbitHatchService({
+    drafts, rabbits: service, hatcher, db, lockOwner, getAgent: (ownerId, rabbitId) => options.agents.get(owner(ownerId), rabbitId),
+  }) };
   let sweepTimer: ReturnType<typeof setInterval> | undefined;
   let sweeping: Promise<unknown> | undefined;
   let closed = false;
