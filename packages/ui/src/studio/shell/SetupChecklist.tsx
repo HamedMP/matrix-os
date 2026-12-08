@@ -1,6 +1,7 @@
 import { CircleCheck, Circle } from "lucide-react";
 import { checklistProgress, type ChecklistFact } from "../model/checklist-facts.js";
 import { Kbd } from "../primitives/Kbd.js";
+import { formatShortcut } from "../primitives/primitive-model.js";
 
 /** Figma 3a.9 `3096:51410`: lives on the empty Studio until every item was observed (R38). */
 export function SetupChecklist({ facts }: { facts: readonly ChecklistFact[] }) {
@@ -18,7 +19,7 @@ export function SetupChecklist({ facts }: { facts: readonly ChecklistFact[] }) {
             {item.checked ? <CircleCheck aria-label="Done" strokeWidth={1.75} /> : <Circle aria-label="Not done" strokeWidth={1.75} />}
             <span className="st-checklist-text">
               <span className="st-checklist-title">{item.title}</span>
-              <span className="st-checklist-body">{item.checked ? item.done : item.todo}</span>
+              <span className="st-checklist-body">{item.checked ? item.done : item.shortcut ? `${item.todo} (${formatShortcut(item.shortcut)}).` : item.todo}</span>
             </span>
           </li>
         ))}
