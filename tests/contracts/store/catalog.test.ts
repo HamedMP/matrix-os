@@ -32,6 +32,29 @@ describe("store contracts: one artifact validation for the platform and the comp
   const file = (path: string, text = "x") => ({ path, bytes: new TextEncoder().encode(text) });
   const vite = (build?: unknown) => file("matrix.json", JSON.stringify({ runtime: "vite", ...(build === undefined ? {} : { build }) }));
 
+  it.each([
+    { name: "" }, { slug: "Bad/Slug" }, { version: "v1" },
+    { runtimeVersion: "latest" }, { database: "sqlite" }, { permissions: [1] },
+    { resources: { memoryMb: 0 } }, { serve: {} }, { hidden: "yes" },
+    { distributionStatus: "community" },
+  ])("rejects runtime-invalid manifest fields %j", fields => {
+    expect(validateStoreArtifact([file("index.html"), file("matrix.json", JSON.stringify({ runtime: "static", ...fields }))])).toEqual({
+      ok: false, check: "manifest", detail: "invalid_manifest",
+    });
+  });
+
+  it("rejects shared scope in community artifacts", () => {
+    expect(validateStoreArtifact([file("index.html"), file("matrix.json", '{"scope":"shared"}')])).toEqual({
+      ok: false, check: "manifest", detail: "invalid_manifest",
+    });
+  });
+
+  it("rejects vite output the runtime does not serve", () => {
+    expect(validateStoreArtifact([file("custom/index.html"), vite({ command: "vite build", output: "custom" })])).toEqual({
+      ok: false, check: "manifest", detail: "invalid_build",
+    });
+  });
+
   it("accepts a static app with a root index.html and a vite app with its built entry", () => {
     expect(validateStoreArtifact([file("index.html")])).toMatchObject({ ok: true, runtime: "static", entry: "index.html" });
     expect(validateStoreArtifact([file("index.html"), file("dist/index.html"), vite({ command: "vite build", output: "dist" })])).toMatchObject({ ok: true, runtime: "vite", entry: "dist/index.html" });
