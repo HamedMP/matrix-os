@@ -19,14 +19,14 @@ function compareVersions(a: string, b: string): number {
  * bounded LRU (32, 10 min); a start must name the live plan id and revision or it is a conflict.
  */
 export function createStoreInstallPlans(options: {
-  computer: () => { name: string; version: string };
+  computer: { name: string; version: string };
   now?: () => number;
 }) {
   const now = options.now ?? Date.now;
   const cache = new StoreCatalogCache<StoredPlan>(PLAN_CACHE_MAX, PLAN_TTL_MS, now);
   return {
     create(listing: StoreListingView, minMatrixVersion: string | null = null, org: StoreInstallPlan["org"] = null): StoreInstallPlan {
-      const computer = options.computer();
+      const computer = options.computer;
       const incompatible = minMatrixVersion && computer.version !== "unknown" && compareVersions(computer.version, minMatrixVersion) < 0
         ? { minVersion: minMatrixVersion, currentVersion: computer.version }
         : null;

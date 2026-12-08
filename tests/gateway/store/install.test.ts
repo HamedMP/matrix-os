@@ -43,7 +43,7 @@ function buildRuntime(options: BuildOptions = {}) {
   const app = new Hono();
   app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
   const gallery = options.gallery ?? createAppGalleryService({ homePath, catalogPath, templatePath });
-  const runtime = registerStoreRoutes(app, { installJobTiming: options.installJobTiming, homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: options.flags ?? "all" } as NodeJS.ProcessEnv, platform: null, gallery, appRegistry: options.appRegistry === undefined ? anyTables : options.appRegistry, computer: () => ({ name: "Maya's Matrix", version: options.version ?? "2026.12.1" }) });
+  const runtime = registerStoreRoutes(app, { installJobTiming: options.installJobTiming, homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: options.flags ?? "all" } as NodeJS.ProcessEnv, platform: null, gallery, appRegistry: options.appRegistry === undefined ? anyTables : options.appRegistry, computer: { name: "Maya's Matrix", version: options.version ?? "2026.12.1" } });
   return { app, runtime };
 }
 const build = (options?: BuildOptions) => buildRuntime(options).app;

@@ -28,7 +28,7 @@ export interface StoreRouteOptions {
   platform?: StorePlatformClient | null;
   catalog?: StoreCatalogService;
   /** The target computer's display name and Matrix version (R-DT-1, R-ER-4). */
-  computer?: () => { name: string; version: string };
+  computer?: { name: string; version: string };
   /**
    * The owner database's app registry. Installs and updates create an app's tables through it
    * before the app is published. null or absent: this computer has no owner database, so an app
@@ -165,7 +165,8 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
     } catch (error) { return mapStoreError(c, error); }
   });
 
-  const plans = createStoreInstallPlans({ computer: options.computer ?? (() => ({ name: env.MATRIX_HANDLE || "This computer", version: "unknown" })) });
+  const computer = options.computer ?? { name: env.MATRIX_HANDLE || "This computer", version: "unknown" };
+  const plans = createStoreInstallPlans({ computer });
   let keyCache: { at: number; keys: Map<string, string> } | null = null;
   const keyring = async () => {
     if (keyCache && Date.now() - keyCache.at < 10 * 60_000) return keyCache.keys;
@@ -258,10 +259,9 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
   });
 
   const installed = createStoreInstalled({ homePath: options.homePath, gallery, onUninstalled: app => report(app.listingId, false), onRestored: app => report(app.listingId, true) });
-  const computerName = () => (options.computer?.() ?? { name: env.MATRIX_HANDLE || "This computer" }).name;
 
   app.get("/api/store/installed", async c => {
-    try { return c.json({ items: (await installed.list()).slice(0, 100), nextCursor: null, computer: { name: computerName() } }); }
+    try { return c.json({ items: (await installed.list()).slice(0, 100), nextCursor: null, computer: { name: computer.name } }); }
     catch (error) { return mapStoreError(c, error); }
   });
 

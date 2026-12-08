@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mkdtemp, mkdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
@@ -18,7 +18,8 @@ async function createApp() {
   homes.push(homePath);
   await mkdir(join(homePath, "apps"));
   const app = new Hono();
-  registerAppManagementRoutes(app, { homePath });
+  app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
+  await registerAppManagementRoutes(app, { homePath });
   return app;
 }
 
@@ -31,6 +32,29 @@ describe("gateway app management route registration", () => {
     const invalidIcon = await app.request("/api/apps/bad.slug/icon", { method: "POST" });
     expect(invalidIcon.status).toBe(400);
     expect(await invalidIcon.json()).toEqual({ error: "Invalid slug" });
+  });
+
+  it("snapshots the computer version at Store route registration", async () => {
+    vi.stubEnv("MATRIX_USER_ID", "owner");
+    vi.stubEnv("MATRIX_FLAGS", "all");
+    vi.stubEnv("PLATFORM_INTERNAL_URL", "");
+    const files = await mkdtemp(join(tmpdir(), "matrix-store-version-"));
+    homes.push(files);
+    const startup = join(files, "startup");
+    const replacement = join(files, "replacement");
+    await writeFile(startup, "2026.12.1");
+    await writeFile(replacement, "2026.12.2");
+    vi.stubEnv("MATRIX_BUNDLE_VERSION_FILE", startup);
+    const app = await createApp();
+    vi.stubEnv("MATRIX_BUNDLE_VERSION_FILE", replacement);
+
+    for (let i = 0; i < 2; i += 1) {
+      const response = await app.request("/api/store/installs/plan", {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ listingId: "matrix:folio" }),
+      });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ computer: { version: "2026.12.1" } });
+    }
   });
 
   it("limits DELETE request bodies before app deletion", async () => {
@@ -85,19 +109,19 @@ describe("gateway app management route registration", () => {
     const app = new Hono();
     app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
     // The gateway registers these routes through registerHomeUtilityRoutes.
-    const routes = registerHomeUtilityRoutes({ app, homePath, appRegistry: { register: async () => undefined } } as never);
+    const routes = await registerHomeUtilityRoutes({ app, homePath, appRegistry: { register: async () => undefined } } as never);
     const post = (path: string, body: unknown) => app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     const catalog = await (await app.request("/api/store/catalog")).json() as { items: { id: string }[] };
     const plan = await (await post("/api/store/installs/plan", { listingId: catalog.items[0]!.id })).json() as { planId: string };
-    routes.close();
+    await routes.close();
     // A closed Store accepts no new install.
     const refused = await post("/api/store/installs", { type: "start", planId: plan.planId, planRevision: 1, skipped: [] });
     expect(refused.status).toBe(429);
     expect(await refused.json()).toEqual({ error: "busy" });
 
     const server = await readFile("packages/gateway/src/server.ts", "utf8");
-    expect(server).toContain("const homeUtilityRoutes = registerHomeUtilityRoutes({");
-    expect(server.slice(server.indexOf("async close() {"))).toContain("homeUtilityRoutes.close();");
+    expect(server).toContain("const homeUtilityRoutes = await registerHomeUtilityRoutes({");
+    expect(server.slice(server.indexOf("async close() {"))).toContain("await homeUtilityRoutes.close()");
   });
 
   it("rejects a non-string icon style at the route boundary", async () => {

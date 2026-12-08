@@ -56,7 +56,7 @@ function setup(options: { connectResult?: "connected" | StoreConnectFailure; fai
   const app = new Hono();
   app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
   // The owner database's app registry: a Made by Matrix app's tables are created before it is installed.
-  registerStoreRoutes(app, { homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: "all" } as NodeJS.ProcessEnv, platform: null, gallery, appRegistry: { register: async () => undefined }, computer: () => ({ name: "Maya's Matrix", version: "2026.12.1" }) });
+  registerStoreRoutes(app, { homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: "all" } as NodeJS.ProcessEnv, platform: null, gallery, appRegistry: { register: async () => undefined }, computer: { name: "Maya's Matrix", version: "2026.12.1" } });
   const call = async (path: string, init?: RequestInit) => {
     const res = await app.request(path, init);
     const body = await res.json();
