@@ -62,7 +62,9 @@ describe("WS-9 A3 new apps land on the Desktop", () => {
     watcher.emit("apps/demo/matrix.json");
     watcher.emit("apps/demo/matrix.json");
     watcher.emit("apps/demo/matrix.json", "change");
-    await wait(80);
+    // Poll instead of a fixed sleep: a loaded test machine can take longer than 80 ms.
+    for (let attempt = 0; attempt < 100 && changes === 0; attempt += 1) await wait(20);
+    await wait(40);
     const state = await repository.getOrCreateWithExtras("owner-1");
     const demo = state.document.desktop.icons.filter((icon) => icon.path.startsWith("apps/demo"));
     expect(demo).toHaveLength(1);
