@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SpawnResponseSchema } from "@matrix-os/contracts/agents-orchestration";
 import { createAgentOrchestrationServices, type AgentOrchestrationServices } from "../../../packages/gateway/src/agents/services.js";
 import { createAgentsRouteContext } from "../../../packages/gateway/src/agents/routes/context.js";
@@ -33,6 +33,8 @@ describe("spawn (SPN-1)", () => {
   let fixture: Awaited<ReturnType<typeof createAgentsTestDb>>;
   let services: AgentOrchestrationServices;
   let fake: ReturnType<typeof fakeRunner>;
+  let pauseDatabase: Promise<void> | undefined;
+  let spawnReservations: number;
 
   function app() {
     const hono = new Hono();
@@ -50,7 +52,19 @@ describe("spawn (SPN-1)", () => {
   beforeEach(async () => {
     fixture = await createAgentsTestDb();
     fake = fakeRunner();
-    services = await createAgentOrchestrationServices({ db: fixture.db, ownerId: OWNER, computerId: "main", runner: fake.runner, homePath: "/home/matrix" });
+    pauseDatabase = undefined;
+    spawnReservations = 0;
+    const db = fixture.db.withPlugin({
+      transformQuery({ node }) {
+        if (node.kind === "InsertQueryNode" && node.into?.table.identifier.name === "agent_spawn_requests") spawnReservations += 1;
+        return node;
+      },
+      async transformResult({ result }) {
+        await pauseDatabase;
+        return result;
+      },
+    });
+    services = await createAgentOrchestrationServices({ db, ownerId: OWNER, computerId: "main", runner: fake.runner, homePath: "/home/matrix" });
   });
   afterEach(async () => {
     fake.releaseFirstMessages();
@@ -66,6 +80,27 @@ describe("spawn (SPN-1)", () => {
     expect(node).toMatchObject({ workspaceId: "w1", tabId: "t1", placement: "split_right", focus: false, createdBy: "user", depth: 0, harness: "claude", state: "live", labels: { role: "review" } });
     expect(fake.runs[0]).toMatchObject({ argv: ["claude"], task: "fix the flaky test", cwd: "/home/matrix", noParent: true, outliveParent: true });
   });
+
+  it("returns 429 before reserving another spawn while the database is stalled", async () => {
+    const release = Promise.withResolvers<void>();
+    pauseDatabase = release.promise;
+    const running = Array.from({ length: 60 }, (_, index) => spawn({ clientRequestId: `stalled-spawn-${index}` }));
+    let overflow: Promise<Response> | undefined;
+    try {
+      await vi.waitFor(() => expect(spawnReservations).toBe(60));
+      overflow = spawn({ clientRequestId: "stalled-spawn-overflow" });
+      const response = await Promise.race([
+        overflow,
+        vi.waitFor(() => expect(spawnReservations).toBe(61)).then(() => null, () => null),
+      ]);
+      expect(response?.status).toBe(429);
+      expect(spawnReservations).toBe(60);
+    } finally {
+      pauseDatabase = undefined;
+      release.resolve();
+      await Promise.allSettled([...running, overflow]);
+    }
+  }, 15_000);
 
   it("is idempotent on clientRequestId", async () => {
     const first = await (await spawn({ clientRequestId: "same-request-1" })).json();
