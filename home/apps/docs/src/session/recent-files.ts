@@ -43,9 +43,10 @@ export interface RecentFilesOptions {
   /**
    * The office home (spec 2788 §5 expand phase): every touch is also sent
    * there, so the new home and this slot stay in step until the slot is
-   * retired. A mirror failure is logged and never fails the touch.
+   * retired. A mirror failure is logged and never fails the touch. `edited` is
+   * true when the touch came from the owner saving the file under this path.
    */
-  mirror?: (path: string) => Promise<unknown>;
+  mirror?: (path: string, edited: boolean) => Promise<unknown>;
 }
 
 interface StoredList {
@@ -86,7 +87,7 @@ export class RecentFilesStore {
   private readonly limit: number;
   private readonly now: () => Date;
   private readonly log: (message: string, error: unknown) => void;
-  private readonly mirror: ((path: string) => Promise<unknown>) | undefined;
+  private readonly mirror: ((path: string, edited: boolean) => Promise<unknown>) | undefined;
   /** Changes from this window run one after another, so they do not race each other. */
   private queue: Promise<void> = Promise.resolve();
 
@@ -115,12 +116,12 @@ export class RecentFilesStore {
     return stored === null ? [] : stored.entries.slice(0, this.limit);
   }
 
-  /** Puts a document at the top of the list. */
-  touch(file: { path: string; name: string }): Promise<void> {
+  /** Puts a document at the top of the list; `edited` when the owner just saved it under this path. */
+  touch(file: { path: string; name: string }, options: { edited?: boolean } = {}): Promise<void> {
     if (!isBridgePath(file.path)) return Promise.resolve();
     const name = file.name.slice(0, MAX_NAME_LENGTH) || file.path;
     if (this.mirror) {
-      void this.mirror(file.path).catch((error: unknown) => this.log("docs: could not update the office home", error));
+      void this.mirror(file.path, options.edited === true).catch((error: unknown) => this.log("docs: could not update the office home", error));
     }
     return this.enqueue(
       () =>

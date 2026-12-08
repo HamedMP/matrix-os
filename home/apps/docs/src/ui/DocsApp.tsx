@@ -112,7 +112,8 @@ function DocsHome({ handles, files, author, folderMemory, bridge }: { handles: S
   /** Records where the owner leaves the document, for the home's Continue card (spec 2788 HOME-3). */
   const recordAnchor = useCallback((left: { path: string; anchor: ParagraphAnchor }) => {
     if (!officeHomeOn || !officeHome) return;
-    officeHome.touch({ path: left.path, anchor: left.anchor, edited: false }).catch((error: unknown) => {
+    // Only the anchor: leaving a file must not move it above the one being opened (Codex P1).
+    officeHome.touch({ path: left.path, anchor: left.anchor, intent: "anchor" }).catch((error: unknown) => {
       console.warn("docs: could not record where you left off", error instanceof Error ? error.name : error);
     });
   }, [officeHomeOn, officeHome]);
@@ -208,7 +209,8 @@ function DocsHome({ handles, files, author, folderMemory, bridge }: { handles: S
           onOpenPicker={commands.openFromMatrix}
           onNewBlank={commands.newBlank}
           onTemplate={(id) => void actions.newFromTemplate(id)}
-          onAskRabbit={(prompt) => void actions.newBlank().then(() => setRabbitPrompt({ prompt }))}
+          // The prompt binds to the document this create opened, never to one a racing open put in its place.
+          onAskRabbit={(prompt) => void actions.newBlank(() => setRabbitPrompt({ prompt }))}
           onOpenLocal={commands.openFromComputer}
           onNewFromMarkdown={commands.newFromMarkdown}
         />

@@ -10,6 +10,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OfficeHomeCounts, OfficeHomeItem } from "../../../../home/apps/_shared/matrix-os";
 import { clearOfficeHomeMemory } from "../../../../home/apps/_shared/office-ui/home/office-home-client";
+import { DocumentSession } from "../../../../home/apps/docs/src/session/document-session";
 import { docxFromParagraphs, findSurface, installBridge, renderApp } from "./harness";
 
 afterEach(() => { cleanup(); clearOfficeHomeMemory(); vi.restoreAllMocks(); });
@@ -113,6 +114,17 @@ describe("Docs home flag (HOME-1)", () => {
     expect(await screen.findByRole("heading", { name: "Recent documents" })).toBeTruthy();
   });
 
+  // Fault (Codex P1): a live kill (MATRIX_OFFICE_HOME=0, gateway answers unavailable) leaves the new
+  // home on because the client trusts its positive feature snapshot.
+  it("goes back to the shipped start screen when the gateway has switched the home off", async () => {
+    installOfficeHome(true, { rows: [row("Documents/a.docx")] });
+    const officeHome = (window as unknown as { MatrixOS: { officeHome: { enabled: () => Promise<unknown> } } }).MatrixOS.officeHome;
+    officeHome.enabled = async () => { throw bridgeError("unavailable"); };
+    renderApp();
+    expect(await screen.findByRole("heading", { name: "Recent documents" }, { timeout: 5000 })).toBeTruthy();
+    expect(screen.queryByRole("navigation", { name: "Docs home" })).toBeNull();
+  });
+
   // Fault: flag on keeps showing the shipped start screen.
   it("renders the H.1 home with the flag on", async () => {
     installOfficeHome(true, { rows: [row("Documents/contract.docx")] });
@@ -209,6 +221,18 @@ describe("Docs home content (HOME-2)", () => {
     expect(await screen.findByText(/Changed elsewhere/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "keep mine" }));
     await waitFor(() => expect(state.rows[51]?.pinnedAt).not.toBeNull());
+  });
+
+  // Fault: a pin past the 400-pin cap silently drops the owner's choice (gateway answers `limit`).
+  it("says how many files can be pinned when the pin limit is reached", async () => {
+    installOfficeHome(true, { rows: [row("Documents/a.docx")] });
+    const officeHome = (window as unknown as { MatrixOS: { officeHome: { pin: () => Promise<unknown> } } }).MatrixOS.officeHome;
+    officeHome.pin = async () => { throw bridgeError("limit"); };
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    renderApp();
+    fireEvent.click(await screen.findByRole("button", { name: "Pin a.docx" }));
+    expect(await screen.findByText("You can pin up to 400 files. Unpin one first.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Pin a.docx" })).toBeTruthy();
   });
 
   // Fault: removing a pinned file leaves its pin in the Pinned count.
@@ -330,7 +354,8 @@ describe("Docs Continue (HOME-3)", () => {
     await findSurface();
     await waitFor(() => expect(caretBlockText()).toBe("Body text"));
     fireEvent.click(screen.getByRole("button", { name: "Back to Docs home" }));
-    await waitFor(() => expect(touched).toContainEqual(expect.objectContaining({ path: "Documents/plan.docx", anchor: expect.objectContaining({ kind: "paragraph", index: 1 }) })));
+    // An anchor-only touch: it must not reorder Recent (Codex P1, intent "anchor").
+    await waitFor(() => expect(touched).toContainEqual(expect.objectContaining({ path: "Documents/plan.docx", intent: "anchor", anchor: expect.objectContaining({ kind: "paragraph", index: 1 }) })));
     expect(state).toBeTruthy();
   });
 
@@ -347,7 +372,7 @@ describe("Docs Continue (HOME-3)", () => {
     await findSurface();
     await waitFor(() => expect(caretBlockText()).toBe("Body text"));
     window.dispatchEvent(new Event("pagehide"));
-    await waitFor(() => expect(touched).toContainEqual(expect.objectContaining({ path: "Documents/plan.docx", anchor: expect.objectContaining({ kind: "paragraph", index: 1 }) })));
+    await waitFor(() => expect(touched).toContainEqual(expect.objectContaining({ path: "Documents/plan.docx", intent: "anchor", anchor: expect.objectContaining({ kind: "paragraph", index: 1 }) })));
   });
 });
 
@@ -368,6 +393,29 @@ describe("Ask a rabbit (HOME-7)", () => {
     await waitFor(() => expect(prompts.some((prompt) => prompt.includes("Draft a kickoff memo"))).toBe(true));
     expect(await screen.findByRole("group", { name: "Assistant mode" }, { timeout: 5000 })).toBeTruthy();
     expect(bridge.files.writes).toHaveLength(0);
+  });
+
+  // Fault (Codex P1): an open that wins the race against the rabbit's create gets the rabbit's prompt.
+  it("never runs the rabbit's prompt against a document that replaced its new one", async () => {
+    const bytes = await docxFromParagraphs(["Signed contract"]);
+    installOfficeHome(true, { rows: [row("Documents/a.docx")] }, { "Documents/a.docx": bytes });
+    const prompts: string[] = [];
+    Object.assign((window as unknown as { MatrixOS: Record<string, unknown> }).MatrixOS, {
+      capabilities: async () => ({ ai: true }),
+      ai: { routes: async () => ({ routes: [], defaultRoute: null }), generate: async ({ prompt }: { prompt: string }) => { prompts.push(prompt); return { text: "{\"kind\":\"docx\",\"edits\":[]}" }; } },
+    });
+    // A Files open request lands while the blank document is being created, and wins.
+    vi.spyOn(DocumentSession.prototype, "createNew").mockImplementationOnce(async function (this: DocumentSession) {
+      await this.open("Documents/a.docx");
+      return { status: "superseded" } as const;
+    });
+    renderApp();
+    const box = await screen.findByRole("region", { name: "Ask a rabbit" });
+    fireEvent.change(within(box).getByRole("textbox"), { target: { value: "Draft a kickoff memo" } });
+    fireEvent.click(within(box).getByRole("button", { name: /Draft it/ }));
+    await findSurface();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(prompts.some((prompt) => prompt.includes("Draft a kickoff memo"))).toBe(false);
   });
 
   // Fault: without AI access the box still offers a run that cannot work.
