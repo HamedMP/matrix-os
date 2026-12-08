@@ -11,6 +11,7 @@ import {
   type WaitlistEntry,
 } from '@matrix-os/contracts/growth';
 import type { PlatformDB } from '../db.js';
+import { applyNoStoreResponseHeaders } from '../proxy-headers.js';
 import { createBoundedRateLimiter } from '../request-admission.js';
 import { AccountDeletionAdmissionError } from '../account-deletion/admission.js';
 import { emailHmac, type GrowthConfig } from './config.js';
@@ -54,6 +55,10 @@ export function growthError(c: Context, status: 400 | 401 | 403 | 404 | 409 | 41
 
 export function createWaitlistRoutes(deps: WaitlistRouteDeps): Hono {
   const app = new Hono();
+  app.use('/api/growth/*', async (c, next) => {
+    await next();
+    if (c.req.method === 'GET') applyNoStoreResponseHeaders(c.res.headers);
+  });
   const now = deps.now ?? (() => new Date());
   const limiter = createBoundedRateLimiter(PER_OWNER_PER_MINUTE);
   const limit = bodyLimit({ maxSize: MUTATION_BODY_LIMIT, onError: (c) => growthError(c, 400, 'invalid_request') });

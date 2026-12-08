@@ -150,7 +150,10 @@ describe('waitlist routes', () => {
     expect(open.wouldBePosition).toBeUndefined();
     await admitFreeOwners(db, 2, T0);
     await post(joinBody, 'user_first');
-    const full = FreeCapacitySchema.parse(await (await request('/api/growth/free-capacity')).json());
+    const response = await request('/api/growth/free-capacity');
+    expect(response.headers.get('cache-control')).toBe('no-store, private');
+    expect(response.headers.get('cdn-cache-control')).toBe('no-store');
+    const full = FreeCapacitySchema.parse(await response.json());
     expect(full).toMatchObject({ state: 'full', wouldBePosition: 2, accountEmail: EMAIL, region: REGION });
   });
 
