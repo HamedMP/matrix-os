@@ -55,3 +55,28 @@ describe("WS-2 ⌘K commands (spec 2773 keyboard-first)", () => {
     expect(host.notify).toHaveBeenCalledWith("Reconnected 1 MCP server.");
   });
 });
+
+describe("createApiCommandHost", () => {
+  it("serves the view list from a cache refreshed in the background, and MCP through the client", async () => {
+    const { createApiCommandHost } = await import("../../packages/ui/src/studio-commands");
+    const list = { items: [], excluded: [] };
+    const client = { views: { list: vi.fn().mockResolvedValue(list) }, mcp: { servers: { list: vi.fn().mockResolvedValue({ items: [] }), retry: vi.fn() } } };
+    const navigation = { openSettings: vi.fn(), openViewPicker: vi.fn(), launchView: vi.fn() };
+    const host = createApiCommandHost({ navigation, client: () => client as never, notify: vi.fn() });
+    expect(host.viewList()).toBeNull();
+    await Promise.resolve(); await Promise.resolve();
+    expect(host.viewList()).toBe(list);
+    expect(client.views.list).toHaveBeenCalledTimes(1);
+    await host.listMcpServers();
+    expect(client.mcp.servers.list).toHaveBeenCalledWith({});
+    host.openSettings("appearance");
+    expect(navigation.openSettings).toHaveBeenCalledWith("appearance");
+  });
+
+  it("fails MCP calls clearly when offline", async () => {
+    const { createApiCommandHost } = await import("../../packages/ui/src/studio-commands");
+    const host = createApiCommandHost({ navigation: { openSettings: vi.fn(), openViewPicker: vi.fn(), launchView: vi.fn() }, client: () => null, notify: vi.fn() });
+    expect(host.viewList()).toBeNull();
+    await expect(host.listMcpServers()).rejects.toThrow("offline");
+  });
+});

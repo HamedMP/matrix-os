@@ -16,7 +16,7 @@ export type RegisterStudioCommand = (command: StudioCommandSpec) => unknown;
 
 /** What these commands need from a Studio host (Web or Electron). */
 export interface ApiCommandHost {
-  openSettings(sectionId: "views-plugins" | "appearance" | "connect-agent"): void;
+  openSettings(sectionId: string): void;
   openViewPicker(): void;
   /** Opens a view id returned by resolveLaunchView. */
   launchView(viewId: string): void;
