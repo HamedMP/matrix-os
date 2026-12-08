@@ -91,7 +91,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
     if (!options.db) throw new Error("owner database is not configured");
     const db = options.db as Kysely<BrainDatabase>;
     const analytics = safeBrainAnalytics(options.analytics ?? (() => null));
-    await bootstrapBrainDatabase(db);
+    await bootstrapBrainDatabase(db, { timeoutMs: 10_000 });
     const events = new BrainEventBus({ db });
     const ownerId = options.ownerIds[0];
     const moves = ownerId ? createBrainFileMoves(db, ownerId, options.homePath) : null;

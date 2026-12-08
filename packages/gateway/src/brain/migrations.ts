@@ -262,12 +262,24 @@ export const BRAIN_MIGRATIONS: readonly BrainMigration[] = [
   },
 ];
 
+// Single-connection owner databases cannot start overlapping transactions on the same handle.
+const bootstrapping = new WeakMap<Kysely<BrainDatabase>, Promise<{ applied: string[] }>>();
+
 /**
  * Runs pending steps under one transaction-scoped advisory lock, so concurrent boots serialize and
  * each step runs once. The caller owns the pool and its shutdown.
  */
-export async function bootstrapBrainDatabase(db: Kysely<BrainDatabase>): Promise<{ applied: string[] }> {
-  return db.transaction().execute(async (trx) => {
+export async function bootstrapBrainDatabase(db: Kysely<BrainDatabase>, options: { timeoutMs?: number } = {}): Promise<{ applied: string[] }> {
+  const running = bootstrapping.get(db);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new AbortController();
+  const timeoutMs = options.timeoutMs;
+  const work = running ?? db.transaction().execute(async (trx) => {
+    deadline.signal.throwIfAborted();
+    if (timeoutMs !== undefined) {
+      // Bound the SQL wait too, so a held lock does not pin an owner pool connection.
+      await sql`SELECT set_config('statement_timeout', ${String(timeoutMs)}, true)`.execute(trx);
+    }
     await sql`SELECT pg_advisory_xact_lock(${BRAIN_MIGRATION_LOCK})`.execute(trx);
     await sql`CREATE TABLE IF NOT EXISTS brain_schema_migrations (
       id text PRIMARY KEY,
@@ -277,10 +289,27 @@ export async function bootstrapBrainDatabase(db: Kysely<BrainDatabase>): Promise
     const applied: string[] = [];
     for (const migration of BRAIN_MIGRATIONS) {
       if (done.has(migration.id)) continue;
+      deadline.signal.throwIfAborted();
       await migration.up(trx);
       await trx.insertInto("brain_schema_migrations").values({ id: migration.id }).onConflict((oc) => oc.column("id").doNothing()).execute();
       applied.push(migration.id);
     }
+    deadline.signal.throwIfAborted();
     return { applied };
+  }).finally(() => { bootstrapping.delete(db); });
+  if (!running) bootstrapping.set(db, work);
+  // Also bound pool acquisition and drivers that do not honor a server-side statement timeout.
+  const timeout = timeoutMs === undefined ? null : new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      const error = new Error("Brain migration timed out");
+      deadline.abort(error);
+      reject(error);
+    }, timeoutMs);
   });
+  try {
+    const result = await (timeout ? Promise.race([work, timeout]) : work);
+    return running ? { applied: [] } : result;
+  } finally {
+    clearTimeout(timer);
+  }
 }
