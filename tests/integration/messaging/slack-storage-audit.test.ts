@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sql, type Kysely } from "kysely";
+import { SLACK_BRAIN_THREAD_CONTEXT_MARKER } from "@matrix-os/contracts";
 import { createCollaborationTestDatabase, createRealCollaborationTestDatabase, collaborationActors as actors, collaborationIds as ids,
   collaborationExecutionEligibility, type CollaborationTestDatabase } from "../../gateway/collaboration-test-support.js";
 import { bootstrapChatDatabase } from "../../../packages/gateway/src/chat/database.js";
@@ -88,7 +89,7 @@ describe("R-S8 Slack storage audit: only messages sent to Matrix are stored", ()
     await rm(home, { recursive: true, force: true });
   });
 
-  async function runAudit(withPort: boolean) {
+  async function runAudit(withPort: boolean, seed?: (brain: CompanyBrainService) => Promise<void>) {
     const db = fixture.db;
     await bootstrapChatDatabase(db); await bootstrapCollaborationDatabase(db);
     await bootstrapSlackCompanyDatabase(db as unknown as Kysely<SlackCompanyDatabase>);
@@ -114,6 +115,8 @@ describe("R-S8 Slack storage audit: only messages sent to Matrix are stored", ()
     const authority = new CollaborationAuthority(collaboration, { now: () => now, organizationPrecondition });
     const brain = new CompanyBrainService({ db: db as unknown as Kysely<CompanyBrainDatabase>, authority, ownerId: actors.owner, now: () => now });
     const chats = new ChatRepository(db);
+    // An inherited Chat scope is admitted only through the live authority and the owner's current provider route.
+    chats.setSharedAuthorizer((scopeId, actorId, action) => authority.authorize({ scopeId, actorId, action }));
 
     // The fake model sees only what the run is given and answers without echoing it.
     const modelInputs: string[] = [];
@@ -134,8 +137,10 @@ describe("R-S8 Slack storage audit: only messages sent to Matrix are stored", ()
           const queuedTurnId = `qturn_audit_${++queued}`;
           await chats.enqueueSharedQueuedTurn({ type: "personal", ownerId: actors.owner }, {
             chatId: ids.chat, scopeId: childId, queuedTurnId, clientRequestId: request.clientRequestId, requestingActorId: actors.owner,
-            acceptedAuthEpoch: 1, payloadHash: createHash("sha256").update(request.text).digest("hex"), expectedRevision: 1,
+            acceptedAuthEpoch: 0, payloadHash: createHash("sha256").update(request.text).digest("hex"), expectedRevision: 1,
             parts: [{ type: "text", text: request.text }], interactionMode: "default", permissionMode: "supervised", acceptedAt: now.toISOString(),
+            canonicalProviderAuthority: { driverKind: "claude_code", selection: { instanceId: "claude_code_default", model: "opus" },
+              currentOwnerRoute: true, providerAccessSourceId: "source_audit", routeGeneration: "f".repeat(64) },
             capabilitySnapshot: { revision: "shared-catalog-1", rootChat: true, attachments: [], resources: [], tools: [], approvals: true,
               userInput: false, resume: true, cancellation: true, steering: "none", worktrees: "none", interactionModes: ["default"], permissionModes: ["supervised"] } });
           return { request: { id: queuedTurnId } };
@@ -150,6 +155,7 @@ describe("R-S8 Slack storage audit: only messages sent to Matrix are stored", ()
       companyPublicationApproved: true,
       event: { appId: "A123", teamId: "T123", userId: "U123", channelId: "C123", eventId: "Ev123", ts: "1790766000.000001", threadTs: "1790765000.000000",
         text: `<@UMATRIX> what is the launch status? ${MENTION_CANARY}`, kind: "mention" } };
+    await seed?.(brain);
     await service.receive(envelope);
     await service.drain();
     await service.drain();
@@ -173,6 +179,8 @@ describe("R-S8 Slack storage audit: only messages sent to Matrix are stored", ()
     const mentionLocations = new Set(hits.filter((hit) => hit.canary === MENTION_CANARY).map((hit) => hit.location));
     expect(mentionLocations.size).toBeGreaterThan(0);
     expect(mentionLocations.has("slack_company_inbox.request_text")).toBe(true);
+    // The canonical Chat write really happened, so the scan below covers it.
+    expect(mentionLocations.has("chat_queued_turns.parts")).toBe(true);
     // The thread was read and, when the port exists, given to the model for this run only.
     if (withPort) {
       expect(attached.size).toBe(1);
@@ -181,5 +189,27 @@ describe("R-S8 Slack storage audit: only messages sent to Matrix are stored", ()
       expect(attached.size).toBe(0);
     }
     expect(hits.filter((hit) => hit.canary !== MENTION_CANARY)).toEqual([]);
+  });
+
+  // Codex #4150 P0-2. Fault detected: a request admitted before the legacy scrub reaches a Brain source copies
+  // that source's stored thread text into the receipt and the Chat, where later scrub passes skip it.
+  it("copies no legacy thread text into a new request while the scrub has not run", async () => {
+    const legacyCanary = `legacythreadcanary${randomUUID().replaceAll("-", "")}`;
+    const cleanCanary = `cleansourcecanary${randomUUID().replaceAll("-", "")}`;
+    await runAudit(false, async (brain) => {
+      // What an earlier release stored: the mention, then the fetched thread under the legacy marker.
+      await brain.captureSlackMention(ids.scope, childId, actors.owner, {
+        approval: { ownerId: actors.owner, organizationId: "org_team", scopeId: ids.scope }, appId: "A123", teamId: "T123", channelId: "C123",
+        eventId: "EvLegacy", ts: "1790760000.000001", text: `What is the launch status?${SLACK_BRAIN_THREAD_CONTEXT_MARKER}\n[{"text":"launch status ${legacyCanary}"}]` });
+      await brain.publish(ids.scope, actors.owner, { sourceId: "c".repeat(64), audienceScopeId: ids.scope, title: "Launch plan",
+        text: `The launch status is green ${cleanCanary}`, permalink: "https://example.com/launch-plan", sourceUpdatedAt: now.toISOString(), expectedRevision: 0 });
+    });
+    const db = fixture.db as unknown as Kysely<unknown>;
+    const legacyHits = (await scanDatabase(db, [legacyCanary])).map((hit) => hit.location);
+    // Non-vacuous: the legacy source is still unscrubbed, and evidence did reach the request.
+    expect(legacyHits).toContain("company_brain_documents.text");
+    expect((await scanDatabase(db, [cleanCanary])).map((hit) => hit.location)).toEqual(expect.arrayContaining(["slack_company_inbox.request_text", "chat_queued_turns.parts"]));
+    expect(legacyHits.filter((location) => location !== "company_brain_documents.text")).toEqual([]);
+    expect(captured.some((line) => line.includes(legacyCanary))).toBe(false);
   });
 });
