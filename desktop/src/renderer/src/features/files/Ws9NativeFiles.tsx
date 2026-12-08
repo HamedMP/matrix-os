@@ -69,6 +69,16 @@ function nativeFilesProvider(api: ApiClient): FilesProvider {
     },
     mutate: {
       async mkdir(path) { try { await api.post("/api/files/mkdir", { path }); } catch (error: unknown) { throw asFilesError(error); } },
+      async write(path, data, options) {
+        try {
+          const params = new URLSearchParams({ path, ...(options.replace ? { force: "true" } : {}) });
+          await api.putBytes(`/api/files/blob?${params}`, data, { "content-type": "application/octet-stream" }, { signal: options.signal, timeoutMs: 60_000 });
+          return "written";
+        } catch (error: unknown) {
+          if (error instanceof AppError && error.httpStatus === 409) return "exists";
+          throw asFilesError(error);
+        }
+      },
       async rename(from, to) { try { await api.post("/api/files/rename", { from, to }); } catch (error: unknown) { throw asFilesError(error); } },
       async duplicate(path) { try { await api.post("/api/files/duplicate", { path }); } catch (error: unknown) { throw asFilesError(error); } },
       async trash(path) {
