@@ -7,6 +7,7 @@ import { appendAgentEvent } from "./events.js";
 import { AgentsError } from "./errors.js";
 import { createRateLimiter, type RateLimiter } from "./rate-limit.js";
 import { resolveWithinHome } from "../path-security.js";
+import { safeAnalytics, type AgentsAnalytics } from "./analytics.js";
 
 type Row = Selectable<AgentNodesTable>;
 export interface TabRef { workspaceId: string; tabId: string }
@@ -62,8 +63,10 @@ export function createSpawnService(options: {
   computerId: string | null;
   now?: () => Date;
   onChange?: (ownerId: string) => void;
+  analytics?: AgentsAnalytics;
   limiter?: RateLimiter;
 }): SpawnService {
+  const capture = safeAnalytics(options.analytics);
   const { db } = options;
   const now = options.now ?? (() => new Date());
   const limiter = options.limiter ?? createRateLimiter(() => now().getTime());
@@ -176,6 +179,7 @@ export function createSpawnService(options: {
           return inserted;
         });
         changed(ownerId);
+        capture("agents_spawned", { target: input.target, initiator: initiator.kind, cross_computer: false });
         return { node: nodeFromRow(row), replayed: false };
       } catch (error: unknown) {
         // A failed spawn frees its clientRequestId so the person can retry.
