@@ -1,4 +1,5 @@
 import { sql, type Kysely } from "kysely";
+import { NotificationDeferredError } from "./copy.js";
 import type { NotificationDatabase } from "./schema.js";
 
 /**
@@ -70,14 +71,13 @@ const boundGateEnabled = async () => (boundGate ? boundGate() : false);
 
 export function createAgentNotificationSource(db: Kysely<NotificationDatabase>, ownerId: string, enabled: () => Promise<boolean> = boundGateEnabled) {
   let unavailableUntil = 0;
+  // Fail closed: a gate that cannot answer pushes nothing.
+  const gateEnabled = () => enabled().catch((error: unknown) => {
+    console.warn("[notifications] agents gate unavailable:", error instanceof Error ? error.name : "unknown_error");
+    return false;
+  });
   async function query(now: number, extra: ReturnType<typeof sql>): Promise<ItemRow[]> {
     if (now < unavailableUntil) return [];
-    // Fail closed: a gate that cannot answer pushes nothing.
-    const on = await enabled().catch((error: unknown) => {
-      console.warn("[notifications] agents gate unavailable:", error instanceof Error ? error.name : "unknown_error");
-      return false;
-    });
-    if (!on) return [];
     try {
       const result = await sql<ItemRow>`SELECT i.id, i.source, i.source_ref, i.kind, i.state, i.created_at, a.hold_until
         FROM agent_inbox_items i
@@ -94,6 +94,7 @@ export function createAgentNotificationSource(db: Kysely<NotificationDatabase>, 
   return {
     /** New open items with no ledger row yet, at most 50 per pass. */
     async recover(now: number): Promise<AgentNotification[]> {
+      if (!await gateEnabled()) return [];
       const rows = await query(now, sql`i.state = 'open' AND i.created_at > ${new Date(now - RECENT_MS)}
         AND NOT EXISTS (SELECT 1 FROM notification_events e WHERE e.owner_id = i.owner_id AND e.dedupe_key = 'agents:' || i.id::text)`);
       return rows.map(toNotification).filter((row) => row.expiresAt.getTime() > now);
@@ -101,6 +102,8 @@ export function createAgentNotificationSource(db: Kysely<NotificationDatabase>, 
     /** The item behind a ledger row, while it still asks for the person. */
     async pending(agentItemId: string | null, now: number): Promise<AgentNotification | null> {
       if (!agentItemId) return null;
+      // A rollout pause says nothing about whether the item has been answered.
+      if (!await gateEnabled()) throw new NotificationDeferredError(now + 2_000);
       const rows = await query(now, sql`i.id = ${agentItemId}::uuid AND i.state = 'open'`);
       const row = rows[0];
       return row ? toNotification(row) : null;

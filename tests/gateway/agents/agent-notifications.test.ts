@@ -15,19 +15,26 @@ describe("agent attention pushes (INB-10, D24)", () => {
   let services: AgentOrchestrationServices;
   let db: Kysely<NotificationDatabase>;
   let clock: number;
+  let gateOn: boolean;
+  let rollbackBeforeDelivery: boolean;
   const sent: AttentionPush[] = [];
   let router: ReturnType<typeof createNotificationRouter>;
 
   beforeEach(async () => {
     sent.length = 0;
+    gateOn = true;
+    rollbackBeforeDelivery = false;
     fixture = await createAgentsTestDb();
     clock = Date.parse("2026-12-08T04:00:00Z");
     services = await createAgentOrchestrationServices({ db: fixture.db, ownerId: OWNER, computerId: "main", now: () => new Date(clock), watchdogAutostart: false });
     db = fixture.db as unknown as Kysely<NotificationDatabase>;
     await bootstrapNotificationDatabase(db);
     router = createNotificationRouter({
-      db, ownerId: OWNER, now: () => clock, agentsEnabled: async () => true,
-      preferences: async () => ({ ...DEFAULT_NOTIFICATION_PREFERENCES, phone: { ...DEFAULT_NOTIFICATION_PREFERENCES.phone, mode: "always" } }),
+      db, ownerId: OWNER, now: () => clock, agentsEnabled: async () => gateOn,
+      preferences: async () => {
+        if (rollbackBeforeDelivery) gateOn = false;
+        return { ...DEFAULT_NOTIFICATION_PREFERENCES, phone: { ...DEFAULT_NOTIFICATION_PREFERENCES.phone, mode: "always" } };
+      },
       transport: { send: vi.fn(async (push: AttentionPush) => { sent.push(AttentionPushSchema.parse(push)); }) },
     });
   });
@@ -62,6 +69,20 @@ describe("agent attention pushes (INB-10, D24)", () => {
     await services.approvalDecisions.decide({ approvalId: approval.id, revision: 1, decision: "deny", actionDigest: DIGEST, sessionGeneration: "g", clientRequestId: "answered-1", actor: { kind: "human", via: "studio", device: "mac" } });
     await router.tick();
     expect(sent).toHaveLength(0);
+  });
+
+  it("delivers a queued push after WS-4 is re-enabled", async () => {
+    await raise();
+    // Turn the gate off after recovery queued and claimed the push, before the pending-item lookup.
+    rollbackBeforeDelivery = true;
+    await router.tick();
+    expect(sent).toHaveLength(0);
+    expect(await db.selectFrom("notification_events").select("state").executeTakeFirstOrThrow()).toEqual({ state: "open" });
+    rollbackBeforeDelivery = false;
+    gateOn = true;
+    clock += 5_000;
+    await router.tick();
+    expect(sent.map((push) => push.kind)).toEqual(["approval"]);
   });
 
   it("pushes stalls and deadlocks from the watchdog as questions", async () => {
