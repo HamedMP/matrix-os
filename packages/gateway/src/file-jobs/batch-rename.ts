@@ -62,10 +62,12 @@ async function renameUnlessTaken(from: string, to: string): Promise<void> {
  * file is hard-linked at its new name (which fails if the name is taken) and
  * then unlinked at the old one. Folders cannot be hard-linked: they are checked
  * and then renamed, and the kernel itself refuses to replace a non-empty folder.
+ * Anything else (a symlink, which some systems hard-link through to its target)
+ * takes the folder path too.
  */
 export async function moveWithoutReplacing(from: string, to: string): Promise<void> {
   const source = await lstat(from, { bigint: true });
-  if (source.isDirectory()) return renameUnlessTaken(from, to);
+  if (!source.isFile()) return renameUnlessTaken(from, to);
   try {
     await link(from, to);
   } catch (error: unknown) {
