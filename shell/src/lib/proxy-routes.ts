@@ -54,6 +54,8 @@ export function isPublicShellPath(pathname: string, search = ""): boolean {
     pathname === "/runtime" ||
     pathname === "/slack/oauth/complete" ||
     pathname === "/onboarding/computer" ||
+    // Discover public interview links (spec 2790 R6): no account; the email code gates them.
+    /^\/talk\/[a-z2-7]{26}$/.test(pathname) ||
     // Org-link hand-off (spec 2693): no data, only a desktop deep link; membership is checked on open.
     /^\/open\/shared-app\/[0-9a-f-]{36}$/i.test(pathname) ||
     (pathname === "/" && searchParams.get("billing") === "setup") ||

@@ -4,6 +4,7 @@ import { INTERVIEW_LIMITS, remindEligibility, type Interview, type InvitationBat
 import { DiscoveryClientError, type DiscoveryClient } from "../client/discovery-client.js";
 import { StatusPill, type PillTone } from "../primitives/StatusPill.js";
 import { parseEmails } from "./invite-parsing.js";
+import { ShareLinkCard } from "./ShareLinkCard.js";
 
 const STATUS: Record<InvitationStatus, { label: string; tone: PillTone }> = {
   invited: { label: "Invited", tone: "neutral" },
@@ -77,7 +78,10 @@ export function InviteManager({ client, programmeId, interview, teams, now }: { 
 
   return (
     <div className="mdisc-invite">
-      <EmailInvitesCard interview={interview} teams={teams} invitedCount={rows?.length ?? null} busy={busy} onSend={send} />
+      <div className="mdisc-invite-grid">
+        <EmailInvitesCard interview={interview} teams={teams} invitedCount={rows?.length ?? null} busy={busy} onSend={send} />
+        <ShareLinkCard client={client} programmeId={programmeId} interview={interview} origin={typeof window === "undefined" ? "" : window.location.origin} />
+      </div>
       {notice ? <p className="mdisc-muted" role="status">{notice}</p> : null}
       {error ? <p className="mdisc-error" role="alert">{error}</p> : null}
       <InvitationsCard rows={rows} counts={counts} busy={busy} now={now} onRemind={remind} />

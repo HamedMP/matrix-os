@@ -15,6 +15,7 @@ import type { VoicePersonasPort } from "../discovery/routes/interviews.js";
 import { DiscoveryError } from "../discovery/errors.js";
 import { SessionService } from "../discovery/session-service.js";
 import { createRespondentRelayRoutes } from "../discovery/routes/respondent.js";
+import { createPlatformPublicLinks, type DiscoveryPublicLinksPort } from "../discovery/public-links.js";
 import { discoveryEnabled as relayGateOpen } from "../discovery/feature-gate.js";
 import { AnalysisService, type DiscoveryAnalysisPort } from "../discovery/analysis-service.js";
 import type { RequestPrincipal } from "../request-principal.js";
@@ -45,6 +46,9 @@ export interface StartDiscoveryOptions {
   workerIntervalMs?: number;
   /** This machine's runtime token (`MATRIX_SYNC_RUNTIME_TOKEN`), which the platform relay signs with. */
   relaySecret?: string;
+  /** Public interview links (A3); defaults to the platform index when its URL, handle and token are known. */
+  links?: DiscoveryPublicLinksPort | null;
+  platform?: { url?: string; handle?: string; runtimeSlot?: string };
   getPrincipal?: (c: Context) => RequestPrincipal | null;
   resolveActor?: DiscoveryPrincipalResolver;
   now?: () => Date;
@@ -136,6 +140,9 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
     interviews,
     sessions,
     analysis,
+    links: options.links !== undefined ? options.links : options.platform?.url && options.platform.handle && options.relaySecret
+      ? createPlatformPublicLinks({ platformUrl: options.platform.url, token: options.relaySecret, handle: options.platform.handle, ...(options.platform.runtimeSlot ? { runtimeSlot: options.platform.runtimeSlot } : {}) })
+      : null,
     ...(options.personas ? { personas: options.personas } : {}),
     warn,
   });

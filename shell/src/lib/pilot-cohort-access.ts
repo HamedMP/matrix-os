@@ -5,7 +5,8 @@ import { isPlatformUserProofValid } from './platform-preview-access';
 export function isPublicPilotShellPath(pathname: string): boolean {
   return pathname === '/health' || pathname === '/manifest.json'
     || pathname === '/og.png' || pathname === '/favicon.ico'
-    || pathname === '/sign-in' || pathname.startsWith('/sign-in/');
+    || pathname === '/sign-in' || pathname.startsWith('/sign-in/')
+    || /^\/talk\/[a-z2-7]{26}$/.test(pathname);
 }
 
 /** A platform bearer alone cannot establish which pilot member owns the request. */

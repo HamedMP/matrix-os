@@ -85,6 +85,7 @@ import {
 } from './stripe-billing.js';
 import type { CustomerVpsObjectStore } from './customer-vps-r2.js';
 import { deriveSiteEmailReadiness, registerSiteRoutesIfConfigured } from './sites/registration.js';
+import { registerDiscoveryPlatformRoutes } from './discovery/wiring.js';
 import { recordPlatformHttpRequest } from './metrics.js';
 import {
   createLaunchReadinessService,
@@ -736,6 +737,7 @@ export function createApp(deps: {
     dispatcher: customerVpsProxyDispatcher, env: appEnv, captureEvent: capturePlatformEvent,
     clerkAuth: clerkAuth ?? undefined, emailReadiness: deriveSiteEmailReadiness(appEnv, { accountDeletionWired: Boolean(deps.accountDeletion?.service) }),
     substrates: deps.substrateRegistry });
+  registerDiscoveryPlatformRoutes(app, { db, platformSecret, env: appEnv, dispatcher: customerVpsProxyDispatcher, ...(deps.substrateRegistry ? { substrates: deps.substrateRegistry } : {}) });
 
   // Sync object uploads authenticate with their own machine credential and
   // allow up to 100 MiB. Mount them before the generic 10 MiB session-proxy
