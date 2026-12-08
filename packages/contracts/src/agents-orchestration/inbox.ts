@@ -165,7 +165,7 @@ export type InboxMarkReadRequest = z.infer<typeof InboxMarkReadRequestSchema>;
 /** Generic error codes; clients map these to copy and show a generic message otherwise. */
 export const AGENTS_ERROR_CODES = [
   "not_found", "stale_revision", "stale_approval", "wait_cycle", "feature_disabled", "rate_limited",
-  "unavailable", "forbidden", "payload_too_large", "invalid_request", "conflict",
+  "unavailable", "forbidden", "payload_too_large", "invalid_request", "conflict", "too_deep",
 ] as const;
 export const AgentsErrorCodeSchema = z.enum(AGENTS_ERROR_CODES);
 export type AgentsErrorCode = z.infer<typeof AgentsErrorCodeSchema>;

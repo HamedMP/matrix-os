@@ -17,6 +17,7 @@ const STATUS: Record<AgentsErrorCode, 400 | 403 | 404 | 409 | 413 | 422 | 429 | 
   stale_approval: 409,
   wait_cycle: 409,
   conflict: 409,
+  too_deep: 422,
   payload_too_large: 413,
   rate_limited: 429,
   feature_disabled: 503,

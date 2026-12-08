@@ -5,10 +5,10 @@
  * parsed with the contract schemas, so a drifting gateway fails closed here.
  */
 import {
-  AgentApprovalSchema, AgentsErrorCodeSchema, DecideApprovalResponseSchema, InboxActResponseSchema, InboxCountsSchema, InboxListResponseSchema,
+  SpawnResponseSchema, AgentApprovalSchema, AgentsErrorCodeSchema, DecideApprovalResponseSchema, InboxActResponseSchema, InboxCountsSchema, InboxListResponseSchema,
   parseAgentsServerFrame,
   type ActivityInboxItem, type AgentsErrorCode, type AgentsServerFrame, type InboxActRequest, type InboxCounts,
-  type InboxFilter, type InboxListResponse, type AgentApproval, type DecideApprovalRequest, type DecideApprovalResponse,
+  type InboxFilter, type InboxListResponse, type AgentApproval, type SpawnRequest, type SpawnResponse, type DecideApprovalRequest, type DecideApprovalResponse,
 } from "@matrix-os/contracts/agents-orchestration";
 
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -43,6 +43,7 @@ export interface AgentsClient {
     act(itemId: string, request: InboxActRequest): Promise<ActivityInboxItem>;
     markRead(input: { itemIds?: string[]; upToSeq?: number; device: string }): Promise<{ itemIds: string[] }>;
   };
+  spawn(request: SpawnRequest): Promise<SpawnResponse>;
   approvals: {
     get(approvalId: string): Promise<AgentApproval>;
     decide(approvalId: string, request: DecideApprovalRequest): Promise<DecideApprovalResponse>;
@@ -105,6 +106,9 @@ export function createAgentsClient(transport: AgentsTransport): AgentsClient {
         return request("/api/agents/inbox/read", { method: "POST", body: JSON.stringify(body) },
           (value) => value as { itemIds: string[] });
       },
+    },
+    spawn(body) {
+      return request("/api/agents/spawn", { method: "POST", body: JSON.stringify(body) }, (value) => SpawnResponseSchema.parse(value));
     },
     approvals: {
       get(approvalId) {

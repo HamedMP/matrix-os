@@ -66,6 +66,8 @@ export interface TerminalRunInput {
   labels?: Record<string, string>;
   /** Longest wait for the agent to be ready for its task (1 to 60 s; default 60 s). */
   readyTimeoutMs?: number;
+  /** Called once the tab exists and is registered, before its first message (spec 2782 SPN-1: spawn answers at once). */
+  onStarted?: (started: { ref: TerminalRef; tab: TerminalTab; parent?: TerminalRef }) => void;
 }
 
 export interface TerminalRunResult {
@@ -332,6 +334,11 @@ export function createTerminalAgents(options: {
           console.warn("[gateway] terminal launch cleanup failed", cleanupError instanceof Error ? cleanupError.name : "unknown_error");
         });
         throw error;
+      }
+      try {
+        input.onStarted?.({ ref, tab, ...(parent ? { parent } : {}) });
+      } catch (error: unknown) {
+        console.warn("[gateway] terminal run start listener failed", error instanceof Error ? error.name : "unknown_error");
       }
       if (!wrapped) return { ref, tab, ...(parent ? { parent } : {}) };
       // A caller with its own request deadline (hosted MCP) shortens the readiness wait.
