@@ -189,7 +189,7 @@ describe("CommandPalette", () => {
     render(<CommandPalette />);
 
     expect(screen.getByText("⌘⇧K")).not.toBeNull();
-    expect(screen.getByText("⌘J")).not.toBeNull();
+    expect(screen.getByText("⌘⇧J")).not.toBeNull();
     expect(screen.getByText("⌘,")).not.toBeNull();
   });
 
