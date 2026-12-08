@@ -86,6 +86,7 @@ export const TEAM_SAFE_SERVER_MESSAGES: ReadonlySet<string> = new Set([
   "Team not found",
   "Invite not found",
   "Invite a customer admin first",
+  "Already the payer",
   "Billing changes aren't available yet",
   "Billing is unavailable. Try again.",
   "No FDE organization serves this customer",

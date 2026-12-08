@@ -207,4 +207,13 @@ describe("FDE handover (spec 2789 D6)", () => {
     expect((await call("POST", `/api/organizations/${customer}/handover`, { ...input(), idempotencyKey: "nope" })).status).toBe(422);
     expect((await call("POST", `/api/organizations/${customer}/handover`, { ...input(), extra: 1 })).status).toBe(422);
   });
+
+  it("never offers a former FDE as the new owner, even one who is an admin", async () => {
+    const { call } = await app();
+    await sql`UPDATE organization_fde_engagements SET state = 'ended' WHERE organization_id = ${customer} AND fde_actor_id = ${mona}`.execute(db);
+    const preview = HandoverPreviewSchema.parse(await (await call("GET", `/api/organizations/${customer}/handover`)).json());
+    expect(preview.candidates.map((candidate) => candidate.actorId)).toEqual([rosa]);
+    const response = await call("POST", `/api/organizations/${customer}/handover`, input({ toActorId: mona }));
+    expect(response.status).toBe(422);
+  });
 });
