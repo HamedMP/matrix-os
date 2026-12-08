@@ -36,7 +36,7 @@ export function useDesktopChatBranching(api: ApiClient | null | undefined, chatI
   /** A5: the composer's /btw handler and the side sheet shown above the composer. */
   const side = client && chatId ? {
     onBtw: (question: string) => { void btw.ask(question); },
-    sheet: (onSendToMain: (text: string) => void) => <BtwSheet placement="composer" open={btw.open} asking={btw.asking} error={btw.error}
+    sheet: (onSendToMain: (text: string) => void) => <BtwSheet placement="composer" open={btw.open} asking={btw.asking} error={btw.error} onRetry={btw.retry}
       revision={btw.revision} chatId={chatId} client={btw.panelClient} onClose={btw.close} onSendToMain={onSendToMain} />,
   } : null;
   const callbacks = (openChat: (chatId: string, title?: string) => void): Pick<ConversationPresentationCallbacks, "renderMessageActions" | "renderMessageAfter"> => {
