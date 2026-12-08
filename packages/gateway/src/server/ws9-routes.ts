@@ -11,7 +11,12 @@ import { registerBrowserRouteRoutes } from "../browser-route/routes.js";
 import { createFileTagsRecentsRepository } from "../files/tags-recents-repository.js";
 import { registerFileTagsRecentsRoutes } from "../files/tags-recents-routes.js";
 import type { FileChangeEvent } from "../watcher.js";
-import { defineStudioV2Port, PRODUCT_ANALYTICS_PORT, type StudioV2ModuleContext, type StudioV2ModuleHandle } from "./studio-v2-startup.js";
+// Type-only: importing the composer's values would pull the whole gateway graph into
+// modules (and jsdom tests) that only need WS-9's routes.
+import type { StudioV2ModuleContext, StudioV2ModuleHandle, StudioV2Port } from "./studio-v2-startup.js";
+
+/** Same id and shape as the composer's built-in `gateway.productAnalytics` port. */
+const PRODUCT_ANALYTICS_PORT: StudioV2Port<{ capture(event: string, properties: Record<string, string | number | boolean>): void }> = { id: "gateway.productAnalytics" };
 import type { NewAppPlacementResult } from "../apps-created/placement.js";
 
 /**
@@ -22,7 +27,7 @@ import type { NewAppPlacementResult } from "../apps-created/placement.js";
 export interface DesktopIconsPlaceNewPort {
   placeNew(slug: string): Promise<NewAppPlacementResult>;
 }
-export const DESKTOP_ICONS_PLACE_NEW_PORT = defineStudioV2Port<DesktopIconsPlaceNewPort>("desktop.icons.placeNew");
+export const DESKTOP_ICONS_PLACE_NEW_PORT: StudioV2Port<DesktopIconsPlaceNewPort> = { id: "desktop.icons.placeNew" };
 
 /**
  * WS-9 (spec 2787) gateway wiring, mounted with one line in `server.ts`.
