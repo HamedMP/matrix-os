@@ -715,6 +715,30 @@ export function withDecisionView(current: Record<string, DecisionView>, key: str
   return next;
 }
 
+/** The approval a decision answered: its id and the revision the request carried. */
+export type DecisionScope = { approvalId: string; revision: number };
+
+export function decisionScopeOf(item: InboxItem): DecisionScope | null {
+  return item.approval ? { approvalId: item.approval.approvalId, revision: item.approval.revision } : null;
+}
+
+/**
+ * Whether a decision view still describes the item's approval. A different
+ * approval, or the same one pending again past the revision answered
+ * (decided and undone elsewhere), is a new question: its controls show again.
+ */
+export function decisionViewApplies(view: DecisionView, scope: DecisionScope | null | undefined, item: InboxItem): boolean {
+  if (view.phase === "sending" || !scope || !item.approval || item.state !== "needs_you") return true;
+  if (item.approval.approvalId !== scope.approvalId) return false;
+  const answered = view.phase === "applied" && view.revision !== null ? Math.max(view.revision, scope.revision) : scope.revision;
+  return item.approval.revision <= answered;
+}
+
+/** The key one clientRequestId belongs to: a retry of the same revision reuses it, a new revision gets its own. */
+export function decisionRequestKey(key: string, scope: DecisionScope): string {
+  return `${key}#${scope.approvalId}@${scope.revision}`;
+}
+
 /** Insertion order is the decision order: keep the newest `count`. */
 export function keepNewest<T>(record: Record<string, T>, count: number): Record<string, T> {
   const keys = Object.keys(record);
