@@ -96,7 +96,8 @@
 .mdisc-rail-nav .mdisc-nav-item svg { color: var(--studio-text-muted); }
 .mdisc-rail-nav .mdisc-nav-item:hover { background: var(--studio-sidebar-hover); }
 .mdisc-rail-nav .mdisc-nav-item[aria-current="page"] { background: var(--studio-sidebar-selected); }
-.mdisc-rail-nav .mdisc-nav-count { color: var(--studio-text-faint); font: var(--studio-text-caption); }
+.mdisc-rail-nav .mdisc-nav-count { color: var(--studio-text-muted); font: var(--studio-text-caption); }
+.mdisc-rail-nav .mdisc-nav-item[aria-current="page"] .mdisc-nav-count { color: var(--studio-text-primary); }
 
 .mdisc-button { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--mdisc-border); border-radius: 6px; background: var(--mdisc-card); color: var(--mdisc-fg); font: inherit; font-weight: 500; cursor: pointer; white-space: nowrap; }
 .mdisc-button:hover:not(:disabled) { background: var(--mdisc-soft); }

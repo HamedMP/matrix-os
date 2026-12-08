@@ -50,6 +50,10 @@ export interface DiscoverAppProps {
 
 type DiscoveryState = ReturnType<typeof useDiscovery>;
 type HomeAction = "new-interview" | "share-report";
+const HOME_ACTION_FOCUS: Record<HomeAction, string> = {
+  "new-interview": ".mdisc-wizard input",
+  "share-report": '[role="tab"][aria-selected="true"]',
+};
 
 /** The `__discover__` built-in: Discovery home, first run and the Discovery views (spec 2790). */
 export function DiscoverApp({ baseUrl = "", client: injected, captureAvailable = false, hideNav = false, studio = false, now = Date.now, pollMs, initialView = "programmes" }: DiscoverAppProps) {
@@ -101,6 +105,13 @@ function DiscoverWorkspace({ state, client, captureAvailable, hideNav, studio, s
     setFilter(null);
     setDestination({ view: action === "new-interview" ? "interviews" : "adoption", homeAction: action });
   };
+  // The header button that launched a Home shortcut unmounts; hand focus to the destination.
+  const scrollRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!homeAction) return;
+    const target = scrollRef.current?.querySelector<HTMLElement>(HOME_ACTION_FOCUS[homeAction]);
+    target?.focus();
+  }, [homeAction]);
 
   return (
     <DiscoverScopeContext value={rootRef}>
@@ -116,7 +127,7 @@ function DiscoverWorkspace({ state, client, captureAvailable, hideNav, studio, s
           programmeSelector={studio && state.programmes.length > 1 ? <ProgrammePicker state={state} studio /> : null}
           actions={isAdmin && <ProgrammeActions studio={studio} view={view} onHomeAction={openHomeAction} onCreate={() => setCreating(true)} />}
         /> : null}
-        <div className="mdisc-scroll">
+        <div className="mdisc-scroll" ref={scrollRef}>
           <ViewContent view={view} homeAction={homeAction} filter={filter} onClearFilter={() => setFilter(null)} state={state} client={client} programme={programme} isAdmin={isAdmin} captureAvailable={captureAvailable} now={now} onOpen={open} onCreate={(path) => { afterCreate.current = path === "interviews" ? "interviews" : "programmes"; setCreating(true); }} />
         </div>
       </main>

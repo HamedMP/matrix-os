@@ -118,10 +118,12 @@ describe("DiscoverApp against the real gateway routes", () => {
     expect(within(header).queryByRole("button", { name: "New programme" })).toBeNull();
     fireEvent.click(within(header).getByRole("button", { name: "Share report" }));
     expect(screen.getByRole("tab", { name: "Report", selected: true })).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Report", selected: true }));
     expect(await screen.findByRole("button", { name: "Create report v1" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /^Programmes/ }));
     fireEvent.click(within(header).getByRole("button", { name: "New interview" }));
     expect(screen.getByRole("list", { name: "Steps" })).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Title" }));
     expect(screen.getByRole("button", { name: "Publish" })).toBeTruthy();
     fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Draft title" } });
     fireEvent.click(screen.getByRole("button", { name: /^Interviews/ }));
