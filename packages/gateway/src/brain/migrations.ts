@@ -144,6 +144,27 @@ export const BRAIN_MIGRATIONS: readonly BrainMigration[] = [
       )`.execute(trx);
     },
   },
+  {
+    id: "0005_entities",
+    async up(trx) {
+      await sql`CREATE TABLE IF NOT EXISTS brain_entities (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        owner_id text NOT NULL,
+        kind text NOT NULL CHECK (kind IN ('person', 'subscription', 'important_date', 'recurring')),
+        key text NOT NULL CHECK (octet_length(key) <= 400),
+        status text NOT NULL DEFAULT 'candidate' CHECK (status IN ('candidate', 'confirmed', 'dismissed')),
+        data jsonb NOT NULL CHECK (octet_length(data::text) <= 4096),
+        evidence jsonb NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_array_length(evidence) <= 8),
+        note_path text,
+        revision integer NOT NULL DEFAULT 1 CHECK (revision > 0),
+        created_at timestamptz NOT NULL DEFAULT now(),
+        updated_at timestamptz NOT NULL DEFAULT now(),
+        deleted_at timestamptz,
+        UNIQUE (owner_id, key)
+      )`.execute(trx);
+      await sql`CREATE INDEX IF NOT EXISTS brain_entities_owner_kind ON brain_entities (owner_id, kind, status) WHERE deleted_at IS NULL`.execute(trx);
+    },
+  },
 ];
 
 /**

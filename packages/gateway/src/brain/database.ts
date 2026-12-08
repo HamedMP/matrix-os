@@ -105,7 +105,23 @@ export interface BrainSuggestionsTable {
   created_at: Generated<Date>;
 }
 
+export interface BrainEntitiesTable {
+  id: Generated<string>;
+  owner_id: string;
+  kind: "person" | "subscription" | "important_date" | "recurring";
+  key: string;
+  status: Generated<"candidate" | "confirmed" | "dismissed">;
+  data: ColumnType<unknown, string, string>;
+  evidence: ColumnType<unknown, string | undefined, string>;
+  note_path: Nullable<string>;
+  revision: Generated<number>;
+  created_at: Generated<Date>;
+  updated_at: Generated<Date>;
+  deleted_at: Nullable<Date>;
+}
+
 export interface BrainDatabase {
+  brain_entities: BrainEntitiesTable;
   brain_suggestions: BrainSuggestionsTable;
   brain_onboarding_sessions: BrainOnboardingSessionsTable;
   brain_captures: BrainCapturesTable;
