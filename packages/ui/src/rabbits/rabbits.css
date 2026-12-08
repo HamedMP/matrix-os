@@ -338,13 +338,21 @@
 .matrix-rabbit-graph-legend dd { margin: 0; color: var(--muted-foreground); }
 .matrix-hatch-options select { padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: inherit; font-size: 12px; }
 .matrix-rabbit-routine { display: flex; flex-direction: column; gap: 12px; padding: 20px; overflow: auto; color: var(--foreground); }
-.matrix-rabbit-routine-rows { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.matrix-rabbit-routine-rows li { display: grid; grid-template-columns: 140px minmax(0, 1fr); align-items: center; gap: 10px; font-size: 13px; }
-.matrix-rabbit-routine-who { display: inline-flex; align-items: center; gap: 6px; }
-.matrix-rabbit-routine-track { position: relative; height: 22px; border-radius: 6px; background: var(--secondary); }
-.matrix-rabbit-routine-block { position: absolute; top: 3px; width: 6px; height: 16px; margin-left: -3px; border-radius: 3px; background: var(--muted-foreground); opacity: 0.5; }
-.matrix-rabbit-routine-block[data-active] { background: var(--foreground); opacity: 1; }
-.matrix-rabbit-routine-hours { display: flex; justify-content: space-between; margin-left: 150px; font-size: 11px; color: var(--muted-foreground); }
+/* Live Figma R.7: rows split by rules, labelled time chips, a tinted all-day chip for frequent routines, axis on top. */
+.matrix-rabbit-routine-rows { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.matrix-rabbit-routine-rows li { display: grid; grid-template-columns: 140px minmax(0, 1fr); align-items: center; gap: 10px; min-height: 56px; border-bottom: 1px solid var(--border); font-size: 13px; }
+.matrix-rabbit-routine-who { display: inline-flex; align-items: center; gap: 8px; font-weight: 500; }
+.matrix-rabbit-routine-track { position: relative; height: 32px; }
+.matrix-rabbit-routine-block {
+  position: absolute; top: 2px; max-width: 30%; padding: 6px 8px; border-radius: 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  font-size: 12px; color: var(--primary-accent, var(--ring)); background: color-mix(in srgb, var(--primary-accent, var(--ring)) 12%, var(--background)); opacity: 0.55;
+}
+.matrix-rabbit-routine-block[data-active] { opacity: 1; }
+.matrix-rabbit-routine-block[data-frequent] { left: 0; right: 0; max-width: none; color: var(--warning, var(--destructive)); background: color-mix(in srgb, var(--warning, var(--destructive)) 12%, var(--background)); }
+.matrix-rabbit-routine-block[data-frequent] + .matrix-rabbit-routine-block { top: 2px; }
+.matrix-rabbit-routine-hours { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 10px; font-size: 11px; color: var(--muted-foreground); }
+.matrix-rabbit-routine-axis { position: relative; height: 16px; }
+.matrix-rabbit-routine-axis span { position: absolute; transform: translateX(-50%); }
 .matrix-hatch-photo { display: flex; flex-direction: column; gap: 8px; }
 .matrix-hatch-photo-upload { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border: 1px dashed var(--border); border-radius: 10px; background: var(--secondary); color: var(--foreground); font: inherit; font-size: 13px; cursor: pointer; }
 .matrix-hatch-photo-upload:hover { background: var(--accent); }

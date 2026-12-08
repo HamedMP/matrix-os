@@ -25,6 +25,18 @@ describe("DailyRoutine (R.7)", () => {
     expect(routineDay).toHaveBeenCalledWith(expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), "UTC");
   });
 
+  it("shows labelled time chips and the frequent routine inside its rabbit's row, like live Figma R.7", async () => {
+    const routineDay = vi.fn(async () => ({ blocks: [
+      { rabbitId: pixel.rabbitId, routineId: "rt_1", name: "Review PRs", at: "2026-12-08T09:00:00.000Z", active: true },
+    ], frequent: [{ rabbitId: pixel.rabbitId, routineId: "rt_3", name: "Check CI", fires: 48, active: true }] }));
+    render(<DailyRoutine client={{ routineDay } as unknown as RabbitsClient} rabbits={[pixel]} onBack={() => undefined} timeZone="UTC" />);
+    const chip = await screen.findByText("09:00 Review PRs");
+    expect(chip.closest(".matrix-rabbit-routine-block")).toBeTruthy();
+    const row = chip.closest("li")!;
+    expect(row.querySelector('.matrix-rabbit-routine-block[data-frequent] [aria-hidden="true"]')?.textContent).toBe("48× today · Check CI");
+    expect(screen.getByText(/times in your time zone/)).toBeTruthy();
+  });
+
   it("says when nothing runs that day", async () => {
     render(<DailyRoutine client={{ routineDay: vi.fn(async () => ({ blocks: [], frequent: [] })) } as unknown as RabbitsClient} rabbits={[pixel]} onBack={() => undefined} timeZone="UTC" />);
     expect(await screen.findByText("No routines run on this day.")).toBeTruthy();

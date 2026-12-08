@@ -9,6 +9,11 @@ function today(tz: string): string {
     .map((part) => [part.type, part.value]));
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
+/** "Tuesday" for a calendar date (the date itself has no time zone: read it at noon UTC). */
+function weekday(date: string): string {
+  return new Date(`${date}T12:00:00Z`).toLocaleDateString(undefined, { weekday: "long", timeZone: "UTC" });
+}
+
 function shift(date: string, days: number): string {
   const at = new Date(`${date}T12:00:00.000Z`);
   at.setUTCDate(at.getUTCDate() + days);
@@ -41,6 +46,8 @@ export function DailyRoutine({ client, rabbits, onBack, timeZone }: {
   const time = (at: string) => new Date(at).toLocaleTimeString(undefined, { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   const byRabbit = new Map<string, RabbitRoutineBlock[]>();
   for (const block of blocks ?? []) byRabbit.set(block.rabbitId, [...(byRabbit.get(block.rabbitId) ?? []), block]);
+  const frequentBy = new Map<string, RabbitRoutineSummary[]>();
+  for (const entry of frequent) frequentBy.set(entry.rabbitId, [...(frequentBy.get(entry.rabbitId) ?? []), entry]);
   const minuteOf = (at: string) => {
     const [hour, minute] = new Date(at).toLocaleTimeString("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).split(":").map(Number);
     return (hour ?? 0) * 60 + (minute ?? 0);
@@ -50,7 +57,7 @@ export function DailyRoutine({ client, rabbits, onBack, timeZone }: {
       <header className="matrix-rabbits-header">
         <button type="button" className="matrix-rabbit-back" onClick={onBack}>Back</button>
         <h1>Daily routine</h1>
-        <span className="matrix-rabbits-count">{date} · {tz}</span>
+        <span className="matrix-rabbits-count" title={`${date} · ${tz}`}>{weekday(date)} · times in your time zone</span>
         <span className="matrix-rabbits-header-spacer" />
         <button type="button" className="matrix-rabbit-back" onClick={() => setDate(shift(date, -1))} aria-label="Previous day">‹</button>
         <button type="button" className="matrix-rabbit-back" onClick={() => setDate(today(tz))}>Today</button>
@@ -58,23 +65,29 @@ export function DailyRoutine({ client, rabbits, onBack, timeZone }: {
       </header>
       {failed ? <LoadError message="The routine couldn't load." onRetry={() => setAttempt((value) => value + 1)} /> : null}
       {blocks && blocks.length === 0 && frequent.length === 0 ? <p className="matrix-rabbit-empty-line">No routines run on this day.</p> : null}
-      {frequent.length > 0 ? (
-        <ul className="matrix-rabbit-routine-frequent" aria-label="Frequent routines">
-          {frequent.map((entry) => (
-            <li key={entry.routineId}>
-              {rabbits.find((rabbit) => rabbit.rabbitId === entry.rabbitId)?.name ?? "A rabbit"} · {entry.name} · runs {entry.fires} times this day{entry.active ? "" : " (paused)"}
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      {/* R.7: the hour axis sits above the rows, every three hours. */}
+      <div className="matrix-rabbit-routine-hours" aria-hidden="true">
+        <span />
+        <span className="matrix-rabbit-routine-axis">{[0, 3, 6, 9, 12, 15, 18, 21].map((hour) => (
+          <span key={hour} style={{ left: `${(hour / 24) * 100}%` }}>{String(hour).padStart(2, "0")}:00</span>
+        ))}</span>
+      </div>
       <ul className="matrix-rabbit-routine-rows">
-        {rabbits.filter((rabbit) => byRabbit.has(rabbit.rabbitId)).map((rabbit) => (
+        {rabbits.filter((rabbit) => byRabbit.has(rabbit.rabbitId) || frequentBy.has(rabbit.rabbitId)).map((rabbit) => (
           <li key={rabbit.rabbitId}>
-            <span className="matrix-rabbit-routine-who"><RabbitAvatar look={rabbit.look} size={20} />{rabbit.name}</span>
+            <span className="matrix-rabbit-routine-who"><RabbitAvatar look={rabbit.look} size={24} />{rabbit.name}</span>
             <span className="matrix-rabbit-routine-track">
+              {/* A routine that runs too often to draw one by one spans the day as one chip (R.7 "every 30 min · check CI"). */}
+              {(frequentBy.get(rabbit.rabbitId) ?? []).map((entry) => (
+                <span key={entry.routineId} className="matrix-rabbit-routine-block" data-frequent="" data-active={entry.active || undefined}>
+                  <span aria-hidden="true">{entry.fires}× today · {entry.name}</span>
+                  <span className="matrix-rabbit-sr-only">{entry.name} · runs {entry.fires} times this day{entry.active ? "" : " (paused)"}</span>
+                </span>
+              ))}
               {(byRabbit.get(rabbit.rabbitId) ?? []).map((block) => (
                 <span key={`${block.routineId}:${block.at}`} className="matrix-rabbit-routine-block" data-active={block.active || undefined}
                   style={{ left: `${(minuteOf(block.at) / 1440) * 100}%` }} title={`${block.name} · ${time(block.at)}${block.active ? "" : " · paused"}`}>
+                  <span aria-hidden="true">{time(block.at)} {block.name}</span>
                   <span className="matrix-rabbit-sr-only">{block.name} at {time(block.at)}{block.active ? "" : ", paused"}</span>
                 </span>
               ))}
@@ -82,7 +95,6 @@ export function DailyRoutine({ client, rabbits, onBack, timeZone }: {
           </li>
         ))}
       </ul>
-      <div className="matrix-rabbit-routine-hours" aria-hidden="true">{[0, 6, 12, 18, 24].map((hour) => <span key={hour}>{String(hour).padStart(2, "0")}:00</span>)}</div>
     </div>
   );
 }
