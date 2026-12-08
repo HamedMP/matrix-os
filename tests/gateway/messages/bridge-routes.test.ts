@@ -675,6 +675,33 @@ describe("messaging bridge owner routes", () => {
       expect(sync.running()).toBe(false);
       expect(sessionStore.data[ownerId]).toBeUndefined();
     });
+
+    it("keeps healthy networks usable and reports health per network while one provider is down", async () => {
+      const { accountId } = await store.recordLinkedAccount({ ownerId, network: "telegram", loginId: "login_tg" });
+      await store.applySyncBatch({ ownerId, previousBatch: null, nextBatch: "s1", conversations: [{ roomId: room, network: "telegram", accountId, displayName: "Sara" }], messages: [] });
+      platform.reply("GET /whatsapp/logins", { status: 502, body: { error: { code: "bridge_unavailable", message: "Unavailable" } } });
+      platform.reply("GET /telegram/logins", { status: 200, body: { logins: [{ loginId: "login_tg", state: "connected" }] } });
+      platform.reply("GET /linkedin/logins", { status: 200, body: { logins: [] } });
+      await restartWithStoredSession();
+      await service.resume();
+      expect(sync.running()).toBe(true);
+      expect(MessagingBridgeMessageSchema.parse((await call("POST", sendPath, { body: "hi", clientTxnId: "txn_partial1" })).body).delivery).toBe("sent");
+
+      const status = MessagingBridgeStatusSchema.parse((await call("GET", "/status")).body);
+      expect(status.availability).toBe("ready");
+      expect(status.networks.map(({ network, availability, accounts }) => [network, availability, accounts.length])).toEqual([
+        ["whatsapp", "unavailable", 0],
+        ["telegram", "ready", 1],
+        ["linkedin", "ready", 0],
+      ]);
+
+      // A definite refusal on any network still revokes, even while another answers.
+      platform.reply("GET /telegram/logins", notEnabled);
+      clock += BRIDGE_AUTHORIZATION_TTL_MS + 1;
+      service.sweep();
+      await vi.waitFor(() => expect(sync.running()).toBe(false));
+      expect(sessionStore.data[ownerId]).toBeUndefined();
+    });
   });
 
   it("rejects sends to unknown or foreign rooms and enforces send limits and body limits", async () => {
