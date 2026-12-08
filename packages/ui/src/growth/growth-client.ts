@@ -54,7 +54,7 @@ async function errorCode(response: Response): Promise<GrowthErrorCode> {
 }
 
 export function createGrowthClient(options: GrowthClientOptions = {}): GrowthClient {
-  const doFetch = options.fetchImpl ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
+  const doFetch: typeof fetch = options.fetchImpl ?? fetch;
   const base = options.baseUrl ?? "";
 
   async function request(path: string, init: { method?: string; body?: unknown } = {}): Promise<Response> {
