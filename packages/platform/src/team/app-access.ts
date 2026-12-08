@@ -58,6 +58,20 @@ const OPEN_STATES = ["pending", "approving"] as const;
 export const ACTIVATION_MAX_ATTEMPTS = 5;
 const ACTIVATION_TIMEOUT_MS = 10_000;
 const ACTIVATION_RETRY_BATCH = 25;
+/** Shares one settle call locks and confirms; the sweeper takes the rest on its next runs. */
+const SETTLE_SHARE_BATCH = 50;
+
+/**
+ * Locks an app's directory row and reads whether members can open it now. Every writer here takes
+ * this lock before any request row (directory first), so a directory event from the owner's gateway
+ * lands wholly before or wholly after the request change that depends on it: `FOR SHARE` waits for
+ * an event that is committing, reads its result, and holds off the next one until this transaction ends.
+ */
+async function lockShare(trx: Kysely<AppAccessDatabase>, scopeId: string): Promise<{ open: boolean } | null> {
+  const share = await trx.selectFrom("collaboration_directory").select(["app_state", "audience"])
+    .where("scope_id", "=", scopeId).where("kind", "=", "app").forShare().executeTakeFirst();
+  return share ? { open: share.app_state === "active" && share.audience === "current_membership" } : null;
+}
 
 /** What the platform asks the owner's computer to do for one approval. */
 export interface OrgAudienceActivation {
@@ -173,6 +187,11 @@ export class TeamAppAccess {
     const now = this.now();
     const row = await this.db.transaction().execute(async (trx) => {
       await sql`SELECT pg_advisory_xact_lock(hashtext(${`team-app-requests:${input.scopeId}`}))`.execute(trx);
+      // The share may have come on since the read above. A member who can already open the app has
+      // nothing to ask for, and such rows would use up the cap that real requests need later.
+      const share = await lockShare(trx, input.scopeId);
+      if (!share) throw new TeamOrgError("not_found", "App not found");
+      if (share.open) throw new TeamOrgError("conflict", "You already have access");
       // Overdue requests expire here, not only in the sweeper, so they never block a fresh request.
       await trx.updateTable("organization_access_requests").set({ state: "expired", revision: sql`revision + 1` })
         .where("kind", "=", "app_access").where("subject_ref", "=", input.scopeId)
@@ -269,10 +288,8 @@ export class TeamAppAccess {
     this.requireOwner(input.actorId, app);
     const now = this.now();
     const decided = await this.db.transaction().execute(async (trx) => {
-      const share = await trx.selectFrom("collaboration_directory").select(["app_state", "audience"])
-        .where("scope_id", "=", request.subject_ref).where("kind", "=", "app").forShare().executeTakeFirst();
-      const state = input.decision === "deny" ? "denied" as const
-        : share?.app_state === "active" && share.audience === "current_membership" ? "approved" as const : "approving" as const;
+      const share = await lockShare(trx, request.subject_ref);
+      const state = input.decision === "deny" ? "denied" as const : share?.open ? "approved" as const : "approving" as const;
       const updated = await trx.updateTable("organization_access_requests")
         .set({ state, decided_by: input.actorId, activation_attempts: 0, revision: sql`revision + 1` })
         .where("request_id", "=", input.requestId).where("state", "in", OPEN_STATES)
@@ -333,30 +350,39 @@ export class TeamAppAccess {
   }
 
   /**
-   * Confirms approvals whose share is on: one statement moves `approving` to `approved` only where
-   * the directory shows the org audience active, and the audit rows commit with it. Safe to call
-   * from any read or after a directory event; a second call finds nothing left to settle.
+   * Confirms approvals whose share is on. Directory first, as in `decide`: the shares that show the
+   * org audience active are locked `FOR SHARE` (waiting for a stop that is committing and dropping
+   * the share if it won), and only then are their `approving` requests moved to `approved`, with
+   * the audit rows, while the lock still holds the share on. An approval is therefore never recorded
+   * after its share stopped. Safe to call from any read; a second call finds nothing left to settle.
    */
   async settleActivations(filter: { scopeId?: string; ownerId?: string } = {}): Promise<number> {
     const now = this.now();
     return this.db.transaction().execute(async (trx) => {
-      const settled = await sql<{ request_id: string; organization_id: string; subject_ref: string; decided_by: string | null; owner_id: string }>`
-        UPDATE organization_access_requests AS r SET state = 'approved', revision = r.revision + 1
-        FROM collaboration_directory AS d
-        WHERE r.kind = 'app_access' AND r.state = 'approving' AND r.expires_at > ${now}
-          AND d.scope_id::text = r.subject_ref AND d.kind = 'app'
-          AND d.app_state = 'active' AND d.audience = 'current_membership'
-          ${filter.scopeId ? sql`AND r.subject_ref = ${filter.scopeId}` : sql``}
-          ${filter.ownerId ? sql`AND d.owner_id = ${filter.ownerId}` : sql``}
-        RETURNING r.request_id, r.organization_id, r.subject_ref, r.decided_by, d.owner_id
-      `.execute(trx);
-      for (const row of settled.rows) {
+      let live = trx.selectFrom("collaboration_directory as d").select(["d.scope_id", "d.owner_id"])
+        .where("d.kind", "=", "app").where("d.app_state", "=", "active").where("d.audience", "=", "current_membership")
+        .where((eb) => eb.exists(eb.selectFrom("organization_access_requests as r").select("r.request_id")
+          .where(sql<boolean>`r.subject_ref = d.scope_id::text`)
+          .where("r.kind", "=", "app_access").where("r.state", "=", "approving").where("r.expires_at", ">", now)));
+      if (filter.scopeId) live = live.where("d.scope_id", "=", filter.scopeId);
+      if (filter.ownerId) live = live.where("d.owner_id", "=", filter.ownerId);
+      const shares = await live.orderBy("d.scope_id").limit(SETTLE_SHARE_BATCH).forShare().execute();
+      if (shares.length === 0) return 0;
+      const settled = await trx.updateTable("organization_access_requests")
+        .set({ state: "approved", revision: sql`revision + 1` })
+        .where("kind", "=", "app_access").where("state", "=", "approving").where("expires_at", ">", now)
+        .where("subject_ref", "in", shares.map((share) => share.scope_id))
+        .returning(["request_id", "organization_id", "subject_ref", "decided_by"])
+        .execute();
+      for (const row of settled) {
+        // Only the owner approves, so the owner stands in for a row that predates `decided_by`.
+        const owner = shares.find((share) => share.scope_id === row.subject_ref)!.owner_id;
         await recordOrgAudit(teamTables(trx), {
-          organizationId: row.organization_id, actorId: row.decided_by ?? row.owner_id, subjectRef: row.subject_ref,
+          organizationId: row.organization_id, actorId: row.decided_by ?? owner, subjectRef: row.subject_ref,
           action: "team.access_request.approved", detail: { requestId: row.request_id },
         });
       }
-      return settled.rows.length;
+      return settled.length;
     });
   }
 

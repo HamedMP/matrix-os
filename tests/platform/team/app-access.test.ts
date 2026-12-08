@@ -152,6 +152,30 @@ describe("viewer card and access requests (spec 2789 B2)", () => {
     expect(after).toMatchObject({ state: "request", pendingRequest: { requestId: again.requestId, state: "pending" } });
   });
 
+  it("refuses a request for an app the member can already open, so such requests never fill the owner's queue (codex #4128 r2 P1-7)", async () => {
+    const call = await app();
+    expect((await viewerCard(call)).state).toBe("open");
+    const refused = await call("POST", `/api/team/apps/${scopeId}/access-requests`, { message: "please" });
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({ error: "You already have access" });
+    expect(await db.selectFrom("organization_access_requests").select("request_id").where("subject_ref", "=", scopeId).execute()).toEqual([]);
+    // Once the owner stops sharing, the same member can ask.
+    await stopSharing();
+    expect((await call("POST", `/api/team/apps/${scopeId}/access-requests`, { message: "please" })).status).toBe(201);
+  });
+
+  it("checks the share inside the creation transaction: a share that came on after the first read is not requested (codex #4128 r2 P1-7)", async () => {
+    await stopSharing();
+    await compose(); // bootstraps the team tables
+    // The membership check runs after the service's first read of the stopped share and before its transaction.
+    const access = new TeamAppAccess({
+      db, now: () => clock,
+      isCurrentMember: async () => { await publishOrgAudience(); return true; },
+    });
+    await expect(access.createRequest({ actorId: member, scopeId, level: "use" })).rejects.toMatchObject({ code: "conflict", publicMessage: "You already have access" });
+    expect(await db.selectFrom("organization_access_requests").select("request_id").where("subject_ref", "=", scopeId).execute()).toEqual([]);
+  });
+
   it("only the app owner lists and decides: a member and an org admin get 403; a decision applies once at its revision", async () => {
     await stopSharing();
     const call = await app();
