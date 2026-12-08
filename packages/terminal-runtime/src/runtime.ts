@@ -15,7 +15,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod/v4";
 import { disconnectAttachmentClient } from "./attachment-client-loss.js";
 import { openBufferedAttachment } from "./attachment-bootstrap.js";
-import { TerminalRuntimeError } from "./errors.js";
+import { TerminalRateLimitedError, TerminalRuntimeError } from "./errors.js";
 import {
   DEFAULT_RESTORE_BUDGET_MS,
   isSessionScopedRestoreFailure,
@@ -349,9 +349,9 @@ export class TerminalRuntime {
       ) >= this.maxTabsTotal) {
         throw new TerminalRuntimeError("capacity");
       }
-      if (!existing && !countsTowardCaps && !this.herdrTabCreates.tryAcquire(this.store.currentTime().getTime())) {
-        throw new TerminalRuntimeError("capacity");
-      }
+      // Checked before anything is staged or started, so a refusal leaves nothing behind.
+      const retryAfterMs = !existing && !countsTowardCaps ? this.herdrTabCreates.acquire(this.store.currentTime().getTime()) : 0;
+      if (retryAfterMs > 0) throw new TerminalRateLimitedError(retryAfterMs);
       const releaseObserverReservation = this.reserveObserverSlot(workspaceId);
       let stagedTab: TerminalTab | undefined = existing;
       let runtimeIds: { tabId: number; paneId: string; launchedAt?: Date; exitRecorded?: boolean } | undefined;
