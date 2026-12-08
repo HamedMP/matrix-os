@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes, randomUUID } from "node:crypto";
 import { sql, type ColumnType, type Kysely } from "kysely";
 import type { SlackInboundEvent } from "./types.js";
-import type { SlackMessagingV2Database } from "./route-settings.js";
+import { lockSlackInstallationGeneration, type SlackMessagingV2Database } from "./route-settings.js";
 
 /**
  * R-S2: a message from an unlinked Slack user is held encrypted for up to 24 h
@@ -65,7 +65,7 @@ function open(key: MessagingPayloadKey, sealed: string, aad: string): string {
   return Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString("utf8");
 }
 
-export type HoldOutcome = "held" | "duplicate" | "full";
+export type HoldOutcome = "held" | "duplicate" | "full" | "forbidden";
 
 export class SlackReplayStore {
   private readonly now: () => Date;
@@ -77,10 +77,11 @@ export class SlackReplayStore {
     this.now = options.now ?? (() => new Date());
   }
 
-  async hold(event: SlackInboundEvent, reason: "unlinked" | "at_cap" = "unlinked"): Promise<HoldOutcome> {
+  async hold(event: SlackInboundEvent, generation: number, reason: "unlinked" | "at_cap" = "unlinked"): Promise<HoldOutcome> {
     const now = this.now();
     const key = this.keys[0]!;
     return this.db.transaction().execute(async (trx) => {
+      if (!await lockSlackInstallationGeneration(trx, event.appId, event.teamId, generation)) return "forbidden";
       // Caps are enforced in the insert's transaction, serialized per workspace (the workspace cap spans users).
       await sql`SELECT pg_advisory_xact_lock(hashtext(${`slack-replay:${event.appId}:${event.teamId}`}))`.execute(trx);
       const counts = await trx.selectFrom("slack_pending_replays").select([

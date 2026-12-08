@@ -1,4 +1,4 @@
-import { sql, type Kysely, type Transaction } from "kysely";
+import { sql, type Kysely, type QueryExecutorProvider, type Transaction } from "kysely";
 import { DEFAULT_SLACK_ROUTE_SWITCHES, type SlackRoute, type SlackRouteSettingsUpdate } from "@matrix-os/contracts";
 
 /** Spec 2795 tables (migrations/messaging-v2.ts) plus the Slack tables this module reads. */
@@ -16,6 +16,14 @@ export interface SlackMessagingV2Database {
   slack_channel_bindings: { app_id: string; team_id: string; channel_id: string; scope_id: string; approved_output: boolean };
 }
 export const SLACK_GRANTS_PER_CHANNEL = 20;
+
+/** Hold the active generation through the dependent write. Uninstall updates this same row before purging. */
+export async function lockSlackInstallationGeneration(trx: QueryExecutorProvider & { readonly isTransaction: true },
+  appId: string, teamId: string, generation: number): Promise<boolean> {
+  const found = await sql`SELECT 1 FROM slack_installations WHERE app_id = ${appId} AND team_id = ${teamId}
+    AND state = 'active' AND generation = ${generation} FOR SHARE`.execute(trx);
+  return found.rows.length > 0;
+}
 
 /** What a channel write is checked against: the channel revision the admin holds and the installation generation they were authorized under. */
 export type SlackChannelFence = { baseRevision: number; generation: number };
@@ -67,17 +75,21 @@ export class SlackRouteSettingsRepository {
     return state(await this.db.selectFrom("slack_route_settings").selectAll().where("app_id", "=", appId).where("team_id", "=", teamId).executeTakeFirst());
   }
 
-  async update(appId: string, teamId: string, input: SlackRouteSettingsUpdate, actorId: string):
-    Promise<{ status: "ok"; settings: SlackRouteState } | { status: "conflict"; settings: SlackRouteState }> {
+  async update(appId: string, teamId: string, input: SlackRouteSettingsUpdate, actorId: string, generation: number):
+    Promise<{ status: "ok" | "conflict"; settings: SlackRouteState } | { status: "forbidden" }> {
     const values = { route_dm: input.routes.dm, route_bound: input.routes.bound, route_unbound: input.routes.unbound, route_rabbit: input.routes.rabbit,
       connect_dm: input.connectDm, updated_by: actorId, updated_at: this.now() };
-    const written = input.baseRevision === 0
-      ? await this.db.insertInto("slack_route_settings").values({ app_id: appId, team_id: teamId, ...values, revision: 1 })
-        .onConflict((oc) => oc.columns(["app_id", "team_id"]).doNothing()).returningAll().executeTakeFirst()
-      : await this.db.updateTable("slack_route_settings").set({ ...values, revision: sql<number>`revision + 1` })
-        .where("app_id", "=", appId).where("team_id", "=", teamId).where("revision", "=", input.baseRevision).returningAll().executeTakeFirst();
-    if (written) return { status: "ok", settings: state(written) };
-    return { status: "conflict", settings: await this.get(appId, teamId) };
+    return this.db.transaction().execute(async (trx) => {
+      if (!await lockSlackInstallationGeneration(trx, appId, teamId, generation)) return { status: "forbidden" };
+      const written = input.baseRevision === 0
+        ? await trx.insertInto("slack_route_settings").values({ app_id: appId, team_id: teamId, ...values, revision: 1 })
+          .onConflict((oc) => oc.columns(["app_id", "team_id"]).doNothing()).returningAll().executeTakeFirst()
+        : await trx.updateTable("slack_route_settings").set({ ...values, revision: sql<number>`revision + 1` })
+          .where("app_id", "=", appId).where("team_id", "=", teamId).where("revision", "=", input.baseRevision).returningAll().executeTakeFirst();
+      if (written) return { status: "ok", settings: state(written) };
+      const current = await trx.selectFrom("slack_route_settings").selectAll().where("app_id", "=", appId).where("team_id", "=", teamId).executeTakeFirst();
+      return { status: "conflict", settings: state(current) };
+    });
   }
 
   /** True once per key per 24 h: the caller may send its fixed notice now. */
@@ -134,7 +146,7 @@ export class SlackRouteSettingsRepository {
     Promise<"ok" | "conflict" | "forbidden"> {
     const at = this.now();
     return this.db.transaction().execute(async (trx) => {
-      if (generation !== undefined && !await this.fenced(trx, appId, teamId, generation)) return "forbidden";
+      if (generation !== undefined && !await lockSlackInstallationGeneration(trx, appId, teamId, generation)) return "forbidden";
       const written = input.baseRevision === 0
         ? await trx.insertInto("slack_channel_routes").values({ app_id: appId, team_id: teamId, channel_id: channelId, route: input.route, who_can_ask: "members",
           group_id: null, revision: 1, updated_by: actorId, updated_at: at }).onConflict((oc) => oc.columns(["app_id", "team_id", "channel_id"]).doNothing()).returning("revision").executeTakeFirst()
@@ -180,7 +192,7 @@ export class SlackRouteSettingsRepository {
     write: (trx: Transaction<SlackMessagingV2Database>) => Promise<boolean>): Promise<SlackGrantWrite> {
     try {
       return await this.db.transaction().execute(async (trx): Promise<SlackGrantWrite> => {
-        if (!await this.fenced(trx, appId, teamId, fence.generation)) return { status: "forbidden" };
+        if (!await lockSlackInstallationGeneration(trx, appId, teamId, fence.generation)) return { status: "forbidden" };
         const revision = await claimSlackChannelRevision(trx, { appId, teamId, channelId }, fence.baseRevision, actorId, this.now());
         if (revision === null) return { status: "conflict", current: await this.channelState(appId, teamId, channelId, trx) };
         // At the grant cap nothing changed, so the claimed revision is rolled back with the transaction.
@@ -191,12 +203,6 @@ export class SlackRouteSettingsRepository {
       if (error instanceof GrantCapacityReached) return { status: "capacity" };
       throw error;
     }
-  }
-
-  /** Holds the installation row for the transaction: an uninstall or reinstall either finished before (refused here) or waits. */
-  private async fenced(trx: Transaction<SlackMessagingV2Database>, appId: string, teamId: string, generation: number): Promise<boolean> {
-    const installed = await trx.selectFrom("slack_installations").select(["state", "generation"]).where("app_id", "=", appId).where("team_id", "=", teamId).forShare().executeTakeFirst();
-    return installed?.state === "active" && installed.generation === generation;
   }
 
   /** Uninstall or account deletion: drop settings, notices and held messages for the workspace. */
@@ -226,7 +232,7 @@ export class SlackRouteSettingsRepository {
 
   /** One workspace, looked up directly (never cut off by a global page). */
   async activeInstallation(appId: string, teamId: string) {
-    return await this.db.selectFrom("slack_installations").select(["team_id", "organization_id", "installed_by", "state", "updated_at"])
+    return await this.db.selectFrom("slack_installations").select(["team_id", "organization_id", "installed_by", "state", "updated_at", "generation"])
       .where("app_id", "=", appId).where("team_id", "=", teamId).where("state", "=", "active").executeTakeFirst() ?? null;
   }
 }

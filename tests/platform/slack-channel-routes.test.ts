@@ -234,7 +234,7 @@ describe("Slack channels, routes and grants (42.3)", () => {
 
   it("never runs a disabled channel even with a project binding; an old binding still routes as a project", async () => {
     await link();
-    await routeSettings.update("A123", "T123", { ...routesOn(), baseRevision: 0 }, "user_admin");
+    await routeSettings.update("A123", "T123", { ...routesOn(), baseRevision: 0 }, "user_admin", 1);
     await bindProject("C100");
     await bindProject("C300");
     expect((await setRoute("C300", "disabled", 1)).status).toBe(200);

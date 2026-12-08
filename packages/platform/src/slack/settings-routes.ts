@@ -117,7 +117,8 @@ export function createSlackSettingsRoutes(options: SlackSettingsRouteOptions): H
     const input = SlackRouteSettingsUpdateSchema.safeParse(body);
     if (!input.success) return fail(c, "invalid", 422);
     if (!await options.requireOrgAdmin({ actorId, organizationId: found.installation.organization_id })) return fail(c, "forbidden", 403);
-    const result = await options.routeSettings.update(options.appId, found.teamId, input.data, actorId);
+    const result = await options.routeSettings.update(options.appId, found.teamId, input.data, actorId, found.installation.generation);
+    if (result.status === "forbidden") return fail(c, "forbidden", 403);
     c.header("Cache-Control", "no-store");
     if (result.status === "conflict") return c.json({ error: "conflict", current: view(result.settings, true) }, 409);
     return c.json(view(result.settings, true));
