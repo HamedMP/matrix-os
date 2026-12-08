@@ -22,6 +22,8 @@ import { useDesktopFileDownload } from "./use-file-download";
 import { useFileTrash } from "./use-file-trash";
 import { FileDownloadStatus } from "./FileDownloadStatus";
 import { InspectorFilesPanel, InspectorFilePreview, type InspectorFileTarget } from "../panels/InspectorFilesPanel";
+import { useWs9Flags } from "@matrix-os/ui/desktop";
+import { Ws9NativeFiles } from "./Ws9NativeFiles";
 
 const MAX_FILE_TABS = 12;
 const SAFE_FOLDER_NAME = /^[^/\\\u0000-\u001f]{1,128}$/;
@@ -47,7 +49,20 @@ function joinPath(parent: string, name: string): string {
   return parent ? `${parent}/${name}` : name;
 }
 
+/** WS-9: the shared multi-computer explorer replaces this one while `studio_v2_ws9` is on. */
 export default function FilesWorkspace() {
+  const api = useConnection((state) => state.api);
+  const runtimeSlot = useConnection((state) => state.runtimeSlot);
+  const loadFlags = useCallback(async () => {
+    if (!api) throw new Error("not connected");
+    return api.get<unknown>("/api/ws9/flags");
+  }, [api]);
+  const flags = useWs9Flags(api ? `native:${runtimeSlot}` : null, api ? loadFlags : null);
+  if (flags?.studio_v2_ws9) return <Ws9NativeFiles />;
+  return <LegacyFilesWorkspace />;
+}
+
+function LegacyFilesWorkspace() {
   const navigation = useFilesNavigation(state => state.request);
   const download = useDesktopFileDownload();
   const runtimeSlot = useConnection((state) => state.runtimeSlot);
