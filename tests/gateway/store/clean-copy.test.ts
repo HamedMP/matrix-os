@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,13 +10,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * goes back to the path after hashing would pick up the replacement.
  */
 const replaceOnClose = new Map<string, () => Promise<void>>();
+/** The other race: the moment an entry with this name has been lstat-ed, it is swapped. */
+const swapAfterLstat = new Map<string, () => Promise<void>>();
 vi.mock("node:fs/promises", async importOriginal => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
   return {
     ...actual,
+    lstat: async (...args: Parameters<typeof actual.lstat>) => {
+      const info = await actual.lstat(...args);
+      const name = String(args[0]).split("/").pop()!;
+      const swap = swapAfterLstat.get(name);
+      if (swap) { swapAfterLstat.delete(name); await swap(); }
+      return info;
+    },
     open: async (...args: Parameters<typeof actual.open>) => {
       const handle = await actual.open(...args);
-      const replace = replaceOnClose.get(String(args[0]));
+      // Keyed by file name: the copy opens a file inside its pinned folder, not by its full path.
+      const replace = replaceOnClose.get(String(args[0]).split("/").pop()!);
       if (!replace) return handle;
       const close = handle.close.bind(handle);
       let replaced: Promise<void> | null = null;
@@ -27,7 +37,8 @@ vi.mock("node:fs/promises", async importOriginal => {
   };
 });
 
-const { makeCleanCopy } = await import("../../../packages/gateway/src/store/clean-copy.js");
+const { makeCleanCopy, CLEAN_COPY_LIMITS } = await import("../../../packages/gateway/src/store/clean-copy.js");
+const { createStoreStagingSweeper, enterStage } = await import("../../../packages/gateway/src/store/staging.js");
 
 const sha = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
 let root: string, appDir: string, target: string;
@@ -40,7 +51,15 @@ beforeEach(async () => {
   await writeFile(join(appDir, "index.html"), "<html>Garden</html>");
   await writeFile(join(appDir, "src/app.ts"), "export const checked = true;");
 });
-afterEach(async () => { replaceOnClose.clear(); await rm(root, { recursive: true, force: true }); });
+afterEach(async () => { replaceOnClose.clear(); swapAfterLstat.clear(); await rm(root, { recursive: true, force: true }); });
+
+async function bytesUnder(dir: string): Promise<number> {
+  let total = 0;
+  for (const entry of await readdir(dir, { withFileTypes: true, recursive: true })) {
+    if (entry.isFile()) total += (await stat(join(entry.parentPath, entry.name))).size;
+  }
+  return total;
+}
 
 describe.skipIf(process.platform !== "linux")("clean copy (R-SC-1, Codex P0)", () => {
   it("refuses an app folder that is itself a symlink, and copies nothing through it", async () => {
@@ -55,7 +74,7 @@ describe.skipIf(process.platform !== "linux")("clean copy (R-SC-1, Codex P0)", (
 
   it("copies the bytes it hashed, even when the file is replaced right after it was read", async () => {
     const source = join(appDir, "src/app.ts");
-    replaceOnClose.set(source, async () => {
+    replaceOnClose.set("app.ts", async () => {
       await writeFile(`${source}.new`, "export const key = 'swapped in after the check';");
       await rename(`${source}.new`, source);
     });
@@ -71,6 +90,33 @@ describe.skipIf(process.platform !== "linux")("clean copy (R-SC-1, Codex P0)", (
     expect(await readFile(join(target, "src/app.ts"), "utf8")).toBe("export const checked = true;");
   });
 
+  it("a subfolder swapped for a symlink after it was checked is refused, never read through (Codex P1)", async () => {
+    const outside = join(root, "outside");
+    await mkdir(outside);
+    await writeFile(join(outside, "private.txt"), "not part of any app");
+    swapAfterLstat.set("src", async () => {
+      await rename(join(appDir, "src"), join(appDir, "src.real"));
+      await symlink(outside, join(appDir, "src"));
+    });
+    await expect(makeCleanCopy(appDir, target)).rejects.toMatchObject({ code: "invalid_request" });
+    // The swap really happened, and nothing behind the link was copied.
+    expect(await readFile(join(appDir, "src/private.txt"), "utf8")).toBe("not part of any app");
+    const staged = await readdir(target, { recursive: true });
+    expect(staged.filter(name => name.endsWith("private.txt"))).toEqual([]);
+  });
+
+  it("stops at an aggregate byte budget, however many files stay under the per-file limit (Codex P1)", async () => {
+    // Four files of 4.5 MiB: each is allowed, together they are past the 16 MiB a clean copy may stage.
+    const big = Buffer.alloc(4.5 * 1024 * 1024, 1);
+    for (const name of ["a.bin", "b.bin", "c.bin", "d.bin"]) await writeFile(join(appDir, name), big);
+    expect(CLEAN_COPY_LIMITS.maxTotalBytes).toBe(16 * 1024 * 1024);
+    await expect(makeCleanCopy(appDir, target)).rejects.toMatchObject({ code: "too_large" });
+    expect(await bytesUnder(target)).toBeLessThanOrEqual(CLEAN_COPY_LIMITS.maxTotalBytes);
+    // Under the budget it still copies.
+    await rm(join(appDir, "d.bin"));
+    expect((await makeCleanCopy(appDir, target)).map(f => f.path)).toEqual(["a.bin", "b.bin", "c.bin", "index.html", "src/app.ts"]);
+  });
+
   it("copies a plain app as before: hashes, sizes and the text flag come from the file's bytes", async () => {
     const photo = Buffer.concat([Buffer.from("\x89PNG\0\0"), Buffer.alloc(70_000, 7)]);
     await writeFile(join(appDir, "photo.png"), photo);
@@ -81,5 +127,79 @@ describe.skipIf(process.platform !== "linux")("clean copy (R-SC-1, Codex P0)", (
       { path: "src/app.ts", sha256: sha("export const checked = true;"), bytes: 28, text: true },
     ]);
     expect(await readFile(join(target, "photo.png"))).toEqual(photo);
+  });
+});
+
+describe.skipIf(process.platform !== "linux")("abandoned install staging is swept (Codex P1)", () => {
+  const HOUR = 60 * 60_000;
+  let homePath: string, installs: string;
+  const aged = async (path: string, ageMs: number) => { const at = new Date(Date.now() - ageMs); await utimes(path, at, at); };
+  async function stage(name: string, ageMs: number): Promise<string> {
+    const dir = join(installs, name);
+    await mkdir(join(dir, "dist"), { recursive: true });
+    await writeFile(join(dir, "dist/index.html"), "<html>half staged</html>");
+    await aged(dir, ageMs);
+    return dir;
+  }
+  beforeEach(async () => {
+    homePath = join(root, "home");
+    installs = join(homePath, "data/store-staging/installs");
+    await mkdir(installs, { recursive: true });
+  });
+
+  it("removes install staging older than an hour that no running install owns, and nothing else", async () => {
+    await stage("11111111-2222-4333-8444-555555555555", 2 * HOUR);
+    await stage("update-garden-1700000000000", 2 * HOUR);
+    await stage("fresh", 10 * 60_000);
+    const running = await stage("running", 2 * HOUR);
+    const leave = enterStage(running);
+    // An old entry that is a symlink is neither followed nor removed.
+    const outside = join(root, "outside");
+    await mkdir(outside);
+    await writeFile(join(outside, "keep.txt"), "owner data");
+    await symlink(outside, join(installs, "linked"));
+    // A stage holding a link to owner data: the link goes, what it points at stays.
+    const withLink = await stage("holds-a-link", 2 * HOUR);
+    await symlink(outside, join(withLink, "escape"));
+    await aged(withLink, 2 * HOUR);
+    // Drafts are owned by the drafts module and are never swept by age.
+    const draft = join(homePath, "data/store-staging/drafts/22222222-2222-4333-8444-555555555555");
+    await mkdir(draft, { recursive: true });
+    await writeFile(join(draft, "draft.json"), "{}");
+    await aged(draft, 30 * 24 * HOUR);
+
+    const sweeper = createStoreStagingSweeper({ homePath });
+    try {
+      expect(await sweeper.sweepOnce()).toBe(3);
+      expect((await readdir(installs)).sort()).toEqual(["fresh", "linked", "running"]);
+      expect(await readFile(join(outside, "keep.txt"), "utf8")).toBe("owner data");
+      expect(await readdir(draft)).toEqual(["draft.json"]);
+      // Once the install is no longer running, its staging is abandoned too.
+      leave();
+      expect(await sweeper.sweepOnce()).toBe(1);
+    } finally { sweeper.close(); }
+  });
+
+  it("sweeps on a timer until closed, and never through a staging folder that is a symlink", async () => {
+    const sweeper = createStoreStagingSweeper({ homePath, intervalMs: 5 });
+    sweeper.start();
+    const first = await stage("old-one", 2 * HOUR);
+    for (let i = 0; i < 200 && (await readdir(installs)).length > 0; i += 1) await new Promise(r => setTimeout(r, 10));
+    await expect(stat(first)).rejects.toMatchObject({ code: "ENOENT" });
+    sweeper.close();
+    const later = await stage("old-two", 2 * HOUR);
+    await new Promise(r => setTimeout(r, 40));
+    expect((await stat(later)).isDirectory()).toBe(true);
+
+    // The staging folder itself replaced by a link to somewhere else: nothing there is touched.
+    const elsewhere = join(root, "elsewhere");
+    await mkdir(join(elsewhere, "old-dir"), { recursive: true });
+    await aged(join(elsewhere, "old-dir"), 2 * HOUR);
+    await rm(installs, { recursive: true, force: true });
+    await symlink(elsewhere, installs);
+    const again = createStoreStagingSweeper({ homePath });
+    expect(await again.sweepOnce()).toBe(0);
+    expect(await readdir(elsewhere)).toEqual(["old-dir"]);
+    again.close();
   });
 });

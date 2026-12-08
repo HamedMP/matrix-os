@@ -17,6 +17,7 @@ import { createStoreKillListPoller } from "./kill-list.js";
 import { createStoreUpdates } from "./updates.js";
 import { createStoreInstallJobs, type StoreInstallJobs } from "./install-jobs.js";
 import type { StoreAppRegistry } from "./community-installer.js";
+import { createStoreStagingSweeper } from "./staging.js";
 
 export interface StoreRouteOptions {
   homePath: string;
@@ -306,7 +307,11 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
   const killList = platform?.killList ? createStoreKillListPoller({ homePath: options.homePath, fetchList: () => platform.killList!(), keyring }) : null;
   killList?.start();
 
-  return { catalog, gallery, jobs, drafts, close: () => { killList?.stop(); jobs.close(); drafts.close(); } };
+  // Install staging a crash or restart left behind (a failed install removes its own).
+  const stagingSweeper = createStoreStagingSweeper({ homePath: options.homePath });
+  stagingSweeper.start();
+
+  return { catalog, gallery, jobs, drafts, close: () => { killList?.stop(); stagingSweeper.close(); jobs.close(); drafts.close(); } };
 }
 
 export const StoreFlagsResponseSchema = z.strictObject({ enabled: z.boolean() });

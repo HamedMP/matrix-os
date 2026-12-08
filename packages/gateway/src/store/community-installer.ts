@@ -9,8 +9,8 @@ import { AppManifestSchema as OwnerAppManifestSchema } from "../app-manifest.js"
 import type { AppRegistry } from "../app-db-registry.js";
 import { normalizeAppStorageSlug } from "../app-db-types.js";
 import type { VerifiedFile } from "./artifact-verify.js";
+import { enterStage } from "./staging.js";
 
-const STAGING_SLOTS = 4;
 /** The trust tier stamped on every community Store install. Never a trusted tier. */
 export const STORE_COMMUNITY_TRUST = "community";
 const PolicySchema = z.object({ apps: z.record(z.string(), z.object({ services: z.record(z.string(), z.array(z.string())) }).loose()) }).loose();
@@ -180,8 +180,10 @@ export async function installCommunityApp(options: { homePath: string; signed: S
   const stagingRoot = join(homePath, "data/store-staging/installs");
   const stage = join(stagingRoot, options.jobId);
   const target = join(homePath, "apps", slug);
-  await mkdir(stagingRoot, { recursive: true, mode: 0o700 });
+  // While this runs the staging sweep leaves the folder alone; more than STAGING_SLOTS is `busy`.
+  const leaveStage = enterStage(stage);
   try {
+    await mkdir(stagingRoot, { recursive: true, mode: 0o700 });
     await rm(stage, { recursive: true, force: true });
     for (const file of options.files) {
       if (file.path === "matrix.json") continue;
@@ -258,7 +260,7 @@ export async function installCommunityApp(options: { homePath: string; signed: S
   } catch (error) {
     await rm(stage, { recursive: true, force: true });
     throw error;
+  } finally {
+    leaveStage();
   }
 }
-
-export { STAGING_SLOTS };
