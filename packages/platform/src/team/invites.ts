@@ -1,0 +1,357 @@
+/**
+ * Organization invites (spec 2789 R-11..R-13, R-17; layer A2).
+ *
+ * Email invites: rows are written in one transaction (cap checks, partial
+ * unique pending email), then each Clerk invitation is created outside the
+ * transaction with `redirect_url` = the join page. A Clerk failure leaves the
+ * row pending with no Clerk id; the list shows it as "Not sent" and Resend
+ * retries. Link invites never touch Clerk until acceptance (A3).
+ *
+ * Revoke takes effect at once (security first). Undo restores the same row
+ * within TEAM_INVITE_UNDO_WINDOW_MS, revision-checked and only if unused.
+ */
+import { randomUUID } from "node:crypto";
+import {
+  TEAM_INVITE_UNDO_WINDOW_MS,
+  TEAM_MAX_MEMBERS,
+  TEAM_PENDING_INVITES_PER_ORG,
+  type CreateEmailInvitesInput,
+  type CreateInviteLinkInput,
+  type OrganizationInvite,
+  type TeamInviteStatus,
+} from "@matrix-os/contracts";
+import { sql, type Kysely, type Selectable } from "kysely";
+import type { OrganizationInvitesTable, TeamOrgDatabase } from "./database.js";
+import type { TeamGroups } from "./groups.js";
+import { TeamOrgError } from "./http.js";
+import { generateInviteCode, hashInviteCode, inviteLinkLabel, joinUrl } from "./invite-codes.js";
+
+export const EMAIL_INVITE_TTL_MS = 30 * 24 * 60 * 60_000;
+const DAY_MS = 24 * 60 * 60_000;
+
+/** Clerk side of email invites. Implemented by `ClerkOrganizationUpstreamClient`. */
+export interface TeamInviteUpstream {
+  createInvitation(input: { organizationId: string; emailAddress: string; role: "org:admin" | "org:member"; redirectUrl: string }): Promise<{ invitationId: string }>;
+  revokeInvitation(organizationId: string, invitationId: string): Promise<void>;
+}
+
+type InviteRow = Selectable<OrganizationInvitesTable>;
+interface RedemptionCounts { joined: number; waiting: number }
+
+export interface TeamInvitesDeps {
+  db: Kysely<TeamOrgDatabase>;
+  groups: Pick<TeamGroups, "liveGroupIds">;
+  upstream?: TeamInviteUpstream;
+  appOrigin: string;
+  now?: () => Date;
+}
+
+export class TeamInvites {
+  private readonly now: () => Date;
+  constructor(private readonly deps: TeamInvitesDeps) {
+    this.now = deps.now ?? (() => new Date());
+  }
+
+  async list(organizationId: string, organizationSlug: string): Promise<OrganizationInvite[]> {
+    const rows = await this.deps.db.selectFrom("organization_invites").selectAll()
+      .where("organization_id", "=", organizationId)
+      .orderBy("created_at", "desc")
+      .limit(TEAM_PENDING_INVITES_PER_ORG)
+      .execute();
+    const counts = await this.redemptionCounts(rows.map((row) => row.invite_id));
+    const now = this.now();
+    return rows.map((row) => toInvite(row, counts.get(row.invite_id) ?? { joined: 0, waiting: 0 }, organizationSlug, now));
+  }
+
+  async createEmailInvites(input: CreateEmailInvitesInput & { organizationId: string; organizationSlug: string; actorId: string }): Promise<OrganizationInvite[]> {
+    if (!this.deps.upstream) throw new TeamOrgError("unavailable", "Invites unavailable");
+    await this.requireGroups(input.organizationId, input.groupIds);
+    const emails = input.emailAddresses.map((email) => email.trim().toLowerCase());
+    const now = this.now();
+    const created = await this.deps.db.transaction().execute(async (trx) => {
+      await lockOrganizationInvites(trx, input.organizationId);
+      await assertCapacity(trx, input.organizationId, emails.length, emails.length);
+      const existingMembers = await trx.selectFrom("organization_memberships").select("email")
+        .where("organization_id", "=", input.organizationId).where("state", "=", "active")
+        .where(sql`lower(email)`, "in", emails).execute();
+      if (existingMembers.length > 0) throw new TeamOrgError("conflict", "Already a member");
+      const rows = emails.map((email) => {
+        const code = generateInviteCode();
+        return {
+          code,
+          row: {
+            invite_id: randomUUID(),
+            organization_id: input.organizationId,
+            kind: "email" as const,
+            email_lower: email,
+            code_hash: hashInviteCode(code),
+            code_preview: code.slice(0, 4),
+            role: input.role,
+            group_ids: [...input.groupIds],
+            max_uses: 1,
+            state: "pending" as const,
+            created_by: input.actorId,
+            created_at: now,
+            expires_at: new Date(now.getTime() + EMAIL_INVITE_TTL_MS),
+          },
+        };
+      });
+      try {
+        await trx.insertInto("organization_invites").values(rows.map((entry) => entry.row)).execute();
+      } catch (error: unknown) {
+        if (isUniqueViolation(error)) throw new TeamOrgError("conflict", "Already invited");
+        throw error;
+      }
+      return rows;
+    });
+    // Clerk calls run outside the transaction; each one is independent.
+    for (const entry of created) await this.deliver(entry.row.invite_id, input.organizationId, entry.row.email_lower, input.role, entry.code);
+    const ids = new Set<string>(created.map((entry) => entry.row.invite_id));
+    return (await this.list(input.organizationId, input.organizationSlug)).filter((invite) => ids.has(invite.inviteId));
+  }
+
+  async createLink(input: CreateInviteLinkInput & { organizationId: string; organizationSlug: string; actorId: string }): Promise<{ invite: OrganizationInvite; url: string }> {
+    await this.requireGroups(input.organizationId, input.groupIds);
+    const now = this.now();
+    const code = generateInviteCode();
+    const inviteId = randomUUID();
+    await this.deps.db.transaction().execute(async (trx) => {
+      await lockOrganizationInvites(trx, input.organizationId);
+      await assertCapacity(trx, input.organizationId, 1, 0);
+      await trx.insertInto("organization_invites").values({
+        invite_id: inviteId,
+        organization_id: input.organizationId,
+        kind: "link",
+        email_lower: null,
+        code_hash: hashInviteCode(code),
+        code_preview: code.slice(0, 4),
+        role: input.role,
+        group_ids: [...input.groupIds],
+        require_approval: input.requireApproval,
+        max_uses: input.maxUses,
+        state: "pending",
+        created_by: input.actorId,
+        created_at: now,
+        expires_at: new Date(now.getTime() + input.expiresInDays * DAY_MS),
+      }).execute();
+    });
+    const invite = (await this.list(input.organizationId, input.organizationSlug)).find((candidate) => candidate.inviteId === inviteId);
+    if (!invite) throw new TeamOrgError("unavailable", "Invites unavailable");
+    return { invite, url: joinUrl(this.deps.appOrigin, code) };
+  }
+
+  /** Revokes at once. Returns the new revision for Undo. A second revoke is a no-op. */
+  async revoke(input: { organizationId: string; inviteId: string }): Promise<{ revision: number }> {
+    const row = await this.deps.db.updateTable("organization_invites")
+      .set({ state: "revoked", revoked_at: this.now(), revision: sql`revision + 1` })
+      .where("invite_id", "=", input.inviteId).where("organization_id", "=", input.organizationId).where("state", "=", "pending")
+      .returning(["revision", "clerk_invitation_id"])
+      .executeTakeFirst();
+    if (!row) {
+      const existing = await this.get(input.organizationId, input.inviteId);
+      if (!existing) throw new TeamOrgError("not_found", "Invite not found");
+      return { revision: Number(existing.revision) };
+    }
+    if (row.clerk_invitation_id && this.deps.upstream) {
+      await this.deps.upstream.revokeInvitation(input.organizationId, row.clerk_invitation_id).catch((error: unknown) => {
+        // The Matrix row is already revoked, so the join page refuses it; Clerk's own copy expires.
+        console.warn("[team] Clerk invitation revoke failed", error instanceof Error ? error.name : "UnknownError");
+      });
+    }
+    return { revision: Number(row.revision) };
+  }
+
+  /** Flips the same invite back to pending, once, inside the undo window and only if unused. */
+  async undoRevoke(input: { organizationId: string; organizationSlug: string; inviteId: string; revision: number }): Promise<OrganizationInvite> {
+    const windowStart = new Date(this.now().getTime() - TEAM_INVITE_UNDO_WINDOW_MS);
+    // An email invite's Clerk copy was revoked, so it gets a fresh code and a fresh Clerk
+    // invitation; a link keeps its code because people already hold it.
+    const freshCode = generateInviteCode();
+    let row: InviteRow | undefined;
+    try {
+      row = await this.deps.db.updateTable("organization_invites")
+        .set({
+          state: "pending",
+          revoked_at: null,
+          revision: sql`revision + 1`,
+          code_hash: sql`CASE WHEN kind = 'link' THEN code_hash ELSE ${hashInviteCode(freshCode)}::bytea END`,
+          code_preview: sql`CASE WHEN kind = 'link' THEN code_preview ELSE ${freshCode.slice(0, 4)} END`,
+          clerk_invitation_id: sql`CASE WHEN kind = 'link' THEN clerk_invitation_id ELSE NULL END`,
+        })
+        .where("invite_id", "=", input.inviteId).where("organization_id", "=", input.organizationId)
+        .where("state", "=", "revoked").where("revision", "=", input.revision)
+        .where("use_count", "=", 0).where("revoked_at", ">=", windowStart)
+        .returningAll()
+        .executeTakeFirst();
+    } catch (error: unknown) {
+      // Another pending invite for the same email appeared in the meantime.
+      if (isUniqueViolation(error)) throw new TeamOrgError("conflict", "Changed elsewhere");
+      throw error;
+    }
+    if (!row) throw new TeamOrgError("conflict", "Changed elsewhere");
+    if (row.kind !== "link" && row.email_lower) {
+      await this.deliver(row.invite_id, input.organizationId, row.email_lower, row.role, freshCode);
+    }
+    const invite = (await this.list(input.organizationId, input.organizationSlug)).find((candidate) => candidate.inviteId === row!.invite_id);
+    if (!invite) throw new TeamOrgError("unavailable", "Invites unavailable");
+    return invite;
+  }
+
+  /** Email invites: expire the old row and issue a fresh one with a new code in one transaction. */
+  async resend(input: { organizationId: string; organizationSlug: string; inviteId: string; actorId: string }): Promise<OrganizationInvite> {
+    const now = this.now();
+    const code = generateInviteCode();
+    const replacementId = randomUUID();
+    const previous = await this.deps.db.transaction().execute(async (trx) => {
+      const old = await trx.updateTable("organization_invites")
+        .set({ state: "expired", revision: sql`revision + 1` })
+        .where("invite_id", "=", input.inviteId).where("organization_id", "=", input.organizationId)
+        .where("kind", "in", ["email", "fde"]).where("state", "in", ["pending", "expired"])
+        .returningAll().executeTakeFirst();
+      if (!old || !old.email_lower) throw new TeamOrgError("not_found", "Invite not found");
+      try {
+        await trx.insertInto("organization_invites").values({
+          invite_id: replacementId,
+          organization_id: input.organizationId,
+          kind: old.kind,
+          email_lower: old.email_lower,
+          code_hash: hashInviteCode(code),
+          code_preview: code.slice(0, 4),
+          role: old.role,
+          group_ids: old.group_ids,
+          max_uses: 1,
+          state: "pending",
+          created_by: input.actorId,
+          created_at: now,
+          expires_at: new Date(now.getTime() + EMAIL_INVITE_TTL_MS),
+        }).execute();
+      } catch (error: unknown) {
+        if (isUniqueViolation(error)) throw new TeamOrgError("conflict", "Already invited");
+        throw error;
+      }
+      return old;
+    });
+    if (previous.clerk_invitation_id && this.deps.upstream) {
+      await this.deps.upstream.revokeInvitation(input.organizationId, previous.clerk_invitation_id).catch((error: unknown) => {
+        console.warn("[team] Clerk invitation revoke failed", error instanceof Error ? error.name : "UnknownError");
+      });
+    }
+    await this.deliver(replacementId, input.organizationId, previous.email_lower!, previous.role, code);
+    const invite = (await this.list(input.organizationId, input.organizationSlug)).find((candidate) => candidate.inviteId === replacementId);
+    if (!invite) throw new TeamOrgError("unavailable", "Invites unavailable");
+    return invite;
+  }
+
+  /** Expiry sweeper (every 10 min): pending rows past their expiry become expired. */
+  async expireDue(): Promise<number> {
+    const result = await this.deps.db.updateTable("organization_invites")
+      .set({ state: "expired", revision: sql`revision + 1` })
+      .where("state", "=", "pending").where("expires_at", "<", this.now())
+      .returning("invite_id")
+      .execute();
+    return result.length;
+  }
+
+  private async get(organizationId: string, inviteId: string) {
+    return this.deps.db.selectFrom("organization_invites").selectAll()
+      .where("invite_id", "=", inviteId).where("organization_id", "=", organizationId).executeTakeFirst();
+  }
+
+  private async requireGroups(organizationId: string, groupIds: readonly string[]) {
+    const live = await this.deps.groups.liveGroupIds(organizationId, groupIds);
+    if (groupIds.some((groupId) => !live.has(groupId))) throw new TeamOrgError("invalid", "Team not found");
+  }
+
+  /** Creates the Clerk invitation for one email row; Clerk emails the join link carrying the code. */
+  private async deliver(inviteId: string, organizationId: string, email: string, role: "org:admin" | "org:member", code: string) {
+    if (!this.deps.upstream) return;
+    try {
+      const redirectUrl = joinUrl(this.deps.appOrigin, code);
+      const { invitationId } = await this.deps.upstream.createInvitation({ organizationId, emailAddress: email, role, redirectUrl });
+      await this.deps.db.updateTable("organization_invites")
+        .set({ clerk_invitation_id: invitationId })
+        .where("invite_id", "=", inviteId).where("state", "=", "pending")
+        .execute();
+    } catch (error: unknown) {
+      // Acceptable orphan: the row stays pending without a Clerk id and shows "Not sent · Resend".
+      console.warn("[team] Clerk invitation failed", error instanceof Error ? error.name : "UnknownError");
+    }
+  }
+
+  private async redemptionCounts(inviteIds: readonly string[]): Promise<Map<string, RedemptionCounts>> {
+    const counts = new Map<string, RedemptionCounts>();
+    if (inviteIds.length === 0) return counts;
+    const rows = await this.deps.db.selectFrom("organization_invite_redemptions")
+      .select(["invite_id", "state", (eb) => eb.fn.countAll<string>().as("count")])
+      .where("invite_id", "in", [...inviteIds])
+      .where("state", "in", ["joined", "awaiting_approval"])
+      .groupBy(["invite_id", "state"])
+      .execute();
+    for (const row of rows) {
+      const entry = counts.get(row.invite_id) ?? { joined: 0, waiting: 0 };
+      if (row.state === "joined") entry.joined += Number(row.count);
+      else entry.waiting += Number(row.count);
+      counts.set(row.invite_id, entry);
+    }
+    return counts;
+  }
+}
+
+/** Serializes invite creation per organization so the member and pending caps hold. */
+async function lockOrganizationInvites(trx: Kysely<TeamOrgDatabase>, organizationId: string) {
+  await sql`SELECT pg_advisory_xact_lock(hashtext(${`team-invites:${organizationId}`}))`.execute(trx);
+}
+
+async function assertCapacity(trx: Kysely<TeamOrgDatabase>, organizationId: string, newInvites: number, newSeats: number) {
+  const [members, pending] = await Promise.all([
+    trx.selectFrom("organization_memberships").select((eb) => eb.fn.countAll<string>().as("count"))
+      .where("organization_id", "=", organizationId).where("state", "=", "active").executeTakeFirstOrThrow(),
+    trx.selectFrom("organization_invites")
+      .select([(eb) => eb.fn.countAll<string>().as("count"), sql<string>`count(*) FILTER (WHERE email_lower IS NOT NULL)`.as("seats")])
+      .where("organization_id", "=", organizationId).where("state", "=", "pending").executeTakeFirstOrThrow(),
+  ]);
+  if (Number(pending.count) + newInvites > TEAM_PENDING_INVITES_PER_ORG) {
+    throw new TeamOrgError("limit", "Too many pending invites. Revoke some first.");
+  }
+  if (Number(members.count) + Number(pending.seats) + newSeats > TEAM_MAX_MEMBERS) {
+    throw new TeamOrgError("limit", `At the ${TEAM_MAX_MEMBERS.toLocaleString("en-US")}-member limit`);
+  }
+}
+
+function inviteStatus(row: InviteRow, counts: RedemptionCounts, now: Date): TeamInviteStatus {
+  if (row.kind !== "link" && counts.joined > 0) return "joined";
+  if (row.state === "revoked") return "revoked";
+  if (row.state === "exhausted") return "exhausted";
+  if (row.state === "expired" || row.expires_at.getTime() <= now.getTime()) return "expired";
+  if (counts.waiting > 0 && row.kind !== "link") return "waiting_for_approval";
+  if (row.kind !== "link" && !row.clerk_invitation_id) return "not_sent";
+  return "pending";
+}
+
+function toInvite(row: InviteRow, counts: RedemptionCounts, organizationSlug: string, now: Date): OrganizationInvite {
+  const base = {
+    inviteId: row.invite_id,
+    role: row.role,
+    groupIds: row.group_ids,
+    status: inviteStatus(row, counts, now),
+    createdAt: row.created_at.toISOString(),
+    expiresAt: row.expires_at.toISOString(),
+    revision: Number(row.revision),
+  };
+  if (row.kind === "link") {
+    return {
+      ...base,
+      kind: "link",
+      label: inviteLinkLabel(organizationSlug, row.code_preview),
+      uses: Number(row.use_count),
+      maxUses: Number(row.max_uses),
+      waitingForApproval: counts.waiting,
+      requireApproval: row.require_approval,
+    };
+  }
+  return { ...base, kind: row.kind, emailAddress: row.email_lower! };
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "23505";
+}
