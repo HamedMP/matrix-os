@@ -13,6 +13,9 @@ import type { RabbitService } from "./service.js";
  * instantiation (bot_operations reserve → file_created → active, idempotent on
  * clientRequestId); tests use the real ChatAgentStore.
  */
+/** A hatcher refusal confirmed before any agent was created (capacity, invalid request, no instantiation service). */
+export class RabbitHatchRefusedError extends RabbitError {}
+
 export interface RabbitHatcher {
   create(ownerId: string, input: { clientRequestId: string; name: string; description: string; instructions: string }):
     Promise<{ agentId: string; operation: "created" | "replayed" }>;
@@ -64,8 +67,9 @@ export class RabbitHatchService {
         clientRequestId: request.clientRequestId, name, description: payload.purpose.slice(0, 400), instructions,
       });
     } catch (error: unknown) {
-      // A refusal frees the draft for edits; a conflict means a bot may exist for this request, so the claim stays.
-      if (error instanceof RabbitError && error.code !== "conflict") await this.options.drafts.release(ownerId, draftId, request.clientRequestId);
+      // Only a refusal confirmed before any agent was created frees the draft; otherwise the claim (and its saved name)
+      // stays, so a retry with the same request finishes the same rabbit instead of making a second one.
+      if (error instanceof RabbitHatchRefusedError) await this.options.drafts.release(ownerId, draftId, request.clientRequestId);
       throw error;
     }
     if (created.agentId === MATRIX_RABBIT_ID) throw new RabbitError("unavailable");
