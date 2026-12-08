@@ -943,6 +943,7 @@ export interface PlatformDatabase {
   onboarding_guardian_messages: import('./database/migrations/onboarding-guardian.js').OnboardingGuardianMessagesTable;
   growth_free_regions: import('./database/migrations/growth.js').GrowthFreeRegionsTable;
   growth_waitlist_entries: import('./database/migrations/growth.js').GrowthWaitlistEntriesTable;
+  growth_waitlist_rejoin_positions: import('./database/migrations/growth.js').GrowthWaitlistRejoinPositionsTable;
   host_bundle_releases: HostBundleReleasesTable;
   host_bundle_channels: HostBundleChannelsTable;
   host_bundle_release_channels: HostBundleReleaseChannelsTable;

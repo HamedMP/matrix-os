@@ -59,7 +59,15 @@ export async function migrateGrowth(db: PlatformMigrationExecutor): Promise<void
   `.execute(db);
   await sql`
     CREATE INDEX IF NOT EXISTS growth_waitlist_entries_owner
-    ON growth_waitlist_entries (clerk_user_id)
+    ON growth_waitlist_entries (clerk_user_id, id)
+  `.execute(db);
+  await sql`
+    CREATE TABLE IF NOT EXISTS growth_waitlist_rejoin_positions (
+      clerk_user_id TEXT NOT NULL CHECK (clerk_user_id ~ '^user_[A-Za-z0-9_-]{1,150}$'),
+      region_id TEXT NOT NULL REFERENCES growth_free_regions(region_id),
+      seq BIGINT NOT NULL,
+      PRIMARY KEY (clerk_user_id, region_id)
+    )
   `.execute(db);
 }
 
@@ -87,4 +95,10 @@ export interface GrowthWaitlistEntriesTable {
   invited_at: ColumnType<string | null, string | null | undefined, string | null>;
   claimed_at: ColumnType<string | null, string | null | undefined, string | null>;
   updated_at: ColumnType<string, string | undefined, string>;
+}
+
+export interface GrowthWaitlistRejoinPositionsTable {
+  clerk_user_id: string;
+  region_id: string;
+  seq: string;
 }
