@@ -1,3 +1,5 @@
+import type { TerminalEngine } from "@matrix-os/contracts/terminal-engine";
+import { tabSessionName } from "./engine-routing-adapter.js";
 import { TerminalRefSchema } from "@matrix-os/contracts";
 import { z } from "zod/v4";
 
@@ -47,7 +49,7 @@ export function screenCaptureFromDumps(viewportDump: string, fullDump: string | 
  * closed fails the dump, and the caller falls back to the snapshot on null.
  */
 export async function captureTabScreen(input: {
-  workspace: { zellijSessionName: string; tabs: Record<string, { zellijPaneId?: string | null; zellijTabName?: string }> } | undefined;
+  workspace: { zellijSessionName: string; tabs: Record<string, { engine?: TerminalEngine | undefined; zellijPaneId?: string | null; zellijTabName?: string }> } | undefined;
   tabId: string;
   lines: number;
   dump: (sessionName: string, paneId: string, full: boolean, internalName?: string) => Promise<string>;
@@ -56,11 +58,11 @@ export async function captureTabScreen(input: {
 }): Promise<TerminalScreenCapture | null> {
   const tab = input.workspace?.tabs[input.tabId];
   const paneId = tab?.zellijPaneId;
-  if (!input.workspace || !paneId || input.signal?.aborted) return null;
+  if (!input.workspace || !tab || !paneId || input.signal?.aborted) return null;
   try {
-    const viewport = await input.dump(input.workspace.zellijSessionName, paneId, false, tab.zellijTabName);
+    const viewport = await input.dump(tabSessionName(input.workspace, tab), paneId, false, tab.zellijTabName);
     if (input.signal?.aborted) return null;
-    const full = input.lines > 0 ? await input.dump(input.workspace.zellijSessionName, paneId, true, tab.zellijTabName) : undefined;
+    const full = input.lines > 0 ? await input.dump(tabSessionName(input.workspace, tab), paneId, true, tab.zellijTabName) : undefined;
     return screenCaptureFromDumps(viewport, full, input.lines);
   } catch (error) {
     console.warn("[terminal-runtime] screen capture unavailable", error instanceof Error ? error.name : "unknown_error");
