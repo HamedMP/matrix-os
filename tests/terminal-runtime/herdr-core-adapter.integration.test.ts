@@ -19,14 +19,14 @@ afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) awai
 async function setup() {
   const core: ScratchCore = await createScratchCore(hc!);
   cleanups.push(() => core.dispose());
-  await core.start();
+  const serving = await core.start();
   const adapter = new HerdrCoreRuntimeAdapter({
     socketPath: core.socketPath,
     homePath: core.root,
     mode: { managed: true, expectedVersion: PINNED_HC_VERSION, startUnit: async () => undefined },
   });
   cleanups.push(async () => adapter.close());
-  return { core, adapter };
+  return { core, adapter, serving };
 }
 
 async function until<T>(check: () => Promise<T | undefined | false>, label: string, ms = 8_000): Promise<T> {
@@ -89,21 +89,29 @@ describe.skipIf(skip)("HerdrCoreRuntimeAdapter on a real core", () => {
     await until(async () => received.includes("120"), "resize changes tput cols");
   }, 30_000);
 
-  it("subscribeWorkspace delivers an exit event, and the attachment reports the exit code", async () => {
-    const { core, adapter } = await setup();
+  // Fault detected (Codex review of stack #4094, P1-3): the exit event carried no
+  // exit code, and the attachment reported a program's exit as a lost connection.
+  it("subscribeWorkspace delivers the exit with its code, and only a lost core is a disconnect", async () => {
+    const { adapter, serving } = await setup();
     const tab = await adapter.createTab(SESSION, { internalName: TAB, cwd: "", command: ["sh", "-c", "read x; exit 7"] });
+    const idle = await adapter.createTab(SESSION, { internalName: OTHER_TAB, cwd: "", command: ["cat"] });
     const events: unknown[] = [];
     const observer = await adapter.subscribeWorkspace(SESSION, { paneIds: [tab.paneId], onEvent: (event) => events.push(event) });
     cleanups.push(() => observer.close());
-    let exitCode: number | null | undefined;
-    const attachment = await adapter.openAttachment(SESSION, {
-      paneId: tab.paneId, internalName: TAB, size: { cols: 80, rows: 24 }, onData: () => undefined, onExit: (code) => { exitCode = code; },
+    const disconnects: string[] = [];
+    const attach = (paneId: string, internalName: string) => adapter.openAttachment(SESSION, {
+      paneId, internalName, size: { cols: 80, rows: 24 }, onData: () => undefined, onExit: () => { disconnects.push(internalName); },
     });
+    const attachment = await attach(tab.paneId, TAB);
+    await attach(idle.paneId, OTHER_TAB);
     await attachment.write(new TextEncoder().encode("go\r"));
     await until(async () => events.length > 0, "pane-closed");
-    expect(events).toEqual([{ type: "pane-closed", paneId: tab.paneId }]);
-    await until(async () => exitCode !== undefined, "attachment exit");
-    expect(exitCode).toBe(7);
+    expect(events).toEqual([{ type: "pane-closed", paneId: tab.paneId, exitCode: 7 }]);
+    await new Promise((done) => setTimeout(done, 500));
+    // The core going away is a lost connection for the terminal still running, never an exit.
+    serving.kill("SIGKILL");
+    await until(async () => disconnects.length > 0, "disconnect");
+    expect(disconnects).toEqual([OTHER_TAB]);
   }, 30_000);
 
   it("closeTab leaves no process and no listed terminal", async () => {
