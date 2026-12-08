@@ -66,10 +66,13 @@ function MemoryRow({ item, onPin, onEdit }: { item: RabbitMemoryItem; onPin: () 
   // The editor closes only once the server saved the text; a failure keeps it and says why.
   const save = async (text: string) => {
     setSaving(true);
-    const error = await onEdit(text);
-    setSaving(false);
-    setFailure(error);
-    if (!error) setEditing(null);
+    try {
+      const error = await onEdit(text);
+      setFailure(error);
+      if (!error) setEditing(null);
+    } finally {
+      setSaving(false);
+    }
   };
   if (editing !== null) {
     return (

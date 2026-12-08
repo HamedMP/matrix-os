@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export const RETIRE_UNDO_MS = 5_000;
+/** Retired keys kept hidden per session (oldest dropped first). */
+const RETIRED_HIDDEN_CAP = 100;
 
 interface PendingRetire { key: string; label: string; timer: ReturnType<typeof setTimeout>; commit: () => Promise<void> }
 
@@ -24,7 +26,7 @@ export function useRetireUndo(onSettled: () => void) {
     setToast((current) => current?.key === key ? null : current);
     try {
       await entry.commit();
-      // Stays hidden until the refreshed list no longer has it (see `forget`), so it never flickers back.
+      // A retired rabbit stays hidden for the session, so it never flickers back before the refresh lands.
       onSettled();
     } catch (failure: unknown) {
       console.warn("[rabbits] retire failed", failure instanceof Error ? failure.name : "UnknownError");
@@ -33,19 +35,13 @@ export function useRetireUndo(onSettled: () => void) {
     }
   }, [onSettled]);
 
-  /** Drops hidden keys the current list no longer contains (their retire is confirmed by a refresh). */
-  const forget = useCallback((present: ReadonlySet<string>) => {
-    setHidden((current) => {
-      const next = current.filter((key) => present.has(key) || pending.current.has(key));
-      return next.length === current.length ? current : next;
-    });
-  }, []);
+
 
   const retire = useCallback((key: string, label: string, commit: () => Promise<void>) => {
     if (pending.current.has(key)) return;
     const timer = setTimeout(() => { void flush(key); }, RETIRE_UNDO_MS);
     pending.current.set(key, { key, label, timer, commit });
-    setHidden((current) => [...current, key]);
+    setHidden((current) => [...current.filter((value) => value !== key), key].slice(-RETIRED_HIDDEN_CAP));
     setToast({ key, label });
     setError(null);
   }, [flush]);
@@ -65,5 +61,5 @@ export function useRetireUndo(onSettled: () => void) {
     return () => { for (const key of [...entries.keys()]) void flush(key); };
   }, [flush]);
 
-  return { hidden, toast, error, retire, undo, forget, dismissError: () => setError(null) };
+  return { hidden, toast, error, retire, undo, dismissError: () => setError(null) };
 }

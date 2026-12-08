@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { RabbitSummary } from "@matrix-os/contracts/rabbits";
 import { RabbitGallery } from "./RabbitGallery.js";
 import { HatchFlow } from "./hatch/HatchFlow.js";
@@ -148,9 +148,7 @@ export function RabbitsHome({ computers, initialView = "gallery", onOpenChat }: 
     const hidden = new Set(actions.retire.hidden);
     return rabbits.filter((rabbit) => !hidden.has(`${rabbit.computerId}:${rabbit.rabbitId}`));
   }, [rabbits, actions.retire.hidden]);
-  // A retired rabbit stays hidden until a refreshed list confirms it is gone.
-  const { forget } = actions.retire;
-  useEffect(() => { forget(new Set(rabbits.map((rabbit) => `${rabbit.computerId}:${rabbit.rabbitId}`))); }, [rabbits, forget]);
+
   const onOpen = (rabbit: RabbitSummary) => setView({ kind: "profile", computerId: actions.computerOf(rabbit), rabbitId: rabbit.rabbitId });
   const onRetire = (rabbit: RabbitSummary) => { setView({ kind: "gallery" }); actions.onRetire(rabbit); };
   const onNewRabbit = recordComputer ? () => setView({ kind: "creating" }) : undefined;
