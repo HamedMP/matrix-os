@@ -4,7 +4,7 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ExternalAction } from "@matrix-os/contracts/public-api";
 import { MatrixClientError } from "@matrix-os/client";
-import { mergeActivity, useTokenActivity, type TokenActivityClient } from "../../packages/ui/src/connect-agent";
+import { MAX_ACTIVITY_ROWS_PER_SOURCE, mergeActivity, useTokenActivity, type TokenActivityClient } from "../../packages/ui/src/connect-agent";
 
 const row = (id: string, at: string, computer = "primary"): ExternalAction => ({
   id, at, tokenId: "tok_aaaaaaaaaaaaaaaaaaaa", tokenName: "Claude Code", operation: "terminal.tabs.list",
@@ -43,6 +43,25 @@ describe("token activity across the platform and this computer (re-review P1)", 
     render(<Probe />);
     await waitFor(() => expect(screen.getByTestId("ids").textContent).toBe("c1"));
     expect(screen.getByTestId("error").textContent).toMatch(/^Matrix account: /);
+  });
+
+  // Codex re-review 2 P2: past the cap, "Older" advanced the cursor while discarding every fetched row.
+  it("stops paging a source at the row cap instead of silently skipping rows", async () => {
+    const at = (i: number) => new Date(Date.UTC(2026, 11, 8, 10, 0, 0) - i * 1000).toISOString();
+    const pageOf = (from: number, count: number, next: string | null) =>
+      ({ items: Array.from({ length: count }, (_, i) => row(`c${from + i}`, at(from + i))), nextBefore: next });
+    const activity = vi.fn(async (input: { before?: string }) => input.before ? pageOf(MAX_ACTIVITY_ROWS_PER_SOURCE - 1, 50, "2") : pageOf(0, MAX_ACTIVITY_ROWS_PER_SOURCE - 1, "1"));
+    const client = { activity, platformActivity: vi.fn(async () => ({ items: [], nextBefore: null })) } as TokenActivityClient;
+    let feed!: ReturnType<typeof useTokenActivity>;
+    function Probe() { feed = useTokenActivity(client); return null; }
+    render(<Probe />);
+    await waitFor(() => expect(feed.items?.length).toBe(MAX_ACTIVITY_ROWS_PER_SOURCE - 1));
+    await act(async () => { await feed.loadMore(); });
+    expect(feed.items).toHaveLength(MAX_ACTIVITY_ROWS_PER_SOURCE);
+    expect(feed.hasMore).toBe(false);
+    expect(feed.capped).toBe(true);
+    await act(async () => { await feed.loadMore(); });
+    expect(activity).toHaveBeenCalledTimes(2);
   });
 
   it("pages each source with its own cursor and filters both by token", async () => {

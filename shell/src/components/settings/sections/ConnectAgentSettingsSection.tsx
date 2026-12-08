@@ -62,7 +62,7 @@ export function ConnectAgentSettingsSection() {
         onOpenApi={() => window.open("/api/v1/openapi.json", "_blank", "noopener,noreferrer")}
         activity={<ActivityLog items={activity.items} loading={activity.loading} error={revokeError ?? activity.error} tokens={tokens ?? []}
           filterTokenId={activity.filter} onFilter={activity.setFilter}
-          {...(activity.hasMore ? { onLoadMore: () => { void activity.loadMore(); } } : {})}
+          {...(activity.hasMore ? { onLoadMore: () => { void activity.loadMore(); } } : {})} capped={activity.capped}
           onRevokeToken={(id) => { setRevokeError(null); void onRevoke(id).catch((err: unknown) => setRevokeError(message(err))); }}
           computerLabel={(slot) => computers.find((c) => c.slot === slot)?.label ?? slot} />} />
     </div>

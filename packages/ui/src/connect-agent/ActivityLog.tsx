@@ -11,6 +11,8 @@ export interface ActivityLogProps {
   filterTokenId: string | null;
   onFilter(tokenId: string | null): void;
   onLoadMore?(): void;
+  /** Older calls exist but the list stopped at its row cap. */
+  capped?: boolean;
   onRevokeToken?(tokenId: string): void;
   computerLabel?(slot: string): string;
 }
@@ -69,6 +71,9 @@ export function ActivityLog(props: ActivityLogProps) {
       )}
       {props.items && props.items.length > 0 && props.onLoadMore ? (
         <button type="button" onClick={props.onLoadMore} className="self-start text-[12px] underline" style={{ color: SECONDARY }}>Older</button>
+      ) : null}
+      {props.capped ? (
+        <p className="text-[12px]" style={{ color: SECONDARY }}>Showing the latest calls only. Filter by token to see older ones.</p>
       ) : null}
     </div>
   );

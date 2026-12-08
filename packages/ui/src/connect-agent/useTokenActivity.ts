@@ -16,8 +16,8 @@ export interface TokenActivityClient {
 /** One source's loaded rows (newest first) and whether it has older pages. */
 export interface ActivitySource { items: ExternalAction[]; more: boolean }
 
-/** Bounded: a long Older session never grows past this many rows per source. */
-const MAX_ROWS_PER_SOURCE = 500;
+/** Bounded: a long Older session never grows past this many rows per source; paging stops there, visibly. */
+export const MAX_ACTIVITY_ROWS_PER_SOURCE = 500;
 
 /**
  * Newest first across sources. Sources page independently, so a row is shown
@@ -38,8 +38,9 @@ export function mergeActivity(sources: readonly ActivitySource[]): ExternalActio
 const SOURCE_LABELS = ["This computer", "Matrix account"] as const;
 const describe = (error: unknown) => clientErrorMessage(isMatrixClientError(error) ? error.code : "unknown");
 
-interface SourceState { items: ExternalAction[]; cursor: string | null; error: string | null }
-const EMPTY: SourceState = { items: [], cursor: null, error: null };
+/** `capped`: the row cap was reached; older rows exist but aren't fetched (and never silently skipped). */
+interface SourceState { items: ExternalAction[]; cursor: string | null; error: string | null; capped: boolean }
+const EMPTY: SourceState = { items: [], cursor: null, error: null, capped: false };
 
 /**
  * Settings Activity on every surface (spec 2773 K5): this computer's and the
@@ -59,11 +60,16 @@ export function useTokenActivity(client: TokenActivityClient | null) {
     const fetchers = [client.activity.bind(client), client.platformActivity.bind(client)] as const;
     const next = await Promise.all(fetchers.map(async (fetchPage, index): Promise<SourceState> => {
       const previous = before?.[index] ?? EMPTY;
-      // An exhausted source isn't asked again for older rows.
-      if (older && previous.cursor === null) return previous;
+      // An exhausted or capped source isn't asked again for older rows.
+      if (older && (previous.cursor === null || previous.capped)) return previous;
       try {
         const page = await fetchPage({ ...(tokenId ? { tokenId } : {}), ...(older && previous.cursor ? { before: previous.cursor } : {}) });
-        return { items: [...(older ? previous.items : []), ...page.items].slice(0, MAX_ROWS_PER_SOURCE), cursor: page.nextBefore, error: null };
+        const items = [...(older ? previous.items : []), ...page.items];
+        // Past the cap the page is cut and paging stops: its cursor would skip the cut rows.
+        if (items.length > MAX_ACTIVITY_ROWS_PER_SOURCE) {
+          return { items: items.slice(0, MAX_ACTIVITY_ROWS_PER_SOURCE), cursor: previous.cursor, error: null, capped: true };
+        }
+        return { items, cursor: page.nextBefore, error: null, capped: items.length === MAX_ACTIVITY_ROWS_PER_SOURCE && page.nextBefore !== null };
       } catch (error: unknown) {
         return { ...previous, error: `${SOURCE_LABELS[index]}: ${describe(error)}` };
       }
@@ -83,7 +89,8 @@ export function useTokenActivity(client: TokenActivityClient | null) {
   const setFilter = useCallback((tokenId: string | null) => { setFilterState(tokenId); }, []);
   const loadMore = useCallback(() => load(filter, true), [load, filter]);
 
-  const merged = sources ? mergeActivity(sources.map((source) => ({ items: source.items, more: source.cursor !== null }))) : null;
+  // A capped source still has older rows: it keeps the merge floor so other sources don't show past it.
+  const merged = sources ? mergeActivity(sources.map((source) => ({ items: source.items, more: source.cursor !== null || source.capped }))) : null;
   const errors = sources?.map((source) => source.error).filter((error): error is string => error !== null) ?? [];
   return {
     items: merged,
@@ -91,7 +98,9 @@ export function useTokenActivity(client: TokenActivityClient | null) {
     error: errors.length > 0 ? errors.join(" · ") : null,
     filter,
     setFilter,
-    hasMore: sources?.some((source) => source.cursor !== null) ?? false,
+    hasMore: sources?.some((source) => source.cursor !== null && !source.capped) ?? false,
+    /** Some older rows aren't shown because a source reached the row cap (say so in the UI). */
+    capped: sources?.some((source) => source.capped) ?? false,
     loadMore,
     reload: useCallback(() => load(filter, false), [load, filter]),
   };
