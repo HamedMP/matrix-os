@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { defaultInterviewDraft, INTERVIEW_LIMITS, InterviewSchema, InvitationListSchema } from "../../../packages/contracts/src/discovery/index.js";
 import { startDiscovery, type DiscoveryRuntime } from "../../../packages/gateway/src/startup/discovery.js";
 import { hostKeyFromBytes } from "../../../packages/gateway/src/discovery/host-key.js";
+import { InterviewService } from "../../../packages/gateway/src/discovery/interview-service.js";
 import { createTestDb, headerActor, programmeBody, req, staticGate } from "./helpers.js";
 
 const ready = { ...defaultInterviewDraft(["Finance"]), title: "How we pay suppliers", goals: ["Map every step from invoice received to paid"], topics: [{ id: "receiving", title: "Receiving invoices", required: true, questions: [] }] };
@@ -173,6 +174,30 @@ describe("/api/discovery interviews and invitations", () => {
       expect(third.status).toBe(429);
     } finally {
       limits.interviewsPerProgrammeMax = saved;
+    }
+  });
+
+  it("spends no reminder when the email key cannot load", async () => {
+    const interview = await published();
+    await app.request(req(`${base()}/${interview.id}/invitations`, { method: "POST", body: { people: [person(1)] } }));
+    clock = new Date("2026-12-09T10:00:00.000Z");
+    const broken = new InterviewService({ db: handle.db as never, hostKey: async () => { throw new Error("key unavailable"); }, now: () => clock });
+    const [row] = await handle.db.selectFrom("discovery_invitations").select(["id"]).execute();
+    await expect(broken.remind(pid, interview.id, [row.id])).rejects.toThrow();
+    const after = await handle.db.selectFrom("discovery_invitations").select(["remind_count", "last_reminded_at"]).where("id", "=", row.id).executeTakeFirstOrThrow();
+    expect(after).toEqual({ remind_count: 0, last_reminded_at: null });
+  });
+
+  it("returns the due date that was saved, also east of UTC", async () => {
+    const tz = process.env.TZ;
+    process.env.TZ = "Asia/Tokyo";
+    try {
+      const interview = await published();
+      await app.request(req(`${base()}/${interview.id}/invitations`, { method: "POST", body: { people: [person(1)], dueAt: "2026-12-20" } }));
+      const list = InvitationListSchema.parse(await (await app.request(req(`${base()}/${interview.id}/invitations`))).json());
+      expect(list.items[0]!.dueAt).toBe("2026-12-20");
+    } finally {
+      process.env.TZ = tz;
     }
   });
 

@@ -311,7 +311,7 @@ export class InterviewService {
     const rows = await this.options.db
       .selectFrom("discovery_invitations as i")
       .innerJoin("discovery_participants as p", "p.id", "i.participant_id")
-      .select(["i.id", "i.status", "i.progress", "i.remind_count", "i.last_reminded_at", "i.invited_at", "i.due_at", "p.kind", "p.display_name", "p.role_label", "p.team_label"])
+      .select(["i.id", "i.status", "i.progress", "i.remind_count", "i.last_reminded_at", "i.invited_at", sql<string | null>`to_char(i.due_at, 'YYYY-MM-DD')`.as("due_at"), "p.kind", "p.display_name", "p.role_label", "p.team_label"])
       .where("i.interview_id", "=", interviewId)
       .orderBy("i.invited_at", "desc")
       .orderBy("i.id", "desc")
@@ -337,6 +337,10 @@ export class InterviewService {
   /** ≤2 reminders per person, ≥24 h apart, enforced in the UPDATE so concurrent clicks remind once. */
   async remind(programmeId: string, interviewId: string, invitationIds: string[]): Promise<RemindResult> {
     await this.row(programmeId, interviewId);
+    // Prepare what sending needs before claiming any reminder: if the key cannot load, nothing is spent.
+    const external = await this.options.db.selectFrom("discovery_invitations as i").innerJoin("discovery_participants as p", "p.id", "i.participant_id")
+      .select("i.id").where("i.interview_id", "=", interviewId).where("i.id", "in", invitationIds).where("p.email_enc", "is not", null).limit(1).executeTakeFirst();
+    const preparedKey = external ? await this.options.hostKey() : null;
     const at = this.now();
     const cutoff = new Date(at.getTime() - INTERVIEW_LIMITS.remindMinGapMs);
     const reminded = await this.options.db.transaction().execute(async (trx) => {
@@ -367,7 +371,7 @@ export class InterviewService {
     });
     if (reminded.length) {
       const people = await this.options.db.selectFrom("discovery_participants").select(["id", "kind", "actor_id", "email_enc"]).where("id", "in", reminded.map((row) => row.participant_id)).execute();
-      const key = people.some((p) => p.email_enc) ? await this.options.hostKey() : null;
+      const key = preparedKey;
       const byParticipant = new Map(people.map((p) => [p.id, p]));
       await Promise.all(reminded.map((row) => {
         const person = byParticipant.get(row.participant_id)!;
