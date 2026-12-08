@@ -3,10 +3,9 @@ import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path";
 import { sql, type Kysely } from "kysely";
 import { z } from "zod/v4";
-import { StoreError, StoreSlugSchema, type StoreSignedArtifact } from "@matrix-os/contracts/store";
+import { StoreError, StoreSlugSchema, validateStoreStorage, type StoreSignedArtifact } from "@matrix-os/contracts/store";
 import { withOwnerFileMutation } from "../owner-file-mutations.js";
 import { AppManifestSchema } from "../app-runtime/manifest-schema.js";
-import { AppManifestSchema as OwnerAppManifestSchema } from "../app-manifest.js";
 import type { AppRegistry } from "../app-db-registry.js";
 import { createAppDb } from "../app-db.js";
 import { listApps } from "../apps.js";
@@ -89,10 +88,6 @@ async function assertNoAppStorageAlias(homePath: string, slug: string): Promise<
   }
 }
 
-const MAX_APP_TABLES = 64;
-/** The same `storage` shape the gateway provisions lazily from an installed manifest. */
-const StorageManifestSchema = z.object({ storage: OwnerAppManifestSchema.shape.storage }).loose();
-
 /**
  * Creates (or migrates: new tables and columns are added, nothing is dropped) the tables an app's
  * manifest declares, in the owner database, before the app is published. It resolves only once
@@ -101,12 +96,10 @@ const StorageManifestSchema = z.object({ storage: OwnerAppManifestSchema.shape.s
  * tables could never exist there. Callers first check that the slug is not another listing's.
  */
 export async function provisionStoreAppTables(registry: StoreAppRegistry | null | undefined, app: { slug: string; name: string; version: string; manifest: Record<string, unknown> }): Promise<boolean> {
-  const parsed = StorageManifestSchema.safeParse(app.manifest);
+  const parsed = validateStoreStorage(app.manifest.storage);
   if (!parsed.success) throw new StoreError("incompatible", parsed.error);
-  const tables = parsed.data.storage?.tables ?? {};
-  const count = Object.keys(tables).length;
-  if (count === 0) return false;
-  if (count > MAX_APP_TABLES) throw new StoreError("incompatible");
+  const tables = parsed.data?.tables ?? {};
+  if (Object.keys(tables).length === 0) return false;
   if (!registry) throw new StoreError("unavailable");
   try { await registry.register({ slug: normalizeAppStorageSlug(app.slug), name: app.name, version: app.version, tables }); }
   catch (error) { throw new StoreError("unavailable", error); }
@@ -227,10 +220,20 @@ export async function readRecordFile(path: string): Promise<string | null> {
  * its slug. Callers hold withOwnerFileMutation(homePath).
  */
 export async function assertSlugNotHeldByAnotherListing(homePath: string, slug: string, listingId: string): Promise<boolean> {
-  if (!await pathExists(installRecordPath(homePath, slug))) return false;
-  const record = await readInstallRecord(homePath, slug);
-  if (record?.listingId !== listingId) throw new StoreError("conflict");
+  if (await pathExists(installRecordPath(homePath, slug))) {
+    const record = await readInstallRecord(homePath, slug);
+    if (record?.listingId !== listingId) throw new StoreError("conflict");
+    return true;
+  }
+  const path = namespaceReservationPath(homePath, slug);
+  if (!await pathExists(path)) return false;
+  const reservation = await readBoundedJsonFileWithIdentity(path, 1024);
+  if (reservation?.value !== listingId) throw new StoreError("conflict");
   return true;
+}
+
+function namespaceReservationPath(homePath: string, slug: string): string {
+  return join(homePath, "data/store-reservations", `${StoreSlugSchema.parse(slug)}.json`);
 }
 
 async function writeInstallRecord(homePath: string, slug: string, record: InstallRecord): Promise<void> {
@@ -326,6 +329,9 @@ export async function installCommunityApp(options: { homePath: string; signed: S
       listingTrust: STORE_COMMUNITY_TRUST,
     };
     if (!AppManifestSchema.safeParse(manifest).success) throw new StoreError("incompatible");
+    const storage = validateStoreStorage(options.manifest.storage);
+    if (!storage.success) throw new StoreError("incompatible", storage.error);
+    const hasTables = Object.keys(storage.data?.tables ?? {}).length > 0;
     // Every refusal that needs no write is decided first, so the owner database is never touched
     // for an install that cannot happen: not under a slug another listing's data holds, not over an
     // app that is not being updated, and not for an update whose new access was not approved.
@@ -336,12 +342,18 @@ export async function installCommunityApp(options: { homePath: string; signed: S
       await assertNoAppStorageAlias(homePath, namespace);
       await options.checkReplacement?.();
       options.decideGrant?.(await readCapabilityGrant(homePath, slug));
-      return owned;
+      if (owned) return true;
+      if (await options.namespaceExists?.(namespace)) throw new StoreError("conflict");
+      signal?.throwIfAborted();
+      if (!options.tables || !hasTables) return false;
+      // The registry can leave a namespace behind even if provisioning or publication fails.
+      const reservation = namespaceReservationPath(homePath, slug);
+      await mkdir(dirname(reservation), { recursive: true, mode: 0o700 });
+      await writeAtomic(reservation, JSON.stringify(signed.listingId));
+      return true;
     });
-    if (!owned && await options.namespaceExists?.(namespace)) throw new StoreError("conflict");
     signal?.throwIfAborted();
-    // Outside the owner-file lock (a database call). Tables left by an install that fails later are
-    // empty or already this app's, and the next attempt reuses them.
+    // Provision outside the owner-file lock. A retry of this listing can reuse its namespace.
     const provisioned = await provisionStoreAppTables(options.tables, { slug, name: signed.name, version: signed.version, manifest });
     if (!owned && !provisioned && await options.namespaceExists?.(namespace)) throw new StoreError("conflict");
     await options.onProgress?.("tables");
@@ -378,7 +390,7 @@ export async function installCommunityApp(options: { homePath: string; signed: S
         await options.onProgress?.("grants");
         // matrix.json is written last inside the staged folder; the record is committed before the
         // folder is published at once, so a visible app always has its record.
-        const manifestText = JSON.stringify(manifest, null, 2) + "\n";
+        const manifestText = JSON.stringify(manifest) + "\n";
         await writeFile(join(stage, "matrix.json"), manifestText, { flag: "wx", mode: 0o600 });
         const hashes: Record<string, string> = { "matrix.json": createHash("sha256").update(manifestText).digest("hex") };
         for (const file of options.files) if (file.path !== "matrix.json") hashes[file.path] = createHash("sha256").update(file.bytes).digest("hex");

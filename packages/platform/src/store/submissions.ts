@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { sql } from 'kysely';
 import { STORE_ARTIFACT_JSON_MAX_BYTES, STORE_ARTIFACT_LIMITS, STORE_ARTIFACT_MAX_BYTES, StoreArtifactSchema, StoreError, type StoreArtifact, type StoreCheckId, type StorePublisherListing, type StoreSubmission } from '@matrix-os/contracts/store';
 import type { PlatformDB } from '../db.js';
-import type { StoreArtifactStore } from './artifact-store.js';
+import { tryLockStoreArtifact, type StoreArtifactStore } from './artifact-store.js';
 import { recordStoreDelivery } from './ratings-repository.js';
 import type { StoreSigner } from './signing.js';
 
@@ -48,8 +48,9 @@ async function acceptSubmission(db: PlatformDB, listingId: string, requestId: st
 
 /**
  * R-RV-1/R-RV-2: decides from the record whether the submission can be accepted, then stores the
- * artifact by sha256 (outside any transaction), then records the publisher, listing and a new
- * version in `checks` in one transaction that decides again under the listing row lock. Two
+ * artifact by sha256 under a digest lock shared with the orphan sweep. The same transaction
+ * records the publisher, listing and new version in `checks` after deciding again under the
+ * listing row lock. Two
  * submissions racing past the first decision can leave one unreferenced object; the orphan sweep
  * (sweepOrphanArtifacts) removes it. Human review is required for a public listing's first live
  * version and for any version that adds capabilities.
@@ -69,10 +70,11 @@ export async function submitStoreVersion(db: PlatformDB, artifacts: StoreArtifac
   const listingId = `${publisherId.slice(7, 19)}:${s.appSlug}`;
   const early = await acceptSubmission(db, listingId, s.requestId);
   if (early.replay) return early.replay;
-  // No network call inside the transaction: the object store write happens before it.
-  await artifacts.put(s.artifact.sha256, bytes);
   const now = (input.now ?? new Date()).toISOString();
   return db.transaction(async trx => {
+    // Hold only the digest lock during the bounded object write. A contending caller can retry.
+    if (!await tryLockStoreArtifact(trx, s.artifact.sha256)) throw new StoreError('busy');
+    await artifacts.put(s.artifact.sha256, bytes);
     await trx.executor.insertInto('store_publishers').values({ id: publisherId, owner_clerk_id: input.ownerId, display_name: input.handle, kind: 'person', org_id: null, created_at: now })
       .onConflict(oc => oc.column('id').doNothing()).execute();
     const capabilities = s.listing.integrations.map(i => ({ id: i.service, name: i.name, optional: !i.required, actions: i.actions }));
@@ -102,7 +104,7 @@ export async function submitStoreVersion(db: PlatformDB, artifacts: StoreArtifac
     await trx.executor.insertInto('store_listing_versions').values({
       id: versionId, listing_id: listingId, version, risk: 'low', capabilities: JSON.stringify(capabilities),
       manifest: JSON.stringify({ name: s.listing.name, tagline: s.listing.tagline, description: s.listing.about || s.listing.tagline, category: s.listing.category, visibility: s.visibility, ...(s.requestId ? { requestId: s.requestId } : {}) }),
-      min_matrix_version: null, artifact_sha256: s.artifact.sha256, artifact_bytes: bytes.length, signature: null, signing_key_id: null,
+      min_matrix_version: s.minMatrixVersion ?? null, artifact_sha256: s.artifact.sha256, artifact_bytes: bytes.length, signature: null, signing_key_id: null,
       scrub_summary: JSON.stringify(s.scrubSummary), release_notes: null, state: 'checks', review_required: reviewRequired,
       auto_update: s.autoUpdate, submitted_at: now, decided_at: null,
     }).execute();

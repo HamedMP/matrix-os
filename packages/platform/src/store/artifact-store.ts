@@ -1,5 +1,6 @@
 import { Readable } from 'node:stream';
 import { STORE_ARTIFACT_JSON_MAX_BYTES, StoreError } from '@matrix-os/contracts/store';
+import { sql } from 'kysely';
 import type { CustomerVpsObjectStore } from '../customer-vps-r2.js';
 import type { PlatformDB } from '../db.js';
 
@@ -116,7 +117,13 @@ export function resolveStoreArtifacts(objectStore: StoreObjectStore | undefined,
   return env.NODE_ENV === 'production' ? null : memoryArtifacts();
 }
 
-/** An upload is referenced by its version row within the same request; a day is far past that. */
+/** Claim a digest for the lifetime of the caller's transaction, without waiting on object I/O. */
+export async function tryLockStoreArtifact(trx: PlatformDB, sha256: string): Promise<boolean> {
+  const result = await sql<{ locked: boolean }>`SELECT pg_try_advisory_xact_lock(hashtextextended(${`matrix-store-artifact:${sha256}`}, 0)) AS locked`.execute(trx.executor);
+  return result.rows[0]?.locked === true;
+}
+
+/** Leave recent unreferenced uploads a day before reclaiming them. */
 export const ORPHAN_ARTIFACT_AGE_MS = 24 * 60 * 60_000;
 
 /**
@@ -126,12 +133,12 @@ export const ORPHAN_ARTIFACT_AGE_MS = 24 * 60 * 60_000;
  * - An object whose age is unknown, or younger than 24 hours, is never deleted.
  * - Bounded: one page of the store per run (at most 500 objects) and at most `maxDeletes`
  *   deletions; `nextCursor` is where the next run continues (null: start over).
- * Residual race: an upload of the very bytes being deleted here, whose version row commits after
- * the reference read, loses its object. The checks worker then fails that version with
- * `artifact_missing` (it never goes live) and the creator submits again.
+ * The batch reference read is a filter. Each deletion rechecks under the same digest lock that
+ * submissions hold from upload through commit.
  */
 export async function sweepOrphanArtifacts(db: PlatformDB, artifacts: StoreArtifactStore, options: { now?: () => number; cursor?: string | null; maxDeletes?: number } = {}): Promise<{ deleted: number; nextCursor: string | null }> {
-  if (!artifacts.list || !artifacts.delete) return { deleted: 0, nextCursor: null };
+  const deleteArtifact = artifacts.delete?.bind(artifacts);
+  if (!artifacts.list || !deleteArtifact) return { deleted: 0, nextCursor: null };
   const cutoff = (options.now ?? Date.now)() - ORPHAN_ARTIFACT_AGE_MS;
   const maxDeletes = options.maxDeletes ?? 100;
   const page = await artifacts.list(options.cursor ?? undefined);
@@ -144,8 +151,15 @@ export async function sweepOrphanArtifacts(db: PlatformDB, artifacts: StoreArtif
     if (referenced.has(object.sha256)) continue;
     // More orphans than one run deletes: the same page is read again next time.
     if (deleted >= maxDeletes) return { deleted, nextCursor: options.cursor ?? null };
-    await artifacts.delete(object.sha256);
-    deleted += 1;
+    const removed = await db.transaction(async trx => {
+      if (!await tryLockStoreArtifact(trx, object.sha256)) return false;
+      const reference = await trx.executor.selectFrom('store_listing_versions').select('id')
+        .where('artifact_sha256', '=', object.sha256).limit(1).executeTakeFirst();
+      if (reference) return false;
+      await deleteArtifact(object.sha256);
+      return true;
+    });
+    if (removed) deleted += 1;
   }
   return { deleted, nextCursor: page.nextCursor };
 }
