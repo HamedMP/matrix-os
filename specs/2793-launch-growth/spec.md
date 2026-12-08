@@ -138,7 +138,7 @@ Each requirement is testable. "Owner" means the authenticated Clerk user who own
 - **R-ATT-1** First-touch storage and `lifecycle_signup_attributed` come from WS-15 C1. WS-16 adds the `ref` key to that contract (through a WS-2 contract PR) and reads it for referrals. Keys are `utm_*`, the referring domain, the landing path and `ref`, each at most 256 characters; the first write wins.
 - **R-ATT-2** Electron identifies at sign-in (the same distinct id as shell). Internal-org members and test accounts get the person property `matrix_internal=true`.
 - **R-FUN-1** Server-side events go to PostHog with distinct id = Clerk user id. Capture is fire-and-forget through the bounded `OwnerTelemetryCapture` (`platform/src/owner-telemetry-runtime.ts`).
-- **R-FUN-2** `bun run observability:posthog-funnel` idempotently creates the "Matrix launch funnel" dashboard (J15). It has the 7-step funnel by `utm_source` and by plan (free/$20/$100/$200), the activation rate, time to first task (p50 and p90), and week-2 retention, all with `matrix_internal != true`.
+- **R-FUN-2** `bun run observability:posthog-funnel` idempotently creates the "Matrix launch funnel" dashboard (J15). It has the 7-step funnel by `utm_source` and by plan (Free / Starter $20 / Builder $100), the activation rate, time to first task (p50 and p90), and week-2 retention, all with `matrix_internal != true`.
 - **R-FUN-3** A synthetic journey test reconciles each step's server events with the platform tables. The counts must match one for one, duplicate retries count once, and the test fails if it saw zero owners.
 - **R-FUN-4** The funnel uses WS-15's events for sign-up, computer ready, sleep, wake, checkout and plan change (81.6, 81.7). There is no trial step. WS-16 adds none of those UI paths.
 
