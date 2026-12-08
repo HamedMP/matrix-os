@@ -13,7 +13,7 @@ import {
   type RespondentSession,
   type SessionState,
   type SharedTranscript,
-  type TranscriptSegment,
+  type TranscriptSegment, INTERVIEW_LIMITS, SHARED_TRANSCRIPTS_PAGE, TranscriptCursorSchema
 } from "@matrix-os/contracts/discovery";
 import type { DiscoveryDb, DiscoverySessionsTable, DiscoveryTrx } from "./database.js";
 import { DiscoveryError } from "./errors.js";
@@ -95,6 +95,17 @@ export function populationFor(shared: readonly SharedParticipant[], role: string
   };
 }
 
+function encodeTranscriptCursor(at: Date, id: string): string {
+  return Buffer.from(`${at.toISOString()}|${id}`).toString("base64url");
+}
+
+function decodeTranscriptCursor(cursor: string): { at: Date; id: string } {
+  const [iso, id] = Buffer.from(TranscriptCursorSchema.parse(cursor), "base64url").toString("utf8").split("|");
+  const at = new Date(iso ?? "");
+  if (Number.isNaN(at.getTime()) || !id || !/^dss_[a-z2-7]{26}$/.test(id)) throw new DiscoveryError("invalid_request");
+  return { at, id };
+}
+
 export class SessionService {
   private readonly now: () => Date;
   constructor(private readonly options: SessionServiceOptions) {
@@ -140,7 +151,9 @@ export class SessionService {
     const at = this.now();
     const sessionId = await this.options.db.transaction().execute(async (trx) => {
       await sql`SELECT id FROM discovery_programmes WHERE id = ${programmeId} FOR UPDATE`.execute(trx);
-      await sql`SELECT id FROM discovery_interviews WHERE id = ${interviewId} FOR UPDATE`.execute(trx);
+      // The status is read under the interview lock: an archive that commits first wins.
+      const locked = await sql<{ status: string }>`SELECT status FROM discovery_interviews WHERE id = ${interviewId} FOR UPDATE`.execute(trx);
+      if (locked.rows[0]?.status !== "published") throw new DiscoveryError("invalid_request");
       const { participantId, invitationId } = await this.ensureInvitation(trx, programmeId, interviewId, actor, at);
       // One live session per invitation (unique partial index): insert or take the existing one.
       const inserted = await trx.insertInto("discovery_interview_sessions").values({
@@ -183,6 +196,11 @@ export class SessionService {
 
   private async ensureInvitationRow(trx: DiscoveryTrx, programmeId: string, interviewId: string, participantId: string, at: Date) {
     const participant = { id: participantId };
+    // A new invitation counts against the programme cap (callers hold the programme lock); reusing one does not.
+    const existing = await trx.selectFrom("discovery_invitations").select("id").where("interview_id", "=", interviewId).where("participant_id", "=", participant.id).executeTakeFirst();
+    if (existing) return { participantId: participant.id, invitationId: existing.id };
+    const total = await trx.selectFrom("discovery_invitations").select((eb) => eb.fn.countAll<string>().as("n")).where("programme_id", "=", programmeId).executeTakeFirstOrThrow();
+    if (Number(total.n) >= INTERVIEW_LIMITS.invitesPerProgrammeMax) throw new DiscoveryError("discovery_capacity");
     await trx
       .insertInto("discovery_invitations")
       .values({ id: newDiscoveryId("invitation"), programme_id: programmeId, interview_id: interviewId, participant_id: participant.id, status: "invited", progress: null, message: "", remind_count: 0, last_reminded_at: null, invited_at: at, due_at: null, updated_at: at })
@@ -385,18 +403,59 @@ export class SessionService {
   }
 
   /** What the programme can read: shared sessions only, labelled by R12 attribution. */
-  async sharedTranscripts(programmeId: string, interviewId: string): Promise<SharedTranscript[]> {
-    const rows = await this.options.db
+  /**
+   * Expiry (R9/R39): an unshared session idle for SESSION_LIMITS.unsharedIdleDays, or an
+   * abandoned one past its resume window, loses its content. The state moves along the
+   * transition table (active goes through abandoned) and the invitation shows `expired`.
+   * Bounded per call; the hourly sweep calls it again for the rest.
+   */
+  async sweepExpired(now: Date = this.now(), batch = 200): Promise<number> {
+    const idleCutoff = new Date(now.getTime() - SESSION_LIMITS.unsharedIdleDays * 86_400_000);
+    const rows = await this.options.db.selectFrom("discovery_interview_sessions")
+      .select(["id", "programme_id", "interview_id", "invitation_id", "state"])
+      .where((eb) => eb.or([
+        eb.and([eb("state", "in", ["consented", "active", "paused", "ended", "failed"]), eb("last_active_at", "<", idleCutoff)]),
+        eb.and([eb("state", "=", "abandoned"), eb.or([eb("resume_expires_at", "<", now), eb.and([eb("resume_expires_at", "is", null), eb("last_active_at", "<", idleCutoff)])])]),
+      ]))
+      .limit(batch).execute();
+    let expired = 0;
+    for (const row of rows) {
+      const done = await this.options.db.transaction().execute(async (trx) => {
+        if (row.state === "active") {
+          const moved = await trx.updateTable("discovery_interview_sessions").set({ state: "abandoned", updated_at: now }).where("id", "=", row.id).where("state", "=", "active").returning("id").executeTakeFirst();
+          if (!moved) return false;
+        }
+        const updated = await trx.updateTable("discovery_interview_sessions")
+          .set((eb) => ({ state: "deleted", revision: eb("revision", "+", 1) as never, updated_at: now }))
+          .where("id", "=", row.id).where("state", "in", sourcesFor("deleted"))
+          .returning("revision").executeTakeFirst();
+        if (!updated) return false;
+        await trx.deleteFrom("discovery_transcript_segments").where("session_id", "=", row.id).execute();
+        await trx.updateTable("discovery_invitations").set({ status: "expired", progress: null, updated_at: now }).where("id", "=", row.invitation_id).where("status", "<>", "done").execute();
+        await appendDiscoveryEvent(trx, row.programme_id, "session.state", { sessionId: row.id, interviewId: row.interview_id, state: "deleted", revision: Number(updated.revision) }, now);
+        return true;
+      });
+      if (done) expired += 1;
+    }
+    return expired;
+  }
+
+  /** Newest first, one page at a time; the cursor is (shared_at, id) of the last row returned. */
+  async sharedTranscripts(programmeId: string, interviewId: string, cursor: string | null = null, pageSize: number = SHARED_TRANSCRIPTS_PAGE): Promise<{ items: SharedTranscript[]; nextCursor: string | null }> {
+    const after = cursor ? decodeTranscriptCursor(cursor) : null;
+    let query = this.options.db
       .selectFrom("discovery_interview_sessions as s")
       .innerJoin("discovery_participants as p", "p.id", "s.participant_id")
       .select(["s.id", "s.shared_at", "s.started_at", "s.ended_at", "s.show_name", "p.display_name", "p.role_label", "p.team_label"])
       .where("s.interview_id", "=", interviewId)
       .where("s.programme_id", "=", programmeId)
-      .where("s.state", "=", "shared")
-      .orderBy("s.shared_at", "desc")
-      .limit(500)
-      .execute();
-    if (!rows.length) return [];
+      .where("s.state", "=", "shared");
+    if (after) query = query.where((eb) => eb.or([eb("s.shared_at", "<", after.at), eb.and([eb("s.shared_at", "=", after.at), eb("s.id", "<", after.id)])]));
+    const page = await query.orderBy("s.shared_at", "desc").orderBy("s.id", "desc").limit(pageSize + 1).execute();
+    const rows = page.slice(0, pageSize);
+    const last = rows.at(-1);
+    const nextCursor = page.length > pageSize && last ? encodeTranscriptCursor(new Date(last.shared_at!), last.id) : null;
+    if (!rows.length) return { items: [], nextCursor: null };
     const [segments, shared] = await Promise.all([
       this.options.db.selectFrom("discovery_transcript_segments").selectAll().where("session_id", "in", rows.map((r) => r.id)).orderBy("seq", "asc").execute(),
       this.sharedParticipants(programmeId),
@@ -414,7 +473,7 @@ export class SessionService {
         segments: (bySession.get(row.id) ?? []).map((s) => ({ seq: s.seq, speaker: s.speaker, text: s.text, topicId: s.topic_id, at: iso(s.at) })),
       });
     }
-    return out;
+    return { items: out, nextCursor };
   }
 }
 

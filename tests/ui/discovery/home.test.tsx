@@ -119,4 +119,12 @@ describe("DiscoverApp against the real gateway routes", () => {
     await runtime.programmes!.create("owner_1", { title: "Made elsewhere", teams: ["Ops"], weeks: 4 });
     expect(await screen.findByRole("heading", { name: "Made elsewhere" }, { timeout: 6000 })).toBeTruthy();
   });
+
+  it("lists a programme created in another window while another programme is selected", async () => {
+    await runtime.programmes!.create("owner_1", { title: "First", teams: ["Ops"], weeks: 4 });
+    render(<DiscoverApp client={client()} pollMs={50} />);
+    expect(await screen.findByRole("heading", { name: "First" })).toBeTruthy();
+    await runtime.programmes!.create("owner_1", { title: "Second", teams: ["Ops"], weeks: 4 });
+    await waitFor(() => expect(screen.getAllByText("Second").length).toBeGreaterThan(0), { timeout: 6000 });
+  });
 });

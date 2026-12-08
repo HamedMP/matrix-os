@@ -241,7 +241,7 @@ export function createDiscoveryClient(options: DiscoveryClientOptions) {
       editSegment: (sessionId: string, seq: number, baseRevision: number, text: string) => call(RespondentSessionSchema, `/sessions/${enc(sessionId)}/segments/${seq}`, { method: "PATCH", body: { baseRevision, text } }),
       share: (sessionId: string, baseRevision: number, choices: { showName: boolean; keepAudio: boolean }) => call(RespondentSessionSchema, `/sessions/${enc(sessionId)}/share`, { method: "POST", body: { baseRevision, ...choices } }),
       deleteEverything: (sessionId: string, confirm: string) => call(OkSchema, `/sessions/${enc(sessionId)}`, { method: "DELETE", body: { confirm } }),
-      transcripts: (programmeId: string, interviewId: string, signal?: AbortSignal) => call(SharedTranscriptListSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/transcripts`, { signal }),
+      transcripts: (programmeId: string, interviewId: string, signal?: AbortSignal, cursor?: string | null) => call(SharedTranscriptListSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/transcripts${cursor ? `?cursor=${enc(cursor)}` : ""}`, { signal }),
     },
   };
 }

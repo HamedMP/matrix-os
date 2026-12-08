@@ -72,7 +72,7 @@ describe("session lifecycle model", () => {
               expect(current.revision).toBe(before.revision);
               expect(current.state).toBe(before.state);
             }
-            const shared = await sessions.sharedTranscripts(programme.id, iv.id);
+            const shared = (await sessions.sharedTranscripts(programme.id, iv.id)).items;
             if (deleted || current.state !== "shared") expect(shared).toEqual([]);
             else expect(shared).toHaveLength(1);
           }
