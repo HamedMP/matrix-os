@@ -1,11 +1,13 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { RabbitIdSchema, RabbitListQuerySchema } from "@matrix-os/contracts/rabbits";
+import { RabbitHandleSchema, RabbitIdSchema, RabbitListQuerySchema } from "@matrix-os/contracts/rabbits";
 import { isRequestPrincipalError, mapRequestPrincipalError, type RequestPrincipal } from "../request-principal.js";
 import { RabbitError, rabbitErrorResponse } from "./errors.js";
-import { rabbitsEnabled, type RabbitFeatureGate } from "./feature-gate.js";
+import type { RabbitFeatureGate } from "./feature-gate.js";
 import { RABBIT_OPERATIONS, type RabbitScope } from "./operations.js";
 import type { RabbitService } from "./service.js";
+import { registerRabbitProfileRoutes } from "./profile-routes.js";
+import type { RabbitProfileService } from "./profile-service.js";
 
 export const RABBIT_BODY_LIMIT = 64 * 1024;
 
@@ -18,6 +20,7 @@ function requireScope(principal: ScopedPrincipal, scope: RabbitScope): void {
 
 export function createRabbitRoutes(options: {
   service: RabbitService;
+  profiles?: RabbitProfileService;
   gate: RabbitFeatureGate;
   getPrincipal(context: Context): ScopedPrincipal;
 }): Hono {
@@ -37,7 +40,8 @@ export function createRabbitRoutes(options: {
   });
 
   const gated = async (context: Context, next: () => Promise<void>) => {
-    if (!(await rabbitsEnabled(options.gate))) return rabbitErrorResponse(context, "disabled");
+    // A disabled gate answers 503 `unavailable`, never 404 (2780 interfaces).
+    if (!(await options.gate.isEnabled("studio_v2_rabbits"))) return rabbitErrorResponse(context, "unavailable");
     await next();
   };
   routes.use("/api/rabbits", gated);
@@ -62,6 +66,13 @@ export function createRabbitRoutes(options: {
   };
 
   routes.get("/api/rabbits", async (context) => json(context, await list(options.getPrincipal(context), context.req.query())));
+  routes.get("/api/rabbits/resolve-handle", async (context) => {
+    const principal = options.getPrincipal(context);
+    requireScope(principal, "rabbits.read");
+    const handle = RabbitHandleSchema.safeParse((context.req.query("handle") ?? "").replace(/^@/, "").toLowerCase());
+    if (!handle.success) throw new RabbitError("invalid_request");
+    return json(context, await options.service.resolveHandle(principal.userId, handle.data));
+  });
   routes.get("/api/rabbits/:rabbitId", async (context) => json(context, await get(options.getPrincipal(context), context.req.param("rabbitId"))));
 
   // swarm-stub: the generic WS-2 dispatcher `POST /api/v1/<operation>`; replaced when it lands.
@@ -75,5 +86,6 @@ export function createRabbitRoutes(options: {
     const body = await context.req.json() as { rabbitId?: unknown };
     return json(context, await get(principal, body?.rabbitId));
   });
+  if (options.profiles) registerRabbitProfileRoutes(routes, { profiles: options.profiles, getPrincipal: options.getPrincipal, limit });
   return routes;
 }

@@ -16,6 +16,7 @@
 @import "@clerk/ui/themes/shadcn.css";
 @import "@matrix-os/ui/agents-providers.css";
 @import "@matrix-os/ui/chat-agents.css";
+@import "@matrix-os/ui/rabbits.css";
 @import "@matrix-os/ui/styles.css";
 @import "@matrix-os/ui/chat-composer.css";
 @import "@matrix-os/ui/terminal-search.css";

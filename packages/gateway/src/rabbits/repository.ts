@@ -91,6 +91,13 @@ export class RabbitRepository {
     return result.rows[0] ?? null;
   }
 
+  async byHandle(ownerId: string, handle: string): Promise<RabbitProfileRow | null> {
+    const result = await sql<RabbitProfileRow>`
+      SELECT ${PROFILE_COLUMNS} FROM rabbit_profiles WHERE owner_id = ${ownerId} AND handle = ${handle} AND archived_at IS NULL
+    `.execute(this.db);
+    return result.rows[0] ?? null;
+  }
+
   /** Raw status signals from the single-writer task state machine (FR-17). */
   async taskSignals(ownerId: string, rabbitIds: readonly string[]): Promise<Map<string, RabbitTaskSignals>> {
     const signals = new Map<string, RabbitTaskSignals>();

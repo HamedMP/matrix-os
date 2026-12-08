@@ -52,6 +52,14 @@ export const RABBIT_MIGRATIONS: readonly RabbitMigration[] = [
       await sql`CREATE INDEX rabbit_profiles_gallery ON rabbit_profiles(owner_id, is_matrix_rabbit DESC, created_at, rabbit_id) WHERE archived_at IS NULL`.execute(trx);
     },
   },
+  {
+    version: 2,
+    name: "bot_memory_pins",
+    // Additive and nullable on a bot table: older bundles ignore the column, and the bot ledger is untouched.
+    async up(trx) {
+      await sql`ALTER TABLE bot_memory_items ADD COLUMN IF NOT EXISTS pinned_at TIMESTAMPTZ`.execute(trx);
+    },
+  },
 ];
 
 export type RabbitSchemaMode = "current" | "read_compatible";

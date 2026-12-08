@@ -2,4 +2,5 @@
 // `registerBuiltinSurface` (ws9-builtins.tsx). Keep this file additive: each
 // line imports a module whose top level calls `registerBuiltinSurface(...)`.
 import "../agents/agents-builtin";
+import "@/components/rabbits/rabbits-builtin";
 export {};

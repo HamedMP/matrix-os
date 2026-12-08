@@ -6,6 +6,7 @@
  */
 import { registerStudioBuiltins, studioHost } from "@matrix-os/ui/studio";
 import { registerAgentsStudio } from "@/components/agents/studio-registrations";
+import { registerRabbitsWebStudio } from "@/components/rabbits/rabbits-registrations"; // WS-6
 
 const host = studioHost.host;
 registerStudioBuiltins();
@@ -13,4 +14,5 @@ registerStudioBuiltins();
 // ── Workstream registrations: add your import at the top and one call here, e.g. ──
 // registerBrainStudio(host);
 registerAgentsStudio(host);
+registerRabbitsWebStudio(host); // WS-6
 void host;
