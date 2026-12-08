@@ -1,0 +1,15 @@
+bun test v1.3.0
+
+tests/attach.test.ts:
+(pass) attach > opens [0.40ms]
+error: expect(received).toBe(expected)
+
+Expected: 500
+Received: 200
+
+      at <anonymous> (/home/matrix/home/projects/app/tests/attach.test.ts:42:22)
+(fail) attach > resumes after close [1.20ms]
+
+ 1 pass
+ 1 fail
+Ran 2 tests across 1 file. [30.00ms]

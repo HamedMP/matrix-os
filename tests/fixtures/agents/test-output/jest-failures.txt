@@ -1,0 +1,19 @@
+PASS src/reconnect.test.js
+FAIL src/attach.test.js
+  ● attach › resumes after close
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 500
+    Received: 200
+
+      40 |     const res = await reconnect();
+    > 42 |     expect(res.status).toBe(500);
+         |                        ^
+
+      at Object.toBe (src/attach.test.js:42:24)
+
+Test Suites: 1 failed, 1 passed, 2 total
+Tests:       1 failed, 12 passed, 13 total
+Snapshots:   0 total
+Time:        1.2 s
