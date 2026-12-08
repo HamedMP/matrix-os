@@ -16,4 +16,5 @@ export type PlatformApp = Hono<{
   ): void;
   shutdownPostHog(): Promise<void>;
   shutdownBrowserApprovals?(): Promise<void>;
+  shutdownApiTokenRevocations?(): Promise<void>;
 };

@@ -130,6 +130,7 @@ export function createApiTokenRepository(db: PlatformDB) {
         `.execute(trx);
         if (updated.rows.length > 0) {
           await sql`INSERT INTO api_token_events (token_id, owner_clerk_id, kind) VALUES (${id}, ${owner}, 'revoked')`.execute(trx);
+          await sql`INSERT INTO api_token_revocation_jobs (token_id, owner_clerk_id) VALUES (${id}, ${owner})`.execute(trx);
           return 'revoked';
         }
         const existing = await sql<{ id: string }>`SELECT id FROM api_tokens WHERE id = ${id} AND owner_clerk_id = ${owner}`.execute(trx);

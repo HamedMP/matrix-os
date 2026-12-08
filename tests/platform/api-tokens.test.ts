@@ -2,9 +2,10 @@ import { sql } from "kysely";
 import { decodeJwt } from "jose";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createClerkAuth } from "../../packages/platform/src/clerk-auth.js";
-import type { PlatformDB } from "../../packages/platform/src/db.js";
+import { insertUserMachine, type PlatformDB } from "../../packages/platform/src/db.js";
 import { createApp } from "../../packages/platform/src/main.js";
 import { isWellFormedTokenSecret } from "../../packages/platform/src/api-tokens/secret.js";
+import { startApiTokenRevocationWorker } from "../../packages/platform/src/api-tokens/revocation-queue.js";
 import { stubOrchestrator } from "./proxy-routing-test-utils.js";
 import { createTestPlatformDb, destroyTestPlatformDb } from "./platform-db-test-helper.js";
 
@@ -23,9 +24,55 @@ const create = (target: ReturnType<typeof app>, body: unknown = { name: "Claude 
 
 // One SQL session per transaction, like independent Postgres connections racing on the advisory lock.
 beforeEach(async () => { ({ db } = await createTestPlatformDb({ serializeTransactions: true })); process.env.PLATFORM_JWT_SECRET = JWT_SECRET; });
-afterEach(async () => { await destroyTestPlatformDb(db); vi.restoreAllMocks(); });
+afterEach(async () => { await destroyTestPlatformDb(db); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("access tokens", () => {
+  it("answers the committed revoke independently of gateway delivery", async () => {
+    await insertUserMachine(db, {
+      machineId: "alice-machine", clerkUserId: "user_alice", handle: "alice", runtimeSlot: "primary", status: "running",
+      hetznerServerId: 7, publicIPv4: "203.0.113.1", imageVersion: "stable", serverType: "cpx22",
+      provisionedAt: "2026-12-01T00:00:00Z",
+    });
+    const target = app();
+    const { token } = await (await create(target)).json() as { token: { id: string } };
+    const started = Promise.withResolvers<string>();
+    const finish = Promise.withResolvers<Response>();
+    vi.stubGlobal("fetch", vi.fn(() => {
+      started.resolve("waiting for gateway");
+      return finish.promise;
+    }));
+    const revoke = target.request(`/api/tokens/${token.id}`, { method: "DELETE", headers });
+    try {
+      const first = await Promise.race([revoke, started.promise]);
+      expect(first).toBeInstanceOf(Response);
+      expect((first as Response).status).toBe(200);
+      const stored = await sql<{ state: string }>`SELECT state FROM api_token_revocation_jobs WHERE token_id = ${token.id}`.execute(db.executor);
+      expect(stored.rows).toEqual([{ state: "pending" }]);
+    } finally {
+      finish.resolve(new Response(null, { status: 204 }));
+      await revoke;
+    }
+  });
+
+  it("retries an undelivered revocation after the platform worker restarts", async () => {
+    const target = app();
+    const { token } = await (await create(target)).json() as { token: { id: string } };
+    expect((await target.request(`/api/tokens/${token.id}`, { method: "DELETE", headers })).status).toBe(200);
+    const offline = vi.fn(async () => ({ pushed: 0, missed: 1 }));
+    const log = vi.fn();
+    await startApiTokenRevocationWorker({ db, push: offline, log })();
+    const job = async () => (await sql<{ state: string; attempts: number; missed_count: number }>`
+      SELECT state, attempts, missed_count FROM api_token_revocation_jobs WHERE token_id = ${token.id}
+    `.execute(db.executor)).rows[0];
+    expect(offline).toHaveBeenCalledOnce();
+    expect(await job()).toMatchObject({ state: "pending", attempts: 1, missed_count: 1 });
+    await sql`UPDATE api_token_revocation_jobs SET next_attempt_at = now() WHERE token_id = ${token.id}`.execute(db.executor);
+    const online = vi.fn(async () => ({ pushed: 1, missed: 0 }));
+    await startApiTokenRevocationWorker({ db, push: online, log })();
+    expect(online).toHaveBeenCalledExactlyOnceWith("user_alice", token.id);
+    expect(await job()).toMatchObject({ state: "delivered", attempts: 2, missed_count: 0 });
+  });
+
   it("creates a token, shows its secret once and stores only a hash", async () => {
     const response = await create(app());
     expect(response.status).toBe(201);
