@@ -4,7 +4,7 @@ import type { Kysely } from "kysely";
 import { createActionTokenStore, createDeviceStore } from "./action-tokens.js";
 import type { ApprovalDecisionPort } from "./approval-port.js";
 import { createPushDecorator, type DecoratePushInput, type PushApprovalFacts, type PushDecoration } from "./decorate-push.js";
-import { createMobileFeatureGate, type MobileFeatureGate } from "./feature-gate.js";
+import { createMobileFeatureGate, type MobileFeatureGate, type PlatformFlagReader } from "./feature-gate.js";
 import { createRateLimiter } from "./rate-limit.js";
 import { registerMobileRoutes } from "./routes.js";
 import { bootstrapMobileDatabase, type MobileDatabase } from "./schema.js";
@@ -23,6 +23,8 @@ export interface MobileServicesOptions {
   handle?: string;
   runtimeSlot?: string;
   gate?: MobileFeatureGate;
+  /** WS-2's flag reader (PostHog via the platform snapshot), read at call time. */
+  flags?: () => PlatformFlagReader | null;
   now?: () => number;
 }
 
@@ -39,7 +41,7 @@ export interface MobileServices {
 /** Studio v2 mobile on the gateway (spec 2794 §7): schema, routes, push decoration, sweepers. */
 export function createMobileServices(options: MobileServicesOptions): MobileServices {
   const now = options.now ?? Date.now;
-  const gate = options.gate ?? createMobileFeatureGate();
+  const gate = options.gate ?? createMobileFeatureGate(process.env, options.flags);
   const db = options.ownerDb as Kysely<MobileDatabase> | null;
   const perToken = createRateLimiter({ limit: 10, windowMs: 60_000, now });
   const perOwner = createRateLimiter({ limit: 60, windowMs: 60_000, now });
