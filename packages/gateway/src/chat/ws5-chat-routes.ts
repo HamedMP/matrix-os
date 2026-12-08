@@ -42,7 +42,7 @@ export function registerWs5ChatRoutes(options: Ws5ChatRouteOptions): void {
   const memory = chatRepository ? new MemoryRepository(chatRepository.kysely as never) : null;
   app.route("/", createMemoryRoutes({ repository: memory, getPrincipal, env }));
   app.route("/", createMemoryLearningRoutes({
-    learning: chatRepository && memory ? new MemoryLearningService(chatRepository.kysely as never, memory, env) : null,
+    learning: chatRepository && memory ? new MemoryLearningService(chatRepository, memory, env) : null,
     port: memory ? createMemoryPort(memory) : null,
     getPrincipal, env,
   }));

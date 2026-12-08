@@ -25,6 +25,7 @@ export type CanonicalChatInvalidation =
       cursor: number;
       revision: number;
       eventType: CanonicalChatStreamEvent["eventType"];
+      memoryId?: string;
       content?: CanonicalChatContentFrame;
     }
   | { type: "chat.full_refresh"; cursor?: number };
@@ -278,7 +279,7 @@ export function createCanonicalChatEventSource(options: {
       if (!rememberCursor(frame.event.cursor)) return;
       if (!replay.complete && frame.type === "chat.event") {
         replay.sawEvent = true;
-        return;
+        if (frame.event.eventType !== "chat.memory.remembered") return;
       }
       invalidationConsumers.notify((consumer) => consumer({
         type: "chat.changed",
@@ -286,6 +287,7 @@ export function createCanonicalChatEventSource(options: {
         cursor: frame.event.cursor,
         revision: frame.event.revision,
         eventType: frame.event.eventType,
+        ...(frame.event.memoryId ? { memoryId: frame.event.memoryId } : {}),
         ...(frame.type === "chat.content" ? { content: frame } : {}),
       }));
     } else if (frame.type === "chat.stream.closing" || (frame.type === "chat.stream.error" && frame.error.retryable)) {

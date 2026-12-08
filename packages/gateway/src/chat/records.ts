@@ -42,33 +42,7 @@ export interface ChatRecord {
   latestSuccessfulCompletion?: CanonicalChatLatestSuccessfulCompletion;
 }
 
-export type ChatOutboxEventType =
-  | "chat.created"
-  | "chat.updated"
-  | "chat.user_state_updated"
-  | "turn.accepted"
-  | "queue.enqueued"
-  | "queue.updated"
-  | "queue.cancelled"
-  | "queue.reordered"
-  | "queue.claimed"
-  | "run.steer_requested"
-  | "run.steered"
-  | "run.steer_failed"
-  | "run.activity"
-  | "run.message"
-  | "chat.terminal_bound"
-  | "run.completed"
-  | "run.failed"
-  | "run.aborted"
-  | "chat.deleted"
-  | "migration.completed"
-  | "bot.created"
-  | "interaction.requested"
-  | "interaction.resolved"
-  | "bot.task.updated"
-  | "bot.authority.changed"
-  | "bot.memory.remembered";
+export type ChatOutboxEventType = import("@matrix-os/contracts").CanonicalChatOutboxEventType;
 
 export interface ChatOutboxEvent {
   cursor: number;
