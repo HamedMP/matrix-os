@@ -51,6 +51,20 @@ export function createAgentOrchestrationKernelTools(
         await sleep(Math.min(WAIT_POLL_MS, Math.max(1, deadline - now())));
       }
     },
+    async ask(input) {
+      const s = await ready();
+      const gate = input.decisionId
+        ? await s.decisions.get(s.ownerId, input.decisionId)
+        : await s.decisions.ask(s.ownerId, {
+          question: input.question!, options: input.options!, clientRequestId: randomUUID().replaceAll("-", ""),
+          ...(input.timeoutMinutes ? { timeoutMinutes: input.timeoutMinutes } : {}),
+        }, { kind: "owner" });
+      // await is capped at 60 s per call; loop to honour up to 90 s.
+      const deadline = now() + Math.min(input.waitMs, MAX_WAIT_MS);
+      let current = gate;
+      while (current.state === "open" && now() < deadline) current = await s.decisions.await(s.ownerId, gate.id, deadline - now());
+      return { decisionId: current.id, state: current.state, choice: current.choice, option: current.choice === null ? null : current.options[current.choice] ?? null };
+    },
     async notes(input) {
       const s = await ready();
       if (input.append) return s.nodes.appendNote(s.ownerId, input.nodeId, "Matrix", input.append);

@@ -10,6 +10,7 @@ import { createWaitGraphService, type WaitGraphService } from "./wait-graph.js";
 import { startWatchdog, type Watchdog } from "./watchdog.js";
 import { createSessionsService, type SessionsService } from "./sessions-service.js";
 import type { AgentsAnalytics } from "./analytics.js";
+import { createDecisionsService, type DecisionsService } from "./decisions-service.js";
 import { createProjectTestsService, type ProjectTestsService } from "./project-tests/service.js";
 import { createRaceService, type RaceGit, type RaceService, type RaceWorktrees } from "./race/service.js";
 import { terminalAgentEnvelope } from "../terminal-agent/envelope.js";
@@ -33,6 +34,7 @@ export interface AgentOrchestrationServices {
   watchdog: Watchdog;
   races: RaceService;
   projectTests: ProjectTestsService;
+  decisions: DecisionsService;
   sessions: SessionsService;
   stream: AgentsStreamHub;
   close(): Promise<void>;
@@ -98,6 +100,10 @@ export async function createAgentOrchestrationServices(options: {
     ...(options.git ? { git: options.git } : {}), ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner),
   });
   await races.reconcile(ownerId);
+  const decisions = createDecisionsService({
+    db, inbox, computerId: options.computerId, envelope: terminalAgentEnvelope, ...(options.sendText ? { sendText: options.sendText } : {}),
+    ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner),
+  });
   const projectTests = createProjectTestsService({ homePath: options.homePath ?? "/nonexistent", ...(options.now ? { now: options.now } : {}) });
   const sessions = createSessionsService({ db, nodes, ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner) });
   const sources: GatewayInboxSource[] = [];
@@ -108,7 +114,7 @@ export async function createAgentOrchestrationServices(options: {
   for (const source of sources) source.start();
 
   const maintenance = setInterval(() => {
-    void Promise.all([inbox.sweep(), stream.sweepEvents(), sessions.sweep(ownerId)]).catch((error: unknown) => {
+    void Promise.all([inbox.sweep(), stream.sweepEvents(), sessions.sweep(ownerId), decisions.sweep(ownerId)]).catch((error: unknown) => {
       console.warn("[agents] maintenance sweep failed:", error instanceof Error ? error.name : "unknown_error");
     });
   }, MAINTENANCE_MS);
@@ -134,6 +140,7 @@ export async function createAgentOrchestrationServices(options: {
     watchdog,
     races,
     projectTests,
+    decisions,
     sessions,
     stream,
     async close() {
@@ -145,6 +152,7 @@ export async function createAgentOrchestrationServices(options: {
       await watchdog.close();
       await races.close();
       await projectTests.close();
+      decisions.close();
       approvals.close();
       await spawn.close();
       await Promise.all(sources.map((source) => source.close()));

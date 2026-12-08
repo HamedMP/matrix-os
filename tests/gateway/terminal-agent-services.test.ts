@@ -69,7 +69,7 @@ describe("terminal agent services: agent orchestration delegate", () => {
     const orchestration = built.kernelTools.orchestration!;
     await expect(orchestration.children({ tree: false })).rejects.toMatchObject({ code: "unavailable" });
     const children = vi.fn(async () => [{ id: "main:w1:t1:1" }]);
-    built.setOrchestration({ spawn: vi.fn(), children, wait: vi.fn(), notes: vi.fn() });
+    built.setOrchestration({ spawn: vi.fn(), children, wait: vi.fn(), notes: vi.fn(), ask: vi.fn() });
     expect(await orchestration.children({ tree: true })).toEqual([{ id: "main:w1:t1:1" }]);
     expect(children).toHaveBeenCalledWith({ tree: true });
     built.setOrchestration(null);
