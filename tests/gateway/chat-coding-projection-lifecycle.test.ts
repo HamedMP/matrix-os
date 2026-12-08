@@ -92,6 +92,60 @@ describe("Chat projection preserves the backing execution lifecycle", () => {
     }
   });
 
+  it("resumes a partial delegation only when its child status was unknown", async () => {
+    // Regression for an over-broad fix seen in the ENG-737 eval: any partial delegation for the same child
+    // was allowed back to running. Only a child that lost its status ("unknown") may resume.
+    const homePath = await mkdtemp(join(tmpdir(), "chat-subagent-resume-scope-"));
+    const pglite = await KyselyPGlite.create();
+    const repository = new ChatRepository(pglite.dialect);
+    await repository.bootstrap();
+    const finish = Promise.withResolvers<void>();
+    const threads = createCodingAgentThreadStore({ homePath, providers: [{
+      providerId: "codex", initialRunExecution: "background",
+      async startThread({ thread, nextEventId, now, publishEvents }) {
+        const base = () => ({ threadId: thread.id, eventId: nextEventId(), occurredAt: now().toISOString() });
+        await publishEvents!({ events: [{ ...base(), type: "thread.status", status: "running" }] });
+        await finish.promise;
+        return { events: [{ ...base(), type: "thread.completed", outcome: "completed" }] };
+      },
+    }] });
+    const adapter = createCanonicalCodingChatProviderAdapter({ providerId: "codex", threads });
+    const orchestrator = new CanonicalChatOrchestrator({ repository,
+      catalog: { getCatalog: async () => catalog }, adapters: new CanonicalChatProviderRegistry([adapter]) });
+    const chatId = "chat_subagent_resume_scope";
+    const statuses = ["unknown", "running", "waiting", "completed", "failed", "cancelled"] as const;
+    try {
+      await repository.create(owner, { id: chatId, clientRequestId: "req_create_resume_scope", title: "Delegated work" });
+      const { run } = await orchestrator.admitTurn(principal, owner, chatId, {
+        clientRequestId: "req_resume_scope", baseRevision: 0,
+        parts: [{ type: "text", text: "Delegate this task" }],
+        selection: { instanceId: "codex_default", model: "model" },
+        interactionMode: "default", permissionMode: "supervised",
+      });
+      await vi.waitFor(async () => expect((await repository.exportChat(owner, chatId))?.runs[0]?.status).toBe("running"),
+        { timeout: 5_000 });
+      const child = { agentId: "agent_child", parentAgentId: "agent_parent", name: "Composer" };
+      const delegation = (id: string, status: "running" | "partial", childStatus: (typeof statuses)[number]) => ({
+        id: `activity_${id}`, chatId, runId: run.id, occurredAt: new Date().toISOString(),
+        type: "agent.activity" as const, activityId: `composer_${id}`, kind: "delegation" as const, label: "Composer",
+        status, subagent: { ...child, status: childStatus },
+      });
+      for (const childStatus of statuses) {
+        await repository.appendRunActivities(owner, chatId, run.id, [delegation(childStatus, "partial", childStatus)]);
+        const resumed = repository.appendRunActivities(owner, chatId, run.id, [delegation(childStatus, "running", "running")]);
+        if (childStatus === "unknown") await expect(resumed).resolves.toBe(1);
+        else await expect(resumed, `child status ${childStatus}`).rejects.toBeInstanceOf(ChatConflictError);
+      }
+    } finally {
+      finish.resolve();
+      await orchestrator.drain();
+      await orchestrator.close();
+      await threads.shutdownTurns();
+      await repository.kysely.destroy();
+      await rm(homePath, { recursive: true, force: true });
+    }
+  });
+
   it("rejects retry before admission when a historically failed Chat still has active backing work", async () => {
     const homePath = await mkdtemp(join(tmpdir(), "chat-projection-retry-"));
     const pglite = await KyselyPGlite.create();
