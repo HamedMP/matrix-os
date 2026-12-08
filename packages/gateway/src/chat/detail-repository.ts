@@ -11,6 +11,8 @@ import { sql, type Kysely } from "kysely";
 import type { ChatDatabase } from "./database.js";
 import { toQueuedTurn } from "./queue-repository.js";
 import {
+  notAfterRewindCut,
+  notRewoundAttempt,
   toActivities,
   toMessage,
   toRun,
@@ -79,6 +81,8 @@ export class ChatDetailRepository {
         ...(runTurnIds.length > 0 ? [eb("turn_id", "in", runTurnIds)] : []),
         ...(selectedRunIds.length > 0 ? [eb("id", "in", selectedRunIds)] : []),
       ]))
+      // Rewind cuts (spec 2783 R2) apply before the bound, like the message visibility predicate.
+      .where(notRewoundAttempt())
       .orderBy("created_at", "desc")
       .limit(100)
       .execute();
@@ -87,6 +91,7 @@ export class ChatDetailRepository {
     const activityRows = runIds.length === 0 ? [] : await this.kysely.selectFrom("chat_run_events").selectAll()
       .where("chat_id", "=", parsedChatId)
       .where("run_id", "in", runIds)
+      .where(notAfterRewindCut())
       .orderBy("occurred_at", "desc")
       .orderBy("run_id", "desc")
       .orderBy("run_seq", "desc")
@@ -101,6 +106,7 @@ export class ChatDetailRepository {
       .selectAll("controls")
       .where("controls.chat_id", "=", parsedChatId)
       .where("controls.run_id", "in", activeRunIds)
+      .where(notAfterRewindCut("controls"))
       .where(sql<string>`controls.event ->> 'type'`, "in", ["input.requested", "approval.requested"])
       .where(sql<boolean>`NOT EXISTS (
         SELECT 1 FROM chat_run_events newer
