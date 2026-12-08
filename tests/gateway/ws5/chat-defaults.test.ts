@@ -263,6 +263,27 @@ it("accepts only routes the owner's Provider V3 catalog offers, and fails closed
   expect((await put("/api/chat/defaults/new-chat", null, 1)).status).toBe(200);
   expect(reads).toEqual([principal, principal, principal, principal, principal, principal, principal]);
 
+  // Fault (WS-15 qualification): a boolean option saved as the string "false" passed the writer but no composer could
+  // run it, while the native boolean the composer needs was refused. Both writes accept native booleans only.
+  const withBoolean = chatDefaultsCatalog((catalog) => {
+    catalog.instances[1]!.options.push({ id: "fast", label: "Fast", kind: "boolean", placement: "advanced", defaultValue: false });
+  });
+  const boolApp = new Hono();
+  boolApp.route("/", createChatDefaultsRoutes({ repository: new ChatDefaultsRepository(h.fixture.db as never),
+    getPrincipal: () => principal, env: WS5_TEST_ENV, providerCatalog: { getCatalog: async () => withBoolean } }));
+  const boolPut = (path: string, value: unknown, baseRevision: number) => boolApp.request(path, { method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ baseRevision, selection: { instanceId: "claude_fixture", model: "claude-opus-5", options: [{ id: "fast", value }] } }) });
+  let current = ChatDefaultsSchema.parse(await (await boolApp.request("/api/chat/defaults")).json()).revision;
+  for (const path of ["/api/chat/defaults/new-chat", "/api/chat/defaults/projects/proj_bool"]) {
+    for (const value of [false, true]) {
+      const response = await boolPut(path, value, current);
+      expect(response.status).toBe(200);
+      current = ChatDefaultsSchema.parse(await response.json()).revision;
+    }
+    for (const value of ["false", "true"]) expect((await boolPut(path, value, current)).status).toBe(400);
+  }
+
   const unwired = new Hono();
   unwired.route("/", createChatDefaultsRoutes({ repository: new ChatDefaultsRepository(h.fixture.db as never),
     getPrincipal: () => principal, env: WS5_TEST_ENV }));
