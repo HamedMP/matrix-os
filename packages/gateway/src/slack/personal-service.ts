@@ -1,6 +1,6 @@
 import { truncateSlackText } from "./text-boundary.js";
 import { SlackBridgeEnvelopeSchema, type SlackBridgeEnvelope } from "@matrix-os/contracts/slack-bridge";
-import { CanonicalChatMessageSchema, MATRIX_BOT_SELECTION, MATRIX_BOT_INSTANCE_ID } from "@matrix-os/contracts";
+import { CanonicalChatMessageSchema, MATRIX_BOT_SELECTION, MATRIX_BOT_INSTANCE_ID, matrixChatHandoffUrl, SLACK_TELEPORT_LABEL } from "@matrix-os/contracts";
 import { sql, type Kysely, type Transaction } from "kysely";
 import type { OwnerBotDatabase } from "../bots/database.js";
 import type { BotInstantiation } from "../bots/instantiation.js";
@@ -23,12 +23,20 @@ export interface SlackPersonalOptions {
  readResult(record:SlackPersonalRecord):Promise<SlackPersonalResult>;
  /** R-S5: post Approve/Decline for a waiting run; the platform posts one prompt per approval. */
  prompt?(record:SlackPersonalRecord,input:{chatId:string;runId:string;approvalId:string;summary:string}):Promise<void>;
+ /** R-S6: the Matrix origin for the "open the live session" line under each reply. */
+ teleportOrigin?:string;
  sendReply(input:SlackPersonalRecord&{runId:string;text:string}):Promise<{status:"sent";messageTs:string}|{status:"retryable";reason?:"receipt_not_ready";retryAfterMs?:number}|{status:"uncertain"}>;
 }
 /** A D-only durable transport. The signed bridge route authenticates every receive request. */
 export class SlackPersonalService {
  private readonly repository:SlackPersonalRepository;private readonly now:()=>Date;private stopping=false;private active:Promise<void>|null=null;
  constructor(private readonly options:SlackPersonalOptions){if(!options.ownerId)throw new Error("Missing Slack runtime owner");this.now=options.now??(()=>new Date());this.repository=new SlackPersonalRepository(options.db,options.ownerId,this.now);}
+ /** The stored and published DM reply: the answer, then the live-session line (same budget as company replies). */
+ private composeReply(text:string,chatId:string):string{
+  if(!this.options.teleportOrigin)return truncateSlackText(text,12_000);
+  const footer=`\n\n${SLACK_TELEPORT_LABEL}: ${matrixChatHandoffUrl(this.options.teleportOrigin,chatId)}`;
+  return truncateSlackText(text,12_000-footer.length)+footer;
+ }
  private envelope(raw:unknown){const envelope=SlackBridgeEnvelopeSchema.parse(raw);
   if(envelope.ownerId!==this.options.ownerId||envelope.actorId!==envelope.ownerId||envelope.event.kind!=="direct_message"||!envelope.event.channelId.startsWith("D")||envelope.channelScopeId!==undefined||envelope.companyPublicationApproved!==undefined)throw new SlackCompanyError("forbidden");
   return envelope;
@@ -68,7 +76,7 @@ export class SlackPersonalService {
   // A failed accepted run gets a fixed notice through the same durable outbox;
   // never publish its raw errors, partial output, or an unclaimed queue result.
   const reply=result.runId&&(result.status==="completed"&&result.text
-   ? {runId:result.runId,text:truncateSlackText(result.text,12_000)}
+   ? {runId:result.runId,text:this.composeReply(result.text,record.chatId)}
    : result.status==="failed"?{runId:result.runId,text:SLACK_PERSONAL_FAILURE_MESSAGE}:null);
   await this.repository.finish(row,reply||null);
  }catch(error:unknown){console.warn("[slack-personal] result unavailable",error instanceof Error?error.name:"UnknownError");if(denied(error))await this.repository.finish(row,null);else await this.repository.deferResult(row);}
