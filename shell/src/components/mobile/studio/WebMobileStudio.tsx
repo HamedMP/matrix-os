@@ -71,7 +71,7 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
           <span className="text-sm text-muted-foreground">Session</span>
         </div>
         <div className="min-h-0 flex-1">
-          <TerminalApp key={sessionId} mobile initialSessionId={sessionId} />
+          <TerminalApp key={sessionId} mobile ownership="observe-first" initialSessionId={sessionId} />
         </div>
       </div>
     );
