@@ -16,13 +16,16 @@ import { FREE_MANAGED_MODEL_ID, MATRIX_PI_CHAT_INSTANCE_ID } from "@matrix-os/co
 import { HatchDraftRepository } from "../rabbits/drafts.js";
 import { RabbitHatchRefusedError, RabbitHatchService, type RabbitHatcher } from "../rabbits/hatch-service.js";
 import { RabbitError } from "../rabbits/errors.js";
-import { BotInstantiationError, type BotInstantiation } from "../bots/instantiation.js";
+import { BotInstantiationError, ownerBotExecutor, type BotInstantiation } from "../bots/instantiation.js";
+import { createBotInteractionsRepository } from "../bots/repositories/interactions.js";
 import { RabbitWarrenService } from "../rabbits/warrens.js";
 import { RabbitRelationshipService } from "../rabbits/relationships.js";
+import { registerRabbitOperations, type RabbitOperationApproval } from "../rabbits/operations.js";
 
 export interface RabbitsRuntime {
   routes: Hono;
   service: RabbitService;
+  registerOperations(approval?: RabbitOperationApproval): void;
   close(): Promise<void>;
 }
 
@@ -162,11 +165,23 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
     gate: requestGate,
     getPrincipal: options.getPrincipal,
   });
+  let releaseOperations: (() => void) | undefined;
   const runtime: RabbitsRuntime = {
     routes,
     service,
+    registerOperations(approval) {
+      releaseOperations ??= registerRabbitOperations({
+        routes, rabbits: service, approval,
+        getInteraction: createBotInteractionsRepository(ownerBotExecutor(options.ownerDb)).get,
+        async ensureReady() {
+          if (!await requestGate.isEnabled("studio_v2_rabbits")) throw new RabbitError("unavailable");
+        },
+      });
+    },
     close: async () => {
       closed = true;
+      releaseOperations?.();
+      releaseOperations = undefined;
       // First, so run admission refuses instead of starting a sync against a database that is going away.
       disconnectRunAdmission?.();
       if (sweepTimer) clearInterval(sweepTimer);
