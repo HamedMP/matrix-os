@@ -280,3 +280,7 @@ Decisions made while the swarm runs. Each names the request, the contract, and w
   - The integrator keeps both sides of these lines in `hamed/studio-v2-dev`.
   - When the registry lands, the consumer replaces its one-line mounts with registry calls in its own files. Such a mount never reaches a PR to `main`.
   - WS-3 ships `packages/ui/src/studio/registry/` and WS-9 ships `ws9-builtins.tsx` as early as their plans allow, because many consumers depend on them.
+- **D8 · WS-3 registries are available (refines D7).** The registries landed at `d6df0ca7b0` on `hamed/ws3-studio-shell`: 2.5k lines including WS-3 A1, based on `main`, with no ENG-635. Import them from `@matrix-os/ui/studio`: `registerRailItem`, `registerSidebarPane`, `registerTabSurface`, `registerRightPanelTab`, `registerStatusSegment`, `registerStudioCommand`, `registerCreateAction`, `registerSidebarRowMenu`, `registerPaneMenuItem`, `registerShellBanner`, `registerFirstRunStep` and `registerComputersColumn`. Each takes an optional `{ flag }`. The rail ids are `studio, agents, team, rabbits, brain, schedules, apps, more, settings`.
+  - Consumers that mount into Studio merge exactly `d6df0ca7b0` (`git merge --no-edit d6df0ca7b0`) and register from their own files, replacing their D7 one-liners in WS-3 files.
+  - Their PRs then depend on WS-3's first PR and stay draft until it is on `main` (waves.md rule).
+  - The same rule applies to WS-9's `registerBuiltinSurface` once WS-9 posts its commit.
