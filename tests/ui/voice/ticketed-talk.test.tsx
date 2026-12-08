@@ -62,5 +62,28 @@ describe("TicketedTalkSurface (WS-12 Discover voice)", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Type your answer" }), { target: { value: "My partner and a cat" } });
     fireEvent.click(screen.getByRole("button", { name: "Send answer" }));
     expect(socket.sent).toContainEqual(expect.objectContaining({ type: "text_input", text: "My partner and a cat" }));
+    // Kept until the gateway accepts it (it echoes the answer as the respondent's final transcript).
+    expect(screen.getByRole("textbox", { name: "Type your answer" })).toHaveValue("My partner and a cat");
+    act(() => { socket.onmessage?.({ data: JSON.stringify({ type: "transcript.final", epoch: 1, seq: 2, turnId: "vturn_typed1", text: "My partner and a cat" }) }); });
+    expect(screen.getByRole("textbox", { name: "Type your answer" })).toHaveValue("");
+  });
+
+  it("hands an unaccepted typed answer back to Discover when the session fails", async () => {
+    const socket = new Socket();
+    const transport: VoiceTransport = { capabilities: vi.fn(), createSession: vi.fn(), openSocket: vi.fn(() => socket), endSession: vi.fn(async () => undefined) };
+    const audio: TalkAudio = {
+      startMic: vi.fn(async () => { throw Object.assign(new Error("denied"), { name: "NotAllowedError" }); }),
+      createPlayback: () => ({ enqueue: vi.fn(), playedMs: () => 0, isPlaying: () => false, flush: vi.fn(), close: vi.fn(async () => undefined) }),
+    };
+    const onClose = vi.fn();
+    render(<TicketedTalkSurface open={{ voiceSessionId: "vs_disc", ticket: "t".repeat(43), wsPath: "/ws/voice/session", epoch: 1 }}
+      onConnected={vi.fn()} onClose={onClose} transport={transport} audio={audio} surface="web_desktop" />);
+    await waitFor(() => expect(transport.openSocket).toHaveBeenCalled());
+    act(() => { socket.readyState = 1; socket.onopen?.({}); });
+    act(() => { socket.onmessage?.({ data: JSON.stringify({ type: "ready", epoch: 1, seq: 1, sessionId: "vs_disc", persona: "juniper", audioLocality: "cloud", output: { codec: "pcm_s16le", sampleRateHz: 16000 }, maxSessionMs: 1000 }) }); });
+    fireEvent.change(screen.getByRole("textbox", { name: "Type your answer" }), { target: { value: "Two kids" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send answer" }));
+    act(() => { socket.readyState = 3; socket.onclose?.({}); });
+    await waitFor(() => expect(onClose).toHaveBeenCalledWith("failed", { unsentAnswer: "Two kids" }));
   });
 });
