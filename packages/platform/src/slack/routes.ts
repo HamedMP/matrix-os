@@ -10,7 +10,6 @@ import { createSlackReactionRoutes } from "./reaction-routes.js";
 import { SLACK_BOT_SCOPES } from "./api.js";
 import { SlackRepositoryError, type SlackRepository } from "./repository.js";
 import type { SlackDatabase } from "./database.js";
-import type { Transaction } from "kysely";
 import { decryptSlackToken, encryptSlackToken, verifySlackSignature } from "./security.js";
 import { SLACK_AT_CAP_NOTICE, SLACK_CONNECT_DM_TEXT, SLACK_ROUTE_DISABLED_NOTICE, type SlackRoute } from "@matrix-os/contracts";
 import type { MessagingFeatureGate } from "../messaging-rabbit/feature-gate.js";
@@ -20,7 +19,8 @@ import { createSlackSettingsRoutes } from "./settings-routes.js";
 import { createSlackChannelRoutes } from "./channel-routes.js";
 import { createSlackSpendRoutes } from "./spend-routes.js";
 import type { SlackSpendRepository } from "./spend.js";
-import type { Kysely } from "kysely";
+import type { MessagingAnalytics, MessagingEvent } from "../messaging-rabbit/analytics.js";
+import type { Kysely, Transaction } from "kysely";
 import { createSlackProgressRoutes, type SlackProgressDatabase } from "./progress-routes.js";
 import { createSlackInteractionRoutes, type SlackDecisionRelay } from "./interaction-routes.js";
 import { ActorIdSchema, OrganizationIdSchema, SlackAppIdSchema, SlackChannelIdSchema, SlackTeamIdSchema, SlackTokenSchema,
@@ -42,7 +42,8 @@ export type SlackAppRouteOptions = SlackAuthorityDependencies & {
     /** B2: progress checklist and requester-only prompts. */
     db?: Kysely<SlackProgressDatabase>; relayDecision?: SlackDecisionRelay;
     /** B6: spend per requester with monthly caps. */
-    spend?: SlackSpendRepository };
+    spend?: SlackSpendRepository;
+    analytics?: MessagingAnalytics };
 };
 
 export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { shutdownSlack(): Promise<void>; replayPending(): Promise<void> } {
@@ -199,6 +200,8 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
   /** Spec 2795 R-S1/R-S2. Returns true when the event was answered here (held, connect DM, or a disabled-route notice). */
   async function routeV2(activeInstallation: ActiveInstallation, inbound: SlackInboundEvent, signal: AbortSignal): Promise<boolean> {
     const messaging = options.messaging!;
+    // Ids and states only (spec 2795): the subject is the organization, never a Slack id.
+    const track = (event: MessagingEvent) => messaging.analytics?.capture(activeInstallation.organizationId, event);
     const { appId, teamId } = inbound;
     const token = () => decryptSlackToken(activeInstallation.encryptedBotToken, options.config.tokenEncryptionKey, `${appId}:${teamId}`);
     const settings = await messaging.routeSettings.get(appId, teamId);
@@ -206,9 +209,11 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
     const linked = Boolean(link && link.organizationId === activeInstallation.organizationId
       && await options.isCurrentMember({ actorId: link.actorId, organizationId: activeInstallation.organizationId }));
     if (!linked) {
+      track({ event: "messaging_slack_route_refused", reason: settings.connectDm ? "unlinked" : "connect_off" });
       if (!settings.connectDm) return true;
       await messaging.replay.hold(inbound);
-      await sendNotice(appId, teamId, `connect:${inbound.userId}`, async () => {
+      // A link may have completed while this message was being held; the periodic replay pass picks it up.
+      const sent = await sendNotice(appId, teamId, `connect:${inbound.userId}`, async () => {
         const linkToken = createHmac("sha256", options.config.signingSecret).update(`matrix-slack-link-v1:${appId}:${teamId}:${inbound.eventId}:${inbound.userId}`).digest("base64url");
         await options.repository.createChallenge({ hash: digest(linkToken), appId, teamId, slackUserId: inbound.userId });
         const url = new URL("/slack/link", publicUrl.origin); url.searchParams.set("token", linkToken);
@@ -216,6 +221,7 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
         await options.api.postMessage({ token: token(), channelId: inbound.kind === "direct_message" ? inbound.channelId : inbound.userId,
           text: `${SLACK_CONNECT_DM_TEXT} ${url.toString()}`, signal });
       });
+      if (sent) track({ event: "messaging_slack_connect_sent" });
       return true;
     }
     const binding = inbound.kind === "mention" ? await options.repository.getChannelBinding(appId, teamId, inbound.channelId) : null;
@@ -224,21 +230,21 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
     const route: SlackRoute = inbound.kind === "direct_message" ? "dm"
       : channelRoute?.route !== "disabled" && binding?.approvedOutput && binding.organizationId === activeInstallation.organizationId ? "bound" : "unbound";
     // Routes 3 and 4 have no runtime yet (B4/B5): they answer with the fixed notice even when switched on.
-    if (route === "dm" && settings.routes.dm) return false;
+    if (route === "dm" && settings.routes.dm) { track({ event: "messaging_slack_route_admitted", route: "dm" }); return false; }
     if (route === "bound" && settings.routes.bound) {
       // R-S11: routes 2-4 bill the computer owner, attributed to the requester, under a monthly cap.
-      if (!messaging.spend) return false;
-      const reserved = await messaging.spend.reserve({ appId, teamId, eventId: inbound.eventId, orgId: activeInstallation.organizationId, actorId: link!.actorId });
-      if (reserved.status === "reserved") return false;
-      if (await messaging.routeSettings.claimNotice(appId, teamId, `cap:${inbound.userId}`)) {
-        await options.api.postMessage({ token: token(), channelId: inbound.userId, text: SLACK_AT_CAP_NOTICE, signal });
-      }
+      const reserved = messaging.spend
+        ? await messaging.spend.reserve({ appId, teamId, eventId: inbound.eventId, orgId: activeInstallation.organizationId, actorId: link!.actorId })
+        : { status: "reserved" as const };
+      if (reserved.status === "reserved") { track({ event: "messaging_slack_route_admitted", route: "bound" }); return false; }
+      track({ event: "messaging_slack_at_cap" });
+      await sendNotice(appId, teamId, `cap:${inbound.userId}`, () => options.api.postMessage({ token: token(), channelId: inbound.userId, text: SLACK_AT_CAP_NOTICE, signal }));
       return true;
     }
-    if (await messaging.routeSettings.claimNotice(appId, teamId, `route:${route}:${inbound.channelId}`)) {
-      await options.api.postMessage({ token: token(), channelId: inbound.channelId, text: SLACK_ROUTE_DISABLED_NOTICE[route],
-        ...(inbound.kind === "mention" ? { threadTs: inbound.threadTs ?? inbound.ts } : {}), signal });
-    }
+    // Only a request that is actually refused counts as a disabled-route refusal.
+    track({ event: "messaging_slack_route_refused", reason: "disabled_route" });
+    await sendNotice(appId, teamId, `route:${route}:${inbound.channelId}`, () => options.api.postMessage({ token: token(), channelId: inbound.channelId,
+      text: SLACK_ROUTE_DISABLED_NOTICE[route], ...(inbound.kind === "mention" ? { threadTs: inbound.threadTs ?? inbound.ts } : {}), signal }));
     return true;
   }
 
@@ -260,6 +266,7 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
           await admit(installation, replayed, key, claim.leaseToken, signal);
         });
         await options.repository.settleEvent(key, claim.leaseToken, true);
+        options.messaging?.analytics?.capture(installation.organizationId, { event: "messaging_slack_replayed" });
       } catch (error: unknown) {
         console.warn("[slack] held message replay failed", error instanceof Error ? error.name : "UnknownError");
         await options.repository.settleEvent(key, claim.leaseToken, false);
