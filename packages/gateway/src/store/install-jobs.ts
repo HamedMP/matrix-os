@@ -7,7 +7,8 @@ import type { StoreSignedArtifact } from "@matrix-os/contracts/store";
 import { verifySignedArtifact, type StoreKeyring } from "./artifact-verify.js";
 import { assertSlugNotHeldByAnotherListing, installCommunityApp, pathExists, provisionStoreAppTables, readCapabilityGrant, restoreCapabilityGrant, writeCapabilityGrants, writeFirstPartyInstallRecord, type StoreAppRegistry } from "./community-installer.js";
 import { withOwnerFileMutation } from "../owner-file-mutations.js";
-import { GALLERY_APP_TABLES } from "../app-gallery/service.js";
+// From the contracts, not the gallery service: that module resolves bundled files when it loads.
+import { GALLERY_APP_TABLES } from "@matrix-os/contracts/app-gallery";
 import { join } from "node:path";
 
 export const MAX_RUNNING_INSTALLS = 2;

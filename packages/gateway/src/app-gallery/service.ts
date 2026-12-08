@@ -3,6 +3,8 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod/v4";
 import { AppGalleryCatalogSchema, type GalleryApp, type GalleryAppListing, type GalleryInstallResult } from "@matrix-os/contracts/app-gallery";
+// The Matrix Store creates these tables before it installs a starter, so both read one definition.
+import { GALLERY_APP_TABLES } from "@matrix-os/contracts/app-gallery";
 import { AppManifestSchema } from "../app-runtime/manifest-schema.js";
 import { createPrivateStage, DEFAULT_LIMITS, GalleryError, isFsError, pinDirectory, readLimited, readTemplate, type GalleryLimits } from "./filesystem.js";
 import type { PinnedDirectory } from "./pinned-directory.js";
@@ -23,9 +25,6 @@ export interface AppGalleryService {
   list(): Promise<GalleryAppListing[]>;
   install(id: string): Promise<GalleryInstallResult>;
 }
-
-/** The tables every bundled starter declares; the Store creates them before it installs one. */
-export const GALLERY_APP_TABLES = { records: { columns: { payload: "jsonb", source_id: "text" } } };
 
 function manifestFor(definition: GalleryApp) {
   return AppManifestSchema.parse({
