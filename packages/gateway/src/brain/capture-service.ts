@@ -30,13 +30,21 @@ export function dailyTemplate(date: string, template = BRAIN_TEMPLATES["Template
 }
 
 const marker = (id: string) => `<!-- capture:${id} -->`;
+/** Prefix of a capture sent to Todo, in the daily note's log line. */
+const TODO_BOX = "☐";
+
+/** The exact lines Brain writes for one capture: a "- HH:MM " bullet, indented continuations, the marker last. */
+function captureBlock(id: string, time: string, text: string): string[] {
+  const [first = "", ...rest] = text.trim().split(/\r?\n/);
+  const bullet = [`- ${time} ${first}`, ...rest.map((line) => `  ${line}`)];
+  bullet[bullet.length - 1] += ` ${marker(id)}`;
+  return bullet;
+}
 
 /** Appends a capture bullet under "Captured today" (added at the end when missing). Idempotent by marker. */
 export function appendCapture(content: string, id: string, time: string, text: string): string {
   if (content.includes(marker(id))) return content;
-  const [first = "", ...rest] = text.trim().split(/\r?\n/);
-  const bullet = [`- ${time} ${first}`, ...rest.map((line) => `  ${line}`)];
-  bullet[bullet.length - 1] += ` ${marker(id)}`;
+  const bullet = captureBlock(id, time, text);
   const lines = content.replace(/\s+$/, "").split("\n");
   const heading = lines.findIndex((line) => line.trim() === CAPTURED_HEADING);
   if (heading === -1) return `${lines.join("\n")}\n\n${CAPTURED_HEADING}\n${bullet.join("\n")}\n`;
@@ -51,14 +59,27 @@ export function appendCapture(content: string, id: string, time: string, text: s
  * Removes the capture bullet that carries this id's marker; text the person wrote stays. The block
  * must still look exactly as Brain wrote it (a "- HH:MM " bullet followed only by indented
  * continuation lines up to the marker); otherwise nothing is removed and undo is refused.
+ *
+ * With `capturedText` (the text saved on the capture row) the block must also equal, line for line,
+ * what Brain appended for that text: a bullet whose words the person changed is theirs, not Brain's.
  */
-export function removeCapture(content: string, id: string): { content: string; removed: boolean } {
+export function removeCapture(content: string, id: string, capturedText?: string): { content: string; removed: boolean } {
   const lines = content.split("\n");
   const at = lines.findIndex((line) => line.includes(marker(id)));
   if (at === -1) return { content, removed: false };
   let start = at;
   while (start > 0 && start > at - 200 && lines[start]!.startsWith("  ")) start--;
-  if (!/^- \d\d:\d\d /.test(lines[start]!)) return { content, removed: false };
+  const time = /^- (\d\d:\d\d) /.exec(lines[start]!)?.[1];
+  if (!time) return { content, removed: false };
+  if (capturedText !== undefined) {
+    const actual = lines.slice(start, at + 1);
+    const matches = (text: string) => {
+      const expected = captureBlock(id, time, text);
+      return actual.length === expected.length && actual.every((line, i) => line === expected[i]);
+    };
+    // A Todo capture is appended with its checkbox ("☐ text").
+    if (!matches(capturedText) && !matches(`${TODO_BOX} ${capturedText}`)) return { content, removed: false };
+  }
   lines.splice(start, at - start + 1);
   return { content: lines.join("\n"), removed: true };
 }
@@ -93,16 +114,23 @@ export class BrainCaptureService implements BrainCapturePort {
     // A Todo capture is logged in today's note too, so the capture still has one place in the vault.
     const targetPath = input.target.kind === "note" ? input.target.path : dailyPath(localDate);
     const todo = input.target.kind === "todo";
-    const inserted = await this.options.db.insertInto("brain_captures")
-      .values({ owner_id: ownerId, client_capture_id: input.clientCaptureId, channel: input.channel, text: input.text, target_path: targetPath, local_date: localDate })
-      .onConflict((oc) => oc.columns(["owner_id", "client_capture_id"]).doNothing())
-      .returningAll().executeTakeFirst();
-    const row = inserted ?? await this.options.db.selectFrom("brain_captures").selectAll()
-      .where("owner_id", "=", ownerId).where("client_capture_id", "=", input.clientCaptureId).executeTakeFirstOrThrow();
-    if (inserted && !this.limiter.take(ownerId)) {
-      await this.options.db.deleteFrom("brain_captures").where("id", "=", inserted.id).execute();
-      throw new BrainError("capacity");
+    const existing = () => this.options.db.selectFrom("brain_captures").selectAll()
+      .where("owner_id", "=", ownerId).where("client_capture_id", "=", input.clientCaptureId).executeTakeFirst();
+    // A replay answers from its row and uses no quota. Quota is admitted before a new row exists,
+    // so a refused capture is never a `pending` row that a concurrent replay could append.
+    const known = await existing();
+    let created = known;
+    if (!known) {
+      if (!this.limiter.take(ownerId)) throw new BrainError("capacity");
+      created = await this.options.db.insertInto("brain_captures")
+        .values({ owner_id: ownerId, client_capture_id: input.clientCaptureId, channel: input.channel, text: input.text, target_path: targetPath, local_date: localDate })
+        .onConflict((oc) => oc.columns(["owner_id", "client_capture_id"]).doNothing())
+        .returningAll().executeTakeFirst()
+        // A concurrent request with the same id won the insert: both were admitted, there is one row.
+        ?? await existing();
     }
+    if (!created) throw new BrainError("conflict");
+    const row = created;
     // A replay of a capture that never finished appending finishes it; the markers keep it single.
     if (row.status === "pending" && todo) {
       try {
@@ -110,7 +138,7 @@ export class BrainCaptureService implements BrainCapturePort {
         await addCaptureTask(this.options.db, { captureId: row.id, text: row.text, due, dailyPath: row.target_path });
       } catch (error: unknown) {
         // No Todo table yet: refuse the whole capture rather than log a task that does not exist.
-        if (inserted) await this.options.db.deleteFrom("brain_captures").where("id", "=", inserted.id).where("status", "=", "pending").execute();
+        if (!known) await this.options.db.deleteFrom("brain_captures").where("id", "=", row.id).where("status", "=", "pending").execute();
         throw error;
       }
     }
@@ -119,14 +147,14 @@ export class BrainCaptureService implements BrainCapturePort {
         // Re-read under the queue: an undo that ran first must not be followed by a re-append.
         const fresh = await this.options.db.selectFrom("brain_captures").select("status").where("id", "=", row.id).executeTakeFirst();
         if (fresh?.status !== "pending") return;
-        await this.mutateNote(row.target_path, (content) => appendCapture(content, row.id, localTime, todo ? `☐ ${row.text}` : row.text),
+        await this.mutateNote(row.target_path, (content) => appendCapture(content, row.id, localTime, todo ? `${TODO_BOX} ${row.text}` : row.text),
           row.target_path === dailyPath(localDateOf(row.local_date)) ? localDateOf(row.local_date) : null);
         await this.options.db.updateTable("brain_captures").set({ status: "saved" }).where("id", "=", row.id).where("status", "=", "pending").execute();
       });
     }
     const current = await this.options.db.selectFrom("brain_captures").selectAll().where("id", "=", row.id).executeTakeFirstOrThrow();
-    if (inserted) this.options.analytics?.("brain_capture_saved", { channel: input.channel, target: input.target.kind });
-    return toCapture(current, !inserted);
+    if (!known) this.options.analytics?.("brain_capture_saved", { channel: input.channel, target: input.target.kind });
+    return toCapture(current, known !== undefined);
   }
 
   async undo(ownerId: string, id: string): Promise<BrainCapture> {
@@ -145,7 +173,8 @@ export class BrainCaptureService implements BrainCapturePort {
     let modified = true;
     await this.mutateNote(row.target_path, (content) => {
       if (!content.includes(marker(row.id))) return content;
-      const result = removeCapture(content, row.id);
+      // Checked on the content this etag-checked write replaces: only Brain's exact block is removed.
+      const result = removeCapture(content, row.id, row.text);
       modified = result.removed;
       return result.content;
     }, null);
