@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { CanonicalChatIdSchema, CanonicalChatRecordSchema, CanonicalForkChatRequestSchema, CanonicalForkChatResponseSchema } from "@matrix-os/contracts";
 import type { RequestPrincipal } from "../request-principal.js";
-import { ChatForkTargetError, ChatForkTooLargeError, type ChatForkRepository } from "./fork-repository.js";
+import { ChatForkGoogleContextError, ChatForkTargetError, ChatForkTooLargeError, type ChatForkRepository } from "./fork-repository.js";
 import { ws5GateEnabled } from "./ws5-gates.js";
 import { Ws5UnavailableError, ws5RouteFailure, ws5SafeError } from "./ws5-route-errors.js";
 
@@ -17,6 +17,9 @@ export interface ChatBranchingRouteOptions {
 function branchingFailure(context: Context, error: unknown) {
   if (error instanceof ChatForkTooLargeError) {
     return context.json({ error: ws5SafeError("resource_unavailable", "This chat is too long to fork here. Fork from a later reply.") }, 413);
+  }
+  if (error instanceof ChatForkGoogleContextError) {
+    return context.json({ error: ws5SafeError("chat_conflict", "Chats with Google data can't be forked yet.") }, 409);
   }
   if (error instanceof ChatForkTargetError) {
     return context.json({ error: ws5SafeError("chat_conflict", "That reply can't be forked. Refresh and try again.") }, 409);
