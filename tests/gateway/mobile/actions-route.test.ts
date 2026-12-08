@@ -297,6 +297,21 @@ describe("mobile routes without an owner database (Greptile #4133)", () => {
 });
 
 describe("WS-17 Studio v2 gateway module (D18)", () => {
+  it("installs no push buttons and stops its sweepers when routes are already sealed (Greptile #4133)", async () => {
+    const pglite = await createTestPGlite();
+    const db = new Kysely<NotificationDatabase>({ dialect: pglite.dialect });
+    const app = new Hono();
+    vi.spyOn(app, "post").mockImplementation(() => { throw new Error("sealed"); });
+    const setDecorator = vi.fn();
+    const clearSweep = vi.spyOn(globalThis, "clearInterval");
+    const ctx = { app, env: {}, ownerKysely: db, ownerIds: ["owner_a"], handle: "alice", ports: { get: () => null }, pushAdapter: { setDecorator } };
+    await expect(startMobileStudio(ctx as never)).rejects.toThrow("sealed");
+    expect(setDecorator).not.toHaveBeenCalled();
+    expect(clearSweep).toHaveBeenCalledTimes(3);
+    clearSweep.mockRestore();
+    await db.destroy();
+  });
+
   it("is listed once and mounts its routes, then closes them and the push decorator", async () => {
     expect(STUDIO_V2_MODULES.filter((module) => module.id === "ws17-mobile")).toHaveLength(1);
     const pglite = await createTestPGlite();
