@@ -8,7 +8,7 @@ const refs = new Map(names.map(name => [name, process.env[name + '_REF'] || ''])
 const configured = Boolean(username || [...refs.values()].some(Boolean));
 
 if (configured) {
-  if (!/^@?[A-Za-z][A-Za-z0-9_]{3,30}bot$/i.test(username)) throw new Error('Invalid or missing TELEGRAM_BOT_USERNAME');
+  if (!/^@?[A-Za-z][A-Za-z0-9_]{1,28}bot$/i.test(username)) throw new Error('Invalid or missing TELEGRAM_BOT_USERNAME');
   for (const [name, ref] of refs) {
     if (!/^[A-Za-z0-9_-]{1,255}:(?:latest|[1-9][0-9]*)$/.test(ref)) {
       throw new Error('Expected a Secret Manager name and version for ' + name);

@@ -46,6 +46,15 @@ describe('Telegram Cloud Run deployment', () => {
       expect(run(mode, { ...configured, TELEGRAM_WEBHOOK_SECRET_REF: 'bad,EXTRA=ref:1' }).status).not.toBe(0);
     }
   });
+  it('accepts 5 to 32 characters in the bot username, excluding the optional @', () => {
+    for (const username of ['AbBot', '@AbBot', 'a'.repeat(29) + 'bot']) {
+      const result = run('env-bindings', { ...configured, TELEGRAM_BOT_USERNAME: username });
+      expect(result.status, result.stderr).toBe(0);
+    }
+    for (const username of ['Abot', 'a'.repeat(30) + 'bot']) {
+      expect(run('env-bindings', { ...configured, TELEGRAM_BOT_USERNAME: username }).status).not.toBe(0);
+    }
+  });
   it('verifies the API and rendered singleton worker mount and catches a missing or inline credential', () => {
     const worker = spawnSync(process.execPath, ['scripts/render-platform-worker-service.mjs', 'test-worker', '--role-worker'], {
       input: JSON.stringify(apiRevision), encoding: 'utf8',
