@@ -45,6 +45,17 @@ describe("theme import parsers", () => {
     expect(valid(theme)).toBe(true);
   });
 
+  // Fault detected (review of #4092): `&`, `*` and `!` inside quoted values were taken for YAML anchors, aliases and tags.
+  it("Base16 YAML keeps quoted names with &, * and #; anchors, aliases and tags outside quotes stay refused", () => {
+    const sample = fixture("sample-ocean.yaml");
+    expect(parseBase16(sample.replace(`scheme: "Sample Ocean"`, `scheme: "Ocean & Night"`), "x").name).toBe("Ocean & Night");
+    expect(parseBase16(sample.replace(`scheme: "Sample Ocean"`, `scheme: 'Stars * Bang!' # comment`), "x").name).toBe("Stars * Bang!");
+    expect(parseBase16(sample.replace(`scheme: "Sample Ocean"`, `scheme: "Ocean #1"`), "x").name).toBe("Ocean #1");
+    expect(() => parseBase16(sample.replace(`scheme: "Sample Ocean"`, "scheme: &name Ocean"), "x")).toThrow(expect.objectContaining({ reason: "unsafe" }));
+    expect(() => parseBase16(sample.replace(`base00: "2b303b"`, "base00: !!str 2b303b"), "x")).toThrow(expect.objectContaining({ reason: "unsafe" }));
+    expect(() => parseBase16(sample.replace(`base00: "2b303b"`, "base00: *colour"), "x")).toThrow(expect.objectContaining({ reason: "unsafe" }));
+  });
+
   it("rejects a 2MiB file", () => {
     expect(parseThemeFile("big.itermcolors", "x".repeat(2 * 1024 * 1024))).toEqual({ ok: false, fileName: "big.itermcolors", reason: "too_large" });
   });
