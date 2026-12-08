@@ -5,6 +5,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createTerminalAgentStatusIndex } from "../../packages/terminal-runtime/src/agent-status.js";
+import { TerminalRuntimeError } from "../../packages/terminal-runtime/src/errors.js";
 import { createEngineRoutingAdapter } from "../../packages/terminal-runtime/src/engine-routing-adapter.js";
 import { HerdrCoreRuntimeAdapter } from "../../packages/terminal-runtime/src/herdr-core-adapter.js";
 import { TerminalRuntime } from "../../packages/terminal-runtime/src/runtime.js";
@@ -58,6 +59,22 @@ describe.skipIf(skip)("herdr facts", () => {
     }, "status from herdr");
     expect(entry).toMatchObject({ ref: { workspaceId: workspace.id, tabId: tab.id }, status: "blocked", message: "Allow edit?", source: "osc" });
     expect(existsSync(join(homePath, "system", "terminal-status"))).toBe(false);
+  }, 30_000);
+
+  it("a failed herdr read keeps the last reported statuses instead of clearing them", async () => {
+    const { homePath, herdr, store, runtime } = await setup();
+    const workspace = await runtime.ensureWorkspace({});
+    await runtime.createTab(workspace.id, { name: "agent", cwd: "", command: ["sh", "-c", REPORT("blocked", "Allow edit?")] });
+    // Failure injection only: a read that times out (the core restarts itself, so a real outage is not deterministic).
+    let failing = false;
+    const source = { statuses: () => failing ? Promise.reject(new TerminalRuntimeError("unavailable")) : herdr.statuses() };
+    const index = createTerminalAgentStatusIndex({ homePath, store, herdr: source });
+    const reported = await until(async () => {
+      const entries = await index.list();
+      return entries.length > 0 && entries;
+    }, "status from herdr");
+    failing = true;
+    await expect(index.list()).resolves.toEqual(reported);
   }, 30_000);
 
   it("no sweep or scroll query for herdr workspaces over 10s", async () => {
