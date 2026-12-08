@@ -97,7 +97,7 @@ export function SessionView({ computerId, computerLabel, session, sessionId, sib
           <MBanner
             testID="session-reconnecting"
             tone="reconnecting"
-            message={connection.inputPaused ? "Reconnecting, input paused" : controlling ? "Reconnecting… keys you type are held and sent in order." : "Reconnecting…"}
+            message={connection.inputPaused ? "Reconnecting, input paused" : controlling ? "Reconnecting… keys you type now are not sent." : "Reconnecting…"}
           />
         </View>
       ) : null}
