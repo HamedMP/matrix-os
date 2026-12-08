@@ -6,3 +6,4 @@ export * from "./lifecycle-flag.js";
 export * from "./offers-client.js";
 export * from "./ProvisioningSteps.js";
 export * from "./ComputerReady.js";
+export * from "./ComputerFullDialog.js";

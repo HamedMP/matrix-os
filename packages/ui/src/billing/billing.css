@@ -71,3 +71,4 @@
 @keyframes mx-ready-pulse { 0% { text-shadow: 0 0 0 transparent; } 40% { text-shadow: 0 0 18px color-mix(in srgb, var(--primary, #187b55) 60%, transparent); } 100% { text-shadow: 0 0 0 transparent; } }
 @media (prefers-reduced-motion: reduce) { .mx-ready[data-settled="true"] .mx-ready__title { animation: none; } }
 @media (max-width: 640px) { .mx-ready__doors { grid-template-columns: 1fr; } }
+.mx-full { width: min(440px, calc(100vw - 32px)); } .mx-full__rows .mx-settings-row { padding-left: 0; padding-right: 0; }

@@ -6,12 +6,15 @@ import { createSignOutReadinessRoutes, homeMirrorReadinessSource } from "../acco
 import { AccountPoolRepository } from "../ai-accounts/repository.js";
 import { createAccountPoolRoutes, poolCandidatesFromAccounts } from "../ai-accounts/pool-routes.js";
 import { removeHarnessProfile } from "../ai-accounts/profile-dirs.js";
+import { createCapacityRoutes, type SessionCapacitySource } from "../system/capacity-routes.js";
 import { BudgetRepository, createBudgetRoutes } from "../ai-accounts/budgets.js";
 import { SwitchEventRepository, createAccountSwitcher, createSwitchRoutes, type AccountSwitchPort } from "../ai-accounts/switch-events.js";
 import type { StudioV2ModuleContext, StudioV2Port } from "../server/studio-v2-startup.js";
 
 /** WS-4 calls this at the next turn boundary after a limit (spec 2792 LC-19, decision D20). */
 export const ACCOUNT_SWITCH_PORT: StudioV2Port<AccountSwitchPort> = { id: "ws15.account-switch" };
+/** WS-4 provides session counts and idle sessions for the computer-full dialog (spec 2792 LC-24). */
+export const SESSION_CAPACITY_PORT: StudioV2Port<SessionCapacitySource> = { id: "ws4.session-capacity" };
 
 /**
  * The one composer for WS-15 gateway routes (spec 2792 "Integration
@@ -23,6 +26,8 @@ export function registerStudioLifecycleRoutes(app: Hono, options: UsageSummaryRo
   homeMirrorStatus?: () => { state: string };
   /** The owner's Postgres (account pool tables); absent means the pool answers 503. */
   ownerDb?: Kysely<any>;
+  /** WS-4's session source, read lazily per request. */
+  sessionCapacity?: () => SessionCapacitySource | null;
   /** Provider V3 accounts, for the pool's "Add an account" list. */
   providerAccounts?: () => Promise<ReadonlyArray<{ id: string; vendor: string; authMethod: string | null; accountLabel: string | null; state: string }>>;
 }): { close(): void; switcher: AccountSwitchPort } {
@@ -61,6 +66,11 @@ export function registerStudioLifecycleRoutes(app: Hono, options: UsageSummaryRo
     readMonthDaily: usageSummary.readMonthDaily,
     runtimeOwnerId: options.runtimeOwnerId,
     getOwnerId: options.getOwnerId,
+    ...(options.env ? { env: options.env } : {}),
+  }));
+  app.route("/", createCapacityRoutes({
+    runtimeOwnerId: options.runtimeOwnerId, getOwnerId: options.getOwnerId,
+    ...(options.sessionCapacity ? { sessions: options.sessionCapacity } : {}),
     ...(options.env ? { env: options.env } : {}),
   }));
   const switchEvents = options.ownerDb ? new SwitchEventRepository(options.ownerDb) : null;
@@ -104,6 +114,7 @@ export async function startLifecycleStudio(ctx: StudioV2ModuleContext): Promise<
     homeMirrorStatus: () => ctx.homeMirrorReadiness.getStatus(),
     ...(ctx.kysely ? { ownerDb: ctx.kysely } : {}),
     providerAccounts: async () => (await ctx.aiProviders.getSnapshot()).accounts,
+    sessionCapacity: () => ctx.ports.get(SESSION_CAPACITY_PORT),
     env: ctx.env as NodeJS.ProcessEnv,
   });
   ctx.ports.provide(ACCOUNT_SWITCH_PORT, registered.switcher);
