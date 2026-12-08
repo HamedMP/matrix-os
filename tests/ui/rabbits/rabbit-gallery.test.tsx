@@ -28,6 +28,8 @@ describe("RabbitGallery (R.1, R.13)", () => {
   it("shows The rabbit with the normal gallery when it is the only card", () => {
     renderGallery([slice([theRabbit])], { onNewRabbit: () => undefined });
     expect(screen.queryByRole("heading", { name: "Make your first rabbit" })).toBeNull();
+    // Copy-pass #1 (P1): the card says the role once; "Everywhere" is the computer chip below it.
+    expect(document.querySelector(".matrix-rabbit-card-role")?.textContent).toBe("Your assistant");
     expect(screen.getAllByRole("article")).toHaveLength(1);
     expect(screen.getByText("1 rabbit")).toBeTruthy();
   });
@@ -35,6 +37,8 @@ describe("RabbitGallery (R.1, R.13)", () => {
   it("shows the Hatch invitation when the gallery is empty", () => {
     renderGallery([slice([])], { onNewRabbit: () => undefined });
     expect(screen.getByRole("heading", { name: "Make your first rabbit" })).toBeTruthy();
+    // Live Figma R.13 copy (copy-pass #3: one short line).
+    expect(screen.getByText("Describe a role to hatch your first rabbit.")).toBeTruthy();
     expect(screen.queryByRole("article")).toBeNull();
   });
 

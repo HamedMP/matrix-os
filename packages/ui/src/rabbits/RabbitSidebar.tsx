@@ -33,7 +33,7 @@ function WarrensSection({ warrens, rabbits, onOpenWarren, onNewWarren }: {
   };
   return (
     <>
-      <h2 className="matrix-rabbits-sidebar-heading">Warrens</h2>
+      <h2 className="matrix-rabbits-sidebar-heading" title="A group of rabbits that share work.">Warrens</h2>
       <ul>
         {warrens.map((warren) => {
           const memberIds = new Set(warren.rabbitIds);
