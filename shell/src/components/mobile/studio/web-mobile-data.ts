@@ -2,6 +2,7 @@ import {
   Ws4ApprovalSchema,
   Ws4InboxItemSchema,
   Ws4InboxListSchema,
+  MAX_INBOX_ITEMS_PER_COMPUTER,
   computerIdOf,
   decisionResultFromWs4,
   inboxItemFromWs4,
@@ -108,8 +109,16 @@ export async function readComputerSummary(computer: StudioComputer, fetchImpl: t
   };
 }
 
+/** Follows the inbox cursor up to the shared cap (Native Mobile does the same); a cut list keeps its cursor. */
 export async function readInbox(computer: StudioComputer, fetchImpl: typeof fetch = fetch): Promise<InboxListResponse> {
-  const list = Ws4InboxListSchema.parse(await getJson(gatewayEndpoint(computer.baseUrl, "/api/agents/inbox", { limit: "100" }), fetchImpl));
+  const raw: unknown[] = [];
+  let cursor: string | null = null;
+  do {
+    const page = Ws4InboxListSchema.parse(await getJson(gatewayEndpoint(computer.baseUrl, "/api/agents/inbox", cursor ? { limit: "100", cursor } : { limit: "100" }), fetchImpl));
+    raw.push(...page.items);
+    cursor = page.nextCursor;
+  } while (cursor !== null && raw.length < MAX_INBOX_ITEMS_PER_COMPUTER);
+  const list = { items: raw.slice(0, MAX_INBOX_ITEMS_PER_COMPUTER), nextCursor: cursor };
   const wires = list.items.map((item) => Ws4InboxItemSchema.safeParse(item)).flatMap((parsed) => (parsed.success && parsed.data.state === "open" ? [parsed.data] : []));
   const approvals = await mapWithConcurrency(wires, 4, async (wire) => {
     const id = wire.target.kind === "approval" ? wire.target.approvalId : undefined;

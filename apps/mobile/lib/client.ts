@@ -55,7 +55,7 @@ import {
   type SpawnResult,
 } from "@matrix-os/contracts/mobile";
 import { fetchComputers } from "@/lib/requests/computers";
-import { buildGatewayRequestUrl, fetchAuthenticatedResponse } from "@/lib/requests/http";
+import { AuthenticatedRequestError, buildGatewayRequestUrl, fetchAuthenticatedResponse } from "@/lib/requests/http";
 import {
   MobileTerminalClient,
   type MobileTerminalConnectOptions,
@@ -182,6 +182,18 @@ async function readBody(response: Response): Promise<unknown> {
 const AGENTS_UNAVAILABLE = "Agents unavailable. Try again.";
 const INBOX_UNAVAILABLE = "Inbox unavailable. Try again.";
 const DECISION_UNAVAILABLE = "Couldn't send your answer. Try again.";
+
+/** The computer said a definite "no" to a session edit (stale revision, gone, invalid): retrying cannot help. */
+export class SessionRefusedError extends Error {
+  constructor() {
+    super("Session edit refused.");
+    this.name = "SessionRefusedError";
+  }
+}
+
+export function isPermanentRefusal(error: unknown): boolean {
+  return error instanceof AuthenticatedRequestError && error.status !== undefined && [400, 404, 409, 410, 422].includes(error.status);
+}
 
 /** A counting semaphore: at most `limit` tasks run at once. */
 function createLimiter(limit: number) {
@@ -380,7 +392,12 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
           const entry = await knownEntry(computerId);
           const [workspaceId, tabId] = session.id.split(":");
           if (!entry || !workspaceId || !tabId || session.revision === undefined) throw new Error(COMPUTER_UNAVAILABLE);
-          await deps.renameTerminal(entry.computer.baseUrl, entry.token, { workspaceId, tabId, revision: session.revision }, name);
+          try {
+            await deps.renameTerminal(entry.computer.baseUrl, entry.token, { workspaceId, tabId, revision: session.revision }, name);
+          } catch (error: unknown) {
+            if (isPermanentRefusal(error)) throw new SessionRefusedError();
+            throw error;
+          }
         },
       },
       terminals: {
