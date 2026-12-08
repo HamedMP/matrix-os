@@ -1,0 +1,60 @@
+// @vitest-environment jsdom
+import React from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import "@testing-library/jest-dom/vitest";
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { AgentSheet } from "../../../packages/ui/src/matrix-agent/AgentSheet";
+import { MobileRabbitFab, HOLD_TO_TALK_MS } from "../../../packages/ui/src/matrix-agent/MobileRabbitFab";
+import { createMatrixAgentStore, MatrixAgentStoreProvider } from "../../../packages/ui/src/matrix-agent/matrix-agent-store";
+
+afterEach(() => { cleanup(); vi.useRealTimers(); });
+const NOW = Date.parse("2026-12-08T08:00:00Z");
+
+function mount(store = createMatrixAgentStore({ now: () => NOW }), hold = { start: vi.fn(), end: vi.fn() }) {
+  const port = { submit: vi.fn(async () => true), openChatTab: vi.fn(() => true) };
+  render(<MatrixAgentStoreProvider store={store}>
+    <MobileRabbitFab zIndex={665} onHoldStart={hold.start} onHoldEnd={hold.end} />
+    <AgentSheet port={port} zIndex={665} />
+  </MatrixAgentStoreProvider>);
+  return { store, port, hold };
+}
+
+describe("Web Mobile rabbit and agent sheet", () => {
+  it("taps the rabbit open into a half-height sheet that closes on Escape", () => {
+    const { store } = mount();
+    fireEvent.pointerDown(screen.getByTestId("mobile-rabbit"));
+    fireEvent.pointerUp(screen.getByTestId("mobile-rabbit"));
+    expect(store.getSnapshot().open).toBe(true);
+    expect(screen.getByTestId("agent-sheet")).toBeInTheDocument();
+    expect(screen.queryByTestId("mobile-rabbit")).toBeNull();
+    fireEvent.keyDown(screen.getByTestId("agent-sheet"), { key: "Escape" });
+    expect(store.getSnapshot().open).toBe(false);
+  });
+
+  it("press and hold talks instead of opening the sheet", () => {
+    vi.useFakeTimers();
+    const { store, hold } = mount();
+    fireEvent.pointerDown(screen.getByTestId("mobile-rabbit"));
+    act(() => { vi.advanceTimersByTime(HOLD_TO_TALK_MS + 10); });
+    expect(hold.start).toHaveBeenCalledTimes(1);
+    fireEvent.pointerUp(screen.getByTestId("mobile-rabbit"));
+    expect(hold.end).toHaveBeenCalledTimes(1);
+    expect(store.getSnapshot().open).toBe(false);
+  });
+
+  it("badges the needs-you count like the desktop rabbit", () => {
+    const { store } = mount();
+    act(() => store.setInbox({ items: [{ key: "n", group: "needs", pill: "Approval", avatar: "claude", title: "fix-ci", subline: [], at: new Date(NOW).toISOString() }], counts: { all: 1, needs: 1, running: 0, done: 0 }, truncated: false }));
+    expect(screen.getByTestId("rabbit-badge")).toHaveTextContent("1");
+  });
+
+  it("keeps the sheet clear of the home indicator and notch (safe-area insets) at half height", async () => {
+    const css = await readFile(resolve(process.cwd(), "packages/ui/src/matrix-agent/matrix-agent.css"), "utf8");
+    const sheet = css.slice(css.indexOf(".matrix-agent-sheet {"), css.indexOf("}", css.indexOf(".matrix-agent-sheet {")));
+    expect(sheet).toContain("height: 50dvh");
+    expect(sheet).toContain("env(safe-area-inset-bottom");
+    expect(css).toMatch(/\.matrix-agent-fab \{[^}]*safe-area-inset-bottom/);
+  });
+});

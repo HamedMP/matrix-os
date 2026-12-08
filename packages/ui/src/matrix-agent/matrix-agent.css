@@ -404,3 +404,36 @@
 @media (prefers-reduced-motion: reduce) {
   .matrix-voice-wave > span { transition: none; }
 }
+
+/* Web Mobile (A4): rabbit button and agent sheet. */
+.matrix-agent-fab {
+  right: 16px;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 88px);
+  width: 52px;
+  height: 52px;
+  touch-action: none;
+  -webkit-touch-callout: none;
+}
+.matrix-agent-sheet-backdrop { position: fixed; inset: 0; background: rgba(13, 12, 12, 0.24); }
+.matrix-agent-sheet {
+  position: fixed;
+  inset: auto 0 0 0;
+  display: flex;
+  width: 100%;
+  max-width: none;
+  height: 50vh;
+  height: 50dvh;
+  min-height: 320px;
+  margin: 0;
+  flex-direction: column;
+  overflow: hidden;
+  border: 0;
+  border-radius: 18px 18px 0 0;
+  background: var(--bg-surface, #fff);
+  padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  color: var(--text-primary, #1f2d1d);
+  box-shadow: 0 -12px 40px rgba(13, 12, 12, 0.18);
+  outline: none;
+  font-size: 14px;
+}
+.matrix-agent-sheet-grip { align-self: center; width: 36px; height: 4px; margin-top: 8px; border-radius: 999px; background: var(--border-subtle, #dcd9cc); }
