@@ -35,8 +35,8 @@ describe("Electron voice transport", () => {
     const get = vi.fn(async () => { throw new Error("aborted"); });
     const transport = createDesktopVoiceTransport({ api: { post, get } as never, platformHost: "https://app.example", runtimeSlot: "primary" });
     const signal = new AbortController().signal;
-    await transport.createSession({ mode: "talk", turnMode: "hands_free", surface: "electron_desktop" }, signal).catch(() => undefined);
-    await transport.capabilities(signal).catch(() => undefined);
+    await expect(transport.createSession({ mode: "talk", turnMode: "hands_free", surface: "electron_desktop" }, signal)).rejects.toThrow();
+    await expect(transport.capabilities(signal)).rejects.toThrow();
     expect(post).toHaveBeenCalledWith("/api/voice/sessions", expect.anything(), expect.objectContaining({ signal }));
     expect(get).toHaveBeenCalledWith("/api/voice/capabilities", expect.objectContaining({ signal }));
   });

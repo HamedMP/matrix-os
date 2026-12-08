@@ -8,7 +8,12 @@ const platform = /Mac/i.test(navigator.platform) ? "mac" : "other";
 /** Settings · Voice on Electron Desktop. */
 export default function DesktopVoiceSettings() {
   const api = useConnection((state) => state.api);
-  const client = useMemo<VoicePreferencesClient | null>(() => (api ? createDesktopVoicePreferencesClient(api) : null), [api]);
+  const authGeneration = useConnection((state) => state.authGeneration);
+  const runtimeSlot = useConnection((state) => state.runtimeSlot);
+  const client = useMemo<VoicePreferencesClient | null>(
+    () => (api ? createDesktopVoicePreferencesClient(api, { authGeneration, runtimeSlot }) : null),
+    [api, authGeneration, runtimeSlot],
+  );
   if (!client) return <p role="status">Connect to your computer to change voice settings.</p>;
   return <VoiceSettingsSection client={client} platform={platform} surface="electron" />;
 }
