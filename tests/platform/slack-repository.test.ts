@@ -2,6 +2,7 @@ import { Kysely, sql } from "kysely";
 import { KyselyPGlite } from "kysely-pglite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { bootstrapSlackDatabase, type SlackDatabase } from "../../packages/platform/src/slack/database.js";
+import { migrateMessagingV2 } from "../../packages/platform/src/database/migrations/messaging-v2.js";
 import { SlackRepository } from "../../packages/platform/src/slack/repository.js";
 import { createRealCollaborationTestDatabase } from "../gateway/collaboration-test-support.js";
 
@@ -18,6 +19,7 @@ beforeEach(async () => {
     const instance = await KyselyPGlite.create(); db = new Kysely({ dialect: instance.dialect });
     destroyFixture = () => db.destroy();
   }
+  await migrateMessagingV2(db as never);
   await bootstrapSlackDatabase(db); clock = new Date("2026-09-30T10:00:00Z"); repository = new SlackRepository(db, { now: () => clock });
   await repository.saveInstallation(installation);
 });
@@ -81,7 +83,7 @@ describe("durable Slack authorization metadata", () => {
     await expect(repository.saveInstallation({ ...installation, organizationId: "org_other" })).rejects.toMatchObject({ code: "conflict" });
     await repository.createChallenge({ hash: "a".repeat(64), appId: "A123", teamId: "T123", slackUserId: "U123" });
     await repository.completeLink({ hash: "a".repeat(64), actorId: "user_employee", organizationId: "org_company" });
-    await repository.saveChannelBinding({ ...installation, channelId: "C123", scopeId: "11111111-1111-4111-8111-111111111111", approvedOutput: true, configuredBy: "user_admin" });
+    await repository.saveChannelBinding({ ...installation, channelId: "C123", scopeId: "11111111-1111-4111-8111-111111111111", approvedOutput: true, configuredBy: "user_admin" }, { baseRevision: 0 });
     await repository.revokeInstallation("A123", "T123");
     expect((await repository.getInstallation("A123", "T123"))?.encryptedBotToken).toBe("");
     expect(await repository.getLink("A123", "T123", "U123")).toBeNull();

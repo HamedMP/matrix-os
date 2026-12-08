@@ -4,6 +4,7 @@ import { KyselyPGlite } from "kysely-pglite";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bootstrapSlackDatabase, type SlackDatabase } from "../../packages/platform/src/slack/database.js";
+import { migrateMessagingV2 } from "../../packages/platform/src/database/migrations/messaging-v2.js";
 import { SlackRepository, SlackRepositoryError } from "../../packages/platform/src/slack/repository.js";
 import { createSlackAppRoutes, type SlackAppRouteOptions } from "../../packages/platform/src/slack/routes.js";
 import { createRealCollaborationTestDatabase } from "../gateway/collaboration-test-support.js";
@@ -47,6 +48,7 @@ beforeEach(async () => {
     const instance = await KyselyPGlite.create();
     db = new Kysely<SlackDatabase>({ dialect: instance.dialect }); destroyFixture = () => db.destroy();
   }
+  await migrateMessagingV2(db as never);
   await bootstrapSlackDatabase(db);
   repo = new SlackRepository(db, { now: () => clock });
   actor = "user_employee"; member = true; admin = true;
@@ -110,7 +112,7 @@ describe("Slack app ingress", () => {
   it("checks fresh administrator and scope management authority before public mutations",async()=>{
     admin=false;expect((await mutation("/api/slack/install","POST",{organizationId:org})).status).toBe(403);
     expect((await mutation("/api/slack/workspaces/T123","DELETE")).status).toBe(403);
-    const configure=()=>mutation("/api/slack/workspaces/T123/channels/C123","PUT",{scopeId:"11111111-1111-4111-8111-111111111111",approvedOutput:true});
+    const configure=()=>mutation("/api/slack/workspaces/T123/channels/C123","PUT",{scopeId:"11111111-1111-4111-8111-111111111111",approvedOutput:true,baseRevision:0});
     expect((await configure()).status).toBe(403);admin=true;authorizeChannelBinding.mockResolvedValueOnce(false);expect((await configure()).status).toBe(403);
     expect((await mutation("/api/slack/workspaces/T999","DELETE")).status).toBe(403);
     await repo.revokeInstallation("A123","T123");expect((await configure()).status).toBe(403);
@@ -214,7 +216,7 @@ describe("Slack app ingress", () => {
   it("queues linked scoped events durably before ack; retries dedup and reject digest changes", async () => {
     await repo.createChallenge({ hash: "a".repeat(64), appId: "A123", teamId: "T123", slackUserId: "U123" });
     await repo.completeLink({ hash: "a".repeat(64), actorId: "user_employee", organizationId: org });
-    await repo.saveChannelBinding({ appId: "A123", teamId: "T123", organizationId: org, channelId: "C123", scopeId: "11111111-1111-4111-8111-111111111111", approvedOutput: true, configuredBy: "user_admin" });
+    await repo.saveChannelBinding({ appId: "A123", teamId: "T123", organizationId: org, channelId: "C123", scopeId: "11111111-1111-4111-8111-111111111111", approvedOutput: true, configuredBy: "user_admin" }, { baseRevision: 0 });
     const request = signed(envelope(mention));
     expect((await app.request("/webhooks/slack/events", request)).status).toBe(200);
     expect(dispatch).toHaveBeenCalledOnce();
@@ -229,7 +231,7 @@ describe("Slack app ingress", () => {
   it("pins destination before a lost acknowledgement and never reroutes a retry after channel rebinding", async () => {
     await linkEmployee();
     const binding = { appId:"A123",teamId:"T123",organizationId:org,channelId:"C123",scopeId:"11111111-1111-4111-8111-111111111111",approvedOutput:true,configuredBy:"user_admin" };
-    await repo.saveChannelBinding(binding);
+    await repo.saveChannelBinding(binding, { baseRevision: 0 });
     dispatch.mockImplementationOnce(async () => {
       const receipt = await db.selectFrom("slack_event_receipts").selectAll().executeTakeFirstOrThrow();
       expect(receipt.destination_owner_id).toBe("user_admin");
@@ -238,7 +240,7 @@ describe("Slack app ingress", () => {
       throw new Error("durable home commit; acknowledgement lost");
     });
     expect((await app.request("/webhooks/slack/events",signed(envelope(mention)))).status).toBe(503);
-    await repo.saveChannelBinding({...binding,scopeId:"22222222-2222-4222-8222-222222222222"});
+    await repo.saveChannelBinding({...binding,scopeId:"22222222-2222-4222-8222-222222222222"}, { baseRevision: 1 });
     expect((await app.request("/webhooks/slack/events",signed(envelope(mention)))).status).toBe(200);
     expect(dispatch).toHaveBeenCalledTimes(1);
     const receipt = await db.selectFrom("slack_event_receipts").selectAll().executeTakeFirstOrThrow();
@@ -419,18 +421,31 @@ describe("Slack account-only setup", () => {
 
 
 describe("Slack scoped context and publication consent", () => {
+  it("rejects binding writes without a base revision and advances it on success", async () => {
+    const path = "/api/slack/workspaces/T123/channels/C123";
+    const binding = { scopeId: "11111111-1111-4111-8111-111111111111", approvedOutput: true };
+    expect((await mutation(path, "PUT", binding)).status).toBe(422);
+    expect(await repo.getChannelBinding("A123", "T123", "C123")).toBeNull();
+    const saved = await mutation(path, "PUT", { ...binding, baseRevision: 0 });
+    expect(saved.status).toBe(200);
+    expect(await saved.json()).toMatchObject({ revision: 1 });
+    const stale = await mutation(path, "PUT", { ...binding, baseRevision: 0 });
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({ current: { revision: 1 } });
+  });
+
   it("requires explicit channel output consent and denies externally shared channels", async () => {
     const request = (body: object) => app.request("/api/slack/workspaces/T123/channels/C123", { method: "PUT", headers: { "content-type": "application/json", origin: config.publicBaseUrl }, body: JSON.stringify(body) });
     const scopeId = "11111111-1111-4111-8111-111111111111";
     expect((await request({ scopeId })).status).toBe(422);
     api.conversationInfo.mockResolvedValueOnce({ isExternalShared: true, canAccess: true });
-    expect((await request({ scopeId, approvedOutput: true })).status).toBe(403);
-    expect((await request({ scopeId, approvedOutput: true })).status).toBe(200);
+    expect((await request({ scopeId, approvedOutput: true, baseRevision: 0 })).status).toBe(403);
+    expect((await request({ scopeId, approvedOutput: true, baseRevision: 0 })).status).toBe(200);
     expect((await repo.getChannelBinding("A123", "T123", "C123"))?.approvedOutput).toBe(true);
   });
   it("rechecks org administration after final home management authorization", async () => {
     authorizeChannelBinding.mockResolvedValueOnce(true).mockImplementationOnce(async () => { admin = false; return true; });
-    const response = await app.request("/api/slack/workspaces/T123/channels/C123", { method: "PUT", headers: { "content-type": "application/json", origin: config.publicBaseUrl }, body: JSON.stringify({ scopeId: "11111111-1111-4111-8111-111111111111", approvedOutput: true }) });
+    const response = await app.request("/api/slack/workspaces/T123/channels/C123", { method: "PUT", headers: { "content-type": "application/json", origin: config.publicBaseUrl }, body: JSON.stringify({ scopeId: "11111111-1111-4111-8111-111111111111", approvedOutput: true, baseRevision: 0 }) });
     expect(response.status).toBe(403);
     expect(await repo.getChannelBinding("A123", "T123", "C123")).toBeNull();
   });
@@ -441,7 +456,7 @@ describe("Slack scoped context and publication consent", () => {
       if (reason === "installation") await repo.saveInstallation({ appId: "A123", teamId: "T123", organizationId: org, installedBy: "user_admin", botUserId: "UBOT", encryptedBotToken: "replacement" });
       return { isExternalShared: false, canAccess: true };
     });
-    const response = await app.request("/api/slack/workspaces/T123/channels/C123", { method: "PUT", headers: { "content-type": "application/json", origin: config.publicBaseUrl }, body: JSON.stringify({ scopeId: "11111111-1111-4111-8111-111111111111", approvedOutput: true }) });
+    const response = await app.request("/api/slack/workspaces/T123/channels/C123", { method: "PUT", headers: { "content-type": "application/json", origin: config.publicBaseUrl }, body: JSON.stringify({ scopeId: "11111111-1111-4111-8111-111111111111", approvedOutput: true, baseRevision: 0 }) });
     expect(response.status).toBe(403);
     expect(await repo.getChannelBinding("A123", "T123", "C123")).toBeNull();
   });
@@ -468,7 +483,7 @@ describe("Slack progress reaction", () => {
   async function admitThread() {
     await repo.createChallenge({ hash: "9".repeat(64), appId: "A123", teamId: "T123", slackUserId: "U123" });
     await repo.completeLink({ hash: "9".repeat(64), actorId: "user_employee", organizationId: org });
-    await repo.saveChannelBinding({ appId: "A123", teamId: "T123", organizationId: org, channelId: "C123", scopeId: "11111111-1111-4111-8111-111111111111", approvedOutput: true, configuredBy: "user_admin" });
+    await repo.saveChannelBinding({ appId: "A123", teamId: "T123", organizationId: org, channelId: "C123", scopeId: "11111111-1111-4111-8111-111111111111", approvedOutput: true, configuredBy: "user_admin" }, { baseRevision: 0 });
     await app.request("/webhooks/slack/events", signed(envelope({ ...mention, thread_ts: "122.000" })));
     actor = "user_admin";
   }
@@ -512,13 +527,13 @@ describe("Slack authority RPC revocation fence", () => {
     await repo.createChallenge({ hash: "8".repeat(64), appId: "A123", teamId: "T123", slackUserId: "U123" });
     await repo.completeLink({ hash: "8".repeat(64), actorId: "user_employee", organizationId: org });
     const binding = { appId: "A123", teamId: "T123", organizationId: org, channelId: "C123", scopeId: "11111111-1111-4111-8111-111111111111", approvedOutput: true, configuredBy: "user_admin" };
-    await repo.saveChannelBinding(binding);
+    await repo.saveChannelBinding(binding, { baseRevision: 0 });
     await app.request("/webhooks/slack/events", signed(envelope(mention)));
     actor = "user_admin";
     authorizeReply.mockResolvedValueOnce(true).mockImplementationOnce(async () => {
       if (change === "link") await repo.removeLink("A123", "T123", "user_employee");
       if (change === "installation") await repo.revokeInstallation("A123", "T123");
-      if (change === "binding") await repo.saveChannelBinding({ ...binding, scopeId: "22222222-2222-4222-8222-222222222222" });
+      if (change === "binding") await repo.saveChannelBinding({ ...binding, scopeId: "22222222-2222-4222-8222-222222222222" }, { baseRevision: 1 });
       return true;
     });
     const response = await app.request(`/internal/slack/${operation}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ teamId: "T123", eventId: "Ev123", ...(operation === "replies" ? { text: "company answer" } : {}) }) });
