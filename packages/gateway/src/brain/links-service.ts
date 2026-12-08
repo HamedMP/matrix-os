@@ -2,7 +2,7 @@ import { sql, type Kysely } from "kysely";
 import type { BrainBacklink, BrainBacklinks, BrainLinkMentionsResult, BrainMoveNoteResult } from "@matrix-os/contracts/brain";
 import type { BrainDatabase } from "./database.js";
 import { BrainError } from "./errors.js";
-import { findUnlinkedMentions, linkMentions, linkTargetsFor, noteNameFromPath, normalizeTarget, rewriteLinks } from "./indexer/markdown.js";
+import { findUnlinkedMentions, linkMentions, linkTargetsFor, noteNameFromPath, normalizeTarget, parseNote, qualifiedLinkTarget, rewriteLinks } from "./indexer/markdown.js";
 import type { VaultIndex } from "./indexer/vault-index.js";
 import { snippetAround, toSnippet } from "./search/snippet.js";
 import { BrainNoteConflict, type VaultService } from "./vault-service.js";
@@ -22,11 +22,27 @@ export class BrainLinksService {
 
   private async targets(path: string): Promise<{ title: string; targets: string[] }> {
     const note = await this.options.vault.read(path);
-    const sourceId = await this.options.index.sourceId();
-    const row = await this.options.db.selectFrom("brain_items").select("title")
-      .where("source_id", "=", sourceId).where("external_id", "=", path).where("deleted_at", "is", null).executeTakeFirst();
-    const title = row?.title ?? noteNameFromPath(note.path);
+    const title = parseNote(note.path, note.content).title;
     return { title, targets: linkTargetsFor(path, title) };
+  }
+
+  private async ambiguousBareTargets(path: string, targets: string[]): Promise<Set<string>> {
+    const bare = targets.filter((target) => !target.includes("/"));
+    if (!bare.length) return new Set();
+    const sourceId = await this.options.index.sourceId();
+    const rows = await this.options.db.selectFrom("brain_items").select(["external_id", "title"])
+      .where("source_id", "=", sourceId).where("deleted_at", "is", null).where("external_id", "!=", path)
+      .where((eb) => eb.or([
+        eb(sql`lower(trim(title))`, "in", bare),
+        eb(sql`lower(regexp_replace(external_id, '^.*/|\\.md$', '', 'gi'))`, "in", bare),
+      ])).limit(50_000).execute();
+    const ambiguous = new Set<string>();
+    for (const row of rows) {
+      for (const target of linkTargetsFor(row.external_id, row.title)) {
+        if (bare.includes(target)) ambiguous.add(target);
+      }
+    }
+    return ambiguous;
   }
 
   /** Linked mentions from the index, unlinked mentions confirmed against each note's text. */
@@ -74,10 +90,12 @@ export class BrainLinksService {
     const source = await this.options.vault.read(sourcePath);
     if (source.etag !== baseEtag) throw new BrainNoteConflict(source);
     const name = noteNameFromPath(targetPath);
+    const ambiguous = await this.ambiguousBareTargets(targetPath, [name.toLowerCase()]);
+    const target = ambiguous.size ? qualifiedLinkTarget(targetPath) : name;
     let content = source.content;
     let linked = 0;
     for (const term of [...new Set([title, name])]) {
-      const result = linkMentions(content, term, name);
+      const result = linkMentions(content, term, target, name);
       content = result.content;
       linked += result.linked;
     }
@@ -87,8 +105,7 @@ export class BrainLinksService {
   }
 
   /** Every note linking to `path` (the note itself included, for self-links), not the display-capped list. */
-  private async linkingPaths(path: string): Promise<{ paths: string[]; truncated: boolean }> {
-    const { targets } = await this.targets(path);
+  private async linkingPaths(targets: string[]): Promise<{ paths: string[]; truncated: boolean }> {
     const sourceId = await this.options.index.sourceId();
     const paths: string[] = [];
     for (let offset = 0; offset < MAX_MOVE_REWRITES; offset += 1_000) {
@@ -109,29 +126,48 @@ export class BrainLinksService {
    */
   async move(from: string, to: string, baseEtag: string): Promise<BrainMoveNoteResult> {
     if (from === to) throw new BrainError("invalid");
-    const { paths: linking, truncated } = await this.linkingPaths(from);
+    const { title, targets } = await this.targets(from);
+    const destinationName = noteNameFromPath(to).toLowerCase();
+    const [{ paths: linking, truncated }, ambiguous] = await Promise.all([
+      this.linkingPaths(targets),
+      this.ambiguousBareTargets(from, [...targets, destinationName]),
+    ]);
     let skippedOverflow = false;
     await this.options.vault.move(from, to, baseEtag);
     let rewrittenNotes = 0;
     let rewrittenLinks = 0;
     const skippedNotes: string[] = [];
+    const ambiguousLinks: NonNullable<BrainMoveNoteResult["ambiguousLinks"]> = [];
+    const skip = (path: string) => {
+      if (skippedNotes.includes(path)) return;
+      if (skippedNotes.length < 200) skippedNotes.push(path);
+      else skippedOverflow = true;
+    };
     // `linking` holds the notes whose links resolve to the moved note (its path, file name or title);
     // rewriteLinks reads targets the same way and changes only the links that follow the move.
     for (const linkingPath of linking) {
       const notePath = linkingPath === from ? to : linkingPath;
       try {
         const note = await this.options.vault.read(notePath);
-        const result = rewriteLinks(note.content, from, to);
+        const result = rewriteLinks(note.content, from, to, { title, ambiguous, qualifyDestination: ambiguous.has(destinationName) });
+        for (const target of result.ambiguousTargets ?? []) {
+          skip(notePath);
+          if (ambiguousLinks.length < 200) ambiguousLinks.push({ path: notePath, target });
+          else skippedOverflow = true;
+        }
         if (result.rewritten === 0) continue;
         await this.options.vault.write({ path: notePath, content: result.content, baseEtag: note.etag });
         rewrittenNotes++;
         rewrittenLinks += result.rewritten;
       } catch (error: unknown) {
         if (!(error instanceof BrainError)) throw error;
-        if (skippedNotes.length < 200) skippedNotes.push(notePath);
-        else skippedOverflow = true;
+        skip(notePath);
       }
     }
-    return { from, to, rewrittenNotes, rewrittenLinks, skippedNotes, ...(truncated || skippedOverflow ? { rewriteTruncated: true } : {}) };
+    return {
+      from, to, rewrittenNotes, rewrittenLinks, skippedNotes,
+      ...(ambiguousLinks.length ? { ambiguousLinks } : {}),
+      ...(truncated || skippedOverflow ? { rewriteTruncated: true } : {}),
+    };
   }
 }
