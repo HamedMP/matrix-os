@@ -282,8 +282,6 @@ import { createHerdrSessionsFromEnv } from "./herdr/register.js";
 import { createTerminalWorkspaceProjectAdmission } from "./shell/workspace-routes.js";
 import type { GatewayConfig, ServerMessage } from "./server/types.js";
 import { registerVoiceWebSocketRoutes } from "./server/voice-ws-routes.js";
-import { createVoiceRuntime } from "./voice/live/runtime.js";
-import { createVoicePreferencesStore } from "./voice/preferences-store.js";
 import {
   createShellRoutes,
   ShellPreferencesStore,
@@ -292,6 +290,7 @@ import {
 import { startTerminalPasteAssetCleanup } from "./shell/paste-asset-cleanup-runtime.js";
 import { initializeGatewayChannels } from "./startup/channels.js";
 import { createGatewayOfficeDocuments } from "./office/gateway-wiring.js";
+import { startStudioV2 } from "./server/studio-v2-startup.js";
 
 export {
   buildAllowedOrigins,
@@ -317,8 +316,6 @@ export async function createGateway(config: GatewayConfig) {
     env: process.env,
     getPrincipal: (c) => requireRequestPrincipal(c),
   });
-  // WS-14 live voice: owner-only; a configured owner id must match, local dev has one principal.
-  const voiceRuntime = createVoiceRuntime({ env: process.env, getPrincipal: (c) => requireRequestPrincipal(c), isOwner: (p) => !process.env.MATRIX_USER_ID || p.userId === process.env.MATRIX_USER_ID, preferences: createVoicePreferencesStore({ homePath }) });
   const runningVersion = getVersion(
     config.runningVersion ? { version: config.runningVersion } : undefined,
   );
@@ -1211,7 +1208,6 @@ export async function createGateway(config: GatewayConfig) {
   app.route("/api/desktop-pairing", await createRuntimeDesktopPairingRoutes({ ownerDatabase: kyselyInstance }));
   app.route("/api/system/private-network", privateNetwork.routes);
   app.route("/api/speech", speechRuntime.routes);
-  app.route("/api/voice", voiceRuntime.routes);
   const isManagedFeatureRestartIdle = () => dispatcher.activeCount === 0 && dispatcher.queueLength === 0
     && (canonicalChatOrchestrator?.activeCount ?? 0) === 0
     && (canonicalChatOrchestrator?.pendingCount ?? 0) === 0;
@@ -1302,7 +1298,7 @@ export async function createGateway(config: GatewayConfig) {
 
   registerVoiceWebSocketRoutes({
     app, upgradeWebSocket, homePath, geminiLiveConnection, readinessService,
-    captureGatewayProductEvent, nativeProviderProfileGuard, voiceRuntime,
+    captureGatewayProductEvent, nativeProviderProfileGuard,
   });
 
   registerGatewayProjectFileRoutes(app, {
@@ -1790,6 +1786,9 @@ export async function createGateway(config: GatewayConfig) {
       onChanged: (ownerId, state) => broadcastToOwner(ownerId, { type: "os-view:changed", revision: state.revision, updatedAt: state.updatedAt }),
     } : null,
   });
+  // Studio v2 workstreams mount here, one line each in server/studio-v2-startup.ts (spec 2780).
+  const studioV2 = await startStudioV2({ app, upgradeWebSocket, env: process.env, homePath, kysely: kyselyInstance, chatKysely: chatRepository?.kysely ?? null, ownerKysely: ownerDatabaseServices?.kyselyInstance ?? null, ownerId: terminalRuntimeOwnerId, ownerIds: terminalRuntimeOwnerIds, handle: internalHandle, requirePrincipal: requireRequestPrincipal, optionalPrincipal: getOptionalRequestPrincipal, broadcastToOwner, watcher, osViewState: osViewStateRepository, botServices, pushAdapter, fundedCredentialProvider, terminalAgents, officeDocuments, homeMirrorReadiness, usageHistory },
+    (message, moduleId, error) => logBestEffortFailure(`${message}: ${moduleId}`, error));
   app.route("/api/hermes", createHermesRoutes({ client: hermesClient }));
 
   registerGatewayMessagingRoutes(app, messagingRepository);
@@ -1848,8 +1847,7 @@ export async function createGateway(config: GatewayConfig) {
     async close() {
       nativeClaudeRecovery = undefined;
       nativeClaudeChatRuntime?.beginShutdown();
-      // Voice first: every live session gets ended{server_shutdown} while its dependencies still exist.
-      voiceRuntime.shutdown();
+      await studioV2.close();
       await managedFeatureRestart.close();
       await githubDeveloperSetup.close();
       privateNetwork.close();

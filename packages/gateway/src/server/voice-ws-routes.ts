@@ -6,8 +6,6 @@ import { createReadinessService } from "../onboarding/readiness-service.js";
 import type { GeminiLiveConnection } from "../onboarding/gemini-live.js";
 import { createVocalHandler } from "../vocal/ws-handler.js";
 import type { NativeProviderProfileGuard } from "../ai-providers/native-provider-profile-guard.js";
-import { registerVoiceSessionWebSocket } from "../voice/live/ws.js";
-import type { VoiceRuntime } from "../voice/live/runtime.js";
 
 export interface VoiceWebSocketRouteOptions {
   app: Hono;
@@ -17,14 +15,11 @@ export interface VoiceWebSocketRouteOptions {
   readinessService: ReturnType<typeof createReadinessService>;
   nativeProviderProfileGuard: NativeProviderProfileGuard;
   captureGatewayProductEvent(event: string, properties?: Record<string, string | number | boolean | undefined>): void;
-  /** WS-14 live voice (`/ws/voice/session`). */
-  voiceRuntime?: VoiceRuntime;
 }
 
 export function registerVoiceWebSocketRoutes(options: VoiceWebSocketRouteOptions): void {
   const { app, upgradeWebSocket, homePath, geminiLiveConnection, readinessService,
     captureGatewayProductEvent } = options;
-  if (options.voiceRuntime) registerVoiceSessionWebSocket({ app, upgradeWebSocket, runtime: options.voiceRuntime });
   // --- Onboarding WebSocket ---
   const onboardingHandler = createOnboardingHandler({
     homePath,
