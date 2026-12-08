@@ -34,7 +34,7 @@ export class VoiceTransportError extends Error {
 }
 
 export interface TalkAudio {
-  startMic(options: { onChunk(pcm: Uint8Array): void; onLevel(level: number): void; onEnded(): void }): Promise<MicCapture>;
+  startMic(options: { onChunk(pcm: Uint8Array): void; onLevel(level: number): void; onEnded(): void; deviceId?: string }): Promise<MicCapture>;
   createPlayback(onLevel: (level: number) => void): ReplyPlayback;
 }
 
@@ -52,6 +52,8 @@ export interface TalkDefaults {
   interruptBySpeaking: boolean;
   /** Settings · Voice "Language"; omitted (auto-detect) when unset. */
   locale?: string;
+  /** Settings · Voice "Microphone"; the system default when unset. */
+  deviceId?: string;
 }
 /**
  * Product events (spec 2791 observability): no audio, transcript, Chat content or ids.
@@ -92,8 +94,11 @@ export function createTalkController({ transport, audio, store, surface, onLevel
   let pausedLocal = false;
   let resuming: Promise<void> | null = null;
   let locale: string | undefined;
+  let deviceId: string | undefined;
   /** Counts start() calls, so a Stop that finishes late cannot close a newer talk. */
   let starts = 0;
+  /** Counts stop() calls, so a start waiting on cleanup knows it was cancelled. */
+  let stopped = 0;
   /** Replies the owner cut off; their late audio is dropped, never played (bounded). */
   const interrupted: string[] = [];
   const markInterrupted = (responseId: string | null) => {
@@ -200,6 +205,7 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       onChunk: (pcm) => onChunk(pcm, mine),
       onLevel: (level) => { levels.input = level; onLevels?.(levels); },
       onEnded: () => { if (mine === generation) fail(talkError("microphone_lost")); },
+      ...(deviceId ? { deviceId } : {}),
     });
   }
 
@@ -268,8 +274,11 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       const persona = requestedPersona ?? saved.persona;
       interruptBySpeaking = saved.interruptBySpeaking;
       locale = saved.locale && saved.locale !== "auto" ? saved.locale : undefined;
+      deviceId = saved.deviceId ?? undefined;
       interview = Boolean(options.interview);
       starts += 1;
+      const myStart = starts;
+      const stoppedAtStart = stopped;
       pausedLocal = false;
       releasedBeforeReady = false;
       ensureWatching();
@@ -277,6 +286,8 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       store.dispatch({ type: "open", turnMode, persona });
       if (typeof navigator !== "undefined" && navigator.onLine === false) { fail(talkError("offline")); return; }
       await teardown();
+      // A Stop (or a newer start) during cleanup cancels this start: it must not open a mic.
+      if (starts !== myStart || stopped > stoppedAtStart) return;
       const mine = generation;
       abort = new AbortController();
       const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(VOICE_SESSION_LIMITS.connectTimeoutMs)]);
@@ -441,6 +452,7 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       endTracked("user");
       sendFrame({ type: "end", reason: "user" });
       const startsBefore = starts;
+      stopped += 1;
       await teardown();
       // A start that began while devices were releasing owns the store now.
       if (starts === startsBefore) store.dispatch({ type: "close" });
