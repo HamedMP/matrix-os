@@ -13,6 +13,8 @@ export const FreeOfferSchema = z.object({
   state: z.enum(FREE_OFFER_STATES),
   /** Free computers are EU metal only (spec 2726, open question 17). */
   region: z.literal("eu"),
+  /** The idle threshold the sleeper uses on this deployment; the Free card copy derives from it. */
+  idleSleepMinutes: z.number().int().min(15).max(1440).optional(),
 }).strict();
 export type FreeOffer = z.infer<typeof FreeOfferSchema>;
 

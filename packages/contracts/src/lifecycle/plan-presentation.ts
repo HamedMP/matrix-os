@@ -1,4 +1,5 @@
 import type { MatrixHostedBillingPlanSlug } from "../billing-catalog.js";
+import { FREE_TIER_IDLE_SLEEP_MINUTES_STUDIO_V2 } from "../free-plan-copy.js";
 
 /**
  * What a plan card says beyond the catalog (spec 2792 LC-3, LC-4; Figma L4.1
@@ -18,12 +19,24 @@ export const PLAN_PRESENTATIONS: Readonly<Record<MatrixHostedBillingPlanSlug, Pl
   matrix_max: { agentsEstimate: "about 25 agents", alwaysOn: true },
 };
 
+/**
+ * The Free card's one-line summary for an idle threshold. The platform sends
+ * the sleeper's effective value in `GET /billing/offers`, so the card never
+ * promises a different threshold from the one in force (spec 2792 LC-4).
+ */
+export function freePlanCardSummary(idleSleepMinutes: number = FREE_TIER_IDLE_SLEEP_MINUTES_STUDIO_V2): string {
+  const minutes = Math.max(1, Math.round(idleSleepMinutes));
+  const span = minutes % 60 === 0 ? `${minutes / 60} h` : `${minutes} min`;
+  return `Shared · sleeps after ${span} idle · starter AI credit`;
+}
+
 /** The free cloud computer card. The starter credit amount comes from WS-16's campaign, never from here. */
 export const FREE_PLAN_PRESENTATION = {
   label: "Free",
   monthlyUsd: 0,
-  sleepsAfterHours: 6,
+  /** The Studio v2 default; a deployment's own threshold arrives with `/billing/offers`. */
+  sleepsAfterHours: FREE_TIER_IDLE_SLEEP_MINUTES_STUDIO_V2 / 60,
   hostingLabel: "Runs in Europe",
-  summary: "Shared · sleeps after 6 h idle · starter AI credit",
+  summary: freePlanCardSummary(),
   ownMachinesNote: "Your own machines are always free.",
 } as const;

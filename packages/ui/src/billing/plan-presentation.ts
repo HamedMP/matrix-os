@@ -9,7 +9,7 @@ import {
   type MatrixHostedBillingRegion,
   type MatrixHostedBillingRegionSlug,
 } from "@matrix-os/contracts";
-import { FREE_PLAN_PRESENTATION, PLAN_PRESENTATIONS, type MachineCatalog } from "@matrix-os/contracts/lifecycle";
+import { FREE_PLAN_PRESENTATION, PLAN_PRESENTATIONS, freePlanCardSummary, type MachineCatalog } from "@matrix-os/contracts/lifecycle";
 
 /**
  * Plan and region cards derived only from the bundled catalog (spec 2792
@@ -52,6 +52,11 @@ export const FREE_CARD_MODEL = {
   hosting: FREE_PLAN_PRESENTATION.hostingLabel,
   ownMachinesNote: FREE_PLAN_PRESENTATION.ownMachinesNote,
 } as const;
+
+/** The Free card line for the threshold `/billing/offers` reported; without one, the Studio v2 default. */
+export function freeCardDetail(idleSleepMinutes?: number): string {
+  return idleSleepMinutes === undefined ? FREE_CARD_MODEL.detail : freePlanCardSummary(idleSleepMinutes);
+}
 
 export interface RegionOptionModel {
   slug: MatrixHostedBillingRegionSlug;

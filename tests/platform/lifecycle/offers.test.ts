@@ -27,8 +27,16 @@ describe('GET /billing/offers', () => {
     for (const state of ['open', 'full', 'closed'] as const) {
       const res = await app({ freeOfferState: async () => state }).request('/billing/offers');
       expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({ free: { state, region: 'eu' }, catalog: 'current', observedAt: AT.toISOString() });
+      expect(await res.json()).toMatchObject({ free: { state, region: 'eu' }, catalog: 'current', observedAt: AT.toISOString() });
     }
+  });
+
+  // Codex review P1: the Free card promised six hours whatever the sleeper used.
+  it('reports the idle threshold the sleeper uses, so the Free card copy matches it', async () => {
+    const byDefault = await app({ freeOfferState: async () => 'open' }).request('/billing/offers');
+    expect((await byDefault.json()).free.idleSleepMinutes).toBe(360);
+    const explicit = await app({ env: { ...ON, MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES: '90' }, freeOfferState: async () => 'open' }).request('/billing/offers');
+    expect((await explicit.json()).free.idleSleepMinutes).toBe(90);
   });
 
   it('reports the catalog checkout sells, so plan cards never promise more memory', async () => {

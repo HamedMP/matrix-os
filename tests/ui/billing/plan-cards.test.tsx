@@ -47,6 +47,15 @@ describe("PlanCards", () => {
     expect(text).not.toContain("32 GB");
   });
 
+  it("says the Free computer sleeps after the threshold the server reports", () => {
+    const { rerender } = render(<PlanCards regionSlug="region_fsn1" selected={null} onSelect={() => undefined} freeOffer="open" />);
+    expect(screen.getByText("Free").closest("button")!.textContent).toContain("sleeps after 6 h idle");
+    rerender(<PlanCards regionSlug="region_fsn1" selected={null} onSelect={() => undefined} freeOffer="open" freeIdleSleepMinutes={90} />);
+    const text = screen.getByText("Free").closest("button")!.textContent ?? "";
+    expect(text).toContain("sleeps after 90 min idle");
+    expect(text).not.toContain("6 h");
+  });
+
   it("reports the chosen plan", () => {
     const onSelect = vi.fn();
     render(<PlanCards regionSlug="region_ash" selected={null} onSelect={onSelect} freeOffer="open" />);

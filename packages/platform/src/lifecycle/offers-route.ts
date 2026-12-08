@@ -3,6 +3,7 @@ import { BillingOffersSchema, type FreeOfferState } from '@matrix-os/contracts/l
 import { LIFECYCLE_UNAVAILABLE, lifecycleSwitchOpen } from './feature-gate.js';
 import type { ServerFeatureFlags } from '../feature-flags/server-flags.js';
 import { selectedMachineCatalog } from '../billing.js';
+import { loadFreeTierIdleSleepMinutes } from '../free-tier/config.js';
 
 /**
  * `GET /billing/offers` (spec 2792 LC-5): which Free card this owner sees.
@@ -22,6 +23,8 @@ export interface BillingOffersRouteDeps {
 export function createBillingOffersRoutes(deps: BillingOffersRouteDeps): Hono {
   const app = new Hono();
   const now = deps.now ?? (() => new Date());
+  // The same value the sleeper reads; an invalid setting fails here at startup, as it does there.
+  const idleSleepMinutes = loadFreeTierIdleSleepMinutes(deps.env);
   const logError = deps.logError ?? ((message: string, error: unknown) => {
     console.error(message, error instanceof Error ? error.name : typeof error);
   });
@@ -40,7 +43,7 @@ export function createBillingOffersRoutes(deps: BillingOffersRouteDeps): Hono {
         state = 'unavailable';
       }
     }
-    const body = BillingOffersSchema.parse({ free: { state, region: 'eu' }, catalog: selectedMachineCatalog(deps.env), observedAt: now().toISOString() });
+    const body = BillingOffersSchema.parse({ free: { state, region: 'eu', idleSleepMinutes }, catalog: selectedMachineCatalog(deps.env), observedAt: now().toISOString() });
     c.header('Cache-Control', 'private, no-store');
     return c.json(body);
   });
