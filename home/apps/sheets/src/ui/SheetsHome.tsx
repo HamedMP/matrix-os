@@ -4,10 +4,11 @@
  * Sheets renders the shipped `StartScreen` (REF.2) instead.
  */
 import { Grid2x2, Plus, Table } from "lucide-react";
-import { useEffect, useMemo } from "react";
-import type { MatrixOSOfficeHome } from "../../../_shared/matrix-os";
+import { useEffect, useMemo, useRef } from "react";
+import type { MatrixOSOfficeHome, OfficeHomeItem } from "../../../_shared/matrix-os";
 import { OfficeHome, openIntegrationsSettings, type ConnectBridge, importSlotOnce, useOfficeHome, useServiceConnection, type SlotImportBridge, type StartTemplate } from "../../../_shared/office-ui";
 import type { RecentFiles } from "../session";
+import type { ResumeRequest } from "./home-anchor";
 import { templateArt } from "./template-art";
 import { SHEETS_TEMPLATES, type SheetsTemplateId } from "./templates";
 
@@ -30,13 +31,20 @@ export interface SheetsHomeScreenProps {
   aiHint?: string | null;
   /** Opens a spreadsheet from this computer (the "This computer" source chip). */
   onOpenLocal?: () => void;
+  /** Opens a workbook at its Continue cell, optionally with the Assistant panel (HOME-3). */
+  onResume?: (path: string, request: ResumeRequest) => void;
+  /** Bumped when a write the home shows (such as where the owner left a workbook) has settled: the list is read again. */
+  refreshKey?: number;
 }
 
 const RABBIT_SUGGESTIONS = ["Build a monthly budget", "Track a project's tasks and owners", "Plan a three-year revenue model"] as const;
 
-export function SheetsHomeScreen({ officeHome, bridge, recents, opening, onOpenPath, onOpenPicker, onTemplate, onImport, onAskRabbit, aiHint = null, onOpenLocal }: SheetsHomeScreenProps) {
+export function SheetsHomeScreen({ officeHome, bridge, recents, opening, onOpenPath, onOpenPicker, onTemplate, onImport, onAskRabbit, aiHint = null, onOpenLocal, onResume, refreshKey = 0 }: SheetsHomeScreenProps) {
   const home = useOfficeHome(officeHome, "sheets");
   const { reload } = home;
+  // The home can be read before the anchor of the workbook just left is written: read again once it is.
+  const firstRefresh = useRef(refreshKey);
+  useEffect(() => { if (refreshKey !== firstRefresh.current) reload(); }, [refreshKey, reload]);
   // swarm-plan: the Drive source lists Drive workbooks once built; until then a connected Drive shows no chip.
   const drive = useServiceConnection(bridge as ConnectBridge, "google_drive");
   const slotImport = useMemo(() => ({ ...bridge, officeHome }), [bridge, officeHome]);
@@ -75,6 +83,11 @@ export function SheetsHomeScreen({ officeHome, bridge, recents, opening, onOpenP
         secondary: { label: "Import CSV", onClick: onImport },
       }}
       onOpen={(item) => onOpenPath(item.path)}
+      {...(onResume ? {
+        onResume: (item: OfficeHomeItem, assistant: boolean) => onResume(item.path, {
+          sheet: item.anchor?.kind === "cell" ? item.anchor.sheet : null, ref: item.anchor?.kind === "cell" ? item.anchor.ref : null, assistant,
+        }),
+      } : {})}
       onOpenPicker={onOpenPicker}
       onNew={() => onTemplate("blank")}
       onTemplate={(id) => {
