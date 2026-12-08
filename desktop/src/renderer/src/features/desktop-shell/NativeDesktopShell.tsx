@@ -336,7 +336,7 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
     return [...fixed, ...generated];
   }, [installedApps, openRoot, openTab, platformHost, runtimeSlot, storeEnabled]);
   // An icon whose app is missing is not drawn, so it takes no slot from a visible one.
-  const extras = useNativeDesktopExtras(api);
+  const extras = useNativeDesktopExtras(api, { runtimeSlot, authGeneration });
   const folders = useDesktopFolders(extras);
   const arrivals = useNewAppArrivals(extras);
   // Every launch path (tile, menu Open, folder) clears the New badge.
