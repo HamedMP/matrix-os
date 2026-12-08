@@ -15,6 +15,7 @@ import {
   type ApprovalDecisionResult,
   type InboxListResponse,
 } from "@/lib/inbox/contract";
+import { MAX_INBOX_ITEMS_PER_COMPUTER } from "@/lib/inbox/model";
 import { fetchComputers } from "@/lib/requests/computers";
 import { AuthenticatedRequestError, buildGatewayRequestUrl, fetchAuthenticatedResponse } from "@/lib/requests/http";
 import {
@@ -58,7 +59,7 @@ export interface MobileClientDeps {
   renameTerminal: (baseUrl: string, token: () => Promise<string | null>, ref: { workspaceId: string; tabId: string; revision: number }, name: string) => Promise<void>;
   createTerminal: (baseUrl: string, token: () => Promise<string | null>, name: string) => Promise<string>;
   terminalConnector: (baseUrl: string, token: () => Promise<string | null>) => TerminalConnector;
-  inboxList: (baseUrl: string, token: () => Promise<string | null>) => Promise<InboxListResponse>;
+  inboxList: (baseUrl: string, token: () => Promise<string | null>, cursor?: string | null) => Promise<InboxListResponse>;
   decideApproval: (baseUrl: string, token: () => Promise<string | null>, approvalId: string, request: ApprovalDecisionRequest) => Promise<ApprovalDecisionResult>;
   now: () => number;
 }
@@ -202,22 +203,29 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
   }
 
   function computer(computerId: string): ComputerClient {
-    const entryOf = () => {
-      const entry = known.get(computerId);
+    const entryOf = async () => {
+      const entry = await knownEntry(computerId);
       if (!entry) throw new Error(COMPUTER_UNAVAILABLE);
       return entry;
     };
     return {
       agents: {
         inbox: {
+          // Follows the cursor up to the memory cap; a non-null nextCursor means the list was cut there.
           list: () => limit(async () => {
-            const entry = entryOf();
-            return deps.inboxList(entry.computer.baseUrl, entry.token);
+            const entry = await entryOf();
+            let page = await deps.inboxList(entry.computer.baseUrl, entry.token, null);
+            const items = [...page.items];
+            while (page.nextCursor !== null && items.length < MAX_INBOX_ITEMS_PER_COMPUTER) {
+              page = await deps.inboxList(entry.computer.baseUrl, entry.token, page.nextCursor);
+              items.push(...page.items);
+            }
+            return { items: items.slice(0, MAX_INBOX_ITEMS_PER_COMPUTER), nextCursor: page.nextCursor };
           }),
         },
         approvals: {
           decide: async (approvalId, request) => {
-            const entry = entryOf();
+            const entry = await entryOf();
             return deps.decideApproval(entry.computer.baseUrl, entry.token, approvalId, ApprovalDecisionRequestSchema.parse(request));
           },
         },
@@ -291,10 +299,10 @@ export function defaultMobileClientDeps(getToken: () => Promise<string | null>, 
     renameTerminal: (baseUrl, token, ref, name) => renameTerminalSession(token, baseUrl, ref, name),
     createTerminal: (baseUrl, token, name) => createTerminalSession(token, baseUrl, name),
     terminalConnector: (baseUrl, token) => new MobileTerminalClient(new GatewayClient(baseUrl, token)),
-    inboxList: async (baseUrl, token) => {
+    inboxList: async (baseUrl, token, cursor = null) => {
       // The request helper wraps errors thrown while reading, so "unsupported" travels as a value.
       const result = await fetchAuthenticatedResponse(
-        { url: buildGatewayRequestUrl(baseUrl, "/api/agents/inbox", { limit: "100" }), token, errorMessage: INBOX_UNAVAILABLE, timeoutMs: 10_000, expectedStatuses: [404] },
+        { url: buildGatewayRequestUrl(baseUrl, "/api/agents/inbox", cursor ? { limit: "100", cursor } : { limit: "100" }), token, errorMessage: INBOX_UNAVAILABLE, timeoutMs: 10_000, expectedStatuses: [404] },
         async (response) => (response.status === 404 ? UNSUPPORTED : InboxListResponseSchema.parse(await response.json())),
       );
       if (result === UNSUPPORTED) throw new FeatureUnsupportedError();
