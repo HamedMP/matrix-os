@@ -12,13 +12,15 @@ import { useRetireUndo } from "./use-retire-undo.js";
  * The Rabbits surface: sidebar pane plus gallery or profile. Until WS-3's
  * sidebar pane renders, the pane shows inside the tab.
  */
-export function RabbitsHome({ computers }: {
+export function RabbitsHome({ computers, initialView = "gallery" }: {
   /** Memoized by the host; one entry per signed-in Matrix computer. The first is the record computer for new rabbits. */
   computers: readonly RabbitComputerSource[];
+  /** "hatch" opens straight into Hatch (the New rabbit command and New… menu). */
+  initialView?: "gallery" | "hatch";
 }) {
   const { slices, rabbits, refresh } = useRabbits(computers);
   const [selected, setSelected] = useState<{ computerId: string; rabbitId: string } | null>(null);
-  const [hatching, setHatching] = useState(false);
+  const [hatching, setHatching] = useState(initialView === "hatch");
   const recordComputer = computers[0];
   const onNewRabbit = recordComputer ? () => { setSelected(null); setHatching(true); } : undefined;
   const [actionError, setActionError] = useState<string | null>(null);
