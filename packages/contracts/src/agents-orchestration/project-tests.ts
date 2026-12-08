@@ -45,6 +45,7 @@ export const ProjectTestRunSchema = z.object({
   passedFiles: z.array(ProjectTestFileSchema).max(PROJECT_TEST_MAX_FILES),
 }).strict();
 export type ProjectTestRun = z.infer<typeof ProjectTestRunSchema>;
+export const RunProjectTestsResponseSchema = z.object({ run: ProjectTestRunSchema }).strict();
 
 export const ProjectTestsStateSchema = z.object({
   /** The detected command, or null when the project has none we can run (the tab says so). */

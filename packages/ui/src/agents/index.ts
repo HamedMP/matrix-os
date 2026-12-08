@@ -28,3 +28,5 @@ export { sessionMenu } from "./session-menu.js";
 export { PickWinnerDialog } from "./PickWinnerDialog.js";
 export { DeadlockCard } from "./DeadlockCard.js";
 export { findWaitCycle } from "./deadlock-model.js";
+export { TestsCiTab, type TestsCiContext } from "./TestsCiTab.js";
+export { FlaskConical as TestsCiIcon } from "lucide-react";
