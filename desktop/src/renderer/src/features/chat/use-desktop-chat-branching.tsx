@@ -27,6 +27,10 @@ export function useDesktopChatBranching(api: ApiClient | null | undefined, chatI
   const client = useMemo(() => (api && enabled === true ? createWs5ChatClient(desktopWs5Request(api)) : null), [api, enabled]);
   const branching = useChatBranching({ client, chatId, ...(onTranscriptChanged ? { onTranscriptChanged } : {}), ...(transcript ? { transcriptKey: transcript.messageCount } : {}) });
   const memoryClient = useMemo(() => (api && enabled === true ? createMemoryClient(desktopWs5Request(api)) : null), [api, enabled]);
+  // Notices move to whichever message is last; dismissals are held here per chat so they stay dismissed.
+  const [dismissed, setDismissed] = useState<{ chatId: string | null; ids: readonly string[] }>({ chatId, ids: [] });
+  const dismissedIds = dismissed.chatId === chatId ? dismissed.ids : [];
+  const onDismiss = (id: string) => setDismissed({ chatId, ids: [...dismissedIds.slice(-49), id] });
   const btw = useBtwSideChat(client, chatId);
   /** A3: the message the next send replies to (cleared when sent or cancelled). */
   const [reply, setReply] = useState<{ chatId: string; messageId: string; label: string } | null>(null);
@@ -46,7 +50,7 @@ export function useDesktopChatBranching(api: ApiClient | null | undefined, chatI
           {branching.rewind?.throughMessageId === message.id
             ? <RewindMarker hiddenMessages={branching.rewind.hiddenMessages} onUndo={() => { void branching.undoRewind(); }} /> : null}
           {transcript && message.id === transcript.lastMessageId
-            ? <MemoryRememberedNotices client={memoryClient} chatId={chatId} refreshKey={transcript.messageCount} /> : null}
+            ? <MemoryRememberedNotices client={memoryClient} chatId={chatId} refreshKey={transcript.messageCount} dismissed={dismissedIds} onDismiss={onDismiss} /> : null}
         </>
       ),
       renderMessageActions: (message: ConversationMessagePresentation) => message.id.startsWith("msg_") ? (

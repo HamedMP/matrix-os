@@ -22,3 +22,4 @@ export { STUDIO_NEW_CHAT_STARTERS, type ChatNewChatStudio } from "./new-chat/stu
 export { ReplyChip } from "./composer/ReplyChip.js";
 export { ChatEffortControl } from "./composer/ChatEffortControl.js";
 export { findEffortOption } from "./composer/effort-option.js";
+export { forkErrorCopy } from "./use-chat-branching.js";

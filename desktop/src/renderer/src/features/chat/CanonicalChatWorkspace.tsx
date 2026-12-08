@@ -1101,7 +1101,7 @@ function CanonicalChatWorkspaceContent({
             setSubmissionError("Wait for the active run before retrying this message.");
             return;
           }
-          void (editingQueuedTurn || activeRun ? submitQueueAction(submission) : submit(submission, verification));
+          return editingQueuedTurn || activeRun ? submitQueueAction(submission) : submit(submission, verification);
         }}
         onAbort={activeRun ? () => void controller.cancelActiveRun() : undefined}
         busy={Boolean(activeRun) || uploadingAttachments} planApprovable={!activeRun && controller.detail?.messages.at(-1)?.role === "assistant"} memorySwitch={memorySwitch} btw={branchingActions.side ? { onBtw: branchingActions.side.onBtw, sheet: branchingActions.side.sheet((text) => setDraft(text)), reply: branchingActions.side.reply } : null}
