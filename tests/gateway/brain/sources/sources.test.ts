@@ -113,7 +113,8 @@ describe("Brain source entry points", () => {
     const source = await (await harness.request("/sources/gmail/connect", { method: "POST" })).json();
     await sql`INSERT INTO brain_items (source_id, scope_id, external_id, kind, title, body, occurred_at, content_hash)
       SELECT ${source.id}::uuid, ${OWNER}, 'gmail:m' || n, 'email', 'Existing mail', '', now(), '' FROM generate_series(1, 3000) AS n`.execute(harness.db);
-    await harness.db.updateTable("brain_sources").set({ item_count: 3000 }).where("id", "=", source.id).execute();
+    await harness.db.updateTable("brain_sources").set({ item_count: 3000, google_consent_id: consentId })
+      .where("id", "=", source.id).execute();
     expect((await harness.request("/sources/gmail/consent", {
       method: "PUT", body: JSON.stringify({ baseRevision: source.revision, scopes: { ...gmailHeaders, receiptBodies: true } }),
     })).status).toBe(200);

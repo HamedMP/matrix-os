@@ -16,7 +16,7 @@ import { BRAIN_GOOGLE_PURPOSE, googleCall, type BrainGoogleSourcesPort } from ".
 import { claimSourceJob, releaseSourceJob, SOURCE_PHASE_MS } from "./job-leases.js";
 import { runSource } from "./worker.js";
 import { BrainForgetWorker, forgetCounts } from "./forget.js";
-import { googleBinding } from "./provenance.js";
+import { assertBrainPurgeSettled, googleBinding, sourceGoogleOrigin, sourceHasRetainedData, sourcesForPurge } from "./provenance.js";
 
 const POLL_MS = 500;
 const JOB_STATES = ["queued", "running"];
@@ -233,12 +233,12 @@ export class BrainSourcesService {
     signal.throwIfAborted();
     // Close admission for this exact consent before looking for affected sources.
     await createGoogleProvenanceStore(this.options.db).requestPurge(ownerId, originId, `brain-origin-${originId}`);
-    const connected = await this.options.db.selectFrom("brain_sources").select("kind")
-      .where("scope_kind", "=", "personal").where("scope_id", "=", ownerId)
-      .where("connection_id", "=", googleAccountId).where("google_origin_id", "=", originId)
+    const connected = await sourcesForPurge(this.options.db, command).select("kind")
       .where("kind", "in", BrainSourceKindSchema.options).limit(2).execute();
     for (const { kind } of connected) this.workers.get(BrainSourceKindSchema.parse(kind))?.abort.abort();
-    return this.forget.purgeForOrigin(googleAccountId, originId, signal);
+    const requestIds = await this.forget.purgeForOrigin(command, signal);
+    await assertBrainPurgeSettled(this.options.db, command);
+    return requestIds;
   }
 
   async undoForget(ownerId: string, ref: BrainSourceRef, revision: number): Promise<BrainSource> {
@@ -279,12 +279,15 @@ export class BrainSourcesService {
         .where("s.status", "in", JOB_STATES).where("j.started_at", ">", new Date(at.getTime() - SOURCE_PHASE_MS))
         .orderBy("j.started_at").limit(1).executeTakeFirst();
       const sameScopes = JSON.stringify(BrainSourceScopesSchema.safeParse(row.consent).data) === JSON.stringify(scopes);
-      const changedOrigin = consent && row.google_origin_id && consent.google_origin_id !== row.google_origin_id;
+      const previousOrigin = sourceGoogleOrigin(row);
+      const unattributed = consent && !previousOrigin && (await trx.selectFrom("brain_sources as s")
+        .select(sourceHasRetainedData().as("retained")).where("s.id", "=", row.id).forUpdate().executeTakeFirstOrThrow()).retained;
+      const changedOrigin = consent && (unattributed || (previousOrigin && consent.google_origin_id !== previousOrigin));
       const nextState = { consent: JSON.stringify(scopes), status: access ? "queued" : "consent_required", error_code: null, ...consent };
       // Retire the old source identity with its copies and allocate a fresh job for a new consent.
       const updated = await trx.updateTable("brain_sources").set(changedOrigin ? {
-        kind: `retired:${row.id}`, retired_kind: scopes.kind, status: "forgetting", forget_after: at,
-        forget_revoke: true, revision: sql`revision + 1`,
+        kind: `retired:${row.id}`, retired_kind: scopes.kind, status: unattributed ? "partial" : "forgetting",
+        forget_after: unattributed ? null : at, forget_revoke: !unattributed, revision: sql`revision + 1`,
       } : {
         ...nextState, revision: sql`revision + 1`, ...(sameScopes ? {} : { cursor: null }),
       }).where("id", "=", row.id).where("revision", "=", revision).returning("id").executeTakeFirst();

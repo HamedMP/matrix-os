@@ -335,6 +335,16 @@ export const BRAIN_MIGRATIONS: readonly BrainMigration[] = [
         WHERE kind = 'derived' AND entity_ref LIKE 'brain-%' AND state <> 'deleted'`.execute(trx);
     },
   },
+  {
+    id: "0020_require_consent_for_unbound_source_jobs",
+    async up(trx) {
+      // Old checkpoints contain scopes and a cursor. Resuming them requires the original grant,
+      // which an account-only source cannot establish from the provider's current consent.
+      await sql`UPDATE brain_sources SET status = 'consent_required', revision = revision + 1
+        WHERE scope_kind = 'personal' AND kind IN ('gmail', 'calendar') AND status IN ('queued', 'running')
+          AND google_origin_id IS NULL`.execute(trx);
+    },
+  },
 ];
 
 // Single-connection owner databases cannot start overlapping transactions on the same handle.
