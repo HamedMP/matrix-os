@@ -105,3 +105,16 @@
 .matrix-quick-terminal-search__skeleton { padding: 16px 14px; color: var(--matrix-muted-fg); }
 .matrix-quick-terminal-search__skeleton { min-height: 96px; }
 .matrix-quick-terminal-search__empty button { color: var(--matrix-accent); background: none; border: 0; cursor: pointer; font: inherit; }
+
+/* ⌘⇧F search all (Figma 3c.5) */
+.matrix-search-all { width: min(880px, calc(100% - 32px)); }
+.matrix-search-all__filters { display: flex; gap: 12px; align-items: center; padding: 6px 14px; font-size: 12px; color: var(--matrix-muted-fg); }
+.matrix-search-all__filters select { padding: 2px 6px; border: 1px solid var(--matrix-input); border-radius: 6px; background: var(--matrix-card); color: var(--matrix-fg); font: inherit; }
+.matrix-search-all__body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: 0; overflow: hidden; }
+.matrix-search-all__results { overflow-y: auto; border-right: 1px solid var(--matrix-border); }
+.matrix-search-all__preview { margin: 0; padding: 10px 14px; overflow: auto; font-size: 12px; line-height: 18px; }
+.matrix-search-all__preview [data-hit="true"] { background: var(--matrix-secondary); }
+.matrix-search-all__lineno { display: inline-block; width: 4ch; margin-right: 10px; text-align: right; color: var(--matrix-muted-fg); }
+.matrix-search-all__empty { padding: 16px 14px; color: var(--matrix-muted-fg); }
+.matrix-search-all__empty button { color: var(--matrix-accent); background: none; border: 0; cursor: pointer; font: inherit; }
+.matrix-search-all mark { background: rgb(224 161 46 / 0.35); color: inherit; border-radius: 2px; }
