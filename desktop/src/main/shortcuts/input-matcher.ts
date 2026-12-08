@@ -150,7 +150,7 @@ export function createShortcutInputMatcher(deps: {
     // A held key still must not reach the page as a stream of shortcut keys.
     event.preventDefault();
     if (input.isAutoRepeat && !REPEATABLE.has(id)) return;
-    if (!isHoldShortcut(id) || !deps.runUp) { deps.run(id); return; }
+    if (!KEY_UP_ACTIONS.has(id) || !deps.runUp) { deps.run(id); return; }
     // A new hold replaces one whose release never arrived.
     releaseHold();
     deps.run(id);
