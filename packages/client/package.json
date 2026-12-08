@@ -1,0 +1,14 @@
+{
+  "name": "@matrix-os/client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The one typed Matrix API client for every surface, the CLI, MCP and views (spec 2773).",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@matrix-os/contracts": "workspace:*",
+    "zod": "^4.6.6"
+  }
+}
