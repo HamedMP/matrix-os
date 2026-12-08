@@ -36,9 +36,10 @@ export interface StoreDiscoverProps {
   onOpen: StoreActionProps["onOpen"];
 }
 
+/** "Gmail", "Gmail and GitHub", "Gmail, Calendar, and GitHub" (the Figma copy pass uses the serial comma). */
 function joinNames(names: readonly string[]): string {
-  if (names.length <= 1) return names.join("");
-  return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+  if (names.length <= 2) return names.join(" and ");
+  return `${names.slice(0, -1).join(", ")}, and ${names.at(-1)}`;
 }
 
 function Featured({ listing, inventory, iconUrl, onSelect, onGet, onOpen }: Omit<StoreDiscoverProps, "home" | "onCategory" | "onRetry"> & { listing: StoreListingView }) {
@@ -103,7 +104,7 @@ export function StoreDiscover(props: StoreDiscoverProps) {
     <div className="mxs-discover">
       {home.offline ? (
         <div className="mxs-banner" role="status">
-          You're offline · Showing the store from {new Date(home.asOf).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. Your installed apps still work. Installing needs a connection.
+          <span>You’re offline · Cached from {new Date(home.asOf).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} · installs require connection. Your apps work offline.</span>
           {props.onRetry ? <Button variant="secondary" size="sm" onClick={props.onRetry}>Try again</Button> : null}
         </div>
       ) : home.stale ? <p className="mxs-stale" role="status">Showing the Store from {new Date(home.asOf).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. Some sections may be out of date.</p> : null}
@@ -127,7 +128,7 @@ export function StoreDiscover(props: StoreDiscoverProps) {
       {madeForYou && madeForYou.length > 0 ? (
         <section aria-labelledby="mxs-for-you">
           <h2 id="mxs-for-you" className="mxs-section-title">Made for you</h2>
-          {usedNames.length > 0 ? <p className="mxs-section-subtitle">Uses {joinNames(usedNames)}, which you've already connected</p> : null}
+          {usedNames.length > 0 ? <p className="mxs-section-subtitle">Ready with {joinNames(usedNames)}</p> : null}
           <div className="mxs-tiles">
             {madeForYou.map(listing => (
               <StoreAppTile key={listing.id} listing={listing} iconUrl={props.iconUrl(listing)} onSelect={props.onSelect} onGet={props.onGet} onOpen={props.onOpen} />
