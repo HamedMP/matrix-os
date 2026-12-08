@@ -164,7 +164,7 @@ export async function startDesktopFilesStudio(ctx: StudioV2ModuleContext): Promi
   // Tags and Recent files follow every rename the gateway commits: the rename route
   // (mounted before this module) and the batch rename above both report here.
   // A database failure is retried, then recorded in the home and replayed here on the next start.
-  const follower = tagsRecents ? createMovesFollower({ homePath: ctx.homePath, apply: (ownerId, moves, moveId) => tagsRecents.movePaths(ownerId, moves, moveId) }) : null;
+  const follower = tagsRecents ? createMovesFollower({ homePath: ctx.homePath, apply: (ownerId, moves, moveId, late) => tagsRecents.movePaths(ownerId, moves, moveId, { merge: late }) }) : null;
   void follower?.replay().then((applied) => {
     if (applied > 0) console.warn("[ws9] Tags and recents caught up with earlier renames:", applied);
   }, (error: unknown) => {
