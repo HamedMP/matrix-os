@@ -48,6 +48,12 @@ export function shouldReleaseRuntimeProxyTimeout(method: string, path: string): 
   );
 }
 
+/** Give the gateway's 55-second Git preview deadline time to return its result. */
+export function runtimeProxyRequestTimeoutMs(method: string, path: string, defaultMs: number): number {
+  return method === "POST" && /^\/vm\/[a-z0-9][a-z0-9-]{0,62}\/api\/v1\/views\.install\.preview$/.test(path)
+    ? 57_000 : defaultMs;
+}
+
 // Bare, `/vm/<handle>`, and `/vm/<handle>/~runtime/<slot>` forms of the same upload.
 const RUNTIME_PREFIX = "(?:\\/vm\\/[a-z0-9][a-z0-9-]{0,62}(?:\\/~runtime\\/[a-z0-9][a-z0-9_-]{0,79})?)?";
 const SPEECH_UPLOAD_PATH = new RegExp(`^${RUNTIME_PREFIX}\\/api\\/speech\\/transcriptions$`);

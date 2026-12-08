@@ -13,6 +13,8 @@ export type OperationCaller = { kind: "owner" } | { kind: "app"; identity: strin
 export interface OperationContext {
   isEnabled(flag: StudioV2Flag): Promise<boolean>;
   caller: OperationCaller;
+  /** Aborted when the public API request disconnects or reaches its deadline. */
+  signal?: AbortSignal;
 }
 
 /** The public API's stand-in app for owner and token calls (routes.ts OWNER_APP). */
@@ -38,12 +40,13 @@ export function registerOperationHandler<N extends AppOsCallName>(
 }
 
 /** The dispatcher's lookup, with the flag gate bound and the caller taken from each call's app. */
-export function createOperationHandlerLookup(context: Omit<OperationContext, "caller">): (operation: AppOsCallName) => AppOsOperationHandler | undefined {
+export function createOperationHandlerLookup(context: Pick<OperationContext, "isEnabled">): (operation: AppOsCallName) => AppOsOperationHandler | undefined {
   return (operation) => {
     const handler = registry.get(operation);
-    return handler && ((principal, input, app) => handler(principal, input, {
+    return handler && ((principal, input, app, signal) => handler(principal, input, {
       ...context,
       caller: !app || app.binding === OWNER_APP_BINDING ? { kind: "owner" } : { kind: "app", identity: app.identity },
+      signal,
     }));
   };
 }

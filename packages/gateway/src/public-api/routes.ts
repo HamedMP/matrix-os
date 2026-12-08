@@ -110,11 +110,21 @@ async function readJson(context: Context): Promise<{ ok: true; value: unknown } 
   }
 }
 
-async function withDeadline(work: Promise<AppOsCallReply>, timeoutMs: number): Promise<AppOsCallReply> {
-  let timer: NodeJS.Timeout | undefined;
-  const deadline = new Promise<AppOsCallReply>((resolve) => { timer = setTimeout(() => resolve(appOsFailure("unavailable")), timeoutMs); });
-  try { return await Promise.race([work, deadline]); }
-  finally { clearTimeout(timer); }
+async function withDeadline(
+  work: (signal: AbortSignal) => Promise<AppOsCallReply>, timeoutMs: number, request: AbortSignal,
+): Promise<AppOsCallReply> {
+  if (request.aborted) return appOsFailure("unavailable");
+  const controller = new AbortController();
+  const signal = AbortSignal.any([request, controller.signal]);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const cancelled = Promise.withResolvers<AppOsCallReply>();
+  const onAbort = () => cancelled.resolve(appOsFailure("unavailable"));
+  signal.addEventListener("abort", onAbort, { once: true });
+  try { return await Promise.race([work(signal), cancelled.promise]); }
+  finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", onAbort);
+  }
 }
 
 /** Validate, dispatch and project one call. Shared by `/api/v1/<op>` and `defineApiRoute` paths. */
@@ -122,22 +132,22 @@ export function createPublicCallRunner(
   deps: Pick<PublicApiDeps, "dispatch" | "timeoutMs" | "runtimeSlot" | "auditLog">,
   auditTokenCall = createTokenCallAuditor(deps),
 ) {
-  const dispatch = async (caller: PublicApiCaller, operation: AppOsCallName, input: unknown, scope: AppOsScope) => {
+  const dispatch = async (caller: PublicApiCaller, operation: AppOsCallName, input: unknown, scope: AppOsScope, request: AbortSignal) => {
     const authorization: AppOsAuthorization = { ok: true, app: OWNER_APP, scope, input };
     try {
-      return await withDeadline(deps.dispatch(operation, caller.principal, authorization),
-        deps.timeoutMs ?? PUBLIC_API_OPERATION_TIMEOUTS[operation] ?? PUBLIC_API_DEFAULT_TIMEOUT_MS);
+      return await withDeadline((signal) => deps.dispatch(operation, caller.principal, authorization, signal),
+        deps.timeoutMs ?? PUBLIC_API_OPERATION_TIMEOUTS[operation] ?? PUBLIC_API_DEFAULT_TIMEOUT_MS, request);
     } catch (error: unknown) {
       console.warn("[public-api] call failed", { operation, name: error instanceof Error ? error.name : "UnknownError" });
       return appOsFailure("unavailable");
     }
   };
-  return async (caller: PublicApiCaller, operation: AppOsCallName, rawInput: unknown): Promise<AppOsCallReply> => {
+  return async (caller: PublicApiCaller, operation: AppOsCallName, rawInput: unknown, signal: AbortSignal): Promise<AppOsCallReply> => {
     const definition = APP_OS_OPERATIONS[operation];
     const parsed = definition.input.safeParse(rawInput);
     if (!parsed.success) return appOsFailure("invalid_request");
     const scope = requiredAppOsScope(operation, parsed.data);
-    if (caller.kind === "owner") return dispatch(caller, operation, parsed.data, scope);
+    if (caller.kind === "owner") return dispatch(caller, operation, parsed.data, scope, signal);
 
     const admission = await auditTokenCall(caller, operation, parsed.data, scope);
     if (!admission.ok) return admission;
@@ -148,7 +158,7 @@ export function createPublicCallRunner(
       logAuditWriteFailure(error);
       return appOsFailure("unavailable");
     }
-    const reply = await dispatch(caller, operation, parsed.data, scope);
+    const reply = await dispatch(caller, operation, parsed.data, scope, signal);
     await log.settle(id, reply.ok ? "ok" : "error", reply.ok ? null : reply.error.code).catch((error: unknown) => {
       console.warn("[public-api] audit settle failed", error instanceof Error ? error.name : "UnknownError");
     });
@@ -219,7 +229,7 @@ export function createPublicApiRoutes(deps: PublicApiDeps): PublicApiHandle {
     if (!isGatewayCall(name)) return publicApiError(context, "not_found");
     const body = await readJson(context);
     if (!body.ok) return body.response;
-    return reply(context, await run(callerOf(context), name, body.value), name);
+    return reply(context, await run(callerOf(context), name, body.value, context.req.raw.signal), name);
   });
 
   return {
@@ -243,7 +253,7 @@ export function createPublicApiRoutes(deps: PublicApiDeps): PublicApiHandle {
           input = body.value !== null && typeof body.value === "object" && !Array.isArray(body.value) && Object.keys(params).length > 0
             ? { ...body.value, ...params } : body.value;
         }
-        return reply(context, await run(callerOf(context), operation, input), operation);
+        return reply(context, await run(callerOf(context), operation, input, context.req.raw.signal), operation);
       });
     },
   };

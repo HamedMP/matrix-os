@@ -132,6 +132,29 @@ describe("scoped tokens through the platform runtime proxy", () => {
     expect(await client("clerk-bob").tokens.platformActivity()).toEqual({ items: [], nextBefore: null });
   });
 
+  it("gives only the explicit install preview route a longer deadline and forwards abort", async () => {
+    await provision("alice-build", "build", BUILD);
+    const target = platform();
+    const controller = new AbortController();
+    const deadline = vi.spyOn(AbortSignal, "timeout");
+    const preview = "/vm/alice-build/api/v1/views.install.preview";
+    const upstream = Promise.withResolvers<AbortSignal>();
+    vi.stubGlobal("fetch", vi.fn((_url, init: RequestInit) => {
+      upstream.resolve(init.signal!);
+      return Promise.resolve(Response.json({ ok: true }));
+    }));
+    await target.request(preview, { method: "POST", headers: ownerHeaders, body: "{}", signal: controller.signal });
+    expect(deadline).toHaveBeenCalledWith(57_000);
+    const signal = await upstream.promise;
+    controller.abort();
+    expect(signal.aborted).toBe(true);
+
+    deadline.mockClear();
+    await target.request("/vm/alice-build/api/v1/views.list", { method: "POST", headers: ownerHeaders, body: "{}" });
+    expect(deadline).toHaveBeenCalledWith(30_000);
+    expect(deadline).not.toHaveBeenCalledWith(57_000);
+  });
+
   it("uses the exchanged bearer for owned computer calls and streams and denies other machines", async () => {
     await provision("alice-build", "build", BUILD);
     await provision("alice-primary", "primary", "203.0.113.12");
