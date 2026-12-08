@@ -3,7 +3,7 @@ import { MessageSquare, Plus, Terminal } from "lucide-react";
 import { Button } from "@matrix-os/ui";
 import {
   buildCurrentComputer, buildSessionTree, SetupChecklist, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, EmptyState, fleetHealth, FleetStatus, MatrixAgentButton, Rail, RightPanelHost, setActiveContext, ShellLayout,
-  ShortcutSheet, StatusBar, StudioSidebar, TabBar, Titlebar, ViewSwitcher, useStudioRootAttributes,
+  ShortcutSheet, StatusBar, StudioSidebar, TabBar, Titlebar, ViewSwitcher, RailPaneHost, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
   type SidebarRow,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
@@ -23,6 +23,7 @@ import { useLocalTerminals } from "../terminal-window/use-local-terminals";
 import { useSshMachines } from "../terminal-window/use-ssh-machines";
 import type { LocalMachine, LocalTerminalFact } from "../../../../shared/local-terminals";
 import { TabErrorBoundary, TabPane } from "../mission-control/TabContent";
+import { StudioSurfaceChrome } from "./StudioSurfaceChrome";
 import { desktopTabViews } from "./desktop-tab-views";
 import { useChecklistObservation, useOverlayLease, useShowReopenedHiddenTab, useStudioKeys } from "./desktop-studio-hooks";
 import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, isNativeEmbedTab, openStudioRow, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
@@ -119,7 +120,9 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const [search, setSearch] = useState("");
   const [sheetOpen, setSheetOpen] = useState(false);
   const [popoverOpen, setPopoverOpen] = useState(false);
-  useStudioRootAttributes(true, "system", desktopStudioMaterial());
+  useStudioRootAttributes(true, undefined, desktopStudioMaterial());
+  useStudioActiveViewMarker(true);
+  const railPane = useRailPane(isFlagOn);
   useOverlayLease(sheetOpen);
   useShowReopenedHiddenTab(activeTabId);
   useChecklistObservation({ status, connected: data.connected, tabs, sessions: data.namedSessions, hydrated: firstRunHydrated });
@@ -204,7 +207,13 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         ) : visibleTabs.map((tab) => (
           <div key={tab.id} className="st-tab-panel" role="tabpanel" aria-labelledby={`st-tab-${tab.id}`} hidden={tab.id !== activeTabId}>
             <TabErrorBoundary tabTitle={tab.title} onClose={() => closeStudioTab(tab.id)}>
-              <TabPane tab={tab} active={tab.id === activeTabId && !(overlayOpen && isNativeEmbedTab(tab))} visible={tab.id === activeTabId} />
+              {tab.kind === "work" ? (
+                <StudioSurfaceChrome fallbackTitle={tab.chatTitle ?? "New chat"} context={[data.projects.find((p) => p.slug === tab.projectSlug)?.name ?? tab.projectSlug, data.label]}>
+                  <TabPane tab={tab} active={tab.id === activeTabId && !(overlayOpen && isNativeEmbedTab(tab))} visible={tab.id === activeTabId} />
+                </StudioSurfaceChrome>
+              ) : (
+                <TabPane tab={tab} active={tab.id === activeTabId && !(overlayOpen && isNativeEmbedTab(tab))} visible={tab.id === activeTabId} />
+              )}
             </TabErrorBoundary>
           </div>
         ))}
@@ -228,13 +237,14 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })}
           />
         )}
-        rail={<Rail activeId="studio" isFlagOn={isFlagOn} onSelect={(id) => {
+        rail={<Rail activeId={railPane.activeId} isFlagOn={isFlagOn} onSelect={(id) => {
+          railPane.select(id);
           if (id === "apps") useTabs.getState().openTab({ kind: "apps", title: "Apps" });
           if (id === "settings") useTabs.getState().openTab({ kind: "settings", title: "Settings" });
           const active = useTabs.getState().activeTabId;
           if ((id === "apps" || id === "settings") && active) activateStudioTab(active);
         }} />}
-        sidebar={(
+        sidebar={railPane.pane ? <RailPaneHost pane={railPane.pane} /> : (
           <StudioSidebar
             computers={computers}
             rows={rows}

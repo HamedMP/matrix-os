@@ -99,9 +99,9 @@ export const useStudioShell = create<StudioShellState>()((set, get) => {
   };
 });
 
-/** The view the user sees: Studio when active, else Desktop's own Desktop/Canvas mode. */
+/** The visible view, including the fallback while Studio preferences are loading. */
 export function useClientViewMode(studioAvailable: boolean): ClientViewMode {
-  const active = useStudioShell((state) => state.active);
+  const active = useStudioShell((state) => state.hydrated && state.active);
   const desktopMode = useNativeDesktopMode((state) => state.mode);
   return studioAvailable && active ? "studio" : desktopMode;
 }

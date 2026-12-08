@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { combineStudioFlags, STUDIO_V2_FIRST_RUN_FLAG, STUDIO_V2_FLAG, STUDIO_V2_SHELL_FLAG } from "@matrix-os/contracts/studio";
 import { FEATURE_FLAG_TIMEOUT_MS, useFeatureFlag, type FeatureFlagSource } from "../feature-flags.js";
 
@@ -56,25 +56,85 @@ export function applyStudioRootAttributes(root: HTMLElement, enabled: boolean, t
   root.setAttribute("data-studio-material", material);
 }
 
-const holders: Array<{ theme: StudioThemePreference; material: "vibrancy" | "flat" }> = [];
+type StudioMaterial = "vibrancy" | "flat";
 
 /**
- * Reference-counted: the gallery and Studio can both hold the attributes; they come off only when the
- * last enabled holder unmounts (the most recent holder's theme and material apply).
+ * The light/dark mode Settings → Appearance painted on the document root as `data-theme` (Web
+ * `useTheme`, Electron `applyUnifiedTheme`, single-variant themes included). Null until painted.
  */
-export function useStudioRootAttributes(enabled: boolean, theme: StudioThemePreference = "system", material: "vibrancy" | "flat" = "flat"): void {
+export function readAppliedThemeMode(root: HTMLElement): "light" | "dark" | null {
+  const mode = root.getAttribute("data-theme");
+  return mode === "light" || mode === "dark" ? mode : null;
+}
+
+function subscribeAppliedThemeMode(onChange: () => void): () => void {
+  if (typeof MutationObserver === "undefined" || typeof document === "undefined") return () => {};
+  const observer = new MutationObserver(onChange);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  return () => observer.disconnect();
+}
+
+/** Live applied Appearance mode; re-renders when Settings → Appearance repaints the root. */
+export function useAppliedThemeMode(): "light" | "dark" | null {
+  return useSyncExternalStore(
+    subscribeAppliedThemeMode,
+    () => (typeof document === "undefined" ? null : readAppliedThemeMode(document.documentElement)),
+    () => null,
+  );
+}
+
+const holders: Array<{ theme: StudioThemePreference; material: StudioMaterial | undefined }> = [];
+
+function applyHolders(root: HTMLElement): void {
+  if (holders.length === 0) {
+    applyStudioRootAttributes(root, false);
+    return;
+  }
+  // The latest holder with an opinion wins, so an outer view host (whose effect runs after the inner
+  // Studio root's) cannot reset the root's material or an explicit theme.
+  const theme = holders.findLast((holder) => holder.theme !== "system")?.theme ?? "system";
+  const material = holders.findLast((holder) => holder.material !== undefined)?.material ?? "flat";
+  applyStudioRootAttributes(root, true, theme, material);
+}
+
+let activeViews = 0;
+
+/**
+ * `data-studio-active` on the document root while a Studio view itself is mounted. `data-studio-v2` only
+ * says the feature is on (Desktop/Canvas hold it for the view picker); Studio-only styles and hosted
+ * app presentation key on this marker instead. Reference-counted across Studio roots.
+ */
+export function useStudioActiveViewMarker(active: boolean): void {
+  useEffect(() => {
+    if (typeof document === "undefined" || !active) return;
+    activeViews += 1;
+    document.documentElement.setAttribute("data-studio-active", "");
+    return () => {
+      activeViews = Math.max(0, activeViews - 1);
+      if (activeViews === 0) document.documentElement.removeAttribute("data-studio-active");
+    };
+  }, [active]);
+}
+
+/**
+ * Reference-counted: the view host, Studio, first run and the gallery can all hold the attributes; they
+ * come off only when the last enabled holder unmounts. `theme` defaults to the applied Appearance mode
+ * (falling back to the system media query until a mode is painted), so the shell and every surface
+ * hosted in it follow Settings → Appearance live.
+ */
+export function useStudioRootAttributes(enabled: boolean, theme?: StudioThemePreference, material?: StudioMaterial): void {
+  const applied = useAppliedThemeMode();
+  const resolved: StudioThemePreference = theme ?? applied ?? "system";
   useEffect(() => {
     if (typeof document === "undefined" || !enabled) return;
     const root = document.documentElement;
-    const holder = { theme, material };
+    const holder = { theme: resolved, material };
     holders.push(holder);
-    applyStudioRootAttributes(root, true, theme, material);
+    applyHolders(root);
     return () => {
       const index = holders.indexOf(holder);
       if (index >= 0) holders.splice(index, 1);
-      const top = holders.at(-1);
-      if (top) applyStudioRootAttributes(root, true, top.theme, top.material);
-      else applyStudioRootAttributes(root, false);
+      applyHolders(root);
     };
-  }, [enabled, theme, material]);
+  }, [enabled, resolved, material]);
 }

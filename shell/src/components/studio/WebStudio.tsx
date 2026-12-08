@@ -5,7 +5,7 @@ import { MessageSquare, Plus, Terminal } from "lucide-react";
 import { Button } from "@matrix-os/ui";
 import {
   BROWSER_RESERVED_SHORTCUTS, buildSessionTree, SetupChecklist, type RightPanelContext, EmptyState, fleetHealth, FleetStatus, isTypingTarget, MatrixAgentButton, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
-  StudioSidebar, studioHost, TabBar, Titlebar, ViewSwitcher, useStudioRootAttributes, type SidebarRow,
+  StudioSidebar, studioHost, TabBar, Titlebar, ViewSwitcher, RailPaneHost, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes, type SidebarRow,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
 import type { ChatState } from "@/hooks/useChatState";
@@ -47,6 +47,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const [sheetOpen, setSheetOpen] = useState(false);
   const [page, setPage] = useState<"apps" | null>(null);
   useStudioRootAttributes(true);
+  useStudioActiveViewMarker(true);
+  const railPane = useRailPane(shellFlagLookup);
 
   const connected = chat?.connected ?? true;
   const checklistFacts = useWebFirstRun((s) => s.facts);
@@ -102,8 +104,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       open("Files", "__file-browser__");
     },
     openSettings(pageId) {
-      // WS-15's settings registry maps page ids to sections; until then Billing is the one page mapped here.
-      if (pageId === "billing") openSettings("billing");
+      if (pageId === "billing" || pageId === "organization") openSettings(pageId);
       else openSettings();
     },
   }), [chat, openSettings]);
@@ -150,7 +151,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         sidebarCollapsed={layout.sidebarCollapsed}
         onSidebarWidthChange={(sidebarWidth) => setLayout({ sidebarWidth })}
         titlebar={<Titlebar signedIn agentSlot={<MatrixAgentButton context={{ computerId: COMPUTER_ID, projectId: null, tabId: activeId }} isFlagOn={shellFlagLookup} />} actions={<ViewSwitcher value="studio" onChange={onViewChange} />} sidebarCollapsed={layout.sidebarCollapsed} onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })} />}
-        rail={<Rail activeId={page ?? "studio"} isFlagOn={shellFlagLookup} onSelect={(id) => {
+        rail={<Rail activeId={page ?? railPane.activeId} isFlagOn={shellFlagLookup} onSelect={(id) => {
+          railPane.select(id);
           if (id === "apps") setPage((current) => (current === "apps" ? null : "apps"));
           if (id === "studio") setPage(null);
           if (id === "settings") openSettings();
@@ -158,13 +160,13 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         sidebar={(
           // Chat titles and session names can carry prompt text: keep them out of session replay.
           <div className="ph-no-capture" style={{ display: "contents" }}>
-          <StudioSidebar
+          {railPane.pane ? <RailPaneHost pane={railPane.pane} /> : <StudioSidebar
             computers={computers} rows={rows} selection={selection} onSelect={setSelection} signedIn search={search} onSearch={setSearch}
             split={layout.paneSplit} onSplitChange={(paneSplit) => setLayout({ paneSplit })}
             onOpen={openRow} onToggle={(key) => setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))} onNew={newTerminal}
             onAddComputer={() => open("Computers", "__computers__")}
             selectedKey={activeId ? `s:${COMPUTER_ID}:${activeId}` : null}
-          />
+          />}
           </div>
         )}
         main={(

@@ -13,7 +13,7 @@ function subscribeHash(onChange: () => void) {
 function DesktopStudioGalleryOverlay() {
   const flags = { shell: useDesktopStudioGate((s) => s.shell) };
   const enabled = flags.shell === true;
-  useStudioRootAttributes(enabled, "system", desktopStudioMaterial());
+  useStudioRootAttributes(enabled, undefined, desktopStudioMaterial());
   if (!enabled) return null;
   return <div style={{ position: "fixed", inset: 0, zIndex: DESKTOP_Z_INDEX.dialog }}><StudioGallery /></div>;
 }

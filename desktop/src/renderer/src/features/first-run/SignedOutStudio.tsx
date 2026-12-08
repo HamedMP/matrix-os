@@ -4,7 +4,7 @@ import { Plus, Terminal } from "lucide-react";
 import { Button } from "@matrix-os/ui";
 import {
   buildSessionTree, EmptyState, SetupChecklist, fleetHealth, FleetStatus, Rail, ShellLayout, StatusBar, StudioSidebar, TabBar, Titlebar,
-  useStudioRootAttributes, type SidebarRow, type TabView,
+  useStudioActiveViewMarker, useStudioRootAttributes, type SidebarRow, type TabView,
 } from "@matrix-os/ui/studio";
 import TerminalView from "../terminal/TerminalView";
 import { createPaneAttachManager } from "../terminal/terminal-runtime";
@@ -53,7 +53,8 @@ export function SignedOutStudio({ onSignIn, onAddSsh }: SignedOutStudioProps) {
   const [selection, setSelection] = useState<"all" | string>("all");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [search, setSearch] = useState("");
-  useStudioRootAttributes(true, "system", desktopStudioMaterial());
+  useStudioRootAttributes(true, undefined, desktopStudioMaterial());
+  useStudioActiveViewMarker(true);
 
   const facts = local.state.status === "ready" ? local.state.facts : NO_FACTS;
   const machines = ssh.state.status === "ready" ? ssh.state.machines : NO_MACHINES;

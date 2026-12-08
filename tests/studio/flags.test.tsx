@@ -5,7 +5,7 @@
 import React from "react";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { applyStudioRootAttributes, useStudioFlags, useStudioRootAttributes, type StudioFlags } from "@matrix-os/ui/studio";
+import { applyStudioRootAttributes, useStudioActiveViewMarker, useStudioFlags, useStudioRootAttributes, type StudioFlags } from "@matrix-os/ui/studio";
 import type { FeatureFlagListener, FeatureFlagSource } from "../../packages/ui/src/feature-flags";
 
 afterEach(() => {
@@ -113,6 +113,90 @@ describe("studio root attribute", () => {
     expect(document.documentElement.hasAttribute("data-studio-v2")).toBe(true);
     rerender(<Host on={false} />);
     expect(document.documentElement.hasAttribute("data-studio-v2")).toBe(false);
+  });
+});
+
+// Fault: `data-studio-v2` is also held in Desktop/Canvas while the flag is on (for the view picker),
+// so hosted apps and Studio-only styles could not tell whether Studio itself is showing (D41).
+describe("studio active-view marker", () => {
+  function Studio() {
+    useStudioActiveViewMarker(true);
+    return null;
+  }
+  function ViewHost({ studio }: { studio: boolean }) {
+    useStudioRootAttributes(true);
+    return studio ? <Studio /> : null;
+  }
+
+  it("is on only while a Studio view is mounted, even when the feature marker stays", () => {
+    const root = document.documentElement;
+    const view = render(<ViewHost studio={false} />);
+    expect(root.hasAttribute("data-studio-v2")).toBe(true);
+    expect(root.hasAttribute("data-studio-active")).toBe(false);
+    view.rerender(<ViewHost studio />);
+    expect(root.hasAttribute("data-studio-active")).toBe(true);
+    view.rerender(<ViewHost studio={false} />);
+    expect(root.hasAttribute("data-studio-active")).toBe(false);
+    expect(root.hasAttribute("data-studio-v2")).toBe(true);
+    view.unmount();
+  });
+
+  it("two Studio roots: the marker stays until the last one unmounts", () => {
+    const first = render(<Studio />);
+    const second = render(<Studio />);
+    second.unmount();
+    expect(document.documentElement.hasAttribute("data-studio-active")).toBe(true);
+    first.unmount();
+    expect(document.documentElement.hasAttribute("data-studio-active")).toBe(false);
+  });
+});
+
+// Fault: Studio followed the OS appearance while Settings → Appearance (painted as `data-theme` by
+// Web useTheme and Electron applyUnifiedTheme) chose the other mode, so the shell was dark while
+// hosted apps were light, and changing Appearance never reached Studio (bug item 7).
+describe("studio theme follows the applied Appearance mode", () => {
+  afterEach(() => {
+    document.documentElement.removeAttribute("data-theme");
+  });
+
+  function Host({ on = true, material }: { on?: boolean; material?: "vibrancy" | "flat" }) {
+    useStudioRootAttributes(on, undefined, material);
+    return null;
+  }
+
+  it("uses the painted mode on entry, follows a live change and clears on exit", async () => {
+    const root = document.documentElement;
+    root.setAttribute("data-theme", "light");
+    const view = render(<Host />);
+    expect(root.getAttribute("data-studio-theme")).toBe("light");
+    await act(async () => { root.setAttribute("data-theme", "dark"); await Promise.resolve(); });
+    expect(root.getAttribute("data-studio-theme")).toBe("dark");
+    await act(async () => { root.setAttribute("data-theme", "light"); await Promise.resolve(); });
+    expect(root.getAttribute("data-studio-theme")).toBe("light");
+    view.unmount();
+    expect(root.hasAttribute("data-studio-theme")).toBe(false);
+    expect(root.hasAttribute("data-studio-v2")).toBe(false);
+  });
+
+  it("falls back to the system media query until a mode is painted", () => {
+    render(<Host />);
+    expect(document.documentElement.hasAttribute("data-studio-v2")).toBe(true);
+    expect(document.documentElement.hasAttribute("data-studio-theme")).toBe(false);
+  });
+
+  // Fault: React runs the outer view host's effect after the inner Studio root's, so the outer
+  // host's default material replaced the inner root's vibrancy.
+  it("an outer host without a material keeps the inner root's material", () => {
+    document.documentElement.setAttribute("data-theme", "dark");
+    function Outer() {
+      useStudioRootAttributes(true);
+      return <Host material="vibrancy" />;
+    }
+    const view = render(<Outer />);
+    expect(document.documentElement.getAttribute("data-studio-material")).toBe("vibrancy");
+    expect(document.documentElement.getAttribute("data-studio-theme")).toBe("dark");
+    view.unmount();
+    expect(document.documentElement.hasAttribute("data-studio-material")).toBe(false);
   });
 });
 

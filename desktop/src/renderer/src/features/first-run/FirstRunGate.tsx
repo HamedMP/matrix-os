@@ -25,7 +25,7 @@ export default function FirstRunGate() {
 
   useEffect(() => { void useFirstRun.getState().load(); }, []);
   // Welcome, Add SSH and Sign in later use the Studio tokens, which are scoped to [data-studio-v2].
-  useStudioRootAttributes(flags.firstRun === true, "system", desktopStudioMaterial());
+  useStudioRootAttributes(flags.firstRun === true, undefined, desktopStudioMaterial());
 
   // Approval flips the app to signed-in and unmounts this gate before SignInLater can call onSignedIn, so
   // Studio is chosen when sign-in starts; the signed-in shell's prefs load keeps that choice.

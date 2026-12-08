@@ -9,15 +9,22 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@desktop/renderer/src/lib/operator", () => ({ invoke: vi.fn(async () => ({ value: null })), onEvent: vi.fn(() => () => {}) }));
-vi.mock("@desktop/renderer/src/features/mission-control/TabContent", () => ({
-  TabPane: ({ tab, active }: { tab: { title: string }; active: boolean }) => <div data-testid="pane">{`${tab.title}:${active ? "active" : "bg"}`}</div>,
-  TabErrorBoundary: ({ children }: { children: React.ReactNode }) => children,
-}));
+vi.mock("@desktop/renderer/src/features/mission-control/TabContent", async () => {
+  const { useSurfaceChromeHost } = await import("@desktop/renderer/src/features/desktop-shell/SurfaceChrome");
+  function TabPane({ tab, active }: { tab: { title: string }; active: boolean }) {
+    // WorkTab drops its standalone Chat navigation only when a chrome host exists (D38).
+    const hosted = useSurfaceChromeHost() !== null;
+    return <div data-testid="pane" data-hosted={hosted || undefined}>{`${tab.title}:${active ? "active" : "bg"}`}</div>;
+  }
+  return { TabPane, TabErrorBoundary: ({ children }: { children: React.ReactNode }) => children };
+});
 
 import { invoke } from "@desktop/renderer/src/lib/operator";
 import { useTabs } from "@desktop/renderer/src/stores/tabs";
 import { useNativeDesktopMode } from "@desktop/renderer/src/stores/native-desktop-mode";
 import { useStudioShell } from "@desktop/renderer/src/stores/studio/studio-shell";
+import { useAppearance } from "@desktop/renderer/src/stores/appearance";
+import { DEFAULT_THEME_ID } from "@desktop/renderer/src/design/themes";
 import { DesktopStudioRoot } from "@desktop/renderer/src/features/studio/DesktopStudioRoot";
 import { runStudioShortcut } from "@desktop/renderer/src/features/studio/studio-actions";
 
@@ -37,6 +44,42 @@ describe("Electron Studio root", () => {
     expect(screen.getByRole("button", { name: /New chat/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /New terminal/ })).toBeInTheDocument();
     expect(document.querySelector("[aria-busy='true'], .animate-spin")).toBeNull();
+  });
+
+  // Fault (D38): the Chat tab rendered WorkTab with no chrome host, so it showed the legacy Chat
+  // navigation as a second sidebar and no Studio subheader.
+  it("hosts a Chat tab in the Studio subheader; other tabs get no chrome host", () => {
+    useTabs.getState().openTab({ kind: "terminal", title: "fix-ci", sessionName: "fix-ci" });
+    useTabs.getState().openTab({ kind: "work", title: "Chat", workRoute: "chat" });
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    const [terminal, chat] = screen.getAllByTestId("pane");
+    expect(terminal).not.toHaveAttribute("data-hosted");
+    expect(chat).toHaveAttribute("data-hosted");
+    expect(screen.getByRole("group", { name: "Chat" })).toHaveTextContent("New chat");
+  });
+
+  // Fault (D37): Team's registered sidebar pane was never rendered, so its navigation sat inside the tab
+  // while the stale Computers pane kept the sidebar.
+  it("the Team rail puts Team's registered pane in the sidebar; Studio brings Computers back", async () => {
+    const { registerRailItem, registerSidebarPane, registerStudioBuiltins } = await import("@matrix-os/ui/studio");
+    const { Users } = await import("lucide-react");
+    registerStudioBuiltins();
+    const undoRail = registerRailItem({ id: "team", label: "Team", icon: Users });
+    const undoPane = registerSidebarPane({ id: "team", railId: "team", title: "Team", component: () => <div>Team people</div> });
+    try {
+      render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      expect(screen.getByRole("listbox", { name: "Computers" })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Team" }));
+      expect(screen.getByText("Team people")).toBeInTheDocument();
+      expect(screen.queryByRole("listbox", { name: "Computers" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Team" })).toHaveAttribute("aria-current", "page");
+      fireEvent.click(screen.getByRole("button", { name: /^Studio/ }));
+      expect(screen.getByRole("listbox", { name: "Computers" })).toBeInTheDocument();
+    } finally {
+      cleanup();
+      undoPane();
+      undoRail();
+    }
   });
 
   it("renders the shared workspace tabs and keeps background tabs mounted", () => {
@@ -220,6 +263,46 @@ describe("Electron Studio root", () => {
     expect(screen.queryByText("Keyboard shortcuts")).toBeNull();
     fireEvent.keyDown(document.body, { key: "?" });
     expect(screen.getByText("Toggle sidebar")).toBeInTheDocument();
+  });
+});
+
+// Fault: Electron Studio passed "system", so with the OS dark and Settings → Appearance on Light the
+// shell was dark while hosted apps were light, and changing Appearance never reached Studio (item 7).
+describe("Studio theme follows Settings → Appearance", () => {
+  afterEach(() => {
+    document.documentElement.removeAttribute("data-theme");
+    document.documentElement.removeAttribute("data-theme-id");
+    document.documentElement.removeAttribute("style");
+    Reflect.deleteProperty(window, "matchMedia");
+  });
+
+  it("uses the applied mode on entry, follows a live change and clears on exit, independent of the OS", async () => {
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: vi.fn().mockReturnValue({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }),
+    });
+    vi.mocked(invoke).mockImplementation(async (channel: string) => (
+      channel === "state:get" ? { value: { theme: "light", themeId: DEFAULT_THEME_ID } } : { value: null }
+    ) as never);
+    await act(async () => { await useAppearance.getState().load(); });
+    const root = document.documentElement;
+    expect(useAppearance.getState().resolvedMode).toBe("light");
+
+    const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    expect(root.getAttribute("data-studio-theme")).toBe("light");
+    expect(root.hasAttribute("data-studio-active")).toBe(true);
+
+    await act(async () => { await useAppearance.getState().setMode("dark"); });
+    expect(root.getAttribute("data-studio-theme")).toBe("dark");
+
+    await act(async () => { await useAppearance.getState().setMode("light"); });
+    expect(root.getAttribute("data-studio-theme")).toBe("light");
+
+    view.unmount();
+    expect(root.hasAttribute("data-studio-theme")).toBe(false);
+    expect(root.hasAttribute("data-studio-v2")).toBe(false);
+    expect(root.hasAttribute("data-studio-active")).toBe(false);
+    vi.mocked(invoke).mockImplementation(async () => ({ value: null }) as never);
   });
 });
 

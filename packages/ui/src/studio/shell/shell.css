@@ -232,6 +232,17 @@
 .st-tab-panel { position: absolute; inset: 0; display: flex; flex-direction: column; min-height: 0; }
 .st-tab-panel[hidden] { display: none; }
 
+/* A rail's registered sidebar pane in the shared slot (D37) */
+.st-rail-pane { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: auto; }
+
+/* Studio Chat tab subheader (D38, Figma 3b.2 `3036:826`): overlaid like the OSWindow top bar */
+.st-surface-chrome { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
+.st-surface-subheader { position: absolute; top: 0; left: 0; z-index: 20; height: 48px; display: flex; align-items: center; gap: 8px; padding: 0 12px 0 16px; min-width: 0; pointer-events: none; }
+.st-surface-subheader > * { pointer-events: auto; }
+.st-surface-subheader-title { font: var(--studio-text-body); font-weight: 500; color: var(--studio-text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+.st-surface-subheader-context { font: var(--studio-text-small); color: var(--studio-text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 2 auto; }
+.st-surface-subheader-actions { margin-left: auto; display: flex; align-items: center; gap: 4px; flex: none; }
+
 /* Matrix agent button `3084:32753`: Forest on light, Sentinel on dark */
 .st-agent-btn { position: relative; width: 24px; height: 24px; border: 0; border-radius: 6px; background: transparent; color: var(--studio-logo-mark); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; -webkit-app-region: no-drag; }
 .st-agent-btn svg { width: 14px; height: 14px; }
