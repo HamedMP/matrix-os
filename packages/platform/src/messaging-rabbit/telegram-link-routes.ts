@@ -2,6 +2,7 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { RabbitConnectionStatusSchema, RabbitLinkStartSchema, TelegramLinkConfirmParamSchema, type MessagingErrorCode } from "@matrix-os/contracts";
 import type { MessagingFeatureGate } from "./feature-gate.js";
+import type { MessagingAnalytics } from "./analytics.js";
 import { TelegramRepositoryError, type TelegramRepository } from "../telegram/repository.js";
 
 type Vars = { Variables: { rabbitOwner: string } };
@@ -21,6 +22,7 @@ export function createTelegramLinkRoutes(options: {
   publicOrigin: string;
   telegram?: { repository: TelegramRepository; botUsername: string };
   now?: () => Date;
+  analytics?: MessagingAnalytics;
 }): Hono<Vars> {
   const app = new Hono<Vars>();
   const now = options.now ?? (() => new Date());
@@ -69,13 +71,17 @@ export function createTelegramLinkRoutes(options: {
     if (!params.success) return fail(c, "invalid", 422);
     try {
       const connection = await options.telegram!.repository.confirm(c.get("rabbitOwner"), params.data.linkId);
+      options.analytics?.capture(c.get("rabbitOwner"), { event: "messaging_rabbit_linked", channel: "telegram", method: "deep_link" });
       c.header("Cache-Control", "no-store");
       return c.json({ linked: true, handle: connection.username ? `@${connection.username}` : null });
     } catch (error: unknown) { return failure(c, error); }
   });
 
   app.delete("/api/messaging/rabbit/telegram/connection", async (c) => {
-    try { await options.telegram!.repository.disconnect({ owner: c.get("rabbitOwner") }); return c.body(null, 204); }
+    try {
+      if (await options.telegram!.repository.disconnect({ owner: c.get("rabbitOwner") })) options.analytics?.capture(c.get("rabbitOwner"), { event: "messaging_rabbit_unlinked", channel: "telegram" });
+      return c.body(null, 204);
+    }
     catch (error: unknown) { return failure(c, error); }
   });
   return app;
