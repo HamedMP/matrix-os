@@ -143,6 +143,10 @@ function toSession(computerId: string, terminal: TerminalSession): StudioSession
   };
 }
 
+function connectorKey(computer: Pick<StudioComputer, "id" | "baseUrl">): string {
+  return `${computer.id}@${computer.baseUrl}`;
+}
+
 export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixClient {
   const limit = createLimiter(SUMMARY_MAX_IN_FLIGHT);
   // Bounded by the inventory limit (20) plus one self-hosted entry.
@@ -197,7 +201,9 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
         next.set(computer.id, { computer, token: deps.getToken });
       }
     }
-    for (const id of connectors.keys()) if (!next.has(id)) connectors.delete(id);
+    // Connectors are keyed by computer and address: a new self-hosted gateway (also self:primary) never reuses the old one.
+    const live = new Set([...next.values()].map((entry) => connectorKey(entry.computer)));
+    for (const key of connectors.keys()) if (!live.has(key)) connectors.delete(key);
     known = next;
     return [...next.values()].map((entry) => entry.computer);
   }
@@ -269,10 +275,11 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
         connect: async (options) => {
           const entry = await knownEntry(computerId);
           if (!entry) throw new Error(COMPUTER_UNAVAILABLE);
-          let connector = connectors.get(computerId);
+          const key = connectorKey(entry.computer);
+          let connector = connectors.get(key);
           if (!connector) {
             connector = deps.terminalConnector(entry.computer.baseUrl, entry.token);
-            connectors.set(computerId, connector);
+            connectors.set(key, connector);
           }
           return connector.connect(options);
         },
