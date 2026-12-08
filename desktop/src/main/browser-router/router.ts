@@ -36,6 +36,8 @@ interface Route {
   client: RouteClient;
   proxy: RouteProxy;
   network: NetworkLog;
+  /** A counter value from the last `partitionFor` for this computer; the lowest is closed first when a new computer needs room. */
+  lastUsed: number;
 }
 
 /**
@@ -57,10 +59,29 @@ export function createBrowserRouter(deps: BrowserRouterDeps) {
   const pending = new Map<string, Promise<Route>>();
   /** Bumped on every auth change; a route built across a change is discarded. */
   let epoch = 0;
+  let uses = 0;
 
   async function shut(route: Route): Promise<void> {
     route.client.close();
     await route.proxy.close();
+  }
+
+  /**
+   * Routes are never released tab by tab, so the cap is kept by closing the
+   * route that went unused the longest (its client and its proxy). Its tabs
+   * fail closed, and opening one again routes that computer afresh.
+   */
+  async function makeRoom(): Promise<void> {
+    let oldest: Route | null = null;
+    for (const route of routes.values()) if (!oldest || route.lastUsed < oldest.lastUsed) oldest = route;
+    // Every slot is a route still being built: nothing can be closed yet.
+    if (!oldest) throw new Error("Too many routed computers");
+    routes.delete(oldest.partition);
+    try {
+      await shut(oldest);
+    } catch (error: unknown) {
+      console.warn("[browser-router] Closing an unused route failed:", error instanceof Error ? error.name : "UnknownError");
+    }
   }
 
   async function build(slot: string, partition: string): Promise<Route> {
@@ -85,7 +106,7 @@ export function createBrowserRouter(deps: BrowserRouterDeps) {
       client.close();
       throw error;
     }
-    return { slot, partition, client, proxy, network };
+    return { slot, partition, client, proxy, network, lastUsed: 0 };
   }
 
   return {
@@ -93,12 +114,18 @@ export function createBrowserRouter(deps: BrowserRouterDeps) {
     async partitionFor(slot: string): Promise<string> {
       const partition = routedPartitionFor(slot, deps.getAccount() ?? "");
       const existing = routes.get(partition);
-      if (existing) return existing.partition;
-      if (routes.size + pending.size >= MAX_ROUTES) throw new Error("Too many routed computers");
+      if (existing) {
+        uses += 1;
+        existing.lastUsed = uses;
+        return existing.partition;
+      }
       const startedIn = epoch;
       let building = pending.get(partition);
       if (!building) {
-        building = build(slot, partition).finally(() => pending.delete(partition));
+        // At the cap, the least recently used route gives way. It leaves `routes` before
+        // anything is awaited, so two new computers at once each close a different one.
+        const room = routes.size + pending.size >= MAX_ROUTES ? makeRoom() : Promise.resolve();
+        building = room.then(() => build(slot, partition)).finally(() => pending.delete(partition));
         pending.set(partition, building);
       }
       const route = await building;
@@ -107,6 +134,8 @@ export function createBrowserRouter(deps: BrowserRouterDeps) {
         await shut(route);
         throw new Error("Account changed");
       }
+      uses += 1;
+      route.lastUsed = uses;
       routes.set(partition, route);
       return route.partition;
     },

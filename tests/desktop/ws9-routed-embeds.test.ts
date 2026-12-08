@@ -35,6 +35,41 @@ describe("WS-9 C2 routed browser router", () => {
     await router.close();
   });
 
+  it("routes a 17th computer by closing the route unused the longest, proxy included", async () => {
+    const closedClients: string[] = [];
+    const closedProxies: number[] = [];
+    let nextPort = 52_000;
+    const router = createBrowserRouter({
+      getGatewayOrigin: () => "https://app.example.test",
+      getToken: () => "token",
+      getAccount: () => "hamed",
+      sessionFor: () => ({ setProxy: async () => {} }),
+      createClient: ({ runtimeSlot }) => ({ open: vi.fn(), close: () => closedClients.push(runtimeSlot), state: () => "routed" }) as never,
+      startProxy: async () => {
+        const port = nextPort;
+        nextPort += 1;
+        return { port, username: "matrix", password: "secret", close: async () => { closedProxies.push(port); } };
+      },
+    });
+    for (let index = 0; index < 16; index += 1) await router.partitionFor(`c${index}`);
+    // c0 is used again, so c1 is now the computer whose route went unused the longest.
+    await router.partitionFor("c0");
+    expect(await router.partitionFor("c16")).toBe(routedPartitionFor("c16", "hamed"));
+    expect(closedClients).toEqual(["c1"]);
+    expect(closedProxies).toEqual([52_001]);
+    expect(router.routedPartition("c1")).toBeNull();
+    expect(router.credentialFor("127.0.0.1", 52_001)).toBeNull();
+    expect(router.routedPartition("c0")).not.toBeNull();
+    // Going back to that computer routes it again, in place of the next one unused the longest.
+    expect(await router.partitionFor("c1")).toBe(routedPartitionFor("c1", "hamed"));
+    expect(closedClients).toEqual(["c1", "c2"]);
+    // Two new computers at once each make their own room: never more than 16 routes.
+    await Promise.all([router.partitionFor("c17"), router.partitionFor("c18")]);
+    expect(closedClients).toEqual(["c1", "c2", "c3", "c4"]);
+    expect(nextPort - 52_000 - closedProxies.length).toBe(16);
+    await router.close();
+  });
+
   it("gives each account its own partitions, and closes every route on an auth change", async () => {
     let account: string | null = "alice";
     const closed: string[] = [];
