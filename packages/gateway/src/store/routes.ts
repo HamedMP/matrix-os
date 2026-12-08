@@ -193,7 +193,8 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
     homePath: options.homePath,
     tables: options.appRegistry ?? null,
     recovered, timing: options.installJobTiming, mutateApp,
-    ...(platform?.artifact ? { community: { homePath: options.homePath, download: (listingId: string) => platform.artifact!(listingId), keyring, namespaceExists } } : {}),
+    canResumeQueued: () => isStoreFlagEnabled("matrix_store_install", env),
+    ...(platform?.artifact ? { community: { homePath: options.homePath, download: (listingId, signal) => platform.artifact!(listingId, signal), keyring, namespaceExists } } : {}),
     onInstalled: job => report(job.listingId, true),
   });
   const ready = jobs.ready;

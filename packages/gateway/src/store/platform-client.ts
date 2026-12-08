@@ -25,7 +25,7 @@ export interface StorePlatformClient {
   recordUninstall?(listingId: string): Promise<void>;
   submit?(submission: StoreSubmission): Promise<{ listingId: string; versionId: string; version: string; reviewRequired: boolean }>;
   publisherListings?(): Promise<StorePublisherListing[]>;
-  artifact?(listingId: string): Promise<StoreSignedArtifact>;
+  artifact?(listingId: string, signal?: AbortSignal): Promise<StoreSignedArtifact>;
   keys?(): Promise<{ id: string; publicKeyPem: string }[]>;
   /** The signed kill list (public); the gateway verifies it before trusting it. */
   killList?(): Promise<StoreKillList>;
@@ -70,7 +70,7 @@ export function createStorePlatformClient(options: StorePlatformClientOptions): 
   const doFetch = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? STORE_PLATFORM_TIMEOUT_MS;
 
-  async function get(path: string, params: Record<string, string | undefined>, missingIsNull: boolean, init?: { method: "PUT" | "POST" | "GET" | "DELETE"; body?: unknown; timeoutMs?: number; maxBytes?: number }): Promise<unknown | null> {
+  async function get(path: string, params: Record<string, string | undefined>, missingIsNull: boolean, init?: { method: "PUT" | "POST" | "GET" | "DELETE"; body?: unknown; timeoutMs?: number; maxBytes?: number; signal?: AbortSignal }): Promise<unknown | null> {
     const target = new URL(path, base);
     for (const [key, value] of Object.entries(params)) if (value !== undefined) target.searchParams.set(key, value);
     try {
@@ -80,7 +80,9 @@ export function createStorePlatformClient(options: StorePlatformClientOptions): 
         headers.authorization = `Bearer ${options.machine.token}`;
         headers["content-type"] = "application/json";
       }
-      const response = await doFetch(target, { method: init?.method ?? "GET", headers, ...(init?.body !== undefined ? { body: JSON.stringify(init.body) } : {}), signal: AbortSignal.timeout(init?.timeoutMs ?? timeoutMs), redirect: "error" });
+      const timeout = AbortSignal.timeout(init?.timeoutMs ?? timeoutMs);
+      const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+      const response = await doFetch(target, { method: init?.method ?? "GET", headers, ...(init?.body !== undefined ? { body: JSON.stringify(init.body) } : {}), signal, redirect: "error" });
       if (response.status === 409 && init) { await response.body?.cancel(); throw new StoreError("conflict"); }
       if (response.status === 403 && init) { await response.body?.cancel(); throw new StoreError("forbidden"); }
       if (response.status === 404 && missingIsNull) { await response.body?.cancel(); return null; }
@@ -131,10 +133,10 @@ export function createStorePlatformClient(options: StorePlatformClientOptions): 
       if (!parsed.success) throw new StoreError("unavailable", parsed.error);
       return parsed.data;
     },
-    async artifact(listingId) {
+    async artifact(listingId, signal) {
       const machine = options.machine;
       if (!machine) throw new StoreError("unavailable");
-      const body = await get(`/internal/containers/${encodeURIComponent(machine.handle)}/store/listings/${encodeURIComponent(listingId)}/artifact`, { runtimeSlot: machine.runtimeSlot }, false, { method: "GET", timeoutMs: 30_000, maxBytes: MAX_ARTIFACT_RESPONSE_BYTES });
+      const body = await get(`/internal/containers/${encodeURIComponent(machine.handle)}/store/listings/${encodeURIComponent(listingId)}/artifact`, { runtimeSlot: machine.runtimeSlot }, false, { method: "GET", timeoutMs: 30_000, maxBytes: MAX_ARTIFACT_RESPONSE_BYTES, signal });
       const parsed = StoreSignedArtifactSchema.safeParse(body);
       if (!parsed.success) throw new StoreError("unavailable", parsed.error);
       return parsed.data;

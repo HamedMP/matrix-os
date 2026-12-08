@@ -7,6 +7,7 @@ import { StoreInstallJobSchema, StoreInstallPlanSchema, StoreInstalledPageSchema
 import { mkdir as mkdirP } from "node:fs/promises";
 import { createAppGalleryService, type AppGalleryService } from "../../../packages/gateway/src/app-gallery/service.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
+import type { StoreInstallJobTiming } from "../../../packages/gateway/src/store/install-jobs.js";
 import { registerStoreRoutes } from "../../../packages/gateway/src/store/routes.js";
 import { installCommunityApp } from "../../../packages/gateway/src/store/community-installer.js";
 import { appCapabilityActionAllowed, appCapabilityIntegrationsAvailable, appCapabilityServiceAllowed, readAppCapabilityAccess } from "../../../packages/gateway/src/app-capabilities/policy.js";
@@ -35,7 +36,7 @@ const anyTables: AppTables = { register: async () => undefined };
 
 type BuildOptions = {
   gallery?: AppGalleryService; flags?: string; version?: string; appRegistry?: AppTables | null;
-  installJobTiming?: { deadlineMs?: number; shutdownMs?: number };
+  installJobTiming?: StoreInstallJobTiming;
 };
 
 function buildRuntime(options: BuildOptions = {}) {
@@ -126,6 +127,40 @@ describe.skipIf(process.platform !== "linux")("gateway store install (first-part
       expect(await result.json()).toEqual(completed);
       expect(await (await readJob(interrupted.id)).json()).toMatchObject({ state: "failed", errorCode: "stalled" });
     } finally { blocked.resolve(); await first.runtime.close(); await restarted.runtime.close(); }
+  });
+
+  it("resumes a queued install after shutdown using its saved plan and skipped integrations", async () => {
+    const blocked = Promise.withResolvers<void>();
+    const entered = Promise.withResolvers<void>();
+    let running = 0;
+    const first = buildRuntime({
+      installJobTiming: { shutdownMs: 25 },
+      appRegistry: { async register() { if (++running === 2) entered.resolve(); await blocked.promise; } },
+    });
+    try {
+      const active = await startJob(first.app, "notes");
+      await startJob(first.app, "focus");
+      await entered.promise;
+      const plan = StoreInstallPlanSchema.parse(await (await post(first.app, "/api/store/installs/plan", { listingId: "matrix:folio" })).json());
+      const job = StoreInstallJobSchema.parse(await (await post(first.app, "/api/store/installs", {
+        type: "start", planId: plan.planId, planRevision: plan.planRevision, skipped: ["gmail"],
+      })).json());
+      expect(job.state).toBe("planned");
+
+      await first.runtime.close();
+      const checkpoint = JSON.parse(await readFile(join(homePath, "data/store-staging/jobs/state.json"), "utf8"));
+      expect(checkpoint).toContainEqual(expect.objectContaining({
+        job: expect.objectContaining({ id: job.id, listingId: plan.listingId, version: plan.version, state: "planned", stepsDone: 0 }),
+        inputs: expect.objectContaining({ planId: plan.planId, skipped: ["gmail"] }),
+      }));
+      const restarted = buildRuntime();
+      try {
+        expect(await waitForTerminal(restarted.app, active.id)).toMatchObject({ state: "failed", errorCode: "stalled" });
+        expect(await waitForTerminal(restarted.app, job.id)).toMatchObject({ state: "installed", limitedBy: ["gmail"] });
+        const policy = JSON.parse(await readFile(join(homePath, "system/app-capabilities.json"), "utf8"));
+        expect(policy.apps.folio).toEqual({ services: {} });
+      } finally { await restarted.runtime.close(); }
+    } finally { blocked.resolve(); await first.runtime.close(); }
   });
 
   it("recovers a publishing job as installed if the app and its record already committed", async () => {

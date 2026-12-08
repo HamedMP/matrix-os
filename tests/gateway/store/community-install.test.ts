@@ -11,6 +11,7 @@ import { StoreError, StoreInstallJobSchema, StoreInstallPlanSchema, StoreInstall
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
 import { createStorePlatformClient, type InstallableListing } from "../../../packages/gateway/src/store/platform-client.js";
 import { AppManifestSchema } from "../../../packages/gateway/src/app-runtime/manifest-schema.js";
+import type { StoreInstallJobTiming } from "../../../packages/gateway/src/store/install-jobs.js";
 import { registerStoreRoutes, type StoreRuntime } from "../../../packages/gateway/src/store/routes.js";
 import { verifySignedArtifact } from "../../../packages/gateway/src/store/artifact-verify.js";
 import { installCommunityApp, ownerDatabaseHasStoreNamespace, replaceWithTrash } from "../../../packages/gateway/src/store/community-installer.js";
@@ -76,8 +77,9 @@ let currentListing: InstallableListing;
 let runtime: StoreRuntime;
 let orgGate: { decision: "instant" | "approval_required"; risk: "low" | "broad"; reasons: string[] } | null = null;
 function build(
-  artifact: StoreSignedArtifact | (() => StoreSignedArtifact | Promise<StoreSignedArtifact>),
+  artifact: StoreSignedArtifact | ((signal?: AbortSignal | null) => StoreSignedArtifact | Promise<StoreSignedArtifact>),
   namespaceExists?: (slug: string) => Promise<boolean>,
+  installJobTiming?: StoreInstallJobTiming,
 ) {
   currentListing = listing;
   const app = new Hono();
@@ -86,7 +88,7 @@ function build(
     url: "http://platform.test", machine: { token: "t", handle: "maya" },
     fetchImpl: async (url, init) => {
       const path = decodeURIComponent(new URL(String(url)).pathname);
-      if (path.endsWith("/artifact")) return Response.json(typeof artifact === "function" ? await artifact() : artifact);
+      if (path.endsWith("/artifact")) return Response.json(typeof artifact === "function" ? await artifact(init?.signal) : artifact);
       if (path === `/api/store/v2/listings/${currentListing.id}`) return Response.json(currentListing);
       if (path.endsWith("/store/installs") || (init?.method === "DELETE" && path.endsWith("/install"))) {
         const report = init?.method === "DELETE"
@@ -102,7 +104,7 @@ function build(
       return Response.json({ items: [], nextCursor: null, asOf: new Date().toISOString(), stale: false });
     },
   });
-  runtime = registerStoreRoutes(app, { homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: "all", NODE_ENV: "production", MATRIX_STORE_PUBLIC_KEYS: JSON.stringify({ "test-key": PEM }) } as NodeJS.ProcessEnv, platform, appRegistry, namespaceExists, computer: () => ({ name: "Test", version: "2026.12.1" }), gallery: { list: async () => [], install: async () => { throw new Error("unused"); } } });
+  runtime = registerStoreRoutes(app, { installJobTiming, homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: "all", NODE_ENV: "production", MATRIX_STORE_PUBLIC_KEYS: JSON.stringify({ "test-key": PEM }) } as NodeJS.ProcessEnv, platform, appRegistry, namespaceExists, computer: () => ({ name: "Test", version: "2026.12.1" }), gallery: { list: async () => [], install: async () => { throw new Error("unused"); } } });
   return app;
 }
 const post = (app: Hono, path: string, body: unknown) => app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -117,6 +119,19 @@ async function install(app: Hono, skipped: string[] = [], listingId = LISTING_ID
 }
 
 describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, R-IN-9b)", () => {
+  it("stalls an install with no progress and aborts its in-flight artifact download", async () => {
+    const download = Promise.withResolvers<StoreSignedArtifact>();
+    const cancelled = vi.fn();
+    const app = build(signal => {
+      signal?.addEventListener("abort", () => { cancelled(); download.reject(signal.reason); }, { once: true });
+      return download.promise;
+    }, undefined, { noProgressMs: 100, deadlineMs: 5_000, shutdownMs: 100 });
+    try {
+      expect(await install(app, ["gmail"])).toMatchObject({ state: "failed", errorCode: "stalled", failedStep: 0 });
+      expect(cancelled).toHaveBeenCalledOnce();
+    } finally { download.resolve(signed(GOOD)); }
+  });
+
   it("requires the listing's minimum Matrix version before starting an install", async () => {
     const app = build(signed(GOOD));
     currentListing = { ...listing, minMatrixVersion: "2026.12.2" };
