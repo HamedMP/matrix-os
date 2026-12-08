@@ -26,6 +26,8 @@ export interface HomeUtilityRouteOptions {
   interactionLogger: InteractionLogger;
   broadcast(message: ServerMessage): void;
   logBestEffortFailure(context: string, error: unknown): void;
+  /** The owner database's app registry (null without one); the Matrix Store creates app tables through it. */
+  appRegistry?: Parameters<typeof registerAppManagementRoutes>[1]["appRegistry"];
 }
 
 export function registerHomeUtilityRoutes(options: HomeUtilityRouteOptions): void {
@@ -196,7 +198,7 @@ export function registerHomeUtilityRoutes(options: HomeUtilityRouteOptions): voi
     return c.json(task);
   });
 
-  registerAppManagementRoutes(app, { homePath });
+  registerAppManagementRoutes(app, { homePath, appRegistry: options.appRegistry });
 
   app.get("/api/cron", (c) => {
     return c.json(cronService.listJobs());

@@ -40,7 +40,16 @@ const listing: StoreListing = {
 };
 const GOOD = { "index.html": "<html>Garden</html>", "dist/index.html": "<html>built</html>", "matrix.json": JSON.stringify({ name: "Garden", slug: "garden", runtime: "vite", runtimeVersion: "^1.0.0", version: "0.0.1", build: { command: "vite build", output: "dist" }, listingTrust: "first_party" }) };
 
+const TABLES = { plants: { columns: { name: "text" } } };
+const WITH_TABLES = { ...GOOD, "matrix.json": JSON.stringify({ ...JSON.parse(GOOD["matrix.json"]), storage: { tables: TABLES } }) };
+/** The owner database's app registry (null: this computer has no owner database). */
+type Registered = { slug: string; tables: Record<string, { columns: Record<string, string> }> };
+let registered: Registered[];
+let appRegistry: { register(app: Registered): Promise<void> } | null;
+
 beforeEach(async () => {
+  registered = [];
+  appRegistry = { register: async app => { registered.push({ slug: app.slug, tables: app.tables }); } };
   root = await mkdtemp(join(await realpath(tmpdir()), "matrix-store-community-"));
   homePath = join(root, "home");
   await mkdir(join(homePath, "system"), { recursive: true });
@@ -66,7 +75,7 @@ function build(artifact: StoreSignedArtifact | (() => StoreSignedArtifact)) {
       return Response.json({ items: [], nextCursor: null, asOf: new Date().toISOString(), stale: false });
     },
   });
-  registerStoreRoutes(app, { homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: "all", NODE_ENV: "production", MATRIX_STORE_PUBLIC_KEYS: JSON.stringify({ "test-key": PEM }) } as NodeJS.ProcessEnv, platform, gallery: { list: async () => [], install: async () => { throw new Error("unused"); } } });
+  registerStoreRoutes(app, { homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: "all", NODE_ENV: "production", MATRIX_STORE_PUBLIC_KEYS: JSON.stringify({ "test-key": PEM }) } as NodeJS.ProcessEnv, platform, appRegistry, gallery: { list: async () => [], install: async () => { throw new Error("unused"); } } });
   return app;
 }
 const post = (app: Hono, path: string, body: unknown) => app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -355,6 +364,82 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     expect(job.state).toBe("failed");
     expect(await readFile(join(homePath, "system/app-capabilities.json"), "utf8")).toBe(text);
     expect((await readdir(join(homePath, "system"))).filter(f => f.endsWith(".tmp"))).toEqual([]);
+  });
+
+  describe("database tables are created before the app is published (Codex P1)", () => {
+    const start = async (app: Hono) => {
+      const plan = StoreInstallPlanSchema.parse(await (await post(app, "/api/store/installs/plan", { listingId: LISTING_ID })).json());
+      return StoreInstallJobSchema.parse(await (await post(app, "/api/store/installs", { type: "start", planId: plan.planId, planRevision: 1, skipped: [] })).json());
+    };
+    const waitFor = async (app: Hono, id: string, done: (job: StoreInstallJob) => boolean) => {
+      for (let i = 0; i < 300; i += 1) {
+        const job = StoreInstallJobSchema.parse(await (await app.request(`/api/store/installs/${id}`)).json());
+        if (done(job)) return job;
+        await new Promise(r => setTimeout(r, 10));
+      }
+      throw new Error("install never got there");
+    };
+    const finished = (job: StoreInstallJob) => job.state === "installed" || job.state === "failed";
+
+    it("creates the declared tables before publication, and reports the tables step only once they exist", async () => {
+      let release!: () => void;
+      const gate = new Promise<void>(r => { release = r; });
+      let visibleWhenCreating: boolean | null = null;
+      appRegistry = { register: async app => { visibleWhenCreating = (await readdir(homePath)).includes("apps"); await gate; registered.push({ slug: app.slug, tables: app.tables }); } };
+      const app = build(signed(WITH_TABLES));
+      const { id } = await start(app);
+      // While the tables are being created, only "downloaded" and "verified" are reported done.
+      expect(await waitFor(app, id, job => job.state === "tables" || finished(job))).toMatchObject({ state: "tables", stepsDone: 2 });
+      expect(visibleWhenCreating).toBe(false);
+      release();
+      expect(await waitFor(app, id, finished)).toMatchObject({ state: "installed", stepsDone: 5 });
+      expect(registered).toEqual([{ slug: "garden", tables: TABLES }]);
+    });
+
+    it("a failed table creation fails the install at the tables step: no app, no grant, no record", async () => {
+      appRegistry = { register: async () => { throw new Error("connection refused 10.0.0.5:5432"); } };
+      const job = await install(build(signed(WITH_TABLES)));
+      expect(job).toMatchObject({ state: "failed", errorCode: "tables_failed", failedStep: 2, stepsDone: 2 });
+      expect(JSON.stringify(job)).not.toContain("5432");
+      expect(await readdir(homePath)).not.toContain("apps");
+      expect(Object.keys(JSON.parse(await readFile(join(homePath, "system/app-capabilities.json"), "utf8")).apps)).toEqual(["my-crm"]);
+      expect(await readdir(join(homePath, "data"))).not.toContain("store-installs");
+    });
+
+    it("an app that declares tables is not installed on a computer without a database; one without tables is", async () => {
+      appRegistry = null;
+      expect(await install(build(signed(WITH_TABLES)))).toMatchObject({ state: "failed", errorCode: "tables_failed", failedStep: 2 });
+      expect(await readdir(homePath)).not.toContain("apps");
+      expect(await install(build(signed(GOOD)))).toMatchObject({ state: "installed", stepsDone: 5 });
+    });
+
+    it("another listing's install never touches the tables of the app that holds the slug", async () => {
+      await mkdir(join(homePath, "data/store-installs"), { recursive: true });
+      await writeFile(join(homePath, "data/store-installs/garden.json"), JSON.stringify({ listingId: "zzz999:garden", versionId: "v", version: "1.0.0", capabilities: [], files: {} }));
+      expect(await install(build(signed(WITH_TABLES)))).toMatchObject({ state: "failed", errorCode: "conflict" });
+      expect(registered).toEqual([]);
+    });
+
+    it("an update creates the new version's tables before the old app is replaced, so no old schema is kept", async () => {
+      let live = signed(WITH_TABLES);
+      const app = build(() => live);
+      expect((await install(app)).state).toBe("installed");
+      const next = { plants: { columns: { name: "text", sown_on: "date" } }, beds: { columns: { label: "text" } } };
+      const files = { ...WITH_TABLES, "index.html": "<html>v2</html>", "matrix.json": JSON.stringify({ ...JSON.parse(GOOD["matrix.json"]), storage: { tables: next } }) };
+      live = { ...signed(files, {}, privateKey, "bbbbbbbb-2222-4333-8444-555555555555"), version: "1.1.0" };
+      currentListing = { ...listing, version: "1.1.0" };
+      let servedWhenCreating = "";
+      appRegistry!.register = async created => { servedWhenCreating = await readFile(join(homePath, "apps/garden/index.html"), "utf8"); registered.push({ slug: created.slug, tables: created.tables }); };
+      expect((await post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: false })).status).toBe(200);
+      expect(servedWhenCreating).toBe("<html>Garden</html>");
+      expect(registered).toEqual([{ slug: "garden", tables: TABLES }, { slug: "garden", tables: next }]);
+      // A version whose tables cannot be created is not installed: the previous version stays.
+      appRegistry!.register = async () => { throw new Error("db down"); };
+      live = { ...signed({ ...files, "index.html": "<html>v3</html>" }, {}, privateKey, "cccccccc-2222-4333-8444-555555555555"), version: "1.2.0" };
+      currentListing = { ...listing, version: "1.2.0" };
+      expect((await post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: false })).status).toBe(503);
+      expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>v2</html>");
+    });
   });
 
   it("an artifact with a nested matrix.json is refused, so no second app slips in (Greptile #4109)", async () => {

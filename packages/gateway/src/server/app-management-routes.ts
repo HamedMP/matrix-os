@@ -6,7 +6,7 @@ import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
 import { createImageClient, loadIconStyle, buildIconPrompt, generateIconBatch } from "@matrix-os/kernel";
 import { registerAppGalleryRoutes } from "../app-gallery/routes.js";
-import { registerStoreRoutes } from "../store/routes.js";
+import { registerStoreRoutes, type StoreRouteOptions } from "../store/routes.js";
 import { createAppGalleryService } from "../app-gallery/service.js";
 import { getVersion } from "../system-info.js";
 import { listApps } from "../apps.js";
@@ -24,10 +24,10 @@ function isSafeIconStem(value: unknown): value is string {
   return typeof value === "string" && SAFE_ICON_STEM.test(value);
 }
 
-export function registerAppManagementRoutes(app: Hono, options: { homePath: string }): void {
+export function registerAppManagementRoutes(app: Hono, options: { homePath: string; appRegistry?: StoreRouteOptions["appRegistry"] }): void {
   const { homePath } = options;
   registerAppGalleryRoutes(app, { homePath });
-  registerStoreRoutes(app, { homePath, gallery: createAppGalleryService({ homePath }), computer: () => ({ name: process.env.MATRIX_HANDLE || "This computer", version: getVersion() }) });
+  registerStoreRoutes(app, { homePath, appRegistry: options.appRegistry, gallery: createAppGalleryService({ homePath }), computer: () => ({ name: process.env.MATRIX_HANDLE || "This computer", version: getVersion() }) });
   const renameAppBodyLimit = bodyLimit({ maxSize: 4096 });
   const deleteAppBodyLimit = bodyLimit({ maxSize: 4096 });
   const appIconBodyLimit = bodyLimit({ maxSize: 4096 });

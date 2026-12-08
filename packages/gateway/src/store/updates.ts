@@ -5,7 +5,7 @@ import { z } from "zod/v4";
 import { StoreError } from "@matrix-os/contracts/store";
 import { fileDelete, trashRestore } from "../trash.js";
 import { verifySignedArtifact, type StoreKeyring } from "./artifact-verify.js";
-import { installCommunityApp, installRecordPath, readCapabilityGrant, type CapabilityGrant, type InstallRecord } from "./community-installer.js";
+import { installCommunityApp, installRecordPath, readCapabilityGrant, type CapabilityGrant, type InstallRecord, type StoreAppRegistry } from "./community-installer.js";
 import { listCommunityInstalls } from "./community-installs.js";
 import type { StorePlatformClient } from "./platform-client.js";
 
@@ -67,7 +67,7 @@ function newAccess(live: CapabilityGrant | null, next: readonly { id: string; ac
 }
 
 /** Updates (R-MY-1, R-MY-5): compares each Store-installed community app with its live version. */
-export function createStoreUpdates(options: { homePath: string; platform: StorePlatformClient | null; keyring: () => Promise<StoreKeyring> }) {
+export function createStoreUpdates(options: { homePath: string; platform: StorePlatformClient | null; keyring: () => Promise<StoreKeyring>; tables?: StoreAppRegistry | null }) {
   return {
     async list(): Promise<StoreUpdateInfo[]> {
       if (!options.platform) return [];
@@ -107,6 +107,8 @@ export function createStoreUpdates(options: { homePath: string; platform: StoreP
       const approved = new Set(allowNewAccess ? approvedAccess : []);
       await installCommunityApp({
         homePath: options.homePath, signed: { ...signed, slug }, files, manifest, skipped: [], jobId: `update-${slug}-${Date.now()}`,
+        // The new version's tables and columns exist before the old app is replaced.
+        tables: options.tables,
         // Decided under the owner-file lock, against the grant as it is now, before anything moves.
         decideGrant: live => {
           const has = liveAccess(live);

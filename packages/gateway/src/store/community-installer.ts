@@ -5,6 +5,9 @@ import { z } from "zod/v4";
 import { StoreError, type StoreSignedArtifact } from "@matrix-os/contracts/store";
 import { withOwnerFileMutation } from "../owner-file-mutations.js";
 import { AppManifestSchema } from "../app-runtime/manifest-schema.js";
+import { AppManifestSchema as OwnerAppManifestSchema } from "../app-manifest.js";
+import type { AppRegistry } from "../app-db-registry.js";
+import { normalizeAppStorageSlug } from "../app-db-types.js";
 import type { VerifiedFile } from "./artifact-verify.js";
 
 const STAGING_SLOTS = 4;
@@ -34,9 +37,35 @@ function serializePolicy(policy: z.infer<typeof PolicySchema>): string {
   return text;
 }
 
-async function exists(path: string): Promise<boolean> {
+export async function pathExists(path: string): Promise<boolean> {
   try { await lstat(path); return true; }
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; throw error; }
+}
+
+/** The owner database's app registry, as far as the Store uses it (null: no owner database). */
+export type StoreAppRegistry = Pick<AppRegistry, "register">;
+
+const MAX_APP_TABLES = 64;
+/** The same `storage` shape the gateway provisions lazily from an installed manifest. */
+const StorageManifestSchema = z.object({ storage: OwnerAppManifestSchema.shape.storage }).loose();
+
+/**
+ * Creates (or migrates: new tables and columns are added, nothing is dropped) the tables an app's
+ * manifest declares, in the owner database, before the app is published. It resolves only once
+ * they exist, so progress is reported after the fact. An app that declares no tables needs none.
+ * One that does is not installed on a computer without an owner database (`unavailable`): its
+ * tables could never exist there. Callers first check that the slug is not another listing's.
+ */
+export async function provisionStoreAppTables(registry: StoreAppRegistry | null | undefined, app: { slug: string; name: string; version: string; manifest: Record<string, unknown> }): Promise<void> {
+  const parsed = StorageManifestSchema.safeParse(app.manifest);
+  if (!parsed.success) throw new StoreError("incompatible", parsed.error);
+  const tables = parsed.data.storage?.tables ?? {};
+  const count = Object.keys(tables).length;
+  if (count === 0) return;
+  if (count > MAX_APP_TABLES) throw new StoreError("incompatible");
+  if (!registry) throw new StoreError("unavailable");
+  try { await registry.register({ slug: normalizeAppStorageSlug(app.slug), name: app.name, version: app.version, tables }); }
+  catch (error) { throw new StoreError("unavailable", error); }
 }
 
 /**
@@ -125,7 +154,8 @@ async function writeInstallRecord(homePath: string, slug: string, record: Instal
   await writeAtomic(path, JSON.stringify(record));
 }
 
-export type InstallProgress = (step: "verified" | "staged" | "grants" | "published") => void;
+/** Each step is reported after it happened: "tables" means the app's tables exist (or it has none). */
+export type InstallProgress = (step: "verified" | "staged" | "tables" | "grants" | "published") => void;
 
 /**
  * Community install (R-IN-9b steps 3-8): stage privately in data/store-staging/install-<id>,
@@ -144,7 +174,7 @@ export type CapabilityGrant = { services: Record<string, string[]> };
  */
 export type DecideGrant = (live: CapabilityGrant | null) => StoreSignedArtifact["capabilities"];
 
-export async function installCommunityApp(options: { homePath: string; signed: StoreSignedArtifact; files: VerifiedFile[]; manifest: Record<string, unknown>; skipped: readonly string[]; jobId: string; onProgress?: InstallProgress; replaceExisting?: ReplaceExisting; decideGrant?: DecideGrant }): Promise<{ path: string; slug: string }> {
+export async function installCommunityApp(options: { homePath: string; signed: StoreSignedArtifact; files: VerifiedFile[]; manifest: Record<string, unknown>; skipped: readonly string[]; jobId: string; onProgress?: InstallProgress; replaceExisting?: ReplaceExisting; decideGrant?: DecideGrant; tables?: StoreAppRegistry | null }): Promise<{ path: string; slug: string }> {
   const { homePath, signed } = options;
   const slug = signed.slug;
   const stagingRoot = join(homePath, "data/store-staging/installs");
@@ -171,6 +201,19 @@ export async function installCommunityApp(options: { homePath: string; signed: S
       listingTrust: STORE_COMMUNITY_TRUST,
     };
     if (!AppManifestSchema.safeParse(manifest).success) throw new StoreError("incompatible");
+    // Every refusal that needs no write is decided first, so the owner database is never touched
+    // for an install that cannot happen: not under a slug another listing's data holds, not over an
+    // app that is not being updated, and not for an update whose new access was not approved.
+    // The same checks run again below, under the lock that publishes.
+    await withOwnerFileMutation(homePath, async () => {
+      await assertSlugNotHeldByAnotherListing(homePath, slug, signed.listingId);
+      if (!options.replaceExisting && await pathExists(target)) throw new StoreError("conflict");
+      options.decideGrant?.(await readCapabilityGrant(homePath, slug));
+    });
+    // Outside the owner-file lock (a database call). Tables left by an install that fails later are
+    // empty or already this app's, and the next attempt reuses them.
+    await provisionStoreAppTables(options.tables, { slug, name: signed.name, version: signed.version, manifest });
+    options.onProgress?.("tables");
     await withOwnerFileMutation(homePath, async () => {
       const recordPath = installRecordPath(homePath, slug);
       const previousGrant = await readCapabilityGrant(homePath, slug);
@@ -183,7 +226,7 @@ export async function installCommunityApp(options: { homePath: string; signed: S
       let published = false;
       try {
         // An update moves the previous version to Trash first (recoverable); a fresh install never overwrites.
-        if (await exists(target)) {
+        if (await pathExists(target)) {
           if (!options.replaceExisting) throw new StoreError("conflict");
           restoreOld = await options.replaceExisting(target);
         }

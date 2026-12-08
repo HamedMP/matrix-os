@@ -24,13 +24,16 @@ export interface AppGalleryService {
   install(id: string): Promise<GalleryInstallResult>;
 }
 
+/** The tables every bundled starter declares; the Store creates them before it installs one. */
+export const GALLERY_APP_TABLES = { records: { columns: { payload: "jsonb", source_id: "text" } } };
+
 function manifestFor(definition: GalleryApp) {
   return AppManifestSchema.parse({
     name: definition.name, slug: definition.id, description: definition.description,
     category: definition.category, icon: `gallery-${definition.id}`, author: "Matrix OS", version: "1.0.0",
     runtime: "vite", runtimeVersion: "^24.0.0", database: "postgres", scope: "personal", listingTrust: "first_party",
     permissions: [], build: { command: "pnpm exec vite build", output: "dist" },
-    storage: { tables: { records: { columns: { payload: "jsonb", source_id: "text" } } } },
+    storage: { tables: GALLERY_APP_TABLES },
   });
 }
 function injectedFiles(files: Map<string, Buffer>, definition: GalleryApp, icon: Buffer): Map<string, Buffer> {

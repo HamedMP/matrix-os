@@ -27,11 +27,15 @@ beforeEach(async () => {
 });
 afterEach(async () => { await rm(root, { recursive: true, force: true }); });
 
-function build(options: { gallery?: AppGalleryService; flags?: string; version?: string } = {}) {
+type AppTables = { register(app: { slug: string; tables: Record<string, unknown> }): Promise<void> };
+/** Every Made by Matrix app declares tables, so installs need the owner database's app registry. */
+const anyTables: AppTables = { register: async () => undefined };
+
+function build(options: { gallery?: AppGalleryService; flags?: string; version?: string; appRegistry?: AppTables | null } = {}) {
   const app = new Hono();
   app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
   const gallery = options.gallery ?? createAppGalleryService({ homePath, catalogPath, templatePath });
-  registerStoreRoutes(app, { homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: options.flags ?? "all" } as NodeJS.ProcessEnv, platform: null, gallery, computer: () => ({ name: "Maya's Matrix", version: options.version ?? "2026.12.1" }) });
+  registerStoreRoutes(app, { homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: options.flags ?? "all" } as NodeJS.ProcessEnv, platform: null, gallery, appRegistry: options.appRegistry === undefined ? anyTables : options.appRegistry, computer: () => ({ name: "Maya's Matrix", version: options.version ?? "2026.12.1" }) });
   return app;
 }
 const post = (app: Hono, path: string, body: unknown) => app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -253,6 +257,23 @@ describe.skipIf(process.platform !== "linux")("gateway store install (first-part
     expect(await installStarter(build(), "notes")).toMatchObject({ state: "failed", errorCode: "conflict", launchPath: null });
     expect(await readdir(homePath)).toEqual(["data"]);
     expect(await readFile(join(homePath, "data/store-installs/notes.json"), "utf8")).toBe(record);
+  });
+
+  it("a Made by Matrix app's tables are created before it is copied in; when that fails nothing is installed (Codex P1)", async () => {
+    const created: { slug: string; tables: unknown; visible: boolean }[] = [];
+    const recording: AppTables = { register: async app => { created.push({ slug: app.slug, tables: app.tables, visible: (await readdir(homePath)).includes("apps") }); } };
+    expect(await installStarter(build({ appRegistry: recording }), "folio")).toMatchObject({ state: "installed", stepsDone: 4 });
+    expect(created).toEqual([{ slug: "folio", tables: { records: { columns: { payload: "jsonb", source_id: "text" } } }, visible: false }]);
+    // The installed manifest declares exactly the tables that were created.
+    expect(JSON.parse(await readFile(join(homePath, "apps/folio/matrix.json"), "utf8")).storage.tables).toEqual(created[0]!.tables);
+
+    const failing: AppTables = { register: async () => { throw new Error("connection refused"); } };
+    for (const appRegistry of [failing, null]) {
+      const job = await installStarter(build({ appRegistry }), "notes");
+      expect(job).toMatchObject({ state: "failed", errorCode: "tables_failed", failedStep: 1, stepsDone: 1 });
+      expect(await readdir(join(homePath, "apps"))).toEqual(["folio"]);
+      expect(Object.keys(JSON.parse(await readFile(join(homePath, "system/app-capabilities.json"), "utf8")).apps)).toEqual(["folio"]);
+    }
   });
 
   it("the grant is in place before the app is published, and a failed install puts the policy back (Codex P0)", async () => {

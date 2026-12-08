@@ -1342,7 +1342,7 @@ export async function createGateway(config: GatewayConfig) {
 
   registerHomeUtilityRoutes({
     app, homePath, conversations, canvasService, dispatcher, cronService,
-    channelManager, interactionLogger, broadcast, logBestEffortFailure,
+    channelManager, interactionLogger, broadcast, logBestEffortFailure, appRegistry,
   });
 
   registerSystemOperatorRoutes({

@@ -5,8 +5,10 @@ import { GalleryError } from "../app-gallery/filesystem.js";
 import type { StoredPlan } from "./install-plan.js";
 import type { StoreSignedArtifact } from "@matrix-os/contracts/store";
 import { verifySignedArtifact, type StoreKeyring } from "./artifact-verify.js";
-import { assertSlugNotHeldByAnotherListing, installCommunityApp, readCapabilityGrant, restoreCapabilityGrant, writeCapabilityGrants } from "./community-installer.js";
+import { assertSlugNotHeldByAnotherListing, installCommunityApp, pathExists, provisionStoreAppTables, readCapabilityGrant, restoreCapabilityGrant, writeCapabilityGrants, type StoreAppRegistry } from "./community-installer.js";
 import { withOwnerFileMutation } from "../owner-file-mutations.js";
+import { GALLERY_APP_TABLES } from "../app-gallery/service.js";
+import { join } from "node:path";
 
 export const MAX_RUNNING_INSTALLS = 2;
 export const MAX_QUEUED_INSTALLS = 8;
@@ -36,8 +38,12 @@ export interface CommunityInstallDeps {
   keyring(): Promise<StoreKeyring>;
 }
 
-/** `homePath` is where first-party grants are written; without it a first-party install fails. */
-export function createStoreInstallJobs(options: { gallery: AppGalleryService; homePath?: string; community?: CommunityInstallDeps; now?: () => number; onChange?: (job: StoreInstallJob) => void; onInstalled?: (job: StoreInstallJob) => void }) {
+/**
+ * `homePath` is where first-party grants are written; without it a first-party install fails.
+ * `tables` is the owner database's app registry: an app's tables are created through it before
+ * the app is published, and the "tables" progress line is reported only after that succeeded.
+ */
+export function createStoreInstallJobs(options: { gallery: AppGalleryService; homePath?: string; community?: CommunityInstallDeps; tables?: StoreAppRegistry | null; now?: () => number; onChange?: (job: StoreInstallJob) => void; onInstalled?: (job: StoreInstallJob) => void }) {
   const now = options.now ?? Date.now;
   const jobs = new Map<string, StoreInstallJob>();
   const queue: { id: string; stored: StoredPlan; skipped: readonly string[] }[] = [];
@@ -79,9 +85,23 @@ export function createStoreInstallJobs(options: { gallery: AppGalleryService; ho
     // before the app exists, so no moment (and no failure) leaves the app visible with more access
     // than the owner approved; a failed install puts the previous entry back.
     let restoreGrant: (() => Promise<void>) | null = null;
+    let tablesFailed = false;
     try {
       if (!options.homePath) throw new StoreError("unavailable");
       const homePath = options.homePath;
+      // Tables are never created under a slug another listing's data holds, nor for an app that
+      // is already there (nothing will be installed, and that folder may be the owner's own app).
+      const fresh = await withOwnerFileMutation(homePath, async () => {
+        await assertSlugNotHeldByAnotherListing(homePath, slug, stored.listing.id);
+        return !(await pathExists(join(homePath, "apps", slug)));
+      });
+      job = transition(id, jobs.get(id)!.revision, { state: "tables", stepsDone: 1 });
+      if (fresh) {
+        // Before the app is copied in; the line is reported done only after the tables exist.
+        try { await provisionStoreAppTables(options.tables, { slug, name: stored.listing.name, version: stored.listing.version, manifest: { storage: { tables: GALLERY_APP_TABLES } } }); }
+        catch (error) { tablesFailed = true; throw error; }
+      }
+      job = transition(id, jobs.get(id)!.revision, { state: "grants", stepsDone: 2 });
       // The same owner-file lock as community installs and the File API: no lost policy writes.
       const previous = await withOwnerFileMutation(homePath, async () => {
         // A community app that was uninstalled with its data kept still holds this slug.
@@ -91,9 +111,8 @@ export function createStoreInstallJobs(options: { gallery: AppGalleryService; ho
         return before;
       });
       restoreGrant = () => withOwnerFileMutation(homePath, () => restoreCapabilityGrant(homePath, slug, previous));
-      job = transition(id, jobs.get(id)!.revision, { state: "grants", stepsDone: 1 });
       // R-IN-9a: bundled listings keep the existing gallery installer (atomic: staged privately, published last).
-      job = transition(id, job.revision, { state: "tables", stepsDone: 3 });
+      job = transition(id, jobs.get(id)!.revision, { state: "publishing", stepsDone: 3 });
       const result = await options.gallery.install(slug);
       // The app was already there, so nothing was installed: what the owner set for it (a
       // revocation included) stays exactly as it was.
@@ -107,7 +126,7 @@ export function createStoreInstallJobs(options: { gallery: AppGalleryService; ho
       if (closed) return;
       console.warn("[store] first-party install failed", error instanceof Error ? error.name : "UnknownError");
       const current = jobs.get(id)!;
-      transition(id, current.revision, { state: "failed", errorCode: failureCode(error), failedStep: Math.min(current.stepsDone, 3) });
+      transition(id, current.revision, { state: "failed", errorCode: tablesFailed ? "tables_failed" : failureCode(error), failedStep: Math.min(current.stepsDone, 3) });
     }
   }
 
@@ -131,8 +150,9 @@ export function createStoreInstallJobs(options: { gallery: AppGalleryService; ho
       const { files, manifest } = verifySignedArtifact(signed, await community.keyring());
       advance("staging", 2);
       const result = await installCommunityApp({
-        homePath: community.homePath, signed, files, manifest, skipped, jobId: id,
-        onProgress: phase => { if (phase === "staged") advance("tables", 3); if (phase === "grants") advance("grants", 4); },
+        homePath: community.homePath, signed, files, manifest, skipped, jobId: id, tables: options.tables,
+        // A line counts as done only after its work happened: "tables" is the third line.
+        onProgress: phase => { if (phase === "staged") advance("tables", 2); if (phase === "tables") advance("grants", 3); if (phase === "grants") advance("publishing", 4); },
       });
       if (closed) return;
       const job = jobs.get(id)!;

@@ -16,6 +16,7 @@ import { keyringFromEnv } from "./artifact-verify.js";
 import { createStoreKillListPoller } from "./kill-list.js";
 import { createStoreUpdates } from "./updates.js";
 import { createStoreInstallJobs, type StoreInstallJobs } from "./install-jobs.js";
+import type { StoreAppRegistry } from "./community-installer.js";
 
 export interface StoreRouteOptions {
   homePath: string;
@@ -27,6 +28,12 @@ export interface StoreRouteOptions {
   catalog?: StoreCatalogService;
   /** The target computer's display name and Matrix version (R-DT-1, R-ER-4). */
   computer?: () => { name: string; version: string };
+  /**
+   * The owner database's app registry. Installs and updates create an app's tables through it
+   * before the app is published. null or absent: this computer has no owner database, so an app
+   * that declares tables is not installed (an app without tables still is).
+   */
+  appRegistry?: StoreAppRegistry | null;
 }
 
 export interface StoreRuntime { catalog: StoreCatalogService; gallery: AppGalleryService; jobs: StoreInstallJobs; drafts: StoreDrafts; close(): void }
@@ -162,6 +169,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
   const jobs = createStoreInstallJobs({
     gallery,
     homePath: options.homePath,
+    tables: options.appRegistry ?? null,
     ...(platform?.artifact ? { community: { homePath: options.homePath, download: (listingId: string) => platform.artifact!(listingId), keyring } } : {}),
     // Analytics and update offers only (R-MY-3); the installed manifest stays the source of truth.
     onInstalled: job => {
@@ -245,7 +253,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
     } catch (error) { return mapStoreError(c, error); }
   });
 
-  const updates = createStoreUpdates({ homePath: options.homePath, platform, keyring });
+  const updates = createStoreUpdates({ homePath: options.homePath, platform, keyring, tables: options.appRegistry ?? null });
   // `version` is the release the owner saw: a newer one (maybe with more access) asks again.
   // `newAccess` is the added access the owner saw (`service.action`, as GET /api/store/updates lists
   // it): only those actions are approved, so access that became new since then asks again.
