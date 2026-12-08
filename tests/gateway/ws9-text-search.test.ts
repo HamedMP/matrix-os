@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { Hono } from "hono";
 import { FilesTextSearchResultSchema } from "@matrix-os/contracts";
-import { createTextSearch } from "../../packages/gateway/src/files/text-search.js";
+import { TextSearchPathError, createTextSearch, utf16Offset } from "../../packages/gateway/src/files/text-search.js";
 import { registerWs9Routes } from "../../packages/gateway/src/server/ws9-routes.js";
 
 const hasRipgrep = (() => {
@@ -89,5 +89,43 @@ describe("WS-9 B6 project text search", () => {
     const off = new Hono();
     registerWs9Routes(off, { homePath, env: { MATRIX_FLAGS: "studio_v2" } });
     expect((await off.request("/api/files/text-search?q=render")).status).toBe(503);
+  });
+
+  it("refuses a search root that is a symlink leaving the home, with either engine", async () => {
+    const outside = mkdtempSync(join(tmpdir(), "ws9-outside-"));
+    writeFileSync(join(outside, "secret.txt"), "render outside\n");
+    symlinkSync(outside, join(homePath, "projects/escape"));
+    try {
+      await expect(createTextSearch(homePath).search({ ...base, path: "projects/escape", q: "render" })).rejects.toBeInstanceOf(TextSearchPathError);
+      await expect(createTextSearch(homePath, { rgPath: "/nonexistent/rg" }).search({ ...base, path: "projects/escape", q: "render" })).rejects.toBeInstanceOf(TextSearchPathError);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("converts ripgrep's UTF-8 byte offsets to string offsets", () => {
+    const line = "café — render";
+    const byteStart = Buffer.byteLength("café — ", "utf8");
+    expect(utf16Offset(line, byteStart)).toBe("café — ".length);
+    expect(line.slice(utf16Offset(line, byteStart), utf16Offset(line, byteStart + 6))).toBe("render");
+  });
+
+  it.runIf(hasRipgrep)("highlights the right characters after non-ASCII text", async () => {
+    writeFileSync(join(homePath, "projects/site/notes.md"), "café — render\n");
+    const result = await createTextSearch(homePath).search({ ...base, path: "projects/site", q: "render" });
+    if (result.status !== "ok") throw new Error("search failed");
+    const match = result.files.find((file) => file.path === "projects/site/notes.md")!.matches[0]!;
+    expect(match.text.slice(...match.ranges[0]!)).toBe("render");
+  });
+
+  it("stops the fallback walk at the deadline even inside one large folder", async () => {
+    mkdirSync(join(homePath, "big"));
+    for (let index = 0; index < 50; index += 1) writeFileSync(join(homePath, "big", `f${index}.txt`), "render\n");
+    let clock = 0;
+    // Each clock read moves time 1 s on: the 3 s deadline passes inside the folder, before its 50 files are read.
+    const result = await createTextSearch(homePath, { rgPath: "/nonexistent/rg", now: () => (clock += 1000) }).search({ ...base, path: "big", q: "render" });
+    if (result.status !== "ok") throw new Error("search failed");
+    expect(result.timedOut).toBe(true);
+    expect(result.total).toBeLessThan(5);
   });
 });

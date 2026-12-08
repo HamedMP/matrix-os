@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createReadStream } from "node:fs";
-import { lstat, opendir } from "node:fs/promises";
+import { lstat, opendir, realpath } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { createInterface } from "node:readline";
 import {
@@ -56,6 +56,12 @@ function literalMatcher(options: TextSearchOptions): (line: string) => Array<[nu
   };
 }
 
+/** The JS string offset of a UTF-8 byte offset into `text`. */
+export function utf16Offset(text: string, byteOffset: number): number {
+  const bytes = Buffer.from(text, "utf8");
+  return bytes.subarray(0, Math.min(byteOffset, bytes.length)).toString("utf8").length;
+}
+
 function clip(text: string): string {
   return text.length > MAX_LINE ? text.slice(0, MAX_LINE) : text;
 }
@@ -64,10 +70,22 @@ export function createTextSearch(homePath: string, deps: { rgPath?: string; now?
   const rg = deps.rgPath ?? "rg";
   const now = deps.now ?? Date.now;
 
-  function root(path: string): string {
+  /** The real (symlink-free) search root, checked to stay inside the real home before any engine opens it. */
+  async function root(path: string): Promise<{ searchRoot: string; base: string }> {
     const resolved = resolveWithinHome(homePath, path || ".");
     if (!resolved || (path && isLexicallyDeniedFileApiPath(homePath, path))) throw new TextSearchPathError();
-    return resolved;
+    let real: string;
+    let realHome: string;
+    try {
+      [real, realHome] = await Promise.all([realpath(resolved), realpath(homePath)]);
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT" || (error as NodeJS.ErrnoException).code === "ENOTDIR") throw new TextSearchPathError();
+      throw error;
+    }
+    if (real !== realHome && !real.startsWith(`${realHome}${sep}`)) throw new TextSearchPathError();
+    const realRelative = relative(realHome, real).split(sep).join("/");
+    if (realRelative && isLexicallyDeniedFileApiPath(homePath, realRelative)) throw new TextSearchPathError();
+    return { searchRoot: real, base: realHome };
   }
 
   function collect(files: Map<string, FilesTextSearchMatch[]>, path: string, match: FilesTextSearchMatch): boolean {
@@ -82,7 +100,7 @@ export function createTextSearch(homePath: string, deps: { rgPath?: string; now?
     return { status: "ok", engine, files: [...files].map(([path, matches]) => ({ path, matches })), total, truncated, timedOut };
   }
 
-  function withRipgrep(options: TextSearchOptions, searchRoot: string): Promise<FilesTextSearchResult | "missing"> {
+  function withRipgrep(options: TextSearchOptions, searchRoot: string, base: string): Promise<FilesTextSearchResult | "missing"> {
     return new Promise((resolvePromise) => {
       const args = ["--json", "--line-number", "--max-filesize", "1M", "--max-columns", String(MAX_LINE), "--no-follow",
         ...(options.caseSensitive ? ["--case-sensitive"] : ["--ignore-case"]),
@@ -122,9 +140,11 @@ export function createTextSearch(homePath: string, deps: { rgPath?: string; now?
           throw error;
         }
         if (event.type !== "match" || !event.data?.path?.text || typeof event.data.line_number !== "number") return;
-        const path = relative(homePath, event.data.path.text).split(sep).join("/");
-        const text = clip((event.data.lines?.text ?? "").replace(/\r?\n$/, ""));
-        const ranges = (event.data.submatches ?? []).slice(0, 50).map((submatch) => [submatch.start, submatch.end] as [number, number])
+        const path = relative(base, event.data.path.text).split(sep).join("/");
+        const fullLine = (event.data.lines?.text ?? "").replace(/\r?\n$/, "");
+        const text = clip(fullLine);
+        // ripgrep reports UTF-8 byte offsets; the client highlights JS string (UTF-16) offsets.
+        const ranges = (event.data.submatches ?? []).slice(0, 50).map((submatch) => [utf16Offset(fullLine, submatch.start), utf16Offset(fullLine, submatch.end)] as [number, number])
           .filter(([start]) => start < text.length);
         collect(files, path, { line: event.data.line_number, text, ranges });
         total += 1;
@@ -134,7 +154,7 @@ export function createTextSearch(homePath: string, deps: { rgPath?: string; now?
     });
   }
 
-  async function basic(options: TextSearchOptions, searchRoot: string): Promise<FilesTextSearchResult> {
+  async function basic(options: TextSearchOptions, searchRoot: string, base: string): Promise<FilesTextSearchResult> {
     if (options.regex) return { status: "unavailable", reason: "regex_needs_ripgrep" };
     const matcher = literalMatcher(options);
     const deadline = now() + TEXT_SEARCH_DEADLINE_MS;
@@ -144,6 +164,7 @@ export function createTextSearch(homePath: string, deps: { rgPath?: string; now?
     const queue = [searchRoot];
     while (queue.length > 0) {
       if (now() > deadline) return result("basic", files, total, false, true);
+      if (scanned >= MAX_FILES_SCANNED) return result("basic", files, total, true, false);
       const dir = queue.shift()!;
       let handle;
       try { handle = await opendir(dir); } catch (error: unknown) {
@@ -151,11 +172,14 @@ export function createTextSearch(homePath: string, deps: { rgPath?: string; now?
         throw error;
       }
       for await (const entry of handle) {
+        // The deadline holds inside a huge folder too, and before every read.
+        if (now() > deadline) return result("basic", files, total, false, true);
         const full = join(dir, entry.name);
-        const rel = relative(homePath, full).split(sep).join("/");
+        const rel = relative(base, full).split(sep).join("/");
         if (entry.isSymbolicLink() || SKIP_DIRS.has(entry.name) || isLexicallyDeniedFileApiPath(homePath, rel)) continue;
         if (entry.isDirectory()) { queue.push(full); continue; }
-        if (!entry.isFile() || ++scanned > MAX_FILES_SCANNED) continue;
+        if (!entry.isFile()) continue;
+        if (++scanned > MAX_FILES_SCANNED) return result("basic", files, total, true, false);
         const info = await lstat(full);
         if (info.size > MAX_FILE_BYTES) continue;
         let lineNumber = 0;
@@ -178,9 +202,9 @@ export function createTextSearch(homePath: string, deps: { rgPath?: string; now?
 
   return {
     async search(options: TextSearchOptions): Promise<FilesTextSearchResult> {
-      const searchRoot = root(options.path);
-      const viaRipgrep = await withRipgrep(options, searchRoot);
-      return viaRipgrep === "missing" ? basic(options, searchRoot) : viaRipgrep;
+      const { searchRoot, base } = await root(options.path);
+      const viaRipgrep = await withRipgrep(options, searchRoot, base);
+      return viaRipgrep === "missing" ? basic(options, searchRoot, base) : viaRipgrep;
     },
   };
 }

@@ -47,6 +47,9 @@ export function createFileTagsRecentsRepository(db: Kysely<any>) {
           await sql`DELETE FROM file_tags WHERE owner_id = ${ownerId} AND path = ${path} AND tag = ${tag}`.execute(trx);
           return;
         }
+        // Re-applying an existing tag is a no-op that succeeds even at the cap.
+        const existing = await sql`SELECT 1 FROM file_tags WHERE owner_id = ${ownerId} AND path = ${path} AND tag = ${tag}`.execute(trx);
+        if (existing.rows.length > 0) return;
         const count = await sql<{ count: string }>`SELECT count(*)::text AS count FROM file_tags WHERE owner_id = ${ownerId}`.execute(trx);
         if (Number(count.rows[0]?.count ?? 0) >= FILE_TAGS_PER_OWNER) throw new FileTagsLimitError();
         await sql`INSERT INTO file_tags (owner_id, path, tag) VALUES (${ownerId}, ${path}, ${tag}) ON CONFLICT DO NOTHING`.execute(trx);
