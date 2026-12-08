@@ -8,3 +8,4 @@ export * from "./FontCursorBehavior";
 export * from "./ColorField";
 export * from "./PaletteEditor";
 export * from "./themes-client";
+export * from "./ImportThemesDialog";
