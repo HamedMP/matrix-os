@@ -30,7 +30,7 @@ Native evidence comes from the dev client on a device (iPhone; iPad for D1). Web
 - `packages/gateway/src/auth.ts`: the exact path `/api/mobile/actions` added to `PUBLIC_PATHS` (`:80`); the handler authenticates the request.
 - `packages/gateway/src/channels/push.ts`: one `decoratePush` hook call. Spec 652's code is otherwise unchanged.
 - `packages/platform/src/main.ts`: one relay mount. Platform static `.well-known/apple-app-site-association` and `assetlinks.json`.
-- `packages/platform/src/session-routing-middleware.ts`: let `POST /vm/<handle>/api/mobile/actions` and the same POST route with a validated `runtime` query selecting the issuing slot through without Clerk. Test a non-primary push action reaching only its issuing gateway and unknown slots never falling back to primary.
+- `packages/platform/src/session-routing-middleware.ts`: let `POST /vm/<handle>/api/mobile/actions` and the same POST route with a validated `runtime` query selecting the issuing slot through without Clerk. Test a non-primary push action reaching only its issuing gateway. Reject malformed, duplicated or unknown slots. An omitted selector requires the exact `primary` machine even if a secondary is available.
 - `shell/src/components/ShellHome.tsx`: one branch, `WebMobileStudio` when the flag is on.
 - Root `package.json`/`pnpm-lock.yaml`: new dependencies only (`@shopify/flash-list`, `react-native-performance`, the targets plugin, `react-native-android-widget`), installed with `pnpm install` at the root.
 
