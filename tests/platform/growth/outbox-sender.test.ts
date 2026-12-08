@@ -60,6 +60,19 @@ describe('invite outbox sender', () => {
     expect((await getHoldByToken(db, token, T0))?.clerkUserId).toBe('user_a');
   });
 
+  it('backs off from the completion of a slow failed delivery', async () => {
+    let clock = T0;
+    const done = new Date(T0.getTime() + 121_000);
+    const send = vi.fn(async () => {
+      clock = done;
+      throw new GrowthMailError('timeout');
+    });
+    await sendDueInvites({ ...deps({ sendWaitlistInvite: send }), now: () => clock });
+    const row = await db.executor.selectFrom('growth_outbox').select(['next_at', 'attempts']).executeTakeFirstOrThrow();
+    expect(row.attempts).toBe(1);
+    expect(new Date(row.next_at).getTime()).toBe(done.getTime() + 60_000);
+  });
+
   it('retries with backoff, stops after 5 attempts, keeps the hold valid and never logs the address', async () => {
     const send = vi.fn(async () => { throw new GrowthMailError('provider_unavailable'); });
     let now = T0;

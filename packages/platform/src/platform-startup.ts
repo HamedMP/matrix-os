@@ -1425,7 +1425,10 @@ async function startPlatformServerWithCleanup(
     growthFlags: serverFlags,
     env: appEnv,
   });
-  const growthWorkers = registerGrowthWorkers({ db, env: appEnv, flags: serverFlags, enabled: backgroundWorkersEnabled, fundedRepository: fundedAiRepository });
+  const growthWorkers = registerGrowthWorkers({
+    db, env: appEnv, flags: serverFlags, enabled: backgroundWorkersEnabled,
+    fundedRepository: fundedAiRepository, capture: app.capturePlatformEvent,
+  });
   if (growthWorkers) registerCustomMcpStartupCleanup(() => growthWorkers.stop());
   const processPosthogErrorTracker = createPostHogErrorTracker({
     service: 'matrix-platform',

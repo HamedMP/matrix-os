@@ -150,7 +150,11 @@ export async function countsAsFreeOwner(
   return Boolean(row);
 }
 
-function countedFreeOwners(db: PlatformDB, now: Date, maxProvisionAttempts: number) {
+export function countedFreeOwners(
+  db: PlatformDB,
+  now: Date,
+  maxProvisionAttempts: number = CUSTOMER_VPS_DEFAULT_MAX_PROVISION_ATTEMPTS,
+) {
   const since = new Date(now.getTime() - FREE_ADMISSION_ABANDONED_AFTER_MS).toISOString();
   const freeSlotRows = sql`user_machines m WHERE m.clerk_user_id = e.clerk_user_id AND m.substrate = 'metal'
     AND m.provisioning_class = 'customer' AND m.runtime_slot = ${FREE_RUNTIME_SLOT}`;

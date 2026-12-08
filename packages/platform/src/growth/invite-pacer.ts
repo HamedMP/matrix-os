@@ -11,7 +11,11 @@ import { listFreeRegions } from './regions-repository.js';
  */
 export const AUTO_TARGET_FRACTION = 0.9;
 
-export async function paceInvites(db: PlatformDB, input: { at: Date; maxProvisionAttempts?: number }): Promise<Record<string, number>> {
+export async function paceInvites(db: PlatformDB, input: {
+  at: Date;
+  maxProvisionAttempts?: number;
+  onInvited?: (ownerId: string, regionId: string) => void;
+}): Promise<Record<string, number>> {
   const invited: Record<string, number> = {};
   for (const region of await listFreeRegions(db)) {
     if (!region.open) continue;
@@ -36,8 +40,11 @@ export async function paceInvites(db: PlatformDB, input: { at: Date; maxProvisio
     const result = await inviteNext(db, {
       regionId: region.id, count: Math.min(count, MAX_INVITES_PER_ACTION), at: input.at, invitedBy: 'growth-pacer', pacing,
       ...(input.maxProvisionAttempts === undefined ? {} : { maxProvisionAttempts: input.maxProvisionAttempts }),
+      onInvited: (hold) => input.onInvited?.(hold.clerkUserId, region.id),
     });
-    if (result.kind === 'invited' && result.holds.length > 0) invited[region.id] = result.holds.length;
+    if (result.kind === 'invited' && result.holds.length > 0) {
+      invited[region.id] = result.holds.length;
+    }
   }
   return invited;
 }
