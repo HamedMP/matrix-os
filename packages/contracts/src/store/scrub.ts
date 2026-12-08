@@ -33,7 +33,27 @@ export interface StoreScanHit {
   why: string;
 }
 
-interface Rule { id: string; kind: StoreFindingKind; confidence: "high" | "medium"; pattern: RegExp; after: string; why: string }
+interface Rule { id: string; kind: StoreFindingKind; confidence: "high" | "medium"; pattern: RegExp; accepts?: (match: RegExpMatchArray) => boolean; after: string; why: string }
+
+function isHighEntropyAssignment(match: RegExpMatchArray): boolean {
+  const name = match[1]!;
+  const value = match[3]!;
+  if (!/(?:^|[_-])(?:key|token|secret|password|credential)$/i.test(name)
+      && !/[a-z0-9](?:Key|Token|Secret|Password|Credential)$/.test(name)) return false;
+  const counts = new Uint16Array(128);
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    counts[code] = counts[code]! + 1;
+  }
+  let entropy = 0;
+  for (const count of counts) {
+    if (!count) continue;
+    const probability = count / value.length;
+    entropy -= probability * Math.log2(probability);
+  }
+  // Hex has at most four bits per character, and short samples rarely reach that.
+  return entropy > (/^[a-f0-9]+$/i.test(value) ? 3.7 : 4.0);
+}
 
 /**
  * Deterministic detectors (R-SC-2.1): the high-confidence patterns from the Sites publisher plus
@@ -52,6 +72,12 @@ const RULES: readonly Rule[] = [
   { id: "secret.database-url", kind: "secret", confidence: "high", pattern: /postgres(?:ql)?:\/\/[^\s"'`]{4,300}/g, after: "removed", why: "A database connection string with credentials." },
   { id: "secret.assignment", kind: "secret", confidence: "medium", pattern: /(?:api[_-]?key|secret|token|password)["']?\s*[:=]\s*["'][A-Za-z0-9_\-./+]{20,200}["']/gi, after: "installer's own key", why: "A value assigned to a key, secret or password." },
   { id: "credential.oauth", kind: "credential", confidence: "high", pattern: /"(?:refresh_token|access_token)"\s*:\s*"[^"]{12,}"/g, after: "removed", why: "A saved sign-in token." },
+  {
+    id: "secret.high-entropy", kind: "secret", confidence: "medium",
+    pattern: /\b([A-Za-z_][A-Za-z0-9_-]{0,63})["']?[ \t]{0,16}[:=][ \t]{0,16}(["'])([A-Za-z0-9_+/-]{32,200})={0,2}\2/g,
+    accepts: isHighEntropyAssignment, after: "installer's own key",
+    why: "A high-entropy value assigned to a key, token or credential.",
+  },
   { id: "private.home-path", kind: "private_file", confidence: "medium", pattern: /(?:\/home\/[a-z_][a-z0-9_-]{0,31}\/[^\s"'`)]{1,200}|~\/[^\s"'`)]{1,200}|file:\/\/\/[^\s"'`)]{1,200})/g, after: "example path", why: "A path on your computer." },
   { id: "personal.email", kind: "personal", confidence: "medium", pattern: /[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}/g, after: "someone@example.com", why: "An email address." },
   { id: "personal.phone", kind: "personal", confidence: "medium", pattern: /\+\d{1,3}[\s-]?\(?\d{1,4}\)?[\s-]?\d{3,4}[\s-]?\d{3,4}/g, after: "+1 555 0100", why: "A phone number." },
@@ -83,6 +109,7 @@ export function scanDeterministicSecrets(text: string, lineOffset = 0): StoreSca
       const end = start + match[0].length;
       // One finding per span: a key already reported by a stronger rule is not reported twice.
       if (covered.some(([s, e]) => start < e && end > s)) continue;
+      if (rule.accepts && !rule.accepts(match)) continue;
       if (rule.id === "personal.email" && EXAMPLE_EMAIL.test(match[0])) continue;
       covered.push([start, end]);
       hits.push({ kind: rule.kind, ruleId: rule.id, line: lineOf(start), match: match[0], confidence: rule.confidence, after: rule.after, why: rule.why });

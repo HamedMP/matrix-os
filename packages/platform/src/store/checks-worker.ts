@@ -2,6 +2,7 @@ import { sql } from 'kysely';
 import {
   STORE_ARTIFACT_MAX_BYTES,
   analyzeAppCapabilities,
+  detectExternalResources,
   detectRemoteCode,
   scanDeterministicSecrets,
   validateStoreArtifact,
@@ -44,11 +45,21 @@ export function runStoreChecks(files: { path: string; bytes: Buffer }[], declare
   rows.push(leaked ? { checkId: 'secret_rescan', status: 'failed', detail: 'high_confidence_secret' }
     : { checkId: 'secret_rescan', status: 'passed', detail: binaryFiles > 0 ? `${texts.length}_text_files_${binaryFiles}_binary_not_scanned` : `${texts.length}_files` });
   const analysis = analyzeAppCapabilities(texts);
-  const declaredSet = new Set(declared.flatMap(d => d.actions.map(a => `${d.id}.${a}`)));
-  const undeclared = analysis.integrations.flatMap(i => i.actions.map(a => `${i.service}.${a}`)).filter(x => !declaredSet.has(x));
-  rows.push(!analysis.ok ? { checkId: 'capabilities', status: 'failed', detail: 'nothing_analyzed' }
-    : undeclared.length > 0 ? { checkId: 'capabilities', status: 'failed', detail: 'undeclared_integration' } : { checkId: 'capabilities', status: 'passed', detail: 'declared_matches_code' });
+  const unused = new Set(declared.flatMap(d => d.actions.map(a => `${d.id}.${a}`)));
+  let undeclared = false;
+  for (const integration of analysis.integrations) {
+    for (const action of integration.actions) {
+      if (!unused.delete(`${integration.service}.${action}`)) undeclared = true;
+    }
+  }
+  const capabilitiesProblem = !analysis.ok ? 'nothing_analyzed'
+    : undeclared ? 'undeclared_integration' : unused.size > 0 ? 'unused_declared_integration' : null;
+  rows.push(capabilitiesProblem
+    ? { checkId: 'capabilities', status: 'failed', detail: capabilitiesProblem }
+    : { checkId: 'capabilities', status: 'passed', detail: 'declared_matches_code' });
   rows.push(texts.some(t => detectRemoteCode(t.text)) ? { checkId: 'remote_code', status: 'failed', detail: 'remote_code' } : { checkId: 'remote_code', status: 'passed', detail: 'none' });
+  rows.push(texts.some(detectExternalResources) ? { checkId: 'external_resources', status: 'failed', detail: 'external_resource' }
+    : { checkId: 'external_resources', status: 'passed', detail: 'none' });
   rows.push(totalBytes > STORE_ARTIFACT_MAX_BYTES ? { checkId: 'size', status: 'failed', detail: 'too_large' }
     : !shape.ok && shape.check === 'size' ? { checkId: 'size', status: 'failed', detail: shape.detail } : { checkId: 'size', status: 'passed', detail: 'within_limit' });
   return rows;

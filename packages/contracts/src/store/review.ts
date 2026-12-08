@@ -136,7 +136,7 @@ export const StoreSubmissionSchema = z.strictObject({
 });
 export type StoreSubmission = z.infer<typeof StoreSubmissionSchema>;
 
-export const STORE_CHECK_IDS = ["manifest", "runtime", "secret_rescan", "capabilities", "remote_code", "size", "signer"] as const;
+export const STORE_CHECK_IDS = ["manifest", "runtime", "secret_rescan", "capabilities", "remote_code", "external_resources", "size", "signer"] as const;
 export const StoreCheckIdSchema = z.enum(STORE_CHECK_IDS);
 export type StoreCheckId = z.infer<typeof StoreCheckIdSchema>;
 
@@ -175,6 +175,28 @@ export function detectRemoteCode(text: string): boolean {
   return /\beval\s*\(\s*(?:await\s+)?(?:fetch|atob)\b/.test(text)
     || /new\s+Function\s*\(\s*(?:await\s+)?(?:fetch|atob)\b/.test(text)
     || /coinhive|cryptonight|stratum\+tcp:\/\//i.test(text);
+}
+
+const APP_CODE = /\.(?:html?|[cm]?[jt]sx?|vue|svelte)$/i;
+const APP_MARKUP = /\.(?:html?|[jt]sx|vue|svelte)$/i;
+const EXTERNAL_FETCH = /(?<![\w$.])(?:(?:window|globalThis)\.)?fetch\s*\(\s*["'`]\s*(?:https?:)?\/\//i;
+const EXTERNAL_CSS = /(?:\burl\s*\(\s*["']?|@import\s*["'])\s*(?:https?:)?\/\//i;
+const RESOURCE_TAG = /<(script|style|img|iframe|link)(?=[\s/>])[^<>]{0,4096}>/gi;
+const EXTERNAL_SRC = /\s(?:src|srcset)\s*=\s*["']?\s*(?:https?:)?\/\//i;
+const EXTERNAL_HREF = /\shref\s*=\s*["']?\s*(?:https?:)?\/\//i;
+const LOADING_REL = /\srel\s*=\s*["']?(?:stylesheet|preload|modulepreload|icon)(?=[\s"'/>])/i;
+
+/** Static checks for literal resource URLs blocked by the app iframe CSP. */
+export function detectExternalResources({ path, text }: { path: string; text: string }): boolean {
+  if (APP_CODE.test(path) && EXTERNAL_FETCH.test(text)) return true;
+  if ((APP_MARKUP.test(path) || /\.css$/i.test(path)) && EXTERNAL_CSS.test(text)) return true;
+  if (!APP_MARKUP.test(path)) return false;
+  for (const [tag, name] of text.matchAll(RESOURCE_TAG)) {
+    if (name?.toLowerCase() === "link") {
+      if (LOADING_REL.test(tag) && EXTERNAL_HREF.test(tag)) return true;
+    } else if (EXTERNAL_SRC.test(tag)) return true;
+  }
+  return false;
 }
 
 /** What the platform signs (R-IN-9b): the version's identity, its artifact and its review state. */

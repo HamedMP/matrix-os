@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
-import { StoreSearchPageSchema, type StoreSubmission } from '../../../packages/contracts/src/store/index.js';
+import { scanDeterministicSecrets, StoreSearchPageSchema, type StoreSubmission } from '../../../packages/contracts/src/store/index.js';
 import type { PlatformDB } from '../../../packages/platform/src/db.js';
 import { memoryArtifacts, objectStoreArtifacts, sweepOrphanArtifacts } from '../../../packages/platform/src/store/artifact-store.js';
 import { createStoreChecksWorker, runChecksOnce, runStoreChecks } from '../../../packages/platform/src/store/checks-worker.js';
@@ -333,7 +333,7 @@ describe('a checks worker that lost its claim writes nothing (Codex P1)', () => 
     expect(await runChecksOnce(db, artifacts, testSigner, () => new Date(T0 + 3 * 60_000))).toBe(versionId);
     expect(await state(versionId)).toBe('live');
     const finished = await checksOf(versionId);
-    expect(finished).toHaveLength(6);
+    expect(finished).toHaveLength(7);
     stale.release();
     expect(await first).toBeNull();
     expect(await state(versionId)).toBe('live');
@@ -455,5 +455,51 @@ describe('object store artifact reads', () => {
     } finally {
       timeout.mockRestore();
     }
+  });
+});
+
+describe('required automated Store checks', () => {
+  const check = (path: string, text: string) => runStoreChecks([
+    { path: 'index.html', bytes: Buffer.from('<html>Local app</html>') },
+    { path, bytes: Buffer.from(text) },
+  ], [], text.length).find(row => row.checkId === 'external_resources');
+
+  it.each([
+    ['script.html', '<script src="https://cdn.example.com/app.js"></script>'],
+    ['style.html', "<link rel='stylesheet' href='https://cdn.example.com/app.css'>"],
+    ['image.html', '<img src=http://cdn.example.com/image.png>'],
+    ['frame.html', '<iframe src="//cdn.example.com/frame.html"></iframe>'],
+    ['app.css', '@import "https://cdn.example.com/font.css";'],
+    ['app.js', 'await fetch(`https://api.example.com/events`);'],
+  ])('fails CSP-blocked external resources in %s', (path, text) => {
+    expect(check(path, text)).toMatchObject({ status: 'failed', detail: 'external_resource' });
+  });
+
+  it.each([
+    ['app.js', 'fetch("/local.json"); window.MatrixOS.proxyFetch("https://api.example.com/events");'],
+    ['page.html', '<img src="local.png"><a href="https://example.com/">Help</a>'],
+    ['README.md', 'For example: fetch("https://api.example.com/events");'],
+  ])('allows local assets, bridge calls and examples in %s', (path, text) => {
+    expect(check(path, text)).toMatchObject({ status: 'passed' });
+  });
+
+  it('fails a declared action the app does not use alongside one it uses', () => {
+    const bytes = Buffer.from("MatrixOS.integrations.google_calendar.list_events({});");
+    const rows = runStoreChecks([{ path: 'app.js', bytes }], [{ id: 'google_calendar', actions: ['list_events', 'create_event'] }], bytes.length);
+    expect(rows.find(row => row.checkId === 'capabilities')).toMatchObject({ status: 'failed', detail: 'unused_declared_integration' });
+  });
+
+  it('flags high-entropy secrets in key-like assignments at medium confidence', () => {
+    const value = 'aZ6bYt7NcDRmQ0v5E+pxK3Ws9qV4Hk2Lo';
+    const hex = 'f7d01c86a092e447db199f6668de5eab';
+    const text = `const authKey = "${value}";
+const key = "${hex}";`;
+    expect(scanDeterministicSecrets(text).filter(hit => hit.ruleId === 'secret.high-entropy')).toMatchObject([
+      { kind: 'secret', line: 1, confidence: 'medium' },
+      { kind: 'secret', line: 2, confidence: 'medium' },
+    ]);
+    const ordinary = `const key = "${'a'.repeat(36)}";
+const integrity = "${value}";`;
+    expect(scanDeterministicSecrets(ordinary)).toEqual([]);
   });
 });

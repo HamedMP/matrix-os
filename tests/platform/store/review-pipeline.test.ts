@@ -42,7 +42,7 @@ describe('platform store review pipeline (S-B4, R-RV-1..3)', () => {
     expect(await runChecksOnce(db, artifacts, testSigner)).toBe(versionId);
     let [mine] = await listPublisherListings(db, 'user_sam');
     expect(mine?.latest?.state).toBe('in_review');
-    expect(mine?.latest?.checks.length).toBe(6);
+    expect(mine?.latest?.checks.length).toBe(7);
     expect(mine?.latest?.checks.every(c => c.status === 'passed')).toBe(true);
     const v = await db.executor.selectFrom('store_listing_versions').select('revision').where('id', '=', versionId).executeTakeFirstOrThrow();
     await expect(decideStoreReview(db, { versionId, baseRevision: v.revision - 1, reviewerId: 'r', signer: testSigner, decision: 'approved', ruleId: null, message: '' })).rejects.toMatchObject({ code: 'conflict' });
