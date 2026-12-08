@@ -25,6 +25,7 @@ const older = "v2026.12.08-1";
 const host = `
 sudo() {
   if [ "$*" = "rm -f -- $UPDATE_TRIGGER" ]; then rm -f -- "$UPDATE_TRIGGER"; return; fi
+  if [ "$*" = "rm -rf -- $UPDATE_TRANSACTION_DIR" ]; then rm -rf -- "$UPDATE_TRANSACTION_DIR"; return; fi
   if [ "$1" = "-u" ] && [ "$2" = "matrix" ]; then shift 2; "$@"; return; fi
   if [ "$*" = "systemctl is-active --quiet matrix-terminal-runtime.service" ]; then return 0; fi
   case "$1" in
@@ -41,7 +42,10 @@ load_trusted_apply_manifest() { cat "$UPDATE_MARKER"; }
 download_bundle() { cp "$TEST_ROOT/archive.tgz" "$5"; }
 prepare_legacy_r2_migration() { :; }
 stage_release_metadata() { :; }
-prepare_update_transaction() { :; }
+record_nginx_https_baseline() { :; }
+record_update_payload_directory() { :; }
+record_legacy_symphony_unit() { :; }
+record_update_file() { :; }
 seal_update_transaction() { :; }
 finish_unmutated_update_transaction() { :; }
 resume_unmutated_update_transaction() { :; }
@@ -49,7 +53,11 @@ cleanup_staged_update_artifacts() { :; }
 cleanup_staged_release_metadata() { :; }
 `;
 
-it.each(["explicit", "recovery", "health"] as const)("checks the running engine during %s and preserves a mixed workspace on refusal", async (entry) => {
+it.each([
+  ["explicit", "current"], ["recovery", "current"], ["health", "current"],
+  ["explicit", "markerless"], ["recovery", "markerless"], ["health", "markerless"],
+  ["explicit", "pre-generation"], ["recovery", "pre-generation"],
+] as const)("preserves the mixed workspace during %s with a %s install", async (entry, format) => {
   const root = await mkdtemp(join(tmpdir(), "mx-downgrade-"));
   const home = join(root, "home");
   const socketPath = join(root, "runtime.sock");
@@ -76,8 +84,17 @@ it.each(["explicit", "recovery", "health"] as const)("checks the running engine 
     for (const [dir, version] of [["app", installed], ["app.rollback", older], ["archive/app", older]]) {
       await writeFile(join(root, dir!, "BUNDLE_VERSION"), version + "\n");
     }
-    await writeFile(join(root, "app", "TERMINAL_ENGINE_ROLLBACK"), "1\n");
+    if (format !== "markerless") await writeFile(join(root, "app", "TERMINAL_ENGINE_ROLLBACK"), "1\n");
+    await symlink(resolve("packages/terminal-runtime/src/engine-migration.ts"), join(root, "app/packages/terminal-runtime/src/engine-migration.ts"));
     await writeFile(join(root, "app", "TERMINAL_RUNTIME_GENERATION"), "test-generation\n");
+    if (format !== "pre-generation") {
+      for (const dir of ["app.rollback", "archive/app"]) {
+        await writeFile(join(root, dir, "TERMINAL_RUNTIME_GENERATION"), "prior-generation\n");
+      }
+    }
+    const snapshot = join(root, "staging/update-transaction/bin/matrix-update");
+    await mkdir(join(root, "staging/update-transaction/bin"), { recursive: true });
+    await writeFile(snapshot, "previous release launcher\n");
     const metadata = JSON.stringify({ version: entry === "recovery" ? older : installed });
     await writeFile(join(root, "release.json"), metadata);
     await symlink(resolve("packages/terminal-runtime/src/service.ts"), join(root, "app/packages/terminal-runtime/src/service.ts"));
@@ -114,12 +131,16 @@ it.each(["explicit", "recovery", "health"] as const)("checks the running engine 
     if (entry === "health") {
       expect(status, stdout + stderr).toHaveBeenCalledOnce();
       expect(stdout).not.toContain("FALSE_HEALTH");
+    } else if (format === "pre-generation") {
+      expect(dispatch, "the older format cannot represent these live sessions").not.toHaveBeenCalled();
+      expect(stdout + stderr).toMatch(/generation/i);
     } else {
       expect(dispatch, stdout + stderr).toHaveBeenCalledWith("rollback");
     }
     expect(stdout).not.toContain("SERVICE_STOP");
     expect(await readFile(join(root, "app/BUNDLE_VERSION"), "utf8")).toBe(installed + "\n");
     expect(await readFile(join(root, "release.json"), "utf8")).toBe(metadata);
+    expect(await readFile(snapshot, "utf8")).toBe("previous release launcher\n");
     expect(await new TerminalWorkspaceStore({ homePath: home }).getRuntimeWorkspace(mixed.workspaceId)).toEqual(before);
     await mixed.verify();
   } finally {

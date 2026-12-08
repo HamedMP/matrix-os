@@ -5,19 +5,48 @@
 # This file is sourced by the agent after its update primitives are defined. It
 # deliberately owns no process lifecycle or mutable globals of its own.
 
-# An installed runtime can serve different engines within one workspace.
-# Only it can verify holders and project the state for a previous bundle.
+installed_runtime_has_engine_support() {
+  local runtime="$APP_DIR/packages/terminal-runtime" path
+  for path in "$APP_DIR/TERMINAL_ENGINE_ROLLBACK" \
+    "$runtime/dist/engine-migration.js" "$runtime/src/engine-migration.ts" \
+    "$runtime/dist/herdr-core-adapter.js" "$runtime/src/herdr-core-adapter.ts"; do
+    if [ -e "$path" ] || [ -L "$path" ]; then return 0; fi
+  done
+  return 1
+}
+
 run_installed_terminal_engine_check() {
   local action="$1" timeout_seconds="$2" marker="$APP_DIR/TERMINAL_ENGINE_ROLLBACK"
-  [ -e "$marker" ] || [ -L "$marker" ] || return 0
-  if [ ! -f "$marker" ] || [ -L "$marker" ] || ! cmp -s "$marker" <(printf '1\n'); then
-    log "ERROR: installed terminal rollback capability is unreadable"
-    return 1
+  if [ -e "$marker" ] || [ -L "$marker" ]; then
+    if [ ! -f "$marker" ] || [ -L "$marker" ] || ! cmp -s "$marker" <(printf '1\n'); then
+      log "ERROR: installed terminal rollback capability is unreadable"
+      return 1
+    fi
+  elif installed_runtime_has_engine_support; then
+    # A5 shipped both commands before bundles advertised the capability.
+    # Earlier services interpret unknown options as a request to start a daemon.
+    local entry="$APP_DIR/packages/terminal-runtime/dist/service.js"
+    [ -f "$entry" ] || entry="$APP_DIR/packages/terminal-runtime/src/service.ts"
+    if ! grep -Fq -- "$action" "$entry"; then
+      log "ERROR: installed terminal runtime lacks the requested engine check"
+      return 1
+    fi
+  else
+    return 0
   fi
   /usr/bin/timeout --signal=KILL "$timeout_seconds" "$BIN_DIR/matrix-terminal-runtime" "$action"
 }
 
 admit_terminal_engine_downgrade() {
+  local target="$1" system_dir="${MATRIX_HOME:-/home/matrix/home}/system" path
+  if [ ! -f "$target/$TERMINAL_RUNTIME_GENERATION_FILE" ] && installed_runtime_has_engine_support; then
+    for path in terminal-workspaces.json terminal-workspaces.staged.json terminal-workspaces terminal-migration-journal.json; do
+      if [ -e "$system_dir/$path" ] || [ -L "$system_dir/$path" ]; then
+        log "ERROR: rollback target cannot restore the installed terminal generation's workspace data"
+        return 1
+      fi
+    done
+  fi
   if ! run_installed_terminal_engine_check --rollback-engine 370; then
     log "ERROR: terminal engine rollback refused; keeping the installed bundle and services"
     return 1
@@ -262,7 +291,7 @@ do_rollback() {
     fi
   fi
   if [ "$has_app_rollback" = true ]; then
-    admit_terminal_engine_downgrade || return 1
+    admit_terminal_engine_downgrade "$APP_DIR.rollback" || return 1
   fi
   log "Rolling back..."
   if ! stop_runtime_services; then

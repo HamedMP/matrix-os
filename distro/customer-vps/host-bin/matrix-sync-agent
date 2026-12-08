@@ -973,7 +973,7 @@ running_gateway_version() {
 
 terminal_runtime_is_healthy() {
   if [ ! -f "$APP_DIR/$TERMINAL_RUNTIME_GENERATION_FILE" ]; then
-    [ ! -e "$APP_DIR/TERMINAL_ENGINE_ROLLBACK" ] && [ ! -L "$APP_DIR/TERMINAL_ENGINE_ROLLBACK" ]
+    ! installed_runtime_has_engine_support
     return
   fi
   sudo systemctl is-active --quiet matrix-terminal-runtime.service || return 1
@@ -1491,6 +1491,17 @@ apply_update() {
     cleanup_staged_update_artifacts "$extract_dir" "$bundle_file"
     return 1
   fi
+  # Preparing a new transaction replaces the previous release's host-file
+  # snapshot. Preserve it until the installed engine has admitted the target.
+  if [ "$version" != "$cur" ] && {
+    [ ! -f "$extract_dir/app/TERMINAL_ENGINE_ROLLBACK" ] ||
+    [ "$(compare_host_bundle_versions "$version" "$cur")" != newer ]
+  } && ! admit_terminal_engine_downgrade "$extract_dir/app"; then
+    write_update_error "terminal_rollback_blocked" "The running terminals could not be moved safely. The installed version was kept." "$version"
+    cleanup_staged_release_metadata
+    cleanup_staged_update_artifacts "$extract_dir" "$bundle_file"
+    return 1
+  fi
   if ! prepare_update_transaction "$extract_dir" "$version"; then
     log "ERROR: Update transaction backup failed; aborting before replacement"
     write_update_error "update_transaction_prepare_failed" "The installed runtime could not be backed up safely." "$version"
@@ -1508,18 +1519,6 @@ apply_update() {
     && ! funded_host_bootstrap recovery-preflight >/dev/null; then
     log "ERROR: funded runtime recovery proof failed; deferring before service stop"
     write_update_error "update_transaction_prepare_failed" "The installed runtime could not be backed up safely." "$version"
-    finish_unmutated_update_transaction || log "ERROR: pre-stop transaction finalization deferred"
-    cleanup_staged_release_metadata
-    cleanup_staged_update_artifacts "$extract_dir" "$bundle_file"
-    return 1
-  fi
-  # Older named releases, and targets without engine rollback support, must
-  # be admitted by the currently running bundle before its services stop.
-  if [ "$version" != "$cur" ] && {
-    [ ! -f "$extract_dir/app/TERMINAL_ENGINE_ROLLBACK" ] ||
-    [ "$(compare_host_bundle_versions "$version" "$cur")" != newer ]
-  } && ! admit_terminal_engine_downgrade; then
-    write_update_error "terminal_rollback_blocked" "The running terminals could not be moved safely. The installed version was kept." "$version"
     finish_unmutated_update_transaction || log "ERROR: pre-stop transaction finalization deferred"
     cleanup_staged_release_metadata
     cleanup_staged_update_artifacts "$extract_dir" "$bundle_file"
