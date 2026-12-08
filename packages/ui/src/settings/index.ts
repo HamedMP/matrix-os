@@ -8,3 +8,6 @@ export * from "./SettingsRow.js";
 export * from "./SettingsEmptyCard.js";
 export * from "./SettingsPageView.js";
 export * from "./ai-usage/AiUsagePage.js";
+export { StatusUsageSegment, UsagePopover, registerUsageStatusSegment, useUsageStatus } from "../ai-usage/StatusUsageSegment.js";
+export * from "./account/AccountPage.js";
+export * from "./account/SignOutDialog.js";
