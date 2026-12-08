@@ -28,7 +28,10 @@ function Defaults({ session }: { session: SettingsSession | null }) {
       const headers = new Headers(init?.headers);
       if (session) headers.set("Authorization", `Bearer ${await session.token()}`);
       if (!current()) throw new Error("Chat settings authority changed");
-      return fetch(input, { ...init, headers, credentials: "same-origin", redirect: "error" });
+      return fetch(input, {
+        ...init, headers, credentials: "same-origin", redirect: "error",
+        signal: init?.signal ?? AbortSignal.timeout(10_000),
+      });
     }, gatewayUrl);
     return async (path, method, body) => {
       if (!current()) throw new Error("Chat settings authority changed");
