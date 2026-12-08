@@ -342,7 +342,7 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       socket = opened;
       opened.onopen = () => {
         if (mine !== generation) return;
-        sendFrame({ type: "start", turnMode, persona: store.getState().persona, ...(locale ? { locale } : {}), input: { codec: "pcm_s16le", sampleRateHz: 16_000 } });
+        sendFrame({ type: "start", turnMode, persona: store.getState().persona, interruptBySpeaking, ...(locale ? { locale } : {}), input: { codec: "pcm_s16le", sampleRateHz: 16_000 } });
         lastPong = Date.now();
         heartbeat = timers.setInterval(() => {
           sendFrame({ type: "ping", t: Date.now() });
