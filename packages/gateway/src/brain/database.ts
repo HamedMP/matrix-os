@@ -56,7 +56,7 @@ export interface BrainItemsTable {
   deleted_at: Nullable<Date>;
   updated_at: Generated<Date>;
 }
-/** Bounded, overlapping pieces of a note longer than the preview; each has its own search vector. */
+/** Bounded, overlapping pieces of a note with its own search vector per passage. */
 export interface BrainItemPassagesTable {
   item_id: string;
   seq: number;

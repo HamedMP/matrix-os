@@ -24,7 +24,7 @@ describe("0010 passage backfill (Codex r2 P1-4)", () => {
           occurred_at: new Date(), content_hash: "old-hash",
         }).execute();
       }
-      expect((await bootstrapBrainDatabase(store.db)).applied).toEqual(["0010_item_passages"]);
+      expect((await bootstrapBrainDatabase(store.db)).applied).toContain("0010_item_passages");
       const rows = await store.db.selectFrom("brain_items").select(["path", "content_hash"]).orderBy("path").execute();
       expect(rows).toEqual([{ path: "Inbox/Long.md", content_hash: "" }, { path: "Inbox/Short.md", content_hash: "old-hash" }]);
 

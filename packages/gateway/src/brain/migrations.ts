@@ -246,6 +246,14 @@ export const BRAIN_MIGRATIONS: readonly BrainMigration[] = [
       await sql`ALTER TABLE brain_onboarding_sessions ADD COLUMN IF NOT EXISTS confirmed_people jsonb`.execute(trx);
     },
   },
+  {
+    id: "0012_positional_passages",
+    async up(trx) {
+      // Rebuild passages for notes that may have exceeded the vector's position budget.
+      await sql`UPDATE brain_items SET content_hash = ''
+        WHERE deleted_at IS NULL AND char_length(coalesce(search_text, body)) > 510`.execute(trx);
+    },
+  },
 ];
 
 /**

@@ -18,16 +18,20 @@ const ADMISSION_COUNT_HEADROOM = 1_000;
  */
 export const BRAIN_PASSAGE_CHARS = 4_096;
 export const BRAIN_PASSAGE_OVERLAP_CHARS = 512;
+/** A document this short cannot hit PostgreSQL's per-lexeme position cap. */
+export const BRAIN_SINGLE_VECTOR_MAX_CHARS = 510;
 const PASSAGE_INSERT_CHUNK = 50;
 const WHITESPACE = /\s/;
 
 /** Cuts text into bounded, overlapping passages. Cuts fall on whitespace where there is some nearby, and never inside a surrogate pair. */
-export function splitPassages(text: string): Array<{ start: number; text: string }> {
-  const slack = BRAIN_PASSAGE_OVERLAP_CHARS / 2;
+export function splitPassages(
+  text: string, chars = BRAIN_PASSAGE_CHARS, overlap = BRAIN_PASSAGE_OVERLAP_CHARS,
+): Array<{ start: number; text: string }> {
+  const slack = overlap / 2;
   const passages: Array<{ start: number; text: string }> = [];
   let start = 0;
   while (start < text.length) {
-    let end = Math.min(text.length, start + BRAIN_PASSAGE_CHARS);
+    let end = Math.min(text.length, start + chars);
     if (end < text.length) {
       let cut = end;
       while (cut > end - slack && !WHITESPACE.test(text[cut - 1]!)) cut -= 1;
@@ -36,7 +40,7 @@ export function splitPassages(text: string): Array<{ start: number; text: string
     }
     passages.push({ start, text: text.slice(start, end) });
     if (end >= text.length) break;
-    let next = end - BRAIN_PASSAGE_OVERLAP_CHARS;
+    let next = end - overlap;
     let wordStart = next;
     while (wordStart < next + slack && !WHITESPACE.test(text[wordStart - 1]!)) wordStart += 1;
     if (wordStart < next + slack) next = wordStart;
@@ -122,7 +126,7 @@ export class VaultIndex {
     const parsed = parseNote(path, content);
     const body = truncateUtf8(content, BRAIN_INDEX_BODY_MAX_BYTES);
     // Passages cover the whole note whatever the search vector below ends up holding.
-    const passages = body.length < content.length ? splitPassages(content).map((passage) => passage.text) : [];
+    const passages = content.length > BRAIN_SINGLE_VECTOR_MAX_CHARS ? splitPassages(content).map((passage) => passage.text) : [];
     // Search covers the whole note (up to the 1 MiB note cap). A note whose distinct words overflow
     // one Postgres search vector is retried with half the text, down to the 64 KiB preview.
     let budget = BRAIN_NOTE_MAX_BYTES;
@@ -202,10 +206,24 @@ export class VaultIndex {
           .execute();
       }
       await trx.deleteFrom("brain_item_passages").where("item_id", "=", row.id).execute();
-      for (let i = 0; i < passages.length; i += PASSAGE_INSERT_CHUNK) {
-        await trx.insertInto("brain_item_passages")
-          .values(passages.slice(i, i + PASSAGE_INSERT_CHUNK).map((content, offset) => ({ item_id: row.id, seq: i + offset, content })))
-          .execute();
+      const insertPassages = async (texts: readonly string[], start = 0) => {
+        for (let i = 0; i < texts.length; i += PASSAGE_INSERT_CHUNK) {
+          await trx.insertInto("brain_item_passages")
+            .values(texts.slice(i, i + PASSAGE_INSERT_CHUNK).map((content, offset) => ({ item_id: row.id, seq: start + i + offset, content })))
+            .execute();
+        }
+      };
+      if (passages.length > 0) {
+        await insertPassages(passages);
+        // Keep the bigger windows for context and phrases, but add finer windows wherever a
+        // repeated lexeme may have exhausted even a single passage's stored positions.
+        const saturated = await sql<{ seq: number }>`
+          SELECT seq FROM brain_item_passages p WHERE item_id = ${row.id}
+          AND EXISTS (SELECT 1 FROM unnest(p.search) lexeme WHERE cardinality(lexeme.positions) >= 255)
+          ORDER BY seq`.execute(trx);
+        const finer = saturated.rows.flatMap(({ seq }) =>
+          splitPassages(passages[seq]!, BRAIN_SINGLE_VECTOR_MAX_CHARS, 256).map((passage) => passage.text));
+        await insertPassages(finer, passages.length);
       }
       // Last step before the commit: nothing is published once learning was switched off.
       if (fence && !(await fence())) throw new IndexWriteFenced();
