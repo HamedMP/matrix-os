@@ -58,6 +58,20 @@ describe("TerminalThemeGallery", () => {
     expect(document.activeElement).toBe(screen.getByRole("option", { name: "Matrix Night, dark, selected" }));
   });
 
+  it("ArrowDown and ArrowUp move one rendered row, however many columns fit", () => {
+    render(<TerminalThemeGallery themes={themes} selectedId="matrix-night" onSelect={() => undefined} />);
+    const cards = screen.getAllByRole("option");
+    // The narrow footer panel fits two columns.
+    cards.forEach((card, index) => Object.defineProperty(card, "offsetTop", { configurable: true, value: Math.floor(index / 2) * 120 }));
+    cards[0]!.focus();
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "ArrowDown" });
+    expect(document.activeElement).toBe(cards[2]);
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "ArrowDown" });
+    expect(document.activeElement).toBe(cards[4]);
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "ArrowUp" });
+    expect(document.activeElement).toBe(cards[2]);
+  });
+
   it('"Get more" is hidden until the plugin gallery is available', () => {
     render(<TerminalThemeGallery themes={themes} selectedId="matrix-night" onSelect={() => undefined} />);
     expect(screen.queryByText("Get more")).toBeNull();
