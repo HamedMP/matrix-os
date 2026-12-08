@@ -13,7 +13,7 @@ import {
   type ImmutableCollaborativeBuildStore,
   type BuildStamp,
 } from "./build-cache.js";
-import { parseManifest, type AppManifest } from "./manifest-schema.js";
+import { parseManifest, requiresPrebuiltArtifacts, type AppManifest } from "./manifest-schema.js";
 import { safeBuildEnv } from "./safe-env.js";
 import { withAppBuildLock } from "./build-lock.js";
 
@@ -174,6 +174,10 @@ export class BuildOrchestrator {
           err instanceof Error ? err.message : String(err),
         ),
       };
+    }
+
+    if (requiresPrebuiltArtifacts(manifest)) {
+      return { ok: false, error: new BuildError("prebuilt_required", "prepare", null, "App requires prebuilt artifacts") };
     }
 
     if (!manifest.build) {

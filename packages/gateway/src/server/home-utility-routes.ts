@@ -26,12 +26,13 @@ export interface HomeUtilityRouteOptions {
   interactionLogger: InteractionLogger;
   broadcast(message: ServerMessage): void;
   logBestEffortFailure(context: string, error: unknown): void;
+  runningVersion?: string;
   /** The owner database's app registry (null without one); the Matrix Store creates app tables through it. */
   appRegistry?: Parameters<typeof registerAppManagementRoutes>[1]["appRegistry"];
 }
 
 /** Returns the shutdown of the app management routes (the Matrix Store), for the gateway's close path. */
-export function registerHomeUtilityRoutes(options: HomeUtilityRouteOptions): { close(): void } {
+export async function registerHomeUtilityRoutes(options: HomeUtilityRouteOptions): Promise<{ close(): Promise<void> }> {
   const { app, homePath, conversations, canvasService, dispatcher, cronService,
     channelManager, interactionLogger, broadcast, logBestEffortFailure } = options;
   const conversationBodyLimit = bodyLimit({ maxSize: 4096 });
@@ -199,7 +200,7 @@ export function registerHomeUtilityRoutes(options: HomeUtilityRouteOptions): { c
     return c.json(task);
   });
 
-  const appManagement = registerAppManagementRoutes(app, { homePath, appRegistry: options.appRegistry });
+  const appManagement = await registerAppManagementRoutes(app, { homePath, appRegistry: options.appRegistry, runningVersion: options.runningVersion });
 
   app.get("/api/cron", (c) => {
     return c.json(cronService.listJobs());

@@ -27,6 +27,7 @@ export type StoreListingKind = z.infer<typeof StoreListingKindSchema>;
 export const StoreListingIdSchema = z.string().regex(/^[a-z0-9][a-z0-9:_-]{0,95}$/);
 export const StoreSlugSchema = z.string().regex(/^[a-z][a-z0-9-]{0,47}$/);
 export const StoreServiceIdSchema = z.string().regex(/^[a-z][a-z0-9_]{0,47}$/);
+export const StoreVersionNumberSchema = z.string().regex(/^\d{1,4}\.\d{1,4}\.\d{1,4}$/);
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 
@@ -70,7 +71,7 @@ export const StoreListingSchema = z.strictObject({
   accent: z.enum(["forest", "blue", "amber", "rose", "violet", "teal"]).optional(),
   creator: StoreCreatorSchema,
   firstParty: z.boolean(),
-  version: z.string().regex(/^\d{1,4}\.\d{1,4}\.\d{1,4}$/),
+  version: StoreVersionNumberSchema,
   rating: z.strictObject({ average: z.number().min(0).max(5), count: z.number().int().min(0) }),
   installCount: z.number().int().min(0),
   worksWith: z.array(StoreWorksWithSchema).max(8),
@@ -79,6 +80,12 @@ export const StoreListingSchema = z.strictObject({
   updatedAt: z.iso.datetime(),
 });
 export type StoreListing = z.infer<typeof StoreListingSchema>;
+
+/** The live version's install requirements travel with platform listing detail. */
+export const StoreListingDetailSchema = StoreListingSchema.extend({
+  minMatrixVersion: StoreVersionNumberSchema.nullish(),
+});
+export type StoreListingDetail = z.infer<typeof StoreListingDetailSchema>;
 
 /**
  * A listing as seen from one computer: its install state. Integration states are derived on the

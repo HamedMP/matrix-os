@@ -8,6 +8,9 @@ import { listCommunityInstalls } from "./community-installs.js";
 import type { StorePlatformClient } from "./platform-client.js";
 import { STAGING_SLOTS } from "./staging.js";
 
+const UPDATE_CHECK_CONCURRENCY = 4;
+const UPDATE_CHECK_TIMEOUT_MS = 10_000;
+
 export interface StoreUpdateInfo { slug: string; name: string; fromVersion: string; toVersion: string; edited: boolean; newAccess: string[] }
 
 async function listFiles(dir: string, prefix = "", depth = 0, out: string[] = []): Promise<string[]> {
@@ -24,12 +27,12 @@ async function listFiles(dir: string, prefix = "", depth = 0, out: string[] = []
  * R-MY-5: an app is "edited" when any recorded file (including matrix.json) changed or is missing,
  * or when the owner added a file. Edited apps are never overwritten.
  */
-export async function isEdited(homePath: string, slug: string, record: InstallRecord): Promise<boolean> {
+export async function isEdited(homePath: string, slug: string, record: InstallRecord, signal?: AbortSignal): Promise<boolean> {
   const present = await listFiles(join(homePath, "apps", slug));
   if (present.some(path => !(path in record.files))) return true;
   for (const [path, sha] of Object.entries(record.files)) {
     try {
-      const bytes = await readFile(join(homePath, "apps", slug, path));
+      const bytes = await readFile(join(homePath, "apps", slug, path), { signal });
       if (createHash("sha256").update(bytes).digest("hex") !== sha) return true;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return true;
@@ -112,23 +115,47 @@ export function createStoreUpdates(options: { homePath: string; platform: StoreP
 
   return {
     async list(): Promise<StoreUpdateInfo[]> {
-      if (!options.platform) return [];
-      const updates: StoreUpdateInfo[] = [];
-      for (const app of (await listCommunityInstalls(options.homePath)).slice(0, 50)) {
-        const record = await readRecord(options.homePath, app.slug);
-        if (!record) continue;
-        let listing;
-        try { listing = await options.platform.listing(app.listingId); }
-        catch (error) { if (error instanceof StoreError) continue; throw error; }
-        if (!listing || listing.version === record.version) continue;
-        updates.push({
-          slug: app.slug, name: app.name, fromVersion: record.version, toVersion: listing.version,
-          edited: await isEdited(options.homePath, app.slug, record),
-          // Exactly what approving this update would add to the app's live grant.
-          newAccess: newAccess(await readCapabilityGrant(options.homePath, app.slug), listing.worksWith),
-        });
+      const { homePath, platform } = options;
+      const controller = new AbortController();
+      const { signal } = controller;
+      const deadline = Promise.withResolvers<never>();
+      const timer = setTimeout(() => {
+        const error = new StoreError("unavailable");
+        deadline.reject(error);
+        controller.abort(error);
+      }, UPDATE_CHECK_TIMEOUT_MS).unref();
+
+      async function checkAll(): Promise<StoreUpdateInfo[]> {
+        const apps = (await listCommunityInstalls(homePath)).slice(0, 50);
+        signal.throwIfAborted();
+        if (!apps.length) return [];
+        if (!platform) throw new StoreError("unavailable");
+        const updates: Array<StoreUpdateInfo | undefined> = new Array(apps.length);
+        let cursor = 0;
+        async function worker(client: StorePlatformClient): Promise<void> {
+          while (!signal.aborted && cursor < apps.length) {
+            const index = cursor++;
+            const app = apps[index]!;
+            const record = await readRecord(homePath, app.slug);
+            signal.throwIfAborted();
+            if (!record) continue;
+            const listing = await client.listing(app.listingId, signal);
+            signal.throwIfAborted();
+            if (!listing || listing.version === record.version) continue;
+            updates[index] = {
+              slug: app.slug, name: app.name, fromVersion: record.version, toVersion: listing.version,
+              edited: await isEdited(homePath, app.slug, record, signal),
+              newAccess: newAccess(await readCapabilityGrant(homePath, app.slug), listing.worksWith),
+            };
+          }
+        }
+        await Promise.all(Array.from({ length: Math.min(UPDATE_CHECK_CONCURRENCY, apps.length) }, () => worker(platform)));
+        signal.throwIfAborted();
+        return updates.filter(item => item !== undefined);
       }
-      return updates;
+
+      try { return await Promise.race([checkAll(), deadline.promise]); }
+      finally { clearTimeout(timer); controller.abort(); }
     },
     /**
      * Installs the live version; an edited app is refused. The new grant is the live grant narrowed
