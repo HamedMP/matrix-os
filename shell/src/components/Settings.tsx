@@ -58,6 +58,8 @@ import { ViewsPluginsSection } from "./settings/sections/ViewsPluginsSection";
 import { ConnectAgentSettingsSection } from "./settings/sections/ConnectAgentSettingsSection";
 import { CliSettings } from "@matrix-os/ui/connect-agent";
 import { useStudioFlag } from "@/lib/matrix-client";
+import { ShellVoiceSettings } from "./voice/ShellVoiceSettings";
+import { useShellMatrixAgentEnabled } from "./matrix-agent/use-shell-matrix-agent-enabled";
 import { SettingsFrame as StudioSettingsFrame } from "@matrix-os/ui/settings";
 import { ensureShellSettingsPages, HOSTED_ONLY_FLAG } from "./settings/studio-settings-pages";
 import { ensureShellUsageSegment } from "./settings/studio-status-usage";
