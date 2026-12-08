@@ -202,6 +202,23 @@ describe("Electron Studio root", () => {
     expect(screen.queryByRole("region", { name: /Nothing open on/ })).toBeNull();
   });
 
+  // Hamed P0 (215a05d947): the Desktop view menu (in NavigationHeader, a sibling of the view host) lost its
+  // Studio row. The host publishes its Studio entry renderer-wide while the gate is on.
+  it("the view host publishes the Studio entry outside its tree, only while Studio is available", async () => {
+    const { default: DesktopViewHost } = await import("@desktop/renderer/src/features/studio/DesktopViewHost");
+    const { useDesktopStudioGate } = await import("@desktop/renderer/src/features/studio/use-desktop-studio-flags");
+    const { usePublishedStudioViewMenu } = await import("@matrix-os/ui/studio");
+    function Probe() {
+      return <span data-testid="published">{usePublishedStudioViewMenu() ? "studio" : "none"}</span>;
+    }
+    useStudioShell.setState({ active: true, hydrated: true });
+    useDesktopStudioGate.setState({ shell: true });
+    render(<><Probe /><DesktopViewHost overlayOpen={false} /></>);
+    expect(screen.getByTestId("published")).toHaveTextContent("studio");
+    act(() => { useDesktopStudioGate.setState({ shell: false }); });
+    expect(screen.getByTestId("published")).toHaveTextContent("none");
+  });
+
   // Fault (D42, bugs/visual-terminal-pane-theme-and-chrome.md item 4): New terminal opened the multi-session
   // Terminals tab, whose own session list duplicated Studio's sidebar, instead of one terminal pane.
   it("New terminal creates a session and opens it as one terminal pane; ⌘T does the same", async () => {
