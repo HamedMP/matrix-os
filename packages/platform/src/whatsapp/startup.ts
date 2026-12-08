@@ -67,7 +67,7 @@ export function createConfiguredWhatsAppRuntime(deps: {
     if (!client) throw new Error('Approval relay unavailable');
     return client.decide(input.owner, input);
   } });
-  // A high-risk approval without its canonical action digest gets no link (null): the channel points to Matrix.
+  // High-risk approvals go to the Matrix Chat for review.
   const approvalLink = createApprovalLinkIssuer(links, publicOrigin);
   const sweep = setInterval(() => { void links.sweep().catch((error: unknown) => console.warn('[messaging] approval link sweep failed', error instanceof Error ? error.name : 'UnknownError')); }, 60_000);
   sweep.unref();

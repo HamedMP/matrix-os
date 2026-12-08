@@ -189,7 +189,7 @@ Every frame in section 61 (`3142:108007`) and section 62 (`3142:108011`) is list
   - **Channel choice:** WhatsApp if it is linked and allowed, otherwise Telegram, otherwise a Slack DM when the owner has a linked Slack user in an installed workspace (WS-6 FR-15 promises "Also in your inbox, Slack and phone"; Q14), otherwise none. Nothing is sent when the owner disabled "Matrix can message first".
 - **R-W7 Approval links.**
   - **Approve in chat:** canonical approvals with `risk` low or medium that are not spending get native buttons (WhatsApp interactive reply, Telegram inline keyboard).
-  - **Approval page:** spending (WS-6 action class `spend_money`, "Spend money or buy things", 34.13) and `risk: high` always open `GET /approve/:token`. The page shows the amount, vendor, payment method (last 4 only), requester, channel and time ("Requested from WhatsApp at 14:02 by Hamed", 41.3). Buttons: "Decline" and "Approve <amount>". It requires a Clerk sign-in as the owner.
+  - **Approval page:** spending (WS-6 action class `spend_money`, "Spend money or buy things", 34.13) and other high-risk approvals require the amount, vendor, payment method (last 4 only), requester, channel and time on `GET /approve/:token`. The page requires Clerk sign-in as the owner and shows "Decline" and "Approve <amount>". The current canonical approval omits the decision details, so WhatsApp and Telegram send high-risk approvals to the Matrix Chat for review.
   - **Tokens:** single use, 24 h TTL (1 h for spending), with the action digest pinned.
   - **The GET never changes state.** WhatsApp and Telegram fetch link previews, so the page only renders. The decision is a `POST` with an exact Origin check. Links are sent with previews off (`preview_url: false`, `link_preview_options.is_disabled`). The page sends `Referrer-Policy: no-referrer` and `Cache-Control: no-store`.
   - **Where it runs:** `/approve/:token` is served by the platform app shell on `app.matrix-os.com` (like `/auth/device`), because the token lives in platform Postgres and the owner may not be on their computer's session. A change to it needs a platform/app-shell deploy, not only a host bundle.
@@ -406,6 +406,7 @@ Every frame in section 61 (`3142:108007`) and section 62 (`3142:108011`) is list
 | `/approve/:token` (GET, render only), decision (POST) | Clerk session; token hash single-use; exact Origin on POST | Owner of the pinned Chat; action digest must match; token never consumed by GET |
 | `/internal/slack/progress`, `/spend`, `/internal/messaging/notify` | The machine's sync runtime token + machine id + slot (2701 contract) | Owner derived from the machine, never from the body |
 | Gateway `inbound-media`, `speak` | Fresh owner sync JWT (546 U3 pattern) | The owner of this runtime |
+| Gateway `GET /api/chats/:chatId/runs/:runId/approvals/:approvalId` | Authenticated Chat request principal. Platform relay uses a fresh owner sync JWT. | The principal owns the Chat. The run and approval IDs must match the recorded outcome. |
 
 **Rules:**
 

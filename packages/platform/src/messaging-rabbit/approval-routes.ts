@@ -19,7 +19,7 @@ function fail(c: Context, error: MessagingErrorCode, status: 401 | 403 | 404 | 4
 }
 
 function view(row: ApprovalLinkRow, now: Date): MessagingApprovalLinkView {
-  const expired = row.state === 'expired' || (row.state === 'pending' && new Date(row.expires_at) <= now);
+  const expired = row.risk === 'high' || row.state === 'expired' || (row.state === 'pending' && new Date(row.expires_at) <= now);
   return { title: row.title, risk: row.risk, channel: row.channel, requestedAt: new Date(row.created_at).toISOString(), expiresAt: new Date(row.expires_at).toISOString(),
     state: row.state === 'decided' ? 'decided' : expired ? 'expired' : 'pending', decision: row.state === 'decided' ? row.decision : null,
     decidedSurface: row.state === 'decided' ? row.decided_surface : null };
