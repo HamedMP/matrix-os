@@ -17,7 +17,7 @@ export interface SlackInstallation {
 export interface SlackEmployeeLink { appId: string; teamId: string; slackUserId: string; actorId: string; organizationId: string }
 export interface SlackChannelBinding { appId: string; teamId: string; channelId: string; organizationId: string; scopeId: string; approvedOutput: boolean; configuredBy: string }
 /** R-X2: `revision` is the channel's revision after the write (null for a write that sent no base revision). */
-export type SlackChannelBindingWrite = { status: "ok"; revision: number | null } | { status: "conflict"; current: { revision: number; binding: SlackChannelBinding | null } };
+export type SlackChannelBindingWrite = { status: "ok"; revision: number } | { status: "conflict"; current: { revision: number; binding: SlackChannelBinding | null } };
 export interface SlackInboundEvent {
   eventId: string; appId: string; teamId: string; userId: string; channelId: string;
   ts: string; threadTs?: string; text: string; kind: "mention" | "direct_message";

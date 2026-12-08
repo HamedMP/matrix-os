@@ -142,8 +142,7 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
   app.put("/api/slack/workspaces/:teamId/channels/:channelId", limit, async (c) => {
     const actorId = await actor(c); if (!actorId) return fail(c, "Unauthorized", 401);
     const params = z.object({ teamId: SlackTeamIdSchema, channelId: SlackChannelIdSchema }).safeParse(c.req.param());
-    // baseRevision (the channel row's revision) makes the write revision-checked; existing callers without it are unchanged.
-    const request = await parse(c, z.object({ scopeId: z.uuid(), approvedOutput: z.literal(true), baseRevision: z.number().int().min(0).optional() }).strict()); if (!params.success || !request || params.data.channelId.startsWith("D")) return fail(c, "Invalid request", 422);
+    const request = await parse(c, z.object({ scopeId: z.uuid(), approvedOutput: z.literal(true), baseRevision: z.number().int().min(0) }).strict()); if (!params.success || !request || params.data.channelId.startsWith("D")) return fail(c, "Invalid request", 422);
     const installed = await options.repository.getInstallation(options.config.appId, params.data.teamId);
     if (!installed || installed.state !== "active" || !await options.requireOrgAdmin({ actorId, organizationId: installed.organizationId })) return fail(c, "Forbidden", 403);
     const binding = { appId: installed.appId, teamId: installed.teamId, channelId: params.data.channelId, organizationId: installed.organizationId, scopeId: request.scopeId, approvedOutput: request.approvedOutput, configuredBy: actorId };
@@ -155,8 +154,7 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
       || !await options.requireOrgAdmin({ actorId, organizationId: installed.organizationId })) return fail(c, "Forbidden", 403);
     let saved: SlackChannelBindingWrite;
     try {
-      saved = await options.repository.saveChannelBinding(binding, { expectedInstallationGeneration: installed.generation,
-        ...(request.baseRevision === undefined ? {} : { baseRevision: request.baseRevision }) });
+      saved = await options.repository.saveChannelBinding(binding, { expectedInstallationGeneration: installed.generation, baseRevision: request.baseRevision });
     } catch (error: unknown) { return repositoryFailure(c, error); }
     if (saved.status === "conflict") return c.json({ error: "conflict", current: saved.current }, 409);
     return c.json({ connected: true, revision: saved.revision });

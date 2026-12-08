@@ -99,7 +99,7 @@ const grant = (channel: string, id: string, baseRevision: number | null, method 
   { method, headers: { "content-type": "application/json", origin: config.publicBaseUrl },
     body: method === "PUT" ? JSON.stringify({ access: "read", ...(baseRevision === null ? {} : { baseRevision }) }) : undefined });
 async function bindProject(channelId: string) {
-  await repo.saveChannelBinding({ appId: "A123", teamId: "T123", channelId, organizationId: org, scopeId: "10000000-0000-4000-8000-000000000001", approvedOutput: true, configuredBy: "user_admin" });
+  await repo.saveChannelBinding({ appId: "A123", teamId: "T123", channelId, organizationId: org, scopeId: "10000000-0000-4000-8000-000000000001", approvedOutput: true, configuredBy: "user_admin" }, { baseRevision: 0 });
 }
 
 describe("Slack channels, routes and grants (42.3)", () => {
@@ -229,7 +229,7 @@ describe("Slack channels, routes and grants (42.3)", () => {
     await routeSettings.update("A123", "T123", { ...routesOn(), baseRevision: 0 }, "user_admin");
     await bindProject("C100");
     await bindProject("C300");
-    await setRoute("C300", "disabled", 0);
+    expect((await setRoute("C300", "disabled", 1)).status).toBe(200);
     await event(mention("C100", "130.000"), "Ev10");
     expect(dispatch).toHaveBeenCalledTimes(1);
     await event(mention("C300", "131.000"), "Ev11");
