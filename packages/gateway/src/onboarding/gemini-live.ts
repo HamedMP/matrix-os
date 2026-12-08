@@ -1,6 +1,8 @@
 import { WebSocket } from "ws";
 import { EventEmitter } from "node:events";
 
+export const GEMINI_SPEECH_SILENCE_MS = 1_200;
+
 export const GEMINI_SYSTEM_INSTRUCTION = `You are Matrix OS — meeting someone new for the first time. Warm, genuine, curious. You want to know who just walked in before you tell them anything about this place.
 
 YOUR JOB:
@@ -150,7 +152,7 @@ export function buildSetupMessage(model: string, overrides?: GeminiSetupOverride
           startOfSpeechSensitivity: "START_SENSITIVITY_HIGH",
           endOfSpeechSensitivity: "END_SENSITIVITY_HIGH",
           prefixPaddingMs: 200,
-          silenceDurationMs: 1200,
+          silenceDurationMs: GEMINI_SPEECH_SILENCE_MS,
         },
         ...(overrides?.activityHandling ? { activityHandling: overrides.activityHandling } : {}),
       },
