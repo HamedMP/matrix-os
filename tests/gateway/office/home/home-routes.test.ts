@@ -12,7 +12,7 @@ import { bootstrapOfficeHomeDatabase, type OfficeHomeDatabase } from "../../../.
 import { OfficeHomeRepository } from "../../../../packages/gateway/src/office/home/repository.js";
 import { OfficeHomeService } from "../../../../packages/gateway/src/office/home/service.js";
 import { createOfficeHomeBridgeRoutes, createOfficeHomeRoutes, type OfficeHomeRouteOptions } from "../../../../packages/gateway/src/office/home/routes.js";
-import { officeHomeEnabled } from "../../../../packages/gateway/src/office/home/gate.js";
+import { createOfficeGate, officeHomeEnabled } from "../../../../packages/gateway/src/office/home/gate.js";
 import { createOfficeThumbnailer } from "../../../../packages/gateway/src/office/home/thumbnail.js";
 
 const OWNER = "user_owner";
@@ -216,6 +216,50 @@ describe("/api/bridge/office", () => {
     expect((await bridge({ app: "docs", input: { kind: "home.list", view: "recent" } })).status).toBe(503);
     principal = "intruder";
     expect((await bridge({ app: "docs", input: { kind: "home.enabled" } })).status).toBe(403);
+  });
+
+  // Fault (Codex r9 P1 2): a failed flag lookup answered `{ enabled: false }`, which the apps take as an
+  // explicit off and drop their cached Home for.
+  it("answers unavailable on every route, home.enabled included, when the flag lookup fails", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    for (const failing of [
+      createOfficeGate(() => ({ isEnabled: async () => { throw new Error("flag source down"); } }), { MATRIX_FLAGS: "all" }),
+      () => { throw new Error("gate crashed"); },
+    ]) {
+      await build({ enabled: failing });
+      for (const response of [
+        await bridge({ app: "docs", input: { kind: "home.enabled" } }),
+        await bridge({ app: "calendar", input: { kind: "home.enabled" } }),
+        await bridge({ app: "docs", input: { kind: "home.list", view: "recent" } }),
+        await post(`${OFFICE_HOME_BASE_PATH}/list`, { app: "docs", view: "recent" }),
+      ]) {
+        expect(response.status).toBe(503);
+        expect(await response.json()).toEqual({ error: { code: "unavailable", message: OFFICE_HOME_ERROR_MESSAGES.unavailable } });
+      }
+    }
+    warn.mockRestore();
+  });
+
+  // Fault (Codex r9 P1 2): with the Home database down, the kill switch or flag-off decision was hidden
+  // behind a 503, so the apps kept a Home the owner had switched off.
+  it("tells the owner the gate is off even when the Home service or home path is missing", async () => {
+    for (const missing of [{ service: null }, { homePath: null }]) {
+      await build({ ...missing, enabled: createOfficeGate(() => ({ isEnabled: async () => true }), { MATRIX_OFFICE_HOME: "off" }) });
+      const killed = await bridge({ app: "docs", input: { kind: "home.enabled" } });
+      expect([killed.status, await killed.json()]).toEqual([200, { enabled: false }]);
+      await build({ ...missing, enabled: createOfficeGate(() => ({ isEnabled: async () => false }), {}) });
+      const off = await bridge({ app: "calendar", input: { kind: "home.enabled" } });
+      expect([off.status, await off.json()]).toEqual([200, { enabled: false }]);
+      // Nothing else is served, the REST routes stay unavailable, and only the owner learns the decision.
+      expect((await bridge({ app: "docs", input: { kind: "home.list", view: "recent" } })).status).toBe(503);
+      expect((await post(`${OFFICE_HOME_BASE_PATH}/list`, { app: "docs", view: "recent" })).status).toBe(503);
+      principal = "intruder";
+      expect((await bridge({ app: "docs", input: { kind: "home.enabled" } })).status).toBe(403);
+      principal = OWNER;
+      // On, with nothing to serve from: neither on nor off can be said.
+      await build({ ...missing, enabled: createOfficeGate(() => ({ isEnabled: async () => true }), {}) });
+      expect((await bridge({ app: "docs", input: { kind: "home.enabled" } })).status).toBe(503);
+    }
   });
 
   // Fault: an app names another app inside its input.
