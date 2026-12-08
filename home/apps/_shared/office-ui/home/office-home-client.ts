@@ -73,6 +73,11 @@ export interface OfficeHomeState {
   /** Ids whose pin conflicted with a change made elsewhere: the owner's choice stays visible until resolved. */
   conflicts: string[];
   reload: () => void;
+  /** Whether Recent or Pinned has another page on the server. */
+  hasMore: { recent: boolean; pinned: boolean };
+  loadMore: (view: "recent" | "pinned") => void;
+  /** Ids with a pin request in flight; their pin button waits. */
+  pinPending: string[];
   togglePin: (item: OfficeHomeItem) => void;
   /** Keep the owner's choice after a conflict: re-apply it on the server's current revision. */
   keepMine: (id: string) => void;
@@ -104,6 +109,8 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
   const [asOf, setAsOf] = useState<string | null>(cached?.asOf ?? null);
   const [pending, setPending] = useState<PendingPin[]>([]);
   const [generation, setGeneration] = useState(0);
+  // Next pages of Recent and Pinned (keyset cursors from the server); null when there are no more.
+  const [cursors, setCursors] = useState<{ recent: string | null; pinned: string | null }>({ recent: null, pinned: null });
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
 
@@ -114,6 +121,7 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
       ([recent, pinned]) => {
         if (!current) return;
         setItems(recent.items); setPinnedServer(pinned.items); setCounts(recent.counts); setAsOf(recent.asOf); setStatus("ready");
+        setCursors({ recent: recent.nextCursor, pinned: pinned.nextCursor });
         memory.delete(cacheKey);
         memory.set(cacheKey, { items: recent.items, pinned: pinned.items, counts: recent.counts, asOf: recent.asOf });
         while (memory.size > MEMORY_MAX) memory.delete(memory.keys().next().value as string);
@@ -129,15 +137,34 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
 
   const reload = useCallback(() => setGeneration((value) => value + 1), []);
 
+  /** Appends the next page of Recent or Pinned. */
+  const loadMore = useCallback((view: "recent" | "pinned") => {
+    const cursor = cursors[view];
+    if (!officeHome || cursor === null) return;
+    officeHome.list({ view, limit: 24, cursor }).then(
+      (reply) => {
+        if (!live.current) return;
+        const append = (list: OfficeHomeItem[]) => mergeById(list, reply.items.filter((item) => !list.some((entry) => entry.id === item.id)));
+        if (view === "recent") setItems((list) => [...list, ...reply.items.filter((item) => !list.some((entry) => entry.id === item.id))]);
+        else setPinnedServer((list) => append(list));
+        setCursors((value) => ({ ...value, [view]: reply.nextCursor }));
+      },
+      (error: unknown) => console.warn("[office-home] next page failed", error instanceof Error ? error.name : "UnknownError"),
+    );
+  }, [officeHome, cursors]);
+
   const sendPin = useCallback((item: OfficeHomeItem, pinned: boolean) => {
     if (!officeHome) return;
+    const wasPinned = item.pinnedAt !== null;
     setPending((list) => [...list.filter((entry) => entry.id !== item.id), { id: item.id, pinned, conflict: false }]);
     officeHome.pin({ id: item.id, pinned, baseRevision: item.revision }).then(
       ({ item: saved }) => {
         if (!live.current) return;
         setItems((list) => list.map((entry) => (entry.id === saved.id ? saved : entry)));
         setPinnedServer((list) => (saved.pinnedAt ? [saved, ...list.filter((entry) => entry.id !== saved.id)] : list.filter((entry) => entry.id !== saved.id)));
-        setCounts((value) => (value && value.pinned !== null ? { ...value, pinned: Math.max(0, value.pinned + (pinned ? 1 : -1)) } : value));
+        // The count follows the row's actual change, so re-pinning an already pinned row adds nothing.
+        const delta = (saved.pinnedAt !== null ? 1 : 0) - (wasPinned ? 1 : 0);
+        setCounts((value) => (value && value.pinned !== null ? { ...value, pinned: Math.max(0, value.pinned + delta) } : value));
         setPending((list) => list.filter((entry) => entry.id !== saved.id));
       },
       (error: unknown) => {
@@ -154,7 +181,11 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
   }, [officeHome]);
 
   const all = useMemo(() => mergeById(items, pinnedServer), [items, pinnedServer]);
-  const togglePin = useCallback((item: OfficeHomeItem) => sendPin(item, item.pinnedAt === null), [sendPin]);
+  // One pin request per item at a time: a second click waits for the first answer instead of racing it.
+  const togglePin = useCallback((item: OfficeHomeItem) => {
+    if (pending.some((entry) => entry.id === item.id && !entry.conflict)) return;
+    sendPin(item, item.pinnedAt === null);
+  }, [sendPin, pending]);
 
   const keepMine = useCallback((id: string) => {
     const choice = pending.find((entry) => entry.id === id);
@@ -224,6 +255,8 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
     officeHome, status, items: visible, pinned, counts: shownCounts, asOf,
     conflicts: pending.filter((entry) => entry.conflict).map((entry) => entry.id),
     reload, togglePin, keepMine, useTheirs, remove,
+    hasMore: { recent: cursors.recent !== null, pinned: cursors.pinned !== null }, loadMore,
+    pinPending: pending.filter((entry) => !entry.conflict).map((entry) => entry.id),
     removed: removed?.item ?? null, removeFailed: removeError, undoRemove, dismissRemoved,
   };
 }
@@ -238,11 +271,14 @@ function mergeById(a: readonly OfficeHomeItem[], b: readonly OfficeHomeItem[]): 
 export function clearOfficeHomeMemory(): void {
   memory.clear();
   thumbnailMemory.clear();
+  thumbnailsInFlight.clear();
 }
 
 /** Thumbnails kept in memory per app session, least recently used first out. */
 const THUMBNAIL_MEMORY_MAX = 96;
 const thumbnailMemory = new Map<string, OfficeHomeThumbnail>();
+/** Thumbnails being fetched now, across effect restarts, so no file is requested twice at once. */
+const thumbnailsInFlight = new Set<string>();
 /** Thumbnail requests in flight at once, so a home of 24 cards never floods the bridge (it admits 4 per app). */
 const THUMBNAIL_CONCURRENCY = 2;
 
@@ -258,7 +294,7 @@ export function useThumbnails(officeHome: MatrixOSOfficeHome | undefined, items:
   const [, setVersion] = useState(0);
   // The work list as a string, so the effect re-runs only when what is missing changes.
   const missing = JSON.stringify(items.filter((item) => item.state === "ok").slice(0, 32)
-    .filter((item) => !thumbnailMemory.has(thumbnailKey(item))).map((item) => [thumbnailKey(item), item.path]));
+    .filter((item) => !thumbnailMemory.has(thumbnailKey(item)) && !thumbnailsInFlight.has(thumbnailKey(item))).map((item) => [thumbnailKey(item), item.path]));
   useEffect(() => {
     const queue = JSON.parse(missing) as Array<[string, string]>;
     if (!officeHome || queue.length === 0) return undefined;
@@ -266,6 +302,8 @@ export function useThumbnails(officeHome: MatrixOSOfficeHome | undefined, items:
     const worker = async () => {
       for (let next = queue.shift(); next && live; next = queue.shift()) {
         const [key, path] = next;
+        if (thumbnailsInFlight.has(key) || thumbnailMemory.has(key)) continue;
+        thumbnailsInFlight.add(key);
         try {
           const { thumbnail } = await officeHome.thumbnail(path);
           thumbnailMemory.delete(key);
@@ -274,6 +312,8 @@ export function useThumbnails(officeHome: MatrixOSOfficeHome | undefined, items:
           if (live) setVersion((value) => value + 1);
         } catch (error: unknown) {
           console.warn("[office-home] thumbnail unavailable", error instanceof Error ? error.name : "UnknownError");
+        } finally {
+          thumbnailsInFlight.delete(key);
         }
       }
     };

@@ -1,5 +1,35 @@
+/** The shared feature gate WS-2 provides on the Studio v2 composer (spec 2780 D25). */
+export interface OfficeFeatureGate {
+  isEnabled(flag: string): Promise<boolean>;
+}
+
+export const OFFICE_FLAG = "studio_v2_office";
+
 /**
- * Whether the office homes serve on this host (`studio_v2_office`).
+ * Reads `studio_v2_office` through the composer's `public-api.featureGate`
+ * port when it is provided (PostHog and the platform snapshot included), and
+ * through the {@link officeHomeEnabled} stub only when it is not. Read on every
+ * request, so a port provided after this module started is still used. A gate
+ * that throws counts as off.
+ */
+export function createOfficeGate(
+  port: () => OfficeFeatureGate | null,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): () => Promise<boolean> {
+  return async () => {
+    const gate = port();
+    if (!gate) return officeHomeEnabled(env);
+    try {
+      return (await gate.isEnabled(OFFICE_FLAG)) === true;
+    } catch (error: unknown) {
+      console.warn("[office-home] feature gate unavailable", error instanceof Error ? error.name : "UnknownError");
+      return false;
+    }
+  };
+}
+
+/**
+ * Fallback when no shared gate is provided: whether the office homes serve on this host.
  *
  * swarm-stub: featureGate from WS-2 (`packages/gateway/src/public-api/feature-gate.ts`,
  * `createFeatureGate({ env }).isEnabled("studio_v2_office")`, spec 2773 F1).

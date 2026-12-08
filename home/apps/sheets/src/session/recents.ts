@@ -37,6 +37,8 @@ export interface RecentFile {
 export interface RecentFiles {
   /** Newest first, one entry per path. */
   list(): Promise<RecentFile[]>;
+  /** Like `list`, but a failed read rejects instead of answering empty. */
+  listStrict?(): Promise<RecentFile[]>;
   /** Records that a file was opened or saved under this path. */
   touch(path: string): Promise<void>;
   /** Forgets a path, for a file that no longer opens. */
@@ -137,6 +139,12 @@ export function createRecentFiles(
         log("recent files could not be read", error);
         return [];
       }
+    },
+
+    async listStrict(): Promise<RecentFile[]> {
+      if (!db) return [];
+      const stored = await read(db);
+      return stored === null ? [] : stored.entries.slice(0, MAX_RECENT_FILES);
     },
 
     touch(path: string): Promise<void> {

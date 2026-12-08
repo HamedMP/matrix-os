@@ -40,7 +40,7 @@ export function SheetsHomeScreen({ officeHome, bridge, recents, opening, onOpenP
   const slotImport = useMemo(() => ({ ...bridge, officeHome }), [bridge, officeHome]);
   useEffect(() => {
     let live = true;
-    void importSlotOnce(slotImport, () => recents.list()).then((imported) => {
+    void importSlotOnce(slotImport, () => (recents.listStrict ? recents.listStrict() : recents.list())).then((imported) => {
       if (live && imported !== null && imported > 0) reload();
     });
     return () => { live = false; };

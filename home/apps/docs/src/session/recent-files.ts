@@ -109,6 +109,12 @@ export class RecentFilesStore {
     }
   }
 
+  /** Like `list`, but a failed read rejects instead of answering empty (the one-time import needs the difference). */
+  async listStrict(): Promise<RecentFile[]> {
+    const stored = await this.read();
+    return stored === null ? [] : stored.entries.slice(0, this.limit);
+  }
+
   /** Puts a document at the top of the list. */
   touch(file: { path: string; name: string }): Promise<void> {
     if (!isBridgePath(file.path)) return Promise.resolve();
