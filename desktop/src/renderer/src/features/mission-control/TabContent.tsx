@@ -1,5 +1,5 @@
 import { Sparkles } from "@renderer/lib/hugeicons";
-import { Component, lazy, Suspense, type ErrorInfo, type ReactNode } from "react";
+import { Component, type ErrorInfo, type ReactNode } from "react";
 import { Button, EmptyState } from "../../design/primitives";
 import type { Tab } from "../../stores/tabs";
 import TaskWorkspace from "../workspace/TaskWorkspace";
@@ -16,7 +16,7 @@ import DesktopEditorWorkspace from "../editor/DesktopEditorWorkspace";
 import NotesWorkspace from "../notes/NotesWorkspace";
 import DesktopChatCollaboration from "../chat/DesktopChatCollaboration";
 import { DesktopSharedTerminal } from "../terminal/DesktopSharedTerminal";
-const BrainView = lazy(() => import("../brain/BrainView"));
+import { StudioSurfacePane } from "../studio/StudioSurfacePane";
 
 export class TabErrorBoundary extends Component<{
   children: ReactNode;
@@ -94,8 +94,6 @@ export function TabPane({
       return <EmbedHost kind="code-editor" active={active} layoutRevision={layoutRevision} visualScale={visualScale} />;
     case "notes":
       return <NotesWorkspace active={active} />;
-    case "brain":
-      return <Suspense fallback={null}><BrainView /></Suspense>;
     case "apps":
       return <AppLauncher />;
     case "projects":
@@ -120,6 +118,8 @@ export function TabPane({
       return <SettingsView automaticCreditRefreshEnabled={visible} active={active && visible} section={settingsSection} onSectionChange={onSettingsSectionChange} />;
     case "shared":
       return <DesktopChatCollaboration />;
+    case "studio":
+      return tab.studioRef ? <StudioSurfacePane tabId={tab.id} studioRef={tab.studioRef} active={active} /> : null;
     default:
       return null;
   }
