@@ -14,6 +14,21 @@ describe("Brain pause and privacy facts", () => {
   afterEach(async () => { await h.close(); });
 
   const search = async (q: string) => (await (await h.request(`/search?q=${q}`)).json()).groups[0]?.total ?? 0;
+  it("refuses excess pause listeners and admits a replacement after unsubscribe", async () => {
+    const settings = h.brain.runtime!.settings!;
+    const subscriptions: Array<() => void> = [];
+    try {
+      expect(() => {
+        for (let index = 0; index < 256; index++) subscriptions.push(settings.onChange(() => undefined));
+      }).toThrow(expect.objectContaining({ code: "capacity" }));
+      subscriptions.pop()!();
+      let notified = false;
+      subscriptions.push(settings.onChange(() => { notified = true; }));
+      const current = await settings.get();
+      await settings.setPaused(true, current.revision);
+      expect(notified).toBe(true);
+    } finally { subscriptions.forEach((unsubscribe) => unsubscribe()); }
+  });
   async function until(check: () => Promise<boolean>, ms: number) {
     const deadline = Date.now() + ms;
     while (Date.now() < deadline) { if (await check()) return true; await new Promise((done) => setTimeout(done, 100)); }
