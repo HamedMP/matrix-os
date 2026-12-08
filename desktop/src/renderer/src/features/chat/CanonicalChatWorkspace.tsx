@@ -1088,6 +1088,7 @@ function CanonicalChatWorkspaceContent({
           ? "The pending reply uses the project checkout." : "This reply will use the project checkout."}</p>
       ) : null}
       <SharedChatComposer
+        chatId={controller.detail?.record.chat.id ?? null}
         permissionModeRequest={permissionModeRequest}
         modelPickerRequest={modelPickerRequest}
         value={draft}

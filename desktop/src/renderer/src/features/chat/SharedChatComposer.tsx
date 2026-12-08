@@ -145,6 +145,7 @@ export function SharedChatComposer({
   layout = "default",
   speech,
   planApprovable = false,
+  chatId = null,
   memorySwitch,
   btw,
 }: {
@@ -200,6 +201,8 @@ export function SharedChatComposer({
   speech?: { scopeKey: string; onDraft: (text: string) => void };
   /** WS-5 Plan mode: a plan reply is waiting for approval (last message is the agent's, no run active). */
   planApprovable?: boolean;
+  /** The open chat, so a Plan approval that settles after a chat switch never changes the next chat. */
+  chatId?: string | null;
   /** WS-5 "Remember this chat" switch, built by the host that knows the chat. */
   memorySwitch?: ReactNode;
   /** WS-5 A5: `/btw <question>` goes to the side chat instead of the main chat. */
@@ -231,7 +234,7 @@ export function SharedChatComposer({
     }
     onSubmit(submission);
   };
-  const planControl = useDesktopPlanMode({ catalog, selection, onSelectionChange, onSubmit, canApprove: planApprovable && !busy, draftEmpty: !value.trim() });
+  const planControl = useDesktopPlanMode({ catalog, selection, chatId, onSelectionChange, onSubmit, canApprove: planApprovable && !busy, draftEmpty: !value.trim() });
   const lastEditorValueRef = useRef(value);
   const lastObservedValueRef = useRef(value);
   useEffect(() => {
