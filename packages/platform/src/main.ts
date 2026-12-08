@@ -661,8 +661,9 @@ export function createApp(deps: {
     resumePrebillingPreparation: prebilling
       ? (input) => prebilling.resumePreparation(input)
       : undefined,
+    // Owned computers present a machine-specific token; this matches every runtime bearer the handle may hold.
     verifyInternalToken: platformSecret
-      ? (handle, token) => timingSafeTokenEquals(token, buildPlatformVerificationToken(handle, platformSecret))
+      ? async (handle, token) => (await matchRuntimeBearerForHandle(db, handle, token, platformSecret)) !== null
       : undefined,
     resolveHandleOwner: async (handle) => {
       const machine = await getActiveUserMachineByHandle(db, handle);
