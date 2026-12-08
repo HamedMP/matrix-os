@@ -3,6 +3,7 @@ import { useUnistyles } from "react-native-unistyles";
 
 import { useGateway } from "@/app/_layout";
 import { MobileClientProvider } from "@/lib/client";
+import { InboxProvider } from "@/lib/inbox/inbox-context";
 import { LEGACY_SHELL_HREF } from "@/lib/studio/shell-href";
 import { useStudioV2Mobile } from "@/lib/ws17-flags";
 
@@ -15,10 +16,13 @@ export default function StudioLayout() {
   if (!enabled) return <Redirect href={LEGACY_SHELL_HREF as never} />;
   return (
     <MobileClientProvider liveConnection={gateway}>
+    <InboxProvider>
     <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.v2.colors.background } }}>
       <Stack.Screen name="(tabs)" options={{ animation: "fade" }} />
       <Stack.Screen name="session/[computer]/[ref]" />
+      <Stack.Screen name="inbox-item/[computer]/[item]" />
     </Stack>
+    </InboxProvider>
     </MobileClientProvider>
   );
 }
