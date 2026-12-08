@@ -72,6 +72,8 @@ export function createStorePlatformClient(options: StorePlatformClientOptions): 
       if (response.status === 409 && init) { await response.body?.cancel(); throw new StoreError("conflict"); }
       if (response.status === 403 && init) { await response.body?.cancel(); throw new StoreError("forbidden"); }
       if (response.status === 404 && missingIsNull) { await response.body?.cancel(); return null; }
+      // Another 4xx on a write is a definite answer (not accepted), unlike a 5xx or a lost reply.
+      if (response.status >= 400 && response.status < 500 && init?.method && init.method !== "GET") { await response.body?.cancel(); throw new StoreError(response.status === 429 ? "busy" : response.status === 413 ? "too_large" : "invalid_request"); }
       if (!response.ok) { await response.body?.cancel(); throw new StoreError("unavailable"); }
       return await readBounded(response, init?.maxBytes);
     } catch (error) {

@@ -187,4 +187,23 @@ describe.skipIf(process.platform !== "linux")("gateway store install (first-part
     expect(policy.apps.folio).toEqual({ services: {} });
     expect(policy.apps.cashflow).toEqual({ services: {} });
   });
+
+  it("a failed first-party install with a skipped service leaves no app and the policy as it was (Greptile #4109)", async () => {
+    await mkdirP(join(homePath, "system"), { recursive: true });
+    const before = JSON.stringify({ apps: { other: { services: { slack: ["post_message"] } } } });
+    await writeFile(join(homePath, "system/app-capabilities.json"), before);
+    const real = createAppGalleryService({ homePath, catalogPath, templatePath });
+    let grantDuringInstall: unknown;
+    const failing: AppGalleryService = { list: () => real.list(), install: async () => {
+      grantDuringInstall = JSON.parse(await readFile(join(homePath, "system/app-capabilities.json"), "utf8")).apps.folio;
+      throw new Error("disk full");
+    } };
+    const app = build({ gallery: failing });
+    const plan = StoreInstallPlanSchema.parse(await (await post(app, "/api/store/installs/plan", { listingId: "matrix:folio" })).json());
+    const job = await waitForTerminal(app, StoreInstallJobSchema.parse(await (await post(app, "/api/store/installs", { type: "start", planId: plan.planId, planRevision: 1, skipped: ["gmail"] })).json()).id);
+    expect(job.state).toBe("failed");
+    expect(grantDuringInstall).toEqual({ services: {} });
+    expect(JSON.parse(await readFile(join(homePath, "system/app-capabilities.json"), "utf8"))).toEqual(JSON.parse(before));
+    expect(await readdir(homePath)).not.toContain("apps");
+  });
 });
