@@ -4,7 +4,7 @@ import type { Hono } from "hono";
 import { createAppOsDispatch, type AppOsDispatchDeps } from "../app-os/dispatch.js";
 import { createAppOsOwnerResolver } from "../app-os/owner.js";
 import { bindPublicApi } from "./define-route.js";
-import { createFeatureGate, type FeatureGate } from "./feature-gate.js";
+import { createGatewayHostFeatureGate, type FeatureGate } from "./feature-gate.js";
 import { PUBLIC_API_PREFIX, createPublicApiRoutes, type PublicApiHandle } from "./routes.js";
 import { createSystemDescriber } from "./system.js";
 import { createViewKillListClient } from "../views/kill-list.js";
@@ -54,19 +54,14 @@ export function registerPublicApi(app: Hono, deps: Omit<AppOsDispatchDeps, "desc
   env: NodeJS.ProcessEnv;
   version?: string;
   fetch?: typeof fetch;
+  gate?: FeatureGate;
   /** The owner database, once it is up. Views (and later tokens' audit) live there. */
   ownerDb?: () => Kysely<any> | null;
   /** The owner's home, for themes. */
   homePath?: string;
   terminalEvents?: TerminalEventHub;
 }): PublicApiRegistration {
-  const gate = createFeatureGate({
-    env: deps.env,
-    platformInternalUrl: deps.env.PLATFORM_INTERNAL_URL,
-    upgradeToken: deps.env.UPGRADE_TOKEN,
-    handle: deps.env.MATRIX_HANDLE,
-    ...(deps.fetch ? { fetch: deps.fetch } : {}),
-  });
+  const gate = deps.gate ?? createGatewayHostFeatureGate(deps.env, deps.fetch);
   const describeSystem = createSystemDescriber({ gate, ...(deps.version ? { version: deps.version } : {}) });
   const operationHandler = createOperationHandlerLookup({ isEnabled: (flag) => gate.isEnabled(flag) });
   const dispatch = createAppOsDispatch({ terminal: deps.terminal, terminalOwnerIds: deps.terminalOwnerIds, describeSystem, operationHandler });

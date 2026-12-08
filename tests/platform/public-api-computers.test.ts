@@ -94,7 +94,7 @@ describe("platform flag snapshot for computers", () => {
     expect((await target.request(url, { headers: { authorization: `Bearer ${buildPlatformVerificationToken("bob", SECRET)}` } })).status).toBe(401);
     const ok = await target.request(url, { headers: { authorization: `Bearer ${buildPlatformVerificationToken("alice", SECRET)}` } });
     expect(ok.status).toBe(200);
-    expect(await ok.json()).toEqual({ flags: { studio_v2: true, studio_v2_api: true } });
+    expect(await ok.json()).toEqual({ flags: { studio_v2: true, studio_v2_api: true }, MATRIX_API_PUBLIC_KEY: null });
   });
 
   it("evaluates the kebab-case PostHog key where one is set", async () => {

@@ -9,13 +9,14 @@ import {
 } from '@matrix-os/contracts/public-api';
 import { appOsScopeSatisfied, type AppOsScope } from '@matrix-os/contracts/app-os';
 import {
-  apiAccessBearer, isApiAccessTokenLive, verifyPlatformApiAccessJwt, type ApiAccessKeys,
+  apiAccessBearer, exportApiVerificationKey, isApiAccessTokenLive, verifyPlatformApiAccessJwt, type ApiAccessKeys,
 } from '../api-tokens/access-keys.js';
 import { platformExternalAction } from './external-action-log.js';
 import type { ClerkAuth } from '../clerk-auth.js';
 import type { PlatformDB } from '../db.js';
-import { getActiveUserMachineByHandle, getPlatformUserByHandle } from '../db.js';
+import { getActiveUserMachineByHandle, getPlatformUserByHandle, getUserMachine } from '../db.js';
 import { buildPlatformVerificationToken, timingSafeTokenEquals } from '../platform-token.js';
+import { matchRuntimeBearerForHandle } from '../runtime-auth.js';
 import { resolveAppDomainIdentity, type AppDomainIdentity } from '../session-routing-identity.js';
 import { getOwnerComputer, listOwnerComputersPage } from './computers.js';
 import { platformOperationHandlerFor } from './operation-handlers.js';
@@ -64,6 +65,7 @@ export interface PlatformPublicApiDeps {
 export function createPlatformPublicApiRoutes(deps: PlatformPublicApiDeps): Hono {
   const routes = new Hono();
   const resolveIdentity = deps.resolveIdentity ?? resolveAppDomainIdentity;
+  const apiPublicKey = exportApiVerificationKey(deps.apiAccessKeys);
 
   const handlers: Partial<Record<PublicApiOperationName, PlatformCall>> = {
     'computers.list': async (userId, input, _flags, computers) => {
@@ -182,7 +184,7 @@ export function createPlatformPublicApiRoutes(deps: PlatformPublicApiDeps): Hono
     return c.json(reply, code ? STATUS[code] : 200);
   });
 
-  // A computer's featureGate reads its owner's raw flag values (spec 2773 F1).
+  // Authenticated host config: owner flag values and the current API verification key.
   routes.get('/internal/containers/:handle/feature-flags', async (c) => {
     c.header('Cache-Control', 'no-store');
     const handle = c.req.param('handle');
@@ -190,14 +192,14 @@ export function createPlatformPublicApiRoutes(deps: PlatformPublicApiDeps): Hono
     if (!deps.platformSecret) return c.json({ error: 'Unavailable' }, 503);
     const auth = c.req.header('authorization');
     const token = auth?.startsWith('Bearer ') ? auth.slice(7) : undefined;
-    if (!timingSafeTokenEquals(token, buildPlatformVerificationToken(handle, deps.platformSecret))) {
-      return c.json({ error: 'Unauthorized' }, 401);
-    }
     try {
-      const owner = (await getActiveUserMachineByHandle(deps.db, handle))?.clerkUserId
-        ?? (await getPlatformUserByHandle(deps.db, handle))?.clerkId;
-      if (!owner) return c.json({ flags: {} });
-      return c.json({ flags: await deps.gate.rawValues(owner) });
+      const proof = await matchRuntimeBearerForHandle(deps.db, handle, token, deps.platformSecret);
+      if (!proof) return c.json({ error: 'Unauthorized' }, 401);
+      const owner = proof.ownedMachineId
+        ? (await getUserMachine(deps.db, proof.ownedMachineId))?.clerkUserId
+        : (await getActiveUserMachineByHandle(deps.db, handle))?.clerkUserId
+          ?? (await getPlatformUserByHandle(deps.db, handle))?.clerkId;
+      return c.json({ flags: owner ? await deps.gate.rawValues(owner) : {}, MATRIX_API_PUBLIC_KEY: apiPublicKey });
     } catch (err: unknown) {
       deps.logRouteError('/internal/containers/:handle/feature-flags', err);
       return c.json({ error: 'Unavailable' }, 503);
