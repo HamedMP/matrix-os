@@ -142,6 +142,21 @@ describe("quick changes and failed saves (round 2)", () => {
   });
 });
 
+describe("memory edits (round 4)", () => {
+  it("keeps the typed memory and says why when the save fails", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const view = client(async () => ({ ok: true, profile: profile(4) }));
+    const item = { itemId: "mem_0123456789abcdef", kind: "fact", content: "Prefers Tuesday releases", source: "chat", confirmed: true, pinned: false, revision: 1, updatedAt: at };
+    Object.assign(view, { memory: { list: vi.fn(async () => [item]), edit: vi.fn(async () => { throw new Error("offline"); }), pin: vi.fn() } });
+    render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Edit memory" }), { target: { value: "Prefers Wednesday releases" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save" })); });
+    expect((screen.getByRole("textbox", { name: "Edit memory" }) as HTMLInputElement).value).toBe("Prefers Wednesday releases");
+    expect(screen.getByText("That didn't save. Your text is still here.")).toBeTruthy();
+  });
+});
+
 describe("Simple mode and Activity (R.12, 3d.3)", () => {
   it("shows two behaviour sliders, the needs and, behind Advanced, the compiled instructions", async () => {
     render(<RabbitProfileView client={client(async () => ({ ok: true, profile: profile(4) }))} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);

@@ -38,6 +38,8 @@ describe("rabbit action gate (FR-16 enforcement)", () => {
     // A send checks every class the owner can name for it, so a send_message deny is never skipped.
     const slackSend = { capability: "integration.call", toolCallId: "call_4", args: { service: "slack", action: "send_message", connectionId: "c", params: {} } } as never;
     expect(rabbitActionsFor(slackSend)).toEqual(["send_message", "message_external"]);
+    const linearComment = { capability: "integration.call", toolCallId: "call_5", args: { service: "linear", action: "comment_issue", connectionId: "c", params: {} } } as never;
+    expect(rabbitActionsFor(linearComment)).toEqual(["send_message", "message_external"]);
   });
 
   it("refuses before any effect when the rabbit's rule is deny, and lets ask/allow through to the normal approval", async () => {

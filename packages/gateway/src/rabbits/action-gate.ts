@@ -16,7 +16,10 @@ export function rabbitActionsFor(request: BotToolRequest): string[] {
     case "github.developer":
       return request.args.action === "push" || request.args.action === "pull_request" ? ["push_code"] : [];
     case "integration.call": {
-      if (effectOf(request.args.service, request.args.action) !== "send") return [];
+      const effect = effectOf(request.args.service, request.args.action);
+      // Anything that reaches other people counts as a message, whatever the provider calls it (Linear comment_issue too).
+      const messages = effect === "send" || (effect === "write" && /(^|_)(comment|reply|post|publish|message|invite|email|mention)(s|_|$)/.test(request.args.action));
+      if (!messages) return [];
       // Every class the owner can name for a send is checked, so a deny on any of them stops it.
       return request.args.service === "github" && /comment/.test(request.args.action)
         ? ["post_github_comment", "send_message"] : ["send_message", "message_external"];
