@@ -39,6 +39,16 @@ beforeEach(() => {
 });
 
 describe("an iOS cold start from Approve (Codex run 2 P1)", () => {
+  it("opens the fallback Inbox even when the device cannot display a notice", async () => {
+    mockFlag = async () => false;
+    notifications().scheduleNotificationAsync.mockRejectedValueOnce(new Error("unavailable"));
+    render(<MobileActionResponder />);
+    await flush();
+    expect(mockPush).toHaveBeenCalledWith("/inbox");
+    expect(mockAnswer).not.toHaveBeenCalled();
+    expect(notifications().clearLastNotificationResponse).toHaveBeenCalledTimes(1);
+  });
+
   it("never drops the answer silently when the push-action flag is not on: it says so and opens the Inbox", async () => {
     mockFlag = async () => false;
     render(<MobileActionResponder />);

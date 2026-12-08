@@ -61,9 +61,13 @@ export function MobileActionResponder() {
       });
       if (!active) return;
       if (ANSWER_IDS.includes(response.actionIdentifier)) {
-        await postLocalNotice(studio ? "Your answer wasn't sent. Open the Inbox to answer it." : "Your answer wasn't sent. Open Matrix to answer it.");
+        try {
+          await postLocalNotice(studio ? "Your answer wasn't sent. Open the Inbox to answer it." : "Your answer wasn't sent. Open Matrix to answer it.");
+        } catch (error: unknown) {
+          console.warn("[mobile] action notice unavailable", error instanceof Error ? error.name : typeof error);
+        }
       }
-      open(studio ? "/inbox" : LEGACY_SHELL_HREF);
+      if (active) open(studio ? "/inbox" : LEGACY_SHELL_HREF);
     };
 
     const answer = async (response: ActionResponse, key: string) => {
