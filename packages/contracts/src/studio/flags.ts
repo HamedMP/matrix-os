@@ -61,3 +61,13 @@ export function parseMatrixFlagsList(raw: string | undefined | null): Map<string
   }
   return out;
 }
+
+/**
+ * Production builds keep only the forced-off entries of a `MATRIX_FLAGS` list: PostHog stays the
+ * authority (effective state = capability AND flag), while a listed `-name` still switches a flag off.
+ * Dev builds pass the list through unchanged.
+ */
+export function productionSafeFlagOverrides(overrides: ReadonlyMap<string, boolean>, allowForcedOn: boolean): ReadonlyMap<string, boolean> {
+  if (allowForcedOn) return overrides;
+  return new Map([...overrides].filter(([, value]) => value === false));
+}
