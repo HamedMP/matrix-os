@@ -2,7 +2,7 @@
 
 import { toast } from "sonner";
 import { AgentsPage, type InboxOpenHandler } from "@matrix-os/ui/agents";
-import { openWebAgentTerminal } from "@/lib/agent-terminal-open";
+import { currentDocumentSlot, openWebAgentTerminal } from "@/lib/agent-terminal-open";
 import { getShellMatrixClient } from "@/lib/matrix-client";
 import { webAgentsInbox } from "./shared";
 
@@ -13,7 +13,7 @@ const open: InboxOpenHandler = (target, context) => {
   void openWebAgentTerminal(target, context.computerId, {
     computers: getShellMatrixClient().computers,
     navigate: (url) => window.location.assign(url),
-    currentSlot: new URLSearchParams(window.location.search).get("runtime") ?? "primary",
+    currentSlot: currentDocumentSlot(),
     onError: () => toast.error("Couldn't open that terminal."),
   });
 };
