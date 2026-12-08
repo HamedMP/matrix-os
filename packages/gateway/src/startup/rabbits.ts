@@ -10,7 +10,7 @@ import { RabbitRepository } from "../rabbits/repository.js";
 import { createRabbitRoutes } from "../rabbits/routes.js";
 import { RabbitService, type RabbitAgentSource } from "../rabbits/service.js";
 import { RabbitProfileRepository } from "../rabbits/profile-repository.js";
-import { RabbitProfileService } from "../rabbits/profile-service.js";
+import { RabbitProfileService, type RabbitInstructionAdmission } from "../rabbits/profile-service.js";
 import type { ChatAgentStore } from "../chat/agent-store.js";
 import { FREE_MANAGED_MODEL_ID, MATRIX_PI_CHAT_INSTANCE_ID } from "@matrix-os/contracts";
 import { HatchDraftRepository } from "../rabbits/drafts.js";
@@ -32,8 +32,14 @@ export interface StartRabbitsOptions {
   getPrincipal(context: Context): RequestPrincipal;
   env?: Record<string, string | undefined>;
   featureGate?: RabbitFeatureGate;
-  /** Bot services; the hatch commit uses their managed-custom instantiation. */
-  bots?: { instantiation?: { createCustom(ownerId: string, request: unknown): Promise<{ agent: { id: string }; operation: "created" | "replayed" }> } };
+  /**
+   * Bot services, started before this module. The hatch commit uses their managed-custom instantiation, and their run
+   * admission is connected to this module's instruction sync so a run never starts on instructions that are behind.
+   */
+  bots?: {
+    instantiation?: { createCustom(ownerId: string, request: unknown): Promise<{ agent: { id: string }; operation: "created" | "replayed" }> };
+    rabbitInstructions?: Pick<RabbitInstructionAdmission, "connect">;
+  };
   /** Test seam: replaces the schema migration step (single-flight either way). */
   migrate?: (db: Kysely<unknown>) => Promise<unknown>;
   /** Test seam: replaces the bot instantiation behind the hatch commit. */
@@ -70,6 +76,8 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
       setInstructions: async (o, id, baseRevision, instructions) => { await options.agents.update(o, id, { baseRevision, instructions }); },
     },
   });
+  // Connected whether or not the flag is on yet: run admission only asks once it has read a pending mark.
+  const disconnectRunAdmission = options.bots?.rabbitInstructions?.connect((ownerId, rabbitId) => profiles.settlePendingInstructions(ownerId, rabbitId));
   const lockOwner = (trx: Transaction<unknown>, ownerId: string) => lockChatAgentOwner(trx as unknown as Transaction<ChatDatabase>, { type: "personal", ownerId });
   const drafts = new HatchDraftRepository(db, lockOwner);
   const hatcher: RabbitHatcher = options.hatcher ?? {
@@ -152,6 +160,8 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
     service,
     close: async () => {
       closed = true;
+      // First, so run admission refuses instead of starting a sync against a database that is going away.
+      disconnectRunAdmission?.();
       if (sweepTimer) clearInterval(sweepTimer);
       sweepTimer = undefined;
       await sweeping;

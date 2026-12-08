@@ -72,8 +72,10 @@ import type { ScopeRuntimeHost } from "../scope-runtime-host/index.js";
 import { createPrivateBotAdmission } from "../bots/admission.js";
 import { BotBrokerActionError, createBotBrokerActions, registerBotBroker, type BotToolDispatcher } from "../bots/broker-actions.js";
 import { createRabbitActionGate, createRabbitPauseCheck } from "../rabbits/action-gate.js";
-import { createRabbitActionPolicy, createRabbitPauseReader } from "../rabbits/action-policy.js";
+import { createRabbitActionPolicy, createRabbitPauseHold, createRabbitPauseReader } from "../rabbits/action-policy.js";
 import { envRabbitFeatureGate } from "../rabbits/feature-gate.js";
+import { RabbitProfileRepository } from "../rabbits/profile-repository.js";
+import { createRabbitInstructionAdmission, type RabbitInstructionAdmission } from "../rabbits/profile-service.js";
 import { createMatrixBotChatProviderAdapter, type BotChatState } from "../bots/chat-adapter.js";
 import { bootstrapBotDatabase } from "../bots/database.js";
 import { createBotInstantiation, ensureBotWorkspace, ownerBotExecutor, type BotInstantiation } from "../bots/instantiation.js";
@@ -178,6 +180,11 @@ export interface BotServices extends RoutineOriginStartup {
   /** Present only when the scope runtime can run bot workloads. */
   adapter?: CanonicalChatProviderAdapter<BotChatState>;
   managedAdapter?: CanonicalChatProviderAdapter;
+  /**
+   * Where the rabbits module, which starts after bot services, connects its instruction sync to run admission.
+   * Present only when bot workloads can run.
+   */
+  rabbitInstructions?: Pick<RabbitInstructionAdmission, "connect">;
   close(): Promise<void>;
 }
 
@@ -305,11 +312,22 @@ export async function startBots(options: {
     enabled: () => envRabbitFeatureGate(process.env).isEnabled("studio_v2_rabbits"),
     paused: createRabbitPauseReader(db),
   };
+  // FR-16 rabbit rules and FR-35 pause for tool calls, built at registration (see rabbitGate for the flag source,
+  // TODO(D25)). The broker and the dispatch wrapper below check before a tool starts; each concrete tool with slow
+  // work of its own (integration call, GitHub action, file write) also gets `assertEffect` as its last check.
+  const rabbitActionGate = createRabbitActionGate(createRabbitActionPolicy(db), rabbitGate);
+  // The scheduler reads the pause twice over: `paused` before it claims or authorizes, and `pauseHold` inside the
+  // repository's own scans and dispatch transaction, where the pause and the occurrence are decided together.
   const routines=createBotRoutineExecution({db,transact,approvals:routineApprovals,available:()=>Boolean(options.host?.available),
-    paused:createRabbitPauseCheck(rabbitGate),now:options.now});
+    paused:createRabbitPauseCheck(rabbitGate),pauseHold:createRabbitPauseHold(rabbitGate),now:options.now});
+  // A run never starts on instructions a saved character edit has not reached yet. Built here from the profile
+  // repository alone; the rabbits module connects its sync through `BotServices.rabbitInstructions` when it starts.
+  const rabbitInstructions = createRabbitInstructionAdmission({ enabled: rabbitGate.enabled,
+    repository: new RabbitProfileRepository(db as unknown as import("kysely").Kysely<unknown>) });
   const integrationClient = options.integrations ? createBotIntegrationClient(options.integrations) : undefined;
   const integrationTools = integrationClient
     ? createBotIntegrationTools({ client: integrationClient, homePath: options.homePath, transact, recipes, resolveProcedure, agents: options.agents, assertSource: revalidateSource,
+      assertEffect: (binding, args) => rabbitActionGate.assertEffect(binding, { capability: "integration.call", args }),
       assertSharedAttachmentSource: createSharedAttachmentSource({ roots: options.executionRoots, group: options.group }) })
     : undefined;
   const connections = integrationClient && integrationTools
@@ -472,6 +490,7 @@ export async function startBots(options: {
         encoding: "utf8", killSignal: "SIGKILL", signal: AbortSignal.any([signal, lifetime.signal, AbortSignal.timeout(commandOptions.timeout)]) }) }) });
   const githubDeveloper = createBotGithubDeveloperTools({ transact, now: options.now, service: githubDeveloperService,
     authorizeManaged: (binding, request, plan, signal) => ownerTools.authorizeGithub(binding, request, plan, signal),
+    assertEffect: (binding, request) => rabbitActionGate.assertEffect(binding, request),
   });
   let forgetRun: (runId: string) => void = () => undefined;
   const inputHistory = createBotInputHistoryReader(options.repository);
@@ -488,6 +507,7 @@ export async function startBots(options: {
     interactions,
     routineTools:true,
     routineExecution:routines,
+    beforeRun: rabbitInstructions.beforeRun,
     memory,
     agents: options.agents,
     recipes,
@@ -526,11 +546,10 @@ export async function startBots(options: {
     ...(pilot.enabled ? { artifactWrites: createGooglePilotArtifactAdmission(registry) } : {}),
     homePath: options.homePath, githubDeveloper, managedRoutine: { execute: managed.executeRoutine }, routines, ...(jevTools ? { jev: jevTools } : {}), managedTools: ownerTools, managedWorkspace: managedAdmission.workspace, interactions, memory,
     assertSource: revalidateSource,
+    assertEffect: (binding, request) => rabbitActionGate.assertEffect(binding, request),
     submittedArtifact: (binding, args) => isManagedPiBinding(binding) ? managed.readSubmittedArtifact(binding, args) : orchestrator.readSubmittedArtifact(binding, args),
     ...(integrationTools ? { integrations: integrationTools } : {}), ...(nativeTasks ? { nativeTask: nativeTasks } : {}),
   });
-  // FR-16 rabbit rules and FR-35 pause, built at registration (see rabbitGate for the flag source, TODO(D25)).
-  const rabbitActionGate = createRabbitActionGate(createRabbitActionPolicy(db), rabbitGate);
   const qualifiedTools: BotToolDispatcher = {
     effectClass: request => tools.effectClass(request),
     async prepare(binding, request, signal) {
@@ -543,9 +562,9 @@ export async function startBots(options: {
       if (isolatedChat?.targets(binding)) throw new BotBrokerActionError("denied");
       await revalidateSource(binding, signal);
       if(!isManagedPiBinding(binding) && binding.requestClass==="background") await routines.assertTool(binding,request);
-      // Last look at the rabbit's rule and pause, after the awaits above and right before the effect.
-      if (await rabbitActionGate.isPaused(binding)) throw new BotBrokerActionError("not_granted");
-      await rabbitActionGate.assert(binding, request);
+      // The rabbit's rule and pause after the awaits above. The concrete tool reads them once more through its
+      // `assertEffect`, after its own slow work and right before the effect.
+      await rabbitActionGate.assertEffect(binding, request);
       return tools.dispatch(binding, request, signal);
     },
   };
@@ -585,6 +604,7 @@ export async function startBots(options: {
     ...(copyLifecycle ? { purgeGoogleAccount: copyLifecycle.purgeAccount } : {}),
     recipes,
     routines,
+    rabbitInstructions,
     instantiation,
     recovery,
     interactions,

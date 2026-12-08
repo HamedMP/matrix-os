@@ -14,10 +14,13 @@ export function createBotRoutineScheduler(deps: {
    * tool call of a paused bot, so starting its run would only spend the occurrence on a failed run. A held routine
    * is not claimed and a held fire is not dispatched or settled: the occurrence stays as it is and runs once after
    * resume, at the first pass that finds the bot unpaused. Only that one occurrence is caught up, because claiming
-   * moves the routine to its next future time. A held routine stays in the due page, which is as large as one
-   * owner's routine cap, so it cannot crowd out that owner's other routines. It is read before the claim, before
-   * authorization, and last right before the fire leaves `claimed`. A pause set after that last read is not seen
-   * here; the broker stops that run.
+   * moves the routine to its next future time. It is read before the claim, before authorization, and right before
+   * the fire leaves `claimed`.
+   *
+   * These reads keep a held routine from being claimed or authorized for nothing; they do not decide. The repository
+   * decides inside its own statements: `due` and `pending` leave a paused bot's rows out before their page limit, so
+   * held rows never crowd another owner's work out of a pass, and `dispatch` reads the pause again under a lock
+   * inside its transaction, so a pause that commits after the last read here still holds the occurrence.
    */
   paused?(ownerId: string, botId: string): Promise<boolean>;
   now?: () => Date;
@@ -90,9 +93,9 @@ export function createBotRoutineScheduler(deps: {
         console.warn("[bots] routine authorization unavailable", error instanceof Error ? error.name : "UnknownError");
       }
       if (stopped) return;
-      // The pause read that decides. Authorization can take a while and the owner may pause meanwhile, so this is
-      // read last: nothing is awaited between it and the write that moves the fire out of `claimed`, whether that
-      // is the dispatch or the refusal below. A fire held here is authorized again after resume.
+      // Authorization can take a while and the owner may pause meanwhile, so the pause is read again before the
+      // refusal below is recorded. A fire held here is authorized again after resume. The dispatch does not rely on
+      // this read: it reads the pause once more inside its own transaction and returns nothing for a paused bot.
       if (await held(r.ownerId, r.botId)) continue;
       if (stopped) return;
       if (!authorized) {
