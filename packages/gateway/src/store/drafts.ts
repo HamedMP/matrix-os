@@ -1,0 +1,251 @@
+import { randomUUID } from "node:crypto";
+import { mkdir, open as openFile, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  STORE_SCRUB_CHUNK_BYTES,
+  StoreError,
+  analyzeAppCapabilities,
+  isCredentialFilePath,
+  scanDeterministicSecrets,
+  type StoreDraftPatch,
+  type StorePublishDraft,
+  type StoreScanHit,
+  type StoreScrubStatus,
+} from "@matrix-os/contracts/store";
+import { makeCleanCopy, type CleanFile } from "./clean-copy.js";
+import { listPublishableApps } from "./publishable-apps.js";
+import { applyFileHashes, applyScan, decide, emptyScrubState, leaveOut, markSeen, ScrubDecisionError, submitGuard, type ScrubState } from "./publish-state.js";
+
+export const MAX_OPEN_DRAFTS = 3;
+const DRAFT_ID = /^[0-9a-f-]{36}$/;
+
+interface StoredDraft {
+  id: string; appSlug: string; revision: number; step: StorePublishDraft["step"];
+  listing: StorePublishDraft["listing"]; analysis: StorePublishDraft["analysis"];
+  scrub: StoreScrubStatus; state: ScrubState; files: CleanFile[];
+  visibility: StorePublishDraft["visibility"]; autoUpdate: boolean; updatedAt: string; tables: number;
+}
+
+function idleScrub(filesTotal: number): StoreScrubStatus {
+  const pending = { status: "pending" as const };
+  return { status: "idle", filesTotal, filesChecked: 0, chunk: 0, chunks: 0, currentDir: null, ai: "unavailable",
+    rows: { clean_copy: { status: "done", found: filesTotal }, personal: pending, secret: pending, sample: pending, private_file: pending, credential: pending } };
+}
+
+/**
+ * Publish drafts (S-B1..S-B3), durable as `data/store-staging/<id>/draft.json` (atomic tmp+rename)
+ * next to the draft's clean copy. Every patch is revision-checked; one scrub runs at a time and
+ * resumes per file after a restart (a file's scan is committed with the draft).
+ */
+export function createStoreDrafts(options: { homePath: string; now?: () => number }) {
+  const now = options.now ?? Date.now;
+  const root = join(options.homePath, "data/store-staging/drafts");
+  const cache = new Map<string, StoredDraft>();
+  const locks = new Map<string, Promise<unknown>>();
+  let activeScrub: string | null = null;
+  let closed = false;
+  let loaded = false;
+
+  async function persist(draft: StoredDraft): Promise<void> {
+    const dir = join(root, draft.id);
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    const tmp = join(dir, `draft.json.${randomUUID()}.tmp`);
+    await writeFile(tmp, JSON.stringify(draft), { mode: 0o600, flag: "wx" });
+    await rename(tmp, join(dir, "draft.json"));
+    cache.set(draft.id, draft);
+  }
+
+  async function loadAll(): Promise<void> {
+    if (loaded) return;
+    loaded = true;
+    let ids: string[] = [];
+    try { ids = await readdir(root); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    for (const id of ids.filter(i => DRAFT_ID.test(i)).slice(0, 20)) {
+      try {
+        const draft = JSON.parse(await readFile(join(root, id, "draft.json"), "utf8")) as StoredDraft;
+        // A scrub that was running when the gateway stopped resumes from its committed files.
+        if (draft.scrub.status === "running") draft.scrub = { ...draft.scrub, status: "paused" };
+        cache.set(id, draft);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT" || error instanceof SyntaxError) continue;
+        throw error;
+      }
+    }
+  }
+
+  function withLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
+    const previous = locks.get(id) ?? Promise.resolve();
+    const run = previous.then(fn, fn);
+    const settled = run.then(() => undefined, () => undefined);
+    locks.set(id, settled);
+    void settled.then(() => { if (locks.get(id) === settled) locks.delete(id); });
+    return run;
+  }
+
+  function view(draft: StoredDraft): StorePublishDraft {
+    return {
+      id: draft.id, appSlug: draft.appSlug, revision: draft.revision, step: draft.step, listing: draft.listing, analysis: draft.analysis,
+      scrub: draft.scrub, findings: draft.state.findings.slice(0, 1000), seenGroups: draft.state.seenGroups, excludedFiles: draft.state.excluded,
+      visibility: draft.visibility, autoUpdate: draft.autoUpdate, canSubmit: submitGuard(draft.state), updatedAt: draft.updatedAt,
+    };
+  }
+
+  async function get(id: string): Promise<StoredDraft> {
+    if (!DRAFT_ID.test(id)) throw new StoreError("invalid_request");
+    await loadAll();
+    const draft = cache.get(id);
+    if (!draft) throw new StoreError("not_found");
+    return draft;
+  }
+
+  async function readText(draft: StoredDraft, path: string): Promise<string> {
+    const handle = await openFile(join(root, draft.id, "clean", path), "r");
+    try { return (await handle.readFile()).toString("utf8"); } finally { await handle.close(); }
+  }
+
+  function recountRows(draft: StoredDraft, tables: number): StoreScrubStatus["rows"] {
+    const count = (kind: string) => draft.state.findings.filter(f => f.kind === kind).length;
+    return {
+      clean_copy: { status: "done", found: draft.files.length },
+      personal: { status: "done", found: count("personal") },
+      secret: { status: "done", found: count("secret") },
+      // Owner rows are never copied: the app ships with empty tables.
+      sample: tables > 0 ? { status: "done", found: 0 } : { status: "skipped", reason: "no_tables" },
+      private_file: { status: "done", found: count("private_file") },
+      credential: { status: "done", found: count("credential") },
+    };
+  }
+
+  async function runScrub(id: string, tables: number): Promise<void> {
+    try {
+      let draft = await get(id);
+      const pending = draft.files.filter(f => !draft.state.excluded.includes(f.path) && draft.state.files[f.path]?.scannedSha !== f.sha256);
+      const chunks = pending.reduce((n, f) => n + (f.text ? Math.max(1, Math.ceil(f.bytes / STORE_SCRUB_CHUNK_BYTES)) : 1), 0);
+      let chunk = 0;
+      for (const file of pending) {
+        if (closed) return;
+        const hits: StoreScanHit[] = [];
+        if (isCredentialFilePath(file.path)) hits.push({ kind: "credential", ruleId: "credential.file", line: 1, match: file.path, confidence: "high", after: "removed", why: "A saved integration sign-in file." });
+        if (file.text) {
+          const text = await readText(draft, file.path);
+          const lines = text.split("\n");
+          let lineOffset = 0;
+          let buffer: string[] = [];
+          let size = 0;
+          const flush = () => { if (!buffer.length) return; hits.push(...scanDeterministicSecrets(buffer.join("\n"), lineOffset)); lineOffset += buffer.length; buffer = []; size = 0; chunk += 1; };
+          for (const line of lines) { buffer.push(line); size += line.length + 1; if (size >= STORE_SCRUB_CHUNK_BYTES) flush(); }
+          flush();
+        } else chunk += 1;
+        await withLock(id, async () => {
+          draft = await get(id);
+          const state = applyScan(draft.state, file.path, file.sha256, hits.slice(0, 500));
+          const dir = file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/")) : ".";
+          await persist({ ...draft, state, scrub: { ...draft.scrub, status: "running", filesChecked: draft.scrub.filesChecked + 1, chunk, chunks, currentDir: dir }, updatedAt: new Date(now()).toISOString() });
+        });
+      }
+      await withLock(id, async () => {
+        draft = await get(id);
+        await persist({ ...draft, revision: draft.revision + 1, step: "review", scrub: { ...draft.scrub, status: "done", currentDir: null, rows: recountRows(draft, tables) }, updatedAt: new Date(now()).toISOString() });
+      });
+    } catch (error) {
+      console.warn("[store] scrub failed", error instanceof Error ? error.name : "UnknownError");
+      await withLock(id, async () => { const draft = await get(id); await persist({ ...draft, scrub: { ...draft.scrub, status: "failed" } }); }).catch((persistError: unknown) => console.warn("[store] scrub state not saved", persistError instanceof Error ? persistError.name : "UnknownError"));
+    } finally {
+      if (activeScrub === id) activeScrub = null;
+    }
+  }
+
+  return {
+    async apps() {
+      await loadAll();
+      return listPublishableApps(options.homePath, new Map([...cache.values()].map(d => [d.appSlug, d.id])));
+    },
+    async create(appSlug: string): Promise<StorePublishDraft> {
+      await loadAll();
+      const existing = [...cache.values()].find(d => d.appSlug === appSlug);
+      if (existing) return view(existing);
+      if (cache.size >= MAX_OPEN_DRAFTS) throw new StoreError("busy");
+      const app = (await listPublishableApps(options.homePath, new Map())).find(a => a.slug === appSlug);
+      if (!app) throw new StoreError("not_found");
+      if (app.blockedReason) throw new StoreError("incompatible");
+      const id = randomUUID();
+      const files = await makeCleanCopy(join(options.homePath, "apps", appSlug), join(root, id, "clean"));
+      const texts: { path: string; text: string }[] = [];
+      for (const file of files.filter(f => f.text && f.bytes <= 512 * 1024).slice(0, 400)) texts.push({ path: file.path, text: (await readFile(join(root, id, "clean", file.path))).toString("utf8") });
+      const analysis = analyzeAppCapabilities(texts);
+      const draft: StoredDraft = {
+        id, appSlug, revision: 1, step: "details",
+        listing: { name: app.name.slice(0, 40), category: "work", tagline: `${app.name}, made with Matrix`.slice(0, 80), about: "", integrations: analysis.integrations.map(i => ({ service: i.service, actions: i.actions.slice(0, 16), required: true, withoutIt: "" })).slice(0, 8) },
+        analysis: { ok: analysis.ok, filesAnalyzed: analysis.filesAnalyzed, notes: analysis.notes.map(n => n.slice(0, 300)) },
+        scrub: idleScrub(files.length),
+        state: applyFileHashes(emptyScrubState(), Object.fromEntries(files.map(f => [f.path, f.sha256]))),
+        files, visibility: "public", autoUpdate: true, updatedAt: new Date(now()).toISOString(), tables: app.tables,
+      };
+      await persist(draft);
+      return view(draft);
+    },
+    async get(id: string): Promise<StorePublishDraft> { return view(await get(id)); },
+    async patch(id: string, patch: StoreDraftPatch): Promise<StorePublishDraft> {
+      return withLock(id, async () => {
+        const draft = await get(id);
+        // Optimistic concurrency: the write names the revision it was based on.
+        if (draft.revision !== patch.baseRevision) throw new StoreError("conflict");
+        let next: StoredDraft = { ...draft, revision: draft.revision + 1, updatedAt: new Date(now()).toISOString() };
+        try {
+          switch (patch.type) {
+            case "details": next = { ...next, listing: patch.listing, step: draft.step === "details" ? "integrations" : draft.step }; break;
+            case "visibility": next = { ...next, visibility: patch.visibility, autoUpdate: patch.autoUpdate, step: "ready" }; break;
+            case "decide": next = { ...next, state: decide(draft.state, patch.findingId, patch.decision) }; break;
+            case "seen": next = { ...next, state: markSeen(draft.state, patch.group) }; break;
+            case "leave_out": if (!draft.files.some(f => f.path === patch.file)) throw new StoreError("not_found"); next = { ...next, state: leaveOut(draft.state, patch.file) }; break;
+            default: { const exhaustive: never = patch; throw new StoreError("invalid_request", exhaustive); }
+          }
+        } catch (error) {
+          if (error instanceof ScrubDecisionError) throw new StoreError(error.reason === "blocked" ? "conflict" : "not_found");
+          throw error;
+        }
+        await persist(next);
+        return view(next);
+      });
+    },
+    async startScrub(id: string): Promise<StorePublishDraft> {
+      if (closed) throw new StoreError("busy");
+      const draft = await get(id);
+      if (activeScrub && activeScrub !== id) throw new StoreError("busy");
+      if (activeScrub === id) return view(draft);
+      activeScrub = id;
+      const started = await withLock(id, async () => {
+        const current = await get(id);
+        const next = { ...current, step: "privacy" as const, scrub: { ...current.scrub, status: "running" as const } };
+        await persist(next);
+        return next;
+      });
+      void runScrub(id, started.tables ?? 0);
+      return view(started);
+    },
+    /** "Check again" after a fix: re-copies the app and invalidates every changed or added file. */
+    async refresh(id: string): Promise<StorePublishDraft> {
+      return withLock(id, async () => {
+        const draft = await get(id);
+        if (activeScrub === id) throw new StoreError("busy");
+        const files = await makeCleanCopy(join(options.homePath, "apps", draft.appSlug), join(root, id, "clean"));
+        const state = applyFileHashes(draft.state, Object.fromEntries(files.map(f => [f.path, f.sha256])));
+        const next = { ...draft, files, state, revision: draft.revision + 1, scrub: { ...idleScrub(files.length), status: "idle" as const }, step: "privacy" as const, updatedAt: new Date(now()).toISOString() };
+        await persist(next);
+        return view(next);
+      });
+    },
+    async discard(id: string): Promise<void> {
+      await withLock(id, async () => {
+        await get(id);
+        if (activeScrub === id) throw new StoreError("busy");
+        await rm(join(root, id), { recursive: true, force: true });
+        cache.delete(id);
+      });
+    },
+    close(): void { closed = true; },
+  };
+}
+
+export type StoreDrafts = ReturnType<typeof createStoreDrafts>;

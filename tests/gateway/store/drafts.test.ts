@@ -1,0 +1,131 @@
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Hono } from "hono";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { StorePublishDraftSchema, type StorePublishDraft } from "../../../packages/contracts/src/store/index.js";
+import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
+import { registerStoreRoutes } from "../../../packages/gateway/src/store/routes.js";
+
+/** A fake key in the Stripe live-key shape, assembled at runtime so no key-shaped literal is committed. */
+const FAKE_STRIPE = ["sk", "live", "51HxyzABCDEFGHIJKLMNOPQRS"].join("_");
+
+let root: string, homePath: string;
+const appDir = (slug: string) => join(homePath, "apps", slug);
+async function makeApp(slug: string, manifest: Record<string, unknown>, files: Record<string, string>) {
+  await mkdir(appDir(slug), { recursive: true });
+  await writeFile(join(appDir(slug), "matrix.json"), JSON.stringify({ name: slug, slug, runtime: "vite", ...manifest }));
+  for (const [path, text] of Object.entries(files)) { await mkdir(join(appDir(slug), path, ".."), { recursive: true }); await writeFile(join(appDir(slug), path), text); }
+}
+beforeEach(async () => {
+  root = await mkdtemp(join(await realpath(tmpdir()), "matrix-store-drafts-"));
+  homePath = join(root, "home");
+  await makeApp("garden", { storage: { tables: { plants: {} } } }, {
+    "index.html": "<html><body>Garden</body></html>",
+    "src/app.ts": "const key = 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123';\nMatrixOS.integrations.google_calendar.list_events({});\nconst owner = 'sam@gardens.example.org.uk';",
+    "src/photos.ts": "const hero = '/home/sam/photos/rose.jpg';",
+    "dist/assets/index.js": `var s='${FAKE_STRIPE}';`,
+    "node_modules/x/index.js": "var leaked='sk-ant-api03-zzzzzzzzzzzzzzzzzzzzzzzzzzzz';",
+    ".env": "SECRET=1",
+  });
+});
+afterEach(async () => { await rm(root, { recursive: true, force: true }); });
+
+function build(flags = "all") {
+  const app = new Hono();
+  app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
+  registerStoreRoutes(app, { homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: flags } as NodeJS.ProcessEnv, platform: null, gallery: { list: async () => [], install: async () => { throw new Error("unused"); } } });
+  return app;
+}
+const send = (app: Hono, method: string, path: string, body: unknown) => app.request(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+async function waitScrub(app: Hono, id: string): Promise<StorePublishDraft> {
+  for (let i = 0; i < 300; i += 1) {
+    const draft = StorePublishDraftSchema.parse(await (await app.request(`/api/store/drafts/${id}`)).json());
+    if (draft.scrub.status === "done" || draft.scrub.status === "failed") return draft;
+    await new Promise(r => setTimeout(r, 10));
+  }
+  throw new Error("scrub never finished");
+}
+const hashTree = async (dir: string): Promise<string> => {
+  const h = createHash("sha256");
+  const walk = async (d: string) => { for (const e of (await readdir(d, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) { const p = join(d, e.name); if (e.isDirectory()) await walk(p); else h.update(p).update(await readFile(p)); } };
+  await walk(dir); return h.digest("hex");
+};
+
+describe.skipIf(process.platform !== "linux")("gateway store publish drafts and privacy check (S-B1..S-B3)", () => {
+  it("lists only owner-built apps and refuses server apps (R-PB-1, R-PB-7)", async () => {
+    await makeApp("server-app", { runtime: "node" }, { "index.js": "x" });
+    await makeApp("from-store", { installed_from: { store: {} } }, { "index.html": "x" });
+    const items = (await (await build().request("/api/store/publish/apps")).json()).items as { slug: string; blockedReason: string | null; tables: number }[];
+    expect(items.map(i => i.slug)).toEqual(["garden", "server-app"]);
+    expect(items.find(i => i.slug === "server-app")?.blockedReason).toBe("needs_server");
+    expect((await send(build(), "POST", "/api/store/drafts", { type: "create", appSlug: "server-app" })).status).toBe(409);
+  });
+
+  it("makes a clean copy without node_modules or dotfiles, finds the code's integrations, and never changes the owner's app", async () => {
+    const before = await hashTree(appDir("garden"));
+    const app = build();
+    const draft = StorePublishDraftSchema.parse(await (await send(app, "POST", "/api/store/drafts", { type: "create", appSlug: "garden" })).json());
+    expect(draft.listing.integrations).toEqual([{ service: "google_calendar", actions: ["list_events"], required: true, withoutIt: "" }]);
+    expect(draft.analysis.filesAnalyzed).toBeGreaterThan(0);
+    await send(app, "POST", `/api/store/drafts/${draft.id}/scrub`, { type: "start" });
+    const done = await waitScrub(app, draft.id);
+    const files = new Set(done.findings.map(f => f.file));
+    expect([...files].some(f => f.startsWith("node_modules") || f.startsWith("."))).toBe(false);
+    expect(done.scrub.filesChecked).toBeGreaterThan(0);
+    expect(await hashTree(appDir("garden"))).toBe(before);
+    const byRule = Object.fromEntries(done.findings.map(f => [f.ruleId, f]));
+    expect(byRule["secret.anthropic"]).toMatchObject({ file: "src/app.ts", line: 1, state: "removed", maskedBefore: "sk-ant…23" });
+    expect(byRule["secret.stripe"]).toMatchObject({ file: "dist/assets/index.js", state: "blocked" });
+    expect(byRule["private.home-path"]).toMatchObject({ file: "src/photos.ts", state: "unseen" });
+    expect(JSON.stringify(done)).not.toContain("abcdefghijklmnop");
+    expect(done.scrub.rows.sample).toEqual({ status: "done", found: 0 });
+    expect(done.scrub.ai).toBe("unavailable");
+    expect(done.canSubmit).toEqual({ ok: false, reason: "blocked" });
+  });
+
+  it("decisions are revision-checked, locked secrets cannot be restored, and leaving the blocked file out unblocks submit", async () => {
+    const app = build();
+    const created = StorePublishDraftSchema.parse(await (await send(app, "POST", "/api/store/drafts", { type: "create", appSlug: "garden" })).json());
+    await send(app, "POST", `/api/store/drafts/${created.id}/scrub`, { type: "start" });
+    let draft = await waitScrub(app, created.id);
+    const patch = async (body: Record<string, unknown>) => send(app, "PATCH", `/api/store/drafts/${draft.id}`, { baseRevision: draft.revision, ...body });
+    const secret = draft.findings.find(f => f.ruleId === "secret.anthropic")!;
+    expect((await patch({ type: "decide", findingId: secret.id, decision: "kept" })).status).toBe(409);
+    const stale = await send(app, "PATCH", `/api/store/drafts/${draft.id}`, { type: "seen", group: "secret", baseRevision: draft.revision - 1 });
+    expect(stale.status).toBe(409);
+    for (const finding of draft.findings.filter(f => f.state === "unseen")) {
+      draft = StorePublishDraftSchema.parse(await (await patch({ type: "decide", findingId: finding.id, decision: "removed" })).json());
+    }
+    draft = StorePublishDraftSchema.parse(await (await patch({ type: "leave_out", file: "dist/assets/index.js" })).json());
+    for (const group of new Set(draft.findings.map(f => f.kind))) draft = StorePublishDraftSchema.parse(await (await patch({ type: "seen", group })).json());
+    expect(draft.canSubmit).toEqual({ ok: true, reason: "ok" });
+  });
+
+  it("Check again after the app changed rescans the changed files and finds a planted email", async () => {
+    const app = build();
+    const created = StorePublishDraftSchema.parse(await (await send(app, "POST", "/api/store/drafts", { type: "create", appSlug: "garden" })).json());
+    await send(app, "POST", `/api/store/drafts/${created.id}/scrub`, { type: "start" });
+    await waitScrub(app, created.id);
+    await writeFile(join(appDir("garden"), "index.html"), "<html>Contact maya@acme.studio</html>");
+    const refreshed = StorePublishDraftSchema.parse(await (await send(app, "POST", `/api/store/drafts/${created.id}/refresh`, { type: "refresh" })).json());
+    expect(refreshed.canSubmit.reason).toBe("scrub_incomplete");
+    await send(app, "POST", `/api/store/drafts/${created.id}/scrub`, { type: "start" });
+    const done = await waitScrub(app, created.id);
+    expect(done.findings.some(f => f.file === "index.html" && f.kind === "personal")).toBe(true);
+  });
+
+  it("refuses symlinks, caps open drafts at 3, and the publish kill switch pauses mutations", async () => {
+    await makeApp("linked", {}, { "index.html": "x" });
+    await symlink("/etc/passwd", join(appDir("linked"), "secret.txt"));
+    expect((await send(build(), "POST", "/api/store/drafts", { type: "create", appSlug: "linked" })).status).toBe(400);
+    const app = build();
+    for (const slug of ["a1", "a2", "a3", "a4"]) await makeApp(slug, {}, { "index.html": "x" });
+    for (const slug of ["a1", "a2", "a3"]) expect((await send(app, "POST", "/api/store/drafts", { type: "create", appSlug: slug })).status).toBe(201);
+    expect((await send(app, "POST", "/api/store/drafts", { type: "create", appSlug: "a4" })).status).toBe(429);
+    const paused = await send(build("all,-matrix_store_publish"), "POST", "/api/store/drafts", { type: "create", appSlug: "garden" });
+    expect(paused.status).toBe(503);
+    expect(await paused.json()).toEqual({ error: "paused" });
+  });
+});
