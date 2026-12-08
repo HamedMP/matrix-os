@@ -107,6 +107,17 @@ describe("Electron Studio root", () => {
     expect(runStudioShortcut("tabs.close")).toBe(false);
   });
 
+  // Fault (bugs/electron-studio-hosted-apps.md 3/6): a segmented Desktop | Canvas | Studio control in the
+  // titlebar clipped "Studio" against the tab strip. Figma 21.6: the Matrix mark opens the View picker.
+  it("switches view from the picker under the Matrix mark, with no segmented control in the titlebar", async () => {
+    const onViewChange = vi.fn();
+    render(<DesktopStudioRoot onViewChange={onViewChange} />);
+    expect(screen.queryByRole("radiogroup", { name: "View" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Matrix.*switch view/i }));
+    fireEvent.click(await screen.findByRole("option", { name: /^Desktop, / }));
+    expect(onViewChange).toHaveBeenCalledWith("desktop");
+  });
+
   it("⌃⌘2 asks for Canvas and ⌘B collapses the sidebar", () => {
     const onViewChange = vi.fn();
     render(<DesktopStudioRoot onViewChange={onViewChange} />);

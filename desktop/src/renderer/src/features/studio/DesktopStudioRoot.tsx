@@ -3,7 +3,7 @@ import { MessageSquare, Plus, Terminal } from "lucide-react";
 import { Button } from "@matrix-os/ui";
 import {
   buildCurrentComputer, buildSessionTree, SetupChecklist, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, EmptyState, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
-  ShortcutSheet, StatusBar, StudioSidebar, TabBar, Titlebar, ViewSwitcher, RailPaneHost, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
+  ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, RailPaneHost, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
   type SidebarRow,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
@@ -24,6 +24,7 @@ import { useSshMachines } from "../terminal-window/use-ssh-machines";
 import type { LocalMachine, LocalTerminalFact } from "../../../../shared/local-terminals";
 import { TabErrorBoundary, TabPane } from "../mission-control/TabContent";
 import { StudioSurfaceChrome } from "./StudioSurfaceChrome";
+import { matrixClientFor } from "../../lib/matrix-client";
 import { desktopTabViews } from "./desktop-tab-views";
 import { useChecklistObservation, useOverlayLease, useShowReopenedHiddenTab, useStudioKeys } from "./desktop-studio-hooks";
 import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, isNativeEmbedTab, openNewStudioTerminal, openStudioRow, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
@@ -106,6 +107,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const activeTabId = useTabs((s) => s.activeTabId);
   const hidden = useStudioTabsView((s) => s.hidden);
   const status = useConnection((s) => s.status);
+  const api = useConnection((s) => s.api);
   const data = useCurrentComputerData();
   const fleet = useFleetRefresh();
   // This Mac and SSH machines sit next to Matrix computers (R15), from the same local engine the first run uses.
@@ -165,6 +167,9 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   // A new chat opens on a draft (not the Chat index), as the ⌘N new-context shortcut does.
   const newChat = () => { useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false, chatView: "draft" }); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
   const newTerminal = () => { void openNewStudioTerminal(); };
+  // Figma 21.6: the Matrix mark opens the View picker. Installed views come from the signed-in gateway.
+  const manageViews = () => { useUi.getState().requestSettingsSection("views-plugins"); useTabs.getState().openTab({ kind: "settings", title: "Settings" }); const id = useTabs.getState().activeTabId; if (id) activateStudioTab(id); };
+  const loadViews = api && isFlagOn("studio_v2_api") ? () => matrixClientFor(api).views.list() : undefined;
 
   const main = (
     <>
@@ -233,7 +238,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             trafficLights={desktopTrafficLights()}
             signedIn={status === "signed-in"}
             agentSlot={<DesktopRabbitMark />}
-            actions={<ViewSwitcher value="studio" onChange={onViewChange} />}
+            brand={<StudioViewMenu currentView="studio" onViewChange={onViewChange} onManageViews={manageViews} loadViews={loadViews} />}
             sidebarCollapsed={layout.sidebarCollapsed}
             onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })}
           />
