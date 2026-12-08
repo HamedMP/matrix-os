@@ -8,7 +8,7 @@ import {
 import { createFreeCapacityPort, readRegionOccupancy } from '../../../packages/platform/src/growth/capacity-port.js';
 import { ensureFreeRegion, updateFreeRegion } from '../../../packages/platform/src/growth/regions-repository.js';
 import { joinWaitlist, leaveWaitlist, listActiveEntries, waitingPosition } from '../../../packages/platform/src/growth/waitlist-repository.js';
-import { addFreeTierInvite, FREE_ADMISSION_ABANDONED_AFTER_MS, getFreeTierInvite, hasRedeemableFreeTierInvite, redeemFreeTierInvite, removeFreeTierInvite } from '../../../packages/platform/src/free-tier/invites.js';
+import { addFreeTierInvite, FREE_ADMISSION_ABANDONED_AFTER_MS, getFreeTierInvite, hasRedeemableFreeTierInvite, redeemFreeTierInvite } from '../../../packages/platform/src/free-tier/invites.js';
 import { withAccountDeletionOwnerLock } from '../../../packages/platform/src/account-deletion/admission.js';
 import { buildFreeEntitlement } from '../../../packages/platform/src/free-tier/free-entitlement.js';
 import { writeFreeEntitlement } from '../../../packages/platform/src/free-tier/former-paid-owner.js';
@@ -576,7 +576,7 @@ describe.skipIf(!freeTierPostgresUrl)('holds against real Postgres', () => {
     expect((await getFreeTierInvite(a, owner))?.consumedAt).toBeNull();
   });
 
-  it('sweeping a hold leaves a replacement staff invite redeemable', async () => {
+  it('sweeping a pre-D49 orphaned hold leaves a replacement staff invite redeemable', async () => {
     const [a, b] = scoped.pools as [PlatformDB, PlatformDB];
     const owner = 'user_replacement';
     const regionId = 'eu-replacement';
@@ -584,7 +584,11 @@ describe.skipIf(!freeTierPostgresUrl)('holds against real Postgres', () => {
     await joinWaitlist(a, { regionId, clerkUserId: owner, emailHmac: 'c'.repeat(64), useCase: 'coding', now: T0 });
     const invited = await inviteNext(a, { regionId, count: 1, at: T0, invitedBy: 'growth-pacer' });
     if (invited.kind !== 'invited' || !invited.holds[0]) throw new Error('test hold not issued');
-    expect(await removeFreeTierInvite(b, owner)).toBe('removed');
+    // Historical removal deleted only the invite, leaving this exact hold for the sweeper.
+    await b.executor.deleteFrom('free_tier_invites').where('clerk_user_id', '=', owner)
+      .where('growth_invite_id', '=', invited.holds[0].holdId).returning('clerk_user_id').executeTakeFirstOrThrow();
+    expect(await b.executor.selectFrom('growth_waitlist_holds').select('released_at')
+      .where('id', '=', invited.holds[0].holdId).executeTakeFirstOrThrow()).toEqual({ released_at: null });
     expect(await addFreeTierInvite(b, { clerkUserId: owner, invitedBy: 'ops' })).toBe('created');
     expect(await releaseExpiredHolds(a, { at: at(HOLD_DURATION_MS + HOLD_CLAIM_GRACE_MS) }))
       .toContainEqual({ holdId: invited.holds[0].holdId, clerkUserId: owner, regionId });
