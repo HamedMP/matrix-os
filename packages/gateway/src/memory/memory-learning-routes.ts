@@ -72,11 +72,13 @@ export function createMemoryLearningRoutes(options: {
     try {
       const { owner, run, learning, port } = access(context);
       const input = RecallSchema.parse(await context.req.json());
-      const runChat = run ? await learning.runChatInfo(owner, run) : null;
       // Search and browse share one scope filter: private never reaches a shared chat, other projects never leak.
-      const items = await port.recallForConsumer(owner, { kind: "chat", shared: runChat?.shared ?? false,
-        ...(runChat?.projectId ? { projectId: runChat.projectId } : {}), ...(input.query ? { query: input.query } : {}) }, input.limit);
-      if (runChat?.chatId) options.recordMemoryUsage?.(items.map((item) => item.id), runChat.chatId);
+      // A chat run's recall reads under the chat lock and marks the run when it hands over private memory, which
+      // fences sharing the chat until the run ends; the owner's own (chat-less) recall sees everything.
+      const recalled = run ? await learning.recallForRun(owner, run, { limit: input.limit, ...(input.query ? { query: input.query } : {}) })
+        : { items: await port.recallForConsumer(owner, { kind: "chat", shared: false, ...(input.query ? { query: input.query } : {}) }, input.limit) };
+      const items = recalled.items;
+      if (recalled.chatId) options.recordMemoryUsage?.(items.map((item) => item.id), recalled.chatId);
       return context.json({ memories: items.map((item) => ({ id: item.id, content: item.content, kind: item.kind, pinned: item.pinned })) });
     } catch (error: unknown) { return fail(context, error); }
   });

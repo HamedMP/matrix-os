@@ -20,9 +20,10 @@ export class ProjectMembershipTransitionError extends Error {
 }
 
 /**
- * A private Chat must not become shared while one of its runs may hold the owner's private memories (WS-5): the
- * reply would be written into a transcript its new readers can open. The caller holds the Chat lock that admission
- * and retry take, so the owner retries once the run has finished.
+ * A private Chat must not become shared while one of its live runs received the owner's private memories (WS-5):
+ * the reply would be written into a transcript its new readers can open. The check takes the Chat row lock that
+ * admission, retry and every memory read for a run take, and holds it until the sharing commits; the owner retries
+ * once the run has finished.
  */
 export async function fencePrivateMemoryRuns(
   trx: CollaborationTransaction,
