@@ -6,11 +6,30 @@ import type { NativeAppOpenRequest, NativeAppOpenTarget } from "../../shared/nat
 import { nativeBrowserProduct } from "../../shared/browser-products";
 import type { AppLaunchResult } from "../embeds/app-launch";
 import { NativeAppOpenError } from "../embeds/native-app-open";
+import type { NativeAppBridge } from "../embeds/native-app-bridge";
+import type { NativeAppOsLoad } from "../embeds/native-app-os";
 import type { InstalledAppRecord } from "./record";
 import { installedAppAccountScope, type InstalledAppAccount } from "./account-scope";
 import { installedAppAction, type InstalledAppStateKind } from "./state-page";
 
 export type InstalledAppHostState = InstalledAppStateKind | "open";
+
+/**
+ * The installation an installed app window's document may use, read before it
+ * loads, as embedded app views do. When another installation replaces the app,
+ * the window loads it again from a fresh launch.
+ */
+export async function readInstalledAppOsLoad(
+  bridge: Pick<NativeAppBridge, "readAppOsBinding">,
+  slug: string,
+  reload: () => void,
+): Promise<NativeAppOsLoad> {
+  const binding = await bridge.readAppOsBinding(slug);
+  return {
+    binding,
+    onReplaced: (next) => { if (next?.installation) reload(); },
+  };
+}
 
 export interface InstalledAppAuthSnapshot extends InstalledAppAccount {
   authGeneration: number;
@@ -39,7 +58,12 @@ export interface InstalledAppHostOptions {
   getStatus(): InstalledAppAuthSnapshot;
   resolveApp(request: NativeAppOpenRequest): Promise<NativeAppOpenTarget>;
   launch(target: NativeAppOpenTarget): Promise<AppLaunchResult>;
-  createView(target: NativeAppOpenTarget, onState: (state: "loading" | "ready" | "failed") => void): Promise<InstalledAppView>;
+  /** `reload` loads the app again from a fresh launch, such as when another installation replaced it. */
+  createView(
+    target: NativeAppOpenTarget,
+    onState: (state: "loading" | "ready" | "failed") => void,
+    reload: () => void,
+  ): Promise<InstalledAppView>;
   focusMain(): void;
 }
 
@@ -125,6 +149,8 @@ export function createInstalledAppHost(options: InstalledAppHostOptions) {
         if (view !== next || !isCurrent(id)) return;
         if (viewState === "ready") state = "open";
         if (viewState === "failed") show("unavailable");
+      }, () => {
+        if (view === next && isCurrent(id)) void load();
       });
     } catch (error: unknown) {
       logFailure("app view failed", error);

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createInstalledAppHost, type InstalledAppView } from "@desktop/main/installed-apps/app-host";
+import { createInstalledAppHost, readInstalledAppOsLoad, type InstalledAppView } from "@desktop/main/installed-apps/app-host";
 import { INSTALLED_APP_ACTION_URLS } from "@desktop/main/installed-apps/state-page";
 import { NativeAppOpenError } from "@desktop/main/embeds/native-app-open";
 import type { InstalledAppRecord } from "@desktop/main/installed-apps/record";
@@ -36,12 +36,13 @@ function setup(overrides: {
     close: vi.fn(),
     isDestroyed: vi.fn(() => false),
   };
-  const views: Array<InstalledAppView & { onState: (state: "loading" | "ready" | "failed") => void }> = [];
+  const views: Array<InstalledAppView & { onState: (state: "loading" | "ready" | "failed") => void; reload: () => void }> = [];
   const resolveApp = vi.fn(overrides.resolveApp ?? (async () => TARGET));
   const launch = vi.fn(overrides.launch ?? (async (): Promise<AppLaunchResult> => ({ ok: true, url: LAUNCH_URL })));
-  const createView = vi.fn(async (_target: typeof TARGET, onState: (state: "loading" | "ready" | "failed") => void) => {
+  const createView = vi.fn(async (_target: typeof TARGET, onState: (state: "loading" | "ready" | "failed") => void, reload: () => void) => {
     const view = {
       onState,
+      reload,
       setBounds: vi.fn(),
       attach: vi.fn(),
       loadUrl: vi.fn(overrides.loadUrl ?? (async () => undefined)),
@@ -75,6 +76,40 @@ describe("installed app window host", () => {
     expect(window.setTitle).toHaveBeenCalledWith("Notes");
     views[0]!.onState("ready");
     expect(host.state()).toBe("open");
+  });
+
+  // A launch URL works once, and a document keeps the installation it loaded with.
+  it("loads the app again from a fresh launch when its view asks, and only from the current view", async () => {
+    const { host, views, launch } = setup();
+    await host.load();
+    views[0]!.onState("ready");
+    views[0]!.reload();
+    await flush();
+    expect(launch).toHaveBeenCalledTimes(2);
+    expect(views).toHaveLength(2);
+    expect(views[0]!.destroy).toHaveBeenCalledOnce();
+    expect(views[1]!.loadUrl).toHaveBeenCalledWith(LAUNCH_URL);
+    views[0]!.reload();
+    await flush();
+    expect(launch).toHaveBeenCalledTimes(2);
+  });
+
+  it("binds the document to the installation its route slug names before it loads", async () => {
+    const installation = { installation: "a".repeat(64), name: "Notes" } as never;
+    const readAppOsBinding = vi.fn(async () => installation);
+    const load = await readInstalledAppOsLoad({ readAppOsBinding }, "notes", vi.fn());
+    expect(readAppOsBinding).toHaveBeenCalledWith("notes");
+    expect(load.binding).toBe(installation);
+  });
+
+  it("loads the window again when another installation replaces the app, and not without one", async () => {
+    const reload = vi.fn();
+    const load = await readInstalledAppOsLoad({ readAppOsBinding: async () => null }, "notes", reload);
+    expect(load.binding).toBeNull();
+    load.onReplaced(null as never);
+    expect(reload).not.toHaveBeenCalled();
+    load.onReplaced({ installation: "b".repeat(64), name: "Notes" } as never);
+    expect(reload).toHaveBeenCalledOnce();
   });
 
   it.each([

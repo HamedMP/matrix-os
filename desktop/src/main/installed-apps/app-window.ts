@@ -23,6 +23,7 @@ export interface InstalledAppBrowserWindowOptions extends Omit<InstalledAppHostO
     window: BrowserWindow,
     target: NativeAppOpenTarget,
     onState: (state: "loading" | "ready" | "failed") => void,
+    reload: () => void,
   ): Promise<InstalledAppView>;
 }
 
@@ -77,7 +78,7 @@ export function createInstalledAppBrowserWindow(options: InstalledAppBrowserWind
       close: () => { if (!win.isDestroyed()) win.close(); },
       isDestroyed: () => win.isDestroyed(),
     },
-    createView: (target, onState) => options.createView(win, target, onState),
+    createView: (target, onState, reload) => options.createView(win, target, onState, reload),
   });
   // The state page is one trusted document: every navigation is cancelled,
   // and only its exact action links do anything.
