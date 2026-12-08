@@ -3,6 +3,7 @@ import { bodyLimit } from 'hono/body-limit';
 import {
   FreeCapacityQuerySchema,
   GROWTH_ERROR_MESSAGES,
+  WAITLIST_MAX_ENTRIES_PER_REGION,
   WaitlistJoinRequestSchema,
   WaitlistLeaveQuerySchema,
   type FreeCapacity,
@@ -18,7 +19,7 @@ import { readRegionOccupancy } from './capacity-port.js';
 import type { GrowthGates } from './flags.js';
 import { getFreeRegion } from './regions-repository.js';
 import {
-  countWaiting, joinWaitlist, leaveWaitlist, listActiveEntries, regionEta, waitingPosition, type WaitlistEntryRecord,
+  countWaitlistEntries, joinWaitlist, leaveWaitlist, listActiveEntries, regionEta, waitingPosition, type WaitlistEntryRecord,
 } from './waitlist-repository.js';
 
 /**
@@ -99,8 +100,8 @@ export function createWaitlistRoutes(deps: WaitlistRouteDeps): Hono {
       });
       if (!occupancy) return growthError(c, 404, 'not_found');
       // The email is shown only on the waitlist card, so an open region skips the Clerk read.
-      const [waiting, eta, accountEmail] = await Promise.all([
-        countWaiting(deps.db, regionId), regionEta(deps.db, regionId, at),
+      const [{ active, waiting }, eta, accountEmail] = await Promise.all([
+        countWaitlistEntries(deps.db, regionId), regionEta(deps.db, regionId, at),
         occupancy.state === 'open' ? Promise.resolve(null) : verifiedEmail(userId),
       ]);
       const body: FreeCapacity = {
@@ -108,7 +109,7 @@ export function createWaitlistRoutes(deps: WaitlistRouteDeps): Hono {
         state: occupancy.state,
         ...(occupancy.state === 'open' ? {} : { wouldBePosition: waiting + 1 }),
         eta,
-        waitlistFull: waiting >= 10_000,
+        waitlistFull: active >= WAITLIST_MAX_ENTRIES_PER_REGION,
         accountEmail,
         computedAt: at.toISOString(),
       };
