@@ -99,6 +99,7 @@ export type { CanonicalProviderChoice } from "./canonical-provider-choice.js";
 export {
   applyCanonicalComposerPreference,
   canonicalComposerSelectionIsAvailable,
+  canonicalComposerSelectionIsRunnable,
   changeCanonicalComposerInstance,
   createCanonicalComposerSelection,
   providerInstanceIsLocked,
@@ -411,7 +412,7 @@ export { chatPermissionModeLabel } from "./chat/composer/permission-mode-label.j
 export { ChatModelPicker } from "./chat/composer/ChatModelPicker.js";
 export { ChatProjectContextPicker, type ChatProjectListStatus, type ChatProjectOption } from "./chat/composer/ChatProjectContextPicker.js";
 export { QueuedTurnsPanel, type QueuedTurnAction } from "./chat/composer/QueuedTurnsPanel.js";
-export { ChatSpeechInputButton, ChatSpeechQuotaStatus } from "./speech/ChatSpeechInputButton.js";
+export { ChatSpeechInputButton, ChatSpeechQuotaStatus, chatSpeechControlVisible, DictationUnavailableButton } from "./speech/ChatSpeechInputButton.js";
 export { ChatNewChatContent, ChatStarterCards, ChatComposerColumn } from "./chat/new-chat/ChatNewChatContent.js";
 export { createRoutineActionClient, createRoutineActionBrowserClient, type RoutineActionClient, type RoutineActionRequest } from "./routine-action/client.js";
 export { RoutineActionConfirmation } from "./routine-action/RoutineActionConfirmation.js";

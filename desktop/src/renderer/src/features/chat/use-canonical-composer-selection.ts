@@ -1,4 +1,4 @@
-import { canonicalChatSubscriptionSelectionMatches } from "@matrix-os/ui";
+import { canonicalChatSubscriptionSelectionMatches, canonicalComposerSelectionIsRunnable, resolveNewChatSelection } from "@matrix-os/ui";
 import { canonicalChatTurnModes, type CanonicalChatExecutionControls, isLegacyMatrixSdkProvider, MATRIX_PI_CHATGPT_PLAN_INSTANCE_ID, MATRIX_PI_ANTHROPIC_API_INSTANCE_ID, MATRIX_PI_OPENAI_API_INSTANCE_ID } from "@matrix-os/contracts";
 import type { CanonicalChatSummary, CanonicalProviderCatalog } from "@matrix-os/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -10,6 +10,7 @@ import {
 import { useConnection } from "../../stores/connection";
 import { desktopProviderIdentityKey } from "../../lib/provider-settings-identity";
 import { useProviderPreferences } from "../settings/provider-preferences";
+import { useDesktopChatDefaults } from "./use-desktop-chat-defaults";
 
 function rememberedOptions(
   catalog: CanonicalProviderCatalog,
@@ -35,11 +36,14 @@ export function useCanonicalComposerSelection({
   boundInstanceId,
   executionControls,
   macReceiptRunId,
+  projectId = null,
 }: {
   catalog: CanonicalProviderCatalog;
   catalogReady: boolean;
   initializeImmediately: boolean;
   chatId: string | null;
+  /** The project a new Chat draft belongs to; its project default applies before the owner's New chats default. */
+  projectId?: string | null;
   currentSelection?: CanonicalChatSummary["currentSelection"];
   boundInstanceId?: string;
   executionControls?: CanonicalChatExecutionControls;
@@ -54,6 +58,7 @@ export function useCanonicalComposerSelection({
   const providerPreferencesHydrated = useProviderPreferences((state) => state.hydrated);
   const lastComposerInstanceId = useProviderPreferences((state) => state.lastComposerInstanceId);
   const setComposerSelection = useProviderPreferences((state) => state.setComposerSelection);
+  const chatDefaults = useDesktopChatDefaults();
   const composerSelectionTouched = useRef(false);
   const selectionChatId = useRef<string | null>(null);
   const observedCatalog = useRef(false);
@@ -97,15 +102,18 @@ export function useCanonicalComposerSelection({
           : rememberedInstance ?? currentInstance;
       const boundModes = canonicalChatTurnModes(catalog, currentSelection,
         executionControls?.chatId === chatId ? executionControls : undefined);
-      const currentIsSupported = current && currentInstance?.availability === "available" && !isLegacyMatrixSdkProvider(currentInstance)
-        && (!boundInstanceId || current.instanceId === boundInstanceId)
-        && currentInstance.models.some((model) => (
-          model.id === current.model && model.availability === "available"
-        ))
-        && currentInstance.supports.interactionModes.includes(current.interactionMode)
-        && currentInstance.supports.permissionModes.includes(current.permissionMode)
-        && rememberedOptions(catalog, current).length === current.options.length
-        && canonicalChatSubscriptionSelectionMatches(currentInstance, current.options);
+      const currentIsSupported = current && (!boundInstanceId || current.instanceId === boundInstanceId)
+        && canonicalComposerSelectionIsRunnable(catalog, current);
+      // A new Chat the owner has not changed starts from the project default, the owner's New chats default, then
+      // this device's last choice, whichever can run now. Existing Chats keep their saved selection below.
+      if (!chatId && !composerSelectionTouched.current) {
+        const remembered = lastComposerInstanceId ? useProviderPreferences.getState().composerSelections[lastComposerInstanceId] : undefined;
+        const resolved = resolveNewChatSelection({ catalog, defaults: chatDefaults, projectId,
+          deviceLast: lastComposerInstanceId && remembered?.model
+            ? { instanceId: lastComposerInstanceId, model: remembered.model, options: remembered.options, permissionMode: remembered.permissionMode }
+            : null });
+        if (resolved.selection && (!boundInstanceId || resolved.selection.instanceId === boundInstanceId)) return resolved.selection;
+      }
       // A native receipt's acknowledgement runs Supervised without changing
       // the live owner's choice for this Chat. Opening the Chat anew still
       // follows canonical controls.
@@ -189,11 +197,13 @@ export function useCanonicalComposerSelection({
     identityKey,
     catalog,
     catalogReady,
+    chatDefaults,
     chatId,
     currentSelection,
     controlsRunId,
     executionControls,
     lastComposerInstanceId,
+    projectId,
     providerPreferencesHydrated,
     receivingMacReceipt,
   ]);

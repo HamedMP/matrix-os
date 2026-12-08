@@ -22,7 +22,7 @@ import type { CanonicalChatProviderRegistry, CanonicalChatProviderAdapter } from
 import { chatDefaultExecutionRoot, resolveChatTurnRoot } from "./execution-defaults.js";
 import type { ChatExecutionRootResolver, ResolvedChatExecutionRoot } from "./execution-root.js";
 import { CanonicalChatOrchestrationError, mapRepositoryError, safeError, requirementsFor } from "./orchestration-input.js";
-import { loadChatResumeState } from "./resume-checkpoint.js";
+import { loadChatResumeCheckpoint } from "./resume-checkpoint.js";
 import { unsupportedAgentPermissionMode } from "./agent-permission.js";
 import { supportsProjectSetupInterviewProvider } from "./project-setup-interview-context.js";
 import { performance } from "node:perf_hooks";
@@ -235,7 +235,7 @@ async function admitTimedTurn(
       }
     }
     await deps.modelHistory?.assertRun({ owner, chatId, adapter });
-    const resumeState = prepared?.context?.agent || setup ? undefined : await loadChatResumeState({
+    const resume = prepared?.context?.agent || setup ? undefined : await loadChatResumeCheckpoint({
       repository: deps.repository, owner, chatId, adapter,
       modelHistory: deps.modelHistory,
       instanceId: validated.instance.id,
@@ -244,6 +244,7 @@ async function admitTimedTurn(
       executionRootFingerprint: resolvedRoot?.fingerprint ?? null,
       mode: "follow_up",
     });
+    const resumeState = resume?.state;
     let sessionContext: CanonicalChatRun["context"];
     try {
       sessionContext = interview ? undefined : await prepareChatSessionContext({
@@ -257,9 +258,10 @@ async function admitTimedTurn(
         projectSetupDraft: { revision: setup.revision,
           ...(interview ? { mode: "interview", withheldMarkdown: interview.withheldMarkdown } : {}) } };
     }
-    const adapterState = resumeState === undefined ? undefined : {
+    const adapterState = resume === undefined ? undefined : {
       schemaVersion: adapter.stateSchemaVersion,
-      state: adapter.serializeState(resumeState),
+      state: adapter.serializeState(resume.state),
+      sourceRunId: resume.sourceRunId,
     };
 
     const timestamp = (deps.now ?? (() => new Date()))().toISOString();

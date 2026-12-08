@@ -1,0 +1,85 @@
+// @vitest-environment jsdom
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createChatDefaultsClient } from "@matrix-os/ui";
+import { useChatProviderState } from "../../shell/src/components/chat-app-provider-setup";
+import { createWs5TestApp } from "../gateway/ws5/ws5-test-app.js";
+import { chatDefaultsCatalog, opusDefault, solDefault, sonnetDefault } from "../ui/chat/chat-defaults-fixtures.js";
+
+vi.mock("../../shell/src/components/chat/use-web-studio-v2-chat", () => ({ useWebStudioV2Chat: () => true }));
+
+const STORAGE_KEY = "matrix:canonical-chat-provider-selection";
+let h: Awaited<ReturnType<typeof createWs5TestApp>>;
+const defaultReads = vi.fn();
+
+beforeEach(async () => {
+  h = await createWs5TestApp();
+  defaultReads.mockClear();
+  // This browser last chose Codex.
+  window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ key: "codex_fixture:gpt-5.6-sol" }));
+  // Same-origin gateway: the catalog, and the real WS-5 defaults routes. Web reads the owner's defaults from the gateway.
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    if (url.pathname.startsWith("/api/chat/defaults")) {
+      defaultReads(url.pathname);
+      return h.app.request(url.pathname, init);
+    }
+    return Response.json(chatDefaultsCatalog());
+  }));
+});
+afterEach(async () => {
+  cleanup();
+  window.localStorage.clear();
+  vi.unstubAllGlobals();
+  await h?.destroy();
+});
+
+const owner = () => createChatDefaultsClient(h.request);
+const draft = (projectId: string | null) => renderHook(() => useChatProviderState(undefined, undefined, { scopeKey: "owner", projectId }));
+
+// Fault: Web ignores the project's default and starts a project draft from this browser's last choice.
+it("starts a new project draft from the project's default", async () => {
+  await owner().setProject("proj_a", 0, opusDefault);
+  const { result } = draft("proj_a");
+  await waitFor(() => expect(result.current.selected?.modelId).toBe("claude-opus-5"));
+  expect(result.current.selected).toMatchObject({ instanceId: "claude_fixture", interactionMode: "plan", permissionMode: "full_access",
+    selectedOptions: [{ id: "effort", value: "high" }] });
+  expect(result.current.selectionAvailable).toBe(true);
+  expect(defaultReads).toHaveBeenCalledWith("/api/chat/defaults");
+});
+
+// Fault: the owner's New chats default set on Electron Desktop does not reach Web's new Chats.
+it("starts a new chat from the owner's New chats default instead of this browser's last choice", async () => {
+  await owner().setNewChat(0, sonnetDefault);
+  const { result } = draft(null);
+  await waitFor(() => expect(result.current.selected?.modelId).toBe("claude-sonnet-5"));
+  expect(result.current.selected?.selectedOptions).toEqual([{ id: "effort", value: "low" }]);
+});
+
+// Fault: a stored default the catalog cannot run is selected anyway, so the first send fails.
+it("skips a default that cannot run to this browser's last choice", async () => {
+  await owner().setNewChat(0, { ...opusDefault, model: "claude-retired" });
+  const { result } = draft(null);
+  await waitFor(() => expect(defaultReads).toHaveBeenCalled());
+  await waitFor(() => expect(result.current.selected?.instanceId).toBe("codex_fixture"));
+  expect(result.current.selected?.modelId).toBe("gpt-5.6-sol");
+});
+
+// Fault: defaults rebind an existing Chat to another harness or model.
+it("keeps an existing chat's saved selection", async () => {
+  await owner().setNewChat(0, opusDefault);
+  const { result } = renderHook(() => useChatProviderState(solDefault, undefined, { chatId: "chat_existing", scopeKey: "owner", projectId: "proj_a" }));
+  await waitFor(() => expect(defaultReads).toHaveBeenCalled());
+  await waitFor(() => expect(result.current.selected?.instanceId).toBe("codex_fixture"));
+});
+
+// Fault: the owner default overrides the model the owner just picked in this draft.
+it("keeps the owner's pick in the draft and stores it as this browser's last choice", async () => {
+  await owner().setNewChat(0, opusDefault);
+  const { result } = draft(null);
+  await waitFor(() => expect(result.current.selected?.modelId).toBe("claude-opus-5"));
+  const codex = result.current.choices.find(choice => choice.instanceId === "codex_fixture")!;
+  act(() => result.current.select(codex));
+  expect(result.current.selected?.instanceId).toBe("codex_fixture");
+  expect(JSON.parse(window.localStorage.getItem(STORAGE_KEY)!).key).toBe("codex_fixture:gpt-5.6-sol");
+});

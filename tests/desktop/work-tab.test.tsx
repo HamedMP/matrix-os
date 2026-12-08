@@ -996,6 +996,21 @@ describe("WorkTab rail integration", () => {
     expect(inspector.getAttribute("data-active")).toBe("true");
   });
 
+  // Fault (visual QA, Figma 3b.2): opening a hosted new chat draws a focus ring on the header's inspector button.
+  it("does not move focus to the hosted inspector button when a new chat opens", async () => {
+    function HostedDraft() {
+      const [chrome, setChrome] = React.useState<SurfaceChromeSpec | null>(null);
+      const host = React.useMemo(() => ({ setChrome }), []);
+      return <SurfaceChromeContext.Provider value={host}><header>{chrome?.rightActions}</header>
+        <WorkTab route="chat" active visible initialChatView="draft" /></SurfaceChromeContext.Provider>;
+    }
+    const view = render(<HostedDraft />);
+    const header = view.container.querySelector("header")!;
+    const toggle = await within(header).findByRole("button", { name: /inspector/i });
+    await waitFor(() => expect(document.activeElement).not.toBe(toggle));
+    expect(document.activeElement === document.body || !toggle.contains(document.activeElement)).toBe(true);
+  });
+
   it("leaves foreground Escape and focus alone while a background medium Chat keeps its inspector", async () => {
     initialWorkWidth = 900;
     function HostedChat({ active }: { active: boolean }) {

@@ -12,7 +12,7 @@ import { ChatBusyError } from "./errors.js";
 import { dispatchAdmissionKey } from "./dispatch-ownership.js";
 import { validateChatProviderSelection } from "./provider-catalog.js";
 import { CanonicalChatOrchestrationError, mapRepositoryError, safeError, retryPromptFor } from "./orchestration-input.js";
-import { loadChatResumeState } from "./resume-checkpoint.js";
+import { loadChatResumeCheckpoint } from "./resume-checkpoint.js";
 import { retryAvailability } from "./retry-preflight.js";
 
 interface RetryAdmissionOptions extends Omit<TurnAdmissionOptions, "repository"> {
@@ -93,7 +93,7 @@ export async function admitCanonicalRetry(deps: RetryAdmissionOptions, principal
       }
     }
     await deps.modelHistory?.assertRun({ owner, chatId, adapter });
-    const resumeState = context.latestRun.context?.agent ? undefined : await loadChatResumeState({
+    const resume = context.latestRun.context?.agent ? undefined : await loadChatResumeCheckpoint({
       ...context.latestRun, selection: validated.selection,
       repository: deps.repository, owner, chatId, adapter,
       modelHistory: deps.modelHistory,
@@ -101,6 +101,7 @@ export async function admitCanonicalRetry(deps: RetryAdmissionOptions, principal
       executionRootFingerprint: resolvedRoot?.fingerprint ?? null,
       mode: "retry",
     });
+    const resumeState = resume?.state;
     let sessionContext: CanonicalChatRun["context"];
     try {
       sessionContext = await prepareChatSessionContext({
@@ -123,9 +124,10 @@ export async function admitCanonicalRetry(deps: RetryAdmissionOptions, principal
         : safeError("run_unavailable", "The previous Run could not be checked. Try again shortly.", true, ["retry"]),
       availability === "busy" ? 409 : 503);
     }
-    const adapterState = resumeState === undefined ? undefined : {
+    const adapterState = resume === undefined ? undefined : {
       schemaVersion: adapter.stateSchemaVersion,
-      state: adapter.serializeState(resumeState),
+      state: adapter.serializeState(resume.state),
+      sourceRunId: resume.sourceRunId,
     };
     const timestamp = (deps.now ?? (() => new Date()))().toISOString();
     const run = CanonicalChatRunSchema.parse({
