@@ -1,6 +1,6 @@
 import { sql, type Kysely } from "kysely";
 import {
-  BRAIN_CAPTURE_RATE_PER_MINUTE, BRAIN_UNDO_WINDOW_MS, BrainCaptureInputSchema,
+  BRAIN_CAPTURE_RATE_PER_MINUTE, BRAIN_NOTE_MAX_BYTES, BRAIN_UNDO_WINDOW_MS, BrainCaptureInputSchema,
   type BrainCapture, type BrainCaptureInput, type BrainDetection,
 } from "@matrix-os/contracts/brain";
 import type { BrainDatabase } from "./database.js";
@@ -45,13 +45,18 @@ export function appendCapture(content: string, id: string, time: string, text: s
   return `${lines.join("\n")}\n`;
 }
 
-/** Removes the capture bullet that carries this id's marker; text the person wrote stays. */
+/**
+ * Removes the capture bullet that carries this id's marker; text the person wrote stays. The block
+ * must still look exactly as Brain wrote it (a "- HH:MM " bullet followed only by indented
+ * continuation lines up to the marker); otherwise nothing is removed and undo is refused.
+ */
 export function removeCapture(content: string, id: string): { content: string; removed: boolean } {
   const lines = content.split("\n");
   const at = lines.findIndex((line) => line.includes(marker(id)));
   if (at === -1) return { content, removed: false };
   let start = at;
-  while (start > 0 && !lines[start]!.startsWith("- ")) start--;
+  while (start > 0 && start > at - 200 && lines[start]!.startsWith("  ")) start--;
+  if (!/^- \d\d:\d\d /.test(lines[start]!)) return { content, removed: false };
   lines.splice(start, at - start + 1);
   return { content: lines.join("\n"), removed: true };
 }
@@ -104,7 +109,15 @@ export class BrainCaptureService implements BrainCapturePort {
     if (!row) throw new BrainError("not_found");
     if (row.status === "undone") return toCapture(row, true);
     if (this.now().getTime() - new Date(row.created_at).getTime() > BRAIN_UNDO_WINDOW_MS + UNDO_GRACE_MS) throw new BrainError("conflict");
-    await this.mutateNote(row.target_path, (content) => removeCapture(content, row.id).content, null);
+    let modified = true;
+    await this.mutateNote(row.target_path, (content) => {
+      if (!content.includes(marker(row.id))) return content;
+      const result = removeCapture(content, row.id);
+      modified = result.removed;
+      return result.content;
+    }, null);
+    // The person edited the captured bullet: undo would delete their text, so it is refused.
+    if (!modified) throw new BrainError("conflict");
     const updated = await this.options.db.updateTable("brain_captures").set({ status: "undone" })
       .where("id", "=", id).where("owner_id", "=", ownerId).returningAll().executeTakeFirstOrThrow();
     return toCapture(updated, false);
@@ -123,6 +136,7 @@ export class BrainCaptureService implements BrainCapturePort {
       const base = await this.readOrSeed(path, dailyDate);
       const next = change(base.content);
       if (next === base.content) return;
+      if (Buffer.byteLength(next) > BRAIN_NOTE_MAX_BYTES) throw new BrainError("too_large");
       try {
         await this.options.vault.write({ path, content: next, baseEtag: base.etag });
         return;

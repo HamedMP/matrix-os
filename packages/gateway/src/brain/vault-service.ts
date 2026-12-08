@@ -226,7 +226,7 @@ export class VaultService {
     const target = await resolveVaultPath(this.homePath, to, "note");
     await mkdir(dirname(target), { recursive: true });
     await resolveVaultPath(this.homePath, to, "note");
-    const note = await withOwnerFileMutation(this.root, async () => {
+    const note = await withOwnerFileMutation(this.homePath, () => withOwnerFilePublishLock(this.homePath, source, async (lock) => {
       const current = await this.readAbsolute(from, source);
       if (!current) throw new BrainError("not_found");
       if (current.etag !== baseEtag) throw new BrainNoteConflict(current);
@@ -236,9 +236,10 @@ export class VaultService {
       } catch (error: unknown) {
         if (errorCode(error) !== "ENOENT") throw error;
       }
+      await lock.assertHeld();
       await rename(source, target);
       return current;
-    });
+    }));
     await this.runHook(() => this.hooks?.afterRemove(from));
     await this.runHook(() => this.hooks?.afterWrite(to, note.content, note.etag, new Date()));
     this.onChange({ path: from, change: "deleted", etag: null });
