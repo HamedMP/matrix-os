@@ -142,3 +142,26 @@ export function DesktopUndoToast({ pending, onDismiss, zIndex = 1000, slot = 0 }
     </div>
   );
 }
+
+/** D-9: "Added to your desktop" with Undo, one slot above Sort's Undo so both stay usable. */
+export function NewAppToast({ arrival, onUndo, onDismiss, zIndex }: {
+  arrival: { path: string; message: string } | null;
+  onUndo: () => void;
+  onDismiss: () => void;
+  zIndex?: number;
+}) {
+  return <DesktopUndoToast pending={arrival ? { id: 0, message: arrival.message, undo: onUndo } : null} onDismiss={onDismiss} zIndex={zIndex} slot={1} />;
+}
+
+/** The "New" badge on a just-created app's tile, cleared on first open. */
+export function NewAppBadge() {
+  return (
+    <span
+      data-new-app-badge
+      className="pointer-events-none absolute -right-1 -top-1 rounded-full px-1.5 text-[10px] font-semibold leading-4 text-white shadow"
+      style={{ background: "var(--accent, #2563eb)" }}
+    >
+      New
+    </span>
+  );
+}

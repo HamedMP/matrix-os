@@ -1489,6 +1489,8 @@ export * from "#file-download";
 export * from "#desktop-extras";
 export * from "#settings-deep-link";
 export * from "#files-api";
+export * from "#routed-browser";
+export * from "#desktop-events";
 
 export * from "#custom-mcp-availability";
 
