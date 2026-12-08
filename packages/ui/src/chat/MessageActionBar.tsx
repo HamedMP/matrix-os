@@ -48,7 +48,7 @@ export function MessageActionBar({ onFork, onRewind, onReply, copy, busy = null,
       {onRewind ? <ActionButton label="Rewind" shortcut="⌘⌫" icon={ArrowTurnBackwardIcon} onClick={onRewind} busy={busy === "rewind"} /> : null}
       {onReply ? <ActionButton label="Reply" icon={Reply} onClick={onReply} busy={false} /> : null}
       {copy}
-      {error ? <span role="alert" className="ml-1 text-xs" style={{ color: "var(--danger)" }}>{error}</span> : null}
+      {error ? <span role="alert" className="ml-1 text-xs" style={{ color: "var(--studio-tint-text-failed, var(--danger-text, var(--destructive-text, var(--text-primary))))" }}>{error}</span> : null}
     </div>
   );
 }

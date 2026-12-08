@@ -23,7 +23,7 @@ export function ChatMemorySwitch({ learning, shared, error, onChange }: {
           {on ? "Memory" : "Memory off"}
         </button>
       </Tooltip>
-      {error ? <span role="alert" className="text-xs" style={{ color: "var(--danger)" }}>{error}</span> : null}
+      {error ? <span role="alert" className="text-xs" style={{ color: "var(--studio-tint-text-failed, var(--danger-text, var(--destructive-text, var(--text-primary))))" }}>{error}</span> : null}
     </span>
   );
 }
