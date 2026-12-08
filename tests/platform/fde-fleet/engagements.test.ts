@@ -60,10 +60,15 @@ describe("FDE engagement (spec 2789 D1)", () => {
       joinUpstream: {
         createMembership: vi.fn(async (organizationId: string, actorId: string, role: string) => {
           expect(role).toBe("org:member");
-          if (!members[organizationId]!.includes(actorId)) members[organizationId]!.push(actorId);
+          const created = !members[organizationId]!.includes(actorId);
+          if (created) members[organizationId]!.push(actorId);
+          return { created };
         }),
+        removeMembership: async (organizationId: string, actorId: string) => {
+          members[organizationId] = members[organizationId]!.filter((member) => member !== actorId);
+        },
+        getMembership: async (organizationId: string, actorId: string) => (members[organizationId]!.includes(actorId) ? { createdAt: new Date() } : null),
         listVerifiedEmails: async () => ["hamed@finna.test"],
-        revokeInvitation: async () => undefined,
       },
     });
     return (method: string, path: string, body?: unknown) => composition.routes.request(path, {
@@ -86,6 +91,19 @@ describe("FDE engagement (spec 2789 D1)", () => {
     const roster = TeamRosterPageSchema.parse(await (await call("GET", `/api/organizations/${customer}/team`)).json());
     expect(roster.members.find((member) => member.actorId === hamed)).toMatchObject({ role: "org:member", fde: { homeOrganizationName: "finna.ai" } });
     expect(roster.members.find((member) => member.actorId === rosa)?.fde).toBeUndefined();
+  });
+
+  it("starts the engagement when Clerk's own invitation made the FDE a member before Matrix saw the join", async () => {
+    const call = await app();
+    expect((await call("POST", `/api/organizations/${customer}/invites`, { emailAddresses: ["hamed@finna.test"], role: "org:member", kind: "fde" })).status).toBe(201);
+    const code = sent.at(-1)!.split("/").pop()!;
+    // The FDE accepted Clerk's email: the membership exists and the projection shows it, with no Matrix join yet.
+    members[customer]!.push(hamed);
+    await projection.reconcile(customer);
+    actor = hamed;
+    expect((await (await call("POST", "/api/join/accept", { code })).json()).status).toBe("joined");
+    const customers = FdeCustomerListSchema.parse(await (await call("GET", "/api/fde/customers")).json());
+    expect(customers.customers).toEqual([{ organizationId: customer, organizationName: "Acme Studio", state: "active", homeOrganizationName: "finna.ai", homeOrganizationId: home, computerCount: 0 }]);
   });
 
   it("answers 503 for FDE invites and the customer list while fde_fleets is off", async () => {
