@@ -7,6 +7,8 @@ import { Kysely } from "kysely";
 import { KyselyPGlite } from "kysely-pglite";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { BrainDatabase } from "../../../../packages/gateway/src/brain/database.js";
+import { brainCopyHash } from "../../../../packages/gateway/src/brain/sources/provenance.js";
+import { createGoogleProvenanceStore } from "../../../../packages/gateway/src/google-data/provenance/index.js";
 import { withOwnerFileMutation } from "../../../../packages/gateway/src/owner-file-mutations.js";
 import { startBrain, type BrainHandle } from "../../../../packages/gateway/src/startup/brain.js";
 import { googleContextOriginId } from "../../../../packages/gateway/src/google-data/runtime/contexts.js";
@@ -35,9 +37,14 @@ async function seed(paths: string[]) {
     connection_id: account, google_consent_id: consent, google_origin_id: originId, status: "complete" })
     .returning("id").executeTakeFirstOrThrow();
   for (const path of paths) {
+    const block = `<!-- matrix:derived source=${source.id} -->\nLearned line\n<!-- /matrix:derived -->\n`;
+    const artifact = await db.insertInto("brain_source_artifacts").values({ source_id: source.id, kind: "note", ref: path })
+      .returning("id").executeTakeFirstOrThrow();
+    await createGoogleProvenanceStore(db).record({ ownerId: OWNER, kind: "derived", entityRef: `brain-note-${artifact.id}`,
+      contentHash: brainCopyHash(block), origins: [{ connectionId: originId, profileId: "brain-fixture", profileRevision: 1, purpose: "brain_personal_index" }],
+      retention: { choice: "until", deadline: new Date(Date.now() + 600_000).toISOString(), decisionId: consent } });
     await brain.runtime!.vault.write({ path, baseEtag: null,
-      content: `Owner text for ${path}\n<!-- matrix:derived source=${source.id} -->\nLearned line\n<!-- /matrix:derived -->\n` });
-    await db.insertInto("brain_source_artifacts").values({ source_id: source.id, kind: "note", ref: path }).execute();
+      content: `Owner text for ${path}\n${block}` });
   }
   return { ownerId: OWNER, googleAccountId: account, consentId: consent, originId, commandId: randomUUID(), revision: 1 };
 }
@@ -68,12 +75,18 @@ it.each([false, true])("recovers a single directory move before Forget (publishe
   const command = await seed([path, sibling]);
   const capture = { clientCaptureId: randomUUID(), text: "My own capture", channel: "overlay" as const, target: { kind: "note" as const, path } };
   await brain.capturePort!.capture(OWNER, capture);
+  await brain.idle();
+  const copy = await db.selectFrom("brain_items").select("id").where("scope_id", "=", OWNER).where("path", "=", path)
+    .where("google_origin", "=", true).where("deleted_at", "is", null).executeTakeFirstOrThrow();
+  const settings = brain.runtime!.settings!;
+  await settings.setPaused(true, (await settings.get()).revision);
   const move = { from: "brain/People/Family", to: "brain/People/Archive" };
   await interrupt([move], published ? 1 : 0);
   const actual = published ? "People/Archive/Mia.md" : path;
   expect(await refs()).toEqual([actual, sibling].sort());
   expect(await brain.capturePort!.capture(OWNER, capture)).toMatchObject({ replayed: true, targetPath: actual });
   await brain.runtime!.sources!.purgeDelivery(command, new AbortController().signal);
+  expect(await createGoogleProvenanceStore(db).inspect(OWNER, "derived", `brain-item-${copy.id}`)).toMatchObject({ state: "deleted" });
   expect(await refs()).toEqual([]);
   for (const [location, original] of [[actual, path], [sibling, sibling]]) {
     const note = await readFile(join(home, "brain", location!), "utf8");

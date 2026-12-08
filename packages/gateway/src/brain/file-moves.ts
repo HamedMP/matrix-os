@@ -1,9 +1,12 @@
 import { sql, type Kysely } from "kysely";
-import { BrainNotePathSchema } from "@matrix-os/contracts/brain";
+import { BrainFolderPathSchema, BrainNotePathSchema } from "@matrix-os/contracts/brain";
 import { boundedProvenanceTransaction } from "../google-data/provenance/transaction.js";
+import { OwnerFileLockBusyError, withOwnerFilePublishLock, type OwnerFileLockHandle } from "../owner-file-mutations.js";
+import { resolveWithinHome } from "../path-security.js";
 import type { BrainDatabase, BrainMoveRef } from "./database.js";
 import { BrainError } from "./errors.js";
-import { inspectMovePath, identityKey, type BrainMoveIdentity } from "./file-move-identity.js";
+import { filesBatchMayRollBack, inspectMovePath, identityKey, type BrainMoveIdentity } from "./file-move-identity.js";
+import { vaultRoot } from "./path-policy.js";
 import {
   applyMoveIntent, intersects, loadMoveRefs, lockMoveSources, MAX_MOVE_REFS,
   MAX_PENDING_MOVES, MAX_PENDING_REFS, remapPath, type MoveIntent,
@@ -13,17 +16,22 @@ export { brainMoveIdentity, type BrainMoveIdentity } from "./file-move-identity.
 export { assertBrainMoveWritable } from "./file-move-journal.js";
 export type BrainFileMove = { from: string; to: string; identity?: BrainMoveIdentity };
 export type BrainMoveSettlement = { from: string; to: string; outcome: "published" | "rolled_back" };
+/** Locks the trusted caller already holds for the entire call, keyed by canonical absolute path. */
+export type BrainMoveHeldLock = { absolutePath: string; lock: Pick<OwnerFileLockHandle, "assertHeld"> };
 export type BrainFileMovePlan =
   | { kind: "untracked" }
   | { kind: "blocked" }
-  | { kind: "tracked"; commit(): Promise<void>; settle(entry: BrainMoveSettlement): Promise<void> };
+  | { kind: "tracked"; commit(heldLocks?: readonly BrainMoveHeldLock[]): Promise<void>;
+      settle(entry: BrainMoveSettlement, heldLocks?: readonly BrainMoveHeldLock[]): Promise<void> };
 
 export interface BrainFileMovesPort {
   /** Files holds the owner-file guard and passes validated, home-relative paths. */
-  prepare(ownerId: string, moves: readonly BrainFileMove[]): Promise<BrainFileMovePlan>;
+  prepare(ownerId: string, moves: readonly BrainFileMove[], heldLocks?: readonly BrainMoveHeldLock[]): Promise<BrainFileMovePlan>;
   hasTrackedPaths(ownerId: string, paths: readonly string[]): Promise<boolean>;
   /** Caller holds the owner-file guard on startup or before source erasure. */
   recover(ownerId: string, sourceId?: string): Promise<{ pending: number }>;
+  /** Reconcile overlapping moves under the owner's mutation guard before starting a new file mutation. */
+  recoverPaths(ownerId: string, paths: readonly string[]): Promise<{ pending: number }>;
 }
 
 function vaultRelative(path: string): string | null {
@@ -34,6 +42,12 @@ function vaultRelative(path: string): string | null {
 type BoundMove = Pick<MoveIntent, "from_path" | "to_path" | "disk_identity" | "refs">;
 function overlaps(paths: readonly string[], entries: readonly Pick<BoundMove, "from_path" | "to_path">[]) {
   return entries.some((entry) => paths.some((path) => intersects(path, entry.from_path) || intersects(path, entry.to_path)));
+}
+
+function uncertainDisk(error: unknown): boolean {
+  if (error instanceof BrainError) return error.code === "invalid" || error.code === "conflict";
+  return error instanceof Error && "code" in error &&
+    ["ENOENT", "ENOTDIR", "EACCES", "EPERM", "ESTALE", "EIO"].includes(String(error.code));
 }
 
 /** Multiple references may name the same leaf. In particular, a folder's inode alone cannot
@@ -51,43 +65,95 @@ async function diskOutcome(home: string, intent: BoundMove): Promise<BrainMoveSe
     }
     return published ? "published" : "rolled_back";
   } catch (error: unknown) {
-    if (error instanceof BrainError && (error.code === "invalid" || error.code === "conflict")) return null;
     // A missing vault, a disappearing parent, or a temporarily unreadable mount leaves the evidence inconclusive.
-    if (error instanceof Error && "code" in error && ["ENOENT", "ENOTDIR", "EACCES", "EPERM", "ESTALE", "EIO"].includes(String(error.code))) return null;
+    if (uncertainDisk(error)) return null;
     throw error;
   }
 }
 
+async function withMovePublishLocks(
+  home: string, rows: MoveIntent[], borrowed: readonly BrainMoveHeldLock[],
+  work: (assertHeld: () => Promise<void>) => Promise<void>,
+) {
+  const paths = new Set<string>();
+  for (const row of rows) {
+    paths.add(row.from_path);
+    paths.add(row.to_path);
+    for (const ref of row.refs) {
+      paths.add(ref.path);
+      paths.add(remapPath(ref.path, row.from_path, row.to_path));
+    }
+  }
+  const targets = [...paths].map((path) => {
+    const target = resolveWithinHome(vaultRoot(home), path);
+    if (!target || !path || !BrainFolderPathSchema.safeParse(path).success) throw new BrainError("conflict");
+    return target;
+  }).sort();
+  const held = new Map(borrowed.map(({ absolutePath, lock }) => [absolutePath, lock]));
+  const locks: Array<BrainMoveHeldLock["lock"]> = [];
+  const assertHeld = async () => { for (const lock of locks) await lock.assertHeld(); };
+  const protect = async (index: number): Promise<void> => {
+    if (index === targets.length) return work(assertHeld);
+    const path = targets[index]!;
+    const next = async (lock: BrainMoveHeldLock["lock"]) => {
+      locks.push(lock);
+      await protect(index + 1);
+    };
+    const borrowedLock = held.get(path);
+    if (borrowedLock) return next(borrowedLock);
+    // Some callers hold a subset in their own lock order. Never wait for a competing
+    // writer here: release the acquired subset and leave the intent available to retry.
+    return withOwnerFilePublishLock(home, path, next, { timeoutMs: 0 });
+  };
+  await protect(0);
+}
+
 export function createBrainFileMoves(db: Kysely<BrainDatabase>, ownerId: string, home: string): BrainFileMovesPort {
   const pending = () => db.selectFrom("brain_file_move_intents").where("owner_id", "=", ownerId);
-  const settle = async (rows: MoveIntent[], required: BrainMoveSettlement["outcome"]) => {
+  const settle = async (rows: MoveIntent[], required: BrainMoveSettlement["outcome"], heldLocks: readonly BrainMoveHeldLock[] = []) => {
     const active = await pending().selectAll().where("id", "in", rows.map((row) => row.id)).execute();
     if (!active.length) return;
-    for (const row of active) {
-      if (await diskOutcome(home, row) !== required) throw new BrainError("conflict");
-    }
-    await boundedProvenanceTransaction(db, async (tx) => {
-      await lockMoveSources(tx, ownerId);
-      for (const row of active) await applyMoveIntent(tx, ownerId, row.id, required === "published");
+    await withMovePublishLocks(home, active, heldLocks, async (assertHeld) => {
+      await assertHeld();
+      for (const row of active) if (await diskOutcome(home, row) !== required) throw new BrainError("conflict");
+      await boundedProvenanceTransaction(db, async (tx) => {
+        await lockMoveSources(tx, ownerId);
+        for (const row of active) await applyMoveIntent(tx, ownerId, row.id, required === "published");
+        await assertHeld();
+      });
     });
   };
-  const reconcile = async (rows: MoveIntent[]) => {
+  const reconcile = async (rows: MoveIntent[], heldLocks?: readonly BrainMoveHeldLock[]) => {
+    if (rows.length && await filesBatchMayRollBack(home)) return { pending: rows.length };
     let remaining = 0;
     for (const entry of rows) {
       const outcome = await diskOutcome(home, entry);
       if (outcome) {
         try {
-          await settle([entry], outcome);
+          await settle([entry], outcome, heldLocks);
           continue;
         } catch (error: unknown) {
-          if (!(error instanceof BrainError && error.code === "conflict")) throw error;
+          // A concurrent DB writer can outlive the bounded row lock or statement timeout.
+          // Keep this entry retryable while allowing unrelated recovery and startup to finish.
+          const dbBusy = error instanceof Error && "code" in error && ["55P03", "57014", "40P01"].includes(String(error.code));
+          if (!dbBusy && !(error instanceof OwnerFileLockBusyError) && !uncertainDisk(error)) throw error;
         }
       }
       remaining++;
     }
     return { pending: remaining };
   };
+  const recoverPaths = async (requestOwnerId: string, paths: readonly string[], heldLocks?: readonly BrainMoveHeldLock[]) => {
+    if (requestOwnerId !== ownerId) throw new BrainError("forbidden");
+    const touched = paths.map(vaultRelative).filter((path) => path !== null);
+    if (!touched.length) return { pending: 0 };
+    const previous = await pending().select(["id", "from_path", "to_path"]).execute();
+    const conflicts = previous.filter((entry) => overlaps(touched, [entry])).map((entry) => entry.id);
+    if (!conflicts.length) return { pending: 0 };
+    return reconcile(await pending().selectAll().where("id", "in", conflicts).execute(), heldLocks);
+  };
   return {
+    recoverPaths,
     async hasTrackedPaths(requestOwnerId, paths) {
       const withinVault = paths.map(vaultRelative).filter((path) => path !== null);
       if (!withinVault.length) return false;
@@ -96,19 +162,15 @@ export function createBrainFileMoves(db: Kysely<BrainDatabase>, ownerId: string,
       for (const path of withinVault) if ((await loadMoveRefs(db, ownerId, path, 1)).length) return true;
       return false;
     },
-    async prepare(requestOwnerId, moves) {
+    async prepare(requestOwnerId, moves, heldLocks) {
       if (moves.length > MAX_PENDING_MOVES) return { kind: "blocked" };
       const touched = moves.flatMap(({ from, to }) => [vaultRelative(from), vaultRelative(to)]).filter((p) => p !== null);
       if (!touched.length) return { kind: "untracked" };
       if (requestOwnerId !== ownerId) return { kind: "blocked" };
       // Older Files can decline a prepared batch without a callback. Under its owner-file
       // guard, resolve any conflicting entry the previous caller left before taking a fresh snapshot.
-      const previous = await pending().select(["id", "from_path", "to_path"]).execute();
-      const conflicts = previous.filter((entry) => overlaps(touched, [entry])).map((entry) => entry.id);
-      if (conflicts.length) {
-        const { pending: unresolved } = await reconcile(await pending().selectAll().where("id", "in", conflicts).execute());
-        if (unresolved) return { kind: "blocked" };
-      }
+      const paths = moves.flatMap(({ from, to }) => [from, to]);
+      if ((await recoverPaths(requestOwnerId, paths, heldLocks)).pending) return { kind: "blocked" };
       const bound: BoundMove[] = [];
       let totalRefs = 0;
       for (const move of moves) {
@@ -157,8 +219,8 @@ export function createBrainFileMoves(db: Kysely<BrainDatabase>, ownerId: string,
       if (!journal) return { kind: "blocked" };
       return {
         kind: "tracked",
-        commit: () => settle(journal, "published"),
-        async settle(entry) {
+        commit: (locks) => settle(journal, "published", locks),
+        async settle(entry, locks) {
           const from = vaultRelative(entry.from);
           const to = vaultRelative(entry.to);
           const row = journal.find((r) => r.from_path === from && r.to_path === to);
@@ -166,7 +228,7 @@ export function createBrainFileMoves(db: Kysely<BrainDatabase>, ownerId: string,
             if (moves.some((move) => move.from === entry.from && move.to === entry.to)) return;
             throw new BrainError("invalid");
           }
-          await settle([row], entry.outcome);
+          await settle([row], entry.outcome, locks);
         },
       };
     },
