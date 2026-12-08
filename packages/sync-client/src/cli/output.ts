@@ -23,6 +23,7 @@ const GENERIC_MESSAGES: Record<string, string> = {
   attach_failed: "Shell attach failed.",
   attach_timeout: "Shell attach timed out. Try again or run `mos doctor`.",
   login_failed: "Login failed. Run `mos login` to retry.",
+  login_denied: "Sign-in denied.",
   shell_backend_unavailable: "Shell backend unavailable. Run `mos doctor` for diagnostics.",
   unknown_command: "Request failed",
   unsupported_version: "Request failed",
