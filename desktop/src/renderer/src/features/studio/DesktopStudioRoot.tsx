@@ -27,7 +27,7 @@ import { StudioSurfaceChrome } from "./StudioSurfaceChrome";
 import { matrixClientFor } from "../../lib/matrix-client";
 import { InStudioPaneContext } from "./studio-pane-context";
 import { desktopTabViews } from "./desktop-tab-views";
-import { useChecklistObservation, useOverlayLease, useShowReopenedHiddenTab, useStudioKeys } from "./desktop-studio-hooks";
+import { useChecklistObservation, useFocusActivePane, useOverlayLease, useShowReopenedHiddenTab, useStudioKeys } from "./desktop-studio-hooks";
 import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, isNativeEmbedTab, openNewStudioTerminal, openStudioRow, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
 import { desktopStudioMaterial, desktopTrafficLights, useDesktopFlagLookup } from "./use-desktop-studio-flags";
 import DesktopRabbitMark from "../matrix-agent/DesktopRabbitMark";
@@ -129,6 +129,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const railPane = useRailPane(isFlagOn);
   useOverlayLease(sheetOpen);
   useShowReopenedHiddenTab(activeTabId);
+  useFocusActivePane(activeTabId);
   useChecklistObservation({ status, connected: data.connected, tabs, sessions: data.namedSessions, hydrated: firstRunHydrated });
   useStudioKeys({ onViewChange, setLayout, openSheet: () => setSheetOpen(true) });
 

@@ -87,12 +87,10 @@ export function runStudioShortcut(id: ShortcutActionId): boolean {
     return true;
   }
   if (id === "tabs.new-context") {
-    // Desktop's handler needs a desktop surface record, which Studio-opened tabs do not have.
-    const active = useTabs.getState().tabs.find((t) => t.id === useTabs.getState().activeTabId);
-    if (active && (active.kind === "chat" || (active.kind === "work" && active.workRoute === "chat"))) {
-      const created = useTabs.getState().openTabInstance({ kind: "chat", title: "Chat", chatView: "draft", closable: true });
-      activateStudioTab(created);
-    }
+    // ⌘N in Studio is a new chat draft from any tab or none (Figma 3b.13 "⌘N chat"); Desktop's handler needs
+    // a desktop surface record, which Studio-opened tabs do not have.
+    const created = useTabs.getState().openTabInstance({ kind: "chat", title: "Chat", chatView: "draft", closable: true });
+    activateStudioTab(created);
     return true;
   }
   if (id === "tabs.new") {

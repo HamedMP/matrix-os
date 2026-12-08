@@ -17,7 +17,7 @@ vi.mock("@desktop/renderer/src/features/mission-control/TabContent", async () =>
     // WorkTab drops its standalone Chat navigation only when a chrome host exists (D38).
     const hosted = useSurfaceChromeHost() !== null;
     const inStudio = useContext(InStudioPaneContext);
-    return <div data-testid="pane" data-hosted={hosted || undefined} data-in-studio={inStudio || undefined}>{`${tab.title}:${active ? "active" : "bg"}`}</div>;
+    return <div data-testid="pane" data-hosted={hosted || undefined} data-in-studio={inStudio || undefined}>{`${tab.title}:${active ? "active" : "bg"}`}<textarea aria-label={`${tab.title} input`} /></div>;
   }
   return { TabPane, TabErrorBoundary: ({ children }: { children: React.ReactNode }) => children };
 });
@@ -90,6 +90,35 @@ describe("Electron Studio root", () => {
       undoPane();
       undoRail();
     }
+  });
+
+  // Visual QA P1 (bugs/ux-shortcuts-focus-215a05d947.md item 1): Ctrl+N did nothing in an empty Studio;
+  // Figma 3b.13 advertises ⌘N for a new chat.
+  it("⌘N opens a new chat draft, even with nothing open", () => {
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    act(() => { expect(runStudioShortcut("tabs.new-context")).toBe(true); });
+    const active = useTabs.getState().tabs.find((t) => t.id === useTabs.getState().activeTabId);
+    expect(active?.kind === "work" || active?.kind === "chat").toBe(true);
+    expect(active?.chatView ?? "draft").toBe("draft");
+  });
+
+  // Visual QA P1 (item 2): after ⌘W (or ⌘T, ⌘1) focus fell to <body>, so typing went nowhere. Studio moves
+  // focus into the active pane when nothing else holds it.
+  it("moves focus into the newly active pane after ⌘W, without stealing focus held elsewhere", () => {
+    useTabs.getState().openTab({ kind: "terminal", title: "a", sessionName: "a" });
+    useTabs.getState().openTab({ kind: "terminal", title: "b", sessionName: "b" });
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    (document.activeElement as HTMLElement | null)?.blur();
+    act(() => { runStudioShortcut("tabs.close"); });
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "a input" }));
+
+    useTabs.getState().openTab({ kind: "terminal", title: "c", sessionName: "c" });
+    const outside = document.createElement("input");
+    document.body.appendChild(outside);
+    outside.focus();
+    act(() => { runStudioShortcut("app.switch-1"); });
+    expect(document.activeElement).toBe(outside);
+    outside.remove();
   });
 
   it("renders the shared workspace tabs and keeps background tabs mounted", () => {
@@ -247,7 +276,7 @@ describe("Electron Studio root", () => {
     const { useConnection } = await import("@desktop/renderer/src/stores/connection");
     const realCreate = useShellSessions.getState().create;
     let n = 0;
-    const create = vi.fn(async () => ({ name: `main:t${++n}`, workspaceId: "main", tabId: `t${n}`, revision: 1, workspaceRevision: 1, cwd: "~" }));
+    const create = vi.fn(async () => ({ name: `tws_0123:t${++n}`, subtitle: `shell ${n}`, workspaceId: "tws_0123", tabId: `t${n}`, revision: 1, workspaceRevision: 1, cwd: "~" }));
     useShellSessions.setState({ create: create as never });
     useConnection.setState({ api: {} as never });
     try {
@@ -255,8 +284,9 @@ describe("Electron Studio root", () => {
       await act(async () => { fireEvent.click(screen.getByRole("button", { name: /New terminal/ })); });
       await act(async () => { runStudioShortcut("tabs.new"); });
       expect(create).toHaveBeenCalledTimes(2);
-      expect(useTabs.getState().tabs.map((t) => [t.kind, t.sessionName])).toEqual([["terminal", "main:t1"], ["terminal", "main:t2"]]);
-      expect(useTabs.getState().tabs.find((t) => t.id === useTabs.getState().activeTabId)?.sessionName).toBe("main:t2");
+      // Integration lead (gen 81): the tab title showed the workspace id "tws_…", not the session name.
+      expect(useTabs.getState().tabs.map((t) => [t.kind, t.sessionName, t.title])).toEqual([["terminal", "tws_0123:t1", "shell 1"], ["terminal", "tws_0123:t2", "shell 2"]]);
+      expect(useTabs.getState().tabs.find((t) => t.id === useTabs.getState().activeTabId)?.sessionName).toBe("tws_0123:t2");
     } finally {
       useShellSessions.setState({ create: realCreate });
       useConnection.setState({ api: null });

@@ -18,6 +18,7 @@ export async function openSingleTerminalTab(): Promise<void> {
       console.warn("[terminal] new terminal failed:", error instanceof Error ? error.name : typeof error);
     }
   }
-  if (created) useTabs.getState().openTab({ kind: "terminal", title: created.name, sessionName: created.name });
+  // The tab shows the session's display name; `name` is the workspace-scoped id (tws_…:tab).
+  if (created) useTabs.getState().openTab({ kind: "terminal", title: created.subtitle ?? "Terminal", sessionName: created.name });
   else useTabs.getState().openTab({ kind: "terminals", title: "Terminal" });
 }

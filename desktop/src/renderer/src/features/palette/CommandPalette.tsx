@@ -1,7 +1,7 @@
 import { useGettingStartedBlocker } from "@matrix-os/ui";
 import { Command } from "cmdk";
 import { Notebook } from "@renderer/lib/hugeicons";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { AgentThreadSummary, ReviewSummary, RuntimeSummary, TerminalSessionSummary } from "@matrix-os/contracts";
 import { ClipboardCheck, GitBranch, Globe2, Kanban, LayoutGrid, MessageSquarePlus, PanelsTopLeft, Search, Settings, Sparkles, SquareTerminal } from "@renderer/lib/hugeicons";
 import { appIconUrl, useAppsQuery } from "../apps/apps.api";
@@ -131,6 +131,37 @@ function paletteTerminalCommands(
   return commands;
 }
 
+/**
+ * Closing the palette without moving focus elsewhere (Escape) returns focus to what had it before ⌘K, so the
+ * terminal or composer keeps receiving keys. A command that focuses something else keeps that focus.
+ */
+function useReturnFocusOnClose(open: boolean): void {
+  // The last element focused outside the palette; the palette input autofocuses during the commit that opens
+  // it, before any effect could read what had focus.
+  const returnTo = useRef<HTMLElement | null>(null);
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    const remember = (target: EventTarget | null) => {
+      if (target instanceof HTMLElement && target !== document.body && !target.closest("dialog[aria-label='Command palette'], [cmdk-root]")) returnTo.current = target;
+    };
+    remember(document.activeElement);
+    const onFocusIn = (event: FocusEvent) => remember(event.target);
+    document.addEventListener("focusin", onFocusIn);
+    return () => document.removeEventListener("focusin", onFocusIn);
+  }, []);
+  useLayoutEffect(() => {
+    if (open) {
+      wasOpen.current = true;
+      return;
+    }
+    if (!wasOpen.current) return;
+    wasOpen.current = false;
+    const target = returnTo.current;
+    const current = document.activeElement;
+    if (target?.isConnected && (!current || current === document.body || !current.isConnected)) target.focus({ preventScroll: true });
+  }, [open]);
+}
+
 export default function CommandPalette() {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -142,6 +173,7 @@ export default function CommandPalette() {
   const newThreadLabel = useShortcutLabel("chat.new-thread");
   const settingsLabel = useShortcutLabel("nav.settings");
   useGettingStartedBlocker(open);
+  useReturnFocusOnClose(open);
   const setOpen = useUi((s) => s.setPaletteOpen);
   const openTab = useTabs((s) => s.openTab);
   const focusTab = useTabs((s) => s.focusTab);
