@@ -54,6 +54,8 @@ export interface RabbitsClient {
     addMember(warrenId: string, baseRevision: number, member: WarrenMember): Promise<Warren>;
     addCard(warrenId: string, input: { title: string; column: WarrenColumn }): Promise<WarrenCard>;
     moveCard(warrenId: string, cardId: string, input: { baseRevision: number; column: WarrenColumn }): Promise<WarrenCard>;
+    /** Revision-checked: a 409 `conflict` means the card changed since `baseRevision` and was kept. */
+    removeCard(warrenId: string, cardId: string, baseRevision: number): Promise<void>;
     addMemory(warrenId: string, text: string): Promise<Warren>;
   };
   /** One-click approve (FR-15) through the existing bot interaction route; it admits the continuation once. */
@@ -66,7 +68,8 @@ export interface RabbitsClient {
     /** Unfinished drafts, newest first (at most 10). */
     list(signal?: AbortSignal): Promise<HatchDraft[]>;
     get(draftId: string, signal?: AbortSignal): Promise<HatchDraft>;
-    discard(draftId: string): Promise<void>;
+    /** Revision-checked: a 409 `conflict` means the draft changed since `baseRevision` (or is hatching) and was kept. */
+    discard(draftId: string, baseRevision: number): Promise<void>;
   };
   memory: {
     list(rabbitId: string, signal?: AbortSignal): Promise<RabbitMemoryItem[]>;
@@ -222,6 +225,9 @@ export function createRabbitsClient(options: {
       async moveCard(warrenId, cardId, input) {
         return parse(CardResponseSchema, await send("PATCH", `/api/rabbits/warrens/${id(warrenId)}/cards/${id(cardId)}`, input)).card;
       },
+      async removeCard(warrenId, cardId, baseRevision) {
+        await send("DELETE", `/api/rabbits/warrens/${id(warrenId)}/cards/${id(cardId)}`, { baseRevision });
+      },
       async addMemory(warrenId, text) {
         return parse(WarrenResponseSchema, await send("POST", `/api/rabbits/warrens/${id(warrenId)}/memory`, { text })).warren;
       },
@@ -265,8 +271,8 @@ export function createRabbitsClient(options: {
       async get(draftId, signal) {
         return parse(HatchDraftResponseSchema, await request(`/api/rabbits/drafts/${id(draftId)}`, signal)).draft;
       },
-      async discard(draftId) {
-        await deleteRequest(`/api/rabbits/drafts/${id(draftId)}`);
+      async discard(draftId, baseRevision) {
+        await send("DELETE", `/api/rabbits/drafts/${id(draftId)}`, { baseRevision });
       },
     },
     memory: {

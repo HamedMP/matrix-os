@@ -12,12 +12,36 @@ afterEach(async () => { await harness?.close(); harness = undefined; });
 function gatewayFetch(h: Harness): typeof fetch {
   return (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), "http://computer.local");
-    return h.request(`${url.pathname}${url.search}`, { signal: init?.signal ?? null, user: OWNER });
+    return h.request(`${url.pathname}${url.search}`, {
+      ...(init?.method ? { method: init.method } : {}), ...(init?.body ? { body: init.body } : {}), ...(init?.headers ? { headers: init.headers } : {}),
+      signal: init?.signal ?? null, user: OWNER,
+    });
   }) as typeof fetch;
 }
 const hangingFetch: typeof fetch = ((_input: RequestInfo | URL, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
   init?.signal?.addEventListener("abort", () => reject(init.signal!.reason));
 })) as typeof fetch;
+
+describe("revision-checked deletes through the client", () => {
+  it("keeps a draft and a card that changed since the caller's revision, and removes them at the current one", async () => {
+    harness = await createRabbitHarness();
+    const client = createRabbitsClient({ fetch: gatewayFetch(harness) });
+    const draft = await client.drafts.create({ clientRequestId: "req_client_discard" });
+    const saved = await client.drafts.update(draft.draftId, { baseRevision: draft.revision, payload: { purpose: "Watch CI" } });
+    await expect(client.drafts.discard(draft.draftId, draft.revision)).rejects.toMatchObject({ code: "conflict" });
+    expect((await client.drafts.get(draft.draftId)).revision).toBe(saved.revision);
+    await client.drafts.discard(draft.draftId, saved.revision);
+    await expect(client.drafts.get(draft.draftId)).rejects.toMatchObject({ code: "not_found" });
+
+    const warren = await client.warrens.create({ clientRequestId: "req_client_warren", name: "Release crew" });
+    const card = await client.warrens.addCard(warren.warrenId, { title: "Draft notes", column: "up_next" });
+    const moved = await client.warrens.moveCard(warren.warrenId, card.cardId, { baseRevision: card.revision, column: "doing" });
+    await expect(client.warrens.removeCard(warren.warrenId, card.cardId, card.revision)).rejects.toMatchObject({ code: "conflict" });
+    expect((await client.warrens.get(warren.warrenId)).cards.map((entry) => entry.cardId)).toEqual([card.cardId]);
+    await client.warrens.removeCard(warren.warrenId, card.cardId, moved.revision);
+    expect((await client.warrens.get(warren.warrenId)).cards).toEqual([]);
+  });
+});
 
 describe("rabbit gallery fan-out across computers", () => {
   it("follows the cursor so a computer's later rabbits appear", async () => {

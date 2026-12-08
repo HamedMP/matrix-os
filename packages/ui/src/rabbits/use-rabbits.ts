@@ -17,6 +17,8 @@ export interface RabbitSlice {
   asOf: string | null;
   /** Data is from an earlier fetch because the latest one failed. */
   stale: boolean;
+  /** Client time the fetch behind `rabbits` started (absent before the first successful fetch). */
+  requestedAt?: number;
   error?: RabbitsClientError["code"];
 }
 
@@ -43,6 +45,7 @@ export async function fetchRabbitSlices(
     while (next < targets.length) {
       const index = next++;
       const computer = targets[index]!;
+      const requestedAt = Date.now();
       let slice: RabbitSlice;
       try {
         let page = await computer.client.list({ limit: 100 }, options.signal);
@@ -52,7 +55,7 @@ export async function fetchRabbitSlices(
           page = await computer.client.list({ limit: 100, cursor: page.nextCursor }, options.signal);
           rabbits.push(...page.rabbits);
         }
-        slice = { computerId: computer.id, label: computer.label, state: "ready", rabbits, asOf: page.asOf, stale: false };
+        slice = { computerId: computer.id, label: computer.label, state: "ready", rabbits, asOf: page.asOf, stale: false, requestedAt };
       } catch (error: unknown) {
         if (options.signal?.aborted) throw error;
         const code = error instanceof RabbitsClientError ? error.code : "unavailable";
