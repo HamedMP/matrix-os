@@ -86,3 +86,50 @@ it("keeps the owner's pick in the draft and stores it as this browser's last cho
   expect(result.current.selected?.instanceId).toBe("codex_fixture");
   expect(JSON.parse(window.localStorage.getItem(STORAGE_KEY)!).key).toBe("codex_fixture:gpt-5.6-sol");
 });
+
+const reads = () => defaultReads.mock.calls.filter(([path]) => path === "/api/chat/defaults").length;
+
+// Fault: Settings saves a new default while Chat is open, and the untouched draft keeps the old record.
+it("moves an untouched draft to a default Settings saves after the composer mounted", async () => {
+  const { result } = draft(null);
+  await waitFor(() => expect(reads()).toBe(1));
+  await waitFor(() => expect(result.current.selected?.instanceId).toBe("codex_fixture"));
+  await owner().setNewChat(0, sonnetDefault);
+  await waitFor(() => expect(result.current.selected?.modelId).toBe("claude-sonnet-5"));
+  expect(result.current.selected?.instanceId).toBe("claude_fixture");
+});
+
+// Fault: a default saved on another device never reaches a new Chat started in this already-open tab.
+it("starts the next new chat from a default saved elsewhere while a chat was open", async () => {
+  const { result, rerender } = renderHook(({ chatId }: { chatId?: string }) => useChatProviderState(chatId ? solDefault : undefined,
+    undefined, { chatId, scopeKey: "owner", projectId: null }), { initialProps: { chatId: "chat_existing" as string | undefined } });
+  await waitFor(() => expect(reads()).toBe(1));
+  await waitFor(() => expect(result.current.selected?.instanceId).toBe("codex_fixture"));
+  // Another device saves; nothing in this tab is told.
+  await h.request("/api/chat/defaults/new-chat", "PUT", { baseRevision: 0, selection: sonnetDefault });
+  rerender({ chatId: undefined });
+  await waitFor(() => expect(result.current.selected?.modelId).toBe("claude-sonnet-5"));
+  expect(reads()).toBe(2);
+});
+
+// Fault: a default saved after the owner picked in this draft replaces the pick.
+it("keeps the owner's draft pick when Settings saves a new default", async () => {
+  const { result } = draft(null);
+  await waitFor(() => expect(result.current.selected?.instanceId).toBe("codex_fixture"));
+  const opus = result.current.choices.find(choice => choice.instanceId === "claude_fixture" && choice.modelId === "claude-opus-5")!;
+  act(() => result.current.select(opus));
+  await owner().setNewChat(0, sonnetDefault);
+  await waitFor(() => expect(reads()).toBe(2));
+  await act(async () => { await Promise.resolve(); });
+  expect(result.current.selected).toMatchObject({ instanceId: "claude_fixture", modelId: "claude-opus-5" });
+});
+
+// Fault: a default saved while a Chat is open rebinds that Chat.
+it("keeps an existing chat's selection when Settings saves a new default", async () => {
+  const { result } = renderHook(() => useChatProviderState(solDefault, undefined, { chatId: "chat_existing", scopeKey: "owner", projectId: "proj_a" }));
+  await waitFor(() => expect(result.current.selected?.instanceId).toBe("codex_fixture"));
+  await owner().setProject("proj_a", 0, opusDefault);
+  await waitFor(() => expect(reads()).toBe(2));
+  await act(async () => { await Promise.resolve(); });
+  expect(result.current.selected).toMatchObject({ instanceId: "codex_fixture", modelId: "gpt-5.6-sol" });
+});

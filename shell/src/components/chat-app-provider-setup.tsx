@@ -117,9 +117,10 @@ export function useChatProviderState(
 ) {
   const [catalog, setCatalog] = useState<CanonicalProviderCatalog | null>(null);
   const [savedChoice, setSavedChoice] = useState(readSavedChoice);
-  const chatDefaults = useWebChatDefaults(context?.scopeKey);
   // Owner defaults apply to a new draft until the owner picks in it; opening another Chat, project or authority resets.
   const draftScope = JSON.stringify([context?.scopeKey ?? "", context?.chatId ?? "", context?.projectId ?? ""]);
+  // A new draft re-reads the owner's defaults, so one saved on another device applies; an open Chat never does.
+  const chatDefaults = useWebChatDefaults(context?.scopeKey, context?.chatId || currentSelection ? null : draftScope);
   const [draftPick, setDraftPick] = useState({ scope: draftScope, picked: false });
   if (draftPick.scope !== draftScope) setDraftPick({ scope: draftScope, picked: false });
   const [boundDraft, setBoundDraft] = useState<{

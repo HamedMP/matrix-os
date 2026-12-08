@@ -58,7 +58,8 @@ export function useCanonicalComposerSelection({
   const providerPreferencesHydrated = useProviderPreferences((state) => state.hydrated);
   const lastComposerInstanceId = useProviderPreferences((state) => state.lastComposerInstanceId);
   const setComposerSelection = useProviderPreferences((state) => state.setComposerSelection);
-  const chatDefaults = useDesktopChatDefaults();
+  // A new draft (no Chat yet), per project, re-reads the owner's defaults; an open Chat never does.
+  const chatDefaults = useDesktopChatDefaults(chatId ? null : `draft:${projectId ?? ""}`);
   const composerSelectionTouched = useRef(false);
   const selectionChatId = useRef<string | null>(null);
   const observedCatalog = useRef(false);
