@@ -12,8 +12,7 @@ import { SimpleProfileView } from "./SimpleProfileView.js";
 import { NeedsYouCard } from "./NeedsYouCard.js";
 import { RabbitStatePill } from "./RabbitStatePill.js";
 import { RabbitWorkSection } from "./RabbitWorkSection.js";
-import { formatRabbitToday } from "./rabbit-format.js";
-import { avatarStatusFor } from "./rabbit-presentation.js";
+import { AtSign, Cloud, Laptop, Mail, Server } from "lucide-react";
 import type { RabbitsClient } from "./rabbits-client.js";
 import { useRabbitProfile } from "./use-rabbit-profile.js";
 import type { RabbitProfileFields } from "./profile-edit.js";
@@ -122,18 +121,22 @@ function LifeEvents({ events }: { events: RabbitLifeEvent[] | null }) {
 
 type ProfileState = ReturnType<typeof useRabbitProfile>;
 
+function HomeIcon({ kind }: { kind: RabbitProfile["home"]["kind"] }) {
+  const Icon = kind === "local" ? Laptop : kind === "ssh" ? Server : Cloud;
+  return <Icon aria-hidden="true" size={18} />;
+}
+
 function ProfileHeader({ profile, state, onRetire }: { profile: RabbitProfile; state: ProfileState; onRetire?: (profile: RabbitProfile) => void }) {
   const paused = profile.status.state === "paused";
   return (
     <header className="matrix-rabbit-profile-head">
-      <RabbitAvatar look={profile.look} size={64} status={avatarStatusFor(profile.status.state)} />
+      <RabbitAvatar look={profile.look} size={64} />
       <div className="matrix-rabbit-profile-identity">
         <h1>{profile.name} {profile.pronouns ? <span className="matrix-rabbit-pronouns">{profile.pronouns}</span> : null}</h1>
         <div className="matrix-rabbit-pills">
-          <span className="matrix-rabbit-pill">Career · {profile.career}</span>
-          <RabbitStatePill status={profile.status} now={new Date()} />
+          <span className="matrix-rabbit-pill" data-tone="career">Career · {profile.career}</span>
+          <RabbitStatePill status={profile.status} now={new Date()} where={profile.home.label} />
           <span className="matrix-rabbit-pill">Autonomy · {AUTONOMY_LABEL[profile.autonomy]}</span>
-          <span className="matrix-rabbit-pill">@{profile.handle}</span>
         </div>
       </div>
       <div className="matrix-rabbit-profile-actions">
@@ -200,10 +203,11 @@ function FullProfile({ profile, state, client, rabbitId }: { profile: RabbitProf
       <div>
         <section className="matrix-rabbit-section" aria-labelledby="rabbit-inventory">
           <h2 id="rabbit-inventory">Inventory</h2>
-          <ul className="matrix-rabbit-inventory">
-            <li>{profile.home.label}</li>
-            <li>@{profile.handle}</li>
-            <li>Today {formatRabbitToday(profile.today)}</li>
+          {/* R.2 tiles: where it runs and the work identities it acts with. Connected tools join when grants are listed here. */}
+          <ul className="matrix-rabbit-inventory-tiles" aria-label="Inventory">
+            <li><HomeIcon kind={profile.home.kind} />{profile.home.label}</li>
+            {profile.workIdentity?.email ? <li><Mail aria-hidden="true" size={18} />{`${profile.workIdentity.email.split("@")[0]}@`}</li> : null}
+            {profile.workIdentity?.slack ? <li><AtSign aria-hidden="true" size={18} />{profile.workIdentity.slack}</li> : null}
           </ul>
         </section>
         <MemoriesSection memories={state.memories} onPin={state.pinMemory} onEdit={state.editMemory} />

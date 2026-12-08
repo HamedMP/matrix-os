@@ -3,13 +3,14 @@ import type { RabbitStatus } from "@matrix-os/contracts/rabbits";
 import { RABBIT_STATE_LABEL, rabbitStatusDetail } from "./rabbit-format.js";
 import { rabbitStatusTone } from "./rabbit-presentation.js";
 
-export function RabbitStatePill({ status, now }: { status: RabbitStatus; now: Date }) {
+/** `where` names the computer a working rabbit runs on (R.2 "Working on This Mac"); other states read alone. */
+export function RabbitStatePill({ status, now, where }: { status: RabbitStatus; now: Date; where?: string }) {
   const tone = rabbitStatusTone(status.state);
   const detail = rabbitStatusDetail(status, now);
   return (
     <span className="matrix-rabbit-pill" data-state={status.state} title={detail ?? undefined}
       style={tone ? ({ "--rabbit-tone": tone } as CSSProperties) : undefined}>
-      {RABBIT_STATE_LABEL[status.state]}
+      {RABBIT_STATE_LABEL[status.state]}{where && status.state === "working" ? ` on ${where}` : ""}
     </span>
   );
 }
