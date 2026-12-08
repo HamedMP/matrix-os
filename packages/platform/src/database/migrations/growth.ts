@@ -136,6 +136,20 @@ export async function migrateGrowth(db: PlatformMigrationExecutor): Promise<void
   await sql`
     CREATE INDEX IF NOT EXISTS growth_owner_milestones_first ON growth_owner_milestones (milestone, first_at)
   `.execute(db);
+  // A retried report (lost response) gets the saved answer back instead of being counted again.
+  await sql`
+    CREATE TABLE IF NOT EXISTS growth_milestone_receipts (
+      clerk_user_id TEXT NOT NULL CHECK (clerk_user_id ~ '^user_[A-Za-z0-9_-]{1,150}$'),
+      milestone TEXT NOT NULL CHECK (milestone ~ '^[a-z0-9_]{1,40}$'),
+      run_ref TEXT NOT NULL CHECK (run_ref ~ '^[A-Za-z0-9_-]{1,64}$'),
+      first_time BOOLEAN NOT NULL,
+      activated BOOLEAN NOT NULL,
+      count INTEGER NOT NULL CHECK (count >= 1),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (clerk_user_id, milestone, run_ref)
+    )
+  `.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS growth_milestone_receipts_created ON growth_milestone_receipts (created_at)`.execute(db);
   // C1 (R-SHR-3): published run snapshots live on the platform, so viewing
   // never wakes the owner's computer. At most 64 KiB each, 50 active per owner.
   await sql`
@@ -373,4 +387,14 @@ export interface GrowthReferralsTable {
   friend_reward_state: ColumnType<string, string | undefined, string>;
   referrer_reward_state: ColumnType<string, string | undefined, string>;
   reject_reason: string | null;
+}
+
+export interface GrowthMilestoneReceiptsTable {
+  clerk_user_id: string;
+  milestone: string;
+  run_ref: string;
+  first_time: boolean;
+  activated: boolean;
+  count: number;
+  created_at: ColumnType<string, string | undefined, never>;
 }

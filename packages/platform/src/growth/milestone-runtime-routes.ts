@@ -64,7 +64,7 @@ export function createMilestoneRuntimeRoutes(deps: MilestoneRouteDeps): Hono {
         const reported = Date.parse(report.data.occurredAt);
         const at = Math.abs(reported - platformNow.getTime()) > MAX_CLOCK_SKEW_MS ? platformNow : new Date(reported);
         const result = await recordMilestone(deps.db, {
-          clerkUserId: machine.clerkUserId, milestone: report.data.milestone, at,
+          clerkUserId: machine.clerkUserId, milestone: report.data.milestone, at, runRef: report.data.runRef,
           ...(report.data.harness ? { harness: report.data.harness } : {}),
           ...(report.data.durationSeconds === undefined ? {} : { durationSeconds: report.data.durationSeconds }),
         });
