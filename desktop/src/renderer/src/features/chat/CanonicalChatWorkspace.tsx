@@ -740,7 +740,7 @@ function CanonicalChatWorkspaceContent({
           model: selection.model,
           ...(selection.options.length > 0 ? { options: selection.options } : {}),
         },
-        interactionMode: selection.interactionMode,
+        interactionMode: submission.interactionMode ?? selection.interactionMode,
         permissionMode: mentionPermission.permissionMode,
       };
       const draftKey = JSON.stringify([verificationDraftScope, chatInput]);
@@ -913,7 +913,7 @@ function CanonicalChatWorkspaceContent({
       const input = {
         parts: directBotId ? botSubmissionParts(updatedParts, botExecution.consentResources) : updatedParts,
         selection: { instanceId: selection.instanceId, model: selection.model, ...(selection.options.length ? { options: selection.options } : {}) },
-        interactionMode: selection.interactionMode, permissionMode: mentionPermission.permissionMode,
+        interactionMode: submission.interactionMode ?? selection.interactionMode, permissionMode: mentionPermission.permissionMode,
         ...(submission.projectSkill ? { executionRoot: { kind: "project" as const, projectId: submission.projectSkill.projectId } } : {}),
       };
       const requestScope = routedComposerChatId ?? `new:${projectId ?? "global"}`;
