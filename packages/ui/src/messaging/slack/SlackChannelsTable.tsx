@@ -3,6 +3,7 @@ import { SLACK_CHANNELS_EMPTY, type SlackChannelRouteRow } from "@matrix-os/cont
 import type { MessagingClient } from "../messaging-client.js";
 import { Button } from "../../Button.js";
 import { Input } from "../../Input.js";
+import { MessagingSelect } from "../MessagingSelect.js";
 
 /**
  * Spec 2795 B3 (R-S10), Figma 42.3 (3141:88153): channels the bot is in, what each runs on, its
@@ -19,23 +20,16 @@ type Load = { state: "loading" } | { state: "error" } | { state: "ready"; rows: 
 
 function RouteCell({ row, canEdit, bound, onChange }: { row: SlackChannelRouteRow; canEdit: boolean; bound: boolean; onChange: (route: "org_agent" | "disabled" | "unbound") => void }) {
   if (!canEdit) return <span>{RUNS_ON[row.route]}</span>;
+  const label = `Runs on for #${row.name ?? row.channelId}`;
   // A project-bound channel can be turned off (and back on) without removing its project binding.
   if (bound) {
-    return (
-      <select aria-label={`Runs on for #${row.name ?? row.channelId}`} value={row.route === "disabled" ? "disabled" : "unbound"}
-        onChange={(event) => onChange(event.target.value as "disabled" | "unbound")}>
-        <option value="unbound">{RUNS_ON.project}</option>
-        <option value="disabled">{RUNS_ON.disabled}</option>
-      </select>
-    );
+    return <MessagingSelect label={label} value={row.route === "disabled" ? "disabled" : "unbound"}
+      options={[{ value: "unbound", label: RUNS_ON.project }, { value: "disabled", label: RUNS_ON.disabled }]}
+      onChange={(value) => onChange(value as "disabled" | "unbound")} />;
   }
-  return (
-    <select aria-label={`Runs on for #${row.name ?? row.channelId}`} value={row.route} onChange={(event) => onChange(event.target.value as "org_agent" | "disabled" | "unbound")}>
-      <option value="org_agent">{RUNS_ON.org_agent}</option>
-      <option value="disabled">{RUNS_ON.disabled}</option>
-      <option value="unbound">{RUNS_ON.unbound}</option>
-    </select>
-  );
+  return <MessagingSelect label={label} value={row.route}
+    options={[{ value: "org_agent", label: RUNS_ON.org_agent }, { value: "disabled", label: RUNS_ON.disabled }, { value: "unbound", label: RUNS_ON.unbound }]}
+    onChange={(value) => onChange(value as "org_agent" | "disabled" | "unbound")} />;
 }
 
 function GrantsCell({ row, canEdit, onAdd, onRemove }: { row: SlackChannelRouteRow; canEdit: boolean; onAdd: (grantId: string) => void; onRemove: (grantId: string) => void }) {
@@ -109,12 +103,16 @@ export function SlackChannelsTable({ client, teamId }: { client: MessagingClient
     if (!conflict) return;
     // Follow pages (bounded) until the conflicted channel's latest revision is found.
     let cursor: string | null = null;
-    for (let page = 0; page < 20; page++) {
-      const latest = await client.slack.channels.list(teamId, cursor);
-      const row = latest.channels.find((candidate) => candidate.channelId === conflict.channelId);
-      if (row) { await changeRoute(row, conflict.route, row.revision); return; }
-      if (!latest.nextCursor) break;
-      cursor = latest.nextCursor;
+    try {
+      for (let page = 0; page < 20; page++) {
+        const latest = await client.slack.channels.list(teamId, cursor);
+        const row = latest.channels.find((candidate) => candidate.channelId === conflict.channelId);
+        if (row) { await changeRoute(row, conflict.route, row.revision); return; }
+        if (!latest.nextCursor) break;
+        cursor = latest.nextCursor;
+      }
+    } catch (error: unknown) {
+      console.warn("[messaging] Slack channels reload unavailable", error instanceof Error ? error.name : "UnknownError");
     }
     setConflict(null);
     setFailed(true);

@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { SLACK_CHANNELS_EMPTY } from "@matrix-os/contracts";
 import { SlackChannelsTable } from "../../../packages/ui/src/messaging/slack/SlackChannelsTable";
 import { createMessagingClient, MessagingRequestError, type MessagingTransport } from "../../../packages/ui/src/messaging/messaging-client";
+import { choose, stubPointerCapture } from "./select-helper";
 
 afterEach(cleanup);
 const rows = [
@@ -23,6 +24,8 @@ function transport(get: () => unknown, put: (path: string, body: unknown) => unk
   return { get: vi.fn(async () => get()), put: vi.fn(async (path: string, body: unknown) => put(path, body)), post: vi.fn(), delete: vi.fn(async () => undefined) };
 }
 
+stubPointerCapture();
+
 describe("SlackChannelsTable (42.3)", () => {
   it("shows routes, grants and who can ask, with Not enabled and — for a disabled channel", async () => {
     render(<SlackChannelsTable client={createMessagingClient(transport(() => page()))} teamId="T123" />);
@@ -30,7 +33,7 @@ describe("SlackChannelsTable (42.3)", () => {
     expect(screen.getByText("# eng-help")).toBeTruthy();
     expect(screen.getByText("Project computer")).toBeTruthy();
     expect(screen.getByText("hubspot read")).toBeTruthy();
-    expect((screen.getByLabelText("Runs on for #general") as HTMLSelectElement).value).toBe("disabled");
+    expect(screen.getByRole("combobox", { name: "Runs on for #general" }).textContent).toContain("Not enabled");
     expect(screen.getAllByText("—").length).toBeGreaterThanOrEqual(2);
   });
 
@@ -38,15 +41,15 @@ describe("SlackChannelsTable (42.3)", () => {
     const t = transport(() => page(), () => { throw new MessagingRequestError(409); });
     render(<SlackChannelsTable client={createMessagingClient(t)} teamId="T123" />);
     await flush();
-    fireEvent.change(screen.getByLabelText("Runs on for #sales"), { target: { value: "disabled" } });
-    expect((screen.getByLabelText("Runs on for #sales") as HTMLSelectElement).value).toBe("disabled");
+    await choose("Runs on for #sales", "Not enabled");
+    expect(screen.getByRole("combobox", { name: "Runs on for #sales" }).textContent).toContain("Not enabled");
     await flush();
     expect(t.put).toHaveBeenCalledWith("/api/slack/workspaces/T123/channels/C200/route", { route: "disabled", baseRevision: 1, whoCanAsk: "members" });
     expect(screen.getByRole("alert").textContent).toContain("Changed elsewhere");
-    expect((screen.getByLabelText("Runs on for #sales") as HTMLSelectElement).value).toBe("disabled");
+    expect(screen.getByRole("combobox", { name: "Runs on for #sales" }).textContent).toContain("Not enabled");
     fireEvent.click(screen.getByRole("button", { name: "Use theirs" }));
     await flush();
-    expect((screen.getByLabelText("Runs on for #sales") as HTMLSelectElement).value).toBe("org_agent");
+    expect(screen.getByRole("combobox", { name: "Runs on for #sales" }).textContent).toContain("Org agent computer");
   });
 
   it("lets members read only, and shows the invite hint when Matrix is in no channel", async () => {
