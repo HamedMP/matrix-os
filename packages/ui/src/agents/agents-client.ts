@@ -5,10 +5,10 @@
  * parsed with the contract schemas, so a drifting gateway fails closed here.
  */
 import {
-  SpawnResponseSchema, AgentApprovalSchema, AgentsErrorCodeSchema, DecideApprovalResponseSchema, InboxActResponseSchema, InboxCountsSchema, InboxListResponseSchema,
+  SpawnResponseSchema, NodesListResponseSchema, NotesResponseSchema, SpaceNoteSchema, AgentApprovalSchema, AgentsErrorCodeSchema, DecideApprovalResponseSchema, InboxActResponseSchema, InboxCountsSchema, InboxListResponseSchema,
   parseAgentsServerFrame,
   type ActivityInboxItem, type AgentsErrorCode, type AgentsServerFrame, type InboxActRequest, type InboxCounts,
-  type InboxFilter, type InboxListResponse, type AgentApproval, type SpawnRequest, type SpawnResponse, type DecideApprovalRequest, type DecideApprovalResponse,
+  type InboxFilter, type InboxListResponse, type AgentApproval, type SpawnRequest, type SpawnResponse, type AgentNode, type SpaceNote, type DecideApprovalRequest, type DecideApprovalResponse,
 } from "@matrix-os/contracts/agents-orchestration";
 
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -44,6 +44,13 @@ export interface AgentsClient {
     markRead(input: { itemIds?: string[]; upToSeq?: number; device: string }): Promise<{ itemIds: string[] }>;
   };
   spawn(request: SpawnRequest): Promise<SpawnResponse>;
+  nodes: {
+    list(): Promise<AgentNode[]>;
+    send(nodeId: string, text: string): Promise<void>;
+    stop(nodeId: string): Promise<void>;
+    notes(nodeId: string): Promise<{ notes: SpaceNote[]; olderEvicted: number }>;
+    appendNote(nodeId: string, text: string): Promise<SpaceNote>;
+  };
   approvals: {
     get(approvalId: string): Promise<AgentApproval>;
     decide(approvalId: string, request: DecideApprovalRequest): Promise<DecideApprovalResponse>;
@@ -105,6 +112,24 @@ export function createAgentsClient(transport: AgentsTransport): AgentsClient {
       markRead(body) {
         return request("/api/agents/inbox/read", { method: "POST", body: JSON.stringify(body) },
           (value) => value as { itemIds: string[] });
+      },
+    },
+    nodes: {
+      list() {
+        return request("/api/agents/nodes", { method: "GET" }, (value) => NodesListResponseSchema.parse(value).nodes);
+      },
+      async send(nodeId, text) {
+        await request(`/api/agents/nodes/${encodeURIComponent(nodeId)}/send`, { method: "POST", body: JSON.stringify({ text }) }, () => undefined);
+      },
+      async stop(nodeId) {
+        await request(`/api/agents/nodes/${encodeURIComponent(nodeId)}/stop`, { method: "POST", body: "{}" }, () => undefined);
+      },
+      notes(nodeId) {
+        return request(`/api/agents/nodes/${encodeURIComponent(nodeId)}/notes`, { method: "GET" }, (value) => NotesResponseSchema.parse(value));
+      },
+      appendNote(nodeId, text) {
+        return request(`/api/agents/nodes/${encodeURIComponent(nodeId)}/notes`, { method: "POST", body: JSON.stringify({ text }) },
+          (value) => SpaceNoteSchema.parse((value as { note?: unknown }).note));
       },
     },
     spawn(body) {

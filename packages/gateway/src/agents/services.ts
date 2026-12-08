@@ -6,7 +6,7 @@ import { createApprovalsService, type ApprovalsService } from "./approvals-servi
 import { createApprovalDecisionPort, type ApprovalDecisionPort } from "./approvals/decision-port.js";
 import { createSpawnService, type SpawnRunner, type SpawnService, type TabRef } from "./spawn-service.js";
 import { createNodesService, type NodesService } from "./nodes-service.js";
-import { terminalAgentEnvelope } from "../terminal-agent/agents.js";
+import { terminalAgentEnvelope } from "../terminal-agent/envelope.js";
 import { createAgentsStreamHub, type AgentsStreamHub } from "./stream-hub.js";
 import { createTerminalStatusInboxSource } from "./sources/terminal-status.js";
 import type { GatewayInboxSource } from "./sources/types.js";

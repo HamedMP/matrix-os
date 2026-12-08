@@ -5,10 +5,10 @@
  * event is lost or applied twice. Connection loss shows "reconnecting" after
  * 800 ms and "offline" after 5 s (coyote time), never on a blip.
  */
-import type { ActivityInboxItem, AgentsServerFrame, InboxActRequest } from "@matrix-os/contracts/agents-orchestration";
+import type { ActivityInboxItem, AgentNode, AgentsServerFrame, InboxActRequest } from "@matrix-os/contracts/agents-orchestration";
 import { AgentsClientError, type AgentsClient } from "./agents-client.js";
 import {
-  applyInboxItem, applyInboxPage, applyReadMarks, emptyComputerInbox, type ComputerInboxState, type InboxConnection,
+  applyNode, applyNodeList, applyInboxItem, applyInboxPage, applyReadMarks, emptyComputerInbox, type ComputerInboxState, type InboxConnection,
 } from "./inbox-model.js";
 
 export const RECONNECTING_AFTER_MS = 800;
@@ -85,6 +85,9 @@ export function createAgentsInboxStore(options: {
       if (event.type === "inbox.item.upserted" || event.type === "inbox.item.resolved") {
         const item = (event.payload as { item: ActivityInboxItem }).item;
         update(computer.computerId, (state) => (frame.seq <= state.cursor ? state : applyInboxItem(state, item, frame.seq, now())));
+      } else if (event.type.startsWith("node.")) {
+        const node = (event.payload as { node: AgentNode }).node;
+        update(computer.computerId, (state) => (frame.seq <= state.cursor ? state : applyNode(state, node, frame.seq)));
       } else if (event.type === "inbox.read") {
         const payload = event.payload as { itemIds: string[]; readAt: string; device: string };
         update(computer.computerId, (state) => (frame.seq <= state.cursor ? state : applyReadMarks(state, payload.itemIds, payload.readAt, payload.device, frame.seq)));
@@ -98,9 +101,19 @@ export function createAgentsInboxStore(options: {
       const mine = ++generation;
       update(computer.computerId, (state) => ({ ...state, status: state.status === "ready" ? "ready" : "loading" }));
       try {
-        const page = await computer.client.inbox.list({ limit: FIRST_PAGE });
+        const [page, nodes] = await Promise.all([
+          computer.client.inbox.list({ limit: FIRST_PAGE }),
+          // Nodes are optional: an older gateway without them still shows the inbox.
+          computer.client.nodes.list().catch((error: unknown) => {
+            console.warn("[agents] nodes unavailable:", errorCode(error));
+            return null;
+          }),
+        ]);
         if (stopped || mine !== generation) return false;
-        update(computer.computerId, (state) => applyInboxPage(state, page.items, page.counts, now(), true));
+        update(computer.computerId, (state) => {
+          const next = applyInboxPage(state, page.items, page.counts, now(), true);
+          return nodes ? applyNodeList(next, nodes) : next;
+        });
         const buffered = buffering;
         buffering = null;
         for (const frame of buffered ?? []) applyFrame(frame);
