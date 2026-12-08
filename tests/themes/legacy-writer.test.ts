@@ -27,6 +27,28 @@ describe("the legacy theme writer and themes.apply", () => {
     await expect(store.apply({ baseRevision: 2, mode: "dark" })).resolves.toMatchObject({ revision: 3 });
   });
 
+  it("keeps the newer theme and accent when an old tab sends its entire appearance", async () => {
+    home = await mkdtemp(join(tmpdir(), "legacy-theme-"));
+    const store = createThemeStore(home);
+    await store.apply({ baseRevision: 0, themeId: "matrix", mode: "light", accent: "#2563eb" });
+    const stale = JSON.parse(await readFile(join(home, "system", "theme.json"), "utf8"));
+    await store.apply({ baseRevision: 1, themeId: "forest", mode: "dark", accent: "#7c3aed" });
+    await writeLegacyTheme(home, { ...stale, appearance: { ...stale.appearance, fontId: "inter" } });
+    expect(await store.active()).toMatchObject({ themeId: "forest", mode: "dark", accent: "#7c3aed" });
+    expect(JSON.parse(await readFile(join(home, "system", "theme.json"), "utf8")).appearance.fontId).toBe("inter");
+  });
+
+  it("rejects a stale change to the same appearance field", async () => {
+    home = await mkdtemp(join(tmpdir(), "legacy-theme-"));
+    const store = createThemeStore(home);
+    await store.apply({ baseRevision: 0, mode: "light" });
+    await store.apply({ baseRevision: 1, mode: "dark" });
+    await expect(writeLegacyTheme(home, {
+      baseRevision: 1, appearance: { mode: "system" },
+    })).rejects.toMatchObject({ name: "ThemeConflictError", latestRevision: 2 });
+    expect(await store.active()).toMatchObject({ mode: "dark", revision: 2 });
+  });
+
   it("orders legacy writes with store writes on the same file", async () => {
     home = await mkdtemp(join(tmpdir(), "legacy-theme-"));
     await mkdir(join(home, "system"), { recursive: true });
