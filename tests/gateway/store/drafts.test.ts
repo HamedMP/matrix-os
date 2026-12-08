@@ -35,7 +35,7 @@ beforeEach(async () => {
 afterEach(async () => { await rm(root, { recursive: true, force: true }); });
 
 const submitted: { auth: string | null; body: StoreSubmission }[] = [];
-function build(flags = "all", withPlatform = false, options: { loseReplies?: number } = {}) {
+function build(flags = "all", withPlatform = false, options: { loseReplies?: number; rejectFirst?: number } = {}) {
   let lose = options.loseReplies ?? 0;
   const accepted = new Map<string, { listingId: string; versionId: string; version: string; reviewRequired: boolean }>();
   const app = new Hono();
@@ -50,6 +50,7 @@ function build(flags = "all", withPlatform = false, options: { loseReplies?: num
         const reply = (body.requestId && accepted.get(body.requestId)) || { listingId: "abc:garden", versionId: crypto.randomUUID(), version: "1.0.0", reviewRequired: true };
         if (body.requestId) accepted.set(body.requestId, reply);
         if (lose > 0) { lose -= 1; throw new TypeError("fetch failed"); }
+        if ((options.rejectFirst ?? 0) > 0) { options.rejectFirst! -= 1; if (body.requestId) accepted.delete(body.requestId); return Response.json({ error: "conflict" }, { status: 409 }); }
         return Response.json(reply, { status: 201 });
       }
       return Response.json({ items: [], nextCursor: null, asOf: new Date().toISOString(), stale: false });
@@ -274,5 +275,33 @@ describe.skipIf(process.platform !== "linux")("gateway store publish drafts and 
     expect((await send(app, "POST", `/api/store/drafts/${draft.id}/submit`, { type: "submit" })).status).toBe(200);
     expect(submitted[1]!.body.artifact.sha256).toBe(submitted[0]!.body.artifact.sha256);
     expect(submitted[1]!.body.visibility).toBe(submitted[0]!.body.visibility);
+  });
+
+  it("a submit the platform rejected releases the draft for edits (Greptile #4174)", async () => {
+    submitted.length = 0;
+    const app = build("all", true, { rejectFirst: 1 });
+    const created = StorePublishDraftSchema.parse(await (await send(app, "POST", "/api/store/drafts", { type: "create", appSlug: "garden" })).json());
+    await send(app, "POST", `/api/store/drafts/${created.id}/scrub`, { type: "start" });
+    let draft = await waitScrub(app, created.id);
+    const patch = async (body: Record<string, unknown>) => { draft = StorePublishDraftSchema.parse(await (await send(app, "PATCH", `/api/store/drafts/${draft.id}`, { baseRevision: draft.revision, ...body })).json()); };
+    for (const f of draft.findings.filter(x => x.state === "unseen")) await patch({ type: "decide", findingId: f.id, decision: "removed" });
+    await patch({ type: "leave_out", file: "dist/assets/index.js" });
+    for (const group of new Set(draft.findings.map(f => f.kind))) await patch({ type: "seen", group });
+    expect((await send(app, "POST", `/api/store/drafts/${draft.id}/submit`, { type: "submit" })).status).toBe(409);
+    draft = StorePublishDraftSchema.parse(await (await app.request(`/api/store/drafts/${draft.id}`)).json());
+    expect((await send(app, "PATCH", `/api/store/drafts/${draft.id}`, { baseRevision: draft.revision, type: "visibility", visibility: "link", autoUpdate: true })).status).toBe(200);
+  });
+
+  it("a failed refresh keeps the checked copy the draft describes (Greptile #4174)", async () => {
+    const app = build();
+    const created = StorePublishDraftSchema.parse(await (await send(app, "POST", "/api/store/drafts", { type: "create", appSlug: "garden" })).json());
+    await send(app, "POST", `/api/store/drafts/${created.id}/scrub`, { type: "start" });
+    await waitScrub(app, created.id);
+    const clean = join(homePath, "data/store-staging/drafts", created.id, "clean");
+    const before = await hashTree(clean);
+    await symlink("/etc/hostname", join(appDir("garden"), "linked.txt"));
+    expect((await send(app, "POST", `/api/store/drafts/${created.id}/refresh`, { type: "refresh" })).ok).toBe(false);
+    expect(await hashTree(clean)).toBe(before);
+    expect(await readdir(join(homePath, "data/store-staging/drafts", created.id))).not.toContain("clean.next");
   });
 });

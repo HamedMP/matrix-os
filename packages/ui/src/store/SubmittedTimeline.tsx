@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { StorePublishDraft, StorePublisherListing } from "@matrix-os/contracts/store";
 import type { StoreClient } from "./store-port.js";
 import { shouldPollTimeline, timelineSteps } from "./submitted-timeline-model.js";
+import { Button } from "../Button.js";
 
 const POLL_MS = 5_000;
 
@@ -43,7 +44,7 @@ export function SubmittedTimeline({ client, draft, busy, onNewVersion }: { clien
       </ol>
       {/* A new version is offered once this one is settled (live or rejected); live users keep it until the next passes. */}
       {onNewVersion && (live || steps[3]?.state === "failed") ? (
-        <div className="mxs-dialog__actions"><button type="button" className="mxs-btn mxs-btn--soft" disabled={busy} onClick={onNewVersion}>Publish a new version</button></div>
+        <div className="mxs-dialog__actions"><Button variant="secondary" size="sm" disabled={busy} onClick={onNewVersion}>Publish a new version</Button></div>
       ) : null}
     </section>
   );

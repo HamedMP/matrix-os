@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { STORE_FINDING_KINDS, type StoreFindingKind, type StorePublishDraft, type StoreScrubFinding } from "@matrix-os/contracts/store";
+import { Button } from "../Button.js";
 
 const ROW_LABEL: Record<keyof StorePublishDraft["scrub"]["rows"], string> = {
   clean_copy: "Made a clean copy", personal: "Personal data", secret: "Secrets and tokens", sample: "Sample records",
@@ -60,9 +61,9 @@ export function PrivacyReview({ draft, busy, onDecide, onSeen, onLeaveOut, onChe
           {blocked.map(f => (
             <p key={f.id} className="mxs-blocked-row">
               <code>{f.file}:{f.line}</code> <span className="mxs-muted">{f.maskedBefore}</span>
-              <button type="button" className="mxs-btn mxs-btn--soft" disabled={busy} onClick={() => onLeaveOut(f.file)}>Leave the file out</button>
+              <Button variant="secondary" size="sm" disabled={busy} onClick={() => onLeaveOut(f.file)}>Leave the file out</Button>
               <span className="mxs-muted">or move the key to matrix.secret(), rebuild, then</span>
-              <button type="button" className="mxs-btn mxs-btn--ghost" disabled={busy} onClick={onCheckAgain}>Check again</button>
+              <Button variant="ghost" size="sm" disabled={busy} onClick={onCheckAgain}>Check again</Button>
             </p>
           ))}
         </div>
@@ -74,7 +75,7 @@ export function PrivacyReview({ draft, busy, onDecide, onSeen, onLeaveOut, onChe
           <header className="mxs-finding-group__head">
             <h4>{KIND_LABEL[group.kind]} · {group.items.length}</h4>
             {seen.has(group.kind) ? <span className="mxs-muted">Reviewed</span>
-              : <button type="button" className="mxs-btn mxs-btn--ghost" disabled={busy} onClick={() => onSeen(group.kind)}>Mark reviewed</button>}
+              : <Button variant="ghost" size="sm" disabled={busy} onClick={() => onSeen(group.kind)}>Mark reviewed</Button>}
           </header>
           <ul className="mxs-findings">
             {group.items.slice(0, shown[group.kind] ?? 200).map(finding => {
@@ -86,27 +87,27 @@ export function PrivacyReview({ draft, busy, onDecide, onSeen, onLeaveOut, onChe
                   <span className="mxs-muted" title={finding.why}>{finding.state === "unseen" ? "Needs your choice" : finding.state === "blocked" ? "Blocks publish" : finding.state === "kept" ? "Kept" : "Removed"}</span>
                   {finding.state === "unseen" ? (
                     <span className="mxs-finding__actions">
-                      <button type="button" className="mxs-btn mxs-btn--soft" disabled={busy} onClick={() => onDecide(finding, "removed")}>Remove</button>
-                      <button type="button" className="mxs-btn mxs-btn--ghost" disabled={busy} onClick={() => onDecide(finding, "kept")}>Keep</button>
+                      <Button variant="secondary" size="sm" disabled={busy} onClick={() => onDecide(finding, "removed")}>Remove</Button>
+                      <Button variant="ghost" size="sm" disabled={busy} onClick={() => onDecide(finding, "kept")}>Keep</Button>
                     </span>
                   ) : action ? (
-                    <button type="button" className="mxs-btn mxs-btn--ghost" disabled={busy} onClick={() => onDecide(finding, action === "restore" ? "kept" : "removed")}>{action === "restore" ? "Restore" : "Remove"}</button>
+                    <Button variant="ghost" size="sm" disabled={busy} onClick={() => onDecide(finding, action === "restore" ? "kept" : "removed")}>{action === "restore" ? "Restore" : "Remove"}</Button>
                   ) : <span />}
                 </li>
               );
             })}
           </ul>
           {group.items.length > (shown[group.kind] ?? 200) ? (
-            <button type="button" className="mxs-btn mxs-btn--ghost" onClick={() => setShown(prev => ({ ...prev, [group.kind]: (prev[group.kind] ?? 200) + 200 }))}>
+            <Button variant="ghost" size="sm" onClick={() => setShown(prev => ({ ...prev, [group.kind]: (prev[group.kind] ?? 200) + 200 }))}>
               Show {Math.min(200, group.items.length - (shown[group.kind] ?? 200))} more of {group.items.length}
-            </button>
+            </Button>
           ) : null}
         </section>
       ))}
       {draft.findingsHidden ? <p className="mxs-muted">{draft.findingsHidden} more findings were already decided and aren't listed.</p> : null}
       <div className="mxs-dialog__actions">
         {/* R-SC-8: enabled only after every group was seen and nothing is unresolved or blocked. */}
-        <button type="button" className="mxs-btn mxs-btn--primary" disabled={!draft.canSubmit.ok || busy} onClick={onContinue}>Looks good · continue</button>
+        <Button variant="primary" size="sm" disabled={!draft.canSubmit.ok || busy} onClick={onContinue}>Looks good · continue</Button>
       </div>
     </section>
   );

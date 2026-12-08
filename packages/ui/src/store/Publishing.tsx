@@ -6,6 +6,7 @@ import { YourListings } from "./YourListings.js";
 import { PublishDetails, PublishIntegrations } from "./PublishDetails.js";
 import { StoreRequestError, type StoreClient } from "./store-port.js";
 import { useStoreLoad } from "./use-store-data.js";
+import { Button } from "../Button.js";
 
 type Step = "details" | "integrations" | "privacy" | "review" | "visibility" | "ready" | "submitted";
 const STEPS: { id: Step; label: string }[] = [
@@ -25,7 +26,7 @@ function PickApp({ client, onPick, busy }: { client: StoreClient; onPick(slug: s
       <div>
         <h3 id="mxs-pick" className="mxs-section-title">Pick the app <span className="mxs-badge">Free to publish</span></h3>
         {apps.status === "loading" ? <div className="mxs-pending" aria-busy="true" />
-          : apps.status === "error" ? <div className="mxs-error" role="alert"><p>{storeErrorCopy(apps.code)}</p><button type="button" className="mxs-btn mxs-btn--soft" onClick={retry}>Try again</button></div>
+          : apps.status === "error" ? <div className="mxs-error" role="alert"><p>{storeErrorCopy(apps.code)}</p><Button variant="secondary" size="sm" onClick={retry}>Try again</Button></div>
           : apps.value.length === 0 ? <p className="mxs-muted">No apps you built yet. Ask Matrix to build one, then publish it here.</p>
           : (
             <ul className="mxs-rows">
@@ -36,7 +37,7 @@ function PickApp({ client, onPick, busy }: { client: StoreClient; onPick(slug: s
                     <span className="mxs-meta">{app.tables} table{app.tables === 1 ? "" : "s"}{app.updatedAt ? ` · updated ${new Date(app.updatedAt).toLocaleDateString()}` : ""}{app.draftId ? " · Draft" : ""}</span>
                     {app.blockedReason === "needs_server" ? <span className="mxs-inline-error">This app needs a server and can't be published yet.</span> : null}
                   </span>
-                  <button type="button" className="mxs-btn mxs-btn--soft" disabled={busy || app.blockedReason !== null} onClick={() => onPick(app.slug)}>{app.draftId ? "Continue" : "Publish"}</button>
+                  <Button variant="secondary" size="sm" disabled={busy || app.blockedReason !== null} onClick={() => onPick(app.slug)}>{app.draftId ? "Continue" : "Publish"}</Button>
                 </li>
               ))}
             </ul>
@@ -73,7 +74,7 @@ function Visibility({ draft, busy, onSave }: { draft: StorePublishDraft; busy: b
       </div>
       <label className="mxs-inline-check"><input type="checkbox" checked={autoUpdate} onChange={e => setAutoUpdate(e.target.checked)} /> Send updates automatically</label>
       <p className="mxs-muted">Every listing gets automated checks. Public apps also get a human review on first publish.</p>
-      <div className="mxs-dialog__actions"><button type="button" className="mxs-btn mxs-btn--primary" disabled={busy} onClick={() => onSave(visibility, autoUpdate)}>Continue</button></div>
+      <div className="mxs-dialog__actions"><Button variant="primary" size="sm" disabled={busy} onClick={() => onSave(visibility, autoUpdate)}>Continue</Button></div>
     </section>
   );
 }
@@ -163,11 +164,11 @@ function PublishHeader({ name, index, busy, submitted, onBack, onDiscard, onStep
           {confirmDiscard ? (
             <>
               <span className="mxs-muted">{submitted ? "Close this draft? The listing stays in Your listings." : "Discard this draft? The app itself is not changed."}</span>
-              <button type="button" className="mxs-btn mxs-btn--soft" disabled={busy} onClick={onDiscard}>{submitted ? "Close draft" : "Discard"}</button>
-              <button type="button" className="mxs-btn mxs-btn--ghost" onClick={() => setConfirmDiscard(false)}>Cancel</button>
+              <Button variant="secondary" size="sm" disabled={busy} onClick={onDiscard}>{submitted ? "Close draft" : "Discard"}</Button>
+              <Button variant="ghost" size="sm" onClick={() => setConfirmDiscard(false)}>Cancel</Button>
             </>
-          ) : <button type="button" className="mxs-btn mxs-btn--ghost" disabled={busy} onClick={() => setConfirmDiscard(true)}>{submitted ? "Close draft" : "Discard draft"}</button>}
-          <button type="button" className="mxs-btn mxs-btn--ghost" disabled={busy} onClick={onBack}>All apps</button>
+          ) : <Button variant="ghost" size="sm" disabled={busy} onClick={() => setConfirmDiscard(true)}>{submitted ? "Close draft" : "Discard draft"}</Button>}
+          <Button variant="ghost" size="sm" disabled={busy} onClick={onBack}>All apps</Button>
         </span>
       </header>
       <ol className="mxs-stepper" aria-label="Publish steps">
@@ -199,7 +200,7 @@ function PublishStep({ current, draft, busy, client, run, patch, setStep }: {
       return (
         <>
           <PrivacyProgress draft={draft} />
-          {draft.scrub.status !== "running" ? <div className="mxs-dialog__actions"><button type="button" className="mxs-btn mxs-btn--primary" disabled={busy} onClick={() => run(() => client.draftAction(draft.id, "scrub"))}>{draft.scrub.status === "paused" || draft.scrub.status === "failed" ? "Resume the check" : "Run the privacy check"}</button></div> : null}
+          {draft.scrub.status !== "running" ? <div className="mxs-dialog__actions"><Button variant="primary" size="sm" disabled={busy} onClick={() => run(() => client.draftAction(draft.id, "scrub"))}>{draft.scrub.status === "paused" || draft.scrub.status === "failed" ? "Resume the check" : "Run the privacy check"}</Button></div> : null}
         </>
       );
     case "review":
@@ -236,7 +237,7 @@ function ReadyToSubmit({ draft, busy, onSubmit }: { draft: StorePublishDraft; bu
         <li>Privacy check: {removed} removed · {kept} kept · {draft.scrub.filesChecked} files checked</li>
       </ul>
       <p className="mxs-muted">Matrix uploads the checked copy only. Every listing gets automated checks{draft.visibility === "public" ? ", and a public app gets a human review on first publish" : ""}.</p>
-      <div className="mxs-dialog__actions"><button type="button" className="mxs-btn mxs-btn--primary" disabled={busy || !draft.canSubmit.ok} onClick={onSubmit}>Submit for review</button></div>
+      <div className="mxs-dialog__actions"><Button variant="primary" size="sm" disabled={busy || !draft.canSubmit.ok} onClick={onSubmit}>Submit for review</Button></div>
     </section>
   );
 }

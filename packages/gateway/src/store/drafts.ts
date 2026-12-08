@@ -49,6 +49,9 @@ function idleScrub(filesTotal: number): StoreScrubStatus {
  * resumes per file after a restart (a file's scan is committed with the draft).
  */
 /** The review shows at most 1000 findings, ones that still need a choice (or block) first. */
+/** Platform answers that prove a submission was not accepted. */
+const DEFINITE_REJECTIONS: ReadonlySet<string> = new Set(["conflict", "forbidden", "invalid_request", "not_found", "too_large", "busy"]);
+
 export function shownFindings<T extends { state: string; file: string }>(findings: readonly T[], excluded: readonly string[]): T[] {
   if (findings.length <= 1000) return [...findings];
   const left = new Set(excluded);
@@ -113,6 +116,23 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
   function assertEditable(draft: StoredDraft): void {
     assertIdle(draft);
     if (draft.pendingRequestId) throw new StoreError("busy");
+  }
+
+  /**
+   * Re-copies the app into a fresh folder and swaps it in only once the copy succeeded, so a failed
+   * refresh (a new symlink, an oversized file) keeps the checked copy the draft still describes.
+   */
+  async function replaceCleanCopy(id: string, appSlug: string): Promise<CleanFile[]> {
+    const dir = join(root, id);
+    const next = join(dir, "clean.next");
+    let files: CleanFile[];
+    try { files = await makeCleanCopy(join(options.homePath, "apps", appSlug), next); }
+    catch (error) { await rm(next, { recursive: true, force: true }); throw error; }
+    await rm(join(dir, "clean.old"), { recursive: true, force: true });
+    await rename(join(dir, "clean"), join(dir, "clean.old"));
+    await rename(next, join(dir, "clean"));
+    await rm(join(dir, "clean.old"), { recursive: true, force: true });
+    return files;
   }
 
   /** Reads the clean copy's text files and finds the integrations the code calls. */
@@ -316,7 +336,7 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
         const draft = await get(id);
         assertEditable(draft);
         if (activeScrub === id) throw new StoreError("busy");
-        const files = await makeCleanCopy(join(options.homePath, "apps", draft.appSlug), join(root, id, "clean"));
+        const files = await replaceCleanCopy(id, draft.appSlug);
         const state = applyFileHashes(draft.state, Object.fromEntries(files.map(f => [f.path, f.sha256])));
         const analysis = await analyze(id, files);
         const next = { ...draft, files, state, analysis: analysisSummary(analysis), listing: { ...draft.listing, integrations: mergeIntegrations(draft.listing.integrations, analysis) }, revision: draft.revision + 1, scrub: { ...idleScrub(files.length), status: "idle" as const }, step: "privacy" as const, updatedAt: new Date(now()).toISOString() };
@@ -376,7 +396,10 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
       let accepted: { listingId: string; versionId: string; version: string };
       try { accepted = await send(prepared.submission); }
       catch (error) {
-        await withLock(id, async () => { const draft = await get(id); await persist({ ...draft, submitting: false }); });
+        // The platform answered "not accepted": the attempt is over and the draft is editable again.
+        // Anything else (timeout, lost reply, 5xx) may have been accepted, so the retry stays frozen.
+        const rejected = error instanceof StoreError && DEFINITE_REJECTIONS.has(error.code);
+        await withLock(id, async () => { const draft = await get(id); await persist({ ...draft, submitting: false, ...(rejected ? { pendingRequestId: undefined } : {}) }); });
         throw error;
       }
       return withLock(id, async () => {
@@ -395,7 +418,7 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
         const draft = await get(id);
         if (!draft.submission) throw new StoreError("conflict");
         if (activeScrub === id) throw new StoreError("busy");
-        const files = await makeCleanCopy(join(options.homePath, "apps", draft.appSlug), join(root, id, "clean"));
+        const files = await replaceCleanCopy(id, draft.appSlug);
         const state = applyFileHashes(draft.state, Object.fromEntries(files.map(f => [f.path, f.sha256])));
         assertEditable(draft);
         // New code may call new integrations: they are declared here, so the platform accepts the upload.
