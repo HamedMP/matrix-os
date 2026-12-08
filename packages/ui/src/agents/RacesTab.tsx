@@ -2,6 +2,7 @@ import { useEffect, useState, type CSSProperties } from "react";
 import type { Race, RaceEntry } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentsClient } from "./agents-client.js";
 import { RaceView } from "./RaceView.js";
+import { MergeHunksPanel } from "./MergeHunksPanel.js";
 import { PickWinnerDialog } from "./PickWinnerDialog.js";
 
 const muted: CSSProperties = { color: "var(--text-tertiary, var(--muted-foreground))" };
@@ -23,6 +24,7 @@ export function RacesTab({ client, version, onOpenEntry, onNewRace }: {
   const [tick, setTick] = useState(0);
   const anyRunning = races?.some((race) => race.state === "running") ?? false;
   const [picking, setPicking] = useState<Race | null>(null);
+  const [merging, setMerging] = useState<Race | null>(null);
   const [notice, setNotice] = useState<{ text: string; undo?: () => void } | null>(null);
   const [rerun, setRerun] = useState<string | null>(null);
 
@@ -103,7 +105,8 @@ export function RacesTab({ client, version, onOpenEntry, onNewRace }: {
     {notice ? <p role="status" className="text-xs" style={muted}>{notice.text}{notice.undo ? <> · <button type="button" className="underline" onClick={notice.undo}>Undo</button></> : null}
       {rerun ? <> · <button type="button" className="underline" onClick={() => { void runBenchmark(rerun); }}>Rerun now</button></> : null}</p> : null}
     {races.map((race) => <RaceView key={race.id} race={race} onOpenEntry={onOpenEntry}
-      onCancel={() => { void cancel(race); }} onPick={() => setPicking(race)} onBenchmark={() => { void benchmark(race); }} />)}
+      onCancel={() => { void cancel(race); }} onPick={() => setPicking(race)} onBenchmark={() => { void benchmark(race); }} onMerge={() => setMerging(race)} />)}
+    {merging && client ? <MergeHunksPanel client={client} race={merging} onClose={() => setMerging(null)} onMerged={() => setTick((value) => value + 1)} /> : null}
     {picking ? <PickWinnerDialog open onClose={() => setPicking(null)} client={client} race={picking} onPicked={(picked) => {
       setTick((value) => value + 1);
       const timer = setTimeout(() => setNotice(null), 5_000);

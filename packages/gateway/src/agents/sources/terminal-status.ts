@@ -96,7 +96,17 @@ export function createTerminalStatusInboxSource(options: {
     if (frame.type === "snapshot") {
       for (const tab of frame.tabs) remember(tab);
       enqueue(async () => {
-        for (const tab of frame.tabs) await apply(tab);
+        for (const tab of frame.tabs) {
+          // After a restart a finished tab reports no status: its done/failed item is an
+          // unreviewed result, kept until the person handles it.
+          if (tab.state === "finished" && !tab.agentStatus) continue;
+          await apply(tab);
+        }
+        // Items whose tab is gone from the snapshot point nowhere: clear them.
+        const present = new Set(frame.tabs.map((tab) => refKey(tab.ref)));
+        for (const sourceRef of await inbox.openSourceRefs(ownerId, SOURCE)) {
+          if (!present.has(sourceRef)) await inbox.resolveBySource(ownerId, SOURCE, sourceRef);
+        }
       });
       return;
     }

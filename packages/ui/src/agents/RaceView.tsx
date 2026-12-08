@@ -23,12 +23,14 @@ function bestCells(entries: readonly RaceEntry[]): Map<string, Set<string>> {
  * 5.3b Race: up to four panes side by side (fewer reflow), each with its racer's
  * state and comparison bar. Opening a pane jumps to the racer's terminal.
  */
-export function RaceView({ race, onOpenEntry, onCancel, onPick, onBenchmark }: {
+export function RaceView({ race, onOpenEntry, onCancel, onPick, onBenchmark, onMerge }: {
   race: Race;
   onOpenEntry(entry: RaceEntry): void;
   onCancel?(): void;
   onPick?(): void;
   onBenchmark?(): void;
+  /** RAC-7: open "Merge the best parts". */
+  onMerge?(): void;
 }) {
   const best = useMemo(() => bestCells(race.entries), [race.entries]);
   return <section aria-label="Race" className="flex flex-col gap-3" data-testid="race-view">
@@ -37,6 +39,9 @@ export function RaceView({ race, onOpenEntry, onCancel, onPick, onBenchmark }: {
       <span style={muted}>{race.projectId} · from {race.baseRef}{race.baseCommit ? ` (${race.baseCommit.slice(0, 7)})` : ""} · {race.state}</span>
       {race.state !== "picked" && race.state !== "cancelled" && onPick ? <button type="button" className="rounded-md border px-2 py-0.5" style={border} onClick={onPick}
         disabled={!race.entries.some((entry) => entry.state === "done" || entry.state === "running")}>Pick winner</button> : null}
+      {race.mergedBranch ? <span style={{ color: "#15803D" }}>Merged · {race.mergedBranch}</span>
+        : onMerge && race.entries.filter((entry) => entry.state === "done" || entry.state === "running").length >= 2
+          ? <button type="button" className="rounded-md border px-2 py-0.5" style={border} onClick={onMerge}>Merge the best parts</button> : null}
       {onBenchmark ? <button type="button" className="rounded-md border px-2 py-0.5" style={border} onClick={onBenchmark}>Save as benchmark</button> : null}
       {race.state === "running" && onCancel ? <button type="button" className="rounded-md border px-2 py-0.5" style={border} onClick={onCancel}>Cancel race</button> : null}
     </header>

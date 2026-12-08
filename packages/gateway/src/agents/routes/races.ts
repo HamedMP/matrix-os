@@ -1,7 +1,7 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
-import { ClientRequestIdSchema, CreateRaceRequestSchema, PickRaceRequestSchema, UnpickRaceRequestSchema } from "@matrix-os/contracts/agents-orchestration";
+import { ClientRequestIdSchema, CreateRaceRequestSchema, MergeRaceRequestSchema, PickRaceRequestSchema, UnpickRaceRequestSchema } from "@matrix-os/contracts/agents-orchestration";
 import { AgentsError, agentsErrorResponse } from "../errors.js";
 import type { AgentsRouteContext } from "./context.js";
 
@@ -83,6 +83,25 @@ export function createAgentsRaceRoutes(context: AgentsRouteContext): Hono {
       return c.json({ race: await services.races.unpick(services.ownerId, id, input.data.baseRevision) });
     } catch (error: unknown) {
       return agentsErrorResponse(c, error, "race unpick");
+    }
+  });
+  app.get("/races/:raceId/diff", async (c) => {
+    try {
+      const services = await context.authorize(c);
+      return c.json({ diff: await services.races.diff(services.ownerId, raceId(c)) });
+    } catch (error: unknown) {
+      return agentsErrorResponse(c, error, "race diff");
+    }
+  });
+  app.post("/races/:raceId/merge", limit, async (c) => {
+    try {
+      const services = await context.authorize(c);
+      const id = raceId(c);
+      const input = MergeRaceRequestSchema.safeParse(await body(c));
+      if (!input.success) throw new AgentsError("invalid_request");
+      return c.json({ result: await services.races.merge(services.ownerId, id, input.data) });
+    } catch (error: unknown) {
+      return agentsErrorResponse(c, error, "race merge");
     }
   });
   app.post("/races/:raceId/benchmark", limit, async (c) => {

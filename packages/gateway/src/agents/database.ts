@@ -247,6 +247,8 @@ export interface AgentRacesTable {
   test_command: string | null;
   state: string;
   winner_entry_id: string | null;
+  merged_branch: ColumnType<string | null, string | null | undefined, string | null>;
+  merged_commit: ColumnType<string | null, string | null | undefined, string | null>;
   revision: number;
   created_at: Timestamp;
   finished_at: Timestamp | null;
@@ -558,6 +560,12 @@ async function createReviewBatches(trx: Transaction<AgentsDatabase>): Promise<vo
   )`.execute(trx);
 }
 
+/** RAC-7 merged branch (B4). */
+async function addRaceMerges(trx: Transaction<AgentsDatabase>): Promise<void> {
+  await sql`ALTER TABLE agent_races ADD COLUMN merged_branch text CHECK (char_length(merged_branch) <= 200)`.execute(trx);
+  await sql`ALTER TABLE agent_races ADD COLUMN merged_commit char(40)`.execute(trx);
+}
+
 /** ORC-2 handoffs (C2). */
 async function createHandoffs(trx: Transaction<AgentsDatabase>): Promise<void> {
   await sql`CREATE TABLE agent_handoffs (
@@ -663,6 +671,7 @@ export const AGENTS_MIGRATIONS: readonly AgentsMigration[] = [
   { version: 8, name: "decisions", up: createDecisions },
   { version: 9, name: "review_batches", up: createReviewBatches },
   { version: 10, name: "handoffs", up: createHandoffs },
+  { version: 11, name: "race_merges", up: addRaceMerges },
 ];
 
 const SCHEMA_LOCK = "matrix-agents-schema";
