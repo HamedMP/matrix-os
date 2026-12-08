@@ -7,6 +7,8 @@ export const MEMORY_COPY = {
   emptySearch: "No memories match your search",
   loadFailed: "Memory couldn't be loaded. Try again.",
   saveFailed: "Couldn't save that change. Try again.",
+  duplicate: "Matrix already remembers this.",
+  showMore: "Show more",
   forgetFailed: "Couldn't forget that memory. Try again.",
   conflict: "Changed elsewhere",
   editNote: "Edits apply everywhere this memory is used.",

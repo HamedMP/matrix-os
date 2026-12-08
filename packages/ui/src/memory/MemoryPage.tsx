@@ -71,16 +71,24 @@ function MemoryList({ view, onForget }: { view: MemoryView; onForget(item: Memor
     );
   }
   return (
-    <ul aria-label="Memories">
-      {items.map((item) => (
-        <MemoryRow key={item.id} item={item}
-          {...(view.conflict?.id === item.id ? { conflictMine: view.conflict.mine } : {})}
-          onEdit={(row, content) => void view.edit(row, content)}
-          onTogglePin={(row) => void view.togglePin(row)}
-          onForget={onForget}
-          onResolveConflict={(choice) => void view.resolveConflict(choice)} />
-      ))}
-    </ul>
+    <>
+      <ul aria-label="Memories">
+        {items.map((item) => (
+          <MemoryRow key={view.failedEdit?.id === item.id ? `${item.id}:retry${view.failedEdit.attempt}` : item.id} item={item}
+            {...(view.conflict?.id === item.id ? { conflictMine: view.conflict.mine } : {})}
+            {...(view.failedEdit?.id === item.id ? { retryDraft: view.failedEdit.content } : {})}
+            onEdit={(row, content) => void view.edit(row, content)}
+            onTogglePin={(row) => void view.togglePin(row)}
+            onForget={onForget}
+            onResolveConflict={(choice) => void view.resolveConflict(choice)} />
+        ))}
+      </ul>
+      {view.page?.nextCursor ? (
+        <div className="flex justify-center p-3">
+          <Button variant="secondary" disabled={view.loadingMore} onClick={() => void view.loadMore()}>{MEMORY_COPY.showMore}</Button>
+        </div>
+      ) : null}
+    </>
   );
 }
 
@@ -93,7 +101,8 @@ export function MemoryPage({ client }: { client: MemoryClient }) {
   const [forgetting, setForgetting] = useState<MemoryItem | null>(null);
   const loadUsages = useMemo(() => (id: string) => client.usages(id), [client]);
   return (
-    <section className="flex h-full min-h-0 flex-col" aria-labelledby="memory-title" data-testid="memory-page">
+    // ph-no-capture: remembered text, sources, the forget dialog and Undo never enter session replay.
+    <section className="ph-no-capture flex h-full min-h-0 flex-col" aria-labelledby="memory-title" data-testid="memory-page">
       <MemoryHeader view={view} />
       {view.page?.paused ? <p role="status" className="mx-4 mt-2 text-sm" style={{ color: "var(--text-secondary)" }}>{MEMORY_COPY.pausedBanner}</p> : null}
       <MemoryFilters view={view} />
