@@ -249,8 +249,10 @@ export function createBrainRoutes(options: BrainRouteOptions): Hono {
       heartbeat: (at) => write("heartbeat", at),
       resyncRequired: () => { write("resync_required", "{}"); },
       shutdown: () => { write("shutdown", "{}"); end(); },
-    });
-    c.req.raw.signal.addEventListener("abort", () => { open = false; unsubscribe?.(); }, { once: true });
+    }, c.req.raw.signal);
+    const abort = () => { end(); unsubscribe?.(); };
+    if (c.req.raw.signal.aborted) abort();
+    else c.req.raw.signal.addEventListener("abort", abort, { once: true });
     write("heartbeat", now().toISOString());
     return new Response(stream, {
       headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-accel-buffering": "no" },
