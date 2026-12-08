@@ -14,11 +14,13 @@ use crate::enroll::Transport;
 use crate::env::EnvLookup;
 use crate::error::{Error, Result};
 use crate::health;
+use crate::install;
 use crate::log::{Level, Logger};
 use crate::node::NodeRecord;
 use crate::pairing::{self, PairOptions};
 use crate::paths::NodePaths;
 use crate::privilege;
+use crate::supervise;
 use crate::validate;
 
 const HELP: &str = "\
@@ -35,6 +37,10 @@ Commands:
   capacity [--json] Show memory, pressure, CPU, disk and power headroom right now
   disconnect --yes [--local]
                     Remove this machine from your Matrix and revoke its key
+  install           Keep matrix-node running as your own service (no root)
+  start | stop      Start or stop the installed service
+  uninstall --yes [--keep-pairing]
+                    Remove the service and the binary; your files stay
   self-check        Verify this binary runs here and its config is readable
 
 Options:
@@ -51,13 +57,29 @@ Environment:
 pub enum Command {
     Help,
     Version,
-    Status { json: bool },
+    Status {
+        json: bool,
+    },
     SelfCheck,
-    Capacity { json: bool },
+    Capacity {
+        json: bool,
+    },
     Run,
-    Health { json: bool },
+    Health {
+        json: bool,
+    },
+    Install,
+    Start,
+    Stop,
+    Uninstall {
+        keep_pairing: bool,
+    },
+    /// Internal: the built-in supervisor that `install` and `start` launch.
+    Supervise,
     Pair(PairOptions),
-    Disconnect { local: bool },
+    Disconnect {
+        local: bool,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -81,6 +103,7 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
     let mut allow_root = false;
     let mut name: Option<String> = None;
     let (mut json, mut qr, mut tailscale, mut yes, mut local) = (false, false, false, false, false);
+    let mut keep_pairing = false;
     let mut pair_code: Option<String> = None;
 
     while let Some(arg) = parser.next().map_err(|err| Error::usage(err.to_string()))? {
@@ -101,6 +124,8 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
             }
             Long("yes") if command == Some("disconnect") => yes = true,
             Long("local") if command == Some("disconnect") => local = true,
+            Long("yes") if command == Some("uninstall") => yes = true,
+            Long("keep-pairing") if command == Some("uninstall") => keep_pairing = true,
             Value(value) if name.is_none() => {
                 let text = value.into_string().map_err(|_| Error::usage("The command is not valid text."))?;
                 // `join` is the name the `matrix` CLI and the docs use.
@@ -116,6 +141,17 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
         Some("capacity") => Command::Capacity { json },
         Some("run") => Command::Run,
         Some("health") => Command::Health { json },
+        Some("install") => Command::Install,
+        Some("start") => Command::Start,
+        Some("stop") => Command::Stop,
+        Some("supervise") => Command::Supervise,
+        Some("uninstall") if yes => Command::Uninstall { keep_pairing },
+        Some("uninstall") => {
+            return Err(Error::usage(
+                "Uninstalling removes the matrix-node service and binary from this machine. \
+                 Run `matrix-node uninstall --yes` to confirm.",
+            ));
+        }
         Some("pair") => Command::Pair(PairOptions {
             pair_code,
             qr,
@@ -223,6 +259,14 @@ fn execute(
         }
         Command::Run => daemon::run_command(&ctx),
         Command::Health { json } => health::command(&ctx, json, stdout),
+        Command::Install => install::install(&ctx, stdout),
+        Command::Start => install::start(&ctx, stdout),
+        Command::Stop => install::stop(&ctx, stdout),
+        Command::Uninstall { keep_pairing } => install::uninstall(&ctx, keep_pairing, stdout),
+        Command::Supervise => {
+            daemon::install_signal_handlers();
+            supervise::run(&ctx.paths, &daemon::shutdown_requested)
+        }
         Command::Help | Command::Version => Ok(()),
     }
 }

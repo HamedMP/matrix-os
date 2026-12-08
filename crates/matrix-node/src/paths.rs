@@ -55,6 +55,29 @@ impl NodePaths {
     pub fn lock_file(&self) -> PathBuf {
         self.config_dir.join("run.lock")
     }
+
+    /// The installed binary that services start.
+    pub fn binary(&self) -> PathBuf {
+        self.bin_dir.join("matrix-node")
+    }
+
+    /// Where a supervised node's log lines go.
+    pub fn log_file(&self) -> PathBuf {
+        self.state_dir.join("node.log")
+    }
+
+    /// Held by the built-in supervisor while it runs.
+    pub fn supervisor_lock_file(&self) -> PathBuf {
+        self.state_dir.join("supervisor.lock")
+    }
+
+    pub fn stop_request_file(&self) -> PathBuf {
+        self.state_dir.join("stop.request")
+    }
+
+    pub fn restart_request_file(&self) -> PathBuf {
+        self.state_dir.join("restart.request")
+    }
 }
 
 fn pick(

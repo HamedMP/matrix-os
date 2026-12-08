@@ -91,6 +91,11 @@ pub fn regular_file_exists(path: &Path) -> Result<bool> {
 /// Replaces `path` atomically with `bytes`, mode `0600`. A crash leaves
 /// either the old file or the new one, never a partial write.
 pub fn write_private_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    write_atomic(path, bytes, 0o600)
+}
+
+/// Replaces `path` atomically with `bytes` and the given mode.
+pub fn write_atomic(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
     let dir =
         path.parent().ok_or_else(|| Error::local(format!("{} has no parent directory.", path.display())))?;
     let name = path
@@ -98,7 +103,7 @@ pub fn write_private_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         .and_then(|name| name.to_str())
         .ok_or_else(|| Error::local(format!("{} has no file name.", path.display())))?;
     let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
-    let result = write_new_private(&tmp, bytes)
+    let result = write_new(&tmp, bytes, mode)
         .and_then(|()| fs::rename(&tmp, path).map_err(|err| Error::io("replace", path, err)));
     if result.is_err() {
         // Best effort: the temp file is ours and private; a leftover is harmless.
@@ -120,14 +125,69 @@ pub fn write_private_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 /// Creates `path` with `bytes`, mode `0600`, failing if anything is already
 /// there (`O_EXCL`), so an existing key or a planted symlink is never reused.
 pub fn write_new_private(path: &Path, bytes: &[u8]) -> Result<()> {
+    write_new(path, bytes, 0o600)
+}
+
+fn write_new(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
-        .mode(0o600)
+        .mode(mode)
         .open(path)
         .map_err(|err| Error::io("create", path, err))?;
     file.write_all(bytes).map_err(|err| Error::io("write", path, err))?;
+    // The process umask may have narrowed the mode; set it exactly.
+    file.set_permissions(fs::Permissions::from_mode(mode)).map_err(|err| Error::io("restrict", path, err))?;
     file.sync_all().map_err(|err| Error::io("flush", path, err))
+}
+
+/// Tries once to take an exclusive `flock` on `path` (created `0600` if
+/// missing). `None` means another process holds it. The kernel drops the
+/// lock when the holder exits or crashes, so a lock is never stale.
+pub fn try_flock(path: &Path) -> Result<Option<File>> {
+    use std::os::unix::io::AsRawFd;
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+        .map_err(|err| Error::io("open", path, err))?;
+    // SAFETY: flock only takes the descriptor, which `file` keeps open.
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+        return Ok(Some(file));
+    }
+    let err = std::io::Error::last_os_error();
+    if err.kind() == ErrorKind::WouldBlock {
+        Ok(None)
+    } else {
+        Err(Error::io("lock", path, err))
+    }
+}
+
+/// Takes the lock to own it. A `status` or `health` command probes the same
+/// lock for an instant; a few short retries keep such a probe from making
+/// an owner believe another one is running.
+pub fn flock_to_own(path: &Path) -> Result<Option<File>> {
+    for attempt in 0..10 {
+        if let Some(file) = try_flock(path)? {
+            return Ok(Some(file));
+        }
+        if attempt < 9 {
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+    }
+    Ok(None)
+}
+
+/// True when another process holds the lock on `path`. Never creates it.
+pub fn is_flocked(path: &Path) -> Result<bool> {
+    if !regular_file_exists(path)? {
+        return Ok(false);
+    }
+    Ok(try_flock(path)?.is_none())
 }
 
 fn sync_dir(dir: &Path) -> Result<()> {
