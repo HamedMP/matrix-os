@@ -46,13 +46,18 @@ export async function loadMoveRefs(db: Kysely<BrainDatabase>, ownerId: string, p
   return query.rows;
 }
 
+/** Holds move admission and settlement until the writer's transaction commits. */
+export async function writableBrainMovePaths(db: Kysely<BrainDatabase>, ownerId: string, paths: readonly string[]): Promise<string[]> {
+  await lockMoveOwner(db, ownerId);
+  const result = await sql<{ path: string }>`SELECT p.path FROM jsonb_array_elements_text(${JSON.stringify(paths)}::jsonb) AS p(path)
+    WHERE NOT EXISTS (SELECT 1 FROM brain_file_move_intents m WHERE m.owner_id = ${ownerId}
+      AND (p.path = m.from_path OR p.path = m.to_path OR starts_with(p.path, m.from_path || '/') OR starts_with(p.path, m.to_path || '/')))`.execute(db);
+  return result.rows.map(row => row.path);
+}
+
 /** Acquire before taking a source row lock or reserving a capture, inside the writer transaction. */
 export async function assertBrainMoveWritable(db: Kysely<BrainDatabase>, ownerId: string, path: string): Promise<void> {
-  await lockMoveOwner(db, ownerId);
-  const intent = await db.selectFrom("brain_file_move_intents").select("id").where("owner_id", "=", ownerId)
-    .where(sql<boolean>`(from_path = ${path} OR to_path = ${path} OR starts_with(${path}::text, from_path || '/') OR starts_with(${path}::text, to_path || '/'))`)
-    .limit(1).executeTakeFirst();
-  if (intent) throw new BrainError("conflict");
+  if (!(await writableBrainMovePaths(db, ownerId, [path])).length) throw new BrainError("conflict");
 }
 
 /** The caller already proved the disk outcome. Update only the rows captured at admission. */
@@ -60,9 +65,9 @@ export async function applyMoveIntent(db: Kysely<BrainDatabase>, ownerId: string
   const row = await db.selectFrom("brain_file_move_intents").selectAll()
     .where("owner_id", "=", ownerId).where("id", "=", id).forUpdate().executeTakeFirst();
   if (!row) return;
+  const bound = sql`jsonb_to_recordset(${JSON.stringify(row.refs)}::jsonb) AS r(kind text, id uuid, path text, source_id uuid)`;
+  const moved = sql`${row.to_path}::text || substr(r.path, char_length(${row.from_path}::text) + 1)`;
   if (published) {
-    const bound = sql`jsonb_to_recordset(${JSON.stringify(row.refs)}::jsonb) AS r(kind text, id uuid, path text, source_id uuid)`;
-    const moved = sql`${row.to_path}::text || substr(r.path, char_length(${row.from_path}::text) + 1)`;
     const artifacts = await sql`UPDATE brain_source_artifacts a SET ref = ${moved} FROM ${bound}, brain_sources s
       WHERE r.kind = 'artifact' AND a.kind = 'note' AND a.id = r.id AND a.ref = r.path AND a.source_id = r.source_id
         AND s.id = a.source_id AND s.scope_kind = 'personal' AND s.scope_id = ${ownerId}
@@ -72,12 +77,12 @@ export async function applyMoveIntent(db: Kysely<BrainDatabase>, ownerId: string
     const entities = await sql`UPDATE brain_entities e SET note_path = ${moved} FROM ${bound}
       WHERE r.kind = 'entity' AND e.id = r.id AND e.note_path = r.path AND e.owner_id = ${ownerId} RETURNING e.id`.execute(db);
     if (artifacts.rows.length + captures.rows.length + entities.rows.length !== row.refs.length) throw new BrainError("conflict");
-    // Files can publish with the vault watcher offline. The old search copies would
-    // otherwise remain available at paths that no longer belong to these notes.
-    await sql`DELETE FROM brain_items i USING ${bound}, brain_sources s
-      WHERE r.kind = 'artifact' AND i.path = r.path AND i.external_id = r.path AND i.kind = 'note'
-        AND i.google_origin AND i.scope_id = ${ownerId} AND i.source_id = s.id
-        AND s.kind = 'vault' AND s.scope_kind = 'personal' AND s.scope_id = ${ownerId}`.execute(db);
   }
+  // An older watcher could index a temporarily published note before its registry moved.
+  // Its destination copy can lack taint even if Files subsequently rolled the move back.
+  await sql`DELETE FROM brain_items i USING ${bound}, brain_sources s
+    WHERE r.kind = 'artifact' AND (i.path = ${moved} OR (${published} AND i.path = r.path))
+      AND i.external_id = i.path AND i.kind = 'note' AND i.scope_id = ${ownerId} AND i.source_id = s.id
+      AND s.kind = 'vault' AND s.scope_kind = 'personal' AND s.scope_id = ${ownerId}`.execute(db);
   await db.deleteFrom("brain_file_move_intents").where("owner_id", "=", ownerId).where("id", "=", id).execute();
 }
