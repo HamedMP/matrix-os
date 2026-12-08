@@ -20,6 +20,7 @@
  */
 import { beforeAll, describe, expect, it } from "vitest";
 import { APP_OS_OPERATIONS } from "@matrix-os/contracts/app-os";
+import { isPublicApiOperationName } from "@matrix-os/contracts/public-api";
 import { ROUTE_CLASSIFICATION } from "./classification.js";
 import { collectClientRouteFiles, collectClientRoutes, collectClients, findCoverageProblems } from "./collect.js";
 import { REPOSITORY, SERVER, fixture, serverSource } from "./fixture.js";
@@ -444,6 +445,8 @@ describe("App OS route coverage", () => {
     const exposed = new Set(Object.values(ROUTE_CLASSIFICATION).flatMap((entry) => "exposed" in entry ? [entry.exposed] : []));
     const gateway = Object.entries(APP_OS_OPERATIONS).filter(([, { target }]) => target === "gateway").map(([name]) => name);
     // `permissions.request` only answers from the app's own approvals, so no client route stands behind it.
-    expect([...exposed].sort()).toEqual(gateway.filter((name) => name !== "permissions.request").sort());
+    // Operations bound to the public API (spec 2773) without a legacy route are exposed through `/api/v1/<operation>`.
+    expect([...exposed].sort()).toEqual(gateway.filter((name) => name !== "permissions.request"
+      && (exposed.has(name as never) || !isPublicApiOperationName(name))).sort());
   });
 });

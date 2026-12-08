@@ -1,0 +1,45 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { clientErrorMessage, isMatrixClientError } from "@matrix-os/client";
+import type { ViewList } from "@matrix-os/contracts/view-registry";
+import { InstalledViews } from "@matrix-os/ui/views-plugins";
+import { getShellMatrixClient } from "@/lib/matrix-client";
+
+/** Settings → Views & plugins (frame 21.2, spec 2773 V3), behind `studio_v2_api`. */
+export function ViewsPluginsSection() {
+  const [views, setViews] = useState<ViewList | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+
+  const load = useCallback((): Promise<void> => {
+    setLoading(true);
+    return getShellMatrixClient().views.list().then(
+      (list) => { setViews(list); setError(false); setLoading(false); },
+      (err: unknown) => {
+        console.warn("[views-plugins] list failed", isMatrixClientError(err) ? err.code : "unknown");
+        setError(true);
+        setLoading(false);
+      },
+    );
+  }, []);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const onToggle = useCallback((view: string, enabled: boolean): Promise<void> => {
+    const client = getShellMatrixClient();
+    const change = enabled ? client.views.enable({ view }) : client.views.disable({ view });
+    return change.then(
+      () => load(),
+      (err: unknown) => Promise.reject(new Error(clientErrorMessage(isMatrixClientError(err) ? err.code : "unknown"))),
+    );
+  }, [load]);
+
+  return (
+    <div className="mx-auto flex max-w-2xl flex-col gap-4 p-6">
+      <p className="text-[13px] text-muted-foreground">Views, skins and themes built on the public Matrix API.</p>
+      <h2 className="text-[15px] font-semibold">Installed views</h2>
+      <InstalledViews views={views} loading={loading} error={error} onToggle={onToggle} onRetry={() => void load()} />
+    </div>
+  );
+}
