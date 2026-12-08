@@ -1,0 +1,16 @@
+import { Stack } from "expo-router";
+import { useUnistyles } from "react-native-unistyles";
+
+import { MobileClientProvider } from "@/lib/client";
+
+/** Studio v2 mobile shell (spec 2794). Only reached when `studio_v2` and `studio_v2_mobile` are on. */
+export default function StudioLayout() {
+  const { theme } = useUnistyles();
+  return (
+    <MobileClientProvider>
+    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.v2.colors.background } }}>
+      <Stack.Screen name="(tabs)" options={{ animation: "fade" }} />
+    </Stack>
+    </MobileClientProvider>
+  );
+}
