@@ -67,15 +67,16 @@ describe("invite seats: model-based test against TeamJoin (quality bar §9)", ()
             if (created) clerkMembers.set(actorId, new Date());
             return { created, membershipId: `orgmem_${actorId}` };
           },
-          removeMembership: async (_org, actorId) => { clerkMembers.delete(actorId); },
+          removeMembership: async () => { throw new Error("Cleanup must not delete an actor-addressed membership"); },
           getMembership: async (_org, actorId) => {
+            if (!clerkUp) throw new Error("Clerk upstream responded 503");
             const createdAt = clerkMembers.get(actorId);
             return createdAt ? { membershipId: `orgmem_${actorId}`, createdAt } : null;
           },
           listVerifiedEmails: async () => [],
         };
         const invites = new TeamInvites({ db, groups: new TeamGroups(db), appOrigin: "https://app.matrix-os.com" });
-        const join = new TeamJoin({ db, upstream, cleanups: new ClerkCleanups({ db, upstream }) });
+        const join = new TeamJoin({ db, upstream, cleanups: new ClerkCleanups({ db, upstream: { getMembership: upstream.getMembership } }) });
         const waitingRevision = async (inviteId: string, actorId: string) => Number((await db.selectFrom("organization_invite_redemptions").select("revision")
           .where("invite_id", "=", inviteId).where("actor_id", "=", actorId).executeTakeFirst())?.revision ?? 1);
         const { url, invite } = await invites.createLink({ organizationId: org, organizationSlug: "model", actorId: admin, role: "org:member", groupIds: [], expiresInDays: 7, maxUses, requireApproval });

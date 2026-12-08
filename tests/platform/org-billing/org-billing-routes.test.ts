@@ -20,6 +20,7 @@ const hamed = "user_hamed0000000000000000";
 describe("org billing routes and webhook (WS-11 D7)", () => {
   let fixture: TestPlatformDb;
   let db: Kysely<TeamOrgDatabase>;
+  let repository: PlatformOrganizationRepository;
   let projection: ReturnType<typeof createOrganizationMembershipProjection>;
   let actor: string;
   let stepUp: boolean;
@@ -47,8 +48,9 @@ describe("org billing routes and webhook (WS-11 D7)", () => {
     fixture = await createTestPlatformDb();
     db = fixture.db.kysely as unknown as Kysely<TeamOrgDatabase>;
     await bootstrapPlatformOrganizationDatabase(db);
+    repository = new PlatformOrganizationRepository(db);
     projection = createOrganizationMembershipProjection({
-      repository: new PlatformOrganizationRepository(db), upstream: {
+      repository, upstream: {
         listOrganizationsForActor: async (actorId) => Object.keys(roles).filter((org) => roles[org]![actorId]),
         listMembers: async (organizationId) => ({
           organization: { organizationId, name: organizationId === customer ? "Acme Studio" : "finna.ai", slug: organizationId === customer ? "acme" : "finna", aiSubmission: "members", sourceUpdatedAt: new Date(1_000) },
@@ -73,7 +75,7 @@ describe("org billing routes and webhook (WS-11 D7)", () => {
   async function app() {
     const composition = await createTeamOrg({
       env: { MATRIX_FLAGS: "all" }, db,
-      organizations: { repository: new PlatformOrganizationRepository(db), projection },
+      organizations: { repository, projection },
       resolveActor: async () => actor, resolveStepUp: async () => stepUp, orgBillingStripe: stripe,
     });
     await (db as unknown as Kysely<Record<string, never>>).insertInto("organization_fde_engagements" as never)
@@ -128,7 +130,7 @@ describe("org billing routes and webhook (WS-11 D7)", () => {
 
   it("denies billing reads and Stripe setup to a quarantined org admin", async () => {
     const { call } = await app();
-    await new PlatformOrganizationRepository(db).setMembershipQuarantine({ organizationId: customer, actorId: rosa, quarantined: true });
+    await repository.setMembershipQuarantine({ organizationId: customer, actorId: rosa, quarantined: true });
 
     expect((await call("GET", `/api/organizations/${customer}/billing/account`)).status).toBe(404);
     expect((await call("POST", `/api/organizations/${customer}/billing/setup`, {})).status).toBe(404);

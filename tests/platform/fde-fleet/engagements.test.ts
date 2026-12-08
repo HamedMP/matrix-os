@@ -1,4 +1,4 @@
-import type { Kysely } from "kysely";
+import { sql, type Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FdeCustomerListSchema, TeamRosterPageSchema } from "../../../packages/contracts/src/index.js";
 import { applyClerkOrganizationEvent } from "../../../packages/platform/src/organizations/commands.js";
@@ -17,6 +17,7 @@ const hamed = "user_hamed0000000000000000";
 describe("FDE engagement (spec 2789 D1)", () => {
   let fixture: TestPlatformDb;
   let db: Kysely<TeamOrgDatabase>;
+  let repository: PlatformOrganizationRepository;
   let projection: ReturnType<typeof createOrganizationMembershipProjection>;
   let actor: string;
   let env: NodeJS.ProcessEnv;
@@ -31,7 +32,7 @@ describe("FDE engagement (spec 2789 D1)", () => {
     await bootstrapPlatformOrganizationDatabase(db);
     members[customer] = [rosa];
     members[home] = [hamed];
-    const repository = new PlatformOrganizationRepository(db);
+    repository = new PlatformOrganizationRepository(db);
     projection = createOrganizationMembershipProjection({
       repository,
       upstream: {
@@ -56,7 +57,7 @@ describe("FDE engagement (spec 2789 D1)", () => {
 
   async function app() {
     const composition = await createTeamOrg({
-      env, db, organizations: { repository: new PlatformOrganizationRepository(db), projection },
+      env, db, organizations: { repository, projection },
       resolveActor: async () => actor,
       resolveMemberProfiles: async (ids) => new Map(ids.map((id) => [id, { displayName: id === hamed ? "Hamed" : "Rosa Martin" }])),
       inviteUpstream: { createInvitation: async ({ redirectUrl }) => { sent.push(redirectUrl); return { invitationId: `orginv_${sent.length}` }; }, revokeInvitation: async () => undefined },
@@ -67,12 +68,10 @@ describe("FDE engagement (spec 2789 D1)", () => {
           if (created) members[organizationId]!.push(actorId);
           return { created, membershipId: membershipId(organizationId, actorId) };
         }),
-        removeMembership: async (organizationId: string, actorId: string) => {
-          members[organizationId] = members[organizationId]!.filter((member) => member !== actorId);
-        },
+        removeMembership: async () => { throw new Error("Cleanup must not delete an actor-addressed membership"); },
         getMembership: async (organizationId: string, actorId: string) => (members[organizationId]!.includes(actorId)
           ? { membershipId: membershipId(organizationId, actorId), createdAt: new Date() } : null),
-        listVerifiedEmails: async () => ["hamed@finna.test"],
+        listVerifiedEmails: async (actorId) => actorId === hamed ? ["hamed@finna.test"] : [],
       },
     });
     teamOrg = composition;
@@ -121,9 +120,9 @@ describe("FDE engagement (spec 2789 D1)", () => {
       organization: { organizationId: customer, name: "Acme Studio", slug: "acme", aiSubmission: "members" as const, sourceUpdatedAt: new Date(1_000) },
       membership: { membershipId: membershipId(customer, hamed), actorId: hamed, role: "org:member" as const, sourceUpdatedAt: new Date(2_000) },
     };
-    await applyClerkOrganizationEvent(new PlatformOrganizationRepository(db), event, { hook: teamOrg.membershipHook! });
+    await applyClerkOrganizationEvent(repository, event, { hook: teamOrg.membershipHook! });
     // A redelivered webhook changes nothing.
-    await applyClerkOrganizationEvent(new PlatformOrganizationRepository(db), event, { hook: teamOrg.membershipHook! });
+    await applyClerkOrganizationEvent(repository, event, { hook: teamOrg.membershipHook! });
     expect(await db.selectFrom("organization_invite_redemptions").select(["actor_id", "state"]).execute()).toEqual([{ actor_id: hamed, state: "joined" }]);
     actor = hamed;
     const customers = FdeCustomerListSchema.parse(await (await call("GET", "/api/fde/customers")).json());
@@ -132,7 +131,6 @@ describe("FDE engagement (spec 2789 D1)", () => {
 
   it("uses only unquarantined memberships for FDE home and customer listings", async () => {
     const call = await app();
-    const repository = new PlatformOrganizationRepository(db);
     await repository.setMembershipQuarantine({ organizationId: home, actorId: hamed, quarantined: true });
     expect((await call("POST", `/api/organizations/${customer}/invites`, { emailAddresses: ["hamed@finna.test"], role: "org:member", kind: "fde" })).status).toBe(201);
     const code = sent.at(-1)!.split("/").pop()!;
@@ -148,7 +146,6 @@ describe("FDE engagement (spec 2789 D1)", () => {
   it("leaves an FDE invite pending when Clerk reports a quarantined membership", async () => {
     const call = await app();
     expect((await call("POST", `/api/organizations/${customer}/invites`, { emailAddresses: ["hamed@finna.test"], role: "org:member", kind: "fde" })).status).toBe(201);
-    const repository = new PlatformOrganizationRepository(db);
     members[customer]!.push(hamed);
     await projection.reconcile(customer);
     await repository.setMembershipQuarantine({ organizationId: customer, actorId: hamed, quarantined: true });
@@ -161,6 +158,7 @@ describe("FDE engagement (spec 2789 D1)", () => {
 
     expect(await db.selectFrom("organization_invites").select(["state", "use_count"]).execute()).toEqual([{ state: "pending", use_count: 0 }]);
     expect(await db.selectFrom("organization_invite_redemptions").select("actor_id").execute()).toEqual([]);
+    expect((await sql`SELECT 1 FROM organization_fde_engagements WHERE organization_id = ${customer} AND fde_actor_id = ${hamed}`.execute(db)).rows).toEqual([]);
     actor = hamed;
     expect((await (await call("POST", "/api/join/accept", { code: sent.at(-1)!.split("/").pop()! })).json()).status).toBe("pending");
   });
