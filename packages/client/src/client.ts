@@ -3,7 +3,10 @@ import type { AppOsOutput } from "@matrix-os/contracts/app-os";
 import { createConnectionMonitor, type ConnectionMonitor } from "./connection.js";
 import { MatrixClientError } from "./errors.js";
 import { createClientFlags, type ClientFlags } from "./flags.js";
-import { buildNamespaces, callOperation, GATEWAY_CALL_NAMES, type GatewayCallName, type GatewayNamespaces } from "./namespaces.js";
+import {
+  buildNamespaces, callOperation, GATEWAY_CALL_NAMES, PLATFORM_CALL_NAMES,
+  type GatewayCallName, type GatewayNamespaces, type PlatformNamespaces,
+} from "./namespaces.js";
 import type { CallOptions, ClientTransport } from "./transport.js";
 import { createComputersNamespace, type ComputersNamespace } from "./computers.js";
 import { createComputerDirectory, type ComputerClient } from "./computer-client.js";
@@ -40,7 +43,7 @@ export interface MatrixClientOptions {
 
 export type SystemDescription = AppOsOutput<"system.describe">;
 
-export type MatrixClient = GatewayNamespaces & {
+export type MatrixClient = GatewayNamespaces & PlatformNamespaces & {
   readonly capabilities: ClientCapabilities;
   readonly connection: ConnectionMonitor;
   readonly flags: ClientFlags;
@@ -67,6 +70,7 @@ export function createMatrixClient(options: MatrixClientOptions): MatrixClient {
   const platform = options.platformTransport ?? httpTransport({
     baseUrl: options.platformUrl, auth: options.auth, ...(options.fetch ? { fetch: options.fetch } : {}),
   });
+  buildNamespaces(PLATFORM_CALL_NAMES, platform, namespaces as Record<string, unknown>);
   const computers = createComputersNamespace(platform);
   const computer = createComputerDirectory({
     platformUrl: options.platformUrl, auth: options.auth, computers, ...(options.fetch ? { fetch: options.fetch } : {}),

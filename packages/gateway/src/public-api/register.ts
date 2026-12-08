@@ -5,6 +5,7 @@ import { bindPublicApi } from "./define-route.js";
 import { createFeatureGate, type FeatureGate } from "./feature-gate.js";
 import { PUBLIC_API_PREFIX, createPublicApiRoutes, type PublicApiHandle } from "./routes.js";
 import { createSystemDescriber } from "./system.js";
+import { operationHandlerFor } from "./operation-handlers.js";
 
 export interface PublicApiRegistration {
   gate: FeatureGate;
@@ -18,7 +19,7 @@ export interface PublicApiRegistration {
  * `POST /api/v1/<operation>` and the OpenAPI document. Mount after the global
  * auth middleware; token auth (A3) mounts its own path ahead of it.
  */
-export function registerPublicApi(app: Hono, deps: Omit<AppOsDispatchDeps, "describeSystem"> & {
+export function registerPublicApi(app: Hono, deps: Omit<AppOsDispatchDeps, "describeSystem" | "operationHandler"> & {
   env: NodeJS.ProcessEnv;
   version?: string;
   fetch?: typeof fetch;
@@ -31,7 +32,7 @@ export function registerPublicApi(app: Hono, deps: Omit<AppOsDispatchDeps, "desc
     ...(deps.fetch ? { fetch: deps.fetch } : {}),
   });
   const describeSystem = createSystemDescriber({ gate, ...(deps.version ? { version: deps.version } : {}) });
-  const dispatch = createAppOsDispatch({ terminal: deps.terminal, terminalOwnerIds: deps.terminalOwnerIds, describeSystem });
+  const dispatch = createAppOsDispatch({ terminal: deps.terminal, terminalOwnerIds: deps.terminalOwnerIds, describeSystem, operationHandler: operationHandlerFor });
   const handle = createPublicApiRoutes({ dispatch, gate, resolveOwner: createAppOsOwnerResolver(deps.env) });
   app.route(PUBLIC_API_PREFIX, handle.routes);
   bindPublicApi(handle);

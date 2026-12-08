@@ -21,10 +21,20 @@ type Node<Names extends string, P extends string> = {
 /** `client.terminal.tabs.list()`, `client.system.describe()`, … generated from the bindings (spec 2773 S1). */
 export type GatewayNamespaces = Node<GatewayCallName, "">;
 
+/** Public platform calls. `computers.*` has a hand-written namespace, so it is left out here. */
+export type PlatformCallName = Extract<PublicApiOperationName, AppOsCallName> extends infer N
+  ? N extends AppOsCallName ? ((typeof APP_OS_OPERATIONS)[N]["target"] extends "platform" ? (N extends `computers.${string}` ? never : N) : never) : never : never;
+export type PlatformNamespaces = Node<PlatformCallName, "">;
+
 export const GATEWAY_CALL_NAMES = (Object.keys(PUBLIC_API_BINDINGS) as PublicApiOperationName[]).filter((name) => {
   const operation: AppOsOperation = APP_OS_OPERATIONS[name];
   return operation.kind === "call" && operation.target === "gateway";
 }) as GatewayCallName[];
+
+export const PLATFORM_CALL_NAMES = (Object.keys(PUBLIC_API_BINDINGS) as PublicApiOperationName[]).filter((name) => {
+  const operation: AppOsOperation = APP_OS_OPERATIONS[name];
+  return operation.kind === "call" && operation.target === "platform" && !name.startsWith("computers.");
+}) as PlatformCallName[];
 
 /** Calls one operation and projects its result through the contract, so the SDK never returns unknown fields. */
 export async function callOperation<N extends AppOsCallName>(
@@ -40,8 +50,10 @@ export async function callOperation<N extends AppOsCallName>(
   return projected.data as AppOsOutput<N>;
 }
 
-export function buildNamespaces<Names extends AppOsCallName>(names: readonly Names[], transport: ClientTransport): Node<Names, ""> {
-  const root: Record<string, unknown> = Object.create(null);
+export function buildNamespaces<Names extends AppOsCallName>(
+  names: readonly Names[], transport: ClientTransport, into: Record<string, unknown> = Object.create(null),
+): Node<Names, ""> {
+  const root = into;
   for (const name of names) {
     const parts = name.split(".");
     let node = root;
