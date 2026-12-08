@@ -1,14 +1,14 @@
 import type { Context, Hono } from "hono";
 import { z } from "zod/v4";
 import { bodyLimit } from "hono/body-limit";
-import { StoreCatalogQuerySchema, StoreError, StoreInstallPlanRequestSchema, StoreInstallStartSchema, StoreListingIdSchema, StoreOrgActionSchema, StoreOrgIdSchema, StoreRatingSetSchema, StoreRestoreSchema, StoreSlugSchema, StoreUninstallSchema, StoreSearchQuerySchema, storeErrorStatus } from "@matrix-os/contracts/store";
+import { firstPartyListingId, StoreCatalogQuerySchema, StoreError, StoreInstallPlanRequestSchema, StoreInstallStartSchema, StoreListingIdSchema, StoreOrgActionSchema, StoreOrgIdSchema, StoreRatingSetSchema, StoreRestoreSchema, StoreSlugSchema, StoreUninstallSchema, StoreSearchQuerySchema, storeErrorStatus } from "@matrix-os/contracts/store";
 import { isRequestPrincipalError, mapRequestPrincipalError, requireRequestPrincipal } from "../request-principal.js";
 import type { AppGalleryService } from "../app-gallery/service.js";
 import { GalleryError } from "../app-gallery/filesystem.js";
 import { createStoreCatalogService, type StoreCatalogService } from "./catalog-service.js";
 import { createStoreInstallReports, createStorePlatformClient, type StorePlatformClient } from "./platform-client.js";
 import { isStoreEnabled, isStoreFlagEnabled } from "./feature-gate.js";
-import { createStoreInstallPlans } from "./install-plan.js";
+import { createStoreInstallApproval, createStoreInstallPlans } from "./install-plan.js";
 import { storeIncompatibility } from "./compatibility.js";
 import { createStoreInstalled } from "./installed.js";
 import type { StoreDrafts } from "./drafts.js";
@@ -195,32 +195,29 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
   };
   const mutateApp = createStoreAppMutationGuard();
   const namespaceExists = options.namespaceExists ?? (env.DATABASE_URL ? createStoreNamespaceLookup(env.DATABASE_URL) : undefined);
+  // The org gate (R-OR-2, R-OR-5) is asked again each time: a plan's cached answer starts nothing.
+  const approval = createStoreInstallApproval(platform);
+  // An install job runs (and, after a restart, resumes) on the org's current answer, not the one it
+  // was queued with. Both install paths ask right before their first step that fetches or
+  // publishes an app: a starter before the gallery publishes it, a community app before its
+  // artifact is downloaded. A refusal or an unreadable policy fails the job with nothing installed.
+  const approvedGallery: AppGalleryService = {
+    list: () => gallery.list(),
+    install: async id => { await approval.require(firstPartyListingId(id)); return gallery.install(id); },
+    ...(gallery.recoverIncomplete ? { recoverIncomplete: (id: string) => gallery.recoverIncomplete!(id) } : {}),
+  };
   const jobs = createStoreInstallJobs({
-    gallery,
+    gallery: approvedGallery,
     homePath: options.homePath,
     tables: options.appRegistry ?? null,
     namespaceExists,
     recovered, timing: options.installJobTiming, mutateApp,
     canResumeQueued: () => isStoreFlagEnabled("matrix_store_install", env),
-    ...(platform?.artifact ? { community: { homePath: options.homePath, download: (listingId, signal) => platform.artifact!(listingId, signal), keyring, namespaceExists } } : {}),
+    ...(platform?.artifact ? { community: { homePath: options.homePath, download: async (listingId, signal) => { await approval.require(listingId); return platform.artifact!(listingId, signal); }, keyring, namespaceExists } } : {}),
     onInstalled: job => report(job.listingId, true),
   });
   const ready = jobs.ready;
   const requireInstallSwitch = () => { if (!isStoreFlagEnabled("matrix_store_install", env)) throw new StoreError("paused"); };
-
-  /** The member's first org gates installs (R-OR-2); no org, no platform or an org failure means no gate. */
-  async function orgGateFor(listingId: string) {
-    if (!platform?.orgs || !platform.orgGate) return null;
-    try {
-      const [org] = await platform.orgs();
-      if (!org) return null;
-      const gate = await platform.orgGate(org.id, listingId);
-      return { id: org.id, name: org.name, decision: gate.decision, reasons: gate.reasons };
-    } catch (error) {
-      if (!(error instanceof StoreError)) throw error;
-      return null;
-    }
-  }
 
   app.get("/api/store/orgs", async c => {
     try { return c.json({ items: platform?.orgs ? await platform.orgs() : [] }); }
@@ -250,7 +247,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
       const body = StoreInstallPlanRequestSchema.safeParse(await readBody(c));
       if (!body.success) throw new StoreError("invalid_request");
       const listing = await catalog.listing(body.data.listingId);
-      return c.json(plans.create(listing, listing.minMatrixVersion ?? null, await orgGateFor(listing.id)));
+      return c.json(plans.create(listing, listing.minMatrixVersion ?? null, await approval.decide(listing.id)));
     } catch (error) { return mapStoreError(c, error); }
   });
 
@@ -260,6 +257,8 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
       const body = StoreInstallStartSchema.safeParse(await readBody(c));
       if (!body.success) throw new StoreError("invalid_request");
       const stored = plans.take(body.data.planId, body.data.planRevision);
+      // The plan's org answer can be minutes old: an approval revoked since then starts nothing.
+      await approval.require(stored.listing.id);
       await ready;
       return c.json(await jobs.start(stored, body.data.skipped), 202);
     } catch (error) { return mapStoreError(c, error); }

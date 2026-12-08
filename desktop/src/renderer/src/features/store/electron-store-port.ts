@@ -1,5 +1,7 @@
 import type { StoreCatalogQuery, StoreConnectFailure, StoreIcon, StoreDraftPatch, StoreInstallStart, StoreRatingSet, StoreSearchQuery } from "@matrix-os/contracts/store";
 import { useCreateAppRequest } from "../../stores/create-app-request";
+import { useTabs } from "../../stores/tabs";
+import { useUi } from "../../stores/ui";
 import { openChatIndex } from "../mission-control/navigation-roots";
 import { activeConnectionIds, hasNewActiveConnection, startConnectPoll } from "@matrix-os/ui";
 import { invoke } from "../../lib/operator";
@@ -93,6 +95,11 @@ export function createElectronStorePort(api: ApiClient, runtimeSlot: string, pla
     connections: signal => get("/api/integrations", signal),
     iconUrl: (icon: StoreIcon) => icon.type === "system" ? appIconUrl(platformHost, icon.slug, runtimeSlot) ?? "" : "",
     openApp,
+    // R-ER-4: the Store and Settings → System both act on the connected computer.
+    updateSystem: () => {
+      useUi.getState().requestSettingsSection("system");
+      useTabs.getState().openTab({ kind: "settings", title: "Settings" });
+    },
   };
 }
 

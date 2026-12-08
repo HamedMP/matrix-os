@@ -31,4 +31,51 @@ describe("Store paging (Greptile #4111)", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "Show more" })).toBeNull());
     expect(cursors).toEqual(["c1", "c2"]);
   });
+
+  // Codex r5 (r4 P1-13 still open). Fault: an unfinished later page read as the end of the list.
+  it("says the search is incomplete when a later page is, and Try again continues from where it stopped", async () => {
+    const cursors: string[] = [];
+    let down = true;
+    const fetchMore = async (cursor: string): Promise<StoreSearchPage> => {
+      cursors.push(cursor);
+      if (cursor === "c1") return down ? { ...page(2, "c1-retry"), items: [], incomplete: true } : page(2, null);
+      return page(2, null);
+    };
+    const noop = () => undefined;
+    let searchedAgain = 0;
+    render(<StoreSearchPageView q="note" state={{ status: "ready", page: page(0, "c1") }} retry={() => { searchedAgain += 1; }} filters={{ category: null, worksWith: [], readyFirst: false }} setFilters={noop}
+      inventory={null} iconUrl={() => ""} onBuild={noop} actions={{ onSelect: noop, onGet: noop, onOpen: noop }} fetchMore={fetchMore} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    expect(await screen.findByText("The Matrix Store didn't answer, so this search is incomplete.")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: /2 apps found so far for “note”/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+    down = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Note 3")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText("The Matrix Store didn't answer, so this search is incomplete.")).toBeNull());
+    expect(screen.getByRole("heading", { name: /4 apps for “note”/ })).toBeTruthy();
+    expect(screen.getByText("Note 1")).toBeTruthy();
+    expect(cursors).toEqual(["c1", "c1-retry"]);
+    expect(searchedAgain).toBe(0);
+  });
+
+  it("keeps the last cursor when an unfinished later page carries none, so the list can still continue", async () => {
+    let down = true;
+    const cursors: string[] = [];
+    const fetchMore = async (cursor: string): Promise<StoreSearchPage> => {
+      cursors.push(cursor);
+      return down ? { ...page(2, null), incomplete: true } : page(2, null);
+    };
+    const noop = () => undefined;
+    render(<StoreSearchPageView q="note" state={{ status: "ready", page: page(0, "c1") }} retry={noop} filters={{ category: null, worksWith: [], readyFirst: false }} setFilters={noop}
+      inventory={null} iconUrl={() => ""} onBuild={noop} actions={{ onSelect: noop, onGet: noop, onOpen: noop }} fetchMore={fetchMore} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    expect(await screen.findByText("The Matrix Store didn't answer, so this search is incomplete.")).toBeTruthy();
+    expect(screen.queryByText("Note 3")).toBeNull();
+    down = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Note 3")).toBeTruthy();
+    expect(screen.getAllByText("Note 3")).toHaveLength(1);
+    expect(cursors).toEqual(["c1", "c1"]);
+  });
 });

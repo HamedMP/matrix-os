@@ -33,6 +33,11 @@ export const StoreInstallPlanSchema = z.strictObject({
   alreadyInstalled: z.boolean(),
   /** R-OR-5: the org gate for this member, or null outside an org. */
   org: z.strictObject({ id: z.string().max(128), name: z.string().max(200), decision: z.enum(["instant", "approval_required"]), reasons: z.array(z.string().max(80)).max(16) }).nullable(),
+  /**
+   * Set when the org's membership or approval rules could not be read. `org` is then null, which
+   * does not mean "outside an org": this plan cannot be started, and the dialog offers a retry.
+   */
+  orgPolicy: z.literal("unavailable").optional(),
   /** R-ER-4: null when compatible. */
   incompatible: z.strictObject({ minVersion: z.string().max(40), currentVersion: z.string().max(40) }).nullable(),
   expiresAt: z.iso.datetime(),

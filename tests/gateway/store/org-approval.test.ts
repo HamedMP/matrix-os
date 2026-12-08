@@ -1,0 +1,99 @@
+import { mkdtemp, readdir, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Hono } from "hono";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import catalogJson from "../../../home/system/app-gallery.json" with { type: "json" };
+import { AppGalleryCatalogSchema, type GalleryAppListing, type GalleryInstallResult } from "../../../packages/contracts/src/app-gallery.js";
+import { StoreError, StoreInstallJobSchema, StoreInstallPlanSchema, type StoreInstallJob } from "../../../packages/contracts/src/store/index.js";
+import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
+import { createStoreInstallApproval } from "../../../packages/gateway/src/store/install-plan.js";
+import { createStorePlatformClient } from "../../../packages/gateway/src/store/platform-client.js";
+import { registerStoreRoutes, type StoreRuntime } from "../../../packages/gateway/src/store/routes.js";
+
+const gallery = AppGalleryCatalogSchema.parse(catalogJson);
+const starter = gallery.apps[0]!;
+const LISTING_ID = `matrix:${starter.id}`;
+type Gate = { decision: "instant" | "approval_required"; risk: "low" | "broad"; reasons: string[] };
+
+let root: string;
+let runtime: StoreRuntime | undefined;
+beforeEach(async () => { root = await mkdtemp(join(await realpath(tmpdir()), "matrix-store-org-approval-")); });
+afterEach(async () => { await runtime?.close(); runtime = undefined; await rm(root, { recursive: true, force: true }); });
+
+/** The real gateway routes and platform client; only the platform's HTTP answers are scripted. */
+function build(answer: { gate: Gate; onGateCheck?(nth: number): void }) {
+  let gateChecks = 0;
+  const install = vi.fn(async (): Promise<GalleryInstallResult> => { throw new Error("the starter must not be published"); });
+  const platform = createStorePlatformClient({
+    url: "http://platform.test", machine: { token: "t", handle: "maya" },
+    fetchImpl: async url => {
+      const path = decodeURIComponent(new URL(String(url)).pathname);
+      if (path.endsWith("/store/orgs")) return Response.json({ items: [{ id: "org_acme", name: "Acme Studio", role: "member" }] });
+      if (path.endsWith("/store/gate")) { gateChecks += 1; answer.onGateCheck?.(gateChecks); return Response.json(answer.gate); }
+      return new Response(null, { status: 404 });
+    },
+  });
+  const app = new Hono();
+  app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
+  runtime = registerStoreRoutes(app, {
+    homePath: root, ownerIds: ["owner"], env: { MATRIX_FLAGS: "all" } as NodeJS.ProcessEnv, platform,
+    appRegistry: { register: async () => undefined }, computer: { name: "Maya's Matrix", version: "2026.12.1" },
+    gallery: { async list(): Promise<GalleryAppListing[]> { return gallery.apps.map(a => ({ ...a, installed: false })); }, install },
+  });
+  return { app, install, gateChecks: () => gateChecks };
+}
+const post = (app: Hono, path: string, body: unknown) => app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+async function waitForTerminal(app: Hono, id: string): Promise<StoreInstallJob> {
+  for (let i = 0; i < 200; i += 1) {
+    const job = StoreInstallJobSchema.parse(await (await app.request(`/api/store/installs/${id}`)).json());
+    if (job.state === "installed" || job.state === "failed") return job;
+    await new Promise(r => setTimeout(r, 10));
+  }
+  throw new Error("install never finished");
+}
+
+// Codex r5 P0-2. Fault: a Made by Matrix install that was accepted (or resumed) publishing on the
+// approval it had when it was queued, after the admin revoked it.
+describe.skipIf(process.platform !== "linux")("org approval for Made by Matrix installs (R-OR-5)", () => {
+  it("rechecks the org's approval right before the starter is published, and publishes nothing once it is revoked", async () => {
+    const answer: Parameters<typeof build>[0] = { gate: { decision: "instant", risk: "low", reasons: [] } };
+    // Checks 1 and 2 are the plan and the start; the third is the job, right before it publishes.
+    answer.onGateCheck = nth => { if (nth === 3) answer.gate = { decision: "approval_required", risk: "low", reasons: [] }; };
+    const { app, install, gateChecks } = build(answer);
+    const plan = StoreInstallPlanSchema.parse(await (await post(app, "/api/store/installs/plan", { listingId: LISTING_ID })).json());
+    expect(plan.org).toMatchObject({ id: "org_acme", decision: "instant" });
+    const started = await post(app, "/api/store/installs", { type: "start", planId: plan.planId, planRevision: plan.planRevision, skipped: plan.integrations.map(s => s.id) });
+    expect(started.status).toBe(202);
+    const job = await waitForTerminal(app, StoreInstallJobSchema.parse(await started.json()).id);
+    expect(job).toMatchObject({ state: "failed", launchPath: null });
+    expect(gateChecks()).toBe(3);
+    expect(install).not.toHaveBeenCalled();
+    expect(await readdir(root)).not.toContain("apps");
+  });
+});
+
+describe("createStoreInstallApproval", () => {
+  const instant: Gate = { decision: "instant", risk: "low", reasons: [] };
+
+  it("has no gate without a platform or outside an org, and reports the org's decision inside one", async () => {
+    expect(await createStoreInstallApproval(null).decide("matrix:folio")).toBeNull();
+    expect(await createStoreInstallApproval({ orgs: async () => [], orgGate: async () => instant }).decide("matrix:folio")).toBeNull();
+    const governed = createStoreInstallApproval({ orgs: async () => [{ id: "org_acme", name: "Acme Studio", role: "member" }], orgGate: async () => ({ decision: "approval_required", risk: "broad", reasons: ["gmail"] }) });
+    expect(await governed.decide("matrix:folio")).toEqual({ id: "org_acme", name: "Acme Studio", decision: "approval_required", reasons: ["gmail"] });
+    await expect(governed.require("matrix:folio")).rejects.toMatchObject({ code: "approval_required" });
+  });
+
+  it("never reads a failed membership or gate lookup as no gate", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const noMembership = createStoreInstallApproval({ orgs: async () => { throw new StoreError("unavailable"); }, orgGate: async () => instant });
+    expect(await noMembership.decide("matrix:folio")).toBe("unavailable");
+    await expect(noMembership.require("matrix:folio")).rejects.toMatchObject({ code: "unavailable" });
+    const noGate = createStoreInstallApproval({ orgs: async () => [{ id: "org_acme", name: "Acme Studio", role: "member" }], orgGate: async () => { throw new StoreError("forbidden"); } });
+    expect(await noGate.decide("matrix:folio")).toBe("unavailable");
+    // A platform that can list orgs but not answer the gate is misconfigured, not ungoverned.
+    expect(await createStoreInstallApproval({ orgs: async () => [] }).decide("matrix:folio")).toBe("unavailable");
+    vi.restoreAllMocks();
+  });
+});

@@ -122,7 +122,7 @@ function ShareButton({ listing }: { listing: StoreListingView }) {
 
 function ListingPage({ client, id, inventory, iconUrl, actions }: {
   client: StoreClient; id: string; inventory: StoreInventory | undefined; iconUrl(l: StoreListingView): string;
-  actions: { onGet(l: StoreListingView): void; onOpen(l: StoreListingView): void };
+  actions: { onGet(l: StoreListingView): void; onOpen(l: StoreListingView): void; onUpdateSystem?(): void };
 }) {
   const [state, retry] = useStoreLoad(`listing:${id}`, signal => client.listing(id, signal));
   return render(state, retry, listing => (
@@ -170,7 +170,9 @@ function RouteBody({ route, setRoute, client, port, home, retryHome, inventory, 
     case "category":
       return <CategoryPage client={client} category={route.category} refresh={listingRevision} iconUrl={iconUrl} actions={actions} />;
     case "listing":
-      return <ListingPage key={listingRevision} client={client} id={route.id} inventory={inventory} iconUrl={iconUrl} actions={actions} />;
+      // R-ER-4: a listing this computer is too old for offers the host's system update, when it has one.
+      return <ListingPage key={listingRevision} client={client} id={route.id} inventory={inventory} iconUrl={iconUrl}
+        actions={port.updateSystem ? { ...actions, onUpdateSystem: () => port.updateSystem?.() } : actions} />;
     default: {
       const exhaustive: never = route;
       return exhaustive;

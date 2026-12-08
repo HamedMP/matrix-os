@@ -63,22 +63,33 @@ export interface StoreActionProps {
   listing: StoreListingView;
   onGet(listing: StoreListingView): void;
   onOpen(listing: StoreListingView): void;
+  /** The host's system update for this computer (`StorePort.updateSystem`), when it has one. */
+  onUpdateSystem?(): void;
 }
 
 /**
  * R-ER-4: what a release needs when this computer's Matrix is too old for it. Shown in place of
- * Get (listing detail) and Update (My apps), with the same words as the install dialog.
+ * Get (listing detail) and Update (My apps), with the same words as the install dialog. Where the
+ * host can open this computer's system update, the action is offered; elsewhere the words say
+ * where to find it.
  */
-export function StoreNeedsMatrix({ incompatible }: { incompatible: StoreIncompatibility }) {
-  return <span className="mxst-muted" role="status">Needs Matrix {incompatible.minVersion} or newer · this computer runs {incompatible.currentVersion}. Update it from Settings → System.</span>;
+export function StoreNeedsMatrix({ incompatible, onUpdateSystem }: { incompatible: StoreIncompatibility; onUpdateSystem?(): void }) {
+  const needs = `Needs Matrix ${incompatible.minVersion} or newer · this computer runs ${incompatible.currentVersion}.`;
+  if (!onUpdateSystem) return <span className="mxst-muted" role="status">{needs} Update it from Settings → System.</span>;
+  return (
+    <>
+      <span className="mxst-muted" role="status">{needs}</span>
+      <Button variant="secondary" size="sm" onClick={onUpdateSystem}>Open system update</Button>
+    </>
+  );
 }
 
 /** Get becomes Open once installed (R-BR-4). An app this computer cannot run yet has no Get. */
-export function StoreGetButton({ listing, onGet, onOpen }: StoreActionProps) {
+export function StoreGetButton({ listing, onGet, onOpen, onUpdateSystem }: StoreActionProps) {
   return listing.installed ? (
     <Button variant="secondary" size="sm" aria-label={`Open ${listing.name}`} onClick={() => onOpen(listing)}>Open</Button>
   ) : listing.incompatible ? (
-    <StoreNeedsMatrix incompatible={listing.incompatible} />
+    <StoreNeedsMatrix incompatible={listing.incompatible} onUpdateSystem={onUpdateSystem} />
   ) : (
     <Button variant="secondary" size="sm" aria-label={`Get ${listing.name}`} onClick={() => onGet(listing)}>Get</Button>
   );

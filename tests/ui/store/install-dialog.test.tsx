@@ -12,6 +12,7 @@ import type { StoreConnectFailure } from "../../../packages/contracts/src/store/
 import type { AppGalleryService } from "../../../packages/gateway/src/app-gallery/service.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
 import { registerStoreRoutes } from "../../../packages/gateway/src/store/routes.js";
+import { createStorePlatformClient, type StorePlatformClient } from "../../../packages/gateway/src/store/platform-client.js";
 import { StoreView } from "../../../packages/ui/src/store/StoreView.js";
 import { createStoreClient, storeRequestErrorFromBody, type StorePort } from "../../../packages/ui/src/store/store-port.js";
 
@@ -35,7 +36,7 @@ const apps = [
   { ...base, id: "notes", name: "Notes", icon: "notes", services: [] },
 ];
 
-function setup(options: { connectResult?: "connected" | StoreConnectFailure; failInstall?: boolean; slowInventory?: boolean; gate?: Promise<void>; startGate?: Promise<void>; connectGate?: Promise<void> } = {}) {
+function setup(options: { connectResult?: "connected" | StoreConnectFailure; failInstall?: boolean; slowInventory?: boolean; gate?: Promise<void>; startGate?: Promise<void>; connectGate?: Promise<void>; platform?: StorePlatformClient } = {}) {
   const starts: { skipped: string[] }[] = [];
   const installed = new Set<string>();
   const connections: { service: string; status: string }[] = [];
@@ -57,8 +58,8 @@ function setup(options: { connectResult?: "connected" | StoreConnectFailure; fai
   const app = new Hono();
   app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
   // The owner database's app registry: a Made by Matrix app's tables are created before it is installed.
-  registerStoreRoutes(app, { homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: "all" } as NodeJS.ProcessEnv, platform: null, gallery, appRegistry: { register: async () => undefined }, computer: { name: "Maya's Matrix", version: "2026.12.1" } });
-  const call = async (path: string, init?: RequestInit) => {
+  registerStoreRoutes(app, { homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: "all" } as NodeJS.ProcessEnv, platform: options.platform ?? null, gallery, appRegistry: { register: async () => undefined }, computer: { name: "Maya's Matrix", version: "2026.12.1" } });
+  const call =async (path: string, init?: RequestInit) => {
     const res = await app.request(path, init);
     const body = await res.json();
     if (!res.ok) throw storeRequestErrorFromBody(res.status, body);
@@ -113,6 +114,32 @@ async function openGet(name: string) {
 }
 
 describe("Store install dialog (79.5-79.8)", () => {
+  // Codex r5 P0-2. Fault: an org policy that could not be read offering Install as if no org governed it.
+  it("offers a retry, never Install, while the org's approval rules cannot be read", async () => {
+    let down = true;
+    const platform = createStorePlatformClient({
+      url: "http://platform.test", machine: { token: "t", handle: "maya" },
+      fetchImpl: async url => {
+        const path = new URL(String(url)).pathname;
+        if (path.endsWith("/store/orgs")) return down ? new Response("", { status: 503 }) : Response.json({ items: [] });
+        return Response.json({ items: [], nextCursor: null, asOf: "2026-12-08T00:00:00.000Z", stale: false });
+      },
+    });
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { port, starts } = setup({ platform });
+    render(<StoreView port={port} />);
+    const dialog = await openGet("Notes");
+    expect((await within(dialog).findByRole("alert")).textContent).toContain("Couldn't check whether this app needs approval. Nothing was installed.");
+    expect(within(dialog).queryByRole("button", { name: /install/i })).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: "Continue" })).toBeNull();
+    down = false;
+    fireEvent.click(within(dialog).getByRole("button", { name: "Check again" }));
+    await within(dialog).findByRole("heading", { name: "Allow Notes to…" });
+    expect(within(dialog).getByRole("button", { name: "Allow and install" })).toBeTruthy();
+    expect(starts).toEqual([]);
+    vi.restoreAllMocks();
+  });
+
   it("installs with one inline connection: Integrations → Permissions → Install → Open", async () => {
     const { port, opened, installed } = setup();
     render(<StoreView port={port} />);

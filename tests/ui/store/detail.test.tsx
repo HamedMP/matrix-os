@@ -111,6 +111,20 @@ describe("Store app detail (79.4) and offline (79.27)", () => {
     expect(openApp).toHaveBeenCalledWith("apps/folio", "Folio");
   });
 
+  // Codex r5 (r4 P1-7 still open). Fault: a blocked listing that only describes where to update Matrix.
+  it("a blocked listing offers this computer's system update where the host has one", async () => {
+    const incompatible = { minVersion: "2026.12.2", currentVersion: "2026.12.1" };
+    const updateSystem = vi.fn();
+    render(<StoreView port={port({ updateSystem, listing: async () => ({ ...notInstalled, incompatible }) })} />);
+    fireEvent.click((await screen.findAllByRole("button", { name: "Notes details" }))[0]!);
+    await screen.findByRole("heading", { name: "Notes" });
+    const detail = screen.getByRole("article");
+    expect(within(detail).getByText("Needs Matrix 2026.12.2 or newer · this computer runs 2026.12.1.")).toBeTruthy();
+    expect(within(detail).queryByRole("button", { name: "Get Notes" })).toBeNull();
+    fireEvent.click(within(detail).getByRole("button", { name: "Open system update" }));
+    expect(updateSystem).toHaveBeenCalledOnce();
+  });
+
   it("a listing the Store gave no link for has no Share: a made-up link could open someone else's app", async () => {
     render(<StoreView port={port()} />);
     fireEvent.click((await screen.findAllByRole("button", { name: "Folio details" }))[0]!);

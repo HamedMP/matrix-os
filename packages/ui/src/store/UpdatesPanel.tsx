@@ -14,7 +14,11 @@ function readable(access: string): string {
  * access ask first; an app edited on this computer is never overwritten; an update that needs a
  * newer Matrix than this computer runs says so instead of offering Update (R-ER-4).
  */
-export function UpdatesPanel({ client, updates, onUpdated, onRefresh }: { client: StoreClient; updates: StoreUpdate[]; onUpdated(): void; onRefresh(): void }) {
+export function UpdatesPanel({ client, updates, onUpdated, onRefresh, onUpdateSystem }: {
+  client: StoreClient; updates: StoreUpdate[]; onUpdated(): void; onRefresh(): void;
+  /** The host's system update for this computer, offered on a row that needs a newer Matrix. */
+  onUpdateSystem?(): void;
+}) {
   const [busy, setBusy] = useState<string | null>(null);
   // `staleList` is the list the server just refused: Allow appears only once a refreshed list (with
   // the access and version the server will actually install) is on screen.
@@ -47,7 +51,7 @@ export function UpdatesPanel({ client, updates, onUpdated, onRefresh }: { client
               {update.edited ? <span className="mxst-muted">Edited on this computer · Update manually</span> : null}
             </span>
             {update.edited ? null : update.incompatible ? (
-              <StoreNeedsMatrix incompatible={update.incompatible} />
+              <StoreNeedsMatrix incompatible={update.incompatible} onUpdateSystem={onUpdateSystem} />
             ) : confirming?.slug === update.slug ? (
               <span className="mxst-installed__confirm">
                 <Button variant="primary" size="sm" disabled={busy !== null || refreshing} aria-busy={refreshing || undefined} onClick={() => run(update, true)}>{refreshing ? "Checking the latest version…" : "Allow and update"}</Button>
