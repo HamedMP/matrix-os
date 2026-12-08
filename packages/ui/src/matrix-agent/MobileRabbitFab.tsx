@@ -14,7 +14,11 @@ export const HOLD_TO_TALK_MS = 350;
  * Web Mobile rabbit (spec surface matrix, Q10): a fixed bottom-right button above the
  * dock and the home indicator. Tap opens the agent sheet; press and hold talks.
  */
-export function MobileRabbitFab({ zIndex, onHoldStart, onHoldEnd }: { zIndex: number; onHoldStart?: () => void; onHoldEnd?: () => void }) {
+export function MobileRabbitFab({ zIndex, onHoldStart, onHoldEnd, bottomClearancePx }: {
+  zIndex: number; onHoldStart?: () => void; onHoldEnd?: () => void;
+  /** Height of a bottom tab bar to stay above (before the safe area); the default clears the classic dock. */
+  bottomClearancePx?: number;
+}) {
   const store = useMatrixAgentStore();
   const attention = useMatrixAgent((snapshot) => snapshot.attention);
   const open = useMatrixAgent((snapshot) => snapshot.open);
@@ -23,7 +27,8 @@ export function MobileRabbitFab({ zIndex, onHoldStart, onHoldEnd }: { zIndex: nu
   if (open || typeof document === "undefined") return null;
   const clear = () => { if (timer.current) clearTimeout(timer.current); timer.current = null; };
   return createPortal(<button type="button" aria-label={rabbitAriaLabel(attention)} data-state={attention.state} data-testid="mobile-rabbit"
-    className="matrix-agent-bubble matrix-agent-fab" style={{ zIndex }}
+    className="matrix-agent-bubble matrix-agent-fab"
+    style={{ zIndex, ...(bottomClearancePx !== undefined ? { bottom: `calc(env(safe-area-inset-bottom, 0px) + ${Math.max(0, Math.round(bottomClearancePx)) + 16}px)` } : {}) }}
     onContextMenu={(event) => event.preventDefault()}
     onPointerDown={() => {
       clear();

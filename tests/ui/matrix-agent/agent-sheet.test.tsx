@@ -58,3 +58,12 @@ describe("Web Mobile rabbit and agent sheet", () => {
     expect(css).toMatch(/\.matrix-agent-fab \{[^}]*safe-area-inset-bottom/);
   });
 });
+
+describe("Web Mobile rabbit above a tab bar", () => {
+  it("clears the tab bar plus the safe area when a clearance is given", () => {
+    render(<MatrixAgentStoreProvider store={createMatrixAgentStore()}><MobileRabbitFab zIndex={665} bottomClearancePx={49} /></MatrixAgentStoreProvider>);
+    const style = screen.getByTestId("mobile-rabbit").getAttribute("style") ?? "";
+    expect(style).toMatch(/bottom: calc\(.*65px/);
+    expect(style).toContain("safe-area-inset-bottom");
+  });
+});
