@@ -233,6 +233,53 @@ describe("WS-9 B5 conditional trash (delete-if-unchanged)", () => {
   });
 });
 
+// Detects: the transfer kill switch stopping the source trash while a relay still writes to the destination.
+describe("WS-9 B5 relay writes behind the transfer kill switch", () => {
+  let homePath: string;
+  let app: Hono;
+  let enabled: boolean;
+  const marked = { "x-matrix-file-transfer": "1" };
+  const put = (path: string, headers: Record<string, string> = {}) => app.request(`/api/files/blob?${new URLSearchParams({ path })}`, { method: "PUT", headers: { "content-type": "application/octet-stream", ...headers }, body: "bytes" });
+  const mkdir = (path: string, headers: Record<string, string> = {}) => app.request("/api/files/mkdir", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ path }) });
+
+  beforeEach(() => {
+    homePath = mkdtempSync(join(tmpdir(), "ws9-relay-switch-"));
+    enabled = false;
+    app = new Hono();
+    registerFileRoutes(app, { homePath, transfersEnabled: async () => enabled });
+  });
+  afterEach(() => rmSync(homePath, { recursive: true, force: true }));
+
+  /** The home's own entries, without the owner-file publish lock directory (`.cache`). */
+  const homeEntries = () => readdirSync(homePath).filter((name) => name !== ".cache").sort();
+
+  it("refuses a relay's file and folder with 503 while transfers are off, and leaves nothing behind", async () => {
+    expect((await put("in.txt", marked)).status).toBe(503);
+    expect((await mkdir("dir", marked)).status).toBe(503);
+    expect(homeEntries()).toEqual([]);
+    enabled = true;
+    expect((await put("in.txt", marked)).status).toBe(200);
+    expect((await mkdir("dir", marked)).status).toBe(200);
+    expect(homeEntries()).toEqual(["dir", "in.txt"]);
+  });
+
+  it("checks again right before the file is published", async () => {
+    // On: the request is admitted. Off by the time the bytes are staged: nothing is published.
+    let checks = 0;
+    const flipping = new Hono();
+    registerFileRoutes(flipping, { homePath, transfersEnabled: async () => { checks += 1; return checks === 1; } });
+    const response = await flipping.request(`/api/files/blob?${new URLSearchParams({ path: "late.txt" })}`, { method: "PUT", headers: { "content-type": "application/octet-stream", ...marked }, body: "bytes" });
+    expect(response.status).toBe(503);
+    expect(checks).toBe(2);
+    expect(homeEntries()).toEqual([]);
+  });
+
+  it("leaves ordinary saves and new folders alone", async () => {
+    expect((await put("mine.txt")).status).toBe(200);
+    expect((await mkdir("mine")).status).toBe(200);
+  });
+});
+
 // Detects: New folder adopting an existing folder, and its cancel removing a folder that is not the one it made or holds anything.
 describe("WS-9 D-20 new folder: exclusive create and identity-checked removal", () => {
   let homePath: string;

@@ -190,7 +190,7 @@ export async function relayTransfer(options: {
       // Cancel and the transfer kill switch stop every write, folders included.
       if (signal.aborted) return { ...result, status: "cancelled" };
       try {
-        await destMutate.mkdir(folder);
+        await destMutate.mkdir(folder, { signal, transfer: true });
       } catch (error: unknown) {
         if (!(error instanceof FilesProviderError)) throw error;
         result.failed.push({ path: folder, reason: error.code === "no_access" || error.code === "offline" || error.code === "not_found" ? error.code : "unavailable" });
@@ -207,7 +207,7 @@ export async function relayTransfer(options: {
           const data = await read(file.from, RELAY_MAX_FILE_BYTES + 1, signal);
           if (data.size > RELAY_MAX_FILE_BYTES) throw new FilesProviderError("unavailable");
           let target = file.to;
-          let outcome = await destMutate.write(target, data, { replace: false, signal });
+          let outcome = await destMutate.write(target, data, { replace: false, signal, transfer: true });
           if (outcome === "exists") {
             const answer = rememberedAnswer ?? await (async () => {
               const reply = await options.onConflict({ path: target, name: target.split("/").at(-1) ?? target, remaining: files.length - index });
@@ -218,11 +218,11 @@ export async function relayTransfer(options: {
               result.skipped += 1;
               outcome = "exists";
             } else if (answer === "replace") {
-              outcome = await destMutate.write(target, data, { replace: true, signal });
+              outcome = await destMutate.write(target, data, { replace: true, signal, transfer: true });
             } else {
               for (let attempt = 2; attempt < 100 && outcome === "exists"; attempt += 1) {
                 target = joinFilePath(parentFilePath(file.to), keepBothName(file.to.split("/").at(-1)!, attempt));
-                outcome = await destMutate.write(target, data, { replace: false, signal });
+                outcome = await destMutate.write(target, data, { replace: false, signal, transfer: true });
               }
               // Every numbered name is taken: this file was not copied, so a move must keep its source.
               if (outcome === "exists") result.failed.push({ path: file.from, reason: "name_taken" });

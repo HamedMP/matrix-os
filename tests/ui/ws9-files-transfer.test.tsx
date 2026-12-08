@@ -291,6 +291,51 @@ describe("WS-9 B5 relay copy and move between computers", () => {
     expect(existsSync(join(source.home, "empty"))).toBe(true);
   });
 
+  // Detects: relay writes the destination cannot tell from ordinary saves, so its kill switch cannot refuse them.
+  it("marks every folder and file it writes on the destination as a transfer, and passes its cancel signal", async () => {
+    const source = makeComputer("computer:a", "Main", { "t/a.txt": "a", "top.txt": "top" });
+    const dest = makeComputer("computer:b", "Build", { "into/keep.txt": "k" });
+    const seen: Array<{ kind: string; path: string; transfer: unknown; signal: boolean }> = [];
+    const mutate = dest.computer.provider!.mutate!;
+    const watched = { ...dest.computer, provider: { ...dest.computer.provider!, mutate: {
+      ...mutate,
+      mkdir: (path: string, options?: { signal?: AbortSignal; transfer?: boolean }) => { seen.push({ kind: "mkdir", path, transfer: options?.transfer, signal: options?.signal instanceof AbortSignal }); return mutate.mkdir(path, options); },
+      write: (path: string, data: Blob, options: { replace: boolean; signal?: AbortSignal; transfer?: boolean }) => { seen.push({ kind: "write", path, transfer: options.transfer, signal: options.signal instanceof AbortSignal }); return mutate.write(path, data, options); },
+    } } };
+    const result = await relayTransfer({
+      source: source.computer, dest: watched, entries: [{ path: "t", entry: entry("t", "directory") }, { path: "top.txt", entry: entry("top.txt") }],
+      destFolder: "into", move: false, signal: new AbortController().signal, onProgress: () => {}, onConflict: async () => ({ action: "skip", applyToAll: true }),
+    });
+    expect(result).toMatchObject({ status: "done", copied: 2 });
+    expect(seen).toEqual([
+      { kind: "mkdir", path: "into", transfer: true, signal: true },
+      { kind: "mkdir", path: "into/t", transfer: true, signal: true },
+      { kind: "write", path: "into/top.txt", transfer: true, signal: true },
+      { kind: "write", path: "into/t/a.txt", transfer: true, signal: true },
+    ]);
+  });
+
+  it("a destination whose transfers are switched off refuses the relay's writes", async () => {
+    const source = makeComputer("computer:a", "Main", { "t/a.txt": "a" });
+    const home = mkdtempSync(join(tmpdir(), "ws9-transfer-off-"));
+    homes.push(home);
+    const app = new Hono();
+    registerFileRoutes(app, { homePath: home, transfersEnabled: async () => false });
+    const provider = createGatewayFilesProvider("http://gateway.test", (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      const body = init?.body instanceof Blob ? await init.body.arrayBuffer() : init?.body;
+      return app.request(`${url.pathname}${url.search}`, { method: init?.method, headers: init?.headers, body: body as BodyInit | undefined });
+    }) as typeof fetch);
+    const result = await relayTransfer({
+      source: source.computer, dest: { id: "computer:b", name: "Build", kind: "cloud", status: "online", provider },
+      entries: [{ path: "t", entry: entry("t", "directory") }],
+      destFolder: "", move: true, signal: new AbortController().signal, onProgress: () => {}, onConflict: async () => ({ action: "skip", applyToAll: true }),
+    });
+    expect(result.status).toBe("failed");
+    expect(readdirSync(home)).toEqual([]);
+    expect(readFileSync(join(source.home, "t/a.txt"), "utf8")).toBe("a");
+  });
+
   // Detects: a cancelled (or kill-switched) transfer that keeps creating folders on the destination.
   it("stops creating folders once cancelled", async () => {
     const source = makeComputer("computer:a", "Main", { "t/one/a.txt": "a", "t/two/b.txt": "b" });
