@@ -64,6 +64,7 @@ import { findEndedHerdrRefs, isHerdrRefKey } from "./herdr-shell-session";
 import { useDesktopTerminalSessionState } from "./useDesktopTerminalSessionState";
 import { useTerminalSessionCreate } from "./useTerminalSessionCreate";
 import { ShellSharedTerminal } from "./ShellSharedTerminal";
+import { useTerminalAddressOpen } from "./terminal-address-links";
 
 export { TERMINAL_INPUT_EVENT };
 export type { TerminalInputEventDetail };
@@ -551,6 +552,13 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
     ));
     setFocusRequestId((current) => current + 1);
   };
+
+  // Address links (spec 2772 C1): focus the tab already showing that terminal, else attach a new tab to it.
+  useTerminalAddressOpen(({ sessionId, entry }) => {
+    const showing = tabsRef.current.find((tab) => getSessionIds(tab.paneTree).includes(sessionId));
+    if (showing) activateTab(showing.id);
+    else addTab(entry.cwd, entry.name, false, undefined, sessionId);
+  });
 
   const addTab = (cwd: string, label?: string, claude?: boolean, startupCommand?: string, sessionId?: string) => {
     const id = genId();
