@@ -21,9 +21,27 @@ export type ExtractedRecurring = ExtractedEntity<"recurring", RecurringData>;
 const MONTH = String.raw`(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)`;
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const DATE = String.raw`(?:(\d{1,2})(?:st|nd|rd|th)?\s+${MONTH}|${MONTH}\s+(\d{1,2})(?:st|nd|rd|th)?)`;
-const POSSESSIVE = new RegExp(String.raw`\b(\p{Lu}[\p{L}'-]{0,40})'s\s+(birthday|anniversary)(?:\s+is)?(?:\s+on)?[\s:,-]+${DATE}`, "giu");
+const NAME = String.raw`\p{L}[\p{L}'-]{0,40}(?:[ \t]+\p{L}[\p{L}'-]{0,40}){0,4}`;
+const PARTICLE = /^(?:van|von|de|der|den|da|di|du|del|la|le)$/;
+
+/** The trailing run of capitalised words (particles allowed inside): "Our friend Mia Park" → "Mia Park". */
+function personName(raw: string): string | null {
+  const words = raw.split(/[ \t]+/);
+  let start = words.length;
+  for (let i = words.length - 1; i >= 0; i--) {
+    const word = words[i]!;
+    if (/^\p{Lu}/u.test(word)) start = i;
+    else if (!(PARTICLE.test(word) && i > 0 && start === i + 1)) break;
+  }
+  while (start < words.length && PARTICLE.test(words[start]!)) start++;
+  const name = words.slice(start).join(" ");
+  return name.length > 0 && name.length <= 120 ? name : null;
+}
+const POSSESSIVE = new RegExp(String.raw`\b(${NAME})'s\s+(birthday|anniversary)(?:\s+is)?(?:\s+on)?[\s:,-]+${DATE}`, "giu");
 const GENERAL = new RegExp(String.raw`(?<!'s\s)\b(birthday|anniversary)(?:\s+is)?(?:\s+on)?[\s:,-]+${DATE}`, "giu");
-const CALENDAR_TITLE = /^(?:(\p{Lu}[\p{L}'-]{0,40})'s\s+)?(birthday|anniversary)\b/iu;
+const CALENDAR_TITLE = new RegExp(String.raw`^(?:(${NAME})'s\s+)?(birthday|anniversary)\b`, "iu");
+const MAX_DATES = 2_000;
+const MAX_RECURRING_TITLES = 5_000;
 
 function monthDay(dayA: string | undefined, monthA: string | undefined, monthB: string | undefined, dayB: string | undefined): { month: number; day: number } | null {
   const monthText = (monthA ?? monthB ?? "").toLowerCase().slice(0, 3);
@@ -49,6 +67,7 @@ export function extractImportantDates(docs: readonly SourceDoc[]): ExtractedImpo
     const key = `important_date:${(person ?? "").toLowerCase()}:${kind}`;
     const existing = found.get(key);
     const evidence = { itemId: doc.itemId, kind: evidenceKind(doc), at: doc.date };
+    if (!existing && found.size >= MAX_DATES) return; // bounded: first seen are kept
     if (existing) {
       if (!existing.evidence.some((item) => item.itemId === doc.itemId)) existing.evidence = [...existing.evidence, evidence].slice(-BRAIN_ENTITY_EVIDENCE_MAX);
       return;
@@ -59,13 +78,14 @@ export function extractImportantDates(docs: readonly SourceDoc[]): ExtractedImpo
     if (doc.kind === "calendar") {
       const title = CALENDAR_TITLE.exec(doc.subject.trim());
       const date = new Date(doc.date);
-      if (title && !Number.isNaN(date.getTime())) add(doc, title[1] ?? null, title[2]!, { month: date.getUTCMonth() + 1, day: date.getUTCDate() });
+      if (title && !Number.isNaN(date.getTime())) add(doc, title[1] ? personName(title[1]) : null, title[2]!, { month: date.getUTCMonth() + 1, day: date.getUTCDate() });
       continue;
     }
     const text = `${doc.subject}\n${doc.snippet}`;
     for (const match of text.matchAll(POSSESSIVE)) {
       const when = monthDay(match[3], match[4], match[5], match[6]);
-      if (when) add(doc, match[1]!, match[2]!, when);
+      const person = personName(match[1]!);
+      if (when && person) add(doc, person, match[2]!, when);
     }
     for (const match of text.matchAll(GENERAL)) {
       const when = monthDay(match[2], match[3], match[4], match[5]);
@@ -86,7 +106,12 @@ export function extractRecurring(docs: readonly SourceDoc[]): ExtractedRecurring
     const title = doc.subject.trim().replace(/\s+/g, " ");
     if (!title || Number.isNaN(Date.parse(doc.date))) continue;
     const key = title.toLowerCase();
-    byTitle.set(key, [...(byTitle.get(key) ?? []), doc]);
+    const list = byTitle.get(key);
+    if (list) {
+      if (list.length < 500) list.push(doc);
+    } else if (byTitle.size < MAX_RECURRING_TITLES) {
+      byTitle.set(key, [doc]);
+    }
   }
   const found: ExtractedRecurring[] = [];
   for (const [key, list] of [...byTitle].sort(([a], [b]) => a.localeCompare(b))) {

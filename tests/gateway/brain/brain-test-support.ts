@@ -14,9 +14,10 @@ import { createTestPGlite } from "../../helpers/pglite-test-helper.js";
 
 export const OWNER = "user_owner";
 
-export function flagsOn(on = true): BrainFeatureGate & { set(value: boolean): void } {
+export function flagsOn(on = true): BrainFeatureGate & { set(value: boolean): void; off: Set<string> } {
   let enabled = on;
-  return { isEnabled: async () => enabled, set(value) { enabled = value; } };
+  const off = new Set<string>();
+  return { isEnabled: async (flag: string) => enabled && !off.has(flag), set(value) { enabled = value; }, off };
 }
 
 export async function createBrainDb(): Promise<{ db: Kysely<BrainDatabase>; destroy(): Promise<void> }> {

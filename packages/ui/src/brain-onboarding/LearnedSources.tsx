@@ -36,7 +36,9 @@ function detail(entity: BrainEntity): string | null {
   if (entity.kind === "subscription") {
     const { amountMinor, currency, cadence } = entity.data;
     if (amountMinor === null || !currency) return null;
-    const amount = currencyFormat(currency).format(amountMinor / 100);
+    const format = currencyFormat(currency);
+    // Minor units follow the currency (JPY has none, most have two).
+    const amount = format.format(amountMinor / 10 ** (format.resolvedOptions().maximumFractionDigits ?? 2));
     return `${amount}${CADENCE[cadence] ?? ""}`;
   }
   if (entity.kind === "important_date") return `${entity.data.day} ${MONTHS[entity.data.month - 1]}`;
