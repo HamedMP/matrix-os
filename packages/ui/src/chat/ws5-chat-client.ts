@@ -42,8 +42,9 @@ export interface Ws5ChatClient {
   /** The newest rewind whose Undo is still available, or null. */
   latestRewind(chatId: string): Promise<CanonicalChatRewind | null>;
   /** R16 "Remember this chat". Advertises the `chats.memoryLearning` capability. */
-  memoryLearning(chatId: string): Promise<{ learning: "on" | "off"; shared: boolean }>;
-  setMemoryLearning(chatId: string, learning: "on" | "off"): Promise<"on" | "off">;
+  memoryLearning(chatId: string): Promise<{ learning: "on" | "off"; shared: boolean; revision: number }>;
+  /** `baseRevision` is the switch revision last read; a write based on a superseded state is refused (409). */
+  setMemoryLearning(chatId: string, learning: "on" | "off", baseRevision: number): Promise<{ learning: "on" | "off"; revision: number }>;
   /** A5 `/btw` and "Fork side chat": the read-only side thread of a chat. */
   sideChat: {
     get(chatId: string): Promise<CanonicalSideChatSnapshot>;
@@ -53,6 +54,11 @@ export interface Ws5ChatClient {
 }
 
 const chatPath = (chatId: string) => `/api/chats/${encodeURIComponent(CanonicalChatIdSchema.parse(chatId))}`;
+
+function switchRevision(value: unknown): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) throw new Error("Memory switch revision unavailable");
+  return value;
+}
 
 function requestId(): string {
   return `req_${globalThis.crypto.randomUUID().replaceAll("-", "")}`;
@@ -91,12 +97,12 @@ export function createWs5ChatClient(request: Ws5ChatRequest): Ws5ChatClient {
       `${chatPath(chatId)}/rewinds/${encodeURIComponent(CanonicalChatRewindIdSchema.parse(rewindId))}/undo`, "POST",
       CanonicalUndoRewindRequestSchema.parse({ baseRevision }))),
     async memoryLearning(chatId) {
-      const value = await request(`${chatPath(chatId)}/memory-learning`, "GET") as { learning?: unknown; shared?: unknown };
-      return { learning: value.learning === "off" ? "off" : "on", shared: value.shared === true };
+      const value = await request(`${chatPath(chatId)}/memory-learning`, "GET") as { learning?: unknown; shared?: unknown; revision?: unknown };
+      return { learning: value.learning === "off" ? "off" : "on", shared: value.shared === true, revision: switchRevision(value.revision) };
     },
-    async setMemoryLearning(chatId, learning) {
-      const value = await request(`${chatPath(chatId)}/memory-learning`, "PATCH", { learning }) as { learning?: unknown };
-      return value.learning === "off" ? "off" : "on";
+    async setMemoryLearning(chatId, learning, baseRevision) {
+      const value = await request(`${chatPath(chatId)}/memory-learning`, "PATCH", { learning, baseRevision }) as { learning?: unknown; revision?: unknown };
+      return { learning: value.learning === "off" ? "off" : "on", revision: switchRevision(value.revision) };
     },
     sideChat: {
       get: async (chatId) => CanonicalSideChatSnapshotSchema.parse(await request(`${chatPath(chatId)}/side-chat`, "GET")),
