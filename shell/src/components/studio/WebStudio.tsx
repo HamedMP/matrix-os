@@ -62,8 +62,9 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   useEffect(() => { setActiveContext({ computerId: COMPUTER_ID, projectId: null, tabId: activeId }); }, [activeId]);
   const health = fleetHealth([{ id: COMPUTER_ID, label: COMPUTER_LABEL, connection: chip.connection }], true);
 
-  const open = useCallback((name: string, path: string) => useWindowManager.getState().openWindow(name, path, 0), []);
-  const activate = (id: string) => useWindowManager.getState().restoreAndFocusWindow(id);
+  // Opening or activating a tab closes a full page over it, so the requested tab is visible.
+  const open = useCallback((name: string, path: string) => { setPage(null); useWindowManager.getState().openWindow(name, path, 0); }, []);
+  const activate = (id: string) => { setPage(null); useWindowManager.getState().restoreAndFocusWindow(id); };
   const integration = useWebStudioIntegration({ openSettings, openApp: open });
   useWebStudioStartup({ ...startup, openSettings, open });
   const close = (id: string) => useWindowManager.getState().closeWindow(id);
@@ -149,6 +150,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         main={(
           <>
             {page === "apps" ? <div className="st-page-overlay"><WebAppsPage onBack={() => setPage(null)} onOpen={(app) => { open(app.name, app.path); setPage(null); }} /></div> : null}
+            <div className="st-page-covered" inert={page !== null} aria-hidden={page !== null ? true : undefined}>
             <TabBar tabs={tabs} activeId={activeId} onActivate={activate} onClose={close} onNew={newTerminal} />
             <div className="st-tab-panels">
               {windows.length === 0 ? (
@@ -166,6 +168,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
                   <WebTabSurface win={win} chat={chat} active={win.id === activeId} />
                 </div>
               ))}
+            </div>
             </div>
           </>
         )}

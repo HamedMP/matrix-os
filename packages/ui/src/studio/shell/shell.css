@@ -254,3 +254,4 @@
 .st-page-overlay { position: absolute; inset: 0; z-index: 7; display: flex; background: var(--studio-surface-base); }
 .st-page-overlay > .st-full-page { border: 0; border-radius: 0; }
 .st-main-card { position: relative; }
+.st-page-covered { display: contents; }
