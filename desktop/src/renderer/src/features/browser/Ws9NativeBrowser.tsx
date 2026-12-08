@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import { BrowserApp, newBrowserTabId, type BrowserAppPersistence, type BrowserComputer } from "@matrix-os/ui/browser-app";
+import { BrowserApp, type BrowserAppPersistence, type BrowserComputer } from "@matrix-os/ui/browser-app";
 import { useWs9Flags } from "@matrix-os/ui/desktop";
-import { normalizeBrowserUrl, type BrowserTabsState } from "@matrix-os/contracts";
 import EmbedHost from "../embeds/EmbedHost";
 import { invoke } from "../../lib/operator";
 import { releaseParkedEmbed } from "../embeds/embed-parking";
@@ -14,40 +13,15 @@ import { useRuntimeComputers } from "../../stores/runtime-computers";
 import { useBrowserNavigation } from "../../stores/browser-navigation";
 
 const TABS_KEY = "matrix.ws9.browser.tabs.v1:native";
-const LEGACY_SESSION_KEY = "matrix.desktop.browser.session.v1";
 const THIS_MAC = "local";
-
-/** The old Browser's tabs (max 8, This Mac) move into the new store once; the old key is then removed. */
-export function migrateLegacyBrowserSession(storage: Pick<Storage, "getItem" | "removeItem">): BrowserTabsState | null {
-  let raw: string | null;
-  try {
-    raw = storage.getItem(LEGACY_SESSION_KEY);
-  } catch (error: unknown) {
-    console.warn("[browser] Old tabs unreadable:", error instanceof Error ? error.name : "UnknownError");
-    return null;
-  }
-  if (!raw) return null;
-  storage.removeItem(LEGACY_SESSION_KEY);
-  try {
-    const parsed = JSON.parse(raw) as { tabs?: Array<{ url?: unknown }> };
-    const tabs = (Array.isArray(parsed.tabs) ? parsed.tabs : []).slice(0, 8).flatMap((tab) => {
-      const url = typeof tab?.url === "string" ? normalizeBrowserUrl(tab.url) : null;
-      return url ? [{ tabId: newBrowserTabId(), computerId: THIS_MAC, mode: "this_mac" as const, url }] : [];
-    });
-    return { version: 1, tabs, activeTabId: tabs.at(-1)?.tabId ?? null, lastComputerId: THIS_MAC };
-  } catch (error: unknown) {
-    if (!(error instanceof SyntaxError)) throw error;
-    return null;
-  }
-}
 
 type TabStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 /**
  * Saved Browser tabs for one signed-in account: the next account on a shared Mac
  * never sees (or loads through its own computer) another account's URLs. Signed
- * out, tabs live only in memory. The old installation-wide tabs move into the
- * first account that signs in, then the old key is gone.
+ * out, tabs live only in memory. Today's Browser keeps its installation-wide tabs
+ * to itself: they have no owner, so no account inherits them.
  */
 export function browserTabsPersistence(account: string | null, storage: TabStorage = window.localStorage): BrowserAppPersistence | undefined {
   if (!account) return undefined;
@@ -56,8 +30,7 @@ export function browserTabsPersistence(account: string | null, storage: TabStora
     load() {
       try {
         const raw = storage.getItem(key);
-        if (raw) return JSON.parse(raw);
-        return migrateLegacyBrowserSession(storage);
+        return raw ? JSON.parse(raw) : null;
       } catch (error: unknown) {
         console.warn("[browser] Saved tabs unreadable:", error instanceof Error ? error.name : "UnknownError");
         return null;
