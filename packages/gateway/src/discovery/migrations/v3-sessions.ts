@@ -12,6 +12,7 @@ export async function migrateDiscoverySessionsV3(trx: DiscoveryTrx): Promise<voi
       participant_id TEXT NOT NULL REFERENCES discovery_participants(id) ON DELETE CASCADE,
       state TEXT NOT NULL CHECK (state IN ('pending', 'consented', 'active', 'paused', 'ended', 'shared', 'declined', 'abandoned', 'failed', 'deleted')),
       mode TEXT NOT NULL CHECK (mode IN ('text', 'voice')),
+      max_minutes INTEGER NOT NULL CHECK (max_minutes BETWEEN 5 AND 30),
       question_index INTEGER NOT NULL DEFAULT 0 CHECK (question_index BETWEEN 0 AND 200),
       revision BIGINT NOT NULL DEFAULT 1 CHECK (revision > 0),
       show_name BOOLEAN NOT NULL DEFAULT false,
@@ -28,7 +29,7 @@ export async function migrateDiscoverySessionsV3(trx: DiscoveryTrx): Promise<voi
   `).execute(trx);
   // One live session per invitation; deleted sessions do not block starting over.
   await sql`CREATE UNIQUE INDEX idx_discovery_sessions_live ON discovery_interview_sessions(invitation_id) WHERE state <> 'deleted'`.execute(trx);
-  await sql`CREATE INDEX idx_discovery_sessions_interview ON discovery_interview_sessions(interview_id, state)`.execute(trx);
+  await sql`CREATE INDEX idx_discovery_sessions_interview ON discovery_interview_sessions(interview_id, state, id)`.execute(trx);
 
   await sql.raw(`
     CREATE TABLE discovery_transcript_segments (

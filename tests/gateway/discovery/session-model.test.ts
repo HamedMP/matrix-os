@@ -13,8 +13,8 @@ import { createTestDb } from "./helpers.js";
  * specs/2790-discover-automate/models/DiscoverySession.tla). Random command
  * sequences, including stale revisions, run against the real service on
  * Postgres; after every step the observed state must be reachable from the
- * previous one through SESSION_TRANSITIONS, the programme sees transcripts only
- * after Share, and the revision moves by exactly one per accepted write.
+ * previous one through SESSION_TRANSITIONS, a lone transcript stays private
+ * even after Share, and the revision moves by exactly one per accepted write.
  */
 type Command = { kind: "answer" | "pause" | "resume" | "end" | "share" | "delete" | "edit"; stale: boolean };
 
@@ -74,9 +74,8 @@ describe("session lifecycle model", () => {
               expect(current.revision).toBe(before.revision);
               expect(current.state).toBe(before.state);
             }
-            const shared = (await sessions.sharedTranscripts(programme.id, iv.id)).items;
-            if (deleted || current.state !== "shared") expect(shared).toEqual([]);
-            else expect(shared).toHaveLength(1);
+            const shared = await sessions.sharedTranscripts(programme.id, iv.id);
+            expect(shared).toEqual({ items: [], nextCursor: null, waitingFor: current.state === "shared" ? 2 : 3 });
           }
           if (deleted) expect(await handle.db.selectFrom("discovery_transcript_segments").selectAll().execute()).toEqual([]);
           expect(interviewScript(draft)).toHaveLength(3);

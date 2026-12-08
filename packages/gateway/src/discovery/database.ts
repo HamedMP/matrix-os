@@ -111,6 +111,7 @@ export interface DiscoverySessionsTable {
   participant_id: string;
   state: "pending" | "consented" | "active" | "paused" | "ended" | "shared" | "declined" | "abandoned" | "failed" | "deleted";
   mode: "text" | "voice";
+  max_minutes: number;
   question_index: number;
   revision: ColumnType<string | number, number, number>;
   show_name: boolean;

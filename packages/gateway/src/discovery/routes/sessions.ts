@@ -77,8 +77,8 @@ export function registerSessionRoutes(app: Hono, deps: SessionRouteDeps): void {
   app.post("/programmes/:pid/interviews/:iid/decline", deps.jsonLimit, async (c) => {
     const actor = await member(c);
     const { pid, iid } = await interviewIds(c);
-    parse(DeclineRequestSchema, await body(c));
-    await deps.sessions.decline(pid, iid, actor);
+    const request = parse(DeclineRequestSchema, await body(c));
+    await deps.sessions.decline(pid, iid, actor, request.cardHash);
     return c.json({ ok: true });
   });
 
