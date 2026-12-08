@@ -163,6 +163,15 @@ describe("replies and sending", () => {
     expect(gmail.calls.saveDraft).toHaveLength(1);
   });
 
+  it("refuses to send unresolved tracked text at the store boundary", async () => {
+    const { store, gmail } = await setup();
+    const id = store.compose()!;
+    store.editDraft(id, { to: [{ address: "bob@example.com" }], bodyHtml: '<p>Hello <ins class="redline-ins">Assistant</ins></p>' });
+    expect(await store.sendDraft(id)).toBe(false);
+    expect(gmail.calls.sendDraft).toEqual([]);
+    expect(store.getSnapshot().drafts[id].error?.code).toBe("review_required");
+  });
+
   it("refuses to send without recipients and never retries a failed send", async () => {
     const { store, gmail } = await setup();
     const id = store.compose()!;

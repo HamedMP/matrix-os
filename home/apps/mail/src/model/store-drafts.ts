@@ -19,6 +19,7 @@ import {
   type Draft,
 } from "../../../_shared/office-accounts/types/mail";
 import { copyAttachments, listedAttachments } from "./draft-attachments";
+import { hasTrackedMarkup } from "../compose/redline-body";
 import { composeDraft, buildDraftFromThread } from "./drafts";
 import { draftFromProviderMessage } from "./provider-draft";
 import { asMailError, localMailError, toMailError } from "./errors";
@@ -55,7 +56,7 @@ export interface DraftActions {
   /** Throws the draft away, also at the provider when it can. */
   discardDraft(localId: string): Promise<void>;
   /** Saves if needed and sends. Call only from an explicit owner click. */
-  sendDraft(localId: string): Promise<boolean>;
+  sendDraft(localId: string, expectedRevision?: number): Promise<boolean>;
   dispose(): void;
 }
 
@@ -364,9 +365,14 @@ export function createDraftActions(ctx: StoreContext, lists: ListActions): Draft
       }
     },
 
-    async sendDraft(id) {
+    async sendDraft(id, expectedRevision = ctx.get().drafts[id]?.revision) {
       let draft = ctx.get().drafts[id];
       if (!draft || draft.sending || discarding.has(id)) return false;
+      if (draft.revision !== expectedRevision || hasTrackedMarkup(draft.draft.bodyHtml)) {
+        const code = draft.revision !== expectedRevision ? "draft_changed" : "review_required";
+        ctx.set((s) => patchDraft(s, id, { error: localMailError(code) }));
+        return false;
+      }
       const issues = draftIssues(composeDraft(draft), { forSend: true });
       if (issues.length) {
         ctx.set((s) => patchDraft(s, id, { issues, error: localMailError("draft_invalid") }));
@@ -378,11 +384,11 @@ export function createDraftActions(ctx: StoreContext, lists: ListActions): Draft
         return false;
       }
       clearTimer(id);
+      ctx.set((s) => patchDraft(s, id, { sending: true, error: null }));
       if (inFlight[id]) await inFlight[id];
       draft = ctx.get().drafts[id];
-      if (!draft || draft.sending || discarding.has(id)) return false;
+      if (!draft) return false;
       const snapshot = draft;
-      ctx.set((s) => patchDraft(s, id, { sending: true, error: null }));
       try {
         let providerId = snapshot.draft.id;
         if (!providerId || snapshot.revision > snapshot.savedRevision) {

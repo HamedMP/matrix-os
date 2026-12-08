@@ -27,6 +27,8 @@ export const MAIL_LOCAL_ERROR_MESSAGES = Object.freeze({
   triage_pending: "Mail is still applying a change. Try again in a moment.",
   snooze_budget: "Snooze one conversation at a time and keep at most 1,000 active snoozes.",
   closed_draft_budget: "Save or discard a closed draft before closing another unsaved draft.",
+  review_required: "Review the tracked changes before sending this draft.",
+  draft_changed: "The draft changed. Review it and click Send again.",
 } as const);
 
 export type MailLocalErrorCode = keyof typeof MAIL_LOCAL_ERROR_MESSAGES;

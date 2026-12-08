@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Maximize2, Minimize2, Paperclip, Trash2, X } from "lucide-react";
+import { Maximize2, Minimize2, Paperclip, Send, Trash2, X } from "lucide-react";
 import { ReviewBar, TextField } from "../../../../_shared/office-ui";
 import type { DraftIssue } from "../../../../_shared/office-accounts/types/mail";
 import { collectKnownAddresses } from "../../compose/address-book";
 import { formatBytes } from "../../compose/attachments";
+import { sendComposedDraft } from "../../compose/send-flow";
 import { forget } from "../../compose/sessions";
 import { createSignatureStore, signatureHtml } from "../../compose/signature";
 import { composeDraft } from "../../model";
+import { useMailUi } from "../context";
 import { AttachmentPicker } from "./AttachmentPicker";
-import { DiscardDialog } from "./ComposeDialogs";
+import { ConfirmSend, DiscardDialog } from "./ComposeDialogs";
 import type { ComposerProps } from "./composer-props";
 import { FormatBar } from "./FormatBar";
 import { RecipientField } from "./RecipientField";
@@ -42,6 +44,7 @@ export function titleFor(kind: ComposerProps["draft"]["kind"]): string {
 
 export function ComposeForm(props: ComposeFormProps) {
   const { store, state, draft, entries, onClose, popped, onTogglePop, now = Date.now } = props;
+  const { notify } = useMailUi();
   const bridge = props.bridge;
   const id = draft.localId;
   const account = entries.find((entry) => entry.account.id === draft.accountId)?.account;
@@ -50,6 +53,8 @@ export function ComposeForm(props: ComposeFormProps) {
   const body = useComposeBody({ store, draft, ownerName, now });
   const recipients = useRecipients(store, id);
   const editor = useRef<RichEditorHandle>(null);
+  const send = useRef<HTMLButtonElement>(null);
+  const review = useRef<HTMLDivElement>(null);
 
   const [signatures] = useState(() => createSignatureStore(bridge));
   const [showCopies, setShowCopies] = useState(draft.draft.cc.length > 0 || draft.draft.bcc.length > 0);
@@ -59,6 +64,8 @@ export function ComposeForm(props: ComposeFormProps) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [attaching, setAttaching] = useState(false);
   const [discardOpen, setDiscardOpen] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const ownAddresses = useMemo(() => entries.map((entry) => entry.account.address), [entries]);
   const book = useMemo(() => collectKnownAddresses(state.threads, ownAddresses), [state.threads, ownAddresses]);
@@ -84,6 +91,29 @@ export function ComposeForm(props: ComposeFormProps) {
   const current = index >= 0 ? changes[index] : null;
   const composed = composeDraft(draft);
   const busy = draft.sending;
+
+  const submit = async () => {
+    setNotice(null);
+    try {
+      if (await sendComposedDraft(store, id, { kind: "click" }) === "sent") {
+        forget(id);
+        notify("Message sent", "success");
+      }
+    } catch (error: unknown) {
+      console.warn("[mail] compose.send.failed", error instanceof Error ? error.name : "UnknownError");
+      setNotice("The message could not be sent. Your draft is kept.");
+    }
+  };
+
+  const requestSend = () => {
+    if (busy || attaching) return;
+    if (recipients.flush()) {
+      setNotice("Fix or remove the addresses marked in red.");
+      return;
+    }
+    if (changes.length > 0) setConfirming(true);
+    else void submit();
+  };
 
   const close = () => {
     const latest = store.getSnapshot().drafts[id];
@@ -148,7 +178,7 @@ export function ComposeForm(props: ComposeFormProps) {
           assistant={null}
         />
         {changes.length > 0 && (
-          <div className="mail-compose__review">
+          <div className="mail-compose__review" ref={review}>
             <ReviewBar
               total={changes.length}
               index={index}
@@ -171,7 +201,7 @@ export function ComposeForm(props: ComposeFormProps) {
           onInput={body.onUserInput}
           onUndo={body.undo}
           onRedo={body.redo}
-          onSendShortcut={() => undefined}
+          onSendShortcut={() => send.current?.focus()}
           onLinkShortcut={() => setLinkOpen(true)}
           currentChangeId={current?.id ?? null}
           disabled={busy}
@@ -204,10 +234,11 @@ export function ComposeForm(props: ComposeFormProps) {
           </ul>
         )}
       </div>
-      {(draft.issues.length > 0 || draft.error) && (
+      {(draft.issues.length > 0 || draft.error || notice) && (
         <ul className="mail-compose__issues" role="alert">
           {draft.issues.map((issue) => <li key={issue}>{ISSUE_TEXT[issue]}</li>)}
           {draft.error && <li>{draft.error.message}</li>}
+          {notice && <li>{notice}</li>}
         </ul>
       )}
       <footer className="mail-compose__footer">
@@ -226,8 +257,11 @@ export function ComposeForm(props: ComposeFormProps) {
         <button type="button" className="oui-button oui-button--ghost" disabled={busy} onClick={() => setDiscardOpen(true)}>
           <Trash2 size={14} aria-hidden="true" /> Discard
         </button>
-        <button type="button" className="oui-button oui-button--primary" disabled={draft.saving || attaching} onClick={() => { if (!recipients.flush()) void store.saveDraft(id); }}>
+        <button type="button" className="oui-button" disabled={draft.saving || attaching || busy} onClick={() => { if (!recipients.flush()) void store.saveDraft(id); }}>
           Save draft
+        </button>
+        <button ref={send} type="button" className="oui-button oui-button--primary" disabled={busy || attaching} onClick={requestSend}>
+          <Send size={14} aria-hidden="true" /> Send
         </button>
       </footer>
       {bridge?.files && (
@@ -243,6 +277,10 @@ export function ComposeForm(props: ComposeFormProps) {
           }}
         />
       )}
+      <ConfirmSend open={confirming} pending={changes.length} onCancel={() => setConfirming(false)}
+        onReview={() => { setConfirming(false); requestAnimationFrame(() => review.current?.querySelector("button")?.focus()); }}
+        onConfirm={() => { setConfirming(false); body.accept("all"); void submit(); }}
+      />
       <DiscardDialog
         open={discardOpen}
         onCancel={() => setDiscardOpen(false)}

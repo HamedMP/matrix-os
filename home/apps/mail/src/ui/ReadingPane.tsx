@@ -5,7 +5,6 @@ import type { MailState } from "../model";
 import { useMailUi } from "./context";
 import { useState } from "react";
 import { MessageCard } from "./MessageCard";
-import { sanitizeForQuote } from "../html";
 import type { ThreadKey } from "../model";
 
 export function ConversationMessages({ thread, threadKey }: { thread: MailThread; threadKey: ThreadKey }) {
@@ -19,9 +18,7 @@ export function ConversationMessages({ thread, threadKey }: { thread: MailThread
     <div className="mail-reading__messages">
       {thread.messages.map((message) => (
         <MessageCard key={message.id} message={message} provider={provider} expanded={expanded.includes(message.id)} onToggle={() => toggle(message.id)}
-          onEditDraft={message.draftId ? () => void store.editProviderDraft(threadKey, message.id, {
-            bodyHtml: message.bodyHtml ? sanitizeForQuote(message.bodyHtml) : undefined,
-          }) : undefined}
+          onEditDraft={message.draftId ? () => void store.editProviderDraft(threadKey, message.id) : undefined}
         />
       ))}
     </div>

@@ -9,6 +9,9 @@
  */
 import { emptyDraft, type Draft, type DraftAttachment, type MailMessage, type MailThread } from "../../../_shared/office-accounts/types/mail";
 import { textToHtml } from "../../../_shared/office-accounts/mail/text";
+import { ComposeBody } from "../compose/compose-body";
+import { hasTrackedMarkup } from "../compose/redline-body";
+import { sanitizeForQuote } from "../html/sanitize";
 import type { DraftKind } from "./types";
 
 export interface ProviderDraftOptions {
@@ -28,6 +31,10 @@ export function draftFromProviderMessage(thread: MailThread, message: MailMessag
   if (!message.draftId) throw new RangeError("Not a draft");
   const answered = answeredMessage(thread, thread.messages.indexOf(message));
   const bodyText = message.bodyText.replace(/\r\n?/g, "\n");
+  const source = message.bodyHtml;
+  const bodyHtml = source && hasTrackedMarkup(source)
+    ? ComposeBody.fromDraftHtml(source, message.sentAt).draftBody().bodyHtml
+    : options.bodyHtml ?? (source ? sanitizeForQuote(source) : bodyText ? `<div>${textToHtml(bodyText)}</div>` : "");
   const draft: Draft = {
     ...emptyDraft(),
     id: message.draftId,
@@ -35,7 +42,7 @@ export function draftFromProviderMessage(thread: MailThread, message: MailMessag
     cc: [...message.cc],
     bcc: [...message.bcc],
     subject: message.subject,
-    bodyHtml: options.bodyHtml ?? (bodyText ? `<div>${textToHtml(bodyText)}</div>` : ""),
+    bodyHtml,
     bodyText,
     attachments: options.attachments,
     ...(answered ? { threadId: thread.id, inReplyToMessageId: answered.id } : {}),

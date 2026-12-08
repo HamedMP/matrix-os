@@ -10,7 +10,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function installBridge(enabled = false, beforeSave?: () => Promise<void>) {
+function installBridge(enabled = false, beforeSave?: () => Promise<void>, reviewedDraftHtml?: string) {
   let changed: (() => void) | undefined;
   const service = vi.fn(async (_service: string, action: string, input: { threadId?: string; format?: string } = {}) => {
     switch (action) {
@@ -21,9 +21,19 @@ function installBridge(enabled = false, beforeSave?: () => Promise<void>) {
         await beforeSave?.();
         return { data: { id: "provider-draft" } };
       }
+      case "list_drafts": return { data: { drafts: [{ id: "original-draft", message: { id: GMAIL_MESSAGE_A1_FULL.id } }] } };
+      case "update_draft": return { data: { id: "original-draft" } };
+      case "send_draft": return { data: { id: "sent-message" } };
       case "list_threads_query": return { data: { threads: Array.from({ length: 25 }, (_, i) => ({ id: `t${i}` })) } };
       case "get_thread": {
-        const messages = input.format === "full" ? [GMAIL_MESSAGE_A1_FULL] : GMAIL_THREAD_A_SUMMARY.messages;
+        const draftMessage = reviewedDraftHtml ? {
+          ...GMAIL_MESSAGE_A1_FULL, labelIds: ["DRAFT"], payload: {
+            headers: GMAIL_MESSAGE_A1_FULL.payload.headers,
+            mimeType: "text/html",
+            body: { data: Buffer.from(reviewedDraftHtml).toString("base64url"), size: reviewedDraftHtml.length },
+          },
+        } : GMAIL_MESSAGE_A1_FULL;
+        const messages = input.format === "full" ? [draftMessage] : GMAIL_THREAD_A_SUMMARY.messages;
         return { data: { ...GMAIL_THREAD_A_SUMMARY, id: input.threadId, messages } };
       }
       default: throw new Error(`Unexpected action ${action}`);
@@ -106,4 +116,23 @@ it("edits a rich draft and shows Draft saved only after Gmail acknowledges it", 
     bodyHtml: expect.stringContaining("<strong>Hello!</strong>"),
   });
   expect(service.mock.calls.some(([, action]) => action === "send_draft")).toBe(false);
+});
+
+it("reopens Assistant redlines in a provider draft and sends exactly once after click and confirmation", async () => {
+  const { service } = installBridge(true, undefined, '<p>Hello <ins class="redline-ins" title="Inserted by Assistant">from the Assistant</ins></p>');
+  render(<App />);
+  fireEvent.click((await screen.findAllByRole("row"))[0]);
+  fireEvent.click(await screen.findByRole("button", { name: "Edit draft" }));
+  expect(await screen.findByText("Inserted by Assistant")).toBeTruthy();
+  const sendCalls = () => service.mock.calls.filter(([, action]) => action === "send_draft");
+  expect(sendCalls()).toHaveLength(0);
+  fireEvent.click(screen.getByRole("button", { name: "Send", exact: true }));
+  const confirmation = await screen.findByRole("alertdialog", { name: "Unresolved changes" });
+  expect(sendCalls()).toHaveLength(0);
+  await act(async () => { fireEvent.click(within(confirmation).getByRole("button", { name: "Accept all and send" })); });
+  expect(sendCalls()).toHaveLength(1);
+  expect(sendCalls()[0][2]).toEqual({ draftId: "original-draft" });
+  const updated = service.mock.calls.find(([, action]) => action === "update_draft")?.[2];
+  expect(updated).toMatchObject({ bodyText: expect.stringContaining("from the Assistant") });
+  expect(updated).not.toMatchObject({ bodyHtml: expect.stringContaining("redline-ins") });
 });
