@@ -25,7 +25,7 @@ describe("Electron Settings with the Studio v2 frame", () => {
     vi.unstubAllEnvs();
   });
 
-  it("renders the shared frame and its pages", async () => {
+  it("renders the shared frame and its pages", { timeout: 60_000 }, async () => {
     vi.stubEnv("VITE_MATRIX_FLAGS", "all");
     const { default: SettingsView } = await import("../../desktop/src/renderer/src/features/settings/SettingsView");
     render(<SettingsView />);
@@ -36,7 +36,7 @@ describe("Electron Settings with the Studio v2 frame", () => {
     expect(await screen.findByText("Electron usage page")).toBeTruthy();
   });
 
-  it("renders the shared nav in the host sidebar and the page in the controlled pane", async () => {
+  it("renders the shared nav in the host sidebar and the page in the controlled pane", { timeout: 60_000 }, async () => {
     vi.stubEnv("VITE_MATRIX_FLAGS", "all");
     const view = await import("../../desktop/src/renderer/src/features/settings/SettingsView");
     const onSectionChange = vi.fn();

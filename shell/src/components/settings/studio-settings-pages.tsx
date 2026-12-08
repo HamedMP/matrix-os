@@ -1,6 +1,6 @@
 "use client";
 
-import { registerSettingsPage, type SettingsHostContext, type SettingsPage } from "@matrix-os/ui/settings";
+import { registerSettingsPage, settingsPages, type SettingsHostContext, type SettingsPage } from "@matrix-os/ui/settings";
 import {
   Bell,
   CableIcon,
@@ -136,5 +136,6 @@ let registered = false;
 export function ensureShellSettingsPages(): void {
   if (registered) return;
   registered = true;
-  for (const page of PAGES) registerSettingsPage(page);
+  // A hot reload re-runs this module while the shared registry keeps its pages: skip ids already there.
+  for (const page of PAGES) if (!settingsPages.get(page.id)) registerSettingsPage(page);
 }

@@ -41,7 +41,7 @@ import { useUi } from "../../stores/ui";
 import OrganizationSection from "../organization/OrganizationSection";
 import NotificationsSection from "./sections/NotificationsSection";
 import { SettingsFrame as StudioSettingsFrame, SettingsPageArea, SettingsRegistryNav, resolveSettingsSectionId as resolveStudioSectionId, settingsPages } from "@matrix-os/ui/settings";
-import { lifecycleFlagsOn } from "@matrix-os/ui/billing";
+import { studioLifecycleEnabledNow, useStudioLifecycleEnabled } from "./studio-lifecycle-flag";
 import "@matrix-os/ui/settings.css";
 import { ensureDesktopSettingsPages, INSTALLED_APPS_FLAG } from "./studio-settings-pages";
 
@@ -99,14 +99,10 @@ const SECTION_GROUPS = Object.keys(SECTIONS_BY_GROUP);
 
 export function isSettingsSectionId(value: string): value is SettingsSectionId {
   // Studio v2 pages are registered by id (spec 2792 LC-11); old ids redirect to them.
-  if (studioSettingsEnabled()) return settingsPages.get(resolveStudioSectionId(value)) !== undefined;
+  if (studioLifecycleEnabledNow()) return settingsPages.get(resolveStudioSectionId(value)) !== undefined;
   return SECTIONS.some((candidate) => candidate.id === value);
 }
 
-/** Studio v2 lifecycle flags (swarm-stub for WS-2 client.flags; the dev build sets VITE_MATRIX_FLAGS). */
-function studioSettingsEnabled(): boolean {
-  return lifecycleFlagsOn(import.meta.env.VITE_MATRIX_FLAGS);
-}
 
 export function resolveSettingsSectionId(value: string): SettingsSectionId | null {
   if (value === "agent" || value === "providers") return "agents-providers";
@@ -122,7 +118,8 @@ export function SettingsSidebar({
 }) {
   // Installed apps is listed only where this computer can install them.
   const installsAvailable = useInstalledApps()?.available === true;
-  if (studioSettingsEnabled()) {
+  const studio = useStudioLifecycleEnabled();
+  if (studio) {
     // The host's sidebar becomes the shared Settings nav (spec 2792 LC-11).
     return (
       <SettingsRegistryNav
@@ -200,6 +197,7 @@ export default function SettingsView({
   section?: SettingsSectionId;
   onSectionChange?: (section: SettingsSectionId) => void;
 } = {}) {
+  const studio = useStudioLifecycleEnabled();
   const [localSection, setLocalSection] = useState<SettingsSectionId>("agents-providers");
   const requestedSection = useUi((s) => s.requestedSettingsSection);
   const section = controlledSection ?? localSection;
@@ -210,14 +208,14 @@ export default function SettingsView({
   useEffect(() => {
     if (!requestedSection) return;
     if (controlledSection !== undefined) return;
-    const resolvedSection = studioSettingsEnabled()
+    const resolvedSection = studioLifecycleEnabledNow()
       ? requestedSection as SettingsSectionId
       : resolveSettingsSectionId(requestedSection);
     if (resolvedSection) setLocalSection(resolvedSection);
     useUi.getState().clearRequestedSettingsSection();
   }, [controlledSection, requestedSection]);
 
-  if (studioSettingsEnabled()) {
+  if (studio) {
     return (
       <StudioSettingsView
         section={section}

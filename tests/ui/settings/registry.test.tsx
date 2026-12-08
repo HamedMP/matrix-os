@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   SETTINGS_GROUPS,
+  SETTINGS_LISTENER_CAP,
   SETTINGS_REGISTRY_CAP,
   SettingsEmptyCard,
   SettingsFrame,
@@ -55,6 +56,13 @@ describe("Settings registry", () => {
     expect(() => registerSettingsPage(page("Bad Id"))).toThrow(/invalid/);
     for (let index = 1; index < SETTINGS_REGISTRY_CAP; index += 1) registerSettingsPage(page(`p${index}`));
     expect(() => registerSettingsPage(page("overflow"))).toThrow(/full/);
+  });
+
+  it("refuses a subscriber past the cap instead of evicting a live one", () => {
+    const offs = Array.from({ length: SETTINGS_LISTENER_CAP }, () => settingsPages.subscribe(() => undefined));
+    expect(() => settingsPages.subscribe(() => undefined)).toThrow(/too many/);
+    offs.forEach((off) => off());
+    expect(() => settingsPages.subscribe(() => undefined)()).not.toThrow();
   });
 
   it("unregisters only its own entry", () => {
