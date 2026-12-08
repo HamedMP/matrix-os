@@ -1,14 +1,17 @@
 "use client";
 
 import { useMemo } from "react";
-import { StoreView, storeViewFromPath } from "@matrix-os/ui/store";
+import { StoreView, storeViewFromParams, storeViewFromPath } from "@matrix-os/ui/store";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { useSocket } from "@/hooks/useSocket";
 import { routeAppBridgeLaunch } from "@/lib/builtin-apps";
 import { createWebStorePort } from "./web-store-port";
 
-/** `__matrix-store__` on Web Desktop and Web Canvas (spec 2786 R-UI-1). */
-export function WebStoreHost({ path }: { path?: string }) {
+/**
+ * `__matrix-store__` on Web Desktop and Web Canvas (spec 2786 R-UI-1), and the Store tab in Web
+ * Studio, which passes its tab ref (the view rides in the tab's params) instead of a window path.
+ */
+export function WebStoreHost({ path, tabRef }: { path?: string; tabRef?: { kind: string; params?: Readonly<Record<string, string>> } }) {
   const { send } = useSocket();
   const port = useMemo(() => createWebStorePort((path, name) => {
     routeAppBridgeLaunch(name, path, (title, target) => useWindowManager.getState().openWindow(title, target, 0));
@@ -17,5 +20,6 @@ export function WebStoreHost({ path }: { path?: string }) {
     send({ type: "message", text: prompt });
     useWindowManager.getState().openWindow("Chat", "__chat__", 0);
   }), [send]);
-  return <StoreView key={path} port={port} initialView={storeViewFromPath(path)} />;
+  const view = path !== undefined ? storeViewFromPath(path) : storeViewFromParams(tabRef?.kind === "builtin" ? tabRef.params : undefined);
+  return <StoreView key={view} port={port} initialView={view} />;
 }

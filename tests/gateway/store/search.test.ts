@@ -5,6 +5,8 @@ import { AppGalleryCatalogSchema, type GalleryAppListing } from "../../../packag
 import { StoreSearchPageSchema, matchStoreListing, storeSearchTerms, firstPartyListingFromGalleryApp } from "../../../packages/contracts/src/store/index.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
 import { registerStoreRoutes } from "../../../packages/gateway/src/store/routes.js";
+import { createStorePlatformClient } from "../../../packages/gateway/src/store/platform-client.js";
+import type { StoreListing, StoreSearchPage } from "../../../packages/contracts/src/store/index.js";
 
 const gallery = AppGalleryCatalogSchema.parse(catalogJson);
 function build() {
@@ -63,5 +65,36 @@ describe("gateway store search (R-BR-6..9)", () => {
         }
       }
     }
+  });
+
+  it("pages through local and platform hits without dropping any (Greptile #4109)", async () => {
+    const remoteItems = Array.from({ length: 40 }, (_, i): StoreListing => ({
+      id: `pub${i}:note-${i}`, slug: `note-${i}`, kind: "app", name: `Note ${i}`, tagline: "Notes", description: "Notes app", category: "work",
+      icon: { type: "system", slug: "app" }, creator: { kind: "person", name: "x" }, firstParty: false, version: "1.0.0", rating: { average: 0, count: 0 }, installCount: 0,
+      worksWith: [], highlights: [], publishedAt: "2026-12-08T00:00:00.000Z", updatedAt: "2026-12-08T00:00:00.000Z",
+    }));
+    const platform = createStorePlatformClient({ url: "http://platform.test", fetchImpl: async url => {
+      const u = new URL(String(url));
+      if (u.pathname !== "/api/store/v2/search") return Response.json({ items: [], nextCursor: null, asOf: new Date().toISOString(), stale: false });
+      const pageNo = Number(u.searchParams.get("cursor") ?? "0");
+      const page: StoreSearchPage = { items: remoteItems.slice(pageNo * 24, pageNo * 24 + 24).map(listing => ({ listing: { ...listing, installed: false }, matched: ["name"] })), nextCursor: pageNo * 24 + 24 < remoteItems.length ? String(pageNo + 1) : null, asOf: new Date().toISOString(), stale: false, match: "all" };
+      return Response.json(page);
+    } });
+    const app = new Hono();
+    app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
+    registerStoreRoutes(app, { homePath: "/x", ownerIds: ["owner"], env: { MATRIX_FLAGS: "all" } as NodeJS.ProcessEnv, platform,
+      gallery: { async list(): Promise<GalleryAppListing[]> { return gallery.apps.map(a => ({ ...a, installed: false })); }, async install() { throw new Error("unused"); } } });
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    for (let i = 0; i < 10; i += 1) {
+      const page = StoreSearchPageSchema.parse(await (await app.request(`/api/store/search?q=note${cursor ? `&cursor=${cursor}` : ""}`)).json());
+      seen.push(...page.items.map(item => item.listing.id));
+      cursor = page.nextCursor;
+      if (!cursor) break;
+    }
+    expect(new Set(seen).size).toBe(seen.length);
+    for (const item of remoteItems) expect(seen).toContain(item.id);
+    expect(seen.filter(id => id.startsWith("matrix:")).length).toBeGreaterThan(0);
+    expect((await app.request("/api/store/search?q=note&cursor=bm90LWpzb24")).status).toBe(400);
   });
 });

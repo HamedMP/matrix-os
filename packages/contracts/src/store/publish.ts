@@ -69,6 +69,8 @@ export const StorePublishDraftSchema = z.strictObject({
   analysis: z.strictObject({ ok: z.boolean(), filesAnalyzed: z.number().int().min(0), notes: z.array(z.string().max(300)).max(20) }),
   scrub: StoreScrubStatusSchema,
   findings: z.array(StoreScrubFindingSchema).max(1000),
+  /** Findings beyond the first 1000 (already decided ones are listed last, so these need nothing). */
+  findingsHidden: z.number().int().min(0).optional(),
   seenGroups: z.array(StoreFindingKindSchema).max(5),
   excludedFiles: z.array(z.string().max(512)).max(2000),
   visibility: z.enum(["public", "org", "link"]),

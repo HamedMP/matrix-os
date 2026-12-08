@@ -15,6 +15,7 @@ import {
   type StoreSubmission,
 } from "@matrix-os/contracts/store";
 import { makeCleanCopy, type CleanFile } from "./clean-copy.js";
+import { rewriteRemovedFindings } from "./rewrite.js";
 import { listPublishableApps } from "./publishable-apps.js";
 import { applyFileHashes, applyScan, decide, emptyScrubState, leaveOut, markSeen, ScrubDecisionError, submitGuard, type ScrubState } from "./publish-state.js";
 
@@ -27,6 +28,8 @@ interface StoredDraft {
   scrub: StoreScrubStatus; state: ScrubState; files: CleanFile[];
   visibility: StorePublishDraft["visibility"]; autoUpdate: boolean; updatedAt: string; tables: number;
   submission?: StorePublishDraft["submission"];
+  /** Set while an upload is in flight: other changes wait until the platform answered. */
+  submitting?: boolean;
 }
 
 function idleScrub(filesTotal: number): StoreScrubStatus {
@@ -40,6 +43,13 @@ function idleScrub(filesTotal: number): StoreScrubStatus {
  * next to the draft's clean copy. Every patch is revision-checked; one scrub runs at a time and
  * resumes per file after a restart (a file's scan is committed with the draft).
  */
+/** The review shows at most 1000 findings, ones that still need a choice (or block) first. */
+function shownFindings<T extends { state: string }>(findings: readonly T[]): T[] {
+  if (findings.length <= 1000) return [...findings];
+  const open = findings.filter(f => f.state === "unseen" || f.state === "blocked");
+  return [...open, ...findings.filter(f => f.state !== "unseen" && f.state !== "blocked")].slice(0, 1000);
+}
+
 export function createStoreDrafts(options: { homePath: string; now?: () => number }) {
   const now = options.now ?? Date.now;
   const root = join(options.homePath, "data/store-staging/drafts");
@@ -47,7 +57,7 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
   const locks = new Map<string, Promise<unknown>>();
   let activeScrub: string | null = null;
   let closed = false;
-  let loaded = false;
+  let loading: Promise<void> | null = null;
 
   async function persist(draft: StoredDraft): Promise<void> {
     const dir = join(root, draft.id);
@@ -58,23 +68,31 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
     cache.set(draft.id, draft);
   }
 
-  async function loadAll(): Promise<void> {
-    if (loaded) return;
-    loaded = true;
-    let ids: string[] = [];
-    try { ids = await readdir(root); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-    for (const id of ids.filter(i => DRAFT_ID.test(i)).slice(0, 20)) {
-      try {
-        const draft = JSON.parse(await readFile(join(root, id, "draft.json"), "utf8")) as StoredDraft;
-        // A scrub that was running when the gateway stopped resumes from its committed files.
-        if (draft.scrub.status === "running") draft.scrub = { ...draft.scrub, status: "paused" };
-        cache.set(id, draft);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT" || error instanceof SyntaxError) continue;
-        throw error;
+  /** One shared load; a failed load is retried by the next caller instead of hiding drafts. */
+  function loadAll(): Promise<void> {
+    loading ??= (async () => {
+      let ids: string[] = [];
+      try { ids = await readdir(root); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+      for (const id of ids.filter(i => DRAFT_ID.test(i)).slice(0, 50)) {
+        try {
+          const draft = JSON.parse(await readFile(join(root, id, "draft.json"), "utf8")) as StoredDraft;
+          // A scrub or upload that was running when the gateway stopped resumes or can be retried.
+          if (draft.scrub.status === "running") draft.scrub = { ...draft.scrub, status: "paused" };
+          draft.submitting = false;
+          cache.set(id, draft);
+        } catch (error) {
+          // A folder without a readable draft is a creation that failed part way: remove it.
+          if ((error as NodeJS.ErrnoException).code === "ENOENT" || error instanceof SyntaxError) { await rm(join(root, id), { recursive: true, force: true }); continue; }
+          throw error;
+        }
       }
-    }
+    })().catch((error: unknown) => { loading = null; throw error; });
+    return loading;
+  }
+
+  function assertIdle(draft: StoredDraft): void {
+    if (draft.submitting) throw new StoreError("busy");
   }
 
   function withLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
@@ -89,7 +107,7 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
   function view(draft: StoredDraft): StorePublishDraft {
     return {
       id: draft.id, appSlug: draft.appSlug, revision: draft.revision, step: draft.step, listing: draft.listing, analysis: draft.analysis,
-      scrub: draft.scrub, findings: draft.state.findings.slice(0, 1000), seenGroups: draft.state.seenGroups, excludedFiles: draft.state.excluded,
+      scrub: draft.scrub, findings: shownFindings(draft.state.findings), findingsHidden: Math.max(0, draft.state.findings.length - 1000), seenGroups: draft.state.seenGroups, excludedFiles: draft.state.excluded,
       visibility: draft.visibility, autoUpdate: draft.autoUpdate, submission: draft.submission ?? null, canSubmit: submitGuard(draft.state), updatedAt: draft.updatedAt,
     };
   }
@@ -142,7 +160,9 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
         } else chunk += 1;
         await withLock(id, async () => {
           draft = await get(id);
-          const state = applyScan(draft.state, file.path, file.sha256, hits.slice(0, 500));
+          // More findings than a review can hold block the file (leave it out) instead of hiding the rest.
+          const bounded = hits.length <= 500 ? hits : [...hits.slice(0, 499), { kind: "credential" as const, ruleId: "scrub.too-many-findings", line: 1, match: file.path, confidence: "high" as const, after: "removed", why: "Too many findings to review in this file. Leave it out or clean it up, then check again." }];
+          const state = applyScan(draft.state, file.path, file.sha256, bounded);
           const dir = file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/")) : ".";
           await persist({ ...draft, state, scrub: { ...draft.scrub, status: "running", filesChecked: draft.scrub.filesChecked + 1, chunk, chunks, currentDir: dir }, updatedAt: new Date(now()).toISOString() });
         });
@@ -159,13 +179,7 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
     }
   }
 
-  return {
-    async apps() {
-      await loadAll();
-      return listPublishableApps(options.homePath, new Map([...cache.values()].map(d => [d.appSlug, d.id])));
-    },
-    async create(appSlug: string): Promise<StorePublishDraft> {
-      await loadAll();
+  async function createDraft(appSlug: string): Promise<StorePublishDraft> {
       const existing = [...cache.values()].find(d => d.appSlug === appSlug);
       if (existing) return view(existing);
       if (cache.size >= MAX_OPEN_DRAFTS) throw new StoreError("busy");
@@ -173,10 +187,18 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
       if (!app) throw new StoreError("not_found");
       if (app.blockedReason) throw new StoreError("incompatible");
       const id = randomUUID();
-      const files = await makeCleanCopy(join(options.homePath, "apps", appSlug), join(root, id, "clean"));
-      const texts: { path: string; text: string }[] = [];
-      for (const file of files.filter(f => f.text && f.bytes <= 512 * 1024).slice(0, 400)) texts.push({ path: file.path, text: (await readFile(join(root, id, "clean", file.path))).toString("utf8") });
-      const analysis = analyzeAppCapabilities(texts);
+      let files: CleanFile[];
+      let analysis: ReturnType<typeof analyzeAppCapabilities>;
+      try {
+        files = await makeCleanCopy(join(options.homePath, "apps", appSlug), join(root, id, "clean"));
+        const texts: { path: string; text: string }[] = [];
+        for (const file of files.filter(f => f.text && f.bytes <= 512 * 1024).slice(0, 400)) texts.push({ path: file.path, text: (await readFile(join(root, id, "clean", file.path))).toString("utf8") });
+        analysis = analyzeAppCapabilities(texts);
+      } catch (error) {
+        // A failed creation leaves nothing behind (the load-time sweep covers a crash here).
+        await rm(join(root, id), { recursive: true, force: true });
+        throw error;
+      }
       const draft: StoredDraft = {
         id, appSlug, revision: 1, step: "details",
         listing: { name: app.name.slice(0, 40), category: "work", tagline: `${app.name}, made with Matrix`.slice(0, 80), about: "", integrations: analysis.integrations.map(i => ({ service: i.service, actions: i.actions.slice(0, 16), required: true, withoutIt: "" })).slice(0, 8) },
@@ -185,13 +207,25 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
         state: applyFileHashes(emptyScrubState(), Object.fromEntries(files.map(f => [f.path, f.sha256]))),
         files, visibility: "public", autoUpdate: true, updatedAt: new Date(now()).toISOString(), tables: app.tables,
       };
-      await persist(draft);
+      try { await persist(draft); }
+      catch (error) { await rm(join(root, id), { recursive: true, force: true }); throw error; }
       return view(draft);
+  }
+
+  return {
+    async apps() {
+      await loadAll();
+      return listPublishableApps(options.homePath, new Map([...cache.values()].map(d => [d.appSlug, d.id])));
+    },
+    async create(appSlug: string): Promise<StorePublishDraft> {
+      await loadAll();
+      return withLock("__create__", () => createDraft(appSlug));
     },
     async get(id: string): Promise<StorePublishDraft> { return view(await get(id)); },
     async patch(id: string, patch: StoreDraftPatch): Promise<StorePublishDraft> {
       return withLock(id, async () => {
         const draft = await get(id);
+        assertIdle(draft);
         // Optimistic concurrency: the write names the revision it was based on.
         if (draft.revision !== patch.baseRevision) throw new StoreError("conflict");
         let next: StoredDraft = { ...draft, revision: draft.revision + 1, updatedAt: new Date(now()).toISOString() };
@@ -218,12 +252,20 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
       if (activeScrub && activeScrub !== id) throw new StoreError("busy");
       if (activeScrub === id) return view(draft);
       activeScrub = id;
-      const started = await withLock(id, async () => {
-        const current = await get(id);
-        const next = { ...current, step: "privacy" as const, scrub: { ...current.scrub, status: "running" as const } };
-        await persist(next);
-        return next;
-      });
+      let started: StoredDraft;
+      try {
+        started = await withLock(id, async () => {
+          const current = await get(id);
+          assertIdle(current);
+          const next = { ...current, step: "privacy" as const, scrub: { ...current.scrub, status: "running" as const } };
+          await persist(next);
+          return next;
+        });
+      } catch (error) {
+        // The reservation is released when the scrub cannot start, or every draft stays busy.
+        if (activeScrub === id) activeScrub = null;
+        throw error;
+      }
       void runScrub(id, started.tables ?? 0);
       return view(started);
     },
@@ -231,6 +273,7 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
     async refresh(id: string): Promise<StorePublishDraft> {
       return withLock(id, async () => {
         const draft = await get(id);
+        assertIdle(draft);
         if (activeScrub === id) throw new StoreError("busy");
         const files = await makeCleanCopy(join(options.homePath, "apps", draft.appSlug), join(root, id, "clean"));
         const state = applyFileHashes(draft.state, Object.fromEntries(files.map(f => [f.path, f.sha256])));
@@ -241,7 +284,7 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
     },
     async discard(id: string): Promise<void> {
       await withLock(id, async () => {
-        await get(id);
+        assertIdle(await get(id));
         if (activeScrub === id) throw new StoreError("busy");
         await rm(join(root, id), { recursive: true, force: true });
         cache.delete(id);
@@ -255,8 +298,10 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
     async submit(id: string, send: (submission: StoreSubmission) => Promise<{ listingId: string; versionId: string; version: string }>): Promise<StorePublishDraft> {
       const prepared = await withLock(id, async () => {
         const draft = await get(id);
+        assertIdle(draft);
         if (draft.submission) throw new StoreError("conflict");
         if (!submitGuard(draft.state).ok) throw new StoreError("conflict");
+        const removed = new Set(draft.state.findings.filter(f => f.state === "removed").map(f => f.id));
         const excluded = new Set(draft.state.excluded);
         const files: { path: string; base64: string }[] = [];
         let total = 0;
@@ -265,9 +310,11 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
           const bytes = await readFile(join(root, draft.id, "clean", file.path));
           // The bytes sent must be the bytes the scrub checked.
           if (createHash("sha256").update(bytes).digest("hex") !== draft.state.files[file.path]?.scannedSha) throw new StoreError("conflict");
-          total += bytes.length;
+          // R-SC-3: what the creator removed is rewritten out of the bytes that leave the computer.
+          const out = file.text ? Buffer.from(rewriteRemovedFindings(file.path, bytes.toString("utf8"), removed).text) : bytes;
+          total += out.length;
           if (total > STORE_ARTIFACT_MAX_BYTES) throw new StoreError("too_large");
-          files.push({ path: file.path, base64: bytes.toString("base64") });
+          files.push({ path: file.path, base64: out.toString("base64") });
         }
         const artifact = Buffer.from(JSON.stringify({ format: "matrix-store-artifact/1", files }));
         if (artifact.length > STORE_ARTIFACT_MAX_BYTES) throw new StoreError("too_large");
@@ -279,12 +326,19 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
           scrubSummary: { removed: findings.filter(f => f.state === "removed").length, kept: findings.filter(f => f.state === "kept").length, filesChecked: Math.max(1, draft.scrub.filesChecked), findingHashes: findings.map(f => f.id).slice(0, 1000) },
           artifact: { sha256: createHash("sha256").update(artifact).digest("hex"), base64: artifact.toString("base64") },
         };
+        // Reserve the draft while the upload is in flight; edits and discard wait for the answer.
+        await persist({ ...draft, submitting: true });
         return { submission, revision: draft.revision };
       });
-      const accepted = await send(prepared.submission);
+      let accepted: { listingId: string; versionId: string; version: string };
+      try { accepted = await send(prepared.submission); }
+      catch (error) {
+        await withLock(id, async () => { const draft = await get(id); await persist({ ...draft, submitting: false }); });
+        throw error;
+      }
       return withLock(id, async () => {
         const draft = await get(id);
-        const next = { ...draft, revision: draft.revision + 1, step: "submitted" as const, submission: { listingId: accepted.listingId, versionId: accepted.versionId, version: accepted.version, submittedAt: new Date(now()).toISOString() }, updatedAt: new Date(now()).toISOString() };
+        const next = { ...draft, submitting: false, revision: draft.revision + 1, step: "submitted" as const, submission: { listingId: accepted.listingId, versionId: accepted.versionId, version: accepted.version, submittedAt: new Date(now()).toISOString() }, updatedAt: new Date(now()).toISOString() };
         await persist(next);
         return view(next);
       });
@@ -300,9 +354,10 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
         if (activeScrub === id) throw new StoreError("busy");
         const files = await makeCleanCopy(join(options.homePath, "apps", draft.appSlug), join(root, id, "clean"));
         const state = applyFileHashes(draft.state, Object.fromEntries(files.map(f => [f.path, f.sha256])));
-        const changed = files.filter(f => draft.state.files[f.path]?.sha256 !== f.sha256).length + Object.keys(draft.state.files).filter(p => !files.some(f => f.path === p)).length;
+        assertIdle(draft);
         const next: StoredDraft = { ...draft, files, state, submission: null, revision: draft.revision + 1, step: "details",
-          scrub: { ...idleScrub(files.length), filesChecked: files.length - changed }, updatedAt: new Date(now()).toISOString() };
+          // Only current files whose checked hash still matches count as checked.
+          scrub: { ...idleScrub(files.length), filesChecked: files.filter(f => state.files[f.path]?.scannedSha === f.sha256).length }, updatedAt: new Date(now()).toISOString() };
         await persist(next);
         return view(next);
       });

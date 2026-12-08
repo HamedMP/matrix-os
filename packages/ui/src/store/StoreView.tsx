@@ -16,7 +16,8 @@ import { Publishing } from "./Publishing.js";
 import { OrgStore } from "./OrgStore.js";
 import { StoreSearchPageView } from "./StoreSearch.js";
 import { useStoreSearch, type StoreSearchFilters } from "./use-store-search.js";
-import { StoreAppIcon, StoreAppRow, StoreGetButton, StoreIntegrationChip, StoreMeta, StoreCreatorAvatar } from "./StoreParts.js";
+import { StoreAppIcon, StoreAppRow, StoreGetButton, StoreIntegrationChip, StoreMeta, StoreCreatorAvatar, StoreShowMore } from "./StoreParts.js";
+import { useMorePages } from "./use-more-pages.js";
 import { createStoreClient, type StoreClient, type StorePort } from "./store-port.js";
 import { useDelayedTrue, useStoreLoad, type Loadable, type StoreInventory } from "./use-store-data.js";
 
@@ -60,22 +61,37 @@ function render<T>(state: Loadable<T>, retry: () => void, ready: (value: T) => R
   return ready(state.value);
 }
 
-function CategoryPage({ client, category, iconUrl, actions }: {
-  client: StoreClient; category: StoreCategoryId; iconUrl(l: StoreListingView): string;
+type CatalogViewPage = Awaited<ReturnType<StoreClient["catalog"]>>;
+
+/** `refresh` changes after an install, so Get buttons turn into Open without leaving the page. */
+function CategoryPage({ client, category, refresh, iconUrl, actions }: {
+  client: StoreClient; category: StoreCategoryId; refresh: number; iconUrl(l: StoreListingView): string;
   actions: { onSelect(l: StoreListingView): void; onGet(l: StoreListingView): void; onOpen(l: StoreListingView): void };
 }) {
-  const [state, retry] = useStoreLoad(`category:${category}`, signal => client.catalog({ category }, signal));
+  const [state, retry] = useStoreLoad(`category:${category}:${refresh}`, signal => client.catalog({ category }, signal));
   return (
     <section aria-labelledby="mxs-category-title">
       <h2 id="mxs-category-title" className="mxs-page-title">{storeCategoryLabel(category)}</h2>
       {render(state, retry, page => page.items.length === 0
         ? <p className="mxs-empty">No {storeCategoryLabel(category)} apps yet. Ask Matrix to build one from New app.</p>
-        : (
-          <ul className="mxs-rows mxs-rows--grid">
-            {page.items.map(listing => <StoreAppRow key={listing.id} listing={listing} iconUrl={iconUrl(listing)} {...actions} />)}
-          </ul>
-        ))}
+        : <CategoryRows client={client} category={category} page={page} iconUrl={iconUrl} actions={actions} />)}
     </section>
+  );
+}
+
+function CategoryRows({ client, category, page, iconUrl, actions }: {
+  client: StoreClient; category: StoreCategoryId; page: CatalogViewPage; iconUrl(l: StoreListingView): string;
+  actions: { onSelect(l: StoreListingView): void; onGet(l: StoreListingView): void; onOpen(l: StoreListingView): void };
+}) {
+  const fetchPage = useCallback((cursor: string, signal: AbortSignal) => client.catalog({ category, cursor }, signal), [client, category]);
+  const more = useMorePages(page, fetchPage);
+  return (
+    <>
+      <ul className="mxs-rows mxs-rows--grid">
+        {more.items.map(listing => <StoreAppRow key={listing.id} listing={listing} iconUrl={iconUrl(listing)} {...actions} />)}
+      </ul>
+      <StoreShowMore more={more} />
+    </>
   );
 }
 
@@ -145,13 +161,17 @@ function ListingPage({ client, id, inventory, iconUrl, actions }: {
   });
 }
 
-function SearchRoute({ client, q, inventory, iconUrl, onBuild, actions }: {
-  client: StoreClient; q: string; inventory: StoreInventory | undefined; iconUrl(l: StoreListingView): string; onBuild(prompt: string): void;
+function SearchRoute({ client, q, refresh, inventory, iconUrl, onBuild, actions }: {
+  client: StoreClient; q: string; refresh: number; inventory: StoreInventory | undefined; iconUrl(l: StoreListingView): string; onBuild(prompt: string): void;
   actions: { onSelect(l: StoreListingView): void; onGet(l: StoreListingView): void; onOpen(l: StoreListingView): void };
 }) {
   const [filters, setFilters] = useState<StoreSearchFilters>({ category: null, worksWith: [], readyFirst: false });
-  const [state, retry] = useStoreSearch(client, q, filters);
-  return <StoreSearchPageView q={q} state={state} retry={retry} filters={filters} setFilters={setFilters} inventory={inventory} iconUrl={iconUrl} onBuild={onBuild} actions={actions} />;
+  const [state, retry] = useStoreSearch(client, q, filters, refresh);
+  const match = state.status === "ready" ? state.page.match : "all";
+  const fetchMore = useCallback((cursor: string, signal: AbortSignal) => client.search({
+    q, match, cursor, ...(filters.category ? { category: filters.category } : {}), ...(filters.worksWith.length ? { worksWith: filters.worksWith } : {}),
+  }, signal), [client, q, match, filters.category, filters.worksWith]);
+  return <StoreSearchPageView q={q} state={state} retry={retry} filters={filters} setFilters={setFilters} inventory={inventory} iconUrl={iconUrl} onBuild={onBuild} actions={actions} fetchMore={fetchMore} />;
 }
 
 type Actions = { onSelect(l: StoreListingView): void; onGet(l: StoreListingView): void; onOpen(l: StoreListingView): void };
@@ -172,9 +192,9 @@ function RouteBody({ route, setRoute, client, port, home, retryHome, inventory, 
     case "my-apps":
       return <MyApps client={client} port={port} inventory={inventory} onBrowse={() => setRoute({ kind: "discover" })} onChanged={retryHome} />;
     case "search":
-      return <SearchRoute client={client} q={route.q} inventory={inventory} iconUrl={iconUrl} onBuild={prompt => port.buildWithMatrix(prompt)} actions={actions} />;
+      return <SearchRoute client={client} q={route.q} refresh={listingRevision} inventory={inventory} iconUrl={iconUrl} onBuild={prompt => port.buildWithMatrix(prompt)} actions={actions} />;
     case "category":
-      return <CategoryPage client={client} category={route.category} iconUrl={iconUrl} actions={actions} />;
+      return <CategoryPage client={client} category={route.category} refresh={listingRevision} iconUrl={iconUrl} actions={actions} />;
     case "listing":
       return <ListingPage key={listingRevision} client={client} id={route.id} inventory={inventory} iconUrl={iconUrl} actions={actions} />;
     default: {

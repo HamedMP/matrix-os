@@ -1,4 +1,4 @@
-import { createHmac, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { sql } from 'kysely';
 import {
   STORE_CATALOG_MAX_PAGES,
@@ -14,26 +14,33 @@ import type { PlatformDB } from '../db.js';
 import { timingSafeTokenEquals } from '../platform-token.js';
 import { listingFromRow, publicListingsQuery } from './catalog-repository.js';
 
-/** Cursors are opaque and HMAC-signed with a per-process key, so a forged or edited cursor is invalid_request. */
-const CURSOR_KEY = randomBytes(32);
-
-function sign(payload: string): string {
-  return createHmac('sha256', CURSOR_KEY).update(payload).digest('base64url').slice(0, 32);
+/**
+ * Cursors are opaque and HMAC-signed, so a forged or edited cursor is invalid_request. The key is
+ * derived from the platform secret so every instance (and a restarted one) reads the others'
+ * cursors; without a secret (local development) it is per process.
+ */
+const DEV_CURSOR_KEY = randomBytes(32);
+export function storeCursorKey(platformSecret: string | undefined): Buffer {
+  return platformSecret ? createHash('sha256').update(`matrix-store-cursor/1\0${platformSecret}`).digest() : DEV_CURSOR_KEY;
 }
 
-export function encodeSearchCursor(page: number, q: string): string {
-  const payload = Buffer.from(JSON.stringify({ p: page, h: sign(q) })).toString('base64url');
-  return `${payload}.${sign(payload)}`;
+function sign(key: Buffer, payload: string): string {
+  return createHmac('sha256', key).update(payload).digest('base64url').slice(0, 32);
 }
 
-export function decodeSearchCursor(cursor: string, q: string): number {
+export function encodeSearchCursor(key: Buffer, page: number, q: string): string {
+  const payload = Buffer.from(JSON.stringify({ p: page, h: sign(key, q) })).toString('base64url');
+  return `${payload}.${sign(key, payload)}`;
+}
+
+export function decodeSearchCursor(key: Buffer, cursor: string, q: string): number {
   const [payload, mac] = cursor.split('.');
-  if (!payload || !mac || !timingSafeTokenEquals(mac, sign(payload))) throw new StoreError('invalid_request');
+  if (!payload || !mac || !timingSafeTokenEquals(mac, sign(key, payload))) throw new StoreError('invalid_request');
   let parsed: { p?: unknown; h?: unknown };
   try { parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as { p?: unknown; h?: unknown }; }
   catch (error) { throw new StoreError('invalid_request', error); }
   if (typeof parsed.p !== 'number' || !Number.isInteger(parsed.p) || parsed.p < 1 || parsed.p >= STORE_CATALOG_MAX_PAGES) throw new StoreError('invalid_request');
-  if (parsed.h !== sign(q)) throw new StoreError('invalid_request');
+  if (parsed.h !== sign(key, q)) throw new StoreError('invalid_request');
   return parsed.p;
 }
 
@@ -42,12 +49,12 @@ function tsquery(terms: readonly string[], mode: 'all' | 'any'): string {
   return terms.map(term => term.replace(/[^\p{L}\p{N}]/gu, '')).filter(Boolean).map(term => `${term}:*`).join(mode === 'all' ? ' & ' : ' | ');
 }
 
-export async function searchPublicCatalog(db: PlatformDB, query: StoreSearchQuery, now: () => Date = () => new Date()): Promise<StoreSearchPage> {
+export async function searchPublicCatalog(db: PlatformDB, query: StoreSearchQuery, key: Buffer, now: () => Date = () => new Date()): Promise<StoreSearchPage> {
   const mode = query.match ?? 'all';
   const terms = storeSearchTerms(query.q);
   const expression = tsquery(terms, mode);
   if (!expression) throw new StoreError('invalid_request');
-  const page = query.cursor ? decodeSearchCursor(query.cursor, `${mode}:${query.q}`) : 0;
+  const page = query.cursor ? decodeSearchCursor(key, query.cursor, `${mode}:${query.q}`) : 0;
   let q = publicListingsQuery(db).where(sql<boolean>`l.search @@ to_tsquery('simple', ${expression})`);
   if (query.category) q = q.where('l.category', '=', query.category);
   for (const service of query.worksWith ?? []) q = q.where(sql<boolean>`l.works_with @> ${JSON.stringify([{ id: service }])}::jsonb`);
@@ -62,7 +69,7 @@ export async function searchPublicCatalog(db: PlatformDB, query: StoreSearchQuer
   const more = rows.length > STORE_CATALOG_PAGE_MAX && page + 1 < STORE_CATALOG_MAX_PAGES;
   return {
     items: listings.map(listing => ({ listing: { ...listing, installed: false }, matched: matchStoreListing(listing, terms, 'any')?.matched ?? [] })),
-    nextCursor: more ? encodeSearchCursor(page + 1, `${mode}:${query.q}`) : null,
+    nextCursor: more ? encodeSearchCursor(key, page + 1, `${mode}:${query.q}`) : null,
     asOf: now().toISOString(),
     stale: false,
     match: mode,

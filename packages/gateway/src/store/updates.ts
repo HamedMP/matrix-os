@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod/v4";
 import { StoreError, type StoreSignedArtifact } from "@matrix-os/contracts/store";
-import { fileDelete } from "../trash.js";
+import { fileDelete, trashRestore } from "../trash.js";
 import { verifySignedArtifact, type StoreKeyring } from "./artifact-verify.js";
 import { installCommunityApp, installRecordPath, type InstallRecord } from "./community-installer.js";
 import { listCommunityInstalls } from "./community-installs.js";
@@ -22,8 +22,23 @@ async function readRecord(homePath: string, slug: string): Promise<InstallRecord
   }
 }
 
-/** R-MY-5: an app whose files differ from what the Store installed is "edited" and never overwritten. */
-async function isEdited(homePath: string, slug: string, record: InstallRecord): Promise<boolean> {
+async function listFiles(dir: string, prefix = "", depth = 0, out: string[] = []): Promise<string[]> {
+  if (depth > 16 || out.length > 2000) return out;
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) await listFiles(join(dir, entry.name), rel, depth + 1, out);
+    else out.push(rel);
+  }
+  return out;
+}
+
+/**
+ * R-MY-5: an app is "edited" when any recorded file (including matrix.json) changed or is missing,
+ * or when the owner added a file. Edited apps are never overwritten.
+ */
+export async function isEdited(homePath: string, slug: string, record: InstallRecord): Promise<boolean> {
+  const present = await listFiles(join(homePath, "apps", slug));
+  if (present.some(path => !(path in record.files))) return true;
   for (const [path, sha] of Object.entries(record.files)) {
     try {
       const bytes = await readFile(join(homePath, "apps", slug, path));
@@ -76,8 +91,15 @@ export function createStoreUpdates(options: { homePath: string; platform: StoreP
       await installCommunityApp({
         homePath: options.homePath, signed: { ...signed, slug }, files, manifest, skipped: [], jobId: `update-${slug}-${Date.now()}`,
         replaceExisting: async () => {
+          // Re-checked under the write lock: an edit saved while the download ran is never replaced.
+          if (await isEdited(options.homePath, slug, record)) throw new StoreError("conflict");
           const moved = await fileDelete(options.homePath, `apps/${slug}`, { withUndo: true });
-          if (!moved.ok) throw new StoreError("conflict");
+          if (!moved.ok || !moved.trashPath || !moved.entryId) throw new StoreError("conflict");
+          const { trashPath, entryId } = moved;
+          return async () => {
+            const restored = await trashRestore(options.homePath, trashPath, entryId);
+            if (!restored.ok) console.warn("[store] previous app could not be restored from Trash");
+          };
         },
       });
       return { version: signed.version };

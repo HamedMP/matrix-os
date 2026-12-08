@@ -20,6 +20,15 @@ const MAX_RETAINED_JOBS = 64;
  * `store_install_jobs` table lands with community installs (S-A5); a gateway restart
  * forgets finished jobs, and the installed app itself stays the source of truth.
  */
+function actionSet(caps: readonly { id: string; actions: readonly string[] }[]): string {
+  return caps.flatMap(c => c.actions.map(a => `${c.id}.${a}`)).sort().join(",");
+}
+
+/** The downloaded version and its declared access must be the ones the owner saw in the plan. */
+export function matchesPlan(signed: StoreSignedArtifact, stored: StoredPlan): boolean {
+  return signed.version === stored.listing.version && actionSet(signed.capabilities) === actionSet(stored.listing.worksWith);
+}
+
 export interface CommunityInstallDeps {
   homePath: string;
   download(listingId: string): Promise<StoreSignedArtifact>;
@@ -85,6 +94,12 @@ export function createStoreInstallJobs(options: { gallery: AppGalleryService; co
       advance("downloading", 0);
       const signed = await community.download(stored.listing.id);
       if (closed) return;
+      // The owner approved this version and these permissions; a newer live version needs a fresh plan.
+      if (!matchesPlan(signed, stored)) {
+        const job = jobs.get(id)!;
+        transition(id, job.revision, { state: "failed", errorCode: "changed", failedStep: 0 });
+        return;
+      }
       advance("verifying", 1);
       const { files, manifest } = verifySignedArtifact(signed, await community.keyring());
       advance("staging", 2);

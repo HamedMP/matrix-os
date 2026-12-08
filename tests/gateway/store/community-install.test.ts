@@ -156,4 +156,36 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     orgGate = { decision: "instant", risk: "broad", reasons: ["gmail"] };
     expect((await install(app)).state).toBe("installed");
   });
+
+  it("a version published while a plan is open is not installed under the old approval (Greptile #4109)", async () => {
+    let live = signed(GOOD);
+    const app = build(() => live);
+    const plan = StoreInstallPlanSchema.parse(await (await post(app, "/api/store/installs/plan", { listingId: LISTING_ID })).json());
+    live = { ...signed({ ...GOOD, "index.html": "v2" }, {}, privateKey, "44444444-2222-4333-8444-555555555555"), version: "1.1.0" };
+    let job = StoreInstallJobSchema.parse(await (await post(app, "/api/store/installs", { type: "start", planId: plan.planId, planRevision: 1, skipped: [] })).json());
+    for (let i = 0; i < 100 && job.state !== "failed" && job.state !== "installed"; i += 1) { await new Promise(r => setTimeout(r, 10)); job = StoreInstallJobSchema.parse(await (await app.request(`/api/store/installs/${job.id}`)).json()); }
+    expect(job).toMatchObject({ state: "failed", errorCode: "changed" });
+    expect(await readdir(homePath)).not.toContain("apps");
+  });
+
+  it("updates ask before granting a service skipped at install, treat added files as edits, and roll back on failure (Greptile #4109)", async () => {
+    let live = signed(GOOD);
+    const app = build(() => live);
+    expect((await install(app, ["gmail"])).state).toBe("installed");
+    live = { ...signed({ ...GOOD, "index.html": "<html>v2</html>" }, {}, privateKey, "55555555-2222-4333-8444-555555555555"), version: "1.1.0" };
+    currentListing = { ...listing, version: "1.1.0" };
+    const [update] = (await (await app.request("/api/store/updates")).json()).items;
+    expect(update.newAccess).toEqual(["gmail.send_email"]);
+    expect((await post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: false })).status).toBe(423);
+    // A broken capability policy makes the grant write fail after the old app moved aside: it comes back.
+    await writeFile(join(homePath, "system/app-capabilities.json"), "{ not json");
+    const failed = await post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: true });
+    expect(failed.status).toBe(503);
+    expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>Garden</html>");
+    await writeFile(join(homePath, "system/app-capabilities.json"), JSON.stringify({ apps: {} }));
+    // An added file is an edit; the update is refused.
+    await writeFile(join(homePath, "apps/garden/notes.txt"), "mine");
+    expect((await (await app.request("/api/store/updates")).json()).items[0].edited).toBe(true);
+    expect((await post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: true })).status).toBe(409);
+  });
 });

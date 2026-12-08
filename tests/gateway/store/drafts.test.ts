@@ -165,6 +165,12 @@ describe.skipIf(process.platform !== "linux")("gateway store publish drafts and 
     expect(paths).not.toContain("dist/assets/index.js");
     expect(paths.some(p => p.startsWith("node_modules") || p.startsWith("."))).toBe(false);
     expect(JSON.stringify(sent.body.scrubSummary)).not.toContain("@");
+    // Greptile #4109: removed values are rewritten out of the uploaded bytes, not just marked.
+    const appTs = Buffer.from((JSON.parse(bytes.toString("utf8")) as { files: { path: string; base64: string }[] }).files.find(f => f.path === "src/app.ts")!.base64, "base64").toString("utf8");
+    expect(appTs).not.toContain("sam@gardens.example.org.uk");
+    expect(appTs).not.toContain("sk-ant-api03");
+    expect(appTs).toContain("someone@example.com");
+    expect(appTs).toContain("MatrixOS.integrations.google_calendar.list_events");
     expect((await send(app, "POST", `/api/store/drafts/${draft.id}/submit`, { type: "submit" })).status).toBe(409);
 
     // S-B6: a new version keeps decisions for unchanged files and rechecks only what changed.
@@ -187,5 +193,17 @@ describe.skipIf(process.platform !== "linux")("gateway store publish drafts and 
     const created = StorePublishDraftSchema.parse(await (await send(app, "POST", "/api/store/drafts", { type: "create", appSlug: "garden" })).json());
     expect((await send(app, "POST", `/api/store/drafts/${created.id}/submit`, { type: "submit" })).status).toBe(503);
     expect(await (await app.request("/api/store/publisher/listings")).json()).toEqual({ items: [], available: false });
+  });
+
+  it("concurrent creates respect one draft per app and the open-draft cap; new versions never count deleted files", async () => {
+    const app = build();
+    for (const slug of ["c1", "c2", "c3", "c4"]) await makeApp(slug, {}, { "index.html": "x" });
+    const results = await Promise.all(["garden", "garden", "c1", "c2", "c3", "c4"].map(slug => send(app, "POST", "/api/store/drafts", { type: "create", appSlug: slug })));
+    const created = await Promise.all(results.filter(r => r.status === 201).map(r => r.json() as Promise<{ id: string; appSlug: string }>));
+    expect(new Set(created.map(d => d.id)).size).toBeLessThanOrEqual(3);
+    expect(created.filter(d => d.appSlug === "garden").map(d => d.id).filter((v, i, a) => a.indexOf(v) === i).length).toBeLessThanOrEqual(1);
+    expect(results.some(r => r.status === 429)).toBe(true);
+    const staging = await readdir(join(homePath, "data/store-staging/drafts"));
+    expect(staging.length).toBeLessThanOrEqual(3);
   });
 });

@@ -87,6 +87,17 @@ export function StoreAppTile({ listing, iconUrl, onSelect, ...actions }: StoreAc
   );
 }
 
+/** "Show more" for a paged list: follows the next cursor, and says so when a page fails. */
+export function StoreShowMore({ more, label = "Show more" }: { more: { hasMore: boolean; loading: boolean; error: string | null; loadMore(): void }; label?: string }) {
+  if (!more.hasMore) return null;
+  return (
+    <div className="mxs-show-more">
+      {more.error ? <span role="alert" className="mxs-inline-error">Couldn't load more. </span> : null}
+      <button type="button" className="mxs-btn mxs-btn--ghost" disabled={more.loading} aria-busy={more.loading || undefined} onClick={more.loadMore}>{more.loading ? "Loading…" : more.error ? "Try again" : label}</button>
+    </div>
+  );
+}
+
 export function StoreAppRow({ listing, iconUrl, onSelect, ...actions }: StoreActionProps & { iconUrl: string; onSelect(listing: StoreListingView): void }) {
   return (
     <li className="mxs-row">

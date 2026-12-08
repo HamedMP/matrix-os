@@ -101,6 +101,11 @@ describe.skipIf(process.platform !== "linux")("Publishing journey (79.12 → 79.
     expect(await screen.findByRole("heading", { name: "Ready to submit" })).toBeTruthy();
     expect(screen.getByText("Visibility: Anyone with the link")).toBeTruthy();
     expect(screen.getByText(/Privacy check: 1 removed · 0 kept · \d+ files checked/)).toBeTruthy();
+    // Greptile #4111: earlier steps stay reachable from the stepper.
+    fireEvent.click(within(screen.getByRole("list", { name: "Publish steps" })).getByRole("button", { name: /Visibility/ }));
+    fireEvent.click(await screen.findByRole("radio", { name: /Anyone with the link/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByRole("heading", { name: "Ready to submit" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Submitted" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Submit for review" }));
     expect(await screen.findByRole("heading", { name: "Submitted" })).toBeTruthy();
@@ -108,5 +113,18 @@ describe.skipIf(process.platform !== "linux")("Publishing journey (79.12 → 79.
     expect(screen.getByText(/6 checks passed/)).toBeTruthy();
     expect(screen.getByText(/Usually within 1 business day/)).toBeTruthy();
     expect(screen.queryByText("Live in the Matrix Store")).toBeNull();
+  }, 20_000);
+
+  it("a failed progress poll says so and keeps polling until the check finishes (Greptile #4111)", async () => {
+    const real = client();
+    let failures = 1;
+    const flaky = { ...real, draftGet: (id: string, signal: AbortSignal) => failures-- > 0 ? Promise.reject(new Error("network")) : real.draftGet(id, signal) };
+    render(<Publishing client={flaky as typeof real} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Publish" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    expect(await screen.findByText("google calendar")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByText(/Trying again/, undefined, { timeout: 4000 })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Review what the check found" }, { timeout: 8000 })).toBeTruthy();
   }, 20_000);
 });
