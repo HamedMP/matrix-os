@@ -133,6 +133,61 @@ describe("HatchFlow (R.3–R.5c)", () => {
     expect(server.updates).toEqual([{ baseRevision: 1, payload: { purpose: "Keep" } }]);
   });
 
+  it("saves optional Work fields in the draft and hatches that revision", async () => {
+    const { server } = await open();
+    fireEvent.change(screen.getByLabelText("What is your rabbit for?"), { target: { value: "Keep CI green" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Environment/ })); });
+    const role = screen.getByLabelText("Role") as HTMLInputElement;
+    expect(role.maxLength).toBe(60);
+    fireEvent.change(role, { target: { value: "Release " } });
+    expect(role.value).toBe("Release ");
+    fireEvent.change(role, { target: { value: "Release lead" } });
+    fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "pixel@example.com" } });
+    fireEvent.change(screen.getByLabelText("Slack"), { target: { value: "@pixel" } });
+    fireEvent.click(screen.getByRole("switch", { name: "Give it its own computer" }));
+    const work = { role: "Release lead", workIdentity: { email: "pixel@example.com", slack: "@pixel" }, homeDedicated: true };
+    await act(async () => { await vi.advanceTimersByTimeAsync(HATCH_AUTOSAVE_MS + 10); });
+    expect(server.current().payload).toMatchObject(work);
+    cleanup();
+    await open(server);
+    expect((screen.getByLabelText("Role") as HTMLInputElement).value).toBe(work.role);
+    expect((screen.getByLabelText("Work email") as HTMLInputElement).value).toBe(work.workIdentity.email);
+    expect((screen.getByLabelText("Slack") as HTMLInputElement).value).toBe(work.workIdentity.slack);
+    expect(screen.getByRole("switch", { name: "Give it its own computer" }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Hatch" })); });
+    expect(server.client.drafts.hatch).toHaveBeenCalledWith(server.current().draftId, {
+      baseRevision: server.current().revision, clientRequestId: expect.any(String),
+    });
+    expect(server.current().payload).toMatchObject(work);
+  });
+
+  it("shows invalid Work identities inline and keeps them out of draft saves and Hatch", async () => {
+    const { server } = await open();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Environment/ })); });
+    const email = screen.getByLabelText("Work email");
+    const slack = screen.getByLabelText("Slack");
+    fireEvent.change(email, { target: { value: "pixel" } });
+    fireEvent.change(slack, { target: { value: "pixel" } });
+    expect(email.getAttribute("aria-invalid")).toBe("true");
+    expect(slack.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByText("Enter a valid email address.")).toBeTruthy();
+    expect(screen.getByText("Enter a Slack @handle or member ID.")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Role"), { target: { value: "Release lead" } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(HATCH_AUTOSAVE_MS + 10); });
+    expect(server.current().payload.role).toBe("Release lead");
+    expect(server.updates.every(({ payload }) => payload?.workIdentity === undefined)).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.keyDown(slack, { key: "Enter", metaKey: true });
+    fireEvent.click(screen.getByRole("button", { name: /^5\s*Hatch$/ }));
+    expect(screen.queryByRole("heading", { name: "Ready to hatch" })).toBeNull();
+    expect(server.client.drafts.hatch).not.toHaveBeenCalled();
+    fireEvent.change(email, { target: { value: "pixel@example.com" } });
+    fireEvent.change(slack, { target: { value: "W123ABC" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Next" })); });
+    expect(screen.getByRole("heading", { name: "Ready to hatch" })).toBeTruthy();
+  });
+
   it("moves forward with Cmd+Enter and back with Cmd+[", async () => {
     await open();
     const root = screen.getByLabelText("What is your rabbit for?");

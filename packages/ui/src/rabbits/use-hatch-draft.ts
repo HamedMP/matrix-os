@@ -3,6 +3,7 @@ import type { HatchCommitResponse, HatchDraft, HatchDraftPayload, HatchStep } fr
 import { randomUUID } from "../random-uuid.js";
 import { RabbitsClientError, type RabbitsClient } from "./rabbits-client.js";
 import { DEFAULT_HATCH_LOOK } from "./hatch/careers.js";
+import { useRabbitWorkFields } from "./use-rabbit-work-fields.js";
 
 export const HATCH_AUTOSAVE_MS = 400;
 
@@ -101,6 +102,16 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
   /** After a failed start: tries the same start again (no draft is discarded). */
   const retryStart = useCallback(() => { setError(null); setStartTry((value) => value + 1); }, []);
 
+  const update = useCallback((fields: HatchDraftPayload) => {
+    // Nothing changes while the hatch commit reads the draft, or while an interrupted hatch holds it (claimed).
+    if (hatchingRef.current || latest.current?.hatchRequestId) return;
+    dirty.current = { ...dirty.current, ...fields };
+    setPayload((current) => ({ ...current, ...fields }));
+    setError(null);
+  }, []);
+  const work = useRabbitWorkFields(payload, update);
+  const { invalid: invalidWork, reset: resetWork } = work;
+
   /** Discards this flow's own draft and starts fresh, after any save in flight. Never touches other drafts. */
   const startOver = useCallback(async () => {
     const reset = (chain.current ?? Promise.resolve()).then(async () => {
@@ -117,13 +128,14 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
       dirty.current = {};
       setDraft(null);
       setPayload({});
+      resetWork();
       setStep("purpose");
       setError(null);
       setAttempt((value) => value + 1);
     });
     chain.current = reset;
     await reset;
-  }, [client]);
+  }, [client, resetWork]);
 
   const saveNow = useCallback(async (nextStep?: HatchStep, afterConflict = false): Promise<HatchDraft | null> => {
     const current = latest.current;
@@ -191,22 +203,14 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
     return () => clearTimeout(timer);
   }, [draft, payloadKey, save]);
 
-  const update = useCallback((fields: HatchDraftPayload) => {
-    // Nothing changes while the hatch commit reads the draft, or while an interrupted hatch holds it (claimed).
-    if (hatchingRef.current || latest.current?.hatchRequestId) return;
-    dirty.current = { ...dirty.current, ...fields };
-    setPayload((current) => ({ ...current, ...fields }));
-    setError(null);
-  }, []);
-
   const go = useCallback((next: HatchStep) => {
-    if (hatchingRef.current || latest.current?.hatchRequestId) return;
+    if (hatchingRef.current || latest.current?.hatchRequestId || (next === "hatch" && invalidWork)) return;
     setStep(next);
     void save(next);
-  }, [save]);
+  }, [save, invalidWork]);
 
   const hatch = useCallback(async (): Promise<HatchCommitResponse | null> => {
-    if (hatchingRef.current) return null;
+    if (hatchingRef.current || (invalidWork && !latest.current?.hatchRequestId)) return null;
     hatchingRef.current = true;
     setHatching(true);
     // The commit joins the save queue, so no save can move the revision under it.
@@ -248,9 +252,9 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
       hatchingRef.current = false;
       setHatching(false);
     }
-  }, [client, saveNow, hatchRequestId]);
+  }, [client, saveNow, hatchRequestId, invalidWork]);
 
   // An interrupted hatch holds this draft: fields lock and the only action is to finish (or Start over later).
   const claimed = Boolean(draft?.hatchRequestId);
-  return { ready: draft !== null, payload, step, error, hatching, resumed, claimed, update, go, hatch, startOver, retryStart };
+  return { ready: draft !== null, payload, work, step, error, hatching, resumed, claimed, update, go, hatch, startOver, retryStart };
 }

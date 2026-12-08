@@ -10,12 +10,13 @@ import { characterPreview } from "../rabbit-format.js";
 
 const STEP_LABEL: Record<HatchStep, string> = { purpose: "Purpose", personality: "Personality", skills: "Skills", environment: "Environment", hatch: "Hatch" };
 
-function StepBody({ step, payload, update }: { step: HatchStep; payload: HatchDraftPayload; update: (fields: HatchDraftPayload) => void }) {
+function StepBody({ hatch }: { hatch: ReturnType<typeof useHatchDraft> }) {
+  const { step, payload, update, work } = hatch;
   switch (step) {
     case "purpose": return <PurposeStep payload={payload} update={update} />;
     case "personality": return <PersonalityStep payload={payload} update={update} />;
     case "skills": return <SkillsStep payload={payload} update={update} />;
-    case "environment": return <EnvironmentStep payload={payload} update={update} />;
+    case "environment": return <EnvironmentStep payload={payload} update={update} work={work} />;
     case "hatch": return (
       <div className="matrix-hatch-step">
         <h2>Ready to hatch</h2>
@@ -77,6 +78,7 @@ export function HatchFlow({ client, onHatched, onCancel, templateId }: {
   const hatch = useHatchDraft(client, templateId ? { templateId } : {});
   const [egg, setEgg] = useState<HatchCommitResponse | null>(null);
   const index = HATCH_STEPS.indexOf(hatch.step);
+  const workBlocksNext = hatch.step === "environment" && hatch.work.invalid;
   const back = () => { if (index > 0) hatch.go(HATCH_STEPS[index - 1]!); };
   const next = () => { if (index < HATCH_STEPS.length - 1) hatch.go(HATCH_STEPS[index + 1]!); };
   const commit = async () => {
@@ -97,7 +99,8 @@ export function HatchFlow({ client, onHatched, onCancel, templateId }: {
         <ol>
           {HATCH_STEPS.map((step, position) => (
             <li key={step}>
-              <button type="button" aria-current={step === hatch.step ? "step" : undefined} onClick={() => hatch.go(step)} disabled={!hatch.ready || hatch.hatching || hatch.claimed}>
+              <button type="button" aria-current={step === hatch.step ? "step" : undefined} onClick={() => hatch.go(step)}
+                disabled={!hatch.ready || hatch.hatching || hatch.claimed || (step === "hatch" && hatch.work.invalid)}>
                 <span className="matrix-hatch-step-number">{position + 1}</span>{STEP_LABEL[step]}
               </button>
             </li>
@@ -110,7 +113,7 @@ export function HatchFlow({ client, onHatched, onCancel, templateId }: {
           <DraftNotice claimed={hatch.claimed} resumed={hatch.resumed} hatching={hatch.hatching}
             onFinish={() => void commit()} onStartOver={() => void hatch.startOver()} />
           <fieldset className="matrix-hatch-fields" disabled={hatch.hatching || hatch.claimed}>
-            <StepBody step={hatch.step} payload={hatch.payload} update={hatch.update} />
+            <StepBody hatch={hatch} />
           </fieldset>
           {hatch.error ? (
             <div className="matrix-rabbits-stale" role="alert">
@@ -123,7 +126,7 @@ export function HatchFlow({ client, onHatched, onCancel, templateId }: {
             <button type="button" onClick={back} disabled={index === 0 || hatch.hatching || hatch.claimed}>Back</button>
             {hatch.step === "hatch"
               ? <button type="button" className="matrix-rabbits-primary" onClick={() => void commit()} disabled={!hatch.ready || hatch.hatching}>{hatch.hatching ? "Hatching…" : "Hatch"}</button>
-              : <button type="button" className="matrix-rabbits-primary" onClick={next} disabled={!hatch.ready || hatch.claimed}>Next</button>}
+              : <button type="button" className="matrix-rabbits-primary" onClick={next} disabled={!hatch.ready || hatch.claimed || workBlocksNext}>Next</button>}
           </footer>
         </div>
         <LivePreviewCard payload={hatch.payload} stepLabel={STEP_LABEL[hatch.step]} />
