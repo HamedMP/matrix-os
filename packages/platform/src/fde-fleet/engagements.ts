@@ -28,7 +28,7 @@ export class FdeEngagements {
     const rows = await this.db.selectFrom("organization_fde_engagements as e")
       .innerJoin("organizations as o", "o.organization_id", "e.organization_id")
       .leftJoin("organizations as h", "h.organization_id", "e.home_organization_id")
-      .select(["e.organization_id", "e.state", "o.name", "h.name as home_name"])
+      .select(["e.organization_id", "e.state", "o.name", "h.name as home_name", "e.home_organization_id"])
       .where("e.fde_actor_id", "=", fdeActorId).where("e.state", "in", ["invited", "active", "readonly"]).where("o.lifecycle", "=", "active")
       .orderBy("o.name").limit(100)
       .execute();
@@ -38,6 +38,7 @@ export class FdeEngagements {
       organizationName: row.name,
       state: row.state === "ended" ? "readonly" : row.state,
       ...(row.home_name ? { homeOrganizationName: row.home_name } : {}),
+      ...(row.home_organization_id ? { homeOrganizationId: row.home_organization_id } : {}),
       computerCount: 0,
     }));
   }

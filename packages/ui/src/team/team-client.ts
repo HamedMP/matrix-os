@@ -17,6 +17,10 @@ import {
   ShareLinkDefaultsSchema,
   CreateInviteLinkResultSchema,
   FdeCustomerListSchema,
+  FleetBatchSchema,
+  FleetQuoteSchema,
+  FleetTemplateListSchema,
+  FleetTemplateSchema,
   InviteLandingSchema,
   JoinRequestNewResultSchema,
   OrganizationGroupListSchema,
@@ -35,6 +39,11 @@ import {
   type ShareLinkDefaults,
   type CreateInviteLinkResult,
   type FdeEngagement,
+  type FleetBatch,
+  type FleetQuote,
+  type FleetQuoteInput,
+  type FleetTemplate,
+  type FleetTemplateBody,
   type OrganizationGroup,
   type OrganizationInvite,
   type OrganizationManagementRole,
@@ -178,6 +187,15 @@ export interface TeamClient {
     /** Customer orgs the caller serves as an FDE (switcher "Customers · as FDE"). */
     customers(): Promise<FdeEngagement[]>;
   };
+  fleet: {
+    templates: {
+      list(ownerOrganizationId: string): Promise<FleetTemplate[]>;
+      create(ownerOrganizationId: string, input: { name: string; body: FleetTemplateBody }): Promise<FleetTemplate>;
+    };
+    quote(organizationId: string, input: FleetQuoteInput): Promise<FleetQuote>;
+    provision(organizationId: string, input: { quoteId: string; digest: string; idempotencyKey: string }): Promise<FleetBatch>;
+    batch(organizationId: string, batchId: string): Promise<FleetBatch>;
+  };
   join: {
     landing(code: string): Promise<InviteLanding>;
     accept(code: string): Promise<AcceptInviteResult>;
@@ -263,6 +281,15 @@ export function createTeamClient(transport: TeamTransport): TeamClient {
           ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
         });
       },
+    },
+    fleet: {
+      templates: {
+        list: async (ownerOrganizationId) => parsed(FleetTemplateListSchema, await call(transport, "GET", `${orgPath(ownerOrganizationId)}/fleet/templates`)).templates,
+        create: async (ownerOrganizationId, input) => parsed(FleetTemplateSchema, await call(transport, "POST", `${orgPath(ownerOrganizationId)}/fleet/templates`, input)),
+      },
+      quote: async (organizationId, input) => parsed(FleetQuoteSchema, await call(transport, "POST", `${orgPath(organizationId)}/fleet/quotes`, input)),
+      provision: async (organizationId, input) => parsed(FleetBatchSchema, await call(transport, "POST", `${orgPath(organizationId)}/fleet/batches`, input)),
+      batch: async (organizationId, batchId) => parsed(FleetBatchSchema, await call(transport, "GET", `${orgPath(organizationId)}/fleet/batches/${encodeURIComponent(batchId)}`)),
     },
     fde: {
       customers: async () => parsed(FdeCustomerListSchema, await call(transport, "GET", "/api/fde/customers")).customers,
