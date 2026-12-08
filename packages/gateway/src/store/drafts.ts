@@ -153,8 +153,15 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
 
   /** Reads the clean copy's text files and finds the integrations the code calls. */
   async function analyze(id: string, files: readonly CleanFile[]): Promise<ReturnType<typeof analyzeAppCapabilities>> {
+    // Every text file the platform will check, up to the upload's own size cap (a larger app cannot
+    // be submitted anyway), so no integration call goes undeclared.
     const texts: { path: string; text: string }[] = [];
-    for (const file of files.filter(f => f.text && f.bytes <= 512 * 1024).slice(0, 400)) texts.push({ path: file.path, text: (await readFile(join(root, id, "clean", file.path))).toString("utf8") });
+    let total = 0;
+    for (const file of files.filter(f => f.text)) {
+      total += file.bytes;
+      if (total > STORE_ARTIFACT_MAX_BYTES) break;
+      texts.push({ path: file.path, text: (await readFile(join(root, id, "clean", file.path))).toString("utf8") });
+    }
     return analyzeAppCapabilities(texts);
   }
 

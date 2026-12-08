@@ -330,4 +330,11 @@ describe.skipIf(process.platform !== "linux")("gateway store publish drafts and 
     const files = (JSON.parse(Buffer.from(submitted[0]!.body.artifact.base64, "base64").toString("utf8")) as { files: { path: string; base64: string }[] }).files;
     expect(Buffer.from(files.find(f => f.path === "latin1.html")!.base64, "base64")).toEqual(Buffer.from([0x3c, 0x70, 0x3e, 0x63, 0x61, 0x66, 0xe9, 0x3c, 0x2f, 0x70, 0x3e]));
   });
+
+  it("finds integration calls in a large text file (Greptile #4174)", async () => {
+    await makeApp("bigpage", {}, { "index.html": `<html>${"x".repeat(600 * 1024)}<script>window.MatrixOS.service('gmail', 'send_email', {})</script></html>` });
+    const app = build();
+    const created = StorePublishDraftSchema.parse(await (await send(app, "POST", "/api/store/drafts", { type: "create", appSlug: "bigpage" })).json());
+    expect(created.listing.integrations.map(i => i.service)).toEqual(["gmail"]);
+  });
 });
