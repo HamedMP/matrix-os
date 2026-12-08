@@ -10,7 +10,7 @@ import {
   SessionControlRequestSchema,
   SessionIdSchema,
   ShareRequestSchema,
-  StartSessionRequestSchema,
+  StartSessionRequestSchema, TranscriptCursorSchema
 } from "@matrix-os/contracts/discovery";
 import { DiscoveryError } from "../errors.js";
 import { requireAdmin, type DiscoveryPrincipalResolver } from "../principal.js";
@@ -83,7 +83,8 @@ export function registerSessionRoutes(app: Hono, deps: SessionRouteDeps): void {
   app.get("/programmes/:pid/interviews/:iid/transcripts", async (c) => {
     requireAdmin(deps.resolveActor(c));
     const { pid, iid } = await interviewIds(c);
-    return c.json({ items: await deps.sessions.sharedTranscripts(pid, iid) });
+    const cursor = c.req.query("cursor");
+    return c.json(await deps.sessions.sharedTranscripts(pid, iid, cursor === undefined ? null : parse(TranscriptCursorSchema, cursor)));
   });
 
   app.get("/sessions/:sid", async (c) => {
