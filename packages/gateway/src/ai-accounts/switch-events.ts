@@ -101,7 +101,7 @@ export class SwitchEventRepository {
   }
 }
 
-/** What WS-4 calls at the session's next turn boundary after a limit (Studio v2 port `ws15.account-switch`). */
+/** What WS-4 calls at the session's next turn boundary after a limit (Studio v2 port `lifecycle.accountSwitch`). */
 export interface AccountSwitchPort {
   onLimitSignal(signal: HarnessLimitSignal): Promise<AccountSwitchEvent>;
   /** Members the spawn picker may offer (`accountPool.choices`). */
