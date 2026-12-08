@@ -65,4 +65,6 @@ export const WarrenCardPatchRequestSchema = z.object({
   rank: z.number().finite().optional(),
   title: z.string().trim().min(1).max(200).optional(),
 }).strict().refine((value) => value.column !== undefined || value.rank !== undefined || value.title !== undefined, { message: "An update is required" });
+/** A delete, revision-checked on the card like a move. */
+export const WarrenCardDeleteRequestSchema = z.object({ baseRevision: Revision }).strict();
 export const WarrenMemoryCreateRequestSchema = z.object({ text: z.string().trim().min(1).max(500) }).strict();
