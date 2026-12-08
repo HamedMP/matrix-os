@@ -57,6 +57,8 @@ export interface OfficeHomeTouchInput {
   anchor?: OfficeAnchor | undefined;
   intent?: OfficeHomeTouchIntent | undefined;
   edited?: boolean | undefined;
+  /** When the edit was written (ISO, from the client); the repository clamps it to now. */
+  editedAt?: string | undefined;
   /** Who edited (a `save`, or an edited `open`); the owner when omitted. Never taken from a request. */
   by?: OfficeActor | undefined;
 }
@@ -129,7 +131,8 @@ export class OfficeHomeService {
       await this.requireHome();
       throw new OfficeHomeError("not_found");
     }
-    const record = await this.options.repository.touch({ ownerId, ...input });
+    const { editedAt, ...rest } = input;
+    const record = await this.options.repository.touch({ ownerId, ...rest, ...(editedAt ? { editedAt: new Date(editedAt) } : {}) });
     this.changed(input.app, record.revision);
     return withState(record, "ok");
   }

@@ -104,7 +104,7 @@ export function createOfficeHomeRoutes(options: OfficeHomeRouteOptions): Hono {
 async function runBridge(service: OfficeHomeService, owner: string, app: OfficeApp, input: OfficeBridgeInput): Promise<unknown> {
   switch (input.kind) {
     case "home.list": return service.list(owner, { app, view: input.view, source: input.source, cursor: input.cursor, limit: input.limit ?? 24 });
-    case "home.touch": return { item: await service.touch(owner, { app, path: input.path, source: input.source ?? "matrix_home", anchor: input.anchor, intent: input.intent, edited: input.edited }) };
+    case "home.touch": return { item: await service.touch(owner, { app, path: input.path, source: input.source ?? "matrix_home", anchor: input.anchor, intent: input.intent, edited: input.edited, editedAt: input.editedAt }) };
     case "home.pin": return { item: await service.pin(owner, { app, id: input.id, pinned: input.pinned, baseRevision: input.baseRevision }) };
     case "home.remove": return service.remove(owner, { app, id: input.id, baseRevision: input.baseRevision });
     case "home.restore": return { item: await service.restore(owner, { app, id: input.id, baseRevision: input.baseRevision }) };

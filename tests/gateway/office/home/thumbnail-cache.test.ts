@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runEngineOperation } from "../../../../packages/gateway/src/office/engine-operations";
 import type { OfficeEngine } from "../../../../packages/gateway/src/office/engine-pool";
-import { OfficeThumbnailCache, createOfficeThumbnailer } from "../../../../packages/gateway/src/office/home/thumbnail";
+import { OFFICE_THUMBNAIL_MAX_FILE_BYTES, OfficeThumbnailCache, createOfficeThumbnailer } from "../../../../packages/gateway/src/office/home/thumbnail";
 import { FIXTURES } from "../helpers";
 
 let home: string;
@@ -70,6 +70,14 @@ describe("createOfficeThumbnailer", () => {
     const thumbnail = createOfficeThumbnailer({ homePath: home, engine });
     await expect(thumbnail("docs/nope.docx")).rejects.toMatchObject({ code: "not_found" });
     await expect(thumbnail("docs/notes.txt")).rejects.toMatchObject({ code: "invalid_request" });
+    expect(runs).toEqual([]);
+  });
+
+  // Fault (Codex P1): the size was checked with one stat and the file read again unbounded.
+  it("refuses a file over the cap, read through one descriptor, without running the engine", async () => {
+    await writeFile(join(home, "docs", "huge.docx"), Buffer.alloc(OFFICE_THUMBNAIL_MAX_FILE_BYTES + 1));
+    const thumbnail = createOfficeThumbnailer({ homePath: home, engine });
+    await expect(thumbnail("docs/huge.docx")).rejects.toMatchObject({ code: "too_large" });
     expect(runs).toEqual([]);
   });
 
