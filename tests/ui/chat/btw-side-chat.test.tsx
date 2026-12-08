@@ -84,6 +84,27 @@ it("renders the sheet header and the side thread", async () => {
 });
 
 // Fault: a failed side question disappears with only an error, so the owner must retype it.
+// Fault (Codex P1-12): a side question answered after Web stopped waiting was retried with a new request id, so the
+// question was saved, answered and charged twice.
+it("retries a lost side answer with the same request id, so the question is asked once", async () => {
+  const real = createWs5ChatClient(sideRequest());
+  const requestIds: string[] = [];
+  let lose = true;
+  const client = { ...real, sideChat: { ...real.sideChat, ask: async (...args: Parameters<typeof real.sideChat.ask>) => {
+    requestIds.push(args[1].clientRequestId);
+    const answered = await real.sideChat.ask(...args);
+    if (lose) { lose = false; throw Object.assign(new Error("timeout"), { name: "TimeoutError" }); }
+    return answered;
+  } } };
+  const { result } = renderHook(() => useBtwSideChat(client, "chat_btw"));
+  await act(async () => { await result.current.ask("only once?"); });
+  await act(async () => { result.current.retry!(); await new Promise((resolve) => setTimeout(resolve, 200)); });
+  expect(requestIds).toHaveLength(2);
+  expect(requestIds[1]).toBe(requestIds[0]);
+  expect(generate).toHaveBeenCalledTimes(1);
+  expect((await real.sideChat.get("chat_btw")).messages.filter((m) => m.content === "only once?")).toHaveLength(1);
+});
+
 it("keeps a failed side question for Retry", async () => {
   const real = createWs5ChatClient(sideRequest());
   let fail = true;
