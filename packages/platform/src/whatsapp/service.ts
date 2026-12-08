@@ -4,6 +4,10 @@ import { isWhatsAppSenderAllowed, WhatsAppPhoneSchema, type WhatsAppConfig } fro
 import { canAdmitWhatsAppMessage, isWhatsAppSenderEligible, isWhatsAppReplyWindowOpen, sendWhatsAppText, sendWhatsAppReaction, WhatsAppSendError, type WhatsAppMessage, type WhatsAppProcessingReaction } from './cloud-api.js';
 import type { createWhatsAppRepository } from './repository.js';
 import { WhatsAppPreparedAdmissionSchema, type WhatsAppAgentClient, type WhatsAppAgentCheckpoint } from './agent-client.js';
+import type { WhatsAppMatrixCodeLinks } from './matrix-code-link.js';
+
+export const WHATSAPP_LINKED_TEXT = 'Linked to your Matrix. You can text Matrix here any time. Reply STOP to unlink.';
+export const WHATSAPP_CODE_REJECTED_TEXT = "That code didn't work. Get a new code in Matrix Settings > Messaging and send it from the number you entered.";
 
 const checkpointSchema = z.object({ machineId: z.string().min(1).max(160), chatId: z.string().min(1).max(160), runId: z.string().min(1).max(160) });
 const inputSchema = z.object({
@@ -31,6 +35,10 @@ export function createWhatsAppService(deps: {
   now?: () => number; send?: (sender: string, text: string) => Promise<string>;
   react?: (sender: string, messageId: string, emoji: WhatsAppProcessingReaction) => Promise<void>;
   logError?: (error: unknown) => void;
+  /** R-W1 kill switch (`messaging_whatsapp_rabbit`, fail closed). Off: nothing is admitted, processed or sent. */
+  enabled?: () => Promise<boolean>;
+  /** R-W3 Matrix-code linking. */
+  codes?: WhatsAppMatrixCodeLinks;
 }) {
   const { config, repository: repo, agent } = deps;
   const now = deps.now ?? Date.now;
@@ -46,7 +54,10 @@ export function createWhatsAppService(deps: {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let lastCleanup = 0;
 
+  const enabled = deps.enabled ?? (async () => true);
   async function ingest(messages: WhatsAppMessage[]): Promise<void> {
+    // Q14 (2026-12-08): with the kill switch off, send nothing at all.
+    if (!await enabled()) return;
     for (const message of messages) {
       if (message.type === 'reaction') continue;
       const connection = await repo.getConnectionBySender(message.sender);
@@ -116,6 +127,7 @@ export function createWhatsAppService(deps: {
       && !await associationValid(job.sender, payload.owner, payload.connectionId)) {
       await repo.finish(job.id, job.fence, 'failed'); return;
     }
+    if (!await enabled()) { await repo.finish(job.id, job.fence, 'failed'); return; }
     // Record uncertainty BEFORE the external side effect. Expired sends are never replayed.
     if (!await repo.markSending(job.id, job.fence)) return;
     try {
@@ -140,6 +152,7 @@ export function createWhatsAppService(deps: {
     if (!parsed.success || job.expiresAt <= now()) { await repo.finish(job.id, job.fence, 'failed'); return; }
     const payload = parsed.data;
     if (payload.kind === 'reply' || payload.kind === 'verification') { await deliver(job, payload); return; }
+    if (!await enabled()) { await repo.finish(job.id, job.fence, 'failed'); return; }
     if (payload.kind === 'run') {
       if (!await associationValid(job.sender, payload.owner, payload.connectionId)) { await repo.finish(job.id, job.fence, 'failed'); return; }
       const result = await agent.poll(payload.owner, payload.checkpoint as WhatsAppAgentCheckpoint);
@@ -167,6 +180,11 @@ export function createWhatsAppService(deps: {
     if (payload.type !== 'text') { await reply(job, 'Matrix on WhatsApp currently accepts text messages. Send your request as text.'); return; }
     if (payload.text?.trim().toUpperCase() === 'HELP') {
       await reply(job, `Chat with your Matrix agent here. Send STOP to disconnect. For human help, reach our team: https://discord.gg/cSBBQWtPwV`); return;
+    }
+    if ((!payload.owner || !payload.connectionId) && deps.codes) {
+      const redeemed = await deps.codes.redeem(job.sender, payload.text, payload.phone);
+      if (redeemed.status === 'linked') { await reply(job, WHATSAPP_LINKED_TEXT, redeemed.owner, redeemed.connectionId); return; }
+      if (redeemed.status === 'rejected') { await reply(job, WHATSAPP_CODE_REJECTED_TEXT); return; }
     }
     if (!payload.owner || !payload.connectionId) {
       const link = await repo.startLink(job.sender, job.id, job.expiresAt, ...(payload.phone ? [payload.phone] : []));

@@ -45,4 +45,20 @@ export async function migrateMessagingV2(db: PlatformMigrationExecutor): Promise
     PRIMARY KEY (app_id, team_id, notice_key)
   )`.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS idx_slack_route_notices_sent ON slack_route_notices(sent_at)`.execute(db);
+  // C1 (R-W3): Matrix-code linking. whatsapp.ts runs earlier in startup, so the table exists;
+  // IF EXISTS keeps a database without WhatsApp safe.
+  await sql`ALTER TABLE IF EXISTS whatsapp_link_challenges ADD COLUMN IF NOT EXISTS direction TEXT NOT NULL DEFAULT 'inbound_url'`.execute(db);
+  await sql`ALTER TABLE IF EXISTS whatsapp_link_challenges ADD COLUMN IF NOT EXISTS declared_sender TEXT`.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS idx_messaging_whatsapp_code ON whatsapp_link_challenges(code_hash) WHERE direction = 'matrix_code'`.execute(db);
+  await sql`CREATE TABLE IF NOT EXISTS messaging_rabbit_preferences (
+    owner TEXT PRIMARY KEY,
+    voice_replies BOOLEAN NOT NULL DEFAULT TRUE,
+    message_first BOOLEAN NOT NULL DEFAULT TRUE,
+    ask_before_acting BOOLEAN NOT NULL DEFAULT TRUE,
+    quiet_start TEXT NOT NULL DEFAULT '22:00',
+    quiet_end TEXT NOT NULL DEFAULT '08:00',
+    timezone TEXT NOT NULL DEFAULT 'UTC',
+    revision INTEGER NOT NULL CHECK (revision > 0),
+    updated_at TIMESTAMPTZ NOT NULL
+  )`.execute(db);
 }
