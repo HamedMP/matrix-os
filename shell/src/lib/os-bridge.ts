@@ -110,6 +110,7 @@ const THEME_VAR_ALIASES: Record<string, string> = {
 };
 
 export type ThemeVars = Record<string, string>;
+export type AppBridgeStudioTheme = { theme: "light" | "dark" };
 
 /**
  * Values are stored in the envelope shared with Electron Desktop
@@ -264,6 +265,7 @@ export function buildBridgeScript(
   features: unknown = readBridgeFeatures(),
   // Shell-authored JavaScript for this document. Never pass app-provided content.
   trustedBootstrap?: string,
+  studio?: AppBridgeStudioTheme | null,
 ): string {
   const featuresJson = JSON.stringify(sanitizeBridgeFeatures(features));
   const inventoryIdentity = appName.replace(/^apps\//, "");
@@ -278,6 +280,8 @@ export function buildBridgeScript(
     ? buildThemeStyleBlock({ ...themeVars, "--matrix-design": designId })
     : "";
   const bootstrap = trustedBootstrap ? `(function() {\n${trustedBootstrap}\n})();` : "";
+  const studioTheme = studio?.theme;
+  const studioJson = JSON.stringify(studioTheme === "light" || studioTheme === "dark" ? { theme: studioTheme } : null);
 
   return `
 (function() {
@@ -397,6 +401,19 @@ export function buildBridgeScript(
     return encodeURIComponent(value).replace(/%[A-F0-9]{2}/gi, "x").length;
   }
 
+  function applyStudioTheme(studio) {
+    var markers = document.documentElement.dataset;
+    if (studio === null) {
+      delete markers.studioV2;
+      delete markers.studioTheme;
+    } else if (studio && (studio.theme === "light" || studio.theme === "dark")) {
+      markers.studioV2 = "";
+      markers.studioTheme = studio.theme;
+    }
+  }
+
+  applyStudioTheme(${studioJson});
+
   // Inject theme style tag
   var themeStyle = document.createElement("style");
   themeStyle.id = "matrix-os-theme";
@@ -447,8 +464,9 @@ export function buildBridgeScript(
       }
     }
 
-    if (e.data.type === "os:theme-update" && e.data.payload) {
+    if (e.data.type === "os:theme-update" && e.source === window.parent && e.data.payload) {
       currentTheme = e.data.payload;
+      applyStudioTheme(e.data.studio);
       if (typeof e.data.design === "string" && /^[a-z0-9][a-z0-9-]{0,31}$/.test(e.data.design)) {
         currentDesign = e.data.design;
       }
