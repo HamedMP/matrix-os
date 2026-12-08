@@ -64,14 +64,8 @@ export async function joinWaitlist(db: PlatformDB, input: {
       const elapsed = input.now.getTime() - new Date(hold.expires_at).getTime();
       if (elapsed >= 0) return { kind: 'claim_pending', retryAfterSeconds: Math.ceil((HOLD_CLAIM_GRACE_MS - elapsed) / 1000) };
     }
-    let existing = await getActiveEntry(trx, input.clerkUserId, input.regionId);
-    if (existing?.status === 'invited') {
-      await releaseExpiredHoldForRejoin(trx, { entryId: existing.id, at: input.now });
-      // The hold may have been claimed while this request waited for its row.
-      const current = await trx.executor.selectFrom('growth_waitlist_entries').select(ENTRY_FIELDS)
-        .where('id', '=', existing.id).where('status', 'in', [...ACTIVE, 'claimed']).executeTakeFirst();
-      existing = current ? toRecord(current) : null;
-    }
+    if (!hold) await releaseExpiredHoldForRejoin(trx, { ...input, at: input.now });
+    const existing = await getActiveEntry(trx, input.clerkUserId, input.regionId);
     if (existing) return { kind: 'existing', entry: existing };
     // Joins in one region are serialised, so the 10,000-entry cap is exact and
     // every stored position stays inside the contract.
@@ -80,9 +74,9 @@ export async function joinWaitlist(db: PlatformDB, input: {
     if (active >= WAITLIST_MAX_ENTRIES_PER_REGION) return { kind: 'waitlist_full' };
     const at = input.now.toISOString();
     // R-WL-7 "Join again": an owner whose hold expired keeps their old place.
-    const previous = await trx.executor.selectFrom('growth_waitlist_entries').select('seq')
+    const previous = await trx.executor.selectFrom('growth_waitlist_rejoin_positions').select('seq')
       .where('clerk_user_id', '=', input.clerkUserId).where('region_id', '=', input.regionId)
-      .where('status', '=', 'expired').orderBy('seq', 'desc').limit(1).executeTakeFirst();
+      .executeTakeFirst();
     const inserted = await trx.executor.insertInto('growth_waitlist_entries')
       .values({
         id: randomUUID(), region_id: input.regionId, clerk_user_id: input.clerkUserId, email_hmac: input.emailHmac,
