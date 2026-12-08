@@ -104,6 +104,20 @@ describe("Electron Studio root", () => {
     expect(useTabs.getState().tabs.filter((t) => t.kind === "work" || t.kind === "chat")).toHaveLength(1);
   });
 
+  // Faults (Codex P2/P3): New chat opened the Chat index instead of a draft; "Customize in Settings" landed on
+  // whatever Settings section was last open.
+  it("New chat opens a draft; Customize in Settings asks for Shortcuts", async () => {
+    const { useUi } = await import("@desktop/renderer/src/stores/ui");
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /New chat/ }));
+    const chat = useTabs.getState().tabs.find((t) => t.id === useTabs.getState().activeTabId);
+    expect(chat?.chatView).toBe("draft");
+    fireEvent.keyDown(window, { key: "?" });
+    fireEvent.click(screen.getByRole("button", { name: "Customize in Settings" }));
+    expect(useUi.getState().requestedSettingsSection).toBe("shortcuts");
+    expect(useTabs.getState().tabs.some((t) => t.kind === "settings")).toBe(true);
+  });
+
   // Fault: with the palette open over Studio, an app's native view stayed attached above it and took clicks.
   it("an open overlay deactivates the active native app pane, and closing it reactivates the pane", () => {
     useTabs.getState().openTab({ kind: "app", title: "Notes", appPath: "apps/notes/index.html" } as never);
