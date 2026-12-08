@@ -11,6 +11,7 @@ import { BackGlyph } from "../m/icons";
 import { InboxTab } from "./InboxTab";
 import { StudioTab } from "./StudioTab";
 import { useWebDecide, useWebMobileData } from "./use-web-mobile-data";
+import { isThisComputer } from "./web-mobile-data";
 import { WebPushPrePrompt } from "../web-push/WebPushPrePrompt";
 import { WebPushSettingsRow } from "../web-push/WebPushSettingsRow";
 
@@ -22,6 +23,8 @@ function useNow(intervalMs: number): number {
   }, [intervalMs]);
   return now;
 }
+
+const SESSION_PARAM = "mobileSession";
 
 const MORE_LINKS = [
   { id: "classic", label: "Classic launcher", detail: "Apps, Chat, Files and Settings as before" },
@@ -44,11 +47,13 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
   const open = (session: StudioSession) => {
     const computer = data.computers.find((candidate) => candidate.id === session.computerId);
     if (!computer) return;
-    // This page talks to its own computer's terminals; another computer opens in its own page.
-    if (computer.baseUrl.replace(/\/+$/, "") === gateway.replace(/\/+$/, "") || computer.kind === "self_hosted") {
+    // This page talks to its own computer's terminals; another computer opens in its own page, at the session.
+    if (isThisComputer(computer, gateway)) {
       openSessionView(`${session.computerId}/${session.id}`);
     } else {
-      window.location.assign(computer.baseUrl);
+      const target = new URL(computer.baseUrl);
+      target.searchParams.set(SESSION_PARAM, session.id);
+      window.location.assign(target.toString());
     }
   };
 

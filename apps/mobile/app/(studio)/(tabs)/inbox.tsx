@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Linking } from "react-native";
+import { AppState, Linking } from "react-native";
 import { pushBlockedRow, type PushPermission } from "@matrix-os/contracts/mobile";
 
 import { InboxScreen } from "@/components/inbox/InboxScreen";
@@ -11,11 +11,19 @@ export default function InboxTab() {
   const [permission, setPermission] = useState<PushPermission | null>(null);
   useEffect(() => {
     let active = true;
-    void readPushPermission().then((value) => {
-      if (active) setPermission(value);
+    const read = () => {
+      void readPushPermission().then((value) => {
+        if (active) setPermission(value);
+      });
+    };
+    read();
+    // Coming back from Settings: the row clears as soon as notifications are on.
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") read();
     });
     return () => {
       active = false;
+      subscription.remove();
     };
   }, []);
   return (

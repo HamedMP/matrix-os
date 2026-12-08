@@ -4,9 +4,12 @@ import { Platform } from "react-native";
 import { useMobileClient } from "@/lib/client";
 import type { ApprovalOption } from "@/lib/inbox/contract";
 import { HITSTOP_MS, decisionRequest, viewForResult, type DecisionView } from "@/lib/inbox/decide";
+import { MAX_DECISION_VIEWS, keepNewest, withDecisionView } from "@matrix-os/contracts/mobile";
 import type { MergedInboxItem } from "@/lib/inbox/model";
 import { successHaptic } from "@/lib/haptics";
 import { useReduceMotion } from "@/lib/use-reduce-motion";
+
+export { MAX_DECISION_VIEWS, withDecisionView };
 
 /** "Already answered on iPhone" on other surfaces. */
 const DEVICE_LABEL = Platform.OS === "ios" ? "iPhone" : Platform.OS === "android" ? "Android phone" : "phone";
@@ -29,11 +32,6 @@ function without<T>(record: Record<string, T>, key: string): Record<string, T> {
   return next;
 }
 
-/** Insertion order is the decision order: keep the newest `count`. */
-function keepNewest<T>(record: Record<string, T>, count: number): Record<string, T> {
-  const keys = Object.keys(record);
-  return keys.length <= count ? record : Object.fromEntries(keys.slice(keys.length - count).map((key) => [key, record[key] as T]));
-}
 
 /**
  * Approve and deny (MB-I4): the row paints in the same act, a short hitstop
@@ -41,25 +39,6 @@ function keepNewest<T>(record: Record<string, T>, count: number): Record<string,
  * (open question 52, D16) with Undo until the agent resumes. One
  * clientRequestId per item, so a retry applies once.
  */
-/** Decisions kept per Inbox (MB-I4): the newest stay; an in-flight one is never evicted. */
-export const MAX_DECISION_VIEWS = 64;
-
-/** Adds `view` at `key` and evicts the oldest settled views past the cap. */
-export function withDecisionView(current: Record<string, DecisionView>, key: string, view: DecisionView): Record<string, DecisionView> {
-  const next: Record<string, DecisionView> = { ...current };
-  delete next[key];
-  next[key] = view;
-  const keys = Object.keys(next);
-  let excess = keys.length - MAX_DECISION_VIEWS;
-  for (const candidate of keys) {
-    if (excess <= 0) break;
-    if (candidate === key || next[candidate]?.phase === "sending") continue;
-    delete next[candidate];
-    excess -= 1;
-  }
-  return next;
-}
-
 export function useDecide(onSettled?: () => void) {
   const client = useMobileClient();
   const reduceMotion = useReduceMotion();

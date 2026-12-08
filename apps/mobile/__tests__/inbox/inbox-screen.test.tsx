@@ -9,6 +9,11 @@ import type { InboxState } from "../../lib/inbox/use-inbox";
 
 const mockPush = jest.fn();
 jest.mock("expo-router", () => ({ useRouter: () => ({ push: mockPush }) }));
+// For the Inbox tab route: its permission read and its context (InboxScreen itself is real).
+let mockPermission: "granted" | "denied" = "granted";
+jest.mock("@/lib/push-permission-timing", () => ({ readPushPermission: async () => mockPermission }));
+let mockInbox: unknown = null;
+jest.mock("@/lib/inbox/inbox-context", () => ({ useInboxContext: () => ({ inbox: mockInbox, computerCount: 2, viewOf: () => undefined }) }));
 
 const NOW = Date.now();
 const item = (id: string, over: Partial<InboxItem> = {}): InboxItem => ({
@@ -86,5 +91,29 @@ describe("M/Approval card (M4.4–M4.6)", () => {
     render(<MApprovalCard title="t" who="w" approval={approval} now={NOW} offline busy={false} onDecide={jest.fn()} onOpen={jest.fn()} />);
     expect(screen.queryByTestId("approval-approve")).toBeNull();
     expect(screen.getByText("Reconnect to approve")).toBeTruthy();
+  });
+});
+
+describe("Inbox notification row (Greptile #4134)", () => {
+  it("re-reads permission when the app comes back to the foreground", async () => {
+    const { AppState } = require("react-native");
+    const listeners: ((state: string) => void)[] = [];
+    jest.spyOn(AppState, "addEventListener").mockImplementation((_type: unknown, listener: unknown) => {
+      listeners.push(listener as (state: string) => void);
+      return { remove: jest.fn() };
+    });
+    mockPermission = "denied";
+    mockInbox = inbox({ "a:primary": { kind: "ok", asOf: NOW, items: [] }, "a:mac": { kind: "ok", asOf: NOW, items: [] } });
+    const InboxTab = require("../../app/(studio)/(tabs)/inbox").default;
+    render(
+      <SafeAreaInsetsContext.Provider value={{ top: 47, right: 0, bottom: 34, left: 0 }}>
+        <InboxTab />
+      </SafeAreaInsetsContext.Provider>,
+    );
+    await act(async () => undefined);
+    expect(screen.getByTestId("inbox-push-blocked")).toBeTruthy();
+    mockPermission = "granted";
+    await act(async () => { listeners.forEach((listener) => listener("active")); });
+    expect(screen.queryByTestId("inbox-push-blocked")).toBeNull();
   });
 });
