@@ -169,13 +169,20 @@ for (const surface of ["canvas", "desktop"] as const) {
       expect(open).not.toHaveBeenCalled();
       expect(useWindowManager.getState().windows).toContainEqual(expect.objectContaining({path: "__browser__", title: "Browser", minimized: false}));
     });
-    it("opens Editor as the existing Files surface with its canonical title", async () => {
+    it("opens and restores the dedicated Editor window", async () => {
       const frame = await mountedGalleryFrame(surface);
       await requestOpen(frame, "__editor__");
-      const files = useWindowManager.getState().windows.find(win => win.path === "__file-browser__");
-      expect(files).toMatchObject({ title: "Files", minimized: false });
-      expect(useWindowManager.getState().focusedWindowId).toBe(files!.id);
-      expect(useWindowManager.getState().windows.some(win => win.path === "__editor__")).toBe(false);
+      const editor = useWindowManager.getState().windows.find(win => win.path === "__editor__");
+      expect(editor).toMatchObject({ title: "Editor", minimized: false });
+      expect(useWindowManager.getState().focusedWindowId).toBe(editor!.id);
+
+      act(() => useWindowManager.getState().minimizeWindow(editor!.id));
+      await requestOpen(frame, "__editor__");
+
+      const state = useWindowManager.getState();
+      expect(state.getWindow(editor!.id)).toMatchObject({ minimized: false });
+      expect(state.focusedWindowId).toBe(editor!.id);
+      expect(state.windows.map(win => win.path)).toEqual([galleryWindow.path, "__editor__"]);
     });
     it("opens VS Code at its configured editor URL without creating an empty app window", async () => {
       const open = vi.spyOn(window, "open").mockImplementation(() => null);
