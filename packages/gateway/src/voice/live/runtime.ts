@@ -1,0 +1,185 @@
+import { randomUUID } from "node:crypto";
+import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import {
+  CreateVoiceSessionRequestSchema, CreateVoiceSessionResponseSchema, VOICE_SESSION_LIMITS, VoiceSessionIdSchema,
+} from "@matrix-os/contracts/voice-session";
+import { isRequestPrincipalError, mapRequestPrincipalError, type RequestPrincipal } from "../../request-principal.js";
+import type { VoiceMediaAdapter } from "./adapter.js";
+import { createMockVoiceAdapter } from "./adapters/mock.js";
+import { voiceCapabilities, type TalkUnavailableReason } from "./capabilities.js";
+import { isVoiceFlagEnabled } from "./flags.js";
+import { createVoiceSessionHost, WS_CLOSE_POLICY, type VoiceSessionHost, type VoiceSocket } from "./host.js";
+import { createOwnerRateLimiter } from "./limits.js";
+import { createVoiceSessionRegistry } from "./registry.js";
+import { createVoiceTicketStore } from "./tickets.js";
+
+export const VOICE_SESSION_WS_PATH = "/ws/voice/session" as const;
+const CREATE_BODY_BYTES = 4 * 1024;
+const DELETE_BODY_BYTES = 1024;
+
+function newSessionId(): string {
+  return `vs_${randomUUID().replaceAll("-", "")}`;
+}
+
+/**
+ * Chooses the adapter once at startup. Until the platform relay lands (B2) only the
+ * mock adapter exists, and only outside production; a managed runtime never reads
+ * provider keys here.
+ */
+export function selectVoiceAdapter(env: NodeJS.ProcessEnv): { adapter: VoiceMediaAdapter | null; reason: TalkUnavailableReason } {
+  if (env.NODE_ENV !== "production" && (env.MATRIX_VOICE_ADAPTER ?? "mock") === "mock") return { adapter: createMockVoiceAdapter(env), reason: "provider_unavailable" };
+  return { adapter: null, reason: env.PLATFORM_INTERNAL_URL ? "policy" : "self_hosted_no_key" };
+}
+
+export interface VoiceRuntimeOptions {
+  env: NodeJS.ProcessEnv;
+  getPrincipal(c: Context): RequestPrincipal;
+  /** The computer's owner; collaborators get 403 on every voice route. */
+  isOwner(principal: RequestPrincipal): boolean;
+  adapter?: VoiceMediaAdapter | null;
+  now?: () => number;
+}
+
+/**
+ * WS-14 live voice on the gateway: capability, ticketed session creation and the
+ * `/ws/voice/session` socket. Everything answers 503 `unavailable` while the
+ * `studio_v2_voice` flag is off (never 404).
+ */
+export function createVoiceRuntime(options: VoiceRuntimeOptions) {
+  const now = options.now ?? Date.now;
+  const selected = options.adapter === undefined ? selectVoiceAdapter(options.env) : { adapter: options.adapter, reason: "provider_unavailable" as const };
+  const tickets = createVoiceTicketStore({ now });
+  const limiter = createOwnerRateLimiter({ now });
+  const registry = createVoiceSessionRegistry({ now });
+  const ticketSweep = setInterval(() => tickets.sweep(), VOICE_SESSION_LIMITS.ticketTtlMs);
+  ticketSweep.unref?.();
+  const enabled = () => isVoiceFlagEnabled("studio_v2_voice", options.env);
+
+  type Guarded = { principal: RequestPrincipal } | { response: Response };
+  const guard = (c: Context): Guarded => {
+    if (!enabled()) return { response: c.json({ error: "unavailable" }, 503) };
+    let principal: RequestPrincipal;
+    try {
+      principal = options.getPrincipal(c);
+    } catch (error: unknown) {
+      if (isRequestPrincipalError(error)) {
+        const mapped = mapRequestPrincipalError(error, "Voice unavailable");
+        if (mapped.log) console.warn("[voice] principal misconfigured");
+        return { response: c.json({ error: mapped.status === 401 ? "unauthorized" : "unavailable" }, mapped.status) };
+      }
+      throw error;
+    }
+    if (!options.isOwner(principal)) return { response: c.json({ error: "forbidden" }, 403) };
+    return { principal };
+  };
+
+  const routes = new Hono();
+  routes.get("/capabilities", (c) => {
+    const result = guard(c);
+    if ("response" in result) return result.response;
+    return c.json(voiceCapabilities(selected.adapter, selected.reason));
+  });
+  routes.post("/sessions", bodyLimit({ maxSize: CREATE_BODY_BYTES, onError: (c) => c.json({ error: "invalid_request" }, 413) }), async (c) => {
+    const result = guard(c);
+    if ("response" in result) return result.response;
+    if (!selected.adapter) return c.json({ error: "unavailable" }, 503);
+    let raw: unknown;
+    try { raw = await c.req.json(); } catch (error: unknown) {
+      if (error instanceof SyntaxError) return c.json({ error: "invalid_request" }, 400);
+      throw error;
+    }
+    const parsed = CreateVoiceSessionRequestSchema.safeParse(raw);
+    if (!parsed.success) return c.json({ error: "invalid_request" }, 400);
+    // Supersede churn must not run up platform reservations: 10 creates a minute per owner.
+    if (!limiter.take(result.principal.userId)) return c.json({ error: "session_limit_reached" }, 429);
+    const sessionId = newSessionId();
+    const epoch = 1;
+    // Issuing a ticket reserves nothing: the platform reservation starts with the first `start` frame.
+    const ticket = tickets.issue({ ownerId: result.principal.userId, sessionId, epoch, request: parsed.data });
+    return c.json(CreateVoiceSessionResponseSchema.parse({
+      sessionId, ticket, wsPath: VOICE_SESSION_WS_PATH, epoch,
+      limits: {
+        maxSessionMs: VOICE_SESSION_LIMITS.maxSessionMs, idleTimeoutMs: VOICE_SESSION_LIMITS.idleTimeoutMs,
+        maxFrameBytes: VOICE_SESSION_LIMITS.maxFrameBytes, preRollMs: VOICE_SESSION_LIMITS.preRollMs,
+      },
+    }), 201);
+  });
+  routes.delete("/sessions/:sessionId", bodyLimit({ maxSize: DELETE_BODY_BYTES, onError: (c) => c.json({ error: "invalid_request" }, 413) }), (c) => {
+    const result = guard(c);
+    if ("response" in result) return result.response;
+    const sessionId = VoiceSessionIdSchema.safeParse(c.req.param("sessionId"));
+    if (!sessionId.success) return c.json({ error: "invalid_request" }, 400);
+    registry.end(sessionId.data, result.principal.userId, "user");
+    // Ending an unknown or already-ended session is not an error: the result is the same.
+    return c.body(null, 204);
+  });
+
+  /**
+   * Upgrade-time admission for `/ws/voice/session?ticket=`: the normal gateway auth
+   * already ran; the single-use ticket must also belong to this principal. Returns the
+   * handlers for one socket; an invalid ticket closes before any audio is read.
+   */
+  function openSocket(c: Context): {
+    onOpen(socket: VoiceSocket): void; onMessage(data: string | ArrayBuffer | Uint8Array): void; onClose(): void;
+  } {
+    let principalId: string | null = null;
+    let denied: "unavailable" | "invalid_ticket" | null = null;
+    if (!enabled() || !selected.adapter) denied = "unavailable";
+    else {
+      try {
+        const principal = options.getPrincipal(c);
+        if (options.isOwner(principal)) principalId = principal.userId;
+      } catch (error: unknown) {
+        if (!isRequestPrincipalError(error)) throw error;
+      }
+    }
+    const grant = principalId && !denied ? tickets.consume(c.req.query("ticket"), principalId) : null;
+    if (!denied && !grant) denied = "invalid_ticket";
+    let host: VoiceSessionHost | null = null;
+    return {
+      onOpen(socket) {
+        if (denied || !grant || !selected.adapter) {
+          try {
+            socket.send(JSON.stringify({ type: "error", epoch: 1, seq: 1, code: denied ?? "invalid_ticket", retryable: false }));
+          } catch (error: unknown) {
+            console.warn("[voice] deny send failed:", error instanceof Error ? error.name : typeof error);
+          }
+          socket.close(WS_CLOSE_POLICY, denied ?? "invalid_ticket");
+          return;
+        }
+        const adapter = selected.adapter;
+        const admitted = registry.admit(() => createVoiceSessionHost({
+          sessionId: grant.sessionId, epoch: grant.epoch, ownerId: grant.ownerId, socket, adapter, now,
+          onEnded: (sessionId) => registry.remove(sessionId),
+        }), grant.ownerId);
+        if (typeof admitted === "string") {
+          try {
+            socket.send(JSON.stringify({ type: "error", epoch: grant.epoch, seq: 1, code: admitted === "closing" ? "unavailable" : "session_limit_reached", retryable: true }));
+          } catch (error: unknown) {
+            console.warn("[voice] limit send failed:", error instanceof Error ? error.name : typeof error);
+          }
+          socket.close(WS_CLOSE_POLICY, "session_limit_reached");
+          return;
+        }
+        host = admitted;
+      },
+      onMessage(data) { host?.receive(data); },
+      onClose() { if (host && !host.isEnded()) host.end("user"); host = null; },
+    };
+  }
+
+  return {
+    routes,
+    openSocket,
+    registry,
+    tickets,
+    /** Stop admitting, end every session with server_shutdown, then clear timers. */
+    shutdown(): void {
+      registry.shutdown();
+      clearInterval(ticketSweep);
+      tickets.clear();
+    },
+  };
+}
+export type VoiceRuntime = ReturnType<typeof createVoiceRuntime>;
