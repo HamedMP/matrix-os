@@ -42,7 +42,7 @@ Read from `matrix-os` main at `931aa156b6`. These are the facts this addendum bu
 
 ## Model
 
-**Actor.** Whoever started the run: `{ kind: "chat_agent", chatId, harness } | { kind: "rabbit", rabbitId, routineId? } | { kind: "matrix_rabbit", rabbitId } | { kind: "swarm_child", nodeId, parentNodeId }`. The rabbit is a rabbit with `is_matrix_rabbit` (2784 FR-40); it gets its own kind only so copy and defaults can differ.
+**Actor.** Whoever started the run: `{ kind: "chat_agent", chatId, turnId, harness } | { kind: "rabbit", rabbitId, routineId?, routineRevision?, chatId?, turnId? } | { kind: "matrix_rabbit", rabbitId, chatId, turnId } | { kind: "swarm_child", nodeId, parentNodeId }`. `chatId` + `turnId` tie a run to the turn that started it, so a surface (a Chat tab, the overlay) shows only its own runs with `browser.runs.list({ chatId })`. The rabbit is a rabbit with `is_matrix_rabbit` (2784 FR-40); it gets its own kind only so copy and defaults can differ. Its browser runs use WS-9's approvals directly (its autonomy shows as "Ask before risky steps" and is not editable), and its Browser tab is read-only plus "Sign in" (coordinator, WS-6 A1).
 
 **Browser.** Each Matrix computer's Chrome, driven by its shared broker. The **Agents profile** is today's owner Chrome profile on that computer (`~/.local/share/matrix-browser-lab/chrome`, outside the synced home). It is what streamed tabs show on Web (PE-1), so the owner signs agents in by browsing there. On Electron the owner's own routed tabs use the Mac partitions (B-3) and are not the Agents profile; the remote agent driving a routed tab on This Mac (83.2, in v1) is a separate path that WS-9 C2 owns and it inherits the approval policy below.
 
@@ -100,7 +100,7 @@ The labels list is a versioned, server-owned table (`browser-risk-rules.ts`, in 
 |---|---|---|
 | Chat permission mode | **Supervised** (default) | Risk classes ask; the rest runs. |
 | | **Ask before every action** | Today's Supervised behaviour: every action except `status` asks. |
-| | **Full access** | Nothing asks except `purchase`, which still asks once per purchase, and hand-offs. (Open question 1.) |
+| | **Full access** | Nothing asks except `purchase`, which still asks once per purchase, and hand-offs (Hamed, open question 1). |
 | Rabbit autonomy (2784 FR-16) | `ask_all` | Every action asks. |
 | | `ask_risky`, `act_report`, `full` | Risk classes ask unless a routine pre-approval matches. Autonomy never auto-approves a browser risk class in v1. |
 | Rabbit action overrides | `use_saved_passwords` | Stays off and unused: agents never fill credentials (class `credentials`). |
@@ -186,7 +186,7 @@ Owner Postgres on the browsing computer (Kysely):
 
 The existing `browser_chat_leases/challenges/grants/decisions` stay the chat approval store; unattended approvals go through WS-4 `agent_approvals`.
 
-Contracts in `@matrix-os/contracts/browser-runs` (WS-9): `BrowserRunSchema`, `BrowserRunStateSchema`, `BrowserRiskClassSchema`, `BrowserRunStepSchema`, `RoutineBrowserPreapprovalSchema`, `BrowserAgentAccessSchema`, `BrowserRunEventSchema`.
+Contracts in `@matrix-os/contracts/browser-runs` (WS-9): `BrowserRunSchema`, `BrowserRunStateSchema`, `BrowserRiskClassSchema`, `BrowserRunStepSchema`, `RoutineBrowserPreapprovalSchema`, `BrowserAgentAccessSchema`, `BrowserRunEventSchema`. Every browser approval (chat store and WS-4 inbox payload) carries the server-set `riskClass` and, for purchases, `amountMinor` + `currency`, so voice, mobile and channel paths apply class rules (purchases: once only, always a tap by voice) without calling the classifier.
 
 Operations (WS-2 registry; REST, SDK, CLI and MCP share each):
 
@@ -348,9 +348,9 @@ State copy is set per instance (the table in §States); variants carry layout an
 
 Not drawn (copy in this spec only): the empty right-panel Agent browser tab, the `expired` card, and the Web Mobile layout (it renders the M16 frames at browser width).
 
-## Open questions for Hamed
+## Open questions (answered by Hamed, 2026-12-08)
 
-1. **Full access and purchases.** In Chat "Full access", should a purchase still ask once? *Recommend:* yes, purchases always ask; Full access skips every other class.
-2. **"Only these sites" default for Employee rabbits.** BU-D3 shares the Agents profile, so an Employee rabbit on the owner's main computer can act on every signed-in site. *Recommend:* Employee rabbits on a shared computer default to "Only these sites" (filled from their template); personal rabbits default to any site.
-3. **Retire the legacy browser tool.** The headless `mcp__matrix-os-browser__browser` has `evaluate` and its own profiles. *Recommend:* hide it from Studio v2 chats and remove it once the broker covers PDF and console output (a WS-9 follow-up).
-4. **Risk-rule locales.** The label rules ship in the shell's locales. Sites in other languages fall back to structural signals (field types, payment frames) and `unknown`. Accept for v1?
+1. **Full access and purchases:** purchases still ask once in Full access; Full access skips every other class. Hand-offs always reach the owner.
+2. **Site list default:** "Any site" for every rabbit, Employee rabbits included. "Only these sites" is an owner choice per rabbit, never a default.
+3. **Legacy browser tool:** hide `mcp__matrix-os-browser__browser` from Studio v2 chats, Rabbits, the rabbit and swarms now; remove it once the broker covers PDF and console output (a WS-9 follow-up).
+4. **Risk-rule locales:** accepted for v1. Labels in the shipped locales, structural signals everywhere, and anything unclear asks.

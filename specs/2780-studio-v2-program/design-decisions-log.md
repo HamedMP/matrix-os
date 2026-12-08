@@ -358,6 +358,7 @@ Spec: `specs/2787-desktop-files-browser/browser-use.md`. Figma: section 84 · Br
 - BU-D3 Rabbits share the Agents profile of their home computer. An Employee rabbit with its own computer gets that computer's profile and sign-ins. An optional per-rabbit site list narrows where it goes.
 - BU-D4 Scheduled routines may pre-approve risky steps: routine at that revision + exact site + step kind (+ amount cap for Pay). Human-only, revocable, voided on edit. Sign-in, 2FA and CAPTCHA are never pre-approvable. This amends open question 10 for routines only.
 - Reconciliation: where another note in this log says "one profile per actor", BU-D2/BU-D3 are the meaning: one profile per computer, one window per run.
+- Follow-up answers (Hamed): purchases still ask once in Chat Full access; "Any site" is the default for every rabbit, Employee rabbits included; hide the legacy headless browser tool now and remove it once the broker covers PDF and console output; risk-rule labels in the shipped locales are accepted for v1 (anything unclear asks).
 
 ## Team sidebar must include Discovery (Hamed, 2026-12-07)
 - Discover & automate (78) lives under the Team rail. The Team sidebar variant needs a "Discovery" group: programmes, interviews, questionnaires, capture sessions, process maps, SOPs, opportunities. Swap the local Discover/Sidebar in 78 (frame 3180:146308) for it.
