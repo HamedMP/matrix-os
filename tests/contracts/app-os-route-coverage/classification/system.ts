@@ -108,8 +108,11 @@ export const SYSTEM_ROUTES: ClassificationGroup[] = [
   ]),
   // Notifications, settings and system
   notForApps("Registers a Matrix client for push delivery", [
+    // PATCH is the device setting at /api/notifications/devices/:deviceId, whose pattern also matches this path.
+    "PATCH /api/notifications/:p/opened",
     "POST DELETE /api/push/register",
     "POST /api/push/status",
+    "WS /ws/notifications",
   ]),
   notForApps("Matrix clients report their own faults here", ["POST /api/client-errors"]),
   planned(5, [
