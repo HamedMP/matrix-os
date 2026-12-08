@@ -40,7 +40,7 @@ describe("approvals in the UI (real card, client, routes and service)", () => {
     const client = createAgentsClient(gatewayTransport(services));
     render(<ApprovalCard client={client} approvalId={approval.id} device="mac" autoFocus />);
     expect(await screen.findByText("Bash: git push origin main")).toBeInTheDocument();
-    expect(screen.getByText(/bound to this exact prompt · gen sess-123 · request req-/)).toHaveTextContent(`digest ${DIGEST.slice(0, 8)}`);
+    expect(screen.getByText(/bound to this exact prompt · gen sess-123 · request [0-9a-f]{8} ·/)).toHaveTextContent(`digest ${DIGEST.slice(0, 8)}`);
     fireEvent.keyDown(window, { key: "Enter", metaKey: true });
     expect(await screen.findByTestId("approval-done")).toHaveTextContent("Approved on mac");
     expect((await services.approvals.get(OWNER, approval.id)).decision).toBe("allow_once");

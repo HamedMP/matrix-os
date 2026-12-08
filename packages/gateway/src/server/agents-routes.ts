@@ -29,14 +29,14 @@ import { defineStudioV2Port, PRODUCT_ANALYTICS_PORT, type StudioV2ModuleContext,
 /** D20: WS-15 5.6b Wait (LC-19) resumes a paused agent session through this. */
 export const AGENT_SESSION_CONTROL_PORT = defineStudioV2Port<AgentSessionControl>("agents.sessionControl");
 const FEATURE_GATE_PORT = defineStudioV2Port<{ isEnabled(flag: string): Promise<boolean> }>("public-api.featureGate");
-import { AGENT_APPROVALS_PORT, createAgentApprovalsPort } from "../agents/approvals/push-port.js";
+import { AGENT_APPROVALS_PORT, createAgentApprovalsPort, gateAgentApprovalsPort } from "../agents/approvals/push-port.js";
 import { createWaitObserver } from "../agents/wait-observer.js";
 import { createAgentOrchestrationKernelTools } from "../agents/kernel-tools.js";
 import { registerAgentOperations } from "../agents/operations.js";
 import { createSessionControl, type AgentSessionControl } from "../agents/session-control.js";
 import type { AgentsAnalytics } from "../agents/analytics.js";
 import { AgentsError } from "../agents/errors.js";
-import { isInteractiveOwnerPrincipal, hasVerifiedRuntimeBearer } from "../request-principal.js";
+import { isInteractiveOwnerPrincipal, hasVerifiedRuntimeBearer, JWT_CLAIMS_CONTEXT_KEY } from "../request-principal.js";
 import { isDirectLoopbackCaller } from "../terminal-agent/local-token.js";
 import { registerAgentsStreamWebSocket } from "../agents/routes/stream-ws.js";
 
@@ -70,7 +70,7 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
   getPrincipal: (c: Context) => RequestPrincipal;
   terminalEvents?: TerminalEventHub;
   /** Resolves a terminal caller (zellij session + pane) to the owner's tab. */
-  resolveCaller?: (caller: { sessionName: string; paneId: string }) => Promise<{ workspaceId: string; tabId: string } | undefined>;
+  resolveCaller?: (caller: { sessionName: string; paneId: string }) => Promise<{ workspaceId: string; tabId: string; incarnation?: string | null } | undefined>;
   /** terminal-agent `agents.run` (spawn) and the owner's home (cwd resolution). */
   runner?: SpawnRunner;
   homePath?: string;
@@ -90,7 +90,7 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
   const env = options.env ?? process.env;
   const { terminalAgents } = options;
   const terminalEvents = options.terminalEvents ?? terminalAgents?.events;
-  const resolveCaller = options.resolveCaller ?? (terminalAgents ? (caller: { sessionName: string; paneId: string }) => terminalAgents.agents.resolveCaller(caller) : undefined);
+  const resolveCaller = options.resolveCaller ?? (terminalAgents ? (caller: { sessionName: string; paneId: string }) => terminalAgents.agents.resolveCallerTab(caller) : undefined);
   const runner = options.runner ?? terminalAgents?.agents;
   const sendText = options.sendText ?? (terminalAgents ? async (ref: TabRef, text: string) => { await terminalAgents.verbs.send(ref, { text }); } : undefined);
   const terminate = options.terminate ?? (terminalAgents ? (ref: TabRef) => terminalAgents.agents.stop(ref) : undefined);
@@ -181,9 +181,18 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
   };
 }
 
+/** The platform proxy sets this (and strips it from callers) when a request came in on a bearer or native-app session. */
+const NATIVE_APP_SESSION_PROXY_HEADER = "x-matrix-native-app-session";
+
 /**
- * APR-6 "human": an interactive owner session (Clerk JWT or platform-verified browser),
- * never a delegated agent bearer and never a call from this machine's own terminals.
+ * APR-6 "human": a person in a browser session, and nothing an agent on this or another
+ * machine can hold. Refused: this machine's terminals (local token over loopback),
+ * delegated run bearers, and device-flow credentials, which is what `matrix login` stores
+ * for the CLI. The two ways an owner reaches the gateway tell them apart:
+ *  - a platform JWT presented directly carries its provenance: only `clerk-browser` with the
+ *    platform's `verified_human_browser` proof counts (`clerk-device` and unlabelled tokens do not);
+ *  - a request the platform proxied counts unless the platform marked it as a bearer or
+ *    native-app session, which is how a device-flow token arrives there.
  * Local dev with auth off has no session, so the dev principal counts there only.
  */
 export function isHumanCaller(c: Context, getPrincipal: (c: Context) => RequestPrincipal, env: Record<string, string | undefined>): boolean {
@@ -196,8 +205,13 @@ export function isHumanCaller(c: Context, getPrincipal: (c: Context) => RequestP
   }
   const remoteAddress = (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming?.socket?.remoteAddress;
   if (isDirectLoopbackCaller(remoteAddress, (name) => c.req.header(name)) && hasVerifiedRuntimeBearer(c)) return false;
-  if (isInteractiveOwnerPrincipal(c, principal)) return true;
-  return principal.source === "dev-default" && env.NODE_ENV !== "production";
+  if (principal.source === "dev-default") return env.NODE_ENV !== "production";
+  if (!isInteractiveOwnerPrincipal(c, principal)) return false;
+  if (principal.source === "jwt") {
+    const claims = c.get(JWT_CLAIMS_CONTEXT_KEY as never) as { session_provenance?: unknown; verified_human_browser?: unknown } | undefined;
+    return claims?.session_provenance === "clerk-browser" && claims.verified_human_browser === true;
+  }
+  return c.req.header(NATIVE_APP_SESSION_PROXY_HEADER) === undefined;
 }
 
 /** WS-4's Studio v2 startup module (program D18): one line in STUDIO_V2_MODULES. */
@@ -212,7 +226,9 @@ export async function startAgentsStudio(ctx: StudioV2ModuleContext): Promise<Stu
   await mount.started();
   // D20: WS-17 (push actions) and other surfaces decide through this port only. Lazy: a push
   // never starts WS-4; a decision does (it already passed the caller's own gate).
-  ctx.ports.provide(AGENT_APPROVALS_PORT, {
+  // The port asks the same request-time gate as the routes: after a rollback an outstanding
+  // push action decides nothing and no push gets approval facts.
+  ctx.ports.provide(AGENT_APPROVALS_PORT, gateAgentApprovalsPort({
     async decide(input) {
       const services = await mount.services();
       if (!services) throw new AgentsError("unavailable");
@@ -232,7 +248,7 @@ export async function startAgentsStudio(ctx: StudioV2ModuleContext): Promise<Stu
         },
       }).approvalForPush!(attention);
     },
-  });
+  }, mount.enabled));
   // LIV-3: real child waits become wait-graph edges while they run (once WS-4 is running).
   const stopObserving = ctx.terminalAgents.agents.observeWaits(async (parent, children) => {
     const services = await mount.started();

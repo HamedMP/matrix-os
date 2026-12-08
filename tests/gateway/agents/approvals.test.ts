@@ -61,9 +61,9 @@ describe("agent approvals", () => {
     expect((await post("/api/agents/approvals", registration({ caller: { ...CALLER_A, paneId: "9" } }))).status).toBe(403);
     const shown = await (await app().request(`/api/agents/approvals/${first.approval.id}`)).json();
     expect(shown.approval).toMatchObject({ actionDigest: DIGEST, sessionGeneration: "gen-1", state: "pending" });
-    const peek = await app().request(`/api/agents/approvals/${first.approval.id}/await?sessionName=${CALLER_B.sessionName}&paneId=2&timeoutMs=0`);
+    const peek = await app().request(`/api/agents/approvals/${first.approval.id}/await?sessionName=${CALLER_B.sessionName}&paneId=2&requestId=req-1&timeoutMs=0`);
     expect(peek.status).toBe(403);
-    expect((await post(`/api/agents/approvals/${first.approval.id}/applied`, { caller: CALLER_B, revision: 2 })).status).toBe(403);
+    expect((await post(`/api/agents/approvals/${first.approval.id}/applied`, { caller: CALLER_B, requestId: "req-1", revision: 2 })).status).toBe(403);
   });
 
   it("applies exactly one decision: the loser gets 409 stale_approval with the outcome, a replay gets the stored result", async () => {
@@ -101,21 +101,21 @@ describe("agent approvals", () => {
 
   it("hands the decision to the bridge that is waiting, and marks it applied once", async () => {
     const { approval } = await (await post("/api/agents/approvals", registration())).json();
-    const waiting = app().request(`/api/agents/approvals/${approval.id}/await?sessionName=${CALLER_A.sessionName}&paneId=1&timeoutMs=5000`);
+    const waiting = app().request(`/api/agents/approvals/${approval.id}/await?sessionName=${CALLER_A.sessionName}&paneId=1&requestId=req-1&timeoutMs=5000`);
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect((await decide(approval.id, { decision: "allow_session" })).status).toBe(200);
     const answer = await (await waiting).json();
     expect(answer).toMatchObject({ state: "decided", decision: "allow_session", holdExpired: false });
-    const applied = await post(`/api/agents/approvals/${approval.id}/applied`, { caller: CALLER_A, revision: answer.revision });
+    const applied = await post(`/api/agents/approvals/${approval.id}/applied`, { caller: CALLER_A, requestId: "req-1", revision:answer.revision });
     expect((await applied.json()).approval.state).toBe("applied");
     // Applying again is a no-op; a stale revision after that is still answered with the applied state.
-    expect((await (await post(`/api/agents/approvals/${approval.id}/applied`, { caller: CALLER_A, revision: answer.revision })).json()).approval.state).toBe("applied");
+    expect((await (await post(`/api/agents/approvals/${approval.id}/applied`, { caller: CALLER_A, requestId: "req-1", revision:answer.revision })).json()).approval.state).toBe("applied");
   });
 
   it("expires the hold: no decision for the bridge, the item becomes 'Answer in the pane' with only Open (APR-4)", async () => {
     const { approval } = await (await post("/api/agents/approvals", registration({ holdMs: 5_000 }))).json();
     clock += 6_000;
-    const answer = await (await app().request(`/api/agents/approvals/${approval.id}/await?sessionName=${CALLER_A.sessionName}&paneId=1&timeoutMs=1000`)).json();
+    const answer = await (await app().request(`/api/agents/approvals/${approval.id}/await?sessionName=${CALLER_A.sessionName}&paneId=1&requestId=req-1&timeoutMs=1000`)).json();
     expect(answer).toMatchObject({ state: "expired", decision: null, holdExpired: true });
     const items = (await services.inbox.list(OWNER, { filter: "all", limit: 10 })).items;
     expect(items[0]).toMatchObject({ title: "Answer in the pane", actions: [{ type: "open", label: "Open" }] });
@@ -125,7 +125,7 @@ describe("agent approvals", () => {
 
   it("resolves elsewhere when the pane answered first, clearing every surface (APR-5)", async () => {
     const { approval } = await (await post("/api/agents/approvals", registration())).json();
-    const moved = await (await post("/api/agents/approvals/pane-resolved", { caller: CALLER_A })).json();
+    const moved = await (await post("/api/agents/approvals/pane-resolved", { caller: CALLER_A, sessionGeneration: "gen-1" })).json();
     expect(moved.resolved).toBe(1);
     expect((await services.approvals.get(OWNER, approval.id)).state).toBe("resolved_elsewhere");
     expect((await services.inbox.list(OWNER, { filter: "all", limit: 10 })).items).toHaveLength(0);
@@ -144,11 +144,11 @@ describe("agent approvals", () => {
     // Exactly once: the same revoke again is stale.
     expect((await post(`/api/agents/approvals/${approval.id}/revoke`, { decisionId: "client-req-1", revision: decided.revision, device: "mac" })).status).toBe(409);
     // The bridge that saw the revoked decision cannot apply it.
-    expect((await post(`/api/agents/approvals/${approval.id}/applied`, { caller: CALLER_A, revision: decided.revision })).status).toBe(409);
+    expect((await post(`/api/agents/approvals/${approval.id}/applied`, { caller: CALLER_A, requestId: "req-1", revision:decided.revision })).status).toBe(409);
     // The item is back in the inbox, and a new decision can be made and consumed.
     expect((await services.inbox.list(OWNER, { filter: "all", limit: 10 })).items).toHaveLength(1);
     const again = (await (await decide(approval.id, { clientRequestId: "client-req-7", revision: revoked.approval.revision, decision: "deny" })).json()).approval;
-    expect((await post(`/api/agents/approvals/${approval.id}/applied`, { caller: CALLER_A, revision: again.revision })).status).toBe(200);
+    expect((await post(`/api/agents/approvals/${approval.id}/applied`, { caller: CALLER_A, requestId: "req-1", revision:again.revision })).status).toBe(200);
     const late = await post(`/api/agents/approvals/${approval.id}/revoke`, { decisionId: "client-req-7", revision: again.revision, device: "mac" });
     expect(late.status).toBe(409);
     expect((await late.json()).error).toBe("conflict");

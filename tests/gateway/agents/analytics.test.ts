@@ -43,7 +43,7 @@ describe("agents product events (spec 2782)", () => {
     await services.spawn.spawn(OWNER, { target: "tab", name: "ux-pass", harness: "claude", task: "secret task text", clientRequestId: "req-analytics-1", background: true, lifetime: "outlive", keep: true, pinSide: false }, { kind: "user" });
     const approval = await services.approvals.register(OWNER, TAB, { caller: { sessionName: `matrix-w-${"1".repeat(32)}`, paneId: "1" }, harness: "claude", requestId: "req-1", sessionGeneration: "gen-1", actionSummary: "Bash: git push --force", actionDigest: DIGEST });
     const decided = await services.approvals.decide(OWNER, approval.id, { decision: "allow_once", actionDigest: DIGEST, sessionGeneration: "gen-1", revision: 1, clientRequestId: "client-req-1", device: "mac" }, { kind: "human", via: "studio", device: "mac" });
-    await services.approvals.applied(OWNER, approval.id, TAB, decided.approval.revision);
+    await services.approvals.applied(OWNER, approval.id, { ...TAB, requestId: "req-1" }, decided.approval.revision);
     await services.waitGraph.register(OWNER, { waiter: party("a"), target: party("b"), reason: "wait" });
     await expect(services.waitGraph.register(OWNER, { waiter: party("b"), target: party("a"), reason: "wait" })).rejects.toMatchObject({ code: "wait_cycle" });
 

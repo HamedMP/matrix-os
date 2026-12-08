@@ -116,7 +116,10 @@ export function createComputerDelivery(options: {
         at: new Date(previous.created_at).getTime() };
     }
     if (history.length >= MAX_BANNERS) return null;
-    // Agent items show as in-app agent toasts on every surface (spec 2782 INB-9); no second banner.
+    // Agent items (spec 2782 INB-9) get no banner frame. Web and Electron render them as agent
+    // toasts from /ws/agents/stream, and the banner view is strict (chat or thread targets):
+    // a released client would reject an agent item, so sending one needs a surface that says
+    // it can show it, which no hello frame carries yet. The phone push is unaffected.
     if (copy.target.type === "agent_item") return null;
     const notification = NotificationViewSchema.parse({ id: copy.id, kind: copy.kind, title: copy.title,
       body: copy.body, urgency: event.urgency, target: copy.target, expiresAt: copy.expiresAt });
