@@ -71,3 +71,11 @@ describe("request banner in the share dialog (L9.3, creator-hosted)", () => {
     expect(container.innerHTML).toBe("");
   });
 });
+
+describe("viewer card for the owner of a share that is off", () => {
+  it("points the owner to their Desktop instead of a dead Open link", () => {
+    render(<ViewerCard viewer={{ state: "owner", scopeId, appName: "Expense approvals", organizationName: "Northwind" }} onOpen={vi.fn()} onRequest={vi.fn()} />);
+    expect(screen.getByText(/This is your app/)).toBeTruthy();
+    expect(screen.queryByText("Open")).toBeNull();
+  });
+});

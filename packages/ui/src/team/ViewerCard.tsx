@@ -57,6 +57,9 @@ export function ViewerCard({ viewer, onOpen, onRequest }: {
   if (viewer.state === "no_access") {
     return <Frame><h1 style={{ fontSize: 18, margin: "0 0 6px" }}>You don't have access to this app</h1><p style={muted}>Ask the person who sent you the link to share it with you.</p></Frame>;
   }
+  if (viewer.state === "owner") {
+    return <Frame><h1 style={{ fontSize: 18, margin: "0 0 6px" }}>{viewer.appName}</h1><p style={muted}>This is your app. It isn't shared with {viewer.organizationName} right now; open it from your Desktop and use Share to turn sharing back on.</p></Frame>;
+  }
   if (viewer.state === "open") {
     return (
       <Frame>
