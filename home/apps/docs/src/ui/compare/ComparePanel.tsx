@@ -10,7 +10,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { DragEvent } from "react";
 import type { BridgeFileEntry, MatrixOSFiles } from "../../../../_shared/matrix-os";
 import { Badge, EmptyState, Spinner, useOfficeHomeFlag, type OfficeHomeBridge } from "../../../../_shared/office-ui";
-import { earlierVersions, siblingCandidates, siblingFolder, versionsApiOf, type FileVersionEntry, type FilesVersionsApi } from "./version-sources";
+import { earlierVersions, sameBytes, siblingCandidates, siblingFolder, versionsApiOf, type FileVersionEntry, type FilesVersionsApi } from "./version-sources";
 import { MAX_COMPARE_BYTES, compareWithBytes, compareWithFile } from "../../compare/index";
 import type { CompareFlowResult } from "../../compare/index";
 import type { DocumentEditorController, ViewMode } from "../../editor/index";
@@ -59,17 +59,37 @@ function useSiblings(path: string | null, files: Partial<Pick<MatrixOSFiles, "li
 }
 
 /** Earlier versions of the open document from WS-9, when the host has them. */
-function useVersions(path: string | null, api: FilesVersionsApi | null, enabled: boolean): FileVersionEntry[] {
+/**
+ * Versions of the open document from WS-9, when the host has them. The newest is
+ * hidden only when its bytes equal the saved file (nothing to compare); a failed
+ * read keeps it rather than hiding the one useful comparison.
+ */
+async function newestIsSaved(api: FilesVersionsApi, files: Pick<MatrixOSFiles, "read"> | undefined, path: string, newest: FileVersionEntry | undefined): Promise<boolean> {
+  if (!newest || !files) return false;
+  try {
+    const [version, saved] = await Promise.all([api.read(path, newest.commit), files.read(path)]);
+    return sameBytes(version.bytes, saved.bytes);
+  } catch (error: unknown) {
+    console.warn("docs compare: the newest version could not be checked", error instanceof Error ? error.name : error);
+    return false;
+  }
+}
+
+function useVersions(path: string | null, api: FilesVersionsApi | null, files: Pick<MatrixOSFiles, "read"> | undefined, enabled: boolean): FileVersionEntry[] {
   const [found, setFound] = useState<{ path: string; versions: FileVersionEntry[] } | null>(null);
   useEffect(() => {
     if (!enabled || path === null || api === null) return undefined;
     let live = true;
     api.list(path, { limit: 11 }).then(
-      (reply) => { if (live) setFound({ path, versions: earlierVersions(reply) }); },
+      async (reply) => {
+        const newest = reply.status === "ok" ? reply.versions[0] : undefined;
+        const saved = await newestIsSaved(api, files, path, newest);
+        if (live) setFound({ path, versions: earlierVersions(reply, saved) });
+      },
       (error: unknown) => console.warn("docs compare: versions are unavailable", error instanceof Error ? error.name : error),
     );
     return () => { live = false; };
-  }, [path, api, enabled]);
+  }, [path, api, files, enabled]);
   return enabled && found !== null && found.path === path ? found.versions : [];
 }
 
@@ -84,7 +104,7 @@ export function ComparePanel({ session, editor, pickDocument, files, setViewMode
   const { documentKey: openKey, path: openPath } = useSyncExternalStore(session.subscribe, session.getState);
   const officeOn = useOfficeHomeFlag(hostBridge()) === true;
   const versionsApi = versionsApiOf(files ?? (hostBridge() as { files?: unknown } | undefined)?.files);
-  const versions = useVersions(openPath, versionsApi, suggestVersions ?? officeOn);
+  const versions = useVersions(openPath, versionsApi, files ?? bridgeFiles(), suggestVersions ?? officeOn);
   const siblings = useSiblings(openPath, files ?? (hostBridge() as { files?: Partial<Pick<MatrixOSFiles, "list">> } | undefined)?.files, suggestVersions ?? officeOn);
   const input = useRef<HTMLInputElement>(null);
   const log = (message: string, error: unknown) => console.warn(message, error);

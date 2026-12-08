@@ -213,17 +213,31 @@ describe("Compare with earlier versions (OFF-2, WS-9 files.versions)", () => {
         { commit: commit(1), message: "Latest save", date: "2026-12-07T10:00:00Z", author: "Owner" },
         { commit: commit(2), message: "Before legal review", date: "2026-12-06T10:00:00Z", author: "Owner" },
       ] }),
-      read: async (_path: string, sha: string) => { reads.push(sha); return { bytes: fixture("contract-v2.docx") }; },
+      // The newest commit holds exactly the saved file; the older one is the v2 draft.
+      read: async (_path: string, sha: string) => { reads.push(sha); return { bytes: sha === commit(1) ? before! : fixture("contract-v2.docx") }; },
     };
     render(<ComparePanel session={session} editor={fakeEditor() as unknown as DocumentEditorController} files={{ ...files, versions } as never} suggestVersions onClose={() => undefined} />);
     await until(() => screen.queryByRole("button", { name: /Before legal review/ }) !== null);
     expect(screen.queryByRole("button", { name: /Latest save/ })).toBeNull();
+    reads.length = 0;
     fireEvent.click(screen.getByRole("button", { name: /Before legal review/ }));
     await until(() => screen.queryByRole("article") !== null);
     expect(reads).toEqual([commit(2)]);
     expect(session.getState()).toMatchObject({ path: null, dirty: true });
     expect(files.writes).toHaveLength(0);
     expect(files.bytes("Documents/contract.docx")).toEqual(before);
+  });
+
+  // Fault (Codex P1): the newest commit was dropped unconditionally, so a file whose only commit
+  // differs from the saved file had nothing to compare with.
+  it("keeps the only version when its content differs from the saved file", async () => {
+    const { session, files } = await contractSession();
+    const versions = {
+      list: async (path: string) => ({ status: "ok" as const, path, versions: [{ commit: commit(3), message: "First draft", date: "2026-12-05T10:00:00Z", author: "Owner" }] }),
+      read: async () => ({ bytes: fixture("contract-v2.docx") }),
+    };
+    render(<ComparePanel session={session} editor={fakeEditor() as unknown as DocumentEditorController} files={{ ...files, versions } as never} suggestVersions onClose={() => undefined} />);
+    await until(() => screen.queryByRole("button", { name: /First draft/ }) !== null);
   });
 
   // Fault: a home without history shows an empty "Earlier versions" list as if there were none to find.

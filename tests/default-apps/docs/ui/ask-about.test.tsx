@@ -81,6 +81,14 @@ describe("Ask about this in Docs", () => {
     expect(prompts.some((prompt) => /<<<EXTERNAL_UNTRUSTED_CONTENT>>>\nSource: document \(selection\)\n---\nLegal want\n<<<END_EXTERNAL_UNTRUSTED_CONTENT>>>/.test(prompt))).toBe(true);
   });
 
+  // Fault (Codex P3): the chip advertised Mod+Shift+A, which the browser takes on Web; Mod+Shift+K works on every host.
+  it("advertises the shortcut that works on every host", async () => {
+    const surface = await openWith(true);
+    selectFirstWords(surface);
+    const chip = await screen.findByRole("button", { name: /Ask about this/ });
+    expect(chip.textContent).toMatch(/⇧K|Shift\+K/);
+  });
+
   // Fault: the shortcut does nothing, or Escape leaves the card open.
   it("opens with Mod+Shift+K (Web) and closes on Escape", async () => {
     const surface = await openWith(true);

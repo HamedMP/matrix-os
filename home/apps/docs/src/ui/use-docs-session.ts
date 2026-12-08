@@ -10,7 +10,7 @@ import type { MatrixOSBridge } from "../../../_shared/matrix-os";
 import { createDocxFromMarkdown } from "../../../_shared/office-engine/docx/index";
 import { isOfficeError } from "../../../_shared/office-engine/index";
 import { type OpenPathResult, useToast, watchLeave } from "../../../_shared/office-ui";
-import { DocumentSession, type LocalFileInput, type OpenResult, type RecentFile, RecentFilesStore } from "../session/index";
+import { DocumentSession, type LocalFileInput, type OpenResult, type RecentFile, type RecentMirrorKind, RecentFilesStore } from "../session/index";
 import { isDocxPath } from "./file-picker-model";
 import { useDocumentBound } from "./document-bound";
 import { saveForLeave } from "./leave-flow";
@@ -32,7 +32,7 @@ export function useDocsSession(bridge: MatrixOSBridge | undefined, author: strin
     const officeHome = bridge?.officeHome;
     const recents = bridge?.db === undefined ? null : new RecentFilesStore({
       db: bridge.db,
-      ...(officeHome ? { mirror: (path: string, edited: boolean) => officeHome.touch({ path, intent: "open", edited }) } : {}),
+      ...(officeHome ? { mirror: (path: string, kind: RecentMirrorKind) => officeHome.touch(kind === "saved" ? { path, intent: "save" } : { path, intent: "open", edited: kind === "saved-as" }) } : {}),
     });
     const session = new DocumentSession({ files, author, recents, autosave });
     setHandles({ session, recents });

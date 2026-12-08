@@ -110,12 +110,15 @@ function DocsHome({ handles, files, author, folderMemory, bridge }: { handles: S
   // Ask a rabbit belongs to the new document it created.
   const [rabbitPrompt, setRabbitPrompt] = useDocumentBound<{ prompt: string }>(session);
   /** Records where the owner leaves the document, for the home's Continue card (spec 2788 HOME-3). */
+  // Bumped when an anchor write settles, so a home already showing reads the new Continue position.
+  const [homeRefresh, setHomeRefresh] = useState(0);
   const recordAnchor = useCallback((left: { path: string; anchor: ParagraphAnchor }) => {
     if (!officeHomeOn || !officeHome) return;
     // Only the anchor: leaving a file must not move it above the one being opened (Codex P1).
-    officeHome.touch({ path: left.path, anchor: left.anchor, intent: "anchor" }).catch((error: unknown) => {
-      console.warn("docs: could not record where you left off", error instanceof Error ? error.name : error);
-    });
+    officeHome.touch({ path: left.path, anchor: left.anchor, intent: "anchor" }).then(
+      () => setHomeRefresh((value) => value + 1),
+      (error: unknown) => console.warn("docs: could not record where you left off", error instanceof Error ? error.name : error),
+    );
   }, [officeHomeOn, officeHome]);
   const resolver = useRef<((path: string | null) => void) | null>(null);
   const settlePicker = useCallback((path: string | null) => {
@@ -213,6 +216,7 @@ function DocsHome({ handles, files, author, folderMemory, bridge }: { handles: S
           onAskRabbit={(prompt) => void actions.newBlank(() => setRabbitPrompt({ prompt }))}
           onOpenLocal={commands.openFromComputer}
           onNewFromMarkdown={commands.newFromMarkdown}
+          refreshKey={homeRefresh}
         />
       ) : (
         <StartScreen
