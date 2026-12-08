@@ -1,19 +1,21 @@
 import { BRAIN_NOTE_MAX_BYTES } from "@matrix-os/contracts/brain";
 import { noteEtag, type VaultService } from "../vault-service.js";
 import { readVaultFile, resolveVaultPath, type VaultFileRead } from "../path-policy.js";
-import type { VaultIndex } from "./vault-index.js";
+import type { IndexWriteFence, VaultIndex } from "./vault-index.js";
 
 const BATCH = 200;
 
-export type IndexFromDiskResult = "indexed" | "unchanged" | "removed" | "over_limit";
+export type IndexFromDiskResult = "indexed" | "unchanged" | "removed" | "over_limit" | "fenced";
 
 /**
  * Indexes one file from disk (or removes it from the index when it is gone). Idempotent. The file
  * is looked at here, right before the index is written, never taken from an earlier listing: a row
  * is removed only when the file is missing, is a link, or is not a note at this moment.
+ *
+ * `fence` is asked right before the index write commits; when it refuses, nothing is written.
  */
-export async function indexFromDisk(homePath: string, index: VaultIndex, path: string): Promise<IndexFromDiskResult> {
-  const remove = async (): Promise<"removed" | "unchanged"> => ((await index.removeNote(path)) ? "removed" : "unchanged");
+export async function indexFromDisk(homePath: string, index: VaultIndex, path: string, fence?: IndexWriteFence): Promise<IndexFromDiskResult> {
+  const remove = async (): Promise<"removed" | "unchanged"> => ((await index.removeNote(path, fence)) ? "removed" : "unchanged");
   let file: VaultFileRead | null;
   try {
     const absolute = await resolveVaultPath(homePath, path, "note");
@@ -26,7 +28,7 @@ export async function indexFromDisk(homePath: string, index: VaultIndex, path: s
   if (!file) return remove();
   // Files over the cap are indexed by title only.
   const bytes = file.bytes ?? Buffer.alloc(0);
-  return index.indexNote(path, bytes.toString("utf8"), noteEtag(bytes), file.info.mtime);
+  return index.indexNote(path, bytes.toString("utf8"), noteEtag(bytes), file.info.mtime, fence);
 }
 
 /**
@@ -38,10 +40,10 @@ export async function indexFromDisk(homePath: string, index: VaultIndex, path: s
  * listing: each goes through `indexOne` as well, which checks the file on disk first, so a note
  * saved while the reconcile ran is kept.
  *
- * `shouldStop` is checked before every file (pause, ingest kill); a stopped reconcile does nothing more.
+ * `shouldStop` is checked before every file (pause, ingest kill, Brain flag); a stopped reconcile does nothing more.
  */
 export async function reconcileVault(
-  homePath: string, vault: VaultService, index: VaultIndex, shouldStop: () => boolean = () => false,
+  homePath: string, vault: VaultService, index: VaultIndex, shouldStop: () => boolean | Promise<boolean> = () => false,
   indexOne: (path: string) => Promise<IndexFromDiskResult | null> = (path) => indexFromDisk(homePath, index, path),
 ): Promise<{ indexed: number; removed: number; truncated: boolean; stopped: boolean }> {
   const { paths, truncated } = await vault.walkNotes();
@@ -50,7 +52,7 @@ export async function reconcileVault(
   let removed = 0;
   const visit = async (batch: readonly string[]): Promise<boolean> => {
     for (const path of batch) {
-      if (shouldStop()) return false;
+      if (await shouldStop()) return false;
       const result = await indexOne(path);
       if (result === "indexed") changed++;
       else if (result === "removed") removed++;
