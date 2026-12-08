@@ -108,4 +108,25 @@ describe("Studio titlebar view picker (Figma 21.6)", () => {
     await waitFor(() => expect(screen.queryByRole("listbox", { name: "Switch view" })).toBeNull());
     expect(document.activeElement).toBe(trigger());
   });
+
+  // Keyboard-only use: the picker takes focus when it opens, and the arrow keys plus Enter switch the view.
+  it("opens with focus in the list, and ArrowDown + Enter switches to Canvas", async () => {
+    const { onViewChange } = renderMenu();
+    fireEvent.click(trigger());
+    const list = await screen.findByRole("listbox", { name: "Switch view" });
+    await waitFor(() => expect(document.activeElement).toBe(list));
+    fireEvent.keyDown(list, { key: "ArrowDown" });
+    fireEvent.keyDown(list, { key: "Enter" });
+    expect(onViewChange).toHaveBeenCalledWith("canvas");
+    await waitFor(() => expect(screen.queryByRole("listbox", { name: "Switch view" })).toBeNull());
+  });
+
+  it("Enter on the current view closes the picker without switching", async () => {
+    const { onViewChange } = renderMenu();
+    fireEvent.click(trigger());
+    const list = await screen.findByRole("listbox", { name: "Switch view" });
+    fireEvent.keyDown(list, { key: "Enter" });
+    expect(onViewChange).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole("listbox", { name: "Switch view" })).toBeNull());
+  });
 });
