@@ -20,20 +20,27 @@ export function combineStudioFlags(values: ReadonlyArray<boolean | null>): boole
   return values.length > 0;
 }
 
-const FLAG_TOKEN = /^[a-z0-9_]{1,64}$/;
+const MAX_MATRIX_FLAGS_ENV_CHARS = 4096;
 
 /**
- * Parses a local-dev `MATRIX_FLAGS` list ("studio_v2,studio_v2_shell" or
- * "studio_v2=1,studio_v2_shell=0"). Unknown or malformed tokens are ignored;
- * the list is capped so a bad env value cannot grow without bound.
+ * `MATRIX_FLAGS` for local dev, same grammar as WS-2 `parseMatrixFlagsEnv`: a comma list of flag
+ * names, `all` for every flag, and `-name` to force one off. Unknown names are ignored. A flag is on
+ * only when its parent (`studio_v2`) is on too, which `useStudioFlags` applies by ANDing.
  */
+// swarm-stub: parseMatrixFlagsEnv from WS-2 (@matrix-os/contracts/public-api) replaces this.
 export function parseMatrixFlagsList(raw: string | undefined | null): Map<string, boolean> {
   const out = new Map<string, boolean>();
   if (!raw) return out;
-  for (const part of raw.slice(0, 2048).split(",").slice(0, 64)) {
-    const [name, value] = part.trim().split("=", 2);
-    if (!name || !FLAG_TOKEN.test(name)) continue;
-    out.set(name, value === undefined || value === "1" || value === "true" || value === "on");
+  for (const part of raw.slice(0, MAX_MATRIX_FLAGS_ENV_CHARS).split(",")) {
+    const item = part.trim();
+    if (!item) continue;
+    const off = item.startsWith("-");
+    const name = off ? item.slice(1) : item;
+    if (name === "all") {
+      for (const flag of STUDIO_FIRST_RUN_FLAGS) out.set(flag, !off);
+    } else if ((STUDIO_FIRST_RUN_FLAGS as readonly string[]).includes(name)) {
+      out.set(name, !off);
+    }
   }
   return out;
 }
