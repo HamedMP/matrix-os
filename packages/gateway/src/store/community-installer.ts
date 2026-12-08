@@ -172,7 +172,7 @@ export async function readInstallRecord(homePath: string, slug: string): Promise
   return InstallRecordSchema.safeParse(file?.value).data ?? null;
 }
 
-async function readRecordFile(path: string): Promise<string | null> {
+export async function readRecordFile(path: string): Promise<string | null> {
   try { return await readFile(path, "utf8"); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
 }
@@ -222,7 +222,7 @@ export async function hasInstallRecord(homePath: string, slug: string): Promise<
 }
 
 /** Each step is reported after it happened: "tables" means the app's tables exist (or it has none). */
-export type InstallProgress = (step: "verified" | "staged" | "tables" | "grants" | "published") => void;
+export type InstallProgress = (step: "verified" | "staged" | "tables" | "grants" | "published") => void | Promise<void>;
 
 /**
  * Community install (R-IN-9b steps 3-8): stage privately in data/store-staging/install-<id>,
@@ -254,8 +254,9 @@ export type CapabilityGrant = { services: Record<string, string[]> };
  */
 export type DecideGrant = (live: CapabilityGrant | null) => StoreSignedArtifact["capabilities"];
 
-export async function installCommunityApp(options: { homePath: string; signed: StoreSignedArtifact; files: VerifiedFile[]; manifest: Record<string, unknown>; skipped: readonly string[]; jobId: string; onProgress?: InstallProgress; replaceExisting?: ReplaceExisting; checkReplacement?: () => Promise<void>; decideGrant?: DecideGrant; tables?: StoreAppRegistry | null }): Promise<{ path: string; slug: string }> {
-  const { homePath, signed } = options;
+export async function installCommunityApp(options: { homePath: string; signed: StoreSignedArtifact; files: VerifiedFile[]; manifest: Record<string, unknown>; skipped: readonly string[]; jobId: string; onProgress?: InstallProgress; replaceExisting?: ReplaceExisting; checkReplacement?: () => Promise<void>; signal?: AbortSignal; decideGrant?: DecideGrant; tables?: StoreAppRegistry | null }): Promise<{ path: string; slug: string }> {
+  const { homePath, signed, signal } = options;
+  signal?.throwIfAborted();
   const slug = signed.slug;
   const stagingRoot = join(homePath, "data/store-staging/installs");
   const stage = join(stagingRoot, options.jobId);
@@ -266,12 +267,13 @@ export async function installCommunityApp(options: { homePath: string; signed: S
     await mkdir(stagingRoot, { recursive: true, mode: 0o700 });
     await rm(stage, { recursive: true, force: true });
     for (const file of options.files) {
+      signal?.throwIfAborted();
       if (file.path === "matrix.json") continue;
       const destination = join(stage, file.path);
       await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
       await writeFile(destination, file.bytes, { flag: "wx", mode: 0o600 });
     }
-    options.onProgress?.("staged");
+    await options.onProgress?.("staged");
     // A complete manifest the app runtime accepts: the Store version is authoritative, and an
     // artifact without its own runtime version gets today's default. Anything else fails here,
     // before anything is visible, instead of installing an app that cannot open.
@@ -293,11 +295,13 @@ export async function installCommunityApp(options: { homePath: string; signed: S
       await options.checkReplacement?.();
       options.decideGrant?.(await readCapabilityGrant(homePath, slug));
     });
+    signal?.throwIfAborted();
     // Outside the owner-file lock (a database call). Tables left by an install that fails later are
     // empty or already this app's, and the next attempt reuses them.
     await provisionStoreAppTables(options.tables, { slug, name: signed.name, version: signed.version, manifest });
-    options.onProgress?.("tables");
+    await options.onProgress?.("tables");
     await withOwnerFileMutation(homePath, async () => {
+      signal?.throwIfAborted();
       const recordPath = installRecordPath(homePath, slug);
       const previousGrant = await readCapabilityGrant(homePath, slug);
       const previousRecord = await readRecordFile(recordPath);
@@ -312,6 +316,7 @@ export async function installCommunityApp(options: { homePath: string; signed: S
       // From here the app, its grant and its record change. What they were is on disk first: a
       // gateway that stops before the publish puts them back at its next start.
       const checkpoint: InstallCheckpoint = { slug, listingId: signed.listingId, startedAt: new Date().toISOString(), replacing: Boolean(replaceExisting), previousGrant, previousRecord, trash: null };
+      signal?.throwIfAborted();
       await writeInstallCheckpoint(homePath, checkpoint);
       let restoreOld: (() => Promise<boolean>) | null = null;
       // Published, or everything is back as it was: only then is the checkpoint removed.
@@ -323,7 +328,7 @@ export async function installCommunityApp(options: { homePath: string; signed: S
           await writeInstallCheckpoint(homePath, { ...checkpoint, trash: replaced.trash });
         }
         await writeCapabilityGrants(homePath, slug, granted, []);
-        options.onProgress?.("grants");
+        await options.onProgress?.("grants");
         // matrix.json is written last inside the staged folder; the record is committed before the
         // folder is published at once, so a visible app always has its record.
         const manifestText = JSON.stringify(manifest, null, 2) + "\n";
@@ -332,6 +337,7 @@ export async function installCommunityApp(options: { homePath: string; signed: S
         for (const file of options.files) if (file.path !== "matrix.json") hashes[file.path] = createHash("sha256").update(file.bytes).digest("hex");
         await writeInstallRecord(homePath, slug, { listingId: signed.listingId, versionId: signed.versionId, version: signed.version, capabilities: granted, declared: signed.capabilities, files: hashes });
         await mkdir(join(homePath, "apps"), { recursive: true });
+        signal?.throwIfAborted();
         await rename(stage, target);
         settled = true;
       } catch (error) {
@@ -352,7 +358,7 @@ export async function installCommunityApp(options: { homePath: string; signed: S
         if (settled) await removeInstallCheckpoint(homePath, slug).catch((cleanupError: unknown) => console.warn("[store] install checkpoint not removed", cleanupError instanceof Error ? cleanupError.name : "UnknownError"));
       }
     });
-    options.onProgress?.("published");
+    await options.onProgress?.("published");
     return { path: `apps/${slug}`, slug };
   } catch (error) {
     await rm(stage, { recursive: true, force: true });

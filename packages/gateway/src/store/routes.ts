@@ -15,7 +15,7 @@ import { registerStorePublishRoutes } from "./publish-routes.js";
 import { keyringFromEnv } from "./artifact-verify.js";
 import { createStoreKillListPoller } from "./kill-list.js";
 import { createStoreAppMutationGuard, createStoreUpdates } from "./updates.js";
-import { createStoreInstallJobs, type StoreInstallJobs } from "./install-jobs.js";
+import { createStoreInstallJobs, type StoreInstallJobs, type StoreInstallJobTiming } from "./install-jobs.js";
 import { reconcileInterruptedInstalls, type StoreAppRegistry } from "./community-installer.js";
 import { createStoreStagingSweeper } from "./staging.js";
 
@@ -35,6 +35,7 @@ export interface StoreRouteOptions {
    * that declares tables is not installed (an app without tables still is).
    */
   appRegistry?: StoreAppRegistry | null;
+  installJobTiming?: StoreInstallJobTiming;
 }
 
 /**
@@ -173,9 +174,8 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
     keyCache = { at: Date.now(), keys };
     return keys;
   };
-  // Install jobs live in memory, so a restart loses the ones that were running. What such a job
-  // left half done is put back here, before this process changes any installed app.
-  const ready = reconcileInterruptedInstalls(options.homePath).then(result => {
+  // Restore interrupted app mutations before resuming job polling or accepting new installs.
+  const recovered = reconcileInterruptedInstalls(options.homePath).then(result => {
     if (result.restored.length > 0 || result.pending.length > 0) console.warn("[store] interrupted installs", `restored=${result.restored.length}`, `pending=${result.pending.length}`);
   }, (error: unknown) => console.warn("[store] install recovery failed", error instanceof Error ? error.name : "UnknownError"));
   const reports = platform && (platform.recordInstall || platform.recordUninstall)
@@ -189,9 +189,11 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
     gallery,
     homePath: options.homePath,
     tables: options.appRegistry ?? null,
+    recovered, timing: options.installJobTiming,
     ...(platform?.artifact ? { community: { homePath: options.homePath, download: (listingId: string) => platform.artifact!(listingId), keyring } } : {}),
     onInstalled: job => report(job.listingId, true),
   });
+  const ready = jobs.ready;
   const requireInstallSwitch = () => { if (!isStoreFlagEnabled("matrix_store_install", env)) throw new StoreError("paused"); };
 
   /** The member's first org gates installs (R-OR-2); no org, no platform or an org failure means no gate. */
@@ -247,7 +249,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
       if (!body.success) throw new StoreError("invalid_request");
       const stored = plans.take(body.data.planId, body.data.planRevision);
       await ready;
-      return c.json(jobs.start(stored, body.data.skipped), 202);
+      return c.json(await jobs.start(stored, body.data.skipped), 202);
     } catch (error) { return mapStoreError(c, error); }
   });
 
@@ -309,10 +311,11 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
     } catch (error) { return mapStoreError(c, error); }
   });
 
-  app.get("/api/store/installs/:jobId", c => {
+  app.get("/api/store/installs/:jobId", async c => {
     try {
       const id = UuidSchema.safeParse(c.req.param("jobId"));
       if (!id.success) throw new StoreError("invalid_request");
+      await ready;
       const job = jobs.get(id.data);
       if (!job) throw new StoreError("not_found");
       return c.json(job);
@@ -330,7 +333,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
   const stagingSweeper = createStoreStagingSweeper({ homePath: options.homePath });
   stagingSweeper.start();
 
-  return { catalog, gallery, jobs, drafts, ready, close: async () => { killList?.stop(); stagingSweeper.close(); jobs.close(); drafts.close(); await reports?.close(); } };
+  return { catalog, gallery, jobs, drafts, ready, close: async () => { killList?.stop(); stagingSweeper.close(); drafts.close(); try { await jobs.close(); } finally { await reports?.close(); } } };
 }
 
 export const StoreFlagsResponseSchema = z.strictObject({ enabled: z.boolean() });
