@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { localTerminalNoticeText } from "../terminal-window/local-terminal-notices";
 import { Plus, Terminal } from "lucide-react";
 import { Button } from "@matrix-os/ui";
 import {
@@ -11,12 +12,13 @@ import type { AttachManager } from "../terminal/attach-manager";
 import { localSessionName, useLocalTerminals } from "../terminal-window/use-local-terminals";
 import { useSshMachines } from "../terminal-window/use-ssh-machines";
 import { useStudioShell } from "../../stores/studio/studio-shell";
-import { desktopStudioMaterial, useDesktopFlagLookup } from "../studio/use-desktop-studio-flags";
+import { desktopStudioMaterial, desktopTrafficLights, useDesktopFlagLookup } from "../studio/use-desktop-studio-flags";
 import { useFirstRun } from "./first-run-store";
 import { localStudioComputers } from "./local-studio-model";
 import type { LocalMachine, LocalTerminalFact } from "../../../../shared/local-terminals";
 
 const NO_FACTS: readonly LocalTerminalFact[] = [];
+const SIGNED_OUT_RAIL: readonly string[] = ["studio"];
 const NO_MACHINES: readonly LocalMachine[] = [];
 
 function LocalPane({ id, active }: { id: string; active: boolean }) {
@@ -72,10 +74,18 @@ export function SignedOutStudio({ onSignIn, onAddSsh }: SignedOutStudioProps) {
     setActiveId(id);
     observe("terminal-opened");
   };
+  const lastMachine = useRef<string | undefined>(undefined);
   const newTerminal = async (machine?: string) => {
+    lastMachine.current = machine;
     const id = await local.create(machine ? { machine } : {});
     if (id) openTerminal(machine ? `${machine}/${id}` : id);
   };
+  // Failures always show with a way forward (never a silent button): a failed start, or an unreachable service.
+  const startFailed = localTerminalNoticeText(local.notice, local.createFailure);
+  const serviceDown = local.state.status !== "ready" && local.state.status !== "loading";
+  const failure = startFailed
+    ? { text: startFailed, retry: () => void newTerminal(lastMachine.current) }
+    : serviceDown ? { text: "Couldn't reach this Mac's terminal service. Try again.", retry: local.retry } : null;
   const closeTab = (id: string) => {
     const next = openIds.filter((x) => x !== id);
     setOpenIds(next);
@@ -94,8 +104,15 @@ export function SignedOutStudio({ onSignIn, onAddSsh }: SignedOutStudioProps) {
         sidebarWidth={layout.sidebarWidth}
         sidebarCollapsed={layout.sidebarCollapsed}
         onSidebarWidthChange={(sidebarWidth) => setLayout({ sidebarWidth })}
-        titlebar={<Titlebar signedIn={false} trafficLights={desktopStudioMaterial() === "vibrancy" ? "native" : "none"} sidebarCollapsed={layout.sidebarCollapsed} onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })} />}
-        rail={<Rail activeId="studio" isFlagOn={isFlagOn} onSelect={() => undefined} />}
+        titlebar={<Titlebar signedIn={false} trafficLights={desktopTrafficLights()} sidebarCollapsed={layout.sidebarCollapsed} onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })} />}
+        // Everything else on the rail needs an account; offering it here would be a button that does nothing.
+        rail={<Rail activeId="studio" isFlagOn={isFlagOn} only={SIGNED_OUT_RAIL} onSelect={() => undefined} />}
+        banner={failure ? (
+          <div className="st-notice" role="alert">
+            <span>{failure.text}</span>
+            <Button tone="studio" variant="outline" size="sm" onClick={failure.retry}>Try again</Button>
+          </div>
+        ) : undefined}
         sidebar={(
           <StudioSidebar
             computers={computers} rows={rows} selection={selection} onSelect={setSelection} signedIn={false} search={search} onSearch={setSearch}

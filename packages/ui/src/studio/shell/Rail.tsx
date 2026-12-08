@@ -30,11 +30,13 @@ export interface RailProps {
   activeId: string;
   onSelect: (id: string) => void;
   isFlagOn: (flag: string) => boolean;
+  /** Show only these items (e.g. signed out, where the others need an account). */
+  only?: readonly string[];
 }
 
 /** Figma Rail `3059:17188`. Fixed order; items whose owner flag is off are hidden (R7). Settings sits at the bottom. */
-export function Rail({ activeId, onSelect, isFlagOn }: RailProps) {
-  const items = visibleEntries(useRegistry(railItems), isFlagOn);
+export function Rail({ activeId, onSelect, isFlagOn, only }: RailProps) {
+  const items = visibleEntries(useRegistry(railItems), isFlagOn).filter((item) => !only || only.includes(item.id));
   const top = items.filter((item) => item.id !== "settings");
   const settings = items.find((item) => item.id === "settings");
   return (

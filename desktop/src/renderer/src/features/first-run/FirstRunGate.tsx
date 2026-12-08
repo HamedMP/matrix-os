@@ -27,6 +27,13 @@ export default function FirstRunGate() {
   // Welcome, Add SSH and Sign in later use the Studio tokens, which are scoped to [data-studio-v2].
   useStudioRootAttributes(flags.firstRun === true, "system", desktopStudioMaterial());
 
+  // Approval flips the app to signed-in and unmounts this gate before SignInLater can call onSignedIn, so
+  // Studio is chosen when sign-in starts; the signed-in shell's prefs load keeps that choice.
+  const startSignIn = (intent: "sign-in" | "sign-up") => {
+    useStudioShell.getState().setView("studio");
+    setView(intent);
+  };
+
   if (flags.firstRun === null || (flags.firstRun === true && !hydrated)) return <MatrixBootScreen label="Starting Matrix" />;
   if (flags.firstRun !== true) return <SignIn />;
   if (view === "sign-in" || view === "sign-up") {
@@ -41,8 +48,8 @@ export default function FirstRunGate() {
           platform={typeof navigator === "undefined" ? "" : navigator.platform}
           onUseThisMac={() => choose("this-mac")}
           onAddSsh={() => setSshOpen(true)}
-          onGetMatrixComputer={() => { choose("matrix"); setView("sign-up"); }}
-          onSignIn={() => setView("sign-in")}
+          onGetMatrixComputer={() => { choose("matrix"); startSignIn("sign-up"); }}
+          onSignIn={() => startSignIn("sign-in")}
         />
         {ssh}
       </>
@@ -50,7 +57,7 @@ export default function FirstRunGate() {
   }
   return (
     <>
-      <SignedOutStudio onSignIn={() => setView("sign-in")} onAddSsh={() => setSshOpen(true)} />
+      <SignedOutStudio onSignIn={() => startSignIn("sign-in")} onAddSsh={() => setSshOpen(true)} />
       {ssh}
     </>
   );

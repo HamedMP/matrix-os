@@ -6,7 +6,11 @@
   grid-template-rows: var(--studio-size-titlebar) minmax(0, 1fr) var(--studio-size-status-bar);
   grid-template-areas: "title title main" "rail side main" "status status status";
 }
-.st-shell[data-sidebar="collapsed"] { grid-template-columns: var(--studio-size-rail) 0 minmax(0, 1fr); }
+/* Collapsed: the titlebar spans the window so the traffic-light inset, sign-in pill and sidebar toggle fit. */
+.st-shell[data-sidebar="collapsed"] {
+  grid-template-columns: var(--studio-size-rail) 0 minmax(0, 1fr);
+  grid-template-areas: "title title title" "rail side main" "status status status";
+}
 .st-shell[data-sidebar="collapsed"] .st-shell-sidebar { visibility: hidden; }
 [data-studio-material="vibrancy"] .st-shell { background: transparent; }
 [data-studio-material="vibrancy"] .st-shell-sidebar, [data-studio-material="vibrancy"] .st-rail, [data-studio-material="vibrancy"] .st-titlebar { background: transparent; }

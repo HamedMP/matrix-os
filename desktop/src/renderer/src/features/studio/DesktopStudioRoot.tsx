@@ -26,7 +26,7 @@ import { TabErrorBoundary, TabPane } from "../mission-control/TabContent";
 import { desktopTabViews } from "./desktop-tab-views";
 import { useChecklistObservation, useOverlayLease, useShowReopenedHiddenTab, useStudioKeys } from "./desktop-studio-hooks";
 import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, isNativeEmbedTab, openStudioRow, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
-import { desktopStudioMaterial, useDesktopFlagLookup } from "./use-desktop-studio-flags";
+import { desktopStudioMaterial, desktopTrafficLights, useDesktopFlagLookup } from "./use-desktop-studio-flags";
 
 const REFRESH_MS = 30_000;
 const NO_FACTS: readonly LocalTerminalFact[] = [];
@@ -220,7 +220,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         onSidebarWidthChange={(sidebarWidth) => setLayout({ sidebarWidth })}
         titlebar={(
           <Titlebar
-            trafficLights={desktopStudioMaterial() === "vibrancy" ? "native" : "none"}
+            trafficLights={desktopTrafficLights()}
             signedIn={status === "signed-in"}
             agentSlot={<MatrixAgentButton context={{ computerId, projectId: activeProject, tabId: activeTabId }} isFlagOn={isFlagOn} />}
             actions={<ViewSwitcher value="studio" onChange={onViewChange} />}
