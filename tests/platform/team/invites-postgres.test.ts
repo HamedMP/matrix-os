@@ -304,7 +304,7 @@ describe.skipIf(!process.env.MATRIX_TEST_POSTGRES_URL)("team groups and invites 
     }).execute();
     await sql`INSERT INTO collaboration_directory (scope_id, runtime_id, owner_id, kind, organization_id, audience, authority_generation, metadata_revision, last_event_id, updated_at, app_id, app_name, app_state)
       VALUES (${scopeId}, 'vps:owner', ${admin}, 'app', ${org}, 'current_membership', 1, 1, ${randomUUID()}, now(), 'expenses', 'Expenses', 'stopped')`.execute(db);
-    const access = new TeamAppAccess({ db, isCurrentMember: async () => true, reconcileOrganization: async () => undefined });
+    const access = new TeamAppAccess({ db, isCurrentMember: async () => true });
     const created = await Promise.all(Array.from({ length: 6 }, () => access.createRequest({ actorId: requester, scopeId, level: "use" })));
     expect(new Set(created.map((request) => request.requestId)).size).toBe(1);
     const request = created[0]!;

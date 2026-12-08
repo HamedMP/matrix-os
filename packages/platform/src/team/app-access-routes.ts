@@ -1,9 +1,9 @@
 /**
  * Viewer card and access-request routes (spec 2789 §8, layer B2).
  * - `GET  /api/team/apps/:appRef/viewer`: signed-in; one generic `no_access` for non-members and unknown apps.
- * - `GET|POST /api/team/apps/:appRef/access-requests`: list (owner or org admin) and create (members).
+ * - `GET|POST /api/team/apps/:appRef/access-requests`: list (the app owner only) and create (members).
  * - `GET  /api/team/access-requests?appId=`: pending requests on the caller's own apps (share dialog banner).
- * - `POST /api/team/access-requests/:requestId/decide`: owner or org admin; applies once.
+ * - `POST /api/team/access-requests/:requestId/decide`: the app owner only (403 for anyone else, org admins included); applies once.
  * `appRef` is a creator-hosted share scope id in this layer; org-app slugs arrive with B3.
  * Paths sit under `/api/team/` (spec §8 says `/api/apps/…`) because platform routes run before session
  * routing and would otherwise shadow the gateway's `/api/apps/:slug/*` namespace.

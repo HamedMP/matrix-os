@@ -3,11 +3,12 @@
  * R-22..R-25, layer B2; frames L9.2–L9.4, A.2).
  *
  * Principle VII: a creator-hosted share is org-wide or off, never per person.
- * A member without access (the owner stopped sharing) can ask; the owner (or
- * an org admin) approves by turning the org audience back on in the share
- * dialog, and the decision is recorded here with a revision-checked UPDATE.
- * No grant rows exist for these apps. A viewer who is not a current member of
- * the owning org, and an unknown app, get the same generic `no_access`.
+ * A member without access (the owner stopped sharing) can ask; only the owner
+ * reads and decides the requests on their app, by turning the org audience
+ * back on in the share dialog, and the decision is recorded here with a
+ * revision-checked UPDATE. No grant rows exist for these apps. A viewer who is
+ * not a current member of the owning org, and an unknown app, get the same
+ * generic `no_access`.
  */
 import { randomUUID } from "node:crypto";
 import {
@@ -41,8 +42,6 @@ export interface TeamAppAccessDeps {
   db: Kysely<TeamOrgDatabase>;
   /** Projection check with stale-evidence refresh (`OrganizationMembershipProjection.isCurrentMember`). */
   isCurrentMember(input: { organizationId: string; actorId: string }): Promise<boolean>;
-  /** Refreshes the org's roles from Clerk; an admin decision must not trust a role up to 60 s old. */
-  reconcileOrganization(organizationId: string): Promise<void>;
   resolveNames?(actorIds: readonly string[]): Promise<Map<string, string>>;
   /** swarm-stub: WS-4 InboxSource `access_requests`; called after a new request is stored. */
   notifyAccessRequest?(input: { organizationId: string; requestId: string; ownerId: string }): Promise<void>;
@@ -166,25 +165,19 @@ export class TeamAppAccess {
     return (await this.toRequests([row.row]))[0]!;
   }
 
-  /** Who may decide: the app owner, or an org admin of the owning org (spec 2789 §9). */
-  private async requireDecider(actorId: string, app: { owner_id: string; organization_id: string }) {
-    if (app.owner_id === actorId) return;
-    // Same as requireOrgAdmin: reconcile first, so a just-demoted admin is refused at once. A failed
-    // refresh throws (503); it never falls back to the stored role.
-    await this.deps.reconcileOrganization(app.organization_id);
-    const admin = await this.db.selectFrom("organization_memberships").select("actor_id")
-      .where("organization_id", "=", app.organization_id).where("actor_id", "=", actorId)
-      .where("state", "=", "active").where("role", "=", "org:admin")
-      .executeTakeFirst();
-    if (!admin || !(await this.deps.isCurrentMember({ organizationId: app.organization_id, actorId }))) {
-      throw new TeamOrgError("forbidden", "Forbidden");
-    }
+  /**
+   * A creator-hosted app is its owner's personal app: only the owner reads its requests (they carry
+   * the requester's message) and decides them. An org admin is not a decider here (spec 2789 §9 gives
+   * admins that role for org-owned apps whose owning group has no `own` holder, which arrives with F1).
+   */
+  private requireOwner(actorId: string, app: { owner_id: string }) {
+    if (app.owner_id !== actorId) throw new TeamOrgError("forbidden", "Forbidden");
   }
 
   async listRequests(actorId: string, scopeId: string): Promise<AccessRequest[]> {
     const app = await this.visibleApp(actorId, scopeId);
     if (!app) throw new TeamOrgError("not_found", "App not found");
-    await this.requireDecider(actorId, app);
+    this.requireOwner(actorId, app);
     const rows = await this.db.selectFrom("organization_access_requests").selectAll()
       .where("kind", "=", "app_access").where("subject_ref", "=", scopeId)
       .where("state", "=", "pending").where("expires_at", ">", this.now())
@@ -212,7 +205,7 @@ export class TeamAppAccess {
     if (!request) throw new TeamOrgError("not_found", "Request not found");
     const app = await this.visibleApp(input.actorId, request.subject_ref);
     if (!app) throw new TeamOrgError("not_found", "Request not found");
-    await this.requireDecider(input.actorId, app);
+    this.requireOwner(input.actorId, app);
     const updated = await this.db.updateTable("organization_access_requests")
       .set({ state: input.decision === "approve" ? "approved" : "denied", decided_by: input.actorId, revision: sql`revision + 1` })
       .where("request_id", "=", input.requestId).where("state", "=", "pending")
