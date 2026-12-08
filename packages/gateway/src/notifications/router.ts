@@ -203,7 +203,7 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
             computer?.resolve([event.id]);
           }
         } catch (error: unknown) {
-          warn(error);
+          if (!(error instanceof NotificationDeferredError)) warn(error);
         }
       }));
     }
@@ -286,7 +286,14 @@ export function createNotificationRouter(options: NotificationRouterOptions) {
       if (dispatched === false) await repository.defer(event, now() + 2000);
       else await repository.finish(event, "pushed", now());
     } catch (error: unknown) {
-      if (storageOpen && error instanceof NotificationDeferredError) { await repository.defer(event, error.retryAt); return; }
+      if (storageOpen && error instanceof NotificationDeferredError) {
+        if (event.source === "agents" && event.previouslyPushed) {
+          await repository.finishComputer(event, "pushed", error.retryAt);
+        } else {
+          await repository.defer(event, error.retryAt);
+        }
+        return;
+      }
       warn(error);
       if (storageOpen) await repository.retry(event, now());
     }

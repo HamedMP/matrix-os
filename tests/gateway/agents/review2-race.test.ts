@@ -3,7 +3,7 @@ import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectFenceError } from "../../../packages/gateway/src/collaboration/project-fence.js";
 import { createProjectRegistry } from "../../../packages/gateway/src/project-registry.js";
 import { createWorktreeManager } from "../../../packages/gateway/src/worktree-manager.js";
@@ -83,24 +83,34 @@ describe("round 2 P0-3: the project fence follows the folder", () => {
     await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
   });
 
-  async function terminalServices(fenced: string[] = []) {
+  async function terminalServices(fenced: string[] = [], readiness?: Promise<void>) {
     const home = await projectHome();
     roots.push(home);
     const created: Array<{ workspace: string; cwd: string }> = [];
     const ensured: Array<string | undefined> = [];
+    const writes: string[] = [];
+    const tabId = `tt_${"0".repeat(31)}1`;
     const runtime = {
-      listWorkspaces: async () => [],
+      listWorkspaces: async () => readiness && created[0] ? [{
+        id: PROJECT_WORKSPACE, scope: "project", projectId: "proj_site1",
+        tabs: [{ id: tabId, name: "racer", cwd: created[0].cwd, status: "running", accessScope: "owner" }],
+      }] : [],
       getSnapshot: async () => undefined,
-      writeInput: async () => undefined,
-      listAgentStatuses: async () => [],
+      writeInput: async (_ref: TabRef, text: string) => { writes.push(text); },
+      listAgentStatuses: async () => {
+        if (!readiness || !created[0]) return [];
+        await readiness;
+        return [{ ref: { workspaceId: PROJECT_WORKSPACE, tabId }, status: "idle", reportedAt: new Date().toISOString() }];
+      },
       ensureWorkspace: async (input: { projectId?: string } = {}) => { ensured.push(input.projectId); return { id: input.projectId ? PROJECT_WORKSPACE : MAIN_WORKSPACE }; },
       createTab: async (workspace: string, input: { cwd: string }) => { created.push({ workspace, cwd: input.cwd }); return { id: `tt_${String(created.length).padStart(32, "0")}`, incarnation: `ti_${"a".repeat(32)}` }; },
       terminateTab: async () => undefined,
     };
-    const admission = queueingAdmission(new Set(fenced));
+    const fencedProjects = new Set(fenced);
+    const admission = queueingAdmission(fencedProjects);
     const built = createTerminalAgentServices({ runtime: runtime as never, homePath: home, terminalOwnerIds: ["user_owner"], projectAdmission: admission as never });
     closers.push(() => built.close());
-    return { home, built, created, ensured, admission };
+    return { home, built, created, ensured, admission, fencedProjects, writes };
   }
   const launch = (cwd: string, projectId?: string) => ({ name: "racer", cwd, argv: ["claude"], noParent: true, ...(projectId ? { projectId } : {}) });
 
@@ -130,6 +140,25 @@ describe("round 2 P0-3: the project fence follows the folder", () => {
     expect(admission.calls).toEqual([{ projectId: "proj_site1", kind: "run" }]);
     await expect(built.admitted.run(launch(join(home, "code/notes"), "site"))).rejects.toMatchObject({ code: "invalid_request" });
     expect(created).toHaveLength(1);
+  });
+
+  it("checks the project fence again before sending a delayed first task", async () => {
+    const ready = deferred();
+    const started = deferred();
+    const { home, built, admission, fencedProjects, writes } = await terminalServices([], ready.promise);
+    const running = built.admitted.run({
+      ...launch(join(home, "projects/site/repo")), task: "Review the changes", onStarted: started.resolve,
+    });
+    try {
+      await started.promise;
+      await admission.withProject("user_owner", "proj_site1", "write", async () => { fencedProjects.add("proj_site1"); });
+      ready.resolve();
+      expect((await running).firstMessage).toEqual({ sent: false, reason: "failed" });
+      expect(writes).toEqual([]);
+    } finally {
+      ready.resolve();
+      await running;
+    }
   });
 
   it("worktree operations and test runs are admitted by project and by folder", async () => {
@@ -163,6 +192,8 @@ describe("round 2: races", () => {
   let launches: number;
   let stopped: TabRef[];
   let spawnGate: Promise<void> | null;
+  let codexSpawnGate: Promise<void> | null;
+  let testAdmission: (() => Promise<void>) | null;
   let headGate: Promise<void> | null;
   let snapshot: "clean" | "saved" | "failed" | "uncaptured";
   let testRuns: string[];
@@ -175,6 +206,7 @@ describe("round 2: races", () => {
     const runner: SpawnRunner = {
       async run(input) {
         if (spawnGate) await spawnGate;
+        if (input.argv?.[0] === "codex") await codexSpawnGate;
         launches += 1;
         tab += 1;
         const ref = { workspaceId: "w1", tabId: `r${tab}` };
@@ -208,6 +240,7 @@ describe("round 2: races", () => {
         async forProject<T>(project: string, kind: "write" | "run", operation: () => Promise<T>) {
           admissions.push({ project, kind });
           if (fencedProjects.has(project)) throw new ProjectFenceError("fenced");
+          if (kind === "run") await testAdmission?.();
           return operation();
         },
         async forPath<T>(_path: string, _kind: "write" | "run", operation: () => Promise<T>) { return operation(); },
@@ -227,6 +260,8 @@ describe("round 2: races", () => {
     launches = 0;
     stopped = [];
     spawnGate = null;
+    codexSpawnGate = null;
+    testAdmission = null;
     headGate = null;
     snapshot = "clean";
     testRuns = [];
@@ -303,6 +338,79 @@ describe("round 2: races", () => {
         { projectSlug: "site", worktreeId: "wt_fedcba9876543210", confirmDirtyDelete: true },
       ]);
     });
+  });
+
+  it("rejects a stale Pick when the selected racer fails before the write", async () => {
+    await boot();
+    const race = await createRace();
+    await vi.waitFor(async () => expect((await entryRows(race.id)).map((row) => row.state)).toEqual(["running", "running"]));
+    const [first] = await entryRows(race.id);
+    await services.nodes.track(OWNER, { ref: { workspaceId: first!.workspace_id!, tabId: first!.tab_id! }, state: "finished", exitCode: 17 });
+    const transaction = fixture.db.transaction.bind(fixture.db);
+    const intercept = vi.spyOn(fixture.db, "transaction").mockImplementationOnce(() => {
+      const builder = transaction();
+      const execute = builder.execute.bind(builder);
+      vi.spyOn(builder, "execute").mockImplementationOnce(async (callback) => {
+        await services.races.advance();
+        return execute(callback);
+      });
+      return builder;
+    });
+    try {
+      await expect(services.races.pick(OWNER, race.id, { entryId: first!.id, baseRevision: race.revision, confirmNoTests: true }))
+        .rejects.toMatchObject({ code: "stale_revision" });
+      const current = await services.races.get(OWNER, race.id);
+      expect(current.state).toBe("running");
+      expect(current.entries[0]!.state).toBe("failed");
+    } finally {
+      intercept.mockRestore();
+    }
+  });
+
+  it("keeps a losing checkout while its claimed launch is still starting", async () => {
+    clock = Date.parse("2026-12-08T10:00:00Z");
+    await boot();
+    const starting = deferred();
+    codexSpawnGate = starting.promise;
+    try {
+      const race = await createRace();
+      await vi.waitFor(async () => {
+        const [winner, loser] = await entryRows(race.id);
+        expect(winner?.state).toBe("running");
+        expect(loser).toMatchObject({ state: "pending", node_id: null, launch_claimed_at: expect.any(Date) });
+      });
+      await services.races.pick(OWNER, race.id, { entryId: race.entries[0]!.id, baseRevision: race.revision, confirmNoTests: true });
+      clock += 6_000;
+      await services.races.advance();
+      expect(removed).toEqual([]);
+    } finally {
+      starting.resolve();
+    }
+  });
+
+  it("does not start a race test cancelled while queued for admission", async () => {
+    await boot({ admission: true });
+    const admission = deferred();
+    const queued = deferred();
+    testAdmission = () => { queued.resolve(); return admission.promise; };
+    const race = await createRace({ testCommand: "pnpm test" });
+    await vi.waitFor(async () => expect((await entryRows(race.id)).map((row) => row.state)).toEqual(["running", "running"]));
+    const [entry] = await entryRows(race.id);
+    await services.nodes.track(OWNER, { ref: { workspaceId: entry!.workspace_id!, tabId: entry!.tab_id! }, state: "finished", exitCode: 0 });
+    await services.races.advance();
+    await queued.promise;
+    const abort = vi.spyOn(AbortController.prototype, "abort");
+    const cancelled = services.races.cancel(OWNER, race.id, race.revision);
+    try {
+      await vi.waitFor(() => expect(abort).toHaveBeenCalled());
+      admission.resolve();
+      await cancelled;
+      expect(testRuns).toEqual([]);
+    } finally {
+      abort.mockRestore();
+      admission.resolve();
+      await cancelled;
+    }
   });
 
   describe("P1-1: cancel and launch share a claim", () => {

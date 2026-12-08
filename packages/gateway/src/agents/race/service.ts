@@ -1,7 +1,8 @@
 import { execFile, spawn as spawnProcess } from "node:child_process";
 import { safeAnalytics, type AgentsAnalytics } from "../analytics.js";
 import { randomUUID } from "node:crypto";
-import { lstat, readFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, open, readlink, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { sql, type Kysely, type Selectable, type Transaction, type Updateable } from "kysely";
@@ -102,7 +103,7 @@ export const defaultRaceGit: RaceGit = {
     try {
       const { stdout } = await execFileAsync("git", ["diff", "--no-color", "--no-ext-diff", "--unified=3", baseCommit, "--"], { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: MAX_DIFF_BYTES });
       // `git diff` leaves out files git does not track yet: a racer that only adds files is not "no changes".
-      return stdout + await untrackedDiff(cwd, MAX_DIFF_BYTES - stdout.length);
+      return stdout + await untrackedDiff(cwd, MAX_DIFF_BYTES - Buffer.byteLength(stdout));
     } catch (error: unknown) {
       console.warn("[agents] race diff failed:", error instanceof Error ? error.name : "unknown_error");
       return null;
@@ -167,11 +168,13 @@ export const defaultRaceGit: RaceGit = {
 /** New files as new-file hunks, within `budget` bytes; regular, small text files with plain names only. */
 async function untrackedDiff(cwd: string, budget: number): Promise<string> {
   const listed = await execFileAsync("git", ["ls-files", "--others", "--exclude-standard", "-z"], { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: MAX_DIFF_BYTES });
+  const root = await realpath(cwd);
   let out = "";
   for (const path of listed.stdout.split("\0").filter(Boolean).slice(0, MAX_UNTRACKED_FILES)) {
-    const text = PLAIN_PATH.test(path) ? await newFileDiff(cwd, path) : null;
+    const text = PLAIN_PATH.test(path) ? await newFileDiff(root, path) : null;
     if (text === null) continue;
-    if (out.length + text.length > budget) break;
+    budget -= Buffer.byteLength(text);
+    if (budget < 0) break;
     out += text;
   }
   return out;
@@ -180,9 +183,35 @@ async function untrackedDiff(cwd: string, budget: number): Promise<string> {
 /** One untracked file as the patch `git diff` would print for it once added; null when it is not a small text file. */
 async function newFileDiff(cwd: string, path: string): Promise<string | null> {
   try {
-    const stat = await lstat(join(cwd, path));
-    if (!stat.isFile() || stat.size === 0 || stat.size > MAX_UNTRACKED_BYTES) return null;
-    const data = await readFile(join(cwd, path));
+    const target = join(cwd, path);
+    const file = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    let data: Buffer;
+    let mode: number;
+    try {
+      const stat = await file.stat();
+      if (!stat.isFile() || stat.size === 0 || stat.size > MAX_UNTRACKED_BYTES) return null;
+      // O_NOFOLLOW protects the leaf. Verify the opened file's path as well, since a
+      // directory in the checkout may have been replaced while Git was listing files.
+      if (process.platform === "linux") {
+        if (await readlink(`/proc/self/fd/${file.fd}`) !== target) return null;
+      } else {
+        if (await realpath(target) !== target) return null;
+        const current = await lstat(target);
+        if (current.dev !== stat.dev || current.ino !== stat.ino) return null;
+      }
+      mode = stat.mode;
+      data = Buffer.allocUnsafe(stat.size + 1);
+      let offset = 0;
+      while (offset < data.length) {
+        const { bytesRead } = await file.read(data, offset, data.length - offset, offset);
+        if (bytesRead === 0) break;
+        offset += bytesRead;
+      }
+      if (offset !== stat.size) return null;
+      data = data.subarray(0, offset);
+    } finally {
+      await file.close();
+    }
     const text = data.toString("utf8");
     // Binary or not UTF-8: a text patch would not reproduce the file.
     if (data.includes(0) || !Buffer.from(text, "utf8").equals(data)) return null;
@@ -190,11 +219,12 @@ async function newFileDiff(cwd: string, path: string): Promise<string | null> {
     const endsWithNewline = lines.at(-1) === "";
     if (endsWithNewline) lines.pop();
     return `${[
-      `diff --git a/${path} b/${path}`, `new file mode ${stat.mode & 0o111 ? "100755" : "100644"}`, "--- /dev/null", `+++ b/${path}`,
+      `diff --git a/${path} b/${path}`, `new file mode ${mode & 0o111 ? "100755" : "100644"}`, "--- /dev/null", `+++ b/${path}`,
       `@@ -0,0 +1,${lines.length} @@`, ...lines.map((line) => `+${line}`), ...(endsWithNewline ? [] : ["\\ No newline at end of file"]),
     ].join("\n")}\n`;
   } catch (error: unknown) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.warn("[agents] race untracked file unreadable:", (error as NodeJS.ErrnoException).code ?? "unknown_error");
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "ENOENT" && code !== "ELOOP") console.warn("[agents] race untracked file unreadable:", code ?? "unknown_error");
     return null;
   }
 }
@@ -285,7 +315,9 @@ export function createRaceService(options: {
   async function admittedTestRun(race: RaceRow, argv: readonly string[], cwd: string, signal: AbortSignal): Promise<Pick<TestRunResult, "exitCode" | "counts" | "timedOut">> {
     let started: { result: ReturnType<RaceTestRunner> };
     try {
-      started = await admit(race.project_id, "run", async () => ({ result: testRunner({ argv, cwd, signal }) }));
+      started = await admit(race.project_id, "run", async () => ({
+        result: signal.aborted ? Promise.resolve(NOT_STARTED) : testRunner({ argv, cwd, signal }),
+      }));
     } catch (error: unknown) {
       console.warn("[agents] race tests not admitted:", error instanceof Error ? error.name : "unknown_error");
       return NOT_STARTED;
@@ -389,14 +421,24 @@ export function createRaceService(options: {
   }
 
   /** One entry state change (CAS on its current state) and its stream event, committed together. */
-  async function changeEntry(ownerId: string, entryId: string, from: "pending" | "running", set: Updateable<AgentRaceEntriesTable>): Promise<EntryRow | undefined> {
-    const row = await db.transaction().execute(async (trx) => {
-      const updated = await trx.updateTable("agent_race_entries").set(set).where("id", "=", entryId).where("state", "=", from).returningAll().executeTakeFirst();
-      if (updated) await appendProgress(trx, ownerId, updated);
-      return updated;
+  async function changeEntry(ownerId: string, entry: Pick<EntryRow, "id" | "race_id">, from: "pending" | "running", set: Updateable<AgentRaceEntriesTable>) {
+    const result = await db.transaction().execute(async (trx) => {
+      const failed = set.state === "failed";
+      if (failed) {
+        // Lock in the same order as launch and Pick. A failure invalidates any Pick
+        // that read the entry before this transaction, even if other racers are still running.
+        await trx.selectFrom("agent_races").select("id").where("owner_id", "=", ownerId)
+          .where("id", "=", entry.race_id).forUpdate().executeTakeFirstOrThrow();
+      }
+      const updated = await trx.updateTable("agent_race_entries").set(set).where("id", "=", entry.id).where("state", "=", from).returningAll().executeTakeFirst();
+      if (!updated) return undefined;
+      const race = failed ? await trx.updateTable("agent_races").set({ revision: sql<number>`revision + 1` })
+        .where("owner_id", "=", ownerId).where("id", "=", entry.race_id).returningAll().executeTakeFirstOrThrow() : undefined;
+      await appendProgress(trx, ownerId, updated);
+      return { entry: updated, race };
     });
-    if (row) changed(ownerId);
-    return row;
+    if (result) changed(ownerId);
+    return result;
   }
 
   /** True once the agent is known not to be running: its stop went through, or it had already ended. */
@@ -436,7 +478,7 @@ export function createRaceService(options: {
         return { ok: false };
       });
     if (!made.ok) {
-      await changeEntry(ownerId, entry.id, "pending", { state: "failed", failure: "worktree" });
+      await changeEntry(ownerId, entry, "pending", { state: "failed", failure: "worktree" });
       return;
     }
     const worktree = { id: made.id, path: made.path };
@@ -475,7 +517,7 @@ export function createRaceService(options: {
       }, { kind: "user" }));
     } catch (error: unknown) {
       console.warn("[agents] race entry spawn failed:", error instanceof Error ? error.name : "unknown_error");
-      await changeEntry(ownerId, entry.id, "pending", { state: "failed", failure: "spawn" });
+      await changeEntry(ownerId, entry, "pending", { state: "failed", failure: "spawn" });
       return;
     }
     // Registration is fenced on the race row: a cancel or pick either sees this entry running (and
@@ -512,7 +554,11 @@ export function createRaceService(options: {
         if (ended) {
           // An agent that said it was done is done; otherwise an error exit is a failure, not a result.
           const errored = node !== undefined && node.agent_status !== "done" && (node.state === "failed" || (node.exit_code !== null && node.exit_code !== 0));
-          row = (await changeEntry(ownerId, entry.id, "running", errored ? { state: "failed", failure: "exit", finished_at: now() } : { state: "done", finished_at: now() })) ?? row;
+          const change = await changeEntry(ownerId, entry, "running", errored ? { state: "failed", failure: "exit", finished_at: now() } : { state: "done", finished_at: now() });
+          if (change) {
+            row = change.entry;
+            if (change.race) Object.assign(race, change.race);
+          }
         }
       }
       if (row.state === "done") startTests(ownerId, race, row);
@@ -560,7 +606,9 @@ export function createRaceService(options: {
       let outcome: "removed" | "kept" | null = loser.worktree_id ? "kept" : null;
       try {
         await abortTests((entryId) => entryId === loser.id);
-        const stopped = !loser.node_id || await confirmStopped(ownerId, loser.node_id);
+        // An unresolved launch may already have a terminal using this checkout.
+        const stopped = loser.state !== "pending" && (loser.node_id
+          ? await confirmStopped(ownerId, loser.node_id) : loser.launch_claimed_at === null);
         const { worktree_id: worktreeId, worktree_path: worktreePath } = loser;
         const { worktrees } = options;
         if (stopped && worktreeId && worktreePath && worktrees.remove) {
@@ -869,7 +917,7 @@ export function createRaceService(options: {
       // Entries a previous gateway left pending. Each is checked against what its launch saved (the
       // claim with its worktree, and the node spawn recorded) before anything is called a failure.
       const pending = await db.selectFrom("agent_race_entries as e").innerJoin("agent_races as r", "r.id", "e.race_id")
-        .select(["e.id", "e.launch_claimed_at", "r.state as race_state"]).where("r.owner_id", "=", ownerId).where("e.state", "=", "pending")
+        .select(["e.id", "e.race_id", "e.launch_claimed_at", "r.state as race_state"]).where("r.owner_id", "=", ownerId).where("e.state", "=", "pending")
         .where((eb) => eb.or([eb("r.state", "=", "running"), eb("e.launch_claimed_at", "is not", null)]))
         .orderBy("r.created_at", "asc").limit(RECONCILE_MAX_ENTRIES).execute();
       let settled = 0;
@@ -879,7 +927,7 @@ export function createRaceService(options: {
         const refs = node ? { node_id: node.id, workspace_id: node.workspace_id, tab_id: node.tab_id } : null;
         if (entry.race_state === "running") {
           // Its agent started: the racer runs on. Otherwise nothing runs for it (spawn's own reconcile ended any unsaved terminal).
-          const row = await changeEntry(ownerId, entry.id, "pending", refs ? { ...refs, state: "running", started_at: now() } : { state: "failed", failure: "crash" });
+          const row = await changeEntry(ownerId, entry, "pending", refs ? { ...refs, state: "running", started_at: now() } : { state: "failed", failure: "crash" });
           if (row) settled += 1;
         } else if (refs) {
           // Launched for a race that was cancelled or picked meanwhile: the cancel is finished here.

@@ -35,6 +35,8 @@ const HARNESS_ARGV: Record<Exclude<SpawnHarness, "shell">, string[]> = {
 /** Per parent 10/min (burst 20); per owner 60/min (spec Resource management). */
 const PARENT_RATE = { perMinute: 10, burst: 20 };
 const OWNER_RATE = { perMinute: 60, burst: 60 };
+/** Bound requests waiting on the database before they reach the per-owner and parent limiters. */
+const MAX_IN_FLIGHT_SPAWNS = 60;
 /** Later node events add a status line and a display name to the same payload. */
 const NODE_EVENT_HEADROOM_BYTES = 1_024;
 const RECONCILE_MAX = 200;
@@ -176,6 +178,7 @@ export function createSpawnService(options: {
       const flight = `${ownerId}:${input.clientRequestId}`;
       // The same request is still launching here: never a second launch.
       if (inFlight.has(flight)) throw new AgentsError("conflict");
+      if (inFlight.size >= MAX_IN_FLIGHT_SPAWNS) throw new AgentsError("rate_limited");
       inFlight.add(flight);
       // A claim is freed on failure unless a terminal may still run for it; then the next retry ends that terminal first.
       let keepClaim = false;
