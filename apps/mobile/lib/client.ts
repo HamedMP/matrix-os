@@ -6,8 +6,19 @@ import { useAuth } from "@clerk/clerk-expo";
 import { createContext, createElement, useContext, useEffect, useState, type ReactNode } from "react";
 import type { MatrixComputerList } from "@matrix-os/contracts";
 
+import { GatewayClient } from "@/lib/gateway-client";
 import { fetchComputers } from "@/lib/requests/computers";
-import { fetchTerminalSessions, type TerminalSession } from "@/lib/requests/terminals";
+import {
+  MobileTerminalClient,
+  type MobileTerminalConnectOptions,
+  type MobileTerminalConnection,
+} from "@/lib/terminal-client";
+import {
+  createTerminalSession,
+  fetchTerminalSessions,
+  renameTerminalSession,
+  type TerminalSession,
+} from "@/lib/requests/terminals";
 import {
   HOSTED_GATEWAY_URL,
   getSelectedGatewayConnection,
@@ -23,6 +34,10 @@ import {
   type StudioSession,
 } from "@/lib/studio/model";
 
+export interface TerminalConnector {
+  connect(options: MobileTerminalConnectOptions): Promise<MobileTerminalConnection | null>;
+}
+
 export interface MobileClientDeps {
   getToken: () => Promise<string | null>;
   getConnection: () => Promise<GatewayConnection>;
@@ -30,11 +45,25 @@ export interface MobileClientDeps {
   hostedUrl: string;
   listInventory: (token: string) => Promise<MatrixComputerList>;
   listTerminals: (baseUrl: string, token: () => Promise<string | null>) => Promise<TerminalSession[]>;
+  renameTerminal: (baseUrl: string, token: () => Promise<string | null>, ref: { workspaceId: string; tabId: string; revision: number }, name: string) => Promise<void>;
+  createTerminal: (baseUrl: string, token: () => Promise<string | null>, name: string) => Promise<string>;
+  terminalConnector: (baseUrl: string, token: () => Promise<string | null>) => TerminalConnector;
   now: () => number;
 }
 
 export interface ComputerClient {
   studio: { computerSummary(): Promise<ComputerSummary> };
+  sessions: {
+    /** Revision-checked rename of a terminal tab. */
+    rename(session: Pick<StudioSession, "id" | "revision">, name: string): Promise<void>;
+  };
+  terminals: {
+    /** Creates a terminal tab in the computer's `main` workspace; returns its session id. */
+    create(name: string): Promise<string>;
+    // swarm-stub: WS-1 tab attach over JSON frames (`/ws/terminal/tab`) and the warm-attach manager.
+    /** Attaches to a tab; Studio v2 attaches as an observer first (MB-V1). */
+    connect(options: MobileTerminalConnectOptions): Promise<MobileTerminalConnection | null>;
+  };
 }
 
 export interface MobileMatrixClient {
@@ -77,6 +106,8 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
   const limit = createLimiter(SUMMARY_MAX_IN_FLIGHT);
   // Bounded by the inventory limit (20) plus one self-hosted entry.
   let known = new Map<string, { computer: StudioComputer; token: () => Promise<string | null> }>();
+  // One terminal connector per listed computer; cleared when the list changes.
+  const connectors = new Map<string, TerminalConnector>();
 
   async function list(): Promise<StudioComputer[]> {
     const connection = await deps.getConnection();
@@ -109,6 +140,7 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
         next.set(computer.id, { computer, token: deps.getToken });
       }
     }
+    for (const id of connectors.keys()) if (!next.has(id)) connectors.delete(id);
     known = next;
     return [...next.values()].map((entry) => entry.computer);
   }
@@ -130,6 +162,31 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
           };
         }),
       },
+      sessions: {
+        rename: async (session, name) => {
+          const entry = known.get(computerId);
+          const [workspaceId, tabId] = session.id.split(":");
+          if (!entry || !workspaceId || !tabId || session.revision === undefined) throw new Error(COMPUTER_UNAVAILABLE);
+          await deps.renameTerminal(entry.computer.baseUrl, entry.token, { workspaceId, tabId, revision: session.revision }, name);
+        },
+      },
+      terminals: {
+        create: async (name) => {
+          const entry = known.get(computerId);
+          if (!entry) throw new Error(COMPUTER_UNAVAILABLE);
+          return deps.createTerminal(entry.computer.baseUrl, entry.token, name);
+        },
+        connect: async (options) => {
+          const entry = known.get(computerId);
+          if (!entry) throw new Error(COMPUTER_UNAVAILABLE);
+          let connector = connectors.get(computerId);
+          if (!connector) {
+            connector = deps.terminalConnector(entry.computer.baseUrl, entry.token);
+            connectors.set(computerId, connector);
+          }
+          return connector.connect(options);
+        },
+      },
     };
   }
 
@@ -149,6 +206,9 @@ export function defaultMobileClientDeps(getToken: () => Promise<string | null>, 
     // fetchComputers asks for paired computers too (include=owned), so Studio lists every computer.
     listInventory: (token) => fetchComputers(token),
     listTerminals: (baseUrl, token) => fetchTerminalSessions(token, baseUrl),
+    renameTerminal: (baseUrl, token, ref, name) => renameTerminalSession(token, baseUrl, ref, name),
+    createTerminal: (baseUrl, token, name) => createTerminalSession(token, baseUrl, name),
+    terminalConnector: (baseUrl, token) => new MobileTerminalClient(new GatewayClient(baseUrl, token)),
     now: Date.now,
   };
 }

@@ -2,6 +2,8 @@ import { useAuth } from "@clerk/clerk-expo";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useCallback } from "react";
 
+import { useConnectionViews, useForegroundedAt, type ConnectionView } from "@/lib/studio/connection-grace";
+
 import { useMobileClient } from "@/lib/client";
 import {
   studioTotals,
@@ -10,16 +12,9 @@ import {
   type SummaryState,
 } from "@/lib/studio/model";
 
-export const studioQueryKeys = {
-  computers: (owner: string) => ["studio-computers", owner] as const,
-  /**
-   * The computer's address is part of the key: every self-hosted gateway is
-   * "self:primary", and one must never show another's rows. Invalidating with
-   * the first three parts still matches every address.
-   */
-  summary: (owner: string, computerId: string, baseUrl?: string): readonly string[] =>
-    baseUrl === undefined ? ["studio-sessions", owner, computerId] : ["studio-sessions", owner, computerId, baseUrl],
-};
+import { studioQueryKeys } from "@/lib/studio/cache-keys";
+
+export { studioQueryKeys };
 
 const SUMMARY_REFRESH_MS = 5_000;
 const COMPUTERS_REFRESH_MS = 30_000;
@@ -27,6 +22,8 @@ const COMPUTERS_REFRESH_MS = 30_000;
 export interface StudioComputersState {
   computers: StudioComputer[];
   states: Record<string, SummaryState>;
+  /** Per computer, after the 800 ms / 5 s grace windows (MB-S4). Missing means connected. */
+  connection?: Record<string, ConnectionView>;
   totals: StudioTotals;
   loading: boolean;
   failed: boolean;
@@ -53,6 +50,8 @@ export function useStudioComputers(): StudioComputersState {
       retry: 1,
     })),
   });
+  // Rows keep their last state while a computer misses refreshes; the grace
+  // windows decide when that shows as Reconnecting and then Offline.
   const states: Record<string, SummaryState> = {};
   computers.forEach((computer, index) => {
     const query = summaries[index];
@@ -60,6 +59,20 @@ export function useStudioComputers(): StudioComputersState {
     else if (query?.isError) states[computer.id] = { kind: "error" };
     else states[computer.id] = { kind: "loading" };
   });
+  // A failure streak starts at the first refresh that was due and did not
+  // land: one interval after the last success, or when the computer was listed.
+  const failingSince: Record<string, number | null> = {};
+  computers.forEach((computer, index) => {
+    const query = summaries[index];
+    if (!query?.isError) {
+      failingSince[computer.id] = null;
+      return;
+    }
+    failingSince[computer.id] = query.dataUpdatedAt > 0
+      ? query.dataUpdatedAt + SUMMARY_REFRESH_MS
+      : computersQuery.dataUpdatedAt;
+  });
+  const connection = useConnectionViews(failingSince, useForegroundedAt());
   const refetchComputers = computersQuery.refetch;
   const refresh = useCallback(async () => {
     await refetchComputers();
@@ -68,6 +81,7 @@ export function useStudioComputers(): StudioComputersState {
   return {
     computers,
     states,
+    connection,
     // Every listed computer counts: one that cannot be reached is unknown, never absent (Greptile #4130).
     totals: studioTotals(computers.map((computer) => states[computer.id] ?? { kind: "loading" })),
     loading: computersQuery.isPending,

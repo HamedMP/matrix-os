@@ -2,6 +2,7 @@ import { FlatList } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 
 import { MComputerCard } from "@/components/m/ComputerCard";
+import type { ConnectionView } from "@/lib/studio/connection-grace";
 import { mTokens } from "@/lib/m-tokens";
 import {
   computerCardCaption,
@@ -16,6 +17,7 @@ import { ALL_COMPUTERS, type StudioSelection } from "@/lib/studio/selection";
 export interface ComputerStripProps {
   computers: readonly StudioComputer[];
   states: Readonly<Record<string, SummaryState>>;
+  connection?: Readonly<Record<string, ConnectionView>>;
   totals: StudioTotals;
   selection: StudioSelection;
   onSelect: (selection: StudioSelection) => void;
@@ -28,7 +30,7 @@ function allCaption(totals: StudioTotals): string {
 }
 
 /** "All computers" first, then each computer in the desktop sidebar order (MB-S1, M2.1/M2.3). */
-export function ComputerStrip({ computers, states, totals, selection, onSelect, now }: ComputerStripProps) {
+export function ComputerStrip({ computers, states, connection, totals, selection, onSelect, now }: ComputerStripProps) {
   type Card = { id: string; computer: StudioComputer | null };
   const cards: Card[] = [{ id: ALL_COMPUTERS, computer: null }, ...computers.map((computer) => ({ id: computer.id, computer }))];
   return (
@@ -54,8 +56,10 @@ export function ComputerStrip({ computers, states, totals, selection, onSelect, 
             />
           );
         }
-        const state = states[computer.id] ?? { kind: "loading" as const };
-        const status = computerCardStatus(computer, state);
+        const view = connection?.[computer.id] ?? "connected";
+        const raw = states[computer.id] ?? { kind: "loading" as const };
+        const state = raw.kind === "error" && view === "connected" ? { kind: "loading" as const } : raw;
+        const status = computerCardStatus(computer, state, view);
         return (
           <MComputerCard
             testID={`computer-card-${computer.id}`}

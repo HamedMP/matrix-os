@@ -35,6 +35,8 @@ export interface MobileTerminalConnectOptions {
   cols?: number;
   rows?: number;
   fromSeq?: number;
+  /** "observe" attaches without taking the writer lease (Studio v2 opens sessions this way). Default "exclusive". */
+  ownership?: "exclusive" | "observe";
   onMessage: (frame: TerminalServerFrame) => void;
   onStatus?: (status: "connecting" | "open" | "closed" | "error") => void;
 }
@@ -68,7 +70,7 @@ export class MobileTerminalClient {
     if (!options.sessionId) return null;
     const token = await this.gateway.getWsToken();
     this.gateway.setWebSocketToken(token);
-    const ws = this.gateway.openTerminalWebSocket(token, options.sessionId, options.fromSeq, "exclusive");
+    const ws = this.gateway.openTerminalWebSocket(token, options.sessionId, options.fromSeq, options.ownership ?? "exclusive");
     const connection = new MobileTerminalConnection(ws, options, async (fromSeq, ownership, signal) => {
       // A sleeping computer refuses the upgrade; wait for its wake before reopening.
       // Closing the terminal aborts `signal`, which ends the wait and skips the reopen.
@@ -116,6 +118,7 @@ export class MobileTerminalConnection {
     }
     this.terminalRef = { workspaceId: workspaceId!, tabId: tabId! };
     this.lastSeq = options.fromSeq ?? 0;
+    this.requestedOwnership = options.ownership ?? "exclusive";
     if (options.cols && options.rows) this.viewport = clampGridSize(options.cols, options.rows);
   }
 

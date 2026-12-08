@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react-native";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 
 import { StudioScreen } from "../../components/studio/StudioScreen";
@@ -6,6 +7,13 @@ import { studioTotals, type StudioComputer, type SummaryState } from "../../lib/
 import type { StudioComputersState } from "../../lib/studio/use-studio-computers";
 
 jest.mock("@clerk/clerk-expo", () => ({ useAuth: () => ({ userId: "user_1" }) }));
+const mockPush = jest.fn();
+jest.mock("expo-router", () => ({ useRouter: () => ({ push: mockPush }) }));
+const mockCreate = jest.fn(async () => "main:t9");
+const mockRename = jest.fn(async () => undefined);
+jest.mock("../../lib/client", () => ({
+  useMobileClient: () => ({ computer: () => ({ terminals: { create: mockCreate }, sessions: { rename: mockRename } }) }),
+}));
 jest.mock("@react-native-async-storage/async-storage", () => ({
   getItem: jest.fn(async () => null),
   setItem: jest.fn(async () => undefined),
@@ -33,9 +41,11 @@ function data(over: Partial<StudioComputersState> = {}): StudioComputersState {
 
 function renderScreen(value: StudioComputersState) {
   return render(
-    <SafeAreaInsetsContext.Provider value={{ top: 47, right: 0, bottom: 34, left: 0 }}>
-      <StudioScreen data={value} />
-    </SafeAreaInsetsContext.Provider>,
+    <QueryClientProvider client={new QueryClient()}>
+      <SafeAreaInsetsContext.Provider value={{ top: 47, right: 0, bottom: 34, left: 0 }}>
+        <StudioScreen data={value} />
+      </SafeAreaInsetsContext.Provider>
+    </QueryClientProvider>,
   );
 }
 
@@ -58,8 +68,8 @@ describe("Studio screen (M2.1, M2.3)", () => {
     const value = data();
     renderScreen(value);
     await act(async () => undefined);
-    expect(screen.getByTestId("studio-computer-error-alice:mac")).toBeTruthy();
-    expect(screen.queryByTestId("studio-computer-error-alice:primary")).toBeNull();
+    expect(screen.getByTestId("studio-section-error-alice:mac")).toBeTruthy();
+    expect(screen.queryByTestId("studio-section-error-alice:primary")).toBeNull();
     expect(screen.queryByTestId("studio-error")).toBeNull();
     fireEvent.press(screen.getAllByRole("button", { name: "Retry" })[0]!);
     expect(value.refresh).toHaveBeenCalled();
@@ -71,7 +81,7 @@ describe("Studio screen (M2.1, M2.3)", () => {
     await act(async () => undefined);
     fireEvent.press(screen.getByTestId("computer-card-alice:primary"));
     expect(screen.getByTestId("computer-card-alice:primary").props.accessibilityState).toEqual({ selected: true });
-    expect(screen.queryByTestId("studio-computer-error-alice:mac")).toBeNull();
+    expect(screen.queryByTestId("studio-section-error-alice:mac")).toBeNull();
     expect(AsyncStorage.setItem).toHaveBeenCalledWith("matrix.studio.selection.user_1", "alice:primary");
   });
 
