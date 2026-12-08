@@ -117,7 +117,8 @@ export interface ZellijAttachment {
 }
 export type ZellijObserverEvent =
   | { type: "pane-update"; paneId: string; ansi: string; viewport: string[]; scrollback: string[] }
-  | { type: "pane-closed"; paneId: string };
+  /** `exitCode`: the program's own exit code where the engine reports it with the event (herdr). */
+  | { type: "pane-closed"; paneId: string; exitCode?: number | null };
 export interface ZellijObserverCloseOptions {
   /** Cancel screen dumps while still delivering pane-close events already received. */
   discardPendingSnapshots?: boolean;
@@ -1141,7 +1142,7 @@ export class TerminalRuntime {
           this.checkpointChain = this.checkpointChain.then(async () => {
             try {
               await this.drainTabInput(key);
-              await this.retryPaneClosureCheckpoint(() => this.reconcileObservedPaneClose(ref));
+              await this.retryPaneClosureCheckpoint(() => this.reconcileObservedPaneClose(ref, event.exitCode ?? null));
             } finally {
               releasePaneClosure();
             }
@@ -1242,7 +1243,7 @@ export class TerminalRuntime {
     }
   }
 
-  private async reconcileObservedPaneClose(ref: TerminalRef): Promise<void> {
+  private async reconcileObservedPaneClose(ref: TerminalRef, exitCode: number | null): Promise<void> {
     await this.runWorkspaceMutation(async () => {
       const workspace = await this.requireRuntimeWorkspace(ref.workspaceId);
       const tab = workspace.tabs[ref.tabId];
@@ -1255,8 +1256,8 @@ export class TerminalRuntime {
         await this.store.activateTab(ref, replacement);
       } else {
         const key = refKey(ref);
-        if (this.attachments.has(key)) await this.handleAttachmentExit(key, null);
-        else await this.store.markTabExited(ref);
+        if (this.attachments.has(key)) await this.handleAttachmentExit(key, exitCode);
+        else await this.store.markTabExited(ref, exitCode);
       }
       await this.restartObserver(ref.workspaceId);
     });
