@@ -166,7 +166,10 @@ describe("owner corrections to a candidate (C5 editable groups)", () => {
       expect(stale.status).toBe(409);
       const bad = await h.request(`/entities/${entity!.id}`, { method: "PATCH", body: json({ data: { name: "" }, baseRevision: entity!.revision + 1 }) });
       expect(bad.status).toBe(400);
-      // A rerun of extraction never overwrites the owner's correction once confirmed.
+      // A rerun of extraction never overwrites the owner's correction, even before it is confirmed.
+      await repo.upsertCandidates(OWNER, extractSubscriptions([receipt("netflix.com", "2026-10-03", "€13.99"), receipt("netflix.com", "2026-11-03", "€13.99"), receipt("netflix.com", "2026-12-03", "€13.99")]));
+      expect((await repo.list(OWNER))[0]!.data).toMatchObject({ name: "Netflix Premium", amountMinor: 1799 });
+      // ...and not after it is confirmed either.
       const current = (await repo.list(OWNER))[0]!;
       await h.request(`/entities/${current.id}/confirm`, { method: "POST", body: json({ baseRevision: current.revision }) });
       await repo.upsertCandidates(OWNER, extractSubscriptions([receipt("netflix.com", "2026-10-03", "€13.99"), receipt("netflix.com", "2026-11-03", "€13.99")]));

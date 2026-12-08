@@ -46,7 +46,7 @@ export class BrainEntityRepository {
       const result = await this.db.insertInto("brain_entities").values(rows)
         .onConflict((oc) => oc.columns(["owner_id", "key"]).doUpdateSet({
           data: sql`excluded.data`, evidence: sql`excluded.evidence`, revision: sql`brain_entities.revision + 1`, updated_at: sql`now()`,
-        }).where("brain_entities.status", "=", "candidate").where("brain_entities.deleted_at", "is", null).where(sql<boolean>`(brain_entities.data, brain_entities.evidence) IS DISTINCT FROM (excluded.data, excluded.evidence)`))
+        }).where("brain_entities.status", "=", "candidate").where("brain_entities.owner_edited", "=", false).where("brain_entities.deleted_at", "is", null).where(sql<boolean>`(brain_entities.data, brain_entities.evidence) IS DISTINCT FROM (excluded.data, excluded.evidence)`))
         .returning("id").execute();
       written += result.length;
     }
@@ -109,7 +109,7 @@ export class BrainEntityRepository {
     if (current.status === "dismissed") throw new BrainError("invalid");
     const next = toEntity({ ...current, data });
     const row = await this.db.updateTable("brain_entities")
-      .set({ data: JSON.stringify(next.data), revision: sql`revision + 1`, updated_at: sql`now()` })
+      .set({ data: JSON.stringify(next.data), owner_edited: true, revision: sql`revision + 1`, updated_at: sql`now()` })
       .where("id", "=", id).where("owner_id", "=", ownerId).where("revision", "=", baseRevision).where("deleted_at", "is", null).where("status", "!=", "dismissed")
       .returning(["id", "kind", "status", "data", "evidence", "revision"]).executeTakeFirst();
     if (!row) throw new BrainEntityConflict(toEntity(current));
