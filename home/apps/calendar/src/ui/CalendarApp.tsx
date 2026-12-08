@@ -5,7 +5,7 @@
  */
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { CalendarDays } from "lucide-react";
-import { AppFrame, useOfficeHomeFlag, type OfficeHomeBridge } from "../../../_shared/office-ui";
+import { AppFrame, openIntegrationsSettings, useOfficeHomeFlag, type ConnectBridge, type OfficeHomeBridge } from "../../../_shared/office-ui";
 import { CalendarHome } from "./home/CalendarHome";
 import { instantToMs, type EventResponse } from "../../../_shared/office-accounts/types/calendar";
 import { dayKeyAt, defaultCalendar, type CalendarStore } from "../model";
@@ -197,6 +197,7 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
             onProposal(proposalId);
           }}
           onDecline={(proposalId) => store.dismissProposal(proposalId)}
+          onConnect={() => void openIntegrationsSettings(officeBridge as ConnectBridge | undefined, "google_calendar")}
           onAskRabbit={(text) => {
             setHomeOpen(false);
             setRabbitRequest({ text });
