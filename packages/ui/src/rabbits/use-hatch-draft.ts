@@ -28,6 +28,8 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
 
   // Bumped by Start over: discards the resumed draft and starts a fresh one.
   const [attempt, setAttempt] = useState(0);
+  // Bumped by Try again after a failed start: same request id, so a create that did land is replayed, not doubled.
+  const [startTry, setStartTry] = useState(0);
   const [resumed, setResumed] = useState(false);
 
   useEffect(() => {
@@ -50,19 +52,31 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
         const unfinished = drafts.find((entry) => entry.hatchedRabbitId === null);
         return unfinished ? adopt(unfinished, true) : create().then((created) => adopt(created, false));
       });
-    start.catch((failure: unknown) => {
-      const message = failure instanceof RabbitsClientError && failure.code === "capacity"
-        ? "You have 10 unfinished rabbits. Start over to clear the oldest." : "Hatch couldn't start. Try again.";
-      if (!cancelled) setError(message);
+    start.catch(async (failure: unknown) => {
+      if (failure instanceof RabbitsClientError && failure.code === "capacity") {
+        // At the draft cap, pick up the newest unfinished draft; nothing is ever deleted for the owner.
+        try {
+          const newest = (await client.drafts.list()).find((entry) => entry.hatchedRabbitId === null);
+          if (newest) { adopt(newest, true); return; }
+        } catch (listFailure: unknown) {
+          console.warn("[rabbits] draft list failed", listFailure instanceof RabbitsClientError ? listFailure.code : "UnknownError");
+        }
+      } else {
+        console.warn("[rabbits] hatch start failed", failure instanceof RabbitsClientError ? failure.code : "UnknownError");
+      }
+      if (!cancelled) setError("Hatch couldn't start. Try again.");
     });
     return () => { cancelled = true; };
-  }, [client, templateId, createRequestId, attempt]);
+  }, [client, templateId, createRequestId, attempt, startTry]);
 
-  /** Discards the current draft (or, at the cap, the oldest unfinished one) and starts fresh, after any save in flight. */
+  /** After a failed start: tries the same start again (no draft is discarded). */
+  const retryStart = useCallback(() => { setError(null); setStartTry((value) => value + 1); }, []);
+
+  /** Discards this flow's own draft and starts fresh, after any save in flight. Never touches other drafts. */
   const startOver = useCallback(async () => {
     const reset = (chain.current ?? Promise.resolve()).then(async () => {
       try {
-        const target = latest.current ?? (await client.drafts.list()).at(-1) ?? null;
+        const target = latest.current;
         if (target) await client.drafts.discard(target.draftId);
       } catch (failure: unknown) {
         console.warn("[rabbits] draft discard failed", failure instanceof RabbitsClientError ? failure.code : "UnknownError");
@@ -164,7 +178,8 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
       if (!latest.current?.payload.look && !dirty.current.look) dirty.current = { ...dirty.current, look: DEFAULT_HATCH_LOOK };
       const saved = await saveNow("hatch");
       if (!saved) return null;
-      return client.drafts.hatch(saved.draftId, { baseRevision: saved.revision, clientRequestId: hatchRequestId });
+      // An interrupted hatch (e.g. before a reload) keeps its request on the draft: reuse it to finish the same rabbit.
+      return client.drafts.hatch(saved.draftId, { baseRevision: saved.revision, clientRequestId: saved.hatchRequestId ?? hatchRequestId });
     });
     // Later saves wait for the commit to settle; its failure is reported by the catch below, not by the queue.
     chain.current = commit.then(() => undefined, (failure: unknown) => {
@@ -176,7 +191,7 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
       console.warn("[rabbits] hatch failed", failure instanceof RabbitsClientError ? failure.code : "UnknownError");
       const code = failure instanceof RabbitsClientError ? failure.code : null;
       setError(code === "invalid_request" ? "Give your rabbit a purpose first."
-        : code === "capacity" ? "You have 100 rabbits already. Retire one to hatch another."
+        : code === "capacity" ? "This computer has reached its rabbit limit (retired rabbits count too). Your draft is saved."
         : code === "unavailable" ? "This computer can't hatch rabbits right now (Matrix AI isn't running here). Your draft is saved."
         : "Hatch didn't finish. Try again.");
       return null;
@@ -186,5 +201,5 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
     }
   }, [client, saveNow, hatchRequestId]);
 
-  return { ready: draft !== null, payload, step, error, hatching, resumed, update, go, hatch, startOver };
+  return { ready: draft !== null, payload, step, error, hatching, resumed, update, go, hatch, startOver, retryStart };
 }

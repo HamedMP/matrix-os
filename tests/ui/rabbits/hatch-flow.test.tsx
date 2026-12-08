@@ -9,10 +9,10 @@ import { RabbitsClientError, type RabbitsClient } from "../../../packages/ui/src
 import { HATCH_AUTOSAVE_MS } from "../../../packages/ui/src/rabbits/use-hatch-draft.js";
 
 /** An in-memory draft server that validates with the real contracts. */
-function draftServer(options: { existing?: boolean } = {}) {
+function draftServer(options: { existing?: boolean; hatchRequestId?: string } = {}) {
   const at = new Date().toISOString();
   let draft: HatchDraft = HatchDraftSchema.parse({ draftId: "hdr_0123456789abcdef", step: "purpose", source: "blank", payload: {}, revision: 1,
-    createdAt: at, updatedAt: at, expiresAt: at, hatchedRabbitId: null });
+    createdAt: at, updatedAt: at, expiresAt: at, hatchedRabbitId: null, ...(options.hatchRequestId ? { hatchRequestId: options.hatchRequestId } : {}) });
   const updates: Array<{ baseRevision: number; payload?: HatchDraftPayload; step?: string }> = [];
   let live = options.existing ?? false;
   const client = {
@@ -91,6 +91,29 @@ describe("HatchFlow (R.3–R.5c)", () => {
     fireEvent.change(name, { target: { value: "" } });
     await act(async () => { await vi.advanceTimersByTimeAsync(HATCH_AUTOSAVE_MS + 10); });
     expect(server.current().payload.name).toBeNull();
+  });
+
+  it("offers Try again after a failed start and never discards a draft (Codex P0)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const server = draftServer();
+    server.client.drafts.create.mockRejectedValueOnce(new RabbitsClientError("network"));
+    render(<HatchFlow client={server.client} onHatched={vi.fn()} onCancel={() => undefined} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    await screen.findByRole("button", { name: "Next" });
+    expect(server.client.drafts.discard).not.toHaveBeenCalled();
+    const ids = server.client.drafts.create.mock.calls.map(([input]) => (input as { clientRequestId: string }).clientRequestId);
+    expect(ids).toHaveLength(2);
+    expect(ids[0]).toBe(ids[1]);
+  });
+
+  it("finishes an interrupted hatch with its original request after a reload (Codex P1)", async () => {
+    const server = draftServer({ existing: true, hatchRequestId: "req_original_hatch" });
+    render(<HatchFlow client={server.client} onHatched={vi.fn()} onCancel={() => undefined} />);
+    await screen.findByText(/Picked up your unfinished rabbit/);
+    fireEvent.change(screen.getByLabelText("What is your rabbit for?"), { target: { value: "Keep CI green" } });
+    for (let step = 0; step < 4; step += 1) fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Hatch" })); await vi.runOnlyPendingTimersAsync(); });
+    expect(server.client.drafts.hatch).toHaveBeenCalledWith("hdr_0123456789abcdef", expect.objectContaining({ clientRequestId: "req_original_hatch" }));
   });
 
   it("keeps Advanced collapsed by default", async () => {

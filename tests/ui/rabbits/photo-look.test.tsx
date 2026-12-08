@@ -33,6 +33,17 @@ describe("PhotoLookPanel (83.9)", () => {
     fetchSpy.mockRestore();
   });
 
+  it("creates no preview URL when the panel closes while a photo is decoding (Codex P1)", async () => {
+    let finish: () => void = () => undefined;
+    const readPixels = () => new Promise<Uint8ClampedArray>((resolve) => { finish = () => resolve(ginger()); });
+    const { unmount } = render(<PhotoLookPanel onUse={vi.fn()} readPixels={readPixels} />);
+    pick(new File(["x"], "pet-photo.jpg", { type: "image/jpeg" }));
+    unmount();
+    finish();
+    await Promise.resolve(); await Promise.resolve();
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+  });
+
   it("explains a file that isn't a photo and keeps Upload available", async () => {
     render(<PhotoLookPanel onUse={vi.fn()} readPixels={readPhotoPixels} />);
     pick(new File(["%PDF"], "notes.pdf", { type: "application/pdf" }));
