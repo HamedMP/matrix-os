@@ -81,6 +81,7 @@ export const StudioShellPrefsV1Schema = z.strictObject({
   version: z.literal(1),
   active: z.boolean(),
   lastNonStudioView: z.enum(CLIENT_VIEW_MODES).exclude(["studio"]),
+  layout: StudioLayoutPrefsV1Schema.optional(),
 });
 export type StudioShellPrefsV1 = z.infer<typeof StudioShellPrefsV1Schema>;
 

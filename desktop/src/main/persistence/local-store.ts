@@ -7,6 +7,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { z } from "zod/v4";
+import { FirstRunStateV1Schema, StudioShellPrefsV1Schema } from "@matrix-os/contracts/studio";
 import { FONT_OPTIONS, MONO_FONT_OPTIONS } from "@matrix-os/brand/themes";
 import { ProjectViewsStateSchema } from "../../shared/project-views";
 import {
@@ -105,6 +106,8 @@ const KEY_SCHEMAS = {
   panelLayouts: PanelLayoutsSchema,
   appearance: AppearanceSchema,
   desktopShell: DesktopShellSchema,
+  studioShell: StudioShellPrefsV1Schema,
+  firstRun: FirstRunStateV1Schema,
   terminalAppearance: TerminalAppearanceSchema,
   recents: RecentsSchema,
   projectViews: ProjectViewsStateSchema,

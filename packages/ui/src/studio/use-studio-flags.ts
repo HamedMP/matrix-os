@@ -27,9 +27,11 @@ export interface StudioFlags {
 /** The Studio gates (spec 2781 R2, R31). Off when either flag is off or PostHog times out at 4 s. */
 export function useStudioFlags(source: FeatureFlagSource | undefined, options: StudioFlagOptions = {}): StudioFlags {
   const timeout = options.timeoutMs ?? FEATURE_FLAG_TIMEOUT_MS;
-  const program = pick(options.overrides, STUDIO_V2_FLAG, useFeatureFlag(source, STUDIO_V2_FLAG, timeout));
-  const shell = pick(options.overrides, STUDIO_V2_SHELL_FLAG, useFeatureFlag(source, STUDIO_V2_SHELL_FLAG, timeout));
-  const firstRun = pick(options.overrides, STUDIO_V2_FIRST_RUN_FLAG, useFeatureFlag(source, STUDIO_V2_FIRST_RUN_FLAG, timeout));
+  // Fail closed: with no PostHog source a Studio flag is on only through the local MATRIX_FLAGS list.
+  const remote = (value: boolean | null) => (source ? value : false);
+  const program = pick(options.overrides, STUDIO_V2_FLAG, remote(useFeatureFlag(source, STUDIO_V2_FLAG, timeout)));
+  const shell = pick(options.overrides, STUDIO_V2_SHELL_FLAG, remote(useFeatureFlag(source, STUDIO_V2_SHELL_FLAG, timeout)));
+  const firstRun = pick(options.overrides, STUDIO_V2_FIRST_RUN_FLAG, remote(useFeatureFlag(source, STUDIO_V2_FIRST_RUN_FLAG, timeout)));
   const shellOn = combineStudioFlags([program, shell]);
   return { shell: shellOn, firstRun: combineStudioFlags([shellOn, firstRun]) };
 }
