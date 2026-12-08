@@ -16,16 +16,17 @@ afterEach(async () => { await h?.destroy(); });
 
 const revision = async () => (await h.chats.get(h.owner(), chatId))!.chat.revision;
 
-/** One admitted Turn with an accepted Run, ready for activity and replies. */
-async function admit() {
-  const message: CanonicalChatMessage = { id: "msg_cut_input", chatId, seq: 1, role: "user", state: "committed", purpose: "ai_request",
-    turnId: "cturn_cut_1", parts: [{ type: "text", text: "quarterly plan" }], createdAt: now };
-  const turn: CanonicalChatTurn = { id: "cturn_cut_1", chatId, clientRequestId: "req_turn_cut_1", baseMessageSeq: 0,
+/** One admitted Turn with an accepted Run, ready for activity and replies. `n` numbers later Turns after `baseMessageSeq`. */
+async function admit(n = 1, baseMessageSeq = 0) {
+  const message: CanonicalChatMessage = { id: n === 1 ? "msg_cut_input" : `msg_cut_input_${n}`, chatId, seq: baseMessageSeq + 1,
+    role: "user", state: "committed", purpose: "ai_request",
+    turnId: `cturn_cut_${n}`, parts: [{ type: "text", text: "quarterly plan" }], createdAt: now };
+  const turn: CanonicalChatTurn = { id: `cturn_cut_${n}`, chatId, clientRequestId: `req_turn_cut_${n}`, baseMessageSeq,
     inputMessageId: message.id, status: "accepted", createdAt: now, updatedAt: now };
   const run: CanonicalChatRun = {
-    id: "run_cut_1", chatId, turnId: turn.id, attempt: 1, driverKind: "codex", instanceId: "codex_default",
+    id: `run_cut_${n}`, chatId, turnId: turn.id, attempt: 1, driverKind: "codex", instanceId: "codex_default",
     selection: { instanceId: "codex_default", model: "gpt-5.6-sol" }, interactionMode: "default", permissionMode: "supervised",
-    status: "accepted", historyBoundarySeq: 0,
+    status: "accepted", historyBoundarySeq: baseMessageSeq,
     capabilitySnapshot: { revision: "catalog_1", rootChat: true, attachments: ["file"], resources: ["file"], tools: ["read"],
       approvals: true, userInput: true, resume: true, cancellation: true, steering: "same_run", worktrees: "optional",
       interactionModes: ["default"], permissionModes: ["supervised"] },
@@ -131,4 +132,25 @@ it("keeps activity recorded after a rewrite and after the retained reply out of 
   await rewindThrough(retained.id, "req_rw_cut_after_rewrite");
   const cut = { runs: [runId], activities: ["activity_cut_tool:completed"] };
   expect(await views()).toEqual({ detail: cut, export: cut });
+});
+
+// Fault: every hidden message belongs to a later Run, so the cut records no activity boundary for the retained reply's Run
+// and its activity after that reply stays visible.
+it("hides the retained Run's post-reply activity when only a later Run's messages are rewound", async () => {
+  const first = await admit();
+  await h.chats.appendRunActivities(h.owner(), chatId, first, [status(first, "activity_cut_before")]);
+  const retained = await reply(first, "msg_cut_only_reply", "only reply");
+  await h.chats.appendRunActivities(h.owner(), chatId, first, [status(first, "activity_cut_after")]);
+  await finish(first);
+  const second = await admit(2, retained.seq);
+  await reply(second, "msg_cut_second_reply", "second reply");
+  await finish(second);
+
+  const rewind = await rewindThrough(retained.id, "req_rw_cut_other_run");
+  const cut = { runs: [first], activities: ["activity_cut_before"] };
+  expect(await views()).toEqual({ detail: cut, export: cut });
+  await undo(rewind);
+  const restored = await views();
+  const all = { runs: [first, second], activities: ["activity_cut_before", "activity_cut_after"] };
+  for (const view of [restored.detail, restored.export]) expect({ ...view, runs: [...view.runs].sort() }).toEqual(all);
 });

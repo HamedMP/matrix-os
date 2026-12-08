@@ -122,8 +122,8 @@ export class ChatRewindRepository {
 
   /**
    * What the cut hides inside its own Turn, read under the rewind's Chat lock. Attempts of the anchor Turn that ran
-   * after the cut are hidden by number, so a retry admitted after the rewind stays visible. A Run cut between two of
-   * its replies keeps the activity it recorded up to the retained reply's last text.
+   * after the cut are hidden by number, so a retry admitted after the rewind stays visible. The retained reply's Run
+   * keeps the activity it recorded up to that reply's last text.
    */
   private async turnCut(
     tx: Transaction<ChatDatabase>, chatId: string, target: RewindTarget, hidden: Array<{ run_id: string | null }>,
@@ -139,7 +139,11 @@ export class ChatRewindRepository {
     const after = attempts.rows[0]?.after ?? null;
     const through = attempts.rows[0]?.through ?? null;
     const hidesAttempts = after !== null && through !== null && Number(through) > Number(after);
-    const retainsRun = target.run_id !== null && hidden.some((row) => row.run_id === target.run_id);
+    // The retained reply's Run keeps only the activity it recorded up to that reply, whether the hidden suffix holds
+    // more of its replies or only later Runs' messages: its post-reply activity is after the cut either way. A legacy
+    // reply with no stamp cannot place its Run's activity, so it is cut only when the Run's own later replies hide.
+    const ownRepliesHidden = hidden.some((row) => row.run_id === target.run_id);
+    const retainsRun = target.run_id !== null && (target.run_activity_seq !== null || ownRepliesHidden);
     return {
       anchorTurnId: hidesAttempts ? target.turn_id : null,
       hiddenAfterAttempt: hidesAttempts ? Number(after) : null,
