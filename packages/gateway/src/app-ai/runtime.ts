@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod/v4";
 import { generateAppText } from "@matrix-os/kernel";
 import type { AiProviderSnapshotV3, ProviderSettingsSnapshot } from "@matrix-os/contracts";
-import { MATRIX_BEDROCK_SOURCE_ID, AppAiRequestSchema, AppAiRouteSelectionSchema, isEffectiveBedrockModel, type AppAiRequest, type AppAiRoutes, type AppAiRoute, type AppAiRouteSelection } from "@matrix-os/contracts";
+import { MATRIX_BEDROCK_SOURCE_ID, AppAiRequestSchema, AppAiResultSchema, AppAiRouteSelectionSchema, isEffectiveBedrockModel, type AppAiRequest, type AppAiResult, type AppAiRoutes, type AppAiRoute, type AppAiRouteSelection } from "@matrix-os/contracts";
 import { buildKernelCredentialLaunch, resolveKernelCredentialSources } from "../kernel-credentials.js";
 import type { MatrixFundedCredentialProvider } from "../funded-ai-credential-manager.js";
 import type { FundedAdmissionQueue } from "../funded-ai/admission-queue.js";
@@ -76,8 +76,30 @@ interface RuntimeOptions {
     hermesCompletion?: ReturnType<typeof createHermesAppCompletion>;
     chatGptPlanSource?: () => { ownerId: string; authority: ChatGptPlanAuthority } | undefined;
 }
+/** Stable identity of one app-AI route: harness, account, access source and model. */
+export function appAiRouteId(route: AppAiRouteSelection): string {
+    return JSON.stringify([route.harnessId, route.accountId, route.accessSourceId, route.modelId]);
+}
+/** The route an app's AI call would use right now, as shown to its owner. */
+export interface AppAiResolvedRoute {
+    id: string;
+    /** Harness display name and model, e.g. "Matrix AI · <model>". No credential or account detail. */
+    label: string;
+    selection: AppAiRouteSelection;
+}
+/** In-process app AI for gateway features that act for the owner (Brain Ask). No HTTP, no state. */
+export interface AppAiRouteRuntime {
+    /** The granted app's selected, available route; null when the app has no grant or no such route. */
+    resolveRoute(app: string, signal: AbortSignal): Promise<AppAiResolvedRoute | null>;
+    /**
+     * Generates on the app's selected route only while it is still `routeId`, the id `resolveRoute`
+     * returned. Grant, selection and availability are re-read here and again before the prompt is
+     * sent; any difference throws and nothing is sent.
+     */
+    generateOnRoute(input: { app: string; routeId: string; prompt: string }, signal: AbortSignal): Promise<AppAiResult>;
+}
 /** Owner app grant + exact live V3-derived route, rechecked after credentials/queue waits. */
-export function createRuntimeAppAiRoutes(options: RuntimeOptions) {
+function createAppAiCore(options: RuntimeOptions) {
     function selectedRoute(settings: ProviderSettingsSnapshot | undefined, canonical: AiProviderSnapshotV3 | undefined, policyRoute: AppAiRouteSelection | undefined, routes: AppAiRoute[]) {
         // A default is selected only by explicit owner policy or their exact V3
         // active route. There is no first-ready/cheapest/provider fallback.
@@ -223,11 +245,14 @@ export function createRuntimeAppAiRoutes(options: RuntimeOptions) {
         if (exact && !publicRoutes.some(entry=>sameAppAiRoute(entry,exact))) publicRoutes[publicRoutes.length>=128?127:publicRoutes.length]=exact;
         return { settings, canonical, policy, sdkRoutes, allRoutes:authorizedRoutes, routes: { routes:publicRoutes, defaultRoute: exact ? routeSelection(exact) : null } satisfies AppAiRoutes };
     }
-    async function connected(request: AppAiRequest, signal: AbortSignal) {
+    async function connected(request: AppAiRequest, signal: AbortSignal, expectedRouteId?: string) {
         const initial = await catalog(request.app, signal, { route: request.route });
         const route = request.route ?? initial.routes.defaultRoute;
         if (!route || !initial.allRoutes.some(entry => entry.availability === "available" && sameAppAiRoute(entry, route)))
             throw new Error("App AI route is unavailable");
+        // A caller that already showed its owner a route generates on that one or not at all.
+        if (expectedRouteId !== undefined && appAiRouteId(route) !== expectedRouteId)
+            throw new Error("App AI route changed");
         const revalidate = async () => {
             const current = await catalog(request.app, signal, { route, verify: false });
             return (!current.policy.model || current.policy.route!==undefined) && (!current.policy.route || sameAppAiRoute(current.policy.route,route)) && current.allRoutes.some(entry => entry.availability === "available" && sameAppAiRoute(entry, route))
@@ -311,6 +336,41 @@ export function createRuntimeAppAiRoutes(options: RuntimeOptions) {
         }
         throw new Error("App AI completion unavailable");
     }
+    return { catalog, connected };
+}
+export function createAppAiRouteRuntime(options: RuntimeOptions): AppAiRouteRuntime {
+    const { catalog, connected } = createAppAiCore(options);
+    return {
+        async resolveRoute(app, signal) {
+            signal.throwIfAborted();
+            const policy = await readPolicy(options.homePath);
+            // A legacy fixed-model grant names no route: it runs on the kernel credential, which
+            // is not an owner-selected app-AI route, so there is nothing to show or bind to.
+            if (!policy.apps.includes(app) || policy.model && !policy.route)
+                return null;
+            // Generation intent: only the selected route is checked, exactly as generate() does.
+            const current = await catalog(app, signal, {});
+            const selected = current.routes.defaultRoute;
+            const route = selected && current.allRoutes.find(entry => entry.availability === "available" && sameAppAiRoute(entry, selected));
+            if (!route)
+                return null;
+            const selection = routeSelection(route);
+            return { id: appAiRouteId(selection), label: `${route.displayName} · ${route.modelId}`.slice(0, 120), selection };
+        },
+        async generateOnRoute(input, signal) {
+            const request = AppAiRequestSchema.parse({ app: input.app, prompt: input.prompt });
+            const lifecycle = options.lifecycle;
+            const bounded = lifecycle ? AbortSignal.any([signal, lifecycle.signal]) : signal;
+            bounded.throwIfAborted();
+            // No explicit route: the app's selected route is resolved again and every
+            // revalidation requires it to stay the selection; `routeId` pins it to the shown one.
+            const run = async () => AppAiResultSchema.parse(await connected(request, bounded, input.routeId));
+            return lifecycle ? lifecycle.track(run) : run();
+        },
+    };
+}
+export function createRuntimeAppAiRoutes(options: RuntimeOptions) {
+    const { catalog, connected } = createAppAiCore(options);
     return createAppAiRoutes({
         lifecycle: options.lifecycle,
         authorizeOwner(context) {

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { BrainAskResultSchema, BRAIN_ASK_MAX_SNIPPETS, BRAIN_ASK_PROMPT_MAX_CHARS, BRAIN_ASK_QUESTION_MAX } from "@matrix-os/contracts/brain";
 import type { BrainAnswerPort } from "../../../packages/gateway/src/brain/ask/service.js";
 import { serializeAskPrompt } from "../../../packages/gateway/src/brain/ask/prompt.js";
@@ -75,7 +75,7 @@ describe("Codex review: Ask citations match what the model received and what the
 
 describe("Codex review: Ask completes on the route it described (P0-2)", () => {
   let h: BrainHarness;
-  afterEach(async () => { vi.restoreAllMocks(); vi.resetModules(); await h?.close(); });
+  afterEach(async () => { await h?.close(); });
 
   it("hands the described route back to completion", async () => {
     const stub = stubAnswer(() => "Passport expires in March [1].");
@@ -87,56 +87,4 @@ describe("Codex review: Ask completes on the route it described (P0-2)", () => {
   });
 });
 
-describe("Codex review: the kernel Ask adapter binds completion to the described route (P0-2)", () => {
-  const selected = { id: "owner_anthropic_key" };
-  const generateAppText = vi.fn(async () => ({ text: "from owner key" }));
-  const generateApiAppText = vi.fn(async () => ({ text: "from matrix" }));
-  const buildKernelCredentialLaunch = vi.fn(async (_home: string, _env: unknown, id: string) => ({ env: { USED: id } }));
-
-  async function adapter() {
-    vi.resetModules();
-    vi.doMock("@matrix-os/kernel", () => ({ generateAppText }));
-    vi.doMock("../../../packages/gateway/src/app-ai/api-completion.js", () => ({ generateApiAppText }));
-    vi.doMock("../../../packages/gateway/src/kernel-credentials.js", () => ({
-      buildKernelCredentialLaunch,
-      resolveKernelCredentialSources: async () => ({
-        selectedAccessSourceId: selected.id, matrixIncluded: { state: "ready" }, ownerApiKey: { state: "unverified" }, ownerProfile: { state: "ready" },
-      }),
-    }));
-    const { createKernelBrainAnswer } = await import("../../../packages/gateway/src/brain/ask/kernel-answer.js");
-    return createKernelBrainAnswer({ homePath: "/nonexistent" });
-  }
-  afterEach(() => {
-    vi.doUnmock("@matrix-os/kernel");
-    vi.doUnmock("../../../packages/gateway/src/app-ai/api-completion.js");
-    vi.doUnmock("../../../packages/gateway/src/kernel-credentials.js");
-    vi.resetModules();
-    vi.clearAllMocks();
-    selected.id = "owner_anthropic_key";
-  });
-  const signal = () => AbortSignal.timeout(5_000);
-
-  it("completes on the described route", async () => {
-    const port = await adapter();
-    const route = await port.describe(signal());
-    expect(route).toMatchObject({ available: true, label: "Your Anthropic key", routeId: "owner_anthropic_key:claude-sonnet-5" });
-    expect(await port.complete("prompt", signal(), route)).toBe("from owner key");
-    expect(buildKernelCredentialLaunch.mock.calls[0]![2]).toBe("owner_anthropic_key");
-  });
-
-  it("sends nothing when the selected route changed after it was described", async () => {
-    const port = await adapter();
-    const route = await port.describe(signal());
-    selected.id = "matrix_included";
-    await expect(port.complete("prompt with snippets", signal(), route)).rejects.toThrow();
-    expect(generateAppText).not.toHaveBeenCalled();
-    expect(generateApiAppText).not.toHaveBeenCalled();
-  });
-
-  it("sends nothing without a described route", async () => {
-    const port = await adapter();
-    await expect(port.complete("prompt with snippets", signal())).rejects.toThrow();
-    expect(generateAppText).not.toHaveBeenCalled();
-    expect(generateApiAppText).not.toHaveBeenCalled();
-  });
-});
+// The production adapter (the owner's selected app-AI route) is covered in codex-b-ask-route.test.ts.

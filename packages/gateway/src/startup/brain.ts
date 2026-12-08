@@ -326,7 +326,8 @@ export async function startBrainStudio(ctx: StudioV2ModuleContext): Promise<Stud
   };
   const brain = await startBrain({
     app: routes, homePath: ctx.homePath, db: ctx.kysely, ownerIds: ctx.ownerIds, env: ctx.env, flags,
-    answer: createKernelBrainAnswer({ homePath: ctx.homePath, fundedProvider: ctx.fundedCredentialProvider, env: ctx.env as NodeJS.ProcessEnv }),
+    // Ask runs on the owner's selected app-AI route (Q-3/S-5); without app AI it answers no_route.
+    answer: createKernelBrainAnswer({ appAi: () => ctx.appAiRoutes ?? null }),
     appPlacer: () => ctx.ports.get(DESKTOP_PLACE_NEW_PORT),
     analytics: () => {
       const port = ctx.ports.get(PRODUCT_ANALYTICS_PORT);

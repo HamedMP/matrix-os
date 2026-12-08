@@ -3,6 +3,7 @@ import type { Hono } from "hono";
 import type { Kysely } from "kysely";
 import type { startUsageHistory } from "../ai-usage/history-service.js";
 import type { AiProviderService } from "../ai-providers/service.js";
+import type { AppAiRouteRuntime } from "../app-ai/runtime.js";
 import type { PushAdapter } from "../channels/push.js";
 import type { createGatewayOfficeDocuments } from "../office/gateway-wiring.js";
 import type { OsViewStateRepository } from "../os-view-state/repository.js";
@@ -61,6 +62,8 @@ export interface StudioV2StartupContext {
   captureProductEvent: (event: string, properties?: Record<string, string | number | boolean | undefined>) => void;
   /** Read-only provider V3 snapshot (accounts, access sources). Never mutate providers from a module. */
   aiProviders: Pick<AiProviderService, "getSnapshot">;
+  /** The owner's selected app-AI route per app (resolve, then generate on exactly that route); null when app AI is off. */
+  appAiRoutes?: AppAiRouteRuntime | null;
 }
 
 /**
