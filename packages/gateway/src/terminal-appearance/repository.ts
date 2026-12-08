@@ -180,6 +180,8 @@ export class TerminalAppearanceRepository {
       .executeTakeFirst();
     if (updated) return toDocument(updated);
     const latest = await this.read(ownerId);
+    // A concurrent retry of this same mutation may have landed between our read and UPDATE.
+    if (latest && mutationIds(latest).includes(request.mutationId)) return toDocument(latest);
     throw new TerminalAppearanceConflictError(latest?.revision ?? 0);
   }
 }
