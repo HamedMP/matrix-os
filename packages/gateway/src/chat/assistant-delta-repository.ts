@@ -8,7 +8,7 @@ import { SealedAssistantCredentialSchema, type SealedAssistantCredential } from 
 import { isProjectSetupInterview } from "./project-setup-interview-context.js";
 import { assertPrivateRoutineRun } from "./private-routine-authority.js";
 import { ChatConflictError, ChatNotFoundError, ChatRunNotActiveError } from "./errors.js";
-import { jsonb, messageAttribution, messageSearchText, toMessage, type ChatOwner, type ChatOutboxEventType } from "./records.js";
+import { currentRunActivitySeq, jsonb, messageAttribution, messageSearchText, toMessage, type ChatOwner, type ChatOutboxEventType } from "./records.js";
 export type AssistantDeltaExecutor = Kysely<ChatDatabase> | Transaction<ChatDatabase>;
 import type { ChatCommitReleaseCheck } from "./outbox-delivery.js";
 export type AssistantDeltaTransact = <T>(work: (tx: AssistantDeltaExecutor) => Promise<T>, beforeRelease?: ChatCommitReleaseCheck) => Promise<T>;
@@ -75,8 +75,7 @@ export async function appendAssistantDelta(deps: AssistantDeltaDependencies, own
       .forUpdate()
       .executeTakeFirst();
     const interview = isProjectSetupInterview(run.context_snapshot);
-    // Activity appends take the same Chat lock, so this is exactly the activity recorded before this text.
-    const runActivitySeq = sql<number>`(SELECT COALESCE(max(run_seq), 0) FROM chat_run_events WHERE run_id = ${input.runId})`;
+    const runActivitySeq = currentRunActivitySeq(input.runId);
     let next: CanonicalChatMessage;
     let inserted = false;
     let baseOffset = 0;

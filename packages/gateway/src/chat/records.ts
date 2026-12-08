@@ -132,7 +132,7 @@ export function visibleChatMessageRef(messageIdColumn: string): RawBuilder<boole
  * A Run, and the activity it recorded, stays hidden while its reply or its Turn's input is rewound. A Run the rewind
  * cut between two of its replies stays: its retained reply is visible and `notAfterRewindCut` hides the rest.
  */
-export function notRewoundRunRef(chatId: string, runIdColumn: string): RawBuilder<boolean> {
+export function notRewoundRunRef(chatId: string | RawBuilder<unknown>, runIdColumn: string): RawBuilder<boolean> {
   const runId = sql.ref(runIdColumn);
   return sql<boolean>`NOT EXISTS (SELECT 1 FROM chat_messages AS rewound_message
     WHERE rewound_message.chat_id = ${chatId} AND rewound_message.rewound_by IS NOT NULL
@@ -158,6 +158,25 @@ export function notAfterRewindCut(eventAlias = "chat_run_events"): RawBuilder<bo
   return sql<boolean>`NOT EXISTS (SELECT 1 FROM chat_rewinds AS activity_cut
     WHERE activity_cut.chat_id = ${ref("chat_id")} AND activity_cut.status = 'applied'
       AND activity_cut.retained_run_id = ${ref("run_id")} AND ${ref("run_seq")} > activity_cut.retained_run_seq)`;
+}
+
+/** Which Runs a reader sees after a rewind. Detail and export both apply this one rule, so they never disagree. */
+export function visibleRunPredicate(runAlias = "chat_runs"): RawBuilder<boolean> {
+  return sql<boolean>`(${notRewoundRunRef(sql.ref(`${runAlias}.chat_id`), `${runAlias}.id`)} AND ${notRewoundAttempt(runAlias)})`;
+}
+
+/** Activity of a visible Run, up to the cut of an applied rewind that retained the Run. */
+export function visibleRunActivityPredicate(eventAlias = "chat_run_events"): RawBuilder<boolean> {
+  return sql<boolean>`(${notAfterRewindCut(eventAlias)} AND EXISTS (SELECT 1 FROM chat_runs AS activity_run
+    WHERE activity_run.id = ${sql.ref(`${eventAlias}.run_id`)} AND ${visibleRunPredicate("activity_run")}))`;
+}
+
+/**
+ * The Run's latest activity sequence, stamped on a reply it writes. Every writer holds the Chat lock that activity
+ * appends take, so this is exactly the activity recorded before the reply's text.
+ */
+export function currentRunActivitySeq(runId: string): RawBuilder<number> {
+  return sql<number>`(SELECT COALESCE(max(run_seq), 0) FROM chat_run_events WHERE run_id = ${runId})`;
 }
 
 /** Stored server receipts count as incoming; user text/metadata never does. */
