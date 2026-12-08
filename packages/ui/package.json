@@ -74,6 +74,7 @@
     "./discovery.css": "./src/discovery/discovery.css",
     "./studio/model": "./src/studio/model/index.ts",
     "./settings": "./src/settings/index.ts",
+    "./ai-accounts": "./src/ai-accounts/index.ts",
     "./settings.css": "./src/settings/settings.css",
     "./files-explorer": "./src/files/index.ts",
     "./brain-studio": "./src/brain/studio-registration.ts",

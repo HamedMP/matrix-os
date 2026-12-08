@@ -1803,6 +1803,7 @@ export async function createGateway(config: GatewayConfig) {
   const usageHistory = usageHistoryEnabled && kyselyInstance && terminalRuntimeOwnerId ? startUsageHistory({db:kyselyInstance,owner:terminalRuntimeOwnerId,home:homePath}) : undefined;
   const ws9Routes = registerWs9Routes(app, { homePath, ownerId: process.env.MATRIX_USER_ID, watcher, osViewState: osViewStateRepository, onOsViewChanged: (ownerId, state) => broadcastToOwner(ownerId, { type: "os-view:changed", revision: state.revision, updatedAt: state.updatedAt }) });
   const lifecycleRoutes = registerStudioLifecycleRoutes(app, { homePath, runtimeOwnerId: terminalRuntimeOwnerId, history: usageHistory, getOwnerId: (c) => getOptionalRequestPrincipal(c)?.userId ?? null, homeMirrorStatus: () => homeMirrorReadiness.getStatus() });
+  const lifecycleRoutes = registerStudioLifecycleRoutes(app, { homePath, runtimeOwnerId: terminalRuntimeOwnerId, history: usageHistory, getOwnerId: (c) => getOptionalRequestPrincipal(c)?.userId ?? null, homeMirrorStatus: () => homeMirrorReadiness.getStatus(), ownerDb: kyselyInstance ?? undefined, providerAccounts: async () => (await aiProviderService.getSnapshot()).accounts });
   registerSettingsRoutes({
     app, homePath, settingsRoutes, botServices, runtimeOwnerId: terminalRuntimeOwnerId, usageHistory, usageHistoryEnabled,
     getStartedEnabled: process.env.MATRIX_GET_STARTED_ENABLED === "true",

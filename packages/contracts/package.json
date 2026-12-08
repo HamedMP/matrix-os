@@ -51,6 +51,7 @@
     "./runtime-lifecycle": "./src/runtime-lifecycle.ts",
     "./free-plan-copy": "./src/free-plan-copy.ts",
     "./lifecycle": "./src/lifecycle/index.ts",
+    "./ai-accounts": "./src/ai-accounts/index.ts",
     "./app-files": "./src/app-files.ts",
     "./app-os": "./src/app-os/index.ts",
     "./public-api": "./src/public-api/index.ts",
