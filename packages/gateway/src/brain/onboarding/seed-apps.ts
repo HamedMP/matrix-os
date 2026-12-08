@@ -34,6 +34,7 @@ export async function seedPeopleApp(db: Kysely<any>, noted: readonly BrainNotedC
 }
 
 export type AppSlug = "brain-people" | "brain-subscriptions";
+type TrackAppRow = (app: AppSlug, appId: string) => Promise<void>;
 
 /** The name as brain_app_links stores it: the key under which Brain put (or found) a row in an app. */
 export function appNameKey(name: string): string {
@@ -65,9 +66,9 @@ async function appColumns(db: Kysely<any>, schema: string, table: string): Promi
  * A confirmed subscription appears in the Subscriptions app (A-1), once by name. Runs inside the
  * confirming transaction; without the app's table it does nothing.
  */
-export async function addSubscriptionToApp(trx: Kysely<any>, sub: { name: string; amountMinor: number | null; currency: string | null; cadence: string; nextRenewal: string | null; lastUsedAt: string | null }): Promise<boolean> {
+export async function addSubscriptionToApp(trx: Kysely<any>, sub: { name: string; amountMinor: number | null; currency: string | null; cadence: string; nextRenewal: string | null; lastUsedAt: string | null }, track?: TrackAppRow): Promise<boolean> {
   const present = await appColumns(trx, "brain-subscriptions", "subscriptions");
-  if (!present.has("name")) return false;
+  if (!present.has("name") || (track && !present.has("id"))) return false;
   return inTransaction(trx, async (tx) => {
   if (!(await claimAppName(tx, "brain-subscriptions", sub.name))) return false;
   const existing = await sql<{ n: string }>`SELECT count(*) AS n FROM "brain-subscriptions".subscriptions WHERE lower(name) = lower(${sub.name})`.execute(tx);
@@ -79,24 +80,27 @@ export async function addSubscriptionToApp(trx: Kysely<any>, sub: { name: string
   if (present.has("renews_on")) values.renews_on = sub.nextRenewal;
   if (present.has("used_on")) values.used_on = sub.lastUsedAt ? sub.lastUsedAt.slice(0, 10) : null;
   const keys = Object.keys(values);
-  await sql`INSERT INTO "brain-subscriptions".subscriptions (${sql.join(keys.map((key) => sql.ref(key)))}) VALUES (${sql.join(keys.map((key) => sql`${values[key]}`))})`.execute(tx);
+  const inserted = await sql<{ id: string }>`INSERT INTO "brain-subscriptions".subscriptions (${sql.join(keys.map((key) => sql.ref(key)))})
+    VALUES (${sql.join(keys.map((key) => sql`${values[key]}`))})${track ? sql` RETURNING id::text AS id` : sql``}`.execute(tx);
+  if (track) await track("brain-subscriptions", inserted.rows[0]!.id);
   return true;
   });
 }
 
 /** A confirmed person appears in the People app (A-2), once by name; without its table it does nothing. */
-export async function addPersonToApp(trx: Kysely<any>, person: { name: string; relation: string | null }): Promise<boolean> {
+export async function addPersonToApp(trx: Kysely<any>, person: { name: string; relation: string | null }, track?: TrackAppRow): Promise<boolean> {
   const present = await appColumns(trx, "brain-people", "people");
-  if (!present.has("name")) return false;
+  if (!present.has("name") || (track && !present.has("id"))) return false;
   return inTransaction(trx, async (tx) => {
     if (!(await claimAppName(tx, "brain-people", person.name))) return false;
     const existing = await sql<{ n: string }>`SELECT count(*) AS n FROM "brain-people".people WHERE lower(name) = lower(${person.name})`.execute(tx);
     if (Number(existing.rows[0]?.n ?? 0) > 0) return false;
-    if (present.has("relation") && person.relation) {
-      await sql`INSERT INTO "brain-people".people (name, relation) VALUES (${person.name}, ${person.relation})`.execute(tx);
-    } else {
-      await sql`INSERT INTO "brain-people".people (name) VALUES (${person.name})`.execute(tx);
-    }
+    const values = present.has("relation") && person.relation
+      ? sql`(name, relation) VALUES (${person.name}, ${person.relation})`
+      : sql`(name) VALUES (${person.name})`;
+    const inserted = await sql<{ id: string }>`INSERT INTO "brain-people".people ${values}
+      ${track ? sql` RETURNING id::text AS id` : sql``}`.execute(tx);
+    if (track) await track("brain-people", inserted.rows[0]!.id);
     return true;
   });
 }

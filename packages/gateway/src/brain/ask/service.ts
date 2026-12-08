@@ -7,6 +7,7 @@ import {
 import type { BrainDatabase } from "../database.js";
 import { BrainError } from "../errors.js";
 import { linkTargetsFor } from "../indexer/markdown.js";
+import { authorizeBrainGoogleSnippets, type BrainGoogleAskPolicy } from "./google-policy.js";
 import type { VaultIndex } from "../indexer/vault-index.js";
 import { BrainRateLimiter } from "../rate-limit.js";
 import { resolveReturnedAnswer } from "./citations.js";
@@ -47,12 +48,14 @@ export interface BrainAskOptions {
   apps?: BrainAppSources | null;
   now?: () => number;
   timeoutMs?: number;
+  personalSourcesEnabled?: () => Promise<boolean>;
+  googlePolicy?: BrainGoogleAskPolicy;
 }
 
 /** `text` is what the note was ranked on: the full text of a long note, else its body. */
-interface Row { id: string; title: string; path: string | null; text: string; occurred_at: Date; google_origin: boolean }
+interface Row { id: string; kind: string; title: string; path: string | null; text: string; occurred_at: Date; google_origin: boolean }
 
-const ROW_COLUMNS = ["id", "title", "path", sql<string>`coalesce(search_text, body)`.as("text"), "occurred_at", "google_origin"] as const;
+const ROW_COLUMNS = ["id", "kind", "title", "path", sql<string>`coalesce(search_text, body)`.as("text"), "occurred_at", "google_origin"] as const;
 
 /** Characters of context kept before the first matched word of an excerpt. */
 const EXCERPT_LEAD_CHARS = 300;
@@ -92,11 +95,18 @@ export class BrainAskService {
   }
 
   /** Retrieval only: the sources Ask would use, so the UI can show them before the answer. */
-  async retrieve(raw: BrainAskRequest): Promise<{ sources: BrainAskSource[]; searched: number; googleOrigin: boolean[] }> {
+  async retrieve(raw: BrainAskRequest): Promise<{ sources: BrainAskSource[]; searched: number; googleOrigin: boolean[]; rows: Row[] }> {
     const request = BrainAskRequestSchema.parse(raw);
     const sourceId = await this.options.index.sourceId();
+    const sourcesEnabled = request.scope.kind === "all" && await this.options.personalSourcesEnabled?.();
     let query = this.options.db.selectFrom("brain_items").select(ROW_COLUMNS)
-      .where("source_id", "=", sourceId).where("deleted_at", "is", null);
+      .where("scope_id", "=", this.options.index.ownerId).where("deleted_at", "is", null)
+      .where((eb) => sourcesEnabled ? eb.or([
+        eb("source_id", "=", sourceId),
+        eb("source_id", "in", eb.selectFrom("brain_sources").select("id").where("scope_kind", "=", "personal")
+          .where("scope_id", "=", this.options.index.ownerId).where("kind", "in", ["gmail", "calendar"])
+          .where("status", "in", ["queued", "running", "slow", "partial", "complete", "failed"])),
+      ]) : eb("source_id", "=", sourceId));
     let paths: string[] | null = null;
     if (request.scope.kind === "note") paths = await this.neighbourhood(sourceId, request.scope.path);
     if (paths) query = query.where("path", "in", paths);
@@ -119,7 +129,8 @@ export class BrainAskService {
     rows = rows.slice(0, BRAIN_ASK_MAX_SNIPPETS - apps.length);
     const sources: BrainAskSource[] = [
       ...rows.map((row) => ({
-        type: "note" as const, itemId: row.id, title: row.title, path: row.path,
+        type: (row.kind === "email" || row.kind === "calendar" ? row.kind : "note") as "note" | "email" | "calendar",
+        itemId: row.id, title: row.title, path: row.path,
         // Excerpted from the text the note was ranked on, so the passage that matched is the one sent.
         excerpt: excerptFor(row.text, request.question), occurredAt: new Date(row.occurred_at).toISOString(),
       })),
@@ -130,7 +141,7 @@ export class BrainAskService {
     ].map((source, i) => ({ n: i + 1, ...source }));
     // Aligned with `sources` for the S-6 check; app rows are owner-entered, never Google-origin.
     const googleOrigin = [...rows.map((row) => row.google_origin), ...apps.map(() => false)];
-    return { sources, searched, googleOrigin };
+    return { sources, searched, googleOrigin, rows };
   }
 
   private async neighbourhood(sourceId: string, path: string): Promise<string[]> {
@@ -169,7 +180,11 @@ export class BrainAskService {
     const route = this.options.answer ? await this.options.answer.describe(signal) : null;
     if (!route?.available || !this.options.answer) return finish({ ...base, status: "no_route", sources: retrieved.sources, route: null });
     // S-6: Google-origin snippets reach a model only when the route is authorized for them.
-    const allowed = retrieved.sources.filter((_, i) => route.allowsGoogleData || !retrieved.googleOrigin[i]);
+    const googleRows = retrieved.rows.filter(({ google_origin }) => google_origin).map(({ id }) => id);
+    const googleAllowed = googleRows.length > 0 && route.allowsGoogleData && this.options.googlePolicy
+      ? await authorizeBrainGoogleSnippets(this.options.db, this.options.googlePolicy, ownerId, route, googleRows, signal)
+      : false;
+    const allowed = retrieved.sources.filter((_, i) => googleAllowed || !retrieved.googleOrigin[i]);
     const droppedGoogle = retrieved.sources.length - allowed.length;
     const scope = { searched: { note: retrieved.searched }, droppedGoogle };
     // Only the sources written into the prompt count: a long question can leave no room for the last ones.

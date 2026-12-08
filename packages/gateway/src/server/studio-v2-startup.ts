@@ -4,6 +4,7 @@ import type { Kysely } from "kysely";
 import type { startUsageHistory } from "../ai-usage/history-service.js";
 import type { AiProviderService } from "../ai-providers/service.js";
 import type { AppAiRouteRuntime } from "../app-ai/runtime.js";
+import type { BrainGoogleSourcesPort } from "../brain/sources/google.js";
 import type { PushAdapter } from "../channels/push.js";
 import type { createGatewayOfficeDocuments } from "../office/gateway-wiring.js";
 import type { OsViewStateRepository } from "../os-view-state/repository.js";
@@ -64,6 +65,11 @@ export interface StudioV2StartupContext {
   aiProviders: Pick<AiProviderService, "getSnapshot">;
   /** The owner's selected app-AI route per app (resolve, then generate on exactly that route); null when app AI is off. */
   appAiRoutes?: AppAiRouteRuntime | null;
+  /** Brain's Google sources: revoke through the integration transport, and hand the bots' purge poller Brain's copy purge. */
+  brainGoogle?: {
+    revokeSource?: BrainGoogleSourcesPort["revoke"];
+    onPurgeHandler?: (handler: (ownerId: string, connectionId: string, signal: AbortSignal) => Promise<readonly string[]>) => void;
+  };
 }
 
 /**

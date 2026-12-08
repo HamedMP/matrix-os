@@ -173,6 +173,7 @@ import { startScopeRuntimeHost } from "./startup/scope-runtime-host.js";
 import { startBots, type BotServices } from "./startup/bots.js";
 import { createCompanyBotSetup } from "./startup/slack-company.js";
 import { startOwnerSlack } from "./startup/slack-owner.js";
+import { createBrainGoogleRevoker } from "./brain/sources/google.js";
 import { startChatUsageAnalytics } from "./startup/chat-usage.js";
 import type { ChatUsageRuntime } from "./chat-usage-routes.js";
 import { withBotProviderInstance } from "./bots/provider-instance.js";
@@ -1259,6 +1260,12 @@ export async function createGateway(config: GatewayConfig) {
       : integrationRoutes ? createLocalIntegrationTransport(integrationRoutes) : null,
   }));
   app.route("/api/admin", createAdminControlRoutes({ service: adminControlService }));
+  // Brain (a Studio v2 module) revokes Google access through the integration transport, and registers
+  // its source-copy purge with the bots' Google purge poller once it has started.
+  const brainIntegrationTransport = internalIntegrationBaseUrl && internalPlatformToken
+    ? createPlatformIntegrationTransport({ baseUrl: internalIntegrationBaseUrl, machineToken: internalPlatformToken })
+    : integrationRoutes ? createLocalIntegrationTransport(integrationRoutes) : null;
+  let brainPurge: ((ownerId: string, connectionId: string, signal: AbortSignal) => Promise<readonly string[]>) | null = null;
   app.route("/api/support-growth", createDraftActionRoutes({ service: draftActionService }));
 
 
@@ -1530,6 +1537,8 @@ export async function createGateway(config: GatewayConfig) {
       ...(chatUsageRuntime ? { chatAnalytics: chatUsageRuntime.classifier } : {}),
       routineCliTransport,
       googlePilot, googleCopies: ownerDatabaseServices?.googleCopies, qualifiedFundedConfig: fundedAiRuntimeConfig,
+      purgeBrainCopies: (ownerId, connectionId, signal) =>
+        brainPurge ? brainPurge(ownerId, connectionId, signal) : Promise.resolve([]),
       executionAdmissionFence, pendingExecutionCount: () => canonicalChatOrchestrator?.pendingCount ?? 0,
       toolOutputKey, homePath, repository: chatRepository, agents: chatAgents, executionRoots: canonicalChatExecutionRoots,
       ...(sharedBrowserRuntime ? { sharedBrowser: sharedBrowserRuntime.broker } : {}),
@@ -1783,7 +1792,8 @@ export async function createGateway(config: GatewayConfig) {
     } : null,
   });
   // Studio v2 workstreams mount here, one line each in server/studio-v2-startup.ts (spec 2780).
-  const studioV2 = await startStudioV2({ app, upgradeWebSocket, env: process.env, homePath, kysely: kyselyInstance, chatKysely: chatRepository?.kysely ?? null, ownerKysely: ownerDatabaseServices?.kyselyInstance ?? null, ownerId: terminalRuntimeOwnerId, ownerIds: terminalRuntimeOwnerIds, handle: internalHandle, requirePrincipal: requireRequestPrincipal, optionalPrincipal: getOptionalRequestPrincipal, broadcastToOwner, watcher, osViewState: osViewStateRepository, botServices, pushAdapter, fundedCredentialProvider, terminalAgents, officeDocuments, homeMirrorReadiness, usageHistory, aiProviders: aiProviderService, captureProductEvent: captureGatewayProductEvent, appAiRoutes: appAiRuntime.routeRuntime },
+  const studioV2 = await startStudioV2({ app, upgradeWebSocket, env: process.env, homePath, kysely: kyselyInstance, chatKysely: chatRepository?.kysely ?? null, ownerKysely: ownerDatabaseServices?.kyselyInstance ?? null, ownerId: terminalRuntimeOwnerId, ownerIds: terminalRuntimeOwnerIds, handle: internalHandle, requirePrincipal: requireRequestPrincipal, optionalPrincipal: getOptionalRequestPrincipal, broadcastToOwner, watcher, osViewState: osViewStateRepository, botServices, pushAdapter, fundedCredentialProvider, terminalAgents, officeDocuments, homeMirrorReadiness, usageHistory, aiProviders: aiProviderService, captureProductEvent: captureGatewayProductEvent, appAiRoutes: appAiRuntime.routeRuntime,
+    brainGoogle: { ...(brainIntegrationTransport ? { revokeSource: createBrainGoogleRevoker(brainIntegrationTransport) } : {}), onPurgeHandler: (handler) => { brainPurge = handler; } } },
     (message, moduleId, error) => logBestEffortFailure(`${message}: ${moduleId}`, error));
   app.route("/api/hermes", createHermesRoutes({ client: hermesClient }));
 

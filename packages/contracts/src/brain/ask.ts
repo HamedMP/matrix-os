@@ -24,7 +24,7 @@ export const BrainAskSourceSchema = z.object({
   /** The number the answer cites as [n]. */
   n: z.number().int().positive(),
   itemId: z.string(),
-  type: z.enum(["note", "app"]),
+  type: z.enum(["note", "app", "email", "calendar"]),
   title: z.string(),
   path: BrainNotePathSchema.nullable(),
   /** For app rows: the app that holds it (opens on click) and its name. */

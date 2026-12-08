@@ -1,0 +1,105 @@
+import { createHash } from "node:crypto";
+import { sql, type Kysely } from "kysely";
+import { z } from "zod/v4";
+import { copySchema, originKey, originSchema } from "../../google-data/provenance/contracts.js";
+import { createGoogleProvenanceStore } from "../../google-data/provenance/index.js";
+import type { BrainDatabase } from "../database.js";
+import { BrainError } from "../errors.js";
+import { BRAIN_GOOGLE_PURPOSE, type BrainGoogleConnection } from "./google.js";
+
+const Binding = z.strictObject({ origin: originSchema, retention: copySchema.shape.retention });
+export type BrainGoogleBinding = z.infer<typeof Binding>;
+export type BrainCopyKind = "item" | "entity" | "note" | "app";
+
+export const brainCopyRef = (kind: BrainCopyKind, id: string) => `brain-${kind}-${id}`;
+export const brainCopyHash = (value: string) => createHash("sha256").update(value).digest("hex");
+
+export function googleBinding(connection: BrainGoogleConnection): BrainGoogleBinding | null {
+  const binding = Binding.safeParse({ origin: connection.origin, retention: connection.retention });
+  if (!binding.success || binding.data.origin.connectionId !== connection.connectionId
+    || binding.data.origin.purpose !== BRAIN_GOOGLE_PURPOSE) return null;
+  return binding.data;
+}
+
+/** All domain writes use the registry inside their transaction, before their copy is visible. */
+export async function registerBrainCopy(
+  tx: Kysely<BrainDatabase>, ownerId: string, kind: BrainCopyKind, id: string, contentHash: string,
+  inSources: readonly BrainGoogleBinding[],
+): Promise<void> {
+  const entityRef = brainCopyRef(kind, id);
+  const store = createGoogleProvenanceStore(tx);
+  const current = await store.inspect(ownerId, "derived", entityRef);
+  if (!inSources.length) throw new BrainError("unavailable");
+  const retention = inSources.reduce((earliest, binding) =>
+    binding.retention.deadline < earliest.deadline ? binding.retention : earliest, inSources[0]!.retention);
+  const origins = [...new Map(inSources.map(({ origin }) => [originKey(origin), origin])).values()];
+  await store.record({
+    ownerId, kind: "derived", entityRef, contentHash, origins, retention,
+    ...(current ? { baseRevision: current.revision } : {}),
+  });
+}
+
+export async function requireBrainSource(tx: Kysely<BrainDatabase>, ownerId: string, sourceId: string): Promise<void> {
+  const source = await tx.selectFrom("brain_sources").select("status")
+    .where("id", "=", sourceId).where("scope_kind", "=", "personal").where("scope_id", "=", ownerId)
+    .forShare().executeTakeFirst();
+  if (!source || source.status.startsWith("forget")) throw new BrainError("unavailable");
+}
+
+const ParentBinding = z.object({
+  entity_ref: z.string().max(160), origins: z.array(originSchema).min(1).max(32),
+  retention_deadline: z.date(), retention_decision_id: z.string().max(160),
+});
+
+/** Tracks the exact copies that supplied the data even if the source's grant has since changed. */
+export async function brainParentBindings(
+  db: Kysely<BrainDatabase>, ownerId: string, kind: BrainCopyKind, ids: readonly string[],
+): Promise<Map<string, BrainGoogleBinding[]>> {
+  if (!ids.length || ids.length > 1_600) throw new BrainError("unavailable");
+  const refs = [...new Set(ids.map((id) => brainCopyRef(kind, id)))];
+  const result = await sql`SELECT entity_ref, origins, retention_deadline, retention_decision_id FROM google_copy_registry
+    WHERE owner_id = ${ownerId} AND kind = 'derived' AND entity_ref = ANY(${refs}::text[])
+      AND state = 'active' AND retention_deadline > now()`.execute(db);
+  if (result.rows.length !== refs.length) throw new BrainError("unavailable");
+  return new Map(ParentBinding.array().parse(result.rows).map((row) => [
+    row.entity_ref.slice(`brain-${kind}-`.length),
+    row.origins.map((origin) => ({
+      origin, retention: { choice: "until", deadline: row.retention_deadline.toISOString(), decisionId: row.retention_decision_id },
+    })),
+  ]));
+}
+
+const COPY_BATCH = 500;
+
+/** The domain purge runs first. Retire only Brain copies from the existing Google-data queue. */
+export async function finishBrainCopyPurge(db: Kysely<BrainDatabase>, ownerId: string, connectionId: string, signal: AbortSignal) {
+  const copies = await sql`SELECT 1 FROM google_copy_registry
+    WHERE owner_id = ${ownerId} AND kind = 'derived' AND entity_ref LIKE 'brain-%'
+      AND origins @> ${JSON.stringify([{ connectionId }])}::jsonb LIMIT 1`.execute(db);
+  if (!copies.rows.length) return null;
+  const store = createGoogleProvenanceStore(db);
+  const request = await store.requestPurge(ownerId, connectionId, `brain-account-${connectionId}`);
+  for (;;) {
+    signal.throwIfAborted();
+    const rows = await sql<{ id: string }>`SELECT id FROM google_copy_registry
+      WHERE owner_id = ${ownerId} AND kind = 'derived' AND entity_ref LIKE 'brain-%'
+        AND origins @> ${JSON.stringify([{ connectionId }])}::jsonb AND state = 'purging'
+      LIMIT ${COPY_BATCH}`.execute(db);
+    if (!rows.rows.length) return request.id;
+    const ids = rows.rows.map(({ id }) => id);
+    for (let i = 0; i < ids.length; i++) {
+      signal.throwIfAborted();
+      const claim = await store.claimPurge("brain-source-forget", { ownerId, copyIds: ids });
+      if (!claim) throw new BrainError("unavailable");
+      const outcome = await store.executeClaim(claim, { derived: async ({ entityRef, ownerId: owner }) => {
+        if (owner !== ownerId) return { status: "unavailable" };
+        const target = /^brain-(item|entity|note|app)-([0-9a-f-]{36})$/.exec(entityRef);
+        if (!target || !z.uuid().safeParse(target[2]).success) return { status: "unavailable" };
+        const table = target[1] === "item" ? "brain_items" : target[1] === "entity" ? "brain_entities" : "brain_source_artifacts";
+        const exists = await db.selectFrom(table).select("id").where("id", "=", target[2]!).executeTakeFirst();
+        return { status: exists ? "modified" : "missing" };
+      } });
+      if (outcome !== "deleted") throw new BrainError("unavailable");
+    }
+  }
+}

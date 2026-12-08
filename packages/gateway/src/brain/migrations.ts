@@ -1,4 +1,5 @@
 import { sql, type Kysely, type Transaction } from "kysely";
+import { migrateGoogleProvenance } from "../google-data/provenance/index.js";
 import type { BrainDatabase } from "./database.js";
 
 /** Fixed advisory key for Brain schema changes; distinct from every other owner-database bootstrap. */
@@ -269,14 +270,29 @@ export const BRAIN_MIGRATIONS: readonly BrainMigration[] = [
       )`.execute(trx);
     },
   },
+  {
+    id: "0013_personal_source_google_provenance",
+    async up(trx) {
+      await migrateGoogleProvenance<BrainDatabase>(trx);
+      await sql`ALTER TABLE brain_sources ADD COLUMN forget_revoke boolean NOT NULL DEFAULT true`.execute(trx);
+      await sql`ALTER TABLE brain_entities ADD COLUMN google_source_id uuid REFERENCES brain_sources(id)`.execute(trx);
+      await sql`CREATE INDEX brain_entities_google_source ON brain_entities (google_source_id) WHERE google_source_id IS NOT NULL`.execute(trx);
+      await sql`ALTER TABLE brain_source_artifacts ADD COLUMN write_until timestamptz, ADD COLUMN name_key text`.execute(trx);
+    },
+  },
 ];
 
-/**
- * Runs pending steps under one transaction-scoped advisory lock, so concurrent boots serialize and
- * each step runs once. The caller owns the pool and its shutdown.
- */
+// Single-connection owner databases cannot start overlapping transactions on the same handle.
+const bootstrapping = new WeakMap<Kysely<BrainDatabase>, Promise<{ applied: string[] }>>();
+
+/** The advisory lock also serializes boots on separate connections and across gateway processes. */
 export async function bootstrapBrainDatabase(db: Kysely<BrainDatabase>): Promise<{ applied: string[] }> {
-  return db.transaction().execute(async (trx) => {
+  const running = bootstrapping.get(db);
+  if (running) {
+    await running;
+    return { applied: [] };
+  }
+  const boot = db.transaction().execute(async (trx) => {
     await sql`SELECT pg_advisory_xact_lock(${BRAIN_MIGRATION_LOCK})`.execute(trx);
     await sql`CREATE TABLE IF NOT EXISTS brain_schema_migrations (
       id text PRIMARY KEY,
@@ -292,4 +308,10 @@ export async function bootstrapBrainDatabase(db: Kysely<BrainDatabase>): Promise
     }
     return { applied };
   });
+  bootstrapping.set(db, boot);
+  try {
+    return await boot;
+  } finally {
+    bootstrapping.delete(db);
+  }
 }

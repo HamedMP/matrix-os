@@ -15,6 +15,8 @@ describe("forget a Brain source", () => {
       resolve: async () => ({
         connectionId: "44db5700-d7b0-49d5-9541-dd4bfaa96e50", ownAddresses: [],
         accessGranted: true, read: async () => ({ messages: [] }),
+        origin: { connectionId: "44db5700-d7b0-49d5-9541-dd4bfaa96e50", profileId: "test-profile", profileRevision: 1, purpose: "brain_personal_index" },
+        retention: { choice: "until", deadline: new Date(Date.now() + 60_000).toISOString(), decisionId: "test-consent" },
       }),
       grant: async () => true,
       revoke,

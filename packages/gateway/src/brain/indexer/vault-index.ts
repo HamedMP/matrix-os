@@ -1,5 +1,6 @@
 import { sql, type Kysely } from "kysely";
 import { BRAIN_NOTE_MAX_BYTES } from "@matrix-os/contracts/brain";
+import { brainCopyHash, brainParentBindings, registerBrainCopy, requireBrainSource, type BrainGoogleBinding } from "../sources/provenance.js";
 import type { BrainDatabase } from "../database.js";
 import { BRAIN_INDEX_BODY_MAX_BYTES, noteNameFromPath, parseNote, truncateUtf8 } from "./markdown.js";
 
@@ -120,6 +121,11 @@ export class VaultIndex {
   private async write(path: string, content: string, contentHash: string, occurredAt: Date, admit: boolean, fence?: IndexWriteFence): Promise<IndexNoteResult> {
     const sourceId = await this.sourceId();
     const parsed = parseNote(path, content);
+    const derivedSources = new Set<string>();
+    for (const match of content.matchAll(/<!-- matrix:derived source=([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}) -->/g)) {
+      derivedSources.add(match[1]!);
+      if (derivedSources.size > 2) return "fenced";
+    }
     const body = truncateUtf8(content, BRAIN_INDEX_BODY_MAX_BYTES);
     // Passages cover the whole note whatever the search vector below ends up holding.
     const passages = body.length < content.length ? splitPassages(content).map((passage) => passage.text) : [];
@@ -129,7 +135,7 @@ export class VaultIndex {
     for (;;) {
       const searchText = body.length < content.length && budget > BRAIN_INDEX_BODY_MAX_BYTES ? truncateUtf8(content, budget) : null;
       try {
-        const attempt = () => this.writeNote(sourceId, path, parsed, body, searchText, passages, contentHash, occurredAt, admit, fence);
+        const attempt = () => this.writeNote(sourceId, path, parsed, body, searchText, passages, contentHash, occurredAt, admit, [...derivedSources].sort(), fence);
         return await (admit ? this.admitInTurn(sourceId, path, attempt) : attempt());
       } catch (error: unknown) {
         // A failed write may have left the remembered count ahead of the table: read it again.
@@ -157,9 +163,23 @@ export class VaultIndex {
 
   private writeNote(
     sourceId: string, path: string, parsed: ReturnType<typeof parseNote>, body: string, searchText: string | null,
-    passages: readonly string[], contentHash: string, occurredAt: Date, admit: boolean, fence?: IndexWriteFence,
+    passages: readonly string[], contentHash: string, occurredAt: Date, admit: boolean, derivedSources: string[], fence?: IndexWriteFence,
   ): Promise<IndexNoteResult> {
     return this.db.transaction().execute(async (trx) => {
+      const bindings: BrainGoogleBinding[] = [];
+      for (const id of derivedSources) {
+        await requireBrainSource(trx, this.ownerId, id);
+        const artifact = await trx.selectFrom("brain_source_artifacts").select("id").where("source_id", "=", id)
+          .where("kind", "=", "note").where("ref", "=", path).executeTakeFirst();
+        if (!artifact) return "fenced";
+        const parent = (await brainParentBindings(trx, this.ownerId, "note", [artifact.id])).get(artifact.id)!;
+        bindings.push(...parent);
+      }
+      const tainted = bindings.length > 0;
+      // Retire the old item identity on a taint change. A later source starts a fresh registry copy.
+      const retired = await trx.deleteFrom("brain_items").where("source_id", "=", sourceId).where("external_id", "=", path)
+        .where("google_origin", "!=", tainted).executeTakeFirst();
+      if (retired.numDeletedRows > 0) this.knownCount = null;
       let admitted = false;
       if (admit) {
         const live = await trx.selectFrom("brain_items").select("id")
@@ -183,7 +203,7 @@ export class VaultIndex {
         .values({
           source_id: sourceId, scope_id: this.ownerId, external_id: path, kind: "note", title: parsed.title,
           body, search_text: searchText, path, permalink: null, computer_id: this.computerId,
-          occurred_at: occurredAt, content_hash: contentHash,
+          occurred_at: occurredAt, content_hash: contentHash, google_origin: tainted,
         })
         .onConflict((oc) => oc.columns(["source_id", "external_id"]).doUpdateSet({
           title: (eb) => eb.ref("excluded.title"), body: (eb) => eb.ref("excluded.body"),
@@ -194,6 +214,7 @@ export class VaultIndex {
         .returning("id")
         .executeTakeFirst();
       if (!row) return "unchanged";
+      if (tainted) await registerBrainCopy(trx, this.ownerId, "item", row.id, brainCopyHash(contentHash), bindings);
       await trx.deleteFrom("brain_links").where("from_item_id", "=", row.id).where("kind", "=", "wikilink").execute();
       for (let i = 0; i < parsed.links.length; i += LINK_INSERT_CHUNK) {
         await trx.insertInto("brain_links")
