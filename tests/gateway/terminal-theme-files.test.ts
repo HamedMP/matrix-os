@@ -77,6 +77,17 @@ describe("terminal theme files", () => {
     expect((await readdir(dir)).filter((name) => name.startsWith("."))).toEqual([]);
   });
 
+  // Fault detected (review of #4092): one theme file with a syntax error made list(), and so every create and import, fail.
+  it("a malformed theme file is skipped; listing, create and import still work", async () => {
+    const { homePath, files } = await store();
+    await files.create(input("Real"));
+    const dir = join(homePath, "system", "terminal-themes");
+    await writeFile(join(dir, "half-edited.json"), `{ "id": "half-edited", "name": `);
+    expect((await files.list()).map((theme) => theme.id)).toEqual(["real"]);
+    expect((await files.create(input("Second"))).id).toBe("second");
+    expect((await files.importBatch([input("Third", "imported")])).imported.map((theme) => theme.id)).toEqual(["third"]);
+  });
+
   it("update and remove refuse built-ins and missing themes", async () => {
     const { files } = await store();
     const created = await files.create(input("Mine"));
