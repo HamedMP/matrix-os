@@ -7,6 +7,9 @@ import { fileBrowserPath, fileBrowserUrl, normalizeBrowserUrl, type BrowserTab, 
 import type { FilesProvider } from "../files/files-provider";
 import { FileDirectoryView } from "./FileDirectoryView";
 import { NetworkPanel, type BrowserNetworkEntry } from "./NetworkPanel";
+import { AgentTabBanner } from "./AgentTabBanner";
+import type { BrowserAgentTabsClient } from "./agent-tabs-client";
+import { useAgentTabs } from "./use-agent-tabs";
 import { browserTabTitle, EMPTY_BROWSER_TABS, newBrowserTabId, parseBrowserTabs, reduceBrowserTabs } from "./tab-store";
 import { Input } from "../Input";
 
@@ -33,6 +36,8 @@ export interface BrowserAppProps {
   renderStreamed: (computer: BrowserComputer, active: boolean) => ReactNode;
   /** Electron: a routed or This Mac page (a native view in that computer's partition). */
   renderPage?: (tab: BrowserTab, computer: BrowserComputer | undefined, active: boolean) => ReactNode;
+  /** C4: a computer's agent-tabs client (stable per computer), so its streamed view shows the Agent banner; null when none. */
+  agentTabsFor?: (computer: BrowserComputer) => BrowserAgentTabsClient | null;
   persistence?: BrowserAppPersistence;
   /** An address another surface asked to open (chat or help links); each new id opens one tab. */
   navigationRequest?: { id: number; url: string } | null;
@@ -159,6 +164,22 @@ const iconButton = "rounded p-1 hover:bg-[var(--bg-hover,rgba(0,0,0,.06))] disab
  * Desktop: a tab strip mixing computers with via chips, a URL bar and the
  * new-tab page. On the web every tab is streamed (PE-1).
  */
+/** C4: the computer's agent tabs above its streamed view (the broker's phase is shared by its tabs). */
+function StreamedAgentBanner({ computer, client }: { computer: BrowserComputer; client: BrowserAgentTabsClient | null }) {
+  const agentTabs = useAgentTabs(client);
+  const first = agentTabs.tabs[0];
+  if (!first) return null;
+  return (
+    <AgentTabBanner
+      phase={first.phase}
+      computerName={computer.name}
+      busy={agentTabs.busy}
+      onTakeControl={() => agentTabs.takeControl(first.tabId)}
+      onHandBack={() => agentTabs.handBack(first.tabId)}
+    />
+  );
+}
+
 function modeFor(computer: BrowserComputer, platform: BrowserAppProps["platform"]): BrowserTabMode {
   if (platform === "web") return "streamed";
   return computer.kind === "this_mac" ? "this_mac" : "routed";
@@ -192,7 +213,7 @@ function AddressBar({ tab, onNavigate }: { tab: BrowserTab; onNavigate: (url: st
 
 export type { BrowserDownload, BrowserLibrary, BrowserLibraryItem } from "./BrowserLibrary";
 
-export function BrowserApp({ computers, platform, renderStreamed, renderPage, persistence, filesFor, routedTools, onTabClosed, navigationRequest, onNavigationHandled, initialUrl, library, active = true }: BrowserAppProps) {
+export function BrowserApp({ computers, platform, renderStreamed, renderPage, agentTabsFor, persistence, filesFor, routedTools, onTabClosed, navigationRequest, onNavigationHandled, initialUrl, library, active = true }: BrowserAppProps) {
   const [libraryTab, setLibraryTab] = useState<BrowserLibraryTab | null>(null);
   const [state, dispatch] = useReducer(reduceBrowserTabs, undefined, () => persistence ? parseBrowserTabs(persistence.load()) : EMPTY_BROWSER_TABS);
   const opened = useRef(false);
@@ -345,6 +366,9 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, pe
             dispatch({ kind: "navigate", tabId: tab.tabId, url: item.url });
           }}
         />
+      ) : null}
+      {tab?.mode === "streamed" && computer?.streamed && agentTabsFor ? (
+        <StreamedAgentBanner key={computer.id} computer={computer} client={agentTabsFor(computer)} />
       ) : null}
       <div className="relative min-h-0 flex-1">
         {tab === null ? (
