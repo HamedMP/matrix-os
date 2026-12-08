@@ -71,6 +71,8 @@ export interface OrganizationInviteRedemptionsTable {
    */
   first_claimed_at: NullableTimestamp;
   member_at_first_claim: ColumnType<boolean | null, boolean | null | undefined, boolean | null>;
+  /** Clerk's id of the one membership this join stands on (set when it becomes `joined`). */
+  membership_id: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 export type ClerkCleanupKind = "revoke_invitation" | "remove_membership";
@@ -83,10 +85,13 @@ export interface OrganizationClerkCleanupsTable {
   /** The Clerk invitation id, or the actor whose membership is removed. */
   target_id: string;
   /**
-   * `remove_membership` only. Null: remove it. Set: look the membership up first and remove it only
-   * if Clerk created it at or after this time (a join's first claim); an older one is left alone.
+   * `remove_membership` only. The removal is fenced to one Clerk membership: `membership_id` when
+   * the join learned it, otherwise the membership Clerk created at or after `created_since` (a
+   * join's first claim), whose id is then stored here. Any other membership is left alone.
    */
+  membership_id: ColumnType<string | null, string | null | undefined, string | null>;
   created_since: NullableTimestamp;
+  /** `failed`: Clerk never confirmed it (gave up, or refused for good). The row stays as that record. */
   state: Generated<"pending" | "failed">;
   attempts: Generated<number>;
   created_at: Timestamp;
@@ -142,9 +147,9 @@ export interface TeamOrgDatabase extends OrganizationPlatformDatabase {
 }
 
 export const TEAM_ORG_SCHEMA_REVISION = {
-  // 4 is taken by the access-request layer above this one.
-  generation: 5,
-  fingerprint: "ws11-team-org-a3-first-claim-conditional-removal-v5",
+  // 4 and 6 were taken by the access-request layer above this one.
+  generation: 7,
+  fingerprint: "ws11-team-org-a3-membership-identity-v7",
 } as const;
 
 export async function bootstrapTeamOrgDatabase(db: Kysely<TeamOrgDatabase>): Promise<void> {
@@ -244,6 +249,10 @@ async function createTeamOrgTables(db: Transaction<TeamOrgDatabase>): Promise<vo
   await sql`ALTER TABLE organization_invite_redemptions ADD COLUMN IF NOT EXISTS first_claimed_at TIMESTAMPTZ`.execute(db);
   await sql`ALTER TABLE organization_invite_redemptions ADD COLUMN IF NOT EXISTS member_at_first_claim BOOLEAN`.execute(db);
   await sql`ALTER TABLE organization_clerk_cleanups ADD COLUMN IF NOT EXISTS created_since TIMESTAMPTZ`.execute(db);
+  await sql`ALTER TABLE organization_invite_redemptions ADD COLUMN IF NOT EXISTS membership_id TEXT
+    CHECK (membership_id IS NULL OR char_length(membership_id) BETWEEN 1 AND 128)`.execute(db);
+  await sql`ALTER TABLE organization_clerk_cleanups ADD COLUMN IF NOT EXISTS membership_id TEXT
+    CHECK (membership_id IS NULL OR char_length(membership_id) BETWEEN 1 AND 128)`.execute(db);
   await sql`
     CREATE UNIQUE INDEX IF NOT EXISTS uq_organization_clerk_cleanups_pending
       ON organization_clerk_cleanups(organization_id, kind, target_id) WHERE state = 'pending'

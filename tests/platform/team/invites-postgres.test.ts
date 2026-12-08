@@ -1,8 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type { Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { applyClerkOrganizationEvent } from "../../../packages/platform/src/organizations/commands.js";
 import { bootstrapPlatformOrganizationDatabase } from "../../../packages/platform/src/organizations/database.js";
+import { PlatformOrganizationRepository } from "../../../packages/platform/src/organizations/repository.js";
 import { ClerkCleanups } from "../../../packages/platform/src/team/clerk-cleanups.js";
+import { createTeamMembershipHook } from "../../../packages/platform/src/team/membership-hook.js";
 import { bootstrapTeamOrgDatabase, type TeamOrgDatabase } from "../../../packages/platform/src/team/database.js";
 import { TeamGroups } from "../../../packages/platform/src/team/groups.js";
 import { TeamOrgError } from "../../../packages/platform/src/team/http.js";
@@ -55,16 +58,17 @@ describe.skipIf(!process.env.MATRIX_TEST_POSTGRES_URL)("team groups and invites 
   }
 
   /** A join service over a fake Clerk that records who it added and who it removed. */
-  function joining(createMembership?: (actorId: string) => Promise<void>) {
+  function joining(createMembership?: (actorId: string) => Promise<void>, emails: string[] = []) {
     const added: string[] = [];
     const removed: string[] = [];
     const upstream: JoinUpstream = {
-      createMembership: async (_org, actorId) => { await createMembership?.(actorId); added.push(actorId); return { created: true }; },
+      createMembership: async (_org, actorId) => { await createMembership?.(actorId); const created = !added.includes(actorId); if (created) added.push(actorId); return { created, membershipId: `orgmem_${actorId}` }; },
       removeMembership: async (_org, actorId) => { removed.push(actorId); },
-      getMembership: async (_org, actorId) => (added.includes(actorId) && !removed.includes(actorId) ? { createdAt: new Date() } : null),
-      listVerifiedEmails: async () => [],
+      getMembership: async (_org, actorId) => (added.includes(actorId) && !removed.includes(actorId) ? { membershipId: `orgmem_${actorId}`, createdAt: new Date() } : null),
+      listVerifiedEmails: async () => emails,
     };
-    return { join: new TeamJoin({ db, upstream, cleanups: new ClerkCleanups({ db, upstream }) }), added, removed };
+    const cleanups = new ClerkCleanups({ db, upstream });
+    return { join: new TeamJoin({ db, upstream, cleanups }), added, removed, upstream, cleanups };
   }
 
   const racer = (index: number) => `user_racer${String(index).padStart(19, "0")}`;
@@ -213,7 +217,7 @@ describe.skipIf(!process.env.MATRIX_TEST_POSTGRES_URL)("team groups and invites 
       const upstream: JoinUpstream = {
         // Clerk makes the membership, but the answer never arrives.
         createMembership: async () => { throw new Error("The operation timed out"); },
-        getMembership: async () => ({ createdAt: madeAt }),
+        getMembership: async () => ({ membershipId: "orgmem_lost", createdAt: madeAt }),
         removeMembership: async (_org, actorId) => { removed.push(actorId); },
         listVerifiedEmails: async () => [],
       };
@@ -227,6 +231,56 @@ describe.skipIf(!process.env.MATRIX_TEST_POSTGRES_URL)("team groups and invites 
       expect(removed).toEqual([racer(1)]);
       expect(await outcome(target.inviteId, racer(1))).toEqual({ redemption: "failed", inTeam: false });
       expect(await db.selectFrom("organization_clerk_cleanups").select("kind").execute()).toEqual([]);
+    });
+
+    it("r2 P1-2: a returning member whose new membership is not projected yet still holds their place", async () => {
+      await fillMembers(1_999);
+      const longAgo = new Date(Date.now() - 86_400_000);
+      await db.insertInto("organization_memberships").values({
+        organization_id: org, actor_id: racer(1), membership_id: `removed:${racer(1)}`, role: "org:member", state: "removed",
+        membership_epoch: 1, source_updated_at: longAgo, updated_at: longAgo,
+      }).execute();
+      const [first, second] = [await link(), await link()];
+      const { join } = joining();
+      expect((await join.accept(first.code, racer(1))).status).toBe("joined");
+      expect((await join.accept(second.code, racer(2))).status).toBe("invalid");
+    });
+
+    it("r2 P1-9: a join that finishes while its team is being deleted adds nobody to the deleted team", async () => {
+      const { group } = await new TeamGroups(db).create({ organizationId: org, name: "Finance", actorId: admin });
+      const target = await link({ groupIds: [group.groupId] });
+      const { join } = joining();
+      let accepting!: Promise<unknown>;
+      await db.transaction().execute(async (trx) => {
+        await trx.updateTable("organization_groups").set({ deleted_at: new Date() }).where("group_id", "=", group.groupId).execute();
+        await trx.deleteFrom("organization_group_members").where("group_id", "=", group.groupId).execute();
+        // The join reaches its team step while this delete is still open.
+        accepting = join.accept(target.code, racer(1));
+        await new Promise((resolve) => { setTimeout(resolve, 400); });
+      });
+      await accepting;
+      expect(await outcome(target.inviteId, racer(1))).toEqual({ redemption: "joined", inTeam: false });
+    });
+
+    it("r2 P1-1: Clerk's membership webhook racing the person's own accept settles the email invite exactly once", async () => {
+      const { group } = await new TeamGroups(db).create({ organizationId: org, name: "Finance", actorId: admin });
+      const sent: string[] = [];
+      const [invite] = await new TeamInvites({ db, groups: new TeamGroups(db), appOrigin: "https://app.matrix-os.com", upstream: {
+        createInvitation: async ({ redirectUrl }) => { sent.push(redirectUrl); return { invitationId: "orginv_race" }; }, revokeInvitation: async () => undefined,
+      } }).createEmailInvites({ organizationId: org, organizationSlug: "race", actorId: admin, emailAddresses: ["ava@race.test"], role: "org:member", groupIds: [group.groupId] });
+      const { join, upstream, cleanups } = joining(undefined, ["ava@race.test"]);
+      const hook = createTeamMembershipHook({ db, upstream, cleanups });
+      const webhook = (eventId: string) => applyClerkOrganizationEvent(new PlatformOrganizationRepository(db), {
+        eventId, type: "organizationMembership.created", occurredAt: new Date(),
+        organization: { organizationId: org, name: "Race", slug: "race", aiSubmission: "members", sourceUpdatedAt: new Date(1_000) },
+        membership: { membershipId: `orgmem_${racer(1)}`, actorId: racer(1), role: "org:member", sourceUpdatedAt: new Date() },
+      }, { hook });
+      const code = sent[0]!.split("/").pop()!;
+      const [first, , , second] = await Promise.all([join.accept(code, racer(1)), webhook("evt_a"), webhook("evt_b"), join.accept(code, racer(1))]);
+      expect([first.status, second.status].filter((status) => status !== "joined" && status !== "pending")).toEqual([]);
+      expect((await join.accept(code, racer(1))).status).toBe("joined");
+      expect(await outcome(invite!.inviteId, racer(1))).toEqual({ redemption: "joined", inTeam: true });
+      expect(await db.selectFrom("organization_invites").select(["state", "use_count"]).where("invite_id", "=", invite!.inviteId).executeTakeFirstOrThrow()).toEqual({ state: "exhausted", use_count: 1 });
     });
   });
 

@@ -368,16 +368,15 @@ export async function lockOrganizationSeats(trx: Kysely<TeamOrgDatabase>, organi
   await sql`SELECT pg_advisory_xact_lock(hashtext(${`team-invites:${organizationId}`}))`.execute(trx);
 }
 
-/** A join counts until the projection shows the member; after this long it no longer holds a place. */
-const JOINED_UNPROJECTED_HOLD_MS = 10 * 60_000;
-
 /**
  * Places taken in an organization: active members, pending email invites, and joins on the way
- * (waiting for an admin or for Clerk, or just joined and not yet in the membership projection).
- * Call under `lockOrganizationSeats`.
+ * (waiting for an admin or for Clerk, or joined and not yet in the membership projection).
+ * A joined person keeps their place until the projection shows them (then they count as a member)
+ * or shows that the membership ended: their row changed after the join, or Clerk's full member
+ * list was verified well after the join without them. An older `removed` row of a returning
+ * member is neither, so it frees nothing. Call under `lockOrganizationSeats`.
  */
-export async function orgSeatsTaken(trx: Kysely<TeamOrgDatabase>, organizationId: string, now: Date): Promise<number> {
-  const recent = new Date(now.getTime() - JOINED_UNPROJECTED_HOLD_MS);
+export async function orgSeatsTaken(trx: Kysely<TeamOrgDatabase>, organizationId: string): Promise<number> {
   const result = await sql<{ seats: string }>`
     SELECT (
       (SELECT count(*) FROM organization_memberships WHERE organization_id = ${organizationId} AND state = 'active')
@@ -385,20 +384,30 @@ export async function orgSeatsTaken(trx: Kysely<TeamOrgDatabase>, organizationId
       + (SELECT count(*) FROM organization_invite_redemptions r JOIN organization_invites i ON i.invite_id = r.invite_id
           WHERE i.organization_id = ${organizationId} AND (
             r.state IN ('awaiting_approval', 'awaiting_upstream')
-            OR (r.state = 'joined' AND r.updated_at > ${recent} AND NOT EXISTS (
-              SELECT 1 FROM organization_memberships m WHERE m.organization_id = i.organization_id AND m.actor_id = r.actor_id))))
+            OR (r.state = 'joined'
+              AND NOT EXISTS (SELECT 1 FROM organization_memberships m WHERE m.organization_id = i.organization_id
+                AND m.actor_id = r.actor_id AND (m.state = 'active' OR m.updated_at > r.updated_at))
+              AND NOT EXISTS (SELECT 1 FROM organizations o WHERE o.organization_id = i.organization_id
+                AND o.verified_at > r.updated_at + interval '60 seconds'))))
     ) AS seats
   `.execute(trx);
   return Number(result.rows[0]?.seats ?? 0);
 }
 
 async function assertCapacity(trx: Kysely<TeamOrgDatabase>, organizationId: string, newInvites: number, newSeats: number, now: Date) {
-  const pending = await trx.selectFrom("organization_invites").select((eb) => eb.fn.countAll<string>().as("count"))
-    .where("organization_id", "=", organizationId).where("state", "=", "pending").executeTakeFirstOrThrow();
+  // A used-up invite that a returned seat can reopen (someone on it still waits for an admin or for
+  // Clerk) counts as pending, so reopening it never takes the list past its cap.
+  const pending = await trx.selectFrom("organization_invites as i").select((eb) => eb.fn.countAll<string>().as("count"))
+    .where("i.organization_id", "=", organizationId)
+    .where((eb) => eb.or([
+      eb("i.state", "=", "pending"),
+      eb.and([eb("i.state", "=", "exhausted"), eb("i.expires_at", ">", now), eb.exists(eb.selectFrom("organization_invite_redemptions as r").select("r.invite_id")
+        .whereRef("r.invite_id", "=", "i.invite_id").where("r.state", "in", ["awaiting_approval", "awaiting_upstream"]))]),
+    ])).executeTakeFirstOrThrow();
   if (Number(pending.count) + newInvites > TEAM_PENDING_INVITES_PER_ORG) {
     throw new TeamOrgError("limit", "Too many pending invites. Revoke some first.");
   }
-  if (newSeats > 0 && (await orgSeatsTaken(trx, organizationId, now)) + newSeats > TEAM_MAX_MEMBERS) {
+  if (newSeats > 0 && (await orgSeatsTaken(trx, organizationId)) + newSeats > TEAM_MAX_MEMBERS) {
     throw new TeamOrgError("limit", `At the ${TEAM_MAX_MEMBERS.toLocaleString("en-US")}-member limit`);
   }
 }

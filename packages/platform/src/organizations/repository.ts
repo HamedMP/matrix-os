@@ -93,6 +93,11 @@ export class PlatformOrganizationRepository {
     this.now = options.now ?? (() => new Date());
   }
 
+  /** The connection or transaction this repository writes through (for a `MembershipProjectionHook`). */
+  get executor(): Executor {
+    return this.db;
+  }
+
   async transaction<T>(fn: (repository: PlatformOrganizationRepository) => Promise<T>): Promise<T> {
     if (this.db.isTransaction) return fn(this);
     return (this.db as Kysely<OrganizationPlatformDatabase>).transaction().execute(async (trx) => fn(new PlatformOrganizationRepository(trx, { now: this.now })));

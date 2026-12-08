@@ -220,9 +220,9 @@ describe("Team groups and invites (spec 2789 A2)", () => {
         { kind: "revoke_invitation", target_id: "orginv_2", attempts: 1 },
       ]);
       upstream.revokeInvitation.mockResolvedValue(undefined);
-      // Still inside the 15 s claim lease of the last attempts: nothing is sent twice at once.
+      // Still inside the 30 s claim lease of the last attempts: nothing is sent twice at once.
       expect(await composition.cleanups!.run()).toEqual({ done: 0, failed: 0 });
-      clock = new Date(clock.getTime() + 16_000);
+      clock = new Date(clock.getTime() + 31_000);
       expect((await call("DELETE", `/api/organizations/${org}/invites/${invites[0]!.inviteId}`)).status).toBe(200);
       expect(await pending()).toEqual([]);
       expect(upstream.revokeInvitation).toHaveBeenLastCalledWith(org, expect.stringMatching(/^orginv_[12]$/));
@@ -240,6 +240,23 @@ describe("Team groups and invites (spec 2789 A2)", () => {
       upstream.revokeInvitation.mockRejectedValueOnce(Object.assign(new Error("Clerk upstream responded 401"), { status: 401 }));
       expect((await call("DELETE", `/api/organizations/${org}/invites/${invites[1]!.inviteId}`)).status).toBe(200);
       expect(await queued()).toEqual([{ target_id: "orginv_2", state: "pending" }]);
+    });
+
+    it("claims each Clerk cleanup at its own time and never completes one that another worker has claimed since (#4128 r2 P0-3)", async () => {
+      const { call, composition } = await app();
+      const invites = CreateEmailInvitesResultSchema.parse(await (await call("POST", `/api/organizations/${org}/invites`, { emailAddresses: ["ava@northwind.test", "leo@northwind.test"], role: "org:member" })).json()).invites;
+      upstream.revokeInvitation.mockRejectedValue(new Error("Clerk upstream responded 503"));
+      for (const invite of invites) await call("DELETE", `/api/organizations/${org}/invites/${invite.inviteId}`);
+      clock = new Date(clock.getTime() + 31_000);
+      // The first call takes 40 s; meanwhile its lease runs out and another worker claims the same row.
+      upstream.revokeInvitation.mockImplementationOnce(async (_org: string, invitationId: string) => {
+        clock = new Date(clock.getTime() + 40_000);
+        await db.updateTable("organization_clerk_cleanups").set({ attempts: 9 }).where("target_id", "=", invitationId).execute();
+      });
+      await composition.cleanups!.run();
+      const rows = await db.selectFrom("organization_clerk_cleanups").select(["attempts", "updated_at"]).orderBy("attempts").execute();
+      // The second row was claimed when its own call began (40 s in); the first is still the other worker's.
+      expect(rows).toEqual([{ attempts: 2, updated_at: clock }, { attempts: 9, updated_at: expect.any(Date) }]);
     });
 
     it("refuses Undo after the window", async () => {
