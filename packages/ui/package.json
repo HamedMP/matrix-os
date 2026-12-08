@@ -25,6 +25,7 @@
     "./views-plugins": "./src/views-plugins/index.ts",
     "./theme-gallery": "./src/theme-gallery/index.ts",
     "./connect-agent": "./src/connect-agent/index.ts",
+    "./mcp-settings": "./src/mcp-settings/index.ts",
     "./terminal-agents": "./src/terminal-agents/index.ts",
     "./terminal-search": "./src/terminal-search/index.ts",
     "./terminal-search.css": "./src/terminal-search/terminal-search.css",
