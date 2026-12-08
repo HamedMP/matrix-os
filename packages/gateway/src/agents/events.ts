@@ -7,7 +7,7 @@ export const AGENT_EVENT_PAYLOAD_MAX_BYTES = 8 * 1024;
 export interface AppendAgentEvent {
   ownerId: string;
   type: AgentsEventType;
-  subjectKind: "inbox_item" | "approval" | "node" | "space" | "race" | "wait_edge" | "owner";
+  subjectKind: "inbox_item" | "approval" | "node" | "space" | "race" | "wait_edge" | "owner" | "decision";
   subjectId: string;
   revision: number;
   payload: unknown;

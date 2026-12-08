@@ -31,6 +31,9 @@ const LOCAL_ROUTES: Array<{ methods: readonly string[]; path: RegExp }> = [
   { methods: ["GET"], path: /^\/api\/agents\/nodes\/[A-Za-z0-9_.:-]{1,400}\/(?:children|notes)$/ },
   { methods: ["POST"], path: /^\/api\/agents\/nodes\/[A-Za-z0-9_.:-]{1,400}\/(?:send|notes)$/ },
   { methods: ["POST"], path: /^\/api\/agents\/children\/send$/ },
+  // ORC-3 decision gates: an agent asks from its pane and waits; only a person chooses.
+  { methods: ["POST"], path: /^\/api\/agents\/decisions$/ },
+  { methods: ["GET"], path: /^\/api\/agents\/decisions\/[0-9a-f-]{36}(?:\/await)?$/ },
 ];
 
 export function isLocalTerminalAgentRoute(method: string, path: string): boolean {

@@ -155,6 +155,24 @@ export interface AgentWaitEdgesTable {
   created_at: Timestamp;
 }
 
+export interface AgentDecisionsTable {
+  id: string;
+  owner_id: string;
+  client_request_id: string;
+  question: string;
+  options: ColumnType<string[], string, string>;
+  state: string;
+  choice: number | null;
+  choice_request_id: string | null;
+  asker_kind: string;
+  workspace_id: string | null;
+  tab_id: string | null;
+  expires_at: Timestamp;
+  chosen_at: Timestamp | null;
+  revision: number;
+  created_at: Timestamp;
+}
+
 export interface AgentRacesTable {
   id: string;
   owner_id: string;
@@ -229,6 +247,7 @@ export interface AgentsDatabase {
   agent_races: AgentRacesTable;
   agent_race_entries: AgentRaceEntriesTable;
   agent_race_benchmarks: AgentRaceBenchmarksTable;
+  agent_decisions: AgentDecisionsTable;
   agents_schema_migrations: AgentsSchemaMigrationsTable;
 }
 
@@ -411,6 +430,31 @@ async function createWaitEdges(trx: Transaction<AgentsDatabase>): Promise<void> 
   await sql`CREATE INDEX agent_wait_edges_lease ON agent_wait_edges(owner_id, lease_expires_at)`.execute(trx);
 }
 
+/** ORC-3 decision gates (C2). */
+async function createDecisions(trx: Transaction<AgentsDatabase>): Promise<void> {
+  await sql`CREATE TABLE agent_decisions (
+    id uuid PRIMARY KEY,
+    owner_id text NOT NULL CHECK (char_length(owner_id) BETWEEN 1 AND 128),
+    client_request_id text NOT NULL CHECK (char_length(client_request_id) <= 64),
+    question text NOT NULL CHECK (char_length(question) BETWEEN 1 AND 300),
+    options jsonb NOT NULL CHECK (jsonb_typeof(options) = 'array' AND jsonb_array_length(options) BETWEEN 2 AND 4),
+    state text NOT NULL CHECK (state IN ('open','chosen','expired')),
+    choice smallint CHECK (choice BETWEEN 0 AND 3),
+    choice_request_id text CHECK (char_length(choice_request_id) <= 64),
+    asker_kind text NOT NULL CHECK (asker_kind IN ('pane','owner')),
+    workspace_id text CHECK (char_length(workspace_id) <= 128),
+    tab_id text CHECK (char_length(tab_id) <= 128),
+    expires_at timestamptz NOT NULL,
+    chosen_at timestamptz,
+    revision integer NOT NULL CHECK (revision >= 1),
+    created_at timestamptz NOT NULL,
+    UNIQUE (owner_id, client_request_id),
+    CHECK ((state = 'chosen') = (choice IS NOT NULL)),
+    CHECK ((asker_kind = 'pane') = (workspace_id IS NOT NULL AND tab_id IS NOT NULL))
+  )`.execute(trx);
+  await sql`CREATE INDEX agent_decisions_open ON agent_decisions(owner_id, expires_at) WHERE state = 'open'`.execute(trx);
+}
+
 async function createRaces(trx: Transaction<AgentsDatabase>): Promise<void> {
   await sql`CREATE TABLE agent_races (
     id uuid PRIMARY KEY,
@@ -469,6 +513,8 @@ export const AGENTS_MIGRATIONS: readonly AgentsMigration[] = [
   { version: 4, name: "notes_and_node_status", up: createNotes },
   { version: 5, name: "wait_edges", up: createWaitEdges },
   { version: 6, name: "races", up: createRaces },
+  // v7 is reserved for C5 (broadcast, review batches); the runner applies every missing version in order.
+  { version: 8, name: "decisions", up: createDecisions },
 ];
 
 const SCHEMA_LOCK = "matrix-agents-schema";

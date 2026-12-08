@@ -5,3 +5,4 @@ export * from "./spawn.js";
 export * from "./wait-graph.js";
 export * from "./race.js";
 export * from "./project-tests.js";
+export * from "./decisions.js";
