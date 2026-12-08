@@ -155,6 +155,24 @@ export interface AgentWaitEdgesTable {
   created_at: Timestamp;
 }
 
+export interface AgentBroadcastsTable {
+  id: string;
+  owner_id: string;
+  client_request_id: string;
+  text: string;
+  created_at: Timestamp;
+}
+
+export interface AgentBroadcastRecipientsTable {
+  broadcast_id: string;
+  position: number;
+  node_id: string;
+  name: string;
+  state: string;
+  failure: string | null;
+  updated_at: Timestamp;
+}
+
 export interface AgentDecisionsTable {
   id: string;
   owner_id: string;
@@ -248,6 +266,8 @@ export interface AgentsDatabase {
   agent_race_entries: AgentRaceEntriesTable;
   agent_race_benchmarks: AgentRaceBenchmarksTable;
   agent_decisions: AgentDecisionsTable;
+  agent_broadcasts: AgentBroadcastsTable;
+  agent_broadcast_recipients: AgentBroadcastRecipientsTable;
   agents_schema_migrations: AgentsSchemaMigrationsTable;
 }
 
@@ -430,6 +450,29 @@ async function createWaitEdges(trx: Transaction<AgentsDatabase>): Promise<void> 
   await sql`CREATE INDEX agent_wait_edges_lease ON agent_wait_edges(owner_id, lease_expires_at)`.execute(trx);
 }
 
+/** BRD-1 broadcasts (C5). */
+async function createBroadcasts(trx: Transaction<AgentsDatabase>): Promise<void> {
+  await sql`CREATE TABLE agent_broadcasts (
+    id uuid PRIMARY KEY,
+    owner_id text NOT NULL CHECK (char_length(owner_id) BETWEEN 1 AND 128),
+    client_request_id text NOT NULL CHECK (char_length(client_request_id) <= 64),
+    text text NOT NULL CHECK (char_length(text) BETWEEN 1 AND 2000),
+    created_at timestamptz NOT NULL,
+    UNIQUE (owner_id, client_request_id)
+  )`.execute(trx);
+  await sql`CREATE TABLE agent_broadcast_recipients (
+    broadcast_id uuid NOT NULL REFERENCES agent_broadcasts(id) ON DELETE CASCADE,
+    position smallint NOT NULL CHECK (position BETWEEN 0 AND 19),
+    node_id text NOT NULL CHECK (char_length(node_id) <= 400),
+    name text NOT NULL CHECK (char_length(name) <= 64),
+    state text NOT NULL CHECK (state IN ('pending','sending','delivered','failed','uncertain')),
+    failure text CHECK (failure IN ('not_found','not_live','send_failed')),
+    updated_at timestamptz NOT NULL,
+    PRIMARY KEY (broadcast_id, node_id)
+  )`.execute(trx);
+  await sql`CREATE INDEX agent_broadcasts_owner ON agent_broadcasts(owner_id, created_at DESC)`.execute(trx);
+}
+
 /** ORC-3 decision gates (C2). */
 async function createDecisions(trx: Transaction<AgentsDatabase>): Promise<void> {
   await sql`CREATE TABLE agent_decisions (
@@ -513,7 +556,8 @@ export const AGENTS_MIGRATIONS: readonly AgentsMigration[] = [
   { version: 4, name: "notes_and_node_status", up: createNotes },
   { version: 5, name: "wait_edges", up: createWaitEdges },
   { version: 6, name: "races", up: createRaces },
-  // v7 is reserved for C5 (broadcast, review batches); the runner applies every missing version in order.
+  // v7: C5 broadcast (review batches add their tables in a later version); applied in order even after v8.
+  { version: 7, name: "broadcasts", up: createBroadcasts },
   { version: 8, name: "decisions", up: createDecisions },
 ];
 
