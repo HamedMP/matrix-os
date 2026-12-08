@@ -2,6 +2,9 @@ import { createWs5ChatClient, type Ws5ChatClient, type Ws5ChatRequest } from "@m
 import { getGatewayUrl } from "@/lib/gateway";
 
 const WS5_REQUEST_TIMEOUT_MS = 15_000;
+/** A side question waits for its answer; the gateway allows 90 s of generation, so Web waits a little longer. */
+const SIDE_CHAT_ANSWER_TIMEOUT_MS = 100_000;
+const timeoutFor = (path: string) => (/\/side-chat\/turns$/.test(path) ? SIDE_CHAT_ANSWER_TIMEOUT_MS : WS5_REQUEST_TIMEOUT_MS);
 
 export class Ws5WebRequestError extends Error {
   constructor(readonly status: number, readonly code?: string) { super("Chat request failed"); this.name = "Ws5WebRequestError"; }
@@ -25,7 +28,7 @@ export function webWs5Request(fetchFn: typeof fetch = fetch, gatewayUrl = getGat
     const response = await fetchFn(`${gatewayUrl}${path}`, {
       method,
       ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
-      signal: AbortSignal.timeout(WS5_REQUEST_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutFor(path)),
     });
     if (!response.ok) throw new Ws5WebRequestError(response.status, await errorCode(response));
     return response.json();

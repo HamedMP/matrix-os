@@ -92,11 +92,19 @@ export function useChatBranching(options: {
     if (!client || !chatId || rewindBusy) return null;
     setRewindBusy(messageId);
     setFailure(null);
+    // One request id per (chat, message) until it succeeds: if the rewind committed but the response was lost, the
+    // retry gets that committed rewind back instead of a conflict.
+    const key = `rewind\0${chatId}\0${messageId}`;
+    let clientRequestId = attempts.current.get(key);
+    if (!clientRequestId) {
+      clientRequestId = `req_rwd_${globalThis.crypto.randomUUID().replaceAll("-", "")}`;
+      if (attempts.current.size >= 50) attempts.current.delete(attempts.current.keys().next().value!);
+      attempts.current.set(key, clientRequestId);
+    }
     try {
       const baseRevision = await client.revision(chatId);
-      const result = await client.rewind(chatId, {
-        clientRequestId: `req_rwd_${globalThis.crypto.randomUUID().replaceAll("-", "")}`, baseRevision, throughMessageId: messageId,
-      });
+      const result = await client.rewind(chatId, { clientRequestId, baseRevision, throughMessageId: messageId });
+      attempts.current.delete(key);
       if (openChat.current !== chatId) return result.rewind;
       setRewind(result.rewind);
       onTranscriptChanged?.();

@@ -98,6 +98,27 @@ it("rereads the rewind when the transcript changes and ignores a late Undo from 
   expect(first.result.current.rewind?.throughMessageId).toBe(otherIds[1]);
 });
 
+// Fault (Codex P1-12): a rewind that committed but lost its response was retried with a new request id and reported
+// a conflict instead of the committed rewind.
+it("retries a lost rewind with the same request id and gets the committed rewind back", async () => {
+  const real = createWs5ChatClient(h.request);
+  const requestIds: string[] = [];
+  let lose = true;
+  const client = { ...real, rewind: async (...args: Parameters<typeof real.rewind>) => {
+    requestIds.push(args[1].clientRequestId);
+    const committed = await real.rewind(...args);
+    if (lose) { lose = false; throw Object.assign(new Error("timeout"), { name: "TimeoutError" }); }
+    return committed;
+  } };
+  const { result } = renderHook(() => useChatBranching({ client, chatId }));
+  await act(async () => { await result.current.rewindTo(ids[3]!); });
+  expect(result.current.rewind).toBeNull();
+  await act(async () => { await result.current.rewindTo(ids[3]!); });
+  expect(requestIds).toHaveLength(2);
+  expect(requestIds[1]).toBe(requestIds[0]);
+  expect(result.current.rewind).toMatchObject({ hiddenMessages: 4 });
+});
+
 // Fault: a timeout during Undo hides the marker although nothing changed on the server, so Undo cannot be retried.
 it("keeps the Undo marker after a temporary Undo failure", async () => {
   const real = createWs5ChatClient(h.request);
