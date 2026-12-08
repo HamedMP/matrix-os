@@ -12,12 +12,14 @@ import {
   type MatrixBillingPublicEntitlement,
   type MatrixBillingStatus,
 } from "@matrix-os/contracts";
-import { checkoutRefusalMessage } from "@matrix-os/ui/billing";
+import { BillingOffersSchema, type BillingOffers } from "@matrix-os/contracts/lifecycle";
+import { checkoutRefusalMessage, isBillingPlanOffered, UNAVAILABLE_SAVED_CHECKOUT_MESSAGE } from "@matrix-os/ui/billing";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { z } from "zod/v4";
 import { AppError } from "../../../../../shared/app-error";
 import { Button } from "../../../design/primitives";
 import { invoke } from "../../../lib/operator";
+import type { ApiClient } from "../../../lib/api";
 import { useConnection } from "../../../stores/connection";
 import { Card, Row, SettingsSectionHeader } from "./section-kit";
 
@@ -130,9 +132,23 @@ async function openBillingUrl(url: string): Promise<void> {
   await invoke("shell:open-external", { url });
 }
 
+async function loadOfferedMachines(api: ApiClient): Promise<BillingOffers["machines"]> {
+  try {
+    const raw = await api.get<unknown>("/billing/offers", { cache: "no-store", timeoutMs: 10_000 });
+    const offers = BillingOffersSchema.safeParse(raw);
+    return offers.success ? offers.data.machines : undefined;
+  } catch (error: unknown) {
+    console.warn("[billing] offers unavailable:", error instanceof Error ? error.name : typeof error);
+    return undefined;
+  }
+}
+
 function useBillingStatus() {
   const api = useConnection((s) => s.api);
-  const [status, setStatus] = useState<MatrixBillingStatus | null>(null);
+  const [billing, setBilling] = useState<{
+    status: MatrixBillingStatus;
+    machines: BillingOffers["machines"];
+  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const refreshSequenceRef = useRef(0);
@@ -140,7 +156,7 @@ function useBillingStatus() {
   const refresh = useCallback(async () => {
     const refreshSequence = ++refreshSequenceRef.current;
     if (!api) {
-      setStatus(null);
+      setBilling(null);
       setLoading(false);
       setError(false);
       return;
@@ -153,11 +169,13 @@ function useBillingStatus() {
       });
       const parsed = MatrixBillingStatusSchema.parse(raw);
       if (refreshSequence !== refreshSequenceRef.current) return;
-      setStatus(parsed);
+      const machines = parsed.access.runtimeProxyAllowed ? undefined : await loadOfferedMachines(api);
+      if (refreshSequence !== refreshSequenceRef.current) return;
+      setBilling({ status: parsed, machines });
     } catch (err: unknown) {
       if (refreshSequence !== refreshSequenceRef.current) return;
       console.warn("[billing] status unavailable:", err instanceof Error ? err.message : String(err));
-      setStatus(null);
+      setBilling(null);
       setError(true);
     } finally {
       if (refreshSequence === refreshSequenceRef.current) setLoading(false);
@@ -174,13 +192,13 @@ function useBillingStatus() {
     return () => window.removeEventListener("focus", refreshOnFocus);
   }, [refresh]);
 
-  return { status, loading, error, refresh };
+  return { status: billing?.status, machines: billing?.machines, loading, error, refresh };
 }
 
 export default function BillingSection() {
   const api = useConnection((s) => s.api);
   const platformHost = useConnection((s) => s.platformHost);
-  const { status, loading, error, refresh } = useBillingStatus();
+  const { status, machines, loading, error, refresh } = useBillingStatus();
   const [ui, dispatchUi] = useReducer(
     billingUiReducer,
     INITIAL_BILLING_UI_STATE,
@@ -190,9 +208,15 @@ export default function BillingSection() {
   const active = status?.access.runtimeProxyAllowed === true;
   const entitlement = status?.entitlement ?? null;
   const activeCheckout = status?.activeCheckout ?? null;
-  const selectedPlan = activeCheckout?.planSlug ?? ui.plan ?? getMatrixBillingDefaultPlanSlug(status?.trialOffer);
-  const trialDurationDays = getMatrixBillingTrialDurationDays(status?.trialOffer, selectedPlan);
   const selectedRegion = activeCheckout?.regionSlug ?? ui.region;
+  const preferredPlan = activeCheckout?.planSlug ?? ui.plan ?? getMatrixBillingDefaultPlanSlug(status?.trialOffer);
+  const availablePlans = PLANS.filter(({ slug }) => isBillingPlanOffered(slug, selectedRegion, machines));
+  const savedLargePlanOffered = activeCheckout?.planSlug === "matrix_max"
+    && isBillingPlanOffered(activeCheckout.planSlug, selectedRegion, machines);
+  const selectedPlan = availablePlans.some(({ slug }) => slug === preferredPlan) || savedLargePlanOffered
+    ? preferredPlan : null;
+  const trialDurationDays = selectedPlan === null ? null : getMatrixBillingTrialDurationDays(status?.trialOffer, selectedPlan);
+  const checkoutDisabled = !api || loading || error || selectedPlan === null || ui.actionLoading !== null;
   const portalAvailable = entitlement?.portalAvailable === true;
   const settingsUrl = useMemo(() => {
     const base = platformHost.startsWith("https://") ? platformHost : "https://app.matrix-os.com";
@@ -200,7 +224,7 @@ export default function BillingSection() {
   }, [platformHost]);
 
   async function startCheckout(): Promise<void> {
-    if (!api || ui.actionLoading) return;
+    if (!api || checkoutDisabled || selectedPlan === null) return;
     dispatchUi({ type: "start-action", action: "checkout" });
     try {
       const raw = await api.post<unknown>("/billing/checkout", {
@@ -328,15 +352,23 @@ export default function BillingSection() {
               <label className="flex flex-col gap-1 text-xs" style={{ color: "var(--text-secondary)" }}>
                 Plan
                 <select
-                  value={selectedPlan}
+                  value={selectedPlan ?? ""}
                   disabled={activeCheckout !== null}
-                  onChange={(event) => dispatchUi({ type: "set-plan", plan: event.currentTarget.value as BillingPlan })}
+                  onChange={(event) => {
+                    const plan = availablePlans.find(({ slug }) => slug === event.currentTarget.value);
+                    if (plan) dispatchUi({ type: "set-plan", plan: plan.slug });
+                  }}
                   className="h-9 rounded-md border px-2 text-sm"
                   style={{ background: "var(--bg-sunken)", borderColor: "var(--border-default)", color: "var(--text-primary)" }}
                 >
-                  {PLANS.map((option) => (
-                    <option key={option.slug} value={option.slug}>{option.label}</option>
-                  ))}
+                  {selectedPlan === null ? <option value="" disabled>Choose an available plan</option> : null}
+                  {selectedPlan === "matrix_max" ? <option value="matrix_max">64 GB</option> : null}
+                  {PLANS.map((option) => {
+                    const offered = availablePlans.includes(option);
+                    return <option key={option.slug} value={option.slug} disabled={!offered}>
+                      {option.label}{offered ? "" : " · Not offered in this location"}
+                    </option>;
+                  })}
                 </select>
               </label>
               {/* 64 GB is not sold (Hamed, 2026-12-08): contact, never a checkout. Electron opens https only, so the address is text. */}
@@ -389,10 +421,12 @@ export default function BillingSection() {
             <div className="flex items-center justify-between gap-3">
               <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
                 {activeCheckout
-                  ? `Your ${planLabel(activeCheckout.planSlug)} checkout is still open. Resume it or release it before changing options.`
+                  ? selectedPlan
+                    ? `Your ${planLabel(activeCheckout.planSlug)} checkout is still open. Resume it or release it before changing options.`
+                    : UNAVAILABLE_SAVED_CHECKOUT_MESSAGE
                   : "Checkout opens in your browser and returns to Matrix OS after billing is confirmed."}
               </p>
-              <Button variant="primary" onClick={() => void startCheckout()} disabled={!api || ui.actionLoading !== null}>
+              <Button variant="primary" onClick={() => void startCheckout()} disabled={checkoutDisabled}>
                 {ui.actionLoading === "checkout"
                   ? "Opening..."
                   : activeCheckout

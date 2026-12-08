@@ -65,6 +65,7 @@ export function BillingCheckoutPanel({
   telemetryProperties,
   selectedProfile,
   selectedRegion,
+  checkingAvailability,
   billingInterval,
   developerTools,
   trialDurationDays,
@@ -77,17 +78,17 @@ export function BillingCheckoutPanel({
   checkoutRuntimeSlot?: string;
   checkoutBypassed?: boolean;
   telemetryProperties: BillingTelemetryProperties;
-  selectedProfile: (typeof MATRIX_BILLING_SERVER_PROFILES)[number];
+  selectedProfile: (typeof MATRIX_BILLING_SERVER_PROFILES)[number] | null;
   selectedRegion: (typeof MATRIX_BILLING_REGIONS)[number];
+  checkingAvailability: boolean;
   billingInterval: BillingInterval;
   developerTools: DeveloperToolId[];
   trialDurationDays: number | null;
   activeCheckout?: MatrixBillingActiveCheckout | null;
   onCheckoutAbandoned?: () => void;
 }) {
-  const planSlug = selectedProfile.planSlug;
   const regionSlug = selectedRegion.featureSlug;
-  const price = checkoutPrice(selectedProfile, billingInterval);
+  const price = selectedProfile ? checkoutPrice(selectedProfile, billingInterval) : "";
   const pricePeriod = billingInterval === "annual" ? "year" : "month";
   const [trialEnd] = useState(() => trialDurationDays === null
     ? null
@@ -117,8 +118,10 @@ export function BillingCheckoutPanel({
   }
 
   async function startCheckout() {
+    if (!selectedProfile || checkingAvailability || checkoutLoading || abandonLoading) return;
+    const planSlug = selectedProfile.planSlug;
     const selection = {
-      planSlug: selectedProfile.planSlug,
+      planSlug,
       regionSlug: selectedRegion.featureSlug,
       developerTools: [...developerTools],
     };
@@ -256,15 +259,18 @@ export function BillingCheckoutPanel({
     <aside className="rounded-2xl bg-[#0E3422] p-5 text-[#FCFCF8] shadow-[0_12px_36px_rgba(31,45,29,0.12)] lg:sticky lg:top-2">
       <div className="flex items-end justify-between gap-4">
         <span className="font-[family-name:var(--font-bricolage)] text-2xl font-semibold tracking-tight">
-          {selectedProfile.label}
+          {selectedProfile?.label ?? "Choose a plan"}
         </span>
-        {!checkoutBypassed && trialDurationDays === null ? (
+        {selectedProfile && !checkoutBypassed && trialDurationDays === null ? (
           <span className="flex items-baseline gap-1">
             <span className="text-3xl font-semibold tracking-tight">${price}</span>
             <span className="text-xs text-[#C9E8D9]/65">/{pricePeriod}</span>
           </span>
         ) : null}
       </div>
+      {!selectedProfile && !activeCheckout && (
+        <p className="mt-2 text-sm text-cream">Choose an available plan or change your server location.</p>
+      )}
       {trialDurationDays !== null && trialEnd && (
         <div className="mt-5 border-t border-[#C9E8D9]/15 pt-5">
           <p className="text-3xl font-semibold tracking-tight text-cream">$0 today</p>
@@ -275,7 +281,7 @@ export function BillingCheckoutPanel({
       <button
         type="button"
         onClick={startCheckout}
-        disabled={checkoutLoading || abandonLoading}
+        disabled={!selectedProfile || checkingAvailability || checkoutLoading || abandonLoading}
         className="mt-5 inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#BED77B] px-4 text-sm font-semibold text-[#0E3422] transition-colors hover:bg-[#CEE0AE] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F1C379] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0E3422] disabled:cursor-wait disabled:opacity-70"
       >
         {checkoutLoading ? (

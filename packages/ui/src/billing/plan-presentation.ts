@@ -10,6 +10,7 @@ import {
   type MatrixHostedBillingRegionSlug,
 } from "@matrix-os/contracts";
 import { FREE_PLAN_PRESENTATION, PLAN_PRESENTATIONS, freePlanCardSummary, type MachineCatalog, type OfferedMachine } from "@matrix-os/contracts/lifecycle";
+import { isBillingPlanOffered } from "./plan-availability.js";
 
 /**
  * Plan and region cards derived only from the bundled catalog (spec 2792
@@ -42,7 +43,7 @@ export function planCardModels(
     const machine = resolveMatrixMachineProfile(plan.slug, regionSlug, profiles);
     if (!machine) return [];
     const sold = machines?.find((entry) => entry.planSlug === plan.slug && entry.regionSlug === regionSlug);
-    const unavailable = Boolean(machines) && !sold;
+    const unavailable = !isBillingPlanOffered(plan.slug, regionSlug, machines);
     const presentation = PLAN_PRESENTATIONS[plan.slug];
     const parts = unavailable
       ? ["Not offered in this region"]

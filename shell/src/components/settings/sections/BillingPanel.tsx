@@ -11,7 +11,6 @@ import type { MatrixBillingActiveCheckout } from "@matrix-os/contracts";
 import {
   useEffect,
   useEffectEvent,
-  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -49,6 +48,8 @@ import {
 import { DeveloperToolsSelector } from "@/components/onboarding/DefaultInstallsStep";
 import { BillingCheckoutPanel } from "./BillingCheckoutPanel";
 import { BillingStudioPlanPicker } from "./BillingStudioPlanPicker";
+import { fetchBillingOffers, isBillingPlanOffered, UNAVAILABLE_SAVED_CHECKOUT_MESSAGE } from "@matrix-os/ui/billing";
+import type { BillingOffers } from "@matrix-os/contracts/lifecycle";
 import {
   captureBillingTelemetry,
   type BillingInterval,
@@ -604,6 +605,23 @@ function BillingPanelInner({
   const [developerTools, setDeveloperTools] = useState<DeveloperToolId[]>(defaultDeveloperTools);
   const [openPicker, setOpenPicker] = useState<PickerKey>(null);
   const checkoutBypassed = mode === "add-computer" && entitlement?.source === "override";
+  const [offers, setOffers] = useState<BillingOffers | null>();
+  const loadOffers = studioLifecycle && !checkoutBypassed && !accessIssue
+    && active !== null && (!active || mode === "add-computer");
+  // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- the request follows checkout visibility and aborts on cleanup, including Strict Mode remounts.
+  useEffect(() => {
+    if (!loadOffers) return;
+    const controller = new AbortController();
+    void fetchBillingOffers((input, init) => fetch(input, {
+      ...init,
+      credentials: "include",
+      cache: "no-store",
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
+    })).then((answer) => {
+      if (!controller.signal.aborted) setOffers(answer);
+    });
+    return () => controller.abort();
+  }, [loadOffers]);
   // Pickers sell Starter and Builder only (Max is not sold, Hamed 2026-12-08);
   // an override entitlement (sales-assisted) keeps the plans it was granted.
   const allowedProfiles = checkoutBypassed
@@ -633,58 +651,57 @@ function BillingPanelInner({
     allowedRegions.find((region) => region.featureSlug === selectedRegionSlug) ??
     allowedRegions[0] ??
     MATRIX_BILLING_REGIONS[0]!;
-  // react-doctor-disable-next-line react-doctor/react-compiler-no-manual-memoization -- stable identity keeps the downstream telemetry memo and ref-sync effect from changing on unrelated checkout state renders.
-  const selectedProfile = useMemo(
-    () => resolveMatrixServerProfile(selectedPlanProfile, selectedRegion),
-    [selectedPlanProfile, selectedRegion],
-  );
-  const trialDurationDays = mode !== "add-computer"
+  const selectedProfile = resolveMatrixServerProfile(selectedPlanProfile, selectedRegion);
+  const availableProfiles = loadOffers ? allowedProfiles.filter((profile) =>
+    isBillingPlanOffered(profile.planSlug, selectedRegion.featureSlug, offers?.machines),
+  ) : allowedProfiles;
+  const selectedPlanAvailable = !loadOffers || (activeCheckout
+    ? isBillingPlanOffered(activeCheckout.planSlug, selectedRegion.featureSlug, offers?.machines)
+    : availableProfiles.includes(selectedPlanProfile));
+  const checkoutSelection = selectedPlanAvailable ? selectedProfile : null;
+  const trialDurationDays = checkoutSelection && mode !== "add-computer"
     && (checkoutRuntimeSlot === undefined || checkoutRuntimeSlot === "primary")
     && !checkoutBypassed
-    ? getMatrixBillingTrialDurationDays(trialOffer, selectedProfile.planSlug)
+    ? getMatrixBillingTrialDurationDays(trialOffer, checkoutSelection.planSlug)
     : null;
   const developerToolLimit = getMatrixDeveloperToolPreinstallLimit(selectedProfile.hetznerType);
   const effectiveDeveloperTools = activeCheckout?.developerTools
     ?? constrainDeveloperToolsSelection(developerTools, developerToolLimit);
-  // react-doctor-disable-next-line react-doctor/react-compiler-no-manual-memoization -- stable identity is consumed by a useEffect dependency array below (the ref-sync effect keyed on telemetryProperties); removing useMemo would re-run that effect on every render.
-  const telemetryProperties = useMemo<BillingTelemetryProperties>(
-    () => {
-      const billingState = active === null ? "checking" : active ? "active" : "inactive";
-      if (active === true && entitlement) {
-        const recurringPrice = entitlement.recurringPrice;
-        const placement = entitlement.runtimePlacement;
-        return {
-          mode,
-          billing_state: billingState,
-          plan_slug: entitlement.planSlug,
-          billing_interval: recurringPrice?.interval ?? entitlement.billingInterval ?? undefined,
-          recurring_unit_amount_minor: recurringPrice?.unitAmountMinor,
-          recurring_total_amount_minor: recurringPrice
-            ? recurringPrice.unitAmountMinor * recurringPrice.quantity
-            : undefined,
-          currency: recurringPrice?.currency,
-          price_interval_count: recurringPrice?.intervalCount,
-          price_quantity: recurringPrice?.quantity,
-          region_slug: placement?.regionSlug,
-          location_label: placement?.label,
-          country: placement?.countryLabel,
-          network_zone: placement?.networkZone,
-        };
-      }
+  const telemetryProperties = ((): BillingTelemetryProperties => {
+    const billingState = active === null ? "checking" : active ? "active" : "inactive";
+    if (active === true && entitlement) {
+      const recurringPrice = entitlement.recurringPrice;
+      const placement = entitlement.runtimePlacement;
       return {
         mode,
         billing_state: billingState,
-        selected_profile_slug: selectedProfile.featureSlug,
-        selected_billing_interval: billingInterval,
-        selected_monthly_price_usd: selectedProfile.monthlyPriceUsd ?? undefined,
-        selected_annual_price_usd: selectedProfile.annualPriceUsd ?? undefined,
-        selected_price_usd: profilePrice(selectedProfile, billingInterval) || undefined,
-        selected_region_slug: selectedRegion.featureSlug,
-        selected_region_zone: selectedRegion.networkZone,
+        plan_slug: entitlement.planSlug,
+        billing_interval: recurringPrice?.interval ?? entitlement.billingInterval ?? undefined,
+        recurring_unit_amount_minor: recurringPrice?.unitAmountMinor,
+        recurring_total_amount_minor: recurringPrice
+          ? recurringPrice.unitAmountMinor * recurringPrice.quantity
+          : undefined,
+        currency: recurringPrice?.currency,
+        price_interval_count: recurringPrice?.intervalCount,
+        price_quantity: recurringPrice?.quantity,
+        region_slug: placement?.regionSlug,
+        location_label: placement?.label,
+        country: placement?.countryLabel,
+        network_zone: placement?.networkZone,
       };
-    },
-    [active, billingInterval, entitlement, mode, selectedProfile, selectedRegion],
-  );
+    }
+    return {
+      mode,
+      billing_state: billingState,
+      selected_profile_slug: selectedProfile.featureSlug,
+      selected_billing_interval: billingInterval,
+      selected_monthly_price_usd: selectedProfile.monthlyPriceUsd ?? undefined,
+      selected_annual_price_usd: selectedProfile.annualPriceUsd ?? undefined,
+      selected_price_usd: profilePrice(selectedProfile, billingInterval) || undefined,
+      selected_region_slug: selectedRegion.featureSlug,
+      selected_region_zone: selectedRegion.networkZone,
+    };
+  })();
   const initialViewTracked = useRef(false);
   const telemetryPropertiesRef = useRef(telemetryProperties);
 
@@ -816,7 +833,9 @@ function BillingPanelInner({
 
         {activeCheckout ? (
           <p className="rounded-xl border border-forest/20 bg-cream px-4 py-3 text-sm text-forest">
-            Your {selectedProfile.label} checkout is still open. Resume it or choose different options below.
+            {checkoutSelection
+              ? `Your ${selectedProfile.label} checkout is still open. Resume it or choose different options below.`
+              : UNAVAILABLE_SAVED_CHECKOUT_MESSAGE}
           </p>
         ) : null}
         <fieldset
@@ -825,10 +844,11 @@ function BillingPanelInner({
         >
           {studioLifecycle ? (
             <BillingStudioPlanPicker
-              profiles={allowedProfiles}
+              profiles={availableProfiles}
               regions={allowedRegions}
-              selectedProfile={selectedProfile}
+              selectedProfile={checkoutSelection}
               selectedRegion={selectedRegion}
+              offers={loadOffers ? offers : null}
               developerTools={effectiveDeveloperTools}
               onSelectProfile={handleProfileSelect}
               onSelectRegion={handleRegionSelect}
@@ -866,8 +886,9 @@ function BillingPanelInner({
         checkoutRuntimeSlot={checkoutRuntimeSlot}
         checkoutBypassed={checkoutBypassed}
         telemetryProperties={telemetryProperties}
-        selectedProfile={selectedProfile}
+        selectedProfile={checkoutSelection}
         selectedRegion={selectedRegion}
+        checkingAvailability={loadOffers && offers === undefined}
         billingInterval={billingInterval}
         developerTools={effectiveDeveloperTools}
         trialDurationDays={trialDurationDays}
