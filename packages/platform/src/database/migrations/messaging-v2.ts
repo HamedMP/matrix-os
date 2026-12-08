@@ -1,0 +1,48 @@
+import { sql } from 'kysely';
+import type { PlatformMigrationExecutor } from '../migration-types.js';
+
+/**
+ * Spec 2795 messaging v2 (expand only). No foreign key to slack_installations: on a fresh
+ * database this runner can run before slack/database.ts creates it. Uninstall and account
+ * deletion clean these rows explicitly.
+ */
+export async function migrateMessagingV2(db: PlatformMigrationExecutor): Promise<void> {
+  await sql`CREATE TABLE IF NOT EXISTS slack_route_settings (
+    app_id TEXT NOT NULL,
+    team_id TEXT NOT NULL,
+    route_dm BOOLEAN NOT NULL DEFAULT FALSE,
+    route_bound BOOLEAN NOT NULL DEFAULT FALSE,
+    route_unbound BOOLEAN NOT NULL DEFAULT FALSE,
+    route_rabbit BOOLEAN NOT NULL DEFAULT FALSE,
+    connect_dm BOOLEAN NOT NULL DEFAULT TRUE,
+    revision INTEGER NOT NULL CHECK (revision > 0),
+    updated_by TEXT NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (app_id, team_id)
+  )`.execute(db);
+  await sql`CREATE TABLE IF NOT EXISTS slack_pending_replays (
+    event_id TEXT PRIMARY KEY,
+    app_id TEXT NOT NULL,
+    team_id TEXT NOT NULL,
+    slack_user_id TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    ts TEXT NOT NULL,
+    thread_ts TEXT,
+    kind TEXT NOT NULL CHECK (kind IN ('mention', 'direct_message')),
+    text_cipher TEXT NOT NULL,
+    key_id TEXT NOT NULL,
+    reason TEXT NOT NULL CHECK (reason IN ('unlinked', 'at_cap')),
+    expires_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL
+  )`.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS idx_slack_pending_replays_user ON slack_pending_replays(app_id, team_id, slack_user_id, ts)`.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS idx_slack_pending_replays_expiry ON slack_pending_replays(expires_at)`.execute(db);
+  await sql`CREATE TABLE IF NOT EXISTS slack_route_notices (
+    app_id TEXT NOT NULL,
+    team_id TEXT NOT NULL,
+    notice_key TEXT NOT NULL,
+    sent_at TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (app_id, team_id, notice_key)
+  )`.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS idx_slack_route_notices_sent ON slack_route_notices(sent_at)`.execute(db);
+}
