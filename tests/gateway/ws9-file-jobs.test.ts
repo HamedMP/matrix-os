@@ -271,6 +271,26 @@ describe("WS-9 B3 file job routes", () => {
     expect(events).toEqual([["compress", "ok"], ["extract", "not_found"]]);
   });
 
+  it("reports a batch rename's moves once it committed, and a failing listener never fails the job", async () => {
+    mkdirSync(join(home, "docs"));
+    for (const name of ["a.md", "b.md"]) writeFileSync(join(home, "docs", name), name);
+    const moved: Array<[string, ReadonlyArray<{ from: string; to: string }>]> = [];
+    const tracked = new Hono();
+    registerFileJobRoutes(tracked, { homePath: home, enabled: () => true, ownerOf: () => "owner-1", onMoved: async (ownerId, moves) => { moved.push([ownerId, moves]); } });
+    const send = (app: Hono, body: unknown) => app.request("/api/files/jobs/batch-rename", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    // A swap: both moves arrive together, so tags can trade places too.
+    expect((await send(tracked, { folder: "docs", renames: [{ from: "a.md", to: "b.md" }, { from: "b.md", to: "a.md" }] })).status).toBe(200);
+    expect(moved).toEqual([["owner-1", [{ from: "docs/a.md", to: "docs/b.md" }, { from: "docs/b.md", to: "docs/a.md" }]]]);
+    // A batch that was refused reports nothing.
+    expect((await send(tracked, { folder: "docs", renames: [{ from: "missing.md", to: "c.md" }] })).status).toBe(404);
+    expect(moved).toHaveLength(1);
+
+    const failing = new Hono();
+    registerFileJobRoutes(failing, { homePath: home, enabled: () => true, ownerOf: () => "owner-1", onMoved: async () => { throw new Error("database down"); } });
+    expect((await send(failing, { folder: "docs", renames: [{ from: "a.md", to: "c.md" }] })).status).toBe(200);
+    expect(existsSync(join(home, "docs", "c.md"))).toBe(true);
+  });
+
   it("refuses a job inside a fenced project, as the write routes do", async () => {
     const { ProjectFenceError } = await import("../../packages/gateway/src/collaboration/project-fence.js");
     const { projectWriteAdmission } = await import("../../packages/gateway/src/files/versions-routes.js");

@@ -155,17 +155,11 @@ export function useFileActions({ computer, folder, existingNames = [], host, ref
     }
     const from = joinFilePath(folder, name);
     const to = joinFilePath(folder, trimmed);
-    void mutate.rename(from, to).then(async () => {
-      // Tags follow the file (F-11) before the folder reloads, so the renamed row keeps its dots.
-      // A failed move is logged; the rename itself stands.
-      await computer.provider?.tags?.move(from, to).catch((error: unknown) => {
-        console.warn("[files] Tags didn't follow the rename:", error instanceof Error ? error.name : "UnknownError");
-      });
-      refresh();
-    }, (error: unknown) => {
+    // The computer moves the file's tags and Recent entry as part of the rename (F-11), so the reloaded row keeps its dots.
+    void mutate.rename(from, to).then(refresh, (error: unknown) => {
       fail(error, current?.isNew ? "Couldn't name the folder." : "Couldn't rename it.");
     });
-  }, [computer, fail, folder, here, mutate, refresh, renaming]);
+  }, [fail, folder, here, mutate, refresh, renaming]);
 
   const cancelRename = useCallback(() => {
     const current = renaming;
