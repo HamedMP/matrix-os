@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useSyncExternalStore } from "react";
-import { createMatrixClient, type MatrixClient } from "@matrix-os/client";
+import { computerAgentsSocketFor, createMatrixClient, type Computer, type MatrixClient } from "@matrix-os/client";
 import type { StudioV2Flag } from "@matrix-os/contracts/public-api";
+import { AGENTS_STREAM_PATH } from "@matrix-os/contracts/agents-orchestration";
+import { buildAuthenticatedWebSocketUrl } from "./websocket-auth";
 import { getGatewayUrl } from "./gateway";
 
 /** This SDK slot refers to the signed-in document’s gateway, including its explicit runtime route. */
@@ -18,6 +20,12 @@ export function getShellMatrixClient(): MatrixClient {
     platformUrl: "", gatewayUrl: getGatewayUrl(), localSlot: SHELL_DOCUMENT_SLOT, auth: { kind: "session" },
   });
   return client;
+}
+
+/** Each reconnect authenticates on the inventory row's gateway, including when another computer is displayed. */
+export function webAgentsSocketFor(computer: Computer, signal: AbortSignal) {
+  return computerAgentsSocketFor(window.location.origin, computer, signal, (gatewayUrl, after, lifetime) =>
+    buildAuthenticatedWebSocketUrl(AGENTS_STREAM_PATH, { after }, { gatewayUrl, signal: lifetime, requireToken: true }));
 }
 
 const FLAGS_REFRESH_MS = 60_000;

@@ -1,10 +1,15 @@
-import { createMatrixClient, MatrixClientError, MAX_STREAM_MS, type ClientErrorCode, type ClientTransport, type MatrixClient } from "@matrix-os/client";
+import { computerAgentsSocketFor, createMatrixClient, type Computer, MatrixClientError, MAX_STREAM_MS, type ClientErrorCode, type ClientTransport, type MatrixClient } from "@matrix-os/client";
 import { AppError } from "../../../shared/app-error";
 import type { DesktopRequestSession } from "../../../shared/request-session";
 import type { ApiClient } from "./api";
 import { useEffect, useSyncExternalStore } from "react";
 import type { StudioV2Flag } from "@matrix-os/contracts/public-api";
 import { useConnection } from "../stores/connection";
+
+/** The renderer session authenticates WebSocket upgrades at the trusted platform origin in main. */
+export function desktopAgentsSocketFor(platformHost: string, computer: Computer, signal: AbortSignal) {
+  return computerAgentsSocketFor(platformHost, computer, signal);
+}
 
 const STATUS_CODES: Record<number, ClientErrorCode> = {
   400: "invalid_request", 401: "unauthorized", 403: "denied", 404: "not_found", 409: "conflict",

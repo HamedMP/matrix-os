@@ -7,6 +7,7 @@ export {
 } from "./errors.js";
 export { createConnectionMonitor, OFFLINE_AFTER_MS, RECONNECTING_AFTER_MS, type ConnectionMonitor, type ConnectionState } from "./connection.js";
 export type { ClientFlags } from "./flags.js";
+export { computerAgentsSocketFor } from "./agents-socket.js";
 export type { Computer, ComputersNamespace, ComputersPage } from "./computers.js";
 export { MAX_COMPUTER_CLIENTS, type ComputerClient, type SubscribeFn, type SubscribeHandlers } from "./computer-client.js";
 export { MAX_STREAM_MS, STREAM_SILENCE_MS, sseConnector } from "./stream-sse.js";
