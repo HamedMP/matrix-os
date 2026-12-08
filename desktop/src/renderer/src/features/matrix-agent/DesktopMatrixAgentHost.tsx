@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo } from "react";
-import { MatrixAgentOverlay, MinimizedRabbit, matrixAgentStore, useMatrixAgentInboxFeed, type AgentInboxTarget } from "@matrix-os/ui/matrix-agent";
+import { MatrixAgentOverlay, MinimizedRabbit, matrixAgentStore, overlayTalkAction, useMatrixAgentInboxFeed, type AgentInboxTarget } from "@matrix-os/ui/matrix-agent";
 import { OWNED_SHORTCUT_EVENT } from "../mission-control/shortcuts";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
 import { invoke } from "../../lib/operator";
@@ -66,7 +66,7 @@ function EnabledHost({ generation, runtimeSlot }: { generation: number; runtimeS
     return () => window.removeEventListener(OWNED_SHORTCUT_EVENT, onShortcut);
   }, []);
   const talk = useActiveTalkController();
-  const startTalk = useMemo(() => (talk ? () => { matrixAgentStore.close(); void talk.start(); } : undefined), [talk]);
+  const startTalk = useMemo(() => overlayTalkAction(talk, () => matrixAgentStore.close()), [talk]);
   return <>
     <MinimizedRabbit view={mode === "canvas" ? "canvas" : "desktop"} zIndex={DESKTOP_Z_INDEX.matrixAgent} onOpenTarget={openTarget} />
     <MatrixAgentOverlay port={desktopMatrixAgentPort} zIndex={DESKTOP_Z_INDEX.matrixAgent} onChangeModel={openProviderSettings} onTalk={startTalk} />
