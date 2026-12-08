@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { CalendarDays, Monitor, Plus, Search, Sparkles } from "lucide-react";
+import { CalendarDays, Monitor, Network, Plus, Search, Sparkles } from "lucide-react";
 import type { BrainIndexState } from "@matrix-os/contracts/brain";
 import type { BrainConnection, BrainFolderState, BrainView } from "./brain-store.js";
 import { VaultTree } from "./VaultTree.js";
@@ -20,6 +20,8 @@ export interface BrainSidebarProps {
   onSearch(): void;
   onToday(): void;
   onAsk(): void;
+  onGraph(): void;
+  onPrivacy(): void;
   onNewNote(): void;
   onToggleFolder(path: string): void;
   onOpenNote(path: string): void;
@@ -61,6 +63,7 @@ export function BrainSidebar(props: BrainSidebarProps) {
       <nav className="mxb-sidebar__nav" aria-label="Brain views">
         <NavItem active={props.view === "search"} onClick={props.onSearch} title="Search your brain (⌘⇧F or /)" icon={<Search size={15} aria-hidden="true" />} label="Search" kbd="/" />
         <NavItem active={props.view === "daily"} onClick={props.onToday} title="Today's daily note" icon={<CalendarDays size={15} aria-hidden="true" />} label="Today" />
+        <NavItem active={props.view === "graph"} onClick={props.onGraph} title="How your notes link together" icon={<Network size={15} aria-hidden="true" />} label="Graph" />
         <NavItem active={props.view === "ask"} onClick={props.onAsk} title="Ask your brain" icon={<Sparkles size={15} aria-hidden="true" />} label="Ask" />
       </nav>
       <div className="mxb-sidebar__section">
@@ -81,6 +84,9 @@ export function BrainSidebar(props: BrainSidebarProps) {
             {indexLabel(props.index)}
           </span>
         )}
+        <button type="button" className="mxb-sidebar__footer-link" onClick={props.onPrivacy} aria-current={props.view === "privacy" ? "page" : undefined}>
+          Processing on your computer
+        </button>
       </footer>
     </aside>
   );

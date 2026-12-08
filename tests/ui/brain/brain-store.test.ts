@@ -23,6 +23,13 @@ function harness() {
     notes: { backlinks: vi.fn(), linkMentions: vi.fn() },
     search: vi.fn(),
     index: vi.fn(async () => ({ mode: "polling" as const, indexed: 4, limitReached: false })),
+    graph: vi.fn(),
+    settings: {
+      get: vi.fn(async () => ({ paused: false, pausedAt: null, revision: 1 })),
+      pause: vi.fn(async (base: number) => ({ paused: true, pausedAt: at, revision: base + 1 })),
+      resume: vi.fn(async (base: number) => ({ paused: false, pausedAt: null, revision: base + 1 })),
+    },
+    privacy: vi.fn(),
     daily: { get: vi.fn(), open: vi.fn() },
     captures: { create: vi.fn(), undo: vi.fn(), detect: vi.fn() },
     askSources: vi.fn(),
@@ -169,5 +176,30 @@ describe("BrainStore navigation", () => {
     expect(h.store.getState().ask!.nonce).toBe(first.nonce + 1);
     h.store.showAsk("", { kind: "note", path: "Areas/Travel.md" });
     expect(h.store.getState()).toMatchObject({ view: "ask", ask: { question: "", scope: { kind: "note", path: "Areas/Travel.md" } } });
+  });
+});
+
+describe("BrainStore views and pause wiring", () => {
+  it("switches to the graph and privacy views and back", async () => {
+    const h = harness();
+    await h.store.start();
+    h.store.showView("graph");
+    expect(h.store.getState().view).toBe("graph");
+    h.store.showView("privacy");
+    expect(h.store.getState().view).toBe("privacy");
+    h.store.showNotes();
+    expect(h.store.getState().view).toBe("note");
+    h.store.dispose();
+  });
+
+  it("loads pause settings on start and follows a brain.paused event from another surface", async () => {
+    const h = harness();
+    await h.store.start();
+    await Promise.resolve();
+    expect(h.store.pause.getState().settings).toEqual({ paused: false, pausedAt: null, revision: 1 });
+    h.stream()!.onEvent({ type: "brain.paused", seq: "9", at, payload: { paused: true, revision: 2 } });
+    expect(h.store.pause.getState().settings).toMatchObject({ paused: true, revision: 2 });
+    expect(h.store.getState().changeSeq).toBe(0);
+    h.store.dispose();
   });
 });

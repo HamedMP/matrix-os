@@ -5,6 +5,7 @@ import {
 } from "@matrix-os/contracts/brain";
 import { BrainConflictError, BrainRequestError, type BrainClient } from "./brain-client.js";
 import { BrainLiveStream, type BrainConnection } from "./brain-stream.js";
+import { BrainPauseStore } from "./brain-pause.js";
 
 export { BRAIN_OFFLINE_AFTER_MS, BRAIN_RECONNECTING_AFTER_MS, type BrainConnection } from "./brain-stream.js";
 export const BRAIN_SAVE_DEBOUNCE_MS = 600;
@@ -34,7 +35,7 @@ export interface BrainPendingDelete {
   undoUntil: string;
 }
 
-export type BrainView = "note" | "search" | "daily" | "ask";
+export type BrainView = "note" | "search" | "daily" | "ask" | "graph" | "privacy";
 
 export interface BrainState {
   status: BrainStatus | null;
@@ -113,6 +114,8 @@ export class BrainStore {
   private indexTimer: unknown = null;
   private noticeTimer: unknown = null;
   private readonly stream: BrainLiveStream;
+  /** Pause and resume, shared with the header control (S-3). */
+  readonly pause: BrainPauseStore;
   private saving: Promise<void> | null = null;
   private noteRequest = 0;
   private disposed = false;
@@ -121,6 +124,7 @@ export class BrainStore {
     this.now = options.now ?? Date.now;
     this.setTimer = options.setTimer ?? ((callback, ms) => setTimeout(callback, ms));
     this.clearTimer = options.clearTimer ?? ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>));
+    this.pause = new BrainPauseStore(client, this.now);
     this.stream = new BrainLiveStream({
       client, now: this.now, setTimer: this.setTimer, clearTimer: this.clearTimer,
       connection: () => this.state.connection,
@@ -162,6 +166,7 @@ export class BrainStore {
     if (!this.state.available || this.disposed) return;
     await this.loadFolder("");
     void this.refreshIndex();
+    void this.pause.load();
     this.stream.connect();
   }
 
@@ -190,13 +195,13 @@ export class BrainStore {
     this.scheduleIndexRefresh();
   }
 
-  showSearch(): void {
-    if (this.state.view !== "search") this.set({ view: "search" });
+  showView(view: "note" | "search" | "graph" | "privacy"): void {
+    if (this.state.view !== view) this.set({ view });
   }
 
-  showNotes(): void {
-    if (this.state.view !== "note") this.set({ view: "note" });
-  }
+  showSearch(): void { this.showView("search"); }
+
+  showNotes(): void { this.showView("note"); }
 
   /** Opens the daily view for a date; the day's note opens in it once the view has created it. */
   showDaily(date: string): void {
@@ -436,9 +441,7 @@ export class BrainStore {
     if (this.state.pendingDelete) this.set({ pendingDelete: null });
   }
 
-  dismissError(): void {
-    this.set({ actionError: null });
-  }
+  dismissError(): void { this.set({ actionError: null }); }
 
   private async refreshAfterChange(path: string): Promise<void> {
     const dirs = new Set([parentFolder(path)]);
@@ -449,8 +452,7 @@ export class BrainStore {
   }
 
   private handleEvent(event: BrainEvent): void {
-    // Pause state is shown by its own surface (7B); only note changes concern the vault view.
-    if (event.type !== "brain.note.changed") return;
+    if (event.type === "brain.paused") return this.pause.applyEvent(event.payload, event.at);
     const { path, change, etag } = event.payload;
     this.noteChanged();
     if (change !== "updated") void this.refreshAfterChange(path);
@@ -478,9 +480,7 @@ export class BrainStore {
   }
 
   /** Re-evaluates the coyote-time connection state. Exposed for tests. */
-  tickLiveness(): void {
-    this.stream.tick();
-  }
+  tickLiveness(): void { this.stream.tick(); }
 
   dispose(): void {
     this.disposed = true;

@@ -6,7 +6,6 @@ export const BRAIN_RECONNECTING_AFTER_MS = 800;
 export const BRAIN_OFFLINE_AFTER_MS = 5_000;
 const RECONNECT_MIN_MS = 1_000;
 const RECONNECT_MAX_MS = 30_000;
-const LIVENESS_TICK_MS = 250;
 
 export type BrainConnection = "connecting" | "live" | "reconnecting" | "offline";
 
@@ -32,7 +31,8 @@ export class BrainLiveStream {
   private lastAliveAt = 0;
   private streamDownAt: number | null = null;
   private reconnectDelay = RECONNECT_MIN_MS;
-  private livenessTimer: unknown = null;
+  /** Exact coyote deadlines for the current silence: [reconnecting, offline]. */
+  private coyoteTimers: unknown[] = [];
   private reconnectTimer: unknown = null;
   private disposed = false;
 
@@ -56,13 +56,15 @@ export class BrainLiveStream {
       },
       onError: () => this.down(),
     });
-    if (this.livenessTimer === null) this.scheduleLiveness();
+    if (this.coyoteTimers.length === 0) this.scheduleCoyote(BRAIN_EVENT_HEARTBEAT_MS);
   }
 
   private markAlive(): void {
     this.lastAliveAt = this.options.now();
     this.streamDownAt = null;
     this.reconnectDelay = RECONNECT_MIN_MS;
+    // The next frame is due one heartbeat from now; the coyote states count from that due time.
+    this.scheduleCoyote(BRAIN_EVENT_HEARTBEAT_MS);
     if (this.options.connection() !== "live") this.options.onConnection("live", new Date(this.lastAliveAt).toISOString());
   }
 
@@ -72,19 +74,21 @@ export class BrainLiveStream {
     const now = this.options.now();
     let silentFor: number;
     if (this.streamDownAt !== null) silentFor = now - this.streamDownAt;
-    else if (this.lastAliveAt > 0) silentFor = now - this.lastAliveAt - BRAIN_EVENT_HEARTBEAT_MS;
-    else return;
+    else silentFor = now - this.lastAliveAt - BRAIN_EVENT_HEARTBEAT_MS;
     const current = this.options.connection();
     const next: BrainConnection = silentFor >= BRAIN_OFFLINE_AFTER_MS ? "offline"
       : silentFor >= BRAIN_RECONNECTING_AFTER_MS ? "reconnecting" : current;
     if (next !== current) this.options.onConnection(next);
   }
 
-  private scheduleLiveness(): void {
-    this.livenessTimer = this.options.setTimer(() => {
-      this.tick();
-      if (!this.disposed) this.scheduleLiveness();
-    }, LIVENESS_TICK_MS);
+  /** Replaces the pending deadlines with reconnecting at `dueIn` + 800 ms and offline at `dueIn` + 5 s. */
+  private scheduleCoyote(dueIn: number): void {
+    for (const timer of this.coyoteTimers) this.options.clearTimer(timer);
+    if (this.disposed) { this.coyoteTimers = []; return; }
+    this.coyoteTimers = [
+      this.options.setTimer(() => this.tick(), dueIn + BRAIN_RECONNECTING_AFTER_MS),
+      this.options.setTimer(() => this.tick(), dueIn + BRAIN_OFFLINE_AFTER_MS),
+    ];
   }
 
   private down(): void {
@@ -92,10 +96,9 @@ export class BrainLiveStream {
     this.closeStream = null;
     const firstFailure = this.streamDownAt === null;
     if (firstFailure) {
+      // A closed or errored stream starts both deadlines at once.
       this.streamDownAt = this.options.now();
-      // Exact coyote deadlines; the periodic tick only covers a silent (heartbeat-less) stream.
-      this.options.setTimer(() => this.tick(), BRAIN_RECONNECTING_AFTER_MS);
-      this.options.setTimer(() => this.tick(), BRAIN_OFFLINE_AFTER_MS);
+      this.scheduleCoyote(0);
     }
     // A routine stream rotation reconnects at once, inside the 800 ms grace; repeated failures back off.
     const delay = firstFailure ? 0 : this.reconnectDelay;
@@ -109,8 +112,9 @@ export class BrainLiveStream {
 
   dispose(): void {
     this.disposed = true;
-    for (const timer of [this.livenessTimer, this.reconnectTimer]) if (timer !== null) this.options.clearTimer(timer);
-    this.livenessTimer = this.reconnectTimer = null;
+    for (const timer of [...this.coyoteTimers, this.reconnectTimer]) if (timer !== null) this.options.clearTimer(timer);
+    this.coyoteTimers = [];
+    this.reconnectTimer = null;
     this.closeStream?.();
     this.closeStream = null;
   }
