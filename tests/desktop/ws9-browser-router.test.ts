@@ -43,7 +43,13 @@ describe("WS-9 C2 routed partition: local proxy → route → computer", () => {
 
   beforeEach(async () => {
     live.sessions = [];
-    site = createHttpServer((req, res) => { res.setHeader("content-type", "text/plain"); res.end(`routed:${req.url}`); });
+    site = createHttpServer((req, res) => {
+      res.setHeader("content-type", "text/plain");
+      if (req.method !== "POST") { res.end(`routed:${req.url}`); return; }
+      let body = "";
+      req.on("data", (chunk) => { body += chunk; });
+      req.on("end", () => res.end(`posted:${body}`));
+    });
     echo = createNetServer((socket) => socket.on("data", (data) => socket.write(Buffer.concat([Buffer.from("echo:"), data]))));
     await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
     await new Promise<void>((resolve) => echo.listen(0, "127.0.0.1", resolve));
@@ -106,6 +112,24 @@ describe("WS-9 C2 routed partition: local proxy → route → computer", () => {
     await new Promise<void>((resolve) => socket.on("data", () => { if (received.join("").includes("echo:ping")) resolve(); }));
     expect(received.join("")).toContain("echo:ping");
     socket.destroy();
+  });
+
+  it("forwards a chunked upload intact (the body is framed again)", async () => {
+    const result = await new Promise<{ status: number; body: string }>((resolve, reject) => {
+      const req = httpRequest({
+        host: "127.0.0.1", port: proxy.port, method: "POST", path: `http://127.0.0.1:${sitePort}/upload`,
+        headers: { "proxy-authorization": auth(), host: `127.0.0.1:${sitePort}`, "transfer-encoding": "chunked" },
+      }, (res) => {
+        let body = "";
+        res.on("data", (chunk) => { body += chunk; });
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
+      });
+      req.on("error", reject);
+      req.write("first-part;");
+      req.write("second-part");
+      req.end();
+    });
+    expect(result).toEqual({ status: 200, body: "posted:first-part;second-part" });
   });
 
   it("refuses another local process without the partition's credential", async () => {

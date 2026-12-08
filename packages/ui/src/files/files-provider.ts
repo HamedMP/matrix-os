@@ -1,4 +1,6 @@
 import {
+  FilesJobResultSchema,
+  type FilesJobResult,
   FilesSearchResultSchema,
   FilesTextSearchResultSchema,
   FilesRecentsResponseSchema,
@@ -58,6 +60,7 @@ export interface FilesProvider {
   search?(query: string, options: { content: boolean; signal: AbortSignal }): Promise<FilesSearchResult>;
   /** F-11 changes; a computer without them shows a read-only menu. */
   mutate?: FilesMutations;
+  jobs?: FilesJobs;
   /** F-6 version history (`files.versions.*`); absent when the computer has none. */
   versions?: {
     list(path: string): Promise<FileVersionsResponse>;
@@ -68,6 +71,36 @@ export interface FilesProvider {
 export interface FilesTrashReceipt {
   trashPath: string;
   entryId?: string;
+}
+
+/** Why a file job (Compress, Extract, batch Rename) was refused; the UI says it in plain words. */
+export type FilesJobErrorCode = "conflict" | "too_large" | "unsafe_archive" | "busy" | "not_found" | "no_access" | "offline" | "unavailable";
+
+export class FilesJobError extends Error {
+  constructor(readonly code: FilesJobErrorCode) {
+    super(code);
+    this.name = "FilesJobError";
+  }
+}
+
+export function filesJobErrorForStatus(status: number): FilesJobErrorCode {
+  if (status === 409) return "conflict";
+  if (status === 413) return "too_large";
+  if (status === 422) return "unsafe_archive";
+  if (status === 429) return "busy";
+  if (status === 404 || status === 400) return "not_found";
+  if (status === 401 || status === 403) return "no_access";
+  if (status === 502 || status === 504) return "offline";
+  return "unavailable";
+}
+
+/** F-11 file jobs on one computer; absent when its gateway has none. */
+export interface FilesJobs {
+  /** Zips items of one folder next to them; resolves with the archive's path. */
+  compress(paths: readonly string[]): Promise<string>;
+  /** Unzips into a new folder next to the archive; resolves with the folder's path. */
+  extract(path: string): Promise<string>;
+  batchRename(folder: string, renames: ReadonlyArray<{ from: string; to: string }>): Promise<number>;
 }
 
 export interface FilesMutations {
@@ -184,6 +217,11 @@ export function createGatewayFilesProvider(
       if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));
       return FilesSearchResultSchema.parse(await response.json());
     },
+    jobs: {
+      compress: (paths) => postJob(fetchFn, `${gatewayUrl}/api/files/jobs/compress`, { paths }).then((result) => result.path ?? ""),
+      extract: (path) => postJob(fetchFn, `${gatewayUrl}/api/files/jobs/extract`, { path }).then((result) => result.path ?? ""),
+      batchRename: (folder, renames) => postJob(fetchFn, `${gatewayUrl}/api/files/jobs/batch-rename`, { folder, renames }).then((result) => result.renamed ?? 0),
+    },
     mutate: {
       mkdir: (path) => postJson(fetchFn, `${gatewayUrl}/api/files/mkdir`, { path }).then(() => undefined),
       async write(path, data, options) {
@@ -246,6 +284,19 @@ async function getJson(fetchFn: typeof fetch, url: string): Promise<unknown> {
   }
   if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));
   return response.json();
+}
+
+async function postJob(fetchFn: typeof fetch, url: string, body: unknown): Promise<FilesJobResult> {
+  let response: Response;
+  try {
+    // Jobs read and write whole folders: a longer (still bounded) wait than other requests.
+    response = await fetchFn(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(120_000) });
+  } catch (error: unknown) {
+    console.warn("[files] Job request failed:", error instanceof Error ? error.name : "UnknownError");
+    throw new FilesJobError("offline");
+  }
+  if (!response.ok) throw new FilesJobError(filesJobErrorForStatus(response.status));
+  return FilesJobResultSchema.parse(await response.json());
 }
 
 async function postJson(fetchFn: typeof fetch, url: string, body: unknown): Promise<unknown> {

@@ -14,6 +14,10 @@ export interface BrowserRouteDeps {
   requirePrincipal: (c: Context) => { userId: string };
   /** `studio_v2_ws9` on and the routed-browser kill switch off. */
   enabled: () => boolean | Promise<boolean>;
+  /** How often open routes re-check `enabled` (the kill switch); default 15 s. */
+  switchCheckMs?: number;
+  /** Product analytics: `ws9_route_state {state}` (an enum only). */
+  onRouteState?: (state: "routed" | "closed" | "route_lost" | "busy") => void;
   selfPorts: readonly number[];
   decide?: ReturnType<typeof createEgressPolicy>;
 }
@@ -74,6 +78,7 @@ export function registerBrowserRouteRoutes(deps: BrowserRouteDeps) {
           return;
         }
         if (sessions.size >= MAX_SESSIONS) {
+          deps.onRouteState?.("busy");
           ws.close(1013, "Route busy");
           return;
         }
@@ -93,26 +98,46 @@ export function registerBrowserRouteRoutes(deps: BrowserRouteDeps) {
       onMessage(event) {
         const bytes = bytesOf(event.data);
         if (!bytes) { session?.shutdown("closed"); return; }
+        const wasAuthed = session?.isAuthed() ?? false;
         session?.handle(bytes);
+        if (!wasAuthed && session?.isAuthed()) deps.onRouteState?.("routed");
       },
       onClose() {
         if (session) {
           sessions.delete(session);
+          if (session.isAuthed()) deps.onRouteState?.("closed");
           session.shutdown("closed");
         }
       },
       onError() {
         if (session) {
           sessions.delete(session);
+          if (session.isAuthed()) deps.onRouteState?.("route_lost");
           session.shutdown("route_lost");
         }
       },
     };
   }));
 
+  // The kill switch also ends routes that are already open, not only new tickets.
+  let checking = false;
+  const switchCheck = setInterval(() => {
+    if (sessions.size === 0 || checking) return;
+    checking = true;
+    void Promise.resolve(deps.enabled()).then((on) => {
+      if (on) return;
+      for (const session of sessions) session.shutdown("closed");
+      sessions.clear();
+    }, (error: unknown) => {
+      console.warn("[browser-route] Switch check failed:", error instanceof Error ? error.name : "UnknownError");
+    }).finally(() => { checking = false; });
+  }, deps.switchCheckMs ?? 15_000);
+  switchCheck.unref?.();
+
   return {
     /** Shutdown drain: every stream gets a close frame, so tabs show "Route lost", never a direct load. */
     close(): void {
+      clearInterval(switchCheck);
       for (const session of sessions) session.shutdown("route_lost");
       sessions.clear();
     },
