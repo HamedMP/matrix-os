@@ -2,10 +2,10 @@
  * WS-11 platform composition (spec 2789 §10). Bootstraps the team-org tables,
  * builds the Team routes over the organization projection that collaboration
  * bootstrap owns, and runs the invite sweeper (expiry, stuck joins, webhook-first
- * email invites, queued Clerk cleanups). Without the projection
- * (collaboration fail-closed) every Team route answers 503, because missing
- * configuration is not "not found". Shutdown clears the sweeper and waits for
- * an in-flight tick (5 s cap) before the pool owner closes the pool.
+ * email invites, queued Clerk cleanups, access requests, retention). Without the
+ * projection (collaboration fail-closed) every Team route answers 503, because
+ * missing configuration is not "not found". Shutdown stops the sweeper and waits
+ * for every task of an in-flight tick (5 s cap) before the pool owner closes the pool.
  */
 import { Hono } from "hono";
 import type { Kysely } from "kysely";
@@ -26,7 +26,9 @@ import { createTeamJoinRoutes } from "./join-routes.js";
 import { TeamJoin, type JoinUpstream } from "./join.js";
 import { createTeamMembershipHook, sweepUnresolvedRevokes } from "./membership-hook.js";
 import type { MembershipProjectionHook } from "../organizations/commands.js";
+import { purgeTeamRetention } from "./retention.js";
 import { createTeamRosterRoutes } from "./roster-routes.js";
+import { startTeamSweeper, type TeamSweeper } from "./sweeper.js";
 import { appOrigin } from "../origins.js";
 import { runtimeSelectionSourceKey } from "../request-admission.js";
 import type { TeamMemberProfile } from "./roster-read.js";
@@ -161,21 +163,23 @@ export async function createTeamOrg(options: {
     }));
   }
 
-  let sweepTimer: ReturnType<typeof setInterval> | undefined;
-  let sweeping: Promise<unknown> | undefined;
+  let sweeper: TeamSweeper | undefined;
   // The four services are built together under `options.db`, so the guard only narrows their types.
-  if (options.startTimers && invites && join && cleanups && appAccess) {
-    const sweeper = invites;
-    const joiner = join;
-    const cleaner = cleanups;
-    const requests = appAccess;
-    sweepTimer = setInterval(() => {
-      if (sweeping) return;
-      sweeping = Promise.all([sweeper.expireDue(), joiner.retryAwaitingUpstream(), joiner.settleProjectedEmailInvites(), cleaner.run(), sweepRevokes?.(), requests.sweep()])
-        .catch((error: unknown) => console.warn("[team] invite expiry sweep failed", error instanceof Error ? error.name : "UnknownError"))
-        .finally(() => { sweeping = undefined; });
-    }, INVITE_SWEEP_INTERVAL_MS);
-    sweepTimer.unref?.();
+  if (options.startTimers && options.db && invites && join && cleanups && appAccess) {
+    const [db, expiring, joiner, cleaner, requests, now] = [options.db, invites, join, cleanups, appAccess, options.now ?? (() => new Date())];
+    sweeper = startTeamSweeper({
+      intervalMs: INVITE_SWEEP_INTERVAL_MS,
+      shutdownWaitMs: SHUTDOWN_WAIT_MS,
+      tasks: [
+        ["invite-expiry", () => expiring.expireDue()],
+        ["join-retry", () => joiner.retryAwaitingUpstream()],
+        ["email-invite-settle", () => joiner.settleProjectedEmailInvites()],
+        ["clerk-cleanups", () => cleaner.run()],
+        ["unresolved-revokes", async () => sweepRevokes?.()],
+        ["access-requests", () => requests.sweep()],
+        ["retention", () => purgeTeamRetention(db, { now: now() })],
+      ],
+    });
   }
 
   return {
@@ -189,13 +193,8 @@ export async function createTeamOrg(options: {
     membershipHook,
     appAccess,
     async shutdown() {
-      if (sweepTimer) clearInterval(sweepTimer);
-      sweepTimer = undefined;
-      if (sweeping) {
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        await Promise.race([sweeping, new Promise((resolve) => { timer = setTimeout(resolve, SHUTDOWN_WAIT_MS); })]);
-        if (timer) clearTimeout(timer);
-      }
+      await sweeper?.stop();
+      sweeper = undefined;
     },
   };
 }

@@ -150,9 +150,9 @@ export interface TeamOrgDatabase extends OrganizationPlatformDatabase {
 }
 
 export const TEAM_ORG_SCHEMA_REVISION = {
-  // 7 is layer A3 below this one; 4 and 6 were this layer on earlier A3 bases. Never reuse a generation.
-  generation: 8,
-  fingerprint: "ws11-team-org-b2-access-approval-activation-v8",
+  // 8 is layer B2 below this one, 7 is A3; 4 and 6 were B2 on earlier A3 bases. Never reuse a generation.
+  generation: 9,
+  fingerprint: "ws11-team-org-c0-hardening-v9",
 } as const;
 
 export async function bootstrapTeamOrgDatabase(db: Kysely<TeamOrgDatabase>): Promise<void> {
@@ -316,6 +316,23 @@ async function createTeamOrgTables(db: Transaction<TeamOrgDatabase>): Promise<vo
     )
   `.execute(db);
   await addAccessApprovalActivation(db);
+  await addMembershipHardening(db);
+}
+
+/**
+ * Layer C0 (generation 9, codex #4128 round 3). Expand-only indexes for the sweeper's bounded
+ * passes: retention of deleted teams and audit entries, and expiry of link approval requests.
+ */
+async function addMembershipHardening(db: Transaction<TeamOrgDatabase>): Promise<void> {
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_organization_groups_deleted
+      ON organization_groups(deleted_at) WHERE deleted_at IS NOT NULL
+  `.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS idx_organization_audit_created ON organization_audit(created_at)`.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_organization_invite_redemptions_awaiting_approval
+      ON organization_invite_redemptions(updated_at) WHERE state = 'awaiting_approval'
+  `.execute(db);
 }
 
 /**
