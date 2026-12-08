@@ -75,11 +75,11 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
   return (
     <div className="flex h-full min-h-0 flex-col bg-background text-foreground" data-testid="web-mobile-studio">
       <WebMobileOverlays openChat={onClassic} />
-      {tab === "studio" ? <StudioTab data={data} onOpen={open} /> : null}
+      {tab === "studio" ? <StudioTab data={data} now={now} onOpen={open} /> : null}
       {tab === "studio" ? (
         <WebPushPrePrompt agentStarted={allSessions(data.states).some((session) => Boolean(session.agent))} needsYouNow={needsYouCount(data.inbox) > 0} />
       ) : null}
-      {tab === "inbox" ? <InboxTab data={data} decisions={decisions} now={now} /> : null}
+      {tab === "inbox" ? <InboxTab data={data} decisions={decisions} now={now} onOpenSession={(computerId, sessionRef) => open({ id: sessionRef, computerId } as StudioSession)} /> : null}
       {tab === "rabbits" ? <RabbitsTab computers={data.computers} /> : null}
       {tab === "brain" ? <BrainTab computers={data.computers} /> : null}
       {tab === "more" && storeOpen ? <StoreScreen computers={data.computers} onBack={() => setStoreOpen(false)} /> : null}

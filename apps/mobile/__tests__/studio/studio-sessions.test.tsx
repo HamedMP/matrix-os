@@ -14,10 +14,11 @@ jest.mock("@clerk/clerk-expo", () => ({ useAuth: () => ({ userId: "user_1" }) })
 const mockPush = jest.fn();
 jest.mock("expo-router", () => ({ useRouter: () => ({ push: mockPush }) }));
 const mockCreate = jest.fn(async () => "main:t9");
-const mockRename = jest.fn(async () => undefined);
-jest.mock("../../lib/client", () => ({
-  useMobileClient: () => ({ computer: () => ({ terminals: { create: mockCreate }, sessions: { rename: mockRename } }) }),
-}));
+const mockRename = jest.fn(async (..._args: unknown[]) => undefined);
+const mockClient = { computer: () => ({ terminals: { create: mockCreate }, sessions: { rename: mockRename } }) };
+jest.mock("../../lib/client", () => ({ useMobileClient: () => mockClient }));
+const mockStartDraft = jest.fn();
+jest.mock("../../lib/canonical-chat-session-context", () => ({ useCanonicalChatSession: () => ({ startDraftChat: mockStartDraft }) }));
 const mockStore = new Map<string, string>();
 jest.mock("@react-native-async-storage/async-storage", () => ({
   getItem: jest.fn(async (key: string) => mockStore.get(key) ?? null),
@@ -118,5 +119,67 @@ describe("Studio sessions (M2.1, M2.9, M2.10, M2.11)", () => {
     const mounted = screen.getAllByRole("button").filter((n) => String(n.props.testID ?? "").startsWith("session-row-"));
     expect(mounted.length).toBeLessThanOrEqual(50);
     expect(mounted.length).toBeGreaterThan(0);
+  });
+
+  it("counts only visible rows: archiving the only Working session leaves no Working count (Greptile #4131)", async () => {
+    renderScreen(data([row("w", { status: "working" }), row("i")]));
+    await act(async () => undefined);
+    expect(screen.getByText("Working · 1")).toBeTruthy();
+    fireEvent(screen.getByTestId("session-row-alice:primary/w"), "accessibilityAction", { nativeEvent: { actionName: "archive" } });
+    expect(screen.queryByText("Working · 1")).toBeNull();
+    expect(screen.getByText("Working")).toBeTruthy();
+  });
+
+  it("starts a fresh Chat draft instead of reopening the selected conversation (Greptile #4131)", async () => {
+    mockStartDraft.mockClear();
+    renderScreen(data([]));
+    await act(async () => undefined);
+    fireEvent.press(screen.getByRole("button", { name: "New session" }));
+    fireEvent.press(screen.getByTestId("new-session-kind-chat"));
+    fireEvent.press(screen.getByTestId("new-session-start"));
+    expect(mockStartDraft).toHaveBeenCalledTimes(1);
+    expect(mockPush).toHaveBeenCalledWith("/(drawer)");
+  });
+
+  it("does not start on a picked computer that went away (Greptile #4131)", async () => {
+    const other: StudioComputer = { ...main, id: "alice:mac", slot: "mac", label: "Mac" };
+    const both = data([], { computers: [main, other] });
+    const view = renderScreen(both);
+    await act(async () => undefined);
+    fireEvent.press(screen.getByRole("button", { name: "New session" }));
+    fireEvent.press(screen.getByTestId("new-session-computer-alice:mac"));
+    view.rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <SafeAreaInsetsContext.Provider value={{ top: 47, right: 0, bottom: 34, left: 0 }}>
+          <StudioScreen data={data([], { computers: [main, { ...other, availability: "offline" as StudioComputer["availability"] }] })} />
+        </SafeAreaInsetsContext.Provider>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByTestId("new-session-computer-alice:primary").props.accessibilityState).toMatchObject({ selected: true });
+  });
+
+  it("queues a rename made while the computer is offline and sends it when it is back (Greptile #4131)", async () => {
+    mockRename.mockClear();
+    mockRename.mockImplementationOnce(async () => { throw new Error("offline"); });
+    const offline = data([row("dev")], { connection: { [main.id]: "offline" } } as Partial<StudioComputersState>);
+    const view = renderScreen(offline);
+    await act(async () => undefined);
+    fireEvent(screen.getByTestId("session-row-alice:primary/dev"), "accessibilityAction", { nativeEvent: { actionName: "rename" } });
+    fireEvent.changeText(screen.getByLabelText("Session name"), "build");
+    const confirm = screen.getAllByRole("button", { name: "Rename" }).at(-1)!;
+    await act(async () => { fireEvent.press(confirm); });
+    await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+    expect(screen.getByText("Saved on this phone. It renames when Main computer is back.")).toBeTruthy();
+    expect(mockStore.get("matrix.studio.offline-queue.user_1")).toContain("build");
+    view.rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <SafeAreaInsetsContext.Provider value={{ top: 47, right: 0, bottom: 34, left: 0 }}>
+          <StudioScreen data={data([row("dev")], { connection: { [main.id]: "connected" } } as Partial<StudioComputersState>)} />
+        </SafeAreaInsetsContext.Provider>
+      </QueryClientProvider>,
+    );
+    await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+    expect(mockRename).toHaveBeenLastCalledWith(expect.objectContaining({ id: "dev", revision: 1 }), "build");
+    expect(JSON.parse(mockStore.get("matrix.studio.offline-queue.user_1") ?? "[]")).toEqual([]);
   });
 });

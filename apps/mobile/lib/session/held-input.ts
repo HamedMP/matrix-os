@@ -12,15 +12,27 @@ export const HELD_INPUT_WINDOW_MS = 5_000;
 
 export interface HeldInput {
   frames: readonly string[];
+  /** Per frame: whether it is a byte-valued xterm report (sent with sendBinary). */
+  binary: readonly boolean[];
   bytes: number;
   paused: boolean;
   /** When the first held key was typed; null while nothing is held. */
   since: number | null;
   /** Keystrokes dropped because the outage outlasted the window. */
   dropped: number;
+  /**
+   * This outage outlasted the window: later keys in it are dropped (counted)
+   * too, so only the tail of what the user typed can never arrive.
+   */
+  closed: boolean;
 }
 
-export const EMPTY_HELD_INPUT: HeldInput = { frames: [], bytes: 0, paused: false, since: null, dropped: 0 };
+export const EMPTY_HELD_INPUT: HeldInput = { frames: [], binary: [], bytes: 0, paused: false, since: null, dropped: 0, closed: false };
+
+/** The device writes again: the next outage gets its own window. */
+export function reopenHeldInput(held: HeldInput): HeldInput {
+  return held.closed ? { ...held, closed: false } : held;
+}
 
 function utf8Length(value: string): number {
   let bytes = 0;
@@ -32,16 +44,17 @@ function utf8Length(value: string): number {
 }
 
 /** Adds `data` if it fits. A frame that does not fit pauses input instead of being dropped silently. */
-export function holdInput(held: HeldInput, data: string, now: number = Date.now()): { held: HeldInput; accepted: boolean } {
+export function holdInput(held: HeldInput, data: string, now: number = Date.now(), binary = false): { held: HeldInput; accepted: boolean } {
   if (!data) return { held, accepted: true };
   const current = expireHeldInput(held, now);
+  if (current.closed) return { held: { ...current, dropped: current.dropped + 1 }, accepted: false };
   if (current.paused) return { held: current, accepted: false };
   const size = utf8Length(data);
   if (current.frames.length + 1 > HELD_INPUT_MAX_FRAMES || current.bytes + size > HELD_INPUT_MAX_BYTES) {
     return { held: { ...current, paused: true }, accepted: false };
   }
   return {
-    held: { ...current, frames: [...current.frames, data], bytes: current.bytes + size, paused: false, since: current.since ?? now },
+    held: { ...current, frames: [...current.frames, data], binary: [...current.binary, binary], bytes: current.bytes + size, paused: false, since: current.since ?? now },
     accepted: true,
   };
 }
@@ -49,7 +62,7 @@ export function holdInput(held: HeldInput, data: string, now: number = Date.now(
 /** Drops held keys once the outage has lasted past the window; they are counted, never sent. */
 export function expireHeldInput(held: HeldInput, now: number): HeldInput {
   if (held.since === null || now - held.since < HELD_INPUT_WINDOW_MS) return held;
-  return { frames: [], bytes: 0, paused: false, since: null, dropped: held.dropped + held.frames.length };
+  return { frames: [], binary: [], bytes: 0, paused: false, since: null, dropped: held.dropped + held.frames.length, closed: true };
 }
 
 export function droppedNotice(held: HeldInput): string | null {
@@ -61,15 +74,16 @@ export function droppedNotice(held: HeldInput): string | null {
  * Sends held frames in order. Stops at the first frame the socket refuses and
  * keeps it and everything after it, so nothing is lost or reordered.
  */
-export function replayHeldInput(held: HeldInput, send: (data: string) => boolean, now: number = Date.now()): HeldInput {
+export function replayHeldInput(held: HeldInput, send: (data: string, binary: boolean) => boolean, now: number = Date.now()): HeldInput {
   const current = expireHeldInput(held, now);
   let index = 0;
-  while (index < current.frames.length && send(current.frames[index] as string)) index += 1;
+  while (index < current.frames.length && send(current.frames[index] as string, current.binary[index] === true)) index += 1;
   if (index === 0) return current;
   const frames = current.frames.slice(index);
   return {
     ...current,
     frames,
+    binary: current.binary.slice(index),
     bytes: frames.reduce((sum, frame) => sum + utf8Length(frame), 0),
     paused: false,
     since: frames.length > 0 ? current.since : null,

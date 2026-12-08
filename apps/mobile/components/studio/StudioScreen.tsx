@@ -12,6 +12,7 @@ import { MToast } from "@/components/m/Toast";
 import { ComputerStrip } from "@/components/studio/ComputerStrip";
 import { NewSessionSheet, type NewSessionKind } from "@/components/studio/NewSessionSheet";
 import { Chip, ConfirmDialog, ItemRowSkeletons } from "@/components/ui";
+import { useCanonicalChatSession } from "@/lib/canonical-chat-session-context";
 import { useMobileClient } from "@/lib/client";
 import { mTokens } from "@/lib/m-tokens";
 import { studioSubtitle, type StudioComputer, type StudioSession } from "@/lib/studio/model";
@@ -63,13 +64,25 @@ export function StudioScreen({ data }: StudioScreenProps) {
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ session: StudioSession; value: string } | null>(null);
-  const actions = useSessionActions(userId);
+  const { startDraftChat } = useCanonicalChatSession();
+  const actions = useSessionActions(userId, {
+    isOffline: (computerId) => data.connection?.[computerId] === "offline" || data.connection?.[computerId] === "reconnecting",
+    labelOf: (computerId) => data.computers.find((c) => c.id === computerId)?.label ?? "your computer",
+  });
+  const connectedKey = data.computers.filter((c) => data.connection?.[c.id] === "connected").map((c) => c.id).join(",");
+  const { replayOffline } = actions;
+  useEffect(() => {
+    // A computer came back (or the app started): send routine edits saved while it was away.
+    void replayOffline();
+  }, [connectedKey, replayOffline]);
   const now = useMinuteClock();
   const showSkeleton = useDelayedFlag(data.loading, mTokens.skeletonDelayMs);
 
   const effectiveSelection = selection === "all" || data.computers.some((c) => c.id === selection) ? selection : "all";
   const computersById = useMemo(() => Object.fromEntries(data.computers.map((c) => [c.id, c])) as Record<string, StudioComputer>, [data.computers]);
-  const counts = filterCounts(allSessions(data.states).filter((s) => effectiveSelection === "all" || s.computerId === effectiveSelection));
+  // Counts follow the visible rows: archived sessions are hidden, so they are not counted.
+  const counts = filterCounts(allSessions(data.states).filter((s) =>
+    (effectiveSelection === "all" || s.computerId === effectiveSelection) && !actions.prefs.archived.has(`${s.computerId}/${s.id}`)));
   const sections = groupSessions({ computers: data.computers, states: data.states, selection: effectiveSelection, filter, prefs: actions.prefs, pages, connection: data.connection });
 
   const refresh = async () => {
@@ -84,6 +97,8 @@ export function StudioScreen({ data }: StudioScreenProps) {
   const start = async (kind: NewSessionKind, computerId: string) => {
     if (kind === "chat") {
       setSheetOpen(false);
+      // A new session is a new conversation, never the chat that was open last.
+      startDraftChat();
       router.push("/(drawer)" as never);
       return;
     }

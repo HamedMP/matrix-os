@@ -13,8 +13,10 @@ import {
 } from "@/lib/studio/model";
 
 import { studioQueryKeys } from "@/lib/studio/cache-keys";
+import { summaryFailingSince } from "@matrix-os/contracts/mobile";
 
 export { studioQueryKeys };
+export { summaryFailingSince };
 
 const SUMMARY_REFRESH_MS = 5_000;
 const COMPUTERS_REFRESH_MS = 30_000;
@@ -64,13 +66,7 @@ export function useStudioComputers(): StudioComputersState {
   const failingSince: Record<string, number | null> = {};
   computers.forEach((computer, index) => {
     const query = summaries[index];
-    if (!query?.isError) {
-      failingSince[computer.id] = null;
-      return;
-    }
-    failingSince[computer.id] = query.dataUpdatedAt > 0
-      ? query.dataUpdatedAt + SUMMARY_REFRESH_MS
-      : computersQuery.dataUpdatedAt;
+    failingSince[computer.id] = query ? summaryFailingSince(query, SUMMARY_REFRESH_MS) : null;
   });
   const connection = useConnectionViews(failingSince, useForegroundedAt());
   const reachable = computers.filter((computer) => computer.availability === "available");
