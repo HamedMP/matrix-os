@@ -22,3 +22,5 @@ export { useBtwSideChat, parseBtwCommand, BTW_FAILED } from "./use-btw-side-chat
 export { ComposerContextRow } from "./composer/ComposerContextRow.js";
 export { STUDIO_NEW_CHAT_STARTERS, type ChatNewChatStudio } from "./new-chat/studio-starters.js";
 export { ReplyChip } from "./composer/ReplyChip.js";
+export { ChatEffortControl } from "./composer/ChatEffortControl.js";
+export { findEffortOption } from "./composer/effort-option.js";
