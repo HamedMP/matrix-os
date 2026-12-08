@@ -15,6 +15,7 @@ export const RECONNECTING_AFTER_MS = 800;
 export const OFFLINE_AFTER_MS = 5_000;
 const RECONNECT_BACKOFF_MS = [500, 1_000, 2_000, 5_000, 10_000] as const;
 const PING_MS = 20_000;
+const UNAVAILABLE_RETRY_MS = 5 * 60_000;
 const FIRST_PAGE = 100;
 
 export interface AgentsInboxComputer {
@@ -31,6 +32,7 @@ export interface AgentsInboxStore {
   retry(computerId?: string): void;
   /** Optimistic action: applied at once, reconciled with the server's revision, never silently reverted. */
   act(computerId: string, item: ActivityInboxItem, request: InboxActRequest): Promise<ActivityInboxItem>;
+  clientFor(computerId: string): AgentsClient | null;
   /** "Mark all read" on every computer up to what this client has seen (INB-6). */
   markAllRead(device: string): Promise<void>;
 }
@@ -120,7 +122,11 @@ export function createAgentsInboxStore(options: {
         return;
       }
       if (stopped || reconnectTimer) return;
-      const delay = RECONNECT_BACKOFF_MS[Math.min(attempt, RECONNECT_BACKOFF_MS.length - 1)]!;
+      // Off or not served here (flag off, older gateway): check back rarely, not every few seconds.
+      const code = states.find((candidate) => candidate.computerId === computer.computerId)?.errorCode;
+      const delay = code === "unavailable" || code === "not_found"
+        ? UNAVAILABLE_RETRY_MS
+        : RECONNECT_BACKOFF_MS[Math.min(attempt, RECONNECT_BACKOFF_MS.length - 1)]!;
       attempt += 1;
       reconnectTimer = setTimeout(() => {
         reconnectTimer = null;
@@ -239,6 +245,9 @@ export function createAgentsInboxStore(options: {
         update(computerId, (state) => ({ ...state, items: { ...state.items, [item.id]: state.items[item.id] ?? item } }));
         throw error;
       }
+    },
+    clientFor(computerId) {
+      return options.computers.find((computer) => computer.computerId === computerId)?.client ?? null;
     },
     async markAllRead(device) {
       await Promise.allSettled(options.computers.map(async (computer) => {

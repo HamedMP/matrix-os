@@ -1,70 +1,17 @@
 import { useMemo, useState, type CSSProperties } from "react";
-import { inboxFilterOf, type ActivityInboxItem, type InboxActionType, type InboxFilter, type InboxTarget } from "@matrix-os/contracts/agents-orchestration";
-import { AgentsClientError } from "./agents-client.js";
-import { inboxRows, summarizeInbox, type InboxRowModel } from "./inbox-model.js";
+import { inboxFilterOf, type InboxFilter } from "@matrix-os/contracts/agents-orchestration";
+import { inboxRows, summarizeInbox } from "./inbox-model.js";
 import type { AgentsInboxStore } from "./inbox-store.js";
 import { InboxCard } from "./InboxRow.js";
 import { InboxEmpty } from "./InboxEmpty.js";
+import { approvalFor, useInboxActions, type InboxOpenHandler } from "./inbox-actions.js";
 import { useAgentsInbox, useNow } from "./use-agents-inbox.js";
 
-const UNDO_MS = 5_000;
 const FILTERS: ReadonlyArray<{ id: InboxFilter; label: string }> = [
   { id: "all", label: "All" }, { id: "agents", label: "Agents" }, { id: "rabbits", label: "Rabbits" }, { id: "computers", label: "Computers" },
 ];
 const muted: CSSProperties = { color: "var(--text-tertiary, var(--muted-foreground))" };
 const border: CSSProperties = { borderColor: "var(--border-subtle, var(--border))" };
-
-export interface InboxOpenHandler {
-  (target: InboxTarget, context: { computerId: string; item: ActivityInboxItem }): void;
-}
-
-interface Pending {
-  row: InboxRowModel;
-  label: string;
-  next: ActivityInboxItem;
-  timer: ReturnType<typeof setTimeout>;
-}
-
-/** Shared action handling: optimistic, 5 s undo for dismiss and snooze, stale answers kept visible. */
-export function useInboxActions(store: AgentsInboxStore, onOpen: InboxOpenHandler) {
-  const [pending, setPending] = useState<Pending | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  async function run(row: InboxRowModel, type: InboxActionType) {
-    setNotice(null);
-    if (type === "open") {
-      onOpen(row.item.target, { computerId: row.computerId, item: row.item });
-      return;
-    }
-    if (type !== "dismiss" && type !== "snooze") {
-      // Approve, reply and friends arrive with their own layers (A2+): open the source instead.
-      onOpen(row.item.target, { computerId: row.computerId, item: row.item });
-      return;
-    }
-    try {
-      const next = await store.act(row.computerId, row.item, type === "dismiss"
-        ? { type: "dismiss", baseRevision: row.item.revision }
-        : { type: "snooze", baseRevision: row.item.revision, hours: 24 });
-      if (pending) clearTimeout(pending.timer);
-      const timer = setTimeout(() => setPending((current) => (current?.next.id === next.id ? null : current)), UNDO_MS);
-      setPending({ row, next, timer, label: type === "dismiss" ? "Dismissed" : "Snoozed for 1 day" });
-    } catch (error: unknown) {
-      setNotice(error instanceof AgentsClientError && error.code === "stale_revision"
-        ? "This item changed: review it again"
-        : "Something went wrong · Retry");
-    }
-  }
-  async function undo() {
-    if (!pending) return;
-    clearTimeout(pending.timer);
-    setPending(null);
-    try {
-      await store.act(pending.row.computerId, pending.next, { type: "reopen", baseRevision: pending.next.revision });
-    } catch (error: unknown) {
-      setNotice(error instanceof AgentsClientError && error.code === "stale_revision" ? "It changed since: it is back in the list" : "Undo failed");
-    }
-  }
-  return { run, undo, pending, notice };
-}
 
 export function UndoBar({ pending, notice, onUndo }: { pending: { label: string } | null; notice: string | null; onUndo(): void }) {
   if (!pending && !notice) return null;
@@ -116,7 +63,8 @@ export function ActivityInbox({ store, onOpen, device, singleComputer = true }: 
     </div>
     <div className="min-h-0 flex-1 overflow-y-auto">
       {visible.length > 0
-        ? <ul aria-label="Inbox items">{visible.map((row) => <li key={row.item.id}><InboxCard row={row} now={now} onAction={(type) => { void actions.run(row, type); }} /></li>)}</ul>
+        ? <ul aria-label="Inbox items">{visible.map((row) => <li key={row.item.id}><InboxCard row={row} now={now} onAction={(type) => { void actions.run(row, type); }}
+          approval={approvalFor(store, row, device)} /></li>)}</ul>
         : rows.length > 0
           ? <p className="p-8 text-center text-xs" style={muted}>Nothing in this filter.</p>
           : <InboxEmpty summary={summary} onRetry={() => store.retry()} />}

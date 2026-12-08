@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { inboxPill, type InboxActionType } from "@matrix-os/contracts/agents-orchestration";
 import { formatAge, type InboxRowModel } from "./inbox-model.js";
 import { DOT, PILL_LABEL, PILL_STYLE, rowSubtitle } from "./inbox-presentation.js";
@@ -25,7 +25,7 @@ export function InboxRow({ row, now, selected, onSelect }: { row: InboxRowModel;
 }
 
 /** Card for the full-width inbox (34.4): source line, title, preview, pill, up to 4 labelled actions. */
-export function InboxCard({ row, now, onAction }: { row: InboxRowModel; now: number; onAction(type: InboxActionType): void }) {
+export function InboxCard({ row, now, onAction, approval }: { row: InboxRowModel; now: number; onAction(type: InboxActionType): void; approval?: ReactNode }) {
   const { item } = row;
   const pill = inboxPill(item.kind);
   return <article data-testid="agents-inbox-card" data-item-id={item.id} className="flex flex-col gap-1.5 border-b px-4 py-3"
@@ -37,8 +37,9 @@ export function InboxCard({ row, now, onAction }: { row: InboxRowModel; now: num
     </div>
     <h3 className="truncate text-sm font-semibold">{item.title}</h3>
     {item.preview ? <p className="line-clamp-2 text-xs" style={{ color: "var(--text-secondary, var(--muted-foreground))" }}>{item.preview}</p> : null}
-    {item.actions.length > 0 ? <div className="mt-1 flex flex-wrap gap-1.5">
-      {item.actions.map((action, index) => <button key={`${action.type}:${action.label}`} type="button" onClick={() => onAction(action.type)}
+    {approval ?? null}
+    {(approval ? item.actions.filter((action) => action.type !== "approve" && action.type !== "deny") : item.actions).length > 0 ? <div className="mt-1 flex flex-wrap gap-1.5">
+      {(approval ? item.actions.filter((action) => action.type !== "approve" && action.type !== "deny") : item.actions).map((action, index) => <button key={`${action.type}:${action.label}`} type="button" onClick={() => onAction(action.type)}
         className="rounded-md border px-2.5 py-1 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-current"
         style={index === 0
           ? { background: "var(--text-primary, var(--foreground))", color: "var(--bg-surface, var(--background))", borderColor: "transparent" }
