@@ -128,3 +128,9 @@ it("lets a coding-agent session suggest and recall without a chat", async () => 
   const recalled = await (await call(routes({ agent: "codex_ws_session_1" }), "/api/memory/recall", {})).json();
   expect(recalled.memories.map((m: { content: string }) => m.content)).toContain("Salary is private");
 });
+
+// Fault: a "project" fact from a chat with no project becomes an active everywhere memory that every chat recalls.
+it("keeps a project fact from a project-less chat as a suggestion", async () => {
+  const saved = await (await call(routes({ run: true }), "/api/memory/remember", { content: "Remember that I prefer short answers.", kind: "preference", scope: "project" })).json();
+  expect(saved).toMatchObject({ stored: true, state: "suggested" });
+});
