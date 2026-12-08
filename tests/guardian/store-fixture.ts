@@ -1,4 +1,4 @@
-import { Kysely, PostgresDialect } from "kysely";
+import { Kysely, PostgresDialect, sql } from "kysely";
 import { KyselyPGlite } from "kysely-pglite";
 import pg from "pg";
 import type { GuardianDatabase } from "../../packages/guardian/src/db.js";
@@ -15,6 +15,11 @@ export async function createPgliteGuardianDb(): Promise<GuardianTestDb> {
   const db = new Kysely<GuardianDatabase>({ dialect: instance.dialect });
   await runGuardianMigrations(db);
   return { db, destroy: () => db.destroy() };
+}
+
+/** Empties every Guardian table, so one migrated database can serve a whole test file. */
+export async function resetGuardianDb(db: Kysely<GuardianDatabase>): Promise<void> {
+  await sql`TRUNCATE guardian_cases, guardian_memory, guardian_fleet_alerts, guardian_fleet_users, guardian_spend`.execute(db);
 }
 
 /** A migrated schema on real Postgres (MATRIX_TEST_POSTGRES_URL), dropped on destroy. */

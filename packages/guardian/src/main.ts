@@ -1,8 +1,14 @@
 import { serve } from "@hono/node-server";
+import { diagnose } from "./agent/diagnose.js";
+import { toolSourcesFromConfig } from "./agent/sources.js";
+import { createGuardianToolHandlers } from "./agent/tools.js";
 import { createGuardianApp } from "./app.js";
+import { createCaseStore } from "./case-store.js";
+import { handleTriage, retryFleetAlerts, retrySlackCases, retryUndeliveredMessages, type CaseDeps } from "./cases.js";
 import { GuardianConfigError, loadGuardianConfig } from "./config.js";
-import { createGuardianDb } from "./db.js";
+import { createGuardianDb, createGuardianStore } from "./db.js";
 import { runDetectorLoop } from "./detector.js";
+import { createFleetTracker } from "./fleet.js";
 import { startIncidentPoller } from "./ingest/incident-poller.js";
 import { createGoogleOidcVerifier } from "./ingest/pubsub-route.js";
 import { runGuardianMigrations } from "./migrations.js";
@@ -10,9 +16,12 @@ import { createPlatformClient } from "./platform-client.js";
 import { createTriageQueue } from "./queue.js";
 import { runShutdown } from "./shutdown.js";
 import { createSignalBuffer, type GuardianSignal } from "./signals.js";
+import { createSlackClient } from "./slack.js";
+
+const RETRY_SWEEP_MS = 60_000;
 
 // Composes the central Guardian: config, its own store, migrations, then HTTP.
-// Later tasks register loops through `timers` so shutdown clears them.
+// Loops register through `timers` so shutdown clears them.
 
 async function main(): Promise<void> {
   const config = loadGuardianConfig(process.env);
@@ -21,20 +30,46 @@ async function main(): Promise<void> {
   const timers = new Set<NodeJS.Timeout>();
   const platform = createPlatformClient({ url: config.platformInternalUrl, token: config.serviceToken });
   const signals = createSignalBuffer();
+  const fleet = createFleetTracker(db);
+  const toolSources = toolSourcesFromConfig(config);
   let detector: ReturnType<typeof runDetectorLoop> | undefined;
   let incidentPoller: ReturnType<typeof startIncidentPoller> | undefined;
-  // Diagnosis and case handling (Tasks 2.4/2.5) replace this handler.
+  const caseDeps: CaseDeps = {
+    store: createGuardianStore(db),
+    cases: createCaseStore(db),
+    fleet,
+    diagnose: (input, options) => diagnose(input, {
+      tools: createGuardianToolHandlers(input.user, toolSources),
+      apiKey: config.anthropicApiKey,
+      maxRunUsd: options.maxRunUsd,
+    }),
+    platform,
+    slack: createSlackClient({ token: config.slackBotToken, channelId: config.slackChannelId }),
+    lookupUser: id => detector?.user(id),
+    recentSignals: id => signals.getRecentSignals(id),
+    config,
+  };
   const triage = createTriageQueue({
     recentSignals: id => signals.getRecentSignals(id),
+    handler: item => handleTriage(item, caseDeps),
     // Dropped or unsaved items come back: stalls via a later scan, incidents via the poller.
     onDrop: signal => {
       detector?.forget(signal);
       incidentPoller?.redeliver(signal);
     },
-    handler: async item => {
-      console.log(`[guardian] triage item ready: ${item.signal.errorClass}`);
-    },
   });
+  // Shutdown aborts the sweep and awaits it, so claimed retries are handed back before the pool closes.
+  const sweepStop = new AbortController();
+  let sweep: Promise<void> | null = null;
+  const retryTimer = setInterval(() => {
+    if (sweep) return;
+    sweep = retryFleetAlerts(caseDeps)
+      .then(() => retrySlackCases(caseDeps, sweepStop.signal))
+      .then(() => retryUndeliveredMessages(caseDeps, sweepStop.signal))
+      .finally(() => { sweep = null; });
+  }, RETRY_SWEEP_MS);
+  retryTimer.unref();
+  timers.add(retryTimer);
   const onSignal = (signal: GuardianSignal) => {
     signals.add(signal);
     triage.enqueue(signal);
@@ -51,6 +86,7 @@ async function main(): Promise<void> {
       },
       posthog: { secret: config.posthogWebhookSecret, appHost: config.posthogAppHost, onSignal },
     },
+    fleet: { serviceToken: config.serviceToken, fleet },
   });
   const server = serve({ fetch: app.fetch, port: config.port });
   incidentPoller = startIncidentPoller(platform, onSignal);
@@ -75,7 +111,11 @@ async function main(): Promise<void> {
         for (const timer of timers) clearInterval(timer);
         timers.clear();
       },
-      drainTriage: timeoutMs => triage.stop(timeoutMs),
+      drainTriage: async (timeoutMs) => {
+        sweepStop.abort();
+        const budget = AbortSignal.timeout(timeoutMs);
+        await Promise.all([triage.stop(timeoutMs), Promise.race([sweep, new Promise(resolve => budget.addEventListener("abort", resolve))])]);
+      },
       closeServer: callback => server.close(callback),
       closeAllConnections: () => {
         if ("closeAllConnections" in server) server.closeAllConnections();
