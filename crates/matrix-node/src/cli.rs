@@ -8,7 +8,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::capacity::{self, Monitor};
-use crate::config::Config;
+use crate::config::{Channel, Config};
 use crate::daemon::{self, Phase, RunState};
 use crate::enroll::Transport;
 use crate::env::EnvLookup;
@@ -21,6 +21,7 @@ use crate::pairing::{self, PairOptions};
 use crate::paths::NodePaths;
 use crate::privilege;
 use crate::supervise;
+use crate::updater::{self, UpdateOptions};
 use crate::validate;
 
 const HELP: &str = "\
@@ -41,6 +42,10 @@ Commands:
   start | stop      Start or stop the installed service
   uninstall --yes [--keep-pairing]
                     Remove the service and the binary; your files stay
+  update [--channel stable|preview] [--wait SECONDS]
+                    Install the newest signed release; goes back by itself if
+                    the new version is not healthy within the wait (default 30)
+  rollback          Go back to the version that ran before the last update
   self-check        Verify this binary runs here and its config is readable
 
 Options:
@@ -51,6 +56,8 @@ Options:
 Environment:
   MATRIX_PLATFORM_URL   Platform origin (default https://app.matrix-os.com)
   MATRIX_NODE_LOG       Log level on stderr: debug, info, warn (default), error
+  MATRIX_NODE_SERVICE_MANAGER
+                        systemd, launchd, none (built-in supervisor) or auto
 ";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -76,6 +83,8 @@ pub enum Command {
     },
     /// Internal: the built-in supervisor that `install` and `start` launch.
     Supervise,
+    Update(UpdateOptions),
+    Rollback,
     Pair(PairOptions),
     Disconnect {
         local: bool,
@@ -104,6 +113,7 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
     let mut name: Option<String> = None;
     let (mut json, mut qr, mut tailscale, mut yes, mut local) = (false, false, false, false, false);
     let mut keep_pairing = false;
+    let mut update = UpdateOptions { channel: None, wait: updater::DEFAULT_HEALTH_WAIT };
     let mut pair_code: Option<String> = None;
 
     while let Some(arg) = parser.next().map_err(|err| Error::usage(err.to_string()))? {
@@ -126,6 +136,23 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
             Long("local") if command == Some("disconnect") => local = true,
             Long("yes") if command == Some("uninstall") => yes = true,
             Long("keep-pairing") if command == Some("uninstall") => keep_pairing = true,
+            Long("channel") if command == Some("update") => {
+                let raw = parser.value().map_err(|err| Error::usage(err.to_string()))?;
+                update.channel = Some(match raw.to_str() {
+                    Some("stable") => Channel::Stable,
+                    Some("preview") => Channel::Preview,
+                    _ => return Err(Error::usage("The channel is `stable` or `preview`.")),
+                });
+            }
+            Long("wait") if command == Some("update") => {
+                let raw = parser.value().map_err(|err| Error::usage(err.to_string()))?;
+                let seconds = raw
+                    .to_str()
+                    .and_then(|text| text.parse::<u64>().ok())
+                    .filter(|seconds| (1..=600).contains(seconds))
+                    .ok_or_else(|| Error::usage("--wait takes a number of seconds from 1 to 600."))?;
+                update.wait = std::time::Duration::from_secs(seconds);
+            }
             Value(value) if name.is_none() => {
                 let text = value.into_string().map_err(|_| Error::usage("The command is not valid text."))?;
                 // `join` is the name the `matrix` CLI and the docs use.
@@ -145,6 +172,8 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
         Some("start") => Command::Start,
         Some("stop") => Command::Stop,
         Some("supervise") => Command::Supervise,
+        Some("update") => Command::Update(update),
+        Some("rollback") => Command::Rollback,
         Some("uninstall") if yes => Command::Uninstall { keep_pairing },
         Some("uninstall") => {
             return Err(Error::usage(
@@ -232,7 +261,9 @@ fn execute(
         | Command::Install
         | Command::Start
         | Command::Stop
-        | Command::Uninstall { .. } => Some(paths.lock_lifecycle()?),
+        | Command::Uninstall { .. }
+        | Command::Update(_)
+        | Command::Rollback => Some(paths.lock_lifecycle()?),
         _ => None,
     };
     let config = Config::load(&paths, env)?;
@@ -292,6 +323,8 @@ fn execute(
         Command::Start => install::start(&ctx, stdout),
         Command::Stop => install::stop(&ctx, stdout),
         Command::Uninstall { keep_pairing } => install::uninstall(&ctx, keep_pairing, stdout),
+        Command::Update(options) => updater::update_command(&ctx, &options, stdout),
+        Command::Rollback => updater::rollback_command(&ctx, stdout),
         Command::Supervise => {
             daemon::install_signal_handlers();
             supervise::run(&ctx.paths, &daemon::shutdown_requested)

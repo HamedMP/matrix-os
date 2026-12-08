@@ -287,6 +287,33 @@ mod tests {
         assert!(!verify(&CONTEXT, &signed.nonce, 42, "DELETE", "/api/compute-nodes/self", b"x"));
     }
 
+    /// A fixed key, nonce and time, so the platform's verifier can be tested
+    /// against a signature this code really made.
+    #[test]
+    fn a_signed_request_matches_the_shared_fixture() {
+        let identity = Identity { key: SigningKey::from_bytes(&[7u8; 32]) };
+        let body = br#"{"agentVersion":"0.1.0"}"#;
+        let (nonce, timestamp_ms, method, path) =
+            ("AAECAwQFBgcICQoLDA0ODw", 1_796_752_805_123u64, "POST", "/api/compute-nodes/heartbeat");
+        let signed = identity.sign_request_with_nonce(&CONTEXT, method, path, body, timestamp_ms, nonce);
+        crate::fixtures::check(
+            "signed-request.json",
+            &serde_json::json!({
+                "publicKey": identity.public_key(),
+                "ownerId": CONTEXT.owner_id,
+                "nodeId": CONTEXT.node_id,
+                "revision": CONTEXT.revision,
+                "nonce": nonce,
+                "timestampMs": timestamp_ms,
+                "method": method,
+                "path": path,
+                "body": std::str::from_utf8(body).unwrap(),
+                "message": signing_message(&CONTEXT, nonce, timestamp_ms, method, path, body),
+                "signature": signed.signature,
+            }),
+        );
+    }
+
     #[test]
     fn every_request_gets_a_fresh_nonce() {
         let root = tempfile::tempdir().unwrap();
