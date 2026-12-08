@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, expect, it } from "vitest";
 import { MemoryPage } from "../../../packages/ui/src/memory/MemoryPage.js";
 import { createMemoryClient } from "../../../packages/ui/src/memory/memory-client.js";
@@ -323,4 +323,31 @@ it("refreshes only the stale row after a pin conflict, keeping loaded rows and o
   expect(screen.getAllByTestId("memory-row")).toHaveLength(102);
   expect((screen.getByLabelText("Edit memory") as HTMLTextAreaElement).value).toBe("The oldest fact, half typed");
   void oldest;
+});
+
+// Fault (Greptile #4152): a second save on the same row met a conflict (the first save had committed but its response
+// was slow); when the first response finally arrived it replaced the row and cleared the conflict, losing the newer text.
+it("ignores an older save's late response on the same row", async () => {
+  await memory.remember(h.owner(), fact("Works from Stockholm"));
+  const real = client();
+  let releaseFirst!: () => void;
+  const firstHeld = new Promise<void>((resolve) => { releaseFirst = resolve; });
+  let calls = 0;
+  const slowFirst = { ...real, update: async (...args: Parameters<typeof real.update>) => {
+    calls += 1;
+    if (calls === 1) { const saved = await real.update(...args); await firstHeld; return saved; }
+    return real.update(...args);
+  } };
+  render(<MemoryPage client={slowFirst} />);
+  await screen.findByText("Works from Stockholm");
+  fireEvent.click(screen.getByLabelText("Edit"));
+  fireEvent.change(screen.getByLabelText("Edit memory"), { target: { value: "Works from Oslo" } });
+  fireEvent.click(screen.getByText("Save"));
+  await waitFor(() => expect(calls).toBe(1));
+  fireEvent.click(screen.getByLabelText("Edit"));
+  fireEvent.change(screen.getByLabelText("Edit memory"), { target: { value: "Works from Bergen" } });
+  fireEvent.click(screen.getByText("Save"));
+  await screen.findByText("Changed elsewhere");
+  await act(async () => { releaseFirst(); await new Promise((resolve) => setTimeout(resolve, 50)); });
+  expect(screen.getByText("Changed elsewhere")).toBeTruthy();
 });

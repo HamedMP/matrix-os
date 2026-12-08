@@ -60,6 +60,8 @@ export function useMemoryView(client: MemoryClient) {
   const generation = useRef(0);
   /** A Forget keeps its request id until its outcome is known, so a retry after a lost response is recognized. */
   const forgetIds = useRef(new Map<string, string>());
+  /** The latest save per row: an older save's late response never overwrites a newer save or its conflict. */
+  const saveSeq = useRef(new Map<string, number>());
 
   useEffect(() => {
     const current = ++generation.current;
@@ -137,13 +139,22 @@ export function useMemoryView(client: MemoryClient) {
 
   const edit = useCallback(async (item: MemoryItem, content: string) => {
     setActionError(null);
+    const seqs = saveSeq.current;
+    const seq = (seqs.get(item.id) ?? 0) + 1;
+    seqs.delete(item.id);
+    seqs.set(item.id, seq);
+    if (seqs.size > MAX_PENDING_ROWS) seqs.delete(seqs.keys().next().value!);
+    const latest = () => saveSeq.current.get(item.id) === seq;
     // Only this row's pending state: another row's failed draft or open conflict stays as it is.
     setFailedEdits((rows) => withoutRow(rows, item.id));
     replaceItem({ ...item, content });
     try {
-      replaceItem(await client.update(item.id, { baseRevision: item.revision, content }));
+      const saved = await client.update(item.id, { baseRevision: item.revision, content });
+      if (!latest()) return;
+      replaceItem(saved);
       setConflicts((rows) => withoutRow(rows, item.id));
     } catch (cause: unknown) {
+      if (!latest()) return;
       if (isRevisionConflict(cause)) {
         const theirs = await fetchTheirs(item.id).catch((reason: unknown) => {
           console.warn("[memory] Conflict reload failed:", reason instanceof Error ? reason.name : "UnknownError");
