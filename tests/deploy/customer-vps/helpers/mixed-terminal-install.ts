@@ -79,7 +79,19 @@ export async function prepareMixedWorkspace(home: string, store: TerminalWorkspa
     }
     if (core) expect(readers).toHaveLength(names.length);
     const pids = await Promise.all(readers.map((read) => read()));
-    return { workspaceId: workspace.id, close, herdr, zellij, coreSocket: core?.socketPath, async verifyProjected() {
+    return { workspaceId: workspace.id, close, herdr, zellij, coreSocket: core?.socketPath, async waitForShellRead() {
+      if (!herdr) throw new Error("Missing real Herdr shell");
+      const state = await store.getRuntimeWorkspace(workspace.id);
+      const tab = Object.values(state!.tabs).find((candidate) => candidate.name === "Herdr")!;
+      const write = (value: string) => herdr.writeToPane(targetSession, tab.zellijPaneId!, Buffer.from(value + "\r"), tab.zellijTabName);
+      const screen = () => herdr.dumpPaneText(targetSession, tab.zellijPaneId!, true, tab.zellijTabName);
+      await write("printf 'waiting-%s\\n' here; IFS= read -r answer; printf 'received-%s\\n' \"$answer\"");
+      await expect.poll(screen).toContain("waiting-here");
+      return async () => {
+        await write("original-input");
+        await expect.poll(screen).toContain("received-original-input");
+      };
+    }, async verifyProjected() {
       if (!core || !zellij) throw new Error("Missing real engines for rollback qualification");
       const state = await store.getRuntimeWorkspace(workspace.id);
       const tab = Object.values(state!.tabs).find((candidate) => candidate.name === "Herdr")!;

@@ -34,12 +34,18 @@ sudo() {
   if [ "$*" = "rm -rf $APP_DIR.rollback" ]; then rm -rf -- "$APP_DIR.rollback"; return; fi
   if [ "$*" = "tee $VERSION_FILE" ]; then tee "$VERSION_FILE"; return; fi
   if [ "$1 $2" = "mv -Tf" ] && [[ "$3" = "$TEST_ROOT/"* && "$4" = "$TEST_ROOT/"* ]]; then mv -Tf "$3" "$4"; return; fi
+  if [ "$1" = cp ] && [ "$2 $3" = "-a --" ] && [[ "$4" = "$TEST_ROOT/"* && "$5" = "$TEST_ROOT/"* ]]; then cp -a -- "$4" "$5"; return; fi
   if [ "$1 $2" = "rm -f" ] && [ "$3" = -- ] && [[ "$4" = "$TEST_ROOT/"* ]]; then rm -f -- "$4"; return; fi
   if [ "$1" = install ] && [[ "$8" = "$TEST_ROOT/"* && "$9" = "$TEST_ROOT/"* ]]; then cp "$8" "$9"; return; fi
   if [ "$1" = "-u" ] && [ "$2" = "matrix" ]; then shift 2; "$@"; return; fi
   if [ "$*" = "systemctl is-active --quiet matrix-terminal-runtime.service" ]; then return 0; fi
   if [ "$1" = mv ] && [[ "$2" = "$TEST_ROOT/"* && "$3" = "$TEST_ROOT/"* ]]; then shift; mv "$@"; return; fi
+  if [ "$*" = "systemctl start matrix-terminal-runtime" ]; then
+    printf 'export MATRIX_TERMINAL_RUNTIME_SOCKET=%q\n' "$TEST_ROOT/restored.sock" >"$TEST_ROOT/env/host.env"
+    return
+  fi
   if [ "$1" = systemctl ] && [ "$2" = start ]; then return 0; fi
+  if [ "$*" = "systemctl daemon-reload" ]; then return 0; fi
   case "$1" in
     /usr/bin/test) return 1 ;;
     mkdir) shift; mkdir "$@" ;;
@@ -57,7 +63,7 @@ record_nginx_https_baseline() { :; }
 record_update_payload_directory() { :; }
 record_legacy_symphony_unit() { :; }
 record_update_file() { :; }
-seal_update_transaction() { :; }
+seal_update_transaction_permissions() { :; } # production chowns the transaction as root
 finish_unmutated_update_transaction() { :; }
 resume_unmutated_update_transaction() { :; }
 cleanup_staged_update_artifacts() { :; }
@@ -71,8 +77,8 @@ remove_legacy_r2_credentials() { :; }
 retire_completed_same_version_repair() { :; }
 clean_staging() { :; }
 restart_sync_agent_after_update() { :; }
-restore_update_transaction() { :; }
 activate_terminal_runtime_generation() { :; }
+reload_terminal_user_manager() { :; }
 cleanup_terminal_runtime_generations() { :; }
 resume_symphony_after_update() { :; }
 curl() { return 0; } # local gateway probe
@@ -85,8 +91,9 @@ it.for([
   ["recovery", "failed-startup"],
   ["health", "verified"], ["health", "stale-holder"],
   ["explicit", "late-refusal"], ["recovery", "late-refusal"],
+  ["explicit", "waiting-shell"], ["recovery", "waiting-shell"],
 ] as const)("preserves the mixed workspace during %s with a %s install", async ([entry, format], context) => {
-  const reachable = format === "admitted" || format === "verified" || format === "stale-holder" || format === "late-refusal";
+  const reachable = format === "admitted" || format === "verified" || format === "stale-holder" || format === "late-refusal" || format === "waiting-shell";
   context.skip(reachable && !process.env.MATRIX_TEST_ZELLIJ_BIN, "needs pinned Zellij and hc");
   const root = await mkdtemp(join(tmpdir(), "mx-downgrade-"));
   context.onTestFinished(() => rm(root, { recursive: true, force: true }));
@@ -120,6 +127,9 @@ it.for([
   });
   const health = vi.spyOn(reporter, "health");
   const server = new TerminalRuntimeSocketServer({ socketPath, runtime, engineMigration: dispatch, engineStatus: reporter });
+  const restored = new TerminalRuntime({ store: new TerminalWorkspaceStore({ homePath: home }), zellij });
+  const restoredRead = vi.spyOn(restored, "listWorkspaces");
+  const restoredServer = new TerminalRuntimeSocketServer({ socketPath: join(root, "restored.sock"), runtime: restored });
   try {
     for (const dir of ["app", "app.rollback", "bin", "env", "staging", "archive/app", "app/packages/terminal-runtime/src"]) {
       await mkdir(join(root, dir), { recursive: true });
@@ -137,14 +147,23 @@ it.for([
         await writeFile(join(root, dir, "TERMINAL_USER_SYSTEMD_ENABLED"), "1\n");
       }
     }
-    const snapshot = join(root, "staging/update-transaction/bin/matrix-update");
+    const transaction = join(root, "staging/update-transaction");
+    const snapshot = join(transaction, "bin/matrix-update");
+    const previousLauncher = (await readFile(join(hostBin, "matrix-update"), "utf8")).replaceAll("/opt/matrix", root) + "\n# previous fixture release\n";
     await mkdir(join(root, "staging/update-transaction/bin"), { recursive: true });
-    await writeFile(snapshot, "previous release launcher\n");
+    await writeFile(snapshot, previousLauncher, { mode: 0o755 });
     if (entry === "explicit") {
       await writeFile(join(root, "staging/update-transaction/state"), "mutating\n");
       await writeFile(join(root, "staging/update-transaction/candidate-version"), installed + "\n");
     }
     const metadata = JSON.stringify({ version: entry === "recovery" ? older : installed });
+    if (entry === "recovery" && format === "admitted") {
+      for (const [file, contents] of Object.entries({
+        "candidate-version": installed + "\n", "bin.present": "matrix-update\n", "bin.added": "",
+        "release-metadata": metadata, "release-metadata.present": "", "rollback-release-metadata.missing": "",
+        "systemd.activity": "", "systemd.enablement": "",
+      })) await writeFile(join(transaction, file), contents);
+    }
     await writeFile(join(root, "release.json"), metadata);
     await writeFile(join(root, "archive/release.json"), JSON.stringify({ version: older }));
     await symlink(resolve("packages/terminal-runtime/src/service.ts"), join(root, "app/packages/terminal-runtime/src/service.ts"));
@@ -152,8 +171,9 @@ it.for([
     if (format === "admitted") {
       const target = join(root, entry === "explicit" ? "archive/app" : "app.rollback");
       await mkdir(join(target, "packages/terminal-runtime/src"), { recursive: true });
-      await symlink(resolve("packages/terminal-runtime/src/service.ts"), join(target, "packages/terminal-runtime/src/service.ts"));
+      await symlink(resolve("tests/deploy/customer-vps/helpers/previous-terminal-health.ts"), join(target, "packages/terminal-runtime/src/service.ts"));
       await symlink(resolve("node_modules"), join(target, "node_modules"));
+      await restoredServer.start();
     }
     const env = { ...process.env, TEST_ROOT: root, TEST_FORMAT: format, MATRIX_HOME: home, MATRIX_TERMINAL_RUNTIME_SOCKET: socketPath,
       MATRIX_APP_DIR: join(root, "app"), MATRIX_NODE_BIN: process.execPath, NODE_OPTIONS: "--conditions=development" };
@@ -170,6 +190,7 @@ it.for([
       });
     }
     const before = await store.getRuntimeWorkspace(mixed.workspaceId);
+    const finishRead = format === "waiting-shell" ? await mixed.waitForShellRead() : undefined;
     if (format !== "failed-startup") await server.start();
     let invoke: string;
     if (entry === "explicit") {
@@ -184,7 +205,7 @@ it.for([
         'if apply_update explicit; then exit 91; fi; recover_interrupted_update';
     } else if (entry === "recovery") {
       await writeFile(join(root, "staging/update-phase"), "health\n");
-      invoke = "recover_interrupted_update || true";
+      invoke = format === "admitted" ? "write_update_transaction_state prepared && seal_update_transaction && recover_interrupted_update" : "recover_interrupted_update || true";
     } else {
       invoke = 'if terminal_runtime_is_healthy; then echo HEALTH_PASSED; fi';
     }
@@ -194,9 +215,11 @@ it.for([
     if (format === "admitted") {
       expect(dispatch, stdout + stderr).toHaveBeenCalledWith("rollback", expect.any(AbortSignal));
       expect(stdout, stderr).toContain("SERVICE_STOP");
+      expect(restoredRead, stdout + stderr).toHaveBeenCalledOnce();
       expect(await readFile(join(root, "app/BUNDLE_VERSION"), "utf8")).toBe(older + "\n");
       expect(JSON.parse(await readFile(join(root, "release.json"), "utf8")).version).toBe(older);
       if (entry === "recovery") {
+        expect(await readFile(join(root, "bin/matrix-update"), "utf8")).toBe(previousLauncher);
         expect(JSON.parse(await readFile(join(root, "app/.update-error.json"), "utf8")).code).toBe("apply_interrupted");
       } else {
         expect(JSON.parse(await readFile(join(root, "release.json.rollback"), "utf8")).version).toBe(installed);
@@ -223,10 +246,13 @@ it.for([
     if (entry === "explicit") {
       expect(JSON.parse(await readFile(join(root, "app/.update-error.json"), "utf8")).code).toBe("terminal_rollback_blocked");
     }
-    expect(await readFile(snapshot, "utf8")).toBe("previous release launcher\n");
+    expect(await readFile(snapshot, "utf8")).toBe(previousLauncher);
     expect(await new TerminalWorkspaceStore({ homePath: home }).getRuntimeWorkspace(mixed.workspaceId)).toEqual(before);
+    await finishRead?.();
     await mixed.verify();
   } finally {
+    await restoredServer.close();
+    await restored.shutdown();
     await server.close();
     await control.close();
     await runtime.shutdown();
