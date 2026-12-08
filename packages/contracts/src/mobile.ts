@@ -147,6 +147,22 @@ export const STALE_AFTER_MS = 60_000;
 /** At most this many summary requests in flight (spec 2794 MB-S1). */
 export const SUMMARY_MAX_IN_FLIGHT = 6;
 
+/** A counting semaphore: at most `limit` tasks run at once (Native and Web Mobile share it). */
+export function createRequestLimiter(limit: number) {
+  let active = 0;
+  const queue: (() => void)[] = [];
+  return async function run<T>(task: () => Promise<T>): Promise<T> {
+    if (active >= limit) await new Promise<void>((resolve) => queue.push(resolve));
+    active += 1;
+    try {
+      return await task();
+    } finally {
+      active -= 1;
+      queue.shift()?.();
+    }
+  };
+}
+
 export type ComputerStatus = "online" | "working" | "reconnecting" | "offline" | "sleeping";
 export type SessionStatus = "working" | "needs_you" | "done" | "failed" | "idle" | "offline";
 export type SessionKind = "terminal" | "chat" | "agent";
