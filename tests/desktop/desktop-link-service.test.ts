@@ -2,14 +2,15 @@
 // including 2698's pairing routes: nothing links before the device is paired,
 // then the computer reaches this device's core through the guard, and switching
 // off, removal (a pairing disconnect) and dropped links behave as the spec says.
-import { once } from "node:events";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { EventEmitter, once } from "node:events";
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
 import { serve } from "@hono/node-server";
 import { createNodeWebSocket } from "@hono/node-ws";
 import { Hono } from "hono";
+import ts from "typescript";
 import { connectHc } from "@matrix-os/herdr-core-client/client";
 import { SignJWT } from "jose";
 import { Kysely } from "kysely";
@@ -182,6 +183,46 @@ function mac(origin: string, options: { core?: ReturnType<typeof createFakeHerdr
 const until = (check: () => boolean, ms = 5_000) => vi.waitFor(() => { if (!check()) throw new Error("waiting"); }, { timeout: ms, interval: 10 });
 
 describe("Desktop link service", () => {
+  it("keeps the paired Mac reachable when a window cancels quitting", async () => {
+    const { origin, registry } = await computer();
+    const { service, keys, pairing, core } = mac(origin);
+    const deviceId = keys.key.deviceId;
+    core.add("t1", { title: "local shell", screen: "hi" });
+    await service.start();
+    await pairing.pair();
+    await service.enable("primary", "matrix-demo");
+    await until(() => service.statuses()[0]?.state === "on");
+
+    const main = ts.createSourceFile("index.ts", readFileSync(new URL("../../desktop/src/main/index.ts", import.meta.url), "utf8"),
+      ts.ScriptTarget.Latest, true);
+    function findDesktopLinkQuit(node: ts.Node): ts.Expression | undefined {
+      if (ts.isCallExpression(node) && node.expression.getText(main) === "startDesktopLink") {
+        const [options] = node.arguments;
+        const hook = options && ts.isObjectLiteralExpression(options)
+          ? options.properties.find(property => ts.isPropertyAssignment(property) && property.name.getText(main) === "quitting")
+          : undefined;
+        return hook && ts.isPropertyAssignment(hook) ? hook.initializer : undefined;
+      }
+      return ts.forEachChild(node, findDesktopLinkQuit);
+    }
+    const hook = findDesktopLinkQuit(main);
+    if (!hook) throw new Error("Desktop Link quit wiring was not found");
+    const { outputText } = ts.transpileModule(`(${hook.getText(main)})(dispose);`, {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
+    });
+    const app = new EventEmitter();
+    new Function("app", "dispose", outputText)(app, () => service.dispose());
+
+    // A window veto leaves the application running after before-quit.
+    app.emit("before-quit");
+    expect(service.statuses()[0]?.state).toBe("on");
+    expect((await registry.adapter(deviceId)!.list()).sessions.map(session => session.id)).toEqual(["t1"]);
+
+    app.emit("before-quit");
+    app.emit("will-quit");
+    await until(() => !registry.online(deviceId));
+  });
+
   it("links nothing before this device is paired, then links and serves the desktop's terminals to the computer", async () => {
     const { origin, registry } = await computer();
     const core = createFakeHerdrCore();
