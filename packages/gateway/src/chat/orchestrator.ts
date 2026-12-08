@@ -668,10 +668,9 @@ export class CanonicalChatOrchestrator {
         resolvedRoot = await this.options.executionRoots.revalidate(owner, provenance);
       }
       const parts = chatMessageContentParts(message.parts);
-      const ephemeral = await this.options.ephemeralContext?.forRun(owner, run);
-      const preparePrompt = (prompt: string) => contextPrompt(prompt, run.context, {
-        deferIntegrationGuidance: run.driverKind === "claude_code", ...(ephemeral?.length ? { ephemeral } : {}),
-      });
+      // Run-only context never joins the prompt, which harnesses keep; only a transient channel may carry it.
+      const ephemeralContext = adapter.transientContext ? await this.options.ephemeralContext?.forRun(owner, run) : undefined;
+      const preparePrompt = (prompt: string) => contextPrompt(prompt, run.context, { deferIntegrationGuidance: run.driverKind === "claude_code" });
       const candidate = typeof promptOverride === "object" ? preparePrompt(promptOverride.text) : undefined;
       const followUpFiltering = candidate !== undefined && fitsCanonicalProviderPrompt(candidate, adapter.driverKind);
       await this.options.repository.markRunRunning(owner, {
@@ -693,6 +692,7 @@ export class CanonicalChatOrchestrator {
         prompt: followUpFiltering ? candidate
           : preparePrompt(typeof promptOverride === "string" ? promptOverride : promptFor(parts)),
         parts,
+        ...(ephemeralContext?.length ? { ephemeralContext } : {}),
         selection: run.selection,
         interactionMode: run.interactionMode,
         permissionMode: run.permissionMode,
