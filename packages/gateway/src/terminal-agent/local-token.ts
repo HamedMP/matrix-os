@@ -47,6 +47,14 @@ export function isLocalTerminalAgentRoute(method: string, path: string): boolean
   return LOCAL_TERMINAL_AGENT_ROUTES.some((route) => route.methods.includes(method) && route.path.test(path));
 }
 
+export const TERMINAL_TAB_TOKEN_ROUTES = Object.freeze([
+  Object.freeze({ methods: Object.freeze(["POST"]), path: Object.freeze(/^\/api\/terminal\/(?:spawn|wait|send)$/) }),
+]);
+
+export function isTerminalTabTokenRoute(method: string, path: string): boolean {
+  return TERMINAL_TAB_TOKEN_ROUTES.some((route) => route.methods.includes(method) && route.path.test(path));
+}
+
 const PROXY_HEADERS = ["x-real-ip", "x-forwarded-for", "forwarded", "cf-connecting-ip", "x-platform-user-id", "x-platform-verified"];
 const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 

@@ -16,6 +16,14 @@ import { TerminalHostStartError, type createTerminalHostService } from "./host-s
 import type { RetainedTerminalStartup, TerminalSourcePort } from "./retained-binding.js";
 import { terminalNativeOrdinaryCommand, TerminalManagedLaunchSchema, type TerminalManagedLaunch, type createTerminalNativeLauncher } from "./native-launch.js";
 import type { readLinuxProcess } from "./process-identity.js";
+import type {
+  TerminalCredentialEnvironment, TerminalCredentialLaunchResult, TerminalCredentialLifetime, TerminalTabCredentials,
+} from "../terminal-agent/tab-credential.js";
+
+type StartHost = ReturnType<typeof createTerminalHostService>["start"];
+type HostStartResult = Awaited<ReturnType<StartHost>>;
+type HostStartInput = Parameters<StartHost>[0];
+
 export interface CanonicalTerminalLaunchInput { tabId?: string; name: string; cwd: string; managedLaunch: TerminalManagedLaunch }
 export interface CanonicalTerminalLaunch {
   launch(principal: RequestPrincipal, workspaceId: string, input: CanonicalTerminalLaunchInput): Promise<TerminalTab>;
@@ -28,7 +36,12 @@ export interface CanonicalTerminalLaunch {
 /** Authenticated Gateway composition only. Public UDS/descriptor/restore data never calls this factory. */
 export function createCanonicalTerminalLaunch(options: {
   runtime: Pick<TerminalWorkspaceRouteRuntime, "listWorkspaces" | "createTab" | "prepareNativeTab" | "completeNativeTab">;
-  host?: Pick<ReturnType<typeof createTerminalHostService>, "start">;
+  host?: {
+    start: StartHost;
+    /** The environment must reach the native process through a private launch channel. */
+    startWithEnvironment?(input: HostStartInput, env: TerminalCredentialEnvironment): Promise<HostStartResult & { lifetime: TerminalCredentialLifetime }>;
+  };
+  credentials?: TerminalTabCredentials;
   launcher: Pick<ReturnType<typeof createTerminalNativeLauncher>, "build">;
   homePath: string; generation: string; computerId: string; ownerIds: readonly string[];
   routines?: { runtime: Pick<RoutineCliRuntime, "register">; binPath: string; endpoint: string;
@@ -46,7 +59,7 @@ export function createCanonicalTerminalLaunch(options: {
     return workspaces.find(workspace => workspace.id === ref.workspaceId)?.tabs.find(tab => tab.id === ref.tabId);
   }
   async function start(principal: RequestPrincipal, workspaceId: string, input: CanonicalTerminalLaunchInput, prepared?: PreparedWorkspaceTerminalLaunch): Promise<TerminalTab> {
-    const ref = { workspaceId, tabId: input.tabId! }, key = keyOf(ref);
+    const ref = { workspaceId, tabId: input.tabId! };
     const existing = await readTab(ref);
     if (existing) return existing; // Repeated client tab identity never starts a second native root or restores proof.
     const hasNativeTabLifecycle = !!options.runtime.prepareNativeTab && !!options.runtime.completeNativeTab;
@@ -56,9 +69,23 @@ export function createCanonicalTerminalLaunch(options: {
       command: terminalNativeOrdinaryCommand(input.managedLaunch),
     });
     const launch = prepared ? TerminalHostLaunchSchema.parse(prepared.launch) : await options.launcher.build(input.managedLaunch, input.cwd);
-    if (!options.host) return options.runtime.createTab(workspaceId, { tabId: ref.tabId, name: input.name, cwd: input.cwd,
+    const { host, credentials } = options;
+    if (!host) return options.runtime.createTab(workspaceId, { tabId: ref.tabId, name: input.name, cwd: input.cwd,
       accessScope: "owner", agent: { providerId: input.managedLaunch.harness }, command: agentLaunchTerminalCommand(launch) });
     if (!hasNativeTabLifecycle) throw new TerminalRuntimeError("unavailable");
+    const startWithEnvironment = host.startWithEnvironment?.bind(host);
+    if (credentials && startWithEnvironment) {
+      return credentials.launch(({ env }) => startNative(principal, ref, input, launch, prepared, (hostInput) => startWithEnvironment(hostInput, env)));
+    }
+    return (await startNative(principal, ref, input, launch, prepared, host.start.bind(host))).tab;
+  }
+
+  async function startNative(
+    principal: RequestPrincipal, ref: TerminalRef, input: CanonicalTerminalLaunchInput,
+    launch: HostStartInput["launch"], prepared: PreparedWorkspaceTerminalLaunch | undefined,
+    startHost: (input: HostStartInput) => Promise<HostStartResult & { lifetime?: TerminalCredentialLifetime }>,
+  ): Promise<TerminalCredentialLaunchResult> {
+    const { workspaceId } = ref, key = keyOf(ref);
     const controller = new AbortController(); let retained: RetainedTerminalStartup | undefined;
     let source: ReturnType<typeof createTerminalRoutineSource> | undefined, canonical: TerminalTab | undefined;
     let expiry: NodeJS.Timeout | undefined;
@@ -97,9 +124,8 @@ export function createCanonicalTerminalLaunch(options: {
       if (!privateCurrent()) { end(); return Promise.resolve(terminalUnavailable(operation)); }
       return source ? source.invoke(operation, writer, signal) : Promise.resolve(terminalUnavailable(operation));
     } };
-    let result: Awaited<ReturnType<NonNullable<typeof options.host>["start"]>>;
     try {
-      result = await options.host.start({ launch, cols: 120, rows: 36,
+      const result = await startHost({ launch, cols: 120, rows: 36,
         async onPrepared(reference) {
           expectedHost = TerminalNativeHostRefSchema.parse({ path: reference.path, generation: options.generation });
           const reserved = await options.runtime.prepareNativeTab!(workspaceId, { tabId: ref.tabId, name: input.name, cwd: input.cwd,
@@ -124,9 +150,25 @@ export function createCanonicalTerminalLaunch(options: {
       } });
       if (!expectedHost || !admittedIncarnation || result.reference.path !== expectedHost.path) throw new TerminalRuntimeError("unavailable");
       canonical = TerminalTabSchema.parse(await settle(dispatchSettled ? "settled" : "uncertain", true));
-      if (canonical.id !== ref.tabId || canonical.workspaceId !== workspaceId || canonical.incarnation !== admittedIncarnation
-        || canonical.nativeHost?.path !== result.reference.path || canonical.nativeHost.generation !== expectedHost.generation
-        || !privateCurrent() || !await retained!.verifyCurrent() || !await currentRecord()) { await close(); return canonical; }
+      const exactTab = canonical.id === ref.tabId && canonical.workspaceId === workspaceId && canonical.incarnation === admittedIncarnation
+        && canonical.nativeHost?.path === result.reference.path && canonical.nativeHost.generation === expectedHost.generation;
+      const { lifetime } = result;
+      const incarnation = admittedIncarnation, nativeHost = expectedHost;
+      const credentialResult = { tab: canonical, lifetime: exactTab && lifetime ? {
+        signal: lifetime.signal,
+        async isCurrent(signal: AbortSignal) {
+          if (!await lifetime.isCurrent(signal)) return false;
+          const current = await canonicalStore.getTab(ref);
+          return current?.incarnation === incarnation && current.accessScope === "owner"
+            && (current.status === "running" || current.status === "idle")
+            && current.nativeHost?.path === nativeHost.path && current.nativeHost.generation === nativeHost.generation
+            && !current.nativeHost.stopRequested && !current.nativeHost.dispatchPending;
+        },
+      } : undefined };
+      if (!exactTab || !privateCurrent() || !await retained!.verifyCurrent() || !await currentRecord()) {
+        await close();
+        return credentialResult;
+      }
       // Full Access is assigned only after the retained host and private owner record agree.
       const policy: RoutineSourcePolicy = prepared?.policy ?? { live: true, scope: "personal", interactionMode: "default",
         permissionMode: "full_access", originCeiling: "full", revision: "terminal-native-full-v1" };
@@ -134,7 +176,7 @@ export function createCanonicalTerminalLaunch(options: {
         admission: { principal, harness: input.managedLaunch.harness, sessionId: key, incarnationId: canonical.incarnation!, launchId: randomUUID(),
           generation: createHash("sha256").update(retained!.heldGeneration).digest("hex"), supervisor: retained!.identity.supervisor, host: retained!.identity.host, root: retained!.identity.root, policy },
         signal: AbortSignal.any([controller.signal, retained!.signal]), current: privateCurrent, validateCurrent: currentRecord, preflightCurrent: () => retained!.verifyCurrent(), readProcess: options.readProcess });
-      return canonical;
+      return credentialResult;
     } catch (error) {
       await close();
       // Only the actual host lifecycle can prove no dispatch. Otherwise preserve

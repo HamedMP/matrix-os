@@ -1,6 +1,7 @@
 import { ROUTINE_CLI_EXECUTION_PATH } from "@matrix-os/contracts/routine-cli";
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { isDirectLoopbackCaller, isLocalTerminalAgentRoute } from "./terminal-agent/local-token.js";
+import { isDirectLoopbackCaller, isLocalTerminalAgentRoute, isTerminalTabTokenRoute } from "./terminal-agent/local-token.js";
+import { markVerifiedAgentTerminal, TERMINAL_TAB_TOKEN_PREFIX, type TerminalTabCredentials } from "./terminal-agent/tab-credential.js";
 import type { Context, MiddlewareHandler } from "hono";
 import {
   PREVIEW_TERMINAL_ACCESS_HEADER,
@@ -249,11 +250,29 @@ export function authMiddleware(
     resolveMatrixMcpRunContext?: (token: string, method: string, path: string) => MatrixMcpRunContext | null;
     /** The local terminal-agent token for calls from inside this machine's terminals. */
     localTerminalAgentToken?: () => string | undefined;
+    verifyTerminalTabToken?: TerminalTabCredentials["verify"];
   },
 ): MiddlewareHandler {
   const webhookProviders = options?.webhookProviders ?? new Set<string>();
 
   return async (c, next) => {
+    const authHeader = c.req.header("Authorization");
+    // Reserve terminal bearers before public and dev bypasses or any other identity verifier.
+    if (authHeader?.startsWith(`Bearer ${TERMINAL_TAB_TOKEN_PREFIX}`)) {
+      const remoteAddress = (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming?.socket?.remoteAddress;
+      const ref = token && isTerminalTabTokenRoute(c.req.method, new URL(c.req.raw.url).pathname)
+        && isDirectLoopbackCaller(remoteAddress, (name) => c.req.header(name))
+        ? await options?.verifyTerminalTabToken?.(authHeader.slice(7))
+        : undefined;
+      if (!ref) {
+        if (!rateLimiter.check(getClientIp(c))) return tooManyRequests(c);
+        return unauthorized(c);
+      }
+      markVerifiedRuntimeBearer(c);
+      markVerifiedAgentTerminal(c, ref);
+      return nextWithReady(c, next);
+    }
+
     const setTerminalAccess = (actorId: string, accessKey = token) => {
       if (!accessKey || !isPreviewTerminalPath(c.req.path)) return;
       const ownerId = verifyPreviewTerminalAccess({
@@ -393,7 +412,6 @@ export function authMiddleware(
       return unauthorized(c);
     }
 
-    const authHeader = c.req.header("Authorization");
     const isWsUpgrade =
       WS_QUERY_TOKEN_PATHS.some((p) => normalizedPath === p) ||
       WS_QUERY_TOKEN_PATH_PATTERNS.some((pattern) => pattern.test(normalizedPath));
