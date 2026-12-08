@@ -13,6 +13,7 @@ import {
 import type { AccountPoolRepository } from "./repository.js";
 import { lifecycleFlagOn, type FlagReader } from "../lifecycle/gate.js";
 import { resolveHarnessAccountEnv } from "./profile-dirs.js";
+import type { ExhaustedPromptRepository } from "./exhausted.js";
 
 /**
  * Account switching at a limit (spec 2792 LC-19). The switch event row is
@@ -113,6 +114,8 @@ export function createAccountSwitcher(deps: {
   homePath: string;
   pool: () => Promise<AccountPoolRepository | null>;
   events: () => Promise<SwitchEventRepository | null>;
+  /** 5.6b prompts (E5); absent means no prompt is opened. */
+  prompts?: () => Promise<ExhaustedPromptRepository | null>;
   env: NodeJS.ProcessEnv;
   flagOn?: FlagReader;
   now?: () => Date;
@@ -138,6 +141,11 @@ export function createAccountSwitcher(deps: {
         model: signal.model, outcome: decision.outcome, resetsAt: signal.resetsAt, decidedAt: now().toISOString(),
       });
       if (created) captureDecision(deps.capture, signal, event, decision.to?.kind ?? null);
+      if (event.outcome === "exhausted" && deps.prompts) {
+        // Asked once per session: the prompt row is unique on session_ref.
+        const prompts = await deps.prompts();
+        if (prompts) await prompts.open(event);
+      }
       return event;
     },
     async resolveHarnessAccountEnv(harness, memberId) {
