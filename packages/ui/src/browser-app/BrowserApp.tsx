@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, Cloud, Globe2, Laptop, Monitor, Plus, RotateCw, 
 import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { normalizeBrowserUrl, type BrowserTab, type BrowserTabMode, type BrowserTabsState } from "@matrix-os/contracts";
 import { browserTabTitle, EMPTY_BROWSER_TABS, newBrowserTabId, parseBrowserTabs, reduceBrowserTabs } from "./tab-store";
+import { Input } from "../Input";
 
 /** One computer the Browser can open tabs on (B-4). */
 export interface BrowserComputer {
@@ -29,6 +30,10 @@ export interface BrowserAppProps {
   /** Electron: a routed or This Mac page (a native view in that computer's partition). */
   renderPage?: (tab: BrowserTab, computer: BrowserComputer | undefined, active: boolean) => ReactNode;
   persistence?: BrowserAppPersistence;
+  /** An address another surface asked to open (chat or help links); each new id opens one tab. */
+  navigationRequest?: { id: number; url: string } | null;
+  /** The request with this id was opened (or refused as an invalid address). */
+  onNavigationHandled?: (id: number) => void;
   /** A tab was closed (Electron closes its parked page view at once). */
   onTabClosed?: (tabId: string) => void;
   /** Opens a URL straight away (e.g. a preview port). */
@@ -118,13 +123,13 @@ function NewTabPage({ tab, computers, platform, onPick, onSubmitUrl }: {
           if (url) onSubmitUrl(url);
         }}
       >
-        <input
+        <Input
           aria-label="Search or enter address"
           value={value}
           onChange={(event) => setValue(event.target.value)}
           placeholder="Search or enter address"
-          className="h-9 w-full rounded-lg border px-3 text-[13px] outline-none focus-visible:ring-2"
-          style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.12))", background: "var(--bg-surface, #fff)" }}
+          className="w-full"
+          style={{ height: 36, fontSize: 13 }}
         />
       </form>
       <p className="text-[12px] opacity-60">Open on</p>
@@ -157,19 +162,20 @@ function AddressBar({ tab, onNavigate }: { tab: BrowserTab; onNavigate: (url: st
         if (url) { setDraft(null); onNavigate(url); }
       }}
     >
-      <input
+      <Input
         aria-label="Address"
         data-browser-url
         value={value}
         placeholder="Search or enter address"
         onChange={(event) => setDraft({ tabId: tab.tabId, url: tab.url, value: event.target.value })}
-        className="w-full bg-transparent text-[13px] outline-none"
+        className="w-full"
+        style={{ height: 28, padding: "0 8px", fontSize: 13, background: "transparent", border: "none" }}
       />
     </form>
   );
 }
 
-export function BrowserApp({ computers, platform, renderStreamed, renderPage, persistence, onTabClosed, initialUrl, active = true }: BrowserAppProps) {
+export function BrowserApp({ computers, platform, renderStreamed, renderPage, persistence, onTabClosed, navigationRequest, onNavigationHandled, initialUrl, active = true }: BrowserAppProps) {
   const [state, dispatch] = useReducer(reduceBrowserTabs, undefined, () => persistence ? parseBrowserTabs(persistence.load()) : EMPTY_BROWSER_TABS);
   const opened = useRef(false);
   const defaultComputer = computers.find((computer) => computer.id === state.lastComputerId && computer.status !== "offline")
@@ -183,11 +189,20 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, pe
   useEffect(() => {
     if (opened.current || !defaultComputer) return;
     opened.current = true;
-    if (initialUrl || state.tabs.length === 0) {
+    if (initialUrl || (state.tabs.length === 0 && !navigationRequest)) {
       const url = initialUrl ? normalizeBrowserUrl(initialUrl) ?? "" : "";
       dispatch({ kind: "open", tabId: newBrowserTabId(), computerId: defaultComputer.id, mode: modeFor(defaultComputer, platform), url });
     }
   }, [defaultComputer, initialUrl, platform, state.tabs.length]);
+
+  const handledNavigation = useRef<number | null>(null);
+  useEffect(() => {
+    if (!navigationRequest || handledNavigation.current === navigationRequest.id || !defaultComputer) return;
+    handledNavigation.current = navigationRequest.id;
+    const url = normalizeBrowserUrl(navigationRequest.url);
+    if (url) dispatch({ kind: "open", tabId: newBrowserTabId(), computerId: defaultComputer.id, mode: modeFor(defaultComputer, platform), url });
+    onNavigationHandled?.(navigationRequest.id);
+  }, [defaultComputer, navigationRequest, onNavigationHandled, platform]);
 
   const tab = state.tabs.find((candidate) => candidate.tabId === state.activeTabId) ?? null;
   const computer = tab ? computers.find((candidate) => candidate.id === tab.computerId) : undefined;

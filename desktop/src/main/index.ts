@@ -41,7 +41,7 @@ import {
   createNativeAppGatewayRequester,
 } from "./embeds/native-app-bridge";
 import { createNativeAppOwnerRequesters } from "./embeds/native-app-owner-requesters";
-import { registerWs9Main } from "./ws9-main";
+import { registerWs9Main, resetRoutedBrowser } from "./ws9-main";
 import {
   abortCodingAgentThread,
   createCodingAgentSourcePullRequest,
@@ -404,6 +404,7 @@ if (!gotLock) {
       let cancelChatMacTerminal: (() => Promise<void>) | undefined;
       let refreshMacActivity: (() => void) | undefined;
       let notifications: Awaited<ReturnType<typeof createDesktopNotificationRuntime>> | undefined;
+      let ws9Router: ReturnType<typeof registerWs9Main> | undefined;
       const auth = new AuthService({
         ...(previewContext ? { previewContext } : {}),
         authRedirectUri: channelIdentity.authRedirectUri,
@@ -415,6 +416,7 @@ if (!gotLock) {
         clearProfile: () => store.delete("profile"),
         onAuthChanged: (status) => {
           installedApps?.authChanged(status);
+          resetRoutedBrowser(ws9Router);
           notificationLinks.authChanged();
           notifications?.refreshConnection();
           void cancelChatElectronPreview?.();
@@ -599,7 +601,7 @@ if (!gotLock) {
           getToken: () => auth.getToken(),
           getAuthGeneration: () => auth.getStatus().authGeneration,
         },
-        routedBrowser: registerWs9Main({ getGatewayOrigin: () => auth.getGatewayOrigin(), getToken: () => auth.getToken() }),
+        routedBrowser: (ws9Router = registerWs9Main({ getGatewayOrigin: () => auth.getGatewayOrigin(), getToken: () => auth.getToken(), getAccount: () => { const status = auth.getStatus(); return status.signedIn ? status.handle : null; } })),
         renewBrowserProductSession: () => createNativeAppGatewayRequester({
           getGatewayOrigin: () => auth.getGatewayOrigin(), getToken: () => auth.getToken(),
           getAuthGeneration: () => auth.getStatus().authGeneration,

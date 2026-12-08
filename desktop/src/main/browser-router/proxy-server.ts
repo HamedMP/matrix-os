@@ -92,8 +92,18 @@ export async function startRouteProxy(open: (host: string, port: number) => Prom
       stream.onData = (data) => { if (!socket.destroyed) socket.write(data); };
       stream.onEnd = () => socket.end();
       stream.onClose = () => socket.destroy();
-      request.on("data", (chunk: Buffer) => stream.write(chunk));
-      request.on("end", () => stream.end());
+      // Node hands us a chunked body already decoded; the forwarded header still says
+      // chunked, so each piece is framed again (trailers are not forwarded).
+      const chunked = /\bchunked\b/i.test(String(request.headers["transfer-encoding"] ?? ""));
+      request.on("data", (chunk: Buffer) => {
+        if (!chunked) { stream.write(chunk); return; }
+        if (chunk.byteLength === 0) return;
+        stream.write(Buffer.concat([Buffer.from(`${chunk.byteLength.toString(16)}\r\n`), chunk, Buffer.from("\r\n")]));
+      });
+      request.on("end", () => {
+        if (chunked) stream.write(Buffer.from("0\r\n\r\n"));
+        stream.end();
+      });
       socket.on("close", () => stream.close());
     }, () => refuse(socket, "502 Bad Gateway"));
   });
