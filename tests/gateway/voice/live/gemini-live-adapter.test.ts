@@ -3,13 +3,15 @@ import { describe, expect, it, vi } from "vitest";
 import { VoiceServerFrameSchema, type VoiceServerEvent } from "@matrix-os/contracts/voice-session";
 import { createGeminiVoiceAdapter, splitBase64Pcm } from "../../../../packages/gateway/src/voice/live/adapters/gemini-live.js";
 import { selectVoiceAdapter } from "../../../../packages/gateway/src/voice/live/runtime.js";
-import type { GeminiLiveClient } from "../../../../packages/gateway/src/onboarding/gemini-live.js";
+import { buildSetupMessage, type GeminiLiveClient } from "../../../../packages/gateway/src/onboarding/gemini-live.js";
 
 function fakeClient() {
   const emitter = new EventEmitter();
-  const client: GeminiLiveClient & { emit(name: string, event?: unknown): void; sent: string[]; texts: string[]; closed: boolean; streamEnds: number } = {
-    sent: [], texts: [], closed: false, streamEnds: 0,
+  const client: GeminiLiveClient & { emit(name: string, event?: unknown): void; sent: string[]; texts: string[]; closed: boolean; streamEnds: number; activity: string[] } = {
+    sent: [], texts: [], closed: false, streamEnds: 0, activity: [],
     sendAudioStreamEnd() { client.streamEnds += 1; },
+    sendActivityStart() { client.activity.push("start"); },
+    sendActivityEnd() { client.activity.push("end"); },
     connect: vi.fn(async () => undefined),
     sendAudio(data) { client.sent.push(data); },
     sendText(text) { client.texts.push(text); },
@@ -88,7 +90,17 @@ describe("Gemini adapter review fixes", () => {
     session.setCapture("stopped");
     session.sendAudio("CCCC");
     expect(client.sent).toEqual(["BBBB"]);
-    expect(client.streamEnds).toBe(1);
+    // Manual turn boundaries: Gemini cannot answer before the release.
+    expect(client.activity).toEqual(["start", "end"]);
+  });
+
+  it("turns Gemini's own turn detection off in push-to-talk only", async () => {
+    const ptt = await connect("push_to_talk");
+    expect(ptt.createClient).toHaveBeenCalledWith("owner-key", expect.any(String), expect.objectContaining({ manualActivity: true }));
+    const free = await connect("hands_free");
+    expect(free.createClient).toHaveBeenCalledWith("owner-key", expect.any(String), expect.objectContaining({ manualActivity: false }));
+    free.session.setCapture("started");
+    expect(free.client.activity).toEqual([]);
   });
 
   it("drops the rest of a reply after a tap interrupt until the provider ends it", async () => {
@@ -126,5 +138,12 @@ describe("voice adapter selection", () => {
     expect(selectVoiceAdapter({ NODE_ENV: "development", PLATFORM_INTERNAL_URL: "http://platform" }).adapter?.id).toBe("mock");
     expect(selectVoiceAdapter({ NODE_ENV: "development", PLATFORM_INTERNAL_URL: "http://platform", GEMINI_API_KEY: "k", MATRIX_VOICE_ADAPTER: "gemini_live" }).adapter?.id).toBe("gemini_live");
     expect(selectVoiceAdapter({ NODE_ENV: "development", MATRIX_VOICE_ADAPTER: "mock", GEMINI_API_KEY: "k" }).adapter?.id).toBe("mock");
+  });
+});
+
+describe("Gemini setup", () => {
+  it("disables automatic activity detection when turns are manual", () => {
+    expect(buildSetupMessage("m", { manualActivity: true }).setup.realtimeInputConfig).toEqual({ automaticActivityDetection: { disabled: true } });
+    expect(buildSetupMessage("m").setup.realtimeInputConfig.automaticActivityDetection).toMatchObject({ disabled: false });
   });
 });

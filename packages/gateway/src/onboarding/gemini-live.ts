@@ -101,6 +101,8 @@ export interface GeminiSetupOverrides {
   // disable tools entirely.
   tools?: Array<Record<string, unknown>>;
   voiceName?: string;
+  /** Push-to-talk: the client marks each turn with activityStart/activityEnd; Gemini never ends one itself. */
+  manualActivity?: boolean;
 }
 
 const DEFAULT_ONBOARDING_TOOLS = [
@@ -132,7 +134,7 @@ export function buildSetupMessage(model: string, overrides?: GeminiSetupOverride
         parts: [{ text: overrides?.systemInstruction ?? GEMINI_SYSTEM_INSTRUCTION }],
       },
       tools: overrides?.tools ?? DEFAULT_ONBOARDING_TOOLS,
-      realtimeInputConfig: {
+      realtimeInputConfig: overrides?.manualActivity ? { automaticActivityDetection: { disabled: true } } : {
         automaticActivityDetection: {
           disabled: false,
           startOfSpeechSensitivity: "START_SENSITIVITY_HIGH",
@@ -215,6 +217,9 @@ export interface GeminiLiveClient {
   sendText(text: string): void;
   /** Tells Gemini the mic paused (push-to-talk release), so it ends the turn now. */
   sendAudioStreamEnd?(): void;
+  /** Manual turns (setup `manualActivity`): the held turn starts and ends here. */
+  sendActivityStart?(): void;
+  sendActivityEnd?(): void;
   sendToolResponse(callId: string, result: Record<string, unknown>): void;
   close(): void;
   on(event: string, handler: (...args: unknown[]) => void): void;
@@ -332,6 +337,11 @@ export function createGeminiLiveClient(
     ws.send(JSON.stringify({ realtimeInput: { audioStreamEnd: true } }));
   }
 
+  function sendActivity(kind: "activityStart" | "activityEnd") {
+    if (ws?.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify({ realtimeInput: { [kind]: {} } }));
+  }
+
   function sendToolResponse(callId: string, result: Record<string, unknown>) {
     if (ws?.readyState !== WebSocket.OPEN) return;
     ws.send(JSON.stringify({
@@ -351,6 +361,8 @@ export function createGeminiLiveClient(
     sendAudio,
     sendText,
     sendAudioStreamEnd,
+    sendActivityStart: () => sendActivity("activityStart"),
+    sendActivityEnd: () => sendActivity("activityEnd"),
     sendToolResponse,
     close,
     on: emitter.on.bind(emitter),

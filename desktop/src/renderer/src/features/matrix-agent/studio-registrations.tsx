@@ -1,16 +1,12 @@
-import { useEffect, useMemo } from "react";
+import { useEffect } from "react";
 import { Rabbit } from "lucide-react";
 import { MatrixAgentPanel, matrixAgentStore, matrixAgentStudioCommands } from "@matrix-os/ui/matrix-agent";
 import { registerRightPanelTab, registerStudioCommand, type StudioHost } from "@matrix-os/ui/studio";
-import { useHermesChat } from "../../stores/hermes-chat";
 import { openProviderSettings } from "../settings/open-provider-settings";
-import { desktopMatrixAgentPort, overlayTranscript } from "./desktop-matrix-agent-port";
+import { desktopMatrixAgentPort } from "./desktop-matrix-agent-port";
 
 /** OV-6: the same agent, store and draft as the overlay, docked in Studio's right panel. */
 function StudioMatrixAgentPanel() {
-  const messages = useHermesChat((state) => state.messages);
-  const working = useHermesChat((state) => state.status !== "idle");
-  const transcript = useMemo(() => overlayTranscript(messages), [messages]);
   useEffect(() => {
     matrixAgentStore.open({ surface: "panel" });
     return () => {
@@ -18,7 +14,7 @@ function StudioMatrixAgentPanel() {
       if (matrixAgentStore.getSnapshot().surface === "panel") { matrixAgentStore.close(); matrixAgentStore.setSurface("overlay"); }
     };
   }, []);
-  return <MatrixAgentPanel port={desktopMatrixAgentPort} transcript={transcript} working={working} onChangeModel={openProviderSettings} />;
+  return <MatrixAgentPanel port={desktopMatrixAgentPort} onChangeModel={openProviderSettings} />;
 }
 
 const platform = /Mac/i.test(navigator.platform) ? "mac" : "other";

@@ -24,8 +24,8 @@ function EnabledMobileAgent({ chat, openChat, bottomClearancePx }: { chat?: Chat
   const talk = useActiveTalkController();
   return <>
     <MobileRabbitFab zIndex={SHELL_Z_INDEX.matrixAgent} bottomClearancePx={bottomClearancePx}
-      onHoldStart={talk ? () => { void talk.start("push_to_talk"); talk.capture("started"); } : undefined}
-      onHoldEnd={talk ? () => talk.capture("stopped") : undefined} />
+      onHoldStart={talk ? () => { void talk.hold(); } : undefined}
+      onHoldEnd={talk ? () => talk.release() : undefined} />
     {port ? <AgentSheet port={port} zIndex={SHELL_Z_INDEX.matrixAgent} transcript={transcript} working={chat?.busy ?? false} /> : null}
     <ShellTalkLayer surface="web_mobile" />
   </>;

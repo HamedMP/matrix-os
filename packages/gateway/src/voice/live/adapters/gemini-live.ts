@@ -42,7 +42,7 @@ export function createGeminiVoiceAdapter({ connection, model = DEFAULT_GEMINI_TA
     supportsSpeed: false,
     outputSampleRateHz: OUTPUT_RATE,
     async connect({ persona, emit, signal, turnMode }) {
-      const client = createClient(connection, model, { systemInstruction: TALK_SYSTEM_INSTRUCTION, tools: [], voiceName: PERSONA_VOICES[persona] });
+      const client = createClient(connection, model, { systemInstruction: TALK_SYSTEM_INSTRUCTION, tools: [], voiceName: PERSONA_VOICES[persona], manualActivity: turnMode === "push_to_talk" });
       const session = bindGeminiSession(client, emit, turnMode);
       const onAbort = () => session.close();
       signal.addEventListener("abort", onAbort, { once: true });
@@ -134,9 +134,11 @@ export function bindGeminiSession(client: GeminiLiveClient, emit: VoiceAdapterEm
     sendAudio(data) { if (!closed && capturing) client.sendAudio(data); },
     setCapture(state) {
       if (closed || turnMode !== "push_to_talk") return;
+      if ((state === "started") === capturing) return;
       capturing = state === "started";
-      // A release ends the turn now: the provider answers what was held.
-      if (state === "stopped") { client.sendAudioStreamEnd?.(); finishHeard(); }
+      // Gemini's own turn detection is off in push-to-talk: the hold is the turn, and only the release ends it.
+      if (capturing) client.sendActivityStart?.();
+      else { client.sendActivityEnd?.(); finishHeard(); }
     },
     sendText(text) {
       if (closed) return;
