@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { sql } from "kysely";
 import { CanonicalSideChatSnapshotSchema } from "@matrix-os/contracts";
 import { SideChatRepository } from "../../../packages/gateway/src/chat/side-chat-repository.js";
 import { createSideChatRoutes } from "../../../packages/gateway/src/chat/side-chat-routes.js";
@@ -60,4 +61,43 @@ it("starts the side conversation over when the fork point moves", async () => {
   expect(generate.mock.calls.at(-1)![0]).not.toContain("Summarize everything");
   const same = CanonicalSideChatSnapshotSchema.parse(await (await post(`/api/chats/${chatId}/side-chat`, { forkedFromMessageId: ids[1] })).json());
   expect(same.messages.map((m) => m.content)).toEqual(["And now?", "Side answer"]);
+});
+
+// Fault: choosing another anchor hard-deletes the side conversation the owner already had.
+it("keeps every anchor's side conversation when the owner asks at another turn", async () => {
+  await post(`/api/chats/${chatId}/side-chat`, {});
+  await post(`/api/chats/${chatId}/side-chat/turns`, { clientRequestId: "req_side_keep_whole", text: "Summarize everything" });
+  await post(`/api/chats/${chatId}/side-chat`, { forkedFromMessageId: ids[1] });
+  await post(`/api/chats/${chatId}/side-chat/turns`, { clientRequestId: "req_side_keep_t1", text: "About turn one" });
+  const other = CanonicalSideChatSnapshotSchema.parse(await (await post(`/api/chats/${chatId}/side-chat`, { forkedFromMessageId: ids[5] })).json());
+  expect(other.forkedFrom).toEqual({ seq: 6, turn: 3 });
+  expect(other.messages).toEqual([]);
+  const saved = await sql<{ content: string }>`SELECT content FROM chat_side_messages WHERE role='user' ORDER BY seq`.execute(h.fixture.db);
+  expect(saved.rows.map((row) => row.content)).toEqual(["Summarize everything", "About turn one"]);
+  // An empty create keeps the current anchor; `null` returns to the whole-chat conversation.
+  const kept = CanonicalSideChatSnapshotSchema.parse(await (await post(`/api/chats/${chatId}/side-chat`, {})).json());
+  expect(kept.forkedFrom).toEqual({ seq: 6, turn: 3 });
+  const turnOne = CanonicalSideChatSnapshotSchema.parse(await (await post(`/api/chats/${chatId}/side-chat`, { forkedFromMessageId: ids[1] })).json());
+  expect(turnOne.messages.map((m) => m.content)).toEqual(["About turn one", "Side answer"]);
+  const whole = CanonicalSideChatSnapshotSchema.parse(await (await post(`/api/chats/${chatId}/side-chat`, { forkedFromMessageId: null })).json());
+  expect(whole.forkedFrom).toBeUndefined();
+  expect(whole.messages.map((m) => m.content)).toEqual(["Summarize everything", "Side answer"]);
+  await post(`/api/chats/${chatId}/side-chat/turns`, { clientRequestId: "req_side_keep_more", text: "One more" });
+  const prompt = generate.mock.calls.at(-1)![0];
+  expect(prompt).toContain("Summarize everything");
+  expect(prompt).not.toContain("About turn one");
+  const reread = CanonicalSideChatSnapshotSchema.parse(await (await app().request(`/api/chats/${chatId}/side-chat`)).json());
+  expect(reread.messages.map((m) => m.content)).toEqual(["Summarize everything", "Side answer", "One more", "Side answer"]);
+});
+
+// Fault: the anchor moves while an answer is in flight, so the answer lands in a conversation it was not written for.
+it("refuses to move the anchor while a side answer is in flight", async () => {
+  await post(`/api/chats/${chatId}/side-chat`, {});
+  await post(`/api/chats/${chatId}/side-chat/turns`, { clientRequestId: "req_side_busy_first", text: "First" });
+  await sql`UPDATE chat_side_threads SET active_request_id='req_side_inflight', busy_until=now() + interval '1 minute'`.execute(h.fixture.db);
+  expect((await post(`/api/chats/${chatId}/side-chat`, { forkedFromMessageId: ids[1] })).status).toBe(409);
+  await sql`UPDATE chat_side_threads SET active_request_id=NULL, busy_until=NULL`.execute(h.fixture.db);
+  const still = CanonicalSideChatSnapshotSchema.parse(await (await app().request(`/api/chats/${chatId}/side-chat`)).json());
+  expect(still.forkedFrom).toBeUndefined();
+  expect(still.messages.map((m) => m.content)).toEqual(["First", "Side answer"]);
 });

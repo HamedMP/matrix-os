@@ -55,8 +55,21 @@ it("asks on the side without touching the main chat, and forks at a turn", async
   expect(generate).toHaveBeenCalledTimes(1);
   const snapshot = await client.sideChat.get("chat_btw");
   expect(snapshot.forkedFrom).toEqual({ seq: 2, turn: 1 });
-  // Forking at a turn starts the side conversation over: the earlier answer came from the whole chat.
+  // Forking at a turn starts a separate side conversation: the earlier answer came from the whole chat.
   expect(snapshot.messages).toEqual([]);
+});
+
+// Fault: "Ask on the side" at a turn destroys the /btw conversation the owner already had.
+it("brings the /btw conversation back after asking on the side at a turn", async () => {
+  const client = createWs5ChatClient(sideRequest());
+  const { result } = renderHook(() => useBtwSideChat(client, "chat_btw"));
+  await act(async () => { await result.current.ask("is the retry safe?"); });
+  await act(async () => { await result.current.ask("", ids[1]); });
+  expect((await client.sideChat.get("chat_btw")).messages).toEqual([]);
+  await act(async () => { await result.current.ask("and the backoff?"); });
+  const snapshot = await client.sideChat.get("chat_btw");
+  expect(snapshot.forkedFrom).toBeUndefined();
+  expect(snapshot.messages.map((m) => m.content)).toEqual(["is the retry safe?", "On the side: yes", "and the backoff?", "On the side: yes"]);
 });
 
 it("renders the sheet header and the side thread", async () => {

@@ -130,9 +130,13 @@ export const CanonicalSideChatSnapshotSchema = z.object({
   /** WS-5 A5: the side chat reads the main chat only up to this message ("forked from turn N"). */
   forkedFrom: z.object({ seq: z.number().int().min(1), turn: z.number().int().min(1) }).strict().optional(),
 }).strict();
-/** WS-5 A5: create (or re-seed) the side chat; `forkedFromMessageId` cuts the main chat context at that message. */
+/**
+ * WS-5 A5: create the side chat or choose its anchor. `forkedFromMessageId` cuts the main chat context at
+ * that message, `null` reads the whole chat, and leaving it out keeps the current anchor. Each anchor keeps
+ * its own side conversation; choosing another one never deletes messages.
+ */
 export const CanonicalCreateSideChatRequestSchema = z.object({
-  forkedFromMessageId: CanonicalChatMessageIdSchema.optional(),
+  forkedFromMessageId: CanonicalChatMessageIdSchema.nullable().optional(),
 }).strict();
 export type CanonicalCreateSideChatRequest = z.infer<typeof CanonicalCreateSideChatRequestSchema>;
 export type CanonicalSideChatTurnRequest = z.infer<typeof CanonicalSideChatTurnRequestSchema>;

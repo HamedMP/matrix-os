@@ -29,7 +29,8 @@ export function useBtwSideChat(client: Pick<Ws5ChatClient, "sideChat"> | null, c
     setFailed(null);
     setAsking(true);
     try {
-      await client.sideChat.create(chatId, forkedFromMessageId ? { forkedFromMessageId } : {});
+      // `/btw` reads the whole chat (null); "Ask on the side" anchors at a turn. Each anchor keeps its own thread.
+      await client.sideChat.create(chatId, { forkedFromMessageId: forkedFromMessageId ?? null });
       if (question) {
         await client.sideChat.ask(chatId, { clientRequestId: `req_btw_${globalThis.crypto.randomUUID().replaceAll("-", "")}`, text: question.slice(0, 8_000) });
       }

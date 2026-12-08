@@ -31,4 +31,6 @@ export async function bootstrapChatBranching<Database>(db: Kysely<Database>): Pr
   await sql`CREATE INDEX IF NOT EXISTS idx_chat_rewinds_chat ON chat_rewinds(chat_id, created_at DESC)`.execute(db);
   await sql`ALTER TABLE chat_run_adapter_state ADD COLUMN IF NOT EXISTS invalidated_at TIMESTAMPTZ`.execute(db);
   await sql`ALTER TABLE chat_side_threads ADD COLUMN IF NOT EXISTS forked_from_seq BIGINT`.execute(db);
+  // Each anchor keeps its own side conversation: a message belongs to the anchor it was asked under.
+  await sql`ALTER TABLE chat_side_messages ADD COLUMN IF NOT EXISTS forked_from_seq BIGINT`.execute(db);
 }
