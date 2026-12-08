@@ -7,5 +7,11 @@ export {
 } from "./errors.js";
 export { createConnectionMonitor, OFFLINE_AFTER_MS, RECONNECTING_AFTER_MS, type ConnectionMonitor, type ConnectionState } from "./connection.js";
 export type { ClientFlags } from "./flags.js";
+export type { Computer, ComputersNamespace, ComputersPage } from "./computers.js";
+export { MAX_COMPUTER_CLIENTS, type ComputerClient } from "./computer-client.js";
 export type { GatewayCallName, GatewayNamespaces } from "./namespaces.js";
+export {
+  RESUME_BACKOFF_INITIAL_MS, RESUME_BACKOFF_MAX_MS, subscribeWithResume,
+  type StreamConnection, type StreamConnector, type StreamHandlers, type SubscribeOptions, type Subscription,
+} from "./subscribe.js";
 // Domain modules (spec 2773 S7): one export line each, owned by the domain workstream.

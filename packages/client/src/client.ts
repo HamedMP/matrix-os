@@ -5,6 +5,8 @@ import { MatrixClientError } from "./errors.js";
 import { createClientFlags, type ClientFlags } from "./flags.js";
 import { buildNamespaces, callOperation, GATEWAY_CALL_NAMES, type GatewayCallName, type GatewayNamespaces } from "./namespaces.js";
 import type { CallOptions, ClientTransport } from "./transport.js";
+import { createComputersNamespace, type ComputersNamespace } from "./computers.js";
+import { createComputerDirectory, type ComputerClient } from "./computer-client.js";
 import { httpTransport, type ClientAuth } from "./transport-http.js";
 
 /** What the host surface can do. Views read it and hide what is missing (spec 2773 decision 1). */
@@ -30,6 +32,10 @@ export interface MatrixClientOptions {
   capabilities?: Partial<ClientCapabilities>;
   /** Injected transport, for bridge transports and tests. Overrides `gatewayUrl`. */
   gatewayTransport?: ClientTransport;
+  /** Injected platform transport (tests). Defaults to `platformUrl` over HTTP. */
+  platformTransport?: ClientTransport;
+  /** The runtime slot of the computer at `gatewayUrl`, so `client.computer(localSlot)` needs no lookup. */
+  localSlot?: string;
 }
 
 export type SystemDescription = AppOsOutput<"system.describe">;
@@ -38,6 +44,9 @@ export type MatrixClient = GatewayNamespaces & {
   readonly capabilities: ClientCapabilities;
   readonly connection: ConnectionMonitor;
   readonly flags: ClientFlags;
+  readonly computers: ComputersNamespace;
+  /** A computer by runtime slot: its namespaces, flags and connection (spec 2773 S1). */
+  computer(slot: string): ComputerClient;
   describe(options?: CallOptions): Promise<SystemDescription>;
   call<N extends GatewayCallName>(name: N, input?: unknown, options?: CallOptions): Promise<AppOsOutput<N>>;
   dispose(): void;
@@ -55,10 +64,21 @@ export function createMatrixClient(options: MatrixClientOptions): MatrixClient {
   const describe = (callOptions?: CallOptions) => callOperation(gateway, "system.describe", {}, callOptions);
   const flags = createClientFlags(async () => (await describe()).flags as Partial<Record<StudioV2Flag, boolean>>);
   const namespaces = buildNamespaces(GATEWAY_CALL_NAMES, gateway);
+  const platform = options.platformTransport ?? httpTransport({
+    baseUrl: options.platformUrl, auth: options.auth, ...(options.fetch ? { fetch: options.fetch } : {}),
+  });
+  const computers = createComputersNamespace(platform);
+  const computer = createComputerDirectory({
+    platformUrl: options.platformUrl, auth: options.auth, computers, ...(options.fetch ? { fetch: options.fetch } : {}),
+    ...(options.localSlot && (options.gatewayTransport || options.gatewayUrl !== undefined)
+      ? { local: { slot: options.localSlot, transport: gateway, connection } } : {}),
+  });
   return Object.assign(namespaces, {
     capabilities: Object.freeze({ ...NO_CAPABILITIES, ...options.capabilities }),
     connection,
     flags,
+    computers,
+    computer,
     describe,
     call: <N extends GatewayCallName>(name: N, input?: unknown, callOptions?: CallOptions) =>
       callOperation(gateway, name, input, callOptions),

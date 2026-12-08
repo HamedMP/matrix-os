@@ -12,6 +12,7 @@ export const APP_OS_SCOPE_NAMES = [
   "desktop.windows", "desktop.replace",
   "settings.write",
   "system.read",
+  "computers.read",
 ] as const;
 export const AppOsScopeSchema = z.enum(APP_OS_SCOPE_NAMES);
 export type AppOsScope = z.infer<typeof AppOsScopeSchema>;
@@ -76,6 +77,7 @@ export const APP_OS_SCOPES: Record<AppOsScope, AppOsScopeDefinition> = {
     warning: "This app will be able to change your Matrix settings.",
   },
   "system.read": { tier: "ordinary", title: "See the Matrix version and enabled features", warning: "" },
+  "computers.read": { tier: "ordinary", title: "See your computers and their status", warning: "" },
 };
 
 /** The scopes an owner is asked about, named so types can tell them apart. A test keeps the list equal to the tiers. */
