@@ -29,6 +29,7 @@ import {
   terminalLinksReducer,
 } from "./terminal-links";
 import { WebLinkProvider } from "./web-link-provider";
+import { registerTerminalAddressLinks } from "./terminal-address-links";
 import { cacheTerminal, removeCached, takeCached, type CachedTerminal } from "./terminal-cache";
 import {
   closeStaleCachedSocket,
@@ -876,6 +877,7 @@ export function TerminalPane({
 
         // Link provider
         xterm.registerLinkProvider(new WebLinkProvider(xterm));
+        registerTerminalAddressLinks(xterm);
 
         // OSC 52 clipboard handler — used by TUIs (Claude Code, tmux, neovim, ...)
         // to copy text to the host clipboard. Format: "<Pc>;<Pd>" where Pc is the

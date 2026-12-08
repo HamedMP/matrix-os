@@ -50,6 +50,9 @@ const InternalTabSchema = TerminalTabSchema.omit({}).extend({
   // 2706), so the held-pane sweep asks Zellij about it only now and then. A
   // launch fact, kept like heldOnExit in the launch facts file.
   exitRecorded: z.boolean().optional(),
+  // The `<n>` of the tab's address `<computer>:<space>/<n>` (spec 2772 S1):
+  // assigned once, never reused in the workspace, so reordering other tabs never moves it.
+  addressNumber: z.number().int().min(1).max(99_999).optional(),
 }).strict();
 const InternalWorkspaceBaseSchema = z.object({
   id: TerminalWorkspaceIdSchema,
@@ -57,6 +60,8 @@ const InternalWorkspaceBaseSchema = z.object({
   zellijSessionName: z.string().regex(/^matrix-[wh]-[0-9a-f]{32}$/),
   // Absent in state written before spec 2772: such workspaces are Zellij.
   engine: TerminalEngineSchema.optional(),
+  // The next tab address number in this workspace (spec 2772 S1).
+  nextAddressNumber: z.number().int().min(1).max(100_000).optional(),
   canonicalSize: TerminalGridSizeSchema,
   status: z.enum(["maintenance", "starting", "running", "degraded", "stopped"]),
   revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
@@ -210,6 +215,7 @@ export class TerminalWorkspaceStore {
         zellijTabId: null,
         zellijPaneId: null,
         startupCommand,
+        ...nextAddress(workspace),
       });
       workspace.tabs[id] = tab;
       workspace.revision += 1;
@@ -254,12 +260,35 @@ export class TerminalWorkspaceStore {
         zellijTabId: null,
         zellijPaneId: null,
         migrationKey,
+        ...nextAddress(workspace),
       });
       workspace.tabs[id] = tab;
       workspace.revision += 1;
       workspace.updatedAt = now;
       state.revision += 1;
       return this.toPublicTab(tab);
+    });
+  }
+
+  /** Gives every tab without one an address number, oldest first. Idempotent. */
+  async assignAddressNumbers(): Promise<void> {
+    const state = await this.load();
+    const missing = Object.values(state.workspaces).some((workspace) => Object.values(workspace.tabs).some((tab) => tab.addressNumber === undefined));
+    if (!missing) return;
+    await this.mutate((current) => {
+      let changed = false;
+      for (const workspace of Object.values(current.workspaces)) {
+        const unnumbered = Object.values(workspace.tabs)
+          .filter((tab) => tab.addressNumber === undefined)
+          .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id));
+        for (const tab of unnumbered) {
+          const assigned = nextAddress(workspace);
+          if (assigned.addressNumber === undefined) break;
+          tab.addressNumber = assigned.addressNumber;
+          changed = true;
+        }
+      }
+      if (changed) current.revision += 1;
     });
   }
 
@@ -785,6 +814,7 @@ export class TerminalWorkspaceStore {
       zellijPaneId: _paneId,
       zellijPaneAssignedAt: _paneAssignedAt,
       migrationKey: _migrationKey,
+      addressNumber: _addressNumber,
       startupCommand: _startupCommand,
       heldOnExit: _heldOnExit,
       exitRecorded: _exitRecorded,
@@ -835,6 +865,18 @@ function tabId(): `tt_${string}` {
 
 function zellijWorkspaceName(): string {
   return `matrix-w-${randomBytes(16).toString("hex")}`;
+}
+
+/**
+ * Takes the workspace's next address number. Tabs from before spec 2772 have
+ * none until `assignAddressNumbers` runs; numbers start after every one in use.
+ */
+function nextAddress(workspace: InternalWorkspace): { addressNumber?: number } {
+  const inUse = Object.values(workspace.tabs).reduce((max, tab) => Math.max(max, tab.addressNumber ?? 0), 0);
+  const next = Math.max(workspace.nextAddressNumber ?? 1, inUse + 1);
+  if (next > 99_999) return {};
+  workspace.nextAddressNumber = next + 1;
+  return { addressNumber: next };
 }
 
 function herdrWorkspaceName(): string {

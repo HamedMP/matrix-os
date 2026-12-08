@@ -19,6 +19,8 @@ import { runBestEffortTerminalShutdown } from "./service-shutdown.js";
 import { TerminalRuntimeSocketServer } from "./socket-server.js";
 import { TerminalWorkspaceStore } from "./workspace-store.js";
 import { createTerminalAgentStatusIndex } from "./agent-status.js";
+import { createTerminalDirectory } from "./terminal-directory.js";
+import { createTerminalSearch } from "./terminal-search.js";
 
 const run = promisify(execFile);
 const DEV_SESSION = "matrix-dev";
@@ -76,10 +78,21 @@ export async function runHerdrDevRuntime(options: HerdrDevRuntimeOptions): Promi
     ...resolveTerminalRuntimeLimits(options.env),
   });
   await runtime.restoreAll();
+  const agentStatus = createTerminalAgentStatusIndex({ homePath: options.homePath, store, herdr });
+  const directory = createTerminalDirectory({ store, agentStatus });
+  const search = createTerminalSearch({
+    directory,
+    capture: async (ref, lines) => {
+      const screen = await runtime.captureScreen({ ...ref, lines });
+      return screen ? [...screen.scrollback, ...screen.viewport] : null;
+    },
+  });
   const server = new TerminalRuntimeSocketServer({
     socketPath: options.socketPath,
     runtime,
-    agentStatus: createTerminalAgentStatusIndex({ homePath: options.homePath, store }),
+    agentStatus,
+    directory,
+    search,
     engineStatus: createEngineStatusReporter({ engine: "herdr", probe: () => ensureHerdrCore({ socketPath: herdrSocket, mode }) }),
   });
   await server.start();

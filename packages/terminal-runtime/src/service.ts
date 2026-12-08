@@ -15,6 +15,8 @@ import { ensureHerdrCore, herdrCoreSocketPath, HerdrCoreUnavailableError, readPi
 import { HerdrCoreRuntimeAdapter } from "./herdr-core-adapter.js";
 import { createEngineRoutingAdapter } from "./engine-routing-adapter.js";
 import { runHerdrDevRuntime } from "./herdr-dev-runtime.js";
+import { createTerminalDirectory } from "./terminal-directory.js";
+import { createTerminalSearch } from "./terminal-search.js";
 import { ZellijCliRuntimeAdapter } from "./zellij-adapter.js";
 import { resolveTerminalRuntimeLimits } from "./runtime-config.js";
 import { startHeldPaneExitSweep } from "./held-pane-exit-sweep.js";
@@ -144,11 +146,33 @@ async function main(): Promise<void> {
       return ensureHerdrCore({ socketPath: herdrSocketPath, mode: herdrMode });
     },
   });
+  const agentStatus = createTerminalAgentStatusIndex({ homePath, store, ...(herdr ? { herdr } : {}) });
+  // Project folders name address spaces; read at most every 30 s.
+  let projectFolders: { at: number; folders: Map<string, string> } | null = null;
+  const directory = createTerminalDirectory({
+    store,
+    agentStatus,
+    projectFolder: async (projectId) => {
+      if (!projectFolders || Date.now() - projectFolders.at > 30_000) {
+        projectFolders = { at: Date.now(), folders: new Map((await listProjects(homePath)).map((project) => [project.id, project.cwd])) };
+      }
+      return projectFolders.folders.get(projectId);
+    },
+  });
+  const search = createTerminalSearch({
+    directory,
+    capture: async (ref, lines) => {
+      const screen = await runtime.captureScreen({ ...ref, lines });
+      return screen ? [...screen.scrollback, ...screen.viewport] : null;
+    },
+  });
   const server = new TerminalRuntimeSocketServer({
     socketPath,
     runtime,
-    agentStatus: createTerminalAgentStatusIndex({ homePath, store }),
+    agentStatus,
     engineStatus,
+    directory,
+    search,
   });
   await server.start();
   const orphanSweep = startTerminalOrphanSweepLifecycle({
@@ -192,6 +216,7 @@ async function main(): Promise<void> {
     await orphanSweep.close();
     await runBestEffortTerminalShutdown(() => runtime.shutdown());
     herdr?.close();
+    search.close();
   };
   process.once("SIGTERM", () => { void close().then(() => process.exit(0)); });
   process.once("SIGINT", () => { void close().then(() => process.exit(0)); });
