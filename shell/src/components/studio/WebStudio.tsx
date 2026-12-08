@@ -4,7 +4,7 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useState } from "react
 import { MessageSquare, Plus, Terminal } from "lucide-react";
 import { Button } from "@matrix-os/ui";
 import {
-  BROWSER_RESERVED_SHORTCUTS, buildSessionTree, type RightPanelContext, EmptyState, fleetHealth, FleetStatus, isTypingTarget, MatrixAgentButton, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
+  BROWSER_RESERVED_SHORTCUTS, buildSessionTree, SetupChecklist, type RightPanelContext, EmptyState, fleetHealth, FleetStatus, isTypingTarget, MatrixAgentButton, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
   StudioSidebar, studioHost, TabBar, Titlebar, ViewSwitcher, useStudioRootAttributes, type SidebarRow,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
@@ -18,6 +18,8 @@ import { useSettingsNavigation } from "@/hooks/useSettingsNavigation";
 import { useWebStudioStartup, type WebStudioStartupProps } from "./use-web-studio-startup";
 import { useWebStudioIntegration } from "./use-web-studio-integration";
 import { openWebStudioApp } from "./use-web-studio-apps";
+import { useWebFirstRun } from "@/stores/studio/web-first-run";
+import { useWebChecklistObservation } from "./use-web-checklist-observation";
 import { WebProjectAgentContextNavigation } from "@/components/chat/WebProjectAgentContext";
 import { useShellFlagLookup } from "./use-shell-studio-flags";
 import { webChats, webCurrentComputer, webTabViews } from "./web-studio-model";
@@ -47,6 +49,8 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   useStudioRootAttributes(true);
 
   const connected = chat?.connected ?? true;
+  const checklistFacts = useWebFirstRun((s) => s.facts);
+  useWebChecklistObservation(connected, windows);
   const computer = useMemo(() => webCurrentComputer({ id: COMPUTER_ID, label: COMPUTER_LABEL, connected, windows }), [connected, windows]);
   const computers = useMemo(() => [computer], [computer]);
   const chats = useMemo(() => webChats(chat?.conversations ?? []), [chat?.conversations]);
@@ -170,15 +174,18 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             <TabBar tabs={tabs} activeId={activeId} onActivate={activate} onClose={close} onNew={newTerminal} />
             <div className="st-tab-panels">
               {windows.length === 0 ? (
-                <EmptyState
-                  icon={MessageSquare}
-                  title={`Nothing open on ${COMPUTER_LABEL}`}
-                  description="Start a chat or a terminal. Both keep running when you close the tab."
-                  actions={<>
-                    <Button tone="studio" variant="primary" size="md" onClick={newChat}><Plus aria-hidden />New chat</Button>
-                    <Button tone="studio" variant="outline" size="md" onClick={newTerminal}><Terminal aria-hidden />New terminal</Button>
-                  </>}
-                />
+                <div className="st-empty-with-checklist">
+                  <EmptyState
+                    icon={MessageSquare}
+                    title={`Nothing open on ${COMPUTER_LABEL}`}
+                    description="Start a chat or a terminal. Both keep running when you close the tab."
+                    actions={<>
+                      <Button tone="studio" variant="primary" size="md" onClick={newChat}><Plus aria-hidden />New chat</Button>
+                      <Button tone="studio" variant="outline" size="md" onClick={newTerminal}><Terminal aria-hidden />New terminal</Button>
+                    </>}
+                  />
+                  <SetupChecklist facts={checklistFacts} />
+                </div>
               ) : windows.map((win) => (
                 <div key={win.id} className="st-tab-panel" role="tabpanel" aria-labelledby={`st-tab-${win.id}`} hidden={win.id !== activeId}>
                   <WebTabSurface win={win} chat={chat} active={win.id === activeId} />
