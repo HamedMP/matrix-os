@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 const stub = (name: string) => ({ [name]: () => null, default: () => null });
 vi.mock("next/image", () => ({ default: () => null }));
 vi.mock("@clerk/nextjs", () => ({ useAuth: () => ({ userId: "synthetic-owner", sessionId: "synthetic-session", getToken: async () => "synthetic-token" }) }));
-vi.mock("@/lib/self-host-mode", () => ({ isSelfHostedRuntime: () => false }));
+vi.mock("@/lib/self-host-mode", async importOriginal => ({ ...await importOriginal<typeof import("@/lib/self-host-mode")>(), isSelfHostedRuntime: () => false }));
 vi.mock("@/hooks/useSocket", () => ({ useSocket: () => ({ subscribe: () => () => {} }) }));
 vi.mock("@/hooks/useMatrixBillingAccess", () => ({ useMatrixBillingAccess: () => ({ active: true }) }));
 vi.mock("@/components/UserButton", () => stub("UserButton"));
