@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { useCommandStore } from "../../shell/src/stores/commands";
 import { useWebStoreCommands, withMatrixStoreEntry } from "../../shell/src/components/store/use-web-store-launcher";
 
-afterEach(() => { useCommandStore.getState().unregister(["action:open-matrix-store"]); });
+afterEach(() => { useCommandStore.getState().unregister(["action:open-matrix-store", "action:store-search", "action:store-my-apps", "action:store-updates", "action:store-publish"]); });
 
 describe("Web ⌘K and launcher entries for the Matrix Store (R-UI-1, R-UI-3)", () => {
   it("registers Open Matrix Store only while the Store flag is on, and it opens __matrix-store__", () => {
@@ -20,6 +20,10 @@ describe("Web ⌘K and launcher entries for the Matrix Store (R-UI-1, R-UI-3)", 
     expect(opened).toEqual(["__matrix-store__"]);
     rerender({ enabled: false });
     expect(find()).toBeUndefined();
+    rerender({ enabled: true });
+    useCommandStore.getState().commands.get("action:store-publish")?.execute();
+    useCommandStore.getState().commands.get("action:store-my-apps")?.execute();
+    expect(opened.slice(-2)).toEqual(["__matrix-store__:publishing", "__matrix-store__:my-apps"]);
     unmount();
   });
 

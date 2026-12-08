@@ -99,4 +99,13 @@ describe("Store app detail (79.4) and offline (79.27)", () => {
     expect(onRetry).toHaveBeenCalledTimes(1);
     expect(screen.getAllByRole("button", { name: "Open Folio" }).length).toBeGreaterThan(0);
   });
+
+  it("opens on the view a launch asks for (⌘K My apps, Publish an app, Search the Store)", async () => {
+    const { unmount } = render(<StoreView port={port()} initialView="my-apps" />);
+    expect(await screen.findByRole("heading", { name: "My apps" })).toBeTruthy();
+    unmount();
+    render(<StoreView port={port()} initialView="search" />);
+    await screen.findByRole("heading", { name: "Made by Matrix" });
+    expect(document.activeElement).toBe(screen.getByRole("searchbox", { name: "Search the Matrix Store" }));
+  });
 });
