@@ -20,6 +20,7 @@ import { BulkBar } from "./BulkBar";
 import { hostBridge, MailUiContext, type MailBridge, type MailUi } from "./context";
 import { DraftChips } from "./DraftChips";
 import { FolderRail } from "./FolderRail";
+import { MailHome } from "./home/MailHome";
 import { createLayoutStore, DEFAULT_LAYOUT, LAYOUT_LIMITS, type MailLayout } from "./layout-prefs";
 import { ReadingPane } from "./ReadingPane";
 import { SearchBar } from "./SearchBar";
@@ -61,6 +62,8 @@ export function MailWorkspace({ store, entries, bridge = hostBridge(), now = def
   const agentToggleRef = useRef<HTMLButtonElement>(null);
   const dragKeys = useRef<ThreadKey[]>([]);
   const [helpOpen, setHelpOpen] = useState(false);
+  // The Mail home (H.3) is the first rail entry; any list in the rail leaves it.
+  const [homeOpen, setHomeOpen] = useState(false);
   const [agentOpen, setAgentOpen] = useState(false);
   const [layout, setLayout] = useState<MailLayout>(DEFAULT_LAYOUT);
   const [layoutStore] = useState(() => createLayoutStore(bridge));
@@ -91,6 +94,7 @@ export function MailWorkspace({ store, entries, bridge = hostBridge(), now = def
     timeZone: zone,
     ownAddresses: entries.map((entry) => entry.account.address.toLowerCase()),
     dragKeys,
+    leaveHome: () => setHomeOpen(false),
     notify: (title, tone = "info", action) => {
       toast.show({ title, tone, action });
     },
@@ -183,8 +187,12 @@ export function MailWorkspace({ store, entries, bridge = hostBridge(), now = def
           minSize={LAYOUT_LIMITS.rail.min}
           maxSize={LAYOUT_LIMITS.rail.max}
           onSizeChange={(rail) => resize({ rail })}
-          first={<FolderRail state={state} />}
-          second={(
+          first={<FolderRail state={state} homeActive={homeOpen} onHome={() => setHomeOpen(true)} />}
+          second={homeOpen ? (
+            <section className="mail-home-pane" aria-label="Mail home">
+              <MailHome state={state} store={store} ownAddresses={ui.ownAddresses} now={now()} onOpenInbox={() => setHomeOpen(false)} />
+            </section>
+          ) : (
             <SplitPane
               className="mail-split mail-split--content"
               label="Resize conversation list"

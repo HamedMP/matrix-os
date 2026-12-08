@@ -80,6 +80,12 @@ export interface ThreadSummary {
   /** Ids of the non-virtual folders that hold at least one message of the thread. */
   folderIds: string[];
   messageCount: number;
+  /** Sender of the newest message, for the Mail home triage (spec 2788 §8); absent when unknown. */
+  lastFrom?: MailAddress;
+  /** True when a message carries `List-Unsubscribe` (a newsletter or other bulk mail). */
+  bulk?: boolean;
+  /** Provider categories, lower-case: `promotions`, `social`, `updates`, `forums`, `purchases`. */
+  categories?: string[];
 }
 
 declare const untrustedHtmlBrand: unique symbol;

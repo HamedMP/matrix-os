@@ -8,6 +8,7 @@ import { OfficeHomeRepository } from "./home/repository.js";
 import { createOfficeHomeBridgeRoutes, createOfficeHomeRoutes } from "./home/routes.js";
 import { OfficeHomeService } from "./home/service.js";
 import { createOfficeThumbnailer } from "./home/thumbnail.js";
+import type { StudioV2StartupContext } from "../server/studio-v2-startup.js";
 import type { LegacyProjectPathAdmission } from "../collaboration/project-path-admission.js";
 import { createGatewayAppFileProjectPathAdmission, type createGatewayProjectPathAdmission } from "../server/project-routes.js";
 import { closeSharedOfficeEngine } from "./engine-pool.js";
@@ -58,6 +59,8 @@ export interface GatewayOfficeHome {
   bridgeRoutes: Hono;
   /** Mounts both route sets; call behind the gateway auth middleware. */
   register(app: Hono): void;
+  /** Clears the thumbnail cache; call on gateway shutdown. */
+  close(): void;
 }
 
 /**
@@ -66,16 +69,17 @@ export interface GatewayOfficeHome {
  * database (or when migration fails) the routes still mount and answer
  * `unavailable`, so the apps fall back to their shipped start screens.
  */
-export async function createGatewayOfficeHome(options: { homePath: string; db: Kysely<any> | null; env?: NodeJS.ProcessEnv; documents?: Pick<GatewayOfficeDocuments, "onAgentEdit"> }): Promise<GatewayOfficeHome> {
-  const env = options.env ?? process.env;
+export async function createGatewayOfficeHome(options: { homePath: string; db: Kysely<any> | null; env?: Readonly<Record<string, string | undefined>>; documents?: Pick<GatewayOfficeDocuments, "onAgentEdit"> }): Promise<GatewayOfficeHome> {
+  const env = (options.env ?? process.env) as NodeJS.ProcessEnv;
   let service: OfficeHomeService | null = null;
+  const thumbnailer = createOfficeThumbnailer({ homePath: options.homePath });
   if (options.db) {
     try {
       const db = options.db as OfficeHomeDb;
       await bootstrapOfficeHomeDatabase(db);
       service = new OfficeHomeService({
         homePath: options.homePath, repository: new OfficeHomeRepository(db),
-        thumbnail: createOfficeThumbnailer({ homePath: options.homePath }),
+        thumbnail: thumbnailer,
       });
     } catch (error: unknown) {
       console.error("[office-home] schema unavailable", error instanceof Error ? error.name : "UnknownError");
@@ -97,6 +101,7 @@ export async function createGatewayOfficeHome(options: { homePath: string; db: K
       app.route(OFFICE_HOME_BASE_PATH, routes);
       app.route(OFFICE_HOME_BRIDGE_PATH, bridgeRoutes);
     },
+    close() { thumbnailer.cache.clear(); },
   };
 }
 
@@ -116,4 +121,14 @@ export function agentEditToucher(service: Pick<OfficeHomeService, "touch">, owne
     }
     await service.touch(ownerId, { app, path, source: "matrix_home", edited: true, by: { kind: "agent", label: "Assistant" } });
   };
+}
+
+/**
+ * WS-10's Studio v2 module (spec 2780 D18): mounts the office home routes and
+ * binds agent edits to the home, behind the gateway auth middleware.
+ */
+export async function startOfficeStudio(ctx: Pick<StudioV2StartupContext, "app" | "env" | "homePath" | "kysely" | "officeDocuments">): Promise<{ close: () => void }> {
+  const home = await createGatewayOfficeHome({ homePath: ctx.homePath, db: ctx.kysely, env: ctx.env, documents: ctx.officeDocuments });
+  home.register(ctx.app);
+  return { close: () => home.close() };
 }

@@ -9,7 +9,7 @@ import { type CSSProperties, type KeyboardEvent, useCallback, useEffect, useRef,
 import { AppFrame, DocumentTitleBar, Ribbon, useToast } from "../../../_shared/office-ui";
 import { DocumentEditor, type DocumentEditorController, type ViewMode, useEditorSnapshot } from "../editor/index";
 import type { DocumentSession, SessionState } from "../session/index";
-import type { AssistantStore } from "./agent/assistant-store";
+import { AssistantStore } from "./agent/assistant-store";
 import { ConflictBanner, SaveErrorBanner, StatusBar, TitleBarActions } from "./DocumentChrome";
 import { DocumentSlot } from "./document-slot";
 import { type ExportFormat, buildExport, downloadFile } from "./exports";
@@ -64,9 +64,11 @@ export interface DocsWorkspaceProps {
   onLeave?: (caretBlockId: string | null) => void;
   /** "Ask about this" on a selection (spec 2788 ASK-1), on with `studio_v2_office`. */
   askAbout?: boolean;
+  /** Ask a rabbit from the home (HOME-7): run this edit once in the Assistant; it arrives as tracked changes. */
+  assistantStart?: { prompt: string } | null;
 }
 
-export function DocsWorkspace({ session, state, file, pickDocument, resume, onLeave, askAbout = false }: DocsWorkspaceProps) {
+export function DocsWorkspace({ session, state, file, pickDocument, resume, onLeave, askAbout = false, assistantStart = null }: DocsWorkspaceProps) {
   const toast = useToast();
   const [editor, setEditor] = useState<DocumentEditorController | null>(null);
   const snapshot = useEditorSnapshot(editor);
@@ -213,6 +215,18 @@ export function DocsWorkspace({ session, state, file, pickDocument, resume, onLe
 
   const readOnly = snapshot.readOnly && editor !== null;
   const caretBlockId = snapshot.selection?.focus.blockId ?? null;
+  const started = useRef<{ prompt: string } | null>(null);
+  useEffect(() => {
+    if (assistantStart === null || started.current === assistantStart || editor === null) return;
+    started.current = assistantStart;
+    setPanel("assistant");
+    const ai = typeof window === "undefined" ? undefined : window.MatrixOS?.ai;
+    if (!ai || typeof ai.generate !== "function") return;
+    const store = assistantSlot.get(session.getState().documentKey, () => new AssistantStore({
+      session, generate: (input) => ai.generate(input), getSelection: () => null, log: (message, error) => console.warn(message, error instanceof Error ? error.name : error),
+    }));
+    void store.edit(assistantStart.prompt);
+  }, [assistantStart, editor, session, assistantSlot]);
   const resumed = useRef<ResumeRequest | null>(null);
   useEffect(() => {
     if (!resume || resumed.current === resume || editor === null || session.document === null) return;

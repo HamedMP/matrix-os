@@ -14,6 +14,7 @@ import { cardLine, continueItem, continueLine, homeNavEntries, relativeTime, rev
 import { useThumbnails, type OfficeHomeState } from "./office-home-client";
 import { SkeletonThumb } from "./SkeletonThumb";
 import { EmptyHome, type EmptyHomeProps } from "./EmptyHome";
+import { AskRabbitBox, type AskRabbitBoxProps } from "./AskRabbitBox";
 import "./home.css";
 
 const NAV_ICONS: Record<HomeSection, ReactNode> = {
@@ -44,6 +45,8 @@ export interface OfficeHomeProps {
   templates: readonly StartTemplate[];
   /** The H.5 empty state, shown when the owner has no files yet. */
   empty: Omit<EmptyHomeProps, "disabled" | "secondary"> & { secondary?: EmptyHomeProps["secondary"] | "templates" };
+  /** "Ask a rabbit" (HOME-7); the box is hidden without it. */
+  askRabbit?: AskRabbitBoxProps;
   /** A banner above the content, such as an open error. */
   notice?: ReactNode;
   busy?: boolean;
@@ -56,7 +59,7 @@ export interface OfficeHomeProps {
   now?: () => Date;
 }
 
-export function OfficeHome({ appName, titleIcon, kind, newLabel, noun, home, templates, empty, notice, busy, onOpen, onResume, onOpenPicker, onNew, onTemplate, now = () => new Date() }: OfficeHomeProps) {
+export function OfficeHome({ appName, titleIcon, kind, newLabel, noun, home, templates, empty, askRabbit, notice, busy, onOpen, onResume, onOpenPicker, onNew, onTemplate, now = () => new Date() }: OfficeHomeProps) {
   const [section, setSection] = useState<HomeSection>("home");
   const at = now();
   const showSkeleton = useDelayed(home.status === "loading");
@@ -214,11 +217,13 @@ export function OfficeHome({ appName, titleIcon, kind, newLabel, noun, home, tem
         {section === "home" && home.status === "ready" && home.items.length === 0 && home.pinned.length === 0 ? (
           <EmptyHome
             {...empty}
+            {...(askRabbit && !askRabbit.unavailable ? { onAskRabbit: () => askRabbit.onSubmit(askRabbit.suggestions[0] ?? askRabbit.example) } : {})}
             secondary={empty.secondary === "templates" ? { label: "Templates", onClick: () => setSection("templates") } : empty.secondary}
             disabled={busy}
           />
         ) : section === "home" && (
           <>
+            {askRabbit && <AskRabbitBox {...askRabbit} />}
             {(resumeCard || home.pinned.length > 0) && <div className="oui-home__top">{resumeCard}{pinned}</div>}
             {recent}
             {templateStrip}

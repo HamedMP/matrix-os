@@ -267,3 +267,33 @@ describe("Docs Continue (HOME-3)", () => {
     expect(state).toBeTruthy();
   });
 });
+
+describe("Ask a rabbit (HOME-7)", () => {
+  // Fault: the rabbit's draft is saved without a click, or the prompt never reaches the Assistant.
+  it("drafts into a new unsaved document through the Assistant and saves nothing", async () => {
+    const { bridge } = installOfficeHome(true, { rows: [row("Documents/a.docx")] });
+    const prompts: string[] = [];
+    Object.assign((window as unknown as { MatrixOS: Record<string, unknown> }).MatrixOS, {
+      capabilities: async () => ({ ai: true }),
+      ai: { routes: async () => ({ routes: [], defaultRoute: null }), generate: async ({ prompt }: { prompt: string }) => { prompts.push(prompt); return { text: "{\"kind\":\"docx\",\"edits\":[]}" }; } },
+    });
+    renderApp();
+    const box = await screen.findByRole("region", { name: "Ask a rabbit" });
+    fireEvent.change(within(box).getByRole("textbox"), { target: { value: "Draft a kickoff memo" } });
+    fireEvent.click(within(box).getByRole("button", { name: /Draft it/ }));
+    await findSurface();
+    await waitFor(() => expect(prompts.some((prompt) => prompt.includes("Draft a kickoff memo"))).toBe(true));
+    expect(await screen.findByRole("group", { name: "Assistant mode" }, { timeout: 5000 })).toBeTruthy();
+    expect(bridge.files.writes).toHaveLength(0);
+  });
+
+  // Fault: without AI access the box still offers a run that cannot work.
+  it("shows the AI access prompt instead of the box when AI is not allowed", async () => {
+    installOfficeHome(true, { rows: [row("Documents/a.docx")] });
+    Object.assign((window as unknown as { MatrixOS: Record<string, unknown> }).MatrixOS, { capabilities: async () => ({ ai: false }) });
+    renderApp();
+    const box = await screen.findByRole("region", { name: "Ask a rabbit" });
+    await waitFor(() => expect(box.textContent).toMatch(/AI access is not turned on for Docs|needs AI access/));
+    expect(within(box).queryByRole("button", { name: /Draft it/ })).toBeNull();
+  });
+});

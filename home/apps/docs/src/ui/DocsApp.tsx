@@ -90,6 +90,8 @@ function DocsHome({ handles, files, author, folderMemory, bridge }: { handles: S
   const [markdownOpen, setMarkdownOpen] = useState(false);
   // Resume from the home's Continue card belongs to the document it opened.
   const [resume, setResume] = useDocumentBound<ResumeRequest>(session);
+  // Ask a rabbit belongs to the new document it created.
+  const [rabbitPrompt, setRabbitPrompt] = useDocumentBound<{ prompt: string }>(session);
   /** Records where the owner leaves the document, for the home's Continue card (spec 2788 HOME-3). */
   const recordAnchor = useCallback((caretBlockId: string | null) => {
     const document = session.document;
@@ -179,7 +181,7 @@ function DocsHome({ handles, files, author, folderMemory, bridge }: { handles: S
   return (
     <>
       {hasDocument ? (
-        <DocsWorkspace session={session} state={state} file={commands} pickDocument={pickDocument} resume={resume} onLeave={recordAnchor} askAbout={officeHomeOn} />
+        <DocsWorkspace session={session} state={state} file={commands} pickDocument={pickDocument} resume={resume} onLeave={recordAnchor} askAbout={officeHomeOn} assistantStart={rabbitPrompt} />
       ) : officeHomeOn && officeHome ? (
         <DocsHomeScreen
           officeHome={officeHome}
@@ -191,6 +193,7 @@ function DocsHome({ handles, files, author, folderMemory, bridge }: { handles: S
           onOpenPicker={commands.openFromMatrix}
           onNewBlank={commands.newBlank}
           onTemplate={(id) => void actions.newFromTemplate(id)}
+          onAskRabbit={(prompt) => void actions.newBlank().then(() => setRabbitPrompt({ prompt }))}
         />
       ) : (
         <StartScreen
