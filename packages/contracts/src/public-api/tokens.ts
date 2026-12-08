@@ -9,6 +9,10 @@ import { APP_OS_SCOPE_NAMES, APP_OS_SCOPES, type AppOsScope } from "#app-os/scop
 export const API_TOKEN_AUDIENCE = "matrix-os-api";
 export const API_TOKEN_ISSUER = "matrix-os-platform";
 export const API_ACCESS_TTL_SEC = 300;
+/** Room for an RSA signature and the largest supported scope and computer lists. */
+export const API_ACCESS_MAX_JWT_LENGTH = 6144;
+/** Clock skew a computer accepts on an access JWT; issuance keeps every JWT this far inside its parent token's life. */
+export const API_VERIFIER_CLOCK_TOLERANCE_SEC = 30;
 export const API_TOKEN_PREFIX = "mtx_live_";
 export const API_TOKEN_SECRET_PATTERN = /^mtx_live_[a-z2-7]{52}[0-9a-f]{8}$/;
 export const API_TOKEN_ID_PATTERN = /^tok_[a-z0-9]{20}$/;
@@ -77,7 +81,7 @@ export const CreateApiTokenResponseSchema = z.object({ token: ApiTokenSchema, se
 export const ApiTokenListSchema = z.object({ items: z.array(ApiTokenSchema).max(200) });
 export const ApiTokenExchangeRequestSchema = z.strictObject({ token: z.string().regex(API_TOKEN_SECRET_PATTERN) });
 export const ApiTokenExchangeResponseSchema = z.object({
-  accessToken: z.string().min(16).max(4096),
+  accessToken: z.string().min(16).max(API_ACCESS_MAX_JWT_LENGTH),
   expiresAt: z.number().int(),
   scopes: z.array(z.string().max(64)).max(64),
   computers: z.array(ComputerSlot).max(50).nullable(),
@@ -109,6 +113,19 @@ export const ExternalActionSchema = z.object({
   errorCode: z.string().max(32).nullable(),
 });
 export type ExternalAction = z.infer<typeof ExternalActionSchema>;
+
+export const PlatformTokenActivityQuerySchema = z.strictObject({
+  tokenId: z.string().regex(API_TOKEN_ID_PATTERN).optional(),
+  before: z.string().regex(/^[1-9][0-9]{0,18}$/)
+    .refine((value) => value.length < 19 || value <= "9223372036854775807").optional(),
+  limit: z.union([z.number(), z.string().regex(/^[1-9][0-9]?$/).transform(Number)])
+    .pipe(z.number().int().min(1).max(50)).default(50),
+});
+export const PlatformTokenActivityPageSchema = z.object({
+  items: z.array(ExternalActionSchema.extend({ source: z.literal("platform") })).max(50),
+  nextBefore: z.string().nullable(),
+});
+export type PlatformTokenActivityPage = z.infer<typeof PlatformTokenActivityPageSchema>;
 
 export function scopeTitle(scope: string): string {
   return (APP_OS_SCOPES as Record<string, { title: string }>)[scope]?.title ?? scope;

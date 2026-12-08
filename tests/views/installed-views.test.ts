@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { Hono } from "hono";
 import { afterEach, describe, expect, it } from "vitest";
 import { createMatrixClient } from "@matrix-os/client";
+import { APP_OS_SCOPES } from "@matrix-os/contracts/app-os";
 import { invalidateAppIndexCache } from "../../packages/gateway/src/app-runtime/app-index";
 import { markAuthContextReady } from "../../packages/gateway/src/request-principal";
 import { unbindPublicApi } from "../../packages/gateway/src/public-api/define-route";
@@ -30,7 +31,10 @@ describe("views and themes contributed by apps", () => {
     const { items, excluded } = await listInstalledViews(home);
     expect(items).toEqual([expect.objectContaining({
       id: "view:agents-first.main", tier: "sandboxed", publisher: "nima-dev", version: "1.1.0",
-      permissions: [{ scope: "terminal.list", title: "See terminal names and status" }, { scope: "agents.read", title: "See agents on all computers" }],
+      permissions: [
+        { scope: "terminal.list", title: APP_OS_SCOPES["terminal.list"].title },
+        { scope: "agents.read", title: APP_OS_SCOPES["agents.read"].title },
+      ],
     })]);
     expect(excluded).toEqual([{ app: "agents-first", reason: "invalid_contribution" }]);
   });

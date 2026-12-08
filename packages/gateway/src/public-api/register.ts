@@ -1,8 +1,10 @@
+import type { TerminalEventHub } from "../terminal-agent/events.js";
+import { registerTerminalEventsSource } from "./terminal-events-source.js";
 import type { Hono } from "hono";
 import { createAppOsDispatch, type AppOsDispatchDeps } from "../app-os/dispatch.js";
 import { createAppOsOwnerResolver } from "../app-os/owner.js";
 import { bindPublicApi } from "./define-route.js";
-import { createFeatureGate, type FeatureGate } from "./feature-gate.js";
+import { createGatewayHostFeatureGate, type FeatureGate } from "./feature-gate.js";
 import { PUBLIC_API_PREFIX, createPublicApiRoutes, type PublicApiHandle } from "./routes.js";
 import { createSystemDescriber } from "./system.js";
 import { createViewKillListClient } from "../views/kill-list.js";
@@ -16,6 +18,7 @@ import { appOsFailure } from "@matrix-os/contracts/app-os";
 import { createOperationHandlerLookup } from "./operation-handlers.js";
 import type { AppOsOperationHandler } from "../app-os/dispatch.js";
 import type { AppOsCallName } from "@matrix-os/contracts/app-os";
+import type { Watcher } from "../watcher.js";
 
 /**
  * Whose tokens this computer accepts: its configured owner. A local dev build
@@ -38,7 +41,7 @@ export interface PublicApiRegistration {
   /** Pass to `registerAppOs`, so apps reach domain operations through the same handlers. */
   operationHandler: (operation: AppOsCallName) => AppOsOperationHandler | undefined;
   /** Ends streams and stops the theme watcher (gateway shutdown). */
-  close(): void;
+  close(): Promise<void>;
   /** External agent activity (22.3); null until the owner database is up. */
   auditLog: () => Promise<ExternalActionLog | null>;
 }
@@ -52,18 +55,15 @@ export function registerPublicApi(app: Hono, deps: Omit<AppOsDispatchDeps, "desc
   env: NodeJS.ProcessEnv;
   version?: string;
   fetch?: typeof fetch;
+  gate?: FeatureGate;
   /** The owner database, once it is up. Views (and later tokens' audit) live there. */
   ownerDb?: () => Kysely<any> | null;
   /** The owner's home, for themes. */
   homePath?: string;
+  watcher?: Watcher;
+  terminalEvents?: TerminalEventHub;
 }): PublicApiRegistration {
-  const gate = createFeatureGate({
-    env: deps.env,
-    platformInternalUrl: deps.env.PLATFORM_INTERNAL_URL,
-    upgradeToken: deps.env.UPGRADE_TOKEN,
-    handle: deps.env.MATRIX_HANDLE,
-    ...(deps.fetch ? { fetch: deps.fetch } : {}),
-  });
+  const gate = deps.gate ?? createGatewayHostFeatureGate(deps.env, deps.fetch);
   const describeSystem = createSystemDescriber({ gate, ...(deps.version ? { version: deps.version } : {}) });
   const operationHandler = createOperationHandlerLookup({ isEnabled: (flag) => gate.isEnabled(flag) });
   const dispatch = createAppOsDispatch({ terminal: deps.terminal, terminalOwnerIds: deps.terminalOwnerIds, describeSystem, operationHandler });
@@ -87,7 +87,7 @@ export function registerPublicApi(app: Hono, deps: Omit<AppOsDispatchDeps, "desc
   app.route(PUBLIC_API_PREFIX, handle.routes);
   bindPublicApi(handle);
   const views = registerViewOperations({
-    kysely: ownerDb, homePath: deps.homePath ?? null,
+    kysely: ownerDb, homePath: deps.homePath ?? null, watcher: deps.watcher,
     killList: createViewKillListClient({
       platformInternalUrl: deps.env.PLATFORM_INTERNAL_URL, handle: deps.env.MATRIX_HANDLE, upgradeToken: deps.env.UPGRADE_TOKEN,
     }),
@@ -106,6 +106,7 @@ export function registerPublicApi(app: Hono, deps: Omit<AppOsDispatchDeps, "desc
     const items = await log.page({ ...(input.tokenId ? { tokenId: input.tokenId } : {}), ...(input.before ? { before: input.before } : {}) });
     return { ok: true, result: { items, nextBefore: items.length === 50 ? items.at(-1)!.id : null } };
   });
+  const closeTerminalEvents = deps.terminalEvents ? registerTerminalEventsSource(deps.terminalEvents, deps.terminalOwnerIds) : undefined;
   const themes = registerThemeOperations({ homePath: deps.homePath ?? null });
   // 90 days or 100k rows, and crash-left `pending` rows become `unknown` (spec 2773 K5).
   const sweep = setInterval(() => {
@@ -116,9 +117,12 @@ export function registerPublicApi(app: Hono, deps: Omit<AppOsDispatchDeps, "desc
   sweep.unref?.();
   return {
     gate, describeSystem, handle, operationHandler, auditLog,
-    close() {
-      clearInterval(sweep); handle.closeStreams(); themes.close();
-      views.close().catch((error: unknown) => console.warn("[public-api] view installer close failed", error instanceof Error ? error.name : "UnknownError"));
+    async close() {
+      clearInterval(sweep);
+      await handle.closeStreams();
+      closeTerminalEvents?.();
+      themes.close();
+      await views.close().catch((error: unknown) => console.warn("[public-api] view installer close failed", error instanceof Error ? error.name : "UnknownError"));
     },
   };
 }

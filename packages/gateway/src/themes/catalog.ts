@@ -2,9 +2,10 @@ import { lstat, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { listUniqueAppManifests } from "../app-runtime/app-index.js";
 import {
-  BUILTIN_THEMES, MAX_THEME_FILE_BYTES, MAX_THEME_FILES, ThemeFileSchema, ThemeListSchema, deriveThemeFilePalette, validateThemeContrast,
+  BUILTIN_THEMES, MAX_THEME_FILE_BYTES, MAX_THEME_FILES, ThemeFileSchema, ThemeListSchema, validateThemeContrast,
   type ThemeFile, type ThemeList, type ThemeSummary,
 } from "@matrix-os/contracts/theme-file";
+import { deriveEffectiveThemeVariant } from "@matrix-os/brand/themes/web-theme";
 
 const FILE_SLUG = /^([a-z0-9][a-z0-9-]{0,47})\.json$/;
 
@@ -80,9 +81,9 @@ export function summarizeThemeFile(slug: string, read: ThemeFileRead, idOverride
       rejection: { reason: read.reason }, preview: { background: "#ffffff", foreground: "#000000", card: "#ffffff", accent: "#000000" },
     };
   }
-  const palette = deriveThemeFilePalette(read.file);
+  const palette = deriveEffectiveThemeVariant({ themeId: id, customTheme: null }, read.file.base, read.file);
   const contrast = validateThemeContrast(palette);
-  const preview = { background: palette.chrome.background!, foreground: palette.chrome.foreground!, card: palette.chrome.card!, accent: palette.chrome.primary! };
+  const preview = { background: palette.chrome.background, foreground: palette.chrome.foreground, card: palette.chrome.card, accent: palette.chrome.primary };
   return {
     id, name: read.file.name, source, base: read.file.base,
     has: { chrome: true, terminal: read.file.terminal !== undefined, editor: read.file.editor !== undefined },

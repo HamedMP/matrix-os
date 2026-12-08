@@ -11,6 +11,8 @@ export interface ActivityLogProps {
   filterTokenId: string | null;
   onFilter(tokenId: string | null): void;
   onLoadMore?(): void;
+  /** Older calls exist but the list stopped at its row cap. */
+  capped?: boolean;
   onRevokeToken?(tokenId: string): void;
   computerLabel?(slot: string): string;
 }
@@ -26,7 +28,9 @@ const time = (iso: string) => new Date(iso).toLocaleTimeString("en-US", { hour: 
 
 /** External agent activity (22.3, spec 2773 K5): every call, denied ones included, filterable by token. */
 export function ActivityLog(props: ActivityLogProps) {
-  const label = props.computerLabel ?? ((slot: string) => slot);
+  const hostLabel = props.computerLabel ?? ((slot: string) => slot);
+  // Platform rows (computers.list, routing denials) aren't on a computer.
+  const label = (slot: string) => (slot === "platform" ? "Matrix account" : hostLabel(slot));
   return (
     <div className="flex flex-col gap-2">
       <label className="flex items-center gap-2 text-[12px]" style={{ color: SECONDARY }}>
@@ -67,6 +71,9 @@ export function ActivityLog(props: ActivityLogProps) {
       )}
       {props.items && props.items.length > 0 && props.onLoadMore ? (
         <button type="button" onClick={props.onLoadMore} className="self-start text-[12px] underline" style={{ color: SECONDARY }}>Older</button>
+      ) : null}
+      {props.capped ? (
+        <p className="text-[12px]" style={{ color: SECONDARY }}>Showing the latest calls only. Filter by token to see older ones.</p>
       ) : null}
     </div>
   );

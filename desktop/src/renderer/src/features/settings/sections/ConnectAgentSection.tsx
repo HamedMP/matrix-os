@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
-import { clientErrorMessage, isMatrixClientError } from "@matrix-os/client";
-import { ApiTokenListSchema, CreateApiTokenResponseSchema, type ApiToken, type CreateApiTokenRequest, type ExternalAction } from "@matrix-os/contracts/public-api";
-import { ActivityLog, ConnectAgentSection as ConnectAgent } from "@matrix-os/ui/connect-agent";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ApiTokenListSchema, CreateApiTokenResponseSchema, type ApiToken, type CreateApiTokenRequest } from "@matrix-os/contracts/public-api";
+import { ActivityLog, ConnectAgentSection as ConnectAgent, useTokenActivity } from "@matrix-os/ui/connect-agent";
 import { AppError } from "../../../../../shared/app-error";
 import { useConnection } from "../../../stores/connection";
 import { matrixClientFor } from "../../../lib/matrix-client";
@@ -15,22 +14,9 @@ export default function ConnectAgentSection() {
   const [computers, setComputers] = useState<{ slot: string; label: string }[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
-  const [activity, setActivity] = useState<ExternalAction[] | null>(null);
-  const [activityError, setActivityError] = useState<string | null>(null);
-  const [filter, setFilter] = useState<string | null>(null);
-  const [nextBefore, setNextBefore] = useState<string | null>(null);
-
-  const loadActivity = useCallback((tokenId: string | null, before: string | null): Promise<void> => {
-    if (!api) return Promise.resolve();
-    return matrixClientFor(api).tokens.activity({ ...(tokenId ? { tokenId } : {}), ...(before ? { before } : {}) }).then(
-      (page) => {
-        setActivity((current) => before && current ? [...current, ...page.items] : page.items);
-        setNextBefore(page.nextBefore);
-        setActivityError(null);
-      },
-      (err: unknown) => setActivityError(`This computer: ${clientErrorMessage(isMatrixClientError(err) ? err.code : "unknown")}`),
-    );
-  }, [api]);
+  // This computer's and the platform's token calls in one list (shared with Web).
+  const activity = useTokenActivity(useMemo(() => (api ? matrixClientFor(api).tokens : null), [api]));
+  const [revokeError, setRevokeError] = useState<string | null>(null);
 
   const load = useCallback((): Promise<void> => {
     if (!api) return Promise.resolve();
@@ -46,14 +32,13 @@ export default function ConnectAgentSection() {
 
   useEffect(() => {
     void load();
-    void loadActivity(null, null);
     if (api) {
       matrixClientFor(api).computers.list({}).then(
         (page) => setComputers(page.items.map((item) => ({ slot: item.runtimeSlot, label: item.label }))),
         (err: unknown) => console.warn("[connect-agent] computers unavailable", err instanceof Error ? err.name : "unknown"),
       );
     }
-  }, [api, load, loadActivity]);
+  }, [api, load]);
 
   const onCreate = useCallback((request: CreateApiTokenRequest) => {
     if (!api) return Promise.reject(new Error("Can't reach this computer"));
@@ -72,10 +57,10 @@ export default function ConnectAgentSection() {
   return (
     <ConnectAgent tokens={tokens} loading={tokens === null && !error} error={error} offline={!api} now={now}
       platformUrl={api?.baseUrl ?? ""} computers={computers} onCreate={onCreate} onRevoke={onRevoke}
-      activity={<ActivityLog items={activity} loading={activity === null && !activityError} error={activityError} tokens={tokens ?? []}
-        filterTokenId={filter} onFilter={(tokenId) => { setFilter(tokenId); void loadActivity(tokenId, null); }}
-        {...(nextBefore ? { onLoadMore: () => { void loadActivity(filter, nextBefore); } } : {})}
-        onRevokeToken={(id) => { void onRevoke(id).catch((err: unknown) => setActivityError(message(err))); }}
+      activity={<ActivityLog items={activity.items} loading={activity.loading} error={revokeError ?? activity.error} tokens={tokens ?? []}
+        filterTokenId={activity.filter} onFilter={activity.setFilter}
+        {...(activity.hasMore ? { onLoadMore: () => { void activity.loadMore(); } } : {})} capped={activity.capped}
+        onRevokeToken={(id) => { setRevokeError(null); void onRevoke(id).catch((err: unknown) => setRevokeError(message(err))); }}
         computerLabel={(slot) => computers.find((c) => c.slot === slot)?.label ?? slot} />} />
   );
 }

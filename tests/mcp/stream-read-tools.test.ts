@@ -37,7 +37,9 @@ describe("MCP stream read tools (M2)", () => {
     await mcp.connect(serverSide);
     const client = new Client({ name: "t", version: "1" });
     await client.connect(clientSide);
-    expect((await client.listTools()).tools.map((t) => t.name)).toContain("terminal_events_read");
+    const tool = (await client.listTools()).tools.find((item) => item.name === "terminal_events_read");
+    expect(tool?.inputSchema.properties).toHaveProperty("workspaceId");
+    expect(tool?.inputSchema.properties).toHaveProperty("tabId");
     const result = await client.callTool({ name: "terminal_events_read", arguments: { after: start, limit: 2, waitSeconds: 5 } });
     const body = JSON.parse((result.content as { text: string }[])[0]!.text);
     expect(body).toMatchObject({ ok: true, events: [{ seq: 1 }, { seq: 2 }], cursor: "e9.2" });

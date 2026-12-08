@@ -113,7 +113,9 @@ import { createComputerRoutes } from './computer-routes.js';
 import { createPlatformPublicApiRoutes } from './public-api/routes.js';
 import { createApiTokenRoutes, devTokenOwner } from './api-tokens/routes.js';
 import { createRevocationPush } from './api-tokens/revocation-push.js';
-import { listUserRuntimeComputersByClerkId } from './computer-repository.js';
+import { startApiTokenRevocationWorker } from './api-tokens/revocation-queue.js';
+import { createApiTokenRepository } from './api-tokens/repository.js';
+import { readApiAccessKeys } from './api-tokens/access-keys.js';
 import { createPlatformFeatureGate } from './public-api/feature-gate.js';
 import { createPlatformMcpRoutes } from './mcp-registration.js';
 import type { ExternalCoreMcp } from './mcp-core-tools.js';
@@ -292,6 +294,7 @@ export function createApp(deps: {
   platformSecret?: string;
   /** Studio v2 flags for the public API (spec 2773 F1). */
   studioFlags?: ServerFeatureFlags;
+  startApiTokenRevocationWorker?: boolean;
   browserApprovalMachineLookup?: BrowserApprovalMachineLookup;
   integrationRoutes?: Hono<any>;
   gmailLaunchRoutes?: Hono<any>;
@@ -572,13 +575,29 @@ export function createApp(deps: {
     getGatewayUrlForHandle,
   }));
   const studioGate = createPlatformFeatureGate({ ...(deps.studioFlags ? { flags: deps.studioFlags } : {}), env: appEnv });
-  app.route('/', createPlatformPublicApiRoutes({ db, clerkAuth, platformJwtSecret, platformSecret, legacyContainerRoutingEnabled,
-    gate: studioGate, logRouteError: logPlatformRouteError }));
-  app.route('/', createApiTokenRoutes({ db, clerkAuth, platformJwtSecret, legacyContainerRoutingEnabled, gate: studioGate, logRouteError: logPlatformRouteError,
+  const apiAccessKeys = readApiAccessKeys(appEnv, (err) => logPlatformRouteError('API signing key', err));
+  const substrates = deps.substrateRegistry ?? createPlatformSubstrateRegistry(db, appEnv);
+  if (deps.startApiTokenRevocationWorker) {
+    app.shutdownApiTokenRevocations = startApiTokenRevocationWorker({
+      db, log: (event, details) => console.warn(`[api-tokens] ${event}`, details), push: createRevocationPush({
+        platformSecret, substrates, fetchDispatcher: customerVpsProxyDispatcher,
+        computersOf: (owner) => listActiveUserMachinesByClerkId(db, owner),
+      }),
+    });
+  }
+  const apiTokenRepository = createApiTokenRepository(db);
+  app.route('/', createPlatformPublicApiRoutes({ db, clerkAuth, apiAccessKeys, platformJwtSecret, platformSecret, legacyContainerRoutingEnabled,
+    gate: studioGate, logRouteError: logPlatformRouteError,
+    apiTokens: {
+      list: (owner) => apiTokenRepository.list(owner),
+      revoke: async (owner, tokenId) => {
+        const result = await apiTokenRepository.revoke(owner, tokenId, 'token');
+        return result === 'not_found' ? 'not_found' : 'revoked';
+      },
+    } }));
+  app.route('/', createApiTokenRoutes({ db, clerkAuth, apiAccessKeys, platformJwtSecret, legacyContainerRoutingEnabled, gate: studioGate, logRouteError: logPlatformRouteError,
     edgeSecret: appEnv.EDGE_ROUTER_SECRET,
-    ...(devTokenOwner(appEnv) ? { devOwner: devTokenOwner(appEnv)! } : {}),
-    pushRevocation: createRevocationPush({ platformSecret, computersOf: async (owner) => (await listUserRuntimeComputersByClerkId(db, owner, 21))
-      .map((computer) => ({ handle: computer.handle, gatewayUrl: getGatewayUrlForHandle(computer.handle) })) }) }));
+    ...(devTokenOwner(appEnv) ? { devOwner: devTokenOwner(appEnv)! } : {}) }));
   if (deps.ownedMachineRoutes) app.route('/', deps.ownedMachineRoutes);
 
   const prebilling = deps.customerVpsService
@@ -683,7 +702,6 @@ export function createApp(deps: {
     clerkAuth: clerkAuth ?? undefined,
     syncJwtSecret: platformJwtSecret ?? undefined,
   });
-  const substrates = deps.substrateRegistry ?? createPlatformSubstrateRegistry(db, appEnv);
   // One journey configuration for /api/journey and the Guardian API, so both derive the same phase.
   const journeyLoaderConfig = {
     db, appOrigin: journeyAppOrigin, env: appEnv,
@@ -800,6 +818,7 @@ export function createApp(deps: {
     clerkAuth,
     appEnv,
     browserApprovals,
+    apiAccessKeys,
     platformSecret,
     platformJwtSecret,
     legacyContainerRoutingEnabled,

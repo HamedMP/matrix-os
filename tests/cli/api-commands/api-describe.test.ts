@@ -24,6 +24,7 @@ async function startGateway(env: Record<string, string>): Promise<string> {
   });
 }
 const describeCommand = (apiCommand.subCommands as Record<string, { run: (ctx: unknown) => Promise<void> }>).describe!;
+const openapiCommand = (apiCommand.subCommands as Record<string, { run: (ctx: unknown) => Promise<void> }>).openapi!;
 
 beforeEach(async () => {
   process.exitCode = undefined;
@@ -61,8 +62,12 @@ describe("matrix api describe", () => {
     expect(process.exitCode).toBe(3);
     await loginCommand.run!({ args: { dev: true, json: true } } as never);
     process.exitCode = undefined;
-    await describeCommand.run({ args: { dev: true, gateway, json: true } });
+    // The owner can still read the description (it shows the API is off, spec E14); the API itself answers 503.
+    await openapiCommand.run({ args: { dev: true, gateway, json: true } });
     expect(process.exitCode).toBe(6);
+    process.exitCode = undefined;
+    await describeCommand.run({ args: { dev: true, gateway, json: true } });
+    expect(process.exitCode).toBeUndefined();
   });
 
   it("maps every error code to its exit code", () => {

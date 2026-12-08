@@ -1,4 +1,5 @@
 import { registerGrowthWorkers } from './growth/register.js';
+import { startPlatformExternalActionSweep } from './public-api/external-action-log.js';
 import { registerMcpServerOperations, type McpBrokerServer } from './public-api/mcp-servers.js';
 import { createGoogleQualifiedPlatformRuntime } from './google-qualified-startup.js';
 import { loadNativeMobileTarget, type NativeMobileTarget } from '@matrix-os/contracts';
@@ -299,6 +300,7 @@ type CreatePlatformApp = (deps: {
   flags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
   accountDeletion?: import('./account-deletion/wiring.js').AccountDeletionRuntime;
   studioFlags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
+  startApiTokenRevocationWorker?: boolean;
   db: PlatformDB;
   atsDb?: AtsDB;
   docker?: Dockerode;
@@ -1355,6 +1357,8 @@ async function startPlatformServerWithCleanup(
     await customMcpShutdown?.();
   });
 
+  const stopExternalActionSweep = backgroundWorkersEnabled ? startPlatformExternalActionSweep(db) : undefined;
+  if (stopExternalActionSweep) registerCustomMcpStartupCleanup(stopExternalActionSweep);
   const stopGooglePurchaseWorker = startGooglePurchaseWorker(db, appEnv, backgroundWorkersEnabled);
   registerCustomMcpStartupCleanup(stopGooglePurchaseWorker);
   const whatsappRuntime = createConfiguredWhatsAppRuntime({ db, env: appEnv, clerkAuth, featureFlags: serverFlags });
@@ -1412,6 +1416,7 @@ async function startPlatformServerWithCleanup(
     flags: serverFlags,
     accountDeletion,
     studioFlags: serverFlags,
+    startApiTokenRevocationWorker: backgroundWorkersEnabled,
     db,
     atsDb,
     docker,
@@ -1461,6 +1466,7 @@ async function startPlatformServerWithCleanup(
     env: appEnv,
   });
   registerGrowthWorkers({ db, env: appEnv, flags: serverFlags, enabled: backgroundWorkersEnabled, registerCleanup: registerCustomMcpStartupCleanup, fundedRepository: fundedAiRepository });
+  if (app.shutdownApiTokenRevocations) registerCustomMcpStartupCleanup(app.shutdownApiTokenRevocations);
   const processPosthogErrorTracker = createPostHogErrorTracker({
     service: 'matrix-platform',
   });
@@ -1528,8 +1534,10 @@ async function startPlatformServerWithCleanup(
         if (goldenSnapshotPromise) await goldenSnapshotPromise;
         // Drain the metal maintenance pass (DB writes, hostd deletes) and sleeper tick before the pool closes.
         await metalShutdown;
+        await app.shutdownApiTokenRevocations?.();
         await Promise.allSettled([
           stopGooglePurchaseWorker(),
+          stopExternalActionSweep?.(),
           freeOwnerBilling.stop(),
           collaboration?.shutdown(),
           slack.close(),

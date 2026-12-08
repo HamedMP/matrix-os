@@ -14,7 +14,7 @@ const CORE_APP_OS_SCOPE_NAMES = [
   "settings.write",
   "system.read",
   "computers.read",
-  "views.state", "views.install", "themes.write",
+  "views.state", "views.state.write", "views.install", "themes.write",
   "agents.read", "apps.read", "usage.read", "tokens.manage",
 ] as const;
 type DomainScope = keyof typeof DOMAIN_SCOPES;
@@ -87,7 +87,9 @@ const CORE_APP_OS_SCOPES: Record<(typeof CORE_APP_OS_SCOPE_NAMES)[number], AppOs
   },
   "system.read": { tier: "ordinary", title: "See the Matrix version and enabled features", warning: "" },
   "computers.read": { tier: "ordinary", title: "See your computers and their status", warning: "" },
-  "views.state": { tier: "ordinary", title: "See your views and keep view settings", warning: "" },
+  "views.state": { tier: "ordinary", title: "See your views and their settings", warning: "" },
+  /** Codex P0: writing view settings is its own scope, so Read-only tokens can't change them. */
+  "views.state.write": { tier: "ordinary", title: "Change view settings", warning: "" },
   "themes.write": { tier: "ordinary", title: "Change your theme, mode and accent", warning: "" },
   "agents.read": { tier: "ordinary", title: "See agents on all computers", warning: "" },
   "apps.read": { tier: "ordinary", title: "See your installed apps", warning: "" },

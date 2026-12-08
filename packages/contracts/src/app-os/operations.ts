@@ -16,8 +16,8 @@ import { isHerdrTerminalRef } from "#herdr-terminals";
 import { SystemDescriptionSchema } from "#public-api/system";
 import { DOMAIN_OPERATIONS } from "#public-api/domains/index";
 import { HexColorSchema, ThemeActiveSchema, ThemeIdSchema, ThemeListSchema } from "#theme-file";
-import { ExternalActionSchema } from "#public-api/tokens";
-import { StreamSubscribeInputSchema } from "#public-api/stream";
+import { ApiTokenListSchema, ExternalActionSchema } from "#public-api/tokens";
+import { StreamCursorSchema, StreamSubscribeInputSchema } from "#public-api/stream";
 import {
   ViewIdSchema, ViewInstallPreviewSchema, ViewInstallResultSchema, ViewInstallSourceSchema, ViewListSchema, ViewStateDocumentSchema, ViewStateSchema,
   ViewUninstallResultSchema,
@@ -85,6 +85,14 @@ const TerminalTabFactsSchema = z.object({
   exitCode: z.number().int().nullable().optional(),
   agentStatus: AgentStatusSchema.optional(),
 });
+/** A terminal workspace change, projected to public metadata. */
+export const AppOsTerminalChangeSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("created"), ref: AppOsTerminalRefSchema, tab: TerminalTabFactsSchema }),
+  z.object({ kind: z.literal("removed"), ref: AppOsTerminalRefSchema }),
+  z.object({ kind: z.literal("finished"), ref: AppOsTerminalRefSchema, exitCode: z.number().int().nullable() }),
+  z.object({ kind: z.literal("status"), ref: AppOsTerminalRefSchema, status: AgentStatusSchema.nullable() }),
+  z.object({ kind: z.literal("title"), ref: AppOsTerminalRefSchema, name: SafeDisplayStringSchema }),
+]);
 /**
  * Projection of the gateway's terminal event frames. Its `attention`,
  * `heartbeat` and `shutdown` frames are not sent to apps; a shutdown closes
@@ -95,13 +103,7 @@ export const AppOsTerminalEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("event"),
     seq: NonNegative,
-    event: z.discriminatedUnion("kind", [
-      z.object({ kind: z.literal("created"), ref: AppOsTerminalRefSchema, tab: TerminalTabFactsSchema }),
-      z.object({ kind: z.literal("removed"), ref: AppOsTerminalRefSchema }),
-      z.object({ kind: z.literal("finished"), ref: AppOsTerminalRefSchema, exitCode: z.number().int().nullable() }),
-      z.object({ kind: z.literal("status"), ref: AppOsTerminalRefSchema, status: AgentStatusSchema.nullable() }),
-      z.object({ kind: z.literal("title"), ref: AppOsTerminalRefSchema, name: SafeDisplayStringSchema }),
-    ]),
+    event: AppOsTerminalChangeSchema,
   }),
   /** Some changes were skipped; a new snapshot follows. */
   z.object({ type: z.literal("missed"), seq: NonNegative }),
@@ -228,7 +230,12 @@ const coreOperations = {
   "views.list": {
     since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "views.state",
     input: z.strictObject({}),
-    output: ViewListSchema,
+    output: ViewListSchema.extend({ cursor: StreamCursorSchema.optional() }),
+  },
+  "views.events": {
+    since: 1, kind: "subscribe", target: "gateway", surfaces: "all", scope: "views.state",
+    input: StreamSubscribeInputSchema,
+    event: z.strictObject({ view: ViewIdSchema, revision: z.number().int().positive() }),
   },
   "views.state.get": {
     since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "views.state",
@@ -237,7 +244,7 @@ const coreOperations = {
   },
   /** Revision-checked; a stale `baseRevision` answers `conflict`. */
   "views.state.patch": {
-    since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "views.state",
+    since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "views.state.write",
     input: z.strictObject({ view: ViewIdSchema, baseRevision: z.number().int().min(0), document: ViewStateDocumentSchema }),
     output: z.object({ view: ViewIdSchema, revision: z.number().int().min(1) }),
   },
@@ -310,6 +317,17 @@ const coreOperations = {
     output: ThemeActiveSchema,
   },
   /** External agent activity on this computer (22.3, spec 2773 K5), newest first, 50 a page. Owner only. */
+  /** The owner's access tokens, for an Admin token (Codex P1); creating one stays an owner-session action. */
+  "tokens.list": {
+    since: 1, kind: "call", target: "platform", surfaces: "all", scope: "tokens.manage",
+    input: z.strictObject({}),
+    output: ApiTokenListSchema,
+  },
+  "tokens.revoke": {
+    since: 1, kind: "call", target: "platform", surfaces: "all", scope: "tokens.manage",
+    input: z.strictObject({ tokenId: z.string().regex(/^tok_[a-z0-9]{20}$/) }),
+    output: z.object({ id: z.string().regex(/^tok_[a-z0-9]{20}$/), revoked: z.literal(true) }),
+  },
   "tokens.activity": {
     since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "tokens.manage",
     input: z.strictObject({

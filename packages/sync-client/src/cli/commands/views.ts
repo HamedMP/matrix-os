@@ -1,16 +1,17 @@
 import { defineCommand } from "citty";
 import { formatCliSuccess } from "../output.js";
-import { cliApiClient } from "../api-client.js";
+import { cliApiClient, computerArg } from "../api-client.js";
 import { reportApiFailure } from "./api.js";
 
 const profileArgs = {
   profile: { type: "string", required: false },
   dev: { type: "boolean", required: false, default: false },
   gateway: { type: "string", required: false },
+  computer: computerArg,
   json: { type: "boolean", required: false, default: false },
 } as const;
 
-const gatewayClient = (args: Record<string, unknown>) => cliApiClient(args);
+const gatewayClient = (args: Record<string, unknown>) => cliApiClient(args, { gateway: true });
 
 const toggle = (enabled: boolean) => defineCommand({
   meta: { name: enabled ? "enable" : "disable", description: `${enabled ? "Enable" : "Disable"} a view` },
@@ -45,7 +46,8 @@ const install = defineCommand({
     const json = args.json === true;
     try {
       const client = await gatewayClient(args);
-      const preview = await client.views.install.preview({ source: { git: String(args.git), ...(args.ref ? { ref: String(args.ref) } : {}) } });
+      // A Git check can take up to the server's 55 s preview deadline.
+      const preview = await client.views.install.preview({ source: { git: String(args.git), ...(args.ref ? { ref: String(args.ref) } : {}) } }, { timeoutMs: 58_000 });
       const asked = preview.permissions.map((permission) => permission.scope);
       // Without flags: none for a fresh install; for an update, exactly what the installed version had (new ones stay off).
       const kept = preview.update ? preview.permissions.filter((permission) => permission.granted === true).map((permission) => permission.scope) : [];
@@ -110,7 +112,10 @@ export const viewsCommand = defineCommand({
             return;
           }
           for (const view of list.items) {
-            const flags = [view.isDefault ? "default" : null, view.enabled ? null : "disabled", view.state !== "ready" && view.enabled ? view.state : null].filter(Boolean).join(", ");
+            // Codex P3: a killed or crashed view says so (killed views are also disabled), with the reason.
+            const state = view.state === "killed" ? `killed${view.killReason ? `: ${view.killReason}` : ""}`
+              : view.state === "crashed" ? "crashed" : !view.enabled ? "disabled" : view.state !== "ready" ? view.state : null;
+            const flags = [view.isDefault ? "default" : null, state].filter(Boolean).join(", ");
             console.log(`${view.id.padEnd(32)} ${view.tier.padEnd(12)} ${view.title}${flags ? `  (${flags})` : ""}`);
           }
           for (const excluded of list.excluded) console.log(`${excluded.app.padEnd(32)} excluded: ${excluded.reason}`);

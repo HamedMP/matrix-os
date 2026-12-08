@@ -1,6 +1,5 @@
 import type { MatrixClient } from "@matrix-os/client";
 import { WIN11_VIEW_ID, XP_CLASSIC_VIEW_ID } from "@matrix-os/contracts/view-registry";
-import type { XpLayout } from "./model";
 import type { XpLayoutStore } from "./useXpLayout";
 import type { XpTerminalList } from "./XpClassicView";
 
@@ -21,11 +20,12 @@ export function windowedViewSourcesFor(client: MatrixClient, viewId: typeof XP_C
       })) };
     },
     layoutStore: {
+      view: viewId,
       get: async () => {
         const slot = await client.views.state.get({ view: viewId });
         return { revision: slot.revision, document: slot.document };
       },
-      patch: async (baseRevision: number, document: XpLayout) =>
+      patch: async (baseRevision: number, document: Record<string, unknown>) =>
         (await client.views.state.patch({ view: viewId, baseRevision, document: document as never })).revision,
     },
   };

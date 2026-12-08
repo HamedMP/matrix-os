@@ -1024,8 +1024,8 @@
     "properties": {
       "view": {
         "type": "string",
-        "maxLength": 90,
-        "pattern": "^(studio|desktop|canvas|view:[a-z0-9-]{1,32}\\.[a-z0-9-]{1,48})$"
+        "maxLength": 118,
+        "pattern": "^(?:studio|desktop|canvas|view:([a-z0-9][a-z0-9-]{0,63})\\.([a-z0-9-]{1,48}))$"
       },
       "enabled": {
         "type": "boolean"
@@ -1043,8 +1043,8 @@
     "properties": {
       "view": {
         "type": "string",
-        "maxLength": 90,
-        "pattern": "^(studio|desktop|canvas|view:[a-z0-9-]{1,32}\\.[a-z0-9-]{1,48})$"
+        "maxLength": 118,
+        "pattern": "^(?:studio|desktop|canvas|view:([a-z0-9][a-z0-9-]{0,63})\\.([a-z0-9-]{1,48}))$"
       },
       "enabled": {
         "type": "boolean"
@@ -1068,8 +1068,8 @@
           "properties": {
             "id": {
               "type": "string",
-              "maxLength": 90,
-              "pattern": "^(studio|desktop|canvas|view:[a-z0-9-]{1,32}\\.[a-z0-9-]{1,48})$"
+              "maxLength": 118,
+              "pattern": "^(?:studio|desktop|canvas|view:([a-z0-9][a-z0-9-]{0,63})\\.([a-z0-9-]{1,48}))$"
             },
             "title": {
               "type": "string",
@@ -1204,6 +1204,12 @@
           ],
           "additionalProperties": false
         }
+      },
+      "cursor": {
+        "type": "string",
+        "minLength": 3,
+        "maxLength": 64,
+        "pattern": "^[A-Za-z0-9]{1,24}\\.[0-9]{1,16}$"
       }
     },
     "required": [

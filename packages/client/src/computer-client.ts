@@ -5,8 +5,11 @@ import type { ComputersNamespace } from "./computers.js";
 import { createClientFlags, type ClientFlags } from "./flags.js";
 import { buildNamespaces, callOperation, GATEWAY_CALL_NAMES, type GatewayCallName, type GatewayNamespaces } from "./namespaces.js";
 import type { CallOptions, ClientTransport } from "./transport.js";
-import type { AppOsSubscribeName } from "@matrix-os/contracts/app-os";
-import type { StreamCursor } from "@matrix-os/contracts/public-api";
+import {
+  isPublicSseStreamName, PUBLIC_SSE_STREAMS, type PublicSseEvent, type PublicSseInput, type PublicSseStreamName, type StreamCursor,
+} from "@matrix-os/contracts/public-api";
+import { MatrixClientError } from "./errors.js";
+import { createTerminalSocket, type TerminalAttach, type TerminalSocket } from "./terminal-socket.js";
 import { sseConnector } from "./stream-sse.js";
 import { subscribeWithResume, type Subscription } from "./subscribe.js";
 
@@ -18,54 +21,89 @@ export interface SubscribeHandlers<E> {
   resync(): Promise<StreamCursor | undefined>;
   /** The stream was refused for good (unauthorized, denied, not found). */
   onError?(code: "unauthorized" | "denied" | "not_found"): void;
+  /** Without `after`: the stream head is known; refetch a snapshot read before subscribing. */
+  onLive?(): void;
 }
-export type SubscribeFn = <E = unknown>(operation: AppOsSubscribeName, handlers: SubscribeHandlers<E>) => Subscription;
+export type SubscribeFn = <N extends PublicSseStreamName>(
+  operation: N, options: PublicSseInput<N> & SubscribeHandlers<PublicSseEvent<N>>,
+) => Subscription;
 import { httpTransport, type ClientAuth } from "./transport-http.js";
 
 /** One computer: the gateway namespaces, its own flags and its own connection state (spec 2773 S1, S4). */
-export type ComputerClient = GatewayNamespaces & {
+export type TerminalNamespace = { readonly terminal: GatewayNamespaces["terminal"] & { tab: { attach: TerminalAttach } } };
+
+export type ComputerClient = GatewayNamespaces & TerminalNamespace & {
   readonly slot: string;
   readonly connection: ConnectionMonitor;
   readonly flags: ClientFlags;
   describe(options?: CallOptions): Promise<AppOsOutput<"system.describe">>;
   call<N extends GatewayCallName>(name: N, input?: unknown, options?: CallOptions): Promise<AppOsOutput<N>>;
-  /** A `subscribe` operation with the S5 rules: resumes from its cursor, resyncs on a gap (spec 2773 S5). */
+  /**
+   * Resumes from a cursor and refetches the snapshot on a gap (spec 2773 S5).
+   * For `views.events`, use the cursor from `views.list()` for `after` and return
+   * the fresh list's cursor from `resync`.
+   */
   subscribe: SubscribeFn;
   dispose(): void;
 };
 
-export function createComputerClient(slot: string, transport: ClientTransport, connection: ConnectionMonitor, subscribe: SubscribeFn = unavailableSubscribe): ComputerClient {
+export function createComputerClient(
+  slot: string, transport: ClientTransport, connection: ConnectionMonitor,
+  subscribe: SubscribeFn = resyncWithoutStream, terminalSocket: TerminalSocket = createTerminalSocket(),
+): ComputerClient {
   const describe = (options?: CallOptions) => callOperation(transport, "system.describe", {}, options);
   const flags = createClientFlags(async () => (await describe()).flags as Partial<Record<StudioV2Flag, boolean>>);
-  return Object.assign(buildNamespaces(GATEWAY_CALL_NAMES, transport), {
+  const namespaces = buildNamespaces(GATEWAY_CALL_NAMES, transport);
+  return Object.assign(namespaces, {
     slot, connection, flags, describe, subscribe,
+    terminal: Object.assign(namespaces.terminal, { tab: { attach: terminalSocket.attach } }),
     call: <N extends GatewayCallName>(name: N, input?: unknown, options?: CallOptions) => callOperation(transport, name, input, options),
-    dispose: () => connection.dispose(),
+    dispose() { terminalSocket.dispose(); connection.dispose(); },
   }) as unknown as ComputerClient;
 }
 
 export const MAX_COMPUTER_CLIENTS = 64;
 
-const unavailableSubscribe: SubscribeFn = (_operation, handlers) => {
-  void handlers.resync().catch((error: unknown) => console.warn("[matrix-client] resync failed", error instanceof Error ? error.name : "UnknownError"));
-  return { cursor: () => handlers.after, close: () => undefined };
+function parseSubscribeInput<N extends PublicSseStreamName>(operation: N, input: unknown) {
+  if (!isPublicSseStreamName(operation)) throw new MatrixClientError("not_found");
+  const parsed = PUBLIC_SSE_STREAMS[operation].input.safeParse(input);
+  if (!parsed.success) throw new MatrixClientError("invalid_request");
+  return parsed.data;
+}
+
+export const unavailableSubscribe: SubscribeFn = (operation, { onEvent, resync, onError, onLive: _onLive, ...input }) => {
+  const { after } = parseSubscribeInput(operation, input);
+  return { cursor: () => after, close: () => undefined };
+};
+
+const resyncWithoutStream: SubscribeFn = (operation, options) => {
+  const sub = unavailableSubscribe(operation, options);
+  void options.resync().catch((error: unknown) => console.warn("[matrix-client] resync failed", error instanceof Error ? error.name : "UnknownError"));
+  return sub;
 };
 
 /** Subscriptions over SSE against one gateway base URL. */
 export function sseSubscribe(base: () => Promise<string>, auth: ClientAuth, connection: ConnectionMonitor, fetcher?: typeof fetch): SubscribeFn {
-  return (operation, handlers) => {
-    let connector: ReturnType<typeof sseConnector> | null = null;
+  return <N extends PublicSseStreamName>(
+    operation: N,
+    { onEvent, resync, onError, onLive, ...input }: PublicSseInput<N> & SubscribeHandlers<PublicSseEvent<N>>,
+  ) => {
+    const { after, ...filters } = parseSubscribeInput(operation, input);
+    let connector: ReturnType<typeof sseConnector<PublicSseEvent<N>>> | null = null;
     return subscribeWithResume({
-      ...(handlers.after ? { after: handlers.after } : {}),
-      onEvent: handlers.onEvent as never, resync: handlers.resync, connection,
-      ...(handlers.onError ? { onError: handlers.onError } : {}),
-      connect: (after, streamHandlers) => {
+      ...(after !== undefined ? { after } : {}),
+      // Filters use the same per-owner cursor as the whole stream and can skip sequences.
+      sparse: Object.values(filters).some((value) => value !== undefined),
+      onEvent, resync, connection,
+      ...(onError ? { onError } : {}),
+      ...(onLive ? { onLive } : {}),
+      connect: (cursor, streamHandlers) => {
         let inner: { close(): void } | null = null;
         let closed = false;
         void base().then((baseUrl) => {
           if (closed) return;
-          connector ??= sseConnector({ baseUrl, operation, auth, connection, ...(fetcher ? { fetch: fetcher } : {}) });
-          inner = connector(after, streamHandlers as never);
+          connector ??= sseConnector({ baseUrl, operation, input: filters, auth, connection, ...(fetcher ? { fetch: fetcher } : {}) });
+          inner = connector(cursor, streamHandlers);
         }, () => streamHandlers.onClose());
         return { close: () => { closed = true; inner?.close(); } };
       },
@@ -82,11 +120,13 @@ export function createComputerDirectory(options: {
   platformUrl: string;
   auth: ClientAuth;
   fetch?: typeof fetch;
+  WebSocket?: typeof WebSocket;
   computers: ComputersNamespace;
   /** The computer this renderer is served from, reached at `gatewayUrl` without a lookup. */
-  local?: { slot: string; transport: ClientTransport; connection: ConnectionMonitor; subscribe?: SubscribeFn };
+  local?: { slot: string; transport: ClientTransport; connection: ConnectionMonitor; subscribe?: SubscribeFn; terminalSocket?: TerminalSocket };
 }) {
   const clients = new Map<string, ComputerClient>();
+  let disposed = false;
   function lazyTransport(slot: string, connection: ConnectionMonitor): ClientTransport {
     let resolved: Promise<ClientTransport> | null = null;
     return {
@@ -104,7 +144,8 @@ export function createComputerDirectory(options: {
       },
     };
   }
-  return (slot: string): ComputerClient => {
+  function computer(slot: string): ComputerClient {
+    if (disposed) throw new MatrixClientError("unavailable");
     const cached = clients.get(slot);
     if (cached) {
       clients.delete(slot);
@@ -112,11 +153,12 @@ export function createComputerDirectory(options: {
       return cached;
     }
     const client = options.local && options.local.slot === slot
-      ? createComputerClient(slot, options.local.transport, options.local.connection, options.local.subscribe)
+      ? createComputerClient(slot, options.local.transport, options.local.connection, options.local.subscribe, options.local.terminalSocket)
       : (() => {
         const connection = createConnectionMonitor();
         const base = () => options.computers.get(slot).then((computer) => `${options.platformUrl.replace(/\/+$/, "")}${computer.gatewayPath}`);
-        return createComputerClient(slot, lazyTransport(slot, connection), connection, sseSubscribe(base, options.auth, connection, options.fetch));
+        const terminal = createTerminalSocket({ base, auth: options.auth, WebSocket: options.WebSocket });
+        return createComputerClient(slot, lazyTransport(slot, connection), connection, sseSubscribe(base, options.auth, connection, options.fetch), terminal);
       })();
     if (clients.size >= MAX_COMPUTER_CLIENTS) {
       const [oldest, evicted] = clients.entries().next().value!;
@@ -125,5 +167,12 @@ export function createComputerDirectory(options: {
     }
     clients.set(slot, client);
     return client;
-  };
+  }
+  return Object.assign(computer, {
+    dispose() {
+      disposed = true;
+      for (const client of clients.values()) client.dispose();
+      clients.clear();
+    },
+  });
 }

@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
@@ -60,10 +60,10 @@ describe("installing a prebuilt view (B5)", () => {
     expect(result).toEqual({ app: "agents-first", views: ["view:agents-first.main"], sha: SHA, scopes: ["terminal.list", "agents.read"] });
     const appDir = join(home, "apps", "agents-first");
     const manifest = JSON.parse(await readFile(join(appDir, "matrix.json"), "utf8"));
-    expect(manifest).toMatchObject({ runtime: "static", permissions: ["terminal.list", "agents.read"], source: { git: SOURCE.git, commit: SHA, digest: preview.digest } });
+    expect(manifest).toMatchObject({ runtime: "static", permissions: ["terminal.list", "agents.read"], installed_from: { kind: "git", git: SOURCE.git, commit: SHA, digest: preview.digest } });
     expect(manifest.build).toBeUndefined();
     expect(manifest.contributes.views[0].entry).toBe("index.html");
-    expect((await readdir(appDir)).sort()).toEqual(["assets", "index.html", "matrix.json"]);
+    expect((await readdir(appDir)).sort()).toEqual([".matrix-installed.json", "assets", "index.html", "matrix.json"]);
     invalidateAppIndexCache();
     const { items } = await listInstalledViews(home);
     expect(items[0]!.permissions.map((p) => p.scope)).toEqual(["terminal.list", "agents.read"]);
@@ -83,6 +83,25 @@ describe("installing a prebuilt view (B5)", () => {
     expect(cleanups.every((dir) => !existsSync(dir))).toBe(true);
     expect(existsSync(join(home, "apps"))).toBe(false);
     await noDist.close(); await withLink.close();
+  });
+
+  it("refuses a symlinked build output parent before previewing it", async () => {
+    const home = await temp("view-home-");
+    const repo = await fixtureRepo({ manifest: {
+      build: { command: "pnpm build", output: "alias/dist" },
+      contributes: { views: [{ id: "main", title: "Main", entry: "alias/dist/index.html" }] },
+    } });
+    await rename(join(repo, "dist"), join(repo, "src", "dist"));
+    await symlink("src", join(repo, "alias"));
+    const cleanups: string[] = [];
+    const installer = createViewInstaller({ homePath: home, fetch: fakeFetch(repo, cleanups) });
+    try {
+      await expect(installer.preview(SOURCE)).rejects.toMatchObject({ code: "refused" });
+      expect(cleanups).toHaveLength(1);
+      expect(existsSync(join(home, "apps"))).toBe(false);
+    } finally {
+      await installer.close();
+    }
   });
 
   // Fault: what gets installed differs from what the owner previewed.
@@ -134,7 +153,7 @@ describe("installing a prebuilt view (B5)", () => {
     const preview = await installer.preview({ git: "https://github.com/acme/agents-first" });
     expect(preview).toMatchObject({ app: "agents-first", views: [{ id: "view:agents-first.main" }], permissions: [{ scope: "terminal.list", risky: false }] });
     await installer.commit(preview.previewId, ["terminal.list"]);
-    expect((await readdir(join(home, "apps", "agents-first"))).sort()).toEqual(["README.md", "app.js", "index.html", "matrix.json"]);
+    expect((await readdir(join(home, "apps", "agents-first"))).sort()).toEqual([".matrix-installed.json", "README.md", "app.js", "index.html", "matrix.json"]);
     await installer.close();
   });
 
@@ -170,7 +189,7 @@ describe("installing a prebuilt view (B5)", () => {
     const update = await installer.preview(SOURCE);
     const manifestPath = join(home, "apps", "agents-first", "matrix.json");
     const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
-    await writeFile(manifestPath, JSON.stringify({ ...manifest, source: { ...manifest.source, commit: "f".repeat(40) } }));
+    await writeFile(manifestPath, JSON.stringify({ ...manifest, installed_from: { ...manifest.installed_from, commit: "f".repeat(40) } }));
     await expect(installer.commit(update.previewId, [])).rejects.toMatchObject({ code: "conflict" });
     await installer.close();
   });

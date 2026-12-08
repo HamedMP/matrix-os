@@ -5,6 +5,8 @@ import { InstallViewFromGit, InstalledViews } from "@matrix-os/ui/views-plugins"
 import { useConnection } from "../../../stores/connection";
 import { matrixClientFor } from "../../../lib/matrix-client";
 
+/** A Git check can take up to the server's 55 s preview deadline. */
+const PREVIEW_TIMEOUT_MS = 58_000;
 const fail = (err: unknown): Promise<never> => Promise.reject(new Error(clientErrorMessage(isMatrixClientError(err) ? err.code : "unknown")));
 
 /** Settings → Views & plugins (frame 21.2, spec 2773 V3): the same component as Web, on the Electron transport. */
@@ -45,7 +47,7 @@ export default function ViewsPluginsSection() {
     );
   }, [api, load]);
 
-  const onPreview = useCallback((git: string) => api ? matrixClientFor(api).views.install.preview({ source: { git } }).catch(fail) : Promise.reject(new Error(clientErrorMessage("offline"))), [api]);
+  const onPreview = useCallback((git: string) => api ? matrixClientFor(api).views.install.preview({ source: { git } }, { timeoutMs: PREVIEW_TIMEOUT_MS }).catch(fail) : Promise.reject(new Error(clientErrorMessage("offline"))), [api]);
   const onUninstall = useCallback((view: string) => {
     if (!api) return Promise.reject(new Error(clientErrorMessage("offline")));
     const client = matrixClientFor(api);

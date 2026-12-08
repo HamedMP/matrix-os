@@ -21,15 +21,15 @@ async function token(scopes: string[], computers: string[] | null = null, id = "
     id, name: "Claude Code", bundle: "custom", scopes, computers, audience: "user", last4: "abcd",
     createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 86_400_000).toISOString(), lastUsedAt: null, revokedAt: null,
   } });
-  return issued.accessToken;
+  return issued!.accessToken;
 }
 
-function gateway() {
+function gateway(extraEnv: Record<string, string> = {}) {
   unbindPublicApi();
   const app = new Hono();
   app.use("*", authMiddleware("owner-runtime-token"));
   registerPublicApi(app, {
-    env: { NODE_ENV: "production", MATRIX_FLAGS: "studio_v2,studio_v2_api", MATRIX_CLERK_USER_ID: OWNER, MATRIX_RUNTIME_SLOT: "build", UPGRADE_TOKEN: "machine-token" },
+    env: { NODE_ENV: "production", MATRIX_FLAGS: "studio_v2,studio_v2_api", MATRIX_CLERK_USER_ID: OWNER, MATRIX_RUNTIME_SLOT: "build", UPGRADE_TOKEN: "machine-token", ...extraEnv },
     version: "1.0.0", terminal: null, terminalOwnerIds: [OWNER], ownerDb: () => kysely,
   });
   app.get("/api/chats", (c) => c.json({ user: requireRequestPrincipal(c).userId }));
@@ -48,6 +48,12 @@ beforeEach(async () => {
 afterEach(async () => { unbindPublicApi(); process.env = { ...saved }; await kysely.destroy(); });
 
 describe("scoped tokens on the gateway", () => {
+  // E14: with the API off, outside agents are cut off, even from system.describe (the owner's session still reads it).
+  it("refuses tokens while the API is off", async () => {
+    const response = await call(gateway({ MATRIX_PUBLIC_API: "off" }), "system.describe", await token(["system.read"], ["build"]));
+    expect(response.status).toBe(503);
+  });
+
   it("lets a token call an operation in its scope on its computer, and audits it", async () => {
     const response = await call(gateway(), "system.describe", await token(["system.read"], ["build"]));
     expect(response.status).toBe(200);
@@ -58,6 +64,11 @@ describe("scoped tokens on the gateway", () => {
   it("refuses an api-audience token on every other route", async () => {
     const response = await gateway().request("/api/chats", { headers: { authorization: `Bearer ${await token(["system.read", "chats.read"])}` } });
     expect(response.status).toBe(401);
+  });
+
+  it("does not use the sync secret to verify production API credentials", async () => {
+    process.env.NODE_ENV = "production";
+    expect((await call(gateway(), "system.describe", await token(["system.read"], ["build"]))).status).toBe(401);
   });
 
   it("denies a missing scope or another computer, and records the denial", async () => {

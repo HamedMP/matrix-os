@@ -31,6 +31,13 @@ describe("view registry", () => {
     expect(list.items.find((view) => view.id === "view:matrix.win11")).toMatchObject({ enabled: false, state: "disabled" });
   });
 
+  // Codex re-review P3: Settings showed "publisher.layout" (a view-id fragment) where the app name belongs.
+  it("names the originating app on duplicate and over-limit exclusions", async () => {
+    const list = await listViews({ disabled: async () => new Set(), installed: async () => ({ items: [{ ...viewOf("view:matrix.win11"), app: "win11-remix" }], excluded: [] }) });
+    expect(list.excluded).toEqual([{ app: "win11-remix", reason: "duplicate_id" }]);
+    expect(list.items.some((view) => "app" in view)).toBe(false);
+  });
+
   it("serves views.* end to end through the client", async () => {
     unbindPublicApi();
     const pglite = await KyselyPGlite.create();

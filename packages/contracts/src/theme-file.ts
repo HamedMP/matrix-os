@@ -64,9 +64,10 @@ export const THEME_CONTRAST_PAIRS = [
   ["foreground", "background", "terminal"],
 ] as const;
 
+type ContrastToken = (typeof THEME_CONTRAST_PAIRS)[number][0 | 1];
 export interface ThemeContrastPalette {
-  chrome: Partial<Record<string, string>>;
-  terminal?: Partial<Record<string, string>>;
+  chrome: Partial<Record<ContrastToken, string>>;
+  terminal?: Partial<Record<ContrastToken, string>>;
 }
 export type ThemeContrastResult =
   | { ok: true; checked: number }

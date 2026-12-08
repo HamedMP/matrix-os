@@ -9,7 +9,8 @@ import {
 } from "./namespaces.js";
 import type { CallOptions, ClientTransport } from "./transport.js";
 import { createComputersNamespace, type ComputersNamespace } from "./computers.js";
-import { createComputerDirectory, sseSubscribe, type ComputerClient, type SubscribeFn } from "./computer-client.js";
+import { createComputerDirectory, sseSubscribe, unavailableSubscribe, type ComputerClient, type SubscribeFn, type TerminalNamespace } from "./computer-client.js";
+import { createTerminalSocket } from "./terminal-socket.js";
 import { createTokensNamespace, type TokensNamespace } from "./tokens.js";
 import { httpTransport, type ClientAuth } from "./transport-http.js";
 
@@ -44,12 +45,12 @@ export interface MatrixClientOptions {
 
 export type SystemDescription = AppOsOutput<"system.describe">;
 
-export type MatrixClient = GatewayNamespaces & PlatformNamespaces & {
+export type MatrixClient = GatewayNamespaces & PlatformNamespaces & TerminalNamespace & {
   readonly capabilities: ClientCapabilities;
   readonly connection: ConnectionMonitor;
   readonly flags: ClientFlags;
   readonly computers: ComputersNamespace;
-  /** Access tokens (owner session only) and `tokens.activity` on this computer. */
+  /** Access-token administration and `tokens.activity` on this computer. */
   readonly tokens: TokensNamespace & GatewayNamespaces["tokens"];
   /** A computer by runtime slot: its namespaces, flags and connection (spec 2773 S1). */
   computer(slot: string): ComputerClient;
@@ -78,12 +79,15 @@ export function createMatrixClient(options: MatrixClientOptions): MatrixClient {
   buildNamespaces(PLATFORM_CALL_NAMES, platform, namespaces as Record<string, unknown>);
   const computers = createComputersNamespace(platform);
   const subscribe: SubscribeFn = options.gatewayUrl === undefined
-    ? (_operation, handlers) => ({ cursor: () => handlers.after, close: () => undefined })
+    ? unavailableSubscribe
     : sseSubscribe(async () => options.gatewayUrl!, options.auth, connection, options.fetch);
+  const terminalSocket = createTerminalSocket(options.gatewayUrl === undefined ? undefined : {
+    base: async () => options.gatewayUrl!, auth: options.auth, WebSocket: options.WebSocket,
+  });
   const computer = createComputerDirectory({
-    platformUrl: options.platformUrl, auth: options.auth, computers, ...(options.fetch ? { fetch: options.fetch } : {}),
+    platformUrl: options.platformUrl, auth: options.auth, computers, WebSocket: options.WebSocket, ...(options.fetch ? { fetch: options.fetch } : {}),
     ...(options.localSlot && (options.gatewayTransport || options.gatewayUrl !== undefined)
-      ? { local: { slot: options.localSlot, transport: gateway, connection, subscribe } } : {}),
+      ? { local: { slot: options.localSlot, transport: gateway, connection, subscribe, terminalSocket } } : {}),
   });
   return Object.assign(namespaces, {
     capabilities: Object.freeze({ ...NO_CAPABILITIES, ...options.capabilities }),
@@ -91,11 +95,12 @@ export function createMatrixClient(options: MatrixClientOptions): MatrixClient {
     flags,
     computers,
     computer,
-    tokens: Object.assign((namespaces as Record<string, unknown>).tokens ?? {}, createTokensNamespace({ platformUrl: options.platformUrl, auth: options.auth, ...(options.fetch ? { fetch: options.fetch } : {}) })),
+    tokens: Object.assign((namespaces as Record<string, unknown>).tokens ?? {}, createTokensNamespace({ platform, platformUrl: options.platformUrl, auth: options.auth, ...(options.fetch ? { fetch: options.fetch } : {}) })),
     describe,
     subscribe,
+    terminal: Object.assign(namespaces.terminal, { tab: { attach: terminalSocket.attach } }),
     call: <N extends GatewayCallName>(name: N, input?: unknown, callOptions?: CallOptions) =>
       callOperation(gateway, name, input, callOptions),
-    dispose: () => connection.dispose(),
+    dispose() { computer.dispose(); terminalSocket.dispose(); connection.dispose(); },
   }) as unknown as MatrixClient;
 }

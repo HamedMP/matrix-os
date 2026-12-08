@@ -30,7 +30,7 @@ import {
 } from "./schemas.js";
 
 export interface MatrixMcpServerOptions {
-  /** Registry tools (spec 2773 M1) through `@matrix-os/client`; the hand-written tools stay as aliases. */
+  /** Non-null scopes select a token-only server. Owner sessions also serve the hand-written tools. */
   registry?: { client: MatrixClient; scopes: readonly string[] | null };
   context?: McpProfileContext;
   profileName?: string;
@@ -87,19 +87,25 @@ function computerResult(computer: { runtimeSlot: string; handle: string }) {
 }
 
 export function createMatrixMcpServer(options: MatrixMcpServerOptions = {}): McpServer {
+  const scoped = options.registry != null && options.registry.scopes !== null;
+  const server = new McpServer(
+    { name: "matrix-remote-computer", version: "1.0.0" },
+    {
+      instructions: scoped
+        ? "Use these tools to work on Matrix computers within the access token's scope."
+        : "Use these tools to work on an explicitly selected Matrix computer. Call list_computers first. Use run_command for captured one-shot output and persistent terminal tools for visible long-running work. Never imply these tools disable the host's local shell.",
+    },
+  );
+  if (options.registry && scoped) {
+    registerRegistryTools(server, options.registry);
+    return server;
+  }
   const profileContext = options.context ?? createMcpProfileContext({
     profileName: options.profileName,
     configDir: options.configDir,
     apiOrigin: options.apiOrigin,
     fetch: options.fetch,
   });
-  const server = new McpServer(
-    { name: "matrix-remote-computer", version: "1.0.0" },
-    {
-      instructions:
-        "Use these tools to work on an explicitly selected Matrix computer. Call list_computers first. Use run_command for captured one-shot output and persistent terminal tools for visible long-running work. Never imply these tools disable the host's local shell.",
-    },
-  );
 
   async function withClient<T>(computer: string, operation: (
     client: ReturnType<typeof createMcpGatewayClient>,

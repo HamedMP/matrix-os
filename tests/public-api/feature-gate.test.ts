@@ -25,6 +25,17 @@ describe("featureGate", () => {
     expect(init.redirect).toBe("error");
   });
 
+  it("shares a successful cold refresh across concurrent flag reads", async () => {
+    const response = Promise.withResolvers<Response>();
+    const fetch = vi.fn(() => response.promise);
+    const gate = createFeatureGate({ env: {}, ...platform, fetch });
+    const first = gate.isEnabled("studio_v2_api");
+    const second = gate.isEnabled("studio_v2_api");
+    response.resolve(respond({ studio_v2: true, studio_v2_api: true }));
+    expect(await Promise.all([first, second])).toEqual([true, true]);
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   it("keeps the last good snapshot when the platform fails, and caches for 60 s", async () => {
     let now = 0;
     const fetch = vi.fn(async () => respond({ studio_v2: true, studio_v2_api: true }));

@@ -15,7 +15,7 @@ import {
   readJwtKeyConfig,
   validateSyncJwt,
 } from "./auth-jwt.js";
-import { API_TOKEN_CLAIMS_CONTEXT_KEY, verifyApiAccessJwt } from "./public-api/token-auth.js";
+import { API_TOKEN_CLAIMS_CONTEXT_KEY, isApiAccessTokenCandidate, readApiJwtKeyConfig, verifyApiAccessJwt } from "./public-api/token-auth.js";
 import {
   AUTH_CONTEXT_READY_CONTEXT_KEY,
   InvalidRequestPrincipalError,
@@ -254,6 +254,7 @@ export function authMiddleware(
     resolveMatrixMcpRunContext?: (token: string, method: string, path: string) => MatrixMcpRunContext | null;
     /** The local terminal-agent token for calls from inside this machine's terminals. */
     localTerminalAgentToken?: () => string | undefined;
+    readApiPublicKey?: () => Promise<string | null | undefined>;
   },
 ): MiddlewareHandler {
   const webhookProviders = options?.webhookProviders ?? new Set<string>();
@@ -272,7 +273,6 @@ export function authMiddleware(
     };
     // Read JWT config + handle per-call so env-var changes during tests
     // are picked up without recreating the middleware.
-    const jwtKey = await readJwtKeyConfig();
     const expectedHandle = process.env.MATRIX_HANDLE;
     const expectedRuntimeSlot = process.env.MATRIX_RUNTIME_SLOT;
 
@@ -396,25 +396,6 @@ export function authMiddleware(
       return nextWithReady(c, next);
     }
 
-    // Spec 2773 K3: `matrix-os-api` access tokens are accepted on the public API only;
-    // its routes check scope and computer. Anywhere else this audience fails below.
-    if (normalizedPath.startsWith("/api/v1/") && jwtKey) {
-      const bearer = c.req.header("Authorization")?.match(/^Bearer (\S+)$/)?.[1];
-      const claims = bearer && looksLikeJwt(bearer) ? await verifyApiAccessJwt(bearer, jwtKey) : null;
-      if (claims) {
-        c.set(API_TOKEN_CLAIMS_CONTEXT_KEY as never, claims as never);
-        return nextWithReady(c, next);
-      }
-    }
-
-    if (!token) {
-      if (process.env.MATRIX_AUTH_ALLOW_INSECURE_DEV === "1") {
-        return nextWithReady(c, next);
-      }
-      console.error("[auth] MATRIX_AUTH_TOKEN is not configured; rejecting protected request");
-      return unauthorized(c);
-    }
-
     const authHeader = c.req.header("Authorization");
     const isWsUpgrade =
       WS_QUERY_TOKEN_PATHS.some((p) => normalizedPath === p) ||
@@ -433,11 +414,29 @@ export function authMiddleware(
       }
     }
 
-    const presentedToken = authHeader?.startsWith("Bearer ")
-      ? authHeader.slice(7)
-      : isWsUpgrade && queryToken
-        ? queryToken
-        : null;
+    const appOsUpgrade = normalizedPath === "/ws/app-os" && c.req.method === "GET"
+      && c.req.header("upgrade")?.toLowerCase() === "websocket";
+    // An explicit App OS query credential takes precedence over an ingress bearer.
+    const presentedToken = appOsUpgrade && queryToken ? queryToken
+      : authHeader?.startsWith("Bearer ") ? authHeader.slice(7) : queryToken;
+
+    // Spec 2773 K3: the public API and App OS socket enforce token scope and computer.
+    if ((normalizedPath.startsWith("/api/v1/") || appOsUpgrade) && presentedToken
+      && looksLikeJwt(presentedToken) && isApiAccessTokenCandidate(presentedToken)) {
+      const apiKey = readApiJwtKeyConfig(process.env, await options?.readApiPublicKey?.());
+      const claims = apiKey && await verifyApiAccessJwt(presentedToken, apiKey);
+      if (!claims) return unauthorized(c);
+      c.set(API_TOKEN_CLAIMS_CONTEXT_KEY as never, claims as never);
+      return nextWithReady(c, next);
+    }
+
+    if (!token) {
+      if (process.env.MATRIX_AUTH_ALLOW_INSECURE_DEV === "1") {
+        return nextWithReady(c, next);
+      }
+      console.error("[auth] MATRIX_AUTH_TOKEN is not configured; rejecting protected request");
+      return unauthorized(c);
+    }
 
     // Calls from inside this machine's terminals (spec 2692): owner-level, but only on
     // the terminal-agent routes and only from a direct loopback caller.
@@ -484,7 +483,8 @@ export function authMiddleware(
     // JWT validation as terminal. Falling back to the legacy shared-secret
     // path would let an attacker reuse a JWT-shaped token string as the
     // legacy bearer and bypass the JWT verifier entirely.
-    if (presentedToken && jwtKey && looksLikeJwt(presentedToken)) {
+    const jwtKey = presentedToken && looksLikeJwt(presentedToken) ? await readJwtKeyConfig() : null;
+    if (presentedToken && jwtKey) {
       try {
         const claims = await validateSyncJwt(presentedToken, {
           ...jwtKey,

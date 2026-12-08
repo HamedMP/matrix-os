@@ -21,9 +21,14 @@ type Node<Names extends string, P extends string> = {
 /** `client.terminal.tabs.list()`, `client.system.describe()`, … generated from the bindings (spec 2773 S1). */
 export type GatewayNamespaces = Node<GatewayCallName, "">;
 
-/** Public platform calls. `computers.*` has a hand-written namespace, so it is left out here. */
+/**
+ * Public platform calls. `computers.*` and the token administration calls have
+ * hand-written namespaces (client.computers, client.tokens) that adapt the public
+ * operation shapes to their existing methods.
+ */
+type HandWritten = `computers.${string}` | "tokens.list" | "tokens.revoke";
 export type PlatformCallName = Extract<PublicApiOperationName, AppOsCallName> extends infer N
-  ? N extends AppOsCallName ? ((typeof APP_OS_OPERATIONS)[N]["target"] extends "platform" ? (N extends `computers.${string}` ? never : N) : never) : never : never;
+  ? N extends AppOsCallName ? ((typeof APP_OS_OPERATIONS)[N]["target"] extends "platform" ? (N extends HandWritten ? never : N) : never) : never : never;
 export type PlatformNamespaces = Node<PlatformCallName, "">;
 
 export const GATEWAY_CALL_NAMES = (Object.keys(PUBLIC_API_BINDINGS) as PublicApiOperationName[]).filter((name) => {
@@ -33,7 +38,7 @@ export const GATEWAY_CALL_NAMES = (Object.keys(PUBLIC_API_BINDINGS) as PublicApi
 
 export const PLATFORM_CALL_NAMES = (Object.keys(PUBLIC_API_BINDINGS) as PublicApiOperationName[]).filter((name) => {
   const operation: AppOsOperation = APP_OS_OPERATIONS[name];
-  return operation.kind === "call" && operation.target === "platform" && !name.startsWith("computers.");
+  return operation.kind === "call" && operation.target === "platform" && !name.startsWith("computers.") && name !== "tokens.list" && name !== "tokens.revoke";
 }) as PlatformCallName[];
 
 /** Calls one operation and projects its result through the contract, so the SDK never returns unknown fields. */

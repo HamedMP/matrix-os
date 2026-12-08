@@ -18,4 +18,5 @@ export type PlatformApp = Hono<{
   shutdownBrowserApprovals?(): Promise<void>;
   /** Spec 2786: stops the Store checks worker (releases its lease). */
   shutdownStore?(): Promise<void>;
+  shutdownApiTokenRevocations?(): Promise<void>;
 };

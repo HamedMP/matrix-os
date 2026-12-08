@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { clientErrorMessage, isMatrixClientError } from "@matrix-os/client";
 import type { ThemeActive, ThemeList } from "@matrix-os/contracts/theme-file";
 import { ThemeGallery } from "@matrix-os/ui/theme-gallery";
@@ -21,13 +21,22 @@ export default function StudioThemesBlock() {
   const [themes, setThemes] = useState<ThemeList | null>(null);
   const [active, setActive] = useState<ThemeActive | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const loadGeneration = useRef(0);
 
   const load = useCallback((): Promise<void> => {
     if (!api) return Promise.resolve();
+    const generation = ++loadGeneration.current;
     const client = matrixClientFor(api);
     return Promise.all([client.themes.list({}), client.themes.active()]).then(
-      ([list, current]) => { setThemes(list); setActive(current); },
-      (err: unknown) => setError(clientErrorMessage(isMatrixClientError(err) ? err.code : "unknown")),
+      ([list, current]) => {
+        if (generation !== loadGeneration.current) return;
+        setThemes(list);
+        setActive(current);
+      },
+      (err: unknown) => {
+        if (generation !== loadGeneration.current) return;
+        setError(clientErrorMessage(isMatrixClientError(err) ? err.code : "unknown"));
+      },
     );
   }, [api]);
 
@@ -37,8 +46,13 @@ export default function StudioThemesBlock() {
     const subscription = matrixClientFor(api).subscribe("themes.events", {
       onEvent: () => { void load(); },
       resync: () => load().then(() => undefined),
+      // The first load ran before the stream existed: re-read once its head is known so nothing in between is missed.
+      onLive: () => { void load(); },
     });
-    return () => subscription.close();
+    return () => {
+      loadGeneration.current++;
+      subscription.close();
+    };
   }, [enabled, api, load]);
 
   const apply = useCallback((patch: Patch) => {

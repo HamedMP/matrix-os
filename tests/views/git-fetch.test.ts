@@ -3,7 +3,11 @@ import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { clearOperationHandlers, createOperationHandlerLookup } from "../../packages/gateway/src/public-api/operation-handlers";
+import { registerViewOperations } from "../../packages/gateway/src/views/operations";
+import * as gitFetch from "../../packages/gateway/src/views/git-fetch";
+import * as viewInstall from "../../packages/gateway/src/views/install";
 import {
   fetchGitViewSource, gitCloneArgs, GitFetchError, parseGitSource, resolveLocalViewSource,
 } from "../../packages/gateway/src/views/git-fetch";
@@ -92,6 +96,54 @@ describe("view Git sources (B5, spec 2773 security)", () => {
       .rejects.toMatchObject({ code: "timeout" });
     expect(await tempRootContents(root)).toEqual([]);
   });
+
+  it("cancels a dispatched preview mid-clone, removes staging, and frees its reservation", async () => {
+    const home = await temp("view-home-");
+    const root = join(home, "staging");
+    const pidFile = join(home, "clone.pid");
+    const slow = await fakeGit(`fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`);
+    const manifest = {
+      name: "Demo", slug: "demo", version: "1.0.0", runtime: "static", runtimeVersion: "^1.0.0",
+      contributes: { views: [{ id: "main", title: "Main", entry: "index.html" }] },
+    };
+    const quick = await fakeGit(`
+      fs.writeFileSync(path.join(dest, "matrix.json"), ${JSON.stringify(JSON.stringify(manifest))});
+      fs.writeFileSync(path.join(dest, "index.html"), "<h1>demo</h1>");
+    `);
+    const startInstaller = viewInstall.createViewInstaller;
+    const fetchSource = gitFetch.fetchGitViewSource;
+    const createInstaller = vi.spyOn(viewInstall, "createViewInstaller").mockImplementation((options) =>
+      startInstaller({ ...options, stagingRoot: root, maxPreviews: 1 }));
+    const fetch = vi.spyOn(gitFetch, "fetchGitViewSource")
+      .mockImplementationOnce((input, options) => fetchSource(input, { ...options, gitPath: slow.gitPath, timeoutMs: 3500 }))
+      .mockImplementation((input, options) => fetchSource(input, { ...options, gitPath: quick.gitPath }));
+    const registration = registerViewOperations({ kysely: () => null, homePath: home });
+    const preview = createOperationHandlerLookup({ isEnabled: async () => true })("views.install.preview")!;
+    const principal = { userId: "default", source: "session" } as never;
+    const input = { source: { git: "https://github.com/acme/demo" } };
+    const controller = new AbortController();
+    const pending = preview(principal, input, undefined, controller.signal);
+    try {
+      const pid = await vi.waitFor(async () => {
+        const observed = Number(await readFile(pidFile, "utf8"));
+        expect(observed).toBeGreaterThan(0);
+        return observed;
+      }, { timeout: 2500 });
+      controller.abort();
+      expect(await pending).toMatchObject({ ok: false, error: { code: "unavailable" } });
+      await expect(fetch.mock.results[0]!.value).rejects.toMatchObject({ code: "aborted" });
+      expect(() => process.kill(pid, 0)).toThrow(/ESRCH/);
+      expect(await readdir(root)).toEqual([]);
+      expect(await preview(principal, input)).toMatchObject({ ok: true, result: { app: "demo" } });
+    } finally {
+      controller.abort();
+      await pending;
+      await registration.close();
+      clearOperationHandlers();
+      fetch.mockRestore();
+      createInstaller.mockRestore();
+    }
+  }, 15_000);
 
   it("refuses a refused source before running git", async () => {
     await expect(fetchGitViewSource({ git: "https://example.com/a/b" }, { gitPath: "/nonexistent" })).rejects.toMatchObject({ code: "refused" });

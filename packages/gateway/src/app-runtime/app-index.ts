@@ -122,7 +122,7 @@ async function scanManifestCandidates(
   return result;
 }
 
-async function getManifestCandidates(appsDir: string): Promise<AppManifestIndexEntry[]> {
+export async function listAppManifestCandidates(appsDir: string): Promise<AppManifestIndexEntry[]> {
   const now = Date.now();
   const cached = appIndexCache.get(appsDir);
   if (cached && cached.expiresAt > now) {
@@ -134,7 +134,7 @@ async function getManifestCandidates(appsDir: string): Promise<AppManifestIndexE
 }
 
 export async function listUniqueAppManifests(appsDir: string): Promise<AppManifestIndexEntry[]> {
-  const candidates = await getManifestCandidates(appsDir);
+  const candidates = await listAppManifestCandidates(appsDir);
   const bySlug = new Map<string, AppManifestIndexEntry[]>();
   for (const candidate of candidates) {
     const bucket = bySlug.get(candidate.slug) ?? [];
@@ -170,7 +170,7 @@ export async function resolveAppBySlug(
     return { ok: false, error: new ManifestError("not_found", "retired app") };
   }
 
-  const candidates = (await getManifestCandidates(appsDir))
+  const candidates = (await listAppManifestCandidates(appsDir))
     .filter((entry) => entry.slug === slug)
     .sort((a, b) => a.relativePath.localeCompare(b.relativePath));
 

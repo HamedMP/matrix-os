@@ -1,6 +1,6 @@
 import { z } from "zod/v4";
-import { APP_OS_OPERATIONS, APP_OS_SOCKET_PATH, type AppOsOperation, type AppOsOperationName } from "@matrix-os/contracts/app-os";
-import { PUBLIC_API_BINDINGS, PUBLIC_API_VERSION, type PublicApiBinding } from "@matrix-os/contracts/public-api";
+import { APP_OS_OPERATIONS, APP_OS_SOCKET_PATH, AppOsClientFrameSchema, AppOsServerFrameSchema, type AppOsOperation, type AppOsOperationName } from "@matrix-os/contracts/app-os";
+import { isPublicSocketStreamName, isPublicSseStreamName, PUBLIC_API_BINDINGS, PUBLIC_API_VERSION, PUBLIC_SOCKET_STREAMS, PUBLIC_SSE_ROUTE, PUBLIC_SSE_STREAMS, StreamFrameSchema, type PublicApiBinding } from "@matrix-os/contracts/public-api";
 
 export const PUBLIC_API_PREFIX = "/api/v1";
 export const OPENAPI_PATH = `${PUBLIC_API_PREFIX}/openapi.json`;
@@ -57,14 +57,49 @@ export function buildOpenApiDocument(options: { server: "gateway" | "platform"; 
     if (operation.kind === "call") {
       paths[path] = { post: callOperation(name, binding, name) };
     } else {
-      paths[path] = {
-        summary: binding.title,
+      if (isPublicSocketStreamName(name)) {
+        const stream = PUBLIC_SOCKET_STREAMS[name];
+        paths[APP_OS_SOCKET_PATH] = {
+          "x-matrix-stream": {
+            operation: name, stability: binding.stability, transport: "websocket", socket: APP_OS_SOCKET_PATH,
+            scope: stream.scope,
+            input: schemaOf(stream.input, "input"),
+            event: schemaOf(stream.event, "output"),
+            send: schemaOf(stream.send, "input"),
+            clientFrame: schemaOf(AppOsClientFrameSchema, "input"),
+            serverFrame: schemaOf(AppOsServerFrameSchema, "output"),
+          },
+        };
+        continue;
+      }
+      if (!isPublicSseStreamName(name)) continue;
+      const stream = PUBLIC_SSE_STREAMS[name];
+      const input = schemaOf(stream.input, "input") as { properties: Record<string, JsonSchema>; required?: string[] };
+      const streamPath = PUBLIC_API_PREFIX + PUBLIC_SSE_ROUTE.replace(":operation", name);
+      paths[streamPath] = {
+        get: {
+          operationId: `stream_${name}`,
+          summary: binding.title,
+          tags: [name.split(".")[0]],
+          "x-matrix-operation": name,
+          "x-matrix-stability": binding.stability,
+          ...(!binding.grantableTo.includes("token") ? { "x-matrix-auth": "owner-session" }
+            : operation.scope ? { "x-matrix-scope": operation.scope } : {}),
+          parameters: Object.entries(input.properties).map(([name, schema]) => ({
+            name, in: "query", required: input.required?.includes(name) ?? false, schema,
+            ...(name === "after" ? { description: "Cursor of the last event received. The server replays newer events or sends resync_required." } : {}),
+          })),
+          responses: {
+            200: {
+              description: "Server-sent events with cursors as event IDs, plus heartbeats",
+              content: { "text/event-stream": { schema: schemaOf(StreamFrameSchema(stream.event), "output") } },
+            },
+            ...errorResponses(),
+          },
+        },
         "x-matrix-stream": {
-          operation: name, socket: APP_OS_SOCKET_PATH, stability: binding.stability,
-          ...(operation.scope ? { scope: operation.scope } : {}),
-          input: schemaOf(operation.input, "input"),
-          event: schemaOf(operation.event, "output"),
-          ...(operation.send ? { send: schemaOf(operation.send, "input") } : {}),
+          operation: name, stability: binding.stability, transport: "sse", path: streamPath,
+          input, event: schemaOf(stream.event, "output"),
         },
       };
     }

@@ -40,6 +40,7 @@ const coreBindings = {
     title: "List views", stability: "stable", grantableTo: ["app", "view", "token"], http: true,
     cli: { group: "views", verb: "ls", aliases: ["list"] }, mcp: { server: "core" },
   },
+  "views.events": { title: "Follow view list changes", stability: "beta", grantableTo: [], http: true },
   "views.state.get": { title: "Read a view's state", stability: "beta", grantableTo: ["view", "token"], http: true },
   "views.state.patch": { title: "Save a view's state", stability: "beta", grantableTo: ["view", "token"], http: true },
   "views.enable": {
@@ -48,11 +49,11 @@ const coreBindings = {
   "views.disable": {
     title: "Disable a view", stability: "stable", grantableTo: [], http: true, cli: { group: "views", verb: "disable", positional: ["view"] },
   },
-  "views.uninstall": { title: "Uninstall a view", stability: "beta", grantableTo: [], http: true },
+  "views.uninstall": { title: "Uninstall a view", stability: "beta", grantableTo: ["token"], http: true },
   "views.restore": { title: "Restore a view you just uninstalled", stability: "beta", grantableTo: [], http: true },
   "views.crash.report": { title: "Report that a view crashed", stability: "beta", grantableTo: [], http: true },
-  "views.install.preview": { title: "Preview a view from a Git URL", stability: "beta", grantableTo: [], http: true },
-  "views.install.commit": { title: "Install a previewed view", stability: "beta", grantableTo: [], http: true },
+  "views.install.preview": { title: "Preview a view from a Git URL", stability: "beta", grantableTo: ["token"], http: true },
+  "views.install.commit": { title: "Install a previewed view", stability: "beta", grantableTo: ["token"], http: true },
   "themes.list": {
     title: "List themes", stability: "stable", grantableTo: ["app", "view", "token"], http: true,
     cli: { group: "theme", verb: "ls", aliases: ["list"] }, mcp: { server: "core" },
@@ -69,17 +70,19 @@ const coreBindings = {
   "tokens.activity": {
     title: "Show what outside agents did", stability: "beta", grantableTo: [], http: true,
   },
+  "tokens.list": { title: "List access tokens", stability: "beta", grantableTo: ["token"], http: true },
+  "tokens.revoke": { title: "Revoke an access token", stability: "beta", grantableTo: ["token"], http: true },
   "terminal.tabs.list": {
     title: "List terminal tabs", stability: "stable", grantableTo: ["app", "view", "token"], http: true,
     cliExempt: "served by the existing `matrix shell list`",
     mcp: { server: "core" },
   },
+  "terminal.tab.attach": {
+    title: "Attach to a terminal tab", stability: "beta", grantableTo: ["app", "view", "token"], http: true,
+  },
   "terminal.events": {
     title: "Follow terminal tab changes", stability: "beta", grantableTo: ["app", "view", "token"], http: true,
     mcp: { server: "core", name: "terminal_events_read" },
-  },
-  "terminal.tab.attach": {
-    title: "Attach to a terminal tab", stability: "beta", grantableTo: ["app", "view", "token"], http: true,
   },
 } as const satisfies Partial<Record<AppOsOperationName, PublicApiBinding>>;
 const bindings = { ...coreBindings, ...DOMAIN_BINDINGS };

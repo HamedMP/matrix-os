@@ -1,17 +1,18 @@
 import { defineCommand } from "citty";
 import { MatrixClientError } from "@matrix-os/client";
 import { formatCliSuccess } from "../output.js";
-import { cliApiClient } from "../api-client.js";
+import { cliApiClient, computerArg } from "../api-client.js";
 import { reportApiFailure } from "./api.js";
 
 const profileArgs = {
   profile: { type: "string", required: false },
   dev: { type: "boolean", required: false, default: false },
   gateway: { type: "string", required: false },
+  computer: computerArg,
   json: { type: "boolean", required: false, default: false },
 } as const;
 
-const gatewayClient = (args: Record<string, unknown>) => cliApiClient(args);
+const gatewayClient = (args: Record<string, unknown>) => cliApiClient(args, { gateway: true });
 
 export const themeCommand = defineCommand({
   meta: { name: "theme", description: "List, show and apply Matrix themes" },

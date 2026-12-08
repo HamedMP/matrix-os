@@ -254,6 +254,7 @@ import type { OsViewStateRepository } from "./os-view-state/repository.js";
 import { registerBridgeDataRoutes } from "./server/bridge-routes.js";
 import { registerAppOs } from "./server/app-os-routes.js";
 import { registerPublicApi } from "./public-api/register.js";
+import { createGatewayHostFeatureGate } from "./public-api/feature-gate.js";
 import { createAppOsGrantStore } from "./app-os/grant-store.js";
 import { isAppManifestPath } from "./app-os/installations.js";
 import { registerCanvasGatewayRoutes } from "./server/canvas-gateway-routes.js";
@@ -1183,6 +1184,7 @@ export async function createGateway(config: GatewayConfig) {
   registerBrowserOriginGates(app, { env: process.env, allowedOrigins: allowedOriginController });
   const privateNetwork = await createPrivateNetworkRuntime({ env: process.env, homePath, db: kyselyInstance });
   app.use("*", privateNetwork.identity); // Spec 2701: foreign Tailscale identities fail before bearer auth.
+  const publicApiGate = createGatewayHostFeatureGate(process.env);
   registerGatewayAccessMiddleware(app, {
     resolveAllowedOrigin: allowedOriginController.resolve,
     devAppAuthBypass: APP_AUTH_DEV_BYPASS,
@@ -1190,6 +1192,7 @@ export async function createGateway(config: GatewayConfig) {
     auth: {
       resolveMatrixMcpRunContext: matrixMcpCapabilities.resolveRunContext,
       localTerminalAgentToken: () => localTerminalAgentToken?.token,
+      readApiPublicKey: publicApiGate.apiPublicKey,
     },
   });
   notificationPresence.registerRoutes(app, upgradeWebSocket);
@@ -1301,8 +1304,8 @@ export async function createGateway(config: GatewayConfig) {
     app, homePath, dispatcher, logBestEffortFailure, logUnexpectedJsonParseFailure,
   });
 
-  const publicApi = registerPublicApi(app, { env: process.env, version: runningVersion, homePath, terminal: terminalWorkspaceRuntime, terminalOwnerIds: terminalRuntimeOwnerIds, ownerDb: () => ownerDatabaseServices?.kyselyInstance ?? null });
-  const appOs = registerAppOs(app, { homePath, grants: appGrants, terminal: terminalWorkspaceRuntime, terminalOwnerIds: terminalRuntimeOwnerIds, describeSystem: publicApi.describeSystem, operationHandler: publicApi.operationHandler });
+  const publicApi = registerPublicApi(app, { env: process.env, gate: publicApiGate, version: runningVersion, homePath, watcher, terminal: terminalWorkspaceRuntime, terminalOwnerIds: terminalRuntimeOwnerIds, terminalEvents: terminalAgents.events, ownerDb: () => ownerDatabaseServices?.kyselyInstance ?? null });
+  const appOs = registerAppOs(app, { homePath, grants: appGrants, terminal: terminalWorkspaceRuntime, terminalOwnerIds: terminalRuntimeOwnerIds, describeSystem: publicApi.describeSystem, operationHandler: publicApi.operationHandler, publicTerminal: publicApi.handle.publicTerminal });
   registerBridgeDataRoutes(app, {
     homePath, queryEngine, appRegistry, kvStore, ensureAppProvisioned,
     broadcast, queryBodyLimit: bridgeQueryBodyLimit, dataBodyLimit: bridgeDataBodyLimit,
@@ -1914,7 +1917,7 @@ export async function createGateway(config: GatewayConfig) {
       workspaceSessionRuntimeBridge.close();
       // Herdr viewers, terminal event subscribers and waiters, then herdr-core, before the runtime client goes.
       herdrViewers?.drain();
-      publicApi.close();
+      await publicApi.close();
       await appOs.close();
       await terminalAgentServices?.close();
       await herdrSessions?.close();

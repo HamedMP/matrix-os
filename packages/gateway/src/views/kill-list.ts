@@ -12,6 +12,8 @@ export interface ViewKillListClient {
   killed(): Promise<ReadonlyMap<string, KillReason>>;
   /** Resolves when the refresh in flight (if any) settles. */
   settled(): Promise<void>;
+  /** Follow changes to IDs and reasons, including entries removed at refresh. */
+  watch(onChanged: (views: readonly string[]) => void): () => void;
 }
 
 /**
@@ -35,6 +37,7 @@ export function createViewKillListClient(options: {
   let lastAttempt = Number.NEGATIVE_INFINITY;
   let lastOk = false;
   let inFlight: Promise<void> | null = null;
+  let listener: ((views: readonly string[]) => void) | null = null;
 
   async function refresh(): Promise<void> {
     lastAttempt = now();
@@ -50,8 +53,12 @@ export function createViewKillListClient(options: {
       if (text.length > MAX_KILL_LIST_BYTES) { console.warn("[views] kill list too large"); return; }
       const parsed = ViewKillListSchema.safeParse(JSON.parse(text));
       if (!parsed.success) { console.warn("[views] kill list malformed"); return; }
-      current = new Map(parsed.data.views.map((view) => [view.id, view.reason]));
+      const next = new Map(parsed.data.views.map((view) => [view.id, view.reason]));
+      const changed = [...current.keys()].filter((id) => current.get(id) !== next.get(id));
+      for (const id of next.keys()) if (!current.has(id)) changed.push(id);
+      current = next;
       lastOk = true;
+      if (changed.length) listener?.(changed);
     } catch (error: unknown) {
       console.warn("[views] kill list unavailable", error instanceof Error ? error.name : "UnknownError");
     }
@@ -71,6 +78,16 @@ export function createViewKillListClient(options: {
     },
     async settled() {
       await inFlight;
+    },
+    watch(onChanged) {
+      if (listener) throw new Error("View kill-list watcher already registered");
+      listener = onChanged;
+      const timer = url ? setInterval(refreshIfDue, KILL_LIST_RETRY_MS) : null;
+      timer?.unref();
+      return () => {
+        if (timer) clearInterval(timer);
+        if (listener === onChanged) listener = null;
+      };
     },
   };
 }

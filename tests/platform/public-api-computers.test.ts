@@ -1,8 +1,9 @@
+import { sql } from "kysely";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createClerkAuth } from "../../packages/platform/src/clerk-auth.js";
 import { insertUserMachine, type PlatformDB } from "../../packages/platform/src/db.js";
 import { createApp } from "../../packages/platform/src/main.js";
-import { buildPlatformVerificationToken } from "../../packages/platform/src/platform-token.js";
+import { buildOwnedMachineVerificationToken, buildPlatformVerificationToken } from "../../packages/platform/src/platform-token.js";
 import { createPlatformFeatureGate } from "../../packages/platform/src/public-api/feature-gate.js";
 import type { ServerFeatureFlags } from "../../packages/platform/src/feature-flags/server-flags.js";
 import { cleanupProxyRoutingTest, setupProxyRoutingTest, stubOrchestrator } from "./proxy-routing-test-utils.js";
@@ -93,7 +94,7 @@ describe("platform flag snapshot for computers", () => {
     expect((await target.request(url, { headers: { authorization: `Bearer ${buildPlatformVerificationToken("bob", SECRET)}` } })).status).toBe(401);
     const ok = await target.request(url, { headers: { authorization: `Bearer ${buildPlatformVerificationToken("alice", SECRET)}` } });
     expect(ok.status).toBe(200);
-    expect(await ok.json()).toEqual({ flags: { studio_v2: true, studio_v2_api: true } });
+    expect(await ok.json()).toEqual({ flags: { studio_v2: true, studio_v2_api: true }, MATRIX_API_PUBLIC_KEY: null });
   });
 
   it("evaluates the kebab-case PostHog key where one is set", async () => {
@@ -138,9 +139,71 @@ describe("tokens on platform operations", () => {
     await repo.revoke("user_alice", reader.id, "test");
     expect((await list(reader.jwt)).status).toBe(403);
   });
+
+  it("records platform successes, scoped denials and errors in the external action log", async () => {
+    const { issueApiAccessJwt } = await import("../../packages/platform/src/api-tokens/exchange.js");
+    const { createApiTokenRepository } = await import("../../packages/platform/src/api-tokens/repository.js");
+    process.env.PLATFORM_JWT_SECRET = "j".repeat(40);
+    await machine("primary");
+    const repo = createApiTokenRepository(db);
+    const reader = await repo.create("user_alice", { name: "agent", bundle: "read_only", computers: "all", expiresInDays: 30 }, "test");
+    const jwt = (await issueApiAccessJwt({ secret: "j".repeat(40), owner: "user_alice", token: reader.token }))!.accessToken;
+    const target = createApp({ db, orchestrator: stubOrchestrator(), platformSecret: SECRET, env: { ...process.env, MATRIX_FLAGS: "studio_v2,studio_v2_api" } });
+    const send = (op: string, body = "{}") => target.request(`/api/v1/${op}`, {
+      method: "POST", headers: { authorization: `Bearer ${jwt}`, "content-type": "application/json" }, body,
+    });
+    expect((await send("computers.get", '{"computer":"primary"}')).status).toBe(200);
+    expect((await send("tokens.list")).status).toBe(403);
+    expect((await send("computers.list", "{")).status).toBe(400);
+    expect((await call(app(), "computers.list")).status).toBe(200);
+
+    const rows = await sql`
+      SELECT owner_clerk_id, token_id, token_name, operation, target_summary, computer, result, error_code
+      FROM external_action_log ORDER BY id
+    `.execute(db.executor);
+    const base = { owner_clerk_id: "user_alice", token_id: reader.token.id, token_name: "agent", computer: "platform" };
+    expect(rows.rows).toEqual([
+      { ...base, operation: "computers.get", target_summary: "computer=primary", result: "ok", error_code: null },
+      { ...base, operation: "tokens.list", target_summary: "", result: "denied", error_code: "denied" },
+      { ...base, operation: "computers.list", target_summary: "", result: "error", error_code: "invalid_request" },
+    ]);
+  });
+
+  // Codex P1: a token limited to one computer could list and look up all of its owner's computers.
+  it("shows a computer-limited token only its own computers", async () => {
+    const { issueApiAccessJwt } = await import("../../packages/platform/src/api-tokens/exchange.js");
+    const { createApiTokenRepository } = await import("../../packages/platform/src/api-tokens/repository.js");
+    process.env.PLATFORM_JWT_SECRET = "j".repeat(40);
+    await machine("primary");
+    await machine("build");
+    const created = await createApiTokenRepository(db).create("user_alice", { name: "t", bundle: "read_only", computers: ["build"], expiresInDays: 30 }, "test");
+    const jwt = (await issueApiAccessJwt({ secret: "j".repeat(40), owner: "user_alice", token: created.token }))!.accessToken;
+    const target = createApp({ db, orchestrator: stubOrchestrator(), platformSecret: SECRET, platformJwtSecret: "j".repeat(40), env: { ...process.env, MATRIX_FLAGS: "studio_v2,studio_v2_api", PLATFORM_JWT_SECRET: "j".repeat(40) } } as never);
+    const callOp = (op: string, body: unknown) => target.request(`/api/v1/${op}`, { method: "POST", headers: { host: "app.matrix-os.com", authorization: `Bearer ${jwt}`, "content-type": "application/json" }, body: JSON.stringify(body) });
+    const listed = await (await callOp("computers.list", {})).json() as { result: { items: { runtimeSlot: string }[] } };
+    expect(listed.result.items.map((item) => item.runtimeSlot)).toEqual(["build"]);
+    expect((await callOp("computers.get", { computer: "primary" })).status).toBe(404);
+    expect((await callOp("computers.get", { computer: "build" })).status).toBe(200);
+  });
 });
 
 describe("platform view kill list (B6)", () => {
+  it("serves the kill list to the current owned-machine epoch", async () => {
+    const owned = { machineId: "alice-owned", handle: "alice", runtimeSlot: "owned-12345678" };
+    await insertUserMachine(db, {
+      ...owned, clerkUserId: "user_alice", status: "running", provisioningClass: "owned", substrate: "owned",
+      runtimeTokenEpoch: 3, provisionedAt: "2026-12-01T00:00:00Z",
+    });
+    const target = app();
+    const fetchList = (epoch: number) => target.request("/internal/containers/alice/view-kill-list", {
+      headers: { authorization: `Bearer ${buildOwnedMachineVerificationToken(owned, SECRET, epoch)}` },
+    });
+    expect((await fetchList(2)).status).toBe(401);
+    const current = await fetchList(3);
+    expect(current.status).toBe(200);
+    expect(await current.json()).toEqual({ version: 1, views: [] });
+  });
+
   // Fault: anyone can read or a computer can't read the kill list.
   it("serves the list only with the computer's machine proof", async () => {
     const target = app();
