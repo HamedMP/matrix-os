@@ -65,6 +65,7 @@ vi.mock("@/stores/terminal-settings", () => {
   };
 });
 import { TerminalApp } from "../../shell/src/components/terminal/TerminalApp.js";
+import { TERMINAL_ADDRESS_OPEN_EVENT } from "../../shell/src/components/terminal/terminal-address-links.js";
 import {
   doesCompactGitContextFit,
   ShellSessionGroup,
@@ -416,6 +417,41 @@ describe("TerminalApp workspace contract", () => {
     await settle();
     expect(screen.getByRole("heading", { level: 2, name: "agent-a" })).toBeTruthy();
     expect((paneGridSpy.mock.lastCall?.[0] as { paneTree: unknown }).paneTree).toBe(paneProps.paneTree);
+  });
+
+  // Fault detected (review of #4088): an address click selected the tab but
+  // kept focus on another split, and every mounted Terminal window handled it.
+  it("an address click focuses the split showing that terminal, only in the window that holds the link", async () => {
+    const fallback = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/terminal/workspaces")) return json({ workspaces: [workspace([
+        tab(TAB_ID, "agent-a"), tab(SECOND_TAB_ID, "agent-b"),
+      ])] });
+      if (url.endsWith("/api/terminal/layout") && !init?.method) return json({
+        activeTabId: "saved-tab", sidebarOpen: true,
+        tabs: [{ id: "saved-tab", label: "azure-drift", paneTree: {
+          type: "split", direction: "horizontal", ratio: 0.5, children: [
+            { type: "pane", id: "left-pane", cwd: "projects", sessionId: REF_KEY },
+            { type: "pane", id: "right-pane", cwd: "projects", sessionId: `${WORKSPACE_ID}:${SECOND_TAB_ID}` },
+          ],
+        } }],
+      });
+      return fallback(input, init);
+    });
+    render(<><TerminalApp desktopParity /><TerminalApp desktopParity /></>);
+    await settle();
+    const headings = () => screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent);
+    expect(headings()).toEqual(["agent-a", "agent-a"]);
+    const sessionId = `${WORKSPACE_ID}:${SECOND_TAB_ID}`;
+    const entry = { ref: { workspaceId: WORKSPACE_ID, tabId: SECOND_TAB_ID }, name: "agent-b", cwd: "projects" };
+    act(() => {
+      screen.getAllByTestId("terminal-pane-grid")[0]!.dispatchEvent(
+        new CustomEvent(TERMINAL_ADDRESS_OPEN_EVENT, { detail: { sessionId, entry }, bubbles: true }),
+      );
+    });
+    await settle();
+    expect(headings()).toEqual(["agent-b", "agent-a"]);
   });
 
   it("keeps the first created Desktop shell visible before inventory polling catches up", async () => {
