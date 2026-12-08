@@ -7,15 +7,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import { sql } from "kysely";
-import { createTestPlatformDb, destroyTestPlatformDb } from "./platform-db-test-helper.js";
+import { createCanonicalPlatformTestDb } from "./canonical-phase-postgres.js";
 import type { PlatformDB } from "../../packages/platform/src/db.js";
-import { migrateMessagingV2 } from "../../packages/platform/src/database/migrations/messaging-v2.js";
 import { readTelegramConfig } from "../../packages/platform/src/telegram/config.js";
 import { createTelegramRepository, TELEGRAM_PER_MINUTE } from "../../packages/platform/src/telegram/repository.js";
 import { createTelegramService, TELEGRAM_TEXT } from "../../packages/platform/src/telegram/service.js";
 import { createTelegramLinkRoutes } from "../../packages/platform/src/messaging-rabbit/telegram-link-routes.js";
 import { createMessagingFeatureGate } from "../../packages/platform/src/messaging-rabbit/feature-gate.js";
 import { eraseMessagingV2Owner } from "../../packages/platform/src/messaging-rabbit/account-deletion.js";
+import { messagingPayloadKeyId, resolveMessagingPayloadKeys } from "../../packages/platform/src/messaging-rabbit/payload-keys.js";
+import { encryptWhatsAppPayload } from "../../packages/platform/src/whatsapp/crypto.js";
 
 const owner = "user_owner";
 const secret = "s".repeat(40);
@@ -23,6 +24,7 @@ const path = "p".repeat(40);
 const config = readTelegramConfig({ TELEGRAM_BOT_TOKEN: `123456:${"A".repeat(35)}`, TELEGRAM_BOT_USERNAME: "matrix_os_bot",
   TELEGRAM_WEBHOOK_SECRET: secret, TELEGRAM_WEBHOOK_PATH_SECRET: path })!;
 let db: PlatformDB;
+let closeDb: (() => Promise<void>) | undefined;
 let now: number;
 let on: boolean;
 const api = { sendMessage: vi.fn() };
@@ -31,13 +33,12 @@ const agent = { start: vi.fn(), poll: vi.fn() };
 beforeEach(async () => {
   vi.resetAllMocks();
   now = Date.UTC(2026, 11, 8, 3); on = true;
-  ({ db } = await createTestPlatformDb());
-  await migrateMessagingV2(db.kysely as never);
+  ({ db, close: closeDb } = await createCanonicalPlatformTestDb());
   api.sendMessage.mockResolvedValue(undefined);
   agent.start.mockResolvedValue({ machineId: "machine_1", chatId: "chat_1", runId: "run_1" });
   agent.poll.mockResolvedValue({ state: "complete", text: "Booked for 7pm." });
 });
-afterEach(async () => { await destroyTestPlatformDb(db); });
+afterEach(async () => { await closeDb?.(); closeDb = undefined; });
 
 function runtime() {
   const repository = createTelegramRepository(db, Buffer.alloc(32, 9), () => now);
@@ -111,6 +112,55 @@ describe("Telegram review fixes", () => {
     for (let i = 0; i < 32; i++) await hook(routes, update(77, `m${i}`));
     for (let i = 0; i < 40; i++) await service.tick();
     expect(api.sendMessage.mock.calls.filter((call) => call[1] === TELEGRAM_TEXT.slowDown)).toHaveLength(1);
+  });
+});
+
+describe("Telegram payload key rotation", () => {
+  const previous = Buffer.alloc(32, 9);
+  const current = Buffer.alloc(32, 10);
+  const payload = { kind: "reply", text: "queued before rotation" };
+
+  it("leases Telegram jobs sealed with the previous key and reseals checkpoints with the current key", async () => {
+    const writer = createTelegramRepository(db, previous, () => now);
+    const expiresAt = now + 60_000;
+    await writer.enqueue({ id: "tg:rotated", sender: "42", payload, expiresAt });
+    await sql`INSERT INTO telegram_jobs (id, sender, payload, state, available_at, expires_at, created_at)
+      VALUES ('tg:legacy', '77', ${encryptWhatsAppPayload(payload, previous)}, 'ready', ${now}, ${expiresAt}, ${now})`.execute(db.kysely);
+
+    const keys = resolveMessagingPayloadKeys({
+      MESSAGING_PAYLOAD_KEY: current.toString("base64"),
+      MESSAGING_PAYLOAD_KEY_PREVIOUS: previous.toString("base64"),
+    }, "s".repeat(32), "matrix-telegram-payload-v1")!;
+    const reader = createTelegramRepository(db, keys, () => now);
+    const rotated = await reader.lease();
+    expect(rotated).toMatchObject({ id: "tg:rotated", payload });
+    const legacy = await reader.lease();
+    expect(legacy).toMatchObject({ id: "tg:legacy", payload });
+    const storedKey = async (id: string) => (await sql<{ key_id: string | null }>`
+      SELECT key_id FROM telegram_jobs WHERE id = ${id}`.execute(db.kysely)).rows[0]?.key_id;
+    expect(await storedKey("tg:rotated")).toBe(messagingPayloadKeyId(previous));
+    expect(await storedKey("tg:legacy")).toBeNull();
+    expect(await reader.checkpoint(rotated!.id, rotated!.fence, { ...payload, text: "updated after rotation" })).toBe(true);
+    expect(await storedKey("tg:rotated")).toBe(messagingPayloadKeyId(current));
+    await reader.retry(rotated!.id, rotated!.fence, 0);
+    const currentOnly = createTelegramRepository(db, current, () => now);
+    expect(await currentOnly.lease()).toMatchObject({ id: "tg:rotated", payload: { text: "updated after rotation" } });
+  });
+
+  it("quarantines unreadable Telegram jobs durably and continues leasing", async () => {
+    const { repository } = runtime();
+    const expiresAt = now + 60_000;
+    await repository.enqueue({ id: "tg:damaged", sender: "42", payload, expiresAt });
+    await sql`UPDATE telegram_jobs SET payload = 'bad ciphertext' WHERE id = 'tg:damaged'`.execute(db.kysely);
+    await createTelegramRepository(db, current, () => now).enqueue({ id: "tg:no-key", sender: "77", payload, expiresAt });
+    await repository.enqueue({ id: "tg:healthy", sender: "42", payload, expiresAt });
+
+    expect(await repository.lease()).toMatchObject({ id: "tg:healthy", payload });
+    const rows = await sql`SELECT id, state, payload, fence FROM telegram_jobs WHERE id IN ('tg:damaged', 'tg:no-key') ORDER BY id`.execute(db.kysely);
+    expect(rows.rows).toEqual([
+      { id: "tg:damaged", state: "failed", payload: null, fence: null },
+      { id: "tg:no-key", state: "failed", payload: null, fence: null },
+    ]);
   });
 });
 
