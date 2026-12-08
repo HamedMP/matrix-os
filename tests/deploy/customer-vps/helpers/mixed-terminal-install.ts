@@ -76,7 +76,7 @@ export async function prepareMixedWorkspace(home: string, store: TerminalWorkspa
     }
     if (core) expect(readers).toHaveLength(2);
     const pids = await Promise.all(readers.map((read) => read()));
-    return { workspaceId: workspace.id, close, herdr, zellij, async verifyProjected() {
+    return { workspaceId: workspace.id, close, herdr, zellij, coreSocket: core?.socketPath, async verifyProjected() {
       if (!core || !zellij) throw new Error("Missing real engines for rollback qualification");
       const state = await store.getRuntimeWorkspace(workspace.id);
       const tab = Object.values(state!.tabs).find((candidate) => candidate.name === "Herdr")!;

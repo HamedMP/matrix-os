@@ -7,7 +7,9 @@ import { promisify } from "node:util";
 import { expect, it, vi } from "vitest";
 import { TerminalEngineMigration } from "../../../packages/terminal-runtime/src/engine-migration.js";
 import { createEngineMigrationControl } from "../../../packages/terminal-runtime/src/engine-migration-service.js";
+import { createEngineStatusReporter } from "../../../packages/terminal-runtime/src/engine-status.js";
 import { HerdrCoreRuntimeAdapter } from "../../../packages/terminal-runtime/src/herdr-core-adapter.js";
+import { ensureHerdrCore } from "../../../packages/terminal-runtime/src/herdr-core-service.js";
 import { TerminalRuntime } from "../../../packages/terminal-runtime/src/runtime.js";
 import { TerminalRuntimeSocketServer } from "../../../packages/terminal-runtime/src/socket-server.js";
 import { TerminalWorkspaceStore } from "../../../packages/terminal-runtime/src/workspace-store.js";
@@ -81,8 +83,10 @@ it.for([
   ["explicit", "markerless"], ["recovery", "markerless"], ["health", "markerless"],
   ["explicit", "pre-generation"], ["recovery", "pre-generation"], ["explicit", "admitted"], ["recovery", "admitted"],
   ["recovery", "failed-startup"],
+  ["health", "verified"], ["health", "stale-holder"],
 ] as const)("preserves the mixed workspace during %s with a %s install", async ([entry, format], context) => {
-  context.skip(format === "admitted" && !process.env.MATRIX_TEST_ZELLIJ_BIN, "needs pinned Zellij and hc");
+  const reachable = format === "admitted" || format === "verified" || format === "stale-holder";
+  context.skip(reachable && !process.env.MATRIX_TEST_ZELLIJ_BIN, "needs pinned Zellij and hc");
   const root = await mkdtemp(join(tmpdir(), "mx-downgrade-"));
   context.onTestFinished(() => rm(root, { recursive: true, force: true }));
   const home = join(root, "home");
@@ -90,8 +94,9 @@ it.for([
   const store = new TerminalWorkspaceStore({ homePath: home });
   const mixed = await prepareMixedWorkspace(home, store);
   const zellij = mixed.zellij ?? new ZellijCliRuntimeAdapter({ homePath: home });
-  const herdr = format === "admitted" ? mixed.herdr! :
-    new HerdrCoreRuntimeAdapter({ homePath: home, socketPath: join(root, "unavailable.sock"), mode: { managed: false } });
+  const coreSocket = reachable ? mixed.coreSocket! : join(root, "unavailable.sock");
+  const herdr = reachable ? mixed.herdr! :
+    new HerdrCoreRuntimeAdapter({ homePath: home, socketPath: coreSocket, mode: { managed: false } });
   const runtime = new TerminalRuntime({ store, zellij });
   const migration = new TerminalEngineMigration({
     homePath: home, store, runtime, herdr, zellij, requestedEngine: "herdr",
@@ -100,10 +105,12 @@ it.for([
   });
   const control = createEngineMigrationControl(migration);
   const dispatch = vi.fn(control.dispatch);
-  const status = vi.fn(async () => ({
-    engine: "herdr", herdr: { ready: false, reason: "incompatible" }, observedAt: new Date().toISOString(),
-  }));
-  const server = new TerminalRuntimeSocketServer({ socketPath, runtime, engineMigration: dispatch, engineStatus: { status } });
+  const reporter = createEngineStatusReporter({
+    engine: "zellij", bindings: { store, herdr }, lostTerminals: () => runtime.lostTerminals(),
+    probe: () => ensureHerdrCore({ socketPath: coreSocket, mode: { managed: false } }),
+  });
+  const health = vi.spyOn(reporter, "health");
+  const server = new TerminalRuntimeSocketServer({ socketPath, runtime, engineMigration: dispatch, engineStatus: reporter });
   try {
     for (const dir of ["app", "app.rollback", "bin", "env", "staging", "archive/app", "app/packages/terminal-runtime/src"]) {
       await mkdir(join(root, dir), { recursive: true });
@@ -140,6 +147,13 @@ it.for([
       const source = await readFile(join(hostBin, name), "utf8");
       await writeFile(join(root, "bin", name), source.replaceAll("/opt/matrix", root), { mode: 0o755 });
     }
+    if (format === "stale-holder") {
+      const workspace = (await store.getRuntimeWorkspace(mixed.workspaceId))!;
+      const tab = Object.values(workspace.tabs).find((candidate) => candidate.engine === "herdr")!;
+      await store.activateTab({ workspaceId: workspace.id, tabId: tab.id }, {
+        tabId: tab.zellijTabId! + 1, paneId: tab.zellijPaneId!,
+      });
+    }
     const before = await store.getRuntimeWorkspace(mixed.workspaceId);
     if (format !== "failed-startup") await server.start();
     let invoke: string;
@@ -156,7 +170,7 @@ it.for([
       await writeFile(join(root, "staging/update-phase"), "health\n");
       invoke = "recover_interrupted_update || true";
     } else {
-      invoke = 'if terminal_runtime_is_healthy; then echo FALSE_HEALTH; fi';
+      invoke = 'if terminal_runtime_is_healthy; then echo HEALTH_PASSED; fi';
     }
     const script = join(root, "exercise.sh");
     await writeFile(script, syncAgentHarnessSource().replaceAll("/opt/matrix/bin/matrix-terminal-runtime", join(root, "bin/matrix-terminal-runtime")) + "\n" + host + "\n" + invoke);
@@ -175,8 +189,8 @@ it.for([
       return;
     }
     if (entry === "health") {
-      expect(status, stdout + stderr).toHaveBeenCalledOnce();
-      expect(stdout).not.toContain("FALSE_HEALTH");
+      expect(health, stdout + stderr).toHaveBeenCalledOnce();
+      expect(stdout.includes("HEALTH_PASSED"), stdout + stderr).toBe(format === "verified");
     } else if (format === "pre-generation") {
       expect(dispatch, "the older format cannot represent these live sessions").not.toHaveBeenCalled();
       expect(stdout + stderr).toMatch(/generation/i);
