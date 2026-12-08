@@ -24,6 +24,10 @@ export async function prepareMixedWorkspace(home: string, store: TerminalWorkspa
   let startedZellij = false;
   const close = async () => {
     try { if (startedZellij) await zellij!.deleteSession(session); }
+    catch (error) {
+      const stderr = (error as { stderr?: string }).stderr?.trim();
+      if (stderr !== `Session: "${session}" not found.`) throw error;
+    }
     finally { herdr?.close(); await core?.dispose(); }
   };
   const readers: Array<() => Promise<string>> = [];
@@ -72,12 +76,24 @@ export async function prepareMixedWorkspace(home: string, store: TerminalWorkspa
     }
     if (core) expect(readers).toHaveLength(2);
     const pids = await Promise.all(readers.map((read) => read()));
-    return { workspaceId: workspace.id, close, async verify() {
+    return { workspaceId: workspace.id, close, herdr, zellij, async verifyProjected() {
+      if (!core || !zellij) throw new Error("Missing real engines for rollback qualification");
+      const state = await store.getRuntimeWorkspace(workspace.id);
+      const tab = Object.values(state!.tabs).find((candidate) => candidate.name === "Herdr")!;
+      expect(tab.engine).toBeUndefined();
+      expect(await readers[0]!()).toBe(pids[0]);
+      await expect.poll(() => zellij.dumpPaneText(session, tab.zellijPaneId!, true, tab.zellijTabName), { timeout: 5_000 })
+        .toContain("Moved back to Zellij");
+    }, async verify() {
       if (!core) return;
-      expect(await Promise.all(readers.map((read) => read()))).toEqual(pids);
+      const current = await Promise.all(readers.map(async (read, index) => {
+        try { return await read(); }
+        catch (error) { throw new Error(`Could not read PID from fixture shell ${index}: ${(error as { stderr?: string }).stderr ?? ""}`, { cause: error }); }
+      }));
+      expect(current).toEqual(pids);
     } };
   } catch (error) {
     await close();
-    throw error;
+    throw new Error(`Could not prepare mixed engine fixture: ${(error as { stderr?: string }).stderr ?? ""}`, { cause: error });
   }
 }

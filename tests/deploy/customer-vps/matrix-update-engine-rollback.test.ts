@@ -19,6 +19,9 @@ const exec = promisify(execFile);
 const hostBin = resolve("distro/customer-vps/host-bin");
 const installed = "v2026.12.08-2";
 const older = "v2026.12.08-1";
+if (process.env.MATRIX_REQUIRE_REAL_HC === "1" && !process.env.MATRIX_TEST_ZELLIJ_BIN) {
+  throw new Error("Host downgrade qualification requires the pinned Zellij binary");
+}
 
 // Keep the updater, manifest marker, archive verification, rollback CLI and runtime
 // socket real. Replace platform downloads and privileged service control at the host boundary.
@@ -26,8 +29,15 @@ const host = `
 sudo() {
   if [ "$*" = "rm -f -- $UPDATE_TRIGGER" ]; then rm -f -- "$UPDATE_TRIGGER"; return; fi
   if [ "$*" = "rm -rf -- $UPDATE_TRANSACTION_DIR" ]; then rm -rf -- "$UPDATE_TRANSACTION_DIR"; return; fi
+  if [ "$*" = "rm -rf $APP_DIR.rollback" ]; then rm -rf -- "$APP_DIR.rollback"; return; fi
+  if [ "$*" = "tee $VERSION_FILE" ]; then tee "$VERSION_FILE"; return; fi
+  if [ "$1 $2" = "mv -Tf" ] && [[ "$3" = "$TEST_ROOT/"* && "$4" = "$TEST_ROOT/"* ]]; then mv -Tf "$3" "$4"; return; fi
+  if [ "$1 $2" = "rm -f" ] && [ "$3" = -- ] && [[ "$4" = "$TEST_ROOT/"* ]]; then rm -f -- "$4"; return; fi
+  if [ "$1" = install ] && [[ "$8" = "$TEST_ROOT/"* && "$9" = "$TEST_ROOT/"* ]]; then cp "$8" "$9"; return; fi
   if [ "$1" = "-u" ] && [ "$2" = "matrix" ]; then shift 2; "$@"; return; fi
   if [ "$*" = "systemctl is-active --quiet matrix-terminal-runtime.service" ]; then return 0; fi
+  if [ "$1" = mv ] && [[ "$2" = "$TEST_ROOT/"* && "$3" = "$TEST_ROOT/"* ]]; then shift; mv "$@"; return; fi
+  if [ "$1" = systemctl ] && [ "$2" = start ]; then return 0; fi
   case "$1" in
     /usr/bin/test) return 1 ;;
     mkdir) shift; mkdir "$@" ;;
@@ -35,13 +45,12 @@ sudo() {
     *) echo "Unexpected sudo: $*" >&2; return 1 ;;
   esac
 }
-stop_runtime_services() { echo SERVICE_STOP; return 1; }
+stop_runtime_services() { echo SERVICE_STOP; [ "$TEST_FORMAT" = admitted ]; }
 ensure_update_headroom() { :; }
 update_request_identity() { echo fixture; }
 load_trusted_apply_manifest() { cat "$UPDATE_MARKER"; }
 download_bundle() { cp "$TEST_ROOT/archive.tgz" "$5"; }
 prepare_legacy_r2_migration() { :; }
-stage_release_metadata() { :; }
 record_nginx_https_baseline() { :; }
 record_update_payload_directory() { :; }
 record_legacy_symphony_unit() { :; }
@@ -50,20 +59,39 @@ seal_update_transaction() { :; }
 finish_unmutated_update_transaction() { :; }
 resume_unmutated_update_transaction() { :; }
 cleanup_staged_update_artifacts() { :; }
-cleanup_staged_release_metadata() { :; }
+install_terminal_runtime_bootstrap_helpers() { :; }
+install_terminal_runtime_payload() { :; }
+running_gateway_version() { cat "$VERSION_FILE"; }
+retire_legacy_symphony() { :; }
+mark_hermes_reconciliation_pending() { :; }
+reconcile_hermes_release() { :; }
+remove_legacy_r2_credentials() { :; }
+retire_completed_same_version_repair() { :; }
+clean_staging() { :; }
+restart_sync_agent_after_update() { :; }
+restore_update_transaction() { :; }
+activate_terminal_runtime_generation() { :; }
+cleanup_terminal_runtime_generations() { :; }
+resume_symphony_after_update() { :; }
+curl() { return 0; } # local gateway probe
 `;
 
-it.each([
+it.for([
   ["explicit", "current"], ["recovery", "current"], ["health", "current"],
   ["explicit", "markerless"], ["recovery", "markerless"], ["health", "markerless"],
-  ["explicit", "pre-generation"], ["recovery", "pre-generation"],
-] as const)("preserves the mixed workspace during %s with a %s install", async (entry, format) => {
+  ["explicit", "pre-generation"], ["recovery", "pre-generation"], ["explicit", "admitted"], ["recovery", "admitted"],
+  ["recovery", "failed-startup"],
+] as const)("preserves the mixed workspace during %s with a %s install", async ([entry, format], context) => {
+  context.skip(format === "admitted" && !process.env.MATRIX_TEST_ZELLIJ_BIN, "needs pinned Zellij and hc");
   const root = await mkdtemp(join(tmpdir(), "mx-downgrade-"));
+  context.onTestFinished(() => rm(root, { recursive: true, force: true }));
   const home = join(root, "home");
   const socketPath = join(root, "runtime.sock");
   const store = new TerminalWorkspaceStore({ homePath: home });
-  const zellij = new ZellijCliRuntimeAdapter({ homePath: home });
-  const herdr = new HerdrCoreRuntimeAdapter({ homePath: home, socketPath: join(root, "unavailable.sock"), mode: { managed: false } });
+  const mixed = await prepareMixedWorkspace(home, store);
+  const zellij = mixed.zellij ?? new ZellijCliRuntimeAdapter({ homePath: home });
+  const herdr = format === "admitted" ? mixed.herdr! :
+    new HerdrCoreRuntimeAdapter({ homePath: home, socketPath: join(root, "unavailable.sock"), mode: { managed: false } });
   const runtime = new TerminalRuntime({ store, zellij });
   const migration = new TerminalEngineMigration({
     homePath: home, store, runtime, herdr, zellij, requestedEngine: "herdr",
@@ -76,7 +104,6 @@ it.each([
     engine: "herdr", herdr: { ready: false, reason: "incompatible" }, observedAt: new Date().toISOString(),
   }));
   const server = new TerminalRuntimeSocketServer({ socketPath, runtime, engineMigration: dispatch, engineStatus: { status } });
-  let mixed: Awaited<ReturnType<typeof prepareMixedWorkspace>> | undefined;
   try {
     for (const dir of ["app", "app.rollback", "bin", "env", "staging", "archive/app", "app/packages/terminal-runtime/src"]) {
       await mkdir(join(root, dir), { recursive: true });
@@ -97,28 +124,34 @@ it.each([
     await writeFile(snapshot, "previous release launcher\n");
     const metadata = JSON.stringify({ version: entry === "recovery" ? older : installed });
     await writeFile(join(root, "release.json"), metadata);
+    await writeFile(join(root, "archive/release.json"), JSON.stringify({ version: older }));
     await symlink(resolve("packages/terminal-runtime/src/service.ts"), join(root, "app/packages/terminal-runtime/src/service.ts"));
     await symlink(resolve("node_modules"), join(root, "app/node_modules"));
-    const env = { ...process.env, TEST_ROOT: root, MATRIX_HOME: home, MATRIX_TERMINAL_RUNTIME_SOCKET: socketPath,
+    if (format === "admitted") {
+      const target = join(root, entry === "explicit" ? "archive/app" : "app.rollback");
+      await mkdir(join(target, "packages/terminal-runtime/src"), { recursive: true });
+      await symlink(resolve("packages/terminal-runtime/src/service.ts"), join(target, "packages/terminal-runtime/src/service.ts"));
+      await symlink(resolve("node_modules"), join(target, "node_modules"));
+    }
+    const env = { ...process.env, TEST_ROOT: root, TEST_FORMAT: format, MATRIX_HOME: home, MATRIX_TERMINAL_RUNTIME_SOCKET: socketPath,
       MATRIX_APP_DIR: join(root, "app"), MATRIX_NODE_BIN: process.execPath, NODE_OPTIONS: "--conditions=development" };
     await writeFile(join(root, "env/host.env"), "");
     for (const name of ["matrix-update", "matrix-terminal-runtime"]) {
       const source = await readFile(join(hostBin, name), "utf8");
       await writeFile(join(root, "bin", name), source.replaceAll("/opt/matrix", root), { mode: 0o755 });
     }
-    mixed = await prepareMixedWorkspace(home, store);
     const before = await store.getRuntimeWorkspace(mixed.workspaceId);
-    await server.start();
+    if (format !== "failed-startup") await server.start();
     let invoke: string;
     if (entry === "explicit") {
       await exec(join(root, "bin/matrix-update"), ["--no-tail", older], { env });
       expect(await readFile(join(root, "app/.update-version"), "utf8")).toBe(older);
-      await exec("tar", ["-czf", join(root, "archive.tgz"), "-C", join(root, "archive"), "app"]);
+      await exec("tar", ["-czf", join(root, "archive.tgz"), "-C", join(root, "archive"), "app", "release.json"]);
       const archive = await readFile(join(root, "archive.tgz"));
       await writeFile(join(root, "app/.update-available.json"), JSON.stringify({
         version: older, sha256: createHash("sha256").update(archive).digest("hex"), size: archive.length, url: "fixture",
       }));
-      invoke = 'if apply_update explicit; then exit 91; fi';
+      invoke = format === "admitted" ? "apply_update explicit" : 'if apply_update explicit; then exit 91; fi';
     } else if (entry === "recovery") {
       await writeFile(join(root, "staging/update-phase"), "health\n");
       invoke = "recover_interrupted_update || true";
@@ -128,12 +161,28 @@ it.each([
     const script = join(root, "exercise.sh");
     await writeFile(script, syncAgentHarnessSource().replaceAll("/opt/matrix/bin/matrix-terminal-runtime", join(root, "bin/matrix-terminal-runtime")) + "\n" + host + "\n" + invoke);
     const { stdout, stderr } = await exec("bash", [script], { env, timeout: 15_000 });
+    if (format === "admitted") {
+      expect(dispatch, stdout + stderr).toHaveBeenCalledWith("rollback");
+      expect(stdout, stderr).toContain("SERVICE_STOP");
+      expect(await readFile(join(root, "app/BUNDLE_VERSION"), "utf8")).toBe(older + "\n");
+      expect(JSON.parse(await readFile(join(root, "release.json"), "utf8")).version).toBe(older);
+      if (entry === "recovery") {
+        expect(JSON.parse(await readFile(join(root, "app/.update-error.json"), "utf8")).code).toBe("apply_interrupted");
+      } else {
+        expect(JSON.parse(await readFile(join(root, "release.json.rollback"), "utf8")).version).toBe(installed);
+      }
+      await mixed.verifyProjected();
+      return;
+    }
     if (entry === "health") {
       expect(status, stdout + stderr).toHaveBeenCalledOnce();
       expect(stdout).not.toContain("FALSE_HEALTH");
     } else if (format === "pre-generation") {
       expect(dispatch, "the older format cannot represent these live sessions").not.toHaveBeenCalled();
       expect(stdout + stderr).toMatch(/generation/i);
+    } else if (format === "failed-startup") {
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(JSON.parse(await readFile(join(root, "app/.update-error.json"), "utf8")).code).toBe("post_install_rollback_failed");
     } else {
       expect(dispatch, stdout + stderr).toHaveBeenCalledWith("rollback");
     }
@@ -148,7 +197,6 @@ it.each([
     await control.close();
     await runtime.shutdown();
     herdr.close();
-    await mixed?.close();
-    await rm(root, { recursive: true, force: true });
+    await mixed.close();
   }
 }, 25_000);
