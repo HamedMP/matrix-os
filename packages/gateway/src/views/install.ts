@@ -15,7 +15,8 @@ import { readBoundedJsonFileWithIdentity } from "../bounded-json-file.js";
 import { resolveWithinHome } from "../path-security.js";
 import { fetchGitViewSource, GitFetchError, type GitFetchResult } from "./git-fetch.js";
 import {
-  createKeyedLock, hashInstalledFiles, hasLocalChanges, listUndo, MAX_PREBUILT_FILES, readUndoRecord, recoverAppsDir, removeUndo, sweepStaging, writeInstalledRecord, writeUndoRecord,
+  createKeyedLock, hashInstalledFiles, hasLocalChanges, listUndo, MAX_PREBUILT_FILES, readInstalledRecord,
+  readUndoRecord, recoverAppsDir, recoverInterruptedUpdates, removeUndo, sweepStaging, writeInstalledRecord, writeUndoRecord,
   type UndoRecord,
 } from "./install-store.js";
 
@@ -193,6 +194,17 @@ export function createViewInstaller(options: {
     if (preview) await release(preview.reservation, preview.fetched);
   };
   const undoRoot = resolveWithinHome(options.homePath, UNDO_DIR);
+  const withUndoLock = createKeyedLock(1);
+  async function reserveUndo(root: string, app: string, stagingId?: string): Promise<UndoRecord> {
+    return withUndoLock(root, async () => {
+      if ((await listUndo(root)).records.length >= MAX_UNDO) throw new ViewInstallError("busy");
+      await mkdir(root, { recursive: true });
+      const token = `vun_${randomBytes(12).toString("hex")}`;
+      const record = { token, app, path: join(root, `${token}-${app}`), expiresAt: now() + VIEW_UNDO_TTL_MS, stagingId };
+      await writeUndoRecord(root, record);
+      return record;
+    });
+  }
   /**
    * Expired uninstalls, by their persisted record (Codex P1: a restart lost the
    * in-memory token, and the moved folder's old mtime made it look expired at
@@ -214,6 +226,7 @@ export function createViewInstaller(options: {
   };
   /** Startup: finish or undo a swap a crash interrupted, remove leftover clones and expired uninstalls. */
   const ready = (async () => {
+    if (appsDir && undoRoot) await recoverInterruptedUpdates(appsDir, undoRoot);
     if (appsDir) await recoverAppsDir(appsDir);
     await mkdir(stagingRoot, { recursive: true, mode: 0o700 });
     await sweepStaging(stagingRoot, now(), STAGING_MAX_AGE_MS, inUse);
@@ -321,7 +334,8 @@ export function createViewInstaller(options: {
     if (exists !== Boolean(preview.public.update)) throw new ViewInstallError("conflict");
     const current = exists ? await readInstalled(preview.public.app) : null;
     if (exists && (!current || current.commit !== preview.public.update!.fromCommit)) throw new ViewInstallError("conflict");
-    const staging = join(appsDir, `.${preview.public.app}.installing-${randomUUID()}`);
+    const stagingId = randomUUID();
+    const staging = join(appsDir, `.${preview.public.app}.installing-${stagingId}`);
     await mkdir(appsDir, { recursive: true });
     try {
       await mkdir(staging);
@@ -343,17 +357,7 @@ export function createViewInstaller(options: {
       if (!hashes) throw new ViewInstallError("too_large");
       await writeInstalledRecord(staging, hashes, preview.public.digest);
       if (exists) {
-        if (await hasLocalChanges(target)) throw new ViewInstallError("conflict");
-        // Swap in the new version; on any failure the old one goes back. A crash between the
-        // renames is finished at the next start (recoverAppsDir puts `.previous-*` back).
-        const previous = join(appsDir, `.${preview.public.app}.previous-${randomUUID()}`);
-        await rename(target, previous);
-        try { await rename(staging, target); }
-        catch (error: unknown) {
-          await rename(previous, target);
-          throw error;
-        }
-        await rm(previous, { recursive: true, force: true });
+        await replaceInstalled(preview.public.app, target, staging, stagingId);
       } else {
         await rename(staging, target);
       }
@@ -368,18 +372,36 @@ export function createViewInstaller(options: {
     return { app: preview.public.app, views, sha: preview.public.sha, scopes: [...scopes] };
   }
 
+  async function replaceInstalled(app: string, target: string, staging: string, stagingId: string): Promise<void> {
+    if (!undoRoot) throw new ViewInstallError("unavailable");
+    const expected = await readInstalledRecord(target);
+    if (!expected || await hasLocalChanges(target, expected)) throw new ViewInstallError("conflict");
+    const backup = await reserveUndo(undoRoot, app, stagingId);
+    let moved = false;
+    try {
+      await rename(target, backup.path);
+      moved = true;
+      // Check the actual directory displaced by the swap. Keep it through the
+      // Undo window because a writer may still have an open descriptor to it.
+      if (await hasLocalChanges(backup.path, expected)) throw new ViewInstallError("conflict");
+      await rename(staging, target);
+    } catch (error: unknown) {
+      if (moved) await rename(backup.path, target);
+      await rm(join(undoRoot, `${backup.token}.json`), { force: true });
+      throw error;
+    }
+  }
+
   /** Moves a view's app (one this installer put there) aside for 10 minutes. */
   async function uninstall(viewId: string, changed?: ViewListChanged): Promise<ViewUninstallResult> {
     if (!appsDir || !undoRoot) throw new ViewInstallError("unavailable");
     await ready;
     await sweepUndo();
-    if ((await listUndo(undoRoot)).records.length >= MAX_UNDO) throw new ViewInstallError("busy");
     const match = INSTALLED_VIEW_ID_PATTERN.exec(viewId);
     if (!match) throw new ViewInstallError("invalid");
     const apps = await listUniqueAppManifests(appsDir);
     const app = apps.find((entry) => entry.slug === match[1] && declaresView(entry.manifest, match[2]!));
     if (!app) throw new ViewInstallError("expired");
-    const token = `vun_${randomBytes(18).toString("base64url").toLowerCase().replace(/[^a-z0-9]/g, "").padEnd(24, "0").slice(0, 24)}`;
     const root = undoRoot;
     return withAppLock(app.slug, async () => {
       // Only remove an app put there by this installer, using the manifest
@@ -389,14 +411,12 @@ export function createViewInstaller(options: {
         throw error;
       });
       if (!current?.views.includes(viewId)) throw new ViewInstallError("expired");
-      await mkdir(root, { recursive: true });
-      const record: UndoRecord = { token, app: app.slug, path: join(root, `${token}-${app.slug}`), expiresAt: now() + VIEW_UNDO_TTL_MS };
       // The record first: a crash after it but before the move leaves a record the sweep removes, never a lost view.
-      await writeUndoRecord(root, record);
+      const record = await reserveUndo(root, app.slug);
       await rename(join(appsDir, app.slug), record.path);
       invalidateAppIndexCache();
       changed?.(current.views);
-      return { view: viewId, app: app.slug, undo: { token, expiresAt: new Date(record.expiresAt).toISOString() } };
+      return { view: viewId, app: app.slug, undo: { token: record.token, expiresAt: new Date(record.expiresAt).toISOString() } };
     });
   }
 
