@@ -61,6 +61,116 @@ export async function migrateGrowth(db: PlatformMigrationExecutor): Promise<void
     CREATE INDEX IF NOT EXISTS growth_waitlist_entries_owner
     ON growth_waitlist_entries (clerk_user_id)
   `.execute(db);
+
+  // A2: 48 h holds. A hold counts against its region's cap until it is
+  // claimed (and the owner is admitted) or released. Only the sha256 of the
+  // claim token is stored; it is rotated each time an invite email is sent.
+  await sql`
+    CREATE TABLE IF NOT EXISTS growth_waitlist_holds (
+      id UUID PRIMARY KEY,
+      entry_id UUID NOT NULL REFERENCES growth_waitlist_entries(id) ON DELETE CASCADE,
+      region_id TEXT NOT NULL REFERENCES growth_free_regions(region_id),
+      clerk_user_id TEXT NOT NULL CHECK (clerk_user_id ~ '^user_[A-Za-z0-9_-]{1,150}$'),
+      token_hash TEXT UNIQUE CHECK (token_hash ~ '^[a-f0-9]{64}$'),
+      expires_at TIMESTAMPTZ NOT NULL,
+      claimed_at TIMESTAMPTZ,
+      released_at TIMESTAMPTZ,
+      revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `.execute(db);
+  await sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS growth_waitlist_holds_open_entry
+    ON growth_waitlist_holds (entry_id) WHERE released_at IS NULL
+  `.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS growth_waitlist_holds_active
+    ON growth_waitlist_holds (region_id, expires_at) WHERE released_at IS NULL
+  `.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS growth_waitlist_holds_owner ON growth_waitlist_holds (clerk_user_id)
+  `.execute(db);
+
+  // Durable outbox for invite emails: at most 5 attempts; delivered rows are
+  // deleted after 30 days. No address is stored; the sender reads it from
+  // Clerk at send time.
+  await sql`
+    CREATE TABLE IF NOT EXISTS growth_outbox (
+      id UUID PRIMARY KEY,
+      kind TEXT NOT NULL CHECK (kind IN ('waitlist_invite', 'hold_expiring')),
+      hold_id UUID NOT NULL REFERENCES growth_waitlist_holds(id) ON DELETE CASCADE,
+      clerk_user_id TEXT NOT NULL CHECK (clerk_user_id ~ '^user_[A-Za-z0-9_-]{1,150}$'),
+      generation INTEGER NOT NULL DEFAULT 1 CHECK (generation >= 1),
+      attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0 AND attempts <= 5),
+      next_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      sent_at TIMESTAMPTZ,
+      failed_at TIMESTAMPTZ,
+      last_error_code TEXT CHECK (last_error_code ~ '^[a-z_]{1,64}$'),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      UNIQUE (hold_id, kind)
+    )
+  `.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS growth_outbox_due
+    ON growth_outbox (next_at) WHERE sent_at IS NULL AND failed_at IS NULL
+  `.execute(db);
+  await migrateGrowthCampaigns(db);
+}
+
+/**
+ * A3 (ENG-275, R-CR-1..4): Postgres owns promotion campaigns. A claim row, the
+ * guarded counter update and the ledger grant commit in one transaction, and
+ * the CHECKs make over-granting impossible even for a buggy caller.
+ */
+async function migrateGrowthCampaigns(db: PlatformMigrationExecutor): Promise<void> {
+  await sql`
+    CREATE TABLE IF NOT EXISTS ai_funded_promotion_campaigns (
+      campaign_id TEXT PRIMARY KEY CHECK (campaign_id ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
+      audience TEXT NOT NULL CHECK (audience IN ('free', 'paid', 'referral')),
+      amount_microusd BIGINT NOT NULL CHECK (amount_microusd > 0 AND amount_microusd <= 1000000000),
+      budget_microusd BIGINT NOT NULL CHECK (budget_microusd >= 0),
+      max_claims INTEGER NOT NULL CHECK (max_claims >= 0),
+      claimed_count INTEGER NOT NULL DEFAULT 0 CHECK (claimed_count >= 0),
+      claimed_microusd BIGINT NOT NULL DEFAULT 0 CHECK (claimed_microusd >= 0),
+      state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'paused', 'ended')),
+      valid_from TIMESTAMPTZ NOT NULL DEFAULT now(),
+      valid_until TIMESTAMPTZ,
+      credit_ttl_days INTEGER CHECK (credit_ttl_days IS NULL OR (credit_ttl_days >= 1 AND credit_ttl_days <= 3650)),
+      revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+      updated_by TEXT NOT NULL DEFAULT 'system' CHECK (updated_by ~ '^[A-Za-z0-9._@:-]{1,128}$'),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      CONSTRAINT ai_funded_promotion_campaigns_budget CHECK (claimed_microusd <= budget_microusd),
+      CONSTRAINT ai_funded_promotion_campaigns_claims CHECK (claimed_count <= max_claims)
+    )
+  `.execute(db);
+  await sql`
+    CREATE TABLE IF NOT EXISTS ai_funded_promotion_claims (
+      campaign_id TEXT NOT NULL REFERENCES ai_funded_promotion_campaigns(campaign_id),
+      clerk_user_id TEXT NOT NULL CHECK (clerk_user_id ~ '^user_[A-Za-z0-9_-]{1,150}$'),
+      reason_key TEXT NOT NULL DEFAULT '' CHECK (reason_key ~ '^[A-Za-z0-9_-]{0,160}$'),
+      ledger_entry_id TEXT NOT NULL UNIQUE,
+      amount_microusd BIGINT NOT NULL CHECK (amount_microusd > 0),
+      claimed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (campaign_id, clerk_user_id, reason_key)
+    )
+  `.execute(db);
+  await sql`
+    CREATE INDEX IF NOT EXISTS ai_funded_promotion_claims_owner ON ai_funded_promotion_claims (clerk_user_id, claimed_at)
+  `.execute(db);
+  // Singleton free AI policy. A null cap keeps today's behaviour (Q1): no
+  // per-owner daily cap and the daily allowance unchanged.
+  await sql`
+    CREATE TABLE IF NOT EXISTS growth_free_ai_policy (
+      policy_id TEXT PRIMARY KEY CHECK (policy_id = 'default'),
+      daily_owner_cap_microusd BIGINT CHECK (daily_owner_cap_microusd IS NULL OR daily_owner_cap_microusd >= 0),
+      starter_campaign_id TEXT REFERENCES ai_funded_promotion_campaigns(campaign_id),
+      revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+      updated_by TEXT NOT NULL DEFAULT 'system' CHECK (updated_by ~ '^[A-Za-z0-9._@:-]{1,128}$'),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `.execute(db);
+  await sql`INSERT INTO growth_free_ai_policy (policy_id) VALUES ('default') ON CONFLICT (policy_id) DO NOTHING`.execute(db);
 }
 
 export interface GrowthFreeRegionsTable {
@@ -86,5 +196,68 @@ export interface GrowthWaitlistEntriesTable {
   created_at: ColumnType<string, string | undefined, never>;
   invited_at: ColumnType<string | null, string | null | undefined, string | null>;
   claimed_at: ColumnType<string | null, string | null | undefined, string | null>;
+  updated_at: ColumnType<string, string | undefined, string>;
+}
+
+export interface GrowthWaitlistHoldsTable {
+  id: string;
+  entry_id: string;
+  region_id: string;
+  clerk_user_id: string;
+  token_hash: string | null;
+  expires_at: string;
+  claimed_at: string | null;
+  released_at: string | null;
+  revision: ColumnType<number, number | undefined, number>;
+  created_at: ColumnType<string, string | undefined, never>;
+}
+
+export interface GrowthOutboxTable {
+  id: string;
+  kind: 'waitlist_invite' | 'hold_expiring';
+  hold_id: string;
+  clerk_user_id: string;
+  generation: ColumnType<number, number | undefined, number>;
+  attempts: ColumnType<number, number | undefined, number>;
+  next_at: ColumnType<string, string | undefined, string>;
+  sent_at: string | null;
+  failed_at: string | null;
+  last_error_code: string | null;
+  created_at: ColumnType<string, string | undefined, never>;
+}
+
+export interface AiFundedPromotionCampaignsTable {
+  campaign_id: string;
+  audience: 'free' | 'paid' | 'referral';
+  amount_microusd: ColumnType<string, number, number>;
+  budget_microusd: ColumnType<string, number, number>;
+  max_claims: number;
+  claimed_count: ColumnType<number, number | undefined, number>;
+  claimed_microusd: ColumnType<string, number | undefined, number>;
+  state: ColumnType<'active' | 'paused' | 'ended', 'active' | 'paused' | 'ended' | undefined, 'active' | 'paused' | 'ended'>;
+  valid_from: ColumnType<string, string | undefined, string>;
+  valid_until: string | null;
+  credit_ttl_days: number | null;
+  revision: ColumnType<number, number | undefined, number>;
+  updated_by: ColumnType<string, string | undefined, string>;
+  created_at: ColumnType<string, string | undefined, never>;
+  updated_at: ColumnType<string, string | undefined, string>;
+}
+
+export interface AiFundedPromotionClaimsTable {
+  campaign_id: string;
+  clerk_user_id: string;
+  reason_key: ColumnType<string, string | undefined, never>;
+  ledger_entry_id: string;
+  amount_microusd: ColumnType<string, number, never>;
+  claimed_at: ColumnType<string, string | undefined, never>;
+}
+
+export interface GrowthFreeAiPolicyTable {
+  policy_id: string;
+  daily_owner_cap_microusd: ColumnType<string | null, number | null | undefined, number | null>;
+  starter_campaign_id: string | null;
+  revision: ColumnType<number, number | undefined, number>;
+  updated_by: ColumnType<string, string | undefined, string>;
   updated_at: ColumnType<string, string | undefined, string>;
 }

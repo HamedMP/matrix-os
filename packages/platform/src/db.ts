@@ -951,6 +951,11 @@ export interface PlatformDatabase extends StoreTables {
   onboarding_guardian_messages: import('./database/migrations/onboarding-guardian.js').OnboardingGuardianMessagesTable;
   growth_free_regions: import('./database/migrations/growth.js').GrowthFreeRegionsTable;
   growth_waitlist_entries: import('./database/migrations/growth.js').GrowthWaitlistEntriesTable;
+  growth_waitlist_holds: import('./database/migrations/growth.js').GrowthWaitlistHoldsTable;
+  growth_outbox: import('./database/migrations/growth.js').GrowthOutboxTable;
+  ai_funded_promotion_campaigns: import('./database/migrations/growth.js').AiFundedPromotionCampaignsTable;
+  ai_funded_promotion_claims: import('./database/migrations/growth.js').AiFundedPromotionClaimsTable;
+  growth_free_ai_policy: import('./database/migrations/growth.js').GrowthFreeAiPolicyTable;
   host_bundle_releases: HostBundleReleasesTable;
   host_bundle_channels: HostBundleChannelsTable;
   host_bundle_release_channels: HostBundleReleaseChannelsTable;
