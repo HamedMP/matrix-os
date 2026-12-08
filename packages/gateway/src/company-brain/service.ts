@@ -234,9 +234,16 @@ export class CompanyBrainService {
    * thread Matrix has replied in) or Matrix's own reply (spec 2785 C-10, 2026-12-07 Slack decision).
    * The schema is strict: anything carrying channel or thread context is rejected, never stored.
    * Provenance stays `slack_thread` until the contract phase (7E-L2) so older bundles keep booting.
+   *
+   * Audience (C-11): a stored row is readable by everyone with read authority on the Project scope;
+   * it carries no sender or participant list. So until a verified Slack audience is persisted and
+   * applied on every read, a DM to Matrix and anything in a direct or group conversation (`D…`/`G…`
+   * channel ids) is refused here and never stored. Only messages from a channel the owner bound to
+   * the Project (the signed approval) are accepted: for those the Project audience is the rule.
    */
   async captureMatrixMessage(sourceScopeId: string, runScopeId: string, actorId: string, raw: unknown) {
     const input = CaptureMatrixMessageSchema.parse(raw);
+    if (input.kind === "dm" || !input.channelId.startsWith("C")) throw new CompanyBrainError("forbidden");
     const owner=await this.authorize(sourceScopeId,this.options.ownerId,"publish_snapshot",true);
     const run=await this.authorize(runScopeId,actorId,"request_ai");
     if (input.approval.ownerId !== owner.ownerId || input.approval.organizationId !== owner.organizationId || input.approval.scopeId !== owner.scopeId
@@ -245,7 +252,7 @@ export class CompanyBrainService {
       || run.authorityRuntimeId !== owner.authorityRuntimeId || run.authorityGeneration !== owner.authorityGeneration) throw new CompanyBrainError("forbidden");
     const sourceId=createHash("sha256").update(JSON.stringify([input.appId,input.teamId,input.channelId,input.eventId,input.kind])).digest("hex");
     const permalink=`https://app.slack.com/client/${input.teamId}/${input.channelId}/thread/${input.channelId}-${input.threadTs ?? input.ts}`;
-    const title = input.kind === "matrix_reply" ? "Matrix reply in Slack" : input.kind === "dm" ? "Slack DM to Matrix" : "Slack message to Matrix";
+    const title = input.kind === "matrix_reply" ? "Matrix reply in Slack" : "Slack message to Matrix";
     const source=PublishBrainSourceSchema.parse({sourceId,audienceScopeId:sourceScopeId,title,text:input.text,permalink,
       sourceUpdatedAt:new Date(Number(input.ts)*1000).toISOString(),expectedRevision:0});
     return this.writeSource(owner,source,"slack_thread",run);
