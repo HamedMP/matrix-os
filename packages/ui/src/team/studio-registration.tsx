@@ -10,6 +10,7 @@
 import type { ComponentType } from "react";
 import { STUDIO_LOCAL_COMPUTER_ID } from "@matrix-os/contracts/studio";
 import { Link2, Server, UserPlus, Users } from "lucide-react";
+import { Button } from "../Button.js";
 import { FleetProvisionSurface, FleetViewSurface, PayerSettingsSurface } from "../fleet/FleetProvisionSurface.js";
 import { registerShareLinkSource } from "../share/share-link-sources.js";
 import { createInviteLinkShareSource } from "./invite-link-source.js";
@@ -105,8 +106,9 @@ export function registerTeamStudioWith(host: StudioHost, environment: TeamStudio
     const active = environment.useActiveOrganization();
     const linksEnabled = environment.useInviteLinksEnabled();
     const organizationId = readOrganizationId(tabRef) ?? active?.organizationId ?? null;
-    if (!organizationId) return <EmptyState icon={Users} title="Choose or join an organization"
-      description="Switch to an organization to see its people and invites. If you have an invitation, open its link to join." />;
+    if (!organizationId) return <EmptyState icon={Users} title="No organization"
+      description="Open an invite link to join."
+      actions={<Button tone="studio" size="sm" onClick={() => host.openSettings("organization")}>Choose organization</Button>} />;
     return (
       <TeamSettingsPanel
         client={environment.client}
