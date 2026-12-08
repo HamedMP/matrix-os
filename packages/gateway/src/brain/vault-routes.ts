@@ -15,6 +15,7 @@ import type { BrainFeatureGate } from "./flags.js";
 import { BrainNoteConflict, type VaultService } from "./vault-service.js";
 import { createBrainIndexRoutes, type BrainIndexRuntime } from "./search/routes.js";
 import { createBrainCaptureRoutes, type BrainCaptureRuntime } from "./capture-routes.js";
+import { createBrainAskRoutes } from "./ask/routes.js";
 
 /** The started Brain services. Null when startup failed: every route then answers 503 `unavailable`. */
 export interface BrainRuntime {
@@ -124,6 +125,11 @@ export function createBrainRoutes(options: BrainRouteOptions): Hono {
   }));
 
   app.route("/", createBrainCaptureRoutes(() => runtime().capture, owner));
+  app.route("/", createBrainAskRoutes(() => {
+    const index = runtime().index;
+    if (!index) throw new BrainError("unavailable");
+    return index.ask;
+  }, owner));
 
   app.get("/index", (c) => {
     const index = runtime().index;

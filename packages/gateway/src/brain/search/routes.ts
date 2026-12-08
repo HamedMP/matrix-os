@@ -6,10 +6,12 @@ import {
 import { brainErrorResponse } from "../errors.js";
 import type { BrainLinksService } from "../links-service.js";
 import type { BrainSearchService } from "./service.js";
+import type { BrainAskService } from "../ask/service.js";
 
 export interface BrainIndexRuntime {
   search: BrainSearchService;
   links: BrainLinksService;
+  ask: BrainAskService;
 }
 
 const SMALL_LIMIT = 16 * 1024;
