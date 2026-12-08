@@ -87,7 +87,8 @@ export function InterviewWizard({ client, programmeId, teams, initial, onSaved, 
         </div>
       ) : null}
       {error ? <p className="mdisc-error" role="alert">{error}</p> : null}
-      <div className="mdisc-wizard-grid">
+      {/* Fields lock while publishing, so nothing typed during the request is lost when the wizard closes. */}
+      <fieldset className="mdisc-wizard-grid mdisc-fieldset" disabled={busy === "publish"}>
         <div className="mdisc-wizard-main">
           <BasicsCard draft={draft} update={update} />
           <GoalsCard goals={draft.goals} update={update} />
@@ -98,7 +99,7 @@ export function InterviewWizard({ client, programmeId, teams, initial, onSaved, 
           <InterviewerCard interviewer={draft.interviewer} personas={personas} update={update} />
           <PrivacyCard keepAudioOnHost={draft.privacy.keepAudioOnHost} update={update} />
         </div>
-      </div>
+      </fieldset>
     </div>
   );
 }
