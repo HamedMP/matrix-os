@@ -1,7 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Kysely } from "kysely";
 import { runDiscoveryMigrations } from "../../../packages/gateway/src/discovery/database.js";
-import { appendDiscoveryEvent, listDiscoveryEvents } from "../../../packages/gateway/src/discovery/events.js";
+import { appendDiscoveryEvent, listDiscoveryEvents, pruneDiscoveryEvents } from "../../../packages/gateway/src/discovery/events.js";
 import { ProgrammeService } from "../../../packages/gateway/src/discovery/programme-service.js";
 import { SessionService } from "../../../packages/gateway/src/discovery/session-service.js";
 import { createPostgresSchema, POSTGRES_URL, sql } from "./postgres-helpers.js";
@@ -65,7 +65,92 @@ describe.skipIf(!POSTGRES_URL)("Discover on real PostgreSQL: concurrency", () =>
     expect(early.cursor).toBe(0);
     releaseFirst();
     await first;
-    expect((await listDiscoveryEvents(db, pid, early.cursor)).items.map((e) => e.payload.n)).toEqual([1, 2]);
+    expect((await delivered(db, pid, early.cursor, 2)).items.map((e) => e.payload.n)).toEqual([1, 2]);
+  });
+
+  /**
+   * Reads until `count` events are delivered. Delivery waits for every older transaction on the
+   * database server to end, including ones from other suites sharing the test server, so a
+   * single read can be early; it can never be out of order.
+   */
+  const delivered = (db: Kysely<any>, pid: string, after: number, count: number) =>
+    vi.waitFor(async () => {
+      const page = await listDiscoveryEvents(db, pid, after);
+      expect(page.items).toHaveLength(count);
+      return page;
+    }, { timeout: 20_000, interval: 50 });
+
+  const seedProgramme = async (db: Kysely<any>) => {
+    const now = new Date();
+    const pid = "dpg_aaaaaaaaaaaaaaaaaaaaaaaaaa";
+    await db.insertInto("discovery_programmes").values({ id: pid, owner_id: "o", title: "P", purpose: "", teams: JSON.stringify(["Ops"]), weeks: 4, status: "active", host_kind: "org_computer", host_label: "x", created_by: "o", started_at: now, created_at: now, updated_at: now } as never).execute();
+    return pid;
+  };
+
+  it("delivers every event when an older transaction inserts after a younger one and commits first", async () => {
+    const db = connect();
+    await runDiscoveryMigrations(db);
+    const pid = await seedProgramme(db);
+    const gate = () => { let open!: () => void; const wait = new Promise<void>((r) => { open = r; }); return { open, wait }; };
+    const [olderHasXid, youngerInserted, olderMayInsert, youngerMayCommit] = [gate(), gate(), gate(), gate()];
+    // The older transaction takes its id first but inserts second.
+    const older = db.transaction().execute(async (trx) => {
+      await sql`SELECT pg_current_xact_id()`.execute(trx);
+      olderHasXid.open();
+      await olderMayInsert.wait;
+      await appendDiscoveryEvent(trx, pid, "programme.updated", { n: 1 }, new Date());
+    });
+    await olderHasXid.wait;
+    const younger = db.transaction().execute(async (trx) => {
+      await appendDiscoveryEvent(trx, pid, "programme.updated", { n: 2 }, new Date());
+      youngerInserted.open();
+      await youngerMayCommit.wait;
+    });
+    await youngerInserted.wait;
+    olderMayInsert.open();
+    await older;
+    // The older transaction is committed; the younger one, holding the lower insert position, is still open.
+    let early: Awaited<ReturnType<typeof listDiscoveryEvents>>;
+    try {
+      early = await delivered(db, pid, 0, 1);
+      expect(early.items.map((e) => e.payload.n)).toEqual([1]);
+    } finally {
+      youngerMayCommit.open();
+      await younger;
+    }
+    const late = await delivered(db, pid, early.cursor, 1);
+    expect(late.items.map((e) => e.payload.n)).toEqual([2]);
+    expect(late.items[0]!.seq).toBeGreaterThan(early.cursor);
+    expect(late.gap).toBe(false);
+    // A reader starting over sees one gapless, ordered numbering.
+    expect((await delivered(db, pid, 0, 2)).items.map((e) => e.seq)).toEqual([1, 2]);
+  });
+
+  it("numbers events once when readers race, and reports a gap after pruning", async () => {
+    const db = connect();
+    await runDiscoveryMigrations(db);
+    const pid = await seedProgramme(db);
+    const old = new Date(Date.now() - 40 * 24 * 60 * 60 * 1000);
+    for (const n of [1, 2, 3]) await db.transaction().execute(async (trx) => appendDiscoveryEvent(trx, pid, "programme.updated", { n }, old));
+    for (const n of [4, 5]) await db.transaction().execute(async (trx) => appendDiscoveryEvent(trx, pid, "programme.updated", { n }, new Date()));
+    // Six readers race to number the events; they must all see the same, single numbering.
+    await vi.waitFor(async () => {
+      const pages = await Promise.all([0, 1, 2, 3, 4, 5].map(() => listDiscoveryEvents(db, pid, 0)));
+      for (const page of pages) expect(page.items.map((e) => [e.seq, e.payload.n])).toEqual([[1, 1], [2, 2], [3, 3], [4, 4], [5, 5]]);
+    }, { timeout: 20_000, interval: 50 });
+    expect(await pruneDiscoveryEvents(db, new Date())).toBe(3);
+    expect((await listDiscoveryEvents(db, pid, 1)).gap).toBe(true);
+    const rest = await listDiscoveryEvents(db, pid, 3);
+    expect(rest.gap).toBe(false);
+    expect(rest.items.map((e) => e.seq)).toEqual([4, 5]);
+    // Events nobody read are still numbered and pruned, and numbering never restarts.
+    await db.transaction().execute(async (trx) => appendDiscoveryEvent(trx, pid, "programme.updated", { n: 6 }, old));
+    let pruned = 0;
+    await vi.waitFor(async () => { pruned += await pruneDiscoveryEvents(db, new Date()); expect(pruned).toBe(1); }, { timeout: 20_000, interval: 50 });
+    await db.transaction().execute(async (trx) => appendDiscoveryEvent(trx, pid, "programme.updated", { n: 7 }, new Date()));
+    const after = await delivered(db, pid, 5, 1);
+    expect(after.items.map((e) => e.seq)).toEqual([7]);
+    expect(after.gap).toBe(true);
   });
 });
 
