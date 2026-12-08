@@ -1,3 +1,4 @@
+import { runInNewContext } from "node:vm";
 import { describe, it, expect, vi } from "vitest";
 import {
   decodeBridgeStoredValue,
@@ -246,6 +247,22 @@ describe("OS Bridge", () => {
   });
 
   describe("buildBridgeScript", () => {
+    it("runs the trusted document bootstrap before the bridge and keeps its feature snapshot", () => {
+      const frame = { addEventListener: vi.fn() };
+      const bootstrap = vi.fn(() => expect(frame.addEventListener).not.toHaveBeenCalled());
+      const script = buildBridgeScript("my-app", undefined, undefined, null, { studio_v2: true },
+        "bootstrap(window.MatrixOS);");
+
+      runInNewContext(script, {
+        window: frame,
+        document: { documentElement: { dataset: {} }, createElement: () => ({}), head: { appendChild: vi.fn() } },
+        bootstrap,
+      });
+
+      expect(bootstrap).toHaveBeenCalledExactlyOnceWith(undefined);
+      expect(frame).toMatchObject({ MatrixOS: { app: { name: "my-app" }, features: { studio_v2: true } } });
+    });
+
     it("returns a string containing MatrixOS assignment", () => {
       const script = buildBridgeScript("my-app");
       expect(script).toContain("window.MatrixOS");

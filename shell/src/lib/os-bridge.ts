@@ -262,6 +262,8 @@ export function buildBridgeScript(
   design?: string,
   participant?: CollaborationParticipant | null,
   features: unknown = readBridgeFeatures(),
+  // Shell-authored JavaScript for this document. Never pass app-provided content.
+  trustedBootstrap?: string,
 ): string {
   const featuresJson = JSON.stringify(sanitizeBridgeFeatures(features));
   const inventoryIdentity = appName.replace(/^apps\//, "");
@@ -275,9 +277,11 @@ export function buildBridgeScript(
   const initialCss = themeVars
     ? buildThemeStyleBlock({ ...themeVars, "--matrix-design": designId })
     : "";
+  const bootstrap = trustedBootstrap ? `(function() {\n${trustedBootstrap}\n})();` : "";
 
   return `
 (function() {
+  ${bootstrap}
   var app = ${JSON.stringify(appName)};
   var currentTheme = ${themeJson};
   var currentDesign = ${JSON.stringify(designId)};
