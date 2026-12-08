@@ -49,54 +49,56 @@ export function QuestionnaireForm({ questionnaire, answers, preview, desktopCapa
 }
 
 function QuestionInput({ question, answer, desktopCapable, onAnswer }: { question: Question; answer: AnswerValue | undefined; desktopCapable: boolean; onAnswer: (answer: AnswerValue | null) => void }) {
-  const text = answer?.kind === "text" ? answer.text : "";
-  const setText = (value: string) => onAnswer(value.trim() ? { kind: "text", text: value.slice(0, QUESTIONNAIRE_LIMITS.answerTextMax) } : null);
   switch (question.type) {
-    case "short":
-      return <input aria-label={question.prompt} value={text} maxLength={500} placeholder={question.placeholder} onChange={(e) => setText(e.target.value)} />;
-    case "long":
-      return <textarea aria-label={question.prompt} rows={4} value={text} maxLength={QUESTIONNAIRE_LIMITS.answerTextMax} placeholder={question.placeholder} onChange={(e) => setText(e.target.value)} />;
-    case "voice":
-    case "screen_recording":
-    case "process_entry":
-    case "tool_usage":
-      return (
-        <>
-          {!desktopCapable ? <p className="mdisc-muted">On Matrix Desktop you can answer this by recording. Here, type your answer.</p> : null}
-          <textarea aria-label={question.prompt} rows={4} value={text} maxLength={QUESTIONNAIRE_LIMITS.answerTextMax} onChange={(e) => setText(e.target.value)} />
-        </>
-      );
     case "single":
     case "multi":
       return <ChoiceInput question={question} answer={answer} onAnswer={onAnswer} />;
-    case "scale": {
-      const value = answer?.kind === "scale" ? answer.value : null;
-      return (
-        <div className="mdisc-scale" role="radiogroup" aria-label={question.prompt}>
-          {question.minLabel ? <span className="mdisc-muted">{question.minLabel}</span> : null}
-          {[1, 2, 3, 4, 5].map((n) => <button key={n} type="button" role="radio" aria-checked={value === n} className="mdisc-chip-toggle" onClick={() => onAnswer(value === n ? null : { kind: "scale", value: n })}>{n}</button>)}
-          {question.maxLabel ? <span className="mdisc-muted">{question.maxLabel}</span> : null}
-        </div>
-      );
-    }
-    case "number": {
-      const value = answer?.kind === "number" ? String(answer.value) : "";
-      return (
-        <span className="mdisc-inline-add">
-          <input type="number" inputMode="decimal" aria-label={question.prompt} value={value} onChange={(e) => onAnswer(e.target.value === "" || !Number.isFinite(Number(e.target.value)) ? null : { kind: "number", value: Number(e.target.value) })} />
-          {question.unit ? <span className="mdisc-muted">{question.unit}</span> : null}
-        </span>
-      );
-    }
-    default: {
-      const exhaustive: never = question;
-      return exhaustive;
-    }
+    case "scale":
+      return <ScaleInput question={question} answer={answer} onAnswer={onAnswer} />;
+    case "number":
+      return <NumberInput question={question} answer={answer} onAnswer={onAnswer} />;
+    default:
+      return <TextAnswer question={question} answer={answer} desktopCapable={desktopCapable} onAnswer={onAnswer} />;
   }
+}
+
+function TextAnswer({ question, answer, desktopCapable, onAnswer }: { question: Question; answer: AnswerValue | undefined; desktopCapable: boolean; onAnswer: (answer: AnswerValue | null) => void }) {
+  const text = answer?.kind === "text" ? answer.text : "";
+  const setText = (value: string) => onAnswer(value.trim() ? { kind: "text", text: value.slice(0, QUESTIONNAIRE_LIMITS.answerTextMax) } : null);
+  if (question.type === "short") return <input aria-label={question.prompt} value={text} maxLength={500} placeholder={question.placeholder} onChange={(e) => setText(e.target.value)} />;
+  const placeholder = question.type === "long" ? question.placeholder : undefined;
+  return (
+    <>
+      {isDesktopOnly(question.type) && !desktopCapable ? <p className="mdisc-muted">On Matrix Desktop you can answer this by recording. Here, type your answer.</p> : null}
+      <textarea aria-label={question.prompt} rows={4} value={text} maxLength={QUESTIONNAIRE_LIMITS.answerTextMax} placeholder={placeholder} onChange={(e) => setText(e.target.value)} />
+    </>
+  );
+}
+
+function ScaleInput({ question, answer, onAnswer }: { question: Extract<Question, { type: "scale" }>; answer: AnswerValue | undefined; onAnswer: (answer: AnswerValue | null) => void }) {
+  const value = answer?.kind === "scale" ? answer.value : null;
+  return (
+    <div className="mdisc-scale" role="radiogroup" aria-label={question.prompt}>
+      {question.minLabel ? <span className="mdisc-muted">{question.minLabel}</span> : null}
+      {[1, 2, 3, 4, 5].map((n) => <button key={n} type="button" role="radio" aria-checked={value === n} className="mdisc-chip-toggle" onClick={() => onAnswer(value === n ? null : { kind: "scale", value: n })}>{n}</button>)}
+      {question.maxLabel ? <span className="mdisc-muted">{question.maxLabel}</span> : null}
+    </div>
+  );
+}
+
+function NumberInput({ question, answer, onAnswer }: { question: Extract<Question, { type: "number" }>; answer: AnswerValue | undefined; onAnswer: (answer: AnswerValue | null) => void }) {
+  const value = answer?.kind === "number" ? String(answer.value) : "";
+  return (
+    <span className="mdisc-inline-add">
+      <input type="number" inputMode="decimal" aria-label={question.prompt} value={value} onChange={(e) => onAnswer(e.target.value === "" || !Number.isFinite(Number(e.target.value)) ? null : { kind: "number", value: Number(e.target.value) })} />
+      {question.unit ? <span className="mdisc-muted">{question.unit}</span> : null}
+    </span>
+  );
 }
 
 function ChoiceInput({ question, answer, onAnswer }: { question: Extract<Question, { type: "single" | "multi" }>; answer: AnswerValue | undefined; onAnswer: (answer: AnswerValue | null) => void }) {
   const selected = answer?.kind === "choice" ? answer.selected : [];
+  const chosen = new Set(selected);
   const other = answer?.kind === "choice" ? answer.other ?? "" : "";
   const single = question.type === "single";
   const emit = (nextSelected: string[], nextOther: string) => {
@@ -106,7 +108,7 @@ function ChoiceInput({ question, answer, onAnswer }: { question: Extract<Questio
   return (
     <div className="mdisc-choices">
       {question.options.map((option) => {
-        const on = selected.includes(option);
+        const on = chosen.has(option);
         return (
           <label key={option} className="mdisc-choice">
             <input type={single ? "radio" : "checkbox"} name={question.id} checked={on} onChange={() => emit(single ? (on ? [] : [option]) : on ? selected.filter((s) => s !== option) : [...selected, option], single ? "" : other)} />

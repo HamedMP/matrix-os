@@ -12,9 +12,9 @@ export function PublicInterview({ slug, baseUrl = "", now = Date.now }: { slug: 
   const transport = useMemo(() => publicLinkTransport({ baseUrl, slug }), [baseUrl, slug]);
   const root = `${baseUrl.replace(/\/$/, "")}/api/discovery/public/${encodeURIComponent(slug)}`;
 
+  // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- one bounded probe of the link state when the page opens; this public page has no data-fetching layer
   useEffect(() => {
     const controller = new AbortController();
-    // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- one bounded probe of the link state when the page opens; this public page has no data-fetching layer
     fetch(root, { credentials: "include", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]) })
       .then(async (response): Promise<LinkState> => {
         if (response.status === 404) return { state: "expired", verified: false };
