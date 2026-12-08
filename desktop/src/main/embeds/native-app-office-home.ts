@@ -4,13 +4,13 @@ import {
   OFFICE_HOME_BRIDGE_PATH,
   OFFICE_HOME_REPLY_MAX_BYTES,
   OFFICE_HOME_TIMEOUT_MS,
-  OfficeAppSchema,
-  OfficeBridgeInputSchema,
+  OfficeBridgeAnyInputSchema,
+  OfficeBridgeRequestSchema,
   OfficeHomeErrorBodySchema,
   officeBridgeRequestBytes,
   officeHomeErrorBody,
   officeHomeErrorCodeForStatus,
-  type OfficeBridgeInput,
+  type OfficeBridgeAnyInput,
 } from "@matrix-os/contracts/office-home";
 import type { IpcMain, IpcMainInvokeEvent } from "electron";
 import { readBoundedResponse, type CapabilitySender, type NativeAppRequesterOptions } from "./native-app-capabilities";
@@ -21,7 +21,7 @@ const MAX_PENDING_OFFICE_HOME_REQUESTS = 4;
 
 export interface NativeAppOfficeHomeRequester {
   /** Resolves with the reply body or an `officeHomeErrorBody`; never rejects. */
-  officeHome(app: string, input: OfficeBridgeInput, signal?: AbortSignal): Promise<unknown>;
+  officeHome(app: string, input: OfficeBridgeAnyInput, signal?: AbortSignal): Promise<unknown>;
 }
 
 function errorName(error: unknown): string {
@@ -36,12 +36,13 @@ function errorName(error: unknown): string {
 export function createNativeAppOfficeHomeRequester(options: NativeAppRequesterOptions): NativeAppOfficeHomeRequester {
   return {
     async officeHome(app, rawInput, senderSignal) {
-      const officeApp = OfficeAppSchema.safeParse(app);
-      if (!officeApp.success) return officeHomeErrorBody("forbidden");
-      const input = OfficeBridgeInputSchema.safeParse(rawInput);
+      if (!["docs", "sheets", "calendar", "mail"].includes(app)) return officeHomeErrorBody("forbidden");
+      const input = OfficeBridgeAnyInputSchema.safeParse(rawInput);
       if (!input.success) return officeHomeErrorBody("invalid_request");
+      const request = OfficeBridgeRequestSchema.safeParse({ app, input: input.data });
+      if (!request.success) return officeHomeErrorBody("forbidden");
       const { kind } = input.data;
-      const body = JSON.stringify({ app: officeApp.data, input: input.data });
+      const body = JSON.stringify(request.data);
       if (Buffer.byteLength(body) > officeBridgeRequestBytes(kind)) return officeHomeErrorBody("too_large");
       try {
         return await withDeadline(OFFICE_HOME_TIMEOUT_MS, senderSignal, async (signal) => {
@@ -86,7 +87,7 @@ export function registerNativeAppOfficeHomeIpc(
       console.warn("[native-app-office-home] request refused", errorName(error));
       return officeHomeErrorBody("forbidden");
     }
-    const input = OfficeBridgeInputSchema.safeParse(rawInput);
+    const input = OfficeBridgeAnyInputSchema.safeParse(rawInput);
     if (!input.success) return officeHomeErrorBody("invalid_request");
     if (pending >= MAX_PENDING_OFFICE_HOME_REQUESTS) return officeHomeErrorBody("unavailable");
     pending++;

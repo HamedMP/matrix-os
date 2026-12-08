@@ -21,8 +21,8 @@ export interface OfficeHomeBridge extends FeatureSnapshotBridge {
 export type OfficeHomeFlag = boolean | null;
 
 function readFlag(bridge: OfficeHomeBridge | undefined): OfficeHomeFlag | "probe" {
+  if (bridge?.features && "office_v2" in bridge.features) return bridge.features.office_v2 ?? null;
   if (!bridge?.officeHome) return false;
-  if (bridge.features && "office_v2" in bridge.features) return bridge.features.office_v2 ?? null;
   // swarm-stub: MatrixOS.features from WS-2. Until the host provides the
   // snapshot, the gateway's own gate decides: the home is on only when the
   // office home routes answer.
@@ -50,7 +50,7 @@ export function useOfficeHomeFlag(bridge: OfficeHomeBridge | undefined): OfficeH
   useEffect(() => {
     if (read !== "probe" || !bridge?.officeHome) return undefined;
     let live = true;
-    bridge.officeHome.list({ view: "recent", limit: 1 }).then(
+    bridge.officeHome.enabled().then(
       () => { if (live) setProbed(true); },
       (error: unknown) => {
         if (!isUnavailable(error)) console.warn("[office-home] probe failed", error instanceof Error ? error.name : "UnknownError");

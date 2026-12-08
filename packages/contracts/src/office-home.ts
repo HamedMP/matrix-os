@@ -225,10 +225,29 @@ export const OfficeBridgeInputSchema = z.discriminatedUnion("kind", [
 export type OfficeBridgeInput = z.infer<typeof OfficeBridgeInputSchema>;
 export type OfficeBridgeKind = OfficeBridgeInput["kind"];
 
-export const OfficeBridgeRequestSchema = z.strictObject({ app: OfficeAppSchema, input: OfficeBridgeInputSchema });
+/** The office apps that may ask whether the office home is on (Calendar and Mail have no files to list). */
+export const OfficeSuiteAppSchema = z.enum(["docs", "sheets", "calendar", "mail"]);
+export type OfficeSuiteApp = z.infer<typeof OfficeSuiteAppSchema>;
+
+/**
+ * Whether `studio_v2_office` is on for this host. A 503 `unavailable` means
+ * off. swarm-stub: MatrixOS.features from WS-2; apps prefer the snapshot when
+ * the host provides it, and this kind retires with it.
+ */
+export const OfficeHomeEnabledInputSchema = z.strictObject({ kind: z.literal("home.enabled") });
+export const OfficeHomeEnabledReplySchema = z.strictObject({ enabled: z.literal(true) });
+
+export const OfficeBridgeRequestSchema = z.union([
+  z.strictObject({ app: OfficeAppSchema, input: z.union([OfficeBridgeInputSchema, OfficeHomeEnabledInputSchema]) }),
+  z.strictObject({ app: z.enum(["calendar", "mail"]), input: OfficeHomeEnabledInputSchema }),
+]);
 export type OfficeBridgeRequest = z.infer<typeof OfficeBridgeRequestSchema>;
+/** Every input an office app may send, including `home.enabled`. */
+export const OfficeBridgeAnyInputSchema = z.union([OfficeBridgeInputSchema, OfficeHomeEnabledInputSchema]);
+export type OfficeBridgeAnyInput = z.infer<typeof OfficeBridgeAnyInputSchema>;
 
 export const OFFICE_BRIDGE_REPLY_SCHEMAS = {
+  "home.enabled": OfficeHomeEnabledReplySchema,
   "home.list": OfficeHomeListResponseSchema,
   "home.touch": OfficeHomeItemReplySchema,
   "home.pin": OfficeHomeItemReplySchema,
@@ -236,9 +255,10 @@ export const OFFICE_BRIDGE_REPLY_SCHEMAS = {
   "home.restore": OfficeHomeItemReplySchema,
   "home.import": OfficeHomeImportReplySchema,
   thumbnail: OfficeThumbnailReplySchema,
-} as const satisfies Record<OfficeBridgeKind, z.ZodType>;
+} as const satisfies Record<OfficeBridgeAnyKind, z.ZodType>;
+export type OfficeBridgeAnyKind = OfficeBridgeAnyInput["kind"];
 
-export function officeBridgeRequestBytes(kind: OfficeBridgeKind): number {
+export function officeBridgeRequestBytes(kind: OfficeBridgeAnyKind): number {
   return kind === "home.import" ? OFFICE_HOME_IMPORT_MAX_BYTES : OFFICE_HOME_REQUEST_MAX_BYTES;
 }
 
@@ -260,9 +280,9 @@ export function isOfficeHomeBridgeError(error: unknown): error is OfficeHomeBrid
  * error body; replies are validated here, so a malformed reply never reaches
  * the app as data.
  */
-export function createOfficeHomeClient(invoke: (input: OfficeBridgeInput) => Promise<unknown>) {
-  async function call<K extends OfficeBridgeKind>(input: Extract<OfficeBridgeInput, { kind: K }>): Promise<z.infer<(typeof OFFICE_BRIDGE_REPLY_SCHEMAS)[K]>> {
-    const parsed = OfficeBridgeInputSchema.safeParse(input);
+export function createOfficeHomeClient(invoke: (input: OfficeBridgeAnyInput) => Promise<unknown>) {
+  async function call<K extends OfficeBridgeAnyKind>(input: Extract<OfficeBridgeAnyInput, { kind: K }>): Promise<z.infer<(typeof OFFICE_BRIDGE_REPLY_SCHEMAS)[K]>> {
+    const parsed = OfficeBridgeAnyInputSchema.safeParse(input);
     if (!parsed.success) throw new OfficeHomeBridgeError("invalid_request");
     let reply: unknown;
     try { reply = await invoke(parsed.data); }
@@ -278,6 +298,7 @@ export function createOfficeHomeClient(invoke: (input: OfficeBridgeInput) => Pro
     return ok.data as z.infer<(typeof OFFICE_BRIDGE_REPLY_SCHEMAS)[K]>;
   }
   return Object.freeze({
+    enabled: () => call<"home.enabled">({ kind: "home.enabled" }),
     list: (request: { view: OfficeHomeView; source?: OfficeSource; cursor?: string; limit?: number }) =>
       call<"home.list">({ kind: "home.list", ...request }),
     touch: (request: { path: string; source?: OfficeSource; anchor?: OfficeAnchor; edited: boolean }) =>

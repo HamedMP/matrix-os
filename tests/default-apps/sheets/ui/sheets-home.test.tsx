@@ -33,6 +33,7 @@ function withOfficeHome(bridge: FakeBridge, flag: boolean | null, rows: OfficeHo
   Object.assign(bridge, {
     features: { office_v2: flag },
     officeHome: {
+      enabled: async () => ({ enabled: true }),
       list: async () => ({ items: rows, nextCursor: null, counts: { pinned: 0, shared: null, org: null, trash: null }, asOf: new Date().toISOString() }),
       touch: async ({ path }: { path: string }) => { calls.touches.push(path); return { item: row(path) }; },
       pin: async () => { throw new Error("not used"); },

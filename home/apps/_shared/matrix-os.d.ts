@@ -172,6 +172,8 @@ export type OfficeHomeThumbnail =
   | { kind: "sheet"; cols: number; rows: number; filled: string; headerRow: boolean };
 /** Rejections carry `name: "OfficeHomeBridgeError"` and a `code` (`conflict`, `not_found`, `unavailable`, ...). */
 export interface MatrixOSOfficeHome {
+  /** Resolves when the office home is on for this host; rejects (`unavailable`) when it is off. Docs, Sheets, Calendar and Mail. */
+  enabled(): Promise<{ enabled: true }>;
   list(options: { view: OfficeHomeView; source?: OfficeHomeSource; cursor?: string; limit?: number }): Promise<OfficeHomeListReply>;
   touch(options: { path: string; source?: OfficeHomeSource; anchor?: OfficeHomeAnchor; edited: boolean }): Promise<{ item: OfficeHomeItem }>;
   pin(options: { id: string; pinned: boolean; baseRevision: number }): Promise<{ item: OfficeHomeItem }>;
@@ -333,7 +335,7 @@ export interface MatrixOSBridge {
 
   db: MatrixOSDb;
   files: MatrixOSFiles;
-  /** Docs and Sheets only (WS-10 office homes). */
+  /** Office apps only (WS-10 office homes): Docs and Sheets get every method, Calendar and Mail only `enabled`. */
   officeHome?: MatrixOSOfficeHome;
   ai: MatrixOSAi;
   collaboration: MatrixOSCollaboration;

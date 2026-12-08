@@ -146,6 +146,16 @@ describe("/api/bridge/office", () => {
     expect((await bridge({ app: "docs", input: { kind: "home.list", view: "recent" } })).status).toBe(403);
   });
 
+  // Fault: Calendar cannot learn the flag, or uses the flag kind to reach home rows.
+  it("answers home.enabled to Calendar and Mail, and nothing else to them", async () => {
+    allowed = new Set();
+    expect(await (await bridge({ app: "calendar", input: { kind: "home.enabled" } })).json()).toEqual({ enabled: true });
+    expect((await bridge({ app: "mail", input: { kind: "home.enabled" } })).status).toBe(200);
+    expect((await bridge({ app: "calendar", input: { kind: "home.list", view: "recent" } })).status).toBe(403);
+    enabled = false;
+    expect((await bridge({ app: "calendar", input: { kind: "home.enabled" } })).status).toBe(503);
+  });
+
   // Fault: an app names another app inside its input.
   it("refuses an input that names an app", async () => {
     expect((await bridge({ app: "docs", input: { kind: "home.list", view: "recent", app: "sheets" } })).status).toBe(400);

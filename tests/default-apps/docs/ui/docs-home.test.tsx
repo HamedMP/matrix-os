@@ -47,6 +47,7 @@ function installOfficeHome(flag: boolean | null | "absent", fake: Partial<FakeOf
   const features: { office_v2?: boolean | null } = {};
   if (flag !== "absent") features.office_v2 = flag;
   const officeHome = {
+    async enabled() { return { enabled: true }; },
     async list({ view }: { view: string }) {
       const items = view === "pinned" ? state.rows.filter((r) => r.pinnedAt) : state.rows;
       const pinned = state.rows.filter((r) => r.pinnedAt).length;
