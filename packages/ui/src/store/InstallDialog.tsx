@@ -206,6 +206,15 @@ function InstallBody({ client, planError, plan, step, steps, job, stalled, inven
     );
   }
   if (!plan || !step) return <p className="mxst-muted" aria-busy="true">Preparing the install…</p>;
+  if (plan.orgPolicy === "unavailable") {
+    // Not "no org": whether this app needs approval is unknown, so there is no Install to press.
+    return (
+      <div className="mxst-error" role="alert">
+        <p>Couldn't check whether this app needs approval. Nothing was installed.</p>
+        <Button variant="secondary" size="sm" onClick={onRetryPlan}>Check again</Button>
+      </div>
+    );
+  }
   if (plan.org?.decision === "approval_required") return <OrgApprovalRequest client={client} plan={{ ...plan, org: plan.org }} />;
   if (plan.incompatible) {
     return <div className="mxst-banner" role="alert">Needs Matrix {plan.incompatible.minVersion} or newer · {plan.computer.name} runs {plan.incompatible.currentVersion}. Update {plan.computer.name} from Settings → System.</div>;

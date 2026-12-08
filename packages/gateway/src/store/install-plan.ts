@@ -2,11 +2,54 @@ import { randomUUID } from "node:crypto";
 import { StoreError, type StoreInstallPlan, type StoreListingView } from "@matrix-os/contracts/store";
 import { StoreCatalogCache } from "./catalog-cache.js";
 import { storeIncompatibility } from "./compatibility.js";
+import type { StorePlatformClient } from "./platform-client.js";
 
 export const PLAN_TTL_MS = 10 * 60_000;
 export const PLAN_CACHE_MAX = 32;
 
 export interface StoredPlan { plan: StoreInstallPlan; listing: StoreListingView }
+
+export type StoreOrgGate = NonNullable<StoreInstallPlan["org"]>;
+/** The org's current answer: its gate, null outside an org, or "unavailable" when it cannot be read. */
+export type StoreOrgDecision = StoreOrgGate | null | "unavailable";
+
+/**
+ * The org gate for installs (R-OR-2, R-OR-5), asked of the platform every time: when a plan is
+ * made, when its install starts, and when the install job runs or resumes. The member's first org
+ * governs. Only a gateway with no platform, or a member of no org, has no gate. A lookup that
+ * fails is "unavailable", never "no gate": an outage or a misconfigured platform must not let an
+ * install through that an admin has not allowed.
+ */
+export function createStoreInstallApproval(platform: Pick<StorePlatformClient, "orgs" | "orgGate"> | null | undefined) {
+  async function decide(listingId: string): Promise<StoreOrgDecision> {
+    if (!platform) return null;
+    if (!platform.orgs || !platform.orgGate) return "unavailable";
+    try {
+      const [org] = await platform.orgs();
+      if (!org) return null;
+      const gate = await platform.orgGate(org.id, listingId);
+      return { id: org.id, name: org.name, decision: gate.decision, reasons: gate.reasons };
+    } catch (error) {
+      if (!(error instanceof StoreError)) throw error;
+      console.warn("[store] org install policy unavailable", error.code);
+      return "unavailable";
+    }
+  }
+  return {
+    decide,
+    /**
+     * Throws unless the listing may be installed right now: `unavailable` (retryable) when the
+     * policy cannot be read, `approval_required` when the org has not approved it.
+     */
+    async require(listingId: string): Promise<void> {
+      const decision = await decide(listingId);
+      if (decision === "unavailable") throw new StoreError("unavailable");
+      if (decision?.decision === "approval_required") throw new StoreError("approval_required");
+    },
+  };
+}
+
+export type StoreInstallApproval = ReturnType<typeof createStoreInstallApproval>;
 
 /**
  * Install plans (R-IN-1): every dialog comes from a fresh plan for this computer. Plans are held in a
@@ -19,7 +62,7 @@ export function createStoreInstallPlans(options: {
   const now = options.now ?? Date.now;
   const cache = new StoreCatalogCache<StoredPlan>(PLAN_CACHE_MAX, PLAN_TTL_MS, now);
   return {
-    create(listing: StoreListingView, minMatrixVersion: string | null = null, org: StoreInstallPlan["org"] = null): StoreInstallPlan {
+    create(listing: StoreListingView, minMatrixVersion: string | null = null, org: StoreOrgDecision = null): StoreInstallPlan {
       const computer = options.computer;
       const incompatible = storeIncompatibility(computer, minMatrixVersion);
       const plan: StoreInstallPlan = {
@@ -34,7 +77,8 @@ export function createStoreInstallPlans(options: {
         permissions: listing.worksWith.filter(s => s.actions.length > 0).map(s => ({ service: s.id, serviceName: s.name, actions: s.actions })),
         firstParty: listing.firstParty,
         alreadyInstalled: listing.installed,
-        org,
+        org: org === "unavailable" ? null : org,
+        ...(org === "unavailable" ? { orgPolicy: "unavailable" as const } : {}),
         incompatible,
         expiresAt: new Date(now() + PLAN_TTL_MS).toISOString(),
       };
@@ -47,6 +91,8 @@ export function createStoreInstallPlans(options: {
       if (!stored || !stored.fresh) throw new StoreError("conflict");
       if (stored.value.plan.planRevision !== planRevision) throw new StoreError("conflict");
       if (stored.value.plan.incompatible) throw new StoreError("incompatible");
+      // The org's rules were unreadable when this plan was made: it was never cleared to install.
+      if (stored.value.plan.orgPolicy === "unavailable") throw new StoreError("unavailable");
       // R-OR-5: an org member's broad install waits for the admin; the plan is resumed after approval.
       if (stored.value.plan.org?.decision === "approval_required") throw new StoreError("approval_required");
       return stored.value;

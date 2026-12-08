@@ -82,7 +82,7 @@ beforeEach(async () => {
   await mkdir(join(homePath, "system"), { recursive: true });
   await writeFile(join(homePath, "system/app-capabilities.json"), JSON.stringify({ apps: { "my-crm": { services: { hubspot: ["list_contacts"] } } } }));
 });
-afterEach(async () => { orgGate = null; await runtime?.close(); await rm(root, { recursive: true, force: true }); });
+afterEach(async () => { orgGate = null; orgPolicyDown = false; gateChecks = 0; onGateCheck = null; await runtime?.close(); await rm(root, { recursive: true, force: true }); });
 
 let currentListing: InstallableListing;
 let lookupListing: ((path: string, signal?: AbortSignal | null) => Promise<Response>) | undefined;
@@ -91,6 +91,11 @@ let lookupRequests = 0;
 /** The Store of the last build(): one gateway process. */
 let runtime: StoreRuntime;
 let orgGate: { decision: "instant" | "approval_required"; risk: "low" | "broad"; reasons: string[] } | null = null;
+/** The platform cannot answer org questions (membership or the gate). */
+let orgPolicyDown = false;
+/** Gate decisions the platform was asked for, and a hook that runs before the nth is answered. */
+let gateChecks = 0;
+let onGateCheck: ((nth: number) => void) | null = null;
 function build(
   artifact: StoreSignedArtifact | ((signal?: AbortSignal | null) => StoreSignedArtifact | Promise<StoreSignedArtifact>),
   namespaceExists?: (slug: string) => Promise<boolean>,
@@ -129,8 +134,9 @@ function build(
         installReports.push(report);
         return Response.json({ recorded: true, removed: true });
       }
+      if ((path.endsWith("/store/orgs") || path.endsWith("/store/gate")) && orgPolicyDown) return Response.json({ error: "unavailable" }, { status: 503 });
       if (path.endsWith("/store/orgs")) return Response.json({ items: orgGate ? [{ id: "org_acme", name: "Acme Studio", role: "member" }] : [] });
-      if (path.endsWith("/store/gate")) return Response.json(orgGate);
+      if (path.endsWith("/store/gate")) { gateChecks += 1; onGateCheck?.(gateChecks); return Response.json(orgGate); }
       return Response.json({ items: [], nextCursor: null, asOf: new Date().toISOString(), stale: false });
     },
   });
@@ -454,6 +460,72 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     expect(await readdir(homePath)).not.toContain("apps");
     orgGate = { decision: "instant", risk: "broad", reasons: ["gmail"] };
     expect((await install(app)).state).toBe("installed");
+  });
+
+  // Codex r5 P0-2. Fault: an org policy the platform could not answer read as "no org", so a
+  // member's install went ahead ungoverned during an outage.
+  it("does not install while the org policy cannot be read: the plan says so, a start is refused, and it installs once the policy answers", async () => {
+    orgGate = { decision: "instant", risk: "broad", reasons: ["gmail"] };
+    const artifact = vi.fn(() => signed(GOOD));
+    const app = build(artifact);
+    orgPolicyDown = true;
+    const planned = await post(app, "/api/store/installs/plan", { listingId: LISTING_ID });
+    expect(planned.status).toBe(200);
+    const plan = StoreInstallPlanSchema.parse(await planned.json());
+    expect(plan).toMatchObject({ org: null, orgPolicy: "unavailable" });
+    const refused = await post(app, "/api/store/installs", { type: "start", planId: plan.planId, planRevision: 1, skipped: [] });
+    expect(refused.status).toBe(503);
+    expect(await refused.json()).toEqual({ error: "unavailable" });
+    // The policy answers again, but this plan was never cleared: the owner reviews a fresh one.
+    orgPolicyDown = false;
+    expect((await post(app, "/api/store/installs", { type: "start", planId: plan.planId, planRevision: 1, skipped: [] })).status).toBe(503);
+    expect(artifact).not.toHaveBeenCalled();
+    expect(await readdir(homePath)).not.toContain("apps");
+    const fresh = StoreInstallPlanSchema.parse(await (await post(app, "/api/store/installs/plan", { listingId: LISTING_ID })).json());
+    expect(fresh.orgPolicy).toBeUndefined();
+    expect((await install(app)).state).toBe("installed");
+  });
+
+  // Codex r5 P0-2. Fault: the start trusting the decision cached in the plan, so an approval the
+  // admin revoked (or a policy that stopped answering) after the plan still started the install.
+  it("rechecks the org's approval when the install starts, not only when it was planned", async () => {
+    orgGate = { decision: "instant", risk: "broad", reasons: ["gmail"] };
+    const artifact = vi.fn(() => signed(GOOD));
+    const app = build(artifact);
+    const start = async () => {
+      const plan = StoreInstallPlanSchema.parse(await (await post(app, "/api/store/installs/plan", { listingId: LISTING_ID })).json());
+      expect(plan.org?.decision).toBe("instant");
+      return () => post(app, "/api/store/installs", { type: "start", planId: plan.planId, planRevision: 1, skipped: [] });
+    };
+    const revoked = await start();
+    orgGate = { decision: "approval_required", risk: "broad", reasons: ["gmail"] };
+    const refused = await revoked();
+    expect(refused.status).toBe(423);
+    expect(await refused.json()).toEqual({ error: "approval_required" });
+
+    orgGate = { decision: "instant", risk: "broad", reasons: ["gmail"] };
+    const outage = await start();
+    orgPolicyDown = true;
+    const unanswered = await outage();
+    expect(unanswered.status).toBe(503);
+    expect(await unanswered.json()).toEqual({ error: "unavailable" });
+    expect(artifact).not.toHaveBeenCalled();
+    expect(await readdir(homePath)).not.toContain("apps");
+  });
+
+  // Codex r5 P0-2. Fault: a job that was accepted (or is resumed after a restart) running on the
+  // approval it had when it was queued.
+  it("rechecks the org's approval when the install job runs: a revoked approval downloads and installs nothing", async () => {
+    orgGate = { decision: "instant", risk: "broad", reasons: ["gmail"] };
+    const artifact = vi.fn(() => signed(GOOD));
+    const app = build(artifact);
+    // Checks 1 and 2 are the plan and the start; the third is the job, right before it downloads.
+    onGateCheck = nth => { if (nth === 3) orgGate = { decision: "approval_required", risk: "broad", reasons: ["gmail"] }; };
+    const job = await install(app);
+    expect(job).toMatchObject({ state: "failed", launchPath: null });
+    expect(gateChecks).toBe(3);
+    expect(artifact).not.toHaveBeenCalled();
+    expect(await readdir(homePath)).not.toContain("apps");
   });
 
   it("a version published while a plan is open is not installed under the old approval (Greptile #4109)", async () => {
