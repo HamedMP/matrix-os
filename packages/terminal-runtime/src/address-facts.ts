@@ -84,10 +84,12 @@ export async function readAddressFacts(path: string): Promise<AddressFacts> {
  * the state no longer lists (deleted, possibly by a rolled-back runtime) has
  * its space retired, so its addresses never name another project.
  */
-export function applyAddressFacts(state: AddressedState, facts: AddressFacts): void {
+export function applyAddressFacts(
+  state: AddressedState, facts: AddressFacts, hidden: AddressedState["workspaces"] = {},
+): void {
   const retired = new Set([...(state.retiredAddressSpaces ?? []), ...facts.retiredSpaces]);
   for (const [workspaceId, saved] of facts.workspaces) {
-    const workspace = state.workspaces[workspaceId];
+    const workspace = state.workspaces[workspaceId] ?? hidden[workspaceId];
     if (!workspace) {
       if (saved.space) retired.add(saved.space);
       continue;
@@ -109,9 +111,9 @@ export function retireAddressSpace(state: AddressedState, space: string | undefi
 }
 
 /** Removes the address fields from the state (in place) and returns the facts file content. */
-export function extractAddressFacts(state: AddressedState): string {
+export function extractAddressFacts(state: AddressedState, hidden: AddressedState["workspaces"] = {}): string {
   const workspaces: Record<string, WorkspaceAddressFacts> = {};
-  for (const [workspaceId, workspace] of Object.entries(state.workspaces)) {
+  for (const [workspaceId, workspace] of Object.entries({ ...hidden, ...state.workspaces })) {
     const tabs: Record<string, number> = {};
     for (const [tabId, tab] of Object.entries(workspace.tabs)) {
       if (tab.addressNumber !== undefined) tabs[tabId] = tab.addressNumber;

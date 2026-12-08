@@ -176,6 +176,32 @@ describe("terminal workspace state across a rollback", () => {
     } finally { warn.mockRestore(); }
   });
 
+  it("keeps a hidden project's space and tab numbers reserved through a rollback", async () => {
+    const homePath = await home();
+    const store = new TerminalWorkspaceStore({ homePath, newWorkspaceEngine: "herdr" });
+    const project = { projectId: "next" };
+    const original = await store.ensureWorkspace(project);
+    const first = await store.createTab(original.id, { name: "first", cwd: "" });
+    const second = await store.createTab(original.id, { name: "second", cwd: "" });
+    await store.removeTab({ workspaceId: original.id, tabId: first.id });
+    const directory = createTerminalDirectory({ store, projectFolder: async () => "/projects/site" });
+    expect(await directory.list()).toMatchObject([{ localAddress: "site/2" }]);
+
+    const previous = new PreStackStore({ homePath });
+    const replacement = await previous.ensureWorkspace(project);
+    await previous.createTab(replacement.id, { name: "rollback shell", cwd: "" });
+    const visible = await directory.list();
+    expect(visible).toHaveLength(1);
+    expect(visible[0]!.space).not.toBe("site");
+
+    await store.removeWorkspace(replacement.id);
+    const next = await store.createTab(original.id, { name: "next", cwd: "" });
+    expect(await directory.list()).toMatchObject([
+      { ref: { tabId: second.id }, localAddress: "site/2" },
+      { ref: { tabId: next.id }, localAddress: "site/3" },
+    ]);
+  });
+
   it("fails closed on an unreadable herdr workspace file instead of forgetting herdr workspaces", async () => {
     const homePath = await home();
     const store = new TerminalWorkspaceStore({ homePath, newWorkspaceEngine: "herdr" });

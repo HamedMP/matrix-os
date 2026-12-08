@@ -342,7 +342,8 @@ export class TerminalWorkspaceStore {
       const workspaces = Object.values(state.workspaces)
         .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
       const taken = new Set<string>([MAIN_ADDRESS_SPACE, ...(state.retiredAddressSpaces ?? [])]);
-      for (const workspace of workspaces) if (workspace.addressSpace) taken.add(workspace.addressSpace);
+      const hidden = Object.values(this.hiddenHerdrWorkspaces.get(state) ?? {});
+      for (const workspace of [...workspaces, ...hidden]) if (workspace.addressSpace) taken.add(workspace.addressSpace);
       let changed = false;
       for (const workspace of workspaces) {
         const name = names.get(workspace.id);
@@ -804,7 +805,7 @@ export class TerminalWorkspaceStore {
         console.warn("[terminal-runtime] herdr workspaces hidden behind a zellij workspace of the same scope; they return when it is deleted:", Object.keys(hidden).length);
       }
       await this.applyLaunchFacts(state);
-      applyAddressFacts(state, await readAddressFacts(this.addressFactsPath));
+      applyAddressFacts(state, await readAddressFacts(this.addressFactsPath), hidden);
       return state;
     } catch (error) {
       if (error instanceof TerminalStateCorruptError) throw error;
@@ -850,8 +851,8 @@ export class TerminalWorkspaceStore {
     }
     // Address facts for every workspace (herdr ones included), as load applies them to all;
     // extracted before the split so neither the state file nor the herdr file carries them.
-    const addressFacts = extractAddressFacts(parsed);
     const herdr: Record<string, InternalWorkspace> = { ...this.hiddenHerdrWorkspaces.get(state) };
+    const addressFacts = extractAddressFacts(parsed, herdr);
     for (const [id, workspace] of Object.entries(parsed.workspaces)) {
       if (workspace.engine !== "herdr" && !isHerdrSessionName(workspace.zellijSessionName)) continue;
       herdr[id] = workspace;
