@@ -38,7 +38,7 @@ import { createAgentOrchestrationKernelTools } from "../agents/kernel-tools.js";
 import { createSessionControl, type AgentSessionControl } from "../agents/session-control.js";
 import type { AgentsAnalytics } from "../agents/analytics.js";
 import { AgentsError } from "../agents/errors.js";
-import { isInteractiveOwnerPrincipal, hasVerifiedRuntimeBearer, JWT_CLAIMS_CONTEXT_KEY } from "../request-principal.js";
+import { hasVerifiedHumanDevice, hasVerifiedRuntimeBearer, isInteractiveOwnerPrincipal, JWT_CLAIMS_CONTEXT_KEY } from "../request-principal.js";
 import { isDirectLoopbackCaller } from "../terminal-agent/local-token.js";
 import { registerAgentsStreamWebSocket } from "../agents/routes/stream-ws.js";
 
@@ -228,9 +228,9 @@ const TRUSTED_NATIVE_CLIENTS: ReadonlySet<unknown> = new Set(["matrix-os-desktop
  *    `verified_human_browser`, or `clerk-device` with `verified_human_device`, a trusted native
  *    `client` and an expiry still ahead (the verifier tolerates 30s of skew; this does not).
  *    A plain `clerk-device` token (the CLI) and unlabelled tokens do not count;
- *  - a request the platform proxied counts unless the platform marked it as a bearer or
- *    native-app session, which is how a device-flow token arrives there. A marked one stays
- *    refused until the platform signs a device proof (pending WS-15); an unsigned header never counts.
+ *  - a proxied native-app session counts only with a device proof verified by authMiddleware.
+ *    That proof takes precedence if the platform also marks the session human-unverified.
+ *    Other proxied sessions count only when the human-unverified marker is absent.
  * Local dev with auth off has no session, so the dev principal counts there only.
  */
 export function isHumanCaller(c: Context, getPrincipal: (c: Context) => RequestPrincipal, env: Record<string, string | undefined>): boolean {
@@ -254,13 +254,8 @@ export function isHumanCaller(c: Context, getPrincipal: (c: Context) => RequestP
       && TRUSTED_NATIVE_CLIENTS.has(claims.client)
       && typeof claims.exp === "number" && claims.exp * 1000 > Date.now();
   }
-  // The platform marks every auth session that is not a verified browser (a device JWT in the
-  // app-session cookie loses the native-app marker; Codex round 3 P0). Present at all: refused.
-  if (c.req.header(HUMAN_UNVERIFIED_PROXY_HEADER) !== undefined) return false;
-  // A proxied native-app session stays refused until the platform signs the device proof (an HMAC
-  // like x-platform-verified, requests/ws15-to-ws4-desktop-device-claim.md): a plain header would let
-  // a CLI token pass as human through any platform that does not strip it yet.
-  return c.req.header(NATIVE_APP_SESSION_PROXY_HEADER) === undefined;
+  if (c.req.header(NATIVE_APP_SESSION_PROXY_HEADER) !== undefined) return hasVerifiedHumanDevice(c);
+  return c.req.header(HUMAN_UNVERIFIED_PROXY_HEADER) === undefined;
 }
 
 /** WS-4's Studio v2 startup module (program D18): one line in STUDIO_V2_MODULES. */
