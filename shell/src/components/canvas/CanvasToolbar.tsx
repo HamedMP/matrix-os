@@ -10,6 +10,7 @@ import { useCanvasSettings } from "@/stores/canvas-settings";
 import { autoArrangeWindows } from "./canvas-auto-arrange";
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
 import { DesktopViewMenu } from "@matrix-os/ui";
+import { useWebStudioShell } from "@/stores/studio/studio-shell";
 import { WebDesktopControls, type WebDesktopSettingsSection } from "../desktop/WebDesktopControls";
 import { openShellSupport } from "@/lib/posthog-client";
 import { showWebDesktop } from "@/lib/web-desktop-app-launch";
@@ -24,6 +25,7 @@ interface CanvasToolbarProps {
 export function CanvasToolbar({ onOpenSettings = () => {}, onOpenFirstWork = () => {}, onOpenCommandPalette = () => {} }: CanvasToolbarProps = {}) {
   const mode = useDesktopMode(state => state.mode);
   const setMode = useDesktopMode(state => state.setMode);
+  const studioAvailable = useWebStudioShell((state) => state.available);
   const zoom = useCanvasTransform((s) => s.zoom);
   const zoomIn = useCanvasTransform((s) => s.zoomIn);
   const zoomOut = useCanvasTransform((s) => s.zoomOut);
@@ -64,7 +66,7 @@ export function CanvasToolbar({ onOpenSettings = () => {}, onOpenFirstWork = () 
 
   return (
     <>
-      <DesktopViewMenu mode={mode} onModeChange={setMode} onShowDesktop={() => showWebDesktop()} />
+      <DesktopViewMenu mode={mode} onModeChange={setMode} onShowDesktop={() => showWebDesktop()} onStudio={studioAvailable ? () => useWebStudioShell.getState().setView("studio") : undefined} />
       <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]">
       <button
         type="button"
