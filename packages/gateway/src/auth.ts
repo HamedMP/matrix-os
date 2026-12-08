@@ -24,6 +24,7 @@ import {
   SAFE_PRINCIPAL_USER_ID,
   markAuthContextReady,
   markDelegatedRunPrincipal,
+  markVerifiedHumanDevice,
   markVerifiedRuntimeBearer,
   requireRequestPrincipal,
   setPlatformVerifiedPrincipal,
@@ -160,6 +161,20 @@ function readPlatformVerifiedUserId(c: Context, token: string): string | undefin
   if (!userId || !proof || !SAFE_PRINCIPAL_USER_ID.test(userId)) return undefined;
   const expected = createHmac("sha256", token).update(userId).digest("hex");
   return timingSafeCompare(proof, expected) ? userId : undefined;
+}
+
+const HUMAN_DEVICE_PROOF_PATTERN = /^(matrix-os-desktop|matrix-os-macos)\.([0-9]+)\.([a-f0-9]{64})$/;
+
+function verifyPlatformHumanDeviceProof(c: Context, token: string, userId: string): boolean {
+  const match = HUMAN_DEVICE_PROOF_PATTERN.exec(c.req.header("x-matrix-verified-human-device") ?? "");
+  if (!match) return false;
+  const [, client, expiresAt, proof] = match;
+  const expiry = Number(expiresAt);
+  if (!Number.isSafeInteger(expiry) || expiry <= Math.floor(Date.now() / 1000)) return false;
+  const expected = createHmac("sha256", token)
+    .update(`matrix-human-device:v1\0${userId}\0${client}\0${expiresAt}`)
+    .digest("hex");
+  return timingSafeCompare(proof, expected);
 }
 
 function isPreviewOwnerApiPath(path: string, webSocket: boolean): boolean {
@@ -540,6 +555,7 @@ export function authMiddleware(
       const platformUserId = readPlatformVerifiedUserId(c, token);
       if (platformUserId) {
         setPlatformVerifiedPrincipal(c, platformUserId);
+        if (verifyPlatformHumanDeviceProof(c, token, platformUserId)) markVerifiedHumanDevice(c);
         setTerminalAccess(platformUserId);
       }
       return nextWithReady(c, next);
