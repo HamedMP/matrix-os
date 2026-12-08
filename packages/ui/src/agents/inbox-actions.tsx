@@ -3,6 +3,7 @@ import type { ActivityInboxItem, InboxActionType, InboxTarget } from "@matrix-os
 import { AgentsClientError } from "./agents-client.js";
 import { ApprovalCard } from "./ApprovalCard.js";
 import { DeadlockCard } from "./DeadlockCard.js";
+import { DecisionCard } from "./DecisionCard.js";
 import type { InboxRowModel } from "./inbox-model.js";
 import type { AgentsInboxStore } from "./inbox-store.js";
 
@@ -77,6 +78,8 @@ export function approvalFor(store: AgentsInboxStore, row: InboxRowModel, device:
   const client = store.clientFor(row.computerId);
   // 80.8: a deadlock item shows the cycle and how to break it.
   if (row.item.kind === "deadlock" && client) return <DeadlockCard client={client} />;
+  // 13.6: a decision gate shows its question and options.
+  if (row.item.target.kind === "decision" && client) return <DecisionCard client={client} decisionId={row.item.target.decisionId} />;
   if (row.item.target.kind !== "approval" || !client) return undefined;
   return <ApprovalCard client={client} approvalId={row.item.target.approvalId} device={device} autoFocus={autoFocus} />;
 }

@@ -30,3 +30,4 @@ export { DeadlockCard } from "./DeadlockCard.js";
 export { findWaitCycle } from "./deadlock-model.js";
 export { TestsCiTab, type TestsCiContext } from "./TestsCiTab.js";
 export { FlaskConical as TestsCiIcon } from "lucide-react";
+export { DecisionCard } from "./DecisionCard.js";
