@@ -1,19 +1,33 @@
 import type { Hono } from "hono";
-import { WS9_FLAGS } from "@matrix-os/contracts";
+import { WS9_FLAGS, type OsViewStateResponse } from "@matrix-os/contracts";
+import { listApps } from "../apps.js";
+import { createAppsCreatedWatcher } from "../apps-created/watcher.js";
+import { createNewAppPlacer, type NewAppPlacementRepository } from "../apps-created/placement.js";
 import { ws9FlagEnabled } from "../os-view-state/ws9-feature-gate.js";
+import type { FileChangeEvent } from "../watcher.js";
 
 /**
- * WS-9 (spec 2787) gateway routes, mounted with one line in `server.ts`.
+ * WS-9 (spec 2787) gateway wiring, mounted with one line in `server.ts`.
  *
- * `GET /api/ws9/flags` is a swarm-stub of WS-2 `client.flags.get` / `system.describe`
- * for the WS-9 flags only, so renderers can gate the new Desktop, Files and Browser
- * surfaces on the same server decision the routes use. It returns booleans only.
+ * - `GET /api/ws9/flags` is a swarm-stub of WS-2 `client.flags.get` /
+ *   `system.describe` for the WS-9 flags only, so renderers gate the new
+ *   Desktop, Files and Browser surfaces on the same decision the routes use.
+ * - A3: new apps the agent creates get a Desktop icon with a "New" badge.
  */
 export interface Ws9RouteDeps {
   env?: Readonly<Record<string, string | undefined>>;
+  homePath?: string;
+  ownerId?: string;
+  watcher?: { on(listener: (event: FileChangeEvent) => void): void };
+  osViewState?: NewAppPlacementRepository | null;
+  onOsViewChanged?: (ownerId: string, state: OsViewStateResponse) => void;
 }
 
-export function registerWs9Routes(app: Hono, deps: Ws9RouteDeps = {}): void {
+export interface Ws9Routes {
+  close(): void;
+}
+
+export function registerWs9Routes(app: Hono, deps: Ws9RouteDeps = {}): Ws9Routes {
   const env = deps.env ?? process.env;
   app.get("/api/ws9/flags", (c) => {
     c.header("Cache-Control", "no-store");
@@ -26,4 +40,18 @@ export function registerWs9Routes(app: Hono, deps: Ws9RouteDeps = {}): void {
       },
     });
   });
+
+  const { homePath, ownerId, watcher, osViewState } = deps;
+  if (!homePath || !ownerId || !watcher || !osViewState || !ws9FlagEnabled(WS9_FLAGS.workstream, env)) {
+    return { close() {} };
+  }
+  const placer = createNewAppPlacer({
+    repository: osViewState,
+    ownerId,
+    listCatalog: () => listApps(homePath),
+    onChanged: (state) => deps.onOsViewChanged?.(ownerId, state),
+  });
+  const appsCreated = createAppsCreatedWatcher({ watcher, homePath, placeNew: placer.placeNew });
+  void appsCreated.reconcileRecent();
+  return { close: () => appsCreated.close() };
 }
