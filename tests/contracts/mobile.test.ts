@@ -185,3 +185,26 @@ describe("session nodes from WS-4 GET /api/agents/nodes", () => {
     expect(sessionNodes([], "tws_1:tt_p", () => "x")).toEqual({ nodeId: null, children: [] });
   });
 });
+
+import { rabbitRowFromWs6, sortRabbits, Ws6RabbitSchema } from "../../packages/contracts/src/mobile.js";
+
+describe("rabbits on the phone (WS-6 wire)", () => {
+  const meter = (blocking: boolean) => ({ value: blocking ? 0 : 80, blocking, asOf: "2026-12-08T02:00:00.000Z" });
+  const wire = (over: Record<string, unknown> = {}) => Ws6RabbitSchema.parse({
+    rabbitId: "rb_1", handle: "pixel", name: "Pixel", career: "Designer", isMatrixRabbit: false, scope: "personal", look: {},
+    status: { state: "working", asOf: "2026-12-08T02:00:00.000Z" },
+    home: { computerId: "alice:primary", label: "Main computer", kind: "matrix" },
+    today: { kind: "usd", microUsd: 420_000, day: "2026-12-08" },
+    needs: { information: meter(false), permissions: meter(true), budget: meter(false), access: meter(false) },
+    revision: 3, createdAt: "x", updatedAt: "x", ...over,
+  });
+  it("maps status, cost and the blocking need", () => {
+    expect(rabbitRowFromWs6("alice:primary", wire())).toMatchObject({ state: "working", stateWord: "Working", today: "$0.42 today", blockingNeed: "permissions", where: "Main computer" });
+    expect(rabbitRowFromWs6("c", wire({ status: { state: "offline", asOf: "x", asleep: true }, today: { kind: "unknown" } }))).toMatchObject({ state: "asleep", stateWord: "Asleep", today: "—" });
+    expect(rabbitRowFromWs6("c", wire({ today: { kind: "paid_through", account: "Claude Max" } })).today).toBe("Paid through Claude Max");
+  });
+  it("sorts needs-you first", () => {
+    const rows = [rabbitRowFromWs6("c", wire({ name: "B" })), rabbitRowFromWs6("c", wire({ name: "A", status: { state: "needs_you", asOf: "x" } }))];
+    expect(sortRabbits(rows).map((r) => r.name)).toEqual(["A", "B"]);
+  });
+});

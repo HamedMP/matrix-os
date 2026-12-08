@@ -1046,3 +1046,84 @@ export function sessionNodes(wireNodes: readonly unknown[], sessionId: string, l
   }));
   return { nodeId: self.id, children };
 }
+
+// ---------------------------------------------------------------------------
+// Rabbits on the phone (MB-R1..R3, M6). swarm-stub: lenient replicas of WS-6
+// RabbitSummary / RabbitListResponse (hamed/ws6-rabbits) until they reach main.
+// ---------------------------------------------------------------------------
+
+const Ws6NeedMeterSchema = z.object({ value: z.number().nullable(), blocking: z.boolean() }).passthrough();
+export const Ws6RabbitSchema = z.object({
+  rabbitId: z.string().min(1).max(128),
+  handle: z.string().min(1).max(80),
+  name: z.string().min(1).max(320),
+  career: z.string().max(160),
+  status: z.object({ state: z.string().max(16), asOf: z.string().max(64), asleep: z.boolean().optional() }).passthrough(),
+  home: z.object({ computerId: z.string().max(128).nullable(), label: z.string().max(320) }).passthrough(),
+  today: z.object({ kind: z.string().max(16), microUsd: z.number().optional(), account: z.string().max(320).optional() }).passthrough(),
+  needs: z.object({ information: Ws6NeedMeterSchema, permissions: Ws6NeedMeterSchema, budget: Ws6NeedMeterSchema, access: Ws6NeedMeterSchema }).passthrough().optional(),
+  revision: z.number().int().min(1),
+}).passthrough();
+export type Ws6Rabbit = z.infer<typeof Ws6RabbitSchema>;
+export const Ws6RabbitListSchema = z.object({ rabbits: z.array(z.unknown()).max(100), nextCursor: z.string().max(512).nullable() }).passthrough();
+
+export type RabbitRowState = "working" | "needs_you" | "paused" | "offline" | "asleep" | "idle" | "error" | "hatching";
+export type RabbitNeedKind = "information" | "permissions" | "budget" | "access";
+
+export interface RabbitRow {
+  id: string;
+  computerId: string;
+  name: string;
+  career: string;
+  state: RabbitRowState;
+  /** Always a word beside the ring (MB-F6). */
+  stateWord: string;
+  where: string;
+  /** "$0.42 today", "Paid through Claude Max", or an em dash when unknown. */
+  today: string;
+  /** The blocking need, if any (M6.5 one-tap fix). */
+  blockingNeed: RabbitNeedKind | null;
+  revision: number;
+  asOf: number;
+}
+
+const RABBIT_WORD: Record<RabbitRowState, string> = {
+  working: "Working", needs_you: "Needs you", paused: "Paused", offline: "Offline", asleep: "Asleep", idle: "Idle", error: "Failed", hatching: "Hatching",
+};
+const RABBIT_STATES: readonly RabbitRowState[] = ["working", "needs_you", "paused", "offline", "idle", "error", "hatching"];
+
+export function rabbitRowFromWs6(computerId: string, wire: Ws6Rabbit): RabbitRow {
+  const raw = wire.status.state;
+  const state: RabbitRowState = raw === "offline" && wire.status.asleep ? "asleep" : RABBIT_STATES.find((value) => value === raw) ?? "idle";
+  const usd = wire.today.kind === "usd" && typeof wire.today.microUsd === "number" ? `$${(wire.today.microUsd / 1_000_000).toFixed(2)} today` : null;
+  const paid = wire.today.kind === "paid_through" && wire.today.account ? `Paid through ${wire.today.account}` : null;
+  const needs = wire.needs;
+  const order: readonly RabbitNeedKind[] = ["permissions", "budget", "access", "information"];
+  const blockingNeed = needs ? order.find((kind) => needs[kind].blocking) ?? null : null;
+  return {
+    id: wire.rabbitId,
+    computerId,
+    name: wire.name,
+    career: wire.career,
+    state,
+    stateWord: RABBIT_WORD[state],
+    where: wire.home.label,
+    today: usd ?? paid ?? "—",
+    blockingNeed,
+    revision: wire.revision,
+    asOf: Date.parse(wire.status.asOf) || 0,
+  };
+}
+
+/** Needs-you first, then failed and working, then the rest by name (M6.1). */
+export function sortRabbits(rows: readonly RabbitRow[]): RabbitRow[] {
+  const rank: Record<RabbitRowState, number> = { needs_you: 0, error: 1, working: 2, hatching: 3, idle: 4, paused: 5, asleep: 6, offline: 7 };
+  return [...rows].sort((a, b) => rank[a.state] - rank[b.state] || a.name.localeCompare(b.name));
+}
+
+export const NEED_COPY: Record<RabbitNeedKind, { title: string; fix: string }> = {
+  permissions: { title: "Needs a permission", fix: "Review the grant" },
+  budget: { title: "Out of today's budget", fix: "Raise today's budget" },
+  access: { title: "Can't reach a tool or computer", fix: "Check access" },
+  information: { title: "Has a question", fix: "Answer" },
+};

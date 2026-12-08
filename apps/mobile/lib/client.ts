@@ -28,7 +28,11 @@ import {
   SpawnRequestSchema,
   SpawnResultSchema,
   Ws4NodesListSchema,
+  Ws6RabbitListSchema,
+  Ws6RabbitSchema,
+  rabbitRowFromWs6,
   sessionNodes,
+  type RabbitRow,
   type AgentNode,
   type NodeSendRequest,
   type SpawnRequest,
@@ -92,6 +96,13 @@ export class FeatureUnsupportedError extends Error {
 }
 
 export interface ComputerClient {
+  // swarm-stub: WS-6 client.computer(slot).rabbits.{list,pause,resume,archive} (REST on hamed/ws6-rabbits)
+  rabbits: {
+    list(): Promise<RabbitRow[]>;
+    pause(rabbitId: string, baseRevision: number): Promise<void>;
+    resume(rabbitId: string, baseRevision: number): Promise<void>;
+    archive(rabbitId: string, baseRevision: number): Promise<void>;
+  };
   // swarm-stub: agents.inbox.list and agents.approvals.decide from WS-4 (spec 2782 INB-1, APR-2/3)
   agents: {
     inbox: { list(): Promise<InboxListResponse> };
@@ -219,7 +230,21 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
       if (!entry) throw new Error(COMPUTER_UNAVAILABLE);
       return entry;
     };
+    const rabbitAction = (verb: "pause" | "resume" | "archive") => async (rabbitId: string, baseRevision: number) => {
+      const entry = entryOf();
+      await deps.agentsJson(entry.computer.baseUrl, entry.token, `/api/rabbits/${encodeURIComponent(rabbitId)}/${verb}`, { method: "POST", body: { baseRevision } }, () => undefined);
+    };
     return {
+      rabbits: {
+        list: () => limit(async () => {
+          const entry = entryOf();
+          const body = await deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/rabbits", { method: "GET" }, (value) => Ws6RabbitListSchema.parse(value));
+          return body.rabbits.map((raw) => Ws6RabbitSchema.safeParse(raw)).flatMap((parsed) => (parsed.success ? [rabbitRowFromWs6(computerId, parsed.data)] : []));
+        }),
+        pause: rabbitAction("pause"),
+        resume: rabbitAction("resume"),
+        archive: rabbitAction("archive"),
+      },
       agents: {
         spawn: async (request) => {
           const entry = entryOf();

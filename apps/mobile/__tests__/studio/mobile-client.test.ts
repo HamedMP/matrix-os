@@ -81,6 +81,23 @@ describe("mobile Matrix client adapter", () => {
     await expect(client.computer("alice:mac").sessions.rename({ id: "bad", revision: 1 }, "x")).rejects.toThrow();
   });
 
+  it("lists a computer's rabbits through the WS-6 routes and posts revision-checked actions", async () => {
+    const calls: { path: string; init: unknown }[] = [];
+    const agentsJson = (async (_base: string, _token: unknown, path: string, init: unknown, parse: (value: unknown) => unknown) => {
+      calls.push({ path, init });
+      if (path === "/api/rabbits") {
+        return parse({ nextCursor: null, rabbits: [{ rabbitId: "rb_1", handle: "pixel", name: "Pixel", career: "Designer", status: { state: "needs_you", asOf: "2026-12-08T02:00:00.000Z" }, home: { computerId: null, label: "Main computer" }, today: { kind: "unknown" }, revision: 2 }, { junk: true }] });
+      }
+      return parse({});
+    }) as MobileClientDeps["agentsJson"];
+    const client = createMobileMatrixClient(deps({ agentsJson }));
+    await client.computers.list();
+    const rows = await client.computer("alice:primary").rabbits.list();
+    expect(rows.map((r) => [r.id, r.stateWord])).toEqual([["rb_1", "Needs you"]]);
+    await client.computer("alice:primary").rabbits.pause("rb_1", 2);
+    expect(calls.at(-1)).toEqual({ path: "/api/rabbits/rb_1/pause", init: { method: "POST", body: { baseRevision: 2 } } });
+  });
+
   it("rejects a summary for a computer it does not know", async () => {
     const client = createMobileMatrixClient(deps());
     await expect(client.computer("nobody:primary").studio.computerSummary()).rejects.toThrow("Computer unavailable");
