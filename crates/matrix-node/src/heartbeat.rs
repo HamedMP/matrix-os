@@ -1,0 +1,319 @@
+//! The signed heartbeat that carries liveness and the CJ-1 capacity report
+//! to the platform (`POST /api/compute-nodes/heartbeat`, spec 2798 §5.2),
+//! and the pacing rules around it.
+
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+use crate::capacity::CapacityReport;
+use crate::error::{Error, Result};
+use crate::http::{Method, PlatformClient};
+use crate::identity::Identity;
+use crate::node::NodeRecord;
+use crate::reach::Reach;
+use crate::validate;
+
+pub const HEARTBEAT_PATH: &str = "/api/compute-nodes/heartbeat";
+/// The platform's limit is 16 KiB; stay under it with room for headers.
+pub const MAX_BODY_BYTES: usize = 15 * 1024;
+
+pub const ACTIVE_INTERVAL: Duration = Duration::from_secs(15);
+pub const IDLE_INTERVAL: Duration = Duration::from_secs(60);
+const RATE_LIMIT_FLOOR: Duration = Duration::from_secs(30);
+const MAX_BACKOFF: Duration = Duration::from_secs(300);
+const CLOCK_RETRY: Duration = Duration::from_secs(1);
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HeartbeatBody<'a> {
+    pub agent_version: &'static str,
+    pub uptime_sec: u64,
+    pub capacity: &'a CapacityReport,
+    pub reach: &'a Reach,
+    /// Set when the smallest agent footprints were dropped to fit the limit.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub agent_footprints_truncated: bool,
+}
+
+/// What the platform said, reduced to what the node acts on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    Ok {
+        display_name: Option<String>,
+    },
+    /// Our clock is too far from the platform's; retry with this offset.
+    ClockSkew {
+        server_time_ms: u64,
+    },
+    /// The owner removed this machine. Stop for good.
+    Revoked,
+    RateLimited,
+    /// Unreachable, or an error worth retrying. Carries a short code.
+    Failed(String),
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OkReply {
+    display_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ErrorReply {
+    error: Option<String>,
+    server_time_ms: Option<u64>,
+}
+
+/// Serializes the body, dropping the smallest agent footprints (largest
+/// first is what placement needs) until it fits [`MAX_BODY_BYTES`].
+pub fn encode_body(uptime_sec: u64, capacity: &CapacityReport, reach: &Reach) -> Result<Vec<u8>> {
+    let encode = |capacity: &CapacityReport, truncated: bool| {
+        serde_json::to_vec(&HeartbeatBody {
+            agent_version: crate::VERSION,
+            uptime_sec,
+            capacity,
+            reach,
+            agent_footprints_truncated: truncated,
+        })
+        .map_err(|err| Error::local(format!("Could not encode the heartbeat: {err}")))
+    };
+    let bytes = encode(capacity, false)?;
+    if bytes.len() <= MAX_BODY_BYTES {
+        return Ok(bytes);
+    }
+    let mut trimmed = capacity.clone();
+    trimmed
+        .agent_footprints
+        .sort_by(|a, b| b.rss_bytes.cmp(&a.rss_bytes).then_with(|| a.node_id.cmp(&b.node_id)));
+    loop {
+        let keep = trimmed.agent_footprints.len() / 2;
+        trimmed.agent_footprints.truncate(keep);
+        let bytes = encode(&trimmed, true)?;
+        if bytes.len() <= MAX_BODY_BYTES || keep == 0 {
+            return Ok(bytes);
+        }
+    }
+}
+
+/// Sends one signed heartbeat. Never returns `Err` for anything the platform
+/// or the network did: those are `Outcome`s the caller paces around.
+pub fn send(
+    client: &PlatformClient,
+    identity: &Identity,
+    node: &NodeRecord,
+    body: &[u8],
+    timestamp_ms: u64,
+) -> Result<Outcome> {
+    let signed = identity.sign_request(
+        &node.signing_context(),
+        Method::Post.as_str(),
+        HEARTBEAT_PATH,
+        body,
+        timestamp_ms,
+    )?;
+    let headers = [
+        ("x-matrix-node-id", node.node_id.clone()),
+        ("x-matrix-node-timestamp", signed.timestamp_ms.to_string()),
+        ("x-matrix-node-nonce", signed.nonce),
+        ("x-matrix-node-signature", signed.signature),
+    ];
+    let reply = match client.send(Method::Post, HEARTBEAT_PATH, Some(body), &headers) {
+        Ok(reply) => reply,
+        Err(err) if err.is_network() => return Ok(Outcome::Failed("network".to_string())),
+        Err(err) => return Err(err),
+    };
+    Ok(match reply.status {
+        200..=299 => {
+            // A reply we cannot read is still a delivered heartbeat.
+            let display_name = reply
+                .json::<OkReply>()
+                .ok()
+                .and_then(|ok| ok.display_name)
+                .filter(|name| validate::is_display_text(name, 64));
+            Outcome::Ok { display_name }
+        }
+        404 | 410 => Outcome::Revoked,
+        401 | 403 => match reply.json::<ErrorReply>().ok() {
+            Some(ErrorReply { error: Some(code), .. }) if code == "revoked" => Outcome::Revoked,
+            Some(ErrorReply { error: Some(code), server_time_ms: Some(server_time_ms) })
+                if code == "clock_skew" =>
+            {
+                Outcome::ClockSkew { server_time_ms }
+            }
+            _ => Outcome::Failed(format!("http_{}", reply.status)),
+        },
+        429 => Outcome::RateLimited,
+        status => Outcome::Failed(format!("http_{status}")),
+    })
+}
+
+/// Decides how long to wait before the next heartbeat. Failures back off
+/// exponentially with jitter so a fleet that lost the platform together
+/// does not come back in one wave.
+#[derive(Debug, Default)]
+pub struct Schedule {
+    failures: u32,
+    clock_retried: bool,
+}
+
+impl Schedule {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn failures(&self) -> u32 {
+        self.failures
+    }
+
+    /// `active`: agents are running here. `jitter` is uniform in `[0, 1)`.
+    pub fn next_delay(&mut self, outcome: &Outcome, active: bool, jitter: f64) -> Duration {
+        match outcome {
+            Outcome::Ok { .. } => {
+                self.failures = 0;
+                self.clock_retried = false;
+                if active {
+                    ACTIVE_INTERVAL
+                } else {
+                    IDLE_INTERVAL
+                }
+            }
+            // One quick retry with the corrected clock; if the platform still
+            // objects, treat it like any other failure.
+            Outcome::ClockSkew { .. } if !self.clock_retried => {
+                self.clock_retried = true;
+                CLOCK_RETRY
+            }
+            Outcome::ClockSkew { .. } | Outcome::Failed(_) => self.backoff(jitter, Duration::ZERO),
+            Outcome::RateLimited => self.backoff(jitter, RATE_LIMIT_FLOOR),
+            // The caller stops on `Revoked`; this only keeps the type total.
+            Outcome::Revoked => MAX_BACKOFF,
+        }
+    }
+
+    fn backoff(&mut self, jitter: f64, floor: Duration) -> Duration {
+        self.failures = self.failures.saturating_add(1);
+        let exponent = self.failures.saturating_sub(1).min(8);
+        let cap = (ACTIVE_INTERVAL * 2u32.pow(exponent)).min(MAX_BACKOFF);
+        // "Equal jitter": half fixed, half random.
+        let half = cap / 2;
+        (half + half.mul_f64(jitter.clamp(0.0, 1.0))).max(floor)
+    }
+}
+
+/// A uniform value in `[0, 1)` from the system random source. Falls back to
+/// no jitter if that source fails: pacing must never stop the node.
+pub fn random_jitter() -> f64 {
+    getrandom::u32().map_or(0.0, |value| f64::from(value) / (f64::from(u32::MAX) + 1.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::capacity::testing::{sample, Scripted};
+    use crate::capacity::{AgentFootprint, Monitor};
+
+    fn report(footprints: usize) -> CapacityReport {
+        let mut s = sample();
+        s.agent_footprints = (0..footprints)
+            .map(|i| AgentFootprint {
+                node_id: format!("node-{i:04}-{}", "x".repeat(40)),
+                rss_bytes: i as u64,
+            })
+            .collect();
+        Monitor::new(Box::new(Scripted(vec![s])), "x86_64").tick(0, std::time::UNIX_EPOCH).unwrap()
+    }
+
+    fn reach() -> Reach {
+        Reach { user: Some("pi".into()), ssh: None, tailscale: None }
+    }
+
+    #[test]
+    fn body_has_the_documented_top_level_shape() {
+        let body: serde_json::Value =
+            serde_json::from_slice(&encode_body(42, &report(1), &reach()).unwrap()).unwrap();
+        let object = body.as_object().unwrap();
+        let mut keys: Vec<&str> = object.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, vec!["agentVersion", "capacity", "reach", "uptimeSec"]);
+        assert_eq!(body["agentVersion"], crate::VERSION);
+        assert_eq!(body["uptimeSec"], 42);
+        assert_eq!(body["capacity"]["agentFootprints"][0]["rssBytes"], 0);
+        assert_eq!(body["reach"]["user"], "pi");
+    }
+
+    #[test]
+    fn an_oversized_body_keeps_the_largest_agents_and_says_so() {
+        let bytes = encode_body(1, &report(1000), &reach()).unwrap();
+        assert!(bytes.len() <= MAX_BODY_BYTES, "{} bytes", bytes.len());
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["agentFootprintsTruncated"], true);
+        let kept = body["capacity"]["agentFootprints"].as_array().unwrap();
+        assert!(!kept.is_empty() && kept.len() < 1000);
+        assert_eq!(kept[0]["rssBytes"], 999, "the largest footprint is kept first");
+        let smallest_kept = kept.iter().map(|f| f["rssBytes"].as_u64().unwrap()).min().unwrap();
+        assert_eq!(smallest_kept as usize, 1000 - kept.len(), "only the smallest were dropped");
+    }
+
+    #[test]
+    fn steady_state_follows_the_spec_intervals() {
+        let mut schedule = Schedule::new();
+        let ok = Outcome::Ok { display_name: None };
+        assert_eq!(schedule.next_delay(&ok, true, 0.9), Duration::from_secs(15));
+        assert_eq!(schedule.next_delay(&ok, false, 0.9), Duration::from_secs(60));
+    }
+
+    #[test]
+    fn failures_back_off_exponentially_to_five_minutes_and_reset_on_success() {
+        let mut schedule = Schedule::new();
+        let failed = Outcome::Failed("network".into());
+        let no_jitter: Vec<u64> =
+            (0..8).map(|_| schedule.next_delay(&failed, true, 0.0).as_millis() as u64).collect();
+        assert_eq!(no_jitter, vec![7_500, 15_000, 30_000, 60_000, 120_000, 150_000, 150_000, 150_000]);
+        assert_eq!(schedule.failures(), 8);
+        assert_eq!(schedule.next_delay(&Outcome::Ok { display_name: None }, true, 0.0), ACTIVE_INTERVAL);
+        assert_eq!(schedule.failures(), 0);
+        assert_eq!(schedule.next_delay(&failed, true, 0.0), Duration::from_millis(7_500));
+    }
+
+    #[test]
+    fn jitter_spreads_each_step_between_half_and_the_full_cap() {
+        let failed = Outcome::Failed("network".into());
+        for (jitter, expected_ms) in [(0.0, 7_500), (0.5, 11_250), (0.999, 14_992)] {
+            let mut schedule = Schedule::new();
+            assert_eq!(schedule.next_delay(&failed, true, jitter).as_millis(), expected_ms);
+        }
+        let mut schedule = Schedule::new();
+        for _ in 0..20 {
+            let delay = schedule.next_delay(&failed, true, 2.0);
+            assert!(delay <= MAX_BACKOFF, "{delay:?}");
+        }
+    }
+
+    #[test]
+    fn rate_limits_wait_at_least_thirty_seconds() {
+        let mut schedule = Schedule::new();
+        assert_eq!(schedule.next_delay(&Outcome::RateLimited, true, 0.0), Duration::from_secs(30));
+        assert_eq!(schedule.next_delay(&Outcome::RateLimited, true, 0.0), Duration::from_secs(30));
+        assert_eq!(schedule.next_delay(&Outcome::RateLimited, true, 1.0), Duration::from_secs(60));
+    }
+
+    #[test]
+    fn clock_skew_gets_one_fast_retry_then_backs_off() {
+        let mut schedule = Schedule::new();
+        let skew = Outcome::ClockSkew { server_time_ms: 1 };
+        assert_eq!(schedule.next_delay(&skew, true, 0.0), Duration::from_secs(1));
+        assert_eq!(schedule.next_delay(&skew, true, 0.0), Duration::from_millis(7_500));
+        schedule.next_delay(&Outcome::Ok { display_name: None }, true, 0.0);
+        assert_eq!(schedule.next_delay(&skew, true, 0.0), Duration::from_secs(1));
+    }
+
+    #[test]
+    fn jitter_source_stays_in_range() {
+        for _ in 0..100 {
+            let value = random_jitter();
+            assert!((0.0..1.0).contains(&value), "{value}");
+        }
+    }
+}

@@ -1,0 +1,464 @@
+//! `matrix-node run`: the long-running loop. It samples capacity, sends
+//! signed heartbeats outbound (so it works behind NAT with no open port),
+//! paces itself, and stops cleanly on a signal or when the owner removes
+//! the machine.
+
+use std::fs::OpenOptions;
+use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::io::AsRawFd;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::capacity::pressure::PressureLevel;
+use crate::capacity::{CapacityReport, Monitor};
+use crate::error::{Error, Result};
+use crate::fsutil;
+use crate::heartbeat::{self, Outcome, Schedule, ACTIVE_INTERVAL};
+use crate::http::PlatformClient;
+use crate::identity::Identity;
+use crate::log::{rfc3339_utc, Logger};
+use crate::node::NodeRecord;
+use crate::paths::NodePaths;
+use crate::reach::Reach;
+
+/// The platform accepts one heartbeat per node every 10 s.
+const MIN_SEND_GAP_MS: u64 = 10_000;
+const REACH_REFRESH_MS: u64 = 5 * 60 * 1000;
+/// Rewrite the state file at least this often while healthy. Otherwise it
+/// is only written when something changes, to spare SD cards.
+const STATE_REFRESH_MS: u64 = 5 * 60 * 1000;
+const MAX_STATE_FILE_BYTES: u64 = 16 * 1024;
+const SLEEP_SLICE: Duration = Duration::from_millis(200);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Phase {
+    Running,
+    Stopped,
+    /// The owner removed this machine; the loop will not start again.
+    Revoked,
+}
+
+/// What `status` and `health` read to describe the running node.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunState {
+    pub phase: Phase,
+    pub pid: u32,
+    pub version: String,
+    pub started_at: String,
+    pub last_ok_at: Option<String>,
+    pub last_ok_unix_ms: Option<u64>,
+    pub consecutive_failures: u32,
+    /// Short code of the last failure (`network`, `http_503`, ...).
+    pub last_error: Option<String>,
+    pub pressure_level: Option<PressureLevel>,
+    pub reachable: bool,
+}
+
+impl RunState {
+    pub fn read(paths: &NodePaths) -> Result<Option<RunState>> {
+        let Some(bytes) = fsutil::read_private_file(&paths.state_file(), MAX_STATE_FILE_BYTES)? else {
+            return Ok(None);
+        };
+        // A state file from another version, or cut short by a crash, is
+        // treated as absent: it only describes, it decides nothing.
+        Ok(serde_json::from_slice(&bytes).ok())
+    }
+
+    fn write(&self, paths: &NodePaths) -> Result<()> {
+        let bytes =
+            serde_json::to_vec(self).map_err(|err| Error::local(format!("Could not encode state: {err}")))?;
+        fsutil::write_private_atomic(&paths.state_file(), &bytes)
+    }
+}
+
+/// Held for the life of the loop so only one runs per user.
+pub struct RunLock {
+    _file: std::fs::File,
+}
+
+/// Takes the single-instance lock, or returns `None` if a node is already
+/// running. The kernel releases the lock when the holder exits or crashes,
+/// so there is never a stale lock to clean up.
+pub fn try_lock(paths: &NodePaths) -> Result<Option<RunLock>> {
+    fsutil::ensure_private_dir(&paths.state_dir)?;
+    let path = paths.lock_file();
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&path)
+        .map_err(|err| Error::io("open", &path, err))?;
+    // SAFETY: flock only takes the descriptor, which `file` keeps open.
+    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    if rc == 0 {
+        return Ok(Some(RunLock { _file: file }));
+    }
+    let err = std::io::Error::last_os_error();
+    if err.kind() == std::io::ErrorKind::WouldBlock {
+        Ok(None)
+    } else {
+        Err(Error::io("lock", &path, err))
+    }
+}
+
+/// True when another process holds the run lock. Reading never creates the
+/// state directory.
+pub fn is_running(paths: &NodePaths) -> Result<bool> {
+    if !fsutil::regular_file_exists(&paths.lock_file())? {
+        return Ok(false);
+    }
+    Ok(try_lock(paths)?.is_none())
+}
+
+/// Time and waiting, injected so tests run the loop without real delays.
+pub trait Pacer {
+    /// Milliseconds on a clock that never goes backwards.
+    fn now_ms(&self) -> u64;
+    fn wall(&self) -> SystemTime;
+    /// Waits, and returns `false` when the node was asked to stop.
+    fn sleep(&mut self, duration: Duration) -> bool;
+    /// Uniform in `[0, 1)`.
+    fn jitter(&mut self) -> f64;
+}
+
+static SHUTDOWN: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn on_signal(_signal: libc::c_int) {
+    // Only an atomic store: async-signal-safe.
+    SHUTDOWN.store(true, Ordering::SeqCst);
+}
+
+pub struct SystemPacer {
+    started: Instant,
+}
+
+impl SystemPacer {
+    /// Installs SIGTERM and SIGINT handlers that ask the loop to stop.
+    pub fn install() -> SystemPacer {
+        for signal in [libc::SIGTERM, libc::SIGINT] {
+            // SAFETY: `on_signal` is an `extern "C"` function that only does
+            // an atomic store, which is safe to run in a signal handler.
+            unsafe {
+                libc::signal(signal, on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t);
+            }
+        }
+        SystemPacer { started: Instant::now() }
+    }
+}
+
+impl Pacer for SystemPacer {
+    fn now_ms(&self) -> u64 {
+        u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    fn wall(&self) -> SystemTime {
+        SystemTime::now()
+    }
+
+    fn sleep(&mut self, duration: Duration) -> bool {
+        let deadline = Instant::now() + duration;
+        loop {
+            if SHUTDOWN.load(Ordering::SeqCst) {
+                return false;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return true;
+            }
+            std::thread::sleep((deadline - now).min(SLEEP_SLICE));
+        }
+    }
+
+    fn jitter(&mut self) -> f64 {
+        heartbeat::random_jitter()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Exit {
+    /// Asked to stop (signal). Safe to start again.
+    Stopped,
+    /// The platform says this machine was removed. Do not restart.
+    Revoked,
+}
+
+pub struct Daemon<'a, 'sink> {
+    pub paths: &'a NodePaths,
+    pub node: NodeRecord,
+    pub identity: Identity,
+    pub client: PlatformClient,
+    pub monitor: Monitor,
+    /// Reads how this machine can be reached; called at most every 5 minutes.
+    pub reach: Box<dyn FnMut() -> Reach + 'a>,
+    pub logger: &'a Logger<'sink>,
+}
+
+impl Daemon<'_, '_> {
+    pub fn run(&mut self, pacer: &mut dyn Pacer) -> Result<Exit> {
+        let started_ms = pacer.now_ms();
+        let mut state = RunState {
+            phase: Phase::Running,
+            pid: std::process::id(),
+            version: crate::VERSION.to_string(),
+            started_at: rfc3339_utc(pacer.wall()),
+            last_ok_at: None,
+            last_ok_unix_ms: None,
+            consecutive_failures: 0,
+            last_error: None,
+            pressure_level: None,
+            reachable: false,
+        };
+        let mut written: Option<(RunState, u64)> = None;
+        let mut schedule = Schedule::new();
+        let mut next_send = started_ms;
+        let mut next_sample = started_ms;
+        let mut last_send: Option<u64> = None;
+        let mut sent_level: Option<PressureLevel> = None;
+        let mut latest: Option<CapacityReport> = None;
+        // Added to the local clock when signing, once the platform has told
+        // us ours is off (a Pi without a clock battery boots in the past).
+        let mut clock_offset_ms: i64 = 0;
+        let mut reach = (self.reach)();
+        let mut reach_at = started_ms;
+        self.logger.info(
+            "node_started",
+            &[("nodeId", json!(self.node.node_id)), ("version", json!(crate::VERSION))],
+        );
+
+        loop {
+            let now = pacer.now_ms();
+            if latest.is_none() || now >= next_sample || now >= next_send {
+                match self.monitor.tick(now, pacer.wall()) {
+                    Ok(report) => {
+                        state.pressure_level = Some(report.pressure_state.level);
+                        latest = Some(report);
+                    }
+                    Err(err) => {
+                        self.logger.warn("capacity_sample_failed", &[("error", json!(err.to_string()))])
+                    }
+                }
+                next_sample = now + millis(ACTIVE_INTERVAL);
+            }
+
+            if let Some(report) = &latest {
+                let level = report.pressure_state.level;
+                // A pressure change is reported early, but never faster than
+                // the platform's rate limit and never during back-off.
+                let early = sent_level.is_some_and(|sent| sent != level)
+                    && schedule.failures() == 0
+                    && last_send.is_none_or(|at| now.saturating_sub(at) >= MIN_SEND_GAP_MS);
+                if now >= next_send || early {
+                    if now.saturating_sub(reach_at) >= REACH_REFRESH_MS {
+                        reach = (self.reach)();
+                        reach_at = now;
+                    }
+                    state.reachable = reach.is_reachable();
+                    let uptime_sec = now.saturating_sub(started_ms) / 1000;
+                    let body = heartbeat::encode_body(uptime_sec, report, &reach)?;
+                    let wall_ms = unix_ms(pacer.wall());
+                    let timestamp_ms = wall_ms.saturating_add_signed(clock_offset_ms);
+                    let outcome =
+                        heartbeat::send(&self.client, &self.identity, &self.node, &body, timestamp_ms)?;
+                    last_send = Some(now);
+                    match &outcome {
+                        Outcome::Ok { display_name } => {
+                            sent_level = Some(level);
+                            state.last_ok_at = Some(rfc3339_utc(pacer.wall()));
+                            state.last_ok_unix_ms = Some(wall_ms);
+                            state.last_error = None;
+                            self.adopt_display_name(display_name.as_deref());
+                        }
+                        Outcome::ClockSkew { server_time_ms } => {
+                            clock_offset_ms = i64::try_from(*server_time_ms)
+                                .unwrap_or(i64::MAX)
+                                .saturating_sub(i64::try_from(wall_ms).unwrap_or(i64::MAX));
+                            state.last_error = Some("clock_skew".to_string());
+                            self.logger.warn("clock_skew", &[("offsetMs", json!(clock_offset_ms))]);
+                        }
+                        Outcome::Revoked => {
+                            state.phase = Phase::Revoked;
+                            state.last_error = Some("revoked".to_string());
+                            state.write(self.paths)?;
+                            self.logger.error("node_revoked", &[("nodeId", json!(self.node.node_id))]);
+                            return Ok(Exit::Revoked);
+                        }
+                        Outcome::RateLimited => state.last_error = Some("rate_limited".to_string()),
+                        Outcome::Failed(code) => state.last_error = Some(code.clone()),
+                    }
+                    let delay = schedule.next_delay(&outcome, report.is_active(), pacer.jitter());
+                    state.consecutive_failures = schedule.failures();
+                    next_send = now + millis(delay);
+                    self.logger.debug(
+                        "heartbeat",
+                        &[
+                            ("ok", json!(matches!(outcome, Outcome::Ok { .. }))),
+                            ("error", json!(state.last_error)),
+                            ("nextInMs", json!(millis(delay))),
+                            ("pressure", json!(level)),
+                        ],
+                    );
+                }
+            }
+
+            let stale = written.as_ref().is_none_or(|(last, at)| {
+                *last != state_key(&state, last) || now.saturating_sub(*at) >= STATE_REFRESH_MS
+            });
+            if stale {
+                state.write(self.paths)?;
+                written = Some((state.clone(), now));
+            }
+
+            let wake = next_sample.min(next_send);
+            let wait = wake.saturating_sub(pacer.now_ms()).max(1);
+            if !pacer.sleep(Duration::from_millis(wait)) {
+                state.phase = Phase::Stopped;
+                state.write(self.paths)?;
+                self.logger.info("node_stopped", &[]);
+                return Ok(Exit::Stopped);
+            }
+        }
+    }
+
+    /// The owner can rename the machine in Matrix; keep the local record in
+    /// step so `status` shows the same name. Failing to save is not fatal.
+    fn adopt_display_name(&mut self, display_name: Option<&str>) {
+        let Some(name) = display_name.filter(|name| *name != self.node.display_name) else {
+            return;
+        };
+        let renamed = NodeRecord { display_name: name.to_string(), ..self.node.clone() };
+        match renamed.save(self.paths) {
+            Ok(()) => self.node = renamed,
+            Err(err) => self.logger.warn("rename_not_saved", &[("error", json!(err.to_string()))]),
+        }
+    }
+}
+
+/// `state` with the fields that tick on every successful heartbeat copied
+/// from `last`, so a healthy node rewrites its state file only on the
+/// refresh interval, not every 15 seconds.
+fn state_key(state: &RunState, last: &RunState) -> RunState {
+    RunState { last_ok_at: last.last_ok_at.clone(), last_ok_unix_ms: last.last_ok_unix_ms, ..state.clone() }
+}
+
+fn millis(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
+pub fn unix_ms(time: SystemTime) -> u64 {
+    time.duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
+}
+
+pub const REVOKED_MESSAGE: &str = "This machine was removed from your Matrix, so matrix-node stopped. \
+     Run `matrix-node disconnect --yes --local`, then `matrix-node pair` to add it again.";
+
+/// `matrix-node run`: checks that this machine is paired and not already
+/// running, then runs the loop until a signal or a revocation.
+pub fn run_command(ctx: &crate::cli::Context<'_, '_>) -> Result<()> {
+    let node = NodeRecord::load(&ctx.paths)?
+        .ok_or_else(|| Error::local("This machine is not paired yet. Run `matrix-node pair` first."))?;
+    let identity = Identity::load(&ctx.paths)?.ok_or_else(|| {
+        Error::local(
+            "This machine's key is missing. Run `matrix-node disconnect --yes --local`, then `matrix-node pair`.",
+        )
+    })?;
+    let Some(_lock) = try_lock(&ctx.paths)? else {
+        return Err(Error::local(
+            "matrix-node is already running for this user. Check it with `matrix-node status`.",
+        ));
+    };
+    let env = ctx.env;
+    let arch = crate::hostinfo::arch_name(std::env::consts::ARCH);
+    let mut daemon = Daemon {
+        paths: &ctx.paths,
+        client: PlatformClient::new(&node.platform_url),
+        node,
+        identity,
+        monitor: Monitor::new(crate::capacity::system_sampler(&ctx.paths.config_dir), arch),
+        reach: Box::new(move || crate::reach::collect(env)),
+        logger: ctx.logger,
+    };
+    match daemon.run(&mut SystemPacer::install())? {
+        Exit::Stopped => Ok(()),
+        Exit::Revoked => Err(Error::Revoked(REVOKED_MESSAGE.to_string())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn paths(root: &std::path::Path) -> NodePaths {
+        NodePaths {
+            config_dir: root.join("config"),
+            state_dir: root.join("state"),
+            bin_dir: root.join("bin"),
+        }
+    }
+
+    #[test]
+    fn the_lock_admits_one_holder_and_frees_on_drop() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = paths(root.path());
+        assert!(!is_running(&paths).unwrap());
+        assert!(!paths.state_dir.exists(), "asking must not create the state directory");
+        let lock = try_lock(&paths).unwrap().expect("first holder");
+        assert!(try_lock(&paths).unwrap().is_none());
+        assert!(is_running(&paths).unwrap());
+        drop(lock);
+        assert!(!is_running(&paths).unwrap());
+        assert!(try_lock(&paths).unwrap().is_some());
+    }
+
+    #[test]
+    fn state_round_trips_and_garbage_reads_as_absent() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = paths(root.path());
+        assert_eq!(RunState::read(&paths).unwrap(), None);
+        fsutil::ensure_private_dir(&paths.state_dir).unwrap();
+        let state = RunState {
+            phase: Phase::Running,
+            pid: 7,
+            version: "0.1.0".into(),
+            started_at: "2026-12-08T18:00:05.123Z".into(),
+            last_ok_at: None,
+            last_ok_unix_ms: Some(5),
+            consecutive_failures: 2,
+            last_error: Some("network".into()),
+            pressure_level: Some(PressureLevel::Pressured),
+            reachable: true,
+        };
+        state.write(&paths).unwrap();
+        assert_eq!(RunState::read(&paths).unwrap(), Some(state));
+        std::fs::write(paths.state_file(), "{half").unwrap();
+        assert_eq!(RunState::read(&paths).unwrap(), None);
+    }
+
+    #[test]
+    fn only_meaningful_changes_count_for_the_state_file() {
+        let base = RunState {
+            phase: Phase::Running,
+            pid: 7,
+            version: "0.1.0".into(),
+            started_at: "t".into(),
+            last_ok_at: Some("a".into()),
+            last_ok_unix_ms: Some(1),
+            consecutive_failures: 0,
+            last_error: None,
+            pressure_level: Some(PressureLevel::Ok),
+            reachable: true,
+        };
+        let ticked = RunState { last_ok_at: Some("b".into()), last_ok_unix_ms: Some(2), ..base.clone() };
+        assert_eq!(state_key(&ticked, &base), base, "a newer success alone is not a change");
+        let failing = RunState { consecutive_failures: 1, last_error: Some("network".into()), ..ticked };
+        assert_ne!(state_key(&failing, &base), base);
+    }
+}

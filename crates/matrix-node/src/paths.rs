@@ -42,6 +42,16 @@ impl NodePaths {
     pub fn identity_file(&self) -> PathBuf {
         self.config_dir.join("identity.key")
     }
+
+    /// What the running node last did, for `status` and `health`.
+    pub fn state_file(&self) -> PathBuf {
+        self.state_dir.join("state.json")
+    }
+
+    /// Held (with `flock`) by the one running node of this user.
+    pub fn lock_file(&self) -> PathBuf {
+        self.state_dir.join("run.lock")
+    }
 }
 
 fn pick(

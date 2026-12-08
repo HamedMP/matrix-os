@@ -9,9 +9,11 @@ use serde_json::json;
 
 use crate::capacity::{self, Monitor};
 use crate::config::Config;
+use crate::daemon::{self, Phase, RunState};
 use crate::enroll::Transport;
 use crate::env::EnvLookup;
 use crate::error::{Error, Result};
+use crate::health;
 use crate::log::{Level, Logger};
 use crate::node::NodeRecord;
 use crate::pairing::{self, PairOptions};
@@ -28,6 +30,8 @@ Commands:
   pair [--pair CODE] [--qr] [--tailscale] [--json]
                     Add this machine to your Matrix (alias: join)
   status [--json]   Show whether this machine is paired and where its files live
+  run               Stay connected: report capacity and health until stopped
+  health [--json]   Run the five readiness checks and say how to fix what fails
   capacity [--json] Show memory, pressure, CPU, disk and power headroom right now
   disconnect --yes [--local]
                     Remove this machine from your Matrix and revoke its key
@@ -50,6 +54,8 @@ pub enum Command {
     Status { json: bool },
     SelfCheck,
     Capacity { json: bool },
+    Run,
+    Health { json: bool },
     Pair(PairOptions),
     Disconnect { local: bool },
 }
@@ -65,6 +71,7 @@ pub struct Context<'a, 'sink> {
     pub paths: NodePaths,
     pub config: Config,
     pub logger: &'a Logger<'sink>,
+    pub env: EnvLookup<'a>,
 }
 
 pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
@@ -82,7 +89,7 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
             Short('h') | Long("help") => return Ok(Invocation { command: Command::Help, allow_root }),
             Short('V') | Long("version") => return Ok(Invocation { command: Command::Version, allow_root }),
             Long("allow-root") => allow_root = true,
-            Long("json") if matches!(command, Some("status" | "pair" | "capacity")) => json = true,
+            Long("json") if matches!(command, Some("status" | "pair" | "capacity" | "health")) => json = true,
             Long("qr") if command == Some("pair") => qr = true,
             Long("tailscale") if command == Some("pair") => tailscale = true,
             Long("pair") if command == Some("pair") => {
@@ -107,6 +114,8 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
         Some("status") => Command::Status { json },
         Some("self-check") => Command::SelfCheck,
         Some("capacity") => Command::Capacity { json },
+        Some("run") => Command::Run,
+        Some("health") => Command::Health { json },
         Some("pair") => Command::Pair(PairOptions {
             pair_code,
             qr,
@@ -133,7 +142,13 @@ pub fn run(
     stderr: &mut (dyn Write + Send),
 ) -> u8 {
     let outcome = parse(args).and_then(|invocation| {
-        let logger = Logger::new(Level::parse(env("MATRIX_NODE_LOG").as_deref()), stderr);
+        // The long-running loop logs its lifecycle by default; one-shot
+        // commands stay quiet unless asked.
+        let level = match (env("MATRIX_NODE_LOG"), &invocation.command) {
+            (None, Command::Run) => Level::Info,
+            (value, _) => Level::parse(value.as_deref()),
+        };
+        let logger = Logger::new(level, stderr);
         execute(invocation, env, stdout, &logger)
     });
     match outcome {
@@ -168,7 +183,7 @@ fn execute(
         "config_loaded",
         &[("configDir", json!(paths.config_dir)), ("platformUrl", json!(config.platform_url))],
     );
-    let ctx = Context { paths, config, logger };
+    let ctx = Context { paths, config, logger, env };
 
     match invocation.command {
         Command::Status { json } => {
@@ -206,11 +221,13 @@ fn execute(
                 print(stdout, &capacity::text::render(&report))
             }
         }
+        Command::Run => daemon::run_command(&ctx),
+        Command::Health { json } => health::command(&ctx, json, stdout),
         Command::Help | Command::Version => Ok(()),
     }
 }
 
-fn print(stdout: &mut dyn Write, text: &str) -> Result<()> {
+pub fn print(stdout: &mut dyn Write, text: &str) -> Result<()> {
     stdout
         .write_all(text.as_bytes())
         .and_then(|()| stdout.flush())
@@ -233,6 +250,14 @@ pub struct Status {
     /// one `pair` would use.
     pub platform_url: String,
     pub channel: &'static str,
+    /// The `run` loop is alive right now.
+    pub running: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_heartbeat_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
+    /// The owner removed this machine from their Matrix.
+    pub revoked: bool,
     pub config_dir: std::path::PathBuf,
     pub state_dir: std::path::PathBuf,
 }
@@ -240,7 +265,13 @@ pub struct Status {
 impl Status {
     pub fn read(ctx: &Context<'_, '_>) -> Result<Status> {
         let node = NodeRecord::load(&ctx.paths)?;
+        let running = daemon::is_running(&ctx.paths)?;
+        let state = RunState::read(&ctx.paths)?;
         Ok(Status {
+            running,
+            last_heartbeat_at: state.as_ref().and_then(|s| s.last_ok_at.clone()),
+            last_error: state.as_ref().and_then(|s| s.last_error.clone()),
+            revoked: state.as_ref().is_some_and(|s| s.phase == Phase::Revoked),
             version: crate::VERSION,
             target: crate::TARGET,
             paired: node.is_some(),
@@ -261,8 +292,27 @@ impl Status {
             Some(name) => format!("Paired with your Matrix as \"{name}\"."),
             None => "Not paired. Run `matrix-node pair` to add this machine to your Matrix.".to_string(),
         };
+        let service = if self.revoked && !self.running {
+            "Stopped: this machine was removed from your Matrix. Run `matrix-node disconnect --yes --local`, \
+             then `matrix-node pair` to add it again."
+                .to_string()
+        } else if !self.running {
+            match self.display_name {
+                Some(_) => "Not running. Start it with `matrix-node run`.".to_string(),
+                None => "Not running.".to_string(),
+            }
+        } else {
+            match (&self.last_heartbeat_at, &self.last_error) {
+                (Some(at), None) => format!("Running. Last report reached Matrix at {at}."),
+                (Some(at), Some(error)) => {
+                    format!("Running, retrying ({error}). Last report reached Matrix at {at}.")
+                }
+                (None, Some(error)) => format!("Running, but no report has reached Matrix yet ({error})."),
+                (None, None) => "Running. Sending the first report.".to_string(),
+            }
+        };
         format!(
-            "matrix-node {} ({})\n{pairing}\nPlatform: {}\nChannel:  {}\nConfig:   {}\nState:    {}\n",
+            "matrix-node {} ({})\n{pairing}\n{service}\nPlatform: {}\nChannel:  {}\nConfig:   {}\nState:    {}\n",
             self.version,
             self.target,
             self.platform_url,
