@@ -96,6 +96,18 @@ describe("Team roster route (spec 2789 A1)", () => {
     expect(response.status).toBe(503);
   });
 
+  it("returns 503 when the projection has no Clerk upstream, so a loaded roster is never cleared as 'no access' (Greptile #4124)", async () => {
+    const noUpstream = createOrganizationMembershipProjection({ repository, now: () => new Date() });
+    try {
+      const routes = createTeamOrg({ env, organizations: { repository, projection: noUpstream }, resolveActor: async () => actor }).routes;
+      const response = await routes.request(`/api/organizations/${org}/team`);
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({ error: "Organizations unavailable" });
+    } finally {
+      await noUpstream.shutdown();
+    }
+  });
+
   it("gives a non-member the same generic 404 as an unknown organization", async () => {
     actor = outsider;
     const forOrg = await app().request(`/api/organizations/${org}/team`);

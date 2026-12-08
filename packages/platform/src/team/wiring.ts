@@ -34,7 +34,9 @@ export function createTeamOrg(options: {
   routes.route("/", createTeamRosterRoutes({
     gate,
     resolveActor: options.resolveActor,
-    available: Boolean(organizations),
+    // Without a Clerk upstream the projection can't verify anyone: that is missing configuration (503),
+    // never "not a member" (404), which would make the client clear a loaded roster.
+    available: Boolean(organizations) && organizations?.projection.describe?.().upstream !== false,
     repository: organizations?.repository ?? unavailableRepository,
     projection: organizations?.projection ?? { isCurrentMember: async () => false },
     ...(options.resolveMemberProfiles ? { resolveMemberProfiles: options.resolveMemberProfiles } : {}),
