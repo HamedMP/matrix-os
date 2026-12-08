@@ -197,7 +197,7 @@ export const StoreSubmissionSchema = z.strictObject({
 });
 export type StoreSubmission = z.infer<typeof StoreSubmissionSchema>;
 
-export const STORE_CHECK_IDS = ["manifest", "runtime", "secret_rescan", "capabilities", "remote_code", "external_resources", "size", "signer"] as const;
+export const STORE_CHECK_IDS = ["integrity", "manifest", "runtime", "secret_rescan", "capabilities", "remote_code", "external_resources", "size", "signer"] as const;
 export const StoreCheckIdSchema = z.enum(STORE_CHECK_IDS);
 export type StoreCheckId = z.infer<typeof StoreCheckIdSchema>;
 

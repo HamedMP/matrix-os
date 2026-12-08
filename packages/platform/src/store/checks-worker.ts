@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { sql } from 'kysely';
 import {
   STORE_ARTIFACT_JSON_MAX_BYTES,
@@ -89,12 +90,14 @@ export async function runChecksOnce(db: PlatformDB, artifacts: StoreArtifactStor
   if (!claimed) return null;
   const bytes = claimed.artifact_sha256 ? await artifacts.get(claimed.artifact_sha256) : null;
   let rows: CheckRow[];
-  if (!bytes) rows = [{ checkId: 'manifest', status: 'failed', detail: 'artifact_missing' }];
-  else {
+  if (!bytes) rows = [{ checkId: 'integrity', status: 'failed', detail: 'artifact_missing' }];
+  else if (createHash('sha256').update(bytes).digest('hex') !== claimed.artifact_sha256) {
+    rows = [{ checkId: 'integrity', status: 'failed', detail: 'sha_mismatch' }];
+  } else {
     const artifact = decodeArtifact(bytes);
     const files = artifact.files.map(f => ({ path: f.path, bytes: Buffer.from(f.base64, 'base64') }));
     const declared = (typeof claimed.capabilities === 'string' ? JSON.parse(claimed.capabilities) : claimed.capabilities) as { id: string; actions: string[] }[];
-    rows = runStoreChecks(files, declared, bytes.length);
+    rows = [{ checkId: 'integrity', status: 'passed', detail: 'sha_matches' }, ...runStoreChecks(files, declared, bytes.length)];
   }
   const at = now().toISOString();
   return db.transaction(async trx => {

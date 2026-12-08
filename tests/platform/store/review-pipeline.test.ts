@@ -44,7 +44,8 @@ describe('platform store review pipeline (S-B4, R-RV-1..3)', () => {
     expect(await runChecksOnce(db, artifacts, testSigner)).toBe(versionId);
     let [mine] = await listPublisherListings(db, 'user_sam');
     expect(mine?.latest?.state).toBe('in_review');
-    expect(mine?.latest?.checks.length).toBe(7);
+    expect(mine?.latest?.checks.length).toBe(8);
+    expect(mine?.latest?.checks).toContainEqual({ checkId: 'integrity', status: 'passed', detail: 'sha_matches' });
     expect(mine?.latest?.checks.every(c => c.status === 'passed')).toBe(true);
     const v = await db.executor.selectFrom('store_listing_versions').select('revision').where('id', '=', versionId).executeTakeFirstOrThrow();
     await expect(decideStoreReview(db, { versionId, baseRevision: v.revision - 1, reviewerId: 'r', signer: testSigner, decision: 'approved', ruleId: null, message: '' })).rejects.toMatchObject({ code: 'conflict' });
@@ -159,6 +160,22 @@ describe('platform store review pipeline (S-B4, R-RV-1..3)', () => {
     const { versionId } = await submitStoreVersion(db, empty, { ownerId: 'user_eve', handle: 'eve', submission: submission('ghost', goodFiles, { visibility: 'link' }) });
     await runChecksOnce(db, memoryArtifacts(), testSigner);
     expect((await db.executor.selectFrom('store_listing_versions').select('state').where('id', '=', versionId).executeTakeFirstOrThrow()).state).toBe('rejected');
+  });
+
+  it.each([
+    ['valid artifact', Buffer.from(submission('different-bytes', { ...goodFiles, 'extra.txt': 'different' }).artifact.base64, 'base64')],
+    ['malformed JSON', Buffer.from('not JSON')],
+  ])('rejects mismatched stored bytes before decoding a %s', async (kind, replacement) => {
+    const body = submission(kind.replaceAll(' ', '-').toLowerCase(), goodFiles, { visibility: 'link' });
+    const store = memoryArtifacts();
+    const { listingId, versionId } = await submitStoreVersion(db, store, { ownerId: 'user_integrity', handle: 'integrity', submission: body });
+    await store.put(body.artifact.sha256, replacement);
+
+    expect(await runChecksOnce(db, store, testSigner)).toBe(versionId);
+    const [listing] = (await listPublisherListings(db, 'user_integrity')).filter(row => row.listingId === listingId);
+    expect(listing).toMatchObject({ status: 'draft', latest: { state: 'rejected', checks: expect.arrayContaining([
+      { checkId: 'integrity', status: 'failed', detail: 'sha_mismatch' },
+    ]) } });
   });
 
   it('a claimed version is not reclaimed until its lease expires', async () => {

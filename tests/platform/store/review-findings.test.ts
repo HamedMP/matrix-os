@@ -333,7 +333,7 @@ describe('a checks worker that lost its claim writes nothing (Codex P1)', () => 
     expect(await runChecksOnce(db, artifacts, testSigner, () => new Date(T0 + 3 * 60_000))).toBe(versionId);
     expect(await state(versionId)).toBe('live');
     const finished = await checksOf(versionId);
-    expect(finished).toHaveLength(7);
+    expect(finished).toHaveLength(8);
     stale.release();
     expect(await first).toBeNull();
     expect(await state(versionId)).toBe('live');
