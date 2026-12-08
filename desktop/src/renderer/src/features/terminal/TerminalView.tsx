@@ -38,8 +38,7 @@ import {
   readTerminalClipboardFiles,
   terminalPasteFiles,
 } from "./terminal-rich-paste";
-import { getDesktopTerminalXtermTheme } from "./terminal-appearance";
-import { terminalFontStack } from "@matrix-os/terminal-themes";
+import { applyDesktopTerminalLook, DESKTOP_TERMINAL_DEFAULTS, getDesktopTerminalXtermTheme } from "./terminal-appearance";
 import { terminalDisplayFacts } from "./terminal-display-facts";
 import { installMouseTrackingSelection } from "./terminal-mouse-selection";
 import { decodeOsc52Clipboard } from "./terminal-osc52";
@@ -218,6 +217,12 @@ export default function TerminalView({
   latestTerminalThemeIdRef.current = terminalThemeId;
   const latestAccountThemeRef = useRef(accountXtermTheme);
   latestAccountThemeRef.current = accountXtermTheme;
+  // Read by a terminal created later (session switch) and by the grid's configured font size.
+  // A layout effect: it runs before the passive effect that creates the terminal.
+  const latestAccountLookRef = useRef({ font: accountFont, cursor: accountCursor, scrollback: accountScrollback, optionAsMeta: accountOptionAsMeta });
+  useLayoutEffect(() => {
+    latestAccountLookRef.current = { font: accountFont, cursor: accountCursor, scrollback: accountScrollback, optionAsMeta: accountOptionAsMeta };
+  }, [accountFont, accountCursor, accountScrollback, accountOptionAsMeta]);
   const hostRef = useRef<HTMLDivElement>(null);
   const [stateSessionName, setStateSessionName] = useState(sessionName);
   const termRef = useRef<Terminal | null>(null);
@@ -328,13 +333,13 @@ export default function TerminalView({
     const screenReaderMode = navigator.webdriver === true;
     const terminal = new Terminal({
       allowProposedApi: true,
-      cursorBlink: true,
+      cursorBlink: DESKTOP_TERMINAL_DEFAULTS.cursorBlink,
       // Playwright needs readable terminal text while WebGL is active.
       screenReaderMode,
-      fontSize: 13,
-      fontFamily: buildTerminalFontStack("JetBrains Mono", undefined),
-      lineHeight: 1.25,
-      scrollback: 5000,
+      fontSize: DESKTOP_TERMINAL_DEFAULTS.fontSize,
+      fontFamily: buildTerminalFontStack(DESKTOP_TERMINAL_DEFAULTS.fontFamily, undefined),
+      lineHeight: DESKTOP_TERMINAL_DEFAULTS.lineHeight,
+      scrollback: DESKTOP_TERMINAL_DEFAULTS.scrollback,
       macOptionClickForcesSelection: true,
       rightClickSelectsWord: false,
       theme,
@@ -356,6 +361,8 @@ export default function TerminalView({
     terminal.loadAddon(searchAddon);
     setSearch(searchAddon);
     terminal.open(host);
+    // A terminal created after the account look loaded (a session switch) takes it now.
+    applyDesktopTerminalLook(terminal, latestAccountLookRef.current);
     confirmedSelectionRef.current = "";
     confirmedDomSelectionRef.current = "";
     extendedSelectionRef.current = "";
@@ -559,7 +566,8 @@ export default function TerminalView({
     nativeHistoryRef.current = nativeHistory;
     gridWriterRef.current = false;
     const presentation = createTerminalGridPresentation({
-      host, nativeHistory, getTerminal: () => terminal, getConfiguredFontSize: () => 13,
+      host, nativeHistory, getTerminal: () => terminal,
+      getConfiguredFontSize: () => latestAccountLookRef.current.font?.size ?? DESKTOP_TERMINAL_DEFAULTS.fontSize,
       allowScaling: () => !gridWriterRef.current,
       onScale: (scale) => { gridScaleRef.current = scale; },
       getParentScale: () => visualScaleRef.current,
@@ -633,22 +641,12 @@ export default function TerminalView({
     sendDisplayFacts();
   }, [accountXtermTheme, sendDisplayFacts, terminalThemeId]);
 
-  // The account font, cursor and behavior (spec 2772 T5), applied live; absent keeps the desktop defaults.
+  // The account font, cursor and behavior (spec 2772 T5), applied live; when the
+  // account look goes away the terminal returns to the desktop values.
   useEffect(() => {
     const terminal = termRef.current;
     if (!terminal) return;
-    if (accountFont) {
-      terminal.options.fontFamily = terminalFontStack(accountFont.family);
-      terminal.options.fontSize = accountFont.size;
-      terminal.options.lineHeight = accountFont.lineHeight;
-      if (terminal.element) terminal.element.style.fontVariantLigatures = accountFont.ligatures ? "normal" : "none";
-    }
-    if (accountCursor) {
-      terminal.options.cursorStyle = accountCursor.style;
-      terminal.options.cursorBlink = accountCursor.blink;
-    }
-    if (accountScrollback !== null) terminal.options.scrollback = accountScrollback;
-    if (accountOptionAsMeta !== null) terminal.options.macOptionIsMeta = accountOptionAsMeta;
+    applyDesktopTerminalLook(terminal, { font: accountFont, cursor: accountCursor, scrollback: accountScrollback, optionAsMeta: accountOptionAsMeta });
     gridPresentationRef.current?.schedule();
   }, [accountFont, accountCursor, accountScrollback, accountOptionAsMeta]);
 
