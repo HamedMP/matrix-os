@@ -817,7 +817,7 @@ if (!gotLock) {
       }, { ...streams.sink, facts: (terminals) => sendTerminalWindowEvent("local-terminal:facts", { terminals }) });
       streams.bind(localTerminalHost);
       localTerminals = localTerminalHost;
-      desktopLink = startDesktopLink({ userData, home: homedir(), appVersion: app.getVersion(), localTerminals: localTerminalHost, pairing: desktopPairing, showDialog: (request) => showMacActivityDialog(mainWindow, request), ...(macActivity ? { activity: (kind) => macActivity.begin(kind) } : {}), computerToken: (slot) => terminalCredentials.token(slot), powerMonitor, quitting: (listener) => app.once("before-quit", listener) });
+      desktopLink = startDesktopLink({ userData, home: homedir(), appVersion: app.getVersion(), localTerminals: localTerminalHost, pairing: desktopPairing, showDialog: (request) => showMacActivityDialog(mainWindow, request), ...(macActivity ? { activity: (kind) => macActivity.begin(kind) } : {}), computerToken: (slot) => terminalCredentials.token(slot), powerMonitor, quitting: (listener) => app.prependOnceListener("will-quit", listener) });
       { const restored = auth.getStatus(); desktopLink.seedAccount(restored.signedIn ? { signedIn: true, userId: restored.userId, handle: restored.handle } : { signedIn: false }); }
       registerLocalTerminalIpc(ipcMain, localTerminalHost, authorizeSender, streams);
       const macTerminalChecks = registerChatMacTerminal(ipcMain, {
