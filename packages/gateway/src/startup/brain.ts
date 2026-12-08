@@ -1,6 +1,7 @@
 import { hostname } from "node:os";
 import { Hono } from "hono";
-import type { StudioV2ModuleContext, StudioV2ModuleHandle } from "../server/studio-v2-startup.js";
+import { PRODUCT_ANALYTICS_PORT, type StudioV2ModuleContext, type StudioV2ModuleHandle } from "../server/studio-v2-startup.js";
+import { safeBrainAnalytics } from "../brain/analytics.js";
 import { BRAIN_CAPTURE_PORT, BRAIN_SEARCH_PORT, DESKTOP_PLACE_NEW_PORT, FEATURE_GATE_PORT } from "../brain/ports.js";
 import { createKernelBrainAnswer } from "../brain/ask/kernel-answer.js";
 import type { Kysely } from "kysely";
@@ -46,6 +47,8 @@ export interface StartBrainOptions {
   watchVault?: boolean;
   /** WS-9 desktop.icons.placeNew, read when an app is accepted; null leaves it in the launcher only. */
   appPlacer?: () => BrainAppPlacer | null;
+  /** The composer's gateway.productAnalytics capture, read per event; null sends nothing. */
+  analytics?: () => ((event: string, props: Record<string, string | number | boolean>) => void) | null;
 }
 
 export interface BrainHandle {
@@ -74,6 +77,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
   try {
     if (!options.db) throw new Error("owner database is not configured");
     const db = options.db as Kysely<BrainDatabase>;
+    const analytics = safeBrainAnalytics(options.analytics ?? (() => null));
     await bootstrapBrainDatabase(db);
     const events = new BrainEventBus({ db });
     const ownerId = options.ownerIds[0];
@@ -98,7 +102,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
         .finally(() => { sweeping = false; });
     }, BRAIN_TEMP_SWEEP_INTERVAL_MS);
     sweepTimer.unref();
-    const captures = new BrainCaptureService({ db, vault });
+    const captures = new BrainCaptureService({ db, vault, analytics });
     const settings = ownerId ? new BrainSettingsService(db, ownerId) : null;
     // Paused or ingest-killed: nothing new is learned; resume rescans, so nothing is missed either.
     const stopLearning = () => isBrainIngestKilled(env) || Boolean(settings?.isPausedCached());
@@ -116,7 +120,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
     }
     runtime = { vault, events, index: null, capture: { captures, daily: new BrainDailyService(vault, captures), vault }, settings, answer: options.answer ?? null,
       onboarding: null };
-    const sessions = new BrainOnboardingService(db, options.answer ?? null);
+    const sessions = new BrainOnboardingService(db, options.answer ?? null, undefined, analytics);
     runtime.onboarding = {
       sessions, suggestions: new BrainSuggestionService(db, options.appPlacer ?? (() => null), undefined, (app) => isOwnerAppInstalled(options.homePath, app)),
       voice: options.voicePorts ? new HerVoiceBridge(options.voicePorts, sessions, options.ownerIds) : null,
@@ -178,7 +182,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
         runtime.index = {
           search,
           graph: new BrainGraphService(db, index),
-          ask: new BrainAskService({ db, index, answer: options.answer ?? null, apps }),
+          ask: new BrainAskService({ db, index, answer: options.answer ?? null, apps, analytics }),
           links: new BrainLinksService({ db, vault, index }),
           state: () => {
             void index.liveCount().then((count) => { indexedCount = count; }, (error: unknown) => {
@@ -233,6 +237,10 @@ export async function startBrainStudio(ctx: StudioV2ModuleContext): Promise<Stud
     app: routes, homePath: ctx.homePath, db: ctx.kysely, ownerIds: ctx.ownerIds, env: ctx.env, flags,
     answer: createKernelBrainAnswer({ homePath: ctx.homePath, fundedProvider: ctx.fundedCredentialProvider, env: ctx.env as NodeJS.ProcessEnv }),
     appPlacer: () => ctx.ports.get(DESKTOP_PLACE_NEW_PORT),
+    analytics: () => {
+      const port = ctx.ports.get(PRODUCT_ANALYTICS_PORT);
+      return port ? (event, props) => port.capture(event, props) : null;
+    },
     voicePorts: () => ctx.ports.get(VOICE_INTERVIEW_PORT),
   });
   try {

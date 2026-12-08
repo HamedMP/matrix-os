@@ -1,3 +1,4 @@
+import type { BrainAnalytics } from "./analytics.js";
 import { sql, type Kysely } from "kysely";
 import {
   BRAIN_CAPTURE_RATE_PER_MINUTE, BRAIN_NOTE_MAX_BYTES, BRAIN_UNDO_WINDOW_MS, BrainCaptureInputSchema,
@@ -67,6 +68,7 @@ export interface CaptureServiceOptions {
   vault: VaultService;
   now?: () => Date;
   ratePerMinute?: number;
+  analytics?: BrainAnalytics;
 }
 
 /** Captures in flight at once (each queue entry lives only while its capture is being written). */
@@ -123,6 +125,7 @@ export class BrainCaptureService implements BrainCapturePort {
       });
     }
     const current = await this.options.db.selectFrom("brain_captures").selectAll().where("id", "=", row.id).executeTakeFirstOrThrow();
+    if (inserted) this.options.analytics?.("brain_capture_saved", { channel: input.channel, target: input.target.kind });
     return toCapture(current, !inserted);
   }
 

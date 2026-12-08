@@ -1,3 +1,4 @@
+import type { BrainAnalytics } from "../analytics.js";
 import { sql, type Kysely } from "kysely";
 import {
   BRAIN_ASK_MAX_SNIPPETS, BRAIN_ASK_RATE_PER_MINUTE, BRAIN_ASK_SNIPPET_MAX_CHARS, BRAIN_ASK_TIMEOUT_MS,
@@ -21,6 +22,7 @@ export interface BrainAnswerPort {
 }
 
 export interface BrainAskOptions {
+  analytics?: BrainAnalytics;
   db: Kysely<BrainDatabase>;
   index: VaultIndex;
   answer: BrainAnswerPort | null;
@@ -116,8 +118,10 @@ export class BrainAskService {
     if (!this.limiter.take(ownerId)) throw new BrainError("capacity");
     const request = BrainAskRequestSchema.parse(raw);
     const retrieved = await this.retrieve(request);
-    const finish = (result: Omit<BrainAskResult, "durationMs">): BrainAskResult =>
-      ({ ...result, durationMs: Math.max(0, Math.round(this.now() - started)) });
+    const finish = (result: Omit<BrainAskResult, "durationMs">): BrainAskResult => {
+      this.options.analytics?.("brain_ask_answered", { status: result.status, grounded: result.status === "answered", citations: result.cited.length });
+      return { ...result, durationMs: Math.max(0, Math.round(this.now() - started)) };
+    };
     const base = { answer: null, cited: [], scope: { searched: { note: retrieved.searched }, droppedGoogle: 0 } };
     if (retrieved.sources.length === 0) return finish({ ...base, status: "no_sources", sources: [], route: null });
     const signal = AbortSignal.timeout(this.options.timeoutMs ?? BRAIN_ASK_TIMEOUT_MS);

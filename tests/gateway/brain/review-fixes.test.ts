@@ -171,3 +171,36 @@ describe("Greptile #4165 second review", () => {
     }
   });
 });
+
+describe("Product events (X-5)", () => {
+  it("sends capture, Ask and onboarding events with enums, counts and booleans only", async () => {
+    const events: Array<{ event: string; props: Record<string, string | number | boolean> }> = [];
+    const h = await createBrainHarness({ answer: null, analytics: (event, props) => { events.push({ event, props }); } });
+    try {
+      const body = { clientCaptureId: randomUUID(), text: "secret plans for Mia", localDate: "2026-12-08", localTime: "09:00" };
+      await h.request("/captures", { method: "POST", body: json(body) });
+      await h.request("/captures", { method: "POST", body: json(body) });
+      await h.request("/ask", { method: "POST", body: json({ question: "what are my plans?" }) });
+      const started = (await (await h.request("/onboarding/start", { method: "POST" })).json()).session;
+      await h.request("/onboarding/stage", { method: "POST", body: json({ sessionId: started.id, baseRevision: started.revision, stage: "life" }) });
+      expect(events.map((e) => e.event)).toEqual(["brain_capture_saved", "brain_ask_answered", "brain_onboarding_stage"]);
+      expect(events[0]!.props).toEqual({ channel: "overlay", target: "daily" });
+      expect(events[1]!.props).toMatchObject({ grounded: false });
+      expect(events[2]!.props).toEqual({ stage: "life", noted: 0 });
+      const serialized = JSON.stringify(events);
+      expect(serialized).not.toMatch(/Mia|secret|plans|Daily\/|[0-9a-f]{8}-[0-9a-f]{4}/);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("keeps working when the analytics sink throws", async () => {
+    const h = await createBrainHarness({ analytics: () => { throw new Error("sink down"); } });
+    try {
+      const res = await h.request("/captures", { method: "POST", body: json({ clientCaptureId: randomUUID(), text: "fine", localDate: "2026-12-08" }) });
+      expect(res.status).toBe(200);
+    } finally {
+      await h.close();
+    }
+  });
+});
