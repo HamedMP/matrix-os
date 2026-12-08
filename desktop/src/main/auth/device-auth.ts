@@ -1,6 +1,7 @@
 // Platform device-authorization flow (FR-001), pure logic with injected fetch
 // and clock so it is fully unit-testable. Contract verified by the 092
 // prototype: specs/094-electron-macos-shell/contracts/gateway-contract.md.
+import { hostname } from "node:os";
 import { AppError, classifyHttpStatus, classifyTransportError } from "../../shared/app-error";
 
 export const DEVICE_CLIENT_ID = "matrix-os-desktop";
@@ -68,14 +69,55 @@ async function parseJson(response: Response): Promise<Record<string, unknown>> {
   throw new AppError("server");
 }
 
+export interface DesktopClientMetadata {
+  kind: "electron_desktop";
+  label: string;
+  hostLabel?: string;
+}
+
+/**
+ * What the approval page shows about this sign-in (spec 2792 LC-2): the
+ * client kind, the app, and this computer's name. Matches the platform's
+ * `DeviceClientMetadataSchema`: the host name is reduced to its allowed
+ * characters and 64 chars, and left out when nothing usable remains. Older
+ * platforms ignore the field.
+ */
+export function desktopClientMetadata(hostName?: string): DesktopClientMetadata {
+  let raw = hostName;
+  if (raw === undefined) {
+    try {
+      raw = hostname();
+    } catch (err: unknown) {
+      console.warn("[auth] computer name unavailable:", err instanceof Error ? err.name : typeof err);
+      raw = "";
+    }
+  }
+  const hostLabel = raw.replace(/[^\p{L}\p{N} ._:@()/+-]/gu, "").trim().slice(0, 64).trim();
+  return { kind: "electron_desktop", label: "Matrix OS", ...(hostLabel ? { hostLabel } : {}) };
+}
+
+/** RFC 8628 `access_denied`: the owner pressed Deny on the approval page. */
+async function isAccessDenied(response: Response): Promise<boolean> {
+  try {
+    const body: unknown = await response.json();
+    return typeof body === "object" && body !== null && (body as { error?: unknown }).error === "access_denied";
+  } catch (err: unknown) {
+    if (err instanceof SyntaxError) return false;
+    throw new AppError("server", { cause: err });
+  }
+}
+
 export async function requestDeviceCode(options: {
   fetchFn: FetchFn;
   baseUrl: string;
   nativeRedirect?: boolean;
   redirectUri?: string;
+  /** This computer's name for the approval page; defaults to the OS host name. */
+  hostName?: string;
 }): Promise<DeviceCodeResponse> {
   const response = await postJson(options.fetchFn, `${options.baseUrl}/api/auth/device/code`, {
     clientId: DEVICE_CLIENT_ID,
+    client: desktopClientMetadata(options.hostName),
     ...(options.nativeRedirect === false ? {} : { redirectUri: options.redirectUri ?? DEVICE_REDIRECT_URI }),
   });
   if (!response.ok) {
@@ -149,6 +191,8 @@ export async function pollForToken(options: {
     }
 
     if (response.status === 410) throw new DeviceFlowError("expired");
+    // Terminal: the owner refused this sign-in. Never retried, never a generic HTTP failure.
+    if (response.status === 400 && await isAccessDenied(response)) throw new DeviceFlowError("denied");
     if (response.status === 429) {
       intervalMs += 5000;
     } else if (response.status !== 428) {
