@@ -451,6 +451,7 @@ function WorkInspectorContent({
     <Tooltip.Provider>
       <aside
         aria-label="Chat inspector"
+        data-work-files-inspector=""
         className={`flex min-h-0 flex-col overflow-hidden border-l ${className}`}
         style={{ borderColor: "var(--border-subtle)", background: "var(--bg-surface)" }}
       >
@@ -473,6 +474,7 @@ function WorkInspectorContent({
             </DropdownMenu.Trigger>
             <DropdownMenu.Portal>
               <DropdownMenu.Content
+                data-work-files-inspector-menu=""
                 align="end"
                 sideOffset={6}
                 className="z-[100] min-w-52 rounded-lg border p-1"
