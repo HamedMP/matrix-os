@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Hono } from "hono";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import catalogJson from "../../../home/system/app-gallery.json" with { type: "json" };
 import { AppGalleryCatalogSchema, type GalleryAppListing } from "../../../packages/contracts/src/app-gallery.js";
 import type { StoreCatalogPage } from "../../../packages/contracts/src/store/index.js";
@@ -12,7 +15,17 @@ import { createStorePlatformClient } from "../../../packages/gateway/src/store/p
 import { StoreView } from "../../../packages/ui/src/store/StoreView.js";
 import { storeRequestErrorFromBody, type StorePort } from "../../../packages/ui/src/store/store-port.js";
 
-afterEach(() => { cleanup(); vi.useRealTimers(); });
+let homePath: string;
+beforeEach(async () => {
+  homePath = await mkdtemp(join(tmpdir(), "matrix-store-discover-"));
+  await mkdir(join(homePath, "apps/folio"), { recursive: true });
+  await writeFile(join(homePath, "apps/folio/matrix.json"), JSON.stringify({ icon: "gallery-folio", listingTrust: "first_party" }));
+});
+afterEach(async () => {
+  cleanup();
+  vi.useRealTimers();
+  await rm(homePath, { recursive: true, force: true });
+});
 
 const gallery = AppGalleryCatalogSchema.parse(catalogJson);
 
@@ -25,7 +38,7 @@ function gatewayPort(options: { connections?: unknown; connectionsStatus?: numbe
     fetchImpl: async () => options.platform === "down" ? new Response("", { status: 503 }) : Response.json({ items: [], nextCursor: null, asOf: "2026-12-08T00:00:00.000Z", stale: false } satisfies StoreCatalogPage),
   });
   registerStoreRoutes(app, {
-    homePath: "/x", ownerIds: ["owner"], env: { MATRIX_FLAGS: "studio_v2,studio_v2_store" } as NodeJS.ProcessEnv, platform,
+    homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: "studio_v2,studio_v2_store" } as NodeJS.ProcessEnv, platform,
     gallery: { async list(): Promise<GalleryAppListing[]> { return gallery.apps.map(a => ({ ...a, installed: a.id === "folio", ...(a.id === "folio" ? { launchPath: "apps/folio" } : {}) })); }, async install() { throw new Error("unused"); } },
   });
   const get = async (path: string) => {
