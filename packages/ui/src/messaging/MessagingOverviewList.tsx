@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } 
 import type { RabbitConnectionStatus, SlackWorkspaceSummary } from "@matrix-os/contracts";
 import { MessagingRequestError, type MessagingClient } from "./messaging-client.js";
 import { RabbitChannelPanel } from "./RabbitChannelPanel.js";
+import { TelegramChannelPanel } from "./TelegramChannelPanel.js";
 import { SlackWorkspacePanel } from "./slack/SlackWorkspacePanel.js";
 
 /**
@@ -11,7 +12,7 @@ import { SlackWorkspacePanel } from "./slack/SlackWorkspacePanel.js";
  */
 export const STALE_AFTER_MS = 5 * 60_000;
 type Row<T> = { state: "loading" } | { state: "error" } | { state: "off" } | { state: "ready"; value: T; checkedAt: number };
-type Open = "whatsapp" | "slack" | null;
+type Open = "telegram" | "whatsapp" | "slack" | null;
 
 const box: CSSProperties = { border: "1px solid var(--matrix-border, var(--border))", borderRadius: 12, overflow: "hidden", marginBottom: 24 };
 const rowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: 12, padding: "12px 14px" };
@@ -57,6 +58,17 @@ export function whatsAppRowDetail(row: Row<RabbitConnectionStatus>): { detail: s
   return { detail: "Link your number with a one-time code", action: "connect" };
 }
 
+export function telegramRowDetail(row: Row<RabbitConnectionStatus>): { detail: string; badge?: string; action: "connect" | "manage" | "retry" | null } {
+  if (row.state === "loading") return { detail: "Checking…", action: null };
+  if (row.state === "off") return { detail: "Not available yet", action: null };
+  if (row.state === "error") return { detail: "Status unavailable", action: "retry" };
+  if (row.value.state === "linked") return { detail: `Connected as ${row.value.maskedHandle ?? "your account"}`, badge: "Connected", action: "manage" };
+  if (row.value.state === "confirm") return { detail: `Confirm ${row.value.maskedHandle ?? "the account"} to finish linking`, action: "manage" };
+  if (row.value.state === "linking") return { detail: "Waiting for you to press Start in Telegram", action: "manage" };
+  if (row.value.state === "unavailable") return { detail: "Not available yet", action: null };
+  return { detail: "Talk to Matrix through @matrix_os_bot, from anywhere", action: "connect" };
+}
+
 export function slackRowDetail(row: Row<SlackWorkspaceSummary[]>): { detail: string; badge?: string; action: "manage" | "retry" | null } {
   if (row.state === "loading") return { detail: "Checking…", action: null };
   if (row.state === "off") return { detail: "Not available yet", action: null };
@@ -67,7 +79,9 @@ export function slackRowDetail(row: Row<SlackWorkspaceSummary[]>): { detail: str
 }
 
 export function MessagingOverviewList({ client, computerName, onOpen }: { client: MessagingClient; computerName?: string | null; onOpen?: (url: string) => void }) {
+  const loadTelegram = useCallback(() => client.rabbit.status("telegram"), [client]);
   const loadWhatsApp = useCallback(() => client.rabbit.status("whatsapp"), [client]);
+  const [telegram, refreshTelegram] = useRow(loadTelegram);
   const loadSlack = useCallback(() => client.slack.workspaces(), [client]);
   const [whatsapp, refreshWhatsApp] = useRow(loadWhatsApp);
   const [slack, refreshSlack] = useRow(loadSlack);
@@ -77,7 +91,7 @@ export function MessagingOverviewList({ client, computerName, onOpen }: { client
   const stale = (row: Row<unknown>) => row.state === "ready" && now - row.checkedAt > STALE_AFTER_MS;
   const toggle = (next: Exclude<Open, null>) => {
     // Closing a detail panel refreshes its row, so the list reflects what changed inside.
-    if (open === next) { setOpen(null); if (next === "whatsapp") refreshWhatsApp(); else refreshSlack(); return; }
+    if (open === next) { setOpen(null); ({ telegram: refreshTelegram, whatsapp: refreshWhatsApp, slack: refreshSlack })[next](); return; }
     setOpen(next);
   };
   const action = (kind: "connect" | "manage" | "retry" | null, target: Exclude<Open, null>, retry: () => void, label: string) => {
@@ -86,6 +100,7 @@ export function MessagingOverviewList({ client, computerName, onOpen }: { client
     return <button type="button" aria-expanded={open === target} aria-label={`${kind === "connect" ? "Connect" : "Manage"} ${label}`}
       onClick={() => toggle(target)}>{kind === "connect" ? "Connect" : "Manage"}</button>;
   };
+  const tg = telegramRowDetail(telegram);
   const wa = whatsAppRowDetail(whatsapp);
   const sl = slackRowDetail(slack);
   return (
@@ -93,7 +108,9 @@ export function MessagingOverviewList({ client, computerName, onOpen }: { client
       <h3 id="messaging-channels-title" style={{ fontSize: 16, fontWeight: 600, margin: 0 }}>Channels</h3>
       <p style={{ ...muted, marginBottom: 12 }}>{`Talk to Matrix from other apps. Messages run on ${computerName ?? "your main computer"}.`}</p>
       <div style={box}>
-        <ChannelRow name="Telegram" detail="Coming soon: talk to Matrix through @matrix_os_bot" divider={false} />
+        <ChannelRow name="Telegram" detail={tg.detail} badge={tg.badge} divider={false} stale={stale(telegram)}
+          action={action(tg.action, "telegram", refreshTelegram, "Telegram")} />
+        {open === "telegram" ? <div style={{ padding: "0 14px 14px" }}><TelegramChannelPanel client={client} onOpen={onOpen} /></div> : null}
         <ChannelRow name="WhatsApp" detail={wa.detail} badge={wa.badge} divider stale={stale(whatsapp)}
           action={action(wa.action, "whatsapp", refreshWhatsApp, "WhatsApp")} />
         {open === "whatsapp" ? (

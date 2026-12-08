@@ -39,8 +39,10 @@ export const WhatsAppPreparedAdmissionSchema = z.object({
   }).strict(),
 }).strict();
 export type WhatsAppPreparedAdmission = z.infer<typeof WhatsAppPreparedAdmissionSchema>;
+/** Telegram senders are numeric Telegram user ids, namespaced so they never collide with phone numbers. */
+export const TelegramSenderSchema = z.string().regex(/^tg:[1-9]\d{0,19}$/);
 const StartSchema = z.object({
-  owner: reference, sender: WhatsAppSenderSchema,
+  owner: reference, sender: z.union([WhatsAppSenderSchema, TelegramSenderSchema]),
   messageId: z.string().min(1).max(256).regex(/^[A-Za-z0-9_.:+/=-]+$/),
   text: z.string().trim().min(1).max(4096), chatId: CanonicalChatIdSchema.optional(),
   machineId: reference.optional(), allowFullAccess: z.boolean().optional(),
@@ -129,7 +131,10 @@ async function boundedJson(response: Response, allowMissingChat = false): Promis
 export function createWhatsAppAgentClient(
   resolveTarget: (owner: string) => Promise<WhatsAppAgentTarget | null | undefined>,
   fetchImpl: typeof fetch = fetch,
+  /** Spec 2795 C2: Telegram shares this client; ids and the Chat title follow the channel. */
+  channel: "whatsapp" | "telegram" = "whatsapp",
 ) {
+  const title = channel === "telegram" ? "Matrix · Telegram" : "Matrix · WhatsApp";
   async function targetFor(owner: string, machineId?: string): Promise<WhatsAppAgentTarget> {
     let target: WhatsAppAgentTarget | null | undefined;
     try { target = await resolveTarget(owner); }
@@ -182,9 +187,11 @@ export function createWhatsAppAgentClient(
     async start(inputValue: WhatsAppAgentStart, authorizeAdmission?: () => Promise<boolean>,
       persistAdmission?: (prepared: WhatsAppPreparedAdmission) => Promise<boolean>): Promise<WhatsAppAgentStartResult> {
       const input = parse(StartSchema, inputValue);
+      // Each channel accepts only its own sender identities.
+      if ((channel === "telegram") !== input.sender.startsWith("tg:")) throw new WhatsAppAgentClientError("invalid_response");
       const prepared = input.preparedAdmission;
       const target = await targetFor(input.owner, input.machineId ?? prepared?.machineId);
-      const clientRequestId = requestId("whatsapp-turn", input.owner, target.machineId, input.sender, input.messageId);
+      const clientRequestId = requestId(`${channel}-turn`, input.owner, target.machineId, input.sender, input.messageId);
       if (prepared && (prepared.machineId !== target.machineId
         || (input.chatId && input.chatId !== prepared.chatId && input.chatId !== prepared.replacedChatId)
         || prepared.request.clientRequestId !== clientRequestId || prepared.request.parts[0]!.text !== input.text
@@ -210,8 +217,8 @@ export function createWhatsAppAgentClient(
         if (authorizeAdmission && !await authorizeAdmission()) throw new WhatsAppAgentClientError("unavailable");
         // Each deleted generation gets a different stable idempotency key.
         const create = CanonicalCreateChatRequestSchema.parse({
-          clientRequestId: requestId("whatsapp-chat", input.owner, target.machineId, ...(replacedChatId ? [replacedChatId] : [])),
-          title: "Matrix · WhatsApp",
+          clientRequestId: requestId(`${channel}-chat`, input.owner, target.machineId, ...(replacedChatId ? [replacedChatId] : [])),
+          title,
         });
         const record = await request(target, "/api/chats", CanonicalChatRecordSchema, create);
         assertOwner(record, input.owner);

@@ -97,8 +97,11 @@ export type RabbitChannel = z.infer<typeof RabbitChannelSchema>;
 /** "Connected" requires a verified link; "linking" means a live code is waiting for the user's first message. */
 export const RabbitConnectionStatusSchema = z.object({
   channel: RabbitChannelSchema,
-  state: z.enum(["unavailable", "not_linked", "linking", "linked"]),
-  maskedHandle: z.string().max(40).nullable(),
+  /** `confirm`: Telegram only. Someone pressed Start with this owner's link; the owner must confirm (R-T2). */
+  state: z.enum(["unavailable", "not_linked", "linking", "confirm", "linked"]),
+  maskedHandle: z.string().max(80).nullable(),
+  /** Set with `confirm`: the link the owner confirms. */
+  pendingLinkId: z.string().uuid().nullable().default(null),
   expiresAt: z.string().datetime().nullable(),
   /** WhatsApp is EU/EEA numbers only (R-W2). */
   region: z.enum(["eea_only", "everywhere"]),
@@ -110,10 +113,13 @@ export const RabbitLinkStartRequestSchema = z.object({
 }).strict();
 export const RabbitLinkStartSchema = z.object({
   channel: RabbitChannelSchema,
-  code: z.string().regex(/^[A-Z2-9]{3}-[A-Z2-9]{3}$/),
+  /** WhatsApp `XXX-XXX`; Telegram's deep-link code is longer and lowercase. */
+  code: z.string().regex(/^(?:[A-Z2-9]{3}-[A-Z2-9]{3}|[a-z2-9]{12})$/),
   expiresAt: z.string().datetime(),
-  /** `https://wa.me/<matrix-number>?text=<code>` so the user sends first (R-W3). */
+  /** `https://wa.me/<matrix-number>?text=<code>` (R-W3) or `https://t.me/<bot>?start=<code>` (R-T2): the user always sends first. */
   deepLink: z.string().max(200).nullable(),
 }).strict();
 export type RabbitLinkStart = z.infer<typeof RabbitLinkStartSchema>;
 export const WHATSAPP_REGION_NOTE = "WhatsApp is available for EU and EEA phone numbers. Everywhere else, use Telegram.";
+export const TelegramLinkConfirmParamSchema = z.object({ linkId: z.string().uuid() }).strict();
+export const TELEGRAM_BOT_DISPLAY = "@matrix_os_bot";
