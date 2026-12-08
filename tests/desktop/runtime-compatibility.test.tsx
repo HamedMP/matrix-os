@@ -74,6 +74,17 @@ describe("runtime compatibility lifecycle", () => {
     if (studio) await waitFor(() => expect(document.activeElement).toBe(draft));
     expect(useUi.getState().rendererOverlayCount).toBe(0);
   });
+  it.each([false, true])("keeps the focused retry when the workspace changes view (initial Studio %s)", async studio => {
+    useDesktopStudioGate.setState({shell:true});
+    useStudioShell.setState({hydrated:true, active:studio});
+    useConnection.setState({ api: client(vi.fn().mockResolvedValue(future)) });
+    render(<RuntimeCompatibilityGate><input aria-label="Draft" /></RuntimeCompatibilityGate>);
+    const retry = await screen.findByRole("button", {name:"Check again"});
+    retry.focus();
+    act(() => useStudioShell.setState({active:!studio}));
+    expect(document.activeElement).toBe(retry);
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  });
   it("uses a legacy release's build SHA without displacing the workspace or repeating after reconnect", async () => {
     const get = vi.fn().mockResolvedValue({ version: "old", build: { sha: "a".repeat(40) } });
     useConnection.setState({ api: client(get) });
