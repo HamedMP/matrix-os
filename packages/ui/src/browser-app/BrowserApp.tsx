@@ -264,6 +264,8 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, ro
     dispatch({ kind: "open", tabId: newBrowserTabId(), computerId: defaultComputer.id, mode: modeFor(defaultComputer, platform), url: "" });
   };
   const streamedComputers = new Set(state.tabs.filter((candidate) => candidate.mode === "streamed").map((candidate) => candidate.computerId));
+  const shownRoute = computer && routeState ? routeState(computer) : undefined;
+  const droppedRoute = shownRoute === "reconnecting" || shownRoute === "lost" ? shownRoute : null;
 
   return (
     <section
@@ -344,10 +346,10 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, ro
         </div>
       ) : null}
       {/* In the layout flow, not over the page: Electron's native page view would cover an overlay. */}
-      {tab?.mode === "routed" && computer && routeState && routeState(computer) !== undefined && routeState(computer) !== "connected" ? (
+      {tab?.mode === "routed" && computer && droppedRoute ? (
         <RouteLostBar
           computer={computer}
-          state={routeState(computer)!}
+          state={droppedRoute}
           thisMac={computers.find((candidate) => candidate.kind === "this_mac" && candidate.status !== "offline")}
           onRetry={() => setReloads((current) => ({ ...current, [tab.tabId]: (current[tab.tabId] ?? 0) + 1 }))}
           onOpenOn={(mac) => dispatch({ kind: "move", tabId: tab.tabId, computerId: mac.id, mode: "this_mac" })}
