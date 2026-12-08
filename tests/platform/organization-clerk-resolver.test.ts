@@ -129,12 +129,26 @@ describe("Clerk organization upstream pagination boundary", () => {
 
     expect(calls).toEqual([
       { path: `/v1/organizations/${org}`, method: "PATCH", body: { name: "Acme Labs" } },
-      { path: `/v1/organizations/${org}/invitations/bulk`, method: "POST", body: { email_addresses: ["one@example.com", "two@example.com"], role: "org:member" } },
+      { path: `/v1/organizations/${org}/invitations/bulk`, method: "POST", body: [{ email_address: "one@example.com", role: "org:member" }, { email_address: "two@example.com", role: "org:member" }] },
       { path: `/v1/organizations/${org}/memberships/user_member0000000000000000`, method: "PATCH", body: { role: "org:admin" } },
       { path: `/v1/organizations/${org}/memberships/user_member0000000000000000`, method: "DELETE", body: undefined },
       { path: `/v1/organizations/${org}/invitations/orginv_pending/revoke`, method: "POST", body: undefined },
       { path: `/v1/organizations/${org}`, method: "DELETE", body: undefined },
     ]);
+  });
+
+  it("creates a hosted Clerk invitation with a private reference for the Matrix extras", async () => {
+    const matrixInviteId = "10000000-0000-4000-8000-000000000001";
+    const fetchImpl = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+      expect(JSON.parse(String(init?.body))).toEqual({
+        email_address: "invite@example.com", role: "org:member", private_metadata: { matrixInviteId },
+      });
+      return Response.json({ id: "orginv_created", created_at: 5_000, updated_at: 5_000, expires_at: 10_000 });
+    });
+    const client = new ClerkOrganizationUpstreamClient({ secretKey: "sk_test_x", fetchImpl });
+    expect(await client.createInvitation({ organizationId: org, role: "org:member", emailAddress: "invite@example.com", matrixInviteId }))
+      .toEqual({ invitationId: "orginv_created", createdAt: new Date(5_000), updatedAt: new Date(5_000), expiresAt: new Date(10_000) });
   });
 
   it("resends a pending invitation by revoking and recreating it", async () => {

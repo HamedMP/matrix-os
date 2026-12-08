@@ -32,7 +32,7 @@ import { resolveValidatedActor } from "./actor.js";
 import { applyClerkOrganizationEvent, type MembershipProjectionHook } from "./commands.js";
 import { MAX_INFLIGHT_RECONCILIATIONS, type OrganizationMembershipProjection } from "./projection.js";
 import { MEMBERSHIP_PAGE_LIMIT, type PlatformOrganizationRepository } from "./repository.js";
-import { parseClerkOrganizationWebhook } from "./roles.js";
+import { parseClerkOrganizationWebhook, type ClerkInvitationSnapshot } from "./roles.js";
 import { verifyClerkWebhookSignature } from "./webhook-signature.js";
 import type { OrganizationManagementDirectory, OrganizationManagementUpstream } from "./management.js";
 
@@ -55,6 +55,11 @@ const ORGANIZATION_LOGO_TYPES = new Set(["image/png", "image/jpeg", "image/webp"
 
 type ErrorStatus = 400 | 401 | 403 | 404 | 409 | 413 | 422 | 503;
 
+export interface OrganizationInvitationSync {
+  apply(event: ClerkInvitationSnapshot): Promise<"applied" | "stale">;
+  resend(input: { organizationId: string; invitationId: string; actorId: string }): Promise<boolean>;
+}
+
 export function createPlatformOrganizationRoutes(options: {
   repository: PlatformOrganizationRepository;
   projection: OrganizationMembershipProjection;
@@ -64,6 +69,7 @@ export function createPlatformOrganizationRoutes(options: {
   webhookSigningSecret?: string;
   /** Read on every delivery, so a package composed later can still register its hook. */
   membershipHook?(): MembershipProjectionHook | undefined;
+  invitationSync?(): OrganizationInvitationSync | undefined;
   resolveActor(c: Context): Promise<string | null>;
   authenticateRuntime(input: { runtimeId: string; bearerToken: string }): Promise<{ runtimeId: string; ownerId: string } | null>;
   now?: () => Date;
@@ -243,7 +249,10 @@ export function createPlatformOrganizationRoutes(options: {
     if (!invitationId.success) return safeJson(c, "Invalid request", 422);
     if (!options.managementUpstream) return safeJson(c, "Organizations unavailable", 503);
     try {
-      await options.managementUpstream.resendInvitation(context.organizationId, invitationId.data);
+      const handled = await options.invitationSync?.()?.resend({
+        organizationId: context.organizationId, invitationId: invitationId.data, actorId: context.actorId,
+      });
+      if (!handled) await options.managementUpstream.resendInvitation(context.organizationId, invitationId.data);
       return mutationResult(c);
     } catch (error: unknown) {
       return mutationFailure(c, "invitation resend", error);
@@ -351,6 +360,11 @@ export function createPlatformOrganizationRoutes(options: {
     c.header("Cache-Control", "no-store");
     if (parsed.kind === "ignored") return c.json({ received: true, outcome: "ignored" });
     try {
+      if (parsed.kind === "invitation") {
+        const sync = options.invitationSync?.();
+        if (!sync) return safeJson(c, "Webhook unavailable", 503);
+        return c.json({ received: true, outcome: await sync.apply(parsed.invitation) });
+      }
       const hook = options.membershipHook?.();
       const result = await applyClerkOrganizationEvent(options.repository, parsed.event, {
         payloadHash: createHash("sha256").update(body).digest("hex"),

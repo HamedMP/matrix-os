@@ -29,17 +29,11 @@ export function hashOrganizationEvent(event: ClerkOrganizationSourceEvent): stri
   })).digest("hex");
 }
 
-/**
- * Lets another package act on a membership in the transaction that projects it as active (WS-11
- * invites, spec 2789 R-17). `prepare` runs before the transaction and may call Clerk; if it throws,
- * nothing is applied and the delivery is retried. `apply` gets the transaction and must not call out.
- * `committed` runs after the commit, best effort.
- */
-export interface MembershipProjectionHook {
-  prepare(input: { organizationId: string; actorId: string }): Promise<unknown>;
-  apply(transaction: PlatformOrganizationRepository["executor"], input: { organizationId: string; actorId: string; membershipId: string; created: boolean; prepared: unknown }): Promise<void>;
-  committed?(organizationId: string): Promise<void>;
-}
+/** Local side effects that follow an applied membership in its projection transaction. */
+export type MembershipProjectionHook = (
+  transaction: PlatformOrganizationRepository["executor"],
+  membership: { organizationId: string; actorId: string },
+) => Promise<void>;
 
 export async function applyClerkOrganizationEvent(
   repository: PlatformOrganizationRepository,
@@ -48,23 +42,15 @@ export async function applyClerkOrganizationEvent(
 ): Promise<OrganizationEventResult> {
   const payloadHash = options.payloadHash ?? hashOrganizationEvent(event);
   const joined = event.membership && event.type !== "organizationMembership.deleted" ? event.membership : undefined;
-  const hook = joined ? options.hook : undefined;
-  const prepared = hook && joined ? await hook.prepare({ organizationId: event.organization.organizationId, actorId: joined.actorId }) : undefined;
   const result = await repository.transaction(async (repo) => {
     const inbox = await repo.recordInboxEvent({ eventId: event.eventId, eventType: event.type, payloadHash });
     if (inbox !== "new") return { outcome: inbox, endedMemberships: [] };
     const applied = await applyEvent(repo, event);
-    if (hook && joined && applied.outcome !== "stale") {
-      await hook.apply(repo.executor, {
-        organizationId: event.organization.organizationId, actorId: joined.actorId, membershipId: joined.membershipId,
-        created: event.type === "organizationMembership.created", prepared,
-      });
+    if (joined && applied.outcome !== "stale") {
+      await options.hook?.(repo.executor, { organizationId: event.organization.organizationId, actorId: joined.actorId });
     }
     await repo.markInboxOutcome(event.eventId, applied.outcome === "conflict" ? "failed" : applied.outcome);
     return applied;
-  });
-  await hook?.committed?.(event.organization.organizationId).catch((error: unknown) => {
-    console.warn("[organizations] membership hook follow-up failed", error instanceof Error ? error.name : "UnknownError");
   });
   return result;
 }

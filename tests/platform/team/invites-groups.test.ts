@@ -1,3 +1,5 @@
+import { ClerkUpstreamError } from "../../../packages/platform/src/organizations/clerk-resolver.js";
+import { mirrorClerkInvitation } from "../../../packages/platform/src/team/invitation-mirror.js";
 import type { Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -75,6 +77,14 @@ describe("Team groups and invites (spec 2789 A2)", () => {
     await destroyTestPlatformDb(fixture.db);
   });
 
+  async function clerkRevoked(invitationId: string) {
+    const row = await db.selectFrom("organization_invites").selectAll().where("clerk_invitation_id", "=", invitationId).executeTakeFirstOrThrow();
+    await mirrorClerkInvitation(db, {
+      organizationId: org, invitationId, role: row.role, emailAddress: row.email_lower!, status: "revoked",
+      createdAt: row.created_at, sourceUpdatedAt: clock, expiresAt: row.expires_at,
+    });
+  }
+
   async function app() {
     const composition = await createTeamOrg({
       env, db, organizations: { repository: new PlatformOrganizationRepository(db, { now: () => clock }), projection },
@@ -138,7 +148,7 @@ describe("Team groups and invites (spec 2789 A2)", () => {
   });
 
   describe("email invites", () => {
-    it("creates pending invites with role and groups, sending each through Clerk with the join page", async () => {
+    it("creates pending invites with role and groups, sending each through the Clerk invitation API", async () => {
       const { call } = await app();
       const group = OrganizationGroupSchema.parse(await (await call("POST", `/api/organizations/${org}/groups`, { name: "Finance" })).json());
       const response = await call("POST", `/api/organizations/${org}/invites`, { emailAddresses: ["Ava@Northwind.test", "leo@northwind.test"], role: "org:member", groupIds: [group.groupId] });
@@ -148,27 +158,19 @@ describe("Team groups and invites (spec 2789 A2)", () => {
         expect.arrayContaining([["ava@northwind.test", "pending", [group.groupId]], ["leo@northwind.test", "pending", [group.groupId]]]),
       );
       expect(upstream.createInvitation).toHaveBeenCalledTimes(2);
-      const redirectUrl = upstream.createInvitation.mock.calls[0]![0].redirectUrl as string;
-      expect(redirectUrl).toMatch(/^https:\/\/app\.matrix-os\.com\/join\/[0-9A-Za-z]{22}$/);
-      // Only the hash is stored, and the code never reaches a log line.
-      const code = redirectUrl.split("/").pop()!;
-      const stored = await db.selectFrom("organization_invites").selectAll().execute();
-      expect(stored.some((row) => Buffer.compare(row.code_hash, hashInviteCode(code)) === 0)).toBe(true);
-      expect(JSON.stringify(stored.map((row) => ({ ...row, code_hash: null })))).not.toContain(code);
-      expect(logs.join("\n")).not.toContain(code);
+      expect(upstream.createInvitation.mock.calls.map(([input]) => input.matrixInviteId).sort())
+        .toEqual(result.invites.map((invite) => invite.inviteId).sort());
+
     });
 
-    it("copied links and Clerk's emailed redirect use the app origin, never the API host in PLATFORM_PUBLIC_URL (codex #4128 r3 P0-1)", async () => {
+    it("copied links use the app origin, never the API host in PLATFORM_PUBLIC_URL (codex #4128 r3 P0-1)", async () => {
       for (const [appUrl, apiUrl] of [["https://app.matrix-os.com", "https://api.matrix-os.com"], ["https://app.preview.matrix-os.dev", "https://api.preview.matrix-os.dev"]] as const) {
         // The Cloud Run shape: the app URL the shell is built with, and the platform's own (API) URL.
         env = { MATRIX_FLAGS: "all", NEXT_PUBLIC_MATRIX_APP_URL: appUrl, PLATFORM_PUBLIC_URL: apiUrl };
         const { call } = await app();
         const link = CreateInviteLinkResultSchema.parse(await (await call("POST", `/api/organizations/${org}/invite-links`, {})).json());
         expect(link.url.slice(0, link.url.lastIndexOf("/"))).toBe(`${appUrl}/join`);
-        const sent = upstream.createInvitation.mock.calls.length;
-        expect((await call("POST", `/api/organizations/${org}/invites`, { emailAddresses: [`leo${sent}@northwind.test`], role: "org:member" })).status).toBe(201);
-        const redirectUrl = upstream.createInvitation.mock.calls[sent]![0].redirectUrl as string;
-        expect(redirectUrl.slice(0, redirectUrl.lastIndexOf("/"))).toBe(`${appUrl}/join`);
+
       }
     });
 
@@ -179,13 +181,15 @@ describe("Team groups and invites (spec 2789 A2)", () => {
       expect(again.status).toBe(409);
     });
 
-    it("shows a Clerk failure as Not sent without echoing provider text", async () => {
+    it("does not expose an unconfirmed draft or provider error", async () => {
       upstream.createInvitation.mockRejectedValueOnce(new Error("Clerk upstream responded 500 secret-detail"));
       const { call } = await app();
       const response = await call("POST", `/api/organizations/${org}/invites`, { emailAddresses: ["ava@northwind.test"], role: "org:member" });
       const body = await response.text();
       expect(body).not.toContain("secret-detail");
-      expect(CreateEmailInvitesResultSchema.parse(JSON.parse(body)).invites[0]!.status).toBe("not_sent");
+      expect(response.status).toBe(503);
+      const list = OrganizationInviteListSchema.parse(await (await call("GET", `/api/organizations/${org}/invites`)).json());
+      expect(list.invites).toEqual([]);
     });
 
     it("refuses a batch that would pass 2,000 members plus pending invites", async () => {
@@ -211,14 +215,20 @@ describe("Team groups and invites (spec 2789 A2)", () => {
   });
 
   describe("revoke, undo and resend", () => {
-    it("revokes at once and lets Undo restore the same invite exactly once inside the window", async () => {
+    it("waits for the Clerk revoke before creating a fresh invitation on undo", async () => {
       const { call } = await app();
       const [invite] = CreateEmailInvitesResultSchema.parse(await (await call("POST", `/api/organizations/${org}/invites`, { emailAddresses: ["ava@northwind.test"], role: "org:member" })).json()).invites;
-      const revoked = await (await call("DELETE", `/api/organizations/${org}/invites/${invite!.inviteId}`)).json() as { revision: number };
+      const path = `/api/organizations/${org}/invites/${invite!.inviteId}`;
+      const { revision } = await (await call("DELETE", path)).json() as { revision: number };
       expect(upstream.revokeInvitation).toHaveBeenCalledWith(org, "orginv_1");
-      const restored = await call("POST", `/api/organizations/${org}/invites/${invite!.inviteId}/undo-revoke`, { revision: revoked.revision });
+      expect((await call("POST", `${path}/undo-revoke`, { revision })).status).toBe(409);
+      await clerkRevoked("orginv_1");
+      const revoked = { revision: revision + 1 };
+      const restored = await call("POST", `${path}/undo-revoke`, { revision: revoked.revision });
       expect(restored.status).toBe(200);
-      expect(OrganizationInviteSchema.parse(await restored.json())).toMatchObject({ inviteId: invite!.inviteId, status: "pending" });
+      const replacement = OrganizationInviteSchema.parse(await restored.json());
+      expect(replacement.status).toBe("pending");
+      expect(replacement.inviteId).not.toBe(invite!.inviteId);
       // A second undo at the old revision loses.
       expect((await call("POST", `/api/organizations/${org}/invites/${invite!.inviteId}/undo-revoke`, { revision: revoked.revision })).status).toBe(409);
     });
@@ -238,6 +248,7 @@ describe("Team groups and invites (spec 2789 A2)", () => {
       expect(await composition.cleanups!.run()).toEqual({ done: 0, failed: 0 });
       clock = new Date(clock.getTime() + 31_000);
       expect((await call("DELETE", `/api/organizations/${org}/invites/${invites[0]!.inviteId}`)).status).toBe(200);
+      expect(await composition.cleanups!.run()).toEqual({ done: 1, failed: 0 });
       expect(await pending()).toEqual([]);
       expect(upstream.revokeInvitation).toHaveBeenLastCalledWith(org, expect.stringMatching(/^orginv_[12]$/));
     });
@@ -247,11 +258,11 @@ describe("Team groups and invites (spec 2789 A2)", () => {
       const invites = CreateEmailInvitesResultSchema.parse(await (await call("POST", `/api/organizations/${org}/invites`, { emailAddresses: ["ava@northwind.test", "leo@northwind.test"], role: "org:member" })).json()).invites;
       const queued = () => db.selectFrom("organization_clerk_cleanups").select(["target_id", "state"]).execute();
       // Already accepted, revoked or gone at Clerk: there is nothing left to revoke.
-      upstream.revokeInvitation.mockRejectedValueOnce(Object.assign(new Error("Clerk upstream responded 404"), { status: 404 }));
+      upstream.revokeInvitation.mockRejectedValueOnce(new ClerkUpstreamError(404));
       expect((await call("DELETE", `/api/organizations/${org}/invites/${invites[0]!.inviteId}`)).status).toBe(200);
       expect(await queued()).toEqual([]);
       // Clerk refusing our credentials is not about the invitation, so that one is kept and retried.
-      upstream.revokeInvitation.mockRejectedValueOnce(Object.assign(new Error("Clerk upstream responded 401"), { status: 401 }));
+      upstream.revokeInvitation.mockRejectedValueOnce(new ClerkUpstreamError(401));
       expect((await call("DELETE", `/api/organizations/${org}/invites/${invites[1]!.inviteId}`)).status).toBe(200);
       expect(await queued()).toEqual([{ target_id: "orginv_2", state: "pending" }]);
     });
@@ -275,26 +286,28 @@ describe("Team groups and invites (spec 2789 A2)", () => {
 
     it("refuses Undo after the window", async () => {
       const { call } = await app();
-      const [invite] = CreateEmailInvitesResultSchema.parse(await (await call("POST", `/api/organizations/${org}/invites`, { emailAddresses: ["ava@northwind.test"], role: "org:member" })).json()).invites;
+      const { invite } = CreateInviteLinkResultSchema.parse(await (await call("POST", `/api/organizations/${org}/invite-links`, {})).json());
       const revoked = await (await call("DELETE", `/api/organizations/${org}/invites/${invite!.inviteId}`)).json() as { revision: number };
       clock = new Date(clock.getTime() + 11_000);
       expect((await call("POST", `/api/organizations/${org}/invites/${invite!.inviteId}/undo-revoke`, { revision: revoked.revision })).status).toBe(409);
     });
 
-    it("resend expires the old invite and issues a fresh code", async () => {
+    it("resend asks Clerk to revoke before creating a fresh invitation", async () => {
       const { call } = await app();
       const [invite] = CreateEmailInvitesResultSchema.parse(await (await call("POST", `/api/organizations/${org}/invites`, { emailAddresses: ["ava@northwind.test"], role: "org:member" })).json()).invites;
       const fresh = OrganizationInviteSchema.parse(await (await call("POST", `/api/organizations/${org}/invites/${invite!.inviteId}/resend`, {})).json());
       expect(fresh.inviteId).not.toBe(invite!.inviteId);
+      expect(upstream.revokeInvitation).toHaveBeenCalledWith(org, "orginv_1");
+      await clerkRevoked("orginv_1");
       const list = OrganizationInviteListSchema.parse(await (await call("GET", `/api/organizations/${org}/invites`)).json());
-      expect(list.invites.find((entry) => entry.inviteId === invite!.inviteId)?.status).toBe("expired");
-      const codes = upstream.createInvitation.mock.calls.map((callArgs) => (callArgs[0].redirectUrl as string).split("/").pop());
-      expect(new Set(codes).size).toBe(2);
+      expect(list.invites.find((entry) => entry.inviteId === invite!.inviteId)?.status).toBe("revoked");
+      expect(upstream.createInvitation.mock.calls[1]![0].matrixInviteId).toBe(fresh.inviteId);
+
     });
 
-    it("the sweeper expires pending invites past their expiry", async () => {
+    it("the sweeper expires Matrix-issued links past their expiry", async () => {
       const { call, composition } = await app();
-      await call("POST", `/api/organizations/${org}/invites`, { emailAddresses: ["ava@northwind.test"], role: "org:member" });
+      await call("POST", `/api/organizations/${org}/invite-links`, {});
       clock = new Date(clock.getTime() + 31 * 24 * 60 * 60_000);
       expect(await composition.invites!.expireDue()).toBe(1);
       expect(await composition.invites!.expireDue()).toBe(0);
@@ -353,29 +366,18 @@ describe("Team groups and invites (spec 2789 A2)", () => {
       expect(list.invites.filter((invite) => invite.status === "pending")).toHaveLength(500);
     });
 
-    it("revokes a Clerk invitation that finished sending after its invite was revoked", async () => {
-      let release!: () => void;
-      upstream.createInvitation.mockImplementationOnce(async () => { await new Promise<void>((resolve) => { release = resolve; }); return { invitationId: "orginv_late" }; });
-      const { call } = await app();
-      const sending = call("POST", `/api/organizations/${org}/invites`, { emailAddresses: ["ava@northwind.test"], role: "org:member" });
-      await vi.waitFor(() => expect(upstream.createInvitation).toHaveBeenCalled());
-      const [row] = await db.selectFrom("organization_invites").select("invite_id").execute();
-      await call("DELETE", `/api/organizations/${org}/invites/${row!.invite_id}`);
-      release();
-      await sending;
-      expect(upstream.revokeInvitation).toHaveBeenCalledWith(org, "orginv_late");
-    });
+
   });
 
   it("records who did each admin action, and an undo never erases the revoke (#4125 audit)", async () => {
     const { call } = await app();
     const group = OrganizationGroupSchema.parse(await (await call("POST", `/api/organizations/${org}/groups`, { name: "Ops" })).json());
     await call("PATCH", `/api/organizations/${org}/groups/${group.groupId}`, { name: "Ops team", revision: group.revision });
-    const [invite] = CreateEmailInvitesResultSchema.parse(await (await call("POST", `/api/organizations/${org}/invites`, { emailAddresses: ["ava@northwind.test"], role: "org:member" })).json()).invites;
+    const { invite } = CreateInviteLinkResultSchema.parse(await (await call("POST", `/api/organizations/${org}/invite-links`, {})).json());
     const revoked = await (await call("DELETE", `/api/organizations/${org}/invites/${invite!.inviteId}`)).json() as { revision: number };
     await call("POST", `/api/organizations/${org}/invites/${invite!.inviteId}/undo-revoke`, { revision: revoked.revision });
     const audit = await db.selectFrom("organization_audit").select(["actor_id", "action", "subject_ref"]).orderBy("entry_id").execute();
-    expect(audit.map((entry) => entry.action)).toEqual(["team.group.created", "team.group.renamed", "team.invite.created", "team.invite.revoked", "team.invite.restored"]);
+    expect(audit.map((entry) => entry.action)).toEqual(["team.group.created", "team.group.renamed", "team.invite_link.created", "team.invite.revoked", "team.invite.restored"]);
     expect(new Set(audit.map((entry) => entry.actor_id))).toEqual(new Set([admin]));
     expect(JSON.stringify(audit)).not.toContain("ava@");
   });

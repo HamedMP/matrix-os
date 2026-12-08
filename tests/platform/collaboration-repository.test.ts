@@ -131,7 +131,7 @@ describe("PlatformCollaborationRepository", () => {
       ...(state === "active" ? { audience: "current_membership" as const } : {}),
       authorityGeneration: 1,
       metadataRevision: revision,
-      app: { ...app, shareRevision: revision, state, name: "Team Tracker", thumbnail: { sha256: iconSha256, contentType: "image/png", base64: icon.toString("base64") } },
+      app: { ...app, shareRevision: revision, state, ...(state === "active" ? { name: "Team Tracker", thumbnail: { sha256: iconSha256, contentType: "image/png" as const, base64: icon.toString("base64") } } : {}) },
       recipients: [],
     });
     await event(1, "active");

@@ -1,11 +1,17 @@
 import { createHmac } from "node:crypto";
+import { Hono } from "hono";
+import { createTeamOrg } from "../../packages/platform/src/team/wiring.js";
+import type { TeamOrgDatabase } from "../../packages/platform/src/team/database.js";
+import { settleAcceptedInvites } from "../../packages/platform/src/team/membership-hook.js";
+import { hashInviteCode } from "../../packages/platform/src/team/invite-codes.js";
 import type { Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bootstrapPlatformOrganizationDatabase, type OrganizationPlatformDatabase } from "../../packages/platform/src/organizations/database.js";
 import { PlatformOrganizationRepository } from "../../packages/platform/src/organizations/repository.js";
 import { createOrganizationMembershipProjection } from "../../packages/platform/src/organizations/projection.js";
 import { createCollaborationControlAuthority } from "../../packages/platform/src/collaboration/control-authority.js";
-import { createPlatformOrganizationRoutes } from "../../packages/platform/src/organizations/routes.js";
+import type { MembershipProjectionHook } from "../../packages/platform/src/organizations/commands.js";
+import { createPlatformOrganizationRoutes, type OrganizationInvitationSync } from "../../packages/platform/src/organizations/routes.js";
 import type { OrganizationManagementUpstream } from "../../packages/platform/src/organizations/management.js";
 import { createTestPlatformDb, destroyTestPlatformDb, type TestPlatformDb } from "./platform-db-test-helper.js";
 
@@ -383,6 +389,105 @@ describe("platform organization routes (T018)", () => {
     const response = await app.request("/webhooks/clerk/organizations", { method: "POST", headers: signed("msg_long_image", removed, clock), body: removed });
     expect(response.status).toBe(200);
     expect(await repository.getMembership({ organizationId: org, actorId: member })).toMatchObject({ state: "removed", imageUrl: null });
+  });
+
+  it.each(["invitation first", "membership first", "reconciled membership"])("applies teams from Clerk acceptance with %s", async (order) => {
+    actor = admin;
+    const db = fixture.db.kysely as unknown as Kysely<TeamOrgDatabase>;
+    await projection.reconcile(org);
+    let sync: OrganizationInvitationSync | undefined;
+    let hook: MembershipProjectionHook | undefined;
+    const team = await createTeamOrg({
+      env: { MATRIX_FLAGS: "all" }, db, now: () => clock, resolveActor: async () => actor,
+      organizations: { repository, projection, setInvitationSync: (value) => { sync = value; }, setMembershipHook: (value) => { hook = value; } },
+      inviteUpstream: { createInvitation: async () => ({ invitationId: "orginv_secondary" }), revokeInvitation: async () => undefined },
+    });
+    const combined = createPlatformOrganizationRoutes({
+      repository, projection, controlAuthority: authority, managementUpstream, webhookSigningSecret: signingSecret,
+      now: () => clock, resolveActor: async () => actor, authenticateRuntime: async () => null,
+      invitationSync: () => sync, membershipHook: () => hook,
+    });
+    const { group } = await team.groups!.create({ organizationId: org, name: "Finance", actorId: admin });
+    await team.invites!.createEmailInvites({
+      organizationId: org, organizationSlug: "route-org", actorId: admin,
+      role: "org:member", groupIds: [group.groupId], emailAddresses: ["secondary@example.com"],
+    });
+    const t = clock.getTime();
+    const accepted = JSON.stringify({ type: "organizationInvitation.accepted", timestamp: t + 5, data: {
+      id: "orginv_secondary", organization_id: org, role: "org:member", status: "accepted", user_id: outsider,
+      email_address: "secondary@example.com", created_at: t, updated_at: t + 5, expires_at: t + 60_000,
+    } });
+    const joined = clerkMembershipEvent("organizationMembership.updated", outsider, "org:member", t + 4, undefined, { identifier: "username" }, t + 4);
+    const events = order === "reconciled membership" ? [accepted] : order === "invitation first"
+      ? [accepted, joined, accepted] : [joined, accepted, joined];
+    for (const [index, body] of events.entries()) {
+      const delivery = await combined.request("/webhooks/clerk/organizations", { method: "POST", headers: signed(`msg_accept_${index}`, body, clock), body });
+      expect(delivery.status).toBe(200);
+    }
+    if (order === "reconciled membership") {
+      const currentOrganization = (await repository.getOrganization(org))!;
+      await repository.reconcileOrganization({ organization: currentOrganization, members: [{
+        membershipId: `orgmem_${outsider}`, actorId: outsider, role: "org:member", createdAt: new Date(t + 4), sourceUpdatedAt: new Date(t + 4),
+      }] }, clock);
+      expect(await db.transaction().execute((trx) => settleAcceptedInvites(trx))).toBe(1);
+      expect(await db.transaction().execute((trx) => settleAcceptedInvites(trx))).toBe(0);
+    }
+    expect(await db.selectFrom("organization_group_members").select(["group_id", "actor_id", "membership_id"]).execute()).toEqual([
+      { group_id: group.groupId, actor_id: outsider, membership_id: `orgmem_${outsider}` },
+    ]);
+  });
+
+  it.each(["DELETE", "resend"])("mirrors legacy Settings %s from Clerk and rejects the old Matrix code", async (action) => {
+    actor = admin;
+    const db = fixture.db.kysely as unknown as Kysely<TeamOrgDatabase>;
+    let sync: OrganizationInvitationSync | undefined;
+    const team = await createTeamOrg({
+      env: { MATRIX_FLAGS: "all" }, db, now: () => clock, resolveActor: async () => actor,
+      organizations: { repository, projection, setInvitationSync: (value: typeof sync) => { sync = value; } },
+    });
+    const combined = new Hono();
+    combined.route("/", createPlatformOrganizationRoutes({
+      repository, projection, controlAuthority: authority, managementUpstream, webhookSigningSecret: signingSecret,
+      now: () => clock, resolveActor: async () => actor, authenticateRuntime: async () => null,
+      invitationSync: () => sync,
+    }));
+    combined.route("/", team.routes);
+    const code = "A".repeat(22);
+    await db.insertInto("organization_invites").values({
+      invite_id: "10000000-0000-4000-8000-000000000001", organization_id: org, kind: "email", email_lower: "pending@example.com",
+      code_hash: hashInviteCode(code), code_preview: code.slice(0, 4), role: "org:member", state: "pending", max_uses: 1,
+      clerk_invitation_id: "orginv_pending", created_by: admin, created_at: clock, expires_at: new Date(clock.getTime() + 60_000),
+    }).execute();
+    const prefix = `/api/organizations/${org}/invitations/orginv_pending`;
+    const response = await combined.request(action === "DELETE" ? prefix : `${prefix}/resend`, { method: action === "DELETE" ? "DELETE" : "POST" });
+    expect(response.status).toBe(200);
+    expect(action === "DELETE" ? managementUpstream.revokeInvitation : managementUpstream.resendInvitation).toHaveBeenCalledWith(org, "orginv_pending");
+    for (const [status, timestamp] of [["revoked", clock.getTime() + 1], ["pending", clock.getTime()]] as const) {
+      const body = JSON.stringify({ type: `organizationInvitation.${status === "pending" ? "created" : "revoked"}`, timestamp, data: {
+        id: "orginv_pending", organization_id: org, status, email_address: "pending@example.com", role: "org:member",
+        created_at: clock.getTime(), updated_at: timestamp, expires_at: clock.getTime() + 60_000,
+      } });
+      const delivery = await combined.request("/webhooks/clerk/organizations", { method: "POST", headers: signed(`msg_${status}`, body, clock), body });
+      expect(await delivery.json()).toMatchObject({ outcome: status === "revoked" ? "applied" : "stale" });
+    }
+    expect(await team.join!.landing(code)).toEqual({ state: "invalid" });
+  });
+
+  it("keeps a replacement membership when a former membership is deleted later", async () => {
+    const send = async (type: string, id: string, createdAt: number, updatedAt: number) => {
+      const event = JSON.parse(clerkMembershipEvent(type, member, "org:member", updatedAt));
+      Object.assign(event.data, { id, created_at: createdAt });
+      event.timestamp = updatedAt;
+      const body = JSON.stringify(event);
+      return app.request("/webhooks/clerk/organizations", { method: "POST", headers: signed(`msg_${id}_${updatedAt}`, body, clock), body });
+    };
+    await send("organizationMembership.updated", "orgmem_new", 2_000, 3_000);
+    await send("organizationMembership.created", "orgmem_new", 2_000, 2_000);
+    await send("organizationMembership.deleted", "orgmem_old", 1_000, 4_000);
+    await send("organizationMembership.updated", "orgmem_old", 1_000, 3_500);
+    expect(await repository.getMembership({ organizationId: org, actorId: member })).toMatchObject({
+      state: "active", membershipId: "orgmem_new", sourceUpdatedAt: new Date(3_000),
+    });
   });
 
   it("verifies, deduplicates and applies Clerk organization webhooks with the correct status codes", async () => {

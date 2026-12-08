@@ -130,7 +130,7 @@ export function useTeamRoster(options: {
   return {
     view: deriveTeamPageView(state, now()),
     state,
-    retry: () => load("replace"),
+    retry: () => restart.current(),
     loadMore: () => {
       const current = stateRef.current;
       if (current.status === "ready" && current.nextCursor) load("append", current.nextCursor);

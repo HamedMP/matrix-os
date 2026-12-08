@@ -9,7 +9,14 @@
  */
 import { TEAM_ROSTER_PAGE_LIMIT, TeamActorIdSchema, type TeamRosterPage } from "@matrix-os/contracts";
 import type { OrganizationMembershipProjection } from "../organizations/projection.js";
-import type { PlatformOrganizationRepository } from "../organizations/repository.js";
+import type { Kysely } from "kysely";
+import type { MembershipRecord, PlatformOrganizationRepository } from "../organizations/repository.js";
+
+import type { TeamOrgDatabase } from "./database.js";
+import type { JoinUpstream } from "./join.js";
+import { recordOrgAudit } from "./audit.js";
+import { TeamOrgError } from "./http.js";
+import { lockMembershipProjection } from "./membership-hook.js";
 
 export interface TeamMemberProfile {
   displayName?: string | null;
@@ -19,6 +26,7 @@ export interface TeamMemberProfile {
 export interface TeamRosterDeps {
   repository: Pick<PlatformOrganizationRepository, "readSnapshot">;
   projection: Pick<OrganizationMembershipProjection, "isCurrentMember">;
+  revokedJoins?: ReturnType<typeof createRevokedJoinActions>;
   /** Platform account profiles used when the projection has no Clerk profile yet. */
   resolveMemberProfiles?(actorIds: readonly string[]): Promise<Map<string, TeamMemberProfile>>;
 }
@@ -70,6 +78,8 @@ export async function readTeamRoster(deps: TeamRosterDeps, input: {
   const profiles = missingProfiles.length > 0 && deps.resolveMemberProfiles
     ? await deps.resolveMemberProfiles(missingProfiles)
     : new Map<string, TeamMemberProfile>();
+  const flagged = viewer.role === "org:admin" && deps.revokedJoins
+    ? await deps.revokedJoins.flagged(organization.organizationId, page.members) : [];
   const observedAt = organization.verifiedAt ?? organization.sourceUpdatedAt;
   return {
     kind: "ok",
@@ -89,10 +99,91 @@ export async function readTeamRoster(deps: TeamRosterDeps, input: {
           displayName: member.displayName ?? profile?.displayName ?? member.actorId,
           ...(emailAddress ? { emailAddress } : {}),
           role: viewerRole(member.role),
+          ...(member.clerkCreatedAt ? { joinedAt: member.clerkCreatedAt.toISOString() } : {}),
+          ...(flagged.includes(member.membershipId) ? { joinedAfterInviteRevoked: {
+            label: "Joined after their invite was revoked" as const, membershipId: member.membershipId,
+          } } : {}),
         };
       }),
       ...(page.nextActorId ? { nextCursor: encodeRosterCursor(page.nextActorId) } : {}),
       observedAt: observedAt.toISOString(),
+    },
+  };
+}
+
+
+export function createRevokedJoinActions(options: {
+  db: Kysely<TeamOrgDatabase>;
+  upstream: Pick<JoinUpstream, "getMembership" | "listVerifiedEmails">;
+  removeMember?: (organizationId: string, actorId: string) => Promise<void>;
+}) {
+  const { db, upstream, removeMember } = options;
+  async function matches(organizationId: string, member: Pick<MembershipRecord, "actorId" | "membershipId" | "clerkCreatedAt">) {
+    if (!member.clerkCreatedAt) return false;
+    const revoked = db.selectFrom("organization_invites as i").select("i.invite_id")
+      .where("i.organization_id", "=", organizationId).where("i.revoked_at", "<", member.clerkCreatedAt)
+      .where((eb) => eb.or([eb("i.kind", "=", "link"), eb("i.clerk_updated_at", "is not", null)]));
+    const linked = await revoked.where((eb) => eb.or([
+      eb("i.accepted_actor_id", "=", member.actorId),
+      eb.exists(eb.selectFrom("organization_invite_redemptions as r").select("r.invite_id")
+        .whereRef("r.invite_id", "=", "i.invite_id").where("r.actor_id", "=", member.actorId)
+        .where("r.membership_id", "=", member.membershipId)),
+    ])).limit(1).executeTakeFirst();
+    if (linked) return true;
+    const emailInvites = revoked.where("i.clerk_invitation_id", "is not", null);
+    if (!await emailInvites.limit(1).executeTakeFirst()) return false;
+    const emails = await upstream.listVerifiedEmails(member.actorId);
+    return emails.length > 0 && Boolean(await emailInvites.where("i.email_lower", "in", emails).limit(1).executeTakeFirst());
+  }
+
+  return {
+    async flagged(organizationId: string, members: readonly MembershipRecord[]) {
+      const flagged: string[] = [];
+      const earliest = await db.selectFrom("organization_invites").select("revoked_at")
+        .where("organization_id", "=", organizationId).where("revoked_at", "is not", null)
+        .orderBy("revoked_at").limit(1).executeTakeFirst();
+      if (!earliest?.revoked_at) return flagged;
+      const candidates = members.filter((member) => member.clerkCreatedAt && member.clerkCreatedAt > earliest.revoked_at!);
+      for (let offset = 0; offset < candidates.length; offset += 8) {
+        const batch = await Promise.allSettled(candidates.slice(offset, offset + 8).map(async (member) =>
+          await matches(organizationId, member) ? member.membershipId : null));
+        for (const result of batch) {
+          if (result.status === "rejected") console.warn("[team] revoked join lookup failed", result.reason instanceof Error ? result.reason.name : "UnknownError");
+          else if (result.value) flagged.push(result.value);
+        }
+      }
+      return flagged;
+    },
+
+    async remove(input: { organizationId: string; actorId: string; targetActorId: string; membershipId: string }) {
+      if (!removeMember) throw new TeamOrgError("unavailable", "Organizations unavailable");
+      if (input.actorId === input.targetActorId) throw new TeamOrgError("conflict", "Another admin must remove you");
+      const current = await upstream.getMembership(input.organizationId, input.targetActorId);
+      if (!current) return;
+      if (current.membershipId !== input.membershipId) throw new TeamOrgError("conflict", "Changed elsewhere");
+      if (!await matches(input.organizationId, {
+        actorId: input.targetActorId, membershipId: current.membershipId, clerkCreatedAt: current.createdAt,
+      })) throw new TeamOrgError("conflict", "Changed elsewhere");
+
+      await db.transaction().execute(async (trx) => {
+        await lockMembershipProjection(trx, input.organizationId);
+        const target = await trx.selectFrom("organization_memberships").select("membership_id")
+          .where("organization_id", "=", input.organizationId).where("actor_id", "=", input.targetActorId)
+          .where("state", "=", "active").executeTakeFirst();
+        if (target?.membership_id !== input.membershipId) throw new TeamOrgError("conflict", "Changed elsewhere");
+        const logged = await trx.selectFrom("organization_audit").select("entry_id")
+          .where("organization_id", "=", input.organizationId).where("subject_ref", "=", input.membershipId)
+          .where("action", "=", "team.member.removal_requested").limit(1).executeTakeFirst();
+        if (!logged) await recordOrgAudit(trx, {
+          organizationId: input.organizationId, actorId: input.actorId, action: "team.member.removal_requested",
+          subjectRef: input.membershipId, detail: { member: input.targetActorId },
+        });
+      });
+      // Clerk addresses the DELETE by actor. Repeat the ID check immediately before calling it.
+      const latest = await upstream.getMembership(input.organizationId, input.targetActorId);
+      if (!latest) return;
+      if (latest.membershipId !== input.membershipId) throw new TeamOrgError("conflict", "Changed elsewhere");
+      await removeMember(input.organizationId, input.targetActorId);
     },
   };
 }

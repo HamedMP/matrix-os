@@ -1,166 +1,71 @@
-/**
- * Clerk cleanup queue (spec 2789 §11; review #4128 P0-1..P0-3).
- *
- * A revoked or replaced email invite must lose its Clerk invitation. A membership
- * a failed join may have created is quarantined. The work row is written in the
- * same transaction as the Matrix change, and Clerk is called after the commit. A failed call stays
- * `pending` and is retried by the callers and by the sweeper, up to
- * CLERK_CLEANUP_MAX_ATTEMPTS; then it is marked `failed` and logged.
- *
- * An invitation revoke stays on record until Clerk confirms it. When Clerk answers
- * that the invitation is no longer pending, it may have been accepted, so the row
- * is kept as `failed` (unresolved): the membership webhook reads it and quarantines
- * the possible membership (`membership-hook.ts`).
- *
- * The worker can confirm absence; a live membership needs review. Clerk's
- * user-addressed DELETE cannot enforce membership-id provenance atomically.
- *
- * Each attempt is claimed with one UPDATE at the time its own call begins, and
- * its result is written only if no later claim took the row. No Clerk call runs
- * inside a transaction.
- */
+/** Retries Clerk invitation revokes outside the transaction that requested them. */
 import { sql, type Kysely } from "kysely";
-import type { OrganizationPlatformDatabase } from "../organizations/database.js";
-import { PlatformOrganizationRepository } from "../organizations/repository.js";
-import type { ClerkCleanupKind, TeamOrgDatabase } from "./database.js";
-import { lockMembershipProjection, queueMembershipReview, recordMembershipAbsent } from "./membership-reviews.js";
+import { ClerkUpstreamError } from "../organizations/clerk-resolver.js";
+import type { TeamOrgDatabase } from "./database.js";
 
 export const CLERK_CLEANUP_MAX_ATTEMPTS = 20;
-/** Longer than one cleanup's Clerk calls (10 s timeout each), so a claimed attempt has ended before the next. */
 export const CLERK_CLEANUP_LEASE_MS = 30_000;
-export const CLERK_CLEANUP_INLINE_LIMIT = 3;
 
-/** Clerk's status for a revoke of an invitation that no longer exists: confirmed gone. */
-const INVITATION_GONE: readonly number[] = [404, 410];
-/**
- * The invitation exists but is no longer pending: accepted, or already revoked (the request has no
- * body, so these can only be about the invitation). No retry can change it, and it is not a confirmation.
- */
-const INVITATION_NOT_PENDING: readonly number[] = [400, 409, 422];
-
-/** A kind whose methods are missing stays pending until a client that has them runs. */
-export interface ClerkCleanupUpstream {
-  /** A refusal should carry Clerk's HTTP status as `status`. 401, 403, 408, 429 and 5xx are retried. */
-  revokeInvitation?(organizationId: string, invitationId: string): Promise<void>;
-  /** The person's current membership, its Clerk id and when Clerk created it, or null. */
-  getMembership?(organizationId: string, actorId: string): Promise<{ membershipId: string; createdAt: Date | null } | null>;
-}
-type CleanupRow = { organization_id: string; kind: ClerkCleanupKind; target_id: string };
-
-/**
- * Call inside the transaction that makes the cleanup necessary. One pending row per target. A
- * membership's id is accepted only from a confirmed creation response; an unknown outcome is
- * kept as evidence for review.
- */
 export async function enqueueClerkCleanup(db: Kysely<TeamOrgDatabase>, entry: {
-  organizationId: string; kind: ClerkCleanupKind; targetId: string; membershipId?: string; createdSince?: Date; inviteId?: string; now: Date;
+  organizationId: string; targetId: string; now: Date;
 }): Promise<void> {
-  if (entry.kind === "remove_membership") {
-    return queueMembershipReview(db, { ...entry, actorId: entry.targetId });
-  }
   await db.insertInto("organization_clerk_cleanups")
-    .values({
-      organization_id: entry.organizationId, kind: entry.kind, target_id: entry.targetId,
-      invite_id: entry.inviteId ?? null,
-      created_at: entry.now, updated_at: entry.now,
-    })
-    .onConflict((conflict) => conflict.columns(["organization_id", "kind", "target_id"]).where("state", "=", "pending").doUpdateSet({
-      invite_id: sql`COALESCE(EXCLUDED.invite_id, organization_clerk_cleanups.invite_id)`,
-    }))
+    .values({ organization_id: entry.organizationId, target_id: entry.targetId, created_at: entry.now, updated_at: entry.now })
+    .onConflict((conflict) => conflict.columns(["organization_id", "kind", "target_id"]).where("state", "=", "pending").doNothing())
     .execute();
 }
 
 export class ClerkCleanups {
   private readonly now: () => Date;
-  constructor(private readonly deps: { db: Kysely<TeamOrgDatabase>; upstream?: ClerkCleanupUpstream; now?: () => Date }) {
+  constructor(private readonly deps: {
+    db: Kysely<TeamOrgDatabase>;
+    upstream?: { revokeInvitation(organizationId: string, invitationId: string): Promise<void> };
+    now?: () => Date;
+  }) {
     this.now = deps.now ?? (() => new Date());
   }
 
-  /**
-   * Sends pending cleanups, least-tried first, one claimed attempt each. Never throws: the Matrix
-   * change that queued the work has already committed, and the sweeper tries again. With an
-   * `organizationId` (a request, right after its commit) only CLERK_CLEANUP_INLINE_LIMIT are sent,
-   * so a Clerk outage cannot hold the request for long.
-   */
-  async run(input: { organizationId?: string; limit?: number } = {}): Promise<{ done: number; failed: number }> {
+  async run(input: { organizationId?: string; targetId?: string; limit?: number } = {}): Promise<{ done: number; failed: number }> {
+    const { db, upstream } = this.deps;
     const result = { done: 0, failed: 0 };
-    const upstream = this.deps.upstream;
-    const kinds: ClerkCleanupKind[] = [
-      ...(upstream?.revokeInvitation ? ["revoke_invitation" as const] : []),
-      "remove_membership",
-    ];
-    if (!upstream || kinds.length === 0) return result;
-    const db = this.deps.db;
+    if (!upstream) return result;
     try {
-      const leaseStart = new Date(this.now().getTime() - CLERK_CLEANUP_LEASE_MS);
-      let query = db.selectFrom("organization_clerk_cleanups").select(["cleanup_id", "organization_id", "kind"])
-        .where("state", "=", "pending").where("kind", "in", kinds)
-        .where("review_resolution", "is", null)
-        .where((eb) => eb.or([eb("attempts", "=", 0), eb("updated_at", "<=", leaseStart)]))
-        .orderBy("attempts").orderBy("updated_at").limit(input.limit ?? (input.organizationId ? CLERK_CLEANUP_INLINE_LIMIT : 50));
+      let query = db.selectFrom("organization_clerk_cleanups").select("cleanup_id")
+        .where("state", "=", "pending")
+        .where((eb) => eb.or([eb("attempts", "=", 0), eb("updated_at", "<=", new Date(this.now().getTime() - CLERK_CLEANUP_LEASE_MS))]))
+        .orderBy("attempts").orderBy("updated_at").limit(input.limit ?? (input.organizationId ? 3 : 50));
       if (input.organizationId) query = query.where("organization_id", "=", input.organizationId);
+      if (input.targetId) query = query.where("target_id", "=", input.targetId);
       for (const row of await query.execute()) {
-        // The lease starts when this row's own call begins, not when the run began.
         const at = this.now();
-        const claimed = await db.updateTable("organization_clerk_cleanups")
-          .set({ attempts: sql`attempts + 1`, updated_at: at })
+        const claimed = await db.updateTable("organization_clerk_cleanups").set({ attempts: sql`attempts + 1`, updated_at: at })
           .where("cleanup_id", "=", row.cleanup_id).where("state", "=", "pending")
           .where((eb) => eb.or([eb("attempts", "=", 0), eb("updated_at", "<=", new Date(at.getTime() - CLERK_CLEANUP_LEASE_MS))]))
-          .returning(["attempts", "organization_id", "target_id", "kind", "review_revision", "observed_membership_id"]).executeTakeFirst();
+          .returning(["attempts", "organization_id", "target_id"]).executeTakeFirst();
         if (!claimed) continue;
-        // Every write below applies only while this claim is still the row's latest.
-        const mine = () => db.updateTable("organization_clerk_cleanups").where("cleanup_id", "=", row.cleanup_id)
-          .where("state", "=", "pending").where("attempts", "=", claimed.attempts).where("review_revision", "=", claimed.review_revision);
-        let outcome: "done" | "unresolved" | "retry";
         try {
-          outcome = await this.send(upstream, claimed);
-          if (outcome === "done" && claimed.kind === "remove_membership") {
-            outcome = await db.transaction().execute(async (trx) => {
-              await lockMembershipProjection(trx, claimed.organization_id);
-              const cleared = await trx.deleteFrom("organization_clerk_cleanups").where("cleanup_id", "=", row.cleanup_id)
-                .where("state", "=", "pending").where("attempts", "=", claimed.attempts)
-                .where("review_revision", "=", claimed.review_revision).returning("cleanup_id").executeTakeFirst();
-              if (!cleared) return "retry";
-              await recordMembershipAbsent(new PlatformOrganizationRepository(trx as unknown as Kysely<OrganizationPlatformDatabase>, { now: this.now }), {
-                organizationId: claimed.organization_id, actorId: claimed.target_id,
-                observedMembershipId: claimed.observed_membership_id, observedAt: at,
-              });
-              return "done";
-            });
-          }
+          await upstream.revokeInvitation(claimed.organization_id, claimed.target_id);
         } catch (error: unknown) {
-          console.warn("[team] Clerk cleanup failed", row.kind, error instanceof Error ? error.name : "UnknownError");
-          outcome = Number(claimed.attempts) >= CLERK_CLEANUP_MAX_ATTEMPTS ? "unresolved" : "retry";
+          const status = error instanceof ClerkUpstreamError ? error.status : undefined;
+          if (status !== 404 && status !== 410) {
+            const terminal = Number(claimed.attempts) >= CLERK_CLEANUP_MAX_ATTEMPTS
+              || status === 400 || status === 409 || status === 422;
+            if (terminal) {
+              await db.updateTable("organization_clerk_cleanups").set({ state: "failed", updated_at: this.now() })
+                .where("cleanup_id", "=", row.cleanup_id).where("attempts", "=", claimed.attempts).execute();
+              result.failed += 1;
+            }
+            console.warn("[team] Clerk invitation revoke failed", error instanceof Error ? error.name : "UnknownError");
+            continue;
+          }
         }
-        if (outcome === "done") {
-          if (row.kind === "revoke_invitation") await db.deleteFrom("organization_clerk_cleanups").where("cleanup_id", "=", row.cleanup_id).where("attempts", "=", claimed.attempts).execute();
-          result.done += 1;
-        } else if (outcome === "unresolved") {
-          await mine().set({ state: "failed", updated_at: this.now(), review_revision: sql`review_revision + 1` }).execute();
-          console.error("[team] Clerk cleanup unresolved", row.kind);
-          result.failed += 1;
-        }
+        await db.deleteFrom("organization_clerk_cleanups").where("cleanup_id", "=", row.cleanup_id)
+          .where("attempts", "=", claimed.attempts).execute();
+        result.done += 1;
       }
     } catch (error: unknown) {
-      console.warn("[team] Clerk cleanup run failed", error instanceof Error ? error.name : "UnknownError");
+      console.warn("[team] Clerk invitation revoke sweep failed", error instanceof Error ? error.name : "UnknownError");
     }
     return result;
-  }
-
-  /** One cleanup's Clerk calls. Throwing means the attempt failed and is retried. */
-  private async send(upstream: ClerkCleanupUpstream, row: CleanupRow): Promise<"done" | "unresolved"> {
-    if (row.kind === "revoke_invitation") {
-      try {
-        await upstream.revokeInvitation!(row.organization_id, row.target_id);
-      } catch (error: unknown) {
-        const status = typeof error === "object" && error !== null ? (error as { status?: unknown }).status : undefined;
-        if (typeof status !== "number") throw error;
-        if (INVITATION_NOT_PENDING.includes(status)) return "unresolved";
-        if (!INVITATION_GONE.includes(status)) throw error;
-      }
-      return "done";
-    }
-    if (!upstream.getMembership) return "unresolved";
-    return await upstream.getMembership(row.organization_id, row.target_id) ? "unresolved" : "done";
   }
 }

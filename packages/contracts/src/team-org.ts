@@ -31,12 +31,17 @@ export const PersonRefSchema = z.discriminatedUnion("kind", [
 /** The Team badge on a rabbit that has a work role (computer, work identity, role). */
 export const TEAM_RABBIT_EMPLOYEE_BADGE = "Employee";
 
+export const TeamMembershipIdSchema = z.string().regex(/^[A-Za-z0-9_:-]{1,128}$/);
+
 export const TeamMemberSchema = z.object({
   actorId: TeamActorIdSchema,
   displayName: z.string().trim().min(1).max(200),
   emailAddress: z.email().max(320).optional(),
   role: OrganizationManagementRoleSchema,
-  /** Omitted until the projection keeps the membership's creation time (its update time is not a join date). */
+  joinedAfterInviteRevoked: z.object({
+    label: z.literal("Joined after their invite was revoked"),
+    membershipId: TeamMembershipIdSchema,
+  }).strict().optional(),
   joinedAt: z.iso.datetime().optional(),
 }).strict();
 
@@ -108,7 +113,7 @@ export const OrganizationGroupListSchema = z.object({
 export const CreateGroupInputSchema = z.object({ name: TeamGroupNameSchema }).strict();
 export const RenameGroupInputSchema = z.object({ name: TeamGroupNameSchema, revision: z.number().int().positive() }).strict();
 
-/** What the invite list shows. `not_sent` means Clerk never accepted the email (Resend retries). */
+/** Invite list states, including historical states returned by earlier platform versions. */
 export const TeamInviteStatusSchema = z.enum(["pending", "not_sent", "waiting_for_approval", "joined", "expired", "revoked", "exhausted"]);
 
 const InviteBaseSchema = z.object({

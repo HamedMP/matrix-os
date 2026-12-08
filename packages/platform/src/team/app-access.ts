@@ -26,6 +26,8 @@ import {
   type AppViewer,
 } from "@matrix-os/contracts";
 import { sql, type ColumnType, type Kysely, type Selectable } from "kysely";
+import { ACTIVE_MEMBERSHIP_STATE, ACTIVE_ORGANIZATION_LIFECYCLE } from "../organizations/database.js";
+import { ORGANIZATION_POSITIVE_EVIDENCE_MAX_AGE_MS } from "../organizations/projection.js";
 import { recordOrgAudit } from "./audit.js";
 import type { OrganizationAccessRequestsTable, TeamOrgDatabase } from "./database.js";
 import { TeamOrgError } from "./http.js";
@@ -71,6 +73,20 @@ async function lockShare(trx: Kysely<AppAccessDatabase>, scopeId: string): Promi
   const share = await trx.selectFrom("collaboration_directory").select(["app_state", "audience"])
     .where("scope_id", "=", scopeId).where("kind", "=", "app").forShare().executeTakeFirst();
   return share ? { open: share.app_state === "active" && share.audience === "current_membership" } : null;
+}
+
+function requesterIsMember(organizationId: ReturnType<typeof sql>, actorId: ReturnType<typeof sql>) {
+  return sql<boolean>`EXISTS (
+    SELECT 1 FROM organization_memberships m JOIN organizations o ON o.organization_id = m.organization_id
+    WHERE m.organization_id = ${organizationId} AND m.actor_id = ${actorId}
+      AND m.state = ${ACTIVE_MEMBERSHIP_STATE} AND o.lifecycle = ${ACTIVE_ORGANIZATION_LIFECYCLE}
+  )`;
+}
+
+function canSettleRequest(organizationId: ReturnType<typeof sql>, actorId: ReturnType<typeof sql>, verifiedSince: Date) {
+  return sql<boolean>`(NOT ${requesterIsMember(organizationId, actorId)} OR EXISTS (
+    SELECT 1 FROM organizations o WHERE o.organization_id = ${organizationId} AND o.verified_at >= ${verifiedSince}
+  ))`;
 }
 
 /** What the platform asks the owner's computer to do for one approval. */
@@ -295,18 +311,25 @@ export class TeamAppAccess {
     const app = await this.visibleApp(input.actorId, request.subject_ref);
     if (!app) throw new TeamOrgError("not_found", "Request not found");
     this.requireOwner(input.actorId, app);
+    const member = input.decision === "approve" && request.requester_actor_id !== null
+      && await this.deps.isCurrentMember({ organizationId: request.organization_id, actorId: request.requester_actor_id });
     const now = this.now();
     const decided = await this.db.transaction().execute(async (trx) => {
       const share = await lockShare(trx, request.subject_ref);
-      const state = input.decision === "deny" ? "denied" as const : share?.open ? "approved" as const : "approving" as const;
+      await trx.selectFrom("organizations").select("organization_id")
+        .where("organization_id", "=", request.organization_id).forShare().execute();
+      const state = input.decision === "deny" ? "denied" : share?.open ? "approved" : "approving";
+      const nextState = state === "denied" ? state : sql<RequestRow["state"]>`CASE WHEN ${member}
+        AND ${requesterIsMember(sql.ref("organization_access_requests.organization_id"), sql.ref("organization_access_requests.requester_actor_id"))}
+        THEN ${state} ELSE 'expired' END`;
       const updated = await trx.updateTable("organization_access_requests")
-        .set({ state, decided_by: input.actorId, activation_attempts: 0, revision: sql`revision + 1` })
+        .set({ state: nextState, decided_by: input.actorId, activation_attempts: 0, revision: sql`revision + 1` })
         .where("request_id", "=", input.requestId).where("state", "in", OPEN_STATES)
         .where("revision", "=", input.revision).where("expires_at", ">", now)
         .returningAll()
         .executeTakeFirst();
       if (!updated) throw new TeamOrgError("conflict", "Changed elsewhere");
-      if (state !== "approving") {
+      if (updated.state === "approved" || updated.state === "denied") {
         await recordOrgAudit(teamTables(trx), {
           organizationId: updated.organization_id, actorId: input.actorId, subjectRef: updated.subject_ref,
           action: state === "approved" ? "team.access_request.approved" : "team.access_request.denied",
@@ -367,23 +390,48 @@ export class TeamAppAccess {
    */
   async settleActivations(filter: { scopeId?: string; ownerId?: string } = {}): Promise<number> {
     const now = this.now();
+    const verifiedSince = new Date(now.getTime() - ORGANIZATION_POSITIVE_EVIDENCE_MAX_AGE_MS);
+    // Refresh at most one known requester per stale organization. The same Clerk snapshot
+    // verifies all its members. Network reads stay outside the directory and request locks.
+    let stale = this.db.selectFrom("organization_access_requests as r")
+      .innerJoin("organizations as o", "o.organization_id", "r.organization_id")
+      .innerJoin("collaboration_directory as d", (join) => join.onRef(sql`d.scope_id::text`, "=", "r.subject_ref"))
+      .select(["r.organization_id", "r.requester_actor_id"]).distinctOn("r.organization_id")
+      .where("r.kind", "=", "app_access").where("r.state", "=", "approving").where("r.expires_at", ">", now)
+      .where("d.kind", "=", "app").where("d.app_state", "=", "active").where("d.audience", "=", "current_membership")
+      .where((eb) => eb.or([eb("o.verified_at", "is", null), eb("o.verified_at", "<", verifiedSince)]))
+      .where(requesterIsMember(sql.ref("r.organization_id"), sql.ref("r.requester_actor_id")));
+    if (filter.scopeId) stale = stale.where("d.scope_id", "=", filter.scopeId);
+    if (filter.ownerId) stale = stale.where("d.owner_id", "=", filter.ownerId);
+    const staleOrganizations = await stale.orderBy("r.organization_id").limit(SETTLE_SHARE_BATCH).execute();
+    for (let offset = 0; offset < staleOrganizations.length; offset += 8) {
+      await Promise.all(staleOrganizations.slice(offset, offset + 8).map((row) =>
+        this.deps.isCurrentMember({ organizationId: row.organization_id, actorId: row.requester_actor_id! })));
+    }
     return this.db.transaction().execute(async (trx) => {
-      let live = trx.selectFrom("collaboration_directory as d").select(["d.scope_id", "d.owner_id"])
+      let live = trx.selectFrom("collaboration_directory as d").select(["d.scope_id", "d.owner_id", "d.organization_id"])
         .where("d.kind", "=", "app").where("d.app_state", "=", "active").where("d.audience", "=", "current_membership")
         .where((eb) => eb.exists(eb.selectFrom("organization_access_requests as r").select("r.request_id")
           .where(sql<boolean>`r.subject_ref = d.scope_id::text`)
-          .where("r.kind", "=", "app_access").where("r.state", "=", "approving").where("r.expires_at", ">", now)));
+          .where("r.kind", "=", "app_access").where("r.state", "=", "approving").where("r.expires_at", ">", now)
+          .where(canSettleRequest(sql.ref("r.organization_id"), sql.ref("r.requester_actor_id"), verifiedSince))));
       if (filter.scopeId) live = live.where("d.scope_id", "=", filter.scopeId);
       if (filter.ownerId) live = live.where("d.owner_id", "=", filter.ownerId);
       const shares = await live.orderBy("d.scope_id").limit(SETTLE_SHARE_BATCH).forShare().execute();
       if (shares.length === 0) return 0;
+      const orgIds = shares.flatMap((share) => share.organization_id ? [share.organization_id] : []);
+      if (orgIds.length) await trx.selectFrom("organizations").select("organization_id")
+        .where("organization_id", "in", orgIds).orderBy("organization_id").forShare().execute();
       const settled = await trx.updateTable("organization_access_requests")
-        .set({ state: "approved", revision: sql`revision + 1` })
+        .set({ state: sql`CASE WHEN ${requesterIsMember(sql.ref("organization_access_requests.organization_id"), sql.ref("organization_access_requests.requester_actor_id"))}
+          THEN 'approved' ELSE 'expired' END`, revision: sql`revision + 1` })
         .where("kind", "=", "app_access").where("state", "=", "approving").where("expires_at", ">", now)
         .where("subject_ref", "in", shares.map((share) => share.scope_id))
-        .returning(["request_id", "organization_id", "subject_ref", "decided_by"])
+        .where(canSettleRequest(sql.ref("organization_access_requests.organization_id"), sql.ref("organization_access_requests.requester_actor_id"), verifiedSince))
+        .returning(["request_id", "organization_id", "subject_ref", "decided_by", "state"])
         .execute();
-      for (const row of settled) {
+      const approved = settled.filter((row) => row.state === "approved");
+      for (const row of approved) {
         // Only the owner approves, so the owner stands in for a row that predates `decided_by`.
         const owner = shares.find((share) => share.scope_id === row.subject_ref)!.owner_id;
         await recordOrgAudit(teamTables(trx), {
@@ -391,19 +439,28 @@ export class TeamAppAccess {
           action: "team.access_request.approved", detail: { requestId: row.request_id },
         });
       }
-      return settled.length;
+      return approved.length;
     });
   }
 
   /** Sweeper: confirm what the directory already shows, retry activations still inside their budget, then expire. */
   async sweep(): Promise<void> {
     await this.settleActivations();
+    await this.db.updateTable("organization_access_requests")
+      .set({ state: "expired", revision: sql`revision + 1` })
+      .where("state", "=", "approving").where("kind", "=", "app_access")
+      .where("request_id", "in", this.db.selectFrom("organization_access_requests as r").select("r.request_id")
+        .where("r.kind", "=", "app_access").where("r.state", "=", "approving")
+        .where(sql<boolean>`NOT ${requesterIsMember(sql.ref("r.organization_id"), sql.ref("r.requester_actor_id"))}`)
+        .orderBy("r.created_at").limit(ACTIVATION_RETRY_BATCH))
+      .execute();
     if (this.deps.activateOrgAudience) {
       const rows = await this.db.selectFrom("organization_access_requests as r")
         .innerJoin("collaboration_directory as d", (join) => join.onRef(sql`d.scope_id::text`, "=", "r.subject_ref"))
         .select(["r.request_id", "r.subject_ref", "d.owner_id", "d.runtime_id", "d.organization_id", "d.app_id", "d.app_share_revision"])
         .where("r.kind", "=", "app_access").where("r.state", "=", "approving").where("r.expires_at", ">", this.now())
         .where("r.activation_attempts", "<", ACTIVATION_MAX_ATTEMPTS).where("d.kind", "=", "app")
+        .where(requesterIsMember(sql.ref("r.organization_id"), sql.ref("r.requester_actor_id")))
         .orderBy("r.created_at", "asc").limit(ACTIVATION_RETRY_BATCH)
         .execute();
       for (const row of rows) {

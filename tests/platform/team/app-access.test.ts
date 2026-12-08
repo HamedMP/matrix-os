@@ -155,6 +155,38 @@ describe("viewer card and access requests (spec 2789 B2)", () => {
     expect(after).toMatchObject({ state: "request", pendingRequest: { requestId: again.requestId, state: "pending" } });
   });
 
+  it.each(["pending", "approving"])("closes a %s request if the requester leaves before approval settles", async (state) => {
+    await stopSharing();
+    const { call, access } = await compose();
+    const request = AccessRequestSchema.parse(await (await call("POST", `/api/team/apps/${scopeId}/access-requests`, {})).json());
+    actor = owner;
+    if (state === "approving") expect((await approve(call, request.requestId, request.revision)).status).toBe(200);
+    orgMembers = orgMembers.filter((id) => id !== member);
+    await projection.reconcile(org);
+    await publishOrgAudience();
+    if (state === "pending") expect((await approve(call, request.requestId, request.revision)).status).toBe(200);
+    else expect(await access.settleActivations()).toBe(0);
+    expect((await requestRow(request.requestId)).state).toBe("expired");
+    expect(await auditActions()).not.toContainEqual(expect.objectContaining({ action: "team.access_request.approved" }));
+  });
+
+  it("leaves approval pending when fresh requester membership cannot be verified", async () => {
+    await stopSharing();
+    const { call, access } = await compose();
+    const request = AccessRequestSchema.parse(await (await call("POST", `/api/team/apps/${scopeId}/access-requests`, {})).json());
+    actor = owner;
+    expect((await approve(call, request.requestId, request.revision)).status).toBe(200);
+    await publishOrgAudience();
+    clock = new Date(clock.getTime() + 61_000);
+    clerkDown = true;
+    expect(await access.settleActivations()).toBe(0);
+    expect((await requestRow(request.requestId)).state).toBe("approving");
+    clerkDown = false;
+    clock = new Date(clock.getTime() + 11_000);
+    expect(await access.settleActivations()).toBe(1);
+    expect((await requestRow(request.requestId)).state).toBe("approved");
+  });
+
   it("refuses a request for an app the member can already open, so such requests never fill the owner's queue (codex #4128 r2 P1-7)", async () => {
     const call = await app();
     expect((await viewerCard(call)).state).toBe("open");

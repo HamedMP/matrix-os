@@ -47,6 +47,9 @@ export interface OrganizationInvitesTable {
   max_uses: number;
   use_count: Generated<number>;
   clerk_invitation_id: string | null;
+  clerk_updated_at: NullableTimestamp;
+  clerk_accepted_at: NullableTimestamp;
+  accepted_actor_id: ColumnType<string | null, string | null | undefined, string | null>;
   state: TeamInviteState;
   created_by: string;
   created_at: Timestamp;
@@ -65,33 +68,16 @@ export interface OrganizationInviteRedemptionsTable {
   updated_at: Timestamp;
   /** Bumped on every state change; an admin decision applies only at the revision it read. */
   revision: Generated<number>;
-  /**
-   * When this join first claimed a Clerk attempt, and whether the projection already showed the
-   * person as an active member then. Written by the first claim only; later claims keep them.
-   * These identify attempts that may need review when the response was lost.
-   */
-  first_claimed_at: NullableTimestamp;
-  member_at_first_claim: ColumnType<boolean | null, boolean | null | undefined, boolean | null>;
   /** Clerk's id of the one membership this join stands on (set when it becomes `joined`). */
   membership_id: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
-export type ClerkCleanupKind = "revoke_invitation" | "remove_membership";
-
-/** Clerk work that must still happen after a Matrix change committed (retried until done). */
+/** Clerk invitation revokes requested by Matrix and awaiting delivery. */
 export interface OrganizationClerkCleanupsTable {
   cleanup_id: Generated<string>;
   organization_id: string;
-  kind: ClerkCleanupKind;
-  /** The Clerk invitation id, or the actor whose membership is removed. */
+  kind: Generated<"revoke_invitation">;
   target_id: string;
-  /** Exact membership id from the original join response. Null when provenance is uncertain. */
-  membership_id: ColumnType<string | null, string | null | undefined, string | null>;
-  created_since: NullableTimestamp;
-  invite_id: ColumnType<string | null, string | null | undefined, string | null>;
-  observed_membership_id: ColumnType<string | null, string | null | undefined, string | null>;
-  review_revision: Generated<number>;
-  review_resolution: ColumnType<"kept" | "removed" | null, "kept" | "removed" | null | undefined, "kept" | "removed" | null>;
   /** `failed`: Clerk never confirmed it (gave up, or refused for good). The row stays as that record. */
   state: Generated<"pending" | "failed">;
   attempts: Generated<number>;
@@ -152,8 +138,8 @@ export interface TeamOrgDatabase extends OrganizationPlatformDatabase {
 
 export const TEAM_ORG_SCHEMA_REVISION = {
   // 8 is layer B2 below this one, 7 is A3; 4 and 6 were B2 on earlier A3 bases. Never reuse a generation.
-  generation: 9,
-  fingerprint: "ws11-team-org-c0-hardening-quarantine-v9",
+  generation: 10,
+  fingerprint: "ws11-team-org-c0-clerk-first-v10",
 } as const;
 
 export async function bootstrapTeamOrgDatabase(db: Kysely<TeamOrgDatabase>): Promise<void> {
@@ -191,12 +177,6 @@ async function createTeamOrgTables(db: Transaction<TeamOrgDatabase>): Promise<vo
   await sql`CREATE INDEX IF NOT EXISTS idx_organization_group_members_actor ON organization_group_members(actor_id)`.execute(db);
   await sql`ALTER TABLE organization_group_members ADD COLUMN IF NOT EXISTS membership_id TEXT`.execute(db);
   await sql`
-    UPDATE organization_group_members gm SET membership_id = m.membership_id
-    FROM organization_groups g, organization_memberships m
-    WHERE g.group_id = gm.group_id AND m.organization_id = g.organization_id
-      AND m.actor_id = gm.actor_id AND m.state = 'active' AND gm.membership_id IS NULL
-  `.execute(db);
-  await sql`
     CREATE TABLE IF NOT EXISTS organization_invites (
       invite_id UUID PRIMARY KEY,
       organization_id TEXT NOT NULL CHECK (char_length(organization_id) BETWEEN 1 AND 128),
@@ -219,10 +199,11 @@ async function createTeamOrgTables(db: Transaction<TeamOrgDatabase>): Promise<vo
       CHECK ((kind = 'link') = (email_lower IS NULL))
     )
   `.execute(db);
-  await sql`
-    CREATE UNIQUE INDEX IF NOT EXISTS uq_organization_invites_pending_email
-      ON organization_invites(organization_id, email_lower) WHERE state = 'pending' AND email_lower IS NOT NULL
-  `.execute(db);
+  await sql`DROP INDEX IF EXISTS uq_organization_invites_pending_email`.execute(db);
+  await sql`ALTER TABLE organization_invites ADD COLUMN IF NOT EXISTS clerk_updated_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS clerk_accepted_at TIMESTAMPTZ, ADD COLUMN IF NOT EXISTS accepted_actor_id TEXT`.execute(db);
+  await sql`CREATE UNIQUE INDEX IF NOT EXISTS uq_organization_invites_clerk_id
+    ON organization_invites(clerk_invitation_id)`.execute(db);
   await sql`
     CREATE INDEX IF NOT EXISTS idx_organization_invites_org_created
       ON organization_invites(organization_id, created_at DESC)
@@ -257,13 +238,19 @@ async function createTeamOrgTables(db: Transaction<TeamOrgDatabase>): Promise<vo
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
     )
   `.execute(db);
-  await sql`ALTER TABLE organization_invite_redemptions ADD COLUMN IF NOT EXISTS first_claimed_at TIMESTAMPTZ`.execute(db);
-  await sql`ALTER TABLE organization_invite_redemptions ADD COLUMN IF NOT EXISTS member_at_first_claim BOOLEAN`.execute(db);
-  await sql`ALTER TABLE organization_clerk_cleanups ADD COLUMN IF NOT EXISTS created_since TIMESTAMPTZ`.execute(db);
-  await sql`ALTER TABLE organization_invite_redemptions ADD COLUMN IF NOT EXISTS membership_id TEXT
-    CHECK (membership_id IS NULL OR char_length(membership_id) BETWEEN 1 AND 128)`.execute(db);
-  await sql`ALTER TABLE organization_clerk_cleanups ADD COLUMN IF NOT EXISTS membership_id TEXT
-    CHECK (membership_id IS NULL OR char_length(membership_id) BETWEEN 1 AND 128)`.execute(db);
+  await sql`ALTER TABLE organization_invite_redemptions ADD COLUMN IF NOT EXISTS membership_id TEXT,
+    DROP COLUMN IF EXISTS first_claimed_at, DROP COLUMN IF EXISTS member_at_first_claim`.execute(db);
+  // Older email attempts must never run the link create-membership worker.
+  await sql`UPDATE organization_invite_redemptions r SET state = 'failed', revision = r.revision + 1
+    FROM organization_invites i WHERE i.invite_id = r.invite_id AND i.kind <> 'link'
+      AND r.state IN ('awaiting_upstream', 'awaiting_approval')`.execute(db);
+  await sql`DELETE FROM organization_clerk_cleanups WHERE kind <> 'revoke_invitation'`.execute(db);
+  await sql`ALTER TABLE organization_clerk_cleanups DROP CONSTRAINT IF EXISTS organization_clerk_cleanups_kind_check,
+    DROP COLUMN IF EXISTS membership_id, DROP COLUMN IF EXISTS created_since, DROP COLUMN IF EXISTS invite_id,
+    DROP COLUMN IF EXISTS observed_membership_id, DROP COLUMN IF EXISTS review_revision, DROP COLUMN IF EXISTS review_resolution,
+    ALTER COLUMN kind SET DEFAULT 'revoke_invitation'`.execute(db);
+  await sql`ALTER TABLE organization_clerk_cleanups ADD CONSTRAINT organization_clerk_cleanups_kind_check
+    CHECK (kind = 'revoke_invitation')`.execute(db);
   await sql`
     CREATE UNIQUE INDEX IF NOT EXISTS uq_organization_clerk_cleanups_pending
       ON organization_clerk_cleanups(organization_id, kind, target_id) WHERE state = 'pending'
@@ -327,64 +314,18 @@ async function createTeamOrgTables(db: Transaction<TeamOrgDatabase>): Promise<vo
   await addMembershipHardening(db);
 }
 
-/**
- * Layer C0 (generation 9, codex #4128 round 3). Expand-only indexes for the sweeper's bounded
- * passes: retention of deleted teams and audit entries, and expiry of link approval requests.
- */
 async function addMembershipHardening(db: Transaction<TeamOrgDatabase>): Promise<void> {
-  await sql`ALTER TABLE organization_clerk_cleanups
-    ADD COLUMN IF NOT EXISTS invite_id UUID,
-    ADD COLUMN IF NOT EXISTS observed_membership_id TEXT,
-    ADD COLUMN IF NOT EXISTS review_revision INTEGER NOT NULL DEFAULT 1,
-    ADD COLUMN IF NOT EXISTS review_resolution TEXT CHECK (review_resolution IN ('kept', 'removed'))`.execute(db);
-  // An invite can write a group place before Clerk's new membership reaches the projection.
+  // A pre-C0 team place may belong to a prior membership. Bind only where a
+  // redemption recorded that exact membership and still matches the active projection.
   await sql`
-    UPDATE organization_group_members gm SET membership_id = (
-      SELECT r.membership_id FROM organization_invite_redemptions r
-      JOIN organization_invites i ON i.invite_id = r.invite_id
-      WHERE i.organization_id = g.organization_id AND gm.group_id = ANY(i.group_ids)
-        AND r.actor_id = gm.actor_id AND r.state = 'joined' AND r.membership_id IS NOT NULL
-      ORDER BY r.updated_at DESC, r.invite_id DESC LIMIT 1
-    )
-    FROM organization_groups g WHERE g.group_id = gm.group_id AND gm.membership_id IS NULL
-  `.execute(db);
-  await sql`
-    CREATE INDEX IF NOT EXISTS idx_organization_membership_reviews
-    ON organization_clerk_cleanups(organization_id, cleanup_id)
-    WHERE kind = 'remove_membership' AND review_resolution IS NULL
-  `.execute(db);
-  await sql`
-    CREATE INDEX IF NOT EXISTS idx_organization_membership_review_actor
-    ON organization_clerk_cleanups(organization_id, target_id)
-    WHERE kind = 'remove_membership' AND review_resolution IS NULL
-  `.execute(db);
-  // B2 could leave unresolved cleanup records without an access fence. Preserve the obligation
-  // across the upgrade and invalidate positive membership evidence in the same migration.
-  await sql`
-    UPDATE organization_clerk_cleanups c SET observed_membership_id = m.membership_id
-    FROM organization_memberships m
-    WHERE c.kind = 'remove_membership' AND c.review_resolution IS NULL
-      AND m.organization_id = c.organization_id AND m.actor_id = c.target_id AND m.state = 'active'
-  `.execute(db);
-  await sql`
-    UPDATE organizations o SET membership_epoch = membership_epoch + 1
-    WHERE EXISTS (
-      SELECT 1 FROM organization_memberships m
-      JOIN organization_clerk_cleanups c ON c.organization_id = m.organization_id AND c.target_id = m.actor_id
-      WHERE m.organization_id = o.organization_id AND m.state = 'active' AND NOT m.quarantined
-        AND c.kind = 'remove_membership' AND c.review_resolution IS NULL
-    )
-  `.execute(db);
-  await sql`
-    WITH fenced AS (
-      UPDATE organization_memberships m SET quarantined = true, membership_epoch = o.membership_epoch
-      FROM organizations o WHERE o.organization_id = m.organization_id AND m.state = 'active' AND NOT m.quarantined
-        AND EXISTS (SELECT 1 FROM organization_clerk_cleanups c WHERE c.organization_id = m.organization_id
-          AND c.target_id = m.actor_id AND c.kind = 'remove_membership' AND c.review_resolution IS NULL)
-      RETURNING m.organization_id, m.actor_id, m.membership_epoch
-    )
-    INSERT INTO organization_revocation_outbox (intent_id, organization_id, actor_id, membership_epoch, next_attempt_at)
-    SELECT gen_random_uuid(), organization_id, actor_id, membership_epoch, now() FROM fenced
+    UPDATE organization_group_members gm SET membership_id = m.membership_id
+    FROM organization_groups g, organization_memberships m
+    WHERE gm.membership_id IS NULL AND g.group_id = gm.group_id AND m.organization_id = g.organization_id
+      AND m.actor_id = gm.actor_id AND m.state = 'active' AND EXISTS (
+        SELECT 1 FROM organization_invite_redemptions r JOIN organization_invites i ON i.invite_id = r.invite_id
+        WHERE i.organization_id = g.organization_id AND gm.group_id = ANY(i.group_ids)
+          AND r.actor_id = gm.actor_id AND r.state = 'joined' AND r.membership_id = m.membership_id
+          AND r.updated_at = gm.added_at)
   `.execute(db);
   await sql`
     CREATE INDEX IF NOT EXISTS idx_organization_groups_deleted

@@ -63,6 +63,20 @@ describe("Team page across an organization switch (Codex #4128 P1-7)", () => {
 });
 
 describe("Team page (spec 2789 A1, frames 15.1 and L6.2)", () => {
+  it("shows the revoked-invite flag and removes the exact membership from the admin roster", async () => {
+    const page = rosterPage(["Rosa", "Leo"]);
+    const leo = page.members[1]!;
+    leo.joinedAfterInviteRevoked = { label: "Joined after their invite was revoked", membershipId: "orgmem_leo" };
+    const transport = vi.fn<TeamTransport>().mockResolvedValueOnce({ status: 200, body: page })
+      .mockResolvedValueOnce({ status: 200, body: { ok: true } })
+      .mockResolvedValue({ status: 200, body: rosterPage(["Rosa"]) });
+    render(<TeamView client={createTeamClient(transport)} organizationId={org} />);
+    expect(await screen.findByText("Joined after their invite was revoked")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Remove Leo" }));
+    await screen.findByText("Invite your team");
+    expect(transport).toHaveBeenCalledWith("POST", `/api/organizations/${org}/team/members/${leo.actorId}/remove`, { membershipId: "orgmem_leo" });
+  });
+
   it("shows the L6.2 invite empty state for a one-person org, never a roster or '0 rabbits'", async () => {
     const { transport } = transportReturning([rosterPage(["Rosa"])]);
     const onInvite = vi.fn();

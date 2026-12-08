@@ -2,6 +2,7 @@
  * Org context and usage attribution for Matrix Core MCP (spec 2691 layer 5),
  * against the real governance repository on Postgres (PGlite).
  */
+import { bootstrapMcpUsageDatabase } from "../../packages/platform/src/mcp-usage/database.js";
 import { Kysely } from "kysely";
 import { KyselyPGlite } from "kysely-pglite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -34,6 +35,7 @@ describe("org MCP policy", () => {
   async function join(organizationId: string, actorId = ACTOR, state: "active" | "removed" = "active") {
     await organizations.applyOrganization({ organizationId, name: organizationId, slug: organizationId, aiSubmission: "owner_only", sourceUpdatedAt: T });
     await organizations.applyMembership({ organizationId, membershipId: `m_${organizationId}_${actorId}`, actorId, role: "org:member", state, sourceUpdatedAt: T });
+    await db.updateTable("organizations").set({ verified_at: new Date() }).where("organization_id", "=", organizationId).execute();
   }
   const policy = () => createOrgMcpPolicy(createOrgMcpRepository(db));
   const evaluate = (toolName = "list_issues", actorId = ACTOR) => policy().evaluate({ actorId, serverUrl: LINEAR, toolName });
@@ -59,6 +61,24 @@ describe("org MCP policy", () => {
     await repository.putServerDefinition({ organizationId: "org_beta", serverDefId: "linear", mode: "recommend",
       defaultToolPolicy: "allow", toolOverrides: {}, updatedBy: "user_admin" });
     expect(await evaluate()).toEqual({ orgId: "org_beta", allowed: true });
+  });
+
+  it("attributes and reports usage only while Clerk membership evidence is current", async () => {
+    await bootstrapMcpUsageDatabase(db);
+    await join("org_alpha");
+    const repository = createOrgMcpRepository(db);
+    await db.updateTable("organizations").set({ verified_at: new Date() }).where("organization_id", "=", "org_alpha").execute();
+    expect(await evaluate()).toEqual({ orgId: "org_alpha", allowed: true });
+    await db.insertInto("mcp_usage_events").values({
+      org_id: "org_alpha", actor_id: ACTOR, occurred_at: T, tool_name: "list_issues",
+      outcome: "ok", connection_id: "linear", server_key: "linear", entry_point: "stdio", harness: "", latency_ms: 10,
+    }).execute();
+    const usage = () => repository.usageAggregates({ organizationId: "org_alpha", from: "2026-11-01", to: "2026-11-01", limit: 10 });
+    expect(await usage()).toMatchObject([{ actorId: ACTOR, calls: 1 }]);
+    await repository.blockMember({ organizationId: "org_alpha", actorId: ACTOR, serverDefId: "linear", createdBy: "user_admin" });
+    await db.updateTable("organizations").set({ verified_at: T }).where("organization_id", "=", "org_alpha").execute();
+    expect(await evaluate()).toEqual({ orgId: null, allowed: false });
+    expect(await usage()).toEqual([]);
   });
 
   it("denies when any org in context blocks, by catalog id, tool allowlist, or member block", async () => {

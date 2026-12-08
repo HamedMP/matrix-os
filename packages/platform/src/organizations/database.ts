@@ -17,6 +17,9 @@ type Generated<T> = ColumnType<T, T | undefined, T>;
 export type OrganizationAiSubmission = "members" | "owner_only";
 export type OrganizationLifecycle = "active" | "deleted";
 export type OrganizationMembershipState = "active" | "removed";
+export const ACTIVE_MEMBERSHIP_STATE = "active";
+export const ACTIVE_ORGANIZATION_LIFECYCLE = "active";
+
 export type OrganizationInboxOutcome = "applied" | "duplicate" | "stale" | "ignored" | "unchanged" | "failed";
 export type CollaborationDenialState = "pending" | "completed";
 
@@ -38,7 +41,7 @@ export interface OrganizationMembershipsTable {
   membership_id: string;
   role: string;
   state: OrganizationMembershipState;
-  quarantined: Generated<boolean>;
+  clerk_created_at: NullableTimestamp;
   membership_epoch: number | string;
   source_updated_at: Timestamp;
   updated_at: Timestamp;
@@ -100,6 +103,7 @@ export interface OrganizationRevocationOutboxTable {
 export interface OrganizationPlatformDatabase {
   organizations: OrganizationsTable;
   organization_memberships: OrganizationMembershipsTable;
+  organization_membership_clock: { membership_id: string; source_updated_at: Timestamp; state: OrganizationMembershipState };
   organization_webhook_inbox: OrganizationWebhookInboxTable;
   organization_revocation_outbox: OrganizationRevocationOutboxTable;
   collaboration_denials: CollaborationDenialsTable;
@@ -108,8 +112,8 @@ export interface OrganizationPlatformDatabase {
 
 /** Bump whenever organization DDL changes, so completed startups skip all table ALTERs. */
 export const ORGANIZATION_SCHEMA_REVISION = {
-  generation: 2,
-  fingerprint: "organizations-membership-quarantine-v2",
+  generation: 3,
+  fingerprint: "organizations-clerk-membership-clock-v3",
 } as const;
 
 /**
@@ -154,7 +158,16 @@ async function createOrganizationTables(db: Transaction<OrganizationPlatformData
     )
   `.execute(db);
   // Display-only member profile for Share; added in place on existing tables.
-  await sql`ALTER TABLE organization_memberships ADD COLUMN IF NOT EXISTS quarantined BOOLEAN NOT NULL DEFAULT false`.execute(db);
+  await sql`ALTER TABLE organization_memberships DROP COLUMN IF EXISTS quarantined,
+    ADD COLUMN IF NOT EXISTS clerk_created_at TIMESTAMPTZ`.execute(db);
+  await sql`CREATE TABLE IF NOT EXISTS organization_membership_clock (
+    membership_id TEXT PRIMARY KEY, source_updated_at TIMESTAMPTZ NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('active', 'removed'))
+  )`.execute(db);
+  await sql`INSERT INTO organization_membership_clock (membership_id, source_updated_at, state)
+    SELECT DISTINCT ON (membership_id) membership_id, source_updated_at, state FROM organization_memberships
+    WHERE membership_id NOT LIKE 'removed:%' ORDER BY membership_id, source_updated_at DESC
+    ON CONFLICT (membership_id) DO NOTHING`.execute(db);
   await sql`ALTER TABLE organization_memberships ADD COLUMN IF NOT EXISTS display_name TEXT
     CHECK (display_name IS NULL OR char_length(display_name) BETWEEN 1 AND 120)`.execute(db);
   await sql`ALTER TABLE organization_memberships ADD COLUMN IF NOT EXISTS email TEXT

@@ -107,6 +107,7 @@ async function call(transport: TeamTransport, method: TeamTransportMethod, path:
 
 export interface TeamClient {
   members: {
+    remove(input: { organizationId: string; actorId: string; membershipId: string }): Promise<void>;
     list(input: { organizationId: string; cursor?: string; limit?: number }): Promise<TeamRosterPage>;
   };
 }
@@ -114,6 +115,9 @@ export interface TeamClient {
 export function createTeamClient(transport: TeamTransport): TeamClient {
   return {
     members: {
+      async remove({ organizationId, actorId, membershipId }) {
+        await call(transport, "POST", `/api/organizations/${encodeURIComponent(organizationId)}/team/members/${encodeURIComponent(actorId)}/remove`, { membershipId });
+      },
       async list({ organizationId, cursor, limit }) {
         const query = new URLSearchParams();
         if (cursor) query.set("cursor", cursor);

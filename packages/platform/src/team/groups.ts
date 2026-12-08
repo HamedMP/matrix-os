@@ -36,7 +36,7 @@ export class TeamGroups {
       .select(["gm.group_id", "gm.actor_id"])
       .where("gm.group_id", "in", groups.map((group) => group.group_id))
       .where("m.state", "=", "active")
-      .where("m.quarantined", "=", false)
+
       .orderBy("gm.actor_id")
       .execute();
     const byGroup = new Map<string, string[]>();
@@ -127,7 +127,7 @@ export class TeamGroups {
       // is also the order the membership webhook takes them in when it applies an invite's teams.
       const member = await trx.selectFrom("organization_memberships").select("membership_id")
         .where("organization_id", "=", input.organizationId).where("actor_id", "=", input.memberActorId)
-        .where("state", "=", "active").where("quarantined", "=", false)
+        .where("state", "=", "active")
         .forShare().executeTakeFirst();
       const group = await trx.selectFrom("organization_groups").select("group_id")
         .where("group_id", "=", input.groupId).where("organization_id", "=", input.organizationId).where("deleted_at", "is", null)

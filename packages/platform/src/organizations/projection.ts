@@ -2,7 +2,7 @@
  * Membership projection consumed by the S20 organization precondition and
  * the identifier resolver (S03 / T016, T019).
  *
- * Positive evidence needs two things: an active, unquarantined membership row and a
+ * Positive evidence needs two things: an active membership row and a
  * recent upstream verification of that organization. Evidence expires at a
  * fixed deadline anchored to the upstream request start, never to receipt
  * time. Reconciliations are coalesced per organization, run on a recurring
@@ -10,6 +10,7 @@
  * known active membership awaits fresh coalesced verification, and an upstream
  * failure simply lets the verification age out, so outages fail closed.
  */
+import { ACTIVE_MEMBERSHIP_STATE, ACTIVE_ORGANIZATION_LIFECYCLE } from "./database.js";
 import type { EndedMembership, PlatformOrganizationRepository } from "./repository.js";
 import type { MembershipSnapshot, OrganizationSnapshot } from "./roles.js";
 
@@ -86,6 +87,7 @@ export function createOrganizationMembershipProjection(options: {
 
   const reconcileNow = async (organizationId: string) => {
     if (!options.upstream) return { verified: false, endedMemberships: [] as EndedMembership[] };
+    const observedAt = now();
     let snapshot: Awaited<ReturnType<ClerkOrganizationUpstream["listMembers"]>>;
     try {
       snapshot = await options.upstream.listMembers(organizationId);
@@ -97,7 +99,7 @@ export function createOrganizationMembershipProjection(options: {
       console.warn("[organizations] upstream returned a different organization");
       return { verified: false, endedMemberships: [] as EndedMembership[] };
     }
-    const result = await options.repository.reconcileOrganization(snapshot, now());
+    const result = await options.repository.reconcileOrganization(snapshot, observedAt);
     if (result.endedMemberships.length > 0) {
       try {
         await options.onMembershipEnded?.(result.endedMemberships, result.membershipEpoch);
@@ -164,7 +166,7 @@ export function createOrganizationMembershipProjection(options: {
     // Idle Cloud Run instances cannot rely on timers to refresh positive evidence.
     // Only a previously known active membership may request this bounded,
     // coalesced upstream verification; unknown actors never trigger a lookup.
-    if (options.upstream && organization?.lifecycle === "active" && membership?.state === "active"
+    if (options.upstream && organization?.lifecycle === ACTIVE_ORGANIZATION_LIFECYCLE && membership?.state === ACTIVE_MEMBERSHIP_STATE
       && (!organization.verifiedAt || now().getTime() - organization.verifiedAt.getTime() > maxAgeMs)) {
       await reconcile(organizationId);
       [organization, membership] = await Promise.all([
@@ -174,9 +176,9 @@ export function createOrganizationMembershipProjection(options: {
     }
     const epoch = membership?.membershipEpoch ?? organization?.membershipEpoch ?? 0;
     const aiSubmission = organization?.aiSubmission ?? "owner_only";
-    if (!organization || organization.lifecycle !== "active" || !organization.verifiedAt) return { member: false, membershipEpoch: epoch, aiSubmission };
+    if (!organization || organization.lifecycle !== ACTIVE_ORGANIZATION_LIFECYCLE || !organization.verifiedAt) return { member: false, membershipEpoch: epoch, aiSubmission };
     if (now().getTime() - organization.verifiedAt.getTime() > maxAgeMs) return { member: false, membershipEpoch: epoch, aiSubmission };
-    return { member: membership?.state === "active", membershipEpoch: epoch, aiSubmission };
+    return { member: membership?.state === ACTIVE_MEMBERSHIP_STATE, membershipEpoch: epoch, aiSubmission };
   };
 
   return {

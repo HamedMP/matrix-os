@@ -39,6 +39,7 @@ export interface OrganizationSnapshot {
 
 export interface MembershipSnapshot {
   membershipId: string;
+  createdAt?: Date;
   actorId: string;
   role: string;
   sourceUpdatedAt: Date;
@@ -162,7 +163,34 @@ const ClerkWebhookEnvelopeSchema = z.object({
   timestamp: ClerkTimestampSchema.optional(),
 }).passthrough();
 
+const InvitationDataSchema = z.object({
+  id: z.string().regex(/^[A-Za-z0-9_:-]{1,128}$/),
+  organization_id: ClerkOrganizationIdSchema,
+  email_address: z.email().max(320),
+  role: ClerkRoleSchema,
+  status: z.enum(["pending", "accepted", "revoked", "expired"]).optional(),
+  user_id: ClerkActorIdSchema.optional(),
+  created_at: ClerkTimestampSchema,
+  updated_at: ClerkTimestampSchema.optional(),
+  expires_at: ClerkTimestampSchema,
+  private_metadata: z.object({ matrixInviteId: z.uuid().optional() }).optional().nullable(),
+});
+
+export interface ClerkInvitationSnapshot {
+  invitationId: string;
+  organizationId: string;
+  emailAddress: string;
+  role: string;
+  status: "pending" | "accepted" | "revoked" | "expired";
+  actorId?: string;
+  matrixInviteId?: string;
+  createdAt: Date;
+  sourceUpdatedAt: Date;
+  expiresAt: Date;
+}
+
 export type ParsedClerkWebhook =
+  | { kind: "invitation"; invitation: ClerkInvitationSnapshot }
   | { kind: "organization"; event: ClerkOrganizationSourceEvent }
   | { kind: "ignored"; type: string }
   | { kind: "invalid" };
@@ -189,6 +217,23 @@ export function parseClerkOrganizationWebhook(eventId: string, body: unknown): P
   if (!envelope.success) return { kind: "invalid" };
   const type = envelope.data.type;
   const occurredAt = envelope.data.timestamp !== undefined ? new Date(envelope.data.timestamp) : new Date();
+  if (type === "organizationInvitation.created" || type === "organizationInvitation.updated"
+    || type === "organizationInvitation.accepted" || type === "organizationInvitation.revoked") {
+    const parsed = InvitationDataSchema.safeParse(envelope.data.data);
+    if (!parsed.success) return { kind: "invalid" };
+    const data = parsed.data;
+    const status = type === "organizationInvitation.revoked" ? "revoked" : type === "organizationInvitation.accepted"
+      ? "accepted" : data.status ?? "pending";
+    const eventTimestamp = envelope.data.timestamp;
+    const updatedAt = data.updated_at ?? eventTimestamp ?? data.created_at;
+    const timestamp = status === "revoked" || status === "accepted"
+      ? Math.max(updatedAt, eventTimestamp ?? 0) : updatedAt;
+    return { kind: "invitation", invitation: {
+      invitationId: data.id, organizationId: data.organization_id, emailAddress: data.email_address.toLowerCase(),
+      role: data.role, status, actorId: data.user_id, matrixInviteId: data.private_metadata?.matrixInviteId,
+      createdAt: new Date(data.created_at), sourceUpdatedAt: new Date(timestamp), expiresAt: new Date(data.expires_at),
+    } };
+  }
   if (type === "organization.created" || type === "organization.updated" || type === "organization.deleted") {
     const data = ClerkOrganizationDataSchema.safeParse(envelope.data.data);
     if (!data.success) return { kind: "invalid" };
@@ -200,7 +245,8 @@ export function parseClerkOrganizationWebhook(eventId: string, body: unknown): P
   if (type === "organizationMembership.created" || type === "organizationMembership.updated" || type === "organizationMembership.deleted") {
     const data = ClerkMembershipDataSchema.safeParse(envelope.data.data);
     if (!data.success) return { kind: "invalid" };
-    const sourceUpdatedAt = data.data.updated_at !== undefined ? new Date(data.data.updated_at) : occurredAt;
+    const sourceUpdatedAt = type === "organizationMembership.deleted" && envelope.data.timestamp !== undefined
+      ? occurredAt : new Date(data.data.updated_at ?? data.data.created_at ?? occurredAt.getTime());
     const profileObservedAt = envelope.data.timestamp !== undefined
       ? occurredAt
       : data.data.updated_at !== undefined ? new Date(data.data.updated_at) : undefined;
@@ -213,6 +259,7 @@ export function parseClerkOrganizationWebhook(eventId: string, body: unknown): P
         organization: organizationFromData(data.data.organization, occurredAt),
         membership: {
           membershipId: data.data.id,
+          ...(data.data.created_at !== undefined ? { createdAt: new Date(data.data.created_at) } : {}),
           actorId: data.data.public_user_data.user_id,
           role: normalizeClerkRole(data.data.role),
           sourceUpdatedAt,

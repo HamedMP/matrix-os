@@ -217,7 +217,7 @@ export class PlatformCollaborationRepository {
         app_share_revision: input.app?.shareRevision ?? null,
         app_state: input.app?.state ?? null,
         app_access: appAccess,
-        app_name: appName,
+        app_name: input.app?.state === "stopped" && appName === null ? sql`collaboration_directory.app_name` : appName,
         app_icon_sha256: appIconSha256,
         app_icon_bytes: thumbnail ? Buffer.from(thumbnail.bytes) : null,
         app_icon_content_type: thumbnail?.contentType ?? null,

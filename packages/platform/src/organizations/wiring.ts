@@ -16,7 +16,7 @@ import type { MembershipProjectionHook } from "./commands.js";
 import { bootstrapPlatformOrganizationDatabase, type OrganizationPlatformDatabase } from "./database.js";
 import { createOrganizationMembershipProjection, type ClerkOrganizationUpstream, type OrganizationMembershipProjection } from "./projection.js";
 import { PlatformOrganizationRepository } from "./repository.js";
-import { createPlatformOrganizationRoutes } from "./routes.js";
+import { createPlatformOrganizationRoutes, type OrganizationInvitationSync } from "./routes.js";
 import type { OrganizationManagementDirectory, OrganizationManagementUpstream } from "./management.js";
 
 const MAX_AFFECTED_RUNTIMES = 256;
@@ -33,6 +33,7 @@ export interface PlatformOrganizations {
   controlAuthority: CollaborationControlAuthority;
   /** Registers the hook the Clerk webhook runs for each membership it projects (WS-11 invites). */
   setMembershipHook(hook: MembershipProjectionHook): void;
+  setInvitationSync(sync: OrganizationInvitationSync): void;
   register(app: Hono<any>): void;
   shutdown(): Promise<void>;
 }
@@ -63,6 +64,7 @@ export async function createPlatformOrganizations(options: {
 
   let controlAuthority: CollaborationControlAuthority | undefined;
   let membershipHook: MembershipProjectionHook | undefined;
+  let invitationSync: OrganizationInvitationSync | undefined;
   const projection = createOrganizationMembershipProjection({
     repository,
     ...(upstream ? { upstream } : {}),
@@ -93,6 +95,7 @@ export async function createPlatformOrganizations(options: {
     ...(managementUpstream ? { managementUpstream } : {}),
     ...(options.webhookSigningSecret ? { webhookSigningSecret: options.webhookSigningSecret } : {}),
     membershipHook: () => membershipHook,
+    invitationSync: () => invitationSync,
     resolveActor: options.resolveActor,
     authenticateRuntime: options.authenticateRuntime,
     now,
@@ -113,6 +116,7 @@ export async function createPlatformOrganizations(options: {
     projection,
     controlAuthority,
     setMembershipHook(hook) { membershipHook = hook; },
+    setInvitationSync(sync) { invitationSync = sync; },
     register(app) {
       if (registered || closing) throw new Error("Platform organization routes are already registered or shutting down");
       registered = true;

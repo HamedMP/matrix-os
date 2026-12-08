@@ -11,6 +11,7 @@
  * metadata (`custom_mcp_servers`, never `encrypted_credentials`) and the
  * content-free usage tables.
  */
+import { ACTIVE_MEMBERSHIP_STATE, ACTIVE_ORGANIZATION_LIFECYCLE } from "../organizations/database.js";
 import { sql, type ColumnType, type Kysely, type Transaction } from "kysely";
 import {
   ORG_MCP_CONNECTIONS_PAGE_LIMIT, ORG_MCP_MAX_MEMBER_BLOCKS, ORG_MCP_MAX_POLICY_CHARS, orgMcpServerDefinitionChars,
@@ -18,6 +19,7 @@ import {
 } from "@matrix-os/contracts";
 import { runPlatformMigration } from "../migration-runner.js";
 import { MCP_USAGE_ROLLUP_SCOPE, type McpUsageDatabase } from "../mcp-usage/database.js";
+import { ORGANIZATION_POSITIVE_EVIDENCE_MAX_AGE_MS } from "../organizations/projection.js";
 import type { OrganizationPlatformDatabase } from "../organizations/database.js";
 
 type Timestamp = ColumnType<Date, Date | string | undefined, Date | string>;
@@ -58,6 +60,9 @@ export const ORG_MCP_SCHEMA_REVISION = { generation: 1, fingerprint: "org-mcp-de
 export const ORG_MCP_MAX_MEMBERSHIPS = 1_000;
 const MAX_SERVER_DEFINITIONS = 500;
 const MAX_CONNECTION_ROWS = 5_000;
+// Same freshness window as the membership projection. Keep stale context for
+// policy enforcement while withholding usage attribution and reporting.
+const hasCurrentEvidence = sql<boolean>`o.verified_at >= now() - ${ORGANIZATION_POSITIVE_EVIDENCE_MAX_AGE_MS} * interval '1 millisecond'`;
 
 async function createOrgMcpTables(db: Transaction<OrgMcpDatabase>): Promise<void> {
   await sql`
@@ -93,6 +98,7 @@ export interface OrgMcpPolicyRow {
   organizationId: string;
   definitions: Array<{ serverDefId: string; mode: OrgMcpServerMode; defaultToolPolicy: OrgMcpToolPolicy; toolOverrides: Record<string, OrgMcpToolPolicy> }>;
   memberBlocked: boolean;
+  currentlyVerified: boolean;
 }
 
 export interface OrgMcpPolicyRows { rows: OrgMcpPolicyRow[]; truncated: boolean }
@@ -123,8 +129,8 @@ export function createOrgMcpRepository(db: Kysely<OrgMcpDatabase>) {
     async policyRowsForActor(actorId: string, serverDefIds: readonly string[]): Promise<OrgMcpPolicyRows> {
       // An unmatched sentinel keeps the membership rows (usage attribution) when nothing is governable.
       const ids = sql.join((serverDefIds.length > 0 ? serverDefIds : [""]).map(id => sql`${id}`));
-      const result = await sql<{ organization_id: string; definitions: unknown; member_blocked: boolean }>`
-        SELECT m.organization_id,
+      const result = await sql<{ organization_id: string; definitions: unknown; member_blocked: boolean; currently_verified: boolean | null }>`
+        SELECT m.organization_id, ${hasCurrentEvidence} AS currently_verified,
           COALESCE((
             SELECT json_agg(json_build_object('server_def_id', d.server_def_id, 'mode', d.mode,
               'default_tool_policy', d.default_tool_policy, 'tool_overrides', d.tool_overrides))
@@ -136,8 +142,8 @@ export function createOrgMcpRepository(db: Kysely<OrgMcpDatabase>) {
             WHERE b.organization_id = m.organization_id AND b.actor_id = m.actor_id AND b.server_def_id IN (${ids})
           ) AS member_blocked
         FROM organization_memberships m
-        JOIN organizations o ON o.organization_id = m.organization_id AND o.lifecycle = 'active'
-        WHERE m.actor_id = ${actorId} AND m.state = 'active'
+        JOIN organizations o ON o.organization_id = m.organization_id AND o.lifecycle = ${ACTIVE_ORGANIZATION_LIFECYCLE}
+        WHERE m.actor_id = ${actorId} AND m.state = ${ACTIVE_MEMBERSHIP_STATE}
         ORDER BY m.organization_id
         LIMIT ${ORG_MCP_MAX_MEMBERSHIPS + 1}
       `.execute(db);
@@ -148,6 +154,7 @@ export function createOrgMcpRepository(db: Kysely<OrgMcpDatabase>) {
           organizationId: row.organization_id,
           definitions: (Array.isArray(row.definitions) ? row.definitions : []).map(definitionFromRow),
           memberBlocked: row.member_blocked === true,
+          currentlyVerified: row.currently_verified === true,
         })),
       };
     },
@@ -336,8 +343,9 @@ export function createOrgMcpRepository(db: Kysely<OrgMcpDatabase>) {
           sum(u.call_count)::bigint AS calls,
           COALESCE(sum(u.call_count) FILTER (WHERE u.outcome <> 'ok'), 0)::bigint AS failures
         FROM combined u
-        JOIN organization_memberships m ON m.organization_id = ${input.organizationId} AND m.actor_id = u.actor_id AND m.state = 'active'
-        WHERE TRUE
+        JOIN organization_memberships m ON m.organization_id = ${input.organizationId} AND m.actor_id = u.actor_id AND m.state = ${ACTIVE_MEMBERSHIP_STATE}
+        JOIN organizations o ON o.organization_id = m.organization_id AND o.lifecycle = ${ACTIVE_ORGANIZATION_LIFECYCLE}
+        WHERE ${hasCurrentEvidence}
           ${input.actorId ? sql`AND u.actor_id = ${input.actorId}` : sql``}
         GROUP BY u.day, u.actor_id, u.server_key, u.tool_name
         ORDER BY u.day DESC, u.actor_id, u.server_key, u.tool_name

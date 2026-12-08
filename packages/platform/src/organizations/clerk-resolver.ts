@@ -40,6 +40,7 @@ const ClerkMembershipPageSchema = z.object({
     id: z.string().regex(/^[A-Za-z0-9_:-]{1,128}$/),
     role: z.unknown().optional(),
     updated_at: z.number().int().nonnegative().optional(),
+    created_at: z.number().int().nonnegative().optional(),
     public_user_data: z.object({ user_id: ClerkActorIdSchema }).passthrough(),
   }).passthrough()).max(PAGE_SIZE),
   total_count: z.number().int().nonnegative().optional(),
@@ -98,6 +99,7 @@ export class ClerkOrganizationUpstreamClient implements ClerkOrganizationUpstrea
       for (const entry of page.data) {
         members.push({
           membershipId: entry.id,
+          ...(entry.created_at !== undefined ? { createdAt: new Date(entry.created_at) } : {}),
           actorId: entry.public_user_data.user_id,
           role: normalizeClerkRole(entry.role),
           sourceUpdatedAt: entry.updated_at !== undefined ? new Date(entry.updated_at) : now,
@@ -155,23 +157,22 @@ export class ClerkOrganizationUpstreamClient implements ClerkOrganizationUpstrea
     const id = ClerkOrganizationIdSchema.parse(organizationId);
     const emails = z.array(z.email().max(320)).min(1).max(10).parse(emailAddresses);
     const normalizedRole = OrganizationManagementRoleSchema.parse(role);
-    await this.sendJson(`${CLERK_API_BASE}/organizations/${encodeURIComponent(id)}/invitations/bulk`, "POST", {
-      email_addresses: emails,
-      role: normalizedRole,
-    });
+    await this.sendJson(`${CLERK_API_BASE}/organizations/${encodeURIComponent(id)}/invitations/bulk`, "POST",
+      emails.map((email_address) => ({ email_address, role: normalizedRole })));
+
   }
 
-  /** One invitation whose email links to the Matrix join page (spec 2789 R-17). */
-  async createInvitation(input: { organizationId: string; emailAddress: string; role: OrganizationManagementRole; redirectUrl: string }): Promise<{ invitationId: string }> {
+  /** Clerk sends and accepts the invitation through its hosted flow. */
+  async createInvitation(input: { organizationId: string; emailAddress: string; role: OrganizationManagementRole; matrixInviteId: string }): Promise<{ invitationId: string; createdAt: Date; updatedAt: Date; expiresAt: Date }> {
     const id = ClerkOrganizationIdSchema.parse(input.organizationId);
-    const redirectUrl = z.url().max(512).parse(input.redirectUrl);
+    const matrixInviteId = z.uuid().parse(input.matrixInviteId);
     const response = await this.fetchImpl(`${CLERK_API_BASE}/organizations/${encodeURIComponent(id)}/invitations`, {
       method: "POST",
       headers: { authorization: `Bearer ${this.options.secretKey}`, accept: "application/json", "content-type": "application/json" },
       body: JSON.stringify({
         email_address: z.email().max(320).parse(input.emailAddress),
         role: OrganizationManagementRoleSchema.parse(input.role),
-        redirect_url: redirectUrl,
+        private_metadata: { matrixInviteId },
       }),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       redirect: "error",
@@ -180,16 +181,17 @@ export class ClerkOrganizationUpstreamClient implements ClerkOrganizationUpstrea
       await response.body?.cancel();
       throw new Error(`Clerk upstream responded ${response.status}`);
     }
-    const body = z.object({ id: InvitationIdSchema }).loose().parse(JSON.parse(await readBounded(response, MAX_RESPONSE_BYTES)));
-    return { invitationId: body.id };
+    const timestamp = z.number().int().nonnegative().max(8.64e15);
+    const body = z.object({
+      id: InvitationIdSchema, created_at: timestamp, updated_at: timestamp, expires_at: timestamp,
+    }).parse(JSON.parse(await readBounded(response, MAX_RESPONSE_BYTES)));
+    return { invitationId: body.id, createdAt: new Date(body.created_at), updatedAt: new Date(body.updated_at), expiresAt: new Date(body.expires_at) };
   }
 
   /**
-   * Adds a member directly (link invites, spec 2789 R-17). An existing membership is success, and
-   * `created` is true only when this call made it, so a caller undoes nothing it did not create.
-   * `membershipId` is Clerk's id of that one membership: a later one for the same person differs.
+   * Adds a member directly for a Matrix link invite. If Clerk already has that member, return its id.
    */
-  async createMembership(organizationId: string, actorId: string, role: OrganizationManagementRole): Promise<{ created: boolean; membershipId: string }> {
+  async createMembership(organizationId: string, actorId: string, role: OrganizationManagementRole): Promise<{ membershipId: string }> {
     const id = ClerkOrganizationIdSchema.parse(organizationId);
     const response = await this.fetchImpl(`${CLERK_API_BASE}/organizations/${encodeURIComponent(id)}/memberships`, {
       method: "POST",
@@ -200,28 +202,14 @@ export class ClerkOrganizationUpstreamClient implements ClerkOrganizationUpstrea
     });
     if (response.ok) {
       const body = z.object({ id: MembershipIdSchema }).loose().parse(JSON.parse(await readBounded(response, MAX_RESPONSE_BYTES)));
-      return { created: true, membershipId: body.id };
+      return { membershipId: body.id };
     }
     await response.body?.cancel();
     // A 422 counts as success only when Clerk confirms the membership exists (a retried accept);
     // any other 422 is a failure the caller retries.
     const existing = response.status === 422 ? await this.getMembership(id, actorId) : null;
-    if (existing) return { created: false, membershipId: existing.membershipId };
+    if (existing) return { membershipId: existing.membershipId };
     throw new Error(`Clerk upstream responded ${response.status}`);
-  }
-
-  /** Undoes `createMembership`. A membership that is already gone (404) is success. */
-  async removeMembership(organizationId: string, actorId: string): Promise<void> {
-    const id = ClerkOrganizationIdSchema.parse(organizationId);
-    const actor = ClerkActorIdSchema.parse(actorId);
-    const response = await this.fetchImpl(`${CLERK_API_BASE}/organizations/${encodeURIComponent(id)}/memberships/${encodeURIComponent(actor)}`, {
-      method: "DELETE",
-      headers: { authorization: `Bearer ${this.options.secretKey}`, accept: "application/json" },
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      redirect: "error",
-    });
-    await response.body?.cancel();
-    if (!response.ok && response.status !== 404) throw new Error(`Clerk upstream responded ${response.status}`);
   }
 
   /**

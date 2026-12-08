@@ -18,6 +18,11 @@ export function TeamView({ client, organizationId, events, onInvite, onCopyInvit
       view={roster.view}
       onRetry={roster.retry}
       onLoadMore={roster.loadMore}
+      onRemove={async ({ actorId, joinedAfterInviteRevoked }) => {
+        if (!joinedAfterInviteRevoked) return;
+        await client.members.remove({ organizationId, actorId, membershipId: joinedAfterInviteRevoked.membershipId });
+        roster.retry();
+      }}
       {...(onInvite ? { onInvite } : {})}
       {...(onCopyInviteLink ? { onCopyInviteLink } : {})}
       {...(onMessage ? { onMessage } : {})}

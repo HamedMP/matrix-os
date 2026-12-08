@@ -34,10 +34,10 @@ function denies(row: OrgMcpPolicyRow, toolName: string): boolean {
 
 export function decideOrgMcpPolicy(rows: readonly OrgMcpPolicyRow[], toolName: string): OrgMcpDecision {
   const denying = rows.find(row => denies(row, toolName));
-  if (denying) return { orgId: denying.organizationId, allowed: false };
-  const governing = rows.find(row => row.memberBlocked || row.definitions.length > 0);
+  if (denying) return { orgId: denying.currentlyVerified ? denying.organizationId : null, allowed: false };
+  const governing = rows.find(row => row.currentlyVerified && (row.memberBlocked || row.definitions.length > 0));
   if (governing) return { orgId: governing.organizationId, allowed: true };
-  return { orgId: rows.length === 1 ? rows[0]!.organizationId : null, allowed: true };
+  return { orgId: rows.length === 1 && rows[0]!.currentlyVerified ? rows[0]!.organizationId : null, allowed: true };
 }
 
 /**
@@ -57,7 +57,7 @@ export function createOrgMcpPolicy(
       const { serverDefIds } = orgMcpServerDefIdsForUrl(input.serverUrl);
       if (!membershipAvailable) {
         const governing = await repository.governingOrgWithoutMembership(input.actorId, serverDefIds);
-        return governing ? { orgId: governing, allowed: false } : { orgId: null, allowed: true };
+        return { orgId: null, allowed: !governing };
       }
       // Non-Clerk actors (legacy machine-only callers) have no org memberships.
       if (!ClerkActorIdSchema.safeParse(input.actorId).success) return { orgId: null, allowed: true };

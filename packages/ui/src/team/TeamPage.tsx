@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 import type { TeamMember } from "@matrix-os/contracts";
 import { Button } from "../Button.js";
 import { memberInitials, roleLabel, type TeamPageView } from "./team-roster-model.js";
@@ -18,6 +18,7 @@ export interface TeamPageProps {
   onRetry: () => void;
   onLoadMore?: () => void;
   onMessage?: (member: TeamMember) => void;
+  onRemove?: (member: TeamMember) => Promise<void>;
   /** Slot for later layers (Tickets tab, rabbits column with the "Employee" badge). */
   aside?: ReactNode;
 }
@@ -72,7 +73,26 @@ export function TeamEmptyState({ organizationName, canInvite, stale = null, onIn
   );
 }
 
-function MemberCard({ member, onMessage }: { member: TeamMember; onMessage?: (member: TeamMember) => void }) {
+function MemberCard({ member, onMessage, onRemove }: {
+  member: TeamMember;
+  onMessage?: TeamPageProps["onMessage"];
+  onRemove?: TeamPageProps["onRemove"];
+}) {
+  const [removing, setRemoving] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const remove = async () => {
+    if (!onRemove || removing) return;
+    setRemoving(true);
+    setFailed(false);
+    try {
+      await onRemove(member);
+    } catch (error: unknown) {
+      console.warn("[team] member removal failed", error instanceof Error ? error.name : "UnknownError");
+      setFailed(true);
+    } finally {
+      setRemoving(false);
+    }
+  };
   return (
     <li style={card} data-testid="team-member">
       <span aria-hidden style={avatar}>{memberInitials(member.displayName)}</span>
@@ -82,7 +102,12 @@ function MemberCard({ member, onMessage }: { member: TeamMember; onMessage?: (me
           <span style={muted}>{roleLabel(member.role)}</span>
         </div>
         {member.emailAddress ? <div style={{ ...muted, marginTop: 4, overflow: "hidden", textOverflow: "ellipsis" }}>{member.emailAddress}</div> : null}
+        {member.joinedAfterInviteRevoked ? <div style={{ ...muted, marginTop: 4 }}>{member.joinedAfterInviteRevoked.label}</div> : null}
+        {failed ? <div role="alert" style={muted}>Couldn't remove this member</div> : null}
       </div>
+      {member.joinedAfterInviteRevoked && onRemove ? (
+        <Button size="sm" variant="secondary" disabled={removing} aria-label={`Remove ${member.displayName}`} onClick={remove}>Remove</Button>
+      ) : null}
       {onMessage ? <Button size="sm" variant="ghost" onClick={() => onMessage(member)}>Message</Button> : null}
     </li>
   );
@@ -93,7 +118,7 @@ function formatObservedAt(observedAt: string): string {
   return Number.isNaN(date.getTime()) ? "unknown" : date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
-function TeamRoster({ view, onInvite, onLoadMore, onMessage, aside }: Omit<TeamPageProps, "view" | "onRetry" | "onCopyInviteLink"> & { view: Extract<TeamPageView, { kind: "roster" }> }) {
+function TeamRoster({ view, onInvite, onLoadMore, onMessage, onRemove, aside }: Omit<TeamPageProps, "view" | "onRetry" | "onCopyInviteLink"> & { view: Extract<TeamPageView, { kind: "roster" }> }) {
   const inviteAction = view.canInvite && onInvite ? <Button size="sm" variant="secondary" onClick={onInvite}>+ Invite person</Button> : null;
   return (
     <div style={page} data-testid="team-roster">
@@ -103,7 +128,7 @@ function TeamRoster({ view, onInvite, onLoadMore, onMessage, aside }: Omit<TeamP
         <section aria-labelledby="team-people-heading">
           <h2 id="team-people-heading" style={{ margin: "0 0 12px", fontSize: 14, fontWeight: 500 }}>People</h2>
           <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 10 }}>
-            {view.people.map((member) => <MemberCard key={member.actorId} member={member} {...(onMessage ? { onMessage } : {})} />)}
+            {view.people.map((member) => <MemberCard key={member.actorId} member={member} onMessage={onMessage} onRemove={view.canInvite ? onRemove : undefined} />)}
           </ul>
           {view.hasMore && onLoadMore ? (
             <div style={{ marginTop: 12 }}><Button size="sm" variant="ghost" onClick={onLoadMore}>Show more people</Button></div>
@@ -135,7 +160,7 @@ function TeamStatus({ view, onRetry }: { view: Extract<TeamPageView, { kind: "lo
   );
 }
 
-export function TeamPage({ view, onInvite, onCopyInviteLink, onRetry, onLoadMore, onMessage, aside }: TeamPageProps) {
+export function TeamPage({ view, onInvite, onCopyInviteLink, onRetry, onLoadMore, onMessage, onRemove, aside }: TeamPageProps) {
   switch (view.kind) {
     case "unavailable":
       return null;
@@ -145,7 +170,7 @@ export function TeamPage({ view, onInvite, onCopyInviteLink, onRetry, onLoadMore
     case "empty":
       return <TeamEmptyState organizationName={view.organizationName} canInvite={view.canInvite} stale={view.stale} {...(onInvite ? { onInvite } : {})} {...(onCopyInviteLink ? { onCopyInviteLink } : {})} />;
     case "roster":
-      return <TeamRoster view={view} {...(onInvite ? { onInvite } : {})} {...(onLoadMore ? { onLoadMore } : {})} {...(onMessage ? { onMessage } : {})} aside={aside} />;
+      return <TeamRoster view={view} {...(onInvite ? { onInvite } : {})} {...(onLoadMore ? { onLoadMore } : {})} onMessage={onMessage} onRemove={onRemove} aside={aside} />;
     default: {
       const exhaustive: never = view;
       return exhaustive;

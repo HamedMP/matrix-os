@@ -25,8 +25,9 @@ import { TeamAppAccess, type TeamAppAccessDeps } from "./app-access.js";
 import { createTeamAppAccessRoutes } from "./app-access-routes.js";
 import { createTeamJoinRoutes } from "./join-routes.js";
 import { TeamJoin, type JoinUpstream } from "./join.js";
-import { createTeamMembershipHook, sweepUnresolvedRevokes } from "./membership-hook.js";
-import { MembershipReviews } from "./membership-reviews.js";
+import { createTeamMembershipHook, settleAcceptedInvites } from "./membership-hook.js";
+import { mirrorClerkInvitation } from "./invitation-mirror.js";
+import { createRevokedJoinActions } from "./roster-read.js";
 import type { MembershipProjectionHook } from "../organizations/commands.js";
 import { purgeTeamRetention } from "./retention.js";
 import { createTeamRosterRoutes } from "./roster-routes.js";
@@ -52,11 +53,7 @@ export interface TeamOrgComposition {
   shutdown(): Promise<void>;
 }
 
-/**
- * Where join links and Clerk's emailed redirect point: the app shell (`appOrigin()`), which serves
- * `/join/<code>`. PLATFORM_PUBLIC_URL is the API host and is never used here. Anything that is not
- * https (or localhost in development) falls back to the production app.
- */
+/** Matrix-issued links point to the app shell that serves `/join/<code>`. */
 export function resolveAppOrigin(env: Readonly<Record<string, string | undefined>>): string {
   try {
     const url = new URL(appOrigin(env as NodeJS.ProcessEnv));
@@ -72,11 +69,12 @@ export async function createTeamOrg(options: {
   flags?: ServerFeatureFlags;
   db?: Kysely<TeamOrgDatabase>;
   /** With `setMembershipHook` (the real composition), Clerk's membership webhook settles email invites. */
-  organizations?: Pick<PlatformOrganizations, "repository" | "projection"> & Partial<Pick<PlatformOrganizations, "setMembershipHook">>;
+  organizations?: Pick<PlatformOrganizations, "repository" | "projection"> & Partial<Pick<PlatformOrganizations, "setMembershipHook" | "setInvitationSync">>;
   resolveActor: ActorResolver;
   resolveMemberProfiles?(actorIds: readonly string[]): Promise<Map<string, TeamMemberProfile>>;
   inviteUpstream?: TeamInviteUpstream;
   joinUpstream?: JoinUpstream;
+  removeMember?(organizationId: string, actorId: string): Promise<void>;
   /** Platform-to-home activation of an approved org share; unwired until the gateway offers the endpoint. */
   activateOrgAudience?: TeamAppAccessDeps["activateOrgAudience"];
   startTimers?: boolean;
@@ -89,6 +87,11 @@ export async function createTeamOrg(options: {
     repository: organizations?.repository ?? unavailableRepository,
     projection: organizations?.projection ?? { isCurrentMember: async () => false, reconcile: unavailable },
   };
+  const clerk = options.env.CLERK_SECRET_KEY
+    ? new ClerkOrganizationUpstreamClient({ secretKey: options.env.CLERK_SECRET_KEY, now: options.now })
+    : undefined;
+  const joinUpstream = options.joinUpstream ?? clerk;
+  const removeMember = options.removeMember ?? (clerk && ((orgId: string, actorId: string) => clerk.removeMember(orgId, actorId)));
   routes.route("/", createTeamRosterRoutes({
     gate,
     resolveActor: options.resolveActor,
@@ -96,6 +99,9 @@ export async function createTeamOrg(options: {
     // never "not a member" (404), which would make the client clear a loaded roster.
     available: Boolean(organizations) && organizations?.projection.describe?.().upstream !== false,
     ...access,
+    ...(options.db && joinUpstream ? {
+      revokedJoins: createRevokedJoinActions({ db: options.db, upstream: joinUpstream, removeMember }),
+    } : {}),
     ...(options.resolveMemberProfiles ? { resolveMemberProfiles: options.resolveMemberProfiles } : {}),
   }));
 
@@ -104,7 +110,6 @@ export async function createTeamOrg(options: {
   let join: TeamJoin | null = null;
   let cleanups: ClerkCleanups | null = null;
   let membershipHook: MembershipProjectionHook | null = null;
-  let sweepRevokes: (() => Promise<number>) | undefined;
   let appAccess: TeamAppAccess | null = null;
   if (options.db) {
     if (!organizations) await bootstrapPlatformOrganizationDatabase(options.db as unknown as Kysely<OrganizationPlatformDatabase>);
@@ -113,31 +118,21 @@ export async function createTeamOrg(options: {
     groups = new TeamGroups(options.db, now);
     // A membership that ends takes the person's team places with it, in the transaction that ends it.
     organizations?.repository.setMembershipEndedHook((executor, ended) => clearTeamPlaces(executor as unknown as Kysely<TeamOrgDatabase>, ended));
-    const clerk = options.env.CLERK_SECRET_KEY ? new ClerkOrganizationUpstreamClient({ secretKey: options.env.CLERK_SECRET_KEY, now }) : undefined;
     const upstream = options.inviteUpstream ?? clerk;
-    const joinUpstream = options.joinUpstream ?? clerk;
-    cleanups = new ClerkCleanups({
-      db: options.db,
-      now,
-      upstream: {
-        ...(upstream ? { revokeInvitation: (organizationId: string, invitationId: string) => upstream.revokeInvitation(organizationId, invitationId) } : {}),
-        ...(joinUpstream ? {
-          getMembership: (organizationId: string, actorId: string) => joinUpstream.getMembership(organizationId, actorId),
-        } : {}),
-      },
-    });
-    const reconciliation = { db: options.db, cleanups, now, ...(joinUpstream ? { upstream: joinUpstream } : {}) };
-    const teamMembershipHook = createTeamMembershipHook(reconciliation);
-    membershipHook = teamMembershipHook;
+    const db = options.db;
+    cleanups = new ClerkCleanups({ db, now, upstream });
+    membershipHook = createTeamMembershipHook();
     organizations?.setMembershipHook?.(membershipHook);
-    organizations?.repository.setMembershipReconcileHook(teamMembershipHook.prepareReconcile);
-    sweepRevokes = () => sweepUnresolvedRevokes({ ...reconciliation, ...(organizations ? { reconcile: (id: string) => organizations.projection.reconcile(id) } : {}) });
-    invites = new TeamInvites({ db: options.db, groups, cleanups, appOrigin: resolveAppOrigin(options.env), now, ...(upstream ? { upstream } : {}) });
+    const inviteService = new TeamInvites({ db, groups, cleanups, appOrigin: resolveAppOrigin(options.env), now, upstream });
+    invites = inviteService;
+    organizations?.setInvitationSync?.({
+      apply: (event) => mirrorClerkInvitation(db, event),
+      resend: (input) => inviteService.resendByClerkId(input),
+    });
     const resolveProfiles = options.resolveMemberProfiles;
     join = new TeamJoin({
       db: options.db,
       now,
-      cleanups,
       linksEnabled: (subjectId: string) => gate.isEnabled("team_invite_links", subjectId),
       ...(joinUpstream ? { upstream: joinUpstream } : {}),
       ...(resolveProfiles ? { resolveProfiles } : {}),
@@ -167,7 +162,6 @@ export async function createTeamOrg(options: {
       available: Boolean(organizations),
       groups,
       invites,
-      membershipReviews: new MembershipReviews({ db: options.db, now, ...(joinUpstream ? { upstream: joinUpstream } : {}) }),
       ...access,
     }));
   }
@@ -183,9 +177,8 @@ export async function createTeamOrg(options: {
         ["invite-expiry", () => expiring.expireDue()],
         ["join-retry", () => joiner.retryAwaitingUpstream()],
         ["approval-expiry", () => joiner.expireApprovals()],
-        ["email-invite-settle", () => joiner.settleProjectedEmailInvites()],
+        ["email-invite-settle", () => db.transaction().execute((trx) => settleAcceptedInvites(trx))],
         ["clerk-cleanups", () => cleaner.run()],
-        ["unresolved-revokes", async () => sweepRevokes?.()],
         ["access-requests", () => requests.sweep()],
         ["retention", () => purgeTeamRetention(db, { now: now() })],
       ],
