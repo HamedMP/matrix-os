@@ -209,6 +209,54 @@ describe("WS-9 B5 relay copy and move between computers", () => {
     expect(readdirSync(join(source.home, "m")).sort()).toEqual(["a.txt", "b.txt"]);
   });
 
+  // Detects: a source file trashed on its computer while the relay, having lost the answer, reports it kept and holds no receipt.
+  it("recovers the Trash receipt when the answer to a committed removal is lost, and when the move is cancelled mid-removal", async () => {
+    /** A source whose first conditional trash commits on the computer but never answers. */
+    function lossy(source: ReturnType<typeof makeComputer>, lose: () => Error) {
+      const mutate = source.computer.provider!.mutate!;
+      let lost = false;
+      const calls: Array<{ key?: string; recoverOnly?: boolean }> = [];
+      const trashIfUnchanged: NonNullable<typeof mutate.trashIfUnchanged> = async (path, expect, signal, options) => {
+        calls.push({ ...options });
+        const answer = await mutate.trashIfUnchanged!(path, expect, undefined, options);
+        if (!lost) { lost = true; throw lose(); }
+        void signal;
+        return answer;
+      };
+      return { calls, computer: { ...source.computer, provider: { ...source.computer.provider!, mutate: { ...mutate, trashIfUnchanged } } } };
+    }
+    const { FilesProviderError } = await import("../../packages/ui/src/files");
+
+    const offline = makeComputer("computer:a", "Main", { "r.md": "new" });
+    const dest = makeComputer("computer:b", "Build");
+    const dropped = lossy(offline, () => new FilesProviderError("offline"));
+    const moved = await relayTransfer({
+      source: dropped.computer, dest: dest.computer, entries: [{ path: "r.md", entry: entry("r.md") }],
+      destFolder: "", move: true, signal: new AbortController().signal, onProgress: () => {}, onConflict: async () => ({ action: "skip", applyToAll: true }),
+    });
+    expect(moved).toMatchObject({ status: "done", sourceRemoved: true, sourceFilesRemoved: 1, sourceFilesKept: 0 });
+    expect(dropped.calls).toHaveLength(2);
+    expect(dropped.calls[0]!.key).toMatch(/^[0-9a-f-]{36}$/);
+    expect(dropped.calls[1]).toEqual({ key: dropped.calls[0]!.key, recoverOnly: false });
+    await offline.computer.provider!.mutate!.restore(moved.sourceTrashReceipts![0]!.receipt);
+    expect(readFileSync(join(offline.home, "r.md"), "utf8")).toBe("new");
+
+    const cancelled = makeComputer("computer:c", "Main", { "s.md": "second", "t.md": "third" });
+    const controller = new AbortController();
+    const aborted = lossy(cancelled, () => { controller.abort(); return new DOMException("Cancelled", "AbortError"); });
+    const stopped = await relayTransfer({
+      source: aborted.computer, dest: makeComputer("computer:d", "Build").computer,
+      entries: [{ path: "s.md", entry: entry("s.md") }, { path: "t.md", entry: entry("t.md") }],
+      destFolder: "", move: true, signal: controller.signal, onProgress: () => {}, onConflict: async () => ({ action: "skip", applyToAll: true }),
+    });
+    expect(stopped.status).toBe("cancelled");
+    // After a cancel the repeat only asks what happened; it must never trash on its own.
+    expect(aborted.calls[1]).toEqual({ key: aborted.calls[0]!.key, recoverOnly: true });
+    expect(aborted.calls).toHaveLength(2);
+    expect(stopped.sourceTrashReceipts?.map((item) => item.path)).toEqual(["s.md"]);
+    expect(existsSync(join(cancelled.home, "t.md"))).toBe(true);
+  });
+
   it("a move keeps every source file on a computer that cannot trash conditionally", async () => {
     const source = makeComputer("computer:a", "Main", { "r.md": "new" });
     const dest = makeComputer("computer:b", "Build");
