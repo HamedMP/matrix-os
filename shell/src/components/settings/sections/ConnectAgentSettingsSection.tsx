@@ -22,22 +22,25 @@ export function ConnectAgentSettingsSection() {
   const [origin, setOrigin] = useState("");
   useEffect(() => { setOrigin(window.location.origin); }, []);
 
-  const loadActivity = useCallback((tokenId: string | null, before: string | null): Promise<void> =>
+  /** `isActive` stops a reply that arrives after unmount from setting state. */
+  const loadActivity = useCallback((tokenId: string | null, before: string | null, isActive: () => boolean = () => true): Promise<void> =>
     getShellMatrixClient().tokens.activity({ ...(tokenId ? { tokenId } : {}), ...(before ? { before } : {}) }).then(
       (page) => {
+        if (!isActive()) return;
         setActivity((current) => before && current ? [...current, ...page.items] : page.items);
         setNextBefore(page.nextBefore);
         setActivityError(null);
       },
-      (err: unknown) => setActivityError(`This computer: ${message(err)}`),
+      (err: unknown) => { if (isActive()) setActivityError(`This computer: ${message(err)}`); },
     ), []);
 
-  const load = useCallback((): Promise<void> => {
+  const load = useCallback((isActive: () => boolean = () => true): Promise<void> => {
     const client = getShellMatrixClient();
     setNow(Date.now());
     return client.tokens.list().then(
-      (items) => { setTokens(items); setError(null); setOffline(false); },
+      (items) => { if (!isActive()) return; setTokens(items); setError(null); setOffline(false); },
       (err: unknown) => {
+        if (!isActive()) return;
         setError(message(err));
         setOffline(isMatrixClientError(err) && (err.code === "offline" || err.code === "timeout"));
       },
@@ -45,12 +48,15 @@ export function ConnectAgentSettingsSection() {
   }, []);
 
   useEffect(() => {
-    void load();
-    void loadActivity(null, null);
+    let active = true;
+    const isActive = () => active;
+    void load(isActive);
+    void loadActivity(null, null, isActive);
     getShellMatrixClient().computers.list({}).then(
-      (page) => setComputers(page.items.map((item) => ({ slot: item.runtimeSlot, label: item.label }))),
+      (page) => { if (active) setComputers(page.items.map((item) => ({ slot: item.runtimeSlot, label: item.label }))); },
       (err: unknown) => console.warn("[connect-agent] computers unavailable", isMatrixClientError(err) ? err.code : "unknown"),
     );
+    return () => { active = false; };
   }, [load, loadActivity]);
 
   const onCreate = useCallback((request: CreateApiTokenRequest) => getShellMatrixClient().tokens.create(request).then(

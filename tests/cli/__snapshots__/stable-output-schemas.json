@@ -669,6 +669,30 @@
             "type": "null"
           }
         ]
+      },
+      "notice": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "theme_missing"
+          },
+          "themeId": {
+            "type": "string",
+            "maxLength": 120,
+            "pattern": "^(?:[a-z][a-z0-9-]{0,31}|file:[a-z0-9][a-z0-9-]{0,47}|app:[a-z0-9][a-z0-9-]{0,63}\\.[a-z0-9][a-z0-9-]{0,47})$"
+          },
+          "at": {
+            "type": "string",
+            "maxLength": 40
+          }
+        },
+        "required": [
+          "kind",
+          "themeId",
+          "at"
+        ],
+        "additionalProperties": false
       }
     },
     "required": [
@@ -817,6 +841,30 @@
             "type": "null"
           }
         ]
+      },
+      "notice": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "theme_missing"
+          },
+          "themeId": {
+            "type": "string",
+            "maxLength": 120,
+            "pattern": "^(?:[a-z][a-z0-9-]{0,31}|file:[a-z0-9][a-z0-9-]{0,47}|app:[a-z0-9][a-z0-9-]{0,63}\\.[a-z0-9][a-z0-9-]{0,47})$"
+          },
+          "at": {
+            "type": "string",
+            "maxLength": 40
+          }
+        },
+        "required": [
+          "kind",
+          "themeId",
+          "at"
+        ],
+        "additionalProperties": false
       }
     },
     "required": [

@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
-import { BUILTIN_THEMES, themeSourceOf, type ThemeActive, type ThemeFile } from "@matrix-os/contracts/theme-file";
+import { BUILTIN_THEMES, THEME_ID_PATTERN, themeSourceOf, type ThemeActive, type ThemeFile } from "@matrix-os/contracts/theme-file";
 import { readAppTheme, readThemeFile, summarizeThemeFile } from "./catalog.js";
 import { capturePublicApiEvent } from "../public-api/analytics.js";
 
@@ -69,7 +69,11 @@ export function createThemeStore(homePath: string) {
     const mode = appearance.mode === "dark" || appearance.mode === "system" ? appearance.mode : "light";
     const accent = typeof appearance.accent === "string" && HEX.test(appearance.accent) ? appearance.accent.toLowerCase() : null;
     const revision = typeof json.revision === "number" && Number.isSafeInteger(json.revision) && json.revision >= 0 ? json.revision : 0;
-    return { themeId, mode, accent, revision, fellBack, dataTheme };
+    const raw = json.notice as { kind?: unknown; themeId?: unknown; at?: unknown } | undefined;
+    const notice = raw && raw.kind === "theme_missing" && typeof raw.themeId === "string" && THEME_ID_PATTERN.test(raw.themeId)
+      && raw.themeId.length <= 120 && typeof raw.at === "string" && raw.at.length <= 40 && Number.isFinite(Date.parse(raw.at))
+      ? { kind: "theme_missing" as const, themeId: raw.themeId, at: raw.at } : null;
+    return { themeId, mode, accent, revision, fellBack, dataTheme, ...(notice ? { notice } : {}) };
   }
 
   async function apply(patch: { baseRevision: number; themeId?: string; mode?: "light" | "dark" | "system"; accent?: string | null }) {
@@ -122,5 +126,32 @@ export function createThemeStore(homePath: string) {
     return active();
   }
 
-  return { active, apply };
+  /**
+   * Spec 2773 E7: when the applied file or app theme is gone, show Matrix
+   * instead of a copy of the deleted theme, and leave a one-time notice the
+   * shells turn into a toast. Queued with apply; returns whether it fell back.
+   */
+  async function fallBackIfMissing(): Promise<boolean> {
+    const run = queue.then(async () => {
+      const json = await readThemeJson(path);
+      const themeId = typeof json.appearance?.themeId === "string" ? json.appearance.themeId : null;
+      const source = themeId ? themeSourceOf(themeId) : null;
+      if (!themeId || (source !== "file" && source !== "app")) return false;
+      const read = source === "app" ? await readAppTheme(homePath, themeId) : await readThemeFile(homePath, themeId.slice(5));
+      if (read.ok || read.reason !== "missing") return false;
+      const revision = typeof json.revision === "number" ? json.revision : 0;
+      const next: ThemeJson = {
+        ...json, appearance: { ...json.appearance, themeId: "matrix" }, dataTheme: null, revision: revision + 1,
+        notice: { kind: "theme_missing", themeId, at: new Date().toISOString() },
+      };
+      const temp = `${path}.${randomUUID()}.tmp`;
+      await writeFile(temp, `${JSON.stringify(next, null, 2)}\n`, { flag: "wx" });
+      await rename(temp, path);
+      return true;
+    });
+    queue = run.catch((error: unknown) => console.warn("[themes] fallback failed", error instanceof Error ? error.name : "UnknownError"));
+    return await run;
+  }
+
+  return { active, apply, fallBackIfMissing };
 }

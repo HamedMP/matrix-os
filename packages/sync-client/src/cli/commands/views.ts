@@ -27,6 +27,74 @@ const toggle = (enabled: boolean) => defineCommand({
   },
 });
 
+/**
+ * `matrix views install <git-url>`: shows what the view gets, and installs only with --yes. Scopes are
+ * off unless named (--scopes a,b) or all taken (--all-scopes); risky ones still ask in Matrix at first use.
+ */
+const install = defineCommand({
+  meta: { name: "install", description: "Install a prebuilt view from a Git URL (github.com, gitlab.com, codeberg.org, bitbucket.org)" },
+  args: {
+    ...profileArgs,
+    git: { type: "positional", required: true, description: "https Git URL, for example https://github.com/acme/agents-first" },
+    ref: { type: "string", required: false, description: "Branch or tag" },
+    scopes: { type: "string", required: false, description: "Comma-separated permissions to grant (default: none)" },
+    "all-scopes": { type: "boolean", required: false, default: false, description: "Grant every permission the view asks for" },
+    yes: { type: "boolean", required: false, default: false, description: "Install after showing the preview" },
+  },
+  run: async ({ args }) => {
+    const json = args.json === true;
+    try {
+      const client = await gatewayClient(args);
+      const preview = await client.views.install.preview({ source: { git: String(args.git), ...(args.ref ? { ref: String(args.ref) } : {}) } });
+      const asked = preview.permissions.map((permission) => permission.scope);
+      // Without flags: none for a fresh install; for an update, exactly what the installed version had (new ones stay off).
+      const kept = preview.update ? preview.permissions.filter((permission) => permission.granted === true).map((permission) => permission.scope) : [];
+      const scopes = args["all-scopes"] === true ? asked
+        : typeof args.scopes === "string" && args.scopes.trim() ? args.scopes.split(",").map((scope) => scope.trim()).filter(Boolean) : kept;
+      if (args.yes !== true) {
+        if (json) { console.log(formatCliSuccess({ preview, installed: false })); return; }
+        console.log(`${preview.title} ${preview.version} by ${preview.publisher} (commit ${preview.sha.slice(0, 12)})${preview.update ? `, updates v${preview.update.fromVersion}` : ""}`);
+        for (const view of preview.views) console.log(`  view  ${view.id}  ${view.title}`);
+        for (const permission of preview.permissions) console.log(`  asks  ${permission.scope.padEnd(20)} ${permission.title}${preview.update && permission.granted !== true ? "  NEW" : ""}${permission.risky ? "  (asks you again at first use)" : ""}`);
+        console.log(`Not installed. Run again with --yes, and --scopes <list> or --all-scopes to grant permissions.`);
+        return;
+      }
+      const result = await client.views.install.commit({ previewId: preview.previewId, scopes });
+      console.log(json ? formatCliSuccess(result) : `${preview.update ? "Updated" : "Installed"} ${result.views.join(", ")} with ${result.scopes.length ? result.scopes.join(", ") : "no permissions"}`);
+    } catch (error: unknown) {
+      reportApiFailure(error, json);
+    }
+  },
+});
+
+const uninstall = defineCommand({
+  meta: { name: "uninstall", description: "Uninstall a view installed from Git (Undo works for 10 minutes)" },
+  args: { ...profileArgs, view: { type: "positional", required: true, description: "View id, for example view:agents-first.main" } },
+  run: async ({ args }) => {
+    const json = args.json === true;
+    try {
+      const result = await (await gatewayClient(args)).views.uninstall({ view: String(args.view) });
+      console.log(json ? formatCliSuccess(result) : `Uninstalled ${result.view}. Undo within 10 minutes: matrix views undo ${result.undo.token}`);
+    } catch (error: unknown) {
+      reportApiFailure(error, json);
+    }
+  },
+});
+
+const undo = defineCommand({
+  meta: { name: "undo", description: "Bring back a view you just uninstalled" },
+  args: { ...profileArgs, token: { type: "positional", required: true, description: "The vun_… token uninstall printed" } },
+  run: async ({ args }) => {
+    const json = args.json === true;
+    try {
+      const result = await (await gatewayClient(args)).views.restore({ token: String(args.token) });
+      console.log(json ? formatCliSuccess(result) : `Restored ${result.app}`);
+    } catch (error: unknown) {
+      reportApiFailure(error, json);
+    }
+  },
+});
+
 export const viewsCommand = defineCommand({
   meta: { name: "views", description: "List and manage Matrix views (Studio, Canvas, Desktop, skins, installed views)" },
   subCommands: {
@@ -53,5 +121,8 @@ export const viewsCommand = defineCommand({
     }),
     enable: toggle(true),
     disable: toggle(false),
+    install,
+    uninstall,
+    undo,
   },
 });

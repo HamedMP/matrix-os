@@ -52,4 +52,20 @@ describe("view state slots", () => {
     await repo.setEnabled("u1", "view:matrix.win11", true);
     expect([...await repo.disabled("u1")]).toEqual([]);
   });
+
+  // B5 watchdog: 3 crashes in 10 minutes mark a view crashed; the owner turning it on again clears it.
+  it("marks a view crashed at its third crash within 10 minutes, and clears it when turned on", async () => {
+    const t0 = new Date("2026-12-08T06:00:00Z");
+    const at = (minutes: number) => new Date(t0.getTime() + minutes * 60_000);
+    expect(await repo.recordCrash("u1", "view:a.main", at(0))).toBe(false);
+    expect(await repo.recordCrash("u1", "view:a.main", at(11))).toBe(false);
+    expect(await repo.recordCrash("u1", "view:a.main", at(15))).toBe(false);
+    expect(await repo.crashed("u1")).toEqual(new Set());
+    expect(await repo.recordCrash("u1", "view:a.main", at(16))).toBe(true);
+    expect(await repo.crashed("u1")).toEqual(new Set(["view:a.main"]));
+    expect(await repo.crashed("u2")).toEqual(new Set());
+    await repo.setEnabled("u1", "view:a.main", true);
+    expect(await repo.crashed("u1")).toEqual(new Set());
+    expect(await repo.recordCrash("u1", "view:a.main", at(17))).toBe(false);
+  });
 });

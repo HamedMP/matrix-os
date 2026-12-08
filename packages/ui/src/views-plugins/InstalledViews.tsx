@@ -13,6 +13,30 @@ export interface InstalledViewsProps {
   /** Resolves when the server confirmed; rejects with a fixed message to show. */
   onToggle(view: ViewId, enabled: boolean): Promise<void>;
   onRetry?(): void;
+  /**
+   * Uninstalls a sandboxed view; resolves with an Undo (10 minutes) once the server confirmed,
+   * or rejects with a fixed message. Without it there is no Uninstall action.
+   */
+  onUninstall?(view: ViewId): Promise<{ undo(): Promise<void> }>;
+}
+
+/** "Uninstalled X. Undo": shown after an uninstall until it is undone or replaced. */
+function UndoBanner({ title, onUndo, onDone }: { title: string; onUndo(): Promise<void>; onDone(): void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const undo = () => {
+    setBusy(true);
+    onUndo().then(onDone, (reason: unknown) => {
+      setBusy(false);
+      setError(reason instanceof Error ? reason.message : "Something went wrong");
+    });
+  };
+  return (
+    <div role="status" className="flex items-center gap-3 px-4 py-2 text-[12px]" style={{ borderBottom: `1px solid ${LINE}`, color: PRIMARY }}>
+      <span className="flex-1">{error ?? `Uninstalled ${title}.`}</span>
+      <button type="button" className="underline" disabled={busy} onClick={undo}>{busy ? "Restoring…" : "Undo"}</button>
+    </div>
+  );
 }
 
 const PRIMARY = "var(--text-primary, var(--foreground, #171717))";
@@ -45,10 +69,11 @@ function ViewSwitch({ checked, label, disabled, onChange }: { checked: boolean; 
   );
 }
 
-export function InstalledViews({ views, loading, error, onToggle, onRetry }: InstalledViewsProps) {
+export function InstalledViews({ views, loading, error, onToggle, onRetry, onUninstall }: InstalledViewsProps) {
   /** Optimistic values by view id, cleared when the server answers. */
   const [pending, setPending] = useState<Record<string, boolean>>({});
   const [failed, setFailed] = useState<Record<string, string>>({});
+  const [undoable, setUndoable] = useState<{ title: string; undo(): Promise<void> } | null>(null);
 
   if (!views) {
     if (error) {
@@ -73,8 +98,18 @@ export function InstalledViews({ views, loading, error, onToggle, onRetry }: Ins
     );
   };
 
+  const uninstall = (view: ViewSummary) => {
+    if (!onUninstall) return;
+    setFailed(({ [view.id]: _gone, ...rest }) => rest);
+    onUninstall(view.id).then(
+      (result) => setUndoable({ title: view.title, undo: result.undo }),
+      (reason: unknown) => setFailed((current) => ({ ...current, [view.id]: reason instanceof Error ? reason.message : "Something went wrong" })),
+    );
+  };
+
   return (
     <div className="overflow-hidden rounded-lg border" style={{ borderColor: LINE }}>
+      {undoable ? <UndoBanner title={undoable.title} onUndo={undoable.undo} onDone={() => setUndoable(null)} /> : null}
       {views.items.map((view, index) => {
         const Icon = ICONS[view.id] ?? (view.skin ? Monitor : AppWindow);
         const badge = BADGE[view.tier];
@@ -90,6 +125,9 @@ export function InstalledViews({ views, loading, error, onToggle, onRetry }: Ins
               <div className="truncate text-[12px]" style={{ color: SECONDARY }}>{viewDetailLine(view)}</div>
               {failed[view.id] ? <div role="alert" className="text-[12px]" style={{ color: "#dc2626" }}>{failed[view.id]}</div> : null}
             </div>
+            {onUninstall && view.tier === "sandboxed"
+              ? <button type="button" className="text-[12px] underline" style={{ color: SECONDARY }} onClick={() => uninstall(view)} aria-label={`Uninstall ${view.title}`}>Uninstall</button>
+              : null}
             {view.isDefault
               ? <span className="text-[12px]" style={{ color: SECONDARY }}>Default</span>
               : <ViewSwitch checked={enabled} label={`${view.title}: ${enabled ? "enabled" : "disabled"}`} disabled={view.id in pending && !(view.id in failed)} onChange={(next) => toggle(view, next)} />}

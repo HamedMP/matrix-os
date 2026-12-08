@@ -1,4 +1,4 @@
-import type { ViewSummary } from "@matrix-os/contracts/view-registry";
+import type { ViewInstallPreview, ViewSummary } from "@matrix-os/contracts/view-registry";
 
 const KILL_REASON_COPY: Record<NonNullable<ViewSummary["killReason"]>, string> = {
   security: "a security problem",
@@ -17,3 +17,13 @@ export function viewDetailLine(view: ViewSummary): string {
   return `${view.publisher}${view.publisherVerified && view.tier !== "first_party" ? " (verified)" : ""} · v${view.version}${permissions} · ${status}`;
 }
 
+
+/**
+ * A fresh install: ordinary permissions start on, risky ones off (Matrix still asks at first use).
+ * An update: exactly what the installed version had; a new permission always starts off (B6).
+ */
+export function initialScopes(preview: ViewInstallPreview): string[] {
+  return preview.permissions
+    .filter((permission) => preview.update ? permission.granted === true : !permission.risky)
+    .map((permission) => permission.scope);
+}

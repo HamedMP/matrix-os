@@ -10,6 +10,8 @@ interface OsViewSlotsTable {
   document: ColumnType<unknown, string, string>;
   bytes: number;
   enabled: boolean;
+  crash_times: Date[] | string[];
+  crashed_at: Date | string | null;
   updated_at: ColumnType<Date | string, Date | string | undefined, Date | string>;
 }
 interface ViewSlotDatabase { os_view_slots: OsViewSlotsTable }
@@ -47,6 +49,9 @@ function parseDocument(value: unknown): Record<string, unknown> {
  * is enforced in the insert itself under a per-owner advisory lock.
  * The repository never closes the pool it was given.
  */
+/** Spec 2773 B5: 3 crashes in 10 minutes mark a view crashed. */
+export const VIEW_CRASH_LIMIT = 3;
+
 export class ViewSlotRepository {
   private readonly db: Kysely<ViewSlotDatabase>;
   constructor(kysely: Kysely<any>) {
@@ -66,6 +71,50 @@ export class ViewSlotRepository {
         PRIMARY KEY (owner_id, view_id)
       )
     `.execute(this.db);
+    // B5 watchdog (expand step): recent crashes and when the view was marked crashed.
+    await sql`ALTER TABLE os_view_slots ADD COLUMN IF NOT EXISTS crash_times TIMESTAMPTZ[] NOT NULL DEFAULT '{}'`.execute(this.db);
+    await sql`ALTER TABLE os_view_slots ADD COLUMN IF NOT EXISTS crashed_at TIMESTAMPTZ`.execute(this.db);
+  }
+
+  /** Views of an owner marked crashed (3 crashes in 10 minutes), until the owner turns them on again. */
+  async crashed(ownerId: string): Promise<Set<string>> {
+    const rows = await this.db.selectFrom("os_view_slots").select("view_id")
+      .where("owner_id", "=", ownerId).where("crashed_at", "is not", null).limit(MAX_VIEW_SLOTS_PER_OWNER).execute();
+    return new Set(rows.map((row) => row.view_id));
+  }
+
+  /**
+   * Records a crash in one statement: keeps the crashes of the last 10 minutes
+   * (at most 3) and marks the view crashed at the third. Returns whether it is now crashed.
+   */
+  async recordCrash(ownerId: string, viewId: string, at: Date = new Date()): Promise<boolean> {
+    return await this.db.transaction().execute(async (trx) => {
+      await sql`SELECT pg_advisory_xact_lock(hashtext(${`os_view_slots:${ownerId}`}))`.execute(trx);
+      const result = await sql<{ crashed: boolean }>`
+        INSERT INTO os_view_slots (owner_id, view_id, crash_times)
+        SELECT ${ownerId}, ${viewId}, ARRAY[${at.toISOString()}::timestamptz]
+        WHERE EXISTS (SELECT 1 FROM os_view_slots WHERE owner_id = ${ownerId} AND view_id = ${viewId})
+           OR (SELECT count(*) FROM os_view_slots WHERE owner_id = ${ownerId}) < ${MAX_VIEW_SLOTS_PER_OWNER}
+        ON CONFLICT (owner_id, view_id) DO UPDATE SET
+          crash_times = (
+            SELECT COALESCE(array_agg(t ORDER BY t), '{}') FROM (
+              SELECT t FROM unnest(os_view_slots.crash_times || EXCLUDED.crash_times) AS t
+              WHERE t > ${at.toISOString()}::timestamptz - interval '10 minutes'
+              ORDER BY t DESC LIMIT ${VIEW_CRASH_LIMIT}
+            ) recent
+          ),
+          updated_at = now()
+        RETURNING crash_times
+      `.execute(trx);
+      const row = result.rows[0] as unknown as { crash_times: unknown[] } | undefined;
+      if (!row) throw new ViewSlotLimitError();
+      const crashed = (row.crash_times?.length ?? 0) >= VIEW_CRASH_LIMIT;
+      if (crashed) {
+        await sql`UPDATE os_view_slots SET crashed_at = COALESCE(crashed_at, ${at.toISOString()}::timestamptz)
+          WHERE owner_id = ${ownerId} AND view_id = ${viewId}`.execute(trx);
+      }
+      return crashed;
+    });
   }
 
   async get(ownerId: string, viewId: string): Promise<ViewState> {
@@ -127,7 +176,10 @@ export class ViewSlotRepository {
         SELECT ${ownerId}, ${viewId}, ${enabled}
         WHERE EXISTS (SELECT 1 FROM os_view_slots WHERE owner_id = ${ownerId} AND view_id = ${viewId})
            OR (SELECT count(*) FROM os_view_slots WHERE owner_id = ${ownerId}) < ${MAX_VIEW_SLOTS_PER_OWNER}
-        ON CONFLICT (owner_id, view_id) DO UPDATE SET enabled = EXCLUDED.enabled, updated_at = now()
+        ON CONFLICT (owner_id, view_id) DO UPDATE SET enabled = EXCLUDED.enabled, updated_at = now(),
+          -- Turning a view on again is the owner's retry after a crash.
+          crash_times = CASE WHEN EXCLUDED.enabled THEN '{}' ELSE os_view_slots.crash_times END,
+          crashed_at = CASE WHEN EXCLUDED.enabled THEN NULL ELSE os_view_slots.crashed_at END
         RETURNING view_id
       `.execute(trx);
       if (result.rows.length === 0) throw new ViewSlotLimitError();

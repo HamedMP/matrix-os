@@ -1,3 +1,4 @@
+import { ConnectAgentDisabled } from "@matrix-os/ui/connect-agent";
 import MessagingSection from "./sections/MessagingSection";
 import {
   AppWindow,
@@ -98,6 +99,11 @@ const SECTIONS_BY_GROUP = SECTIONS.reduce<Record<string, typeof SECTIONS>>((grou
 }, {});
 const SECTION_GROUPS = Object.keys(SECTIONS_BY_GROUP);
 
+/** Connect your agent, or its disabled state while the public API is off (spec 2773 E14). */
+function ConnectAgentGate() {
+  return useDesktopStudioFlag("studio_v2_api") ? <ConnectAgentSection /> : <ConnectAgentDisabled />;
+}
+
 export function isSettingsSectionId(value: string): value is SettingsSectionId {
   return SECTIONS.some((candidate) => candidate.id === value);
 }
@@ -117,6 +123,8 @@ export function SettingsSidebar({
   // Installed apps is listed only where this computer can install them.
   const installsAvailable = useInstalledApps()?.available === true;
   const viewsPluginsEnabled = useDesktopStudioFlag("studio_v2_api");
+  // Connect your agent stays listed for Studio v2 owners while the API is off, to show why (E14).
+  const studioEnabled = useDesktopStudioFlag("studio_v2");
   return (
     <nav
       aria-label="Settings sections"
@@ -128,7 +136,7 @@ export function SettingsSidebar({
           <span className="px-2.5 pt-2 pb-1 text-xs font-normal" style={{ color: "var(--text-tertiary)" }}>
             {group}
           </span>
-          {SECTIONS_BY_GROUP[group]?.filter((s) => (installsAvailable || s.id !== "installed-apps") && (viewsPluginsEnabled || (s.id !== "views-plugins" && s.id !== "connect-agent"))).map((s) => {
+          {SECTIONS_BY_GROUP[group]?.filter((s) => (installsAvailable || s.id !== "installed-apps") && (viewsPluginsEnabled || (s.id !== "views-plugins" && (s.id !== "connect-agent" || studioEnabled)))).map((s) => {
             const active = s.id === section;
             return (
               <button
@@ -188,7 +196,7 @@ export default function SettingsView({
           {section === "notifications" ? <NotificationsSection /> : null}
           {section === "appearance" ? <AppearanceSection /> : null}
           {section === "views-plugins" ? <ViewsPluginsSection /> : null}
-          {section === "connect-agent" ? <ConnectAgentSection /> : null}
+          {section === "connect-agent" ? <ConnectAgentGate /> : null}
           {section === "shortcuts" ? <ShortcutsSection /> : null}
           {section === "installed-apps" ? <InstalledAppsSection /> : null}
           {section === "organization" ? <OrganizationSection /> : null}

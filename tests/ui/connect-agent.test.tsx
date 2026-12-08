@@ -63,3 +63,13 @@ describe("Connect your agent (22.1/22.2)", () => {
     expect((screen.getByText("New token") as HTMLButtonElement).disabled).toBe(true);
   });
 });
+
+describe("Connect your agent while the public API is off (E14)", () => {
+  it("explains that connecting agents is off and that tokens are kept", async () => {
+    const { ConnectAgentDisabled } = await import("../../packages/ui/src/connect-agent");
+    const { render: draw, screen: view } = await import("@testing-library/react");
+    draw(<ConnectAgentDisabled />);
+    expect(view.getByRole("status").textContent).toContain("Connecting agents is off right now");
+    expect(view.getByRole("status").textContent).toContain("Your tokens are kept");
+  });
+});

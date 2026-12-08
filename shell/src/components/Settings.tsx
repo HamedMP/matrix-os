@@ -55,7 +55,7 @@ import OrganizationSection from "./settings/sections/OrganizationSection";
 import { NotificationsSection } from "./settings/sections/NotificationsSection";
 import { ViewsPluginsSection } from "./settings/sections/ViewsPluginsSection";
 import { ConnectAgentSettingsSection } from "./settings/sections/ConnectAgentSettingsSection";
-import { CliSettings } from "@matrix-os/ui/connect-agent";
+import { CliSettings, ConnectAgentDisabled } from "@matrix-os/ui/connect-agent";
 import { useStudioFlag } from "@/lib/matrix-client";
 
 
@@ -257,7 +257,10 @@ function SettingsFrame({
   const showMobileAccountFooter = mobile && mobileDetail
     && (Boolean(resolvedLockedSection) || onboardingMode || closeDisabled);
   const viewsPluginsEnabled = useStudioFlag("studio_v2_api");
-  const flaggedSections = viewsPluginsEnabled ? visibleSections : visibleSections.filter((section) => section.id !== "views-plugins" && section.id !== "connect-agent" && section.id !== "cli");
+  // Connect your agent stays listed for Studio v2 owners while the API is off, to show why (E14).
+  const studioEnabled = useStudioFlag("studio_v2");
+  const flaggedSections = viewsPluginsEnabled ? visibleSections : visibleSections.filter((section) =>
+    section.id !== "views-plugins" && section.id !== "cli" && (section.id !== "connect-agent" || studioEnabled));
   const standardFrameSections: SettingsSection[] = showBillingSection
     ? flaggedSections
     : flaggedSections.filter((section) => section.id !== "billing" && section.id !== "organization");
@@ -416,7 +419,7 @@ function SettingsFrame({
               {activeSection === "notifications" && <NotificationsSection mobile={mobile} />}
               {activeSection === "appearance" && <AppearanceSection />}
               {activeSection === "views-plugins" && <ViewsPluginsSection />}
-              {activeSection === "connect-agent" && <ConnectAgentSettingsSection />}
+              {activeSection === "connect-agent" && (viewsPluginsEnabled ? <ConnectAgentSettingsSection /> : <ConnectAgentDisabled />)}
               {activeSection === "cli" && <div className="mx-auto max-w-2xl p-6"><CliSettings /></div>}
               {showBillingSection && activeSection === "organization" && <OrganizationSection />}
               {activeSection === "agents-providers" && (

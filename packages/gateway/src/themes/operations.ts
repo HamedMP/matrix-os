@@ -7,7 +7,8 @@ import { startThemeWatcher } from "./watcher.js";
 /** Serves `themes.*` (spec 2773 B2) from the owner's home. Without a home path every theme op answers `unavailable`. */
 export function registerThemeOperations(deps: { homePath: string | null }): { close(): void } {
   const store = deps.homePath ? createThemeStore(deps.homePath) : null;
-  const watcher = deps.homePath ? startThemeWatcher(deps.homePath) : null;
+  // A deleted applied theme falls back to Matrix as soon as the watcher sees it (E7).
+  const watcher = deps.homePath ? startThemeWatcher(deps.homePath, { onCatalogChange: () => store!.fallBackIfMissing() }) : null;
   registerOperationHandler("themes.list", async (_principal, input, ctx) => {
     if (!deps.homePath || !await ctx.isEnabled("studio_v2_api")) return appOsFailure("unavailable");
     return { ok: true, result: await listThemes(deps.homePath, input.has ? { has: input.has } : {}) };
