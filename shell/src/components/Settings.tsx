@@ -1,7 +1,7 @@
 "use client";
 
 import { useGettingStartedBlocker } from "@matrix-os/ui";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import Image from "next/image";
 import {
   Bell,
@@ -54,9 +54,9 @@ import type { DeveloperToolId } from "./onboarding/developer-tools";
 import type { TerminalLaunchAction } from "@/lib/terminal-launch";
 import OrganizationSection from "./settings/sections/OrganizationSection";
 import { NotificationsSection } from "./settings/sections/NotificationsSection";
-import { SettingsFrame as StudioSettingsFrame } from "@matrix-os/ui/settings";
+import { SettingsFrame as StudioSettingsFrame, useSettingsFlagReader } from "@matrix-os/ui/settings";
 import { ensureShellSettingsPages, HOSTED_ONLY_FLAG } from "./settings/studio-settings-pages";
-import { useStudioLifecycleEnabled } from "@/lib/billing";
+import { shellSettingsFlagSource, useStudioLifecycleEnabled } from "@/lib/billing";
 
 // Studio v2 (spec 2792 LC-11): pages for the shared frame; listed only when the flags are on.
 ensureShellSettingsPages();
@@ -273,6 +273,9 @@ function SettingsFrame({
   const [activeSection, setActiveSection] = useState<SectionId>(openingSection);
   // Studio v2 frame: registered pages only. Onboarding and locked billing keep today's frame.
   const studioFrame = studioLifecycle && !onboardingMode && !resolvedLockedSection;
+  // Fail closed (WS-7): hosted-only pages follow this runtime; every other page flag needs capability AND PostHog.
+  const hostFlags = useMemo(() => ({ [HOSTED_ONLY_FLAG]: showBillingSection }), [showBillingSection]);
+  const settingsFlagOn = useSettingsFlagReader({ source: shellSettingsFlagSource(), raw: process.env.NEXT_PUBLIC_MATRIX_FLAGS, local: hostFlags });
   const [studioSection, setStudioSection] = useState<string>(openingSection);
   // Tracks prior open/link state so section adjustment below can detect an
   // explicit navigation request. Uses the React-documented "store previous
@@ -418,7 +421,7 @@ function SettingsFrame({
               <StudioSettingsFrame
                 activeId={studioSection}
                 onNavigate={setStudioSection}
-                flagOn={(flag) => flag !== HOSTED_ONLY_FLAG || showBillingSection}
+                flagOn={settingsFlagOn}
                 navFooter={<SettingsAccountFooter />}
                 context={{
                   open, mobile, billingActive, billingMode,
