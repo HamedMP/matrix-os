@@ -364,3 +364,32 @@ export const UpdateShareLinkDefaultsInputSchema = z.object({
 export type ShareLink = z.infer<typeof ShareLinkSchema>;
 export type ShareLinkKind = z.infer<typeof ShareLinkKindSchema>;
 export type ShareLinkDefaults = z.infer<typeof ShareLinkDefaultsSchema>;
+
+// ---------------------------------------------------------------------------
+// A4 Org analytics (spec 2789 R-10): `usage.orgRoi`, admins only. Facts only: Matrix AI spend and
+// requests per member this month. The ledger is per person, so it includes personal use.
+
+export const OrgUsageMonthSchema = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
+
+export const OrgUsagePersonSchema = z.object({
+  actorId: TeamActorIdSchema,
+  name: z.string().min(1).max(200).optional(),
+  spendCents: z.number().int().nonnegative(),
+  requests: z.number().int().nonnegative(),
+}).strict();
+
+export const OrgUsageSchema = z.object({
+  organizationId: CollaborationOrganizationIdSchema,
+  month: OrgUsageMonthSchema,
+  totalCents: z.number().int().nonnegative(),
+  requests: z.number().int().nonnegative(),
+  activePeople: z.number().int().nonnegative(),
+  memberCount: z.number().int().nonnegative().max(TEAM_MAX_MEMBERS),
+  /** People with any Matrix AI use this month, most spend first. */
+  people: z.array(OrgUsagePersonSchema).max(TEAM_MAX_MEMBERS),
+  /** Always true: the ledger is per person, so a member's personal use is included. */
+  includesPersonalUse: z.literal(true),
+  observedAt: z.iso.datetime(),
+}).strict();
+
+export type OrgUsage = z.infer<typeof OrgUsageSchema>;

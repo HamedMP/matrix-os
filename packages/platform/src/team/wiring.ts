@@ -24,6 +24,7 @@ import { createTeamJoinRoutes } from "./join-routes.js";
 import { createShareLinkRoutes } from "./share-link-routes.js";
 import { TeamJoin, type JoinUpstream } from "./join.js";
 import { createTeamRosterRoutes } from "./roster-routes.js";
+import { createOrgUsageRoutes } from "./org-usage-routes.js";
 import { reconcileOrFail } from "./org-access.js";
 import { TeamOrgError } from "./http.js";
 import { runtimeSelectionSourceKey } from "../request-admission.js";
@@ -171,6 +172,12 @@ export async function createTeamOrg(options: {
       gate, resolveActor: options.resolveActor, db: fleetDb, handovers, projection: access.projection,
       ...(options.resolveStepUp ? { resolveStepUp: options.resolveStepUp } : {}),
       ...(options.now ? { now: options.now } : {}),
+    }));
+    routes.route("/", createOrgUsageRoutes({
+      gate, resolveActor: options.resolveActor, db: options.db, ...access,
+      ...(options.now ? { now: options.now } : {}),
+      ...(resolveProfiles ? { resolveNames: async (actorIds: readonly string[]) => new Map([...(await resolveProfiles(actorIds)).entries()]
+        .flatMap(([actorId, profile]) => (profile.displayName ? [[actorId, profile.displayName] as const] : []))) } : {}),
     }));
     routes.route("/", createShareLinkRoutes({ gate, resolveActor: options.resolveActor, db: options.db }));
     const now = options.now ?? (() => new Date());
