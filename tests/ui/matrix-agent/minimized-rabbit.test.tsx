@@ -163,6 +163,8 @@ describe("MinimizedRabbit", () => {
     const card = screen.getByTestId("rabbit-hover-card");
     expect(card).toHaveTextContent("the rabbit · working");
     expect(card).toHaveTextContent("Click to open Chat · drag to move");
+    // Task titles never enter session replay (the card is portaled, so no parent can block it).
+    expect(card).toHaveClass("ph-no-capture");
   });
 
   it("does not bring a peek back after a hover card replaced it", () => {

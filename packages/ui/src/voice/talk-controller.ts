@@ -37,7 +37,7 @@ export class VoiceTransportError extends Error {
 
 export interface TalkAudio {
   startMic(options: { onChunk(pcm: Uint8Array): void; onLevel(level: number): void; onEnded(): void; deviceId?: string }): Promise<MicCapture>;
-  createPlayback(onLevel: (level: number) => void): ReplyPlayback;
+  createPlayback(onLevel: (level: number) => void, onIdle?: () => void): ReplyPlayback;
 }
 
 const OPEN = 1;
@@ -117,8 +117,17 @@ export function createTalkController({ transport, audio, store, surface, onLevel
   let socket: VoiceSocketLike | null = null;
   let mic: MicCapture | null = null;
   let playback: ReplyPlayback | null = null;
+  let awaitingPlayback = false;
   const openPlayback = () => {
-    playback ??= audio.createPlayback((level) => { levels.output = level; onLevels?.(levels); });
+    const mine = generation;
+    playback ??= audio.createPlayback(
+      (level) => { levels.output = level; onLevels?.(levels); },
+      () => {
+        if (mine !== generation || !owns() || !awaitingPlayback) return;
+        awaitingPlayback = false;
+        store.dispatch({ type: "playback_idle" });
+      },
+    );
   };
   let heartbeat: ReturnType<typeof setInterval> | null = null;
   let abort: AbortController | null = null;
@@ -202,6 +211,7 @@ export function createTalkController({ transport, audio, store, surface, onLevel
 
   async function teardown(): Promise<void> {
     generation += 1;
+    awaitingPlayback = false;
     abort?.abort();
     abort = null;
     if (heartbeat) timers.clearInterval(heartbeat);
@@ -239,6 +249,7 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       const responseId = store.getState().responseId;
       const detectedAt = performance.now();
       const playedThroughMs = playback.playedMs();
+      awaitingPlayback = false;
       playback.flush();
       markInterrupted(responseId);
       store.dispatch({ type: "barge-in" });
@@ -272,9 +283,12 @@ export function createTalkController({ transport, audio, store, surface, onLevel
     if (!parsed.success) return;
     const frame = parsed.data;
     const before = store.getState();
-    if (frame.epoch !== before.epoch) return;
+    if (frame.epoch !== before.epoch || frame.seq <= before.lastSeq) return;
     if ((frame.type === "response.audio" || frame.type === "response.segment") && interrupted.includes(frame.responseId)) return;
-    store.dispatch({ type: "frame", frame });
+    const deferListening = frame.type === "state" && (frame.state === "listening" || frame.state === "idle")
+      && before.phase === "speaking" && playback?.isPlaying() === true;
+    if (frame.type === "state" || frame.type === "interrupted") awaitingPlayback = deferListening;
+    store.dispatch({ type: "frame", frame, ...(deferListening ? { deferListening } : {}) });
     lastPong = Date.now();
     switch (frame.type) {
       case "ready": {
@@ -298,7 +312,7 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       }
       case "response.audio":
         // Audio sent before the gateway saw Pause can still arrive: the local flush must stick.
-        if (frame.seq > before.lastSeq && !pausedLocal) playback?.enqueue(base64ToBytes(frame.data), outputRate);
+        if (!pausedLocal) playback?.enqueue(base64ToBytes(frame.data), outputRate);
         return;
       case "interrupted":
         playback?.flush();
@@ -483,6 +497,7 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       const responseId = store.getState().responseId;
       if (!responseId || !playback) return;
       const playedThroughMs = playback.playedMs();
+      awaitingPlayback = false;
       playback.flush();
       markInterrupted(responseId);
       store.dispatch({ type: "barge-in" });
@@ -491,6 +506,7 @@ export function createTalkController({ transport, audio, store, surface, onLevel
     /** HR-5: the mic is released at once (the light goes off); the session stays resumable. */
     async pause(): Promise<void> {
       pausedLocal = true;
+      awaitingPlayback = false;
       // Pause ends any push-to-talk hold: after Resume a new press opens the next turn.
       holding = false;
       releasedBeforeReady = false;

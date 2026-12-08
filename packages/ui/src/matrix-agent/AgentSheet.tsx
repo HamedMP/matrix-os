@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useRef, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
+import { Dialog } from "../Dialog.js";
 import { useMatrixAgent, useMatrixAgentStore } from "./matrix-agent-store.js";
 import { MatrixAgentBody, type MatrixAgentBodyProps } from "./MatrixAgentOverlay.js";
 import { RabbitGlyph } from "./RabbitGlyph.js";
@@ -15,27 +15,27 @@ import { contextKey } from "./context.js";
 export function AgentSheet({ zIndex, ...props }: MatrixAgentBodyProps & { zIndex: number }) {
   const store = useMatrixAgentStore();
   const open = useMatrixAgent((snapshot) => snapshot.open);
-  const sheet = useRef<HTMLDialogElement>(null);
-  useEffect(() => { if (open) sheet.current?.focus(); }, [open]);
-  if (!open || typeof document === "undefined") return null;
-  const onKeyDown = (event: KeyboardEvent<HTMLDialogElement>) => { if (event.key === "Escape") store.close(); };
+  if (typeof document === "undefined") return null;
   const openTab = () => {
     const snapshot = store.getSnapshot();
     const dismissed = new Set(snapshot.dismissedContext);
     if (props.port.openChatTab({ draft: snapshot.draft, context: snapshot.context.filter((ref) => !dismissed.has(contextKey(ref))) })) { store.consumeTurn(); store.close(); }
   };
-  return createPortal(<>
-    <div aria-hidden="true" className="matrix-agent-sheet-backdrop" style={{ zIndex }} onClick={() => store.close()} />
-    <dialog open ref={sheet} tabIndex={-1} aria-labelledby="matrix-agent-sheet-title" className="matrix-agent-sheet ph-no-capture" data-testid="agent-sheet" style={{ zIndex }} onKeyDown={onKeyDown}>
-      <span aria-hidden="true" className="matrix-agent-sheet-grip" />
-      <header className="matrix-agent-header">
-        <span className="matrix-agent-title"><RabbitGlyph size={15} /><span id="matrix-agent-sheet-title">Matrix</span></span>
-        <span className="matrix-agent-header-actions">
-          <button type="button" className="matrix-agent-pill" onClick={openTab}>Open in Chat</button>
-          <button type="button" aria-label="Close Matrix" className="matrix-agent-icon-button" onClick={() => store.close()}><X size={15} aria-hidden="true" /></button>
-        </span>
-      </header>
-      <MatrixAgentBody {...props} />
-    </dialog>
-  </>, document.body);
+  return createPortal(
+    <Dialog open={open} onClose={store.close} tone="studio" aria-label="Matrix"
+      className="matrix-agent-sheet ph-no-capture" data-testid="agent-sheet"
+      overlayStyle={{ position: "fixed", inset: "auto 0 0", margin: 0, width: "100%", maxWidth: "none", zIndex }}>
+      {open ? <>
+        <span aria-hidden="true" className="matrix-agent-sheet-grip" />
+        <header className="matrix-agent-header">
+          <span className="matrix-agent-title"><RabbitGlyph size={15} /><span>Matrix</span></span>
+          <span className="matrix-agent-header-actions">
+            <button type="button" className="matrix-agent-pill" onClick={openTab}>Open in Chat</button>
+            <button type="button" aria-label="Close Matrix" className="matrix-agent-icon-button" onClick={store.close}><X size={15} aria-hidden="true" /></button>
+          </span>
+        </header>
+        <MatrixAgentBody {...props} />
+      </> : null}
+    </Dialog>, document.body,
+  );
 }

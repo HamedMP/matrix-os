@@ -126,7 +126,7 @@ export interface ReplyPlayback {
 /** Bounded at 10 s queued ahead of the play head; older replies never resume after a flush. */
 export const MAX_PLAYBACK_AHEAD_MS = 10_000;
 
-export function createReplyPlayback(onLevel: (level: number) => void): ReplyPlayback {
+export function createReplyPlayback(onLevel: (level: number) => void, onIdle?: () => void): ReplyPlayback {
   const context = new AudioContext();
   const sources = new Set<AudioBufferSourceNode>();
   let playHead = 0;
@@ -143,7 +143,11 @@ export function createReplyPlayback(onLevel: (level: number) => void): ReplyPlay
       const source = context.createBufferSource();
       source.buffer = buffer;
       source.connect(context.destination);
-      source.onended = () => { sources.delete(source); if (sources.size === 0) onLevel(0); };
+      source.onended = () => {
+        if (!sources.delete(source) || sources.size > 0) return;
+        onLevel(0);
+        onIdle?.();
+      };
       source.start(playHead);
       sources.add(source);
       playHead += buffer.duration;

@@ -416,16 +416,18 @@
   touch-action: none;
   -webkit-touch-callout: none;
 }
-.matrix-agent-sheet-backdrop { position: fixed; inset: 0; background: rgba(13, 12, 12, 0.24); }
-.matrix-agent-sheet {
-  position: fixed;
-  inset: auto 0 0 0;
+dialog.matrix-dialog-overlay:has(> .matrix-agent-sheet)::backdrop {
+  background: rgba(13, 12, 12, 0.24);
+  backdrop-filter: none;
+}
+.matrix-dialog.matrix-agent-sheet {
   display: flex;
   width: 100%;
   max-width: none;
   height: 50vh;
   height: 50dvh;
   min-height: 320px;
+  max-height: 100dvh;
   margin: 0;
   flex-direction: column;
   overflow: hidden;

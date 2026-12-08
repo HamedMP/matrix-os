@@ -27,7 +27,7 @@ function statusWord(attention: RabbitAttention): string {
 function HoverCard({ attention, left, top, zIndex }: { attention: RabbitAttention; left: number; top: number; zIndex: number }) {
   const activity = attention.topNeed?.title
     ?? (attention.runningCount > 0 ? `${attention.runningCount} agent${attention.runningCount === 1 ? "" : "s"} running` : "Nothing running");
-  return <div role="tooltip" className="matrix-agent-card" data-testid="rabbit-hover-card" style={{ left, top, zIndex }}>
+  return <div role="tooltip" className="matrix-agent-card ph-no-capture" data-testid="rabbit-hover-card" style={{ left, top, zIndex }}>
     <p className="matrix-agent-card-title">the rabbit · <span data-state={attention.state}>{statusWord(attention)}</span></p>
     <p className="matrix-agent-card-line">{activity}</p>
     {attention.needsCount > 0 ? <p className="matrix-agent-card-needs">{attention.needsCount} task{attention.needsCount === 1 ? "" : "s"} need{attention.needsCount === 1 ? "s" : ""} you</p> : null}

@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { productColors } from "@matrix-os/brand/tokens";
 import { RabbitGlyph } from "../matrix-agent/RabbitGlyph.js";
 import { VoiceWaveform } from "./VoiceWaveform.js";
 import { voicePrivacyLine } from "./privacy-line.js";
@@ -24,7 +25,7 @@ export function VoiceHello({ title = "Hi, I'm Matrix.", body, outputLevel, audio
 }) {
   return <section className="matrix-voice-hello" data-theme={theme} aria-labelledby="matrix-voice-hello-title">
     <div className="matrix-voice-hello-bubble">{mascot ?? <RabbitGlyph size={56} />}</div>
-    <VoiceWaveform level={outputLevel} tone={theme === "dark" ? "#bed77b" : "#6e8a3c"} />
+    <VoiceWaveform level={outputLevel} tone={theme === "dark" ? productColors.greenLight : productColors.green} />
     <h1 id="matrix-voice-hello-title">{title}</h1>
     <div className="matrix-voice-hello-body">{body}</div>
     <div className="matrix-voice-hello-actions">

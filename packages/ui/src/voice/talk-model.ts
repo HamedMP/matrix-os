@@ -75,7 +75,8 @@ export type TalkEvent =
   | { type: "open"; turnMode: TalkState["turnMode"]; persona?: VoicePersonaId; owner?: string }
   | { type: "mic_unavailable" }
   | { type: "session"; sessionId: string; epoch: number }
-  | { type: "frame"; frame: VoiceServerFrame }
+  | { type: "frame"; frame: VoiceServerFrame; deferListening?: boolean }
+  | { type: "playback_idle" }
   | { type: "buffering"; value: boolean }
   | { type: "heartbeat"; status: "ok" | "reconnecting" | "offline" }
   | { type: "barge-in" }
@@ -91,13 +92,13 @@ function upsertCaption(captions: readonly TalkCaption[], caption: TalkCaption): 
   return next.length > VOICE_SESSION_LIMITS.maxCaptionSegments ? next.slice(next.length - VOICE_SESSION_LIMITS.maxCaptionSegments) : next;
 }
 
-function applyFrame(state: TalkState, frame: VoiceServerFrame): TalkState {
+function applyFrame(state: TalkState, frame: VoiceServerFrame, deferListening: boolean): TalkState {
   // Linearizability: frames from an older epoch, or replayed seqs, never touch the UI.
   if (frame.epoch !== state.epoch || frame.seq <= state.lastSeq) return state;
   const base = { ...state, lastSeq: frame.seq };
   switch (frame.type) {
     case "ready": return { ...base, phase: "listening", persona: frame.persona, bufferingBeforeReady: false, audioLocality: frame.audioLocality };
-    case "state": return { ...base, phase: frame.state === "idle" ? "listening" : frame.state, slow: false };
+    case "state": return deferListening ? base : { ...base, phase: frame.state === "idle" ? "listening" : frame.state, slow: false };
     case "transcript.provisional": return { ...base, captions: upsertCaption(base.captions, { id: frame.turnId, who: "you", text: frame.text, provisional: true }) };
     case "transcript.final": return { ...base, captions: upsertCaption(base.captions, { id: frame.turnId, who: "you", text: frame.text, provisional: false }) };
     case "response.segment": {
@@ -107,9 +108,9 @@ function applyFrame(state: TalkState, frame: VoiceServerFrame): TalkState {
     }
     case "response.audio": return base.responseId === frame.responseId ? base : { ...base, responseId: frame.responseId };
     case "interrupted": return { ...base, responseId: null, phase: "listening" };
-    case "error": return { ...base, phase: "error", error: talkError(frame.code, frame.retryable) };
+    case "error": return { ...base, phase: "error", bufferingBeforeReady: false, error: talkError(frame.code, frame.retryable) };
     case "ended":
-      return frame.reason === "user" ? { ...INITIAL_TALK_STATE, persona: state.persona } : { ...base, phase: "ended", responseId: null };
+      return frame.reason === "user" ? { ...INITIAL_TALK_STATE, persona: state.persona } : { ...base, phase: "ended", responseId: null, bufferingBeforeReady: false };
     case "noted": {
       const note = { noteId: frame.noteId, text: frame.text, ...(frame.detail ? { detail: frame.detail } : {}) };
       const notes = [...base.notes.filter((entry) => entry.noteId !== frame.noteId), note];
@@ -148,7 +149,9 @@ export function reduceTalk(state: TalkState, event: TalkEvent): TalkState {
     case "session":
       return state.open ? { ...state, sessionId: event.sessionId, epoch: event.epoch, lastSeq: 0 } : state;
     case "frame":
-      return state.open ? applyFrame(state, event.frame) : state;
+      return state.open ? applyFrame(state, event.frame, event.deferListening ?? false) : state;
+    case "playback_idle":
+      return state.phase === "speaking" ? { ...state, phase: "listening", responseId: null } : state;
     case "buffering":
       return state.open ? { ...state, bufferingBeforeReady: event.value } : state;
     case "heartbeat": {
@@ -161,7 +164,7 @@ export function reduceTalk(state: TalkState, event: TalkEvent): TalkState {
     case "persona":
       return { ...state, persona: event.persona };
     case "fail":
-      return { ...state, open: true, phase: "error", error: event.error };
+      return { ...state, open: true, phase: "error", bufferingBeforeReady: false, error: event.error };
     case "slow":
       return state.phase === "thinking" && !state.slow ? { ...state, slow: true } : state;
     case "confirmation_expired":

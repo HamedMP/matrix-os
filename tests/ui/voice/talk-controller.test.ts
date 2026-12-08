@@ -562,6 +562,23 @@ describe("talk liveness (TK-9)", () => {
     expect(store.getState().phase).toBe("error");
   });
 
+  it("stays on Speaking until the reply has finished playing here, so a press still interrupts", async () => {
+    const { controller, store, socket, audio, playback } = setup();
+    await controller.start("hands_free");
+    socket.open();
+    socket.receive({ type: "ready", epoch: 4, seq: 1, sessionId: "vs_one", persona: "juniper", audioLocality: "cloud", output: { codec: "pcm_s16le", sampleRateHz: 16000 }, maxSessionMs: 1000 });
+    socket.receive({ type: "response.audio", epoch: 4, seq: 2, responseId: "vresp_1", data: "AAAA" });
+    socket.receive({ type: "state", epoch: 4, seq: 3, state: "speaking" });
+    // The gateway is done sending; the speakers are not done playing.
+    socket.receive({ type: "state", epoch: 4, seq: 4, state: "listening" });
+    expect(store.getState().phase).toBe("speaking");
+    const onIdle = vi.mocked(audio.createPlayback).mock.calls[0]?.[1];
+    expect(onIdle).toBeTypeOf("function");
+    playback.flush();
+    onIdle?.();
+    expect(store.getState().phase).toBe("listening");
+  });
+
   it("does not start talk while offline", async () => {
     const original = Object.getOwnPropertyDescriptor(Navigator.prototype, "onLine") ?? Object.getOwnPropertyDescriptor(globalThis.navigator ?? {}, "onLine");
     const nav = (globalThis.navigator ?? ((globalThis as { navigator?: object }).navigator = {})) as object;
