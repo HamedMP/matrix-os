@@ -58,7 +58,9 @@ export class ChatForkRepository {
     const result = await this.chats.withTransaction(async (scoped) => {
       const tx = scoped.kysely as Transaction<ChatDatabase>;
       await sql`SET LOCAL statement_timeout = '5s'`.execute(tx);
-      const parent = await sql<{ id: string; owner_id: string; title: string; current_selection: unknown }>`SELECT c.id, c.owner_id, c.title, c.current_selection
+      const parent = await sql<{
+        id: string; owner_type: ChatOwner["type"]; owner_id: string; project_id: string | null; title: string; current_selection: unknown;
+      }>`SELECT c.id, c.owner_type, c.owner_id, c.project_id, c.title, c.current_selection
         FROM chats c WHERE c.id=${parentChatId} AND (
           (c.owner_type=${forker.type} AND c.owner_id=${forker.ownerId})
           OR EXISTS (SELECT 1 FROM chat_members m WHERE m.chat_id=c.id AND m.principal_id=${forker.ownerId}))`.execute(tx);
@@ -67,10 +69,17 @@ export class ChatForkRepository {
       await lockGoogleContexts(tx);
       if (await hasGoogleContextMarker(tx, parentRow.owner_id, parentChatId)) throw new ChatForkGoogleContextError();
 
+      // A fork keeps the parent's project and saved worktree when the forker still has access in the same scope.
+      const sameOwner = parentRow.owner_type === forker.type && parentRow.owner_id === forker.ownerId;
+      const projectId = sameOwner && parentRow.project_id && await scoped.canAccessProject(forker, parentRow.project_id)
+        ? parentRow.project_id : undefined;
+      const executionDefault = projectId ? await scoped.getExecutionDefault(forker, parentChatId) : null;
       const created = await scoped.create(forker, {
         id: newId("chat_"),
         clientRequestId: request.clientRequestId,
         title: request.title ?? forkChatTitle(parentRow.title),
+        ...(projectId ? { projectId } : {}),
+        ...(executionDefault ? { defaultWorktreeId: executionDefault.worktreeId } : {}),
       });
       if (created.chat.forkProvenance || created.chat.revision > 0) {
         // A retried request: the first attempt committed the whole fork.
