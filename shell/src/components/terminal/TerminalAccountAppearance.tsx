@@ -85,14 +85,19 @@ export function TerminalAccountAppearanceSync(): ReactElement | null {
 function AccountAppearanceOwner(): null {
   const theme = useTheme();
   const mode = theme.mode ?? (document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark");
-  const { subscribe } = useSocket();
+  const { subscribe, connectionEpoch } = useSocket();
   // The gateway announces saves from other windows and devices on the owner's /ws.
   // react-doctor-disable-next-line react-doctor/react-compiler-no-manual-memoization -- stable identity: the hook resubscribes when this changes
   const changes = useCallback((onChange: (revision: number) => void) => subscribe((message) => {
     const event = message as { type?: unknown; revision?: unknown };
     if (event.type === "terminal-appearance:changed" && typeof event.revision === "number") onChange(event.revision);
   }), [subscribe]);
-  const looks = useTerminalLooks(shellAppearanceRequest, mode, { session, changes });
+  // react-doctor-disable-next-line react-doctor/react-compiler-no-manual-memoization -- stable identity: the hook resubscribes when this changes
+  const themeChanges = useCallback((onChange: () => void) => subscribe((message) => {
+    if ((message as { type?: unknown }).type === "terminal-themes:changed") onChange();
+  }), [subscribe]);
+  // A reconnected /ws (new epoch) reloads the look and themes saved while it was down.
+  const looks = useTerminalLooks(shellAppearanceRequest, mode, { session, changes, themeChanges, connectionEpoch });
   const setAccount = useTerminalSettings((s) => s.setAccount);
   const { state, look } = looks;
 
