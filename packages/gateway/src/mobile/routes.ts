@@ -104,7 +104,6 @@ export function registerMobileRoutes(app: Hono, deps: MobileRouteDeps): void {
     try {
       const row = await deps.tokens.lookup(tokenHash);
       if (!row) return fail(c, 401, "unauthorized");
-      if (!deps.perOwner.hit(row.ownerId)) return fail(c, 429, "rate_limited");
       // A token answers only for the registration it was minted for; the capability row outlives that
       // until the hourly sweep. This read refuses early, and the claim checks again in its own statement.
       if (!row.deviceRegistered) {
@@ -116,6 +115,9 @@ export function registerMobileRoutes(app: Hono, deps: MobileRouteDeps): void {
         || !verifyDeviceProof(device.deviceSecret, request.proof, tokenHash, request.decision, request.clientRequestId, request.issuedAt)) {
         return fail(c, 401, "unauthorized");
       }
+      // The owner's minute is charged only to a proven device: a leaked token with a wrong proof
+      // is held by the per-token limit above and the platform's per-source limit, not by this one.
+      if (!deps.perOwner.hit(row.ownerId)) return fail(c, 429, "rate_limited");
       const port = deps.approvals();
       if (!port) return fail(c, 503, "unavailable");
 
