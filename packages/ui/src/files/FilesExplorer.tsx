@@ -3,6 +3,7 @@
 import {
   ArrowLeft,
   ArrowRight,
+  Building2,
   Clock,
   Cloud,
   Columns3,
@@ -69,6 +70,8 @@ export interface FilesExplorerProps {
   onOpenTerminal?: FileActionsHost["onOpenTerminal"];
   /** WS-5 "Ask agent"; hidden when absent. */
   onAskAgent?: FileActionsHost["onAskAgent"];
+  /** Organization drives (today's drive view, until this explorer lists drives); hidden when absent. */
+  onOpenOrganizationDrives?: () => void;
 }
 
 const VIEW_BUTTONS: Array<{ mode: FilesViewMode; label: string; Icon: typeof ListGlyph }> = [
@@ -382,7 +385,7 @@ function ListingBody({
  * Desktop and WS-3's Studio right panel. Every request goes to the selected
  * computer's own provider; switching computers never re-binds the app's runtime.
  */
-export function FilesExplorer({ computers, initialLocation, request, transfersDisabled = false, onOpenFile, variant = "window", onReconnect, viewPreferences, onOpenTerminal, onAskAgent }: FilesExplorerProps) {
+export function FilesExplorer({ computers, initialLocation, request, transfersDisabled = false, onOpenFile, variant = "window", onReconnect, viewPreferences, onOpenTerminal, onAskAgent, onOpenOrganizationDrives }: FilesExplorerProps) {
   const [fallbackPreferences] = useState(() => createFilesViewPreferences());
   const preferences = viewPreferences ?? fallbackPreferences;
   const [, setPreferenceRevision] = useState(0);
@@ -570,6 +573,13 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
               </button>
             ))}
           </SidebarSection>
+          {onOpenOrganizationDrives ? (
+            <SidebarSection title="Organization">
+              <button type="button" className={sidebarRow} onClick={onOpenOrganizationDrives}>
+                <Building2 size={14} aria-hidden="true" />Organization drives
+              </button>
+            </SidebarSection>
+          ) : null}
           {computer.provider?.tags ? (
             <SidebarSection title="Tags">
               {FILE_TAGS.map((tag) => (
