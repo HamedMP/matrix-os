@@ -10,7 +10,7 @@ import { createOwnerPrincipalResolver, type DiscoveryPrincipalResolver } from ".
 import { ProgrammeService, type DiscoveryRabbitsPort } from "../discovery/programme-service.js";
 import { createDiscoveryRoutes } from "../discovery/routes/programmes.js";
 import { InterviewService, type DiscoveryInboxPort, type DiscoveryMailerPort } from "../discovery/interview-service.js";
-import { loadOrCreateDiscoveryHostKey, type DiscoveryHostKey } from "../discovery/host-key.js";
+import { loadOrCreateDiscoveryHostKey, sweepDiscoveryHostKeyTemps, type DiscoveryHostKey } from "../discovery/host-key.js";
 import type { VoicePersonasPort } from "../discovery/routes/interviews.js";
 import { DiscoveryError } from "../discovery/errors.js";
 import { SessionService } from "../discovery/session-service.js";
@@ -81,13 +81,14 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
   }
 
   const now = options.now ?? (() => new Date());
+  const homePath = options.homePath;
   const host = { kind: "creator_computer" as const, label: options.hostLabel };
   const programmes = new ProgrammeService({ db, ownerId: options.ownerId, host, rabbits: options.rabbits ?? null, now, warn });
   let hostKey: Promise<DiscoveryHostKey> | null = options.hostKey ? Promise.resolve(options.hostKey) : null;
   const loadHostKey = () => {
     if (!hostKey) {
-      if (!options.homePath) return Promise.reject(new DiscoveryError("unavailable"));
-      hostKey = loadOrCreateDiscoveryHostKey(options.homePath).catch((error: unknown) => {
+      if (!homePath) return Promise.reject(new DiscoveryError("unavailable"));
+      hostKey = loadOrCreateDiscoveryHostKey(homePath).catch((error: unknown) => {
         hostKey = null;
         warn("discovery_host_key_failed", error);
         throw new DiscoveryError("unavailable");
@@ -126,6 +127,7 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
     sweeping = Promise.allSettled([
       pruneDiscoveryEvents(db, now()).catch((error: unknown) => warn("discovery_event_prune_failed", error)),
       sessions.sweepExpired(now()).catch((error: unknown) => warn("discovery_session_sweep_failed", error)),
+      ...(homePath ? [sweepDiscoveryHostKeyTemps(homePath).catch((error: unknown) => warn("discovery_host_key_sweep_failed", error))] : []),
     ]).finally(() => {
       sweeping = null;
     });

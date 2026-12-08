@@ -116,6 +116,11 @@ export const ShareRequestSchema = z.strictObject({
   keepAudio: z.boolean(),
 });
 
+/** Text hashed with the versioned share decision in the append-only consent log. */
+export function shareConsentText({ showName, keepAudio }: { showName: boolean; keepAudio: boolean }): string {
+  return `Share the reviewed transcript. Show my name: ${showName ? "yes" : "no"}. Keep audio: ${keepAudio ? "yes" : "no"}.`;
+}
+
 /** Typed confirmation for irreversible deletes (R10, R39): the word must be typed exactly. */
 export const DELETE_CONFIRMATION = "DELETE";
 export const DeleteSessionRequestSchema = z.strictObject({ confirm: z.literal(DELETE_CONFIRMATION) });
@@ -152,7 +157,8 @@ export type MyInterview = z.infer<typeof MyInterviewSchema>;
 
 /**
  * Shared transcripts as the programme sees them after the interview reaches its share threshold.
- * The timestamp is reduced to the day of sharing and segments carry no per-line times.
+ * The timestamp is reduced to the day the evidence became visible.
+ * Anonymous transcripts in a batch share that day and segments carry no per-line times.
  */
 export const SharedTranscriptSchema = z.strictObject({
   sessionId: SessionIdSchema,

@@ -1,9 +1,13 @@
 import { Hono } from "hono";
+import { mkdir, mkdtemp, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { startDiscovery } from "../../../packages/gateway/src/startup/discovery.js";
 import { createEnvDiscoveryFeatureGate } from "../../../packages/gateway/src/discovery/feature-gate.js";
 import { sql } from "kysely";
 import { SessionService } from "../../../packages/gateway/src/discovery/session-service.js";
+import { DISCOVERY_HOST_KEY_PATH } from "../../../packages/gateway/src/discovery/host-key.js";
 import { createTestDb, headerActor, req, staticGate } from "./helpers.js";
 
 describe("startDiscovery", () => {
@@ -71,6 +75,25 @@ describe("startDiscovery", () => {
       await runtime.close();
       sweepExpired.mockRestore();
       await handle.destroy();
+    }
+  });
+
+  it("sweeps stale host-key temps on the retention timer without loading a key", async () => {
+    const handle = await createTestDb();
+    const homePath = await mkdtemp(join(tmpdir(), "discovery-startup-"));
+    const path = join(homePath, `${DISCOVERY_HOST_KEY_PATH}.000000000001.tmp`);
+    const runtime = await startDiscovery({ kysely: handle.db, ownerId: "o", hostLabel: "x", homePath, sweepIntervalMs: 20 });
+    try {
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, "temp", { mode: 0o600 });
+      const old = new Date(Date.now() - 48 * 60 * 60 * 1000);
+      await utimes(path, old, old);
+      await vi.waitFor(() => expect(stat(path)).rejects.toMatchObject({ code: "ENOENT" }));
+      await expect(stat(join(homePath, DISCOVERY_HOST_KEY_PATH))).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      await runtime.close();
+      await handle.destroy();
+      await rm(homePath, { recursive: true, force: true });
     }
   });
 
