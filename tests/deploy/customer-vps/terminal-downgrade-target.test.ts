@@ -1,16 +1,15 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
 import { syncAgentHarnessSource } from "./helpers/sync-agent-source.js";
-
 import { stageTerminalTargetGeneration } from "./helpers/terminal-target-generation.js";
 
 const exec = promisify(execFile);
 
-it.each(["pre-generation", "dormant", "no-health", "active-zellij"] as const)(
+it.each(["pre-generation", "dormant", "no-health", "non-executable", "active-zellij"] as const)(
   "checks a %s target before converting generation-owned sessions", async (format) => {
     const root = await mkdtemp(join(tmpdir(), "mx-terminal-target-"));
     try {
@@ -24,7 +23,8 @@ it.each(["pre-generation", "dormant", "no-health", "active-zellij"] as const)(
       await writeFile(join(home, "system/terminal-runtimes/fixture.json"), JSON.stringify({ generation: generation.trim() }));
       await writeFile(join(root, "app/TERMINAL_RUNTIME_GENERATION"), generation);
       if (format !== "pre-generation") await writeFile(join(target, "TERMINAL_RUNTIME_GENERATION"), generation);
-      if (format === "no-health" || format === "active-zellij") {
+      if (format === "non-executable") await chmod(join(root, "terminal-runtime/generations", generation.trim(), "zellij"), 0o644);
+      if (format === "no-health" || format === "active-zellij" || format === "non-executable") {
         await writeFile(join(target, "TERMINAL_USER_SYSTEMD_ENABLED"), "1\n");
       }
       if (format === "no-health") {
@@ -40,7 +40,6 @@ if admit_terminal_engine_downgrade "$TEST_ROOT/target"; then echo ADMITTED; else
     } finally { await rm(root, { recursive: true, force: true }); }
   },
 );
-
 
 it.each([
   ["restart", "terminal_rollback_blocked", true],

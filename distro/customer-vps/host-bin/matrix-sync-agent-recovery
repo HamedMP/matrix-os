@@ -58,7 +58,7 @@ admit_terminal_engine_downgrade() {
         return 1
       fi
       if { [ -z "$staged_root" ] || [ -e "$retained" ] || [ -L "$retained" ]; } &&
-        [ "$(terminal_runtime_generation_for_dir "$retained")" != "$generation" ]; then
+        { [ ! -x "$retained/zellij" ] || [ "$(terminal_runtime_generation_for_dir "$retained")" != "$generation" ]; }; then
         log "ERROR: retained terminal generation could not be verified"
         return 1
       fi
