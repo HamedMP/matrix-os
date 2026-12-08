@@ -15,6 +15,7 @@ import {
 import { isHerdrTerminalRef } from "#herdr-terminals";
 import { SystemDescriptionSchema } from "#public-api/system";
 import { DOMAIN_OPERATIONS } from "#public-api/domains/index";
+import { ViewIdSchema, ViewListSchema, ViewStateDocumentSchema, ViewStateSchema } from "#view-registry";
 
 /**
  * The operations apps can use. Names and schemas are a public contract: fields
@@ -216,6 +217,33 @@ const coreOperations = {
     since: 1, kind: "call", target: "platform", surfaces: "all", scope: "computers.read",
     input: ComputersGetInputSchema,
     output: MatrixComputerSchema,
+  },
+  /** The view registry (spec 2773 V1-V4). */
+  "views.list": {
+    since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "views.state",
+    input: z.strictObject({}),
+    output: ViewListSchema,
+  },
+  "views.state.get": {
+    since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "views.state",
+    input: z.strictObject({ view: ViewIdSchema }),
+    output: ViewStateSchema,
+  },
+  /** Revision-checked; a stale `baseRevision` answers `conflict`. */
+  "views.state.patch": {
+    since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "views.state",
+    input: z.strictObject({ view: ViewIdSchema, baseRevision: z.number().int().min(0), document: ViewStateDocumentSchema }),
+    output: z.object({ view: ViewIdSchema, revision: z.number().int().min(1) }),
+  },
+  "views.enable": {
+    since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "views.install",
+    input: z.strictObject({ view: ViewIdSchema }),
+    output: z.object({ view: ViewIdSchema, enabled: z.boolean() }),
+  },
+  "views.disable": {
+    since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "views.install",
+    input: z.strictObject({ view: ViewIdSchema }),
+    output: z.object({ view: ViewIdSchema, enabled: z.boolean() }),
   },
   /** Version, effective Studio v2 flags and the operations this server knows (spec 2773 F2). */
   "system.describe": {

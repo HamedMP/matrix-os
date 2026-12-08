@@ -17,6 +17,8 @@
     "./share": "./src/share/index.ts",
     "./default-organization": "./src/collaboration/default-organization.ts",
     "./feature-flags": "./src/feature-flags.ts",
+    "./view-picker": "./src/view-picker/index.ts",
+    "./views-plugins": "./src/views-plugins/index.ts",
     "./terminal-agents": "./src/terminal-agents/index.ts",
     "./terminal-pane-tree": "./src/terminal-pane-tree/index.ts",
     "./terminal-status-sidebar": "./src/terminal-status-sidebar/index.ts",

@@ -1,0 +1,47 @@
+import { useCallback, useEffect, useState } from "react";
+import { clientErrorMessage, isMatrixClientError } from "@matrix-os/client";
+import type { ViewList } from "@matrix-os/contracts/view-registry";
+import { InstalledViews } from "@matrix-os/ui/views-plugins";
+import { useConnection } from "../../../stores/connection";
+import { matrixClientFor } from "../../../lib/matrix-client";
+
+/** Settings → Views & plugins (frame 21.2, spec 2773 V3): the same component as Web, on the Electron transport. */
+export default function ViewsPluginsSection() {
+  const api = useConnection((state) => state.api);
+  const [views, setViews] = useState<ViewList | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+
+  const load = useCallback((): Promise<void> => {
+    if (!api) return Promise.resolve();
+    setLoading(true);
+    return matrixClientFor(api).views.list().then(
+      (list) => { setViews(list); setError(false); setLoading(false); },
+      (err: unknown) => {
+        console.warn("[views-plugins] list failed", isMatrixClientError(err) ? err.code : "unknown");
+        setError(true);
+        setLoading(false);
+      },
+    );
+  }, [api]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const onToggle = useCallback((view: string, enabled: boolean): Promise<void> => {
+    if (!api) return Promise.reject(new Error(clientErrorMessage("offline")));
+    const client = matrixClientFor(api);
+    const change = enabled ? client.views.enable({ view }) : client.views.disable({ view });
+    return change.then(
+      () => load(),
+      (err: unknown) => Promise.reject(new Error(clientErrorMessage(isMatrixClientError(err) ? err.code : "unknown"))),
+    );
+  }, [api, load]);
+
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="text-[13px] opacity-70">Views, skins and themes built on the public Matrix API.</p>
+      <h2 className="text-[15px] font-semibold">Installed views</h2>
+      <InstalledViews views={views} loading={loading} error={error} onToggle={onToggle} onRetry={() => void load()} />
+    </div>
+  );
+}

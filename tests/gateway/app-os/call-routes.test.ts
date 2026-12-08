@@ -1,6 +1,7 @@
 import { rename, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
-import { DOMAIN_OPERATIONS } from "../../../packages/contracts/src/public-api/domains/index";
+/** The operations of the ENG-635 App OS API; the public API (spec 2773) adds more, tested in tests/public-api. */
+const ENG_635_OPERATIONS = ["permissions.request", "kernel.submit", "terminal.tabs.list", "terminal.events", "terminal.tab.attach"];
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TerminalWorkspaceSchema } from "@matrix-os/contracts";
@@ -397,25 +398,23 @@ describe("os.describe", () => {
     if (!answer.ok) throw new Error(answer.error.code);
     // Domain operations (spec 2773 S7) are described the same way; these tests pin the core ones.
     return Object.fromEntries(AppOsDescriptionSchema.parse(answer.result).operations
-      .filter(({ name }) => !Object.hasOwn(DOMAIN_OPERATIONS, name)).map(({ name, state }) => [name, state]));
+      .filter(({ name }) => ENG_635_OPERATIONS.includes(name)).map(({ name, state }) => [name, state]));
   }
 
   it("reports denied, undeclared, approval and availability without needing a scope", async () => {
     const gateway = createGateway(home, { streams: true });
-    const names = ["permissions.request", "kernel.submit", "terminal.tabs.list", "terminal.events", "terminal.tab.attach", "system.describe", "computers.list", "computers.get"];
+    const names = ["permissions.request", "kernel.submit", "terminal.tabs.list", "terminal.events", "terminal.tab.attach"];
     expect(await states(gateway)).toEqual(Object.fromEntries(names.map((name) => [name, "denied"])));
     await installApp(home, "term", { permissions: ["terminal.list"] });
     expect(await states(gateway)).toEqual({
       "permissions.request": "undeclared",
       "kernel.submit": "needs_approval", "terminal.tabs.list": "available", "terminal.events": "available", "terminal.tab.attach": "undeclared",
-      "system.describe": "undeclared", "computers.list": "undeclared", "computers.get": "undeclared",
     });
     await installApp(home, "term", { permissions: ["terminal.control"] });
     await gateway.grant("term", "terminal.control");
     expect(await states(gateway)).toEqual({
       "permissions.request": "available",
       "kernel.submit": "needs_approval", "terminal.tabs.list": "undeclared", "terminal.events": "undeclared", "terminal.tab.attach": "available",
-      "system.describe": "undeclared", "computers.list": "undeclared", "computers.get": "undeclared",
     });
   });
 
@@ -425,7 +424,6 @@ describe("os.describe", () => {
     expect(await states(createGateway(home, { streams: true, terminal: null }))).toEqual({
       "permissions.request": "available",
       "kernel.submit": "needs_approval", "terminal.tabs.list": "unavailable", "terminal.events": "unavailable", "terminal.tab.attach": "unavailable",
-      "system.describe": "undeclared", "computers.list": "undeclared", "computers.get": "undeclared",
     });
     await writeFile(join(home, "system/app-os-grants.json"), "{");
     expect(await states(createGateway(home, { streams: true }))).toMatchObject({
