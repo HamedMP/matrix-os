@@ -17,7 +17,7 @@ import { keyringFromEnv } from "./artifact-verify.js";
 import { createStoreKillListPoller } from "./kill-list.js";
 import { createStoreAppMutationGuard, createStoreUpdates } from "./updates.js";
 import { createStoreInstallJobs, type StoreInstallJobs, type StoreInstallJobTiming } from "./install-jobs.js";
-import { createStoreNamespaceLookup, reconcileInterruptedInstalls, type StoreAppRegistry, type StoreNamespaceLookup } from "./community-installer.js";
+import { createStoreCommitLookup, createStoreNamespaceLookup, reconcileInterruptedInstalls, type StoreAppRegistry, type StoreNamespaceLookup } from "./community-installer.js";
 import { createStoreStagingSweeper } from "./staging.js";
 import { storeComputerName } from "./computer-name.js";
 
@@ -183,7 +183,8 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
     return keys;
   };
   // Restore interrupted app mutations before resuming job polling or accepting new installs.
-  const recovered = reconcileInterruptedInstalls(options.homePath).then(result => {
+  // The commit lookup uses the injected env, like namespaceExists; without a database it has no answer (pending).
+  const recovered = reconcileInterruptedInstalls(options.homePath, { committed: env.DATABASE_URL ? createStoreCommitLookup(env.DATABASE_URL) : null }).then(result => {
     if (result.restored.length > 0 || result.pending.length > 0) console.warn("[store] interrupted installs", `restored=${result.restored.length}`, `pending=${result.pending.length}`);
   }, (error: unknown) => console.warn("[store] install recovery failed", error instanceof Error ? error.name : "UnknownError"));
   const reports = platform && (platform.recordInstall || platform.recordUninstall)

@@ -3,8 +3,7 @@ import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path";
 import { sql, type Kysely } from "kysely";
 import { z } from "zod/v4";
-import { StoreError, StoreSlugSchema, validateStoreStorage, type StoreSignedArtifact } from "@matrix-os/contracts/store";
-import { isReservedAppBridgeIdentity } from "@matrix-os/contracts/app-gallery-bridge-policy";
+import { StoreError, StoreSlugSchema, isReservedStoreSlug, validateStoreStorage, type StoreSignedArtifact } from "@matrix-os/contracts/store";
 import { withOwnerFileMutation } from "../owner-file-mutations.js";
 import { AppManifestSchema } from "../app-runtime/manifest-schema.js";
 import { hasAppCommit, type AppRegistry } from "../app-db-registry.js";
@@ -447,10 +446,10 @@ export async function installCommunityApp(options: { homePath: string; signed: S
   const slug = StoreSlugSchema.parse(signed.slug);
   // PostgreSQL reserves pg_* names and ships these shared schemas. The app bridge uses the
   // same storage identity even when a manifest omits tables.
-  if (slug === "public" || slug === "information_schema" || slug.startsWith("pg_")) throw new StoreError("conflict");
-  // A bundled starter's or a system app's name is never a community app's, free here or not: the
-  // app bridges and the starter's kept data are bound to that name.
-  if (isReservedAppBridgeIdentity(slug)) throw new StoreError("conflict");
+  // PostgreSQL schema names, and a bundled starter's or system app's name, are never a community
+  // app's, free here or not: the app bridges and the starter's kept data are bound to that name.
+  // The platform refuses the same slugs at submission (one rule, isReservedStoreSlug).
+  if (isReservedStoreSlug(slug)) throw new StoreError("conflict");
   const namespace = normalizeAppStorageSlug(slug);
   const stagingRoot = join(homePath, "data/store-staging/installs");
   const stage = join(stagingRoot, options.jobId);

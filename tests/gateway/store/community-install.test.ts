@@ -414,7 +414,8 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     expect(JSON.parse(await readFile(join(homePath, "apps/garden/matrix.json"), "utf8")).name).toBe("Mine");
   });
 
-  it.each(["folio", "subscriptions", "app-gallery", "resource-manager", "browser-lab"])("never installs a community app under the reserved name %s, even when the name is free (ENG-764 P0-1)", async slug => {
+  // "public": a PostgreSQL schema name the platform also refuses at submission (one rule, isReservedStoreSlug).
+  it.each(["folio", "subscriptions", "app-gallery", "resource-manager", "browser-lab", "public"])("never installs a community app under the reserved name %s, even when the name is free (ENG-764 P0-1)", async slug => {
     const app = build(signed(GOOD, { slug }));
     currentListing = { ...listing, slug };
     const job = await install(app);
