@@ -355,3 +355,11 @@ Decisions made while the swarm runs. Each names the request, the contract, and w
   - A flag that matters on a VPS therefore works through PostHog as soon as WS-2 lands, with no per-workstream change.
 - **D26 · Composer built-in ports.** The composer provides `gateway.productAnalytics` (`PRODUCT_ANALYTICS_PORT`) from `server.ts`'s `captureGatewayProductEvent` before modules start. Events carry enums, counts and booleans only.
 - **D27 · Restacking without the shared rebase state.** `gh stack rebase` keeps one paused-rebase state for all worktrees, and a single conflict blocks every pane. Tonight, restack with plain `git rebase --onto <parent> <old-parent> <layer>` in your own worktree, layer by layer, and tag old heads first. Use `gh stack` only for the short `init`/`add`/`submit`/`link` steps, under the flock. Verify each layer's parent before pushing with `--force-with-lease`.
+- **D28 · ChatGPT import (request `ws16-chatgpt-import-harness`).** By ownership.md row 20, WS-16 owns `gateway/src/chat/local-import/**` and `contracts/src/local-chat-import/**`, so WS-16 adds harness `chatgpt` and `source_kind: chatgpt_export`, read from disk staging under `$MATRIX_HOME/.cache/imports/<jobId>/`.
+  - The staging has a TTL sweep, `lstat` and symlink-safe handling, and is removed after the job.
+  - The `harness` value in `CanonicalChatMessagePartSchema` is a one-word additive enum change, and WS-5 is told.
+  - Archive limits:
+    - The total-inflate ratio cap is 20×, not the spec's 8×, because repetitive JSON compresses past 8×.
+    - The ratio cap sits under a hard ceiling of 4 GiB inflated in total, plus the 2 GiB compressed limit and the 10k-conversation cap.
+    - Inflation is streamed per entry, with the ceiling checked as bytes arrive.
+    - Spec 2793's security section is updated to match.
