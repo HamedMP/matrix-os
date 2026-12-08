@@ -3,7 +3,6 @@ import {
 } from '../substrates/runtime-host-channel.js';
 
 export const REVOCATION_PUSH_TIMEOUT_MS = 5_000;
-export const REVOCATION_PUSH_RETRIES = [1_000, 2_000, 4_000] as const;
 
 /**
  * Push through the machine's authenticated gateway channel. Delivery is best
@@ -11,29 +10,22 @@ export const REVOCATION_PUSH_RETRIES = [1_000, 2_000, 4_000] as const;
  */
 export function createRevocationPush(options: RuntimeHostChannelOptions & {
   computersOf(owner: string): Promise<RuntimeHostMachine[]>;
-  sleep?: (ms: number) => Promise<void>;
   log?: (event: string, fields: Record<string, string | number>) => void;
 }) {
-  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const log = options.log ?? ((event, fields) => console.warn(`[api-tokens] ${event}`, JSON.stringify(fields)));
 
   async function pushOne(send: RuntimeHostSend, tokenId: string): Promise<boolean> {
-    for (let attempt = 0; attempt <= REVOCATION_PUSH_RETRIES.length; attempt++) {
-      try {
-        const answer = await send({
-          method: 'POST', path: '/api/internal/api-tokens/revoked',
-          body: JSON.stringify({ tokenIds: [tokenId] }), timeoutMs: REVOCATION_PUSH_TIMEOUT_MS,
-        });
-        if (!answer.asleep) {
-          await answer.response.body?.cancel();
-          if (answer.response.ok) return true;
-          log('revocation push refused', { attempt, status: answer.response.status });
-        }
-      } catch (error: unknown) {
-        log('revocation push failed', { attempt, name: error instanceof Error ? error.name : 'UnknownError' });
-      }
-      const wait = REVOCATION_PUSH_RETRIES[attempt];
-      if (wait !== undefined) await sleep(wait);
+    try {
+      const answer = await send({
+        method: 'POST', path: '/api/internal/api-tokens/revoked',
+        body: JSON.stringify({ tokenIds: [tokenId] }), timeoutMs: REVOCATION_PUSH_TIMEOUT_MS,
+      });
+      if (answer.asleep) return false;
+      await answer.response.body?.cancel();
+      if (answer.response.ok) return true;
+      log('revocation push refused', { status: answer.response.status });
+    } catch (error: unknown) {
+      log('revocation push failed', { name: error instanceof Error ? error.name : 'UnknownError' });
     }
     return false;
   }

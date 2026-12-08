@@ -23,12 +23,15 @@ const ownerHeaders = { host: HOST, authorization: "Bearer clerk-session", "conte
 let db: PlatformDB;
 let ownerDb: Kysely<unknown> | undefined;
 let gatewayRegistration: PublicApiRegistration | undefined;
+let revocationWorker: ReturnType<typeof platform> | undefined;
 
 beforeEach(async () => {
   db = await setupProxyRoutingTest();
   vi.stubEnv("PLATFORM_JWT_SECRET", JWT_SECRET);
 });
 afterEach(async () => {
+  await revocationWorker?.shutdownApiTokenRevocations?.();
+  revocationWorker = undefined;
   gatewayRegistration?.close();
   gatewayRegistration = undefined;
   await ownerDb?.destroy();
@@ -40,9 +43,10 @@ afterEach(async () => {
   await cleanupProxyRoutingTest(db);
 });
 
-function platform(env: NodeJS.ProcessEnv = {}) {
+function platform(env: NodeJS.ProcessEnv = {}, startApiTokenRevocationWorker = false) {
   return createApp({
     db, orchestrator: stubOrchestrator(), platformSecret: SECRET,
+    startApiTokenRevocationWorker,
     clerkAuth: createClerkAuth({ verifyToken: vi.fn(async (token) => token === "clerk-session" ? { sub: "user_alice" } : null) }),
     env: { ...process.env, MATRIX_FLAGS: FLAGS, ...env },
   });
@@ -135,7 +139,7 @@ describe("scoped tokens through the platform runtime proxy", () => {
   it("delivers an owner revocation to the machine's gateway and closes its live token stream", async () => {
     await provision("alice-build", "build", BUILD);
     await provision("bob-build", "build", "203.0.113.13", "user_bob");
-    const platformApp = platform();
+    const platformApp = revocationWorker = platform({}, true);
     const { app: buildGateway, unsubscribe } = await gateway();
     const { secret, token } = await mint(platformApp);
     const jwt = await accessToken(platformApp, secret);
@@ -150,7 +154,7 @@ describe("scoped tokens through the platform runtime proxy", () => {
     await vi.waitFor(() => {
       expect(fetch.mock.calls.map(([url]) => new URL(url).href)).toEqual([`https://${BUILD}${REVOKE}`]);
       expect(unsubscribe).toHaveBeenCalledOnce();
-    });
+    }, { timeout: 5_000 });
     expect(await stream.text()).toBe("");
     expect((await buildGateway.request(STREAM, { headers: { authorization: `Bearer ${jwt}` } })).status).toBe(401);
   });

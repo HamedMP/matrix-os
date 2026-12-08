@@ -293,6 +293,7 @@ interface GatewayR2ClientModule {
 type CreatePlatformApp = (deps: {
   accountDeletion?: import('./account-deletion/wiring.js').AccountDeletionRuntime;
   studioFlags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
+  startApiTokenRevocationWorker?: boolean;
   db: PlatformDB;
   atsDb?: AtsDB;
   docker?: Dockerode;
@@ -1393,6 +1394,7 @@ async function startPlatformServerWithCleanup(
   const app = createPlatformApp({
     accountDeletion,
     studioFlags: serverFlags,
+    startApiTokenRevocationWorker: backgroundWorkersEnabled,
     db,
     atsDb,
     docker,
@@ -1436,6 +1438,7 @@ async function startPlatformServerWithCleanup(
     ownedMachineRoutes: ownedMachines?.routes,
     env: appEnv,
   });
+  if (app.shutdownApiTokenRevocations) registerCustomMcpStartupCleanup(app.shutdownApiTokenRevocations);
   const processPosthogErrorTracker = createPostHogErrorTracker({
     service: 'matrix-platform',
   });
@@ -1503,6 +1506,7 @@ async function startPlatformServerWithCleanup(
         if (goldenSnapshotPromise) await goldenSnapshotPromise;
         // Drain the metal maintenance pass (DB writes, hostd deletes) and sleeper tick before the pool closes.
         await metalShutdown;
+        await app.shutdownApiTokenRevocations?.();
         await Promise.allSettled([
           stopGooglePurchaseWorker(),
           stopExternalActionSweep?.(),

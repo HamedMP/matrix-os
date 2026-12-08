@@ -106,6 +106,7 @@ import { createComputerRoutes } from './computer-routes.js';
 import { createPlatformPublicApiRoutes } from './public-api/routes.js';
 import { createApiTokenRoutes, devTokenOwner } from './api-tokens/routes.js';
 import { createRevocationPush } from './api-tokens/revocation-push.js';
+import { startApiTokenRevocationWorker } from './api-tokens/revocation-queue.js';
 import { createApiTokenRepository } from './api-tokens/repository.js';
 import { readApiAccessKeys } from './api-tokens/access-keys.js';
 import { createPlatformFeatureGate } from './public-api/feature-gate.js';
@@ -287,6 +288,7 @@ export function createApp(deps: {
   platformSecret?: string;
   /** Studio v2 flags for the public API (spec 2773 F1). */
   studioFlags?: ServerFeatureFlags;
+  startApiTokenRevocationWorker?: boolean;
   browserApprovalMachineLookup?: BrowserApprovalMachineLookup;
   integrationRoutes?: Hono<any>;
   gmailLaunchRoutes?: Hono<any>;
@@ -557,10 +559,14 @@ export function createApp(deps: {
   const studioGate = createPlatformFeatureGate({ ...(deps.studioFlags ? { flags: deps.studioFlags } : {}), env: appEnv });
   const apiAccessKeys = readApiAccessKeys(appEnv, (err) => logPlatformRouteError('API signing key', err));
   const substrates = deps.substrateRegistry ?? createPlatformSubstrateRegistry(db, appEnv);
-  const pushRevocation = createRevocationPush({
-    platformSecret, substrates, fetchDispatcher: customerVpsProxyDispatcher,
-    computersOf: (owner) => listActiveUserMachinesByClerkId(db, owner),
-  });
+  if (deps.startApiTokenRevocationWorker) {
+    app.shutdownApiTokenRevocations = startApiTokenRevocationWorker({
+      db, log: (event, details) => console.warn(`[api-tokens] ${event}`, details), push: createRevocationPush({
+        platformSecret, substrates, fetchDispatcher: customerVpsProxyDispatcher,
+        computersOf: (owner) => listActiveUserMachinesByClerkId(db, owner),
+      }),
+    });
+  }
   const apiTokenRepository = createApiTokenRepository(db);
   app.route('/', createPlatformPublicApiRoutes({ db, clerkAuth, apiAccessKeys, platformJwtSecret, platformSecret, legacyContainerRoutingEnabled,
     gate: studioGate, logRouteError: logPlatformRouteError,
@@ -568,16 +574,12 @@ export function createApp(deps: {
       list: (owner) => apiTokenRepository.list(owner),
       revoke: async (owner, tokenId) => {
         const result = await apiTokenRepository.revoke(owner, tokenId, 'token');
-        if (result !== 'not_found') {
-          await pushRevocation(owner, tokenId).catch((err: unknown) => logPlatformRouteError('/api/v1/tokens.revoke push', err));
-        }
         return result === 'not_found' ? 'not_found' : 'revoked';
       },
     } }));
   app.route('/', createApiTokenRoutes({ db, clerkAuth, apiAccessKeys, platformJwtSecret, legacyContainerRoutingEnabled, gate: studioGate, logRouteError: logPlatformRouteError,
     edgeSecret: appEnv.EDGE_ROUTER_SECRET,
-    ...(devTokenOwner(appEnv) ? { devOwner: devTokenOwner(appEnv)! } : {}),
-    pushRevocation }));
+    ...(devTokenOwner(appEnv) ? { devOwner: devTokenOwner(appEnv)! } : {}) }));
   if (deps.ownedMachineRoutes) app.route('/', deps.ownedMachineRoutes);
 
   const prebilling = deps.customerVpsService
