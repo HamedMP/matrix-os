@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import { BtwSheet, createMemoryClient, MemoryRememberedNotices, useBtwSideChat, useChatBranching, useStudioV2Chat } from "@matrix-os/ui";
+import { BtwSheet, createMemoryClient, MemoryRememberedNotices, useBtwSideChat, useChatBranching } from "@matrix-os/ui";
 import { listenForBtw } from "./web-btw-requests";
 import { getGatewayUrl } from "@/lib/gateway";
-import { getShellFeatureFlagSource } from "@/lib/posthog-client";
 import { webWs5ChatClient, webWs5Request } from "./web-ws5-chat-client";
 import { WebChatBranchingContext } from "./web-chat-branching-context";
+import { useWebStudioV2Chat } from "@/components/chat/use-web-studio-v2-chat";
 
 /**
  * Holds fork/rewind state for the open Web chat (WS-5 A1/A2). Renders a `display: contents` wrapper, so it never
@@ -15,8 +15,7 @@ import { WebChatBranchingContext } from "./web-chat-branching-context";
 export function WebChatBranchingScope({ chatId, refreshKey = 0, chatTitle, onSendToMain, children }: {
   chatId: string | null | undefined; refreshKey?: number; chatTitle?: string; onSendToMain?: (text: string) => void; children: ReactNode;
 }) {
-  const [flagSource] = useState(() => getShellFeatureFlagSource());
-  const enabled = useStudioV2Chat(flagSource) === true && Boolean(chatId?.startsWith("chat_"));
+  const enabled = useWebStudioV2Chat() === true && Boolean(chatId?.startsWith("chat_"));
   const branching = useChatBranching({ client: enabled ? webWs5ChatClient() : null, chatId: enabled ? chatId! : null, transcriptKey: refreshKey });
   const [memoryClient] = useState(() => createMemoryClient(webWs5Request()));
   const btw = useBtwSideChat(enabled ? webWs5ChatClient() : null, enabled ? chatId! : null);
