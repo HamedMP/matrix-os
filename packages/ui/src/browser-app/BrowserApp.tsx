@@ -1,8 +1,11 @@
 "use client";
 
-import { ArrowLeft, ArrowRight, Cloud, Globe2, Laptop, Monitor, Plus, RotateCw, Server, X } from "lucide-react";
-import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
-import { normalizeBrowserUrl, type BrowserTab, type BrowserTabMode, type BrowserTabsState } from "@matrix-os/contracts";
+import { Activity, ArrowLeft, ArrowRight, Cloud, Globe2, Laptop, Monitor, Plus, RotateCw, Server, X } from "lucide-react";
+import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
+import { fileBrowserPath, fileBrowserUrl, normalizeBrowserUrl, type BrowserTab, type BrowserTabMode, type BrowserTabsState } from "@matrix-os/contracts";
+import type { FilesProvider } from "../files/files-provider";
+import { FileDirectoryView } from "./FileDirectoryView";
+import { NetworkPanel, type BrowserNetworkEntry } from "./NetworkPanel";
 import { browserTabTitle, EMPTY_BROWSER_TABS, newBrowserTabId, parseBrowserTabs, reduceBrowserTabs } from "./tab-store";
 import { Input } from "../Input";
 
@@ -34,6 +37,13 @@ export interface BrowserAppProps {
   navigationRequest?: { id: number; url: string } | null;
   /** The request with this id was opened (or refused as an invalid address). */
   onNavigationHandled?: (id: number) => void;
+  /** C3 (Electron): a routed computer's network log and a detached DevTools window for its page. */
+  routedTools?: {
+    networkLog: (computer: BrowserComputer) => Promise<BrowserNetworkEntry[]>;
+    openDevTools: (computer: BrowserComputer, url: string) => void;
+  };
+  /** C3: the Files API of a computer, for `file://` addresses on it; null or absent when it has none. */
+  filesFor?: (computer: BrowserComputer) => FilesProvider | null;
   /** A tab was closed (Electron closes its parked page view at once). */
   onTabClosed?: (tabId: string) => void;
   /** Opens a URL straight away (e.g. a preview port). */
@@ -119,7 +129,8 @@ function NewTabPage({ tab, computers, platform, onPick, onSubmitUrl }: {
         className="w-full max-w-[420px]"
         onSubmit={(event) => {
           event.preventDefault();
-          const url = normalizeBrowserUrl(value);
+          const filePath = fileBrowserPath(value);
+          const url = filePath !== null ? fileBrowserUrl(filePath) : normalizeBrowserUrl(value);
           if (url) onSubmitUrl(url);
         }}
       >
@@ -158,7 +169,8 @@ function AddressBar({ tab, onNavigate }: { tab: BrowserTab; onNavigate: (url: st
       className="min-w-0 flex-1"
       onSubmit={(event) => {
         event.preventDefault();
-        const url = normalizeBrowserUrl(value);
+        const filePath = fileBrowserPath(value);
+        const url = filePath !== null ? fileBrowserUrl(filePath) : normalizeBrowserUrl(value);
         if (url) { setDraft(null); onNavigate(url); }
       }}
     >
@@ -175,7 +187,7 @@ function AddressBar({ tab, onNavigate }: { tab: BrowserTab; onNavigate: (url: st
   );
 }
 
-export function BrowserApp({ computers, platform, renderStreamed, renderPage, persistence, onTabClosed, navigationRequest, onNavigationHandled, initialUrl, active = true }: BrowserAppProps) {
+export function BrowserApp({ computers, platform, renderStreamed, renderPage, persistence, filesFor, routedTools, onTabClosed, navigationRequest, onNavigationHandled, initialUrl, active = true }: BrowserAppProps) {
   const [state, dispatch] = useReducer(reduceBrowserTabs, undefined, () => persistence ? parseBrowserTabs(persistence.load()) : EMPTY_BROWSER_TABS);
   const opened = useRef(false);
   const defaultComputer = computers.find((computer) => computer.id === state.lastComputerId && computer.status !== "offline")
@@ -208,6 +220,15 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, pe
 
   const tab = state.tabs.find((candidate) => candidate.tabId === state.activeTabId) ?? null;
   const computer = tab ? computers.find((candidate) => candidate.id === tab.computerId) : undefined;
+  // A `file://` address is shown from the computer's Files API, never handed to the page view or the stream.
+  const filePath = tab?.url ? fileBrowserPath(tab.url) : null;
+  const showsFile = filePath !== null;
+  const [networkOpen, setNetworkOpen] = useState(false);
+  const toolsFor = tab && computer && routedTools && tab.mode === "routed" && tab.url && !showsFile ? computer : null;
+  const loadNetwork = useCallback(
+    () => toolsFor && routedTools ? routedTools.networkLog(toolsFor) : Promise.resolve([]),
+    [routedTools, toolsFor],
+  );
   const closeTab = (tabId: string) => {
     dispatch({ kind: "close", tabId });
     onTabClosed?.(tabId);
@@ -269,6 +290,9 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, pe
             )}
             <ViaChip computer={computer} mode={tab.mode} />
           </div>
+          {toolsFor ? (
+            <button type="button" aria-pressed={networkOpen} className={iconButton} aria-label="Network" onClick={() => setNetworkOpen((open) => !open)}><Activity size={14} /></button>
+          ) : null}
         </div>
       ) : null}
       {tab?.mode === "streamed" && platform === "web" ? (
@@ -300,7 +324,25 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, pe
             onSubmitUrl={(url) => dispatch({ kind: "navigate", tabId: tab.tabId, url })}
           />
         ) : null}
-        {tab && tab.url && tab.mode !== "streamed" && computer && computer.status !== "offline" && renderPage ? (
+        {tab && showsFile ? (
+          <div className="absolute inset-0 z-10" style={{ background: "var(--bg-surface, #fff)" }}>
+            {computer?.kind === "this_mac" ? (
+              <div role="status" className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center" data-browser-file-view="this-mac">
+                <p className="text-[14px] font-medium">file:// works on your Matrix computers</p>
+                <p className="max-w-[380px] text-[13px] opacity-60">Choose a computer in Open on to browse its files here. Files on This Mac open in Files.</p>
+              </div>
+            ) : (
+              <FileDirectoryView
+                key={`${tab.computerId}:${filePath}`}
+                provider={computer ? filesFor?.(computer) ?? null : null}
+                path={filePath!}
+                computerName={computer?.name ?? "this computer"}
+                onNavigate={(next) => dispatch({ kind: "navigate", tabId: tab.tabId, url: fileBrowserUrl(next) })}
+              />
+            )}
+          </div>
+        ) : null}
+        {tab && tab.url && !showsFile && tab.mode !== "streamed" && computer && computer.status !== "offline" && renderPage ? (
           <div key={`${tab.tabId}:${tab.computerId}:${tab.url}`} className="absolute inset-0" data-routed-page={tab.mode}>
             {renderPage(tab, computer, active)}
           </div>
@@ -328,6 +370,9 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, pe
           );
         })}
       </div>
+      {toolsFor && networkOpen && routedTools && tab ? (
+        <NetworkPanel load={loadNetwork} viaName={toolsFor.name} onOpenDevTools={() => routedTools.openDevTools(toolsFor, tab.url)} />
+      ) : null}
     </section>
   );
 }
