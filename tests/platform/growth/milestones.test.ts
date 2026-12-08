@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { insertUserMachine, type PlatformDB } from '../../../packages/platform/src/db.js';
+import { sql } from 'kysely';
+import { ensurePlatformUser, insertUserMachine, type PlatformDB } from '../../../packages/platform/src/db.js';
 import { listOwnerMilestones, recordMilestone } from '../../../packages/platform/src/growth/milestone-repository.js';
 import { createMilestoneRuntimeRoutes } from '../../../packages/platform/src/growth/milestone-runtime-routes.js';
 import { buildPlatformRuntimeVerificationToken } from '../../../packages/platform/src/platform-token.js';
@@ -89,7 +90,6 @@ describe('milestone runtime route', () => {
   });
 
   it('records week2_return once, only for an active day on days 8 to 14 after sign-up', async () => {
-    const { ensurePlatformUser } = await import('../../../packages/platform/src/db.js');
     await ensurePlatformUser(db, { clerkId: OWNER, handle: 'ava', displayName: 'Ava Lee', email: 'ava@example.com', containerId: 'clerk:ava' });
     const dayMs = 86_400_000;
     await db.executor.updateTable('users').set({ created_at: new Date(T0.getTime() - 8 * dayMs).toISOString() as never }).where('clerk_id', '=', OWNER).execute();
@@ -197,5 +197,40 @@ describe.skipIf(!freeTierPostgresUrl)('milestones against real Postgres', () => 
       recordMilestone(index % 2 ? a : b, { clerkUserId: 'user_race', milestone: 'agent_task_completed', at: T0 })));
     expect(results.filter((result) => result.firstTime)).toHaveLength(1);
     expect(results.filter((result) => result.activated)).toHaveLength(1);
+  });
+
+  it('retries the qualifying active day if recording its week-two return fails', async () => {
+    const [a, b] = scoped.pools as [PlatformDB, PlatformDB];
+    await ensurePlatformUser(a, { clerkId: OWNER, handle: 'ava', displayName: 'Ava Lee', email: 'ava@example.com', containerId: 'clerk:ava' });
+    await a.executor.updateTable('users')
+      .set({ created_at: new Date(T0.getTime() - 8 * 86_400_000).toISOString() as never }).where('clerk_id', '=', OWNER).execute();
+    await insertUserMachine(a, { machineId: 'm-ava', clerkUserId: OWNER, handle: 'ava', status: 'running', imageVersion: 'b1',
+      provisionedAt: T0.toISOString(), activationState: 'authorized' });
+    const capture = vi.fn();
+    const token = buildPlatformRuntimeVerificationToken({ handle: 'ava', machineId: 'm-ava', runtimeSlot: 'primary' }, SECRET, 1);
+    const active = (db: PlatformDB, day: number) => createMilestoneRuntimeRoutes({
+      db, platformSecret: SECRET, gates: { umbrellaOn: true, enabled: async () => true }, capture, now: () => T0,
+    }).request('/internal/growth/runtimes/ava/milestones', {
+      method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ milestone: 'active_day', runRef: `run-${day}`, occurredAt: new Date(T0.getTime() + day * 86_400_000).toISOString() }),
+    });
+    await sql`ALTER TABLE growth_owner_milestones ADD CONSTRAINT test_week2_write_failure
+      CHECK (milestone <> 'week2_return')`.execute(a.executor);
+    try {
+      expect((await active(a, 0)).status).toBe(503);
+    } finally {
+      await sql`ALTER TABLE growth_owner_milestones DROP CONSTRAINT test_week2_write_failure`.execute(a.executor);
+    }
+
+    const retry = await active(a, 0);
+    expect(retry.status).toBe(200);
+    expect(await retry.json()).toMatchObject({ firstTime: true, count: 1 });
+    expect((await listOwnerMilestones(b, OWNER)).find((row) => row.milestone === 'week2_return')).toMatchObject({ count: 1 });
+    expect(capture.mock.calls).toEqual([['matrix_week2_return', OWNER, { days_after_signup: 8 }]]);
+
+    const duplicates = await Promise.all([active(a, 0), active(b, 1)]);
+    expect(duplicates.map((response) => response.status)).toEqual([200, 200]);
+    expect((await listOwnerMilestones(a, OWNER)).find((row) => row.milestone === 'week2_return')).toMatchObject({ count: 1 });
+    expect(capture).toHaveBeenCalledTimes(1);
   });
 });

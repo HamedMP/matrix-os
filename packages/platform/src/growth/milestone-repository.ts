@@ -17,6 +17,8 @@ export interface MilestoneRecordResult {
   count: number;
   /** True when this answer is a saved receipt for a retried report (nothing new happened). */
   replayed?: boolean;
+  /** Days after sign-up for the report that records the owner's week-two return. */
+  week2ReturnDays?: number;
 }
 
 async function upsert(
@@ -105,7 +107,8 @@ export async function recordMilestone(
         .where('clerk_user_id', '=', input.clerkUserId).where('milestone', '=', input.milestone)
         .where('run_ref', '=', receiptRef).execute();
     }
-    const result = { ...recorded, activated };
+    const week2ReturnDays = input.milestone === 'active_day' ? await recordWeek2ReturnIfDue(trx, input) : undefined;
+    const result = { ...recorded, activated, ...(week2ReturnDays === undefined ? {} : { week2ReturnDays }) };
     if (reportKey) await saveActiveDayReceipt(trx, input.clerkUserId, reportKey, result);
     return result;
   });
@@ -131,18 +134,19 @@ export async function listOwnerMilestones(db: PlatformDB, clerkUserId: string): 
 
 /**
  * R-ACT-6: `week2_return` is set once, when an active day falls on days 8-14
- * after sign-up (the platform user's creation). Returns the day number when it
- * was set for the first time.
+ * after sign-up (the platform user's creation). Insert it with the qualifying
+ * active day so a failed insert also rolls back the active-day receipt.
  */
-export async function recordWeek2ReturnIfDue(db: PlatformDB, input: { clerkUserId: string; at: Date }): Promise<{ days: number } | null> {
-  const user = await db.executor.selectFrom('users').select('created_at')
+async function recordWeek2ReturnIfDue(trx: PlatformDB, input: { clerkUserId: string; at: Date }): Promise<number | undefined> {
+  const user = await trx.executor.selectFrom('users').select('created_at')
     .where('clerk_id', '=', input.clerkUserId).executeTakeFirst();
-  if (!user) return null;
-  const days = Math.floor((input.at.getTime() - new Date(user.created_at as unknown as string).getTime()) / 86_400_000);
-  if (days < 8 || days > 14) return null;
-  const existing = await db.executor.selectFrom('growth_owner_milestones').select('milestone')
-    .where('clerk_user_id', '=', input.clerkUserId).where('milestone', '=', 'week2_return').executeTakeFirst();
-  if (existing) return null;
-  const result = await recordMilestone(db, { clerkUserId: input.clerkUserId, milestone: 'week2_return', at: input.at });
-  return result.firstTime ? { days } : null;
+  if (!user) return undefined;
+  const days = Math.floor((input.at.getTime() - new Date(user.created_at).getTime()) / 86_400_000);
+  if (days < 8 || days > 14) return undefined;
+  const at = input.at.toISOString();
+  const inserted = await trx.executor.insertInto('growth_owner_milestones').values({
+    clerk_user_id: input.clerkUserId, milestone: 'week2_return', first_at: at, last_at: at, count: 1,
+  }).onConflict((conflict) => conflict.columns(['clerk_user_id', 'milestone']).doNothing())
+    .returning('milestone').executeTakeFirst();
+  return inserted ? days : undefined;
 }

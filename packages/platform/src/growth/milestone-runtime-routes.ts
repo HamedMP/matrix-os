@@ -7,7 +7,7 @@ import { getRunningUserMachineByHandle, type PlatformDB } from '../db.js';
 import { buildPlatformRuntimeVerificationToken, timingSafeTokenEquals } from '../platform-token.js';
 import { getAccountDeletionAdmission } from '../account-deletion/admission.js';
 import type { GrowthGates } from './flags.js';
-import { listOwnerMilestones, MilestoneOwnerDeletedError, recordMilestone, recordWeek2ReturnIfDue } from './milestone-repository.js';
+import { listOwnerMilestones, MilestoneOwnerDeletedError, recordMilestone } from './milestone-repository.js';
 import { growthError } from './waitlist-routes.js';
 
 /**
@@ -102,9 +102,8 @@ export function createMilestoneRuntimeRoutes(deps: MilestoneRouteDeps): Hono {
         };
         if (report.data.milestone === 'agent_started') deps.capture?.('matrix_agent_started', machine.clerkUserId, props);
         if (report.data.milestone === 'agent_task_completed') deps.capture?.('matrix_agent_task_completed', machine.clerkUserId, props);
-        if (report.data.milestone === 'active_day') {
-          const week2 = await recordWeek2ReturnIfDue(deps.db, { clerkUserId: machine.clerkUserId, at });
-          if (week2) deps.capture?.('matrix_week2_return', machine.clerkUserId, { days_after_signup: week2.days });
+        if (result.week2ReturnDays !== undefined) {
+          deps.capture?.('matrix_week2_return', machine.clerkUserId, { days_after_signup: result.week2ReturnDays });
         }
         if (result.activated) {
           deps.capture?.('matrix_activated', machine.clerkUserId, props);
