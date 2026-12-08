@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { resolveWithinHome } from "../path-security.js";
 
@@ -46,12 +46,34 @@ export async function loadOrCreateDiscoveryHostKey(homePath: string): Promise<Di
   const path = resolveWithinHome(homePath, DISCOVERY_HOST_KEY_PATH);
   if (!path) throw new Error("discovery host key path escapes home");
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  const existing = await readKey(path);
+  if (existing) return hostKeyFromBytes(existing);
+  // Publish atomically: write a private temp file in full, then hard-link it into place.
+  // link() fails if another process won the race, and a crash never leaves a partial key.
+  const temp = `${path}.${randomBytes(6).toString("hex")}.tmp`;
+  await writeFile(temp, randomBytes(32).toString("hex"), { flag: "wx", mode: 0o600 });
   try {
-    await writeFile(path, randomBytes(32).toString("hex"), { flag: "wx", mode: 0o600 });
+    await link(temp, path);
   } catch (error: unknown) {
     if (!isErrno(error, "EEXIST")) throw error;
+  } finally {
+    await unlink(temp).catch((error: unknown) => console.warn("[discovery] host key temp cleanup failed", error instanceof Error ? error.name : "UnknownError"));
   }
-  const hex = (await readFile(path, "utf8")).trim();
-  if (!/^[a-f0-9]{64}$/.test(hex)) throw new Error("discovery host key is malformed");
-  return hostKeyFromBytes(Buffer.from(hex, "hex"));
+  const key = await readKey(path);
+  if (!key) throw new Error("discovery host key is malformed");
+  return hostKeyFromBytes(key);
+}
+
+/** The key bytes, or null when missing; a malformed file (an older interrupted write) is moved aside. */
+async function readKey(path: string): Promise<Buffer | null> {
+  let hex: string;
+  try {
+    hex = (await readFile(path, "utf8")).trim();
+  } catch (error: unknown) {
+    if (isErrno(error, "ENOENT")) return null;
+    throw error;
+  }
+  if (/^[a-f0-9]{64}$/.test(hex)) return Buffer.from(hex, "hex");
+  await rename(path, `${path}.malformed-${Date.now()}`);
+  return null;
 }

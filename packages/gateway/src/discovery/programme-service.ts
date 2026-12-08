@@ -272,7 +272,8 @@ export class ProgrammeService {
   }
 
   async activeIds(): Promise<string[]> {
-    const rows = await this.options.db.selectFrom("discovery_programmes").select("id").where("owner_id", "=", this.options.ownerId).where("status", "=", "active").limit(1000).execute();
+    // Complete by construction: an owner has at most PROGRAMME_LIMITS.programmesPerOwnerMax programmes.
+    const rows = await this.options.db.selectFrom("discovery_programmes").select("id").where("owner_id", "=", this.options.ownerId).where("status", "=", "active").limit(PROGRAMME_LIMITS.programmesPerOwnerMax).execute();
     return rows.map((row) => row.id);
   }
 
