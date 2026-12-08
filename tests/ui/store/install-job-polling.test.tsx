@@ -61,7 +61,7 @@ async function startInstall(h: ReturnType<typeof harness>) {
   const dialog = screen.getByRole("dialog", { name: "Install Notes" });
   fireEvent.click(within(dialog).getByRole("button", { name: "Allow and install" }));
   await advance(0);
-  expect(within(dialog).getByRole("heading", { name: "Installing Notes…" })).toBeTruthy();
+  expect(within(dialog).getByRole("heading", { name: "Installing Notes" })).toBeTruthy();
   return { dialog, props, startedAt: Date.now() };
 }
 
@@ -80,7 +80,8 @@ describe("install status polling: the dialog", () => {
     await advance(60_000);
     expect(h.port.installJob).toHaveBeenCalledTimes(1);
     expect(h.port.installed).toHaveBeenCalledTimes(1);
-    expect(within(dialog).getByRole("heading", { name: /Notes is installed · On Maya's Matrix · version 1\.0\.0/ })).toBeTruthy();
+    expect(within(dialog).getByRole("heading", { name: "Notes is installed" })).toBeTruthy();
+    expect(within(dialog).getByText("On Maya's Matrix · version 1.0.0")).toBeTruthy();
     expect(props.onInstalled).toHaveBeenCalledTimes(1);
     fireEvent.click(within(dialog).getByRole("button", { name: "Open Notes" }));
     expect(props.onOpen).toHaveBeenCalledWith("apps/notes", "Notes");

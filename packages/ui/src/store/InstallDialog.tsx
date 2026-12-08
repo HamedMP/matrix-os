@@ -78,8 +78,11 @@ function IntegrationsStep({ plan, inventory, gate, connect, onConnect, onRetryIn
   const missing = skippedServices(plan.integrations, inventory);
   return (
     <section aria-labelledby="mxst-install-integrations">
+      {/* Figma 79.5: "2 of 3 integrations connected." (the count only when the inventory is known). */}
       <h3 id="mxst-install-integrations" className="mxst-dialog__heading">
-        It works with {plan.integrations.length} integration{plan.integrations.length === 1 ? "" : "s"}.{inventory ? ` ${connected.length} ${connected.length === 1 ? "is" : "are"} already connected.` : ""}
+        {inventory
+          ? `${connected.length} of ${plan.integrations.length} integration${plan.integrations.length === 1 ? "" : "s"} connected.`
+          : `It works with ${plan.integrations.length} integration${plan.integrations.length === 1 ? "" : "s"}.`}
       </h3>
       <ul className="mxst-install-list">
         {plan.integrations.map(service => {
@@ -93,8 +96,9 @@ function IntegrationsStep({ plan, inventory, gate, connect, onConnect, onRetryIn
                 {failed ? <p className="mxst-install-row__error" role="alert">{service.name} didn't connect. {STORE_CONNECT_FAILURE_COPY[failed]}</p> : null}
               </div>
               {state !== "connected" ? (
-                <Button variant="secondary" size="sm" disabled={connect?.status === "connecting"} aria-busy={connect?.service === service.id && connect.status === "connecting"} onClick={() => onConnect(service.id)}>
-                  {connect?.service === service.id && connect.status === "connecting" ? "Waiting for sign-in…" : failed ? "Try again" : `Connect ${service.name}`}
+                <Button variant="secondary" size="sm" disabled={connect?.status === "connecting"} aria-busy={connect?.service === service.id && connect.status === "connecting"}
+                  aria-label={failed || (connect?.service === service.id && connect.status === "connecting") ? undefined : `Connect ${service.name}`} onClick={() => onConnect(service.id)}>
+                  {connect?.service === service.id && connect.status === "connecting" ? "Waiting for sign-in…" : failed ? "Try again" : "Connect"}
                 </Button>
               ) : null}
             </li>
@@ -103,7 +107,7 @@ function IntegrationsStep({ plan, inventory, gate, connect, onConnect, onRetryIn
       </ul>
       <InventoryNotice gate={gate} onRetry={onRetryInventory} />
       {missing.length > 0 && gate === "ready" ? <p className="mxst-muted">Without {joinNames(missing.map(s => s.name))}, the app is installed with limited access. {restoreAccessCopy(missing.map(s => s.name))}</p> : null}
-      <p className="mxst-muted mxst-dialog__foot-note">Uses Matrix integrations. Revoke any time in Settings → Integrations.</p>
+      <p className="mxst-muted mxst-dialog__foot-note">Uses Matrix integrations. Revoke any time in Settings › Integrations.</p>
       <div className="mxst-dialog__actions">
         {missing.length > 0 && gate !== "loading" ? <Button variant="ghost" size="sm" onClick={onSkip}>Install without {joinNames(missing.map(s => s.name))}</Button> : null}
         <Button variant="primary" size="sm" disabled={gate !== "ready" || (missing.length > 0 && connect?.status === "connecting")} onClick={onContinue}>Continue</Button>
@@ -112,13 +116,16 @@ function IntegrationsStep({ plan, inventory, gate, connect, onConnect, onRetryIn
   );
 }
 
-function PermissionsStep({ plan, skipped, gate, onRetryInventory, onInstall, busy }: {
+function PermissionsStep({ plan, skipped, gate, onRetryInventory, onInstall, onBack, busy }: {
   /** The services this install leaves out: the same list the install request sends. */
-  plan: StoreInstallPlan; skipped: StoreWorksWith[]; gate: InventoryGate; onRetryInventory(): void; onInstall(): void; busy: boolean;
+  plan: StoreInstallPlan; skipped: StoreWorksWith[]; gate: InventoryGate; onRetryInventory(): void; onInstall(): void;
+  /** Back to Integrations (79.6); absent when the app has no integrations step. */
+  onBack?(): void; busy: boolean;
 }) {
   return (
     <section aria-labelledby="mxst-install-permissions">
       <h3 id="mxst-install-permissions" className="mxst-dialog__heading">Allow {plan.name} to…</h3>
+      <p className="mxst-muted">Review before it installs</p>
       {/* R-IN-5: never "no permissions" while the app has some. */}
       {plan.permissions.length === 0 ? <p className="mxst-muted">This app uses only its own tables.</p> : (
         <ul className="mxst-install-list">
@@ -137,6 +144,7 @@ function PermissionsStep({ plan, skipped, gate, onRetryInventory, onInstall, bus
       <InventoryNotice gate={gate} onRetry={onRetryInventory} />
       <p className="mxst-muted">Runs on {plan.computer.name}, in the sandboxed app runtime. Its data lives in your Matrix database.</p>
       <div className="mxst-dialog__actions">
+        {onBack ? <Button variant="ghost" size="sm" disabled={busy} onClick={onBack}>Back</Button> : null}
         <Button variant="primary" size="sm" disabled={busy || gate !== "ready"} onClick={onInstall}>{plan.alreadyInstalled ? "Reinstall" : "Allow and install"}</Button>
       </div>
     </section>
@@ -154,10 +162,23 @@ const FAILURE_DETAIL: Partial<Record<NonNullable<StoreInstallJob["errorCode"]>, 
   conflict: ". Another app on this computer already uses this name, or still has data saved under it.",
 };
 
+/** Figma 79.7/79.8: a short heading, then the computer (and version) on its own line. */
 function ProgressHeading({ plan, job }: { plan: StoreInstallPlan; job: StoreInstallJob }) {
-  if (job.state === "installed") return <h3 id="mxst-install-progress" className="mxst-dialog__heading mxst-settle">{plan.name} is installed · On {plan.computer.name} · version {job.version}</h3>;
+  if (job.state === "installed") {
+    return (
+      <>
+        <h3 id="mxst-install-progress" className="mxst-dialog__heading mxst-settle">{plan.name} is installed</h3>
+        <p className="mxst-muted">On {plan.computer.name} · version {job.version}</p>
+      </>
+    );
+  }
   if (job.state === "failed") return <h3 id="mxst-install-progress" className="mxst-dialog__heading">{plan.name} didn't install · Nothing was changed on {plan.computer.name}{(job.errorCode && FAILURE_DETAIL[job.errorCode]) ?? ""}</h3>;
-  return <h3 id="mxst-install-progress" className="mxst-dialog__heading">Installing {plan.name}…</h3>;
+  return (
+    <>
+      <h3 id="mxst-install-progress" className="mxst-dialog__heading">Installing {plan.name}</h3>
+      <p className="mxst-muted">On {plan.computer.name}</p>
+    </>
+  );
 }
 
 function ProgressStep({ plan, job, stalled, onHide, onRetry, onCheckAgain, onOpen }: {
@@ -181,7 +202,7 @@ function ProgressStep({ plan, job, stalled, onHide, onRetry, onCheckAgain, onOpe
       ) : null}
       {stalled && !done && !failed ? <p className="mxst-banner" role="alert">Can't check on this install right now. It may still be running.</p> : null}
       <div className="mxst-dialog__actions">
-        {done ? <Button variant="primary" size="sm" onClick={onOpen}>Open {plan.name}</Button>
+        {done ? <><Button variant="ghost" size="sm" onClick={onHide}>Done</Button><Button variant="primary" size="sm" onClick={onOpen}>Open {plan.name}</Button></>
           : failed ? <Button variant="primary" size="sm" onClick={onRetry}>Try again</Button>
           : stalled ? <><Button variant="ghost" size="sm" onClick={onHide}>Hide</Button><Button variant="primary" size="sm" onClick={onCheckAgain}>Check again</Button></>
           : <><span className="mxst-muted">You can close this. It keeps installing.</span><Button variant="ghost" size="sm" onClick={onHide}>Hide</Button></>}
@@ -226,7 +247,8 @@ function InstallBody({ client, planError, plan, step, steps, job, stalled, inven
         <IntegrationsStep plan={plan} inventory={inventory} gate={gate} connect={connect} onConnect={onConnect} onRetryInventory={onRetryInventory}
           onSkip={onSkip} onContinue={() => onStep("permissions")} />
       ) : step === "permissions" ? (
-        <PermissionsStep plan={plan} skipped={skipped} gate={gate} onRetryInventory={onRetryInventory} onInstall={onInstall} busy={starting} />
+        <PermissionsStep plan={plan} skipped={skipped} gate={gate} onRetryInventory={onRetryInventory} onInstall={onInstall} busy={starting}
+          onBack={steps.includes("integrations") ? () => onStep("integrations") : undefined} />
       ) : job ? (
         <ProgressStep plan={plan} job={job} stalled={stalled} onHide={onClose} onRetry={onRetryInstall} onCheckAgain={onCheckAgain} onOpen={() => { if (job.launchPath) onOpen(job.launchPath, plan.name); onClose(); }} />
       ) : null}
