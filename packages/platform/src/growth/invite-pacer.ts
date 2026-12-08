@@ -31,8 +31,10 @@ export async function paceInvites(db: PlatformDB, input: { at: Date; maxProvisio
       count = region.invitesPerDay - Number(row.count);
     }
     if (count <= 0) continue;
+    // The allowance is rechecked under the capacity lock per invitation, so overlapping passes stay within it.
+    const pacing = region.inviteMode === 'auto' ? { maxOccupied: Math.floor(region.cap * AUTO_TARGET_FRACTION) } : { perDay: region.invitesPerDay };
     const result = await inviteNext(db, {
-      regionId: region.id, count: Math.min(count, MAX_INVITES_PER_ACTION), at: input.at, invitedBy: 'growth-pacer',
+      regionId: region.id, count: Math.min(count, MAX_INVITES_PER_ACTION), at: input.at, invitedBy: 'growth-pacer', pacing,
       ...(input.maxProvisionAttempts === undefined ? {} : { maxProvisionAttempts: input.maxProvisionAttempts }),
     });
     if (result.kind === 'invited' && result.holds.length > 0) invited[region.id] = result.holds.length;

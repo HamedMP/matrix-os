@@ -188,4 +188,18 @@ describe.skipIf(!freeTierPostgresUrl)('holds against real Postgres', () => {
     expect(total).toBe(99);
     expect((await readRegionOccupancy(a, { regionId: REGION.id, at: now }))?.holds).toBeLessThanOrEqual(100);
   });
+
+  it('keeps two overlapping pacer passes within the daily allowance', async () => {
+    const [a, b] = scoped.pools as [PlatformDB, PlatformDB];
+    for (const table of ['growth_outbox', 'growth_waitlist_holds', 'growth_waitlist_entries', 'free_tier_invites'] as const) {
+      await a.executor.deleteFrom(table).execute();
+    }
+    for (let index = 0; index < 20; index += 1) await join(a, `user_p${index}`);
+    await a.executor.updateTable('growth_free_regions').set({ invite_mode: 'fixed', invites_per_day: 5 }).where('region_id', '=', REGION.id).execute();
+    const { paceInvites } = await import('../../../packages/platform/src/growth/invite-pacer.js');
+    const now = new Date();
+    await Promise.all([paceInvites(a, { at: now }), paceInvites(b, { at: now })]);
+    const holds = await a.executor.selectFrom('growth_waitlist_holds').select('id').where('region_id', '=', REGION.id).execute();
+    expect(holds).toHaveLength(5);
+  });
 });
