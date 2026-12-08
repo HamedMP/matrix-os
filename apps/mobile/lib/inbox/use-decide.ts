@@ -21,6 +21,20 @@ function newClientRequestId(): string {
   });
 }
 
+const MAX_DECIDED = 64;
+
+function without<T>(record: Record<string, T>, key: string): Record<string, T> {
+  const next = { ...record };
+  delete next[key];
+  return next;
+}
+
+/** Insertion order is the decision order: keep the newest `count`. */
+function keepNewest<T>(record: Record<string, T>, count: number): Record<string, T> {
+  const keys = Object.keys(record);
+  return keys.length <= count ? record : Object.fromEntries(keys.slice(keys.length - count).map((key) => [key, record[key] as T]));
+}
+
 /**
  * Approve and deny (MB-I4): the row paints in the same act, a short hitstop
  * plays (skipped under reduced motion), and the decision is sent at once
@@ -31,6 +45,9 @@ export function useDecide(onSettled?: () => void) {
   const client = useMobileClient();
   const reduceMotion = useReduceMotion();
   const [views, setViews] = useState<Record<string, DecisionView>>({});
+  // The item as it was when its decision applied: a refresh may strip its
+  // approval or drop the row, and Undo still needs both (D16).
+  const [decided, setDecided] = useState<Record<string, MergedInboxItem>>({});
   const [requestIds] = useState(() => new Map<string, string>());
 
   const decide = useCallback(async (item: MergedInboxItem, option: ApprovalOption) => {
@@ -51,7 +68,11 @@ export function useDecide(onSettled?: () => void) {
         client.computer(item.computerId).agents.approvals.decide(approvalId, decisionRequest(item, option, requestId, DEVICE_LABEL)),
         settle,
       ]);
-      setViews((current) => ({ ...current, [key]: viewForResult(option, result) }));
+      const view = viewForResult(option, result);
+      setViews((current) => ({ ...current, [key]: view }));
+      if (view.phase === "applied" && view.undo === "available") {
+        setDecided((current) => ({ ...keepNewest(current, MAX_DECIDED - 1), [key]: item }));
+      }
       onSettled?.();
     } catch (error: unknown) {
       console.warn("[inbox] decision failed", error instanceof Error ? error.name : typeof error);
@@ -63,7 +84,7 @@ export function useDecide(onSettled?: () => void) {
   const undo = useCallback(async (item: MergedInboxItem): Promise<"revoked" | "conflict" | "failed"> => {
     const key = `${item.computerId}/${item.id}`;
     const view = views[key];
-    const approvalId = item.approval?.approvalId;
+    const approvalId = decided[key]?.approval?.approvalId ?? item.approval?.approvalId;
     if (!view || view.phase !== "applied" || !view.decisionId || !view.revision || view.undo !== "available" || !approvalId) return "failed";
     const decisionId = view.decisionId;
     const revision = view.revision;
@@ -73,11 +94,8 @@ export function useDecide(onSettled?: () => void) {
       if (result.outcome === "revoked") {
         // The approval is pending again; a new decision gets a new clientRequestId.
         requestIds.delete(key);
-        setViews((current) => {
-          const next = { ...current };
-          delete next[key];
-          return next;
-        });
+        setViews((current) => without(current, key));
+        setDecided((current) => without(current, key));
         onSettled?.();
         return "revoked";
       }
@@ -88,8 +106,10 @@ export function useDecide(onSettled?: () => void) {
       setViews((current) => ({ ...current, [key]: { ...view, undo: "available" } }));
       return "failed";
     }
-  }, [client, onSettled, requestIds, views]);
+  }, [client, decided, onSettled, requestIds, views]);
 
   const viewOf = useCallback((item: MergedInboxItem): DecisionView | undefined => views[`${item.computerId}/${item.id}`], [views]);
-  return { decide, undo, viewOf };
+  /** The item a decision applied to, while it can still be undone (the list may no longer have it). */
+  const decidedItem = useCallback((computerId: string, itemId: string): MergedInboxItem | undefined => decided[`${computerId}/${itemId}`], [decided]);
+  return { decide, undo, viewOf, decidedItem };
 }
