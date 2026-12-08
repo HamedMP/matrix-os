@@ -3,11 +3,11 @@ import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
 import {
   BrainOnboardingAdvanceSchema, BrainOnboardingAnswerSchema, BrainOnboardingCompleteSchema, BrainOnboardingLearnedConfirmSchema, BrainOnboardingNotedUpdateSchema,
-  BrainSuggestionDecisionSchema,
+  BrainSuggestionDecisionSchema, type BrainOnboardingStage,
 } from "@matrix-os/contracts/brain";
 import { BrainError, brainErrorResponse } from "../errors.js";
 import type { BrainFeatureGate } from "../flags.js";
-import type { BrainOnboardingService } from "./session-repository.js";
+import { BrainOnboardingConflict, type BrainOnboardingService } from "./session-repository.js";
 import type { BrainSuggestionService } from "./suggestions.js";
 import type { VaultService } from "../vault-service.js";
 
@@ -24,7 +24,9 @@ export interface BrainOnboardingRuntime {
 const LIMIT = 16 * 1024;
 /** Up to 2,000 reviewed `{id, revision}` entries (about 70 bytes each). */
 const LEARNED_CONFIRM_LIMIT = 256 * 1024;
-const tooLarge = (c: Context) => c.json(brainErrorResponse("too_large").body, 413);
+/** Stages after C5 was confirmed: person notes exist, or are owed, from here on. */
+const BRAIN_ONBOARDING_NOTES_FROM: readonly BrainOnboardingStage[] = ["suggestions", "hatch", "done"];
+const tooLarge =(c: Context) => c.json(brainErrorResponse("too_large").body, 413);
 
 /** Her onboarding (C1–C8), behind `brain_her`. Mounted inside the personal Brain router. */
 export function createBrainOnboardingRoutes(runtime: () => BrainOnboardingRuntime, owner: (c: Context) => string, flags: BrainFeatureGate): Hono {
@@ -72,11 +74,26 @@ export function createBrainOnboardingRoutes(runtime: () => BrainOnboardingRuntim
         return { session: moved, confirmed: await learn.confirmReviewedIn(trx, owner(c), reviewed) };
       })
       : { session: await service().confirmLearned(owner(c), input.sessionId, input.baseRevision), confirmed: null };
-    // After the commit: notes are files (not transactional) and create-only, so a retry never overwrites.
-    const people = await writePersonNotes(runtime().vault, session.noted);
+    // After the commit: notes are files (not transactional) and create-only. A note that could not be
+    // written does not fail the request (the move is already committed and a replay would conflict):
+    // it is reported as pending, and `POST /onboarding/learned/notes` writes what is still missing.
+    const notes = await writePersonNotes(runtime().vault, session.noted);
     if (learn && confirmed) await learn.afterConfirmed(owner(c), confirmed);
     // `unconfirmed`: reviewed entries left as they were (changed since, already decided, or gone).
-    return c.json({ session, people, entities: confirmed?.counts ?? null, unconfirmed: reviewed.length - (confirmed?.confirmed.length ?? 0) });
+    return c.json({
+      session, people: notes.created, notesFailed: notes.failed, notesPending: notes.failed > 0,
+      entities: confirmed?.counts ?? null, unconfirmed: reviewed.length - (confirmed?.confirmed.length ?? 0),
+    });
+  });
+  // Retry for person notes a "Looks right" could not write. Create-only, so it is safe to repeat and
+  // never touches a note that exists; only for a session whose C5 was confirmed (suggestions or later).
+  app.post("/onboarding/learned/notes", bodyLimit({ maxSize: 1024, onError: tooLarge }), async (c) => {
+    await c.req.arrayBuffer();
+    const session = await service().latest(owner(c));
+    if (!session) throw new BrainError("not_found");
+    if (!BRAIN_ONBOARDING_NOTES_FROM.includes(session.stage)) throw new BrainOnboardingConflict(session);
+    const notes = await writePersonNotes(runtime().vault, session.noted);
+    return c.json({ people: notes.created, notesFailed: notes.failed, notesPending: notes.failed > 0 });
   });
   app.post("/onboarding/complete", bodyLimit({ maxSize: 1024, onError: tooLarge }), async (c) => {
     const input = BrainOnboardingCompleteSchema.parse(await c.req.json());
