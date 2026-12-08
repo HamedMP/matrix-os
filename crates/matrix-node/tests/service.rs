@@ -372,6 +372,11 @@ fn a_shell_with_another_state_directory_still_sees_and_stops_the_installed_node(
     let status = other_shell(&["status", "--json"]);
     assert!(stdout(&status).contains("\"running\": true"), "{}", stdout(&status));
     assert!(stdout(&status).contains("\"lastHeartbeatAt\""), "{}", stdout(&status));
+    // Installing again from that shell does not move the node's directory.
+    let again = other_shell(&["install"]);
+    assert!(again.status.success(), "{}", stderr(&again));
+    let status = other_shell(&["status", "--json"]);
+    assert!(stdout(&status).contains("\"lastHeartbeatAt\""), "{}", stdout(&status));
     let stop = other_shell(&["stop"]);
     assert!(stop.status.success(), "{}", stderr(&stop));
     wait_until("the node to stop", || running_pid(home.path()).is_none());
