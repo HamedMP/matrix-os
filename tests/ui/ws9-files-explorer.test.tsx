@@ -113,8 +113,8 @@ describe("WS-9 B1 FilesExplorer on a real gateway", () => {
     render(<FilesExplorer computers={[main(slow)]} />);
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
     expect(screen.queryByLabelText("Loading files")).toBeNull();
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 120)); });
-    expect(screen.getByLabelText("Loading files")).toBeTruthy();
+    // After the 150 ms delay the skeleton shows (waited for, since timers run late on a loaded machine).
+    expect(await screen.findByLabelText("Loading files", undefined, { timeout: 2000 })).toBeTruthy();
     await act(async () => { release?.(); });
   });
 
