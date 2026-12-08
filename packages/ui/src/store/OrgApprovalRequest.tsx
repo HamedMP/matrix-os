@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { storeErrorCopy, type StoreInstallPlan } from "@matrix-os/contracts/store";
 import { StoreRequestError, type StoreClient } from "./store-port.js";
+import { Button } from "../Button.js";
 
 /** 79.25: the member asks the org to approve a broad app instead of waiting with nothing. */
 export function OrgApprovalRequest({ client, plan }: { client: StoreClient; plan: StoreInstallPlan & { org: NonNullable<StoreInstallPlan["org"]> } }) {
@@ -20,7 +21,7 @@ export function OrgApprovalRequest({ client, plan }: { client: StoreClient; plan
         <textarea value={reason} maxLength={280} rows={3} onChange={event => setReason(event.target.value)} />
       </label>
       {state.kind === "error" ? <p className="mxs-inline-error" role="alert">{storeErrorCopy(state.code)}</p> : null}
-      <div className="mxs-dialog__actions"><button type="button" className="mxs-btn mxs-btn--primary" disabled={state.kind === "sending"} onClick={send}>Ask {plan.org.name} to approve {plan.name}</button></div>
+      <div className="mxs-dialog__actions"><Button variant="primary" size="sm" disabled={state.kind === "sending"} onClick={send}>Ask {plan.org.name} to approve {plan.name}</Button></div>
     </section>
   );
 }
