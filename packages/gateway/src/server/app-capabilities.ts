@@ -53,7 +53,7 @@ export function registerAppAiCapabilities(app: Hono, options:
         observe: owner => lifecycle.track(() => authority.observe(owner)),
         resolve: (selection, owner, requestClass) => lifecycle.track(() => authority.resolve(selection, owner, requestClass)),
         revalidate: (binding, signal) => lifecycle.track(() => authority.revalidate(binding, signal)),
-        infer: (binding, body, signal) => lifecycle.track(() => authority.infer(binding, body, signal)),
+        infer: (...args) => lifecycle.track(() => authority.infer(...args)),
       } };
     } : undefined,
   };
