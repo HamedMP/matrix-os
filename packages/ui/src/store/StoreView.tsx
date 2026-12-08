@@ -11,6 +11,7 @@ import { StoreDiscover } from "./StoreDiscover.js";
 import { InstallDialog } from "./InstallDialog.js";
 import { StoreReviews } from "./StoreReviews.js";
 import { MyApps } from "./MyApps.js";
+import { Publishing } from "./Publishing.js";
 import { StoreSearchPageView } from "./StoreSearch.js";
 import { useStoreSearch, type StoreSearchFilters } from "./use-store-search.js";
 import { StoreAppIcon, StoreAppRow, StoreGetButton, StoreIntegrationChip, StoreMeta, StoreCreatorAvatar } from "./StoreParts.js";
@@ -22,6 +23,7 @@ type Route =
   | { kind: "category"; category: StoreCategoryId }
   | { kind: "search"; q: string }
   | { kind: "my-apps" }
+  | { kind: "publishing" }
   | { kind: "listing"; id: string; from: Route };
 
 export interface StoreViewProps {
@@ -158,6 +160,8 @@ function RouteBody({ route, setRoute, client, port, home, retryHome, inventory, 
       return render(home, retryHome, value => (
         <StoreDiscover home={value} onRetry={retryHome} inventory={inventory} iconUrl={iconUrl} onCategory={category => setRoute({ kind: "category", category })} {...actions} />
       ));
+    case "publishing":
+      return <Publishing client={client} />;
     case "my-apps":
       return <MyApps client={client} port={port} inventory={inventory} onBrowse={() => setRoute({ kind: "discover" })} onChanged={retryHome} />;
     case "search":
@@ -215,8 +219,9 @@ export function StoreView({ port }: StoreViewProps) {
       <header className="mxs-header">
         <h1 className="mxs-header__title">Matrix Store</h1>
         <nav className="mxs-tabs" aria-label="Matrix Store">
-          <button type="button" className="mxs-tab" aria-current={route.kind !== "my-apps" && (route.kind !== "listing" || route.from.kind !== "my-apps") ? "page" : undefined} onClick={() => setRoute({ kind: "discover" })}>Discover</button>
+          <button type="button" className="mxs-tab" aria-current={route.kind !== "my-apps" && route.kind !== "publishing" && (route.kind !== "listing" || route.from.kind !== "my-apps") ? "page" : undefined} onClick={() => setRoute({ kind: "discover" })}>Discover</button>
           <button type="button" className="mxs-tab" aria-current={route.kind === "my-apps" ? "page" : undefined} onClick={() => setRoute({ kind: "my-apps" })}>My apps</button>
+          <button type="button" className="mxs-tab" aria-current={route.kind === "publishing" ? "page" : undefined} onClick={() => setRoute({ kind: "publishing" })}>Publishing</button>
         </nav>
       </header>
       <div className="mxs-toolbar">

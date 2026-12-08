@@ -1,4 +1,4 @@
-import type { StoreCatalogQuery, StoreConnectFailure, StoreIcon, StoreInstallStart, StoreRatingSet, StoreSearchQuery } from "@matrix-os/contracts/store";
+import type { StoreCatalogQuery, StoreConnectFailure, StoreDraftPatch, StoreIcon, StoreInstallStart, StoreRatingSet, StoreSearchQuery } from "@matrix-os/contracts/store";
 import { activeConnectionIds, hasNewActiveConnection, startConnectPoll, type ConnectPollConnection } from "@matrix-os/ui";
 import { storeRequestErrorFromBody, StoreRequestError, type StorePort } from "@matrix-os/ui/store";
 import { gatewayAssetUrl, getGatewayUrl } from "@/lib/gateway";
@@ -41,6 +41,13 @@ export function createWebStorePort(openApp: (path: string, name: string) => void
     search: (params: StoreSearchQuery, signal) => getJson(`/api/store/search${query({ ...params, worksWith: params.worksWith?.join(",") })}`, signal),
     buildWithMatrix,
     installed: signal => getJson("/api/store/installed", signal),
+    publishApps: signal => getJson("/api/store/publish/apps", signal),
+    draftCreate: appSlug => getJson("/api/store/drafts", new AbortController().signal, { method: "POST", body: JSON.stringify({ type: "create", appSlug }) }),
+    draftGet: (id, signal) => getJson(`/api/store/drafts/${encodeURIComponent(id)}`, signal),
+    draftPatch: (id, patch: StoreDraftPatch) => getJson(`/api/store/drafts/${encodeURIComponent(id)}`, new AbortController().signal, { method: "PATCH", body: JSON.stringify(patch) }),
+    draftAction: (id, action) => action === "discard"
+      ? getJson(`/api/store/drafts/${encodeURIComponent(id)}`, new AbortController().signal, { method: "DELETE", body: JSON.stringify({ type: "discard" }) })
+      : getJson(`/api/store/drafts/${encodeURIComponent(id)}/${action}`, new AbortController().signal, { method: "POST", body: JSON.stringify({ type: action === "scrub" ? "start" : "refresh" }) }),
     uninstall: slug => getJson(`/api/store/installed/${encodeURIComponent(slug)}`, new AbortController().signal, { method: "DELETE", body: JSON.stringify({ type: "uninstall", data: "keep" }) }),
     restore: (slug, undo) => getJson(`/api/store/installed/${encodeURIComponent(slug)}/restore`, new AbortController().signal, { method: "POST", body: JSON.stringify({ type: "restore", ...undo }) }),
     reviews: (id, cursor, signal) => getJson(`/api/store/listings/${encodeURIComponent(id)}/reviews${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`, signal),
