@@ -39,6 +39,8 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
       latest.current = created;
       setDraft(created);
       setResumed(wasResumed);
+      // A resumed draft opens where it was left.
+      if (wasResumed) setStep(created.step);
       // A template (or a resumed draft) starts with the server's content; local edits made meanwhile win.
       setPayload((current) => ({ ...created.payload, ...current }));
     };
@@ -77,7 +79,8 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
     const reset = (chain.current ?? Promise.resolve()).then(async () => {
       try {
         const target = latest.current;
-        if (target) await client.drafts.discard(target.draftId);
+        // Revision-checked: a draft another window saved since is not deleted (409), the user sees the latest.
+        if (target) await client.drafts.discard(target.draftId, target.revision);
       } catch (failure: unknown) {
         console.warn("[rabbits] draft discard failed", failure instanceof RabbitsClientError ? failure.code : "UnknownError");
         setError("That draft couldn't be cleared. Try again.");
@@ -155,15 +158,15 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
   }, [draft, payloadKey, save]);
 
   const update = useCallback((fields: HatchDraftPayload) => {
-    // Nothing changes while the hatch commit reads the draft.
-    if (hatchingRef.current) return;
+    // Nothing changes while the hatch commit reads the draft, or while an interrupted hatch holds it (claimed).
+    if (hatchingRef.current || latest.current?.hatchRequestId) return;
     dirty.current = { ...dirty.current, ...fields };
     setPayload((current) => ({ ...current, ...fields }));
     setError(null);
   }, []);
 
   const go = useCallback((next: HatchStep) => {
-    if (hatchingRef.current) return;
+    if (hatchingRef.current || latest.current?.hatchRequestId) return;
     setStep(next);
     void save(next);
   }, [save]);
@@ -174,12 +177,14 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
     setHatching(true);
     // The commit joins the save queue, so no save can move the revision under it.
     const commit = (chain.current ?? Promise.resolve()).then(async () => {
+      // An interrupted hatch holds the draft (claimed): finish it as it is, with its stored revision and request.
+      const held = latest.current;
+      if (held?.hatchRequestId) return client.drafts.hatch(held.draftId, { baseRevision: held.revision, clientRequestId: held.hatchRequestId });
       // The preview shows the default look until one is chosen; hatch that same look.
       if (!latest.current?.payload.look && !dirty.current.look) dirty.current = { ...dirty.current, look: DEFAULT_HATCH_LOOK };
       const saved = await saveNow("hatch");
       if (!saved) return null;
-      // An interrupted hatch (e.g. before a reload) keeps its request on the draft: reuse it to finish the same rabbit.
-      return client.drafts.hatch(saved.draftId, { baseRevision: saved.revision, clientRequestId: saved.hatchRequestId ?? hatchRequestId });
+      return client.drafts.hatch(saved.draftId, { baseRevision: saved.revision, clientRequestId: hatchRequestId });
     });
     // Later saves wait for the commit to settle; its failure is reported by the catch below, not by the queue.
     chain.current = commit.then(() => undefined, (failure: unknown) => {
@@ -194,6 +199,16 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
         : code === "capacity" ? "This computer has reached its rabbit limit (retired rabbits count too). Your draft is saved."
         : code === "unavailable" ? "This computer can't hatch rabbits right now (Matrix AI isn't running here). Your draft is saved."
         : "Hatch didn't finish. Try again.");
+      // The server may now hold the draft for this hatch: read it so the flow shows that and offers to finish.
+      const current = latest.current;
+      if (current) {
+        try {
+          const fresh = await client.drafts.get(current.draftId);
+          if (latest.current?.draftId === fresh.draftId) { latest.current = fresh; setDraft(fresh); }
+        } catch (reload: unknown) {
+          console.warn("[rabbits] draft reload failed", reload instanceof RabbitsClientError ? reload.code : "UnknownError");
+        }
+      }
       return null;
     } finally {
       hatchingRef.current = false;
@@ -201,5 +216,7 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
     }
   }, [client, saveNow, hatchRequestId]);
 
-  return { ready: draft !== null, payload, step, error, hatching, resumed, update, go, hatch, startOver, retryStart };
+  // An interrupted hatch holds this draft: fields lock and the only action is to finish (or Start over later).
+  const claimed = Boolean(draft?.hatchRequestId);
+  return { ready: draft !== null, payload, step, error, hatching, resumed, claimed, update, go, hatch, startOver, retryStart };
 }
