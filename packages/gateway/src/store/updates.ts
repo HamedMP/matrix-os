@@ -2,10 +2,10 @@ import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod/v4";
-import { StoreError, type StoreSignedArtifact } from "@matrix-os/contracts/store";
+import { StoreError } from "@matrix-os/contracts/store";
 import { fileDelete, trashRestore } from "../trash.js";
 import { verifySignedArtifact, type StoreKeyring } from "./artifact-verify.js";
-import { installCommunityApp, installRecordPath, type InstallRecord } from "./community-installer.js";
+import { installCommunityApp, installRecordPath, readCapabilityGrant, type CapabilityGrant, type InstallRecord } from "./community-installer.js";
 import { listCommunityInstalls } from "./community-installs.js";
 import type { StorePlatformClient } from "./platform-client.js";
 
@@ -51,9 +51,19 @@ export async function isEdited(homePath: string, slug: string, record: InstallRe
   return false;
 }
 
-function newAccess(previous: InstallRecord["capabilities"], next: StoreSignedArtifact["capabilities"] | { id: string; actions: string[] }[]): string[] {
-  const had = new Set(previous.flatMap(c => c.actions.map(a => `${c.id}.${a}`)));
-  return next.flatMap(c => c.actions.map(a => `${c.id}.${a}`)).filter(x => !had.has(x));
+/** The `service.action` pairs of the app's live grant; an app with no entry has none. */
+function liveAccess(grant: CapabilityGrant | null): Set<string> {
+  return new Set(Object.entries(grant?.services ?? {}).flatMap(([service, actions]) => actions.map(action => `${service}.${action}`)));
+}
+
+/**
+ * The access a version declares that the app does not have now. It is measured against the live
+ * grant (system/app-capabilities.json), never against what an earlier install was given, so access
+ * the owner revoked since then counts as new and is asked for again.
+ */
+function newAccess(live: CapabilityGrant | null, next: readonly { id: string; actions: readonly string[] }[]): string[] {
+  const has = liveAccess(live);
+  return next.flatMap(c => c.actions.map(a => `${c.id}.${a}`)).filter(x => !has.has(x));
 }
 
 /** Updates (R-MY-1, R-MY-5): compares each Store-installed community app with its live version. */
@@ -72,26 +82,37 @@ export function createStoreUpdates(options: { homePath: string; platform: StoreP
         updates.push({
           slug: app.slug, name: app.name, fromVersion: record.version, toVersion: listing.version,
           edited: await isEdited(options.homePath, app.slug, record),
-          newAccess: newAccess(record.capabilities, listing.worksWith.map(w => ({ id: w.id, actions: w.actions }))),
+          // Exactly what approving this update would add to the app's live grant.
+          newAccess: newAccess(await readCapabilityGrant(options.homePath, app.slug), listing.worksWith),
         });
       }
       return updates;
     },
-    /** Installs the live version. Permission growth needs `allowNewAccess`; an edited app is refused. */
-    async update(slug: string, allowNewAccess: boolean, expectedVersion?: string): Promise<{ version: string }> {
+    /**
+     * Installs the live version; an edited app is refused. The new grant is the live grant narrowed
+     * to what the new version declares, plus the added access the owner approved. Added access
+     * needs `allowNewAccess` and `approvedAccess` naming every added action (the `newAccess` the
+     * owner was shown), so an update never restores access the owner revoked without asking.
+     */
+    async update(slug: string, allowNewAccess: boolean, expectedVersion?: string, approvedAccess: readonly string[] = []): Promise<{ version: string }> {
       if (!options.platform?.artifact) throw new StoreError("unavailable");
       const record = await readRecord(options.homePath, slug);
       if (!record) throw new StoreError("not_found");
       if (await isEdited(options.homePath, slug, record)) throw new StoreError("conflict");
       const signed = await options.platform.artifact(record.listingId);
       if (signed.versionId === record.versionId) return { version: record.version };
-      const added = newAccess(record.capabilities, signed.capabilities);
       // A release other than the one the owner reviewed asks again (the page refreshes what it shows).
       if (expectedVersion && signed.version !== expectedVersion) throw new StoreError("approval_required");
-      if (added.length > 0 && !allowNewAccess) throw new StoreError("approval_required");
       const { files, manifest } = verifySignedArtifact(signed, await options.keyring());
+      const approved = new Set(allowNewAccess ? approvedAccess : []);
       await installCommunityApp({
         homePath: options.homePath, signed: { ...signed, slug }, files, manifest, skipped: [], jobId: `update-${slug}-${Date.now()}`,
+        // Decided under the owner-file lock, against the grant as it is now, before anything moves.
+        decideGrant: live => {
+          const has = liveAccess(live);
+          if (newAccess(live, signed.capabilities).some(access => !approved.has(access))) throw new StoreError("approval_required");
+          return signed.capabilities.map(c => ({ ...c, actions: c.actions.filter(a => has.has(`${c.id}.${a}`) || approved.has(`${c.id}.${a}`)) }));
+        },
         replaceExisting: async () => {
           // Re-checked under the write lock: an edit saved while the download ran is never replaced.
           if (await isEdited(options.homePath, slug, record)) throw new StoreError("conflict");

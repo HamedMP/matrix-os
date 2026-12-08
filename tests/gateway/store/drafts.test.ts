@@ -338,6 +338,59 @@ describe.skipIf(process.platform !== "linux")("gateway store publish drafts and 
     expect(created.listing.integrations.map(i => i.service)).toEqual(["gmail"]);
   });
 
+  /** A sqlite-shaped binary: a NUL in the header, personal rows after it. */
+  const SQLITE = Buffer.concat([Buffer.from("SQLite format 3\0"), Buffer.from("maya@acme.studio, +46 70 123 4567")]);
+  async function reviewedExceptBinary(app: Hono) {
+    const created = StorePublishDraftSchema.parse(await (await send(app, "POST", "/api/store/drafts", { type: "create", appSlug: "garden" })).json());
+    await send(app, "POST", `/api/store/drafts/${created.id}/scrub`, { type: "start" });
+    let draft = await waitScrub(app, created.id);
+    const patch = async (body: Record<string, unknown>) => {
+      const res = await send(app, "PATCH", `/api/store/drafts/${draft.id}`, { baseRevision: draft.revision, ...body });
+      if (res.ok) draft = StorePublishDraftSchema.parse(await res.json());
+      return res.status;
+    };
+    for (const f of draft.findings.filter(x => x.state === "unseen" && x.ruleId !== "binary.unchecked")) await patch({ type: "decide", findingId: f.id, decision: "removed" });
+    await patch({ type: "leave_out", file: "dist/assets/index.js" });
+    for (const group of new Set(draft.findings.map(f => f.kind))) await patch({ type: "seen", group });
+    return { patch, current: () => draft };
+  }
+  const sentFiles = () => (JSON.parse(Buffer.from(submitted[0]!.body.artifact.base64, "base64").toString("utf8")) as { files: { path: string; base64: string }[] }).files;
+
+  it("a binary file never passes the privacy check silently: the owner keeps it knowingly, and Remove is refused (Codex P0)", async () => {
+    submitted.length = 0;
+    await writeFile(join(appDir("garden"), "data.sqlite"), SQLITE);
+    const app = build("all", true);
+    const { patch, current } = await reviewedExceptBinary(app);
+    const binary = current().findings.find(f => f.file === "data.sqlite");
+    expect(binary).toMatchObject({
+      kind: "private_file", ruleId: "binary.unchecked", confidence: "medium", state: "unseen",
+      why: "Not checked: binary file. Keep it only if it holds nothing personal, or leave it out.",
+    });
+    expect(current().scrub.rows.private_file).toMatchObject({ status: "done" });
+    // Everything else is decided and seen, and the binary still holds the submit back.
+    expect(current().canSubmit).toEqual({ ok: false, reason: "unresolved" });
+    expect((await send(app, "POST", `/api/store/drafts/${current().id}/submit`, { type: "submit" })).status).toBe(409);
+    // Remove cannot rewrite binary bytes, so it is not a way to resolve the finding.
+    expect(await patch({ type: "decide", findingId: binary!.id, decision: "removed" })).toBe(409);
+    expect(current().findings.find(f => f.id === binary!.id)?.state).toBe("unseen");
+    expect(await patch({ type: "decide", findingId: binary!.id, decision: "kept" })).toBe(200);
+    expect(current().canSubmit).toEqual({ ok: true, reason: "ok" });
+    expect((await send(app, "POST", `/api/store/drafts/${current().id}/submit`, { type: "submit" })).status).toBe(200);
+    expect(Buffer.from(sentFiles().find(f => f.path === "data.sqlite")!.base64, "base64")).toEqual(SQLITE);
+  });
+
+  it("leaving a binary file out resolves it, and its bytes are not uploaded (Codex P0)", async () => {
+    submitted.length = 0;
+    await writeFile(join(appDir("garden"), "data.sqlite"), SQLITE);
+    const app = build("all", true);
+    const { patch, current } = await reviewedExceptBinary(app);
+    expect(current().canSubmit.ok).toBe(false);
+    expect(await patch({ type: "leave_out", file: "data.sqlite" })).toBe(200);
+    expect(current().canSubmit).toEqual({ ok: true, reason: "ok" });
+    expect((await send(app, "POST", `/api/store/drafts/${current().id}/submit`, { type: "submit" })).status).toBe(200);
+    expect(sentFiles().map(f => f.path)).not.toContain("data.sqlite");
+  });
+
   it("leftover temporary files and a half-swapped clean copy are cleaned up on load (Greptile #4174)", async () => {
     const created = StorePublishDraftSchema.parse(await (await send(build(), "POST", "/api/store/drafts", { type: "create", appSlug: "garden" })).json());
     const dir = join(homePath, "data/store-staging/drafts", created.id);

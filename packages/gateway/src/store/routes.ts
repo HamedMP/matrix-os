@@ -247,20 +247,27 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
 
   const updates = createStoreUpdates({ homePath: options.homePath, platform, keyring });
   // `version` is the release the owner saw: a newer one (maybe with more access) asks again.
-  const UpdateSchema = z.strictObject({ type: z.literal("update"), allowNewAccess: z.boolean(), version: z.string().regex(/^\d{1,4}\.\d{1,4}\.\d{1,4}$/).optional() });
+  // `newAccess` is the added access the owner saw (`service.action`, as GET /api/store/updates lists
+  // it): only those actions are approved, so access that became new since then asks again.
+  const UpdateSchema = z.strictObject({
+    type: z.literal("update"), allowNewAccess: z.boolean(), version: z.string().regex(/^\d{1,4}\.\d{1,4}\.\d{1,4}$/).optional(),
+    newAccess: z.array(z.string().regex(/^[a-z0-9_-]{1,64}\.[a-z0-9_-]{1,64}$/)).max(128).optional(),
+  });
+  // Up to 128 approved actions do not fit the 4 KB default.
+  const updateBody = bodyLimit({ maxSize: 32 * 1024, onError: c => c.json({ error: "too_large" }, 413) });
 
   app.get("/api/store/updates", async c => {
     try { return c.json({ items: await updates.list() }); }
     catch (error) { return mapStoreError(c, error); }
   });
 
-  app.post("/api/store/installed/:slug/update", smallBody, async c => {
+  app.post("/api/store/installed/:slug/update", updateBody, async c => {
     try {
       requireInstallSwitch();
       const slug = StoreSlugSchema.safeParse(c.req.param("slug"));
       const body = UpdateSchema.safeParse(await readBody(c));
       if (!slug.success || !body.success) throw new StoreError("invalid_request");
-      return c.json(await updates.update(slug.data, body.data.allowNewAccess, body.data.version));
+      return c.json(await updates.update(slug.data, body.data.allowNewAccess, body.data.version, body.data.newAccess));
     } catch (error) { return mapStoreError(c, error); }
   });
 

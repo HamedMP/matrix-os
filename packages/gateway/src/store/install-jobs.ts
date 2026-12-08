@@ -36,7 +36,7 @@ export interface CommunityInstallDeps {
   keyring(): Promise<StoreKeyring>;
 }
 
-/** `homePath` is where first-party grants are written when the owner skipped a service. */
+/** `homePath` is where first-party grants are written; without it a first-party install fails. */
 export function createStoreInstallJobs(options: { gallery: AppGalleryService; homePath?: string; community?: CommunityInstallDeps; now?: () => number; onChange?: (job: StoreInstallJob) => void; onInstalled?: (job: StoreInstallJob) => void }) {
   const now = options.now ?? Date.now;
   const jobs = new Map<string, StoreInstallJob>();
@@ -71,27 +71,29 @@ export function createStoreInstallJobs(options: { gallery: AppGalleryService; ho
     let job = jobs.get(id)!;
     job = transition(id, job.revision, { state: "staging", stepsDone: 1 });
     const slug = stored.listing.slug;
-    // A skipped service must stay off: without a grant, a first-party app may use every connected
-    // service. The grant is written before the app exists, so no moment (and no failure) leaves the
-    // app visible with access the owner skipped; a failed install puts the previous entry back.
-    // With nothing skipped the gallery's first-party default stays as it is today.
+    // R-IN-7: every Store install writes the exact grant its dialog listed: the declared services
+    // and actions minus what the owner skipped, and an explicit empty grant when it declares none.
+    // Without an entry, a first-party app may use every connected service. The grant is written
+    // before the app exists, so no moment (and no failure) leaves the app visible with more access
+    // than the owner approved; a failed install puts the previous entry back.
     let restoreGrant: (() => Promise<void>) | null = null;
     try {
-      if (skipped.length > 0) {
-        if (!options.homePath) throw new StoreError("unavailable");
-        const homePath = options.homePath;
-        // The same owner-file lock as community installs and the File API: no lost policy writes.
-        const previous = await withOwnerFileMutation(homePath, async () => {
-          const before = await readCapabilityGrant(homePath, slug);
-          await writeCapabilityGrants(homePath, slug, stored.listing.worksWith, skipped);
-          return before;
-        });
-        restoreGrant = () => withOwnerFileMutation(homePath, () => restoreCapabilityGrant(homePath, slug, previous));
-      }
+      if (!options.homePath) throw new StoreError("unavailable");
+      const homePath = options.homePath;
+      // The same owner-file lock as community installs and the File API: no lost policy writes.
+      const previous = await withOwnerFileMutation(homePath, async () => {
+        const before = await readCapabilityGrant(homePath, slug);
+        await writeCapabilityGrants(homePath, slug, stored.listing.worksWith, skipped);
+        return before;
+      });
+      restoreGrant = () => withOwnerFileMutation(homePath, () => restoreCapabilityGrant(homePath, slug, previous));
       job = transition(id, jobs.get(id)!.revision, { state: "grants", stepsDone: 1 });
       // R-IN-9a: bundled listings keep the existing gallery installer (atomic: staged privately, published last).
       job = transition(id, job.revision, { state: "tables", stepsDone: 3 });
       const result = await options.gallery.install(slug);
+      // The app was already there, so nothing was installed: what the owner set for it (a
+      // revocation included) stays exactly as it was.
+      if (result.status === "already_installed") await restoreGrant();
       restoreGrant = null;
       if (closed) return;
       job = transition(id, jobs.get(id)!.revision, { state: "installed", stepsDone: 4, launchPath: result.path });

@@ -9,6 +9,8 @@ import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../pac
 import { createStorePlatformClient } from "../../../packages/gateway/src/store/platform-client.js";
 import { AppManifestSchema } from "../../../packages/gateway/src/app-runtime/manifest-schema.js";
 import { registerStoreRoutes } from "../../../packages/gateway/src/store/routes.js";
+import { registerAppRuntimeRoutes } from "../../../packages/gateway/src/server/app-runtime-routes.js";
+import { isTrustedFirstPartyApp, readAppCapabilityAccess } from "../../../packages/gateway/src/app-capabilities/policy.js";
 
 const { privateKey, publicKey } = generateKeyPairSync("ed25519");
 const PEM = publicKey.export({ type: "spki", format: "pem" }).toString();
@@ -85,13 +87,48 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     expect(job).toMatchObject({ state: "installed", stepsDone: 5, launchPath: "apps/garden", firstParty: false });
     const manifest = JSON.parse(await readFile(join(homePath, "apps/garden/matrix.json"), "utf8"));
     expect(manifest.installed_from).toEqual({ store: { listingId: LISTING_ID, versionId: "11111111-2222-4333-8444-555555555555", version: "1.0.0" } });
-    expect(manifest.listingTrust).toBeUndefined();
+    // The artifact's own first_party claim is replaced by the tier the Store vouches for.
+    expect(manifest.listingTrust).toBe("community");
     const policy = JSON.parse(await readFile(join(homePath, "system/app-capabilities.json"), "utf8"));
     expect(policy.apps).toEqual({ "my-crm": { services: { hubspot: ["list_contacts"] } }, garden: { services: { google_calendar: ["list_events"] } } });
     const listed = StoreInstalledPageSchema.parse(await (await app.request("/api/store/installed")).json());
     expect(listed.items.map(i => i.slug)).toEqual(["garden"]);
     expect(await (await app.request(`/api/store/listings/${LISTING_ID}`)).json()).toMatchObject({ installed: true, launchPath: "apps/garden" });
     expect(await readdir(join(homePath, "data/store-staging/installs"))).toEqual([]);
+  });
+
+  it("a Store-installed community app opens under the community policy, never with first-party trust (Codex P0)", async () => {
+    const app = build(signed(GOOD));
+    expect((await install(app)).state).toBe("installed");
+    const runtime = new Hono();
+    const processes = registerAppRuntimeRoutes(runtime, { homePath, appSessionMasterSecret: "test-secret-with-enough-entropy", devAppAuthBypass: false, publicHost: "localhost", onAppError: () => {} });
+    try {
+      const session = await runtime.request("/api/apps/garden/session", { method: "POST" });
+      expect(session.status).toBe(200);
+      expect(session.headers.get("set-cookie")).toContain("garden");
+      expect(await (await runtime.request("/api/apps/garden/manifest")).json()).toMatchObject({ distributionStatus: "installable", manifest: { listingTrust: "community" } });
+      expect((await runtime.request("/api/apps/garden/session-token", { method: "POST" })).status).toBe(200);
+      // Community trust only: no inherited access, just the grant the owner approved at install.
+      expect(await isTrustedFirstPartyApp(homePath, "garden")).toBe(false);
+      expect(await readAppCapabilityAccess(homePath, "garden")).toEqual({ kind: "policy", grant: { services: { google_calendar: ["list_events"], gmail: ["send_email"] } } });
+    } finally { await processes.shutdownAll(); }
+  });
+
+  it("a manifest that only claims Store provenance, with no matching install record, stays blocked (Codex P0)", async () => {
+    const claim = { name: "Fake", slug: "fake", version: "1.0.0", runtime: "static", runtimeVersion: "^1.0.0", listingTrust: "community", installed_from: { store: { listingId: "abc123:fake", versionId: "11111111-2222-4333-8444-555555555555", version: "1.0.0" } } };
+    await mkdir(join(homePath, "apps/fake"), { recursive: true });
+    await writeFile(join(homePath, "apps/fake/matrix.json"), JSON.stringify(claim));
+    const runtime = new Hono();
+    const processes = registerAppRuntimeRoutes(runtime, { homePath, appSessionMasterSecret: "test-secret-with-enough-entropy", devAppAuthBypass: false, publicHost: "localhost", onAppError: () => {} });
+    try {
+      const refused = await runtime.request("/api/apps/fake/session", { method: "POST" });
+      expect(refused.status).toBe(403);
+      expect(await refused.json()).toEqual({ error: "install_blocked_by_policy" });
+      // A record for another listing is not this app's proof either.
+      await mkdir(join(homePath, "data/store-installs"), { recursive: true });
+      await writeFile(join(homePath, "data/store-installs/fake.json"), JSON.stringify({ listingId: "abc123:other", versionId: claim.installed_from.store.versionId, version: "1.0.0", capabilities: [], files: {} }));
+      expect((await runtime.request("/api/apps/fake/session", { method: "POST" })).status).toBe(403);
+    } finally { await processes.shutdownAll(); }
   });
 
   const failures: [string, StoreSignedArtifact][] = [
@@ -131,7 +168,8 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     currentListing = { ...listing, version: "1.1.0", worksWith: live.capabilities };
     const updates = (await (await app.request("/api/store/updates")).json()).items;
     expect(updates).toEqual([{ slug: "garden", name: "Garden Planner", fromVersion: "1.0.0", toVersion: "1.1.0", edited: false, newAccess: ["gmail.list_messages"] }]);
-    const update = (allowNewAccess: boolean) => post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess });
+    // Allowing names the access the owner was shown.
+    const update = (allowNewAccess: boolean) => post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess, ...(allowNewAccess ? { newAccess: ["gmail.list_messages"] } : {}) });
     expect((await update(false)).status).toBe(423);
     expect(await (await update(true)).json()).toEqual({ version: "1.1.0" });
     expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>Garden v2</html>");
@@ -188,6 +226,54 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     await writeFile(join(homePath, "apps/garden/notes.txt"), "mine");
     expect((await (await app.request("/api/store/updates")).json()).items[0].edited).toBe(true);
     expect((await post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: true })).status).toBe(409);
+  });
+
+  const gardenGrant = async () => (JSON.parse(await readFile(join(homePath, "system/app-capabilities.json"), "utf8")) as { apps: Record<string, unknown> }).apps.garden;
+  const setGardenGrant = (services: Record<string, string[]>) => writeFile(join(homePath, "system/app-capabilities.json"), JSON.stringify({ apps: { garden: { services } } }));
+
+  it("an update never restores access the owner revoked: it asks, and grants only the access the owner was shown (Codex P0)", async () => {
+    let live = signed(GOOD);
+    const app = build(() => live);
+    expect((await install(app)).state).toBe("installed");
+    expect(await gardenGrant()).toEqual({ services: { google_calendar: ["list_events"], gmail: ["send_email"] } });
+    // The owner revokes Gmail. The next version declares the same access as the first.
+    await setGardenGrant({ google_calendar: ["list_events"] });
+    live = { ...signed({ ...GOOD, "index.html": "<html>v2</html>" }, {}, privateKey, "77777777-2222-4333-8444-555555555555"), version: "1.1.0" };
+    currentListing = { ...listing, version: "1.1.0" };
+    const [offer] = (await (await app.request("/api/store/updates")).json()).items;
+    expect(offer).toMatchObject({ toVersion: "1.1.0", newAccess: ["gmail.send_email"] });
+    const update = (body: Record<string, unknown>) => post(app, "/api/store/installed/garden/update", { type: "update", ...body });
+    const refused = await update({ allowNewAccess: false });
+    expect(refused.status).toBe(423);
+    expect(await refused.json()).toEqual({ error: "approval_required" });
+    // Allowing without naming the access shown, or naming other access, approves nothing.
+    expect((await update({ allowNewAccess: true })).status).toBe(423);
+    expect((await update({ allowNewAccess: true, newAccess: ["gmail.list_messages"] })).status).toBe(423);
+    expect(await gardenGrant()).toEqual({ services: { google_calendar: ["list_events"] } });
+    expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>Garden</html>");
+    expect((await update({ allowNewAccess: true, newAccess: offer.newAccess })).status).toBe(200);
+    expect(await gardenGrant()).toEqual({ services: { google_calendar: ["list_events"], gmail: ["send_email"] } });
+    expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>v2</html>");
+  });
+
+  it("an update that adds nothing keeps the live grant, narrowed to what the new version still declares (Codex P0)", async () => {
+    let live = signed(GOOD);
+    const app = build(() => live);
+    expect((await install(app)).state).toBe("installed");
+    // The owner revokes one Gmail action by hand and keeps an extra hand-written one.
+    await setGardenGrant({ google_calendar: ["list_events"], gmail: ["read_labels"] });
+    // v1.1.0 no longer uses the calendar and still declares gmail.send_email (revoked).
+    live = { ...signed({ ...GOOD, "index.html": "<html>v2</html>" }, { capabilities: [{ id: "gmail", name: "Gmail", optional: true, actions: ["send_email"] }] }, privateKey, "88888888-2222-4333-8444-555555555555"), version: "1.1.0" };
+    currentListing = { ...listing, version: "1.1.0", worksWith: live.capabilities };
+    expect((await (await app.request("/api/store/updates")).json()).items[0].newAccess).toEqual(["gmail.send_email"]);
+    expect((await post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: false })).status).toBe(423);
+    // v1.2.0 drops Gmail too: nothing is added, so it installs without asking and grants nothing.
+    live = { ...signed({ ...GOOD, "index.html": "<html>v3</html>" }, { capabilities: [] }, privateKey, "99999999-2222-4333-8444-555555555555"), version: "1.2.0" };
+    currentListing = { ...listing, version: "1.2.0", worksWith: [] };
+    expect((await (await app.request("/api/store/updates")).json()).items[0].newAccess).toEqual([]);
+    expect((await post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: false })).status).toBe(200);
+    expect(await gardenGrant()).toEqual({ services: {} });
+    expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>v3</html>");
   });
 
   it("an update names the version the owner reviewed; a different live release asks again (Greptile #4111)", async () => {

@@ -3,6 +3,7 @@ import { sql } from 'kysely';
 import { StoreArtifactSchema, StoreError, type StoreArtifact, type StoreCheckId, type StorePublisherListing, type StoreSubmission } from '@matrix-os/contracts/store';
 import type { PlatformDB } from '../db.js';
 import type { StoreArtifactStore } from './artifact-store.js';
+import { resolveOrgRole } from './org-store.js';
 
 export function decodeArtifact(bytes: Uint8Array): StoreArtifact {
   let parsed: unknown;
@@ -163,15 +164,33 @@ export async function goLive(trx: PlatformDB, listingId: string, versionId: stri
 }
 
 /**
+ * Who may download a listing's artifact, read from the listing's visibility now (a listing that
+ * was public and is no longer is not served on the strength of its past):
+ * - public: anyone.
+ * - link: the publisher only. `store_listings.link_token_hash` is never set and no route accepts a
+ *   share token yet, so knowing a listing id is not a share link; when that flow lands, a valid
+ *   token is the second way in.
+ * - org: the publisher, and current members of the listing's org. An org listing with no org on
+ *   record has no members to serve.
+ */
+async function mayDownloadArtifact(db: PlatformDB, listing: { visibility: 'public' | 'org' | 'link'; org_id: string | null; owner_clerk_id: string | null }, userId: string): Promise<boolean> {
+  if (listing.visibility === 'public') return true;
+  if (listing.owner_clerk_id !== null && listing.owner_clerk_id === userId) return true;
+  if (listing.visibility === 'org' && listing.org_id) return (await resolveOrgRole(db, userId, listing.org_id)) !== null;
+  return false;
+}
+
+/**
  * A live version's artifact for a computer to install (R-IN-9b), signed over its live review state.
- * Only `live` public, link or the owner's own listings are served; anything else is not_found.
+ * Only a `live` listing the caller is entitled to is served; anything else is not_found, so a
+ * listing id alone never proves a private listing exists. `ownerId` is the machine's owner.
  */
 export async function signedArtifactFor(db: PlatformDB, artifacts: StoreArtifactStore, signer: { keyId: string; sign(input: { listingId: string; versionId: string; artifactSha256: string; reviewState: string }): string }, listingId: string, ownerId: string) {
   const row = await db.executor.selectFrom('store_listings as l').innerJoin('store_listing_versions as v', 'v.id', 'l.live_version_id').innerJoin('store_publishers as p', 'p.id', 'l.publisher_id')
-    .select(['l.id', 'l.slug', 'l.name', 'l.visibility', 'p.owner_clerk_id', 'v.id as versionId', 'v.version', 'v.state', 'v.artifact_sha256', 'v.capabilities', 'l.first_party'])
+    .select(['l.id', 'l.slug', 'l.name', 'l.visibility', 'l.org_id', 'p.owner_clerk_id', 'v.id as versionId', 'v.version', 'v.state', 'v.artifact_sha256', 'v.capabilities', 'l.first_party'])
     .where('l.id', '=', listingId).where('l.status', '=', 'live').executeTakeFirst();
   if (!row || row.state !== 'live' || !row.artifact_sha256 || row.first_party) throw new StoreError('not_found');
-  if (row.visibility === 'org' && row.owner_clerk_id !== ownerId) throw new StoreError('not_found');
+  if (!await mayDownloadArtifact(db, row, ownerId)) throw new StoreError('not_found');
   const bytes = await artifacts.get(row.artifact_sha256);
   if (!bytes) throw new StoreError('unavailable');
   return {

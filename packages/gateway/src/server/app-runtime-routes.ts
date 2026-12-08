@@ -9,8 +9,6 @@ import {
   appSessionMiddleware,
   resolveAppBySlug,
   loadManifest,
-  computeDistributionStatus,
-  sandboxCapabilities,
   computeRuntimeState,
   deriveAppSessionKey,
   signAppSession,
@@ -23,6 +21,7 @@ import {
   APP_PORT_RANGE,
 } from "../app-runtime/index.js";
 import { storeQuarantineGuard } from "../store/kill-list.js";
+import { appDistributionStatus } from "../store/runtime-trust.js";
 
 const APP_SESSION_BODY_LIMIT_BYTES = 4096;
 const HANDLE_PATTERN = /^[a-z][a-z0-9-]{2,30}$/;
@@ -84,10 +83,7 @@ export function registerAppRuntimeRoutes(app: Hono, deps: AppRuntimeRouteDeps): 
     if (!resolved.ok) return c.json({ error: "internal" }, 500);
     const appDir = resolved.entry.appDir;
     const runtimeState = await computeRuntimeState(result.manifest, appDir);
-    const distributionStatus = computeDistributionStatus(
-      result.manifest.listingTrust,
-      sandboxCapabilities(),
-    );
+    const distributionStatus = await appDistributionStatus(homePath, slug, result.manifest.listingTrust);
     return c.json({ manifest: result.manifest, runtimeState, distributionStatus });
   });
 
@@ -106,10 +102,7 @@ export function registerAppRuntimeRoutes(app: Hono, deps: AppRuntimeRouteDeps): 
     if (manifest.scope !== "personal") {
       return c.json({ error: "scope_mismatch" }, 409);
     }
-    const distributionStatus = computeDistributionStatus(
-      manifest.listingTrust,
-      sandboxCapabilities(),
-    );
+    const distributionStatus = await appDistributionStatus(homePath, slug, manifest.listingTrust);
     if (distributionStatus === "blocked") {
       return c.json({ error: "install_blocked_by_policy" }, 403);
     }
@@ -139,10 +132,8 @@ export function registerAppRuntimeRoutes(app: Hono, deps: AppRuntimeRouteDeps): 
       if (manifest.scope !== "personal") {
         return c.json({ error: "scope_mismatch" }, 409);
       }
-      const distributionStatus = computeDistributionStatus(
-        manifest.listingTrust,
-        sandboxCapabilities(),
-      );
+      // A verified Store install opens under the community tier (see appDistributionStatus).
+      const distributionStatus = await appDistributionStatus(homePath, slug, manifest.listingTrust);
       if (distributionStatus === "blocked") {
         return c.json({ error: "install_blocked_by_policy" }, 403);
       }
@@ -200,10 +191,8 @@ export function registerAppRuntimeRoutes(app: Hono, deps: AppRuntimeRouteDeps): 
       if (manifest.scope !== "personal") {
         return c.json({ error: "scope_mismatch" }, 409);
       }
-      const distributionStatus = computeDistributionStatus(
-        manifest.listingTrust,
-        sandboxCapabilities(),
-      );
+      // A verified Store install opens under the community tier (see appDistributionStatus).
+      const distributionStatus = await appDistributionStatus(homePath, slug, manifest.listingTrust);
       if (distributionStatus === "blocked") {
         return c.json({ error: "install_blocked_by_policy" }, 403);
       }

@@ -8,6 +8,7 @@ import { mkdir as mkdirP } from "node:fs/promises";
 import { createAppGalleryService, type AppGalleryService } from "../../../packages/gateway/src/app-gallery/service.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
 import { registerStoreRoutes } from "../../../packages/gateway/src/store/routes.js";
+import { appCapabilityActionAllowed, appCapabilityIntegrationsAvailable, appCapabilityServiceAllowed, readAppCapabilityAccess } from "../../../packages/gateway/src/app-capabilities/policy.js";
 
 const placeholder = "__MATRIX_APP_DEFINITION__";
 const folio = { id: "folio", name: "Folio", collection: "personal", category: "Finance", description: "A ledger", tagline: "Your spending", icon: "wallet", accent: "forest", view: "finance", entity: "Expense", fields: [{ key: "amount", label: "Amount", kind: "money" }], services: [{ id: "gmail", name: "Gmail", actions: ["list_messages"] }], importGoal: "Extract receipts", highlights: ["Currency totals"] };
@@ -204,6 +205,59 @@ describe.skipIf(process.platform !== "linux")("gateway store install (first-part
     expect(job.state).toBe("failed");
     expect(grantDuringInstall).toEqual({ services: {} });
     expect(JSON.parse(await readFile(join(homePath, "system/app-capabilities.json"), "utf8"))).toEqual(JSON.parse(before));
+    expect(await readdir(homePath)).not.toContain("apps");
+  });
+
+  async function installStarter(app: Hono, id: string): Promise<StoreInstallJob> {
+    const plan = StoreInstallPlanSchema.parse(await (await post(app, "/api/store/installs/plan", { listingId: `matrix:${id}` })).json());
+    return waitForTerminal(app, StoreInstallJobSchema.parse(await (await post(app, "/api/store/installs", { type: "start", planId: plan.planId, planRevision: 1, skipped: [] })).json()).id);
+  }
+
+  it("with nothing skipped, a Made by Matrix app gets exactly the access its install dialog listed, never every connected service (Codex P0)", async () => {
+    const app = build();
+    expect((await installStarter(app, "folio")).state).toBe("installed");
+    const policy = JSON.parse(await readFile(join(homePath, "system/app-capabilities.json"), "utf8")) as { apps: Record<string, unknown> };
+    expect(policy.apps.folio).toEqual({ services: { gmail: ["list_messages"] } });
+    const access = await readAppCapabilityAccess(homePath, "folio");
+    expect(access).toEqual({ kind: "policy", grant: { services: { gmail: ["list_messages"] } } });
+    expect(appCapabilityActionAllowed(access, "gmail", "list_messages")).toBe(true);
+    // Not in the dialog: another Gmail action, and a service the owner happens to have connected.
+    expect(appCapabilityActionAllowed(access, "gmail", "send_email")).toBe(false);
+    expect(appCapabilityServiceAllowed(access, "slack")).toBe(false);
+  });
+
+  it("a Made by Matrix app that declares no services gets an explicit empty grant (Codex P0)", async () => {
+    const app = build();
+    expect((await installStarter(app, "notes")).state).toBe("installed");
+    const policy = JSON.parse(await readFile(join(homePath, "system/app-capabilities.json"), "utf8")) as { apps: Record<string, unknown> };
+    expect(policy.apps.notes).toEqual({ services: {} });
+    const access = await readAppCapabilityAccess(homePath, "notes");
+    expect(access).toEqual({ kind: "policy", grant: { services: {} } });
+    expect(appCapabilityIntegrationsAvailable(access)).toBe(false);
+  });
+
+  it("installing an app that is already there changes no grant: a revocation stays revoked (Codex P0)", async () => {
+    const app = build();
+    expect((await installStarter(app, "folio")).state).toBe("installed");
+    const revoked = { apps: { folio: { services: {} } } };
+    await writeFile(join(homePath, "system/app-capabilities.json"), JSON.stringify(revoked));
+    expect(await installStarter(app, "folio")).toMatchObject({ state: "installed", launchPath: "apps/folio" });
+    expect(JSON.parse(await readFile(join(homePath, "system/app-capabilities.json"), "utf8"))).toEqual(revoked);
+  });
+
+  it("the grant is in place before the app is published, and a failed install puts the policy back (Codex P0)", async () => {
+    await mkdirP(join(homePath, "system"), { recursive: true });
+    const before = { apps: { other: { services: { slack: ["post_message"] } }, folio: { services: { gmail: ["send_email"] } } } };
+    await writeFile(join(homePath, "system/app-capabilities.json"), JSON.stringify(before));
+    const real = createAppGalleryService({ homePath, catalogPath, templatePath });
+    let grantDuringInstall: unknown;
+    const failing: AppGalleryService = { list: () => real.list(), install: async () => {
+      grantDuringInstall = JSON.parse(await readFile(join(homePath, "system/app-capabilities.json"), "utf8")).apps.folio;
+      throw new Error("disk full");
+    } };
+    expect((await installStarter(build({ gallery: failing }), "folio")).state).toBe("failed");
+    expect(grantDuringInstall).toEqual({ services: { gmail: ["list_messages"] } });
+    expect(JSON.parse(await readFile(join(homePath, "system/app-capabilities.json"), "utf8"))).toEqual(before);
     expect(await readdir(homePath)).not.toContain("apps");
   });
 });

@@ -28,7 +28,7 @@ function setup(options: { uninstallFails?: boolean; updates?: { slug: string; na
     iconUrl: () => "",
     openApp: vi.fn(),
     updates: async () => ({ items: options.updates ?? [] }),
-    updateApp: async (slug: string, allow: boolean) => { calls.push(`update:${slug}:${allow}`); if (!allow && options.updates?.some(u => u.newAccess.length)) throw new StoreRequestError("approval_required"); return { version: "1.1.0" }; },
+    updateApp: async (slug: string, allow: boolean, _version?: string, newAccess?: string[]) => { calls.push(`update:${slug}:${allow}:${(newAccess ?? []).join("+")}`); if (!allow && options.updates?.some(u => u.newAccess.length)) throw new StoreRequestError("approval_required"); return { version: "1.1.0" }; },
   } as unknown as StorePort;
   const client = createStoreClient(port);
   return { port, client, calls, release: () => act(async () => { release?.(); }) };
@@ -93,7 +93,8 @@ describe("My apps (79.11)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Update" }));
     fireEvent.click(await screen.findByRole("button", { name: "Allow and update" }));
     await screen.findByText("1 app installed on Maya's Matrix · 2 updates");
-    expect(calls).toEqual(["update:folio:true"]);
+    // Allow names exactly the access the owner was shown (Codex P0).
+    expect(calls).toEqual(["update:folio:true:gmail.send_email"]);
   });
 
   it("no updates means no panel, not a zero badge", async () => {

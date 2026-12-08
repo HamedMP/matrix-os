@@ -108,10 +108,12 @@ describe('platform store review pipeline (S-B4, R-RV-1..3)', () => {
   it('a live listing is served signed; the gateway verifier accepts it with the platform key and rejects other keys', async () => {
     const signer = resolveStoreSigner({ NODE_ENV: 'test' })!;
     const { versionId, listingId } = await submitStoreVersion(db, artifacts, { ownerId: 'user_kim', handle: 'kim', submission: submission('signed-app', goodFiles, { visibility: 'link' }) });
-    await expect(signedArtifactFor(db, artifacts, signer, listingId, 'user_maya')).rejects.toMatchObject({ code: 'not_found' });
+    await expect(signedArtifactFor(db, artifacts, signer, listingId, 'user_kim')).rejects.toMatchObject({ code: 'not_found' });
     // Earlier tests leave other versions queued; drain until this one is checked.
     for (let i = 0; i < 10 && (await runChecksOnce(db, artifacts)) !== versionId; i += 1) { /* next queued version */ }
-    const served = StoreSignedArtifactSchema.parse(await signedArtifactFor(db, artifacts, signer, listingId, 'user_maya'));
+    // Link-only: the publisher's own computer installs it; another account's computer does not.
+    await expect(signedArtifactFor(db, artifacts, signer, listingId, 'user_maya')).rejects.toMatchObject({ code: 'not_found' });
+    const served = StoreSignedArtifactSchema.parse(await signedArtifactFor(db, artifacts, signer, listingId, 'user_kim'));
     expect(served).toMatchObject({ versionId, reviewState: 'live', signingKeyId: 'dev-ephemeral' });
     const verified = verifySignedArtifact(served, new Map([[signer.keyId, signer.publicKeyPem]]));
     expect(verified.files.map(f => f.path).sort()).toEqual(['index.html', 'src/app.ts']);

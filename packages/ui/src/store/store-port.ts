@@ -62,7 +62,8 @@ export interface StorePort {
   orgs(signal: AbortSignal): Promise<unknown>;
   orgStore(orgId: string, signal: AbortSignal): Promise<unknown>;
   orgAction(orgId: string, action: StoreOrgAction): Promise<unknown>;
-  updateApp(slug: string, allowNewAccess: boolean, version?: string): Promise<unknown>;
+  /** `newAccess`: the added access the owner was shown and allows; nothing else is approved. */
+  updateApp(slug: string, allowNewAccess: boolean, version?: string, newAccess?: readonly string[]): Promise<unknown>;
   uninstall(slug: string): Promise<unknown>;
   restore(slug: string, undo: { trashPath: string; entryId: string }): Promise<unknown>;
   setRating(listingId: string, body: StoreRatingSet): Promise<unknown>;
@@ -120,7 +121,7 @@ export interface StoreClient {
   orgs(signal: AbortSignal): Promise<{ id: string; name: string; role: "admin" | "member" }[]>;
   orgStore(orgId: string, signal: AbortSignal): Promise<StoreOrgStore>;
   orgAction(orgId: string, action: StoreOrgAction): Promise<unknown>;
-  updateApp(slug: string, allowNewAccess: boolean, version?: string): Promise<{ version: string }>;
+  updateApp(slug: string, allowNewAccess: boolean, version?: string, newAccess?: readonly string[]): Promise<{ version: string }>;
   draftDiscard(id: string): Promise<void>;
   uninstall(slug: string): Promise<StoreUninstallResult>;
   restore(slug: string, undo: { trashPath: string; entryId: string }): Promise<void>;
@@ -179,7 +180,7 @@ export function createStoreClient(port: StorePort): StoreClient {
     orgStore: async (orgId, signal) => parse(StoreOrgStoreSchema, await port.orgStore(orgId, signal)),
     orgAction: (orgId, action) => port.orgAction(orgId, action),
     updates: async signal => parse(z.object({ items: z.array(UpdateSchema).max(50) }), await port.updates(signal)).items,
-    updateApp: async (slug, allow, version) => parse(z.object({ version: z.string().max(16) }), await port.updateApp(slug, allow, version)),
+    updateApp: async (slug, allow, version, newAccess) => parse(z.object({ version: z.string().max(16) }), await port.updateApp(slug, allow, version, newAccess)),
     draftDiscard: async id => { await port.draftAction(id, "discard"); },
     installed: async signal => parse(StoreInstalledPageSchema, await port.installed(signal)),
     uninstall: async slug => parse(StoreUninstallResultSchema, await port.uninstall(slug)),
