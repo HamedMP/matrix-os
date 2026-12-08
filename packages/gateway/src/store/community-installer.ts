@@ -196,20 +196,18 @@ function grantKey(grant: { services: Record<string, string[]> } | null): string 
  * after that write, is newer than `previous`, and stays; false is returned and nothing is written.
  * Callers hold withOwnerFileMutation(homePath): the comparison and the write are one critical section.
  */
-export async function restoreCapabilityGrantIfUnchanged(homePath: string, slug: string, written: { services: Record<string, string[]> }, previous: { services: Record<string, string[]> } | null): Promise<boolean> {
+export async function restoreCapabilityGrantIfUnchanged(homePath: string, slug: string, written: { services: Record<string, string[]> } | null, previous: { services: Record<string, string[]> } | null): Promise<boolean> {
   if (grantKey(await readCapabilityGrant(homePath, slug)) !== grantKey(written)) return false;
   await restoreCapabilityGrant(homePath, slug, previous);
   return true;
 }
 
-/**
- * Returns the entry it wrote. Callers hold withOwnerFileMutation(homePath): the read and the
- * replace are one critical section.
- */
-export async function writeCapabilityGrants(homePath: string, slug: string, capabilities: StoreSignedArtifact["capabilities"], skipped: readonly string[]): Promise<{ services: Record<string, string[]> }> {
+/** The policy holds at most this many apps; its reader rejects a larger file. */
+const MAX_POLICY_APPS = 100;
+
+/** Writes one app's entry, keeping every other. `busy` when the policy has no room for it. */
+async function putCapabilityGrant(homePath: string, slug: string, grant: CapabilityGrant): Promise<void> {
   const path = join(homePath, "system/app-capabilities.json");
-  const skip = new Set(skipped);
-  const services = Object.fromEntries(capabilities.filter(c => !skip.has(c.id) && c.actions.length > 0).map(c => [c.id, [...c.actions]]));
   let policy: z.infer<typeof PolicySchema> = { apps: {} };
   try {
     const raw = await readFile(path, "utf8");
@@ -218,11 +216,31 @@ export async function writeCapabilityGrants(homePath: string, slug: string, capa
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error instanceof StoreError ? error : new StoreError("unavailable", error);
   }
-  const apps = { ...policy.apps, [slug]: { services } };
-  if (Object.keys(apps).length > 100) throw new StoreError("busy");
+  const apps = { ...policy.apps, [slug]: grant };
+  if (Object.keys(apps).length > MAX_POLICY_APPS) throw new StoreError("busy");
   const text = serializePolicy({ ...policy, apps });
   await mkdir(dirname(path), { recursive: true });
   await writeAtomic(path, text);
+}
+
+/**
+ * Writes the app's grant and returns it. Callers hold withOwnerFileMutation(homePath): the read
+ * and the replace are one critical section.
+ *
+ * A grant with no action is written as an explicit empty entry only for `empty: "explicit"`, the
+ * Made by Matrix install: without an entry a first-party app would fall back to every connected
+ * service. A community app has no such fallback, so with `empty: "none"` it takes no entry at all
+ * (one an earlier install left is removed) and null is returned: an entry is capacity, and only
+ * apps that were granted something use it.
+ */
+export async function writeCapabilityGrants(homePath: string, slug: string, capabilities: StoreSignedArtifact["capabilities"], skipped: readonly string[], empty: "explicit" | "none" = "explicit"): Promise<CapabilityGrant | null> {
+  const skip = new Set(skipped);
+  const services = Object.fromEntries(capabilities.filter(c => !skip.has(c.id) && c.actions.length > 0).map(c => [c.id, [...c.actions]]));
+  if (empty === "none" && Object.keys(services).length === 0) {
+    await restoreCapabilityGrant(homePath, slug, null);
+    return null;
+  }
+  await putCapabilityGrant(homePath, slug, { services });
   return { services };
 }
 
@@ -244,6 +262,66 @@ const InstallRecordSchema = z.object({
   files: z.record(z.string(), z.string()),
 });
 export type InstallRecord = z.infer<typeof InstallRecordSchema>;
+
+/**
+ * What an uninstall took out of the capability policy, kept in the install record for its Undo:
+ * the grant entry as it was (null: the app had none), the Trash entry the app went to, and whether
+ * the uninstall itself wrote this record (an app from before the Store kept records).
+ */
+const RetiredGrantSchema = z.strictObject({
+  entryId: z.uuid(),
+  grant: z.object({ services: z.record(z.string(), z.array(z.string())) }).nullable(),
+  createdRecord: z.boolean(),
+});
+
+async function readRecordObject(homePath: string, slug: string): Promise<Record<string, unknown> | null> {
+  const file = await readBoundedJsonFileWithIdentity(installRecordPath(homePath, slug), MAX_INSTALL_RECORD_BYTES);
+  const value: unknown = file?.value;
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+
+/**
+ * Uninstall: the app is in Trash, so its grant entry no longer belongs in the policy, where it
+ * would count against the 100 apps the policy holds for as long as the owner keeps the computer.
+ * The entry moves into the install record, bound to the Trash entry: the record still holds the
+ * slug and its kept data for this listing, and the Store's Undo puts exactly this grant back.
+ * False when there is no readable record to keep it in; the entry then stays where it is.
+ * Callers hold withOwnerFileMutation(homePath).
+ */
+export async function retireCapabilityGrant(homePath: string, slug: string, undo: { entryId: string; createdRecord: boolean }): Promise<boolean> {
+  const record = await readRecordObject(homePath, slug);
+  if (!record) return false;
+  const grant = await readCapabilityGrant(homePath, slug);
+  const retired = RetiredGrantSchema.parse({ entryId: undo.entryId, grant, createdRecord: undo.createdRecord });
+  // The record first: a stop between the two writes leaves the entry in the policy, never lost.
+  await writeAtomic(installRecordPath(homePath, slug), JSON.stringify({ ...record, retired }));
+  if (grant) await restoreCapabilityGrant(homePath, slug, null);
+  return true;
+}
+
+/**
+ * Undo, before the app is put back: the grant that uninstall retired returns to the policy, so
+ * the app is never visible without it (`busy` when the policy has no room: the app stays in
+ * Trash). Only for the Trash entry it was retired with; null for any other, and nothing changes.
+ * `settle` is for after the app is back, `revert` for when it could not be put back.
+ * Callers hold withOwnerFileMutation(homePath).
+ */
+export async function reviveCapabilityGrant(homePath: string, slug: string, entryId: string): Promise<{ settle(): Promise<void>; revert(): Promise<void> } | null> {
+  const record = await readRecordObject(homePath, slug);
+  const retired = RetiredGrantSchema.safeParse(record?.retired).data;
+  if (!record || !retired || retired.entryId !== entryId) return null;
+  // An entry that is there now was set since the uninstall and is newer: it stays.
+  const revived = retired.grant !== null && await readCapabilityGrant(homePath, slug) === null;
+  if (revived) await putCapabilityGrant(homePath, slug, retired.grant!);
+  return {
+    async settle() {
+      if (retired.createdRecord) { await rm(installRecordPath(homePath, slug), { force: true }); return; }
+      const { retired: _retired, ...rest } = record;
+      await writeAtomic(installRecordPath(homePath, slug), JSON.stringify(rest));
+    },
+    async revert() { if (revived) await restoreCapabilityGrant(homePath, slug, null); },
+  };
+}
 
 /** The app's install record, or null when there is none or it cannot be read as one. */
 export async function readInstallRecord(homePath: string, slug: string): Promise<InstallRecord | null> {
@@ -424,7 +502,8 @@ export async function installCommunityApp(options: { homePath: string; signed: S
           restoreOld = replaced.restore;
           await writeInstallCheckpoint(homePath, { ...checkpoint, trash: replaced.trash });
         }
-        const written = await writeCapabilityGrants(homePath, slug, granted, []);
+        // A community app that is granted nothing takes no entry (and has no access without one).
+        const written = await writeCapabilityGrants(homePath, slug, granted, [], "none");
         await options.onProgress?.("grants");
         // matrix.json is written last inside the staged folder; the record is committed before the
         // folder is published at once, so a visible app always has its record.

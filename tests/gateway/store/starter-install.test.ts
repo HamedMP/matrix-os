@@ -4,8 +4,10 @@ import { join } from "node:path";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PrivateStage } from "../../../packages/gateway/src/app-gallery/filesystem.js";
-import { trashList } from "../../../packages/gateway/src/trash.js";
-import { StoreInstallJobSchema, StoreInstallPlanSchema, type StoreInstallJob } from "../../../packages/contracts/src/store/index.js";
+import { randomUUID } from "node:crypto";
+import { trashList, trashRestore } from "../../../packages/gateway/src/trash.js";
+import { readAppCapabilityAccess } from "../../../packages/gateway/src/app-capabilities/policy.js";
+import { StoreInstallJobSchema, StoreInstallPlanSchema, StoreUninstallResultSchema, type StoreInstallJob } from "../../../packages/contracts/src/store/index.js";
 import { createTestPGlite } from "../../helpers/pglite-test-helper.js";
 import { createAppDb, type AppDb } from "../../../packages/gateway/src/app-db.js";
 import { createAppRegistry } from "../../../packages/gateway/src/app-db-registry.js";
@@ -14,7 +16,7 @@ import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../pac
 import { createStoreInstallJobs, type StoreInstallJobs, type StoreInstallJobTiming } from "../../../packages/gateway/src/store/install-jobs.js";
 import { createStoreInstallPlans } from "../../../packages/gateway/src/store/install-plan.js";
 import { firstPartyListingFromGalleryApp } from "../../../packages/contracts/src/store/index.js";
-import { ownerDatabaseHasStoreNamespace, type StoreNamespaceLookup } from "../../../packages/gateway/src/store/community-installer.js";
+import { installCommunityApp, ownerDatabaseHasStoreNamespace, type StoreNamespaceLookup } from "../../../packages/gateway/src/store/community-installer.js";
 import { registerStoreRoutes } from "../../../packages/gateway/src/store/routes.js";
 
 const placeholder = "__MATRIX_APP_DEFINITION__";
@@ -342,5 +344,116 @@ describe.skipIf(process.platform !== "linux")("an install job tells the truth ab
       expect(await waitForState(paused.app, id, "failed")).toMatchObject({ errorCode: "stalled" });
       expect(await readdir(homePath)).not.toContain("apps");
     });
+  });
+});
+
+describe.skipIf(process.platform !== "linux")("grant entries are for installed apps only (ENG-764 P1-12)", () => {
+  const policyPath = () => join(homePath, "system/app-capabilities.json");
+  const policy = async () => (JSON.parse(await readFile(policyPath(), "utf8")) as { apps: Record<string, { services: Record<string, string[]> }> }).apps;
+  const record = async (slug: string) => JSON.parse(await readFile(join(homePath, "data/store-installs", `${slug}.json`), "utf8")) as Record<string, unknown>;
+  const undo = (app: Hono, slug: string, token: { trashPath: string; entryId: string }) => post(app, `/api/store/installed/${slug}/restore`, { type: "restore", ...token });
+  async function uninstalled(app: Hono, slug: string): Promise<{ trashPath: string; entryId: string }> {
+    const response = await uninstall(app, slug);
+    expect(response.status).toBe(200);
+    const { trashPath, entryId } = StoreUninstallResultSchema.parse(await response.json()).undo;
+    return { trashPath, entryId };
+  }
+  /** A community app as the Store installs it; the signature is checked before this step. */
+  const communityInstall = (slug: string, capabilities: { id: string; name: string; optional: boolean; actions: string[] }[], skipped: string[] = []) => installCommunityApp({
+    homePath, jobId: randomUUID(), skipped, manifest: {}, files: [{ path: "index.html", bytes: Buffer.from("<html>community</html>") }],
+    signed: { listingId: `pub1:${slug}`, versionId: randomUUID(), version: "1.0.0", slug, name: "Community app", capabilities } as never,
+  });
+  const calendar = [{ id: "google_calendar", name: "Google Calendar", optional: false, actions: ["list_events"] }];
+
+  it("uninstalling retires the app's grant; Undo puts back exactly that grant with the app", async () => {
+    const app = buildRuntime().app;
+    expect((await installStarter(app, "folio")).state).toBe("installed");
+    await communityInstall("garden", calendar);
+    const before = await policy();
+    expect(before).toEqual({ folio: { services: { gmail: ["list_messages"] } }, garden: { services: { google_calendar: ["list_events"] } } });
+    for (const slug of ["folio", "garden"]) {
+      const token = await uninstalled(app, slug);
+      expect(Object.keys(await policy())).not.toContain(slug);
+      // Still this listing's slug and data, and the grant waits with the Undo it belongs to.
+      expect(await record(slug)).toMatchObject({ listingId: slug === "folio" ? "matrix:folio" : "pub1:garden", retired: { entryId: token.entryId, grant: before[slug] } });
+      expect((await undo(app, slug, token)).status).toBe(200);
+      expect((await policy())[slug]).toEqual(before[slug]);
+      expect(await record(slug)).not.toHaveProperty("retired");
+      expect(await readAppCapabilityAccess(homePath, slug)).toEqual({ kind: "policy", grant: before[slug] });
+    }
+  });
+
+  it("an owner who has uninstalled a hundred apps can still install the next one", async () => {
+    const app = buildRuntime().app;
+    for (let index = 0; index < 101; index += 1) {
+      const slug = `tool-${String(index).padStart(3, "0")}`;
+      await communityInstall(slug, calendar);
+      await uninstalled(app, slug);
+    }
+    expect(await policy()).toEqual({});
+    await communityInstall("garden", calendar);
+    expect(await policy()).toEqual({ garden: { services: { google_calendar: ["list_events"] } } });
+  }, 60_000);
+
+  it("a community app that is granted nothing takes no entry", async () => {
+    await communityInstall("plain", []);
+    await communityInstall("skipper", calendar, ["google_calendar"]);
+    await communityInstall("garden", calendar);
+    expect(Object.keys(await policy())).toEqual(["garden"]);
+    for (const slug of ["plain", "skipper"]) expect(await readAppCapabilityAccess(homePath, slug)).toBeNull();
+    // Reinstalling with nothing granted also clears the entry an earlier install left.
+    const app = buildRuntime().app;
+    await uninstalled(app, "garden");
+    await communityInstall("garden", calendar, ["google_calendar"]);
+    expect(await policy()).toEqual({});
+  });
+
+  it("a retired app put back from Trash outside the Store has no access, never the first-party default", async () => {
+    const app = buildRuntime().app;
+    expect((await installStarter(app, "folio")).state).toBe("installed");
+    const token = await uninstalled(app, "folio");
+    // Files → Trash → Put back: the Store's Undo is not involved.
+    expect((await trashRestore(homePath, token.trashPath)).ok).toBe(true);
+    expect(JSON.parse(await readFile(join(homePath, "apps/folio/matrix.json"), "utf8")).listingTrust).toBe("first_party");
+    expect(Object.keys(await policy())).not.toContain("folio");
+    expect(await readAppCapabilityAccess(homePath, "folio")).toBeNull();
+  });
+
+  it("Undo is refused while the grant cannot be put back, and the app stays in Trash", async () => {
+    const app = buildRuntime().app;
+    expect((await installStarter(app, "folio")).state).toBe("installed");
+    const token = await uninstalled(app, "folio");
+    const full = Object.fromEntries(Array.from({ length: 100 }, (_, index) => [`owner-app-${index}`, { services: { slack: ["post_message"] } }]));
+    await writeFile(policyPath(), JSON.stringify({ apps: full }));
+    expect((await undo(app, "folio", token)).status).toBe(429);
+    expect(await readdir(join(homePath, "apps"))).toEqual([]);
+    expect(await policy()).toEqual(full);
+    const { "owner-app-0": _dropped, ...room } = full;
+    await writeFile(policyPath(), JSON.stringify({ apps: room }));
+    expect((await undo(app, "folio", token)).status).toBe(200);
+    expect((await policy()).folio).toEqual({ services: { gmail: ["list_messages"] } });
+    expect(JSON.parse(await readFile(join(homePath, "apps/folio/matrix.json"), "utf8")).slug).toBe("folio");
+  });
+
+  it("an Undo for an earlier uninstall never replaces the grant of the app installed since", async () => {
+    const app = buildRuntime().app;
+    expect((await installStarter(app, "folio")).state).toBe("installed");
+    const token = await uninstalled(app, "folio");
+    expect((await installStarter(app, "folio")).state).toBe("installed");
+    await writeFile(policyPath(), JSON.stringify({ apps: { folio: { services: {} } } }));
+    expect((await undo(app, "folio", token)).status).toBe(409);
+    expect(await policy()).toEqual({ folio: { services: {} } });
+    expect(await record("folio")).not.toHaveProperty("retired");
+  });
+
+  it("a starter installed before the Store kept records is back as it was after uninstall and Undo", async () => {
+    await realGallery().install("notes");
+    expect(await readAppCapabilityAccess(homePath, "notes")).toEqual({ kind: "trusted-default" });
+    const app = buildRuntime().app;
+    const token = await uninstalled(app, "notes");
+    expect(await record("notes")).toMatchObject({ listingId: "matrix:notes", retired: { entryId: token.entryId, grant: null } });
+    expect((await undo(app, "notes", token)).status).toBe(200);
+    expect(await readAppCapabilityAccess(homePath, "notes")).toEqual({ kind: "trusted-default" });
+    await expect(readFile(join(homePath, "data/store-installs/notes.json"))).rejects.toMatchObject({ code: "ENOENT" });
   });
 });

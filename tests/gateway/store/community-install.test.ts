@@ -513,7 +513,9 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     currentListing = { ...listing, version: "1.2.0", worksWith: [] };
     expect((await (await app.request("/api/store/updates")).json()).items[0].newAccess).toEqual([]);
     expect((await post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: false })).status).toBe(200);
-    expect(await gardenGrant()).toEqual({ services: {} });
+    // ENG-764 P1-12: a community app that is granted nothing has no entry, and no access.
+    expect(await gardenGrant()).toBeUndefined();
+    expect(await readAppCapabilityAccess(homePath, "garden")).toBeNull();
     expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>v3</html>");
   });
 
