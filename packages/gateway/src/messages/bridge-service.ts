@@ -171,13 +171,19 @@ export function createMessagingBridgeService(options: {
     return err instanceof BridgePlatformError && (err.code === "not_enabled" || err.code === "unauthorized");
   }
 
-  /** Asks the platform (any gated route) whether the owner is still enabled, at most once per TTL. */
+  /**
+   * Asks the platform (every network's gated route) whether the owner is still enabled, at most once
+   * per TTL. Any answer confirms it, so one provider's outage does not block the others; a refusal wins.
+   */
   function authorize(): Promise<Authorization> {
     if (authorizedAt !== null && now() - authorizedAt < BRIDGE_AUTHORIZATION_TTL_MS) return Promise.resolve("authorized");
     authorizing ??= (async (): Promise<Authorization> => {
       try {
-        const network = (await options.sessions.stored())?.networks[0] ?? MESSAGING_BRIDGE_NETWORKS[0];
-        await options.platform.listLogins(network);
+        const networks = (await options.sessions.stored())?.networks ?? MESSAGING_BRIDGE_NETWORKS;
+        const results = await Promise.allSettled(networks.map((network) => options.platform.listLogins(network)));
+        const refusal = results.find((result) => result.status === "rejected" && refused(result.reason));
+        if (refusal?.status === "rejected") throw refusal.reason;
+        if (!results.some((result) => result.status === "fulfilled")) throw new Error("No network answered the rollout check");
         authorizedAt = now();
         return "authorized";
       } catch (err: unknown) {
@@ -323,6 +329,7 @@ export function createMessagingBridgeService(options: {
       let accounts = await options.store.listBridgeAccounts(ownerId);
       let networks: readonly MessagingBridgeNetwork[] = MESSAGING_BRIDGE_NETWORKS;
       let availability: MessagingBridgeStatus["availability"] = "ready";
+      const reachable = new Set<MessagingBridgeNetwork>();
       try {
         const session = await options.sessions.current();
         networks = session.networks;
@@ -332,9 +339,12 @@ export function createMessagingBridgeService(options: {
         if (refusal?.status === "rejected") throw refusal.reason;
         if (results.some((result) => result.status === "fulfilled")) authorizedAt = now();
         for (const [index, result] of results.entries()) {
-          if (result.status === "fulfilled") await reconcile(ownerId, networks[index]!, result.value);
-          else availability = "unavailable";
+          if (result.status !== "fulfilled") continue;
+          reachable.add(networks[index]!);
+          await reconcile(ownerId, networks[index]!, result.value);
         }
+        // Healthy providers stay usable while another is down; each network reports its own health.
+        if (reachable.size === 0) availability = "unavailable";
         accounts = await options.store.listBridgeAccounts(ownerId);
         await ensureSyncWhenLinked(ownerId);
       } catch (err: unknown) {
@@ -350,6 +360,7 @@ export function createMessagingBridgeService(options: {
         availability,
         networks: networks.map((network) => ({
           network,
+          availability: reachable.has(network) ? "ready" as const : "unavailable" as const,
           accounts: accounts
             .filter((account) => account.network === network)
             .slice(0, 16)
