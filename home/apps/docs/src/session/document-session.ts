@@ -38,6 +38,8 @@ import type {
 } from "./types";
 
 export const DEFAULT_AUTOSAVE_DELAY_MS = 1_000;
+/** A save in place reaches the office home at most this often per file (autosave runs every second). */
+export const SAVED_REPORT_INTERVAL_MS = 60_000;
 
 export interface DocumentSessionOptions {
   /** `window.MatrixOS.files`, or the part of it the session uses. */
@@ -120,6 +122,8 @@ export class DocumentSession {
         isDirty: () => this.isDirty(),
         // A save bound the document to a new path (Save as): the owner edited it.
         pathBound: (path) => this.touchRecent(path, true),
+        // A save over its own path (manual or autosave): the home records the owner's edit, at most once a minute.
+        savedInPlace: (path) => this.recordSaved(path),
       },
     });
   }
@@ -505,6 +509,17 @@ export class DocumentSession {
   private syncTracking(): void {
     const doc = this.doc;
     if (doc !== null && doc.getTrackRevisions() !== this.store.state.tracking) doc.setTrackRevisions(this.store.state.tracking);
+  }
+
+  /** Last save reported to the office home, so autosave does not write it every few seconds. */
+  private lastSavedReport: { path: string; at: number } | null = null;
+
+  private recordSaved(path: string): void {
+    if (this.recents === null) return;
+    const now = Date.now();
+    if (this.lastSavedReport?.path === path && now - this.lastSavedReport.at < SAVED_REPORT_INTERVAL_MS) return;
+    this.lastSavedReport = { path, at: now };
+    this.recents.saved(path);
   }
 
   private touchRecent(path: string, edited = false): void {

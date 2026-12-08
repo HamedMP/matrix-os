@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { RECENT_FILES_TABLE, RecentFilesStore } from "../../../../home/apps/docs/src/session/index";
 import { createFakeDb, type FakeDb } from "./fakes";
-import { harness } from "./helpers";
+import { firstId, harness } from "./helpers";
 
 function store(limit = 3) {
   const db = createFakeDb();
@@ -20,12 +20,16 @@ function storedEntries(db: FakeDb): unknown[] {
 describe("recent files mirror to the office home", () => {
   // Fault (Codex P1): a Save as by the owner reached the home as a plain open, so a later
   // owner edit could leave the Continue card crediting the Assistant.
-  it("tells the mirror whether the touch was an owner save", async () => {
+  it("tells the mirror whether the touch was an open, a Save as, or a save in place", async () => {
     const mirror = vi.fn(async () => undefined);
-    const recents = new RecentFilesStore({ db: createFakeDb(), limit: 3, now: () => new Date(0), log: () => undefined, mirror });
+    const db = createFakeDb();
+    const recents = new RecentFilesStore({ db, limit: 3, now: () => new Date(0), log: () => undefined, mirror });
     await recents.touch({ path: "Documents/a.docx", name: "a.docx" });
     await recents.touch({ path: "Documents/b.docx", name: "b.docx" }, { edited: true });
-    expect(mirror.mock.calls).toEqual([["Documents/a.docx", false], ["Documents/b.docx", true]]);
+    recents.saved("Documents/b.docx");
+    expect(mirror.mock.calls).toEqual([["Documents/a.docx", "open"], ["Documents/b.docx", "saved-as"], ["Documents/b.docx", "saved"]]);
+    // A save in place does not reorder or add to the recents slot.
+    expect((await recents.list()).map((entry) => entry.path)).toEqual(["Documents/b.docx", "Documents/a.docx"]);
   });
 });
 
@@ -98,6 +102,20 @@ describe("recent files", () => {
     await session.open("b.docx");
     await session.saveAs("Documents/c.docx");
     await vi.waitFor(async () => expect((await recents.list()).map((entry) => entry.path)).toEqual(["Documents/c.docx", "b.docx", "a.docx"]));
+  });
+
+  // Fault (Codex P1): a save in place (manual or autosave) never reached the office home, so the
+  // Continue card kept crediting the Assistant after the owner edited and saved.
+  it("reports a save in place to the office home, at most once a minute per file", async () => {
+    const mirror = vi.fn(async () => undefined);
+    const recents = new RecentFilesStore({ db: createFakeDb(), log: () => undefined, mirror });
+    const { session } = await harness({ "Documents/a.docx": ["Alpha"] }, { recents });
+    await session.open("Documents/a.docx");
+    session.apply([{ type: "insertText", at: { blockId: firstId(session), offset: 0 }, text: "x" }]);
+    expect((await session.save()).status).toBe("saved");
+    session.apply([{ type: "insertText", at: { blockId: firstId(session), offset: 0 }, text: "y" }]);
+    expect((await session.save()).status).toBe("saved");
+    expect(mirror.mock.calls.filter(([, kind]) => kind === "saved")).toEqual([["Documents/a.docx", "saved"]]);
   });
 
   it("does not stop a document from opening when the store fails", async () => {

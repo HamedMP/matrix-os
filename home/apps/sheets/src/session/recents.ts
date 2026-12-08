@@ -41,9 +41,14 @@ export interface RecentFiles {
   listStrict?(): Promise<RecentFile[]>;
   /** Records that a file was opened or saved under this path; `edited` when the owner just saved it there. */
   touch(path: string, options?: { edited?: boolean }): Promise<void>;
+  /** The owner saved the file in place: only the office home hears it (edit time and who); the list is unchanged. */
+  saved?(path: string): void;
   /** Forgets a path, for a file that no longer opens. */
   remove(path: string): Promise<void>;
 }
+
+/** What reached the office home: an open, a Save as to this path, or a save in place. */
+export type RecentMirrorKind = "open" | "saved-as" | "saved";
 
 type Payload = Record<string, unknown>;
 
@@ -82,7 +87,7 @@ function readEntries(payload: Payload): RecentFile[] {
 
 export function createRecentFiles(
   db: SessionDb | null | undefined,
-  options: { now?: () => number; log?: (message: string, error: unknown) => void; mirror?: (path: string, edited: boolean) => Promise<unknown> } = {},
+  options: { now?: () => number; log?: (message: string, error: unknown) => void; mirror?: (path: string, kind: RecentMirrorKind) => Promise<unknown> } = {},
 ): RecentFiles {
   const now = options.now ?? Date.now;
   const log = options.log ?? (() => undefined);
@@ -149,11 +154,16 @@ export function createRecentFiles(
 
     touch(path: string, touchOptions: { edited?: boolean } = {}): Promise<void> {
       if (!isValidFilePath(path)) return Promise.resolve();
-      if (options.mirror) void options.mirror(path, touchOptions.edited === true).catch((error: unknown) => log("the office home could not be updated", error));
+      if (options.mirror) void options.mirror(path, touchOptions.edited === true ? "saved-as" : "open").catch((error: unknown) => log("the office home could not be updated", error));
       return enqueue((entries) => {
         const entry: RecentFile = { path, name: fileName(path).slice(0, MAX_NAME_LENGTH), openedAt: new Date(now()).toISOString() };
         return [entry, ...entries.filter((other) => other.path !== path)].slice(0, MAX_RECENT_FILES);
       });
+    },
+
+    saved(path: string): void {
+      if (!options.mirror || !isValidFilePath(path)) return;
+      void options.mirror(path, "saved").catch((error: unknown) => log("the office home could not be updated", error));
     },
 
     remove(path: string): Promise<void> {

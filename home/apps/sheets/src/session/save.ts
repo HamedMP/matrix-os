@@ -41,6 +41,8 @@ export interface SaveHost {
   /** True while proposed changes wait for review: a values-only format cannot store them. */
   reviewPending(): boolean;
   log(message: string, error: unknown): void;
+  /** A save (manual or autosave) wrote the workbook over its own path. */
+  savedInPlace?(path: string): void;
 }
 
 export interface SaveTarget {
@@ -236,6 +238,7 @@ export class SaveController {
       this.saveState = "saved";
     }
     this.host.changed();
+    this.host.savedInPlace?.(path);
     return { status: "saved", path };
   }
 
