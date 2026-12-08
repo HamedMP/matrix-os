@@ -207,42 +207,91 @@ type PauseExecutor = import("kysely").QueryExecutorProvider;
 type PauseColumn = import("kysely").Expression<string>;
 
 /**
- * The same pause for a caller that must decide it together with its own write (the routine scheduler, FR-35): as a
- * condition inside its query, and as a locked read inside its transaction. A read apart from the write leaves a gap
- * in which the owner's pause commits and the write still goes through.
+ * SQL for "`now` is outside these working hours" (Hatch "Works"), for a `work_hours` column of a rabbit_profiles row:
+ * the weekday and wall-clock time are taken in the hours' own zone, so a daylight-saving change moves with it. No
+ * hours (NULL) is never outside. Times are zero-padded "HH:MM" text, so they compare as text, and an end of "24:00"
+ * covers the last minute of the day. The zone was accepted by this database before it was stored.
+ */
+function outsideWorkHours(hours: import("kysely").Expression<unknown>, now: string) {
+  const local = sql`(${now}::timestamptz AT TIME ZONE (${hours} ->> 'tz'))`;
+  return sql<boolean>`(${hours} IS NOT NULL AND NOT (
+    (${hours} -> 'days') @> to_jsonb(EXTRACT(DOW FROM ${local})::int)
+    AND to_char(${local}, 'HH24:MI') >= (${hours} ->> 'start')
+    AND to_char(${local}, 'HH24:MI') < (${hours} ->> 'end')))`;
+}
+
+function isUndefinedColumn(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error && (error as { code?: unknown }).code === "42703";
+}
+
+/**
+ * Whether a rabbit's ROUTINES are held at this moment: it is paused (FR-35), or the moment is outside its working
+ * hours. Only the routine scheduler reads this. Chats and tasks the owner starts read `createRabbitPauseReader`, so
+ * working hours never stop them. On a rabbit ledger from before working hours existed, only the pause is read.
+ */
+export function createRabbitRoutineHoldReader<Database>(db: Kysely<Database>, now: () => Date = () => new Date()) {
+  const paused = createRabbitPauseReader(db, now);
+  return async (ownerId: string, botId: string): Promise<boolean> => {
+    const at = now().toISOString();
+    try {
+      const result = await sql<{ held: number }>`SELECT 1 AS held FROM rabbit_profiles WHERE owner_id = ${ownerId} AND rabbit_id = ${botId}
+        AND archived_at IS NULL AND ((paused_until IS NOT NULL AND paused_until > ${at}) OR ${outsideWorkHours(sql.ref("work_hours"), at)})`.execute(db);
+      return result.rows.length > 0;
+    } catch (error: unknown) {
+      if (isUndefinedColumn(error)) return paused(ownerId, botId);
+      throw error;
+    }
+  };
+}
+
+/**
+ * The same hold for a caller that must decide it together with its own write (the routine scheduler): as a condition
+ * inside its query, and as a locked read inside its transaction. A read apart from the write leaves a gap in which
+ * the owner's pause (FR-35) or a change of working hours commits and the write still goes through.
  *
- * Never paused while rabbits are off, and never before the rabbit ledger exists (rabbits never migrated on this
- * owner database). Any other read failure reaches the caller, whose statement or transaction then changes nothing.
+ * Nothing is held while rabbits are off, and nothing before the rabbit ledger exists (rabbits never migrated on this
+ * owner database); a ledger from before working hours existed holds on the pause alone. Any other read failure
+ * reaches the caller, whose statement or transaction then changes nothing.
  */
 export function createRabbitPauseHold(options: { enabled(): Promise<boolean> }) {
-  /** `to_regclass` answers a missing table as NULL instead of an error, which would abort the caller's transaction. */
-  async function ledger(executor: PauseExecutor): Promise<boolean> {
-    if (!(await options.enabled())) return false;
-    const result = await sql<{ present: boolean }>`SELECT to_regclass('rabbit_profiles') IS NOT NULL AS present`.execute(executor);
-    return result.rows[0]?.present === true;
+  /**
+   * What the ledger can answer. The catalog is asked instead of the table: a missing table or column there is a
+   * plain answer, where in a query it would be an error that aborts the caller's transaction.
+   */
+  async function ledger(executor: PauseExecutor): Promise<{ hours: boolean } | null> {
+    if (!(await options.enabled())) return null;
+    const result = await sql<{ present: boolean; hours: boolean }>`SELECT to_regclass('rabbit_profiles') IS NOT NULL AS present,
+      EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('rabbit_profiles') AND attname = 'work_hours' AND NOT attisdropped) AS hours`.execute(executor);
+    return result.rows[0]?.present === true ? { hours: result.rows[0].hours === true } : null;
   }
   return {
     /**
-     * SQL for "the bot in these columns is a rabbit paused at `now`", or null when no rabbit can be paused. Put in the
-     * WHERE of a paged scan, before its LIMIT, so held rows never fill the page.
+     * SQL for "the bot in these columns is a rabbit whose routines are held at `now`" (paused, or outside its working
+     * hours), or null when no rabbit can be held. Put in the WHERE of a paged scan, before its LIMIT, so held rows
+     * never fill the page.
      */
     async condition(executor: PauseExecutor, bot: { ownerId: PauseColumn; botId: PauseColumn; now: string }) {
-      if (!(await ledger(executor))) return null;
-      return sql<boolean>`EXISTS (SELECT 1 FROM rabbit_profiles paused_rabbit
-        WHERE paused_rabbit.owner_id = ${bot.ownerId} AND paused_rabbit.rabbit_id = ${bot.botId}
-        AND paused_rabbit.archived_at IS NULL AND paused_rabbit.paused_until > ${bot.now})`;
+      const known = await ledger(executor);
+      if (!known) return null;
+      return sql<boolean>`EXISTS (SELECT 1 FROM rabbit_profiles held_rabbit
+        WHERE held_rabbit.owner_id = ${bot.ownerId} AND held_rabbit.rabbit_id = ${bot.botId}
+        AND held_rabbit.archived_at IS NULL AND (held_rabbit.paused_until > ${bot.now}
+          ${known.hours ? sql`OR ${outsideWorkHours(sql.ref("held_rabbit.work_hours"), bot.now)}` : sql``}))`;
     },
     /**
-     * Reads the pause inside the caller's transaction and holds the profile row share-locked until it ends. A pause
-     * is an UPDATE of that row, so the two are serialized: a pause that committed first is read here, and one that
-     * comes after waits for the caller's commit. A bot with no rabbit profile is not paused.
+     * Reads the hold inside the caller's transaction and keeps the profile row share-locked until it ends. A pause
+     * and a change of working hours are UPDATEs of that row, so they are serialized with the caller: one that
+     * committed first is read here, and one that comes after waits for the caller's commit. A bot with no rabbit
+     * profile is not held.
      */
     async locked(transaction: PauseExecutor, bot: { ownerId: string; botId: string; now: string }): Promise<boolean> {
-      if (!(await ledger(transaction))) return false;
-      const result = await sql<{ paused: boolean }>`
-        SELECT (paused_until IS NOT NULL AND paused_until > ${bot.now}) AS paused FROM rabbit_profiles
+      const known = await ledger(transaction);
+      if (!known) return false;
+      const result = await sql<{ held: boolean }>`
+        SELECT ((paused_until IS NOT NULL AND paused_until > ${bot.now})
+          ${known.hours ? sql`OR ${outsideWorkHours(sql.ref("work_hours"), bot.now)}` : sql``}) AS held FROM rabbit_profiles
         WHERE owner_id = ${bot.ownerId} AND rabbit_id = ${bot.botId} AND archived_at IS NULL FOR SHARE`.execute(transaction);
-      return result.rows[0]?.paused === true;
+      return result.rows[0]?.held === true;
     },
   };
 }
