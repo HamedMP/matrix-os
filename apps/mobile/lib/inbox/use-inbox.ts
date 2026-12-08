@@ -5,6 +5,7 @@ import { useCallback } from "react";
 import { FeatureUnsupportedError, useMobileClient } from "@/lib/client";
 import { mergeInbox, type ComputerInboxState, type MergedInbox } from "@/lib/inbox/model";
 import type { StudioComputer } from "@/lib/studio/model";
+import type { StudioComputersState } from "@/lib/studio/use-studio-computers";
 
 /** Keyed by the computer's address too: every self-hosted gateway is "self:primary", and one must never show another's items. */
 export const inboxQueryKey = (owner: string, computer: Pick<StudioComputer, "id" | "baseUrl">) => ["agents-inbox", owner, computer.id, computer.baseUrl] as const;
@@ -14,11 +15,13 @@ export interface InboxState {
   merged: MergedInbox;
   states: Record<string, ComputerInboxState>;
   loading: boolean;
+  inventoryFailed: boolean;
   refresh: () => Promise<void>;
 }
 
 /** The inbox of every reachable computer, each loading and failing on its own (INB-5, MB-I1). */
-export function useInbox(computers: readonly StudioComputer[], now: number): InboxState {
+export function useInbox(studio: StudioComputersState, now: number): InboxState {
+  const { computers, refresh: refreshComputers } = studio;
   const client = useMobileClient();
   const { userId } = useAuth();
   const owner = userId ?? "self-hosted";
@@ -40,12 +43,13 @@ export function useInbox(computers: readonly StudioComputer[], now: number): Inb
     else states[computer.id] = { kind: "loading" };
   });
   const refresh = useCallback(async () => {
-    await Promise.all(queries.map((query) => query.refetch()));
-  }, [queries]);
+    await Promise.all([refreshComputers(), ...queries.map((query) => query.refetch())]);
+  }, [queries, refreshComputers]);
   return {
     merged: mergeInbox(computers.map((c) => ({ id: c.id, label: c.label })), states, now),
     states,
-    loading: queries.length > 0 && queries.every((query) => query.isPending),
+    loading: studio.loading || (queries.length > 0 && queries.every((query) => query.isPending)),
+    inventoryFailed: studio.failed,
     refresh,
   };
 }

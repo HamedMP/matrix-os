@@ -63,14 +63,14 @@ const takeControl = async (leaseEpoch?: number) => {
 
 const testQueryClient = () => new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
 
-function sessionView(queryClient: QueryClient, onRestart: (() => Promise<string | null>) | null = async () => "next", active = true) {
+function sessionView(queryClient: QueryClient, onRestart: (() => Promise<string | null>) | null = async () => "next", active = true, status: "working" | "done" = "working") {
   return (
     <QueryClientProvider client={queryClient}>
     <SessionView
       computerId="alice:primary"
       computerLabel="Main computer"
       sessionId={REF}
-      session={{ id: REF, computerId: "alice:primary", kind: "terminal", name: "fix-ci", agent: "claude", status: "working" }}
+      session={{ id: REF, computerId: "alice:primary", kind: "terminal", name: "fix-ci", agent: "claude", status }}
       siblings={[]}
       onRestart={onRestart ?? undefined}
       active={active}
@@ -91,6 +91,14 @@ describe("Session view (M3.1, M3.2, M3.11, M3.12)", () => {
     mockReplace.mockClear();
   });
   afterEach(cleanup);
+
+  it("opens a completed terminal from Studio as ended without retrying its socket", () => {
+    render(sessionView(testQueryClient(), null, true, "done"));
+    expect(screen.getByText("Ended")).toBeTruthy();
+    expect(screen.getByText("Restart unavailable")).toBeTruthy();
+    expect(screen.queryByTestId("session-retry")).toBeNull();
+    expect(mockConnect).not.toHaveBeenCalled();
+  });
 
   it("opens as an observer and never steals the session", async () => {
     renderView();

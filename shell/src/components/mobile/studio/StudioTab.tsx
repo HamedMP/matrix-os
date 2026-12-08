@@ -18,9 +18,12 @@ import { WebSessionRow } from "../m/SessionRow";
 import { useMobileShellStore, type WebMobileFilter } from "@/stores/mobile-shell-store";
 import type { WebMobileData } from "./use-web-mobile-data";
 
-function allCaption(totals: WebMobileData["totals"]): string {
-  if (totals.running > 0) return `${totals.running} running`;
-  return totals.known > 0 ? "Nothing running" : "Checking…";
+function allComputersStatus({ computers, states, totals }: WebMobileData) {
+  if (totals.running > 0) return { status: "working", caption: `${totals.running} running` } as const;
+  if (totals.known > 0) return { status: "online", caption: "Nothing running" } as const;
+  const pending = computers.some(({ id, availability }) => availability !== "unavailable" && states[id]?.kind === "loading");
+  return pending ? { status: "checking", caption: "Checking…" } as const
+    : { status: "offline", caption: "Can't reach computers" } as const;
 }
 
 const FILTERS: WebMobileFilter[] = ["all", "needs_you", "working", "done"];
@@ -37,12 +40,15 @@ export function StudioTab({ data, now, onOpen }: { data: WebMobileData; now: num
   const sections = groupSessions({ computers: data.computers, states: data.states, selection: effective, filter, prefs: NO_PREFS, pages, connection: data.connection });
   const counts = filterCounts(allSessions(data.states).filter((s) => effective === "all" || s.computerId === effective));
   const labelOf = (id: string) => data.computers.find((c) => c.id === id)?.label ?? "";
+  const aggregate = allComputersStatus(data);
+  const subtitle = data.computers.length > 0 && aggregate.status === "offline"
+    ? aggregate.caption : studioSubtitle(data.totals);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
       <header className="px-4 pb-2 pt-[max(env(safe-area-inset-top),12px)]">
         <h1 className="text-[30px] font-semibold leading-[41px]">Studio</h1>
-        {data.loading ? null : <p data-testid="web-studio-subtitle" className="text-sm text-muted-foreground">{studioSubtitle(data.totals)}</p>}
+        {data.loading ? null : <p data-testid="web-studio-subtitle" className="text-sm text-muted-foreground">{subtitle}</p>}
         {data.thisComputerOnly ? <p className="text-xs text-muted-foreground">This computer only</p> : null}
       </header>
       {data.failed && data.computers.length === 0 ? (
@@ -54,11 +60,12 @@ export function StudioTab({ data, now, onOpen }: { data: WebMobileData; now: num
       {data.computers.length > 0 ? (
         <>
           <div className="flex gap-2 overflow-x-auto px-4 py-2" data-testid="web-computer-strip">
-            <WebComputerCard title="All computers" caption={allCaption(data.totals)} status={data.totals.running > 0 ? "working" : "online"} kind="all" selected={effective === "all"} onSelect={() => select("all")} />
+            <WebComputerCard title="All computers" {...aggregate} kind="all" selected={effective === "all"} onSelect={() => select("all")} />
             {data.computers.map((computer) => {
               const state = data.states[computer.id] ?? { kind: "loading" as const };
               const status = computerCardStatus(computer, state, data.connection[computer.id] ?? "connected");
-              return <WebComputerCard key={computer.id} title={computer.label} caption={computerCardCaption(status, state)} status={status} kind={computer.kind} selected={effective === computer.id} onSelect={() => select(computer.id)} />;
+              const cardStatus = status === "online" && state.kind === "loading" ? "checking" : status;
+              return <WebComputerCard key={computer.id} title={computer.label} caption={computerCardCaption(status, state)} status={cardStatus} kind={computer.kind} selected={effective === computer.id} onSelect={() => select(computer.id)} />;
             })}
           </div>
           <div className="flex gap-2 overflow-x-auto px-4 pb-2">
