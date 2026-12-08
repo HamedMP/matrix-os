@@ -19,7 +19,7 @@ import {
 } from '../../packages/platform/src/db.js';
 import { loadConfiguredFreeTier, type FreeTierConfig } from '../../packages/platform/src/free-tier/config.js';
 import { buildFreeEntitlement } from '../../packages/platform/src/free-tier/free-entitlement.js';
-import { addFreeTierInvite, FREE_ADMISSION_ABANDONED_AFTER_MS, getFreeTierInvite } from '../../packages/platform/src/free-tier/invites.js';
+import { addFreeTierInvite, countFreeOwners, FREE_ADMISSION_ABANDONED_AFTER_MS, getFreeTierInvite } from '../../packages/platform/src/free-tier/invites.js';
 import { createFreeRuntimeProvisioner, createFreeTierRuntime, type FreeCapacityPort } from '../../packages/platform/src/free-tier/provision-free-runtime.js';
 import { resolveEffectiveBillingEntitlementForSlot } from '../../packages/platform/src/billing-entitlement-resolver.js';
 import { getRuntimeAccessDecision, loadStripePriceCatalog } from '../../packages/platform/src/billing.js';
@@ -397,20 +397,29 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
     expect(await metalRows()).toHaveLength(0);
   });
 
-  it('admits and builds when the WS-16 capacity port says ok, asking it at admission and at the build claim', async () => {
+  it('builds against the regional cap when the owner already holds the last Free reservation', async () => {
     await addFreeTierInvite(db, { clerkUserId: OWNER, invitedBy: 'ops' });
-    const admit = vi.fn<FreeCapacityPort['admit']>(async () => 'ok');
-    const response = await request(routesFor({ capacity: { admit, peek: async () => 'ok' } }).routes);
+    const check = async (trx: PlatformDB, { at }: { at: Date }) =>
+      await countFreeOwners(trx, at) >= 1 ? 'busy' as const : 'ok' as const;
+    const admit = vi.fn<FreeCapacityPort['admit']>(check);
+    const response = await request(routesFor({
+      config: { maxRuntimes: 1, inviteRequired: true },
+      capacity: { admit, peek: check },
+    }).routes);
+
+    expect(await countFreeOwners(db)).toBe(1);
     expect(response.status).toBe(202);
-    expect(admit).toHaveBeenCalledTimes(2);
+    expect(admit).toHaveBeenCalledOnce();
     expect(await metalRows()).toHaveLength(1);
   });
 
-  it('refuses at the build claim when the port turns busy after admission', async () => {
-    await addFreeTierInvite(db, { clerkUserId: OWNER, invitedBy: 'ops' });
-    const admit = vi.fn<FreeCapacityPort['admit']>().mockResolvedValueOnce('ok').mockResolvedValue('busy');
-    const response = await request(routesFor({ capacity: { admit, peek: async () => 'ok' } }).routes);
+  it('still checks regional capacity at build time for an owner whose reservation lapsed', async () => {
+    const longAgo = new Date(Date.now() - FREE_ADMISSION_ABANDONED_AFTER_MS - 60_000);
+    await upsertBillingEntitlement(db, buildFreeEntitlement(OWNER, longAgo));
+    const admit = vi.fn<FreeCapacityPort['admit']>(async () => 'busy');
+    const response = await request(routesFor({ capacity: { admit, peek: async () => 'busy' } }).routes);
     expect(response.status).toBe(503);
+    expect(admit).toHaveBeenCalledOnce();
     expect(await metalRows()).toHaveLength(0);
   });
 
@@ -448,7 +457,7 @@ describe('POST /api/auth/provision-runtime: free plan on metal', () => {
     expect(await provisioner.offerState('user_other')).toBe('open');
 
     peek.mockResolvedValue('busy');
-    expect(await provisioner.offerState('user_other')).toBe('full');
+    expect(await provisioner.offerState('user_other')).toBe('open');
     expect(await provisioner.offerState('user_new')).toBe('full');
     // Read-only: the pool, not a transaction, and never the locking admit.
     expect(peek).toHaveBeenLastCalledWith(db, { clerkUserId: 'user_new', at: NOW });
