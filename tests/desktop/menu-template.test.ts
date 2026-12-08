@@ -170,7 +170,7 @@ describe("createAppMenuTemplate", () => {
       ["File", "New", "Cmd+N"],
       ["File", "New Tab", "Cmd+T"],
       ["File", "Close Tab", "Cmd+W"],
-      ["File", "New Agent Thread", "Cmd+J"],
+      ["File", "New Agent Thread", "Cmd+Shift+J"],
       ["File", "Open Chat", "Cmd+Shift+O"],
       ["View", "Command Palette", "Cmd+K"],
       ["View", "Go to File", "Cmd+P"],
@@ -357,7 +357,7 @@ describe("createAppMenuTemplate", () => {
     const fileItems = submenu(template, "File");
     const expectations = [
       ["New", "Ctrl+N"],
-      ["New Agent Thread", "Ctrl+J"],
+      ["New Agent Thread", "Ctrl+Shift+J"],
       ["New Tab", "Ctrl+T"],
       ["Close Tab", "Ctrl+W"],
       ["Settings…", "Ctrl+,"],
