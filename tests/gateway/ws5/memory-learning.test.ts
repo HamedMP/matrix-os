@@ -65,11 +65,31 @@ const call = (app: Hono, path: string, body: unknown, method = "POST") =>
 // Fault: a fact the owner said is only suggested, or an inferred fact is saved as active (silent learning).
 it("saves a fact the owner said as active and anything else as a suggestion, sourced to the chat", async () => {
   const said = await (await call(routes({ run: true }), "/api/memory/remember", { content: "I prefer short answers", kind: "preference" })).json();
-  expect(said).toMatchObject({ stored: true, state: "active", item: { source: { kind: "chat", ref: chatId, label: "Plan my week" } } });
+  expect(said).toMatchObject({ stored: true, state: "active" });
+  expect(said).not.toHaveProperty("item");
+  expect((await memory.list(h.owner(), {})).items).toMatchObject([
+    { source: { kind: "chat", ref: chatId, label: "Plan my week" } },
+  ]);
   const inferred = await (await call(routes({ run: true }), "/api/memory/remember", { content: "Lives in Stockholm" })).json();
   expect(inferred).toMatchObject({ stored: true, state: "suggested" });
   const owner = await (await call(routes(), "/api/memory/remember", { content: "Uses a standing desk" })).json();
   expect(owner).toMatchObject({ stored: true, state: "suggested", item: { source: { kind: "app" } } });
+});
+
+it("keeps a delegated Remember duplicate in another project opaque", async () => {
+  const content = "I prefer short answers";
+  await sql`UPDATE chats SET project_id = 'proj_b' WHERE id = ${chatId}`.execute(h.fixture.db);
+  const foreign = await memory.remember(h.owner(), {
+    content, kind: "preference", scope: "project", scopeRef: "proj_a",
+    source: { kind: "chat", ref: "chat_proj_a", label: "Other project plans" }, state: "suggested",
+  });
+  const request = { content, kind: "preference", scope: "project" };
+  const duplicate = await (await call(routes({ run: true }), "/api/memory/remember", request)).json();
+  expect(duplicate).toEqual({ stored: true, state: "active", text: expect.any(String) });
+  expect((await memory.list(h.owner(), { includeSuggested: true })).items).toEqual([foreign.item]);
+
+  const ownerDuplicate = await (await call(routes(), "/api/memory/remember", request)).json();
+  expect(ownerDuplicate).toMatchObject({ stored: true, created: false, state: "suggested", item: foreign.item });
 });
 
 // Fault: "Remember this chat" off, Pause, a shared chat or the host kill switch still let a fact through.
@@ -185,23 +205,24 @@ it("delivers an ID-only remembered event while the reply is still running", asyn
   try {
     const input = { content: "I prefer short answers", kind: "preference" };
     const saved = await (await call(app, "/api/memory/remember", input)).json();
-    expect(saved).toMatchObject({ stored: true, created: true });
+    expect(saved).toMatchObject({ stored: true, state: "active" });
     const retry = await (await call(app, "/api/memory/remember", input)).json();
-    expect(retry).toMatchObject({ stored: true, created: false, item: { id: saved.item.id } });
-    await vi.waitFor(() => expect(remembered).toHaveBeenCalledExactlyOnceWith({ chatId, memoryId: saved.item.id }));
+    expect(retry).toEqual(saved);
+    const { id: memoryId } = (await memory.list(h.owner(), {})).items[0]!;
+    await vi.waitFor(() => expect(remembered).toHaveBeenCalledExactlyOnceWith({ chatId, memoryId }));
     expect(ignored).not.toHaveBeenCalled();
     const notices = frames.filter((frame) => frame.type === "chat.event" && frame.event.eventType === "chat.memory.remembered");
     expect(notices).toHaveLength(1);
     const notice = notices[0]!;
     if (notice.type !== "chat.event") throw new Error("Missing remembered event");
-    expect(notice.event).toEqual({ chatId, memoryId: saved.item.id, eventType: "chat.memory.remembered",
+    expect(notice.event).toEqual({ chatId, memoryId, eventType: "chat.memory.remembered",
       cursor: expect.any(Number), revision: expect.any(Number), createdAt: expect.any(String) });
     expect(projectChatEventFrame(notice, "1")).toEqual({
       type: "chat.event", event: { chatId, eventType: "chat.updated", cursor: notice.event.cursor,
         revision: notice.event.revision, createdAt: notice.event.createdAt },
     });
     const replay = await h.chats.replayOutboxWindow(h.owner(), { afterCursor: notice.event.cursor - 1, limit: 10 });
-    expect(replay.events[0]?.payload).toEqual({ chatId, memoryId: saved.item.id });
+    expect(replay.events[0]?.payload).toEqual({ chatId, memoryId });
   } finally {
     subscription.dispose();
     other.dispose();
