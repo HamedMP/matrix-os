@@ -106,6 +106,7 @@
 }
 .oui-empty-home__headline { margin: 6px 0 0; font-size: 18px; font-weight: 650; }
 .oui-empty-home__description { max-width: 300px; margin: 0; font-size: 13px; line-height: 1.45; color: var(--app-muted-fg); }
+.oui-empty-home__hint { max-width: 300px; margin: 0; font-size: 12px; line-height: 1.45; color: var(--app-muted-fg); }
 .oui-empty-home__actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 4px; }
 .oui-empty-home__rabbit {
   display: inline-flex; align-items: center; gap: 10px; min-height: 40px; margin-top: 10px; padding: 0 16px; border: 1px solid var(--oui-line);

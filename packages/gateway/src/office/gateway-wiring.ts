@@ -108,7 +108,9 @@ export async function createGatewayOfficeHome(options: { homePath: string; db: K
 /**
  * Marks a file the agent edited (spec 2788 §5 "agent writes"). Agent tools
  * call the document service in process with no principal, so the row goes
- * under the VPS owner; with no owner id the touch is skipped and logged.
+ * under the VPS owner; with no owner id the touch is skipped and logged. The
+ * touch is a `save` by the Assistant: it records the edit without moving the
+ * file in Recent, because the owner did not open it.
  */
 export function agentEditToucher(service: Pick<OfficeHomeService, "touch">, ownerId: string | null): (path: string) => Promise<void> {
   return async (path) => {
@@ -119,7 +121,7 @@ export function agentEditToucher(service: Pick<OfficeHomeService, "touch">, owne
       console.warn("[office-home] agent edit not recorded: no owner id on this gateway");
       return;
     }
-    await service.touch(ownerId, { app, path, source: "matrix_home", edited: true, by: { kind: "agent", label: "Assistant" } });
+    await service.touch(ownerId, { app, path, source: "matrix_home", intent: "save", by: { kind: "agent", label: "Assistant" } });
   };
 }
 

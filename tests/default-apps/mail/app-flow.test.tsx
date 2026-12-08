@@ -210,7 +210,7 @@ describe("Mail app connection states", () => {
     host.install();
     render(<App />);
     expect(await screen.findByText("Connect your mail")).toBeTruthy();
-    expect(screen.getByText(/Settings > Integrations/)).toBeTruthy();
+    expect(screen.getByText(/Settings › Connect Apps/)).toBeTruthy();
     host.bridge.connected = [{ service: "gmail", account_label: "Personal", account_email: "owner@example.com", status: "active" }];
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "I have connected an account" }));

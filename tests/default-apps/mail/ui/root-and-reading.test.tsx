@@ -32,7 +32,7 @@ describe("connection states", () => {
     renderRoot(loader);
     expect(screen.getByLabelText("Finding your mail accounts")).toBeTruthy();
     expect(await screen.findByText("Connect your mail")).toBeTruthy();
-    expect(document.body.textContent).toContain("Settings > Integrations");
+    expect(document.body.textContent).toContain("Settings › Connect Apps");
     expect(document.body.textContent).toMatch(/Gmail or Outlook/);
     fireEvent.click(screen.getByRole("button", { name: "I have connected an account" }));
     await waitFor(() => expect(loader).toHaveBeenCalledTimes(2));

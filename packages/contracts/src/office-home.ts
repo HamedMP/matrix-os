@@ -21,8 +21,20 @@ export const OFFICE_HOME_ROUTES = {
   thumbnail: "/thumbnail",
 } as const;
 
-/** Rows kept per (owner, app); the oldest unpinned rows beyond this are evicted on touch. */
+/**
+ * Live rows kept per (owner, app). Every write that can add a live row (an
+ * open or save of a new file, an import, the Undo of a remove) evicts the
+ * oldest unpinned rows beyond this in its own transaction. Removed rows inside
+ * their Undo retention are not counted.
+ */
 export const OFFICE_HOME_MAX_ROWS = 500;
+/**
+ * Pinned rows per (owner, app). A pin past this answers `limit`. Pinned rows
+ * are never evicted, so the cap keeps at least
+ * `OFFICE_HOME_MAX_ROWS - OFFICE_HOME_MAX_PINNED` rows evictable: a new file
+ * always finds room, whatever is pinned.
+ */
+export const OFFICE_HOME_MAX_PINNED = 400;
 export const OFFICE_HOME_PAGE_MAX = 50;
 export const OFFICE_HOME_PAGE_DEFAULT = 24;
 export const OFFICE_HOME_IMPORT_MAX = 100;
@@ -102,12 +114,28 @@ export const OfficeHomeListResponseSchema = z.strictObject({
 });
 export type OfficeHomeListResponse = z.infer<typeof OfficeHomeListResponseSchema>;
 
+/**
+ * What a touch records:
+ * - `open` (the default): the file was opened. The row moves to the top of
+ *   Recent and is created when missing; `anchor` is stored when given, and
+ *   `edited: true` also records an owner edit.
+ * - `anchor`: where the owner left the file. Only the `anchor` (required) of a
+ *   row already on the home changes; nothing is reordered or created, and a
+ *   file that is not on the home (or was removed from it) answers `not_found`.
+ * - `save`: the file was saved. The edit time and who edited are recorded;
+ *   nothing is reordered. A file that is not on the home yet gets its row.
+ */
+export const OfficeHomeTouchIntentSchema = z.enum(["open", "anchor", "save"]);
+export type OfficeHomeTouchIntent = z.infer<typeof OfficeHomeTouchIntentSchema>;
+
 export const OfficeHomeTouchRequestSchema = z.strictObject({
   app: OfficeAppSchema,
   path: AppFilePathSchema,
   source: OfficeSourceSchema.default("matrix_home"),
   anchor: OfficeAnchorSchema.optional(),
-  edited: z.boolean(),
+  intent: OfficeHomeTouchIntentSchema.default("open"),
+  /** Read only with `intent: "open"`: the open also changed the file. */
+  edited: z.boolean().default(false),
 });
 export type OfficeHomeTouchRequest = z.input<typeof OfficeHomeTouchRequestSchema>;
 
@@ -174,15 +202,23 @@ export type OfficeHomeChangedEvent = z.infer<typeof OfficeHomeChangedEventSchema
 
 // ------------------------------------------------------------------ errors
 
-export const OFFICE_HOME_ERROR_CODES = ["invalid_request", "forbidden", "not_found", "conflict", "too_large", "unavailable", "internal"] as const;
+/**
+ * `conflict` means the row changed elsewhere and a retry on the fresh revision
+ * can work. `limit` means the home is at a cap (a pin past
+ * {@link OFFICE_HOME_MAX_PINNED}); a retry cannot work until the owner frees
+ * room. Each code has its own status, so a host that only sees the status
+ * still names the right code.
+ */
+export const OFFICE_HOME_ERROR_CODES = ["invalid_request", "forbidden", "not_found", "conflict", "limit", "too_large", "unavailable", "internal"] as const;
 export const OfficeHomeErrorCodeSchema = z.enum(OFFICE_HOME_ERROR_CODES);
 export type OfficeHomeErrorCode = z.infer<typeof OfficeHomeErrorCodeSchema>;
 
-export const OFFICE_HOME_ERROR_STATUS: Record<OfficeHomeErrorCode, 400 | 403 | 404 | 409 | 413 | 503 | 500> = {
+export const OFFICE_HOME_ERROR_STATUS: Record<OfficeHomeErrorCode, 400 | 403 | 404 | 409 | 413 | 422 | 503 | 500> = {
   invalid_request: 400,
   forbidden: 403,
   not_found: 404,
   conflict: 409,
+  limit: 422,
   too_large: 413,
   unavailable: 503,
   internal: 500,
@@ -193,6 +229,7 @@ export const OFFICE_HOME_ERROR_MESSAGES: Record<OfficeHomeErrorCode, string> = {
   forbidden: "Not allowed",
   not_found: "Not found",
   conflict: "Changed elsewhere",
+  limit: "The limit is reached",
   too_large: "The request is too large",
   unavailable: "Office home is unavailable",
   internal: "Something went wrong",
@@ -215,7 +252,7 @@ export function officeHomeErrorCodeForStatus(status: number): OfficeHomeErrorCod
 /** The app inputs of `POST /api/bridge/office`. The host binds `app`; an app never names another. */
 export const OfficeBridgeInputSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("home.list"), view: OfficeHomeViewSchema, source: OfficeSourceSchema.optional(), cursor: OfficeHomeCursorSchema.optional(), limit: z.int().min(1).max(OFFICE_HOME_PAGE_MAX).optional() }),
-  z.strictObject({ kind: z.literal("home.touch"), path: AppFilePathSchema, source: OfficeSourceSchema.optional(), anchor: OfficeAnchorSchema.optional(), edited: z.boolean() }),
+  z.strictObject({ kind: z.literal("home.touch"), path: AppFilePathSchema, source: OfficeSourceSchema.optional(), anchor: OfficeAnchorSchema.optional(), intent: OfficeHomeTouchIntentSchema.optional(), edited: z.boolean().optional() }),
   z.strictObject({ kind: z.literal("home.pin"), id: z.uuid(), pinned: z.boolean(), baseRevision: z.int().min(1) }),
   z.strictObject({ kind: z.literal("home.remove"), id: z.uuid(), baseRevision: z.int().min(1) }),
   z.strictObject({ kind: z.literal("home.restore"), id: z.uuid(), baseRevision: z.int().min(1) }),
@@ -301,7 +338,7 @@ export function createOfficeHomeClient(invoke: (input: OfficeBridgeAnyInput) => 
     enabled: () => call<"home.enabled">({ kind: "home.enabled" }),
     list: (request: { view: OfficeHomeView; source?: OfficeSource; cursor?: string; limit?: number }) =>
       call<"home.list">({ kind: "home.list", ...request }),
-    touch: (request: { path: string; source?: OfficeSource; anchor?: OfficeAnchor; edited: boolean }) =>
+    touch: (request: { path: string; source?: OfficeSource; anchor?: OfficeAnchor; intent?: OfficeHomeTouchIntent; edited?: boolean }) =>
       call<"home.touch">({ kind: "home.touch", ...request }),
     pin: (request: { id: string; pinned: boolean; baseRevision: number }) => call<"home.pin">({ kind: "home.pin", ...request }),
     remove: (request: { id: string; baseRevision: number }) => call<"home.remove">({ kind: "home.remove", ...request }),

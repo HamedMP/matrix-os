@@ -7,7 +7,7 @@
  */
 import { CalendarClock, CalendarDays, CalendarRange, Grid2x2, House, List, Plug, Plus, Users } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AppFrame, AskRabbitBox, EmptyHome } from "../../../../_shared/office-ui";
+import { AppFrame, AskRabbitBox, EmptyHome, connectAppsHint } from "../../../../_shared/office-ui";
 import { instantToMs, type CalendarEvent, type IsoInstant } from "../../../../_shared/office-accounts/types/calendar";
 import type { CalendarState } from "../../model";
 import { addDays, dayKeyAt, dayStartMs, instantAtWall } from "../../model/dates";
@@ -188,6 +188,7 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
             headline="Connect a calendar"
             description="See today, free-busy and proposals across your accounts."
             primary={{ label: "Connect a calendar", icon: <Plug size={14} aria-hidden="true" />, onClick: () => onConnect?.() }}
+            hint={connectAppsHint("Google Calendar")}
             {...(onAskRabbit ? { onAskRabbit: () => onAskRabbit(RABBIT_SUGGESTIONS[2]) } : {})}
           />
         </div>

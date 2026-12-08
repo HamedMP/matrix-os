@@ -21,9 +21,11 @@ export interface EmptyHomeProps {
   /** Starts the app's Assistant from an empty home; the pill is hidden without it. */
   onAskRabbit?: () => void;
   disabled?: boolean;
+  /** A line under the actions that always names the manual way, e.g. where in Settings to connect an account. */
+  hint?: string;
 }
 
-export function EmptyHome({ icon, headline, description, primary, secondary, onAskRabbit, disabled }: EmptyHomeProps) {
+export function EmptyHome({ icon, headline, description, primary, secondary, onAskRabbit, disabled, hint }: EmptyHomeProps) {
   return (
     <div className="oui-empty-home" role="region" aria-label={headline}>
       <span className="oui-empty-home__icon" aria-hidden="true">{icon}</span>
@@ -33,6 +35,7 @@ export function EmptyHome({ icon, headline, description, primary, secondary, onA
         <button type="button" className="oui-button oui-button--primary" onClick={primary.onClick} disabled={disabled}>{primary.icon}{primary.label}</button>
         {secondary && <button type="button" className="oui-button" onClick={secondary.onClick} disabled={disabled}>{secondary.icon}{secondary.label}</button>}
       </div>
+      {hint && <p className="oui-empty-home__hint">{hint}</p>}
       {onAskRabbit && (
         <button type="button" className="oui-empty-home__rabbit" onClick={onAskRabbit} disabled={disabled}>
           <Rabbit size={18} aria-hidden="true" /> or ask a rabbit to start one

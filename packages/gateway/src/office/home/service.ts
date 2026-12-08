@@ -7,7 +7,7 @@
 import {
   OFFICE_HOME_LIST_TIMEOUT_MS,
   type OfficeActor, type OfficeAnchor, type OfficeApp, type OfficeHomeChangedEvent, type OfficeHomeCounts,
-  type OfficeHomeItem, type OfficeHomeListResponse, type OfficeHomeView, type OfficeSource, type OfficeThumbnail,
+  type OfficeHomeItem, type OfficeHomeListResponse, type OfficeHomeTouchIntent, type OfficeHomeView, type OfficeSource, type OfficeThumbnail,
 } from "@matrix-os/contracts/office-home";
 import { AppFileError } from "../../app-files/errors.js";
 import { resolveExistingAppFilePath } from "../../app-files/paths.js";
@@ -30,6 +30,17 @@ export interface OfficeHomeServiceOptions {
 }
 
 export interface OfficeHomeListInput { app: OfficeApp; view: OfficeHomeView; source?: OfficeSource | undefined; cursor?: string | undefined; limit: number }
+
+export interface OfficeHomeTouchInput {
+  app: OfficeApp;
+  path: string;
+  source: OfficeSource;
+  anchor?: OfficeAnchor | undefined;
+  intent?: OfficeHomeTouchIntent | undefined;
+  edited?: boolean | undefined;
+  /** Who edited (a `save`, or an edited `open`); the owner when omitted. Never taken from a request. */
+  by?: OfficeActor | undefined;
+}
 
 async function mapLimited<T, R>(items: readonly T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> {
   const results = new Array<R>(items.length);
@@ -72,7 +83,8 @@ export class OfficeHomeService {
     return raceDeadline(work, deadline);
   }
 
-  async touch(ownerId: string, input: { app: OfficeApp; path: string; source: OfficeSource; anchor?: OfficeAnchor | undefined; edited: boolean; by?: OfficeActor | undefined }): Promise<OfficeHomeItem> {
+  /** Records an open (the default), a save, or where the owner left the file; see `OfficeHomeTouchIntentSchema`. */
+  async touch(ownerId: string, input: OfficeHomeTouchInput): Promise<OfficeHomeItem> {
     await this.requireExisting(input.path);
     const record = await this.options.repository.touch({ ownerId, ...input });
     this.changed(input.app, record.revision);

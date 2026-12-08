@@ -169,6 +169,17 @@ describe("Calendar H.5 empty state", () => {
     fireEvent.click(within(card).getByRole("button", { name: "Connect a calendar" }));
     expect(openApp).toHaveBeenCalledWith("Settings", "settings://integrations?connect=google_calendar");
   });
+
+  // Fault (Codex P0): no host routes the Settings link yet, so the card must name the way there itself.
+  it("names the manual path to Settings › Connect Apps, also when the host refuses to open it", async () => {
+    const openApp = vi.fn(() => { throw new Error("Invalid app launch"); });
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await setup({ accounts: false, officeBridge: { ...on, openApp } as never });
+    const card = screen.getByRole("region", { name: "Connect a calendar" });
+    expect(within(card).getByText(/Settings › Connect Apps/)).toBeTruthy();
+    fireEvent.click(within(card).getByRole("button", { name: "Connect a calendar" }));
+    expect(within(card).getByText(/Settings › Connect Apps/)).toBeTruthy();
+  });
 });
 
 describe("Calendar keyboard shortcut sheet (X-4)", () => {
