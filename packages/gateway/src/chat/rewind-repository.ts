@@ -23,6 +23,12 @@ interface RewindRow {
   revision_after: string; status: "applied" | "undone"; files_restored: boolean; created_at: string | Date;
 }
 
+// Chats written before last_turn_revision was introduced use the existing admission events.
+const undoAvailable = sql<boolean>`(CASE WHEN c.last_turn_revision IS NOT NULL THEN c.last_turn_revision <= r.revision_after
+  ELSE NOT EXISTS (SELECT 1 FROM chat_outbox admission WHERE admission.chat_id = r.chat_id
+    AND admission.event_type = 'turn.accepted' AND admission.revision > r.revision_after) END)
+  AND NOT EXISTS (SELECT 1 FROM chat_rewinds newer WHERE newer.chat_id = r.chat_id AND newer.revision_after > r.revision_after)`;
+
 function toRewind(row: RewindRow): CanonicalChatRewind {
   return {
     id: row.id, chatId: row.chat_id, throughMessageId: row.through_message_id, throughSeq: Number(row.through_seq),
@@ -131,20 +137,21 @@ export class ChatRewindRepository {
     if (boundary.incompatible || Number(boundary.covered) !== chat.revision - request.baseRevision) throw conflict();
   }
 
-  /** Undo succeeds only while `chats.revision` still equals the rewind's `revision_after` (no turn admitted since). */
+  /** Validate Undo against later admissions and rewinds while holding the chat lock. */
   async undo(owner: ChatOwner, chatIdInput: string, rewindIdInput: string, input: CanonicalUndoRewindRequest): Promise<ChatRewindResult> {
     const chatId = CanonicalChatIdSchema.parse(chatIdInput);
     const rewindId = CanonicalChatRewindIdSchema.parse(rewindIdInput);
-    const request = CanonicalUndoRewindRequestSchema.parse(input);
+    CanonicalUndoRewindRequestSchema.parse(input);
     await this.chats.withTransaction(async (scoped) => {
       const tx = scoped.kysely as Transaction<ChatDatabase>;
       await sql`SET LOCAL statement_timeout = '3s'`.execute(tx);
       const chat = await this.lockChat(tx, owner, chatId);
-      const row = await sql<RewindRow>`SELECT * FROM chat_rewinds WHERE id=${rewindId} AND chat_id=${chatId}`.execute(tx);
+      const row = await sql<RewindRow & { undo_available: boolean }>`SELECT r.*, (${undoAvailable}) AS undo_available
+        FROM chat_rewinds r JOIN chats c ON c.id = r.chat_id WHERE r.id=${rewindId} AND r.chat_id=${chatId}`.execute(tx);
       const rewind = row.rows[0];
       if (!rewind) throw new ChatNotFoundError(chatId);
       if (rewind.status === "undone") return;
-      if (chat.revision !== Number(rewind.revision_after) || chat.revision !== request.baseRevision) {
+      if (!rewind.undo_available) {
         throw new ChatRewindUnavailableError("undo_expired");
       }
       const revision = chat.revision + 1;
@@ -152,7 +159,7 @@ export class ChatRewindRepository {
       const last = await sql<{ search_text: string }>`SELECT search_text FROM chat_messages WHERE chat_id=${chatId} AND rewound_by IS NULL
         ORDER BY seq DESC LIMIT 1`.execute(tx);
       await sql`UPDATE chats SET revision=${revision}, last_message_preview=${last.rows[0]?.search_text.slice(0, 280) || null}, updated_at=now()
-        WHERE id=${chatId}`.execute(tx);
+        WHERE id=${chatId} AND revision=${chat.revision}`.execute(tx);
       await sql`UPDATE chat_rewinds SET status='undone', undone_at=now() WHERE id=${rewindId}`.execute(tx);
       await scoped.appendOutboxEvent(owner, chatId, revision, "chat.updated", { rewindUndone: rewindId });
     });
@@ -164,8 +171,8 @@ export class ChatRewindRepository {
     const chatId = CanonicalChatIdSchema.parse(chatIdInput);
     const row = await sql<RewindRow>`SELECT r.* FROM chat_rewinds r JOIN chats c ON c.id = r.chat_id
       WHERE r.chat_id=${chatId} AND c.owner_type=${owner.type} AND c.owner_id=${owner.ownerId}
-        AND r.status='applied' AND r.revision_after = c.revision
-      ORDER BY r.created_at DESC LIMIT 1`.execute(this.chats.kysely);
+        AND r.status='applied' AND ${undoAvailable}
+      ORDER BY r.revision_after DESC LIMIT 1`.execute(this.chats.kysely);
     return row.rows[0] ? toRewind(row.rows[0]) : null;
   }
 

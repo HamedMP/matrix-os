@@ -57,7 +57,10 @@ it("explains an expired Undo with allowlisted copy and asks before rewinding a r
   const client = { ...createWs5ChatClient(h.request), revision: async () => (await h.chats.get(h.owner(), chatId))!.chat.revision };
   const { result } = renderHook(() => useChatBranching({ client, chatId }));
   await act(async () => { await result.current.rewindTo(ids[1]!); });
-  await sql`UPDATE chats SET revision = revision + 1 WHERE id = ${chatId}`.execute(h.fixture.db);
+  const superseding = await client.rewind(chatId, {
+    clientRequestId: "req_ui_rewind_superseding", baseRevision: await client.revision(chatId), throughMessageId: ids[0]!,
+  });
+  await client.undoRewind(chatId, superseding.rewind.id, superseding.rewind.revisionAfter);
   await act(async () => { await result.current.undoRewind(); });
   expect(result.current.rewind).toBeNull();
   expect(result.current.errorFor(ids[1]!)).toBe(UNDO_EXPIRED);
@@ -79,7 +82,10 @@ it("rereads the rewind when the transcript changes and ignores a late Undo from 
   const hook = renderHook(({ key, id }) => useChatBranching({ client, chatId: id, transcriptKey: key }), { initialProps: { key: 8, id: chatId } });
   await act(async () => { await hook.result.current.rewindTo(ids[3]!); });
   expect(hook.result.current.rewind).not.toBeNull();
-  await sql`UPDATE chats SET revision = revision + 1 WHERE id = ${chatId}`.execute(h.fixture.db);
+  const superseding = await client.rewind(chatId, {
+    clientRequestId: "req_ui_rewind_superseding", baseRevision: await client.revision(chatId), throughMessageId: ids[0]!,
+  });
+  await client.undoRewind(chatId, superseding.rewind.id, superseding.rewind.revisionAfter);
   hook.rerender({ key: 9, id: chatId });
   await waitFor(() => expect(hook.result.current.rewind).toBeNull());
   hook.unmount();

@@ -70,6 +70,7 @@ export async function createChat(deps: ChatCreationDependencies, ownerInput: Cha
       archived_at: null,
       attention: "none",
       revision: 0,
+      last_turn_revision: null,
       message_count: 0,
       collaboration: null,
       user_state: null,
