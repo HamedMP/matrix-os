@@ -10,6 +10,9 @@ import {
   InterviewResultsSchema,
   IdeaListSchema,
   PatternListSchema,
+  ReportCompareSchema,
+  ReportSnapshotSchema,
+  ReportVersionListSchema,
   VoiceOpenSchema,
   MaturitySchema,
   PlaybookListSchema,
@@ -159,6 +162,13 @@ export function createDiscoveryClient(options: DiscoveryClientOptions) {
     analytics: {
       interviews: (programmeId: string | null, signal?: AbortSignal) => call(InterviewAnalyticsSchema, `/analytics/interviews${programmeId ? `?programmeId=${enc(programmeId)}` : ""}`, { signal }),
       interviewsCsvUrl: (programmeId: string | null) => resolveUrl(`/api/discovery/analytics/interviews.csv${programmeId ? `?programmeId=${enc(programmeId)}` : ""}`),
+    },
+    reports: {
+      list: (programmeId: string, signal?: AbortSignal) => call(ReportVersionListSchema, `/programmes/${enc(programmeId)}/reports`, { signal }),
+      create: (programmeId: string) => call(ReportSnapshotSchema, `/programmes/${enc(programmeId)}/reports`, { method: "POST", body: {} }),
+      get: (programmeId: string, version: number, signal?: AbortSignal) => call(ReportSnapshotSchema, `/programmes/${enc(programmeId)}/reports/${version}`, { signal }),
+      compare: (programmeId: string, version: number, signal?: AbortSignal) => call(ReportCompareSchema, `/programmes/${enc(programmeId)}/reports/${version}/compare`, { signal }),
+      pdfUrl: (programmeId: string, version: number) => resolveUrl(`/api/discovery/programmes/${enc(programmeId)}/reports/${version}/pdf`),
     },
     projects: {
       list: (programmeId: string, signal?: AbortSignal) => call(ProjectListSchema, `/programmes/${enc(programmeId)}/projects`, { signal }),

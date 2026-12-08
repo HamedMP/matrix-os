@@ -30,6 +30,8 @@ import type { DiscoveryVoiceBridge } from "../voice-bridge.js";
 import { PatternLibrary } from "../pattern-library.js";
 import type { AdoptionService } from "../adoption-service.js";
 import { registerAdoptionRoutes } from "./adoption.js";
+import type { ReportService } from "../report-service.js";
+import { registerReportRoutes } from "./reports.js";
 import type { AnalyticsService } from "../analytics-service.js";
 import type { QuestionnaireService } from "../questionnaire-service.js";
 
@@ -53,6 +55,7 @@ export interface DiscoveryRouteDeps {
   ideas?: IdeaService;
   analytics?: AnalyticsService;
   adoption?: AdoptionService;
+  reports?: ReportService;
   personas?: VoicePersonasPort;
   warn?: (event: string, error: unknown) => void;
 }
@@ -184,6 +187,7 @@ export function createDiscoveryRoutes(deps: DiscoveryRouteDeps): Hono {
     registerInterviewRoutes(app, { interviews: deps.interviews, programmes: deps.programmes, resolveActor: deps.resolveActor, jsonLimit, links: deps.links ?? null, ...(deps.personas ? { personas: deps.personas } : {}) });
   }
 
+  if (deps.reports) registerReportRoutes(app, { reports: deps.reports, programmes: deps.programmes, resolveActor: deps.resolveActor, jsonLimit });
   if (deps.adoption) registerAdoptionRoutes(app, { adoption: deps.adoption, programmes: deps.programmes, resolveActor: deps.resolveActor, jsonLimit });
   if (deps.ideas) registerIdeaRoutes(app, { ideas: deps.ideas, patterns: new PatternLibrary(deps.db), programmes: deps.programmes, resolveActor: deps.resolveActor, jsonLimit });
   if (deps.questionnaires) registerQuestionnaireRoutes(app, { questionnaires: deps.questionnaires, programmes: deps.programmes, resolveActor: deps.resolveActor, jsonLimit });

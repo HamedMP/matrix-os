@@ -19,6 +19,7 @@ import { QuestionnaireService } from "../discovery/questionnaire-service.js";
 import { IdeaService } from "../discovery/idea-service.js";
 import { AnalyticsService } from "../discovery/analytics-service.js";
 import { AdoptionService } from "../discovery/adoption-service.js";
+import { ReportService } from "../discovery/report-service.js";
 import { createRespondentRelayRoutes } from "../discovery/routes/respondent.js";
 import { createPlatformPublicLinks, type DiscoveryPublicLinksPort } from "../discovery/public-links.js";
 import { discoveryEnabled as relayGateOpen } from "../discovery/feature-gate.js";
@@ -148,6 +149,7 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
     },
     ...options.sources,
   }, now);
+  const reports = new ReportService(db, overview, adoption, now);
   const resolveActor =
     options.resolveActor ?? createOwnerPrincipalResolver({ ownerIds: options.ownerIds ?? [], ...(options.getPrincipal ? { getPrincipal: options.getPrincipal } : {}) });
   const routes = createDiscoveryRoutes({
@@ -166,6 +168,7 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
     ideas,
     analytics,
     adoption,
+    reports,
     ...(voice ? { voice } : {}),
     links: options.links !== undefined ? options.links : options.platform?.url && options.platform.handle && options.relaySecret
       ? createPlatformPublicLinks({ platformUrl: options.platform.url, token: options.relaySecret, handle: options.platform.handle, ...(options.platform.runtimeSlot ? { runtimeSlot: options.platform.runtimeSlot } : {}) })

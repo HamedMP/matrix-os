@@ -8,6 +8,7 @@ import { migrateDiscoveryQuestionnairesV6 } from "./migrations/v6-questionnaires
 import { migrateDiscoveryIdeasV7 } from "./migrations/v7-ideas.js";
 import { migrateDiscoveryProjectsV8 } from "./migrations/v8-projects.js";
 import { migrateDiscoveryAdoptionV9 } from "./migrations/v9-adoption.js";
+import { migrateDiscoveryReportsV10 } from "./migrations/v10-reports.js";
 
 type Timestamp = ColumnType<Date, Date | string, Date | string>;
 type Json<T> = ColumnType<T, string, string>;
@@ -280,6 +281,15 @@ export interface DiscoveryPlaybookProgressTable {
   done_at: Timestamp;
 }
 
+export interface DiscoveryReportsTable {
+  programme_id: string;
+  version: number;
+  snapshot: Json<Record<string, unknown>>;
+  participants: number;
+  created_by: string;
+  created_at: Timestamp;
+}
+
 export interface DiscoverySchemaMigrationsTable {
   version: number;
   applied_at: Timestamp;
@@ -311,6 +321,7 @@ export interface DiscoveryDatabase {
   discovery_assessments: DiscoveryAssessmentsTable;
   discovery_maturity_snapshots: DiscoveryMaturitySnapshotsTable;
   discovery_playbook_progress: DiscoveryPlaybookProgressTable;
+  discovery_reports: DiscoveryReportsTable;
 }
 
 export type DiscoveryDb = Kysely<DiscoveryDatabase>;
@@ -332,6 +343,7 @@ export const DISCOVERY_MIGRATIONS: readonly DiscoveryMigration[] = [
   { version: 7, up: migrateDiscoveryIdeasV7 },
   { version: 8, up: migrateDiscoveryProjectsV8 },
   { version: 9, up: migrateDiscoveryAdoptionV9 },
+  { version: 10, up: migrateDiscoveryReportsV10 },
 ];
 
 /**
