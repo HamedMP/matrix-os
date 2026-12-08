@@ -33,7 +33,12 @@ export async function seedPeopleApp(db: Kysely<any>, noted: readonly BrainNotedC
   });
 }
 
-type AppSlug = "brain-people" | "brain-subscriptions";
+export type AppSlug = "brain-people" | "brain-subscriptions";
+
+/** The name as brain_app_links stores it: the key under which Brain put (or found) a row in an app. */
+export function appNameKey(name: string): string {
+  return name.trim().toLowerCase().slice(0, 200);
+}
 
 /** Runs `work` in the caller's transaction, or in a new one. */
 function inTransaction<T>(db: Kysely<any>, work: (trx: Kysely<any>) => Promise<T>): Promise<T> {
@@ -45,7 +50,7 @@ function inTransaction<T>(db: Kysely<any>, work: (trx: Kysely<any>) => Promise<T
  * claimant, so concurrent confirmations add one row, and a row the owner later deleted is not re-added.
  */
 async function claimAppName(trx: Kysely<any>, app: AppSlug, name: string): Promise<boolean> {
-  const claimed = await sql<{ name_key: string }>`INSERT INTO brain_app_links (app, name_key) VALUES (${app}, ${name.trim().toLowerCase().slice(0, 200)})
+  const claimed = await sql<{ name_key: string }>`INSERT INTO brain_app_links (app, name_key) VALUES (${app}, ${appNameKey(name)})
     ON CONFLICT (app, name_key) DO NOTHING RETURNING name_key`.execute(trx);
   return claimed.rows.length > 0;
 }

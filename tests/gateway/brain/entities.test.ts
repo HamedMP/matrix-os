@@ -294,8 +294,11 @@ describe("Greptile #4207 store and route fixes", () => {
   });
 
   it("refuses to correct a confirmed entity (its copy lives in the app now)", async () => {
+    const { sql } = await import("kysely");
     const h = await createBrainHarness();
     try {
+      await sql.raw(`CREATE SCHEMA IF NOT EXISTS "brain-subscriptions"`).execute(h.db);
+      await sql.raw(`CREATE TABLE "brain-subscriptions".subscriptions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text)`).execute(h.db);
       const repo = new BrainEntityRepository(h.db, null);
       await repo.upsertCandidates(OWNER, extractSubscriptions([receipt("netflix.com", "2026-10-03", "€13.99"), receipt("netflix.com", "2026-11-03", "€13.99")]));
       const [entity] = await repo.list(OWNER);
