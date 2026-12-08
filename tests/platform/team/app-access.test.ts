@@ -154,6 +154,31 @@ describe("viewer card and access requests (spec 2789 B2)", () => {
     expect(after).toMatchObject({ state: "request", pendingRequest: { requestId: again.requestId, state: "pending" } });
   });
 
+  it("preserves the pending revision when approving during a membership outage", async () => {
+    await stopSharing();
+    const call = await app();
+    const request = AccessRequestSchema.parse(await (await call("POST", `/api/team/apps/${scopeId}/access-requests`, {})).json());
+    actor = owner;
+    clock = new Date(clock.getTime() + 61_000);
+    clerkDown = true;
+    expect((await approve(call, request.requestId, request.revision)).status).toBe(503);
+    expect(await requestRow(request.requestId)).toMatchObject({ state: "pending", revision: request.revision });
+    clock = new Date(clock.getTime() + 11_000);
+    clerkDown = false;
+    expect((await approve(call, request.requestId, request.revision)).status).toBe(200);
+  });
+
+  it("lets the owner deny an existing request while the app needs a readiness recheck", async () => {
+    await stopSharing();
+    const call = await app();
+    const request = AccessRequestSchema.parse(await (await call("POST", `/api/team/apps/${scopeId}/access-requests`, {})).json());
+    await sql`UPDATE collaboration_directory SET app_state = 'needs_recheck', audience = NULL WHERE scope_id = ${scopeId}`.execute(db);
+    actor = owner;
+    const response = await call("POST", `/api/team/access-requests/${request.requestId}/decide`, { decision: "deny", revision: request.revision });
+    expect(response.status).toBe(200);
+    expect(await requestRow(request.requestId)).toMatchObject({ state: "denied" });
+  });
+
   it.each(["pending", "approving"])("closes a %s request if the requester leaves before approval settles", async (state) => {
     await stopSharing();
     const { call, access } = await compose();

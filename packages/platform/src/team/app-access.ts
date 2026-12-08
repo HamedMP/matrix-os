@@ -66,10 +66,10 @@ const SETTLE_SHARE_BATCH = 50;
  * lands wholly before or wholly after the request change that depends on it: `FOR SHARE` waits for
  * an event that is committing, reads its result, and holds off the next one until this transaction ends.
  */
-async function lockShare(trx: Kysely<AppAccessDatabase>, scopeId: string): Promise<{ open: boolean } | null> {
-  const share = await trx.selectFrom("collaboration_directory").select(["app_state", "audience"])
+async function lockShare(trx: Kysely<AppAccessDatabase>, scopeId: string) {
+  const share = await trx.selectFrom("collaboration_directory").select(["owner_id", "organization_id", "app_state", "audience"])
     .where("scope_id", "=", scopeId).where("kind", "=", "app").forShare().executeTakeFirst();
-  return share ? { open: share.app_state === "active" && share.audience === "current_membership" } : null;
+  return share && { ownerId: share.owner_id, organizationId: share.organization_id, open: share.app_state === "active" && share.audience === "current_membership" };
 }
 
 function requesterIsMember(organizationId: ReturnType<typeof sql>, actorId: ReturnType<typeof sql>) {
@@ -105,14 +105,17 @@ export class TeamAppAccess {
     this.now = deps.now ?? (() => new Date());
   }
 
-  private async app(scopeId: string) {
+  private async app(scopeId: string, actorId: string) {
     return this.db.selectFrom("collaboration_directory as d")
       .leftJoin("organizations as o", "o.organization_id", "d.organization_id")
       .select(["d.scope_id", "d.owner_id", "d.organization_id", "d.app_id", "d.app_name", "d.app_state", "d.app_access", "d.updated_at", "o.name as organization_name"])
       .where("d.scope_id", "=", scopeId).where("d.kind", "=", "app")
       // A stopped share publishes `audience: null` but keeps its organization; it still gets the
       // removal card and requests. Membership of that organization is checked by the caller.
-      .where((eb) => eb.or([eb("d.audience", "=", "current_membership"), eb("d.app_state", "=", "stopped")]))
+      .where((eb) => eb.or([
+        eb("d.audience", "=", "current_membership"), eb("d.app_state", "=", "stopped"),
+        eb.and([eb("d.owner_id", "=", actorId), eb("d.app_state", "=", "needs_recheck")]),
+      ]))
       .executeTakeFirst();
   }
 
@@ -132,7 +135,7 @@ export class TeamAppAccess {
    * stored subject, request lookups, answers) uses the row's own `scope_id`, which is lower case.
    */
   private async visibleApp(actorId: string, scopeId: string) {
-    const app = await this.app(scopeId);
+    const app = await this.app(scopeId, actorId);
     if (!app || !app.organization_id || !app.organization_name) return null;
     if (app.owner_id !== actorId && !(await this.deps.isCurrentMember({ organizationId: app.organization_id, actorId }))) return null;
     return { ...app, organization_id: app.organization_id, organization_name: app.organization_name };
@@ -287,9 +290,15 @@ export class TeamAppAccess {
     const now = this.now();
     const decided = await this.db.transaction().execute(async (trx) => {
       const share = await lockShare(trx, request.subject_ref);
-      await trx.selectFrom("organizations").select("organization_id")
-        .where("organization_id", "=", request.organization_id).forShare().execute();
-      const state = input.decision === "deny" ? "denied" : share?.open ? "approved" : "approving";
+      if (!share || share.organizationId !== request.organization_id) throw new TeamOrgError("not_found", "Request not found");
+      if (share.ownerId !== input.actorId) throw new TeamOrgError("forbidden", "Forbidden");
+      const eligibility = await trx.selectFrom("organizations")
+        .select(requesterIsMember(sql.val(request.organization_id), sql.val(request.requester_actor_id)).as("projected_member"))
+        .where("organization_id", "=", request.organization_id).forShare().executeTakeFirst();
+      if (input.decision === "approve" && !member && eligibility?.projected_member) {
+        throw new TeamOrgError("unavailable", "Organizations unavailable");
+      }
+      const state = input.decision === "deny" ? "denied" : share.open ? "approved" : "approving";
       const nextState = state === "denied" ? state : sql<RequestRow["state"]>`CASE WHEN ${member}
         AND ${requesterIsMember(sql.ref("organization_access_requests.organization_id"), sql.ref("organization_access_requests.requester_actor_id"))}
         THEN ${state} ELSE 'expired' END`;

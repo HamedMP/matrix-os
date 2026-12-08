@@ -149,6 +149,33 @@ describe("organization membership projection (T016/T019)", () => {
     } finally { await projection.shutdown(); }
   });
 
+  it.each([false, true])("uses the exact absence check time for a membership updated during the roster scan (provider clock ahead: %s)", async (providerAhead) => {
+    let omitted = false;
+    const projection = createOrganizationMembershipProjection({
+      repository, now: () => clock, upstream: {
+        listMembers: async () => {
+          if (!omitted) return snapshot(org, [member]);
+          clock = new Date(clock.getTime() + 1_000);
+          await repository.applyMembership({
+            organizationId: org, actorId: member, membershipId: `orgmem_${member}`,
+            state: "active", role: "org:admin", sourceUpdatedAt: new Date(clock.getTime() + (providerAhead ? 500 : 0)),
+          });
+          return snapshot(org, []);
+        },
+        listMembersForActors: async () => [],
+      },
+    });
+    try {
+      await projection.reconcile(org);
+      clock = new Date(clock.getTime() + 1_000);
+      omitted = true;
+      const result = await projection.reconcile(org);
+      expect(result.verified).toBe(!providerAhead);
+      if (providerAhead) expect(await projection.isCurrentMember({ organizationId: org, actorId: member })).toBe(false);
+      else expect((await repository.getMembership({ organizationId: org, actorId: member }))?.state).toBe("removed");
+    } finally { await projection.shutdown(); }
+  });
+
   it("does not end a replacement membership projected during an absence lookup", async () => {
     let members = [member];
     const listMembersForActors = vi.fn(async () => {

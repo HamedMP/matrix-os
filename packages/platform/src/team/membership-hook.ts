@@ -17,7 +17,7 @@ export async function settleLinkTeams(db: Kysely<TeamOrgDatabase>, filter?: { or
     .innerJoin("organization_memberships as m", (join) => join.onRef("m.organization_id", "=", "i.organization_id")
       .onRef("m.actor_id", "=", "r.actor_id").onRef("m.membership_id", "=", "r.membership_id"))
     .selectAll("i").select(["r.actor_id", "r.updated_at", "m.membership_id", "m.state as membership_state"])
-    .where("r.teams_pending", "=", true).where("r.state", "=", "joined");
+    .where("r.teams_pending", "=", true).where("r.link_creation_confirmed", "=", true).where("r.state", "=", "joined");
   if (filter) pending = pending.where("i.organization_id", "=", filter.organizationId).where("r.actor_id", "=", filter.actorId);
   const rows = await pending.orderBy("r.membership_id").orderBy("r.invite_id").limit(50).forShare("m").forUpdate("r").execute();
   for (const row of rows) {

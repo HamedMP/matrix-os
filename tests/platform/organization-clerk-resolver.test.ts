@@ -137,6 +137,17 @@ describe("Clerk organization upstream pagination boundary", () => {
     ]);
   });
 
+  it("keeps a rejected create distinct from finding an existing membership", async () => {
+    const actor = "user_member0000000000000000";
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, init?: RequestInit) =>
+      init?.method === "POST" ? new Response(null, { status: 422 }) : Response.json({
+        data: [{ id: "orgmem_other", created_at: 4_000, public_user_data: { user_id: actor } }],
+      }));
+    const client = new ClerkOrganizationUpstreamClient({ secretKey: "test", fetchImpl });
+    await expect(client.createMembership(org, actor, "org:member")).rejects.toThrow();
+    expect(await client.getMembership(org, actor)).toMatchObject({ membershipId: "orgmem_other" });
+  });
+
   it("creates a hosted Clerk invitation with a private reference for the Matrix extras", async () => {
     const matrixInviteId = "10000000-0000-4000-8000-000000000001";
     const fetchImpl = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {

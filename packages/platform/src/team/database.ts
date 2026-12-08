@@ -71,6 +71,7 @@ export interface OrganizationInviteRedemptionsTable {
   /** Clerk's id of the one membership this join stands on (set when it becomes `joined`). */
   membership_id: ColumnType<string | null, string | null | undefined, string | null>;
   teams_pending: Generated<boolean>;
+  link_creation_confirmed: Generated<boolean>;
 }
 
 /** Clerk invitation revokes requested by Matrix and awaiting delivery. */
@@ -138,9 +139,8 @@ export interface TeamOrgDatabase extends OrganizationPlatformDatabase {
 }
 
 export const TEAM_ORG_SCHEMA_REVISION = {
-  // 8 is layer B2 below this one, 7 is A3; 4 and 6 were B2 on earlier A3 bases. Never reuse a generation.
-  generation: 14,
-  fingerprint: "ws11-team-org-c0-link-teams-v14",
+  generation: 16,
+  fingerprint: "ws11-team-org-c0-link-provenance-v16",
 } as const;
 
 export async function bootstrapTeamOrgDatabase(db: Kysely<TeamOrgDatabase>): Promise<void> {
@@ -241,6 +241,7 @@ async function createTeamOrgTables(db: Transaction<TeamOrgDatabase>): Promise<vo
   `.execute(db);
   await sql`ALTER TABLE organization_invite_redemptions ADD COLUMN IF NOT EXISTS membership_id TEXT,
     ADD COLUMN IF NOT EXISTS teams_pending BOOLEAN NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS link_creation_confirmed BOOLEAN NOT NULL DEFAULT false,
     DROP COLUMN IF EXISTS first_claimed_at, DROP COLUMN IF EXISTS member_at_first_claim`.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS idx_organization_redemptions_pending_teams
     ON organization_invite_redemptions (membership_id) WHERE teams_pending`.execute(db);
@@ -329,6 +330,7 @@ async function addMembershipHardening(db: Transaction<TeamOrgDatabase>): Promise
         SELECT 1 FROM organization_invite_redemptions r JOIN organization_invites i ON i.invite_id = r.invite_id
         WHERE i.organization_id = g.organization_id AND gm.group_id = ANY(i.group_ids)
           AND r.actor_id = gm.actor_id AND r.state = 'joined' AND r.membership_id = m.membership_id
+          AND (i.kind <> 'link' OR r.link_creation_confirmed)
           AND r.updated_at = gm.added_at)
   `.execute(db);
   await sql`

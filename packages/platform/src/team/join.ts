@@ -265,9 +265,11 @@ export class TeamJoin {
     const existing = await this.currentMembership(invite.organization_id, actorId);
     if (existing === "unknown") return { status: "pending", organizationName };
     let membership = existing;
+    let creationConfirmed = false;
     if (!membership && canWrite) {
       try {
         membership = await this.deps.upstream.createMembership(invite.organization_id, actorId, invite.role);
+        creationConfirmed = true;
       } catch (error: unknown) {
         console.warn("[team] Clerk membership creation could not be confirmed", error instanceof Error ? error.name : "UnknownError");
         const recovered = await this.currentMembership(invite.organization_id, actorId);
@@ -279,21 +281,22 @@ export class TeamJoin {
     if (membership) await this.deps.reconcileOrganization?.(invite.organization_id).catch((error: unknown) => {
       console.warn("[team] projection refresh after join failed", error instanceof Error ? error.name : "UnknownError");
     });
-    const outcome = await this.finishJoin(invite, actorId, claimed.attempts, membership?.membershipId ?? null);
+    const outcome = await this.finishJoin(invite, actorId, claimed.attempts, membership?.membershipId ?? null, creationConfirmed);
     if (outcome !== "joined") return outcome === "failed" ? { status: "failed" } : { status: "pending", organizationName };
     return { status: "joined", organizationId: invite.organization_id, organizationName };
   }
 
-  private async finishJoin(invite: InviteRow, actorId: string, attempt: number, membershipId: string | null) {
+  private async finishJoin(invite: InviteRow, actorId: string, attempt: number, membershipId: string | null, creationConfirmed: boolean) {
     const now = this.now();
     return this.deps.db.transaction().execute(async (trx) => {
       await lockOrganizationSeats(trx, invite.organization_id);
       await lockMembershipProjection(trx, invite.organization_id);
       const current = await trx.selectFrom("organization_invites").select("state")
         .where("invite_id", "=", invite.invite_id).forUpdate().executeTakeFirstOrThrow();
-      const teamsPending = Boolean(membershipId && invite.group_ids.length && current.state !== "revoked");
+      const teamsPending = creationConfirmed && invite.group_ids.length > 0 && current.state !== "revoked";
       const settled = await trx.updateTable("organization_invite_redemptions")
-        .set({ state: membershipId ? "joined" : "failed", membership_id: membershipId, teams_pending: teamsPending, updated_at: now, revision: sql`revision + 1` })
+        .set({ state: membershipId ? "joined" : "failed", membership_id: membershipId, link_creation_confirmed: creationConfirmed,
+          teams_pending: teamsPending, updated_at: now, revision: sql`revision + 1` })
         .where("invite_id", "=", invite.invite_id).where("actor_id", "=", actorId)
         .where("state", "=", "awaiting_upstream").where("attempts", "=", attempt)
         .returning("state").executeTakeFirst();

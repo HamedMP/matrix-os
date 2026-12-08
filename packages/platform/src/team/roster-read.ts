@@ -129,7 +129,8 @@ export function createRevokedJoinActions(options: {
           eb("i.created_at", "<=", createdAt), eb("i.clerk_accepted_at", ">=", createdAt)]),
         eb.exists(eb.selectFrom("organization_invite_redemptions as r").select("r.invite_id")
           .whereRef("r.invite_id", "=", "i.invite_id").where("r.actor_id", "=", member.actorId)
-          .where("r.membership_id", "=", member.membershipId).where("r.state", "=", "joined")),
+          .where("r.membership_id", "=", member.membershipId).where("r.state", "=", "joined")
+          .where("r.link_creation_confirmed", "=", true)),
       ])).limit(1).executeTakeFirst();
     return Boolean(linked);
   }

@@ -545,6 +545,21 @@ describe("Join page and acceptance (spec 2789 A3)", () => {
         expect(await accept(run.call, used.code)).toEqual({ status: "pending", organizationName: "Northwind" });
       });
 
+      it("keeps a member admitted independently out of an earlier link's teams", async () => {
+        const run = await app();
+        const group = await newGroup(run.call, "Finance");
+        const link = await createLink(run.call, { groupIds: [group.groupId] });
+        clerk.createMembership.mockRejectedValueOnce(new Error("delivery unknown"));
+        actor = newcomer;
+        expect((await accept(run.call, link.code)).status).toBe("pending");
+        clock = new Date(clock.getTime() + 61_000);
+        upstreamMembers.push(newcomer);
+        clerkCreatedAt.set(newcomer, clock);
+        await run.composition.join!.retryAwaitingUpstream();
+        expect(await projection.isCurrentMember({ organizationId: org, actorId: newcomer })).toBe(true);
+        expect(await teamMembers()).toEqual([]);
+      });
+
       it("P1-1: a join waiting on Clerk is never finished on a membership that only the stale projection still has", async () => {
         const run = await app();
         const group = await newGroup(run.call, "Finance");

@@ -213,7 +213,7 @@ export class ClerkOrganizationUpstreamClient implements ClerkOrganizationUpstrea
   }
 
   /**
-   * Adds a member directly for a Matrix link invite. If Clerk already has that member, return its id.
+   * A successful create response identifies the membership this operation created.
    */
   async createMembership(organizationId: string, actorId: string, role: OrganizationManagementRole): Promise<{ membershipId: string }> {
     const id = ClerkOrganizationIdSchema.parse(organizationId);
@@ -229,10 +229,6 @@ export class ClerkOrganizationUpstreamClient implements ClerkOrganizationUpstrea
       return { membershipId: body.id };
     }
     await response.body?.cancel();
-    // A 422 counts as success only when Clerk confirms the membership exists (a retried accept);
-    // any other 422 is a failure the caller retries.
-    const existing = response.status === 422 ? await this.getMembership(id, actorId) : null;
-    if (existing) return { membershipId: existing.membershipId };
     throw new Error(`Clerk upstream responded ${response.status}`);
   }
 

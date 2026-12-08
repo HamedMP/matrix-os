@@ -210,7 +210,7 @@ export class TeamInvites {
       const restored = await trx.updateTable("organization_invites")
         .set({ state: "pending", revoked_at: null, revision: sql`revision + 1` })
         .where("organization_id", "=", input.organizationId).where("invite_id", "=", input.inviteId).where("kind", "=", "link")
-        .where("state", "=", "revoked").where("revision", "=", input.revision)
+        .where("state", "=", "revoked").where("revision", "=", input.revision).where("expires_at", ">", now)
         .where("use_count", "=", 0).where("revoked_at", ">=", windowStart).returning("invite_id").executeTakeFirst();
       if (!restored) throw new TeamOrgError("conflict", "Changed elsewhere");
       await recordOrgAudit(trx, { ...input, action: "team.invite.restored", subjectRef: input.inviteId });

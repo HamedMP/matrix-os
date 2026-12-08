@@ -302,6 +302,7 @@ export class PlatformOrganizationRepository {
     snapshot: { organization: OrganizationSnapshot; members: readonly MembershipSnapshot[] },
     verifiedAt: Date,
     confirmedAbsent?: readonly MembershipAbsenceCandidate[],
+    absenceCheckedAt: Date = verifiedAt,
   ): Promise<{
     verified: boolean;
     endedMemberships: EndedMembership[];
@@ -329,6 +330,7 @@ export class PlatformOrganizationRepository {
         }
       }
       const ended: EndedMembership[] = [];
+      let verified = true;
       for (const member of snapshot.members) {
         await repo.applyMembership({ ...member, organizationId: org.organizationId, state: "active" });
       }
@@ -338,15 +340,16 @@ export class PlatformOrganizationRepository {
           actorId: candidate.actorId,
           membershipId: candidate.membershipId,
           role: "org:member",
-          sourceUpdatedAt: verifiedAt,
+          sourceUpdatedAt: absenceCheckedAt,
           state: "removed",
         });
         if (result.ended) ended.push({ organizationId: org.organizationId, actorId: candidate.actorId });
+        else verified = false;
       }
-      await repo.db.updateTable("organizations").set({ verified_at: verifiedAt, updated_at: repo.now() })
+      await repo.db.updateTable("organizations").set({ verified_at: verified ? verifiedAt : null, updated_at: repo.now() })
         .where("organization_id", "=", org.organizationId).execute();
       const current = await repo.getOrganization(org.organizationId);
-      return { verified: true, endedMemberships: ended, membershipEpoch: current?.membershipEpoch ?? org.membershipEpoch };
+      return { verified, endedMemberships: ended, membershipEpoch: current?.membershipEpoch ?? org.membershipEpoch };
     });
   }
 

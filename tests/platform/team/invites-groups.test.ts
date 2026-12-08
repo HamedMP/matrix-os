@@ -284,6 +284,16 @@ describe("Team groups and invites (spec 2789 A2)", () => {
       expect(rows).toEqual([{ attempts: 2, updated_at: clock }, { attempts: 9, updated_at: expect.any(Date) }]);
     });
 
+    it("refuses Undo when a revoked link reaches its expiry during the undo window", async () => {
+      const { call } = await app();
+      const { invite } = CreateInviteLinkResultSchema.parse(await (await call("POST", `/api/organizations/${org}/invite-links`, {})).json());
+      const path = `/api/organizations/${org}/invites/${invite.inviteId}`;
+      clock = new Date(new Date(invite.expiresAt).getTime() - 1_000);
+      const { revision } = await (await call("DELETE", path)).json() as { revision: number };
+      clock = new Date(invite.expiresAt);
+      expect((await call("POST", `${path}/undo-revoke`, { revision })).status).toBe(409);
+    });
+
     it("refuses Undo after the window", async () => {
       const { call } = await app();
       const { invite } = CreateInviteLinkResultSchema.parse(await (await call("POST", `/api/organizations/${org}/invite-links`, {})).json());

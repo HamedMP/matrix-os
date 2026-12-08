@@ -103,10 +103,12 @@ export function createOrganizationMembershipProjection(options: {
       return { verified: false, endedMemberships: [] as EndedMembership[] };
     }
     let confirmedAbsent: Awaited<ReturnType<PlatformOrganizationRepository["listUnlistedMemberships"]>> | undefined;
+    let absenceCheckedAt = observedAt;
     if (upstream.listMembersForActors) {
       const listedActors = snapshot.members.map((member) => member.actorId);
       const omitted = await options.repository.listUnlistedMemberships(organizationId, listedActors);
       try {
+        absenceCheckedAt = now();
         const retained = omitted.length === 0 ? [] : await upstream.listMembersForActors(organizationId, omitted.map((member) => member.actorId));
         const retainedActors = new Set(retained.map((member) => member.actorId));
         snapshot.members = [...snapshot.members, ...retained];
@@ -116,7 +118,7 @@ export function createOrganizationMembershipProjection(options: {
         return { verified: false, endedMemberships: [] as EndedMembership[] };
       }
     }
-    const result = await options.repository.reconcileOrganization(snapshot, observedAt, confirmedAbsent);
+    const result = await options.repository.reconcileOrganization(snapshot, observedAt, confirmedAbsent, absenceCheckedAt);
     if (result.endedMemberships.length > 0) {
       try {
         await options.onMembershipEnded?.(result.endedMemberships, result.membershipEpoch);
