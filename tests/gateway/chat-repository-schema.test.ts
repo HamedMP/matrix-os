@@ -44,6 +44,7 @@ describe("ChatRepository", () => {
       "chat_outbox",
       "chat_project_setups",
       "chat_queued_turns",
+      "chat_rewinds",
       "chat_run_adapter_state",
       "chat_run_events",
       "chat_run_steers",
