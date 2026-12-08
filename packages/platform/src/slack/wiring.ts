@@ -49,7 +49,7 @@ export async function createSlackApp(options: SlackAuthorityDependencies & {
   let sweeping: Promise<void> | undefined;
   const cleanup = () => {
     if (closed || sweeping) return;
-    sweeping = Promise.all([repository.cleanup(), replay.sweep(), routeSettings.sweepNotices(), spend.sweep(), routes.replayPending()]).then(() => undefined).catch((error: unknown) => console.warn("[slack] cleanup failed", error instanceof Error ? error.name : "UnknownError"))
+    sweeping = Promise.all([repository.cleanup(), replay.sweep(), routeSettings.sweepNotices(), spend.sweep(), routes.replayPending(), routes.recoverInteractions()]).then(() => undefined).catch((error: unknown) => console.warn("[slack] cleanup failed", error instanceof Error ? error.name : "UnknownError"))
       .finally(() => { sweeping = undefined; });
   };
   cleanup();

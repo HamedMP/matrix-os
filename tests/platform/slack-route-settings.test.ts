@@ -5,7 +5,7 @@
  * exactly once after linking; stale or non-admin writes are refused.
  */
 import { createHmac } from "node:crypto";
-import { Kysely } from "kysely";
+import { Kysely, sql } from "kysely";
 import { KyselyPGlite } from "kysely-pglite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bootstrapSlackDatabase, type SlackDatabase } from "../../packages/platform/src/slack/database.js";
@@ -138,6 +138,28 @@ describe("Slack route switches (R-S1, R-X2)", () => {
     expect(dispatch).toHaveBeenCalledTimes(1);
     expect(api.postMessage).not.toHaveBeenCalled();
   });
+
+  // codex P1-3: the Slack routes kill switch alone turns v2 off, exactly like studio_v2_messaging off.
+  it("falls back to legacy dispatch, 503 settings and no replay when only messaging_slack_routes is off", async () => {
+    flags = "all,-messaging_slack_routes"; app = makeApp();
+    for (const path of ["/api/slack/workspaces", "/api/slack/workspaces/T123/routes", "/api/slack/workspaces/T123/summary"]) {
+      const response = await app.request(path);
+      expect([path, response.status, await response.json()]).toEqual([path, 503, { error: "unavailable" }]);
+    }
+    expect((await put({ ...routesOn(), baseRevision: 0 })).status).toBe(503);
+    expect((await routeSettings.get("A123", "T123")).revision).toBe(0);
+    await link();
+    // Every v2 route is off for this workspace: v2 would answer with a notice and dispatch nothing.
+    expect((await event(dm("hello"), "Ev1")).status).toBe(200);
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(api.postMessage).not.toHaveBeenCalled();
+    // Held messages wait (until their 24 h expiry) while the switch is off.
+    await replay.hold({ appId: "A123", teamId: "T123", userId: "U123", channelId: "D123", kind: "direct_message", text: "held", eventId: "EvH", ts: "1.0" });
+    await app.replayPending();
+    await app.shutdownSlack();
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(await (db as unknown as Kysely<SlackMessagingV2Database>).selectFrom("slack_pending_replays").select("event_id").execute()).toEqual([{ event_id: "EvH" }]);
+  });
 });
 
 describe("Connect DM and replay for unlinked people (R-S2)", () => {
@@ -161,7 +183,7 @@ describe("Connect DM and replay for unlinked people (R-S2)", () => {
     expect(dispatch.mock.calls.every((call) => /^EvR/.test(call[0].event.eventId) && call[0].destination.eventId === call[0].event.eventId)).toBe(true);
     expect(await (db as unknown as Kysely<SlackMessagingV2Database>).selectFrom("slack_pending_replays").selectAll().execute()).toEqual([]);
     // A second link completion finds nothing to replay.
-    expect(await replay.take("A123", "T123", "U123")).toEqual([]);
+    expect(await replay.claim("A123", "T123", "U123")).toEqual([]);
   });
 
   it("lists a workspace that sorts after the first 200 installations (Greptile #4144)", async () => {
@@ -223,15 +245,127 @@ describe("Connect DM and replay for unlinked people (R-S2)", () => {
   it("replays nothing after 24 hours", async () => {
     await replay.hold({ appId: "A123", teamId: "T123", userId: "U123", channelId: "D123", kind: "direct_message", text: "late", eventId: "EvL", ts: "1.0" });
     clock = new Date(clock.getTime() + 24 * 3_600_000);
-    expect(await replay.take("A123", "T123", "U123")).toEqual([]);
+    expect(await replay.claim("A123", "T123", "U123")).toEqual([]);
     expect(await replay.sweep()).toBe(1);
+  });
+
+  // codex P0-3: held messages are leased in place; nothing is deleted before its receipt completes.
+  const heldIds = async () => (await (db as unknown as Kysely<SlackMessagingV2Database>).selectFrom("slack_pending_replays").select("event_id").orderBy("event_id").execute()).map((row) => row.event_id);
+  const held = (eventId: string, ts: string, text = "question") => ({ appId: "A123", teamId: "T123", userId: "U123", channelId: "D123", kind: "direct_message" as const, text, eventId, ts });
+
+  it("keeps a held message when the replay dies between the claim and admission, and replays it on a later pass (codex P0-3)", async () => {
+    await routeSettings.update("A123", "T123", { ...routesOn(), baseRevision: 0 }, "user_admin");
+    await replay.hold(held("Ev1", "1.0"));
+    await link();
+    // The platform dies right after claiming the held message: the receipt is never acquired and nothing is admitted.
+    const claimEvent = repo.claimEvent.bind(repo);
+    const crash = vi.spyOn(repo, "claimEvent").mockImplementationOnce(async () => { throw new Error("platform restarted"); });
+    await app.replayPending();
+    await vi.waitFor(() => expect(crash).toHaveBeenCalledTimes(1));
+    await app.shutdownSlack();
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(await heldIds()).toEqual(["Ev1"]);
+    crash.mockImplementation(claimEvent);
+    // A new worker after the restart finds the message and delivers it exactly once.
+    clock = new Date(clock.getTime() + 5 * 60_000);
+    app = makeApp();
+    await app.replayPending();
+    await vi.waitFor(async () => expect(await heldIds()).toEqual([]));
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(dispatch.mock.calls[0][0].event.text).toBe("question");
+  });
+
+  it("does not hand a claimed message to a second worker until the lease lapses, and keeps its expiry (codex P0-3)", async () => {
+    await replay.hold(held("Ev1", "1.0"));
+    const expiry = clock.getTime() + 24 * 3_600_000;
+    // pendingUsers lists only linked people: unlinked holders (the usual case) never crowd them out.
+    expect(await replay.pendingUsers()).toEqual([]);
+    await sql`INSERT INTO slack_employee_links (app_id, team_id, slack_user_id, actor_id, organization_id, created_at)
+      VALUES ('A123', 'T123', 'U123', 'user_employee', ${org}, ${clock})`.execute(db);
+    const first = await replay.claim("A123", "T123", "U123");
+    expect(first.map((message) => message.event.text)).toEqual(["question"]);
+    // The first worker crashed without releasing: the row is still there, leased.
+    expect(await replay.claim("A123", "T123", "U123")).toEqual([]);
+    expect(await replay.pendingUsers()).toEqual([]);
+    clock = new Date(clock.getTime() + 5 * 60_000);
+    expect(await replay.pendingUsers()).toEqual([{ appId: "A123", teamId: "T123", slackUserId: "U123" }]);
+    const second = await replay.claim("A123", "T123", "U123");
+    expect(second).toHaveLength(1);
+    // The lapsed lease cannot delete or release the row the new worker holds.
+    expect(await replay.complete(first[0]!)).toBe(false);
+    await replay.release(first[0]!);
+    expect(await replay.claim("A123", "T123", "U123")).toEqual([]);
+    const rows = await (db as unknown as Kysely<SlackMessagingV2Database>).selectFrom("slack_pending_replays").select("expires_at").execute();
+    expect(rows.map((row) => new Date(row.expires_at).getTime())).toEqual([expiry]);
+    expect(await replay.complete(second[0]!)).toBe(true);
+    expect(await heldIds()).toEqual([]);
+  });
+
+  it("keeps a held message whose decryption key is missing instead of deleting it (codex P0-3)", async () => {
+    await replay.hold(held("Ev1", "1.0"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const rotated = new SlackReplayStore(db as unknown as Kysely<SlackMessagingV2Database>, [{ id: "p2", key: Buffer.alloc(32, 9) }], { now: () => clock });
+    expect(await rotated.claim("A123", "T123", "U123")).toEqual([]);
+    expect(warn).toHaveBeenCalledWith("[slack] held message key unavailable");
+    warn.mockRestore();
+    expect(await heldIds()).toEqual(["Ev1"]);
+    // Once the key is back the message is still replayable, after the unreadable backoff.
+    clock = new Date(clock.getTime() + 61 * 60_000);
+    expect((await replay.claim("A123", "T123", "U123")).map((message) => message.event.text)).toEqual(["question"]);
+    // Past its 24 h expiry the sweep removes it like any other.
+    clock = new Date(clock.getTime() + 24 * 3_600_000);
+    expect(await replay.sweep()).toBe(1);
+  });
+
+  it("deletes exactly the replayed message and keeps the one whose replay failed (codex P0-3)", async () => {
+    await routeSettings.update("A123", "T123", { ...routesOn(), baseRevision: 0 }, "user_admin");
+    await replay.hold(held("Ev1", "1.0", "first"));
+    await replay.hold(held("Ev2", "2.0", "second"));
+    await link();
+    dispatch.mockImplementation(async (input) => {
+      if (input.event.text === "second") throw new Error("owner offline");
+      return { ownerId: "user_employee" };
+    });
+    await app.replayPending();
+    await vi.waitFor(() => expect(dispatch.mock.calls.map((call) => call[0].event.text)).toEqual(["first", "second"]));
+    await app.shutdownSlack();
+    expect(await heldIds()).toEqual(["Ev2"]);
+  });
+
+  it("dispatches a held message once when two replay passes race (codex P0-3)", async () => {
+    await routeSettings.update("A123", "T123", { ...routesOn(), baseRevision: 0 }, "user_admin");
+    await replay.hold(held("Ev1", "1.0"));
+    await link();
+    const other = makeApp();
+    await Promise.all([app.replayPending(), other.replayPending()]);
+    await vi.waitFor(async () => expect(await heldIds()).toEqual([]));
+    await Promise.all([app.shutdownSlack(), other.shutdownSlack()]);
+    expect(dispatch).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a held message when the person is no longer linked at replay time (codex P0-3)", async () => {
+    await routeSettings.update("A123", "T123", { ...routesOn(), baseRevision: 0 }, "user_admin");
+    await replay.hold(held("Ev1", "1.0"));
+    await link();
+    const strict = createSlackAppRoutes({ config, repository: repo, api, resolveActor: async () => actor,
+      resolveDestination: async () => ({ ownerId: "user_employee", runtimeId: "runtime_1" }), requireOrgAdmin: async () => admin, isCurrentMember: async () => false,
+      authorizeChannelBinding: async () => true, authenticateRuntime: async () => ({ ownerId: actor! }), authorizeReply: async () => true, dispatch, now: () => clock,
+      messaging: { gate: createMessagingFeatureGate({ env: { MATRIX_FLAGS: flags } }), routeSettings, replay } });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await strict.replayPending();
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledWith("[slack] held message replay failed", "Error"));
+    await strict.shutdownSlack();
+    warn.mockRestore();
+    expect(dispatch).not.toHaveBeenCalled();
+    // The original row stays under its own id and expiry; no second copy is held under the replay id.
+    expect(await heldIds()).toEqual(["Ev1"]);
   });
 
   it("sends nothing and holds nothing when the admin turned the connect DM off", async () => {
     await routeSettings.update("A123", "T123", { routes: { dm: true, bound: true, unbound: false, rabbit: false }, connectDm: false, baseRevision: 0 }, "user_admin");
     await event(dm("hello"), "Ev1");
     expect(api.postMessage).not.toHaveBeenCalled();
-    expect(await replay.take("A123", "T123", "U123")).toEqual([]);
+    expect(await replay.claim("A123", "T123", "U123")).toEqual([]);
   });
 
   it("purges held messages and settings on uninstall", async () => {

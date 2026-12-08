@@ -3,7 +3,7 @@ import { bodyLimit } from "hono/body-limit";
 import {
   SlackSpendCapUpdateSchema, SlackSpendPolicyUpdateSchema, SlackSpendQuerySchema, SlackSpendSettleSchema, SlackTeamParamSchema, type MessagingErrorCode,
 } from "@matrix-os/contracts";
-import type { MessagingFeatureGate } from "../messaging-rabbit/feature-gate.js";
+import { SLACK_ROUTES_FLAG, type MessagingFeatureGate } from "../messaging-rabbit/feature-gate.js";
 import { authorizeSlackDestination } from "./destination-authority.js";
 import { spendMonth, spendMonths, type SlackSpendRepository } from "./spend.js";
 import { ActorIdSchema } from "./types.js";
@@ -32,7 +32,7 @@ export function createSlackSpendRoutes(options: SlackAppRouteOptions & { spend: 
     if (!installed || installed.state !== "active" || !await options.isCurrentMember({ actorId: actor.data, organizationId: installed.organizationId })) {
       return { error: fail(c, "forbidden", 403) } as const;
     }
-    if (!await options.gate.isEnabled("studio_v2_messaging", installed.organizationId)) return { error: fail(c, "unavailable", 503) } as const;
+    if (!await options.gate.isEnabled(SLACK_ROUTES_FLAG, installed.organizationId)) return { error: fail(c, "unavailable", 503) } as const;
     const admin = await options.requireOrgAdmin({ actorId: actor.data, organizationId: installed.organizationId });
     if (write && !admin) return { error: fail(c, "forbidden", 403) } as const;
     return { actorId: actor.data, orgId: installed.organizationId, admin } as const;

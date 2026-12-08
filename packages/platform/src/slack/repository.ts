@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { sql, type Kysely, type Transaction } from "kysely";
 import type { SlackDatabase } from "./database.js";
-import type { SlackChannelBinding, SlackEmployeeLink, SlackInstallation, SlackReplyDestination } from "./types.js";
+import { claimSlackChannelRevision, type SlackMessagingV2Database } from "./route-settings.js";
+import type { SlackChannelBinding, SlackChannelBindingWrite, SlackEmployeeLink, SlackInstallation, SlackReplyDestination } from "./types.js";
 
 export class SlackRepositoryError extends Error {
   constructor(public readonly code: "conflict" | "expired" | "forbidden" | "capacity") { super("Slack request unavailable"); this.name = "SlackRepositoryError"; }
@@ -14,6 +15,10 @@ export type SlackReceiptClaim = { outcome: "claimed"; leaseToken: string } | { o
 function installation(row: SlackDatabase["slack_installations"]): SlackInstallation {
   return { appId: row.app_id, teamId: row.team_id, organizationId: row.organization_id, installedBy: row.installed_by,
     botUserId: row.bot_user_id, encryptedBotToken: row.encrypted_bot_token, generation: row.generation, state: row.state };
+}
+function binding(row: SlackDatabase["slack_channel_bindings"]): SlackChannelBinding {
+  return { appId: row.app_id, teamId: row.team_id, channelId: row.channel_id, organizationId: row.organization_id, scopeId: row.scope_id,
+    approvedOutput: row.approved_output, configuredBy: row.configured_by };
 }
 
 export type SlackLinkTransaction = (actorId: string, work: (trx: Kysely<SlackDatabase>) => Promise<void>) => Promise<void>;
@@ -154,20 +159,37 @@ export class SlackRepository {
   async removeLink(appId: string, teamId: string, actorId: string): Promise<void> {
     await this.db.deleteFrom("slack_employee_links").where("app_id", "=", appId).where("team_id", "=", teamId).where("actor_id", "=", actorId).execute();
   }
-  async saveChannelBinding(input: SlackChannelBinding, options: { expectedInstallationGeneration?: number } = {}): Promise<void> {
-    await this.db.transaction().execute(async (trx) => {
+  /**
+   * R-X2: with `baseRevision` the write claims the channel's next revision in its own statement (the one
+   * revision the channel table shows, shared with the channel's route and grants; 0 = none yet), and a
+   * stale writer gets the current state back. Without it the write is unconditional, for callers that
+   * hold no view. Either way it runs under the installation row lock, fenced to the active generation.
+   */
+  async saveChannelBinding(input: SlackChannelBinding, options: { expectedInstallationGeneration?: number; baseRevision?: number } = {}): Promise<SlackChannelBindingWrite> {
+    return this.db.transaction().execute(async (trx) => {
       const installed = await trx.selectFrom("slack_installations").selectAll().where("app_id", "=", input.appId).where("team_id", "=", input.teamId).forUpdate().executeTakeFirst();
       if (!installed || installed.state !== "active" || installed.organization_id !== input.organizationId
         || (options.expectedInstallationGeneration !== undefined && installed.generation !== options.expectedInstallationGeneration)) throw new SlackRepositoryError("forbidden");
+      let revision: number | null = null;
+      if (options.baseRevision !== undefined) {
+        const channels = trx as unknown as Transaction<SlackMessagingV2Database>;
+        revision = await claimSlackChannelRevision(channels, input, options.baseRevision, input.configuredBy, this.now());
+        if (revision === null) {
+          const route = await channels.selectFrom("slack_channel_routes").select("revision").where("app_id", "=", input.appId).where("team_id", "=", input.teamId).where("channel_id", "=", input.channelId).executeTakeFirst();
+          const row = await trx.selectFrom("slack_channel_bindings").selectAll().where("app_id", "=", input.appId).where("team_id", "=", input.teamId).where("channel_id", "=", input.channelId).executeTakeFirst();
+          return { status: "conflict", current: { revision: route?.revision ?? 0, binding: row ? binding(row) : null } };
+        }
+      }
       await trx.insertInto("slack_channel_bindings").values({ app_id: input.appId, team_id: input.teamId, channel_id: input.channelId,
         organization_id: input.organizationId, scope_id: input.scopeId, approved_output: input.approvedOutput, configured_by: input.configuredBy, updated_at: this.now() })
         .onConflict((oc) => oc.columns(["app_id", "team_id", "channel_id"]).doUpdateSet({ scope_id: input.scopeId,
           approved_output: input.approvedOutput, configured_by: input.configuredBy, updated_at: this.now() })).execute();
+      return { status: "ok", revision };
     });
   }
   async getChannelBinding(appId: string, teamId: string, channelId: string): Promise<SlackChannelBinding | null> {
     const row = await this.db.selectFrom("slack_channel_bindings").selectAll().where("app_id", "=", appId).where("team_id", "=", teamId).where("channel_id", "=", channelId).executeTakeFirst();
-    return row ? { appId, teamId, channelId, organizationId: row.organization_id, scopeId: row.scope_id, approvedOutput: row.approved_output, configuredBy: row.configured_by } : null;
+    return row ? binding(row) : null;
   }
   async claimEvent(key: SlackReceiptKey, digest: string): Promise<SlackReceiptClaim> {
     return this.db.transaction().execute(async (trx) => {
@@ -186,9 +208,12 @@ export class SlackRepository {
       return { outcome: "claimed", leaseToken };
     });
   }
-  async settleEvent(key: SlackReceiptKey, leaseToken: string, completed: boolean): Promise<void> {
-    await this.db.updateTable("slack_event_receipts").set({ state: completed ? "completed" : "pending", lease_until: this.now() })
-      .where("app_id", "=", key.appId).where("team_id", "=", key.teamId).where("event_id", "=", key.eventId).where("lease_token", "=", leaseToken).execute();
+  /** True only when this lease still owned the receipt and settled it. */
+  async settleEvent(key: SlackReceiptKey, leaseToken: string, completed: boolean): Promise<boolean> {
+    const settled = await this.db.updateTable("slack_event_receipts").set({ state: completed ? "completed" : "pending", lease_until: this.now() })
+      .where("app_id", "=", key.appId).where("team_id", "=", key.teamId).where("event_id", "=", key.eventId).where("lease_token", "=", leaseToken)
+      .returning("event_id").executeTakeFirst();
+    return Boolean(settled);
   }
   async recordDestination(key: SlackReceiptKey, leaseToken: string, destination: Omit<SlackReplyDestination, "appId" | "teamId" | "eventId">): Promise<void> {
     const row = await this.db.updateTable("slack_event_receipts").set({ destination_owner_id: destination.ownerId, destination_runtime_id: destination.runtimeId ?? null,

@@ -8,7 +8,7 @@ export interface SlackMessagingV2Database {
   slack_route_notices: { app_id: string; team_id: string; notice_key: string; sent_at: Date | string };
   slack_pending_replays: { event_id: string; app_id: string; team_id: string; slack_user_id: string; channel_id: string; ts: string; thread_ts: string | null;
     kind: "mention" | "direct_message"; text_cipher: string; key_id: string; reason: "unlinked" | "at_cap"; expires_at: Date | string; created_at: Date | string };
-  slack_installations: { app_id: string; team_id: string; organization_id: string; installed_by: string; state: "active" | "revoked"; updated_at: Date | string };
+  slack_installations: { app_id: string; team_id: string; organization_id: string; installed_by: string; generation: number; state: "active" | "revoked"; updated_at: Date | string };
   slack_employee_links: { app_id: string; team_id: string; slack_user_id: string; actor_id: string; organization_id: string; created_at: Date | string };
   slack_channel_routes: { app_id: string; team_id: string; channel_id: string; route: "org_agent" | "disabled" | "unbound"; who_can_ask: "members" | "group"; group_id: string | null;
     revision: number; updated_by: string; updated_at: Date | string };
@@ -16,6 +16,28 @@ export interface SlackMessagingV2Database {
   slack_channel_bindings: { app_id: string; team_id: string; channel_id: string; scope_id: string; approved_output: boolean };
 }
 export const SLACK_GRANTS_PER_CHANNEL = 20;
+
+/** What a channel write is checked against: the channel revision the admin holds and the installation generation they were authorized under. */
+export type SlackChannelFence = { baseRevision: number; generation: number };
+export type SlackChannelState = { route: "org_agent" | "disabled" | "unbound"; revision: number; grants: Array<{ grantId: string; access: "read" | "write" }> };
+export type SlackGrantWrite = { status: "ok"; revision: number } | { status: "conflict"; current: SlackChannelState } | { status: "capacity" } | { status: "forbidden" };
+class GrantCapacityReached extends Error {}
+
+/**
+ * R-X2: one revision per channel covers its route, its grants and its project binding. Claims the next
+ * revision in a single statement (`baseRevision` 0 = no row yet) and returns it, or null when the caller's
+ * view is stale. The claimed row stays locked until the caller's transaction ends, so the write that
+ * depends on it commits with it.
+ */
+export async function claimSlackChannelRevision(trx: Transaction<SlackMessagingV2Database>, channel: { appId: string; teamId: string; channelId: string },
+  baseRevision: number, actorId: string, at: Date): Promise<number | null> {
+  const claimed = baseRevision === 0
+    ? await trx.insertInto("slack_channel_routes").values({ app_id: channel.appId, team_id: channel.teamId, channel_id: channel.channelId, route: "unbound", who_can_ask: "members",
+      group_id: null, revision: 1, updated_by: actorId, updated_at: at }).onConflict((oc) => oc.columns(["app_id", "team_id", "channel_id"]).doNothing()).returning("revision").executeTakeFirst()
+    : await trx.updateTable("slack_channel_routes").set({ updated_by: actorId, updated_at: at, revision: sql<number>`revision + 1` })
+      .where("app_id", "=", channel.appId).where("team_id", "=", channel.teamId).where("channel_id", "=", channel.channelId).where("revision", "=", baseRevision).returning("revision").executeTakeFirst();
+  return claimed?.revision ?? null;
+}
 
 export interface SlackRouteState {
   routes: Record<SlackRoute, boolean>;
@@ -104,32 +126,77 @@ export class SlackRouteSettingsRepository {
     return this.db.selectFrom("slack_channel_routes").selectAll().where("app_id", "=", appId).where("team_id", "=", teamId).where("channel_id", "=", channelId).executeTakeFirst() ?? null;
   }
 
-  /** R-X2: revision-checked in the write. Every state, "unbound" included, is a row, so revisions never restart. */
-  async setChannelRoute(appId: string, teamId: string, channelId: string, input: { route: "org_agent" | "disabled" | "unbound"; baseRevision: number }, actorId: string):
-    Promise<"ok" | "conflict"> {
+  /**
+   * R-X2: revision-checked in the write. Every state, "unbound" included, is a row, so revisions never restart.
+   * With `generation`, the write is also refused once the workspace was removed or reinstalled.
+   */
+  async setChannelRoute(appId: string, teamId: string, channelId: string, input: { route: "org_agent" | "disabled" | "unbound"; baseRevision: number }, actorId: string, generation?: number):
+    Promise<"ok" | "conflict" | "forbidden"> {
     const at = this.now();
-    const written = input.baseRevision === 0
-      ? await this.db.insertInto("slack_channel_routes").values({ app_id: appId, team_id: teamId, channel_id: channelId, route: input.route, who_can_ask: "members",
-        group_id: null, revision: 1, updated_by: actorId, updated_at: at }).onConflict((oc) => oc.columns(["app_id", "team_id", "channel_id"]).doNothing()).returning("revision").executeTakeFirst()
-      : await this.db.updateTable("slack_channel_routes").set({ route: input.route, updated_by: actorId, updated_at: at, revision: sql<number>`revision + 1` })
-        .where("app_id", "=", appId).where("team_id", "=", teamId).where("channel_id", "=", channelId).where("revision", "=", input.baseRevision).returning("revision").executeTakeFirst();
-    return written ? "ok" : "conflict";
-  }
-
-  async setGrant(appId: string, teamId: string, channelId: string, grantId: string, access: "read" | "write", actorId: string): Promise<"ok" | "capacity"> {
     return this.db.transaction().execute(async (trx) => {
-      await sql`SELECT pg_advisory_xact_lock(hashtext(${`slack-grants:${appId}:${teamId}:${channelId}`}))`.execute(trx);
-      const count = await trx.selectFrom("slack_channel_grants").select(sql<string>`count(*)::text`.as("count")).where("app_id", "=", appId).where("team_id", "=", teamId)
-        .where("channel_id", "=", channelId).where("grant_id", "!=", grantId).executeTakeFirstOrThrow();
-      if (Number(count.count) >= SLACK_GRANTS_PER_CHANNEL) return "capacity";
-      await trx.insertInto("slack_channel_grants").values({ app_id: appId, team_id: teamId, channel_id: channelId, grant_id: grantId, access, granted_by: actorId, created_at: this.now() })
-        .onConflict((oc) => oc.columns(["app_id", "team_id", "channel_id", "grant_id"]).doUpdateSet({ access, granted_by: actorId })).execute();
-      return "ok";
+      if (generation !== undefined && !await this.fenced(trx, appId, teamId, generation)) return "forbidden";
+      const written = input.baseRevision === 0
+        ? await trx.insertInto("slack_channel_routes").values({ app_id: appId, team_id: teamId, channel_id: channelId, route: input.route, who_can_ask: "members",
+          group_id: null, revision: 1, updated_by: actorId, updated_at: at }).onConflict((oc) => oc.columns(["app_id", "team_id", "channel_id"]).doNothing()).returning("revision").executeTakeFirst()
+        : await trx.updateTable("slack_channel_routes").set({ route: input.route, updated_by: actorId, updated_at: at, revision: sql<number>`revision + 1` })
+          .where("app_id", "=", appId).where("team_id", "=", teamId).where("channel_id", "=", channelId).where("revision", "=", input.baseRevision).returning("revision").executeTakeFirst();
+      return written ? "ok" : "conflict";
     });
   }
 
-  async removeGrant(appId: string, teamId: string, channelId: string, grantId: string): Promise<void> {
-    await this.db.deleteFrom("slack_channel_grants").where("app_id", "=", appId).where("team_id", "=", teamId).where("channel_id", "=", channelId).where("grant_id", "=", grantId).execute();
+  /** The channel's route, revision and grants: what a writer with a stale view is handed back. */
+  async channelState(appId: string, teamId: string, channelId: string, db: Kysely<SlackMessagingV2Database> = this.db): Promise<SlackChannelState> {
+    const route = await db.selectFrom("slack_channel_routes").select(["route", "revision"]).where("app_id", "=", appId).where("team_id", "=", teamId).where("channel_id", "=", channelId).executeTakeFirst();
+    const grants = await db.selectFrom("slack_channel_grants").select(["grant_id", "access"]).where("app_id", "=", appId).where("team_id", "=", teamId)
+      .where("channel_id", "=", channelId).orderBy("grant_id").limit(SLACK_GRANTS_PER_CHANNEL).execute();
+    return { route: route?.route ?? "unbound", revision: route?.revision ?? 0, grants: grants.map((row) => ({ grantId: row.grant_id, access: row.access })) };
+  }
+
+  /** R-X2: add or change one grant from the channel revision the admin holds. */
+  async setGrant(appId: string, teamId: string, channelId: string, grantId: string, access: "read" | "write", actorId: string, fence: SlackChannelFence): Promise<SlackGrantWrite> {
+    return this.writeGrants(appId, teamId, channelId, actorId, fence, async (trx) => {
+      const count = await trx.selectFrom("slack_channel_grants").select(sql<string>`count(*)::text`.as("count")).where("app_id", "=", appId).where("team_id", "=", teamId)
+        .where("channel_id", "=", channelId).where("grant_id", "!=", grantId).executeTakeFirstOrThrow();
+      if (Number(count.count) >= SLACK_GRANTS_PER_CHANNEL) return false;
+      await trx.insertInto("slack_channel_grants").values({ app_id: appId, team_id: teamId, channel_id: channelId, grant_id: grantId, access, granted_by: actorId, created_at: this.now() })
+        .onConflict((oc) => oc.columns(["app_id", "team_id", "channel_id", "grant_id"]).doUpdateSet({ access, granted_by: actorId })).execute();
+      return true;
+    });
+  }
+
+  /** R-X2: remove one grant from the channel revision the admin holds. */
+  async removeGrant(appId: string, teamId: string, channelId: string, grantId: string, actorId: string, fence: SlackChannelFence): Promise<SlackGrantWrite> {
+    return this.writeGrants(appId, teamId, channelId, actorId, fence, async (trx) => {
+      await trx.deleteFrom("slack_channel_grants").where("app_id", "=", appId).where("team_id", "=", teamId).where("channel_id", "=", channelId).where("grant_id", "=", grantId).execute();
+      return true;
+    });
+  }
+
+  /**
+   * One transaction: the installation fence, the channel revision claim, then the grant write. The claimed
+   * channel row stays locked to the end, so two writers at the same revision cannot both change grants.
+   */
+  private async writeGrants(appId: string, teamId: string, channelId: string, actorId: string, fence: SlackChannelFence,
+    write: (trx: Transaction<SlackMessagingV2Database>) => Promise<boolean>): Promise<SlackGrantWrite> {
+    try {
+      return await this.db.transaction().execute(async (trx): Promise<SlackGrantWrite> => {
+        if (!await this.fenced(trx, appId, teamId, fence.generation)) return { status: "forbidden" };
+        const revision = await claimSlackChannelRevision(trx, { appId, teamId, channelId }, fence.baseRevision, actorId, this.now());
+        if (revision === null) return { status: "conflict", current: await this.channelState(appId, teamId, channelId, trx) };
+        // At the grant cap nothing changed, so the claimed revision is rolled back with the transaction.
+        if (!await write(trx)) throw new GrantCapacityReached();
+        return { status: "ok", revision };
+      });
+    } catch (error: unknown) {
+      if (error instanceof GrantCapacityReached) return { status: "capacity" };
+      throw error;
+    }
+  }
+
+  /** Holds the installation row for the transaction: an uninstall or reinstall either finished before (refused here) or waits. */
+  private async fenced(trx: Transaction<SlackMessagingV2Database>, appId: string, teamId: string, generation: number): Promise<boolean> {
+    const installed = await trx.selectFrom("slack_installations").select(["state", "generation"]).where("app_id", "=", appId).where("team_id", "=", teamId).forShare().executeTakeFirst();
+    return installed?.state === "active" && installed.generation === generation;
   }
 
   /** Uninstall or account deletion: drop settings, notices and held messages for the workspace. */

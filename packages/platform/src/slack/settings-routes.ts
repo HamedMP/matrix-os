@@ -1,7 +1,7 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { SlackRouteSettingsUpdateSchema, SlackTeamParamSchema, type MessagingErrorCode, type SlackRouteSettings, type SlackWorkspaceSummary } from "@matrix-os/contracts";
-import type { MessagingFeatureGate } from "../messaging-rabbit/feature-gate.js";
+import { SLACK_ROUTES_FLAG, type MessagingFeatureGate } from "../messaging-rabbit/feature-gate.js";
 import type { SlackRouteSettingsRepository, SlackRouteState } from "./route-settings.js";
 import { ActorIdSchema, type SlackAuthorityDependencies } from "./types.js";
 
@@ -37,7 +37,7 @@ export function createSlackSettingsRoutes(options: SlackSettingsRouteOptions): H
     // A workspace the caller cannot see is indistinguishable from one that is not installed.
     if (!installation || !await options.isCurrentMember({ actorId, organizationId: installation.organization_id })) return { error: fail(c, "forbidden", 403) } as const;
     // Slack messaging rolls out per organization: the same subject message routing uses. Off is 503, never 404.
-    if (!await options.gate.isEnabled("studio_v2_messaging", installation.organization_id)) return { error: fail(c, "unavailable", 503) } as const;
+    if (!await options.gate.isEnabled(SLACK_ROUTES_FLAG, installation.organization_id)) return { error: fail(c, "unavailable", 503) } as const;
     return { installation, teamId: params.data.teamId } as const;
   }
   function view(state: SlackRouteState, canEdit: boolean): SlackRouteSettings {
@@ -69,7 +69,7 @@ export function createSlackSettingsRoutes(options: SlackSettingsRouteOptions): H
         let access = allowed.get(row.organization_id);
         if (!access) {
           access = !await options.isCurrentMember({ actorId, organizationId: row.organization_id }) ? "no"
-            : await options.gate.isEnabled("studio_v2_messaging", row.organization_id) ? "member" : "gated";
+            : await options.gate.isEnabled(SLACK_ROUTES_FLAG, row.organization_id) ? "member" : "gated";
           allowed.set(row.organization_id, access);
         }
         if (access === "gated") gated += 1;
