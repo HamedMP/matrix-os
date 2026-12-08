@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ChatForkProvenance, ChatMemorySwitch, createMemoryClient, createWs5ChatClient, MemoryRememberedNotices, MessageActionBar, RewindConfirm, RewindMarker, useChatBranching, useChatMemoryLearning, useStudioV2Chat, type Ws5ChatRequest } from "@matrix-os/ui";
+import { BtwSheet, ChatForkProvenance, ChatMemorySwitch, createMemoryClient, createWs5ChatClient, MemoryRememberedNotices, MessageActionBar, RewindConfirm, RewindMarker, useBtwSideChat, useChatBranching, useChatMemoryLearning, useStudioV2Chat, type Ws5ChatRequest } from "@matrix-os/ui";
 import type { ApiClient } from "../../lib/api";
 import type { ConversationMessagePresentation, ConversationPresentationCallbacks } from "../../components/conversation/presentation";
 import { createDesktopFeatureFlagSource } from "../support/desktop-feature-flags";
@@ -32,7 +32,14 @@ export function useDesktopChatBranching(api: ApiClient | null | undefined, chatI
   const [dismissed, setDismissed] = useState<{ chatId: string | null; ids: readonly string[] }>({ chatId, ids: [] });
   const dismissedIds = dismissed.chatId === chatId ? dismissed.ids : [];
   const onDismiss = (id: string) => setDismissed({ chatId, ids: [...dismissedIds.slice(-49), id] });
-  return (openChat: (chatId: string, title?: string) => void): Pick<ConversationPresentationCallbacks, "renderMessageActions" | "renderMessageAfter"> => {
+  const btw = useBtwSideChat(client, chatId);
+  /** A5: the composer's /btw handler and the side sheet shown above the composer. */
+  const side = client && chatId ? {
+    onBtw: (question: string) => { void btw.ask(question); },
+    sheet: (onSendToMain: (text: string) => void) => <BtwSheet placement="composer" open={btw.open} asking={btw.asking} error={btw.error} onRetry={btw.retry}
+      revision={btw.revision} chatId={chatId} client={btw.panelClient} onClose={btw.close} onSendToMain={onSendToMain} />,
+  } : null;
+  const callbacks = (openChat: (chatId: string, title?: string) => void): Pick<ConversationPresentationCallbacks, "renderMessageActions" | "renderMessageAfter"> => {
     if (!client) return {};
     return {
       renderMessageAfter: (message: ConversationMessagePresentation) => (
@@ -48,6 +55,7 @@ export function useDesktopChatBranching(api: ApiClient | null | undefined, chatI
       renderMessageActions: (message: ConversationMessagePresentation) => message.id.startsWith("msg_") ? (
         <MessageActionBar
           onRewind={() => { void branching.rewindTo(message.id); }}
+          onAskSide={() => { void btw.ask("", message.id); }}
           busy={branching.busyMessageId === message.id ? "fork" : branching.rewindBusy === message.id ? "rewind" : null}
           error={branching.errorFor(message.id)}
           onFork={() => {
@@ -59,6 +67,7 @@ export function useDesktopChatBranching(api: ApiClient | null | undefined, chatI
       ) : null,
     };
   };
+  return Object.assign(callbacks, { side });
 }
 
 /** "Forked from <parent>" above a forked chat's transcript on Electron (R1). Hidden unless the flags are on. */

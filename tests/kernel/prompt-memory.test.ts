@@ -71,3 +71,15 @@ describe("System prompt memory integration", () => {
     expect(prompt).toContain("[fact]");
   });
 });
+
+// Fault: a memory the owner forgot in Postgres keeps reaching the kernel prompt from the legacy SQLite store.
+it("uses the port's memories instead of the legacy store when given", () => {
+  const dir = resolve(mkdtempSync(join(tmpdir(), "prompt-memory-port-")));
+  mkdirSync(join(dir, "system"), { recursive: true });
+  const legacy = createDB(join(dir, "system", "matrix.db"));
+  createMemoryStore(legacy).remember("Forgotten in Postgres", { category: "fact" });
+  const prompt = buildSystemPrompt(dir, legacy, [{ content: "Still remembered", kind: "preference" }]);
+  expect(prompt).toContain("- [preference] Still remembered");
+  expect(prompt).not.toContain("Forgotten in Postgres");
+  rmSync(dir, { recursive: true, force: true });
+});

@@ -55,6 +55,7 @@ export interface DispatchOptions {
   ownerAudioTranscriber?: OwnerAudioTranscriber;
   terminalTools?: TerminalAgentKernelTools;
   documentTools?: KernelConfig["documentTools"];
+  memoryPort?: KernelConfig["memoryPort"];
 }
 
 export interface DispatchContext {
@@ -247,6 +248,7 @@ export function createDispatcher(opts: DispatchOptions): Dispatcher {
         osViewTools: opts.osViewTools,
         terminalTools: opts.terminalTools,
         documentTools: opts.documentTools,
+        memoryPort: opts.memoryPort,
         ownerAudioTranscriber: opts.ownerAudioTranscriber,
       };
       try {
@@ -401,6 +403,7 @@ export function createDispatcher(opts: DispatchOptions): Dispatcher {
             osViewTools: opts.osViewTools,
             terminalTools: opts.terminalTools,
             documentTools: opts.documentTools,
+            memoryPort: opts.memoryPort,
             ownerAudioTranscriber: opts.ownerAudioTranscriber,
           };
 

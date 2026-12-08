@@ -880,7 +880,11 @@ function WorkTabContent({
           <BotHeaderContext.Provider value={!agentsOpen && headerAgentId ? botHeaderContainer : null}>
           <ChatAgentsContent hostedChrome client={client?.agents} scopeKey={`${route}:${projectSlug ?? ""}:${initialChatView ?? ""}:${initialChatId ?? "draft"}`}
             onOpenBotChat={openBotChat} providerCatalog={agentProviderCatalog}>
-            <WorkArchiveOutlet client={client} projects={projects}>{content}{draftInspector}</WorkArchiveOutlet>
+            <WorkArchiveOutlet client={client} projects={projects} onOpenChat={(chatId) => {
+              void client?.getDetail(chatId, { limit: 1 }).then((detail) => { if (detail) selectRailChat(detail.record); }).catch((error: unknown) => {
+                console.warn("[work] Restored chat could not open:", error instanceof Error ? error.name : "UnknownError");
+              });
+            }}>{content}{draftInspector}</WorkArchiveOutlet>
           </ChatAgentsContent>
           </BotHeaderContext.Provider>
           </BotHeaderBindingContext.Provider>
