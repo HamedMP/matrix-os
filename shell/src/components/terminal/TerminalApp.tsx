@@ -65,6 +65,7 @@ import { useDesktopTerminalSessionState } from "./useDesktopTerminalSessionState
 import { useTerminalSessionCreate } from "./useTerminalSessionCreate";
 import { ShellSharedTerminal } from "./ShellSharedTerminal";
 import { useTerminalAddressOpen } from "./terminal-address-links";
+import { TerminalQuickSearch } from "./TerminalQuickSearch";
 
 export { TERMINAL_INPUT_EVENT };
 export type { TerminalInputEventDetail };
@@ -555,7 +556,7 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
 
   // Address links (spec 2772 C1): focus the tab already showing that terminal, else attach a new tab to it.
   useTerminalAddressOpen(({ sessionId, entry }) => {
-    const showing = tabsRef.current.find((tab) => getSessionIds(tab.paneTree).includes(sessionId));
+    const showing = tabsRef.current.find((tab) => getPaneIdsForSession(tab.paneTree, sessionId).length > 0);
     if (showing) activateTab(showing.id);
     else addTab(entry.cwd, entry.name, false, undefined, sessionId);
   });
@@ -1254,6 +1255,7 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
       onKeyDown={handleKeyDown}
     >
       <TerminalAppContext.Provider value={storeApi}>
+        {mobile ? null : <TerminalQuickSearch containerRef={containerRef} />}
         {mobile ? (embeddedChrome ? <TerminalEmbeddedToolbar /> : <TerminalWorkspaceChrome />) : null}
         {terminalDesign && !mobile ? <TerminalDesignTabStrip design={terminalDesign} instanceId={tabStripInstanceId} /> : null}
         <div

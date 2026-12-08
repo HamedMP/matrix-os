@@ -16,6 +16,7 @@ import { HerdrCoreRuntimeAdapter } from "./herdr-core-adapter.js";
 import { createEngineRoutingAdapter } from "./engine-routing-adapter.js";
 import { runHerdrDevRuntime } from "./herdr-dev-runtime.js";
 import { createTerminalDirectory } from "./terminal-directory.js";
+import { createTerminalSearch } from "./terminal-search.js";
 import { ZellijCliRuntimeAdapter } from "./zellij-adapter.js";
 import { resolveTerminalRuntimeLimits } from "./runtime-config.js";
 import { startHeldPaneExitSweep } from "./held-pane-exit-sweep.js";
@@ -158,12 +159,20 @@ async function main(): Promise<void> {
       return projectFolders.folders.get(projectId);
     },
   });
+  const search = createTerminalSearch({
+    directory,
+    capture: async (ref, lines) => {
+      const screen = await runtime.captureScreen({ ...ref, lines });
+      return screen ? [...screen.scrollback, ...screen.viewport] : null;
+    },
+  });
   const server = new TerminalRuntimeSocketServer({
     socketPath,
     runtime,
     agentStatus,
     engineStatus,
     directory,
+    search,
   });
   await server.start();
   const orphanSweep = startTerminalOrphanSweepLifecycle({
@@ -207,6 +216,7 @@ async function main(): Promise<void> {
     await orphanSweep.close();
     await runBestEffortTerminalShutdown(() => runtime.shutdown());
     herdr?.close();
+    search.close();
   };
   process.once("SIGTERM", () => { void close().then(() => process.exit(0)); });
   process.once("SIGINT", () => { void close().then(() => process.exit(0)); });
