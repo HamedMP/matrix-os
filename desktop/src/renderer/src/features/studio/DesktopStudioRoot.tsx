@@ -3,7 +3,7 @@ import { MessageSquare, Plus, Terminal } from "lucide-react";
 import { Button } from "@matrix-os/ui";
 import {
   buildCurrentComputer, buildSessionTree, SetupChecklist, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, EmptyState, fleetHealth, FleetStatus, MatrixAgentButton, Rail, RightPanelHost, setActiveContext, ShellLayout,
-  ShortcutSheet, StatusBar, StudioSidebar, TabBar, Titlebar, ViewSwitcher, useStudioRootAttributes,
+  ShortcutSheet, StatusBar, StudioSidebar, TabBar, Titlebar, ViewSwitcher, useStudioActiveViewMarker, useStudioRootAttributes,
   type SidebarRow,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
@@ -120,6 +120,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const [sheetOpen, setSheetOpen] = useState(false);
   const [popoverOpen, setPopoverOpen] = useState(false);
   useStudioRootAttributes(true, undefined, desktopStudioMaterial());
+  useStudioActiveViewMarker(true);
   useOverlayLease(sheetOpen);
   useShowReopenedHiddenTab(activeTabId);
   useChecklistObservation({ status, connected: data.connected, tabs, sessions: data.namedSessions, hydrated: firstRunHydrated });

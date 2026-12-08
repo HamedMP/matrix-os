@@ -5,7 +5,7 @@ import { MessageSquare, Plus, Terminal } from "lucide-react";
 import { Button } from "@matrix-os/ui";
 import {
   BROWSER_RESERVED_SHORTCUTS, buildSessionTree, SetupChecklist, type RightPanelContext, EmptyState, fleetHealth, FleetStatus, isTypingTarget, MatrixAgentButton, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
-  StudioSidebar, studioHost, TabBar, Titlebar, ViewSwitcher, useStudioRootAttributes, type SidebarRow,
+  StudioSidebar, studioHost, TabBar, Titlebar, ViewSwitcher, useStudioActiveViewMarker, useStudioRootAttributes, type SidebarRow,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
 import type { ChatState } from "@/hooks/useChatState";
@@ -47,6 +47,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const [sheetOpen, setSheetOpen] = useState(false);
   const [page, setPage] = useState<"apps" | null>(null);
   useStudioRootAttributes(true);
+  useStudioActiveViewMarker(true);
 
   const connected = chat?.connected ?? true;
   const checklistFacts = useWebFirstRun((s) => s.facts);

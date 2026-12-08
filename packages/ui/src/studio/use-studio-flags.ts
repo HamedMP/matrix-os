@@ -97,6 +97,25 @@ function applyHolders(root: HTMLElement): void {
   applyStudioRootAttributes(root, true, theme, material);
 }
 
+let activeViews = 0;
+
+/**
+ * `data-studio-active` on the document root while a Studio view itself is mounted. `data-studio-v2` only
+ * says the feature is on (Desktop/Canvas hold it for the view picker); Studio-only styles and hosted
+ * app presentation key on this marker instead. Reference-counted across Studio roots.
+ */
+export function useStudioActiveViewMarker(active: boolean): void {
+  useEffect(() => {
+    if (typeof document === "undefined" || !active) return;
+    activeViews += 1;
+    document.documentElement.setAttribute("data-studio-active", "");
+    return () => {
+      activeViews = Math.max(0, activeViews - 1);
+      if (activeViews === 0) document.documentElement.removeAttribute("data-studio-active");
+    };
+  }, [active]);
+}
+
 /**
  * Reference-counted: the view host, Studio, first run and the gallery can all hold the attributes; they
  * come off only when the last enabled holder unmounts. `theme` defaults to the applied Appearance mode

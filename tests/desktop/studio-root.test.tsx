@@ -249,6 +249,7 @@ describe("Studio theme follows Settings → Appearance", () => {
 
     const view = render(<DesktopStudioRoot onViewChange={vi.fn()} />);
     expect(root.getAttribute("data-studio-theme")).toBe("light");
+    expect(root.hasAttribute("data-studio-active")).toBe(true);
 
     await act(async () => { await useAppearance.getState().setMode("dark"); });
     expect(root.getAttribute("data-studio-theme")).toBe("dark");
@@ -259,6 +260,7 @@ describe("Studio theme follows Settings → Appearance", () => {
     view.unmount();
     expect(root.hasAttribute("data-studio-theme")).toBe(false);
     expect(root.hasAttribute("data-studio-v2")).toBe(false);
+    expect(root.hasAttribute("data-studio-active")).toBe(false);
     vi.mocked(invoke).mockImplementation(async () => ({ value: null }) as never);
   });
 });

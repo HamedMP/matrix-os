@@ -70,6 +70,25 @@ describe("Web Studio", () => {
     expect(screen.getByTestId("web-studio")).toBeInTheDocument();
   });
 
+  // Fault: the feature marker stays on in Web Desktop/Canvas, so hosted apps could not tell
+  // Studio was showing (D41).
+  it("marks the root active only while Studio itself shows, with the applied Appearance theme", () => {
+    const root = document.documentElement;
+    root.setAttribute("data-theme", "dark");
+    try {
+      render(<WebViewHost />);
+      expect(root.hasAttribute("data-studio-v2")).toBe(true);
+      expect(root.hasAttribute("data-studio-active")).toBe(false);
+      fireEvent.keyDown(window, { code: "Digit3", ctrlKey: true, metaKey: true });
+      expect(root.hasAttribute("data-studio-active")).toBe(true);
+      expect(root.getAttribute("data-studio-theme")).toBe("dark");
+      act(() => { fireEvent.click(screen.getByRole("radio", { name: "Desktop" })); });
+      expect(root.hasAttribute("data-studio-active")).toBe(false);
+    } finally {
+      root.removeAttribute("data-theme");
+    }
+  });
+
   it("shows open windows as tabs: open = tab, minimized = background tab", () => {
     useWindowManager.setState({
       windows: [

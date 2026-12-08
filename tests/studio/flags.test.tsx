@@ -5,7 +5,7 @@
 import React from "react";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { applyStudioRootAttributes, useStudioFlags, useStudioRootAttributes, type StudioFlags } from "@matrix-os/ui/studio";
+import { applyStudioRootAttributes, useStudioActiveViewMarker, useStudioFlags, useStudioRootAttributes, type StudioFlags } from "@matrix-os/ui/studio";
 import type { FeatureFlagListener, FeatureFlagSource } from "../../packages/ui/src/feature-flags";
 
 afterEach(() => {
@@ -113,6 +113,41 @@ describe("studio root attribute", () => {
     expect(document.documentElement.hasAttribute("data-studio-v2")).toBe(true);
     rerender(<Host on={false} />);
     expect(document.documentElement.hasAttribute("data-studio-v2")).toBe(false);
+  });
+});
+
+// Fault: `data-studio-v2` is also held in Desktop/Canvas while the flag is on (for the view picker),
+// so hosted apps and Studio-only styles could not tell whether Studio itself is showing (D41).
+describe("studio active-view marker", () => {
+  function Studio() {
+    useStudioActiveViewMarker(true);
+    return null;
+  }
+  function ViewHost({ studio }: { studio: boolean }) {
+    useStudioRootAttributes(true);
+    return studio ? <Studio /> : null;
+  }
+
+  it("is on only while a Studio view is mounted, even when the feature marker stays", () => {
+    const root = document.documentElement;
+    const view = render(<ViewHost studio={false} />);
+    expect(root.hasAttribute("data-studio-v2")).toBe(true);
+    expect(root.hasAttribute("data-studio-active")).toBe(false);
+    view.rerender(<ViewHost studio />);
+    expect(root.hasAttribute("data-studio-active")).toBe(true);
+    view.rerender(<ViewHost studio={false} />);
+    expect(root.hasAttribute("data-studio-active")).toBe(false);
+    expect(root.hasAttribute("data-studio-v2")).toBe(true);
+    view.unmount();
+  });
+
+  it("two Studio roots: the marker stays until the last one unmounts", () => {
+    const first = render(<Studio />);
+    const second = render(<Studio />);
+    second.unmount();
+    expect(document.documentElement.hasAttribute("data-studio-active")).toBe(true);
+    first.unmount();
+    expect(document.documentElement.hasAttribute("data-studio-active")).toBe(false);
   });
 });
 
