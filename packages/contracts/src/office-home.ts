@@ -102,12 +102,28 @@ export const OfficeHomeListResponseSchema = z.strictObject({
 });
 export type OfficeHomeListResponse = z.infer<typeof OfficeHomeListResponseSchema>;
 
+/**
+ * What a touch records:
+ * - `open` (the default): the file was opened. The row moves to the top of
+ *   Recent and is created when missing; `anchor` is stored when given, and
+ *   `edited: true` also records an owner edit.
+ * - `anchor`: where the owner left the file. Only the `anchor` (required) of a
+ *   row already on the home changes; nothing is reordered or created, and a
+ *   file that is not on the home (or was removed from it) answers `not_found`.
+ * - `save`: the file was saved. The edit time and who edited are recorded;
+ *   nothing is reordered. A file that is not on the home yet gets its row.
+ */
+export const OfficeHomeTouchIntentSchema = z.enum(["open", "anchor", "save"]);
+export type OfficeHomeTouchIntent = z.infer<typeof OfficeHomeTouchIntentSchema>;
+
 export const OfficeHomeTouchRequestSchema = z.strictObject({
   app: OfficeAppSchema,
   path: AppFilePathSchema,
   source: OfficeSourceSchema.default("matrix_home"),
   anchor: OfficeAnchorSchema.optional(),
-  edited: z.boolean(),
+  intent: OfficeHomeTouchIntentSchema.default("open"),
+  /** Read only with `intent: "open"`: the open also changed the file. */
+  edited: z.boolean().default(false),
 });
 export type OfficeHomeTouchRequest = z.input<typeof OfficeHomeTouchRequestSchema>;
 
@@ -215,7 +231,7 @@ export function officeHomeErrorCodeForStatus(status: number): OfficeHomeErrorCod
 /** The app inputs of `POST /api/bridge/office`. The host binds `app`; an app never names another. */
 export const OfficeBridgeInputSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("home.list"), view: OfficeHomeViewSchema, source: OfficeSourceSchema.optional(), cursor: OfficeHomeCursorSchema.optional(), limit: z.int().min(1).max(OFFICE_HOME_PAGE_MAX).optional() }),
-  z.strictObject({ kind: z.literal("home.touch"), path: AppFilePathSchema, source: OfficeSourceSchema.optional(), anchor: OfficeAnchorSchema.optional(), edited: z.boolean() }),
+  z.strictObject({ kind: z.literal("home.touch"), path: AppFilePathSchema, source: OfficeSourceSchema.optional(), anchor: OfficeAnchorSchema.optional(), intent: OfficeHomeTouchIntentSchema.optional(), edited: z.boolean().optional() }),
   z.strictObject({ kind: z.literal("home.pin"), id: z.uuid(), pinned: z.boolean(), baseRevision: z.int().min(1) }),
   z.strictObject({ kind: z.literal("home.remove"), id: z.uuid(), baseRevision: z.int().min(1) }),
   z.strictObject({ kind: z.literal("home.restore"), id: z.uuid(), baseRevision: z.int().min(1) }),
@@ -301,7 +317,7 @@ export function createOfficeHomeClient(invoke: (input: OfficeBridgeAnyInput) => 
     enabled: () => call<"home.enabled">({ kind: "home.enabled" }),
     list: (request: { view: OfficeHomeView; source?: OfficeSource; cursor?: string; limit?: number }) =>
       call<"home.list">({ kind: "home.list", ...request }),
-    touch: (request: { path: string; source?: OfficeSource; anchor?: OfficeAnchor; edited: boolean }) =>
+    touch: (request: { path: string; source?: OfficeSource; anchor?: OfficeAnchor; intent?: OfficeHomeTouchIntent; edited?: boolean }) =>
       call<"home.touch">({ kind: "home.touch", ...request }),
     pin: (request: { id: string; pinned: boolean; baseRevision: number }) => call<"home.pin">({ kind: "home.pin", ...request }),
     remove: (request: { id: string; baseRevision: number }) => call<"home.remove">({ kind: "home.remove", ...request }),

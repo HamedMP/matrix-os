@@ -74,6 +74,26 @@ describe("/api/office/home", () => {
     expect((await post(`${OFFICE_HOME_BASE_PATH}/touch`, { app: "docs", path: "../x.docx", edited: false })).status).toBe(400);
   });
 
+  // Fault: a route drops the touch intent, so a save or an anchor update is stored as an open (reorders Recent, credits nobody, adds a row).
+  it("passes the touch intent through the REST and bridge routes", async () => {
+    type Item = { path: string; lastOpenedAt: string; lastEditedBy: unknown };
+    const anchor = { kind: "paragraph", index: 2, label: "Intro, paragraph 2" };
+    await writeFile(join(home, "docs", "other.docx"), "x");
+    await writeFile(join(home, "docs", "third.docx"), "x");
+    const { item: opened } = await (await post(`${OFFICE_HOME_BASE_PATH}/touch`, { app: "docs", path: "docs/plan.docx", edited: false })).json() as { item: Item };
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await post(`${OFFICE_HOME_BASE_PATH}/touch`, { app: "docs", path: "docs/other.docx", edited: false });
+    const saved = await bridge({ app: "docs", input: { kind: "home.touch", path: "docs/plan.docx", intent: "save" } });
+    expect(saved.status).toBe(200);
+    expect(((await saved.json()) as { item: Item }).item).toMatchObject({ lastOpenedAt: opened.lastOpenedAt, lastEditedBy: { kind: "owner", label: "You" } });
+    const left = await post(`${OFFICE_HOME_BASE_PATH}/touch`, { app: "docs", path: "docs/plan.docx", intent: "anchor", anchor });
+    expect(((await left.json()) as { item: Item & { anchor: unknown } }).item).toMatchObject({ anchor, lastOpenedAt: opened.lastOpenedAt });
+    expect((await post(`${OFFICE_HOME_BASE_PATH}/touch`, { app: "docs", path: "docs/third.docx", intent: "anchor", anchor })).status).toBe(404);
+    expect((await bridge({ app: "docs", input: { kind: "home.touch", path: "docs/plan.docx", intent: "anchor" } })).status).toBe(400);
+    const listed = OfficeHomeListResponseSchema.parse(await (await post(`${OFFICE_HOME_BASE_PATH}/list`, { app: "docs", view: "recent" })).json());
+    expect(listed.items.map((i) => i.path)).toEqual(["docs/other.docx", "docs/plan.docx"]);
+  });
+
   // Fault: a member or peer reads the owner's rows.
   it("answers 403 to a non-owner and to a missing principal", async () => {
     principal = "intruder";

@@ -45,6 +45,19 @@ describe("agent edits mark the home row (spec 2788 §5)", () => {
     expect(listed.items[0]).toMatchObject({ path: "docs/basic.docx", lastEditedBy: { kind: "agent", label: "Assistant" } });
   });
 
+  // Fault: an agent edit is stored as an open, so a file the owner did not open jumps to the top of Recent.
+  it("credits the Assistant without moving the file in Recent", async () => {
+    let tick = 0;
+    const ticking = new OfficeHomeService({ homePath: home, repository: new OfficeHomeRepository(db, () => new Date(Date.UTC(2026, 11, 8, 0, 0, tick++))) });
+    await copyFile(join(FIXTURES, "basic.docx"), join(home, "docs", "later.docx"));
+    const opened = await ticking.touch("owner", { app: "docs", path: "docs/basic.docx", source: "matrix_home", edited: false });
+    await ticking.touch("owner", { app: "docs", path: "docs/later.docx", source: "matrix_home", edited: false });
+    await agentEditToucher(ticking, "owner")("docs/basic.docx");
+    const listed = await ticking.list("owner", { app: "docs", view: "recent", limit: 10 });
+    expect(listed.items.map((item) => item.path)).toEqual(["docs/later.docx", "docs/basic.docx"]);
+    expect(listed.items[1]).toMatchObject({ lastOpenedAt: opened.lastOpenedAt, lastEditedBy: { kind: "agent", label: "Assistant" } });
+  });
+
   // Fault: the touch runs while the path lock is still held (two locks / lock-order risk).
   it("runs the touch after the path lock is released", async () => {
     let heldDuringTouch: number | null = null;

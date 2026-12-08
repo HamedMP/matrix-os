@@ -42,6 +42,50 @@ describe("OfficeHomeRepository", () => {
     expect(reopened.lastEditedAt).not.toBeNull();
   });
 
+  // Fault: recording where the owner left document A, after document B opened, moves A back above B in Recent.
+  it("an anchor touch moves only the anchor: no reorder, no new row, no revived row", async () => {
+    const anchor = { kind: "paragraph", index: 4, label: "Scope, paragraph 4" } as const;
+    const a = await touch("docs/a.docx");
+    const b = await touch("docs/b.docx");
+    const left = await touch("docs/a.docx", { intent: "anchor", anchor });
+    expect(left.id).toBe(a.id);
+    expect(left.anchor).toEqual(anchor);
+    expect(left.lastOpenedAt).toBe(a.lastOpenedAt);
+    expect(left.lastEditedAt).toBeNull();
+    expect(left.revision).toBe(a.revision + 1);
+    expect((await repo.page(OWNER, "docs", "recent", { limit: 10 })).records.map((r) => r.path)).toEqual(["docs/b.docx", "docs/a.docx"]);
+    // A file that is not on the home gets no row from an anchor.
+    await expect(touch("docs/never.docx", { intent: "anchor", anchor })).rejects.toMatchObject({ code: "not_found" });
+    // A removed row stays removed, with its Undo intact.
+    const revision = await repo.remove(OWNER, "docs", b.id, b.revision);
+    await expect(touch("docs/b.docx", { intent: "anchor", anchor })).rejects.toMatchObject({ code: "not_found" });
+    expect((await db.selectFrom("office_home_items").select("path").execute()).map((r) => r.path).sort()).toEqual(["docs/a.docx", "docs/b.docx"]);
+    expect((await repo.restore(OWNER, "docs", b.id, revision)).anchor).toBeNull();
+    // An anchor touch with no anchor is a bad request, not an open.
+    await expect(touch("docs/a.docx", { intent: "anchor" })).rejects.toMatchObject({ code: "invalid_request" });
+  });
+
+  // Fault: an owner save after an Assistant edit leaves the card crediting the Assistant, or a save reorders Recent.
+  it("a save touch records the edit and who made it without reordering", async () => {
+    const agent = { kind: "agent", label: "Assistant" } as const;
+    const a = await touch("docs/a.docx", { edited: true, by: agent });
+    await touch("docs/b.docx");
+    const saved = await touch("docs/a.docx", { intent: "save" });
+    expect(saved.lastEditedBy).toEqual({ kind: "owner", label: "You" });
+    expect(Date.parse(saved.lastEditedAt as string)).toBeGreaterThan(Date.parse(a.lastEditedAt as string));
+    expect(saved.lastOpenedAt).toBe(a.lastOpenedAt);
+    expect(saved.revision).toBe(a.revision + 1);
+    expect((await repo.page(OWNER, "docs", "recent", { limit: 10 })).records.map((r) => r.path)).toEqual(["docs/b.docx", "docs/a.docx"]);
+    const byAgent = await touch("docs/a.docx", { intent: "save", by: agent });
+    expect(byAgent.lastEditedBy).toEqual(agent);
+    expect(byAgent.lastOpenedAt).toBe(a.lastOpenedAt);
+    // A save of a file that is not on the home yet is its first touch.
+    const fresh = await touch("docs/new.docx", { intent: "save" });
+    expect(fresh.lastEditedBy).toEqual({ kind: "owner", label: "You" });
+    expect(fresh.lastEditedAt).toBe(fresh.lastOpenedAt);
+    expect((await repo.page(OWNER, "docs", "recent", { limit: 10 })).records.map((r) => r.path)).toEqual(["docs/new.docx", "docs/b.docx", "docs/a.docx"]);
+  });
+
   // Fault: a stale pin overwrites a newer change (lost update).
   it("pin with a stale baseRevision is a conflict and changes nothing", async () => {
     const row = await touch("docs/a.docx");

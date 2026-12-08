@@ -10,7 +10,7 @@ import { posix } from "node:path";
 import { sql, type Selectable } from "kysely";
 import {
   OFFICE_HOME_MAX_ROWS,
-  type OfficeActor, type OfficeAnchor, type OfficeApp, type OfficeHomeItem, type OfficeSource,
+  type OfficeActor, type OfficeAnchor, type OfficeApp, type OfficeHomeItem, type OfficeHomeTouchIntent, type OfficeSource,
 } from "@matrix-os/contracts/office-home";
 import type { OfficeHomeDatabase, OfficeHomeDb, OfficeHomeTrx } from "./database.js";
 import { OfficeHomeError } from "./errors.js";
@@ -63,11 +63,16 @@ export interface OfficeHomeTouch {
   path: string;
   source: OfficeSource;
   anchor?: OfficeAnchor | undefined;
-  /** Set when the open changed the file; `by` names who. */
-  edited: boolean;
+  /** What the touch records; `open` when omitted. See `OfficeHomeTouchIntentSchema`. */
+  intent?: OfficeHomeTouchIntent | undefined;
+  /** With `open`: the open also changed the file. A `save` always records an edit. */
+  edited?: boolean | undefined;
+  /** Who edited, for a `save` or an edited `open`; the owner when omitted. */
   by?: OfficeActor | undefined;
   at?: Date;
 }
+
+const OWNER_ACTOR: OfficeActor = { kind: "owner", label: "You" };
 
 export interface OfficeHomePage { records: OfficeHomeRecord[]; last: OfficeHomeKeyset | null; hasMore: boolean }
 
@@ -104,15 +109,20 @@ export class OfficeHomeRepository {
   }
 
   /**
-   * Upserts the row for (owner, app, path), bumps its revision and clears a
-   * removal, so reopening a removed file brings it back. In the same
-   * transaction, rows beyond {@link OFFICE_HOME_MAX_ROWS} are evicted: removed
-   * rows first, then the oldest unpinned ones. The touched row is never evicted.
+   * Records an open or a save of (owner, app, path); an `anchor` touch goes to
+   * {@link moveAnchor}. Upserts the row, bumps its revision and clears a
+   * removal, so reopening (or saving) a removed file brings it back. Only an
+   * `open` moves the row in Recent: a `save` keeps `last_opened_at` and records
+   * the edit and who made it. In the same transaction, rows beyond
+   * {@link OFFICE_HOME_MAX_ROWS} are evicted, oldest unpinned first. The
+   * touched row is never evicted.
    */
   async touch(input: OfficeHomeTouch): Promise<OfficeHomeRecord> {
     const at = input.at ?? this.clock();
+    const intent = input.intent ?? "open";
+    if (intent === "anchor") return this.moveAnchor(input, at);
     const name = posix.basename(input.path).slice(0, 255);
-    const by = input.edited ? (input.by ?? { kind: "owner", label: "You" }) : null;
+    const by = intent === "save" || input.edited === true ? (input.by ?? OWNER_ACTOR) : null;
     return this.db.transaction().execute(async (trx) => {
       await lockOwnerApp(trx, input.ownerId, input.app);
       const row = await trx.insertInto("office_home_items").values({
@@ -124,7 +134,7 @@ export class OfficeHomeRepository {
         created_at: at, updated_at: at,
       }).onConflict((oc) => oc.columns(["owner_id", "app", "path"]).doUpdateSet((eb) => ({
         name, source: input.source, source_label: OFFICE_SOURCE_LABELS[input.source],
-        last_opened_at: at,
+        last_opened_at: intent === "open" ? at : eb.ref("office_home_items.last_opened_at"),
         last_edited_at: by ? at : eb.ref("office_home_items.last_edited_at"),
         last_edited_by_kind: by ? by.kind : eb.ref("office_home_items.last_edited_by_kind"),
         last_edited_by_label: by ? by.label : eb.ref("office_home_items.last_edited_by_label"),
@@ -142,6 +152,23 @@ export class OfficeHomeRepository {
         .where("removed_at", "<", new Date(at.getTime() - OFFICE_HOME_REMOVED_TTL_MS)).execute();
       return toRecord(row);
     });
+  }
+
+  /**
+   * Records where the owner left a file: one UPDATE of the anchor of a live
+   * row. Nothing is reordered, created or brought back from a removal, so an
+   * anchor that lands after another file's open cannot move Recent. A file
+   * with no live row is `not_found`.
+   */
+  private async moveAnchor(input: OfficeHomeTouch, at: Date): Promise<OfficeHomeRecord> {
+    if (!input.anchor) throw new OfficeHomeError("invalid_request");
+    const row = await this.db.updateTable("office_home_items")
+      .set({ anchor: JSON.stringify(input.anchor), revision: sql`revision + 1`, updated_at: at })
+      .where("owner_id", "=", input.ownerId).where("app", "=", input.app).where("path", "=", input.path)
+      .where("removed_at", "is", null)
+      .returningAll().executeTakeFirst();
+    if (!row) throw new OfficeHomeError("not_found");
+    return toRecord(row);
   }
 
   /** Pins or unpins one live row, only at `baseRevision`. */

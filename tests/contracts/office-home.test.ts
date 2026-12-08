@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  OfficeAnchorSchema, OfficeBridgeRequestSchema, OfficeHomeListRequestSchema, OfficeHomeListResponseSchema,
+  OfficeAnchorSchema, OfficeBridgeRequestSchema, OfficeHomeListRequestSchema, OfficeHomeListResponseSchema, OfficeHomeTouchRequestSchema,
   OfficeHomeBridgeError, createOfficeHomeClient, officeHomeErrorBody,
 } from "../../packages/contracts/src/office-home";
 
@@ -26,6 +26,19 @@ describe("office home contract", () => {
     expect(OfficeBridgeRequestSchema.safeParse({ app: "mail", input: { kind: "home.list", view: "recent" } }).success).toBe(false);
   });
 
+  // Fault: the hosts drop or refuse the touch intent, so a save or an anchor update reaches the gateway as an open.
+  it("carries a touch intent, defaults it to open, and refuses an unknown one", () => {
+    const anchor = { kind: "paragraph", index: 3, label: "Intro, paragraph 3" };
+    expect(OfficeHomeTouchRequestSchema.parse({ app: "docs", path: "docs/a.docx", edited: false })).toMatchObject({ intent: "open", edited: false });
+    expect(OfficeHomeTouchRequestSchema.parse({ app: "docs", path: "docs/a.docx", intent: "save" })).toMatchObject({ intent: "save", edited: false });
+    expect(OfficeHomeTouchRequestSchema.safeParse({ app: "docs", path: "docs/a.docx", intent: "reorder" }).success).toBe(false);
+    for (const intent of ["open", "anchor", "save"]) {
+      const parsed = OfficeBridgeRequestSchema.safeParse({ app: "docs", input: { kind: "home.touch", path: "docs/a.docx", anchor, intent } });
+      expect(parsed.success && parsed.data.input).toMatchObject({ kind: "home.touch", intent });
+    }
+    expect(OfficeBridgeRequestSchema.safeParse({ app: "docs", input: { kind: "home.touch", path: "docs/a.docx", intent: "reorder" } }).success).toBe(false);
+  });
+
   // Fault: an unknown count rendered as 0 (vacuous success).
   it("keeps unknown counts as null", () => {
     const reply = OfficeHomeListResponseSchema.parse({ items: [], nextCursor: null, counts: { pinned: 0, shared: null, org: null, trash: null }, asOf: "2026-12-08T01:00:00.000Z" });
@@ -44,6 +57,14 @@ describe("createOfficeHomeClient", () => {
   it("refuses a reply that does not match the kind's schema", async () => {
     const client = createOfficeHomeClient(async () => ({ items: "nope" }));
     await expect(client.list({ view: "recent" })).rejects.toBeInstanceOf(OfficeHomeBridgeError);
+  });
+
+  // Fault: the typed client strips the intent before the host sees it.
+  it("sends the touch intent to the host", async () => {
+    const sent: unknown[] = [];
+    const client = createOfficeHomeClient(async (input) => { sent.push(input); return officeHomeErrorBody("not_found"); });
+    await expect(client.touch({ path: "docs/a.docx", intent: "anchor", anchor: { kind: "paragraph", index: 1, label: "Intro" } })).rejects.toMatchObject({ code: "not_found" });
+    expect(sent).toEqual([{ kind: "home.touch", path: "docs/a.docx", intent: "anchor", anchor: { kind: "paragraph", index: 1, label: "Intro" } }]);
   });
 
   // Fault: a bad input is sent instead of being refused locally.
