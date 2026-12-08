@@ -63,6 +63,17 @@ export const BrainOnboardingAdvanceSchema = z.object({
 
 export const BrainOnboardingCompleteSchema = z.object(SessionRef);
 
+export const BRAIN_ONBOARDING_REVIEWED_MAX = 2_000;
+/**
+ * C5 "Looks right": the candidates the owner saw, each at the revision shown. Only these are
+ * confirmed; a candidate added or changed since stays a candidate. An absent list confirms nothing.
+ */
+export const BrainOnboardingLearnedConfirmSchema = z.object({
+  ...SessionRef,
+  reviewed: z.array(z.object({ id: z.string().uuid(), revision: z.number().int().positive() })).max(BRAIN_ONBOARDING_REVIEWED_MAX).default([]),
+});
+export type BrainOnboardingLearnedConfirm = z.infer<typeof BrainOnboardingLearnedConfirmSchema>;
+
 /** Personal apps Her onboarding can suggest (slugs per spec A-8). Rabbits and routines arrive with WS-6. */
 export const BRAIN_SUGGESTABLE_APPS = ["brain-people", "brain-subscriptions", "events", "birthdays", "chores"] as const;
 export const BrainSuggestableAppSchema = z.enum(BRAIN_SUGGESTABLE_APPS);

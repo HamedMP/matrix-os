@@ -9,6 +9,17 @@ import { BrainEntityRepository } from "../../../packages/gateway/src/brain/entit
 import { createBrainHarness, OWNER } from "./brain-test-support.js";
 
 const json = (body: unknown) => JSON.stringify(body);
+/** What the owner reviewed on C5: every candidate, page by page, at the revision shown. */
+async function reviewedCandidates(repo: BrainEntityRepository): Promise<Array<{ id: string; revision: number }>> {
+  const reviewed: Array<{ id: string; revision: number }> = [];
+  let cursor: string | undefined;
+  do {
+    const page = await repo.listPage(OWNER, { status: "candidate", cursor });
+    reviewed.push(...page.entities.map((entity) => ({ id: entity.id, revision: entity.revision })));
+    cursor = page.nextCursor ?? undefined;
+  } while (cursor);
+  return reviewed;
+}
 let n = 0;
 const receipt = (domain: string, date: string, amount: string): SourceDoc => ({
   itemId: `gmail:${++n}`, kind: "email", direction: "received", from: { address: `billing@${domain}`, name: null }, to: [],
@@ -194,7 +205,7 @@ describe("Looks right confirms what Brain learned (O-4)", () => {
       await h.request(`/entities/${spotify.id}/dismiss`, { method: "POST", body: json({ baseRevision: spotify.revision }) });
       const started = (await (await h.request("/onboarding/start", { method: "POST" })).json()).session;
       const learned = (await (await h.request("/onboarding/stage", { method: "POST", body: json({ sessionId: started.id, baseRevision: started.revision, stage: "learned" }) })).json()).session;
-      const confirmed = await (await h.request("/onboarding/learned/confirm", { method: "POST", body: json({ sessionId: learned.id, baseRevision: learned.revision }) })).json();
+      const confirmed = await (await h.request("/onboarding/learned/confirm", { method: "POST", body: json({ sessionId: learned.id, baseRevision: learned.revision, reviewed: await reviewedCandidates(repo) }) })).json();
       expect(confirmed.entities).toEqual({ person: 1, subscription: 1, important_date: 0, recurring: 0 });
       const statuses = Object.fromEntries((await repo.list(OWNER)).map((e) => [e.kind === "person" ? e.data.name : (e.data as { name: string }).name, e.status]));
       expect(statuses).toEqual({ Netflix: "confirmed", Spotify: "dismissed", "Sam Lee": "confirmed" });
@@ -256,7 +267,7 @@ describe("Greptile #4207 store and route fixes", () => {
       await repo.upsertCandidates(OWNER, extractSubscriptions([receipt("netflix.com", "2026-10-03", "€13.99"), receipt("netflix.com", "2026-11-03", "€13.99")]));
       h.flags.off.add("brain_personal_apps");
       const learned = await toLearned(h);
-      const res = await (await h.request("/onboarding/learned/confirm", { method: "POST", body: json({ sessionId: learned.id, baseRevision: learned.revision }) })).json();
+      const res = await (await h.request("/onboarding/learned/confirm", { method: "POST", body: json({ sessionId: learned.id, baseRevision: learned.revision, reviewed: await reviewedCandidates(repo) }) })).json();
       expect(res.entities).toBeNull();
       expect((await repo.list(OWNER))[0]!.status).toBe("candidate");
     } finally {
@@ -270,11 +281,11 @@ describe("Greptile #4207 store and route fixes", () => {
       const repo = new BrainEntityRepository(h.db, null);
       await repo.upsertCandidates(OWNER, extractSubscriptions([receipt("netflix.com", "2026-10-03", "€13.99"), receipt("netflix.com", "2026-11-03", "€13.99")]));
       const learned = await toLearned(h);
-      const stale = await h.request("/onboarding/learned/confirm", { method: "POST", body: json({ sessionId: learned.id, baseRevision: learned.revision - 1 }) });
+      const stale = await h.request("/onboarding/learned/confirm", { method: "POST", body: json({ sessionId: learned.id, baseRevision: learned.revision - 1, reviewed: await reviewedCandidates(repo) }) });
       expect(stale.status).toBe(409);
       // One transaction: the stale attempt changed nothing.
       expect((await repo.list(OWNER))[0]!.status).toBe("candidate");
-      const retry = await h.request("/onboarding/learned/confirm", { method: "POST", body: json({ sessionId: learned.id, baseRevision: learned.revision }) });
+      const retry = await h.request("/onboarding/learned/confirm", { method: "POST", body: json({ sessionId: learned.id, baseRevision: learned.revision, reviewed: await reviewedCandidates(repo) }) });
       expect(retry.status).toBe(200);
       expect((await repo.list(OWNER))[0]!.status).toBe("confirmed");
     } finally {
@@ -307,7 +318,7 @@ describe("Greptile #4207 second review: confirm and correct", () => {
       await repo.upsertCandidates(OWNER, extractSubscriptions(docs));
       const started = (await (await h.request("/onboarding/start", { method: "POST" })).json()).session;
       const learned = (await (await h.request("/onboarding/stage", { method: "POST", body: json({ sessionId: started.id, baseRevision: started.revision, stage: "learned" }) })).json()).session;
-      const res = await (await h.request("/onboarding/learned/confirm", { method: "POST", body: json({ sessionId: learned.id, baseRevision: learned.revision }) })).json();
+      const res = await (await h.request("/onboarding/learned/confirm", { method: "POST", body: json({ sessionId: learned.id, baseRevision: learned.revision, reviewed: await reviewedCandidates(repo) }) })).json();
       expect(res.entities.subscription).toBe(CONFIRM_BATCH + 3);
       expect((await repo.list(OWNER, { status: "candidate" }))).toEqual([]);
     } finally {

@@ -1,6 +1,7 @@
 import { sql, type Kysely } from "kysely";
+import { z } from "zod/v4";
 import {
-  BrainEntitySchema, BRAIN_ENTITY_EVIDENCE_MAX, BRAIN_ENTITY_KINDS, type BrainEntity, type BrainEntityKind, type BrainEntityStatus,
+  BrainEntityKindSchema, BrainEntitySchema, BRAIN_ENTITY_EVIDENCE_MAX, BRAIN_ENTITY_KINDS, BRAIN_ONBOARDING_REVIEWED_MAX, type BrainEntity, type BrainEntityKind, type BrainEntityStatus,
   type BrainSubscriptionTotals,
 } from "@matrix-os/contracts/brain";
 import type { BrainDatabase } from "../database.js";
@@ -20,8 +21,8 @@ export class BrainEntityConflict extends BrainError {
 const LIST_MAX = 500;
 /** Candidates one "Looks right" confirms; the rest stay candidates for the next call. */
 export const CONFIRM_BATCH = 1_000;
-/** Batches one "Looks right" may confirm (50,000 entities) before it answers capacity. */
-export const CONFIRM_MAX_BATCHES = 50;
+/** Reviewed candidates one "Looks right" may confirm (the contract's bound). */
+export const CONFIRM_REVIEWED_MAX = BRAIN_ONBOARDING_REVIEWED_MAX;
 
 export interface BrainConfirmResult {
   counts: Record<BrainEntityKind, number>;
@@ -30,6 +31,20 @@ export interface BrainConfirmResult {
 const UPSERT_BATCH = 200;
 
 type Row = { id: string; kind: string; status: string; data: unknown; evidence: unknown; revision: number };
+
+const CursorSchema = z.tuple([BrainEntityKindSchema, z.string().min(1).max(400)]);
+function encodeCursor(kind: string, key: string): string {
+  return Buffer.from(JSON.stringify([kind, key]), "utf8").toString("base64url");
+}
+function decodeCursor(cursor: string): { kind: BrainEntityKind; key: string } {
+  try {
+    const [kind, key] = CursorSchema.parse(JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")));
+    return { kind, key };
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError || error instanceof z.ZodError) throw new BrainError("invalid");
+    throw error;
+  }
+}
 
 function toEntity(row: Row): BrainEntity {
   const parse = (value: unknown) => (typeof value === "string" ? JSON.parse(value) as unknown : value);
@@ -92,6 +107,24 @@ export class BrainEntityRepository {
     return rows.map(toEntity);
   }
 
+  /**
+   * One bounded page in a stable order (kind, then key; the key is unique per owner), so a client
+   * can walk every candidate before "Looks right". The cursor is opaque: the last row's position.
+   */
+  async listPage(ownerId: string, filter: { kind?: BrainEntityKind; status?: BrainEntityStatus; limit?: number; cursor?: string } = {}): Promise<{ entities: BrainEntity[]; nextCursor: string | null }> {
+    const limit = Math.min(Math.max(filter.limit ?? LIST_MAX, 1), LIST_MAX);
+    const after = filter.cursor ? decodeCursor(filter.cursor) : null;
+    let query = this.db.selectFrom("brain_entities").select(["id", "kind", "status", "data", "evidence", "revision", "key"])
+      .where("owner_id", "=", ownerId).where("deleted_at", "is", null);
+    if (filter.kind) query = query.where("kind", "=", filter.kind);
+    if (filter.status) query = query.where("status", "=", filter.status);
+    if (after) query = query.where(sql<boolean>`(kind, key) > (${after.kind}, ${after.key})`);
+    const rows = await query.orderBy("kind").orderBy("key").limit(limit + 1).execute();
+    const page = rows.slice(0, limit);
+    const last = page.at(-1);
+    return { entities: page.map(toEntity), nextCursor: rows.length > limit && last ? encodeCursor(last.kind, last.key) : null };
+  }
+
   /** Confirmed subscriptions, totalled per currency (A-1). */
   async subscriptionTotals(ownerId: string): Promise<BrainSubscriptionTotals> {
     // Aggregated in SQL over every confirmed subscription (not the display-capped list).
@@ -142,19 +175,28 @@ export class BrainEntityRepository {
   }
 
   /**
-   * Every remaining candidate, in bounded batches, inside the caller's transaction (so "Looks right"
-   * commits the confirmations and the session move together). Past the bound nothing is committed:
-   * it throws `capacity`. Call `afterConfirmed` once the transaction commits.
+   * "Looks right" (O-4): confirms exactly the candidates the owner reviewed, each only at the
+   * revision they saw, inside the caller's transaction (so the confirmations and the session move
+   * commit together). A candidate added or changed since, another owner's entity, or one already
+   * decided is left as it is. Bounded by the request (at most 2,000). Call `afterConfirmed` once
+   * the transaction commits.
    */
-  async confirmAllIn(trx: Kysely<BrainDatabase>, ownerId: string): Promise<BrainConfirmResult> {
-    const total: BrainConfirmResult = { counts: { person: 0, subscription: 0, important_date: 0, recurring: 0 }, confirmed: [] };
-    for (let batch = 0; batch < CONFIRM_MAX_BATCHES; batch++) {
-      const result = await this.confirmBatch(trx, ownerId);
-      if (result.confirmed.length === 0) return total;
-      for (const kind of BRAIN_ENTITY_KINDS) total.counts[kind] += result.counts[kind];
-      total.confirmed.push(...result.confirmed);
+  async confirmReviewedIn(trx: Kysely<BrainDatabase>, ownerId: string, reviewed: ReadonlyArray<{ id: string; revision: number }>): Promise<BrainConfirmResult> {
+    const result: BrainConfirmResult = { counts: { person: 0, subscription: 0, important_date: 0, recurring: 0 }, confirmed: [] };
+    if (reviewed.length === 0) return result;
+    if (reviewed.length > CONFIRM_REVIEWED_MAX) throw new BrainError("invalid");
+    const rows = await sql<Row>`
+      UPDATE brain_entities AS e SET status = 'confirmed', revision = e.revision + 1, updated_at = now()
+      FROM jsonb_to_recordset(${JSON.stringify(reviewed.map((entry) => ({ id: entry.id, revision: entry.revision })))}::jsonb) AS r(id uuid, revision integer)
+      WHERE e.id = r.id AND e.revision = r.revision AND e.owner_id = ${ownerId} AND e.status = 'candidate' AND e.deleted_at IS NULL
+      RETURNING e.id, e.kind, e.status, e.data, e.evidence, e.revision`.execute(trx);
+    for (const row of rows.rows) {
+      const entity = toEntity(row);
+      result.counts[entity.kind] += 1;
+      result.confirmed.push(entity);
+      await this.addToApps(trx, entity);
     }
-    throw new BrainError("capacity");
+    return result;
   }
 
   /** After the commit: person notes (outside any transaction) and the change events. */
