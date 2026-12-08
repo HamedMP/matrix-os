@@ -118,6 +118,30 @@ export async function migrateMatrixStore(db: PlatformMigrationExecutor): Promise
   `.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS idx_store_install_events_listing_day ON store_install_events(listing_id, day)`.execute(db);
 
+  await sql`
+    CREATE TABLE IF NOT EXISTS store_checks (
+      version_id TEXT NOT NULL REFERENCES store_listing_versions(id),
+      check_id TEXT NOT NULL,
+      status TEXT NOT NULL CONSTRAINT store_checks_status_check CHECK (status IN ('passed', 'failed', 'skipped')),
+      detail_code TEXT NOT NULL DEFAULT '',
+      ran_at TEXT NOT NULL,
+      PRIMARY KEY (version_id, check_id)
+    )
+  `.execute(db);
+  await sql`
+    CREATE TABLE IF NOT EXISTS store_reviews (
+      id TEXT PRIMARY KEY,
+      version_id TEXT NOT NULL REFERENCES store_listing_versions(id),
+      reviewer_id TEXT NOT NULL,
+      decision TEXT NOT NULL CONSTRAINT store_reviews_decision_check CHECK (decision IN ('approved', 'rejected', 'changes_requested')),
+      rule_id TEXT,
+      message TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    )
+  `.execute(db);
+  await sql`ALTER TABLE store_listing_versions ADD COLUMN IF NOT EXISTS lease_until TEXT`.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS idx_store_versions_state ON store_listing_versions(state, lease_until)`.execute(db);
+
   // Migrate: legacy registry rows are hidden, never surfaced unverified.
   await sql`
     INSERT INTO store_publishers (id, owner_clerk_id, display_name, kind, created_at)

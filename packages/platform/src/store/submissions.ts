@@ -1,0 +1,122 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { sql } from 'kysely';
+import { StoreArtifactSchema, StoreError, type StoreArtifact, type StoreCheckId, type StorePublisherListing, type StoreSubmission } from '@matrix-os/contracts/store';
+import type { PlatformDB } from '../db.js';
+import type { StoreArtifactStore } from './artifact-store.js';
+
+export function decodeArtifact(bytes: Uint8Array): StoreArtifact {
+  let parsed: unknown;
+  try { parsed = JSON.parse(Buffer.from(bytes).toString('utf8')); }
+  catch (error) { throw new StoreError('invalid_request', error); }
+  const artifact = StoreArtifactSchema.safeParse(parsed);
+  if (!artifact.success) throw new StoreError('invalid_request', artifact.error);
+  return artifact.data;
+}
+
+function nextVersion(previous: string | undefined): string {
+  if (!previous) return '1.0.0';
+  const [major = 1, minor = 0] = previous.split('.').map(Number);
+  return `${major}.${minor + 1}.0`;
+}
+
+/**
+ * R-RV-1/R-RV-2: stores the artifact by sha256 (outside any transaction), then records the
+ * publisher, listing and a new version in `checks` in one transaction. Human review is required for
+ * a public listing's first live version and for any version that adds capabilities.
+ */
+export async function submitStoreVersion(db: PlatformDB, artifacts: StoreArtifactStore, input: { ownerId: string; handle: string; submission: StoreSubmission; now?: Date }): Promise<{ listingId: string; versionId: string; version: string; reviewRequired: boolean }> {
+  const bytes = Buffer.from(input.submission.artifact.base64, 'base64');
+  if (createHash('sha256').update(bytes).digest('hex') !== input.submission.artifact.sha256) throw new StoreError('invalid_request');
+  decodeArtifact(bytes);
+  // No network call inside the transaction: the object store write happens first (orphans are swept).
+  await artifacts.put(input.submission.artifact.sha256, bytes);
+  const now = (input.now ?? new Date()).toISOString();
+  const s = input.submission;
+  return db.transaction(async trx => {
+    const publisherId = `person:${createHash('sha256').update(input.ownerId).digest('hex').slice(0, 24)}`;
+    await trx.executor.insertInto('store_publishers').values({ id: publisherId, owner_clerk_id: input.ownerId, display_name: input.handle, kind: 'person', org_id: null, created_at: now })
+      .onConflict(oc => oc.column('id').doNothing()).execute();
+    const listingId = `${publisherId.slice(7, 19)}:${s.appSlug}`;
+    const capabilities = s.listing.integrations.map(i => ({ id: i.service, name: i.name, optional: !i.required, actions: i.actions }));
+    await trx.executor.insertInto('store_listings').values({
+      id: listingId, publisher_id: publisherId, slug: s.appSlug, name: s.listing.name, tagline: s.listing.tagline,
+      description: s.listing.about || s.listing.tagline, category: s.listing.category, icon: JSON.stringify({ type: 'system', slug: 'app' }),
+      accent: null, works_with: JSON.stringify(capabilities), works_with_names: capabilities.map(c => c.name).join(' '), highlights: '[]',
+      visibility: s.visibility, org_id: null, link_token_hash: null, status: 'draft', live_version_id: null, published_at: null, created_at: now, updated_at: now,
+    }).onConflict(oc => oc.column('id').doUpdateSet({
+      name: s.listing.name, tagline: s.listing.tagline, description: s.listing.about || s.listing.tagline, category: s.listing.category,
+      works_with: JSON.stringify(capabilities), works_with_names: capabilities.map(c => c.name).join(' '), visibility: s.visibility, updated_at: now,
+    })).execute();
+    const listing = await trx.executor.selectFrom('store_listings').select(['live_version_id', 'visibility']).where('id', '=', listingId).forUpdate().executeTakeFirstOrThrow();
+    const versions = await trx.executor.selectFrom('store_listing_versions').select(['version', 'capabilities', 'state']).where('listing_id', '=', listingId).orderBy('submitted_at', 'desc').execute();
+    if (versions.some(v => v.state === 'checks' || v.state === 'in_review')) throw new StoreError('conflict');
+    if (versions.length >= 200) throw new StoreError('busy');
+    const live = versions.find(v => v.state === 'live');
+    const liveCaps = new Set(((typeof live?.capabilities === 'string' ? JSON.parse(live.capabilities) : live?.capabilities) as { id: string; actions: string[] }[] | undefined ?? []).flatMap(c => c.actions.map(a => `${c.id}.${a}`)));
+    const grows = capabilities.some(c => c.actions.some(a => !liveCaps.has(`${c.id}.${a}`)));
+    const reviewRequired = (s.visibility === 'public' && !listing.live_version_id) || (live !== undefined && grows);
+    const version = nextVersion(versions[0]?.version);
+    const versionId = randomUUID();
+    await trx.executor.insertInto('store_listing_versions').values({
+      id: versionId, listing_id: listingId, version, manifest: '{}', capabilities: JSON.stringify(capabilities), risk: 'low',
+      min_matrix_version: null, artifact_sha256: s.artifact.sha256, artifact_bytes: bytes.length, signature: null, signing_key_id: null,
+      scrub_summary: JSON.stringify(s.scrubSummary), release_notes: null, state: 'checks', review_required: reviewRequired,
+      auto_update: s.autoUpdate, submitted_at: now, decided_at: null,
+    }).execute();
+    return { listingId, versionId, version, reviewRequired };
+  });
+}
+
+export async function listPublisherListings(db: PlatformDB, ownerId: string): Promise<StorePublisherListing[]> {
+  const listings = await db.executor.selectFrom('store_listings as l').innerJoin('store_publishers as p', 'p.id', 'l.publisher_id')
+    .select(['l.id', 'l.slug', 'l.name', 'l.visibility', 'l.status', 'l.install_count', 'l.rating_sum', 'l.rating_count'])
+    .where('p.owner_clerk_id', '=', ownerId).orderBy('l.updated_at', 'desc').limit(50).execute();
+  const result: StorePublisherListing[] = [];
+  for (const l of listings) {
+    const v = await db.executor.selectFrom('store_listing_versions').selectAll().where('listing_id', '=', l.id).orderBy('submitted_at', 'desc').limit(1).executeTakeFirst();
+    const checks = v ? await db.executor.selectFrom('store_checks').select(['check_id', 'status', 'detail_code']).where('version_id', '=', v.id).orderBy('check_id').execute() : [];
+    const review = v ? await db.executor.selectFrom('store_reviews').select(['decision', 'rule_id', 'message']).where('version_id', '=', v.id).orderBy('created_at', 'desc').limit(1).executeTakeFirst() : undefined;
+    result.push({
+      listingId: l.id, slug: l.slug, name: l.name, visibility: l.visibility, status: l.status, installCount: l.install_count,
+      rating: { average: l.rating_count ? Math.round((l.rating_sum / l.rating_count) * 10) / 10 : 0, count: l.rating_count },
+      latest: v ? {
+        versionId: v.id, version: v.version, state: v.state, reviewRequired: v.review_required, submittedAt: v.submitted_at, decidedAt: v.decided_at,
+        checks: checks.map(c => ({ checkId: c.check_id as StoreCheckId, status: c.status, detail: c.detail_code })),
+        review: review ? { decision: review.decision, ruleId: review.rule_id, message: review.message } : null,
+      } : null,
+    });
+  }
+  return result;
+}
+
+export async function reviewQueue(db: PlatformDB, limit = 20) {
+  return db.executor.selectFrom('store_listing_versions as v').innerJoin('store_listings as l', 'l.id', 'v.listing_id')
+    .select(['v.id as versionId', 'v.version', 'v.revision', 'v.submitted_at as submittedAt', 'v.capabilities', 'l.id as listingId', 'l.name', 'l.visibility'])
+    .where('v.state', '=', 'in_review').orderBy('v.submitted_at', 'asc').limit(limit).execute();
+}
+
+/**
+ * A review decision is one transition under a revision check: the version state, the listing's
+ * live pointer and the review row commit together (R-RV-2).
+ */
+export async function decideStoreReview(db: PlatformDB, input: { versionId: string; baseRevision: number; reviewerId: string; decision: 'approved' | 'rejected' | 'changes_requested'; ruleId: string | null; message: string; now?: Date }): Promise<{ state: string }> {
+  const now = (input.now ?? new Date()).toISOString();
+  return db.transaction(async trx => {
+    const state = input.decision === 'approved' ? 'live' : 'rejected';
+    const updated = await trx.executor.updateTable('store_listing_versions')
+      .set({ state, decided_at: now, revision: sql`revision + 1` })
+      .where('id', '=', input.versionId).where('state', '=', 'in_review').where('revision', '=', input.baseRevision)
+      .returning(['listing_id']).executeTakeFirst();
+    if (!updated) throw new StoreError('conflict');
+    await trx.executor.insertInto('store_reviews').values({ id: randomUUID(), version_id: input.versionId, reviewer_id: input.reviewerId, decision: input.decision, rule_id: input.ruleId, message: input.message, created_at: now }).execute();
+    if (state === 'live') await goLive(trx, updated.listing_id, input.versionId, now);
+    return { state };
+  });
+}
+
+/** Points the listing at its new live version; older live versions are superseded, never deleted. */
+export async function goLive(trx: PlatformDB, listingId: string, versionId: string, now: string): Promise<void> {
+  await trx.executor.updateTable('store_listing_versions').set({ state: 'withdrawn' }).where('listing_id', '=', listingId).where('state', '=', 'live').where('id', '<>', versionId).execute();
+  await trx.executor.updateTable('store_listings').set({ status: 'live', live_version_id: versionId, published_at: sql`coalesce(published_at, ${now})`, updated_at: now, revision: sql`revision + 1` })
+    .where('id', '=', listingId).execute();
+}

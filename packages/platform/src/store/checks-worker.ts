@@ -1,0 +1,102 @@
+import { sql } from 'kysely';
+import {
+  STORE_ARTIFACT_MAX_BYTES,
+  analyzeAppCapabilities,
+  detectRemoteCode,
+  scanDeterministicSecrets,
+  type StoreCheckId,
+} from '@matrix-os/contracts/store';
+import type { PlatformDB } from '../db.js';
+import type { StoreArtifactStore } from './artifact-store.js';
+import { decodeArtifact, goLive } from './submissions.js';
+
+export const CHECK_LEASE_MS = 2 * 60_000;
+const TEXT = /\.(?:js|mjs|cjs|ts|tsx|jsx|json|md|html|htm|css|txt|svg)$/i;
+
+type CheckRow = { checkId: StoreCheckId; status: 'passed' | 'failed' | 'skipped'; detail: string };
+
+/** R-RV-1 automated checks over the stored artifact. Pure over the files; fetches nothing. */
+export function runStoreChecks(files: { path: string; bytes: Buffer }[], declared: { id: string; actions: string[] }[], totalBytes: number): CheckRow[] {
+  const texts = files.filter(f => TEXT.test(f.path)).map(f => ({ path: f.path, text: f.bytes.toString('utf8') }));
+  const rows: CheckRow[] = [];
+  rows.push(files.some(f => f.path === 'index.html' || f.path === 'dist/index.html')
+    ? { checkId: 'manifest', status: 'passed', detail: 'has_entry' } : { checkId: 'manifest', status: 'failed', detail: 'missing_index_html' });
+  const manifest = files.find(f => f.path === 'matrix.json');
+  let runtimeOk = true;
+  if (manifest) {
+    try { const parsed = JSON.parse(manifest.bytes.toString('utf8')) as { runtime?: unknown }; runtimeOk = parsed.runtime === undefined || parsed.runtime === 'static' || parsed.runtime === 'vite'; }
+    catch (error) { runtimeOk = !(error instanceof SyntaxError); }
+  }
+  rows.push(runtimeOk ? { checkId: 'runtime', status: 'passed', detail: 'static_or_vite' } : { checkId: 'runtime', status: 'failed', detail: 'needs_server' });
+  // A secret the creator restored, or one the on-device check missed, fails here (R-RV-1).
+  const leaked = texts.some(t => scanDeterministicSecrets(t.text).some(h => (h.kind === 'secret' || h.kind === 'credential') && h.confidence === 'high'));
+  rows.push(leaked ? { checkId: 'secret_rescan', status: 'failed', detail: 'high_confidence_secret' } : { checkId: 'secret_rescan', status: 'passed', detail: `${texts.length}_files` });
+  const analysis = analyzeAppCapabilities(texts);
+  const declaredSet = new Set(declared.flatMap(d => d.actions.map(a => `${d.id}.${a}`)));
+  const undeclared = analysis.integrations.flatMap(i => i.actions.map(a => `${i.service}.${a}`)).filter(x => !declaredSet.has(x));
+  rows.push(!analysis.ok ? { checkId: 'capabilities', status: 'failed', detail: 'nothing_analyzed' }
+    : undeclared.length > 0 ? { checkId: 'capabilities', status: 'failed', detail: 'undeclared_integration' } : { checkId: 'capabilities', status: 'passed', detail: 'declared_matches_code' });
+  rows.push(texts.some(t => detectRemoteCode(t.text)) ? { checkId: 'remote_code', status: 'failed', detail: 'remote_code' } : { checkId: 'remote_code', status: 'passed', detail: 'none' });
+  rows.push(totalBytes <= STORE_ARTIFACT_MAX_BYTES ? { checkId: 'size', status: 'passed', detail: 'within_limit' } : { checkId: 'size', status: 'failed', detail: 'too_large' });
+  return rows;
+}
+
+/**
+ * One pass of the checks worker: claim a version in `checks` with FOR UPDATE SKIP LOCKED and a 2
+ * minute lease, read its artifact (outside the transaction), then write every check row and the
+ * transition in one transaction. Zero check rows never moves a version forward.
+ */
+export async function runChecksOnce(db: PlatformDB, artifacts: StoreArtifactStore, now: () => Date = () => new Date()): Promise<string | null> {
+  const claimed = await db.transaction(async trx => {
+    const row = await sql<{ id: string; artifact_sha256: string | null; capabilities: unknown; review_required: boolean; listing_id: string; revision: number }>`
+      SELECT id, artifact_sha256, capabilities, review_required, listing_id, revision FROM store_listing_versions
+      WHERE state = 'checks' AND (lease_until IS NULL OR lease_until < ${now().toISOString()})
+      ORDER BY submitted_at LIMIT 1 FOR UPDATE SKIP LOCKED`.execute(trx.executor);
+    const version = row.rows[0];
+    if (!version) return null;
+    await trx.executor.updateTable('store_listing_versions').set({ lease_until: new Date(now().getTime() + CHECK_LEASE_MS).toISOString() }).where('id', '=', version.id).execute();
+    return version;
+  });
+  if (!claimed) return null;
+  const bytes = claimed.artifact_sha256 ? await artifacts.get(claimed.artifact_sha256) : null;
+  let rows: CheckRow[];
+  if (!bytes) rows = [{ checkId: 'manifest', status: 'failed', detail: 'artifact_missing' }];
+  else {
+    const artifact = decodeArtifact(bytes);
+    const files = artifact.files.map(f => ({ path: f.path, bytes: Buffer.from(f.base64, 'base64') }));
+    const declared = (typeof claimed.capabilities === 'string' ? JSON.parse(claimed.capabilities) : claimed.capabilities) as { id: string; actions: string[] }[];
+    rows = runStoreChecks(files, declared, bytes.length);
+  }
+  const at = now().toISOString();
+  await db.transaction(async trx => {
+    for (const row of rows) {
+      await trx.executor.insertInto('store_checks').values({ version_id: claimed.id, check_id: row.checkId, status: row.status, detail_code: row.detail, ran_at: at })
+        .onConflict(oc => oc.columns(['version_id', 'check_id']).doUpdateSet({ status: row.status, detail_code: row.detail, ran_at: at })).execute();
+    }
+    const passed = rows.length > 0 && rows.some(r => r.status === 'passed') && rows.every(r => r.status !== 'failed');
+    const next = !passed ? 'rejected' : claimed.review_required ? 'in_review' : 'live';
+    const moved = await trx.executor.updateTable('store_listing_versions')
+      .set({ state: next, lease_until: null, revision: sql`revision + 1`, ...(next === 'in_review' ? {} : { decided_at: at }) })
+      .where('id', '=', claimed.id).where('state', '=', 'checks').where('revision', '=', claimed.revision)
+      .returning('id').executeTakeFirst();
+    if (moved && next === 'live') await goLive(trx, claimed.listing_id, claimed.id, at);
+  });
+  return claimed.id;
+}
+
+/** Runs every 15 s until stopped; stop() waits for the pass in flight, and a crash is reclaimed by the lease. */
+export function createStoreChecksWorker(options: { db: PlatformDB; artifacts: StoreArtifactStore; intervalMs?: number }) {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let stopped = false;
+  let inFlight: Promise<unknown> = Promise.resolve();
+  const tick = () => {
+    if (stopped) return;
+    inFlight = runChecksOnce(options.db, options.artifacts)
+      .catch((error: unknown) => console.warn('[store] checks pass failed', error instanceof Error ? error.name : 'UnknownError'))
+      .finally(() => { if (!stopped) timer = setTimeout(tick, options.intervalMs ?? 15_000); });
+  };
+  timer = setTimeout(tick, options.intervalMs ?? 15_000);
+  return {
+    async stop() { stopped = true; if (timer) clearTimeout(timer); await inFlight; },
+  };
+}

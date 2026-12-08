@@ -61,6 +61,25 @@ export interface StoreListingVersionsTable {
   revision: Generated<number>;
   submitted_at: string;
   decided_at: string | null;
+  lease_until: string | null;
+}
+
+export interface StoreChecksTable {
+  version_id: string;
+  check_id: string;
+  status: 'passed' | 'failed' | 'skipped';
+  detail_code: string;
+  ran_at: string;
+}
+
+export interface StoreReviewsTable {
+  id: string;
+  version_id: string;
+  reviewer_id: string;
+  decision: 'approved' | 'rejected' | 'changes_requested';
+  rule_id: string | null;
+  message: string;
+  created_at: string;
 }
 
 export interface StoreRatingsTable {
@@ -95,4 +114,6 @@ export interface StoreTables {
   store_ratings: StoreRatingsTable;
   store_installs: StoreInstallsTable;
   store_install_events: StoreInstallEventsTable;
+  store_checks: StoreChecksTable;
+  store_reviews: StoreReviewsTable;
 }
