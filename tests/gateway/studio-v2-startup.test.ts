@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { runStudioV2Modules, type StudioV2Module } from "../../packages/gateway/src/server/studio-v2-startup.js";
+import { defineStudioV2Port, runStudioV2Modules, type StudioV2Module } from "../../packages/gateway/src/server/studio-v2-startup.js";
 
 // Detects: a Studio v2 workstream module that throws or hangs taking the whole gateway down,
 // shutdown running in the wrong order, or one module's close failure skipping the others.
@@ -64,5 +64,37 @@ describe("runStudioV2Modules", () => {
       { id: "x", start: async () => undefined },
       { id: "x", start: async () => undefined },
     ], { log: vi.fn() })).rejects.toThrow(/duplicate/i);
+  });
+});
+
+describe("Studio v2 module ports", () => {
+  // Detects: a consumer module (e.g. mobile push actions) unable to reach a producer
+  // module's service (e.g. agent approvals) without server.ts or the composer importing it.
+  it("lets an earlier module provide a typed port that a later module reads lazily", async () => {
+    const APPROVALS = defineStudioV2Port<{ decide(id: string): string }>("agents.approvals");
+    let read: (() => string | null) | undefined;
+    await runStudioV2Modules(ctx, [
+      { id: "consumer", start: async (moduleCtx) => { read = () => moduleCtx.ports.get(APPROVALS)?.decide("a1") ?? null; } },
+      { id: "producer", start: async (moduleCtx) => { moduleCtx.ports.provide(APPROVALS, { decide: (id) => `ok:${id}` }); } },
+    ], { log: vi.fn() });
+    expect(read?.()).toBe("ok:a1");
+  });
+
+  it("refuses a second provider for the same port id", async () => {
+    const log = vi.fn();
+    const PORT = defineStudioV2Port<number>("x.port");
+    const started = await runStudioV2Modules(ctx, [
+      { id: "first", start: async (m) => { m.ports.provide(PORT, 1); } },
+      { id: "second", start: async (m) => { m.ports.provide(PORT, 2); } },
+    ], { log });
+    expect(started.failed).toEqual(["second"]);
+  });
+
+  it("returns null for a port nobody provides", async () => {
+    let value: unknown = "unset";
+    await runStudioV2Modules(ctx, [
+      { id: "consumer", start: async (m) => { value = m.ports.get(defineStudioV2Port<string>("missing.port")); } },
+    ], { log: vi.fn() });
+    expect(value).toBeNull();
   });
 });
