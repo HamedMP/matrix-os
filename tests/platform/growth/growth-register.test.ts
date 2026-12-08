@@ -4,6 +4,9 @@ import type { PlatformDB } from '../../../packages/platform/src/db.js';
 import type { ServerFeatureFlags } from '../../../packages/platform/src/feature-flags/server-flags.js';
 import { registerGrowthRoutes } from '../../../packages/platform/src/growth/register.js';
 import { seedFigmaFreeAiPolicy } from '../../../packages/platform/src/growth/campaign-seed.js';
+import { getCampaign } from '../../../packages/platform/src/growth/campaign-repository.js';
+import { campaignLedgerEntryId } from '../../../packages/platform/src/growth/campaign-claim.js';
+import { loadAiFundedControlPlaneConfig, type AiFundedPromotionalGrantConfig } from '../../../packages/platform/src/ai-funded-policy-routes.js';
 import { getFreeAiPolicy, setFreeAiPolicyGate } from '../../../packages/platform/src/growth/free-ai-policy.js';
 import { createGrowthGates } from '../../../packages/platform/src/growth/flags.js';
 import { projectHoldView } from '../../../packages/platform/src/growth/hold-view.js';
@@ -17,9 +20,9 @@ describe('registerGrowthRoutes starter policy rollout', () => {
   beforeEach(async () => { db = await growthDb(); });
   afterEach(async () => { setFreeAiPolicyGate(null); await destroyTestPlatformDb(db); });
 
-  function register(evaluate: ServerFeatureFlags['evaluate']): ServerFeatureFlags {
+  function register(evaluate: ServerFeatureFlags['evaluate'], legacyPromotion?: AiFundedPromotionalGrantConfig): ServerFeatureFlags {
     const flags = { configured: true, evaluate, onFlagChange: () => vi.fn(), shutdown: vi.fn() } as ServerFeatureFlags;
-    registerGrowthRoutes(new Hono(), { db, env: ENV, resolveUserId: async () => null, flags, log: () => {} });
+    registerGrowthRoutes(new Hono(), { db, env: ENV, resolveUserId: async () => null, flags, log: () => {}, legacyPromotion });
     return flags;
   }
 
@@ -28,6 +31,43 @@ describe('registerGrowthRoutes starter policy rollout', () => {
     await vi.waitFor(async () => expect(await getFreeAiPolicy(db.executor)).toMatchObject({
       starterCampaignId: 'free-starter', dailyOwnerCapMicrousd: USD,
     }));
+  });
+
+  it('backfills the configured legacy grants before authorizing the starter policy', async () => {
+    const now = new Date();
+    const campaignId = 'winter.env';
+    const expiresAt = new Date(now.getTime() + 30 * 86_400_000).toISOString();
+    const config = loadAiFundedControlPlaneConfig({
+      MATRIX_FUNDED_AI_CONTROL_PLANE_ENABLED: 'true', PLATFORM_SECRET: 's'.repeat(32),
+      AI_RELAY_CONTROL_TOKEN: 'r'.repeat(32), AI_FUNDED_CREDENTIAL_HASH_SECRET: 'h'.repeat(32),
+      AI_FUNDED_PROMOTIONAL_GRANT_ENABLED: 'true', AI_FUNDED_PROMOTIONAL_GRANT_CAMPAIGN_ID: campaignId,
+      AI_FUNDED_PROMOTIONAL_GRANT_MICROUSD: String(7 * USD), AI_FUNDED_PROMOTIONAL_GRANT_EXPIRES_AT: expiresAt,
+    });
+    if (!config.enabled) throw new Error('test promotion not configured');
+    await enableGlobalPolicy(db);
+    const harnessClock = { now };
+    const harness = fundedHarness(db, harnessClock);
+    const returning = await addRuntime(db, 'user_returning', 'free', now);
+    const fresh = await addRuntime(db, 'user_fresh', 'free', now);
+    const entryId = campaignLedgerEntryId(campaignId, returning.ownerId);
+    await harness.repo.grantCredit({ entryId, identity: returning, kind: 'promotional_grant',
+      amountMicrousd: 7 * USD, sourceReference: campaignId, expiresAt });
+    register(async () => true, config.promotionalGrant);
+    await vi.waitFor(async () => expect((await getFreeAiPolicy(db.executor)).revision).toBeGreaterThan(1));
+    expect.soft(await getFreeAiPolicy(db.executor)).toMatchObject({ starterCampaignId: campaignId });
+    expect.soft(await getCampaign(db, campaignId)).toMatchObject({ claimedCount: 1, claimedMicrousd: 7 * USD });
+    expect.soft(await db.executor.selectFrom('ai_funded_promotion_claims').select('ledger_entry_id')
+      .where('campaign_id', '=', campaignId).execute()).toEqual([{ ledger_entry_id: entryId }]);
+    // Both authorizations start after the campaign's enrollment window opens.
+    harnessClock.now = new Date();
+    await harness.spend(await harness.credential(returning), USD);
+    await harness.spend(await harness.credential(fresh), USD);
+    const grants = await db.executor.selectFrom('ai_funded_credit_ledger').select(['owner_id', 'source_reference', 'expires_at'])
+      .where('kind', '=', 'promotional_grant').orderBy('owner_id').execute();
+    expect(grants).toEqual([
+      { owner_id: fresh.ownerId, source_reference: campaignId, expires_at: expiresAt },
+      { owner_id: returning.ownerId, source_reference: campaignId, expires_at: expiresAt },
+    ]);
   });
 
   it('uses the owner rollout for projection, starter grant and the daily cap', async () => {
