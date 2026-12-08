@@ -346,6 +346,24 @@ describe("talk liveness (TK-9)", () => {
     expect(audio.startMic).not.toHaveBeenCalled();
   });
 
+  it("a late dispose from a replaced host never stops watching the newer session", async () => {
+    vi.useFakeTimers();
+    const { controller, store, socket } = setup();
+    await controller.start("hands_free");
+    const stopping = controller.stop();
+    await controller.start("hands_free");
+    await stopping;
+    controller.dispose();
+    socket.open();
+    socket.receive({ type: "ready", epoch: 4, seq: 1, sessionId: "vs_one", persona: "juniper", audioLocality: "cloud", output: { codec: "pcm_s16le", sampleRateHz: 16000 }, maxSessionMs: 1000 });
+    socket.receive({ type: "state", epoch: 4, seq: 2, state: "thinking" });
+    let seq = 2;
+    const send = socket.send.bind(socket);
+    socket.send = (data: string) => { send(data); const frame = JSON.parse(data); if (frame.type === "ping") { seq += 1; socket.receive({ type: "pong", epoch: 4, seq, t: frame.t }); } };
+    await vi.advanceTimersByTimeAsync(15_100);
+    expect(store.getState().slow).toBe(true);
+  });
+
   it("does not start talk while offline", async () => {
     const original = Object.getOwnPropertyDescriptor(Navigator.prototype, "onLine") ?? Object.getOwnPropertyDescriptor(globalThis.navigator ?? {}, "onLine");
     const nav = (globalThis.navigator ?? ((globalThis as { navigator?: object }).navigator = {})) as object;

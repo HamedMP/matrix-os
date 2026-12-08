@@ -442,6 +442,9 @@ export function createTalkController({ transport, audio, store, surface, onLevel
     setPersona(persona: VoicePersonaId): void { store.dispatch({ type: "persona", persona }); },
     /** Stops watching the shared store and clears liveness timers (host unmount); start() resumes. */
     dispose(): void {
+      // A dispose that arrives after a newer start (a replaced host's late cleanup) must not
+      // stop watching that session; the next unmount disposes it.
+      if (store.getState().open) return;
       unwatch?.();
       unwatch = null;
       clearThinking();
