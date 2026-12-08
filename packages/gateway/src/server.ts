@@ -289,7 +289,8 @@ import {
 } from "./shell/index.js";
 import { startTerminalPasteAssetCleanup } from "./shell/paste-asset-cleanup-runtime.js";
 import { initializeGatewayChannels } from "./startup/channels.js";
-import { createGatewayOfficeDocuments, createGatewayOfficeHome } from "./office/gateway-wiring.js";
+import { createGatewayOfficeDocuments } from "./office/gateway-wiring.js";
+import { startStudioV2 } from "./server/studio-v2-startup.js";
 
 export {
   buildAllowedOrigins,
@@ -1305,7 +1306,6 @@ export async function createGateway(config: GatewayConfig) {
     projects: codingAgentProjectManager, projectOperationAdmission: gatewayCollaboration?.projectOperationAdmission,
     officeDocumentRoutes: officeDocuments.routes,
   });
-  (await createGatewayOfficeHome({ homePath, db: kyselyInstance, documents: officeDocuments })).register(app); // WS-10 office homes (spec 2788)
 
   const bridgeQueryBodyLimit = bodyLimit({ maxSize: 1_000_000 });
   const bridgeDataBodyLimit = bodyLimit({ maxSize: 1_000_000 });
@@ -1786,6 +1786,9 @@ export async function createGateway(config: GatewayConfig) {
       onChanged: (ownerId, state) => broadcastToOwner(ownerId, { type: "os-view:changed", revision: state.revision, updatedAt: state.updatedAt }),
     } : null,
   });
+  // Studio v2 workstreams mount here, one line each in server/studio-v2-startup.ts (spec 2780).
+  const studioV2 = await startStudioV2({ app, upgradeWebSocket, env: process.env, homePath, kysely: kyselyInstance, chatKysely: chatRepository?.kysely ?? null, ownerKysely: ownerDatabaseServices?.kyselyInstance ?? null, ownerId: terminalRuntimeOwnerId, ownerIds: terminalRuntimeOwnerIds, handle: internalHandle, requirePrincipal: requireRequestPrincipal, optionalPrincipal: getOptionalRequestPrincipal, broadcastToOwner, watcher, osViewState: osViewStateRepository, botServices, pushAdapter, fundedCredentialProvider, terminalAgents, officeDocuments, homeMirrorReadiness, usageHistory },
+    (message, moduleId, error) => logBestEffortFailure(`${message}: ${moduleId}`, error));
   app.route("/api/hermes", createHermesRoutes({ client: hermesClient }));
 
   registerGatewayMessagingRoutes(app, messagingRepository);
@@ -1844,6 +1847,7 @@ export async function createGateway(config: GatewayConfig) {
     async close() {
       nativeClaudeRecovery = undefined;
       nativeClaudeChatRuntime?.beginShutdown();
+      await studioV2.close();
       await managedFeatureRestart.close();
       await githubDeveloperSetup.close();
       privateNetwork.close();
