@@ -3,15 +3,20 @@ import { EmptyState, Spinner, Toolbar, ToolbarButton } from "../../../_shared/of
 import type { MailThread } from "../../../_shared/office-accounts/types/mail";
 import type { MailState } from "../model";
 import { useMailUi } from "./context";
+import { useState } from "react";
+import { MessageCard } from "./MessageCard";
 
 export function ConversationMessages({ thread }: { thread: MailThread }) {
+  const { entries } = useMailUi();
+  const provider = entries.find((entry) => entry.account.id === thread.accountId)?.provider;
+  const [expanded, setExpanded] = useState<string[]>(() => thread.messages.length ? [thread.messages[thread.messages.length - 1].id] : []);
+  function toggle(id: string) {
+    setExpanded((keys) => keys.includes(id) ? keys.filter((key) => key !== id) : [...keys, id]);
+  }
   return (
     <div className="mail-reading__messages">
-      {thread.messages.map((message, index) => (
-        <details key={message.id} className="mail-message" open={index === thread.messages.length - 1}>
-          <summary>{message.from.name || message.from.address}</summary>
-          <pre className="mail-message__plain">{message.bodyText}</pre>
-        </details>
+      {thread.messages.map((message) => (
+        <MessageCard key={message.id} message={message} provider={provider} expanded={expanded.includes(message.id)} onToggle={() => toggle(message.id)} />
       ))}
     </div>
   );

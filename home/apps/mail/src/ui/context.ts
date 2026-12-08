@@ -4,10 +4,15 @@
  */
 import { createContext, useContext } from "react";
 import type { MailAccountEntry, MailStore } from "../model";
+import type { AttachmentBridge } from "./attachments";
+import type { LayoutBridge } from "./layout-prefs";
+
+export type MailBridge = AttachmentBridge & LayoutBridge;
 
 export interface MailUi {
   store: MailStore;
   entries: readonly MailAccountEntry[];
+  bridge?: MailBridge;
   now: () => number;
   timeZone: string;
   /** Lower-cased addresses of the connected mailboxes. */
@@ -16,6 +21,7 @@ export interface MailUi {
   askAbout?: (label: string) => void;
   /** Leaves the Mail home for a list (spec 2788 MAIL-7); absent when the home is off. */
   leaveHome?: () => void;
+  notify: (title: string, tone?: "info" | "success" | "warning" | "danger", action?: { label: string; onClick: () => void }) => void;
 }
 
 export const MailUiContext = createContext<MailUi | null>(null);

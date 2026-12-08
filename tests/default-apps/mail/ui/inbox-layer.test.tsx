@@ -60,7 +60,11 @@ it("prefetches a hovered mail row after 150 ms and opens the fetched conversatio
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     expect(fullReads()).toHaveLength(1);
     await act(async () => { fireEvent.click(row); });
-    expect(screen.getByText(/Can we move the review to Thursday/, { selector: "pre" })).toBeTruthy();
+    const frame = screen.getByTitle("Message from Lovelace, Ada");
+    const html = frame.getAttribute("srcdoc") ?? "";
+    expect(frame.getAttribute("sandbox")).not.toContain("allow-scripts");
+    expect(html).toContain("Can we move the review");
+    expect(html).not.toContain("<script>");
     expect(fullReads()).toHaveLength(1);
   } finally {
     vi.useRealTimers();

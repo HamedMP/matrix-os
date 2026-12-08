@@ -6,6 +6,7 @@
  *
  * Never put provider HTML into the app's document any other way.
  */
+export { MessageBody, type MessageBodyProps } from "./MessageBody";
 export {
   sanitizeEmailHtml,
   sanitizeForQuote,

@@ -1,6 +1,6 @@
 import { Mail } from "lucide-react";
 import { useSyncExternalStore } from "react";
-import { AppFrame, EmptyState } from "../../_shared/office-ui";
+import { AppFrame, EmptyState, ToastProvider } from "../../_shared/office-ui";
 import { MailRoot } from "./ui/MailRoot";
 
 type OfficeFlagBridge = {
@@ -21,7 +21,7 @@ const readFlag = () => bridge()?.features?.office_v2 === true;
 
 export default function App() {
   const enabled = useSyncExternalStore(subscribe, readFlag, () => false);
-  if (enabled) return <MailRoot />;
+  if (enabled) return <ToastProvider><MailRoot /></ToastProvider>;
   return (
     <AppFrame title="Mail" titleIcon={<Mail size={18} />}>
       <EmptyState icon={<Mail />} headline="Mail is coming soon" description="Mail is not turned on for your Matrix yet." />
