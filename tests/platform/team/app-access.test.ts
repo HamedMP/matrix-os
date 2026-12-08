@@ -6,6 +6,7 @@ import { bootstrapPlatformCollaborationDatabase } from "../../../packages/platfo
 import { bootstrapPlatformOrganizationDatabase } from "../../../packages/platform/src/organizations/database.js";
 import { createOrganizationMembershipProjection } from "../../../packages/platform/src/organizations/projection.js";
 import { PlatformOrganizationRepository } from "../../../packages/platform/src/organizations/repository.js";
+import { ACTIVATION_MAX_ATTEMPTS, type OrgAudienceActivation } from "../../../packages/platform/src/team/app-access.js";
 import type { TeamOrgDatabase } from "../../../packages/platform/src/team/database.js";
 import { createTeamOrg } from "../../../packages/platform/src/team/wiring.js";
 import { createTestPlatformDb, destroyTestPlatformDb, type TestPlatformDb } from "../platform-db-test-helper.js";
@@ -58,20 +59,33 @@ describe("viewer card and access requests (spec 2789 B2)", () => {
     await destroyTestPlatformDb(fixture.db);
   });
 
-  async function app() {
+  async function compose(activateOrgAudience?: (input: OrgAudienceActivation) => Promise<void>) {
     const composition = await createTeamOrg({
       env: { MATRIX_FLAGS: "all" }, db, now: () => clock,
       organizations: { repository: new PlatformOrganizationRepository(db, { now: () => clock }), projection },
       resolveActor: async () => actor,
       resolveMemberProfiles: async (ids) => new Map(ids.map((id) => [id, { displayName: id === owner ? "Maya Chen" : id === member ? "Leo" : "Rosa" }])),
+      ...(activateOrgAudience ? { activateOrgAudience } : {}),
     });
-    return (method: string, path: string, body?: unknown) => composition.routes.request(path, {
+    const call = (method: string, path: string, body?: unknown) => composition.routes.request(path, {
       method, ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { "content-type": "application/json" } }),
     });
+    return { call, access: composition.appAccess! };
   }
+  const app = async () => (await compose()).call;
 
   // What the gateway publishes when the owner stops sharing: the audience is cleared, the org stays.
   const stopSharing = () => sql`UPDATE collaboration_directory SET app_state = 'stopped', audience = NULL WHERE scope_id = ${scopeId}`.execute(db);
+  // What the owner's gateway publishes once the org share is on again (a new share revision).
+  const publishOrgAudience = () => sql`UPDATE collaboration_directory SET app_state = 'active', audience = 'current_membership',
+    app_share_revision = coalesce(app_share_revision, 0) + 1, metadata_revision = metadata_revision + 1 WHERE scope_id = ${scopeId}`.execute(db);
+  const viewerCard = async (call: Awaited<ReturnType<typeof app>>) => AppViewerSchema.parse(await (await call("GET", `/api/team/apps/${scopeId}/viewer`)).json());
+  const requestRow = (requestId: string) => db.selectFrom("organization_access_requests").select(["state", "decided_by", "revision", "activation_attempts"])
+    .where("request_id", "=", requestId).executeTakeFirstOrThrow();
+  const auditActions = async () => (await db.selectFrom("organization_audit").select(["action", "actor_id", "subject_ref"]).orderBy("entry_id").execute())
+    .filter((entry) => entry.action.startsWith("team.access_request."));
+  const approve = (call: Awaited<ReturnType<typeof app>>, requestId: string, revision: number) =>
+    call("POST", `/api/team/access-requests/${requestId}/decide`, { decision: "approve", revision, confirmOrgWide: true });
 
   it("a member sees the open card for a shared app; the owner sees Owner", async () => {
     const call = await app();
@@ -81,7 +95,6 @@ describe("viewer card and access requests (spec 2789 B2)", () => {
     actor = owner;
     expect((await (await call("GET", `/api/team/apps/${scopeId}/viewer`)).json()).level).toBe("Owner");
   });
-
   it("a non-member gets the same generic card for an existing app, a missing app and a malformed ref", async () => {
     const call = await app();
     actor = outsider;
@@ -104,7 +117,7 @@ describe("viewer card and access requests (spec 2789 B2)", () => {
     // A second request is the same pending request, not a new one.
     const again = AccessRequestSchema.parse(await (await call("POST", `/api/team/apps/${scopeId}/access-requests`, {})).json());
     const after = AppViewerSchema.parse(await (await call("GET", `/api/team/apps/${scopeId}/viewer`)).json());
-    expect(after.state === "request" && after.pendingRequest?.requestId).toBe(again.requestId);
+    expect(after).toMatchObject({ state: "request", pendingRequest: { requestId: again.requestId, state: "pending" } });
   });
 
   it("only the app owner lists and decides: a member and an org admin get 403; a decision applies once at its revision", async () => {
@@ -153,9 +166,126 @@ describe("viewer card and access requests (spec 2789 B2)", () => {
     const request = AccessRequestSchema.parse(await (await call("POST", `/api/team/apps/${scopeId}/access-requests`, {})).json());
     clock = new Date(clock.getTime() + 15 * 86_400_000);
     actor = owner;
-    expect((await call("POST", `/api/team/access-requests/${request.requestId}/decide`, { decision: "approve", revision: request.revision })).status).toBe(409);
+    expect((await approve(call, request.requestId, request.revision)).status).toBe(409);
     const list = AccessRequestListSchema.parse(await (await call("GET", `/api/team/apps/${scopeId}/access-requests`)).json());
     expect(list.requests).toEqual([]);
+  });
+
+  describe("approving restores access (codex #4128 P0-4)", () => {
+    async function requested(activateOrgAudience?: (input: OrgAudienceActivation) => Promise<void>) {
+      await stopSharing();
+      const { call, access } = await compose(activateOrgAudience);
+      const request = AccessRequestSchema.parse(await (await call("POST", `/api/team/apps/${scopeId}/access-requests`, { message: "please" })).json());
+      return { call, access, request };
+    }
+
+    it("approve needs the explicit confirmation that everyone in the org gains access", async () => {
+      const { call, request } = await requested();
+      actor = owner;
+      const decide = (body: unknown) => call("POST", `/api/team/access-requests/${request.requestId}/decide`, body);
+      expect((await decide({ decision: "approve", revision: request.revision })).status).toBe(422);
+      expect((await decide({ decision: "approve", revision: request.revision, confirmOrgWide: false })).status).toBe(422);
+      expect((await decide({ decision: "deny", revision: request.revision, confirmOrgWide: true })).status).toBe(422);
+      expect((await requestRow(request.requestId)).state).toBe("pending");
+    });
+
+    it("turns the org audience on through the owner's computer, and the requester's card opens", async () => {
+      const activations: OrgAudienceActivation[] = [];
+      const { call, request } = await requested(async (input) => { activations.push(input); await publishOrgAudience(); });
+      expect((await viewerCard(call)).state).toBe("request");
+      actor = owner;
+      const decided = await approve(call, request.requestId, request.revision);
+      expect(decided.status).toBe(200);
+      expect(AccessRequestSchema.parse(await decided.json())).toMatchObject({ requestId: request.requestId, state: "approved" });
+      expect(activations).toHaveLength(1);
+      expect(activations[0]).toMatchObject({ requestId: request.requestId, scopeId, ownerId: owner, runtimeId: "vps:owner", organizationId: org, appId: "expenses", expectedShareRevision: null });
+      expect(await auditActions()).toEqual([{ action: "team.access_request.approved", actor_id: owner, subject_ref: scopeId }]);
+      actor = member;
+      expect(await viewerCard(call)).toMatchObject({ state: "open", openPath: `/shared/app/${scopeId}` });
+    });
+
+    it("stays approved-pending-activation until the directory shows the org audience on, then settles once with its audit entry", async () => {
+      const { call, request } = await requested(); // production wiring today: no platform-to-home activation channel
+      actor = owner;
+      const decided = AccessRequestSchema.parse(await (await approve(call, request.requestId, request.revision)).json());
+      expect(decided).toMatchObject({ state: "approving", revision: request.revision + 1 });
+      expect(await auditActions()).toEqual([]);
+      // The owner still sees it (it is not done), and nothing was granted yet.
+      expect(AccessRequestListSchema.parse(await (await call("GET", "/api/team/access-requests?appId=expenses")).json()).requests.map((entry) => entry.state)).toEqual(["approving"]);
+      actor = member;
+      const waiting = await viewerCard(call);
+      expect(waiting).toMatchObject({ state: "request", pendingRequest: { requestId: request.requestId, state: "approving" } });
+      // Asking again while the approval is in flight returns the same request, not a second one.
+      expect(AccessRequestSchema.parse(await (await call("POST", `/api/team/apps/${scopeId}/access-requests`, {})).json()).requestId).toBe(request.requestId);
+      // The owner's gateway turns the share on (the share dialog's own revision-checked operation) and publishes it.
+      await publishOrgAudience();
+      expect((await viewerCard(call)).state).toBe("open");
+      actor = owner;
+      expect(AccessRequestListSchema.parse(await (await call("GET", `/api/team/apps/${scopeId}/access-requests`)).json()).requests).toEqual([]);
+      expect(await requestRow(request.requestId)).toMatchObject({ state: "approved", decided_by: owner, revision: request.revision + 2 });
+      await call("GET", "/api/team/access-requests");
+      expect(await auditActions()).toEqual([{ action: "team.access_request.approved", actor_id: owner, subject_ref: scopeId }]);
+    });
+
+    it("approves at once, without asking the owner's computer, when the org audience is already on", async () => {
+      const activations: OrgAudienceActivation[] = [];
+      const { call, request } = await requested(async (input) => { activations.push(input); });
+      await publishOrgAudience();
+      actor = owner;
+      expect((await (await approve(call, request.requestId, request.revision)).json()).state).toBe("approved");
+      expect(activations).toEqual([]);
+      expect(await auditActions()).toHaveLength(1);
+    });
+
+    it("retries a failed activation a bounded number of times; the owner can re-arm it or deny instead", async () => {
+      let calls = 0;
+      const { call, access, request } = await requested(async () => { calls += 1; throw new Error("owner computer offline"); });
+      actor = owner;
+      expect((await (await approve(call, request.requestId, request.revision)).json()).state).toBe("approving");
+      for (let sweep = 0; sweep < ACTIVATION_MAX_ATTEMPTS + 3; sweep += 1) await access.sweep();
+      expect(calls).toBe(ACTIVATION_MAX_ATTEMPTS);
+      expect(await requestRow(request.requestId)).toMatchObject({ state: "approving", activation_attempts: ACTIVATION_MAX_ATTEMPTS });
+      // Approving again at the current revision re-arms the retry budget; a stale revision is refused.
+      expect((await approve(call, request.requestId, request.revision)).status).toBe(409);
+      expect((await approve(call, request.requestId, request.revision + 1)).status).toBe(200);
+      expect(calls).toBe(ACTIVATION_MAX_ATTEMPTS + 1);
+      const denied = await call("POST", `/api/team/access-requests/${request.requestId}/decide`, { decision: "deny", revision: request.revision + 2 });
+      expect((await denied.json()).state).toBe("denied");
+      await publishOrgAudience();
+      await access.sweep();
+      expect((await requestRow(request.requestId)).state).toBe("denied");
+      expect(await auditActions()).toEqual([{ action: "team.access_request.denied", actor_id: owner, subject_ref: scopeId }]);
+    });
+
+    it("upgrades a database created before approvals had an activation step", async () => {
+      await compose(); // bootstraps the current generation
+      await sql`ALTER TABLE organization_access_requests DROP COLUMN activation_attempts`.execute(db);
+      await sql`ALTER TABLE organization_access_requests DROP CONSTRAINT organization_access_requests_state_check`.execute(db);
+      await sql`ALTER TABLE organization_access_requests ADD CONSTRAINT organization_access_requests_state_check
+        CHECK (state IN ('pending', 'approved', 'denied', 'expired'))`.execute(db);
+      await sql`UPDATE platform_schema_revisions SET generation = 2, fingerprint = 'ws11-team-org-a3-access-requests-audit-v2' WHERE scope = 'team-org'`.execute(db);
+      const { call, request } = await requested(); // createTeamOrg bootstraps again
+      actor = owner;
+      expect((await (await approve(call, request.requestId, request.revision)).json()).state).toBe("approving");
+      expect(await requestRow(request.requestId)).toMatchObject({ state: "approving", activation_attempts: 0 });
+    });
+
+    it("an approval that is never activated expires with the request and frees the requester to ask again", async () => {
+      const { call, access, request } = await requested();
+      actor = owner;
+      await approve(call, request.requestId, request.revision);
+      clock = new Date(clock.getTime() + 15 * 86_400_000);
+      // Too late: an audience that comes on after the request expired does not approve it.
+      await publishOrgAudience();
+      await access.sweep();
+      expect((await requestRow(request.requestId)).state).toBe("expired");
+      expect(await auditActions()).toEqual([]);
+      await stopSharing();
+      actor = member;
+      const again = AccessRequestSchema.parse(await (await call("POST", `/api/team/apps/${scopeId}/access-requests`, {})).json());
+      expect(again).toMatchObject({ state: "pending" });
+      expect(again.requestId).not.toBe(request.requestId);
+    });
   });
 
   it("refuses a message over 280 characters and an oversize body", async () => {

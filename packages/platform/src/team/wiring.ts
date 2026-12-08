@@ -20,7 +20,7 @@ import { createTeamOrgGate, type TeamOrgGate } from "./feature-gate.js";
 import { TeamGroups } from "./groups.js";
 import { createTeamInviteRoutes } from "./invite-routes.js";
 import { TeamInvites, type TeamInviteUpstream } from "./invites.js";
-import { TeamAppAccess } from "./app-access.js";
+import { TeamAppAccess, type TeamAppAccessDeps } from "./app-access.js";
 import { createTeamAppAccessRoutes } from "./app-access-routes.js";
 import { createTeamJoinRoutes } from "./join-routes.js";
 import { createShareLinkRoutes } from "./share-link-routes.js";
@@ -94,6 +94,8 @@ export async function createTeamOrg(options: {
   handoverMachines?: HandoverMachines;
   /** Stripe for org billing; the startup passes it only with a test-mode key (no live charges). */
   orgBillingStripe?: OrgBillingStripe;
+  /** Platform-to-home activation of an approved org share; unwired until the gateway offers the endpoint. */
+  activateOrgAudience?: TeamAppAccessDeps["activateOrgAudience"];
   startTimers?: boolean;
   now?: () => Date;
 }): Promise<TeamOrgComposition> {
@@ -214,6 +216,7 @@ export async function createTeamOrg(options: {
       db: options.db,
       now,
       isCurrentMember: (input) => access.projection.isCurrentMember(input),
+      ...(options.activateOrgAudience ? { activateOrgAudience: options.activateOrgAudience } : {}),
       ...(resolveProfiles ? { resolveNames: async (actorIds: readonly string[]) => new Map([...(await resolveProfiles(actorIds)).entries()]
         .flatMap(([actorId, profile]) => (profile.displayName ? [[actorId, profile.displayName] as const] : []))) } : {}),
     });
@@ -247,7 +250,7 @@ export async function createTeamOrg(options: {
       if (sweeping) return;
       sweeping = Promise.all([
         sweeper.expireDue(), joiner.retryAwaitingUpstream(), joiner.settleProjectedEmailInvites(), cleaner.run(),
-        requests.expireDue(), orders?.expireQuotes() ?? Promise.resolve(0),
+        requests.sweep(), orders?.expireQuotes() ?? Promise.resolve(0),
         handovers?.resumeStalled() ?? Promise.resolve(0), handovers?.endExpiredReadonly() ?? Promise.resolve(0),
       ])
         .catch((error: unknown) => console.warn("[team] invite expiry sweep failed", error instanceof Error ? error.name : "UnknownError"))
