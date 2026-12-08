@@ -20,6 +20,8 @@ type Selection = { version: number; rows: Row[]; retryRows: Row[] };
 const selectionAt = (selection: Selection, version: number) => selection.version === version ? selection.rows : selection.version + 1 === version ? selection.retryRows : [];
 type Project = { id?: string; slug: string; name: string };
 const MAX_ROWS = 500;
+export const ARCHIVE_RESTORE_UNDO_MS = 10_000;
+export const ARCHIVE_DELETE_HOLD_MS = 5_000;
 const requestId = () => `req_${crypto.randomUUID().replaceAll("-", "")}`;
 const archiveDate = (row: Row) => new Date(row.chat.archivedAt ?? row.chat.updatedAt);
 const recent = (row: Row) => Date.now() - archiveDate(row).getTime() < 7 * 86400_000;
@@ -99,7 +101,7 @@ function useArchivedChatRows(client: ChatArchiveClient, query: string, refreshVe
 function sequentially<T>(items: readonly T[], apply: (item: T) => Promise<void>) {
   return items.reduce((prior, item) => prior.then(() => apply(item)), Promise.resolve());
 }
-function useArchivedChatActions(client: ChatArchiveClient, removeRows: (ids: readonly string[]) => void, reload: () => void, refreshVersion: number, onChanged?: () => void) {
+function useArchivedChatActions(client: ChatArchiveClient, removeRows: (ids: readonly string[]) => void, reload: () => void, refreshVersion: number, onChanged?: () => void, studio = false) {
   // Retain bounded row snapshots so a refreshed first page cannot strand failed selections.
   const [selection, setSelection] = useState<Selection>({ version: refreshVersion, rows: [], retryRows: [] });
   const [confirmation, setConfirmation] = useState<{ version: number; rows: Row[] } | null>(null);
@@ -129,9 +131,15 @@ function useArchivedChatActions(client: ChatArchiveClient, removeRows: (ids: rea
   }, [client]);
   useEffect(() => {
     if (!undo?.length) return;
-    const timer = window.setTimeout(() => setUndo(null), 6000);
+    // L11.2: restore Undo stays 10 s in Studio v2.
+    const timer = window.setTimeout(() => setUndo(null), studio ? ARCHIVE_RESTORE_UNDO_MS : 6000);
     return () => window.clearTimeout(timer);
-  }, [undo]);
+  }, [studio, undo]);
+  // L11.3 + coyote time: a confirmed delete forever is held for 5 s before anything is sent. Undo, or leaving the
+  // page, cancels it and nothing is lost.
+  const [heldDelete, setHeldDelete] = useState<Row[] | null>(null);
+  const holdTimer = useRef<number | null>(null);
+  useEffect(() => () => { if (holdTimer.current !== null) window.clearTimeout(holdTimer.current); }, []);
   const apply = async (targets: Row[], action: "restore" | "delete") => {
     if (locked.current || !targets.length) return;
     const current = authority.current;
@@ -195,16 +203,32 @@ function useArchivedChatActions(client: ChatArchiveClient, removeRows: (ids: rea
   const toggle = (row: Row) => setSelected(previous => previous.some(item => item.chat.id === row.chat.id)
     ? previous.filter(item => item.chat.id !== row.chat.id) : previous.length < MAX_ROWS ? [...previous, row] : previous);
   const clearForSearch = () => { setSelected([]); setDeleting(null); setError(null); };
-  return { selected, setSelected, deleting, setDeleting, undo, busy: operation === "applying", error, apply, undoRestore, toggle, clearForSearch };
+  const holdDelete = (rows: Row[]) => {
+    if (holdTimer.current !== null) window.clearTimeout(holdTimer.current);
+    setDeleting(null);
+    setHeldDelete(rows);
+    holdTimer.current = window.setTimeout(() => {
+      holdTimer.current = null;
+      setHeldDelete(null);
+      void apply(rows, "delete");
+    }, ARCHIVE_DELETE_HOLD_MS);
+  };
+  const cancelHeldDelete = () => {
+    if (holdTimer.current !== null) window.clearTimeout(holdTimer.current);
+    holdTimer.current = null;
+    setHeldDelete(null);
+  };
+  return { selected, setSelected, deleting, setDeleting, undo, dismissUndo: () => setUndo(null), busy: operation === "applying", error, apply, undoRestore, toggle, clearForSearch,
+    heldDelete, holdDelete, cancelHeldDelete };
 }
 
-function ArchivedChatRow({ row, projectName, selected, selecting, busy, onToggle, onRestore, onDelete }: {
-  row: Row; projectName?: string; selected: boolean; selecting: boolean; busy: boolean;
+function ArchivedChatRow({ row, projectName, selected, selecting, busy, onToggle, onRestore, onDelete, place }: {
+  row: Row; projectName?: string; selected: boolean; selecting: boolean; busy: boolean; place?: string;
   onToggle(): void; onRestore(): void; onDelete(): void;
 }) {
   return <div className="chat-archive-row" data-selected={selected || undefined} data-selecting={selecting || undefined}>
     <label className="chat-archive-check"><MessageSquare size={16} aria-hidden/><input type="checkbox" aria-label={`Select ${row.chat.title}`} checked={selected} disabled={busy} onChange={onToggle}/><Check className="chat-archive-tick" size={12} aria-hidden/></label>
-    <span className="chat-archive-title">{row.chat.title}{projectName ? <span> · {projectName}</span> : null}</span>
+    <span className="chat-archive-title">{row.chat.title}{place ? <span> · {place}</span> : projectName ? <span> · {projectName}</span> : null}</span>
     <time dateTime={archiveDate(row).toISOString()}>{dateLabel(archiveDate(row))}</time>
     <div className="chat-archive-row-actions"><Tooltip content="Restore"><Button variant="ghost" size="icon" className="desktop-chat-icon" aria-label={`Restore ${row.chat.title}`} disabled={busy} onClick={onRestore}><ArchiveRestore size={14} aria-hidden/></Button></Tooltip>
       <Tooltip content="Delete"><Button variant="ghost" size="icon" className="desktop-chat-icon chat-archive-delete" aria-label={`Delete ${row.chat.title}`} disabled={busy} onClick={onDelete}><Trash2 size={14} aria-hidden/></Button></Tooltip></div>
@@ -218,12 +242,14 @@ function ArchiveSelection({ count, busy, onRestore, onDelete, onClear }: { count
   </div></div>;
 }
 
-function ArchiveGroups({ groups, projectByRef, selectedIds, selecting, busy, onToggle, onRestore, onDelete }: {
+function ArchiveGroups({ groups, projectByRef, selectedIds, selecting, busy, onToggle, onRestore, onDelete, studio }: {
+  studio?: ArchivedStudioOptions;
   groups: readonly { label: string; rows: Row[] }[]; projectByRef: Record<string, Project>; selectedIds: Record<string, true>;
   selecting: boolean; busy: boolean; onToggle(row: Row): void; onRestore(row: Row): void; onDelete(row: Row): void;
 }) {
   return groups.map(group => group.rows.length ? <div key={group.label} className="chat-archive-group"><h2>{group.label}</h2><div>
-    {group.rows.map(row => <ArchivedChatRow key={row.chat.id} row={row} projectName={row.projectId ? projectByRef[row.projectId]?.name : undefined} selected={Boolean(selectedIds[row.chat.id])} selecting={selecting} busy={busy}
+    {group.rows.map(row => <ArchivedChatRow key={row.chat.id} row={row} projectName={row.projectId ? projectByRef[row.projectId]?.name : undefined}
+      {...(studio ? { place: archivedPlaceLabel(row.projectId ? projectByRef[row.projectId]?.name : undefined, studio.computerLabel) } : {})} selected={Boolean(selectedIds[row.chat.id])} selecting={selecting} busy={busy}
       onToggle={() => onToggle(row)} onRestore={() => onRestore(row)} onDelete={() => onDelete(row)}/>)}
   </div></div> : null);
 }
@@ -255,37 +281,85 @@ function ArchiveUndoNotice({ rows, projectByRef, busy, onUndo }: { rows: readonl
   return <ChatLifecycleToast><span className="chat-lifecycle-label">{label}</span><Button variant="ghost" size="sm" disabled={busy} onClick={onUndo}>Undo</Button></ChatLifecycleToast>;
 }
 
+/** Studio v2 (spec 2783 B3, L11.1–L11.3): copy, place labels, Open after restore. Off when the flags are off. */
+export interface ArchivedStudioOptions { computerLabel?: string; onOpenChat?(chatId: string): void }
+
+/** "Chat · matrix-os" / "Chat · Main computer". */
+export function archivedPlaceLabel(projectName: string | undefined, computerLabel: string | undefined): string {
+  return `Chat · ${projectName ?? computerLabel ?? "this computer"}`;
+}
+
+/** L11.2: "Restored “<name>” · Back in <project> on <computer>." */
+export function archivedRestoredSentence(title: string, projectName: string | undefined, computerLabel: string | undefined): string {
+  const where = [projectName, computerLabel ? `on ${computerLabel}` : undefined].filter(Boolean).join(" ");
+  return `Restored “${title}” · Back in ${where || "your chats"}.`;
+}
+
+function StudioUndoNotice({ rows, projectByRef, studio, busy, onUndo, onDismiss }: {
+  rows: readonly CanonicalChatRecord[] | null; projectByRef: Record<string, Project>; studio: ArchivedStudioOptions; busy: boolean; onUndo(): void; onDismiss(): void;
+}) {
+  if (!rows?.length) return null;
+  const first = rows[0]!;
+  const label = rows.length === 1
+    ? archivedRestoredSentence(first.chat.title, first.projectId ? projectByRef[first.projectId]?.name : undefined, studio.computerLabel)
+    : `Restored ${rows.length} chats · Back where they were.`;
+  return <ChatLifecycleToast><span className="chat-lifecycle-label">{label}</span>
+    <Button variant="ghost" size="sm" disabled={busy} onClick={onUndo}>Undo</Button>
+    {rows.length === 1 && studio.onOpenChat ? <Button variant="ghost" size="sm" onClick={() => { studio.onOpenChat?.(first.chat.id); onDismiss(); }}>Open</Button> : null}
+    <Button variant="ghost" size="sm" onClick={onDismiss}>Dismiss</Button>
+  </ChatLifecycleToast>;
+}
+
+function HeldDeleteNotice({ rows, onUndo }: { rows: readonly Row[] | null; onUndo(): void }) {
+  if (!rows?.length) return null;
+  const label = rows.length === 1 ? `Deleting “${rows[0]!.chat.title}” forever in 5 s` : `Deleting ${rows.length} chats forever in 5 s`;
+  return <ChatLifecycleToast><span className="chat-lifecycle-label">{label}</span><Button variant="ghost" size="sm" onClick={onUndo}>Undo</Button></ChatLifecycleToast>;
+}
+
 /** One archive view for both desktop renderers. The caller keys it by verified runtime authority. */
-export function ArchivedChatsPage({ client, projects, onChanged, refreshVersion = 0 }: {
+export function ArchivedChatsPage({ client, projects, onChanged, refreshVersion = 0, studio }: {
   client: ChatArchiveClient; projects: readonly Project[]; onChanged?(): void; refreshVersion?: number;
+  /** Studio v2 behaviour (studio_v2 && studio_v2_chat); absent keeps the shipped page. */
+  studio?: ArchivedStudioOptions;
 }) {
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
   const page = useArchivedChatRows(client, query.trim(), refreshVersion);
-  const actions = useArchivedChatActions(client, page.removeRows, page.reload, refreshVersion, onChanged);
+  const actions = useArchivedChatActions(client, page.removeRows, page.reload, refreshVersion, onChanged, Boolean(studio));
   const projectByRef = useMemo(() => indexProjects(projects), [projects]);
   const selectedIds = indexedIds(actions.selected.map(row => row.chat.id));
   const rowById = indexEntries(page.rows.map(row => [row.chat.id, row] as const));
   const selectedRows = actions.selected.map(row => rowById[row.chat.id] ?? row);
-  const visibleRows = page.rows;
+  const heldIds = indexedIds((actions.heldDelete ?? []).map(row => row.chat.id));
+  const visibleRows = page.rows.filter(row => !heldIds[row.chat.id]);
   const groups = [{ label: "This week", rows: visibleRows.filter(recent) }, { label: "Earlier", rows: visibleRows.filter(row => !recent(row)) }];
   const error = actions.error ?? page.error;
   return <section aria-label="Archived chats" className="desktop-chat-design chat-archive-page" onKeyDown={event => {
     if (event.key === "Escape" && !actions.deleting && !actions.busy) { event.stopPropagation(); actions.setSelected([]); }
   }}>
     <div className="chat-archive-content">
-      <header className="chat-archive-header"><div><h1>Archived chats</h1><p>Restore a chat to put it back where it was.</p></div>
-        <label className="chat-archive-search"><Search size={16} aria-hidden/><Input ref={searchRef} aria-label="Search archived chats" type="search" maxLength={200} placeholder="Search" value={query} disabled={actions.busy} onChange={event => { actions.clearForSearch(); setQuery(event.target.value); }}/></label>
+      <header className="chat-archive-header"><div>{studio
+          ? <><h1>Archived</h1><p>Stopped and hidden from the sidebar. Files stay on each computer.</p></>
+          : <><h1>Archived chats</h1><p>Restore a chat to put it back where it was.</p></>}</div>
+        <label className="chat-archive-search"><Search size={16} aria-hidden/><Input ref={searchRef} aria-label={studio ? "Search archived" : "Search archived chats"} type="search" maxLength={200} placeholder={studio ? "Search archived" : "Search"} value={query} disabled={actions.busy} onChange={event => { actions.clearForSearch(); setQuery(event.target.value); }}/></label>
       </header>
+      {studio && visibleRows.length ? <div role="group" aria-label="Archived kinds" className="flex gap-1 text-xs">
+        {/* Only chats have a provider today; sessions (WS-4) and projects (WS-3) appear when they register. */}
+        {["All", "Chats"].map(label => <span key={label} className="rounded-full border px-2.5 py-0.5" style={{ borderColor: "var(--border-default)" }}>{label} {visibleRows.length}{page.cursor ? "+" : ""}</span>)}
+      </div> : null}
       {actions.selected.length ? <ArchiveSelection count={actions.selected.length} busy={actions.busy} onRestore={() => { void actions.apply(selectedRows, "restore"); }} onDelete={() => actions.setDeleting(selectedRows)} onClear={() => actions.setSelected([])}/> : null}
       {error && !actions.deleting ? <div role="alert"><p>{error}</p>{actions.error ? <Button variant="ghost" size="sm" disabled={actions.busy} onClick={page.reload}>Reload archives</Button> : null}</div> : null}
-      <ArchiveGroups groups={groups} projectByRef={projectByRef} selectedIds={selectedIds} selecting={actions.selected.length > 0} busy={actions.busy}
+      <ArchiveGroups {...(studio ? { studio } : {})} groups={groups} projectByRef={projectByRef} selectedIds={selectedIds} selecting={actions.selected.length > 0} busy={actions.busy}
         onToggle={actions.toggle} onRestore={row => { void actions.apply([row], "restore"); }} onDelete={row => actions.setDeleting([row])}/>
       <ArchivePageStatus status={page.status} hasRows={visibleRows.length > 0} error={error} query={query.trim()} cursor={page.cursor} capped={page.rows.length >= MAX_ROWS} busy={actions.busy}
         onMore={() => { void page.loadMore(); }} onSearch={() => searchRef.current?.focus()} onRetry={() => { if (page.cursor && page.rows.length) void page.loadMore(); else page.reload(); }}/>
     </div>
-    <ArchiveUndoNotice rows={actions.undo} projectByRef={projectByRef} busy={actions.busy} onUndo={() => { void actions.undoRestore(); }}/>
-    <ArchiveDeleteConfirmation rows={actions.deleting} busy={actions.busy} error={actions.error} onClose={() => actions.setDeleting(null)} onConfirm={() => { if (actions.deleting) void actions.apply(actions.deleting, "delete"); }}/>
+    {studio
+      ? <StudioUndoNotice rows={actions.undo} projectByRef={projectByRef} studio={studio} busy={actions.busy} onUndo={() => { void actions.undoRestore(); }} onDismiss={actions.dismissUndo}/>
+      : <ArchiveUndoNotice rows={actions.undo} projectByRef={projectByRef} busy={actions.busy} onUndo={() => { void actions.undoRestore(); }}/>}
+    {studio ? <HeldDeleteNotice rows={actions.heldDelete} onUndo={actions.cancelHeldDelete}/> : null}
+    <ArchiveDeleteConfirmation rows={actions.deleting} busy={actions.busy} error={actions.error} onClose={() => actions.setDeleting(null)}
+      onConfirm={() => { if (!actions.deleting) return; if (studio) actions.holdDelete(actions.deleting); else void actions.apply(actions.deleting, "delete"); }}/>
   </section>;
 }
 

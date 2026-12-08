@@ -357,7 +357,7 @@ export { botSubmissionParts } from "./chat-agents/bots/bot-submission.js";
 
 export { ChatRailSection } from "./chat/ChatRailSection.js";
 export { SideChatPanel, type SideChatClient } from "./chat/SideChatPanel.js";
-export { ArchivedChatsPage, type ChatArchiveClient } from "./chat/ArchivedChatsPage.js";
+export { ArchivedChatsPage, archivedPlaceLabel, archivedRestoredSentence, ARCHIVE_RESTORE_UNDO_MS, ARCHIVE_DELETE_HOLD_MS, type ChatArchiveClient, type ArchivedStudioOptions } from "./chat/ArchivedChatsPage.js";
 export { ChatArchiveFeedback, ChatLifecycleToast, type ChatArchiveNotice } from "./chat/ChatArchiveFeedback.js";
 export { requestChatArchiveUndoShortcut } from "./chat-archive-shortcut.js";
 export { ChatInspectorFileRoot, ChatMessageFileLink, ChatInspectorTabs, ChatInspectorNewTab, ChatInspectorFileHeader, InspectorToolIcon, type InspectorTabItem, type InspectorTool } from "./chat/ChatInspectorTabs.js";
