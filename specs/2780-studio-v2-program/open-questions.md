@@ -140,8 +140,8 @@ Status: 2026-12-07. Deduplicated from the 17 workstream specs. Only questions th
     *Recommend:* approve each as its replacement layer merges.
 56. **Twilio.** Delete the platform Twilio routing and the number release in account deletion? Are any numbers still provisioned? (2791 Q4)
     *Recommend:* delete after you confirm no numbers remain.
-57. **Rename the bridge spec 2701 to 2796** before #3552 merges (it collides with `specs/2701-herdr-self-host`). (2795 Q7)
-    *Recommend:* yes.
+57. **Rename the bridge spec 2701 to 2797** before #3552 merges (it collides with `specs/2701-herdr-self-host`). (2795 Q7)
+    *Recommend:* yes. (2026-12-08, Hamed: 2796 went to Education, so the bridge rename uses 2797.)
 58. **Spec length.** 2782 and 2790 exceed the 3,000-word target. (2782, 2790)
     *Recommend:* keep the detail; trim during implementation if reviewers ask.
 

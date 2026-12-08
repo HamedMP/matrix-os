@@ -620,7 +620,7 @@ Lanes: every test runs on Web Desktop and Electron Desktop in the required e2e l
 - **Q4** The bridge has no Figma frames. Accept the 2701 "Your chat apps" panel as the design?
 - **Q5** Slack Connect guests: keep "Denied" read-only in v1? (The dropdown implies choices.)
 - **Q6** With the WhatsApp kill switch off: send a non-AI notice pointing to Telegram, or nothing at all (the safest reading of the EU order)?
-- **Q7** Spec number collision: rename the bridge spec to `2796-shared-messaging-bridge` before #3552 lands?
+- **Q7** Spec number collision: rename the bridge spec to `2797-shared-messaging-bridge` before #3552 lands? (2796 is now Education, Hamed 2026-12-08.)
 - **Q8** Studio v2 launch audience for the bridge: allowlist only, or a new sign-off to widen?
 - **Q9** The ENG-85 stack: amend it to transient reads, or close it in favor of route 3 plus R-S8?
 - **Q10** Wave: ship stack A (compliance) in wave 1 rather than wave 3? (Recommended: it fixes stored data today.)
