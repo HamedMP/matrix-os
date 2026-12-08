@@ -80,5 +80,13 @@ export function rabbitAriaLabel(attention: RabbitAttention): string {
 
 export function sameAttention(left: RabbitAttention, right: RabbitAttention): boolean {
   return left.state === right.state && left.needsCount === right.needsCount && left.runningCount === right.runningCount
-    && left.topNeed?.key === right.topNeed?.key && left.topNeed?.title === right.topNeed?.title && left.topNeed?.message === right.topNeed?.message;
+    && left.topNeed?.key === right.topNeed?.key && left.topNeed?.title === right.topNeed?.title && left.topNeed?.message === right.topNeed?.message
+    // The peek's Open goes to the target: a moved terminal or thread is a change.
+    && sameTarget(left.topNeed?.target, right.topNeed?.target);
+}
+
+function sameTarget(left: AgentInboxTarget | undefined, right: AgentInboxTarget | undefined): boolean {
+  if (!left || !right) return left === right;
+  if (left.kind === "terminal") return right.kind === "terminal" && left.key === right.key;
+  return right.kind === "thread" && left.threadId === right.threadId && left.terminalKey === right.terminalKey;
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentInboxItem, AgentInboxModel } from "../../../packages/ui/src/agent-inbox-model";
-import { deriveRabbitAttention, rabbitAriaLabel } from "../../../packages/ui/src/matrix-agent/rabbit-attention";
+import { deriveRabbitAttention, rabbitAriaLabel, sameAttention } from "../../../packages/ui/src/matrix-agent/rabbit-attention";
 import { forAll } from "./property";
 
 const NOW = Date.parse("2026-12-08T08:00:00Z");
@@ -70,6 +70,15 @@ describe("deriveRabbitAttention", () => {
       if (attention.state === "working") expect(attention.runningCount).toBeGreaterThan(0);
       expect(attention.needsCount).toBeLessThanOrEqual(entries.filter((entry) => entry.group === "needs").length);
     });
+  });
+});
+
+describe("sameAttention", () => {
+  it("treats a new target for the same item as a change, so the peek never opens a stale terminal", () => {
+    const first = deriveRabbitAttention(model([item("needs", "fix-ci", 60_000, { target: { kind: "terminal", key: "tab-1" } })]), NOW);
+    const moved = deriveRabbitAttention(model([item("needs", "fix-ci", 60_000, { target: { kind: "terminal", key: "tab-2" } })]), NOW);
+    expect(sameAttention(first, moved)).toBe(false);
+    expect(sameAttention(first, deriveRabbitAttention(model([item("needs", "fix-ci", 60_000, { target: { kind: "terminal", key: "tab-1" } })]), NOW))).toBe(true);
   });
 });
 
