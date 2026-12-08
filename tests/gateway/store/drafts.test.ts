@@ -304,4 +304,37 @@ describe.skipIf(process.platform !== "linux")("gateway store publish drafts and 
     expect(await hashTree(clean)).toBe(before);
     expect(await readdir(join(homePath, "data/store-staging/drafts", created.id))).not.toContain("clean.next");
   });
+
+  it("finds an assignment split across what used to be a scan chunk edge (Greptile #4174)", async () => {
+    const filler = "x".repeat(70 * 1024);
+    await makeApp("bigjson", {}, { "index.html": "<html>x</html>", "config.json": `{"pad":"${filler}","api_key":\n  "abcdefghijklmnopqrstuvwx"}` });
+    const app = build();
+    const created = StorePublishDraftSchema.parse(await (await send(app, "POST", "/api/store/drafts", { type: "create", appSlug: "bigjson" })).json());
+    await send(app, "POST", `/api/store/drafts/${created.id}/scrub`, { type: "start" });
+    const draft = await waitScrub(app, created.id);
+    expect(draft.findings.some(f => f.file === "config.json" && f.kind === "secret")).toBe(true);
+  });
+
+  it("uploads files with nothing removed byte for byte, even when they are not UTF-8 (Greptile #4174)", async () => {
+    submitted.length = 0;
+    await writeFile(join(appDir("garden"), "latin1.html"), Buffer.from([0x3c, 0x70, 0x3e, 0x63, 0x61, 0x66, 0xe9, 0x3c, 0x2f, 0x70, 0x3e]));
+    const app = build("all", true);
+    const created = StorePublishDraftSchema.parse(await (await send(app, "POST", "/api/store/drafts", { type: "create", appSlug: "garden" })).json());
+    await send(app, "POST", `/api/store/drafts/${created.id}/scrub`, { type: "start" });
+    let draft = await waitScrub(app, created.id);
+    const patch = async (body: Record<string, unknown>) => { draft = StorePublishDraftSchema.parse(await (await send(app, "PATCH", `/api/store/drafts/${draft.id}`, { baseRevision: draft.revision, ...body })).json()); };
+    for (const f of draft.findings.filter(x => x.state === "unseen")) await patch({ type: "decide", findingId: f.id, decision: "removed" });
+    await patch({ type: "leave_out", file: "dist/assets/index.js" });
+    for (const group of new Set(draft.findings.map(f => f.kind))) await patch({ type: "seen", group });
+    expect((await send(app, "POST", `/api/store/drafts/${draft.id}/submit`, { type: "submit" })).status).toBe(200);
+    const files = (JSON.parse(Buffer.from(submitted[0]!.body.artifact.base64, "base64").toString("utf8")) as { files: { path: string; base64: string }[] }).files;
+    expect(Buffer.from(files.find(f => f.path === "latin1.html")!.base64, "base64")).toEqual(Buffer.from([0x3c, 0x70, 0x3e, 0x63, 0x61, 0x66, 0xe9, 0x3c, 0x2f, 0x70, 0x3e]));
+  });
+
+  it("finds integration calls in a large text file (Greptile #4174)", async () => {
+    await makeApp("bigpage", {}, { "index.html": `<html>${"x".repeat(600 * 1024)}<script>window.MatrixOS.service('gmail', 'send_email', {})</script></html>` });
+    const app = build();
+    const created = StorePublishDraftSchema.parse(await (await send(app, "POST", "/api/store/drafts", { type: "create", appSlug: "bigpage" })).json());
+    expect(created.listing.integrations.map(i => i.service)).toEqual(["gmail"]);
+  });
 });

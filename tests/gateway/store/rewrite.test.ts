@@ -59,3 +59,19 @@ describe("rewriteRemovedFindings across lines and key blocks (Greptile #4174)", 
     expect(() => removeAll("certs/server.pem", pem)).toThrow();
   });
 });
+
+describe("repeated secrets and chunk edges (Greptile #4174 round 5)", () => {
+  const removeAll = (file: string, text: string) => rewriteRemovedFindings(file, text, new Set(scanDeterministicSecrets(text).map(hit => findingId(file, hit))));
+  it("removes every occurrence of the same secret on one line", () => {
+    const line = 'a = { token: "abcdefghijklmnopqrstuvwx", backup: { token: "abcdefghijklmnopqrstuvwx" } }';
+    expect(removeAll("a.ts", line).text).not.toContain("abcdefghijklmnopqrstuvwx");
+  });
+});
+
+describe("submit keeps bytes it does not need to change (Greptile #4174 round 6)", () => {
+  it("leaves a Latin-1 file without findings byte for byte", () => {
+    const latin1 = Buffer.from([0x3c, 0x70, 0x3e, 0x63, 0x61, 0x66, 0xe9, 0x3c, 0x2f, 0x70, 0x3e]);
+    const out = rewriteRemovedFindings("index.html", latin1.toString("utf8"), new Set(["x".repeat(24)]));
+    expect(out.rewritten).toBe(0);
+  });
+});

@@ -180,4 +180,21 @@ describe("Store install dialog (79.5-79.8)", () => {
     release();
     expect((await screen.findAllByRole("button", { name: "Open Notes" }, { timeout: 5000 })).length).toBeGreaterThan(0);
   }, 10_000);
+
+  it("an install that finishes while My apps is open shows up there (Greptile #4111)", async () => {
+    let release!: () => void;
+    const { port } = setup({ gate: new Promise<void>(r => { release = r; }) });
+    // The harness gallery writes no files, so count My apps reloads instead of looking for the row.
+    let installedLoads = 0;
+    const counting: StorePort = { ...port, installed: signal => { installedLoads += 1; return port.installed(signal); } };
+    render(<StoreView port={counting} />);
+    const dialog = await openGet("Notes");
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Allow and install" }));
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Hide" }));
+    fireEvent.click(await screen.findByRole("button", { name: "My apps" }));
+    await screen.findByRole("heading", { name: "My apps" });
+    await waitFor(() => expect(installedLoads).toBe(1));
+    release();
+    await waitFor(() => expect(installedLoads).toBe(2), { timeout: 5000 });
+  }, 10_000);
 });

@@ -49,6 +49,22 @@ function idleScrub(filesTotal: number): StoreScrubStatus {
  * resumes per file after a restart (a file's scan is committed with the draft).
  */
 /** The review shows at most 1000 findings, ones that still need a choice (or block) first. */
+const UTF8 = new TextDecoder("utf-8", { fatal: true });
+
+/**
+ * A file with nothing to remove is sent byte for byte. A file that needs a rewrite must be valid
+ * UTF-8 (the scanner and rewriter work on UTF-8 text); anything else blocks the submit instead of
+ * changing unrelated bytes.
+ */
+function rewriteBytes(path: string, bytes: Buffer, removed: ReadonlySet<string>): Buffer {
+  const text = bytes.toString("utf8");
+  const result = rewriteRemovedFindings(path, text, removed);
+  if (result.rewritten === 0) return bytes;
+  try { UTF8.decode(bytes); }
+  catch (error) { throw new StoreError("conflict", error); }
+  return Buffer.from(result.text);
+}
+
 /** Platform answers that prove a submission was not accepted. */
 const DEFINITE_REJECTIONS: ReadonlySet<string> = new Set(["conflict", "forbidden", "invalid_request", "not_found", "too_large", "busy"]);
 
@@ -137,8 +153,15 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
 
   /** Reads the clean copy's text files and finds the integrations the code calls. */
   async function analyze(id: string, files: readonly CleanFile[]): Promise<ReturnType<typeof analyzeAppCapabilities>> {
+    // Every text file the platform will check, up to the upload's own size cap (a larger app cannot
+    // be submitted anyway), so no integration call goes undeclared.
     const texts: { path: string; text: string }[] = [];
-    for (const file of files.filter(f => f.text && f.bytes <= 512 * 1024).slice(0, 400)) texts.push({ path: file.path, text: (await readFile(join(root, id, "clean", file.path))).toString("utf8") });
+    let total = 0;
+    for (const file of files.filter(f => f.text)) {
+      total += file.bytes;
+      if (total > STORE_ARTIFACT_MAX_BYTES) break;
+      texts.push({ path: file.path, text: (await readFile(join(root, id, "clean", file.path))).toString("utf8") });
+    }
     return analyzeAppCapabilities(texts);
   }
 
@@ -211,14 +234,11 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
         const hits: StoreScanHit[] = [];
         if (isCredentialFilePath(file.path)) hits.push({ kind: "credential", ruleId: "credential.file", line: 1, match: file.path, confidence: "high", after: "removed", why: "A saved integration sign-in file." });
         if (file.text) {
+          // The whole file is scanned at once (files are capped at 5 MB), exactly as the rewriter scans
+          // it at submit: a match that crosses a chunk edge is still found, and finding ids match.
           const text = await readText(draft, file.path);
-          const lines = text.split("\n");
-          let lineOffset = 0;
-          let buffer: string[] = [];
-          let size = 0;
-          const flush = () => { if (!buffer.length) return; hits.push(...scanDeterministicSecrets(buffer.join("\n"), lineOffset)); lineOffset += buffer.length; buffer = []; size = 0; chunk += 1; };
-          for (const line of lines) { buffer.push(line); size += line.length + 1; if (size >= STORE_SCRUB_CHUNK_BYTES) flush(); }
-          flush();
+          hits.push(...scanDeterministicSecrets(text));
+          chunk += Math.max(1, Math.ceil(file.bytes / STORE_SCRUB_CHUNK_BYTES));
         } else chunk += 1;
         await withLock(id, async () => {
           draft = await get(id);
@@ -373,7 +393,7 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
           // The bytes sent must be the bytes the scrub checked.
           if (createHash("sha256").update(bytes).digest("hex") !== draft.state.files[file.path]?.scannedSha) throw new StoreError("conflict");
           // R-SC-3: what the creator removed is rewritten out of the bytes that leave the computer.
-          const out = file.text ? Buffer.from(rewriteRemovedFindings(file.path, bytes.toString("utf8"), removed).text) : bytes;
+          const out = file.text ? rewriteBytes(file.path, bytes, removed) : bytes;
           total += out.length;
           if (total > STORE_ARTIFACT_MAX_BYTES) throw new StoreError("too_large");
           files.push({ path: file.path, base64: out.toString("base64") });

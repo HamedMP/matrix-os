@@ -28,10 +28,14 @@ export function rewriteRemovedFindings(file: string, text: string, removedIds: R
   const lineStarts = [0];
   for (let i = 0; i < text.length; i += 1) if (text.charCodeAt(i) === 10) lineStarts.push(i + 1);
   const edits: { start: number; end: number; replacement: string }[] = [];
+  // The same text can match twice on one line: each occurrence searches after the previous one.
+  const nextFrom = new Map<string, number>();
   for (const hit of scanDeterministicSecrets(text)) {
-    if (!removedIds.has(findingId(file, hit))) continue;
-    const from = lineStarts[hit.line - 1];
+    const key = `${hit.ruleId}\0${hit.line}\0${hit.match}`;
+    const from = nextFrom.get(key) ?? lineStarts[hit.line - 1];
     const start = from === undefined ? -1 : text.indexOf(hit.match, from);
+    if (start >= 0) nextFrom.set(key, start + hit.match.length);
+    if (!removedIds.has(findingId(file, hit))) continue;
     if (start < 0) throw new StoreError("conflict");
     let end = start + hit.match.length;
     let replacement = replacementFor(hit);

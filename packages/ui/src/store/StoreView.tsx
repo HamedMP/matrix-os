@@ -192,7 +192,8 @@ function RouteBody({ route, setRoute, client, port, home, retryHome, inventory, 
     case "org":
       return <OrgStore client={client} orgId={route.orgId} />;
     case "my-apps":
-      return <MyApps client={client} port={port} inventory={inventory} onBrowse={() => setRoute({ kind: "discover" })} onChanged={retryHome} />;
+      // An install that finishes while My apps is open shows up (reloaded in place, Undo kept).
+      return <MyApps refresh={listingRevision} client={client} port={port} inventory={inventory} onBrowse={() => setRoute({ kind: "discover" })} onChanged={retryHome} />;
     case "search":
       return <SearchRoute client={client} q={route.q} refresh={listingRevision} inventory={inventory} iconUrl={iconUrl} onBuild={prompt => port.buildWithMatrix(prompt)} actions={actions} />;
     case "category":
