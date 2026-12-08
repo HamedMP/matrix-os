@@ -76,7 +76,7 @@ const serveCommand = defineCommand({
   run: async ({ args }) => {
     // Registry tools (spec 2773 M1) need the public API; without it the hand-written tools still serve.
     let registry: Awaited<ReturnType<typeof cliApiConnection>> | null = null;
-    try { registry = await cliApiConnection(args); }
+    try { registry = await cliApiConnection(args, { transport: "mcp" }); }
     catch (error: unknown) {
       console.error("Matrix registry tools unavailable; serving the core tools only.", error instanceof Error ? error.name : "UnknownError");
     }
