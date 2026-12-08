@@ -75,7 +75,7 @@ export function approvalPage(
     var selectedRuntimeSlot = '';
     var computerSelectionRequired = true;
     var deviceAction = null;
-    var deviceDenied = false;
+    var deviceRequestClosed = false;
     var clerkAppearance = {
       variables: {
         colorPrimary: '${desktopPalette.forest}',
@@ -109,7 +109,7 @@ export function approvalPage(
     }
 
     function redirectToBillingSetup() {
-      if (deviceDenied) return;
+      if (deviceRequestClosed) return;
       window.location.assign(billingSetupPath());
     }
 
@@ -135,7 +135,7 @@ export function approvalPage(
     }
 
     function updateActionButtons() {
-      var actionsDisabled = deviceDenied || deviceAction !== null;
+      var actionsDisabled = deviceRequestClosed || deviceAction !== null;
       var form = document.getElementById('confirm-area');
       var approve = document.getElementById('confirm-button');
       if (approve) {
@@ -238,7 +238,7 @@ export function approvalPage(
         if (response.status === 401 || response.status === 403) return 'auth';
         if (!response.ok) return 'error';
         var payload = await response.json();
-        return !deviceDenied && renderComputers(payload) ? 'ok' : 'empty';
+        return !deviceRequestClosed && renderComputers(payload) ? 'ok' : 'empty';
       } catch (err) {
         console.error('[matrix] Computer inventory failed', err instanceof Error ? err.message : String(err));
         return 'error';
@@ -268,7 +268,7 @@ export function approvalPage(
     }
 
     function showLoadingState(message) {
-      if (deviceDenied) return;
+      if (deviceRequestClosed) return;
       setConfirmReady(false);
       renderActionState('${setupTitle}', message, 'Working...', function() {});
       var button = document.querySelector('#signin-area button');
@@ -276,7 +276,7 @@ export function approvalPage(
     }
 
     function showSignedInRecoveryState() {
-      if (deviceDenied) return;
+      if (deviceRequestClosed) return;
       runtimeReady = false;
       setConfirmReady(false);
       renderActionState(
@@ -288,7 +288,7 @@ export function approvalPage(
     }
 
     function showConfirm() {
-      if (deviceDenied) return;
+      if (deviceRequestClosed) return;
       var signin = document.getElementById('signin-area');
       if (signin) {
         signin.style.display = 'none';
@@ -337,7 +337,7 @@ export function approvalPage(
     }
 
     function showAuth() {
-      if (deviceDenied) return;
+      if (deviceRequestClosed) return;
       if (authMode === 'sign-in') {
         showSignIn();
         return;
@@ -353,6 +353,15 @@ export function approvalPage(
     function setDenyVisible(visible) {
       var area = document.getElementById('deny-area');
       if (area) area.hidden = !visible;
+    }
+
+    function closeDeviceRequest(message) {
+      deviceRequestClosed = true;
+      setConfirmReady(false);
+      setDenyVisible(false);
+      var signin = document.getElementById('signin-area');
+      if (signin) signin.style.display = 'none';
+      setStatus(message);
     }
 
     var clientKindLabels = ${JSON.stringify(DEVICE_CLIENT_KIND_LABELS)};
@@ -386,7 +395,7 @@ export function approvalPage(
 
     // After sign-in only: the details are served to a verified Clerk bearer, never in this page.
     async function loadDeviceDetails(token) {
-      if (!document.getElementById('deny-area') || deviceDenied) return;
+      if (!document.getElementById('deny-area') || deviceRequestClosed) return;
       var details = null;
       try {
         var res = await fetchWithTimeout('/auth/device/details?user_code=' + encodeURIComponent(userCode), {
@@ -394,9 +403,18 @@ export function approvalPage(
           credentials: 'same-origin',
           cache: 'no-store',
         });
-        if (deviceDenied) return;
-        if (res.status === 401 || res.status === 403 || res.status === 404 || res.status === 503) {
-          // Signed out, nothing pending under this code, or the feature is off: no details and no Deny.
+        if (deviceRequestClosed) return;
+        if (res.status === 404) {
+          setDenyVisible(false);
+          if (res.headers.get('content-type')?.includes('application/json')) {
+            var failure = await res.json();
+            if (!deviceRequestClosed && failure?.error === 'invalid_user_code') {
+              closeDeviceRequest(deviceApprovalFailureMessage(404, failure.error, ${isNativeApp}));
+            }
+          }
+          return;
+        }
+        if (res.status === 401 || res.status === 403 || res.status === 503) {
           setDenyVisible(false);
           return;
         }
@@ -404,17 +422,17 @@ export function approvalPage(
       } catch (err) {
         console.error('[matrix] Device request details failed', err instanceof Error ? err.message : String(err));
       }
-      if (deviceDenied) return;
+      if (deviceRequestClosed) return;
       // A failed read still shows the code and Deny: refusing must not depend on it.
       renderDeviceDetails(details);
       setDenyVisible(true);
     }
 
     async function continueDeviceOnboarding() {
-      if (deviceDenied) return;
+      if (deviceRequestClosed) return;
       try {
         var token = await clerkTokenOrNull();
-        if (deviceDenied) return;
+        if (deviceRequestClosed) return;
         if (!token) {
           setDenyVisible(false);
           showAuth();
@@ -424,9 +442,9 @@ export function approvalPage(
         // The progress line goes up first, so a slow details read never leaves the page blank.
         showLoadingState('Checking your Matrix computer...');
         await loadDeviceDetails(token);
-        if (deviceDenied) return;
+        if (deviceRequestClosed) return;
         var computerState = await loadComputers(token);
-        if (deviceDenied) return;
+        if (deviceRequestClosed) return;
         if (computerState === 'auth') {
           showAuth();
           return;
@@ -448,7 +466,7 @@ export function approvalPage(
           body: JSON.stringify({ redirectTo: deviceReturnPath() }),
           credentials: 'same-origin',
         });
-        if (deviceDenied) return;
+        if (deviceRequestClosed) return;
         if (res.ok) {
           computerSelectionRequired = false;
           runtimeReady = true;
@@ -475,7 +493,7 @@ export function approvalPage(
 
     async function submitApproval(event) {
       event.preventDefault();
-      if (!window.Clerk || deviceAction !== null || deviceDenied) return;
+      if (!window.Clerk || deviceAction !== null || deviceRequestClosed) return;
       deviceAction = 'approve';
       setStatus('');
       updateActionButtons();
@@ -514,7 +532,7 @@ export function approvalPage(
 
         if (res.ok) {
           var html = await res.text();
-          if (deviceDenied) return;
+          if (deviceRequestClosed) return;
           document.open();
           document.write(html);
           document.close();
@@ -522,19 +540,19 @@ export function approvalPage(
         }
 
         var failure = await res.json().catch(function() { return null; });
-        if (!deviceDenied) setStatus(deviceApprovalFailureMessage(res.status, failure && failure.error, ${isNativeApp}));
+        if (!deviceRequestClosed) setStatus(deviceApprovalFailureMessage(res.status, failure && failure.error, ${isNativeApp}));
       } catch (err) {
         console.error('[matrix] Device approval failed', err instanceof Error ? err.message : String(err));
-        if (!deviceDenied) setStatus('Could not authorize this device. Refresh and try again.');
+        if (!deviceRequestClosed) setStatus('Could not authorize this device. Refresh and try again.');
       } finally {
         deviceAction = null;
-        if (!deviceDenied) updateActionButtons();
+        if (!deviceRequestClosed) updateActionButtons();
       }
     }
 
     function initClerk() {
       window.Clerk.load().then(function() {
-        if (deviceDenied) return;
+        if (deviceRequestClosed) return;
         updateSignedInIdentity();
         if (window.Clerk.user && window.Clerk.session) {
           continueDeviceOnboarding();
@@ -542,12 +560,12 @@ export function approvalPage(
           showAuth();
         }
       }).catch(function() {
-        if (!deviceDenied) setStatus('Could not load signup. Refresh and try again.');
+        if (!deviceRequestClosed) setStatus('Could not load signup. Refresh and try again.');
       });
     }
 
     async function submitDenial() {
-      if (!window.Clerk || deviceAction !== null || deviceDenied) return;
+      if (!window.Clerk || deviceAction !== null || deviceRequestClosed) return;
       deviceAction = 'deny';
       updateActionButtons();
       setStatus('');
@@ -564,21 +582,16 @@ export function approvalPage(
           credentials: 'same-origin',
         });
         if (res.ok) {
-          deviceDenied = true;
-          setConfirmReady(false);
-          setDenyVisible(false);
-          var signinArea = document.getElementById('signin-area');
-          if (signinArea) signinArea.style.display = 'none';
-          setStatus('Sign-in denied. Nothing was connected.');
+          closeDeviceRequest('Sign-in denied. Nothing was connected.');
           return;
         }
         setStatus(res.status === 404 ? 'This code has already been used or has expired.' : 'Could not deny this sign-in. Refresh and try again.');
       } catch (err) {
         console.error('[matrix] Device denial failed', err instanceof Error ? err.message : String(err));
-        if (!deviceDenied) setStatus('Could not deny this sign-in. Refresh and try again.');
+        if (!deviceRequestClosed) setStatus('Could not deny this sign-in. Refresh and try again.');
       } finally {
         deviceAction = null;
-        if (!deviceDenied) updateActionButtons();
+        if (!deviceRequestClosed) updateActionButtons();
       }
     }
 

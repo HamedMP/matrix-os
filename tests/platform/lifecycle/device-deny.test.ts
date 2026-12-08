@@ -79,6 +79,7 @@ describe('device approval: what is asking, and Deny', () => {
   });
 
   afterEach(async () => {
+    await app.shutdownStore?.();
     vi.unstubAllEnvs();
     await destroyTestPlatformDb(db);
   });
@@ -164,8 +165,32 @@ describe('device approval: what is asking, and Deny', () => {
     expect(pageScript.deny.disabled).toBe(false);
   });
 
-  // Codex review P0: the public page embedded these for anyone holding the URL
-  // (link previews, forwarded links). They are now served only after sign-in.
+  it.each([
+    ['matrixos-cli', 'matrix login'],
+    ['matrix-os-desktop', 'Start sign-in again from Matrix OS'],
+  ])('stops before checking computers when an owner reopens a denied %s sign-in', async (clientId, instruction) => {
+    const response = await app.request('/api/auth/device/code', {method:'POST', headers:{'content-type':'application/json'},
+      body:JSON.stringify({clientId, ...(clientId === 'matrix-os-desktop' ? {redirectUri:'matrixos://auth?status=approved'} : {})})});
+    expect(response.status).toBe(200);
+    const code = await response.json() as {userCode:string; verificationUri:string};
+    const url = new URL(code.verificationUri);
+    const prompt = await app.request(url.pathname + url.search);
+    const html = await prompt.text();
+    const csrf = (prompt.headers.get('set-cookie') ?? '').match(/device_csrf=([^;]+)/)![1]!;
+    expect((await deny(code.userCode, csrf)).status).toBe(200);
+    const fetch = vi.fn(async (url: string) => url.startsWith('/auth/device/details')
+      ? details(code.userCode) : Response.json({ items: [] }));
+    const script = startApprovalScript(html, fetch);
+    await script.continueDeviceOnboarding();
+    expect(script.status.textContent).toContain(instruction);
+    expect(script.form.style.display).toBe('none');
+    expect(script.approve.disabled).toBe(true);
+    await script.submitApproval({ preventDefault: vi.fn() });
+    await script.continueDeviceOnboarding();
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([`/auth/device/details?user_code=${encodeURIComponent(code.userCode)}`]);
+  });
+
+  // The public page must keep request metadata private until sign-in.
   it('keeps the computer, command, request time and network out of the page anyone can open', async () => {
     const code = await newCode({ kind: 'cli', label: 'matrix run -it codex', hostLabel: 'ava-mbp (work)' });
     const { html } = await page(code.userCode);

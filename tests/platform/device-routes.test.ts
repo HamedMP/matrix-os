@@ -1174,7 +1174,7 @@ describe("device routes", () => {
       expect(html).toContain("fetchWithTimeout('/api/auth/computers?include=owned'");
       expect(html).toContain("body.set('runtimeSlot', selectedRuntimeSlot)");
       expect(html).toContain("return 'auth';");
-      expect(html).toContain("return !deviceDenied && renderComputers(payload) ? 'ok' : 'empty';");
+      expect(html).toContain("return !deviceRequestClosed && renderComputers(payload) ? 'ok' : 'empty';");
       expect(html).toContain("if (computerState === 'error') {");
       expect(html).toContain("showSignedInRecoveryState();");
       const continueStart = html.indexOf("async function continueDeviceOnboarding");
@@ -1310,7 +1310,7 @@ describe("device routes", () => {
       expect(html).toContain("csrf");
       // The form never falls through to a native POST: an in-flight approval or a denial
       // must not submit a second time, so preventDefault runs before every guard.
-      const guard = "if (!window.Clerk || deviceAction !== null || deviceDenied) return;";
+      const guard = "if (!window.Clerk || deviceAction !== null || deviceRequestClosed) return;";
       const submitStart = html.indexOf("async function submitApproval");
       expect(html.indexOf("event.preventDefault();", submitStart)).toBeLessThan(
         html.indexOf(guard, submitStart),
