@@ -6,15 +6,17 @@
  */
 import { randomRequestId } from "./request-id.js";
 import {
-  AgentNodeSchema, ArchivedSessionsResponseSchema, RaceBenchmarkSchema, WaitGraphSchema, SpawnResponseSchema, RaceResponseSchema, RacesListResponseSchema, NodesListResponseSchema, NotesResponseSchema, SpaceNoteSchema, AgentApprovalSchema, AgentsErrorCodeSchema, DecideApprovalResponseSchema, InboxActResponseSchema, InboxCountsSchema, InboxListResponseSchema,
+  AgentNodeSchema, ArchivedSessionsResponseSchema, RaceBenchmarkSchema, WaitGraphSchema,
+  ProjectCiSchema, ProjectTestsStateSchema, RunProjectTestsResponseSchema, SpawnResponseSchema, RaceResponseSchema, RacesListResponseSchema, NodesListResponseSchema, NotesResponseSchema, SpaceNoteSchema, AgentApprovalSchema, AgentsErrorCodeSchema, DecideApprovalResponseSchema, InboxActResponseSchema, InboxCountsSchema, InboxListResponseSchema,
   parseAgentsServerFrame,
   type ActivityInboxItem, type AgentsErrorCode, type AgentsServerFrame, type InboxActRequest, type InboxCounts,
-  type InboxFilter, type InboxListResponse, type AgentApproval, type SpawnRequest, type SpawnResponse, type AgentNode, type SpaceNote, type CreateRaceRequest, type Race, type RaceBenchmark, type WaitGraph, type DecideApprovalRequest, type DecideApprovalResponse,
+  type InboxFilter, type InboxListResponse, type AgentApproval, type SpawnRequest, type SpawnResponse, type AgentNode, type SpaceNote, type CreateRaceRequest, type Race, type RaceBenchmark, type WaitGraph, type ProjectCi, type ProjectTestRun, type ProjectTestsState, type DecideApprovalRequest, type DecideApprovalResponse,
 } from "@matrix-os/contracts/agents-orchestration";
 
 const REQUEST_TIMEOUT_MS = 10_000;
 
 /** A surface's way to reach one computer's gateway (Web: same origin; Electron: platform host + runtime slot). */
+
 export interface AgentsTransport {
   request(path: string, init: RequestInit): Promise<Response>;
   /** Absolute ws(s) URL for a gateway path, with whatever auth the surface needs. */
@@ -45,6 +47,12 @@ export interface AgentsClient {
     markRead(input: { itemIds?: string[]; upToSeq?: number; device: string }): Promise<{ itemIds: string[] }>;
   };
   spawn(request: SpawnRequest): Promise<SpawnResponse>;
+  /** Tests & CI right-panel tab (83.8). */
+  projectTests: {
+    state(projectPath: string): Promise<ProjectTestsState>;
+    run(projectPath: string, failedOnly: boolean): Promise<ProjectTestRun>;
+    ci(projectPath: string): Promise<ProjectCi>;
+  };
   waitGraph: {
     get(): Promise<WaitGraph>;
     release(edgeId: string): Promise<void>;
@@ -159,6 +167,17 @@ export function createAgentsClient(transport: AgentsTransport): AgentsClient {
       appendNote(nodeId, text) {
         return request(`/api/agents/nodes/${encodeURIComponent(nodeId)}/notes`, { method: "POST", body: JSON.stringify({ text }) },
           (value) => SpaceNoteSchema.parse((value as { note?: unknown }).note));
+      },
+    },
+    projectTests: {
+      state(projectPath) {
+        return request(`/api/agents/project-tests?projectPath=${encodeURIComponent(projectPath)}`, { method: "GET" }, (value) => ProjectTestsStateSchema.parse(value));
+      },
+      async run(projectPath, failedOnly) {
+        return (await request("/api/agents/project-tests/run", { method: "POST", body: JSON.stringify({ projectPath, failedOnly }) }, (value) => RunProjectTestsResponseSchema.parse(value))).run;
+      },
+      ci(projectPath) {
+        return request(`/api/agents/project-tests/ci?projectPath=${encodeURIComponent(projectPath)}`, { method: "GET" }, (value) => ProjectCiSchema.parse(value));
       },
     },
     waitGraph: {
