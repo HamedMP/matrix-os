@@ -25,6 +25,8 @@ export const StoreSubmissionSchema = z.strictObject({
   autoUpdate: z.boolean(),
   scrubSummary: z.strictObject({ removed: z.number().int().min(0), kept: z.number().int().min(0), filesChecked: z.number().int().min(1), findingHashes: z.array(z.string().regex(/^[a-f0-9]{24}$/)).max(1000) }),
   artifact: z.strictObject({ sha256: z.string().regex(/^[a-f0-9]{64}$/), base64: z.string().min(1).max(Math.ceil(STORE_ARTIFACT_MAX_BYTES / 3) * 4) }),
+  /** One id per submit attempt, reused on retry: a lost reply recovers the version already accepted. */
+  requestId: z.uuid().optional(),
 });
 export type StoreSubmission = z.infer<typeof StoreSubmissionSchema>;
 
