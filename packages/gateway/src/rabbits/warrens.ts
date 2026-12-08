@@ -63,11 +63,15 @@ export class RabbitWarrenService {
       if (existing.rows[0]) return existing.rows[0].warren_id;
       const count = await sql<{ count: string | number }>`SELECT count(*) AS count FROM rabbit_warrens WHERE owner_id = ${ownerId} AND deleted_at IS NULL`.execute(trx);
       if (Number(count.rows[0]?.count ?? 0) >= WARREN_CAPS.warrens) throw new RabbitError("capacity");
-      const id = newId("wrn");
       const at = this.now().toISOString();
-      await sql`INSERT INTO rabbit_warrens (owner_id, warren_id, client_request_id, name, created_at, updated_at)
-        VALUES (${ownerId}, ${id}, ${input.clientRequestId}, ${input.name}, ${at}, ${at})`.execute(trx);
-      return id;
+      // Idempotent on the unique request key, even without the owner lock: a racing create returns the same warren.
+      const inserted = await sql<{ warren_id: string }>`INSERT INTO rabbit_warrens (owner_id, warren_id, client_request_id, name, created_at, updated_at)
+        VALUES (${ownerId}, ${newId("wrn")}, ${input.clientRequestId}, ${input.name}, ${at}, ${at})
+        ON CONFLICT (owner_id, client_request_id) DO NOTHING RETURNING warren_id`.execute(trx);
+      if (inserted.rows[0]) return inserted.rows[0].warren_id;
+      const winner = await sql<{ warren_id: string }>`SELECT warren_id FROM rabbit_warrens WHERE owner_id = ${ownerId} AND client_request_id = ${input.clientRequestId}`.execute(trx);
+      if (!winner.rows[0]) throw new RabbitError("conflict");
+      return winner.rows[0].warren_id;
     });
     return this.get(ownerId, warrenId);
   }

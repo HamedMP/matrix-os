@@ -107,14 +107,18 @@ export function useRabbitProfile(client: RabbitsClient, rabbitId: string) {
     return step;
   }, []);
 
-  const updateMemory = useCallback(async (run: () => Promise<RabbitMemoryItem>) => {
+  /** Resolves to null when saved, or to safe copy the caller shows while keeping the user's text. */
+  const updateMemory = useCallback(async (run: () => Promise<RabbitMemoryItem>): Promise<string | null> => {
     try {
       const item = await run();
       setMemories((current) => current?.map((entry) => entry.itemId === item.itemId ? item : entry)
         .sort((a, b) => Number(b.pinned) - Number(a.pinned)) ?? current);
+      return null;
     } catch (error: unknown) {
-      console.warn("[rabbits] memory change failed", error instanceof RabbitsClientError ? error.code : "UnknownError");
+      const code = error instanceof RabbitsClientError ? error.code : "UnknownError";
+      console.warn("[rabbits] memory change failed", code);
       reload();
+      return code === "conflict" ? "This memory changed somewhere else. Your text is still here." : "That didn't save. Your text is still here.";
     }
   }, [reload]);
 

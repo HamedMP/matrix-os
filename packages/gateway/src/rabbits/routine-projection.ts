@@ -36,13 +36,14 @@ export async function projectRoutineDay(db: Kysely<unknown>, input: { ownerId: s
     if (schedule.data.kind === "once") fires = [new Date(schedule.data.at)];
     else if (schedule.data.kind === "cron") {
       const cron = schedule.data;
-      fires = [-1, 0, 1].flatMap((offset) => cronFiresOn(cron.expr, shiftDate(input.date, offset), cron.tz));
+      // Zones are at most 26 hours apart (UTC-12 to UTC+14), so ±2 routine-local days cover the viewer's whole day.
+      fires = [-2, -1, 0, 1, 2].flatMap((offset) => cronFiresOn(cron.expr, shiftDate(input.date, offset), cron.tz));
     } else if (row.next_fire_at) {
       // Step from the first fire at or after the window start (anchor may sit before or after the day).
       const every = schedule.data.everyMs;
       const anchor = new Date(row.next_fire_at).getTime();
       const windowStart = Date.parse(`${input.date}T00:00:00.000Z`) - 14 * 3_600_000;
-      const windowEnd = windowStart + 52 * 3_600_000;
+      const windowEnd = windowStart + 52 * 3_600_000; // covers every zone's local day (UTC-12 to UTC+14)
       for (let t = anchor + Math.ceil((windowStart - anchor) / every) * every; t < windowEnd; t += every) fires.push(new Date(t));
     }
     const today = fires.filter((at) => dayOf(at) === input.date);

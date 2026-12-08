@@ -84,6 +84,15 @@ describe("HatchFlow (R.3–R.5c)", () => {
     expect(screen.getByText(/changed in another window/)).toBeTruthy();
   });
 
+  it("lets a cleared name fall back to an automatic one instead of blocking saves", async () => {
+    const { server } = await open();
+    const name = screen.getByLabelText("Name");
+    fireEvent.change(name, { target: { value: "Pixel" } });
+    fireEvent.change(name, { target: { value: "" } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(HATCH_AUTOSAVE_MS + 10); });
+    expect(server.current().payload.name).toBeNull();
+  });
+
   it("keeps Advanced collapsed by default", async () => {
     await open();
     expect(screen.getByText("Advanced").closest("details")?.hasAttribute("open")).toBe(false);

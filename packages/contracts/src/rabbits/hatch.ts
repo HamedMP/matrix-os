@@ -23,7 +23,8 @@ export const RabbitDailyBudgetSchema = z.number().int().min(0).max(1_000_000_000
 
 /** Everything optional while drafting; the hatch commit requires a name and a purpose. */
 export const HatchDraftPayloadSchema = z.object({
-  name: canonicalSafeLabel(80, 320).optional(),
+  /** null: the owner cleared it, so Hatch picks a family name. */
+  name: canonicalSafeLabel(80, 320).nullable().optional(),
   purpose: RabbitPurposeSchema.optional(),
   aspirations: z.array(RabbitAspirationSchema).max(8).optional(),
   career: canonicalSafeLabel(40, 160).optional(),

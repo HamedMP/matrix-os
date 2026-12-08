@@ -144,7 +144,11 @@ export function RabbitsHome({ computers, initialView = "gallery", onOpenChat }: 
   const warrens = useWarrens(recordComputer?.client);
   const [view, setView] = useState<HomeView>(initialView === "hatch" && recordComputer ? { kind: "creating" } : { kind: "gallery" });
   const actions = useRabbitActions(computers, refresh);
-  const visible = useMemo(() => rabbits.filter((rabbit) => !actions.retire.hidden.includes(`${rabbit.computerId}:${rabbit.rabbitId}`)), [rabbits, actions.retire.hidden]);
+  const visible = useMemo(() => {
+    const hidden = new Set(actions.retire.hidden);
+    return rabbits.filter((rabbit) => !hidden.has(`${rabbit.computerId}:${rabbit.rabbitId}`));
+  }, [rabbits, actions.retire.hidden]);
+
   const onOpen = (rabbit: RabbitSummary) => setView({ kind: "profile", computerId: actions.computerOf(rabbit), rabbitId: rabbit.rabbitId });
   const onRetire = (rabbit: RabbitSummary) => { setView({ kind: "gallery" }); actions.onRetire(rabbit); };
   const onNewRabbit = recordComputer ? () => setView({ kind: "creating" }) : undefined;

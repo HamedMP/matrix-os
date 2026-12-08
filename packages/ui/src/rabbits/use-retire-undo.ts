@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export const RETIRE_UNDO_MS = 5_000;
+/** Retired keys kept hidden per session (oldest dropped first). */
+const RETIRED_HIDDEN_CAP = 100;
 
 interface PendingRetire { key: string; label: string; timer: ReturnType<typeof setTimeout>; commit: () => Promise<void> }
 
@@ -24,20 +26,22 @@ export function useRetireUndo(onSettled: () => void) {
     setToast((current) => current?.key === key ? null : current);
     try {
       await entry.commit();
+      // A retired rabbit stays hidden for the session, so it never flickers back before the refresh lands.
       onSettled();
     } catch (failure: unknown) {
       console.warn("[rabbits] retire failed", failure instanceof Error ? failure.name : "UnknownError");
       setError(`${entry.label} couldn't be retired. It's back in your rabbits.`);
-    } finally {
       setHidden((current) => current.filter((value) => value !== key));
     }
   }, [onSettled]);
+
+
 
   const retire = useCallback((key: string, label: string, commit: () => Promise<void>) => {
     if (pending.current.has(key)) return;
     const timer = setTimeout(() => { void flush(key); }, RETIRE_UNDO_MS);
     pending.current.set(key, { key, label, timer, commit });
-    setHidden((current) => [...current, key]);
+    setHidden((current) => [...current.filter((value) => value !== key), key].slice(-RETIRED_HIDDEN_CAP));
     setToast({ key, label });
     setError(null);
   }, [flush]);

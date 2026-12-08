@@ -39,11 +39,17 @@ export class RabbitHatchService {
     }
     const payload: HatchDraftPayload = draft.payload;
     if (!payload.purpose?.trim()) throw new RabbitError("invalid_request");
-    const live = await this.options.rabbits.reconcile(ownerId, true);
-    const picked = draft.hatchRequestId === request.clientRequestId && payload.name
-      ? payload.name
-      : pickRabbitName(payload.name, new Set([...live.values()].map((agent) => agent.name)));
-    const claim = await this.options.drafts.claim(ownerId, draftId, request.baseRevision, request.clientRequestId, picked);
+    await this.options.rabbits.reconcile(ownerId, true);
+    // Pick and claim under the owner lock: names of live rabbits and of drafts other hatches have claimed are taken,
+    // so two concurrent hatches never get the same default name.
+    const claim = await this.options.db.transaction().execute(async (trx) => {
+      await this.options.lockOwner(trx, ownerId);
+      const live = await this.options.rabbits.liveAgents(ownerId);
+      const taken = new Set([...live.values()].map((agent) => agent.name));
+      for (const name of await this.options.drafts.claimedNames(trx, ownerId, draftId)) taken.add(name);
+      const picked = draft.hatchRequestId === request.clientRequestId && payload.name ? payload.name : pickRabbitName(payload.name ?? undefined, taken);
+      return this.options.drafts.claim(ownerId, draftId, request.baseRevision, request.clientRequestId, picked, trx);
+    });
     if (claim.kind !== "claimed") throw new RabbitError("conflict");
     const name = claim.name;
     const career = payload.career?.trim() || "Assistant";

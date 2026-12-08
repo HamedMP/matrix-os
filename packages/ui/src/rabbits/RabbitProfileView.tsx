@@ -59,13 +59,27 @@ function TraitsSection({ profile, edit }: { profile: RabbitProfile; edit: (field
   );
 }
 
-function MemoryRow({ item, onPin, onEdit }: { item: RabbitMemoryItem; onPin: () => void; onEdit: (content: string) => void }) {
+function MemoryRow({ item, onPin, onEdit }: { item: RabbitMemoryItem; onPin: () => void; onEdit: (content: string) => Promise<string | null> }) {
   const [editing, setEditing] = useState<string | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  // The editor closes only once the server saved the text; a failure keeps it and says why.
+  const save = async (text: string) => {
+    setSaving(true);
+    try {
+      const error = await onEdit(text);
+      setFailure(error);
+      if (!error) setEditing(null);
+    } finally {
+      setSaving(false);
+    }
+  };
   if (editing !== null) {
     return (
-      <li><form onSubmit={(event) => { event.preventDefault(); if (editing.trim()) onEdit(editing.trim()); setEditing(null); }}>
-        <input aria-label="Edit memory" value={editing} maxLength={4000} onChange={(event) => setEditing(event.target.value)} />
-        <button type="submit">Save</button><button type="button" onClick={() => setEditing(null)}>Cancel</button>
+      <li><form onSubmit={(event) => { event.preventDefault(); if (editing.trim() && !saving) void save(editing.trim()); }}>
+        <input aria-label="Edit memory" value={editing} maxLength={4000} onChange={(event) => { setEditing(event.target.value); setFailure(null); }} />
+        <button type="submit" disabled={saving}>Save</button><button type="button" onClick={() => { setEditing(null); setFailure(null); }}>Cancel</button>
+        {failure ? <p role="alert" className="matrix-rabbits-sidebar-error">{failure}</p> : null}
       </form></li>
     );
   }
@@ -80,7 +94,7 @@ function MemoryRow({ item, onPin, onEdit }: { item: RabbitMemoryItem; onPin: () 
 }
 
 function MemoriesSection({ memories, onPin, onEdit }: {
-  memories: RabbitMemoryItem[] | null; onPin: (item: RabbitMemoryItem) => void; onEdit: (item: RabbitMemoryItem, content: string) => void;
+  memories: RabbitMemoryItem[] | null; onPin: (item: RabbitMemoryItem) => void; onEdit: (item: RabbitMemoryItem, content: string) => Promise<string | null>;
 }) {
   return (
     <section className="matrix-rabbit-section" aria-labelledby="rabbit-memories">

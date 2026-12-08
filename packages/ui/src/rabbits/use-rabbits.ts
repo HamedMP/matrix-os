@@ -82,6 +82,8 @@ export function useRabbits(computers: readonly RabbitComputerSource[]) {
   const latest = useRef(new Map<string, RabbitSlice>());
   const [generation, setGeneration] = useState(0);
   const refresh = useCallback(() => setGeneration((value) => value + 1), []);
+  // The generation whose fetch has settled; the next refresh is scheduled only after it.
+  const [settled, setSettled] = useState(-1);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -100,10 +102,18 @@ export function useRabbits(computers: readonly RabbitComputerSource[]) {
       },
     }).catch((error: unknown) => {
       if (!controller.signal.aborted) console.warn("[rabbits] gallery refresh failed", error instanceof Error ? error.name : "UnknownError");
+    }).finally(() => {
+      // The next refresh waits for this one, so a slow computer that pages can always finish.
+      if (!controller.signal.aborted) setSettled(generation);
     });
+    return () => { controller.abort(); };
+  }, [computers, generation]);
+
+  useEffect(() => {
+    if (settled !== generation) return;
     const timer = setTimeout(refresh, RABBIT_REFRESH_MS);
-    return () => { controller.abort(); clearTimeout(timer); };
-  }, [computers, generation, refresh]);
+    return () => clearTimeout(timer);
+  }, [settled, generation, refresh]);
 
   return { slices, rabbits: mergeRabbitSlices(slices), refresh };
 }

@@ -105,7 +105,9 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
           if (latest.current?.draftId !== current.draftId) return null;
           latest.current = fresh;
           setDraft(fresh);
-          setPayload((shown) => ({ ...shown, ...fresh.payload, ...dirty.current }));
+          // Capture this window's edits now: the retry below clears the ref before React runs the updater.
+          const kept = { ...dirty.current };
+          setPayload((shown) => ({ ...shown, ...fresh.payload, ...kept }));
           setError("This draft changed in another window. Your latest edits are kept on top.");
           return saveNow(nextStep, true);
         } catch (reload: unknown) {
