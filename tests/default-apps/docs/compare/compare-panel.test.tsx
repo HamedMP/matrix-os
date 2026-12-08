@@ -184,11 +184,57 @@ describe("Compare with siblings (spec 2788 OFF-2)", () => {
     await until(() => screen.queryByRole("button", { name: /contract-v2\.docx/ }) !== null);
     fireEvent.click(screen.getByRole("button", { name: /contract-v2\.docx/ }));
     await until(() => screen.queryByRole("article") !== null);
+    // Spec 2788 OFF-2 (Codex r8 P1 9): the redline is a preview until Apply; the original stays open.
+    expect(session.getState()).toMatchObject({ path: "Documents/contract.docx", dirty: false });
+    fireEvent.click(screen.getByRole("button", { name: "Apply as tracked changes" }));
+    await until(() => session.getState().path === null);
     expect(session.getState()).toMatchObject({ path: null, dirty: true });
     expect(session.document?.listRevisions().some((revision) => revision.author === "Matrix Compare")).toBe(true);
     expect(files.writes).toHaveLength(0);
     expect(files.bytes("Documents/contract.docx")).toEqual(before.a);
     expect(files.bytes("Documents/contract-v2.docx")).toEqual(before.b);
+  });
+
+  // Fault (Codex r8 P1 9): choosing a version with unsaved edits wrote the original before the
+  // redline opened, without a click.
+  it("previews a comparison of an edited document and saves the original only on an explicit click", async () => {
+    const { session, files } = await contractSession({ "Documents/contract-v2.docx": fixture("contract-v2.docx") });
+    const list = async (dir: string) => ({
+      truncated: false,
+      entries: [{ name: "contract-v2.docx", path: `${dir}/contract-v2.docx`, kind: "file" as const, size: 1, modifiedAt: "2026-12-01T00:00:00Z" }],
+    });
+    const paragraph = session.requireDocument().getView().body.blocks.find((block) => block.type === "paragraph")!;
+    session.apply([{ type: "insertText", at: { blockId: paragraph.id, offset: 0 }, text: "Edited " }]);
+    render(<ComparePanel session={session} editor={fakeEditor() as unknown as DocumentEditorController} files={{ ...files, list }} suggestVersions onClose={() => undefined} />);
+    await until(() => screen.queryByRole("button", { name: /contract-v2\.docx/ }) !== null);
+    fireEvent.click(screen.getByRole("button", { name: /contract-v2\.docx/ }));
+    await until(() => screen.queryByRole("article") !== null);
+    expect(files.writes).toHaveLength(0);
+    expect(session.getState()).toMatchObject({ path: "Documents/contract.docx", dirty: true });
+    expect(screen.queryByRole("button", { name: "Apply as tracked changes" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Save changes and apply" }));
+    await until(() => session.getState().path === null);
+    expect(files.writes.map((write) => write.path)).toEqual(["Documents/contract.docx"]);
+    expect(session.document?.listRevisions().some((revision) => revision.author === "Matrix Compare")).toBe(true);
+  });
+
+  // Fault: a preview that the owner left (edited the document) still opened when applied.
+  it("drops a preview once the open document is edited", async () => {
+    const { session, files } = await contractSession({ "Documents/contract-v2.docx": fixture("contract-v2.docx") });
+    const list = async (dir: string) => ({
+      truncated: false,
+      entries: [{ name: "contract-v2.docx", path: `${dir}/contract-v2.docx`, kind: "file" as const, size: 1, modifiedAt: "2026-12-01T00:00:00Z" }],
+    });
+    render(<ComparePanel session={session} editor={fakeEditor() as unknown as DocumentEditorController} files={{ ...files, list }} suggestVersions onClose={() => undefined} />);
+    await until(() => screen.queryByRole("button", { name: /contract-v2\.docx/ }) !== null);
+    fireEvent.click(screen.getByRole("button", { name: /contract-v2\.docx/ }));
+    await until(() => screen.queryByRole("button", { name: "Apply as tracked changes" }) !== null);
+    const paragraph = session.requireDocument().getView().body.blocks.find((block) => block.type === "paragraph")!;
+    act(() => { session.apply([{ type: "insertText", at: { blockId: paragraph.id, offset: 0 }, text: "Later " }]); });
+    await settle();
+    expect(screen.queryByRole("button", { name: /apply/i })).toBeNull();
+    expect(session.getState().path).toBe("Documents/contract.docx");
+    expect(files.writes).toHaveLength(0);
   });
 
   // Fault: the flag off still offers suggestions (shipped behaviour must not change).
@@ -225,6 +271,8 @@ describe("Compare with earlier versions (OFF-2, WS-9 files.versions)", () => {
     fireEvent.click(screen.getByRole("button", { name: /Before legal review/ }));
     await until(() => screen.queryByRole("article") !== null);
     expect(reads).toEqual([commit(2)]);
+    fireEvent.click(screen.getByRole("button", { name: "Apply as tracked changes" }));
+    await until(() => session.getState().path === null);
     expect(session.getState()).toMatchObject({ path: null, dirty: true });
     expect(files.writes).toHaveLength(0);
     expect(files.bytes("Documents/contract.docx")).toEqual(before);
