@@ -179,3 +179,28 @@ describe("switching self-hosted gateways (Codex P1)", () => {
     expect(terminalConnector.mock.calls.map(([baseUrl]) => baseUrl)).toEqual(["https://a.example", "https://b.example"]);
   });
 });
+
+describe("inbox reads share the request limit without holding a slot (Codex P1)", () => {
+  it("hands the limiter to each read instead of wrapping the whole inbox", async () => {
+    let active = 0;
+    let peak = 0;
+    const inboxList = jest.fn(async (_base: string, _token: unknown, _cursor: string | null, run: <T>(task: () => Promise<T>) => Promise<T>) => {
+      // Two nested reads per inbox (the list and a detail), each scheduled on its own.
+      for (let i = 0; i < 2; i += 1) {
+        await run(async () => {
+          active += 1;
+          peak = Math.max(peak, active);
+          await new Promise((resolve) => setTimeout(resolve, 2));
+          active -= 1;
+        });
+      }
+      return { items: [], nextCursor: null };
+    });
+    const many = { ...inventory, items: Array.from({ length: 10 }, (_, i) => ({ ...inventory.items[0]!, handle: `u${i}`, gatewayPath: `/vm/u${i}` })) };
+    const client = createMobileMatrixClient(deps({ inboxList, listInventory: async () => many } as Partial<MobileClientDeps>));
+    const computers = await client.computers.list();
+    await Promise.all(computers.map((computer) => client.computer(computer.id).agents.inbox.list()));
+    expect(inboxList).toHaveBeenCalledTimes(10);
+    expect(peak).toBeLessThanOrEqual(6);
+  });
+});
