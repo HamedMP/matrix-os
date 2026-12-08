@@ -17,6 +17,7 @@ import { createOrganizationMembershipProjection } from "../../../packages/platfo
 import { PlatformOrganizationRepository } from "../../../packages/platform/src/organizations/repository.js";
 import { bootstrapTeamOrgDatabase, type TeamOrgDatabase } from "../../../packages/platform/src/team/database.js";
 import type { JoinUpstream } from "../../../packages/platform/src/team/join.js";
+import { sweepUnresolvedRevokes } from "../../../packages/platform/src/team/membership-hook.js";
 import { createTeamOrg } from "../../../packages/platform/src/team/wiring.js";
 import { createTestPlatformDb, destroyTestPlatformDb, type TestPlatformDb } from "../platform-db-test-helper.js";
 
@@ -594,6 +595,30 @@ describe("Join page and acceptance (spec 2789 A3)", () => {
         expect(clerk.removeMembership).toHaveBeenCalledWith(org, newcomer);
         expect(upstreamMembers).not.toContain(newcomer);
         expect(await redemptions()).toEqual([]);
+      });
+
+      it("P0-1: when that webhook never arrives, the sweeper finds the membership the unresolved revoke left and removes it", async () => {
+        const run = await app();
+        await run.call("POST", `/api/organizations/${org}/invites`, { emailAddresses: ["leo@northwind.test"], role: "org:member" });
+        const invite = await db.selectFrom("organization_invites").select("invite_id").executeTakeFirstOrThrow();
+        revokeAtClerk.mockRejectedValue(Object.assign(new Error("Clerk upstream responded 400"), { status: 400 }));
+        await run.call("DELETE", `/api/organizations/${org}/invites/${invite.invite_id}`);
+        clerk.listVerifiedEmails.mockImplementation(async (actorId: string) => (actorId === newcomer ? ["leo@northwind.test"] : []));
+        const sweep = (verified?: boolean) => sweepUnresolvedRevokes({
+          db, upstream: clerk, cleanups: run.composition.cleanups!, now: () => clock,
+          reconcile: async (id) => (verified === false ? { verified } : projection.reconcile(id)),
+        });
+        // Nobody holds the address yet and Clerk's member list could not be read: still unresolved.
+        expect(await sweep(false)).toBe(0);
+        expect(await cleanups()).toEqual([{ kind: "revoke_invitation", target_id: "orginv_1", state: "failed", attempts: 2 }]);
+        // The invitation was accepted at Clerk; only reconciliation shows the member.
+        clock = new Date(clock.getTime() + 1_000);
+        upstreamMembers.push(newcomer);
+        clerkIds.set(newcomer, "orgmem_fromInvitation");
+        expect(await sweep()).toBe(1);
+        expect(clerk.removeMembership).toHaveBeenCalledWith(org, newcomer);
+        expect(upstreamMembers).toEqual([admin, member]);
+        expect(await cleanups()).toEqual([]);
       });
 
       it("P0-2: a former member's old joined record does not protect the membership a revoked rejoin made", async () => {

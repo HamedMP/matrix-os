@@ -22,7 +22,7 @@ import { createTeamInviteRoutes } from "./invite-routes.js";
 import { TeamInvites, type TeamInviteUpstream } from "./invites.js";
 import { createTeamJoinRoutes } from "./join-routes.js";
 import { TeamJoin, type JoinUpstream } from "./join.js";
-import { createTeamMembershipHook } from "./membership-hook.js";
+import { createTeamMembershipHook, sweepUnresolvedRevokes } from "./membership-hook.js";
 import type { MembershipProjectionHook } from "../organizations/commands.js";
 import { createTeamRosterRoutes } from "./roster-routes.js";
 import { runtimeSelectionSourceKey } from "../request-admission.js";
@@ -88,6 +88,7 @@ export async function createTeamOrg(options: {
   let join: TeamJoin | null = null;
   let cleanups: ClerkCleanups | null = null;
   let membershipHook: MembershipProjectionHook | null = null;
+  let sweepRevokes: (() => Promise<number>) | undefined;
   if (options.db) {
     await bootstrapTeamOrgDatabase(options.db);
     const now = options.now ?? (() => new Date());
@@ -106,8 +107,10 @@ export async function createTeamOrg(options: {
         } : {}),
       },
     });
-    membershipHook = createTeamMembershipHook({ db: options.db, cleanups, now, ...(joinUpstream ? { upstream: joinUpstream } : {}) });
+    const reconciliation = { db: options.db, cleanups, now, ...(joinUpstream ? { upstream: joinUpstream } : {}) };
+    membershipHook = createTeamMembershipHook(reconciliation);
     organizations?.setMembershipHook?.(membershipHook);
+    sweepRevokes = () => sweepUnresolvedRevokes({ ...reconciliation, ...(organizations ? { reconcile: (id: string) => organizations.projection.reconcile(id) } : {}) });
     invites = new TeamInvites({ db: options.db, groups, cleanups, appOrigin: resolveAppOrigin(options.env), now, ...(upstream ? { upstream } : {}) });
     const resolveProfiles = options.resolveMemberProfiles;
     join = new TeamJoin({
@@ -146,7 +149,7 @@ export async function createTeamOrg(options: {
     const cleaner = cleanups;
     sweepTimer = setInterval(() => {
       if (sweeping) return;
-      sweeping = Promise.all([sweeper.expireDue(), joiner.retryAwaitingUpstream(), joiner.settleProjectedEmailInvites(), cleaner.run()])
+      sweeping = Promise.all([sweeper.expireDue(), joiner.retryAwaitingUpstream(), joiner.settleProjectedEmailInvites(), cleaner.run(), sweepRevokes?.()])
         .catch((error: unknown) => console.warn("[team] invite expiry sweep failed", error instanceof Error ? error.name : "UnknownError"))
         .finally(() => { sweeping = undefined; });
     }, INVITE_SWEEP_INTERVAL_MS);
