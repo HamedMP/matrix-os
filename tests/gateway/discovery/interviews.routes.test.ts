@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Hono } from "hono";
 import { randomBytes } from "node:crypto";
-import { defaultInterviewDraft, INTERVIEW_LIMITS, InterviewSchema, InvitationListSchema } from "../../../packages/contracts/src/discovery/index.js";
+import { defaultInterviewDraft, INTERVIEW_LIMITS, InterviewSchema, InvitationBatchResultSchema, InvitationListSchema, RemindResultSchema } from "../../../packages/contracts/src/discovery/index.js";
 import { startDiscovery, type DiscoveryRuntime } from "../../../packages/gateway/src/startup/discovery.js";
 import { hostKeyFromBytes } from "../../../packages/gateway/src/discovery/host-key.js";
 import { InterviewService } from "../../../packages/gateway/src/discovery/interview-service.js";
@@ -98,6 +98,32 @@ describe("/api/discovery interviews and invitations", () => {
     expect(sent).toEqual([]);
   });
 
+  it("reports how many invitations and reminders were actually handed to a mailer or inbox", async () => {
+    const interview = await published();
+    const member = { kind: "member" as const, actorId: "user_9", displayName: "Maya Lind", roleLabel: "Finance lead", teamLabel: "Finance" };
+    const invite = (people: unknown[]) => app.request(req(`${base()}/${interview.id}/invitations`, { method: "POST", body: { people } }));
+    const first = InvitationBatchResultSchema.parse(await (await invite([person(1), member])).json());
+    expect(first).toEqual({ added: 2, alreadyInvited: 0, delivered: 2, notDelivered: 0 });
+    // A retry adds nobody, so it delivers nothing.
+    expect(InvitationBatchResultSchema.parse(await (await invite([person(1), member])).json())).toEqual({ added: 0, alreadyInvited: 2, delivered: 0, notDelivered: 0 });
+
+    // No mailer and no inbox (the default at startup today): invitations are stored, none is delivered.
+    const key = hostKeyFromBytes(randomBytes(32));
+    const silent = new InterviewService({ db: handle.db as never, hostKey: async () => key, now: () => clock });
+    expect(await silent.invite(pid, interview.id, { people: [person(2), { ...member, actorId: "user_10" }], message: "", dueAt: null })).toEqual({ added: 2, alreadyInvited: 0, delivered: 0, notDelivered: 2 });
+    expect(InvitationListSchema.parse(await (await app.request(req(`${base()}/${interview.id}/invitations`))).json()).items).toHaveLength(4);
+
+    // A send that throws counts as not delivered.
+    const failing = new InterviewService({ db: handle.db as never, hostKey: async () => key, now: () => clock, warn: () => {}, mailer: { sendInvite: async () => { throw new Error("smtp down"); } } });
+    expect(await failing.invite(pid, interview.id, { people: [person(3)], message: "", dueAt: null })).toMatchObject({ added: 1, delivered: 0, notDelivered: 1 });
+
+    clock = new Date("2026-12-09T09:00:01.000Z");
+    const ids = (await handle.db.selectFrom("discovery_invitations").select("id").execute()).map((row) => row.id);
+    const reminded = RemindResultSchema.parse(await silent.remind(pid, interview.id, ids));
+    expect(reminded.reminded).toHaveLength(5);
+    expect({ delivered: reminded.delivered, notDelivered: reminded.notDelivered }).toEqual({ delivered: 0, notDelivered: 5 });
+  });
+
   it("reminds at most twice per person, 24 h apart, and once under a double click", async () => {
     const interview = await published();
     await app.request(req(`${base()}/${interview.id}/invitations`, { method: "POST", body: { people: [person(1)] } }));
@@ -139,7 +165,7 @@ describe("/api/discovery interviews and invitations", () => {
       expect((await send([person(1), person(2)])).ok).toBe(true);
       const retry = await send([person(1), person(2)]);
       expect(retry.ok).toBe(true);
-      expect(await retry.json()).toEqual({ added: 0, alreadyInvited: 2 });
+      expect(await retry.json()).toEqual({ added: 0, alreadyInvited: 2, delivered: 0, notDelivered: 0 });
       expect((await send([person(1), person(3)])).status).toBe(429);
     } finally {
       limits.invitesPerProgrammeMax = saved;

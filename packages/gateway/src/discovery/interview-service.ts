@@ -8,6 +8,7 @@ import {
   type Interview,
   type InterviewDraft,
   type InvitationBatch,
+  type InvitationBatchResult,
   type InvitationCounts,
   type InvitationRow,
   type InvitationStatus,
@@ -51,6 +52,16 @@ const dateOnly = (value: Date | string | null): string | null => {
 };
 
 type InterviewRow = Selectable<DiscoveryInterviewsTable>;
+
+/**
+ * Serialises writers of one programme. Every Discover write that also locks an interview,
+ * invitation or session takes this first (programme → interview → the rest), so no two can
+ * wait on each other. NO KEY UPDATE is enough: it excludes other writers and a programme
+ * delete, but not the foreign-key check of an insert that references the programme.
+ */
+export async function lockDiscoveryProgramme(trx: DiscoveryTrx, programmeId: string): Promise<void> {
+  await sql`SELECT id FROM discovery_programmes WHERE id = ${programmeId} FOR NO KEY UPDATE`.execute(trx);
+}
 
 function draftOf(row: InterviewRow): InterviewDraft {
   return InterviewDraftSchema.parse(typeof row.draft === "string" ? JSON.parse(row.draft) : row.draft);
@@ -124,8 +135,8 @@ export class InterviewService {
     const id = newDiscoveryId("interview");
     const at = this.now();
     await this.options.db.transaction().execute(async (trx) => {
-      await sql`SELECT id FROM discovery_programmes WHERE id = ${programmeId} FOR UPDATE`.execute(trx);
-      const existing = await trx.selectFrom("discovery_interviews").select((eb) => eb.fn.countAll<string>().as("n")).where("programme_id", "=", programmeId).executeTakeFirstOrThrow();
+      await lockDiscoveryProgramme(trx, programmeId);
+      const existing =await trx.selectFrom("discovery_interviews").select((eb) => eb.fn.countAll<string>().as("n")).where("programme_id", "=", programmeId).executeTakeFirstOrThrow();
       if (Number(existing.n) >= INTERVIEW_LIMITS.interviewsPerProgrammeMax) throw new DiscoveryError("discovery_capacity");
       await trx
         .insertInto("discovery_interviews")
@@ -149,6 +160,8 @@ export class InterviewService {
     const change = patch(current);
     const at = this.now();
     const ok = await this.options.db.transaction().execute(async (trx) => {
+      // Programme before interview, like invite: the event insert below needs the programme row too.
+      await lockDiscoveryProgramme(trx, programmeId);
       const updated = await trx
         .updateTable("discovery_interviews")
         .set((eb) => ({
@@ -199,7 +212,7 @@ export class InterviewService {
    * NOTHING`. The programme row lock serialises the per-programme cap check
    * (lock order: programme → interview).
    */
-  async invite(programmeId: string, interviewId: string, input: InvitationBatch): Promise<{ added: number; alreadyInvited: number }> {
+  async invite(programmeId: string, interviewId: string, input: InvitationBatch): Promise<InvitationBatchResult> {
     const batch = InvitationBatchSchema.parse(input);
     await this.row(programmeId, interviewId);
     const key = batch.people.some((person) => person.kind === "external") ? await this.options.hostKey() : null;
@@ -214,7 +227,7 @@ export class InterviewService {
     const unique = [...new Map(prepared.map((p) => [p.actorId ?? p.emailHmac!, p])).values()];
 
     const created = await this.options.db.transaction().execute(async (trx) => {
-      await sql`SELECT id FROM discovery_programmes WHERE id = ${programmeId} FOR UPDATE`.execute(trx);
+      await lockDiscoveryProgramme(trx, programmeId);
       // The status is read under the interview lock: an archive that commits first wins.
       const locked = await sql<{ status: string }>`SELECT status FROM discovery_interviews WHERE id = ${interviewId} FOR UPDATE`.execute(trx);
       if (locked.rows[0]?.status !== "published") throw new DiscoveryError("invalid_request");
@@ -247,8 +260,9 @@ export class InterviewService {
       return inserted.map((row) => ({ invitationId: row.id, person: unique[participantIds.indexOf(row.participant_id)]! }));
     });
     // Delivery runs after commit; a failed send leaves the invitation in place for Remind.
-    await Promise.all(created.map(({ invitationId, person }) => this.deliver(programmeId, interviewId, invitationId, person, false)));
-    return { added: created.length, alreadyInvited: unique.length - created.length };
+    const accepted = await Promise.all(created.map(({ invitationId, person }) => this.deliver(programmeId, interviewId, invitationId, person, false)));
+    const delivered = accepted.filter(Boolean).length;
+    return { added: created.length, alreadyInvited: unique.length - created.length, delivered, notDelivered: created.length - delivered };
   }
 
   private async ensureParticipants(
@@ -287,22 +301,27 @@ export class InterviewService {
     return ids;
   }
 
+  /** True only when an inbox or mailer accepted the send; no port, no address or a failed send is false. */
   private async deliver(
     programmeId: string,
     interviewId: string,
     invitationId: string,
     person: { kind: "member" | "external"; actorId: string | null; email: string | null },
     reminder: boolean,
-  ): Promise<void> {
+  ): Promise<boolean> {
     try {
       if (person.kind === "member" && person.actorId && this.options.inbox) {
         await this.options.inbox.push({ kind: "discovery.interview_invite", actorId: person.actorId, programmeId, interviewId, invitationId, reminder });
-      } else if (person.kind === "external" && person.email && this.options.mailer) {
+        return true;
+      }
+      if (person.kind === "external" && person.email && this.options.mailer) {
         await this.options.mailer.sendInvite({ to: person.email, interviewId, invitationId, reminder });
+        return true;
       }
     } catch (error: unknown) {
       this.warn("discovery_invite_delivery_failed", error);
     }
+    return false;
   }
 
   /** The organiser projection: status and coarse progress by name, never content. */
@@ -344,6 +363,7 @@ export class InterviewService {
     const at = this.now();
     const cutoff = new Date(at.getTime() - INTERVIEW_LIMITS.remindMinGapMs);
     const reminded = await this.options.db.transaction().execute(async (trx) => {
+      await lockDiscoveryProgramme(trx, programmeId);
       const rows = await trx
         .updateTable("discovery_invitations")
         .set((eb) => ({ remind_count: eb("remind_count", "+", 1) as never, last_reminded_at: at, updated_at: at }))
@@ -369,11 +389,12 @@ export class InterviewService {
       const reason = remindEligibility({ status: row.status as InvitationStatus, remindCount: row.remind_count, lastRemindedAt: isoOrNull(row.last_reminded_at), invitedAt: iso(row.invited_at) }, at);
       return { id, reason: reason === "ok" ? ("too_soon" as const) : reason };
     });
+    let delivered = 0;
     if (reminded.length) {
       const people = await this.options.db.selectFrom("discovery_participants").select(["id", "kind", "actor_id", "email_enc"]).where("id", "in", reminded.map((row) => row.participant_id)).execute();
       const key = preparedKey;
       const byParticipant = new Map(people.map((p) => [p.id, p]));
-      await Promise.all(reminded.map((row) => {
+      const accepted = await Promise.all(reminded.map((row) => {
         const person = byParticipant.get(row.participant_id)!;
         let email: string | null = null;
         if (person.email_enc && key) {
@@ -385,8 +406,9 @@ export class InterviewService {
         }
         return this.deliver(programmeId, interviewId, row.id, { kind: person.kind, actorId: person.actor_id, email }, true);
       }));
+      delivered = accepted.filter(Boolean).length;
     }
-    return { reminded: [...remindedIds], skipped };
+    return { reminded: [...remindedIds], skipped, delivered, notDelivered: reminded.length - delivered };
   }
 
   /** Overview source: done of invited, per team (R2 coverage). */
