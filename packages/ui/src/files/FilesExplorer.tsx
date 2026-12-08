@@ -3,6 +3,7 @@
 import {
   ArrowLeft,
   ArrowRight,
+  Building2,
   Clock,
   Cloud,
   Columns3,
@@ -69,6 +70,8 @@ export interface FilesExplorerProps {
   onOpenTerminal?: FileActionsHost["onOpenTerminal"];
   /** WS-5 "Ask agent"; hidden when absent. */
   onAskAgent?: FileActionsHost["onAskAgent"];
+  /** Organization drives (today's drive view, until this explorer lists drives); hidden when absent. */
+  onOpenOrganizationDrives?: () => void;
 }
 
 const VIEW_BUTTONS: Array<{ mode: FilesViewMode; label: string; Icon: typeof ListGlyph }> = [
@@ -382,7 +385,7 @@ function ListingBody({
  * Desktop and WS-3's Studio right panel. Every request goes to the selected
  * computer's own provider; switching computers never re-binds the app's runtime.
  */
-export function FilesExplorer({ computers, initialLocation, request, transfersDisabled = false, onOpenFile, variant = "window", onReconnect, viewPreferences, onOpenTerminal, onAskAgent }: FilesExplorerProps) {
+export function FilesExplorer({ computers, initialLocation, request, transfersDisabled = false, onOpenFile, variant = "window", onReconnect, viewPreferences, onOpenTerminal, onAskAgent, onOpenOrganizationDrives }: FilesExplorerProps) {
   const [fallbackPreferences] = useState(() => createFilesViewPreferences());
   const preferences = viewPreferences ?? fallbackPreferences;
   const [, setPreferenceRevision] = useState(0);
@@ -570,6 +573,13 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
               </button>
             ))}
           </SidebarSection>
+          {onOpenOrganizationDrives ? (
+            <SidebarSection title="Organization">
+              <button type="button" className={sidebarRow} onClick={onOpenOrganizationDrives}>
+                <Building2 size={14} aria-hidden="true" />Organization drives
+              </button>
+            </SidebarSection>
+          ) : null}
           {computer.provider?.tags ? (
             <SidebarSection title="Tags">
               {FILE_TAGS.map((tag) => (
@@ -672,6 +682,8 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
                   if (type === "file") setSelection({ selected: [name], anchor: name, focus: name });
                 }}
               />
+            ) : computer.provider === null && computer.kind === "cloud" ? (
+              <FilesState icon={<Server size={28} />} headline="Switch to this computer to browse its files" body={`Files can read ${computer.name} while it is your active computer.`} />
             ) : computer.provider === null ? (
               <FilesState icon={<Server size={28} />} headline="Files aren't available on this computer yet" body={`${computer.name} is connected over SSH only. Its files will appear here once Matrix can read them.`} />
             ) : mode === "columns" && effectiveListing.status !== "error" ? (
@@ -730,8 +742,10 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
             move={transfer.state.move}
             progress={transfer.state.progress}
             result={transfer.state.result}
+            putBack={transfer.state.putBack}
             onCancel={transfer.cancel}
             onDismiss={transfer.dismiss}
+            onPutOriginalsBack={transfer.putOriginalsBack}
           />
         ) : null}
         <BatchRenameDialog names={actions.batchRenaming} onApply={actions.applyBatchRename} onClose={actions.closeBatchRename} />

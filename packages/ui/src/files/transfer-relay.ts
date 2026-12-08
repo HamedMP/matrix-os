@@ -1,6 +1,6 @@
 import type { FileEntry } from "@matrix-os/contracts";
 import { joinFilePath, parentFilePath } from "./file-presentation";
-import { FilesProviderError, listWholeFolder, type FilesComputer } from "./files-provider";
+import { FilesProviderError, listWholeFolder, type FileRevision, type FilesComputer, type FilesTrashReceipt } from "./files-provider";
 
 /**
  * F-9 / F-10 copy and move between computers, relayed through this client
@@ -9,9 +9,10 @@ import { FilesProviderError, listWholeFolder, type FilesComputer } from "./files
  *
  * A move only ever trashes what it copied. The walk sees what a folder listing
  * shows, which leaves out hidden files and symlinks, so a source folder is never
- * trashed: after every entry arrived, each copied file is checked once more
- * (same size and modified time as when it was planned) and trashed on its own.
- * Folders, and anything in them the walk did not see, stay where they are.
+ * trashed. After every entry arrived, each copied file is trashed on its own
+ * with the SHA-256 of the bytes that were written to the destination: the source
+ * computer compares and trashes in one step, and keeps a file that holds
+ * anything else. Folders, and anything in them the walk did not see, stay.
  */
 // swarm-stub: `files.transfer` / `files.job` (gateway-to-gateway tickets, Range resume) from B5's server half.
 
@@ -53,6 +54,8 @@ export interface TransferResult {
   sourceFilesKept?: number;
   /** Source folders a move left in place (always all of them: they may hold entries the copy never saw). */
   sourceFoldersKept?: number;
+  /** What Undo needs to put back each source file a move trashed (`mutate.restore` on the source computer). */
+  sourceTrashReceipts?: Array<{ path: string; receipt: FilesTrashReceipt }>;
 }
 
 interface PlannedFile { from: string; to: string; size: number; modified: string | undefined }
@@ -120,30 +123,61 @@ async function plan(source: FilesComputer, entries: Array<{ path: string; entry:
   return { files, folders };
 }
 
+/** The revision of a copied file: what the destination now holds. Null where the page cannot hash (no Web Crypto). */
+async function revisionOf(data: Blob): Promise<FileRevision | null> {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) return null;
+  const digest = new Uint8Array(await subtle.digest("SHA-256", await data.arrayBuffer()));
+  return { size: data.size, sha256: Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("") };
+}
+
+type SourceReceipt = { path: string; receipt: FilesTrashReceipt };
+
+/** A UUID for one conditional trash. `randomUUID` needs a secure context; hashing already required Web Crypto. */
+function requestKey(): string {
+  if (typeof globalThis.crypto.randomUUID === "function") return globalThis.crypto.randomUUID();
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 /**
- * The removal half of a move: trashes each copied file on its own, and only if
- * the source still has it exactly as planned. A file with no known modified
- * time cannot be told apart from an edited one, so it stays.
+ * The removal half of a move: trashes each copied file on its own, and only
+ * through the source computer's conditional trash, which removes the file if
+ * it still holds the copied bytes. A file with no copied revision, or a
+ * computer without the conditional trash, keeps its source.
  */
-async function removeCopied(source: FilesComputer, files: PlannedFile[], copiedAsPlanned: ReadonlySet<string>, signal: AbortSignal): Promise<{ removed: number; kept: number; cancelled: boolean }> {
+async function removeCopied(source: FilesComputer, files: PlannedFile[], copied: ReadonlyMap<string, FileRevision>, signal: AbortSignal): Promise<{ receipts: SourceReceipt[]; kept: number; cancelled: boolean }> {
   const mutate = source.provider!.mutate!;
-  const current = sourceReader(source, signal);
-  let removed = 0;
+  const receipts: SourceReceipt[] = [];
   for (const file of files) {
-    if (signal.aborted) return { removed, kept: files.length - removed, cancelled: true };
+    if (signal.aborted) return { receipts, kept: files.length - receipts.length, cancelled: true };
+    const revision = copied.get(file.from);
+    const trash = mutate.trashIfUnchanged;
+    if (!revision || !trash) continue;
+    // One key per file: a repeat with it gets the receipt of a trash that already happened.
+    const key = requestKey();
     try {
-      const now = copiedAsPlanned.has(file.from) && file.modified ? await current(file.from) : null;
-      if (now && now.size === file.size && now.modified === file.modified) {
-        await mutate.trash(file.from);
-        removed += 1;
+      let outcome: FilesTrashReceipt | "changed";
+      try {
+        outcome = await trash(file.from, revision, signal, { key });
+      } catch (error: unknown) {
+        // The computer may have trashed the file and only the answer was lost. Ask once more with
+        // the same key. After a cancel the repeat only asks for the receipt: it must not trash.
+        const lostAnswer = signal.aborted || (error instanceof FilesProviderError && error.code === "offline");
+        if (!lostAnswer) throw error;
+        outcome = await trash(file.from, revision, undefined, { key, recoverOnly: signal.aborted });
       }
+      if (outcome !== "changed") receipts.push({ path: file.from, receipt: outcome });
     } catch (error: unknown) {
-      if (signal.aborted) return { removed, kept: files.length - removed, cancelled: true };
-      if (!(error instanceof FilesProviderError)) throw error;
-      console.warn("[files] A moved file stayed on its source:", error.code);
+      if (!signal.aborted && !(error instanceof FilesProviderError)) throw error;
+      console.warn("[files] A moved file stayed on its source:", error instanceof FilesProviderError ? error.code : "cancelled");
     }
+    if (signal.aborted) return { receipts, kept: files.length - receipts.length, cancelled: true };
   }
-  return { removed, kept: files.length - removed, cancelled: false };
+  return { receipts, kept: files.length - receipts.length, cancelled: false };
 }
 
 export async function relayTransfer(options: {
@@ -164,8 +198,8 @@ export async function relayTransfer(options: {
   const now = options.now ?? Date.now;
   const result: TransferResult = { status: "done", copied: 0, skipped: 0, failed: [], sourceRemoved: false };
   let rememberedAnswer: ConflictAction | null = null;
-  // Files whose copy has exactly the planned size; anything else changed under the copy and stays on its source.
-  const copiedAsPlanned = new Set<string>();
+  // The revision written to the destination for each copied file; a move trashes a source only against it.
+  const copied = new Map<string, FileRevision>();
   try {
     const { files, folders } = await plan(source, options.entries, options.destFolder, options.move, signal);
     const progress: TransferProgress = {
@@ -176,8 +210,10 @@ export async function relayTransfer(options: {
     // `mkdir` already succeeds for an existing folder, so any error here is real:
     // an empty folder that can't be made would otherwise vanish silently on a move.
     for (const folder of options.destFolder ? [options.destFolder, ...folders] : folders) {
+      // Cancel and the transfer kill switch stop every write, folders included.
+      if (signal.aborted) return { ...result, status: "cancelled" };
       try {
-        await destMutate.mkdir(folder);
+        await destMutate.mkdir(folder, { signal, transfer: true });
       } catch (error: unknown) {
         if (!(error instanceof FilesProviderError)) throw error;
         result.failed.push({ path: folder, reason: error.code === "no_access" || error.code === "offline" || error.code === "not_found" ? error.code : "unavailable" });
@@ -194,7 +230,7 @@ export async function relayTransfer(options: {
           const data = await read(file.from, RELAY_MAX_FILE_BYTES + 1, signal);
           if (data.size > RELAY_MAX_FILE_BYTES) throw new FilesProviderError("unavailable");
           let target = file.to;
-          let outcome = await destMutate.write(target, data, { replace: false, signal });
+          let outcome = await destMutate.write(target, data, { replace: false, signal, transfer: true });
           if (outcome === "exists") {
             const answer = rememberedAnswer ?? await (async () => {
               const reply = await options.onConflict({ path: target, name: target.split("/").at(-1) ?? target, remaining: files.length - index });
@@ -205,11 +241,11 @@ export async function relayTransfer(options: {
               result.skipped += 1;
               outcome = "exists";
             } else if (answer === "replace") {
-              outcome = await destMutate.write(target, data, { replace: true, signal });
+              outcome = await destMutate.write(target, data, { replace: true, signal, transfer: true });
             } else {
               for (let attempt = 2; attempt < 100 && outcome === "exists"; attempt += 1) {
                 target = joinFilePath(parentFilePath(file.to), keepBothName(file.to.split("/").at(-1)!, attempt));
-                outcome = await destMutate.write(target, data, { replace: false, signal });
+                outcome = await destMutate.write(target, data, { replace: false, signal, transfer: true });
               }
               // Every numbered name is taken: this file was not copied, so a move must keep its source.
               if (outcome === "exists") result.failed.push({ path: file.from, reason: "name_taken" });
@@ -217,7 +253,8 @@ export async function relayTransfer(options: {
           }
           if (outcome === "written") {
             result.copied += 1;
-            if (data.size === file.size) copiedAsPlanned.add(file.from);
+            const revision = options.move ? await revisionOf(data) : null;
+            if (revision) copied.set(file.from, revision);
           }
         } catch (error: unknown) {
           if (signal.aborted) return { ...result, status: "cancelled" };
@@ -231,8 +268,9 @@ export async function relayTransfer(options: {
       options.onProgress({ ...progress });
     }
     if (options.move && result.failed.length === 0 && result.skipped === 0 && source.provider?.mutate) {
-      const { removed, kept, cancelled } = await removeCopied(source, files, copiedAsPlanned, signal);
-      result.sourceFilesRemoved = removed;
+      const { receipts, kept, cancelled } = await removeCopied(source, files, copied, signal);
+      result.sourceFilesRemoved = receipts.length;
+      result.sourceTrashReceipts = receipts;
       result.sourceFilesKept = kept;
       result.sourceFoldersKept = folders.length;
       result.sourceChanged = kept > 0;

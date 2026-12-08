@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Hono } from "hono";
@@ -15,6 +15,7 @@ import {
   relayTransfer,
   type FilesComputer,
 } from "../../packages/ui/src/files";
+import { useTransfer } from "../../packages/ui/src/files/use-transfer";
 
 // jsdom has no <dialog> modal API; the shared Dialog needs it.
 HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.open = true; };
@@ -178,6 +179,100 @@ describe("WS-9 B5 relay copy and move between computers", () => {
     expect(readFileSync(join(dest.home, "m/a.txt"), "utf8")).toBe("aaaa");
   });
 
+  // Detects: a move trashing a revision it never copied (edited after the copy, same size and modified time).
+  it("a move keeps a file whose bytes changed after its copy when size and modified time still match", async () => {
+    const source = makeComputer("computer:a", "Main", { "m/a.txt": "aaaa", "m/b.txt": "bbbb" });
+    const dest = makeComputer("computer:b", "Build");
+    const result = await relayTransfer({
+      source: source.computer, dest: dest.computer, entries: [{ path: "m", entry: entry("m", "directory") }],
+      destFolder: "", move: true, signal: new AbortController().signal,
+      onProgress: (progress) => {
+        if (progress.doneEntries !== 1 || progress.current !== "m/a.txt") return;
+        const before = statSync(join(source.home, "m/a.txt"));
+        writeFileSync(join(source.home, "m/a.txt"), "zzzz");
+        utimesSync(join(source.home, "m/a.txt"), before.atime, before.mtime);
+      },
+      onConflict: async () => ({ action: "skip", applyToAll: true }),
+    });
+    expect(result).toMatchObject({ status: "done", sourceRemoved: false, sourceChanged: true, sourceFilesRemoved: 1, sourceFilesKept: 1 });
+    expect(readFileSync(join(source.home, "m/a.txt"), "utf8")).toBe("zzzz");
+    expect(readFileSync(join(dest.home, "m/a.txt"), "utf8")).toBe("aaaa");
+  });
+
+  it("a move returns the Trash receipt of every file it removed, and they restore the source", async () => {
+    const source = makeComputer("computer:a", "Main", { "m/a.txt": "a", "m/b.txt": "b" });
+    const dest = makeComputer("computer:b", "Build");
+    const result = await relayTransfer({
+      source: source.computer, dest: dest.computer, entries: [{ path: "m", entry: entry("m", "directory") }],
+      destFolder: "", move: true, signal: new AbortController().signal, onProgress: () => {}, onConflict: async () => ({ action: "skip", applyToAll: true }),
+    });
+    expect(result.sourceTrashReceipts?.map((item) => item.path).sort()).toEqual(["m/a.txt", "m/b.txt"]);
+    expect(readdirSync(join(source.home, "m"))).toEqual([]);
+    for (const item of result.sourceTrashReceipts ?? []) await source.computer.provider!.mutate!.restore(item.receipt);
+    expect(readdirSync(join(source.home, "m")).sort()).toEqual(["a.txt", "b.txt"]);
+  });
+
+  // Detects: a source file trashed on its computer while the relay, having lost the answer, reports it kept and holds no receipt.
+  it("recovers the Trash receipt when the answer to a committed removal is lost, and when the move is cancelled mid-removal", async () => {
+    /** A source whose first conditional trash commits on the computer but never answers. */
+    function lossy(source: ReturnType<typeof makeComputer>, lose: () => Error) {
+      const mutate = source.computer.provider!.mutate!;
+      let lost = false;
+      const calls: Array<{ key?: string; recoverOnly?: boolean }> = [];
+      const trashIfUnchanged: NonNullable<typeof mutate.trashIfUnchanged> = async (path, expect, signal, options) => {
+        calls.push({ ...options });
+        const answer = await mutate.trashIfUnchanged!(path, expect, undefined, options);
+        if (!lost) { lost = true; throw lose(); }
+        void signal;
+        return answer;
+      };
+      return { calls, computer: { ...source.computer, provider: { ...source.computer.provider!, mutate: { ...mutate, trashIfUnchanged } } } };
+    }
+    const { FilesProviderError } = await import("../../packages/ui/src/files");
+
+    const offline = makeComputer("computer:a", "Main", { "r.md": "new" });
+    const dest = makeComputer("computer:b", "Build");
+    const dropped = lossy(offline, () => new FilesProviderError("offline"));
+    const moved = await relayTransfer({
+      source: dropped.computer, dest: dest.computer, entries: [{ path: "r.md", entry: entry("r.md") }],
+      destFolder: "", move: true, signal: new AbortController().signal, onProgress: () => {}, onConflict: async () => ({ action: "skip", applyToAll: true }),
+    });
+    expect(moved).toMatchObject({ status: "done", sourceRemoved: true, sourceFilesRemoved: 1, sourceFilesKept: 0 });
+    expect(dropped.calls).toHaveLength(2);
+    expect(dropped.calls[0]!.key).toMatch(/^[0-9a-f-]{36}$/);
+    expect(dropped.calls[1]).toEqual({ key: dropped.calls[0]!.key, recoverOnly: false });
+    await offline.computer.provider!.mutate!.restore(moved.sourceTrashReceipts![0]!.receipt);
+    expect(readFileSync(join(offline.home, "r.md"), "utf8")).toBe("new");
+
+    const cancelled = makeComputer("computer:c", "Main", { "s.md": "second", "t.md": "third" });
+    const controller = new AbortController();
+    const aborted = lossy(cancelled, () => { controller.abort(); return new DOMException("Cancelled", "AbortError"); });
+    const stopped = await relayTransfer({
+      source: aborted.computer, dest: makeComputer("computer:d", "Build").computer,
+      entries: [{ path: "s.md", entry: entry("s.md") }, { path: "t.md", entry: entry("t.md") }],
+      destFolder: "", move: true, signal: controller.signal, onProgress: () => {}, onConflict: async () => ({ action: "skip", applyToAll: true }),
+    });
+    expect(stopped.status).toBe("cancelled");
+    // After a cancel the repeat only asks what happened; it must never trash on its own.
+    expect(aborted.calls[1]).toEqual({ key: aborted.calls[0]!.key, recoverOnly: true });
+    expect(aborted.calls).toHaveLength(2);
+    expect(stopped.sourceTrashReceipts?.map((item) => item.path)).toEqual(["s.md"]);
+    expect(existsSync(join(cancelled.home, "t.md"))).toBe(true);
+  });
+
+  it("a move keeps every source file on a computer that cannot trash conditionally", async () => {
+    const source = makeComputer("computer:a", "Main", { "r.md": "new" });
+    const dest = makeComputer("computer:b", "Build");
+    const { trashIfUnchanged: _conditional, ...plainMutations } = source.computer.provider!.mutate!;
+    const result = await relayTransfer({
+      source: { ...source.computer, provider: { ...source.computer.provider!, mutate: plainMutations } }, dest: dest.computer,
+      entries: [{ path: "r.md", entry: entry("r.md") }],
+      destFolder: "", move: true, signal: new AbortController().signal, onProgress: () => {}, onConflict: async () => ({ action: "skip", applyToAll: true }),
+    });
+    expect(result).toMatchObject({ status: "done", copied: 1, sourceRemoved: false, sourceFilesRemoved: 0, sourceFilesKept: 1 });
+    expect(readFileSync(join(source.home, "r.md"), "utf8")).toBe("new");
+  });
+
   it("a move of single files removes them, also on a computer that can only list", async () => {
     const source = makeComputer("computer:a", "Main", { "r.md": "new", "s.md": "second" });
     const dest = makeComputer("computer:b", "Build");
@@ -196,6 +291,31 @@ describe("WS-9 B5 relay copy and move between computers", () => {
     expect(again).toMatchObject({ status: "done", sourceRemoved: true, sourceFilesRemoved: 1 });
     expect(existsSync(join(source.home, "s.md"))).toBe(false);
     expect(readFileSync(join(dest.home, "s.md"), "utf8")).toBe("second");
+  });
+
+  it("puts a move's originals back from Trash, keeping the copies (Codex r2 P0)", async () => {
+    const source = makeComputer("computer:a", "Main", { "m/a.txt": "a", "m/b.txt": "b" });
+    const dest = makeComputer("computer:b", "Build");
+    const hook = renderHook(() => useTransfer(() => {}));
+    act(() => hook.result.current.start(source.computer, dest.computer, [{ path: "m", entry: entry("m", "directory") }], "", true));
+    await waitFor(() => expect(hook.result.current.state?.result?.status).toBe("done"));
+    expect(readdirSync(join(source.home, "m"))).toEqual([]);
+    act(() => hook.result.current.putOriginalsBack());
+    await waitFor(() => expect(hook.result.current.state?.putBack).toBe("done"));
+    expect(readdirSync(join(source.home, "m")).sort()).toEqual(["a.txt", "b.txt"]);
+    expect(readFileSync(join(dest.home, "m", "a.txt"), "utf8")).toBe("a");
+  });
+
+  it("offers Put originals back after a move that trashed files", () => {
+    const result = { status: "done" as const, copied: 1, skipped: 0, failed: [], sourceRemoved: true, sourceFilesRemoved: 1, sourceFilesKept: 0, sourceFoldersKept: 0,
+      sourceTrashReceipts: [{ path: "a.txt", receipt: { trashPath: ".trash/a.txt" } }] };
+    const putBack: string[] = [];
+    const { rerender } = render(<TransferPanel from="Main" to="Build" move progress={null} result={result} onCancel={() => {}} onDismiss={() => {}} onPutOriginalsBack={() => putBack.push("go")} />);
+    fireEvent.click(screen.getByRole("button", { name: "Put originals back" }));
+    expect(putBack).toEqual(["go"]);
+    rerender(<TransferPanel from="Main" to="Build" move progress={null} result={result} putBack="done" onCancel={() => {}} onDismiss={() => {}} onPutOriginalsBack={() => {}} />);
+    expect(screen.queryByRole("button", { name: "Put originals back" })).toBeNull();
+    expect(screen.getByRole("status", { name: "Transfer" }).textContent).toContain("Originals are back on Main; the copies on Build stay");
   });
 
   it("says what a move left behind", () => {
@@ -220,6 +340,87 @@ describe("WS-9 B5 relay copy and move between computers", () => {
     });
     expect(result).toMatchObject({ status: "failed", sourceRemoved: false });
     expect(existsSync(join(source.home, "empty"))).toBe(true);
+  });
+
+  // Detects: relay writes the destination cannot tell from ordinary saves, so its kill switch cannot refuse them.
+  it("marks every folder and file it writes on the destination as a transfer, and passes its cancel signal", async () => {
+    const source = makeComputer("computer:a", "Main", { "t/a.txt": "a", "top.txt": "top" });
+    const dest = makeComputer("computer:b", "Build", { "into/keep.txt": "k" });
+    const seen: Array<{ kind: string; path: string; transfer: unknown; signal: boolean }> = [];
+    const mutate = dest.computer.provider!.mutate!;
+    const watched = { ...dest.computer, provider: { ...dest.computer.provider!, mutate: {
+      ...mutate,
+      mkdir: (path: string, options?: { signal?: AbortSignal; transfer?: boolean }) => { seen.push({ kind: "mkdir", path, transfer: options?.transfer, signal: options?.signal instanceof AbortSignal }); return mutate.mkdir(path, options); },
+      write: (path: string, data: Blob, options: { replace: boolean; signal?: AbortSignal; transfer?: boolean }) => { seen.push({ kind: "write", path, transfer: options.transfer, signal: options.signal instanceof AbortSignal }); return mutate.write(path, data, options); },
+    } } };
+    const result = await relayTransfer({
+      source: source.computer, dest: watched, entries: [{ path: "t", entry: entry("t", "directory") }, { path: "top.txt", entry: entry("top.txt") }],
+      destFolder: "into", move: false, signal: new AbortController().signal, onProgress: () => {}, onConflict: async () => ({ action: "skip", applyToAll: true }),
+    });
+    expect(result).toMatchObject({ status: "done", copied: 2 });
+    expect(seen).toEqual([
+      { kind: "mkdir", path: "into", transfer: true, signal: true },
+      { kind: "mkdir", path: "into/t", transfer: true, signal: true },
+      { kind: "write", path: "into/top.txt", transfer: true, signal: true },
+      { kind: "write", path: "into/t/a.txt", transfer: true, signal: true },
+    ]);
+  });
+
+  it("a destination whose transfers are switched off refuses the relay's writes", async () => {
+    const source = makeComputer("computer:a", "Main", { "t/a.txt": "a" });
+    const home = mkdtempSync(join(tmpdir(), "ws9-transfer-off-"));
+    homes.push(home);
+    const app = new Hono();
+    registerFileRoutes(app, { homePath: home, transfersEnabled: async () => false });
+    const provider = createGatewayFilesProvider("http://gateway.test", (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      const body = init?.body instanceof Blob ? await init.body.arrayBuffer() : init?.body;
+      return app.request(`${url.pathname}${url.search}`, { method: init?.method, headers: init?.headers, body: body as BodyInit | undefined });
+    }) as typeof fetch);
+    const result = await relayTransfer({
+      source: source.computer, dest: { id: "computer:b", name: "Build", kind: "cloud", status: "online", provider },
+      entries: [{ path: "t", entry: entry("t", "directory") }],
+      destFolder: "", move: true, signal: new AbortController().signal, onProgress: () => {}, onConflict: async () => ({ action: "skip", applyToAll: true }),
+    });
+    expect(result.status).toBe("failed");
+    expect(homeEntries(home)).toEqual([]);
+    expect(readFileSync(join(source.home, "t/a.txt"), "utf8")).toBe("a");
+  });
+
+  // Detects: a cancelled (or kill-switched) transfer that keeps creating folders on the destination.
+  it("stops creating folders once cancelled", async () => {
+    const source = makeComputer("computer:a", "Main", { "t/one/a.txt": "a", "t/two/b.txt": "b" });
+    const dest = makeComputer("computer:b", "Build");
+    const controller = new AbortController();
+    const made: string[] = [];
+    const mutate = dest.computer.provider!.mutate!;
+    const cancelling = { ...dest.computer, provider: { ...dest.computer.provider!, mutate: { ...mutate, mkdir: async (path: string) => { made.push(path); await mutate.mkdir(path); controller.abort(); } } } };
+    const result = await relayTransfer({
+      source: source.computer, dest: cancelling, entries: [{ path: "t", entry: entry("t", "directory") }],
+      destFolder: "", move: true, signal: controller.signal, onProgress: () => {}, onConflict: async () => ({ action: "skip", applyToAll: true }),
+    });
+    expect(result).toMatchObject({ status: "cancelled", copied: 0 });
+    expect(made).toEqual(["t"]);
+    expect(readdirSync(join(dest.home, "t"))).toEqual([]);
+    expect(readFileSync(join(source.home, "t/one/a.txt"), "utf8")).toBe("a");
+  });
+
+  it("a move cancelled while its last file is written trashes nothing on the source", async () => {
+    const source = makeComputer("computer:a", "Main", { "r.md": "new" });
+    const dest = makeComputer("computer:b", "Build");
+    const controller = new AbortController();
+    let asked = 0;
+    const mutate = source.computer.provider!.mutate!;
+    const watched = { ...source.computer, provider: { ...source.computer.provider!, mutate: { ...mutate, trashIfUnchanged: async (...args: Parameters<NonNullable<typeof mutate.trashIfUnchanged>>) => { asked += 1; return mutate.trashIfUnchanged!(...args); } } } };
+    const result = await relayTransfer({
+      source: watched, dest: dest.computer, entries: [{ path: "r.md", entry: entry("r.md") }],
+      destFolder: "", move: true, signal: controller.signal,
+      onProgress: (progress) => { if (progress.doneEntries === 1) controller.abort(); },
+      onConflict: async () => ({ action: "skip", applyToAll: true }),
+    });
+    expect(result.status).toBe("cancelled");
+    expect(asked).toBe(0);
+    expect(readFileSync(join(source.home, "r.md"), "utf8")).toBe("new");
   });
 
   it("stops on Cancel", async () => {

@@ -12,6 +12,10 @@ interface TransferState {
   progress: TransferProgress | null;
   result: TransferResult | null;
   question: ConflictQuestion | null;
+  /** "Put originals back" after a move: its trashed source files restored (the copies stay). */
+  putBack?: "running" | "done" | "failed";
+  /** Trash paths already put back, so a retry continues with the rest instead of reusing a spent receipt. */
+  putBackDone?: string[];
 }
 
 /** One running copy/move between computers at a time, with its conflict prompts. */
@@ -54,8 +58,34 @@ export function useTransfer(onFinished: (result: TransferResult) => void) {
     resolve?.({ action: "skip", applyToAll: true });
   }, []);
 
+  /** Restores each source file a finished move trashed, in order; a failure stops and says so. */
+  const putOriginalsBack = useCallback(() => {
+    const current = state;
+    const receipts = current?.result?.sourceTrashReceipts ?? [];
+    const restore = current?.from.provider?.mutate?.restore;
+    if (!current || !restore || receipts.length === 0 || current.putBack === "running" || current.putBack === "done") return;
+    setState((latest) => latest === current ? { ...latest, putBack: "running" } : latest);
+    const done = new Set(current.putBackDone ?? []);
+    const record = (putBack: "done" | "failed") => setState((latest) => latest && latest.result === current.result
+      ? { ...latest, putBack, putBackDone: [...done] }
+      : latest);
+    void (async () => {
+      try {
+        for (const item of receipts) {
+          if (done.has(item.receipt.trashPath)) continue;
+          await restore(item.receipt);
+          done.add(item.receipt.trashPath);
+        }
+        record("done");
+      } catch (error: unknown) {
+        console.warn("[files] Originals not put back:", error instanceof Error ? error.name : "UnknownError");
+        record("failed");
+      }
+    })();
+  }, [state]);
+
   // Closing Files cancels its transfer and settles a pending conflict, so nothing keeps writing unseen.
   useEffect(() => () => cancel(), [cancel]);
 
-  return { state, start, answer, cancel, dismiss: () => setState(null), running: state !== null && state.result === null };
+  return { state, start, answer, cancel, putOriginalsBack, dismiss: () => setState(null), running: state !== null && state.result === null };
 }

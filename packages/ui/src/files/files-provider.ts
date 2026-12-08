@@ -117,6 +117,51 @@ export interface FilesTrashReceipt {
   entryId?: string;
 }
 
+/** A file's content revision: its byte length and the lowercase hex SHA-256 of its bytes. */
+export interface FileRevision {
+  size: number;
+  sha256: string;
+}
+
+/**
+ * Makes a conditional trash safe to repeat. `key` (a UUID, one per file per move)
+ * names the request: a repeat with it gets the receipt the first one committed
+ * instead of an error for a file that is already gone. With `recoverOnly` the
+ * repeat only asks for that receipt and never trashes; a cancelled move sends it.
+ */
+export interface ConditionalTrashRepeat {
+  key?: string;
+  recoverOnly?: boolean;
+}
+
+/**
+ * `trashIfUnchanged` against a gateway's `POST /api/files/delete-if-unchanged`,
+ * for any provider that has an authenticated `fetch` to that gateway.
+ */
+export async function gatewayTrashIfUnchanged(
+  fetchFn: typeof fetch, gatewayUrl: string, path: string, expect: FileRevision, signal?: AbortSignal, repeat?: ConditionalTrashRepeat,
+): Promise<FilesTrashReceipt | "changed"> {
+  const timeout = AbortSignal.timeout(30_000);
+  let response: Response;
+  try {
+    response = await fetchFn(`${gatewayUrl}/api/files/delete-if-unchanged`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ path, expect, ...(repeat?.key ? { key: repeat.key, ...(repeat.recoverOnly ? { recoverOnly: true } : {}) } : {}) }),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    });
+  } catch (error: unknown) {
+    if (signal?.aborted) throw error;
+    throw new FilesProviderError("offline");
+  }
+  // 404 to a recover-only repeat: the first request never committed, so the file was not trashed by it.
+  if (response.status === 409 || (repeat?.recoverOnly && response.status === 404)) return "changed";
+  if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));
+  const body = await response.json() as { trashPath?: unknown; entryId?: unknown };
+  if (typeof body.trashPath !== "string") throw new FilesProviderError("unavailable");
+  return { trashPath: body.trashPath, ...(typeof body.entryId === "string" ? { entryId: body.entryId } : {}) };
+}
+
 /** Why a file job (Compress, Extract, batch Rename) was refused; the UI says it in plain words. */
 export type FilesJobErrorCode = "conflict" | "too_large" | "unsafe_archive" | "busy" | "not_found" | "no_access" | "offline" | "unavailable";
 
@@ -147,14 +192,43 @@ export interface FilesJobs {
   batchRename(folder: string, renames: ReadonlyArray<{ from: string; to: string }>): Promise<number>;
 }
 
+/** Sent on the writes a copy or move between computers makes on its destination. */
+export const FILE_TRANSFER_HEADER = "x-matrix-file-transfer";
+
+export interface FilesWriteOrigin {
+  signal?: AbortSignal;
+  /**
+   * This write belongs to a copy or move between computers. The request carries
+   * `x-matrix-file-transfer: 1`, and the computer refuses it while transfers are
+   * switched off there.
+   */
+  transfer?: boolean;
+}
+
 export interface FilesMutations {
-  mkdir(path: string): Promise<void>;
+  mkdir(path: string, options?: FilesWriteOrigin): Promise<void>;
+  /**
+   * New folder: creates exactly this folder, or answers "exists" when the name is
+   * taken (the caller picks another). `identity` is what `removeNewFolder` needs.
+   */
+  mkdirNew?(path: string): Promise<{ identity: string } | "exists">;
+  /**
+   * Cancels a New folder: the computer removes it only if it is still that folder
+   * and holds nothing (hidden files and symlinks count). False when it was kept.
+   */
+  removeNewFolder?(path: string, identity: string): Promise<boolean>;
   /** Writes bytes; without `replace` an existing file answers "exists" instead of being overwritten. */
-  write(path: string, data: Blob, options: { replace: boolean; signal?: AbortSignal }): Promise<"written" | "exists">;
+  write(path: string, data: Blob, options: { replace: boolean } & FilesWriteOrigin): Promise<"written" | "exists">;
   rename(from: string, to: string): Promise<void>;
   duplicate(path: string): Promise<void>;
   /** Moves to the computer's Trash and returns what Undo needs. */
   trash(path: string): Promise<FilesTrashReceipt>;
+  /**
+   * Moves a file to Trash only if it still holds exactly these bytes, compared and
+   * trashed in one step on the computer; "changed" when it holds anything else.
+   * A move between computers removes its source files with this and nothing else.
+   */
+  trashIfUnchanged?(path: string, expect: FileRevision, signal?: AbortSignal, repeat?: ConditionalTrashRepeat): Promise<FilesTrashReceipt | "changed">;
   restore(receipt: FilesTrashReceipt): Promise<void>;
 }
 
@@ -285,14 +359,49 @@ export function createGatewayFilesProvider(
       batchRename: (folder, renames) => postJob(fetchFn, `${gatewayUrl}/api/files/jobs/batch-rename`, { folder, renames }).then((result) => result.renamed ?? 0),
     },
     mutate: {
-      mkdir: (path) => postJson(fetchFn, `${gatewayUrl}/api/files/mkdir`, { path }).then(() => undefined),
+      async mkdir(path, options = {}) {
+        const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+        let response: Response;
+        try {
+          response = await fetchFn(`${gatewayUrl}/api/files/mkdir`, {
+            method: "POST",
+            headers: { "content-type": "application/json", ...(options.transfer ? { [FILE_TRANSFER_HEADER]: "1" } : {}) },
+            body: JSON.stringify({ path }),
+            signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
+          });
+        } catch (error: unknown) {
+          if (options.signal?.aborted) throw error;
+          throw new FilesProviderError("offline");
+        }
+        if (!response.ok) throw new FilesProviderError(response.status === 409 ? "unavailable" : filesErrorForStatus(response.status));
+      },
+      async mkdirNew(path) {
+        let response: Response;
+        try {
+          response = await fetchFn(`${gatewayUrl}/api/files/mkdir-exclusive`, {
+            method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path }), signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+          });
+        } catch (error: unknown) {
+          console.warn("[files] Request failed:", error instanceof Error ? error.name : "UnknownError");
+          throw new FilesProviderError("offline");
+        }
+        if (response.status === 409) return "exists";
+        if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));
+        const body = await response.json() as { identity?: unknown };
+        if (typeof body.identity !== "string") throw new FilesProviderError("unavailable");
+        return { identity: body.identity };
+      },
+      async removeNewFolder(path, identity) {
+        const body = await postJson(fetchFn, `${gatewayUrl}/api/files/rmdir-if-new`, { path, identity }) as { removed?: unknown };
+        return body.removed === true;
+      },
       async write(path, data, options) {
         const params = new URLSearchParams({ path, ...(options.replace ? { force: "true" } : {}) });
         let response: Response;
         try {
           response = await fetchFn(`${gatewayUrl}/api/files/blob?${params}`, {
             method: "PUT",
-            headers: { "content-type": "application/octet-stream" },
+            headers: { "content-type": "application/octet-stream", ...(options.transfer ? { [FILE_TRANSFER_HEADER]: "1" } : {}) },
             body: data,
             signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS * 6)]) : AbortSignal.timeout(REQUEST_TIMEOUT_MS * 6),
           });
@@ -311,6 +420,7 @@ export function createGatewayFilesProvider(
         if (typeof body.trashPath !== "string") throw new FilesProviderError("unavailable");
         return { trashPath: body.trashPath, ...(typeof body.entryId === "string" ? { entryId: body.entryId } : {}) };
       },
+      trashIfUnchanged: (path, expect, signal, repeat) => gatewayTrashIfUnchanged(fetchFn, gatewayUrl, path, expect, signal, repeat),
       restore: (receipt) => postJson(fetchFn, `${gatewayUrl}/api/files/trash/restore`, receipt).then(() => undefined),
     },
     versions: {

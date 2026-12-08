@@ -40,13 +40,13 @@ import { OwnerPersonalityError } from "../bots/owner-personality.js";
 import { writeOwnerSoulAtomic } from "../bots/owner-personality-write.js";
 import { listDirectory } from "../files-tree.js";
 import { getMissingFileFallback } from "../file-fallbacks.js";
-import { fileStat, fileMkdir, fileTouch, fileRename, fileCopy, fileDuplicate } from "../file-ops.js";
+import { fileStat, fileMkdir, fileMkdirExclusive, fileRemoveNewFolder, fileTouch, fileRename, fileCopy, fileDuplicate } from "../file-ops.js";
 import { createFileBlobRoutes } from "../file-blob-routes.js";
 import { createFilePreviewRoutes } from "../file-preview-routes.js";
 import type { FilePreviewService } from "../file-preview-service.js";
 import type { RequestPrincipal } from "../request-principal.js";
 import { fileSearch } from "../file-search.js";
-import { fileDelete, trashList, trashRestore, trashEmpty } from "../trash.js";
+import { CONDITIONAL_TRASH_MAX_BYTES, fileDelete, trashList, trashRestore, trashEmpty } from "../trash.js";
 import { listProjects } from "../projects.js";
 import { isNotModified } from "../security/document-isolation.js";
 import {
@@ -73,6 +73,22 @@ const TrashMoveSchema = z.object({
   path: z.string().min(1).max(4096).refine((path) => !path.includes("\0")),
   withUndo: z.boolean().optional(),
 });
+const ConditionalTrashSchema = z.strictObject({
+  path: z.string().min(1).max(4096).refine((path) => !path.includes("\0")),
+  expect: z.strictObject({
+    size: z.number().int().min(0).max(CONDITIONAL_TRASH_MAX_BYTES),
+    sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  }),
+  key: z.uuid().optional(),
+  recoverOnly: z.boolean().optional(),
+}).refine((body) => !body.recoverOnly || body.key !== undefined);
+const COMMITTED_TRASH_TTL_MS = 10 * 60_000;
+const COMMITTED_TRASH_MAX = 512;
+/** Sent by a relay copy or move on the writes it makes on the destination computer. */
+export const FILE_TRANSFER_HEADER = "x-matrix-file-transfer";
+const NewFolderPath =z.string().min(1).max(4096).refine((path) => !path.includes("\0"));
+const NewFolderSchema = z.strictObject({ path: NewFolderPath });
+const RemoveNewFolderSchema = z.strictObject({ path: NewFolderPath, identity: z.string().regex(/^\d{1,24}:\d{1,24}:\d{1,24}$/) });
 const TrashRestoreSchema = z.object({
   trashPath: z.string().min(1).max(4096).refine((path) => !path.includes("\0")),
   entryId: z.uuid().optional(),
@@ -90,6 +106,8 @@ export interface FileRouteDeps {
    * files follow it. It must not throw; the rename has happened either way.
    */
   onMoved?: FilesMovedListener;
+  /** Whether copy and move between computers are on; while it answers false the conditional trash refuses. */
+  transfersEnabled?: () => Promise<boolean>;
 }
 
 export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
@@ -155,6 +173,15 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
       return c.json({ error: "File service unavailable" }, 503);
     }
   }
+
+  /**
+   * A copy or move between computers marks the folders and files it writes here with
+   * `x-matrix-file-transfer: 1`. While transfers are switched off those writes are refused,
+   * so a transfer already running in a window stops writing at once; ordinary saves carry
+   * no marker and are not affected. The marker only ever restricts the request that sends it.
+   */
+  const relayWritesOff = async (c: Context): Promise<boolean> =>
+    c.req.header(FILE_TRANSFER_HEADER) === "1" && deps.transfersEnabled !== undefined && !(await deps.transfersEnabled());
 
   /** After a rename committed: path-keyed metadata follows. A failure here is logged and never fails the rename. */
   async function reportMoved(c: Context, from: string, to: string): Promise<void> {
@@ -285,15 +312,39 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
     });
     return c.json(result);
   });
-  app.route("/api/files", createFileBlobRoutes({ homePath, withProjectFileAdmission }));
+  app.route("/api/files", createFileBlobRoutes({ homePath, withProjectFileAdmission, relayWritesOff }));
 
   app.post("/api/files/mkdir", jsonMutationLimit, async (c) => {
     const parsed = FilesMkdirRequestSchema.safeParse(await parseJson(c));
     if (!parsed.success) return c.json({ error: "Invalid path" }, 400);
     const body = parsed.data;
     return withProjectFileAdmission(c, [body.path], async () => {
+      // Checked inside the mutation queue and the project admission, right before the folder is made.
+      if (await relayWritesOff(c)) return c.json({ error: "File transfers are switched off" }, 503);
       const result = await fileMkdir(homePath, body.path);
       return c.json(result, result.ok ? 200 : 400);
+    });
+  });
+
+  // New folder (D-20): exclusive create (409 when the name exists) that returns the folder's identity,
+  // and its cancel, which removes that same folder only while it is empty (`removed: false` otherwise).
+  app.post("/api/files/mkdir-exclusive", jsonMutationLimit, async (c) => {
+    const parsed = NewFolderSchema.safeParse(await parseJson(c));
+    if (!parsed.success) return c.json({ error: "Invalid path" }, 400);
+    const { path } = parsed.data;
+    return withProjectFileAdmission(c, [path], async () => {
+      const result = await fileMkdirExclusive(homePath, path);
+      return c.json(result, { status: toStatusCode(result.ok ? 200 : (result.status ?? 400)) });
+    });
+  });
+
+  app.post("/api/files/rmdir-if-new", jsonMutationLimit, async (c) => {
+    const parsed = RemoveNewFolderSchema.safeParse(await parseJson(c));
+    if (!parsed.success) return c.json({ error: "Invalid request" }, 400);
+    const { path, identity } = parsed.data;
+    return withProjectFileAdmission(c, [path], async () => {
+      const result = await fileRemoveNewFolder(homePath, path, identity);
+      return c.json(result, { status: toStatusCode(result.ok ? 200 : (result.status ?? 400)) });
     });
   });
 
@@ -359,6 +410,43 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
     const { path, withUndo } = body.data;
     return withProjectFileAdmission(c, [path], async () => {
       const result = await fileDelete(homePath, path, { withUndo: withUndo === true });
+      return c.json(result, { status: toStatusCode(result.ok ? 200 : (result.status ?? 400)) });
+    });
+  });
+
+  // A relay move's removal step: trash this file only if it still holds the bytes that were
+  // copied. Compared and trashed in one step under the same mutation queue and project
+  // admission as the route above; 409 when the file is another revision. Always undoable.
+  //
+  // With `key` (one per file per move) a repeat answers the receipt of the trash that key
+  // already committed, so a caller whose connection dropped after the commit still gets what
+  // Undo needs. `recoverOnly` asks only that: it never trashes (404 when nothing was committed),
+  // which is what a cancelled move sends. Receipts are remembered in memory for ten minutes,
+  // 512 at most; after a gateway restart a repeat finds the file gone and answers 404.
+  const committedTrashes = new Map<string, { at: number; path: string; sha256: string; result: Awaited<ReturnType<typeof fileDelete>> }>();
+  app.post("/api/files/delete-if-unchanged", jsonMutationLimit, async (c) => {
+    const body = ConditionalTrashSchema.safeParse(await parseJson(c));
+    if (!body.success) return c.json({ error: "Invalid request" }, 400);
+    // The transfer kill switch holds here too: a move already running in a window trashes nothing more.
+    // (Asking for an already committed receipt trashes nothing, so it is answered either way.)
+    const { path, expect, key, recoverOnly } = body.data;
+    if (!recoverOnly && deps.transfersEnabled && !(await deps.transfersEnabled())) return c.json({ error: "File transfers are switched off" }, 503);
+    return withProjectFileAdmission(c, [path], async () => {
+      // This handler runs inside the home's mutation queue, so a repeat always sees the first request's outcome.
+      const now = Date.now();
+      for (const [id, entry] of committedTrashes) if (now - entry.at >= COMMITTED_TRASH_TTL_MS) committedTrashes.delete(id);
+      const committed = key ? committedTrashes.get(key) : undefined;
+      if (committed) {
+        // The key names one request. With anything else it is not a repeat, and nothing is trashed under it.
+        if (committed.path !== path || committed.sha256 !== expect.sha256) return c.json({ error: "Source changed" }, 409);
+        return c.json(committed.result);
+      }
+      if (recoverOnly) return c.json({ error: "Not found" }, 404);
+      const result = await fileDelete(homePath, path, { withUndo: true, expect });
+      if (key && result.ok) {
+        committedTrashes.set(key, { at: now, path, sha256: expect.sha256, result });
+        while (committedTrashes.size > COMMITTED_TRASH_MAX) committedTrashes.delete(committedTrashes.keys().next().value as string);
+      }
       return c.json(result, { status: toStatusCode(result.ok ? 200 : (result.status ?? 400)) });
     });
   });
