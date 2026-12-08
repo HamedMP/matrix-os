@@ -74,6 +74,24 @@ describe("Electron Studio root", () => {
     expect(useStudioShell.getState().layout.sidebarCollapsed).toBe(!before);
   });
 
+  it("⌘T opens a terminal and the launcher shortcut opens Apps, as Studio tabs", () => {
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    act(() => { expect(runStudioShortcut("tabs.new")).toBe(true); });
+    act(() => { expect(runStudioShortcut("app.launcher")).toBe(true); });
+    expect(useTabs.getState().tabs.map((t) => t.kind)).toEqual(["terminals", "apps"]);
+  });
+
+  it("a closed Chat tab that is reopened shows in the strip again", () => {
+    useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false });
+    useTabs.getState().openTab({ kind: "notes", title: "Notes" });
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    const chat = useTabs.getState().tabs.find((t) => t.kind === "work")!;
+    act(() => { useTabs.getState().focusTab(chat.id); runStudioShortcut("tabs.close"); });
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual([expect.stringContaining("Notes")]);
+    act(() => { useTabs.getState().focusTab(chat.id); });
+    expect(screen.getAllByRole("tab")).toHaveLength(2);
+  });
+
   it("? opens the shortcut sheet outside inputs only", () => {
     render(<><input aria-label="field" /><DesktopStudioRoot onViewChange={vi.fn()} /></>);
     fireEvent.keyDown(screen.getByLabelText("field"), { key: "?" });
