@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { Kysely } from "kysely";
 import { KyselyPGlite } from "kysely-pglite";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AccountPoolRepository } from "../../../packages/gateway/src/ai-accounts/repository.js";
 import { SwitchEventRepository, createAccountSwitcher, createSwitchRoutes } from "../../../packages/gateway/src/ai-accounts/switch-events.js";
 
@@ -45,6 +45,30 @@ describe("account switching", () => {
     const replay = await switcher.onLimitSignal(input);
     expect(replay.id).toBe(first.id);
     expect(await events.recent()).toHaveLength(1);
+  });
+
+  it("sends one product event per new decision, with no ids, labels or models", async () => {
+    const capture = vi.fn();
+    const switcher = createAccountSwitcher({ homePath: "/tmp/ws15-unused", pool: async () => pool, events: async () => events, env: { MATRIX_FLAGS: "all" }, capture });
+    const input = await signal("44444444-4444-4444-8444-444444444444");
+    await switcher.onLimitSignal(input);
+    await switcher.onLimitSignal(input);
+    expect(capture).toHaveBeenCalledTimes(1);
+    const [name, props] = capture.mock.calls[0]!;
+    expect(name).toBe("ai_account_switched");
+    expect(props).toMatchObject({ harness: "claude", outcome: "switched" });
+    for (const value of Object.values(props as Record<string, unknown>)) {
+      expect(["string", "number", "boolean"]).toContain(typeof value);
+      expect(String(value)).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}|Team seat|opus/i);
+    }
+  });
+
+  it("never fails a switch when analytics throws", async () => {
+    const switcher = createAccountSwitcher({ homePath: "/tmp/ws15-unused", pool: async () => pool, events: async () => events, env: { MATRIX_FLAGS: "all" },
+      capture: () => { throw new Error("posthog down"); } });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    expect((await switcher.onLimitSignal(await signal("55555555-5555-4555-8555-555555555555"))).outcome).toBe("switched");
+    warn.mockRestore();
   });
 
   it("asks instead of switching while account_pool_autoswitch is off", async () => {

@@ -14,6 +14,9 @@ vi.mock("../../desktop/src/renderer/src/features/settings/AgentsProvidersAdapter
 vi.mock("../../desktop/src/renderer/src/features/settings/sections/AiUsageStudioPage", () => ({
   default: () => <p>Electron usage page</p>,
 }));
+vi.mock("../../desktop/src/renderer/src/features/settings/sections/AiUsageSection", () => ({
+  default: () => <p>Electron usage page</p>,
+}));
 vi.mock("../../desktop/src/renderer/src/features/installed-apps/installed-apps", () => ({
   useInstalledApps: () => ({ available: false }),
 }));
