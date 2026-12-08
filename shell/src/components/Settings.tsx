@@ -452,7 +452,7 @@ function SettingsFrame({
 
             <main hidden={mobile && !mobileDetail} className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain">
               {activeSection === "notifications" && <NotificationsSection mobile={mobile} />}
-              {activeSection === "appearance" && <AppearanceSection />}
+              {activeSection === "appearance" && <div className="mx-auto max-w-2xl p-6"><AppearanceSection /></div>}
               {activeSection === "views-plugins" && <ViewsPluginsSection />}
               {activeSection === "connect-agent" && (viewsPluginsEnabled ? <ConnectAgentSettingsSection /> : <ConnectAgentDisabled />)}
               {activeSection === "cli" && <div className="mx-auto max-w-2xl p-6"><CliSettings /></div>}

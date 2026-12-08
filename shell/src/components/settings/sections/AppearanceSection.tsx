@@ -157,7 +157,7 @@ export function AppearanceSection() {
   }
 
   return (
-    <div className="max-w-2xl mx-auto p-6 space-y-8">
+    <div className="space-y-8">
       <h2 className="text-lg font-semibold">Appearance</h2>
       <StudioThemesBlock />
 
