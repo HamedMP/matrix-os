@@ -46,6 +46,9 @@ describe("MessagingOverviewList (3g.3)", () => {
     expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
     for (const name of ["Telegram", "WhatsApp", "Slack", "Your chat apps"]) expect(screen.getByText(name)).toBeTruthy();
     expect(screen.queryByText(/Discord/)).toBeNull();
+    // The bot handle is per deployment; the overview never hardcodes one (Codex P3).
+    expect(screen.getByText("Talk to Matrix on Telegram, from anywhere")).toBeTruthy();
+    expect(screen.queryByText(/@matrix_os_bot/)).toBeNull();
   });
 
   it("never says Connected while linking, and marks data stale after 5 minutes", () => {

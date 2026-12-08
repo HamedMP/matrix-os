@@ -5,7 +5,7 @@ import {
   CanonicalChatIdSchema, CanonicalChatRunIdSchema, CanonicalChatRecordSchema,
   CanonicalChatDetailResponseSchema, CanonicalChatTurnAdmissionResponseSchema,
   CanonicalCreateChatRequestSchema, CanonicalCreateChatTurnRequestSchema,
-  CanonicalProviderCatalogSchema, CanonicalChatApprovalSubmissionResponseSchema,
+  CanonicalProviderCatalogSchema, CanonicalChatApprovalSubmissionResponseSchema, CanonicalChatApprovalOutcomeResponseSchema,
   MATRIX_PI_CHAT_INSTANCE_ID,
   type CanonicalChatDetailResponse, type CanonicalChatRecord,
   type CanonicalProviderCatalog, type CanonicalChatModelSelection,
@@ -23,7 +23,9 @@ export interface WhatsAppAgentStart {
 }
 /** A run waiting on one canonical Chat approval (spec 2795 R-W7). Titles are the run's safe labels. */
 export interface WhatsAppAgentApproval { approvalId: string; actionDigest?: string; title: string; risk: "low" | "medium" | "high"; allowedDecisions: string[] }
-export type WhatsAppAgentPoll = { state: "pending" | "attention" } | { state: "approval"; approval: WhatsAppAgentApproval } | { state: "complete"; text: string };
+/** R-X3: `already_decided` carries the decision the canonical Chat recorded (the activity names no surface). */
+export type WhatsAppAgentDecisionOutcome = { decided: "applied" } | { decided: "already_decided"; decision: "approve" | "decline" };
+export type WhatsAppAgentPoll ={ state: "pending" | "attention" } | { state: "approval"; approval: WhatsAppAgentApproval } | { state: "complete"; text: string };
 export class WhatsAppAgentClientError extends Error {
   constructor(readonly code: "unavailable" | "runtime_changed" | "invalid_response" | "request_failed" | "chat_not_found" | "conflict", options?: ErrorOptions) {
     super("Matrix is temporarily unavailable.", options);
@@ -99,11 +101,12 @@ function selectRoute(catalog: CanonicalProviderCatalog, record: CanonicalChatRec
   throw new WhatsAppAgentClientError("unavailable");
 }
 
-async function boundedJson(response: Response, allowMissingChat = false): Promise<unknown> {
+/** `readableStatuses`: error statuses whose body the caller classifies (404 missing Chat, 409 conflict). */
+async function boundedJson(response: Response, readableStatuses: readonly number[] = []): Promise<unknown> {
   if (!response.body) throw new WhatsAppAgentClientError("invalid_response");
   const reader = response.body.getReader();
   try {
-    if (!response.ok && !(allowMissingChat && response.status === 404)) throw new WhatsAppAgentClientError("request_failed");
+    if (!response.ok && !readableStatuses.includes(response.status)) throw new WhatsAppAgentClientError("request_failed");
     const advertisedLength = response.headers.get("content-length");
     if (advertisedLength && Number(advertisedLength) > MAX_RESPONSE_BYTES) {
       throw new WhatsAppAgentClientError("invalid_response");
@@ -157,7 +160,7 @@ export function createWhatsAppAgentClient(
     return { ...target, gatewayUrl: url.origin };
   }
   async function request<T>(target: WhatsAppAgentTarget, path: string,
-    schema: Parameters<typeof parse<T>>[0], body?: unknown, allowMissingChat = false): Promise<T> {
+    schema: Parameters<typeof parse<T>>[0], body?: unknown, allowMissingChat = false, allowConflict = false): Promise<T> {
     try {
       const response = await fetchImpl(`${target.gatewayUrl}${path}`, {
         method: body === undefined ? "GET" : "POST",
@@ -166,11 +169,13 @@ export function createWhatsAppAgentClient(
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         signal: AbortSignal.timeout(10_000), redirect: "error",
       });
-      const value = await boundedJson(response, allowMissingChat);
+      // The canonical writer's 409 must survive as "conflict": the approval relay reconciles on it.
+      const value = await boundedJson(response, [...(allowMissingChat ? [404] : []), ...(allowConflict ? [409] : [])]);
       if (!response.ok) {
         const missing = z.object({ error: z.object({ code: z.literal("chat_not_found"),
           safeMessage: z.literal("Chat not found."), retryable: z.literal(false) }).strict() }).strict();
-        throw new WhatsAppAgentClientError(missing.safeParse(value).success ? "chat_not_found" : response.status === 409 ? "conflict" : "request_failed");
+        throw new WhatsAppAgentClientError(response.status === 404 && missing.safeParse(value).success ? "chat_not_found"
+          : response.status === 409 ? "conflict" : "request_failed");
       }
       return parse(schema, value);
     } catch (error) {
@@ -261,20 +266,25 @@ export function createWhatsAppAgentClient(
     },
     /** R-W7: relay one decision from an approval page to the canonical Chat approval route on the owner computer. */
     async decide(owner: string, input: { machineId: string; chatId: string; runId: string; approvalId: string; decision: "approve" | "decline";
-      actionDigest?: string; clientRequestId: string }): Promise<"applied" | "already_decided"> {
+      actionDigest?: string; clientRequestId: string }): Promise<WhatsAppAgentDecisionOutcome> {
       parse(reference, owner);
       const target = await targetFor(owner, input.machineId);
       const path = `/api/chats/${encodeURIComponent(parse(CanonicalChatIdSchema, input.chatId))}/runs/${encodeURIComponent(parse(CanonicalChatRunIdSchema, input.runId))}`
         + `/approvals/${encodeURIComponent(parse(reference, input.approvalId))}`;
       try {
         await request(target, path, CanonicalChatApprovalSubmissionResponseSchema, { clientRequestId: input.clientRequestId, decision: input.decision,
-          ...(input.actionDigest ? { actionDigest: input.actionDigest } : {}) });
-        return "applied";
+          ...(input.actionDigest ? { actionDigest: input.actionDigest } : {}) }, false, true);
+        return { decided: "applied" };
       } catch (error: unknown) {
         // A 409 also covers "not allowed" or "not submittable now": only a resolved approval means another surface won (R-X3).
         if (error instanceof WhatsAppAgentClientError && error.code === "conflict") {
-          const current = await detail(target, owner, input.chatId);
-          if (current.activities.some((activity) => activity.type === "approval.resolved" && activity.approvalId === input.approvalId)) return "already_decided";
+          try {
+            const resolved = await request(target, path, CanonicalChatApprovalOutcomeResponseSchema, undefined, true);
+            const approved = !resolved.reason && (resolved.decision === "approve" || resolved.decision === "approve_for_session");
+            return { decided: "already_decided", decision: approved ? "approve" : "decline" };
+          } catch (lookupError: unknown) {
+            if (!(lookupError instanceof WhatsAppAgentClientError && lookupError.code === "chat_not_found")) throw lookupError;
+          }
         }
         throw error;
       }

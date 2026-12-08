@@ -1,14 +1,15 @@
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { sql, type ColumnType, type Kysely, type Transaction } from "kysely";
 import type { PlatformDB } from "../db.js";
-import { decryptWhatsAppPayload, encryptWhatsAppPayload } from "../whatsapp/crypto.js";
+import { encryptWhatsAppPayload } from "../whatsapp/crypto.js";
+import { createMessagingPayloadKeyRing, type MessagingPayloadKeys } from "../messaging-rabbit/payload-keys.js";
 
 /** Spec 2795 C2 tables (migrations/messaging-v2.ts). Times are epoch milliseconds, like whatsapp_*. */
 export interface TelegramDatabase {
   telegram_connections: { id: string; owner: string; telegram_user_id: string; username: string | null; chat_id: string | null; machine_id: string | null; created_at: number };
   telegram_link_challenges: { link_id: string; owner: string; code_hash: string; telegram_user_id: string | null; username: string | null;
     state: "open" | "bound" | "consumed" | "blocked"; expires_at: number; created_at: number };
-  telegram_jobs: { id: string; sequence: ColumnType<number | string, never, never>; sender: string; payload: string | null;
+  telegram_jobs: { id: string; sequence: ColumnType<number | string, never, never>; sender: string; payload: string | null; key_id: string | null;
     state: "ready" | "leased" | "sending" | "complete" | "failed" | "unknown" | "expired" | "revoked"; attempts: number; fence: string | null;
     lease_expires_at: number | null; available_at: number; expires_at: number; created_at: number; finished_at: number | null };
 }
@@ -22,6 +23,7 @@ export const TELEGRAM_LINK_TTL_MS = 10 * 60_000;
 export const TELEGRAM_PER_MINUTE = 30;
 const ACTIVE = ["ready", "leased", "sending"] as const;
 const LEASE_MS = 60_000;
+const MAX_QUARANTINES_PER_LEASE = 50;
 const ALPHABET = "abcdefghijkmnpqrstuvwxyz23456789";
 const hash = (code: string) => createHash("sha256").update(`telegram-link-v1\0${code}`).digest("hex");
 
@@ -37,8 +39,9 @@ function connection(row: TelegramDatabase["telegram_connections"]): TelegramConn
 }
 
 /** Uses the injected pool without owning it. One advisory lock fences links, connections and the queue. */
-export function createTelegramRepository(platform: PlatformDB, key: Buffer, now: () => number = Date.now) {
+export function createTelegramRepository(platform: PlatformDB, keys: MessagingPayloadKeys, now: () => number = Date.now) {
   const db = platform.kysely as unknown as Kysely<TelegramDatabase>;
+  const { current: key, keyId, open } = createMessagingPayloadKeyRing(keys);
   async function transaction<T>(work: (trx: DB) => Promise<T>): Promise<T> {
     await platform.ready;
     return platform.transaction(async (scoped) => {
@@ -133,6 +136,41 @@ export function createTelegramRepository(platform: PlatformDB, key: Buffer, now:
     });
   }
 
+  /**
+   * R-W4 STOP from the chat. One transaction removes the link, revokes the sender's work and stores the
+   * STOP's receipt (its update id) with the confirmation to send, so a retried webhook either finds
+   * nothing done or finds the receipt, and never reports a different outcome.
+   * `confirmation: null` records the receipt alone (kill switch off: nothing is sent).
+   */
+  async function stop(input: { id: string; telegramUserId: string; sentAtSeconds: number; expiresAt: number;
+    confirmation: ((removed: boolean) => Record<string, unknown>) | null }): Promise<"stopped" | "not_linked" | "duplicate"> {
+    return transaction(async (trx) => {
+      const time = now();
+      if (await trx.selectFrom("telegram_jobs").select("id").where("id", "=", input.id).executeTakeFirst()) return "duplicate";
+      const current = await trx.selectFrom("telegram_connections").select(["id", "created_at"]).where("telegram_user_id", "=", input.telegramUserId).executeTakeFirst();
+      // Telegram dates have second precision. A STOP from the link's own second counts as sent after it;
+      // only a STOP from an earlier second is a stale retry that must not remove a newer link.
+      const removed = current !== undefined && Math.floor(Number(current.created_at) / 1000) <= input.sentAtSeconds;
+      if (removed) {
+        await trx.deleteFrom("telegram_connections").where("id", "=", current.id).execute();
+        // In-flight work is revoked too: its fence stops matching, so a pending poll can never deliver to an unlinked account.
+        await trx.updateTable("telegram_jobs").set({ state: "revoked", payload: null, fence: null, lease_expires_at: null, finished_at: time })
+          .where("sender", "=", input.telegramUserId).where("state", "in", ["ready", "leased"]).execute();
+      }
+      const counts = await trx.selectFrom("telegram_jobs").select([
+        sql<string>`count(*) FILTER (WHERE state IN ('ready','leased','sending'))::text`.as("active"),
+        sql<string>`count(*) FILTER (WHERE sender = ${input.telegramUserId} AND state IN ('ready','leased','sending'))::text`.as("sender_active"),
+      ]).executeTakeFirstOrThrow();
+      // A full queue never refuses the unlink: the receipt is kept and only the confirmation is skipped.
+      const payload = Number(counts.active) < 10_000 && Number(counts.sender_active) < 100 ? input.confirmation?.(removed) : undefined;
+      await trx.insertInto("telegram_jobs").values({ id: input.id, sender: input.telegramUserId, payload: payload ? encryptWhatsAppPayload(payload, key) : null,
+        key_id: payload ? keyId : null,
+        state: payload ? "ready" : "failed", attempts: 0, fence: null, lease_expires_at: null, available_at: time, expires_at: input.expiresAt, created_at: time,
+        finished_at: payload ? null : time }).execute();
+      return removed ? "stopped" : "not_linked";
+    });
+  }
+
   /** Telegram `update_id` is the job id, so a redelivered update is a no-op. */
   /** `notice`: a fixed system reply (STOP confirmation, slow-down) that the per-minute limit does not apply to. */
   async function enqueue(input: { id: string; sender: string; payload: Record<string, unknown>; expiresAt: number; notice?: boolean }): Promise<"queued" | "duplicate" | "rate_limited" | "full"> {
@@ -147,6 +185,7 @@ export function createTelegramRepository(platform: PlatformDB, key: Buffer, now:
       if (!input.notice && Number(counts.sender_minute) >= TELEGRAM_PER_MINUTE) return "rate_limited";
       if (Number(counts.active) >= 10_000 || Number(counts.sender_active) >= 100) return "full";
       const row = await trx.insertInto("telegram_jobs").values({ id: input.id, sender: input.sender, payload: encryptWhatsAppPayload(input.payload, key),
+        key_id: keyId,
         state: "ready", attempts: 0, fence: null, lease_expires_at: null, available_at: time, expires_at: input.expiresAt, created_at: time, finished_at: null })
         .onConflict((oc) => oc.column("id").doNothing()).returning("id").executeTakeFirst();
       return row ? "queued" : "duplicate";
@@ -155,6 +194,15 @@ export function createTelegramRepository(platform: PlatformDB, key: Buffer, now:
 
   /** Oldest ready job whose sender has nothing in flight: per-sender order is serialized. */
   async function lease(): Promise<TelegramJob | null> {
+    // Commit each quarantine before looking again so a later failure cannot undo it.
+    for (let quarantined = 0; quarantined < MAX_QUARANTINES_PER_LEASE; quarantined++) {
+      const next = await leaseNext();
+      if (next !== "quarantined") return next;
+    }
+    return null;
+  }
+
+  async function leaseNext(): Promise<TelegramJob | "quarantined" | null> {
     return transaction(async (trx) => {
       const time = now();
       await trx.updateTable("telegram_jobs").set({ state: "expired", payload: null, fence: null, finished_at: time }).where("state", "in", [...ACTIVE]).where("expires_at", "<=", time).execute();
@@ -167,15 +215,22 @@ export function createTelegramRepository(platform: PlatformDB, key: Buffer, now:
         .where(({ not, exists, selectFrom }) => not(exists(selectFrom("telegram_jobs as earlier").select("earlier.id")
           .whereRef("earlier.sender", "=", "j.sender").where("earlier.state", "=", "ready").whereRef("earlier.sequence", "<", "j.sequence"))))
         .orderBy("j.sequence").limit(1).executeTakeFirst();
-      if (!job || !job.payload) return null;
+      if (!job) return null;
+      const payload = job.payload && open(job.payload, job.key_id);
+      if (!payload) {
+        await trx.updateTable("telegram_jobs").set({ state: "failed", payload: null, fence: null, lease_expires_at: null, finished_at: time })
+          .where("id", "=", job.id).where("state", "=", "ready").execute();
+        console.warn("[telegram] Unreadable job quarantined", job.id);
+        return "quarantined";
+      }
       const fence = randomBytes(16).toString("hex");
       await trx.updateTable("telegram_jobs").set({ state: "leased", fence, lease_expires_at: time + LEASE_MS, attempts: sql<number>`attempts + 1` }).where("id", "=", job.id).execute();
-      return { id: job.id, sender: job.sender, fence, attempts: job.attempts + 1, expiresAt: job.expires_at, payload: decryptWhatsAppPayload(job.payload, key) };
+      return { id: job.id, sender: job.sender, fence, attempts: job.attempts + 1, expiresAt: job.expires_at, payload };
     });
   }
 
   async function checkpoint(id: string, fence: string, payload: Record<string, unknown>): Promise<boolean> {
-    const row = await db.updateTable("telegram_jobs").set({ payload: encryptWhatsAppPayload(payload, key) }).where("id", "=", id).where("fence", "=", fence)
+    const row = await db.updateTable("telegram_jobs").set({ payload: encryptWhatsAppPayload(payload, key), key_id: keyId }).where("id", "=", id).where("fence", "=", fence)
       .where("state", "=", "leased").returning("id").executeTakeFirst();
     return Boolean(row);
   }
@@ -207,6 +262,6 @@ export function createTelegramRepository(platform: PlatformDB, key: Buffer, now:
       await trx.deleteFrom("telegram_link_challenges").where("owner", "=", owner).execute();
     });
   }
-  return { startLink, bindStart, pending, confirm, getConnection, getConnectionBySender, bindChat, disconnect, enqueue, lease, checkpoint, markSending, finish, retry, cleanup, eraseOwner };
+  return { startLink, bindStart, pending, confirm, getConnection, getConnectionBySender, bindChat, disconnect, stop, enqueue, lease, checkpoint, markSending, finish, retry, cleanup, eraseOwner };
 }
 export type TelegramRepository = ReturnType<typeof createTelegramRepository>;

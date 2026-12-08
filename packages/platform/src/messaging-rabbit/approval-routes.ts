@@ -8,8 +8,10 @@ import type { MessagingAnalytics } from './analytics.js';
 
 export interface ApprovalRelay {
   (input: { owner: string; machineId: string; chatId: string; runId: string; approvalId: string; decision: 'approve' | 'decline'; actionDigest?: string;
-    clientRequestId: string }): Promise<'applied' | 'already_decided'>;
+    clientRequestId: string }): Promise<ApprovalRelayOutcome>;
 }
+/** `already_decided` carries what the canonical Chat recorded, which may differ from this visitor's choice. */
+export type ApprovalRelayOutcome = { decided: 'applied' } | { decided: 'already_decided'; decision: 'approve' | 'decline' };
 
 function fail(c: Context, error: MessagingErrorCode, status: 401 | 403 | 404 | 409 | 413 | 422 | 503) {
   c.header('Cache-Control', 'no-store'); c.header('Referrer-Policy', 'no-referrer');
@@ -17,7 +19,7 @@ function fail(c: Context, error: MessagingErrorCode, status: 401 | 403 | 404 | 4
 }
 
 function view(row: ApprovalLinkRow, now: Date): MessagingApprovalLinkView {
-  const expired = row.state === 'expired' || (row.state === 'pending' && new Date(row.expires_at) <= now);
+  const expired = row.risk === 'high' || row.state === 'expired' || (row.state === 'pending' && new Date(row.expires_at) <= now);
   return { title: row.title, risk: row.risk, channel: row.channel, requestedAt: new Date(row.created_at).toISOString(), expiresAt: new Date(row.expires_at).toISOString(),
     state: row.state === 'decided' ? 'decided' : expired ? 'expired' : 'pending', decision: row.state === 'decided' ? row.decision : null,
     decidedSurface: row.state === 'decided' ? row.decided_surface : null };
@@ -80,12 +82,15 @@ export function createApprovalRoutes(options: { links: ApprovalLinks; relay: App
     }
     const clientRequestId = `req_link_${createHash('sha256').update(`${claimed.token_hash}:${input.data.decision}`).digest('hex').slice(0, 48)}`;
     try {
-      const decided = await options.relay({ owner: found.owner, machineId: claimed.machine_id, chatId: claimed.chat_id, runId: claimed.run_id,
+      const outcome = await options.relay({ owner: found.owner, machineId: claimed.machine_id, chatId: claimed.chat_id, runId: claimed.run_id,
         approvalId: claimed.approval_id, decision: input.data.decision, clientRequestId, ...(claimed.action_digest ? { actionDigest: claimed.action_digest } : {}) });
-      await options.links.settle(claimed.token_hash, claimed.revision, 'decided', decided === 'applied' ? `${claimed.channel}_link` : 'another surface');
-      if (decided === 'applied') options.analytics?.capture(found.owner, { event: 'messaging_approval_decided', surface: `${claimed.channel}_link`, kind: 'chat' });
+      // R-X3: when another surface decided first, the link records that canonical decision, not this visitor's attempt.
+      // The canonical activity names no surface, so it is stored as "another surface".
+      const decision = outcome.decided === 'applied' ? input.data.decision : outcome.decision;
+      await options.links.settle(claimed.token_hash, claimed.revision, 'decided', outcome.decided === 'applied' ? `${claimed.channel}_link` : 'another surface', decision);
+      if (outcome.decided === 'applied') options.analytics?.capture(found.owner, { event: 'messaging_approval_decided', surface: `${claimed.channel}_link`, kind: 'chat' });
       c.header('Cache-Control', 'no-store');
-      return c.json({ decided, decision: input.data.decision });
+      return c.json({ decided: outcome.decided, decision });
     } catch (error: unknown) {
       console.warn('[messaging] approval relay failed', error instanceof Error ? error.name : 'UnknownError');
       // The token is not consumed: the page offers "Try again" and the next attempt decides once.

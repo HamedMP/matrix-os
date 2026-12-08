@@ -10,7 +10,7 @@ import { Hono } from "hono";
 import { sql } from "kysely";
 import { createTestPlatformDb, destroyTestPlatformDb } from "./platform-db-test-helper.js";
 import type { PlatformDB } from "../../packages/platform/src/db.js";
-import { readWhatsAppConfig } from "../../packages/platform/src/whatsapp/config.js";
+import { isWhatsAppSenderAllowed, readWhatsAppConfig } from "../../packages/platform/src/whatsapp/config.js";
 import { createWhatsAppRepository } from "../../packages/platform/src/whatsapp/repository.js";
 import { createWhatsAppService, WHATSAPP_CODE_REJECTED_TEXT, WHATSAPP_LINKED_TEXT } from "../../packages/platform/src/whatsapp/service.js";
 import { createWhatsAppMatrixCodeLinks, maskNumber, MATRIX_CODE_TTL_MS, MatrixCodeLinkError, normalizeMatrixCode } from "../../packages/platform/src/whatsapp/matrix-code-link.js";
@@ -79,6 +79,32 @@ describe("Matrix-code WhatsApp linking (R-W3)", () => {
     await service.ingest([message(declared, code, "wamid.2")]);
     await drain(service);
     expect(send).toHaveBeenCalledWith(declared, WHATSAPP_CODE_REJECTED_TEXT);
+  });
+
+  it("issues no code for an EEA number the allowlist would drop at the webhook (codex P1-7)", async () => {
+    const allowlist = { ...config, admissionMode: "allowlist" as const };
+    const codes = createWhatsAppMatrixCodeLinks(db, config.encryptionKey, () => now, (phone) => isWhatsAppSenderAllowed(allowlist, phone));
+    await expect(codes.start(owner, other)).rejects.toMatchObject({ code: "not_eligible" });
+    const rows = await sql<{ count: string }>`SELECT count(*)::text AS count FROM whatsapp_link_challenges`.execute(db.kysely);
+    expect(rows.rows[0]?.count).toBe("0");
+    // A number on the allowlist still gets a code that the webhook then admits and redeems.
+    const { code } = await codes.start(owner, declared);
+    expect(await codes.redeem(declared, code)).toMatchObject({ status: "linked", owner });
+  });
+
+  it("counts a wrong code from the declared number against its live challenge and blocks after five (codex P1-7)", async () => {
+    const { codes, repository } = runtime();
+    const { code } = await codes.start(owner, declared);
+    const wrong = code === "AAA-AAA" ? "BBB-BBB" : "AAA-AAA";
+    for (let i = 0; i < 4; i++) expect(await codes.redeem(declared, wrong)).toEqual({ status: "rejected" });
+    const after4 = await sql<{ attempts: number; state: string }>`SELECT attempts, state FROM whatsapp_link_challenges WHERE direction = 'matrix_code'`.execute(db.kysely);
+    expect(after4.rows).toEqual([{ attempts: 4, state: "claimed" }]);
+    expect(await codes.redeem(declared, wrong)).toEqual({ status: "rejected" });
+    // The fifth wrong guess blocks the challenge: the right code no longer links.
+    expect(await codes.redeem(declared, code)).toEqual({ status: "rejected" });
+    expect(await repository.getConnection(owner)).toBeNull();
+    const blocked = await sql<{ attempts: number; state: string }>`SELECT attempts, state FROM whatsapp_link_challenges WHERE direction = 'matrix_code'`.execute(db.kysely);
+    expect(blocked.rows).toEqual([{ attempts: 5, state: "blocked" }]);
   });
 
   it("expires a code after 10 minutes and accepts it once", async () => {
