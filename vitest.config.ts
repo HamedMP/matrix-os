@@ -63,6 +63,7 @@ export default defineConfig({
       "@matrix-os/brand/tokens": path.resolve(__dirname, "packages/brand/src/tokens.ts"),
       "@matrix-os/brand/marks": path.resolve(__dirname, "packages/brand/src/marks.ts"),
       "@matrix-os/brand": path.resolve(__dirname, "packages/brand/src/index.ts"),
+      "@matrix-os/contracts/rabbits": path.resolve(__dirname, "packages/contracts/src/rabbits/index.ts"),
       "@matrix-os/contracts/notifications": path.resolve(__dirname, "packages/contracts/src/notifications.ts"),
       "@matrix-os/contracts/mac-verification-terminal": path.resolve(__dirname, "packages/contracts/src/mac-verification-terminal.ts"),
       "@matrix-os/contracts/command-preview-policy": path.resolve(__dirname, "packages/contracts/src/command-preview-policy.mjs"),
