@@ -25,6 +25,8 @@ import type { LocalMachine, LocalTerminalFact } from "../../../../shared/local-t
 import { TabErrorBoundary, TabPane } from "../mission-control/TabContent";
 import { StudioSurfaceChrome } from "./StudioSurfaceChrome";
 import { StudioTerminalPane } from "./StudioTerminalPane";
+import { SettingsSidebar } from "../settings/SettingsView";
+import { useHostedSettingsSection } from "../settings/use-hosted-settings-section";
 import { matrixClientFor } from "../../lib/matrix-client";
 import { InStudioPaneContext } from "./studio-pane-context";
 import { desktopTabViews } from "./desktop-tab-views";
@@ -128,6 +130,9 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   useStudioRootAttributes(true, undefined, desktopStudioMaterial());
   useStudioActiveViewMarker(true);
   const railPane = useRailPane(isFlagOn);
+  // Settings (Figma 3g.1): while its tab is active, its nav takes the sidebar and the tab shows only the page.
+  const settingsActive = tabs.some((t) => t.id === activeTabId && t.kind === "settings");
+  const [settingsSection, setSettingsSection] = useHostedSettingsSection(tabs.some((t) => t.kind === "settings"));
   useOverlayLease(sheetOpen);
   useShowReopenedHiddenTab(activeTabId);
   useFocusActivePane(activeTabId);
@@ -231,7 +236,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
                   <TabPane tab={tab} active={tab.id === activeTabId && !(overlayOpen && isNativeEmbedTab(tab))} visible={tab.id === activeTabId} />
                 </StudioTerminalPane>
               ) : (
-                <TabPane tab={tab} active={tab.id === activeTabId && !(overlayOpen && isNativeEmbedTab(tab))} visible={tab.id === activeTabId} />
+                <TabPane tab={tab} active={tab.id === activeTabId && !(overlayOpen && isNativeEmbedTab(tab))} visible={tab.id === activeTabId}
+                  settingsSection={tab.kind === "settings" ? settingsSection : undefined} onSettingsSectionChange={tab.kind === "settings" ? setSettingsSection : undefined} />
               )}
             </TabErrorBoundary>
           </div>
@@ -257,14 +263,14 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })}
           />
         )}
-        rail={<Rail activeId={railPane.activeId} isFlagOn={isFlagOn} onSelect={(id) => {
+        rail={<Rail activeId={settingsActive ? "settings" : railPane.activeId} isFlagOn={isFlagOn} onSelect={(id) => {
           railPane.select(id);
           if (id === "apps") useTabs.getState().openTab({ kind: "apps", title: "Apps" });
           if (id === "settings") useTabs.getState().openTab({ kind: "settings", title: "Settings" });
           const active = useTabs.getState().activeTabId;
           if ((id === "apps" || id === "settings") && active) activateStudioTab(active);
         }} />}
-        sidebar={railPane.pane ? <RailPaneHost pane={railPane.pane} /> : (
+        sidebar={settingsActive ? <SettingsSidebar section={settingsSection} onSectionChange={setSettingsSection} /> : railPane.pane ? <RailPaneHost pane={railPane.pane} /> : (
           <StudioSidebar
             computers={computers}
             rows={rows}
