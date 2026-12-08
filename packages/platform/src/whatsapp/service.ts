@@ -17,7 +17,9 @@ const inputSchema = z.object({
   phone: WhatsAppPhoneSchema.optional(),
   preparedAdmission: WhatsAppPreparedAdmissionSchema.optional(),
 });
-const runSchema = z.object({ kind: z.literal('run'), owner: z.string().max(160), connectionId: z.string().max(160), checkpoint: checkpointSchema, phone: WhatsAppPhoneSchema.optional() });
+const runSchema = z.object({ kind: z.literal('run'), owner: z.string().max(160), connectionId: z.string().max(160), checkpoint: checkpointSchema, phone: WhatsAppPhoneSchema.optional(),
+  /** Approvals already sent as links, so a continued poll does not send them again. */
+  notified: z.array(z.string().max(160)).max(20).optional() });
 const replySchema = z.object({ kind: z.literal('reply'), text: z.string().min(1).max(4096), owner: z.string().max(160).optional(), connectionId: z.string().max(160).optional(), phone: WhatsAppPhoneSchema.optional(), reaction: z.enum(['✅', '❌']).optional() });
 const verificationSchema = z.object({ kind: z.literal('verification'), text: z.string().min(1).max(4096), owner: z.string().max(160), tokenHash: z.string().regex(/^[a-f0-9]{64}$/), phone: WhatsAppPhoneSchema.optional() });
 const payloadSchema = z.discriminatedUnion('kind', [inputSchema, runSchema, replySchema, verificationSchema]);
@@ -100,7 +102,7 @@ export function createWhatsAppService(deps: {
     try {
       const { owner, connectionId, phone } = job.payload;
       if (job.expiresAt <= now() || typeof owner !== 'string' || typeof connectionId !== 'string'
-        || !await associationValid(job.sender, owner, connectionId)) return;
+        || !await enabled() || !await associationValid(job.sender, owner, connectionId)) return;
       const recipient = deliveryRecipient(job.sender, typeof phone === 'string' ? phone : undefined, true);
       if (recipient) await react(recipient, job.id, emoji);
     } catch (error) { log(error); }
@@ -200,9 +202,10 @@ export function createWhatsAppService(deps: {
     const checkpoint = await agent.start({ owner: payload.owner, sender: job.sender, messageId: job.id, text: payload.text ?? '',
       ...(payload.preparedAdmission ? { preparedAdmission: payload.preparedAdmission } : {}),
       ...(connection?.chatId ? { chatId: connection.chatId } : {}), ...(connection?.machineId ? { machineId: connection.machineId } : {}), allowFullAccess: true },
-      async () => await associationValid(job.sender, payload.owner!, payload.connectionId!)
+      // Switching WhatsApp off stops a turn that is still being prepared.
+      async () => await enabled() && await associationValid(job.sender, payload.owner!, payload.connectionId!)
         && await saveCheckpoint(job, job.payload),
-      async (preparedAdmission) => await associationValid(job.sender, payload.owner!, payload.connectionId!)
+      async (preparedAdmission) => await enabled() && await associationValid(job.sender, payload.owner!, payload.connectionId!)
         && await saveCheckpoint(job, { ...job.payload, preparedAdmission }));
     if (!await associationValid(job.sender, payload.owner, payload.connectionId)) { await repo.finish(job.id, job.fence, 'failed'); return; }
     const binding = [payload.owner, job.sender, checkpoint.machineId, checkpoint.chatId, payload.connectionId] as const;
