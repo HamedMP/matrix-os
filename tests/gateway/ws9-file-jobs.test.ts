@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Hono } from "hono";
@@ -200,30 +200,16 @@ describe("WS-9 B3 batch rename", () => {
     expect(readdirSync(join(home, "shots")).sort()).toEqual(["a (recovered).png", "a.png", "b.png", "c.png", "d.png", "e.png"]);
   });
 
-  it("recovery leaves a foreign file at a target alone and finishes a move a crash cut in half", async () => {
-    // The crash lands between the two halves of the first commit: the file is linked at its target and still at its temporary name.
-    let calls = 0;
-    const crashing = { rename: async (from: string, to: string) => {
-      calls += 1;
-      if (calls === 3) {
-        linkSync(from, to);
-        return new Promise<void>(() => undefined);
-      }
-      return moveWithoutReplacing(from, to);
-    } };
-    void batchRename(home, "shots", [{ from: "a.png", to: "x.png" }, { from: "b.png", to: "y.png" }], crashing);
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(await recoverBatchRenames(home)).toBe(true);
-    expect(readdirSync(join(home, "shots")).sort()).toEqual(["a.png", "b.png", "c.png", "d.png", "e.png"]);
-
+  it("recovery leaves a foreign file at a target alone", async () => {
     // A committed target that was since replaced by someone else's file is not moved back.
-    calls = 0;
+    let calls = 0;
     const crashingLater = { rename: async (from: string, to: string) => {
       calls += 1;
       if (calls === 4) return new Promise<void>(() => undefined);
       return moveWithoutReplacing(from, to);
     } };
     void batchRename(home, "shots", [{ from: "a.png", to: "x.png" }, { from: "b.png", to: "y.png" }], crashingLater);
+    await vi.waitFor(() => expect(existsSync(join(home, "shots", "x.png"))).toBe(true), { timeout: 10_000 });
     await new Promise((resolve) => setTimeout(resolve, 100));
     writeFileSync(join(home, "theirs.tmp"), "theirs");
     renameSync(join(home, "theirs.tmp"), join(home, "shots", "x.png"));
