@@ -19,24 +19,22 @@ const OVERRIDES: ReadonlyArray<{ action: string; label: string; threshold?: numb
 /** R.11 Autonomy: four levels plus per-action Ask/Allow. Changing it is human-only on the server. */
 const OVERRIDE_RULES = [{ value: "default", label: "Use level" }, { value: "ask", label: "Ask" }, { value: "allow", label: "Allow" }] as const;
 
-export function AutonomyControl({ profile, onChange }: {
-  profile: RabbitProfile;
-  onChange: (autonomy: RabbitProfile["autonomy"], overrides: RabbitProfile["actionOverrides"]) => void;
-}) {
+/** One change; the profile hook applies it to the newest saved profile, so quick changes never undo each other. */
+export type RabbitAutonomyChange =
+  | { kind: "level"; autonomy: RabbitProfile["autonomy"] }
+  | { kind: "override"; action: string; rule: "ask" | "allow" | null; thresholdMicroUsd?: number };
+
+export function AutonomyControl({ profile, onChange }: { profile: RabbitProfile; onChange: (change: RabbitAutonomyChange) => void }) {
   const overrides = profile.actionOverrides;
-  const setOverride = (action: string, rule: "ask" | "allow" | null, threshold?: number) => {
-    const next = { ...overrides };
-    if (rule === null) delete next[action];
-    else next[action] = { rule, ...(threshold !== undefined ? { thresholdMicroUsd: threshold } : {}) };
-    onChange(profile.autonomy, next);
-  };
+  const setOverride = (action: string, rule: "ask" | "allow" | null, threshold?: number) =>
+    onChange({ kind: "override", action, rule, ...(threshold !== undefined ? { thresholdMicroUsd: threshold } : {}) });
   return (
     <section className="matrix-rabbit-section" aria-labelledby="rabbit-autonomy">
       <h2 id="rabbit-autonomy">Autonomy</h2>
       <div className="matrix-hatch-options" role="radiogroup" aria-label="Autonomy level">
         {LEVELS.map((level) => (
           <button key={level.value} type="button" role="radio" aria-checked={profile.autonomy === level.value}
-            onClick={() => onChange(level.value, overrides)}>{level.label}</button>
+            onClick={() => onChange({ kind: "level", autonomy: level.value })}>{level.label}</button>
         ))}
       </div>
       <p className="matrix-rabbit-caption">{LEVELS.find((level) => level.value === profile.autonomy)?.detail}</p>

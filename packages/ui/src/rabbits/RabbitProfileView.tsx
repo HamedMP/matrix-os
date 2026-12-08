@@ -140,7 +140,11 @@ function SaveNotice({ state }: { state: ProfileState }) {
       </div>
     );
   }
-  return state.error ? <div className="matrix-rabbits-stale" role="alert">{state.error}</div> : null;
+  return state.error ? (
+    <div className="matrix-rabbits-stale" role="alert">
+      {state.error}{state.held ? <button type="button" onClick={state.retry}>Retry</button> : null}
+    </div>
+  ) : null;
 }
 
 function FullProfile({ profile, state, client, rabbitId }: { profile: RabbitProfile; state: ProfileState; client: RabbitsClient; rabbitId: string }) {

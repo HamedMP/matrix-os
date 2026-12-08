@@ -112,6 +112,36 @@ describe("AutonomyControl (R.11)", () => {
   });
 });
 
+describe("quick changes and failed saves (round 2)", () => {
+  it("keeps both of two quick override changes", async () => {
+    const view = client(async () => ({ ok: true, profile: profile(4) }));
+    let current = profile(3);
+    const setAutonomy = vi.fn(async (_id: string, input: { baseRevision: number; overrides: RabbitProfile["actionOverrides"]; autonomy: RabbitProfile["autonomy"] }) => {
+      current = profile(current.revision + 1, { autonomy: input.autonomy, actionOverrides: input.overrides });
+      return { ok: true as const, profile: current };
+    });
+    (view as unknown as { setAutonomy: typeof setAutonomy }).setAutonomy = setAutonomy;
+    render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    await screen.findByRole("combobox", { name: "Merge a pull request" });
+    await chooseOption("Merge a pull request", "Ask");
+    await chooseOption("Push to main", "Ask");
+    await act(async () => { await vi.runAllTimersAsync(); });
+    expect(setAutonomy.mock.calls.at(-1)![1].overrides).toEqual({ merge_pr: { rule: "ask" }, push_main: { rule: "ask" } });
+  });
+
+  it("does not retry a failed save on its own, and Retry sends it again", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const view = client(async () => { throw new Error("offline"); });
+    render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    fireEvent.change(await screen.findByRole("slider", { name: "Careful to Bold" }), { target: { value: "90" } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(PROFILE_SAVE_DEBOUNCE_MS * 6); });
+    expect(view.update).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(PROFILE_SAVE_DEBOUNCE_MS + 10); });
+    expect(view.update).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("Simple mode and Activity (R.12, 3d.3)", () => {
   it("shows two behaviour sliders, the needs and, behind Advanced, the compiled instructions", async () => {
     render(<RabbitProfileView client={client(async () => ({ ok: true, profile: profile(4) }))} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);

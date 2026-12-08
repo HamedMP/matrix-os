@@ -2,6 +2,8 @@ import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import type { RabbitLifeEvent, RabbitMemoryItem } from "@matrix-os/contracts/rabbits";
 import { RabbitsClientError, type RabbitMutation, type RabbitsClient } from "./rabbits-client.js";
 import { initialProfileEdit, pendingPatch, profileEditReducer, visibleProfile, type RabbitProfileFields } from "./profile-edit.js";
+import type { RabbitAutonomyChange } from "./AutonomyControl.js";
+import type { RabbitProfile } from "@matrix-os/contracts/rabbits";
 
 export const PROFILE_SAVE_DEBOUNCE_MS = 400;
 
@@ -18,6 +20,9 @@ export function useRabbitProfile(client: RabbitsClient, rabbitId: string) {
   // Saves and actions run one at a time, each on the newest revision the server returned.
   const queue = useRef<Promise<unknown> | null>(null);
   const revision = useRef<number | null>(null);
+  // The newest profile the server returned; queued autonomy changes build on it.
+  const saved = useRef<RabbitProfile | null>(null);
+  const remember = (profile: RabbitProfile) => { revision.current = profile.revision; saved.current = profile; };
   // The edit waiting for its debounce, sent at once if the view closes first.
   const waiting = useRef<{ rabbitId: string; patch: NonNullable<ReturnType<typeof pendingPatch>> } | null>(null);
 
@@ -28,7 +33,7 @@ export function useRabbitProfile(client: RabbitsClient, rabbitId: string) {
     Promise.all([
       client.profile(rabbitId, controller.signal).then((profile) => {
         if (cancelled) return;
-        revision.current = profile.revision;
+        remember(profile);
         dispatch({ type: "loaded", profile });
       }),
       client.memory.list(rabbitId, controller.signal).then((items) => {
@@ -56,7 +61,7 @@ export function useRabbitProfile(client: RabbitsClient, rabbitId: string) {
       dispatch({ type: "sent" });
       queue.current = (queue.current ?? Promise.resolve()).then(() => client.update(rabbitId, patch).then(
         (result) => {
-          revision.current = result.ok ? result.profile.revision : result.conflict.revision;
+          remember(result.ok ? result.profile : result.conflict);
           dispatch(result.ok ? { type: "saved", profile: result.profile } : { type: "conflict", current: result.conflict });
         },
         (error: unknown) => {
@@ -85,9 +90,12 @@ export function useRabbitProfile(client: RabbitsClient, rabbitId: string) {
       if (revision.current === null) return;
       try {
         let result = await run(revision.current);
-        if (!result.ok) result = await run(result.conflict.revision);
+        if (!result.ok) {
+          remember(result.conflict);
+          result = await run(result.conflict.revision);
+        }
         const profile = result.ok ? result.profile : result.conflict;
-        revision.current = profile.revision;
+        remember(profile);
         dispatch({ type: "loaded", profile });
         if (!result.ok) dispatch({ type: "notice", message: "That changed somewhere else first. Check it and try again." });
       } catch (error: unknown) {
@@ -113,6 +121,7 @@ export function useRabbitProfile(client: RabbitsClient, rabbitId: string) {
   return {
     profile: visibleProfile(state),
     saving: state.inFlight !== null,
+    held: state.held,
     conflict: state.conflict,
     error: state.error ?? loadError,
     loading: state.server === null && loadError === null,
@@ -123,8 +132,17 @@ export function useRabbitProfile(client: RabbitsClient, rabbitId: string) {
     useTheirs: () => dispatch({ type: "use_theirs" }),
     pause: () => apply((revision) => client.pause(rabbitId, revision)),
     resume: () => apply((revision) => client.resume(rabbitId, revision)),
-    setAutonomy: (autonomy: NonNullable<ReturnType<typeof visibleProfile>>["autonomy"], overrides?: NonNullable<ReturnType<typeof visibleProfile>>["actionOverrides"]) =>
-      apply((revision) => client.setAutonomy(rabbitId, { baseRevision: revision, autonomy, ...(overrides ? { overrides } : {}) })),
+    setAutonomy: (change: RabbitAutonomyChange) => apply((revision) => {
+      const base = saved.current;
+      if (!base) return Promise.reject(new RabbitsClientError("unavailable"));
+      const overrides = { ...base.actionOverrides };
+      if (change.kind === "override") {
+        if (change.rule === null) delete overrides[change.action];
+        else overrides[change.action] = { rule: change.rule, ...(change.thresholdMicroUsd !== undefined ? { thresholdMicroUsd: change.thresholdMicroUsd } : {}) };
+      }
+      return client.setAutonomy(rabbitId, { baseRevision: revision, autonomy: change.kind === "level" ? change.autonomy : base.autonomy, overrides });
+    }),
+    retry: () => dispatch({ type: "retry" }),
     pinMemory: (item: RabbitMemoryItem) => updateMemory(() => client.memory.pin(rabbitId, item.itemId, item.revision, !item.pinned)),
     editMemory: (item: RabbitMemoryItem, content: string) => updateMemory(() => client.memory.edit(rabbitId, item.itemId, item.revision, content)),
     reload,
