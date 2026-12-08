@@ -17,7 +17,10 @@ export function BtwSheet({ open, asking, error, revision, chatId, chatTitle, cli
   if (!open || !client) return null;
   return (
     <aside aria-label="/btw side chat" className={`ph-no-capture absolute${placement === "composer" ? "bottom-full right-0 mb-2" : "bottom-24 right-4"} z-20 flex max-h-[60vh] w-[min(26rem,calc(100%-2rem))] flex-col overflow-hidden rounded-xl border shadow-lg`}
-      style={{ borderColor: "var(--border-default)", background: "var(--surface-base, var(--matrix-card, #fff))" }} data-testid="btw-sheet">
+      style={{
+        borderColor: "var(--border-default)",
+        background: "var(--studio-surface-raised, var(--surface-base, var(--bg-overlay, var(--popover, var(--matrix-card)))))",
+      }} data-testid="btw-sheet">
       <header className="flex items-center gap-2 border-b px-3 py-2" style={{ borderColor: "var(--border-default)" }}>
         <div className="min-w-0 flex-1">
           <p className="text-sm font-medium" style={{ color: "var(--text-primary)" }}>/btw side chat</p>
