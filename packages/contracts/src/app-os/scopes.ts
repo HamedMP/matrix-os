@@ -11,6 +11,7 @@ export const APP_OS_SCOPE_NAMES = [
   "chats.read", "chats.organize", "chats.send", "chats.approve", "chats.delete",
   "desktop.windows", "desktop.replace",
   "settings.write",
+  "system.read",
 ] as const;
 export const AppOsScopeSchema = z.enum(APP_OS_SCOPE_NAMES);
 export type AppOsScope = z.infer<typeof AppOsScopeSchema>;
@@ -74,6 +75,7 @@ export const APP_OS_SCOPES: Record<AppOsScope, AppOsScopeDefinition> = {
     title: "Change your settings",
     warning: "This app will be able to change your Matrix settings.",
   },
+  "system.read": { tier: "ordinary", title: "See the Matrix version and enabled features", warning: "" },
 };
 
 /** The scopes an owner is asked about, named so types can tell them apart. A test keeps the list equal to the tiers. */

@@ -12,6 +12,7 @@ import {
   TerminalWorkspaceIdSchema,
 } from "#contracts-root";
 import { isHerdrTerminalRef } from "#herdr-terminals";
+import { SystemDescriptionSchema } from "#public-api/system";
 
 /**
  * The operations apps can use. Names and schemas are a public contract: fields
@@ -21,8 +22,11 @@ import { isHerdrTerminalRef } from "#herdr-terminals";
  */
 interface AppOsOperationBase {
   since: number;
-  /** `host` is for things only the shell knows, such as open windows. */
-  target: "gateway" | "host";
+  /**
+   * `host` is for things only the shell knows, such as open windows.
+   * `platform` is served by the Matrix platform, not a computer (spec 2773 A2).
+   */
+  target: "gateway" | "host" | "platform";
   surfaces: "all";
   /**
    * The weakest scope that makes the operation usable, or null when only the
@@ -185,6 +189,12 @@ const operations = {
     input: AppOsTerminalAttachInputSchema,
     event: AppOsTerminalFrameSchema,
     send: AppOsTerminalSendSchema,
+  },
+  /** Version, effective Studio v2 flags and the operations this server knows (spec 2773 F2). */
+  "system.describe": {
+    since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "system.read",
+    input: z.strictObject({}),
+    output: SystemDescriptionSchema,
   },
 } as const satisfies Record<string, AppOsOperation>;
 

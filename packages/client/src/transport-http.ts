@@ -1,0 +1,68 @@
+import { MatrixClientError, errorFromServerCode } from "./errors.js";
+import { callTimeout, type CallOptions, type ClientTransport } from "./transport.js";
+import type { ConnectionMonitor } from "./connection.js";
+
+export type ClientAuth =
+  /** Same-origin browser session (cookies). */
+  | { kind: "session" }
+  /** A bearer the caller already holds: a session JWT, or a token-exchanged access JWT. */
+  | { kind: "bearer"; token: string | (() => Promise<string>) };
+
+export interface HttpTransportOptions {
+  /** Server origin (and optional path prefix such as `/vm/<handle>`). Empty string means same origin. */
+  baseUrl: string;
+  auth: ClientAuth;
+  fetch?: typeof fetch;
+  connection?: ConnectionMonitor;
+}
+
+const MAX_REPLY_CHARS = 8 * 1024 * 1024;
+
+function joinUrl(base: string, path: string): string {
+  return `${base.replace(/\/+$/, "")}${path}`;
+}
+
+/** `POST <baseUrl>/api/v1/<operation>` with a deadline and the caller's signal. */
+export function httpTransport(options: HttpTransportOptions): ClientTransport {
+  const fetcher = options.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init));
+  return {
+    async call(operation: string, input: unknown, callOptions: CallOptions = {}) {
+      const timeoutMs = callTimeout(callOptions.timeoutMs);
+      const deadline = AbortSignal.timeout(timeoutMs);
+      const signal = callOptions.signal ? AbortSignal.any([callOptions.signal, deadline]) : deadline;
+      const headers: Record<string, string> = { "content-type": "application/json", accept: "application/json" };
+      if (options.auth.kind === "bearer") {
+        const token = typeof options.auth.token === "string" ? options.auth.token : await options.auth.token();
+        headers.authorization = `Bearer ${token}`;
+      }
+      let response: Response;
+      try {
+        response = await fetcher(joinUrl(options.baseUrl, `/api/v1/${encodeURIComponent(operation)}`), {
+          method: "POST", headers, body: JSON.stringify(input ?? {}), signal,
+          credentials: options.auth.kind === "session" ? "include" : "omit",
+        });
+      } catch (error: unknown) {
+        if (callOptions.signal?.aborted) throw callOptions.signal.reason ?? error;
+        if (deadline.aborted) throw new MatrixClientError("timeout");
+        options.connection?.markLost();
+        throw new MatrixClientError("offline");
+      }
+      options.connection?.markAlive();
+      if (response.status === 401) throw new MatrixClientError("unauthorized");
+      let body: unknown;
+      try {
+        const text = await response.text();
+        if (text.length > MAX_REPLY_CHARS) throw new MatrixClientError("too_large");
+        body = JSON.parse(text);
+      } catch (error: unknown) {
+        if (error instanceof MatrixClientError) throw error;
+        if (deadline.aborted) throw new MatrixClientError("timeout");
+        throw new MatrixClientError("unavailable");
+      }
+      if (typeof body !== "object" || body === null || !("ok" in body)) throw new MatrixClientError("unavailable");
+      if (body.ok === true && "result" in body) return body.result;
+      const error = "error" in body && typeof body.error === "object" && body.error !== null ? body.error as Record<string, unknown> : {};
+      throw errorFromServerCode(error.code, error.scope);
+    },
+  };
+}
