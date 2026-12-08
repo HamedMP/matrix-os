@@ -22,6 +22,8 @@ export interface TreeProject {
   name: string;
   /** Branch or checkout label shown as meta ("main"). */
   meta?: string;
+  /** The unscoped terminals group ("Terminals"), not a project: it shows the terminal glyph, not a letter. */
+  loose?: boolean;
   /** Sessions in the main checkout. */
   sessions: readonly TreeSession[];
   /** Worktrees (17.4); omitted when a project has only its main checkout. */

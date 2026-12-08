@@ -139,6 +139,7 @@
   width: 16px; height: 16px; border-radius: 4px; border: 1px solid var(--studio-border-default); background: var(--studio-surface-base); flex: none;
   display: inline-flex; align-items: center; justify-content: center; font: var(--studio-text-caption-medium); color: var(--studio-text-primary);
 }
+.st-row-tile svg { width: 11px; height: 11px; }
 .st-row-hover-action { display: none; }
 .st-row:hover .st-row-hover-action, .st-row:focus-within .st-row-hover-action, .st-row[aria-selected="true"] .st-row-hover-action { display: inline-flex; }
 .st-row:hover .st-row-meta-hideable { display: none; }

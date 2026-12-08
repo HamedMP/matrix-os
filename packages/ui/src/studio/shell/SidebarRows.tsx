@@ -77,14 +77,14 @@ export function ComputerRow({ label, kind, connection, meta, stale, tree, onNew,
   );
 }
 
-export interface ProjectRowProps extends RowBase { name: string; meta?: string; indent?: number }
+export interface ProjectRowProps extends RowBase { name: string; meta?: string; indent?: number; loose?: boolean }
 
 /** Figma Project row `3031:122`: chevron, letter tile, name, branch meta. */
-export function ProjectRow({ name, meta, indent = 12, ...base }: ProjectRowProps) {
+export function ProjectRow({ name, meta, indent = 12, loose, ...base }: ProjectRowProps) {
   return (
     <div {...rowProps(base, meta ? `${name}, ${meta}` : name)} style={{ ...base.style, paddingLeft: 8 + indent }}>
       <ChevronDown className="st-row-chevron" data-expanded={base.expanded ? "true" : "false"} aria-hidden />
-      <span className="st-row-tile" aria-hidden>{name.slice(0, 1).toLowerCase()}</span>
+      <span className="st-row-tile" aria-hidden>{loose ? <STUDIO_KIND_ICONS.terminal strokeWidth={1.75} /> : name.slice(0, 1).toLowerCase()}</span>
       <span className="st-row-label">{name}</span>
       {meta ? <span className="st-row-meta">{meta}</span> : null}
       {base.hoverAction}

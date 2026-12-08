@@ -46,7 +46,7 @@ export function computersToTree(state: ComputersState, now: number, exclude: Rea
       connection: entry.connection,
       stale: isStale(entry, now),
       meta: computerEntryMeta(entry, now),
-      projects: [...groups.entries()].map(([group, sessions]) => ({ id: group, name: group === "main" ? "Terminals" : group, sessions })),
+      projects: [...groups.entries()].map(([group, sessions]) => ({ id: group, name: group === "main" ? "Terminals" : group, ...(group === "main" ? { loose: true } : {}), sessions })),
     } satisfies TreeComputer;
   });
 }

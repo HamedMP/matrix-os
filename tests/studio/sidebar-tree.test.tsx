@@ -26,6 +26,18 @@ describe("SidebarTree", () => {
     expect(screen.getAllByRole("treeitem").length).toBeGreaterThan(10);
   });
 
+  // Copy audit row 8 (visual-copy-studio-shell.md): the unscoped Terminals group showed a letter "t" tile.
+  it("the loose Terminals group leads with the terminal glyph, projects keep their letter", () => {
+    const rows = buildSessionTree({ computers: [{ ...computer(1), projects: [
+      { id: "p", name: "matrix-os", sessions: [] },
+      { id: "__loose__", name: "Terminals", loose: true, sessions: [] },
+    ] }], selection: "all" });
+    const { container } = render(<SidebarTree rows={rows} onOpen={vi.fn()} onToggle={vi.fn()} initialHeight={900} />);
+    const tiles = [...container.querySelectorAll(".st-row-tile")];
+    expect(tiles.map((tile) => tile.textContent)).toEqual(["m", ""]);
+    expect(tiles[1]!.querySelector("svg")).not.toBeNull();
+  });
+
   it("shows the cap message past 10,000 rows", () => {
     const rows = buildSessionTree({ computers: [computer(10_001)], selection: "all" });
     const { container } = render(<SidebarTree rows={rows} onOpen={vi.fn()} onToggle={vi.fn()} initialHeight={900} />);
