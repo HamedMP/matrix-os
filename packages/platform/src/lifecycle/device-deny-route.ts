@@ -4,7 +4,8 @@ import { DeviceClientMetadataSchema, coarseIpPrefix } from '@matrix-os/contracts
 import type { ClerkAuth } from '../clerk-auth.js';
 import type { DeviceCodeRequestContext, DeviceFlow } from '../device-flow.js';
 import { normalizeUserCode } from '../device-flow.js';
-import { featureGateOpen } from './feature-gate.js';
+import { lifecycleSwitchOpen } from './feature-gate.js';
+import type { ServerFeatureFlags } from '../feature-flags/server-flags.js';
 
 /**
  * Spec 2792 LC-2: the approval page's Deny, and the client metadata a new
@@ -21,6 +22,8 @@ export interface DeviceDenyRouteDeps {
   flow: Pick<DeviceFlow, 'denyDeviceCode'>;
   clerkAuth?: ClerkAuth;
   env: NodeJS.ProcessEnv;
+  /** PostHog switch `studio-v2-lifecycle` (capability AND flag). */
+  flags?: ServerFeatureFlags;
   readCsrfCookie(cookieHeader: string | undefined): string | null;
   csrfMatches(cookieValue: string, formValue: string): boolean;
   /** The route group's shared per-IP limiter. */
@@ -55,13 +58,13 @@ export function createDenyLimiter(now: () => number = Date.now, max = DENY_LIMIT
 export function registerDeviceDenyRoute(app: Hono, deps: DeviceDenyRouteDeps): void {
   const limiter = createDenyLimiter(deps.now);
   app.post('/auth/device/deny', bodyLimit({ maxSize: DENY_BODY_LIMIT }), async (c) => {
-    if (!featureGateOpen(deps.env)) return c.json({ error: 'unavailable' }, 503);
     if (!deps.allowIp(c)) return c.json({ error: 'too_many_requests' }, 429);
     if (!deps.clerkAuth) return c.json({ error: 'unavailable' }, 503);
     const token = deps.clerkAuth.extractToken(c.req.header('authorization'), c.req.header('cookie'));
     if (!token) return c.json({ error: 'unauthorized' }, 401);
     const verified = await deps.clerkAuth.verify(token);
     if (!verified.authenticated || !verified.userId) return c.json({ error: 'unauthorized' }, 401);
+    if (!await lifecycleSwitchOpen(deps, verified.userId)) return c.json({ error: 'unavailable' }, 503);
 
     let form: Record<string, unknown>;
     try {
@@ -89,8 +92,12 @@ export function registerDeviceDenyRoute(app: Hono, deps: DeviceDenyRouteDeps): v
 }
 
 /** What a new device code records about its client; invalid metadata is ignored, never an error. */
-export function deviceCodeRequestContext(body: unknown, ip: string, env: NodeJS.ProcessEnv): DeviceCodeRequestContext {
-  if (!featureGateOpen(env)) return {};
+export async function deviceCodeRequestContext(
+  body: unknown,
+  ip: string,
+  deps: { env: NodeJS.ProcessEnv; flags?: ServerFeatureFlags },
+): Promise<DeviceCodeRequestContext> {
+  if (!await lifecycleSwitchOpen(deps)) return {};
   const client = body && typeof body === 'object' ? (body as { client?: unknown }).client : undefined;
   const parsed = client === undefined ? undefined : DeviceClientMetadataSchema.safeParse(client);
   return {
