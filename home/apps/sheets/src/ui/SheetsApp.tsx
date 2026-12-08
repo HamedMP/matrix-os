@@ -6,7 +6,7 @@
  */
 import { Table } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { AppFrame, FileDropZone, Spinner, createStartFolderMemory, downloadBytes, useAiAccess, useOfficeHomeFlag } from "../../../_shared/office-ui";
+import { AppFrame, FileDropZone, Spinner, aiAccessMessage, createStartFolderMemory, downloadBytes, useAiAccess, useOfficeHomeFlag } from "../../../_shared/office-ui";
 import type { OpenRequest } from "../../../_shared/matrix-os";
 import { bridgeSheetsAi } from "../agent";
 import { SessionHost, createRecentFiles, fileName, type SessionDeps } from "../session";
@@ -83,6 +83,8 @@ export function SheetsApp({ bridge, sessionDeps, host: givenHost, download = dow
   const { run, openFromComputer, requestSaveAs } = flow;
   const [pickerOpen, setPickerOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  // Ask a rabbit (HOME-7): the request waits for the new workbook, then belongs to it.
+  const [rabbit, setRabbit] = useState<{ prompt: string; session: object | null } | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -150,7 +152,8 @@ export function SheetsApp({ bridge, sessionDeps, host: givenHost, download = dow
   if (session !== null) {
     return (
       <>
-        <Workbench key={sessionKey(session)} session={session} tabLooks={tabLooks} ai={ai} aiAccess={aiAccess} files={files} download={download} askAbout={officeHomeOn} />
+        <Workbench key={sessionKey(session)} session={session} tabLooks={tabLooks} ai={ai} aiAccess={aiAccess} files={files} download={download} askAbout={officeHomeOn}
+          assistantStart={rabbit !== null && rabbit.session === session ? rabbit : null} />
         {dialogs}
       </>
     );
@@ -169,6 +172,10 @@ export function SheetsApp({ bridge, sessionDeps, host: givenHost, download = dow
           onOpenPicker={() => setPickerOpen(true)}
           onTemplate={(template) => void run({ kind: "new", template })}
           onImport={() => setImportOpen(true)}
+          aiHint={aiAccess === "available" || aiAccess === "checking" ? null : aiAccessMessage(ai === null ? "unavailable" : aiAccess, "Sheets", "sheets")}
+          onAskRabbit={(prompt) => {
+            void run({ kind: "new" }).then(() => setRabbit({ prompt, session: host.session }));
+          }}
         />
         {dialogs}
       </>

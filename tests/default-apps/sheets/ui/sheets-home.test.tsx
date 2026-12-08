@@ -6,7 +6,7 @@
  * the old recents slot is imported once, and opens reach the office home.
  * Renderer tests: the bridge is faked.
  */
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import React from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { OfficeHomeItem } from "../../../../home/apps/_shared/matrix-os";
@@ -96,5 +96,25 @@ describe("Sheets recents move to the office home", () => {
     render(<ToastProvider><SheetsApp bridge={bridge} /></ToastProvider>);
     await act(async () => { await settle(); });
     await waitFor(() => expect(calls.touches).toContain("Budget.xlsx"));
+  });
+});
+
+describe("Sheets Ask a rabbit (HOME-7)", () => {
+  // Fault: the request is lost on the way to the new workbook, or something is saved without a click.
+  it("opens a new workbook and runs the request in the Assistant without saving", async () => {
+    const prompts: string[] = [];
+    const app = await renderApp((bridge) => {
+      withOfficeHome(bridge, true, [row("model.xlsx")]);
+      Object.assign(bridge, {
+        capabilities: async () => ({ ai: true }),
+        ai: { generate: async ({ prompt }: { prompt: string }) => { prompts.push(prompt); return { text: "{}" }; } },
+      });
+    });
+    const box = await screen.findByRole("region", { name: "Ask a rabbit" });
+    fireEvent.change(within(box).getByRole("textbox"), { target: { value: "Build a monthly budget" } });
+    fireEvent.click(within(box).getByRole("button", { name: /Draft it/ }));
+    await waitFor(() => expect(prompts.some((prompt) => prompt.includes("Build a monthly budget"))).toBe(true));
+    expect(app.host.session).not.toBeNull();
+    expect(app.bridge.fileStore.writes).toHaveLength(0);
   });
 });

@@ -24,9 +24,15 @@ export interface SheetsHomeScreenProps {
   onOpenPicker: () => void;
   onTemplate: (id: SheetsTemplateId) => void;
   onImport: () => void;
+  /** Ask a rabbit: a new workbook where the Assistant proposes the cells; nothing is saved without a click. */
+  onAskRabbit?: (prompt: string) => void;
+  /** Why the rabbit cannot help (no AI access), or null. */
+  aiHint?: string | null;
 }
 
-export function SheetsHomeScreen({ officeHome, bridge, recents, opening, onOpenPath, onOpenPicker, onTemplate, onImport }: SheetsHomeScreenProps) {
+const RABBIT_SUGGESTIONS = ["Build a monthly budget", "Track a project's tasks and owners", "Plan a three-year revenue model"] as const;
+
+export function SheetsHomeScreen({ officeHome, bridge, recents, opening, onOpenPath, onOpenPicker, onTemplate, onImport, onAskRabbit, aiHint = null }: SheetsHomeScreenProps) {
   const home = useOfficeHome(officeHome, "sheets");
   const { reload } = home;
   const slotImport = useMemo(() => ({ ...bridge, officeHome }), [bridge, officeHome]);
@@ -47,6 +53,12 @@ export function SheetsHomeScreen({ officeHome, bridge, recents, opening, onOpenP
       home={home}
       templates={TEMPLATES}
       busy={opening}
+      {...(onAskRabbit ? {
+        askRabbit: {
+          example: "Build a cash-flow model for next quarter",
+          suggestions: RABBIT_SUGGESTIONS, onSubmit: onAskRabbit, busy: opening, lead: "Ask a rabbit to start one", unavailable: aiHint,
+        },
+      } : {})}
       empty={{
         icon: <Grid2x2 size={24} />,
         headline: "No workbooks yet",
