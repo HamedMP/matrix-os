@@ -11,6 +11,7 @@ import {
 import type { PlatformDB } from '../db.js';
 import { withAccountDeletionAdmission } from '../account-deletion/admission.js';
 import { getLiveOwnerHold, HOLD_CLAIM_GRACE_MS, releaseExpiredHoldForRejoin } from './holds-repository.js';
+import { freeOwnerAdmissionExists } from '../free-tier/invites.js';
 
 /**
  * Waitlist entries (spec 2793 R-WL-2, R-WL-3). One active entry per owner and
@@ -49,7 +50,7 @@ export type JoinResult =
 
 export async function joinWaitlist(db: PlatformDB, input: {
   regionId: string; clerkUserId: string; emailHmac: string; useCase: WaitlistUseCase; now: Date;
-  env?: NodeJS.ProcessEnv;
+  env?: NodeJS.ProcessEnv; maxProvisionAttempts?: number;
 }): Promise<JoinResult> {
   // The account-deletion fence first (program lock order): a join that races an
   // account deletion either lands before the erasure or is refused after it.
@@ -108,8 +109,9 @@ const EXPIRED_VISIBLE_MS = 7 * 86_400_000;
  * The owner's active entries across regions, plus a hold that expired in the
  * last 7 days where no active entry replaced it (81.2 "Join again", R-WL-7).
  */
-export async function listActiveEntries(db: PlatformDB, clerkUserId: string, now: Date = new Date()): Promise<WaitlistEntryRecord[]> {
+export async function listActiveEntries(db: PlatformDB, clerkUserId: string, now: Date = new Date(), maxProvisionAttempts?: number): Promise<WaitlistEntryRecord[]> {
   const since = new Date(now.getTime() - EXPIRED_VISIBLE_MS).toISOString();
+  const admitted = freeOwnerAdmissionExists(db, now, 'growth_waitlist_entries.clerk_user_id', maxProvisionAttempts);
   const rows = await db.executor.selectFrom('growth_waitlist_entries')
     .select(['id', 'region_id', 'clerk_user_id', 'use_case', 'status', 'seq', 'created_at', 'updated_at'])
     .where('clerk_user_id', '=', clerkUserId)
@@ -117,8 +119,7 @@ export async function listActiveEntries(db: PlatformDB, clerkUserId: string, now
       eb('status', 'in', ACTIVE),
       eb.and([eb('status', '=', 'expired'), eb(sql<string>`updated_at::timestamptz`, '>=', sql<string>`${since}::timestamptz`)]),
       // Claimed but not admitted yet: the owner can still continue setup after a reload.
-      eb.and([eb('status', '=', 'claimed'), eb(sql<boolean>`NOT EXISTS (SELECT 1 FROM billing_entitlements e
-        WHERE e.clerk_user_id = growth_waitlist_entries.clerk_user_id AND e.source = 'free')`, '=', sql<boolean>`true`)]),
+      eb.and([eb('status', '=', 'claimed'), eb.not(admitted)]),
     ]))
     .orderBy('updated_at', 'desc').limit(32).execute();
   const byRegion = new Map<string, (typeof rows)[number]>();

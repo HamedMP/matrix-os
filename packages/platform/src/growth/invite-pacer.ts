@@ -10,14 +10,18 @@ import { listFreeRegions } from './regions-repository.js';
 export async function paceInvites(db: PlatformDB, input: {
   at: Date;
   maxProvisionAttempts?: number;
+  env?: NodeJS.ProcessEnv;
+  signal?: AbortSignal;
+  isOwnerEligible?: (ownerId: string) => Promise<boolean>;
   onInvited?: (ownerId: string, regionId: string) => void;
 }): Promise<Record<string, number>> {
   const invited: Record<string, number> = {};
+  if (input.signal?.aborted) return invited;
   for (const region of await listFreeRegions(db)) {
+    if (input.signal?.aborted) break;
     // Each invitation reads the allowance from the locked region row.
     const result = await inviteNext(db, {
-      regionId: region.id, count: MAX_INVITES_PER_ACTION, at: input.at, invitedBy: 'growth-pacer', paced: true,
-      ...(input.maxProvisionAttempts === undefined ? {} : { maxProvisionAttempts: input.maxProvisionAttempts }),
+      ...input, regionId: region.id, count: MAX_INVITES_PER_ACTION, invitedBy: 'growth-pacer', paced: true,
       onInvited: (hold) => input.onInvited?.(hold.clerkUserId, region.id),
     });
     if (result.kind === 'invited' && result.holds.length > 0) {
