@@ -1,6 +1,6 @@
 import pg from "pg";
 import { describe,expect,it,vi } from 'vitest';
-import { sql } from 'kysely';
+import { Kysely,PostgresDialect,sql } from 'kysely';
 import { createTestPlatformDb,destroyTestPlatformDb } from './native-platform-db-test-helper.js';
 import { createGoogleDataRepository } from '../../packages/gateway/src/google-data/repository.js';
 import { createGoogleRequestLedger } from '../../packages/gateway/src/google-data/runtime/request-ledger.js';
@@ -20,8 +20,41 @@ describe('confirmed runtime deletion and Google metadata erasure',()=>{
    expect((await sql`SELECT id FROM google_data_profiles WHERE owner_id='owner-one'`.execute(db.executor)).rows).toEqual([]);
    expect((await sql`SELECT id FROM google_data_purge_commands WHERE owner_id='owner-one'`.execute(db.executor)).rows).toEqual([]);
    expect((await sql`SELECT id FROM google_data_profiles WHERE id=${other.id}`.execute(db.executor)).rows).toHaveLength(1);
+   // A report that passed authentication before the purge arrives after it: the erased owner's row stays gone.
+   const late={appId:'mail',grantSource:'88888888-8888-4888-8888-888888888888',grantRevision:2};
+   expect.soft(await ledger.appGrantCurrent({...late,ownerId:'owner-one'})).toBe(false);
+   expect.soft(await ledger.appGrantCurrent({...late,ownerId:'other-owner'})).toBe(true);
+   expect((await sql`SELECT owner_id FROM google_app_grant_revisions WHERE owner_id='owner-one'`.execute(db.executor)).rows).toEqual([]);
+   // The tombstone holds a digest, never the owner id.
+   expect(JSON.stringify((await sql`SELECT * FROM google_erased_owners`.execute(db.executor)).rows)).not.toContain('owner-one');
   }finally{await destroyTestPlatformDb(db);}
  });
+});
+
+it.runIf(Boolean(process.env.MATRIX_PLATFORM_FIXTURE_POSTGRES_URL))("fences a report in flight while the owner purge commits", async () => {
+ const {db} = await createTestPlatformDb();
+ let pool: pg.Pool | undefined;
+ try {
+  const ledger = createGoogleRequestLedger(db.executor); await ledger.migrate();
+  const name = (await sql<{name: string}>`SELECT current_database() AS name`.execute(db.executor)).rows[0]!.name;
+  const url = new URL(process.env.MATRIX_PLATFORM_FIXTURE_POSTGRES_URL!); url.pathname = `/${name}`;
+  // The report runs on its own connection, as another platform instance would.
+  pool = new pg.Pool({connectionString: url.href, max: 2, connectionTimeoutMillis: 2000});
+  const reporter = createGoogleRequestLedger(new Kysely<unknown>({dialect: new PostgresDialect({pool})}));
+  const original = db.transaction.bind(db);
+  let late: Promise<boolean> | undefined;
+  vi.spyOn(db, "transaction").mockImplementation(work => original(async trx => {
+   const result = await work(trx);
+   // Every purge statement has run and nothing is committed yet.
+   late = reporter.appGrantCurrent({ownerId: "owner-one", appId: "mail", grantSource: "88888888-8888-4888-8888-888888888888", grantRevision: 1});
+   await new Promise(resolve => setTimeout(resolve, 300));
+   return result;
+  }));
+  await eraseOwnerPlatformData(db, "owner-one");
+  expect.soft(await late).toBe(false);
+  expect((await sql`SELECT owner_id FROM google_app_grant_revisions`.execute(db.executor)).rows).toEqual([]);
+  await reporter.close();
+ } finally { vi.restoreAllMocks(); await pool?.end(); await destroyTestPlatformDb(db); }
 });
 
 it.runIf(Boolean(process.env.MATRIX_PLATFORM_FIXTURE_POSTGRES_URL))("serializes Google erasure with the real expiry sweep lock", async () => {

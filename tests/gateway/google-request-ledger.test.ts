@@ -91,7 +91,9 @@ describe('durable verified Google request consumption', () => {
     await ledger.acquireDraftLock(lockKey(1), grant.grantSource, 1000); await ledger.acquireDraftLock(lockKey(2), grant.grantSource, 60000);
     await sql`UPDATE google_app_grant_revisions SET updated_at=now()-interval '2 hours' WHERE owner_id='owner-one'`.execute(db.sql);
     await sql`UPDATE gmail_draft_locks SET expires_at=now()-interval '2 hours' WHERE lock_key=${lockKey(1)}`.execute(db.sql);
+    await sql`INSERT INTO google_erased_owners VALUES(${lockKey(1)},now()-interval '2 hours'),(${lockKey(2)},now())`.execute(db.sql);
     await ledger.cleanup();
+    expect((await sql`SELECT owner_digest FROM google_erased_owners`.execute(db.sql)).rows).toEqual([{ owner_digest: lockKey(2) }]);
     expect((await sql`SELECT owner_id FROM google_app_grant_revisions`.execute(db.sql)).rows).toEqual([{ owner_id: 'owner-two' }]);
     expect((await sql`SELECT lock_key FROM gmail_draft_locks`.execute(db.sql)).rows).toEqual([{ lock_key: lockKey(2) }]);
     const indexes = (await sql<{ indexdef: string }>`SELECT indexdef FROM pg_indexes WHERE tablename IN ('gmail_draft_locks','google_app_grant_revisions')`.execute(db.sql)).rows.map(row => row.indexdef).join();

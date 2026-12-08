@@ -105,6 +105,11 @@ export async function eraseOwnerPlatformData(db: PlatformDB, owner: string,
     // Host deletion and pending provider cleanup have been verified above. Erase private Google
     // authority/transport metadata too; pending commands cannot be delivered to a destroyed host.
     await sql`SELECT pg_advisory_xact_lock(5510356)`.execute(trx.executor);
+    // Fence app-grant reports that passed authentication before this purge (the gateway request ledger takes
+    // this lock shared to create a grant row). The tombstone, a digest, refuses the ones that arrive after it.
+    await sql`SELECT pg_advisory_xact_lock(5510358,hashtext(${owner}))`.execute(trx.executor);
+    if(await hasTable(trx,'google_erased_owners')) await sql`INSERT INTO google_erased_owners(owner_digest,erased_at)
+      VALUES(${createHash('sha256').update(owner).digest('hex')},now()) ON CONFLICT(owner_digest) DO UPDATE SET erased_at=now()`.execute(trx.executor);
     for(const table of ['google_processing_requests','google_app_grant_revisions','google_data_profiles','google_data_purge_commands','google_data_purge_runtime_pins']) {
       if(await hasTable(trx,table)) await sql`DELETE FROM ${sql.table(table)} WHERE owner_id=${owner}`.execute(trx.executor);
     }

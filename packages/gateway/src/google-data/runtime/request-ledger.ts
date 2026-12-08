@@ -72,6 +72,8 @@ export function createGoogleRequestLedger<DB>(db: Kysely<DB>, options: { now?: (
       SELECT lock_key FROM gmail_draft_locks WHERE expires_at<now()-${STALE} ORDER BY expires_at LIMIT 1000)`.execute(tx);
     await sql`DELETE FROM google_app_grant_revisions WHERE updated_at<now()-${STALE} AND (owner_id,app_id,source) IN (
       SELECT owner_id,app_id,source FROM google_app_grant_revisions WHERE updated_at<now()-${STALE} ORDER BY updated_at LIMIT 1000)`.execute(tx);
+    await sql`DELETE FROM google_erased_owners WHERE erased_at<now()-${STALE} AND owner_digest IN (
+      SELECT owner_digest FROM google_erased_owners WHERE erased_at<now()-${STALE} ORDER BY erased_at LIMIT 1000)`.execute(tx);
     return result.rows.length;
   }));
   return {
@@ -89,6 +91,10 @@ export function createGoogleRequestLedger<DB>(db: Kysely<DB>, options: { now?: (
           updated_at TIMESTAMPTZ NOT NULL,PRIMARY KEY(owner_id,app_id,source))`.execute(tx);
         await sql`CREATE INDEX IF NOT EXISTS gmail_draft_lock_expiry ON gmail_draft_locks(expires_at)`.execute(tx);
         await sql`CREATE INDEX IF NOT EXISTS google_app_grant_revision_age ON google_app_grant_revisions(updated_at)`.execute(tx);
+        // The owner purge leaves a digest of the owner id here for an hour, longer than any report can be in flight.
+        await sql`CREATE TABLE IF NOT EXISTS google_erased_owners (
+          owner_digest TEXT PRIMARY KEY CHECK(owner_digest~'^[a-f0-9]{64}$'),erased_at TIMESTAMPTZ NOT NULL)`.execute(tx);
+        await sql`CREATE INDEX IF NOT EXISTS google_erased_owner_age ON google_erased_owners(erased_at)`.execute(tx);
       }));
       await cleanup();
     },
@@ -124,14 +130,19 @@ export function createGoogleRequestLedger<DB>(db: Kysely<DB>, options: { now?: (
         const known = (await sql<{ revision: string }>`UPDATE google_app_grant_revisions
           SET revision=GREATEST(revision,${grantRevision}::bigint),updated_at=now()
           WHERE owner_id=${ownerId} AND app_id=${appId} AND source=${grantSource} RETURNING revision`.execute(db)).rows[0];
+        // Creating a row first takes the owner's erasure fence, shared, then reads the tombstone the platform's
+        // owner purge writes while it holds that fence exclusively. A report that passed authentication before
+        // the purge either commits its row before the purge deletes, or sees the tombstone and writes nothing.
+        // The fence is a short database lock of its own, not the owner lock a Gmail call holds.
         const row = known ?? await locked(async tx => (await sql<{ revision: string }>`INSERT INTO google_app_grant_revisions(owner_id,app_id,source,revision,updated_at)
           SELECT ${ownerId}::text,${appId}::text,${grantSource}::uuid,${grantRevision}::bigint,now()
-          WHERE EXISTS(SELECT 1 FROM google_app_grant_revisions WHERE owner_id=${ownerId} AND app_id=${appId} AND source=${grantSource})
-            OR (SELECT count(*) FROM google_app_grant_revisions)<${sideRows}
-              AND (SELECT count(*) FROM google_app_grant_revisions WHERE owner_id=${ownerId})<${ownerGrants}
+          WHERE NOT EXISTS(SELECT 1 FROM google_erased_owners WHERE owner_digest=${createHash('sha256').update(ownerId).digest('hex')})
+            AND (EXISTS(SELECT 1 FROM google_app_grant_revisions WHERE owner_id=${ownerId} AND app_id=${appId} AND source=${grantSource})
+              OR (SELECT count(*) FROM google_app_grant_revisions)<${sideRows}
+                AND (SELECT count(*) FROM google_app_grant_revisions WHERE owner_id=${ownerId})<${ownerGrants})
           ON CONFLICT(owner_id,app_id,source) DO UPDATE
             SET revision=GREATEST(google_app_grant_revisions.revision,EXCLUDED.revision),updated_at=now()
-          RETURNING revision`.execute(tx)).rows[0], NEW_GRANT);
+          RETURNING revision`.execute(tx)).rows[0], sql`SELECT pg_advisory_xact_lock_shared(5510358,hashtext(${ownerId}))`, NEW_GRANT);
         return Number(row?.revision) === grantRevision;
       });
     },
