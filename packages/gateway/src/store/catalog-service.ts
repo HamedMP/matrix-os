@@ -1,3 +1,4 @@
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   matchStoreListing,
   storeSearchTerms,
@@ -16,7 +17,7 @@ import {
 import type { AppGalleryService } from "../app-gallery/service.js";
 import { StoreCatalogCache } from "./catalog-cache.js";
 import { listCommunityInstalls } from "./community-installs.js";
-import type { StorePlatformClient } from "./platform-client.js";
+import type { InstallableListing, StorePlatformClient } from "./platform-client.js";
 
 /** Offset cursor for the bundled catalog when no platform is configured (`local.<offset>`). */
 function decodeLocalCursor(value: string | undefined): number {
@@ -28,22 +29,28 @@ function decodeLocalCursor(value: string | undefined): number {
 
 interface SearchCursor { o: number; r: string | null; s: number; d: boolean }
 
-function encodeSearchCursor(cursor: SearchCursor): string {
-  return Buffer.from(JSON.stringify(cursor)).toString("base64url");
+const searchCursorKey = randomBytes(32);
+
+function signSearchCursor(scope: string, payload: string): Buffer {
+  return createHmac("sha256", searchCursorKey).update(scope).update("\0").update(payload).digest();
 }
 
-function decodeSearchCursor(value: string | undefined): SearchCursor {
+function encodeSearchCursor(cursor: SearchCursor, scope: string): string {
+  const payload = `${cursor.o}.${cursor.s}.${Number(cursor.d)}.${cursor.r ?? ""}`;
+  return `${signSearchCursor(scope, payload).toString("base64url")}.${payload}`;
+}
+
+function decodeSearchCursor(value: string | undefined, scope: string): SearchCursor {
   if (!value) return { o: 0, r: null, s: 0, d: false };
-  try {
-    const parsed = JSON.parse(Buffer.from(value, "base64url").toString("utf8")) as Partial<SearchCursor>;
-    const valid = Number.isInteger(parsed.o) && parsed.o! >= 0 && parsed.o! <= 1000 && Number.isInteger(parsed.s) && parsed.s! >= 0 && parsed.s! <= 24
-      && typeof parsed.d === "boolean" && (parsed.r === null || (typeof parsed.r === "string" && /^[A-Za-z0-9_.-]{1,200}$/.test(parsed.r)));
-    if (!valid) throw new StoreError("invalid_request");
-    return parsed as SearchCursor;
-  } catch (error) {
-    if (error instanceof StoreError) throw error;
-    throw new StoreError("invalid_request", error);
+  const parts = /^([\w-]{43})\.(\d{1,4}\.(?:[0-9]|1[0-9]|2[0-4])\.[01]\.[\w.-]*)$/.exec(value);
+  if (!parts) throw new StoreError("invalid_request");
+  const tag = Buffer.from(parts[1]!, "base64url");
+  const payload = parts[2]!;
+  if (tag.toString("base64url") !== parts[1] || !timingSafeEqual(tag, signSearchCursor(scope, payload))) {
+    throw new StoreError("invalid_request");
   }
+  const [offset, skipped, done, ...remote] = payload.split(".");
+  return { o: Number(offset), r: remote.join(".") || null, s: Number(skipped), d: done === "1" };
 }
 
 /** Fixed publish date for bundled starters: they ship with the OS, so they are never "new this week". */
@@ -54,7 +61,7 @@ const NEW_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 export interface StoreCatalogService {
   home(): Promise<StoreHome>;
   list(query: StoreCatalogQuery): Promise<Omit<StoreCatalogPage, "items"> & { items: StoreListingView[] }>;
-  listing(id: string): Promise<StoreListingView>;
+  listing(id: string): Promise<StoreListingView & Pick<InstallableListing, "minMatrixVersion">>;
   search(query: StoreSearchQuery): Promise<StoreSearchPage>;
 }
 
@@ -171,7 +178,9 @@ export function createStoreCatalogService(options: {
       const mode = query.match ?? "all";
       const terms = storeSearchTerms(query.q);
       if (terms.length === 0) throw new StoreError("invalid_request");
-      const cursor = decodeSearchCursor(query.cursor);
+      const remoteQuery = { ...query, q: terms.join(" "), match: mode, worksWith: query.worksWith?.toSorted() };
+      const scope = JSON.stringify([remoteQuery.q, mode, query.category, remoteQuery.worksWith ?? [], query.orgOnly ?? "0"]);
+      const cursor = decodeSearchCursor(query.cursor, scope);
       const local = await firstParty();
       const byId = new Map(local.map(l => [l.id, l]));
       const passesFilters = (l: StoreListingView) => (!query.category || l.category === query.category)
@@ -190,7 +199,7 @@ export function createStoreCatalogService(options: {
       let asOf = new Date(now()).toISOString();
       for (let fetches = 0; items.length < 24 && !remoteDone && fetches < 3; fetches += 1) {
         let page: StoreSearchPage;
-        try { page = await options.platform!.search!({ ...query, ...(remote ? { cursor: remote } : { cursor: undefined }) }); }
+        try { page = await options.platform!.search!({ ...remoteQuery, ...(remote ? { cursor: remote } : { cursor: undefined }) }); }
         catch (error) { if (!(error instanceof StoreError)) throw error; stale = true; break; }
         asOf = page.asOf;
         const rest = page.items.slice(skip);
@@ -204,7 +213,7 @@ export function createStoreCatalogService(options: {
       const more = localOffset < localHits.length || !remoteDone;
       return {
         items: items.slice(0, 24),
-        nextCursor: more && !stale ? encodeSearchCursor({ o: localOffset, r: remote, s: skip, d: remoteDone }) : null,
+        nextCursor: more && !stale ? encodeSearchCursor({ o: localOffset, r: remote, s: skip, d: remoteDone }, scope) : null,
         asOf, stale, match: mode,
       };
     },

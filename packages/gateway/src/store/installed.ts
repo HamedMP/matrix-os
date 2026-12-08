@@ -13,7 +13,7 @@ import { join } from "node:path";
  * The gallery's installed flag only says a manifest with that slug exists. A Store install is the
  * gallery's own manifest in exactly apps/<id>: icon gallery-<id>, first-party, not imported.
  */
-async function isGalleryInstall(homePath: string, id: string, launchPath: string | undefined): Promise<boolean> {
+export async function isGalleryInstall(homePath: string, id: string, launchPath: string | undefined): Promise<boolean> {
   if (launchPath !== `apps/${id}`) return false;
   try {
     const manifest = JSON.parse(await readFile(join(homePath, "apps", id, "matrix.json"), "utf8")) as Record<string, unknown>;
@@ -48,8 +48,8 @@ async function declaredIntegrations(homePath: string, app: { slug: string; listi
 export function createStoreInstalled(options: {
   homePath: string; gallery: AppGalleryService; now?: () => number;
   /** After an uninstall moved the app out, and after an Undo put a Store app back (for the platform's install record). */
-  onUninstalled?: (app: { slug: string; listingId: string }) => void;
-  onRestored?: (app: { slug: string; listingId: string }) => void;
+  onUninstalled?: (app: { slug: string; listingId: string }) => void | Promise<void>;
+  onRestored?: (app: { slug: string; listingId: string }) => void | Promise<void>;
 }) {
   const now = options.now ?? Date.now;
   async function list(): Promise<StoreInstalledApp[]> {
@@ -91,7 +91,7 @@ export function createStoreInstalled(options: {
       if (!moved.ok || !moved.trashPath || !moved.entryId) {
         throw new StoreError(moved.status === 404 ? "not_found" : moved.status === 409 ? "conflict" : "unavailable");
       }
-      options.onUninstalled?.({ slug, listingId: app.listingId });
+      await options.onUninstalled?.({ slug, listingId: app.listingId });
       return { slug, undo: { trashPath: moved.trashPath, entryId: moved.entryId, expiresAt: new Date(now() + STORE_UNDO_MS).toISOString() } };
     },
     async restore(slug: string, trashPath: string, entryId: string): Promise<void> {
@@ -107,7 +107,7 @@ export function createStoreInstalled(options: {
       // The app is back whatever happens next; telling the platform is best effort.
       try {
         const app = (await list()).find(item => item.slug === slug);
-        if (app) options.onRestored?.({ slug, listingId: app.listingId });
+        if (app) await options.onRestored?.({ slug, listingId: app.listingId });
       } catch (error) {
         console.warn("[store] restored app not reported", error instanceof Error ? error.name : "UnknownError");
       }

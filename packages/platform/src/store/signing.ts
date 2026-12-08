@@ -19,7 +19,14 @@ function fromKey(keyId: string, privateKey: KeyObject): StoreSigner {
  */
 export function resolveStoreSigner(env: { NODE_ENV?: string; STORE_SIGNING_KEY?: string; STORE_SIGNING_KEY_ID?: string }): StoreSigner | null {
   if (env.STORE_SIGNING_KEY && env.STORE_SIGNING_KEY_ID && /^[a-z0-9-]{1,40}$/.test(env.STORE_SIGNING_KEY_ID)) {
-    try { return fromKey(env.STORE_SIGNING_KEY_ID, createPrivateKey(env.STORE_SIGNING_KEY)); }
+    try {
+      const key = createPrivateKey(env.STORE_SIGNING_KEY);
+      if (key.asymmetricKeyType !== 'ed25519') {
+        console.warn('[store] signing key must be Ed25519');
+        return null;
+      }
+      return fromKey(env.STORE_SIGNING_KEY_ID, key);
+    }
     catch (error) {
       console.warn('[store] signing key unusable', error instanceof Error ? error.name : 'UnknownError');
       return null;

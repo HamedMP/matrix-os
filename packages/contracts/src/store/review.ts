@@ -1,13 +1,26 @@
 import { z } from "zod/v4";
+import { CollaborativeAppManifestDeclarationSchema } from "../collaboration-capabilities.js";
+import { SitePublishingSchema } from "../sites.js";
 import { StoreCategoryIdSchema, StoreListingIdSchema, StoreServiceIdSchema, StoreSlugSchema } from "./listing.js";
 
-export const STORE_ARTIFACT_MAX_BYTES = 8 * 1024 * 1024;
+/** The 25 MB budget applies to the sum of decoded file bytes. */
+export const STORE_ARTIFACT_MAX_BYTES = 25_000_000;
 export const STORE_ARTIFACT_MAX_FILES = 2000;
+const STORE_ARTIFACT_MAX_PATH_LENGTH = 512;
+
+const base64Length = (bytes: number) => 4 * Math.ceil(bytes / 3);
+// Per-file base64 can round up independently. Allow six JSON bytes per UTF-16 path unit,
+// plus the object keys, delimiters and the envelope.
+export const STORE_ARTIFACT_JSON_MAX_BYTES = base64Length(STORE_ARTIFACT_MAX_BYTES)
+  + STORE_ARTIFACT_MAX_FILES * (4 + 6 * STORE_ARTIFACT_MAX_PATH_LENGTH + 32) + 128;
+const STORE_ARTIFACT_BASE64_MAX_BYTES = base64Length(STORE_ARTIFACT_JSON_MAX_BYTES);
+/** Submit and download wrap the JSON artifact in base64 alongside bounded listing metadata. */
+export const STORE_ARTIFACT_HTTP_MAX_BYTES = STORE_ARTIFACT_BASE64_MAX_BYTES + 64 * 1024;
 
 /** The artifact: the clean copy minus left-out files, as a canonical JSON bundle addressed by sha256. */
 export const StoreArtifactSchema = z.strictObject({
   format: z.literal("matrix-store-artifact/1"),
-  files: z.array(z.strictObject({ path: z.string().min(1).max(512).regex(/^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[^\0]+$/), base64: z.string().max(7_000_000) })).min(1).max(STORE_ARTIFACT_MAX_FILES),
+  files: z.array(z.strictObject({ path: z.string().min(1).max(STORE_ARTIFACT_MAX_PATH_LENGTH).regex(/^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[^\0]+$/), base64: z.string().max(7_000_000) })).min(1).max(STORE_ARTIFACT_MAX_FILES),
 });
 export type StoreArtifact = z.infer<typeof StoreArtifactSchema>;
 
@@ -17,26 +30,66 @@ export const STORE_ARTIFACT_LIMITS = { maxFiles: STORE_ARTIFACT_MAX_FILES, maxFi
 export type StoreArtifactProblem =
   | { check: "manifest"; detail: "unsafe_path" | "duplicate_path" | "nested_manifest" | "invalid_manifest" | "invalid_build" | "missing_built_entry" | "missing_index_html" }
   | { check: "runtime"; detail: "needs_server" }
-  | { check: "size"; detail: "too_many_files" | "file_too_large" };
+  | { check: "size"; detail: "too_many_files" | "file_too_large" | "too_large" };
 
 export type StoreArtifactValidation =
   | { ok: true; manifest: Record<string, unknown>; runtime: "static" | "vite"; entry: string }
   | ({ ok: false } & StoreArtifactProblem);
 
-const BUILD_OUTPUT_SEGMENT = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$/;
+// Mirror app-runtime/manifest-schema.ts. The installer fills in missing identity and runtime
+// fields. Keep other fields in the original manifest so the installer can use them.
+const CommunityRuntimeManifestSchema = z.object({
+  name: z.string().min(1).optional(),
+  slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/).optional(),
+  version: z.string().regex(/^\d+\.\d+\.\d+/).optional(),
+  runtimeVersion: z.string().regex(/^[\^~]?\d+\.\d+\.\d+$/).optional(),
+  description: z.string().optional(),
+  category: z.string().optional(),
+  icon: z.string().optional(),
+  author: z.string().optional(),
+  database: z.literal("postgres").optional(),
+  scope: z.literal("personal").optional(),
+  build: z.object({
+    install: z.string().optional(),
+    command: z.string(),
+    output: z.string(),
+    timeout: z.number().int().positive().optional(),
+    sourceGlobs: z.array(z.string()).optional(),
+  }).optional(),
+  serve: z.object({
+    start: z.string(),
+    healthCheck: z.string().optional(),
+    startTimeout: z.number().int().positive().optional(),
+    idleShutdown: z.number().int().positive().optional(),
+  }).optional(),
+  resources: z.object({
+    memoryMb: z.number().int().positive().optional(),
+    cpuShares: z.number().int().positive().optional(),
+    maxFileHandles: z.number().int().positive().optional(),
+  }).optional(),
+  permissions: z.array(z.string()).optional(),
+  publishing: SitePublishingSchema.optional(),
+  collaboration: CollaborativeAppManifestDeclarationSchema.optional(),
+  listingTrust: z.string().optional(),
+  hidden: z.boolean().optional(),
+  designs: z.array(z.enum(["flat", "neumorphic", "macos-glass", "winxp", "win11"])).min(1).optional(),
+  dev: z.boolean().optional(),
+  distributionStatus: z.never().optional(),
+});
 
 /**
  * The one definition of an installable artifact, used by the platform's automated checks and by
  * the computer's verifier, so a version never goes live that a computer then refuses. Pure.
  * - Paths: relative, "/" separated, no empty, "." or ".." segment, no dotfile or dot-folder, at
  *   most 16 segments, no duplicate, and no matrix.json below the root (one app per listing).
- * - Manifest (matrix.json, optional): a JSON object. `runtime` is static (the default) or vite.
- *   A vite app has `build.command` and `build.output` (a folder inside the app) and ships
- *   `<output>/index.html`; a static app ships `index.html`.
+ * - Manifest (matrix.json, optional): valid runtime fields with personal scope. Static apps
+ *   ship `index.html`. Vite apps must declare their build and ship `dist/index.html`,
+ *   the entry the runtime serves.
  */
 export function validateStoreArtifact(files: readonly { path: string; bytes: Uint8Array }[]): StoreArtifactValidation {
   if (files.length > STORE_ARTIFACT_LIMITS.maxFiles) return { ok: false, check: "size", detail: "too_many_files" };
   const paths = new Set<string>();
+  let totalBytes = 0;
   for (const file of files) {
     const parts = file.path.split("/");
     if (file.path.includes("\\") || file.path.includes("\0") || parts.length > STORE_ARTIFACT_LIMITS.maxDepth || parts.some(p => p === "" || p.startsWith("."))) {
@@ -45,6 +98,8 @@ export function validateStoreArtifact(files: readonly { path: string; bytes: Uin
     if (paths.has(file.path)) return { ok: false, check: "manifest", detail: "duplicate_path" };
     if (parts.length > 1 && parts[parts.length - 1]!.toLowerCase() === "matrix.json") return { ok: false, check: "manifest", detail: "nested_manifest" };
     if (file.bytes.length > STORE_ARTIFACT_LIMITS.maxFileBytes) return { ok: false, check: "size", detail: "file_too_large" };
+    totalBytes += file.bytes.length;
+    if (totalBytes > STORE_ARTIFACT_MAX_BYTES) return { ok: false, check: "size", detail: "too_large" };
     paths.add(file.path);
   }
   let manifest: Record<string, unknown> = {};
@@ -60,16 +115,19 @@ export function validateStoreArtifact(files: readonly { path: string; bytes: Uin
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return { ok: false, check: "manifest", detail: "invalid_manifest" };
     manifest = parsed as Record<string, unknown>;
   }
-  const runtime = manifest.runtime ?? "static";
+  const runtime = manifest.runtime === undefined ? "static" : manifest.runtime;
   if (runtime !== "static" && runtime !== "vite") return { ok: false, check: "runtime", detail: "needs_server" };
+  const parsed = CommunityRuntimeManifestSchema.safeParse(manifest);
+  if (!parsed.success) {
+    const buildInvalid = runtime === "vite" && parsed.error.issues.every(issue => issue.path[0] === "build");
+    return { ok: false, check: "manifest", detail: buildInvalid ? "invalid_build" : "invalid_manifest" };
+  }
   if (runtime === "static") {
     return paths.has("index.html") ? { ok: true, manifest, runtime, entry: "index.html" } : { ok: false, check: "manifest", detail: "missing_index_html" };
   }
-  const build = (typeof manifest.build === "object" && manifest.build !== null ? manifest.build : {}) as { command?: unknown; output?: unknown };
-  const segments = typeof build.output === "string" ? build.output.replace(/^\.\//, "").replace(/\/+$/, "").split("/") : [];
-  // The app runtime's manifest schema requires both `build.command` and `build.output` for vite.
-  if (typeof build.command !== "string" || segments.length === 0 || segments.length >= STORE_ARTIFACT_LIMITS.maxDepth || !segments.every(s => BUILD_OUTPUT_SEGMENT.test(s))) return { ok: false, check: "manifest", detail: "invalid_build" };
-  const entry = `${segments.join("/")}/index.html`;
+  const output = parsed.data.build?.output.replace(/^\.\//, "").replace(/\/+$/, "");
+  if (output !== "dist") return { ok: false, check: "manifest", detail: "invalid_build" };
+  const entry = "dist/index.html";
   return paths.has(entry) ? { ok: true, manifest, runtime, entry } : { ok: false, check: "manifest", detail: "missing_built_entry" };
 }
 
@@ -86,13 +144,13 @@ export const StoreSubmissionSchema = z.strictObject({
   visibility: z.enum(["public", "org", "link"]),
   autoUpdate: z.boolean(),
   scrubSummary: z.strictObject({ removed: z.number().int().min(0), kept: z.number().int().min(0), filesChecked: z.number().int().min(1), findingHashes: z.array(z.string().regex(/^[a-f0-9]{24}$/)).max(1000) }),
-  artifact: z.strictObject({ sha256: z.string().regex(/^[a-f0-9]{64}$/), base64: z.string().min(1).max(Math.ceil(STORE_ARTIFACT_MAX_BYTES / 3) * 4) }),
+  artifact: z.strictObject({ sha256: z.string().regex(/^[a-f0-9]{64}$/), base64: z.string().min(1).max(STORE_ARTIFACT_BASE64_MAX_BYTES) }),
   /** One id per submit attempt, reused on retry: a lost reply recovers the version already accepted. */
   requestId: z.uuid().optional(),
 });
 export type StoreSubmission = z.infer<typeof StoreSubmissionSchema>;
 
-export const STORE_CHECK_IDS = ["manifest", "runtime", "secret_rescan", "capabilities", "remote_code", "size"] as const;
+export const STORE_CHECK_IDS = ["manifest", "runtime", "secret_rescan", "capabilities", "remote_code", "external_resources", "size", "signer"] as const;
 export const StoreCheckIdSchema = z.enum(STORE_CHECK_IDS);
 export type StoreCheckId = z.infer<typeof StoreCheckIdSchema>;
 
@@ -133,6 +191,28 @@ export function detectRemoteCode(text: string): boolean {
     || /coinhive|cryptonight|stratum\+tcp:\/\//i.test(text);
 }
 
+const APP_CODE = /\.(?:html?|[cm]?[jt]sx?|vue|svelte)$/i;
+const APP_MARKUP = /\.(?:html?|[jt]sx|vue|svelte)$/i;
+const EXTERNAL_FETCH = /(?<![\w$.])(?:(?:window|globalThis)\.)?fetch\s*\(\s*["'`]\s*(?:https?:)?\/\//i;
+const EXTERNAL_CSS = /(?:\burl\s*\(\s*["']?|@import\s*["'])\s*(?:https?:)?\/\//i;
+const RESOURCE_TAG = /<(script|style|img|iframe|link)(?=[\s/>])[^<>]{0,4096}>/gi;
+const EXTERNAL_SRC = /\s(?:src|srcset)\s*=\s*["']?\s*(?:https?:)?\/\//i;
+const EXTERNAL_HREF = /\shref\s*=\s*["']?\s*(?:https?:)?\/\//i;
+const LOADING_REL = /\srel\s*=\s*["']?(?:stylesheet|preload|modulepreload|icon)(?=[\s"'/>])/i;
+
+/** Static checks for literal resource URLs blocked by the app iframe CSP. */
+export function detectExternalResources({ path, text }: { path: string; text: string }): boolean {
+  if (APP_CODE.test(path) && EXTERNAL_FETCH.test(text)) return true;
+  if ((APP_MARKUP.test(path) || /\.css$/i.test(path)) && EXTERNAL_CSS.test(text)) return true;
+  if (!APP_MARKUP.test(path)) return false;
+  for (const [tag, name] of text.matchAll(RESOURCE_TAG)) {
+    if (name?.toLowerCase() === "link") {
+      if (LOADING_REL.test(tag) && EXTERNAL_HREF.test(tag)) return true;
+    } else if (EXTERNAL_SRC.test(tag)) return true;
+  }
+  return false;
+}
+
 /** What the platform signs (R-IN-9b): the version's identity, its artifact and its review state. */
 export function storeSignaturePayload(input: { listingId: string; versionId: string; artifactSha256: string; reviewState: string }): string {
   return ["matrix-store-sig/1", input.listingId, input.versionId, input.artifactSha256, input.reviewState].join("\n");
@@ -149,7 +229,7 @@ export const StoreSignedArtifactSchema = z.strictObject({
   signature: z.string().regex(/^[A-Za-z0-9_-]{40,200}$/),
   signingKeyId: z.string().regex(/^[a-z0-9-]{1,40}$/),
   capabilities: z.array(z.strictObject({ id: StoreServiceIdSchema, name: z.string().max(60), optional: z.boolean(), actions: z.array(z.string().regex(/^[a-z][a-z0-9_]{0,63}$/)).max(16) })).max(8),
-  artifactBase64: z.string().min(1).max(Math.ceil(STORE_ARTIFACT_MAX_BYTES / 3) * 4),
+  artifactBase64: z.string().min(1).max(STORE_ARTIFACT_BASE64_MAX_BYTES),
 });
 export type StoreSignedArtifact = z.infer<typeof StoreSignedArtifactSchema>;
 

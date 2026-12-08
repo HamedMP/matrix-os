@@ -1,7 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod/v4';
-import { StoreCatalogQuerySchema, StoreError, StoreInstallRecordSchema, StoreReviewDecisionSchema, StoreSubmissionSchema, StoreListingIdSchema, StoreRatingSetSchema, StoreSearchQuerySchema, storeErrorStatus } from '@matrix-os/contracts/store';
+import { STORE_ARTIFACT_HTTP_MAX_BYTES, StorePlatformCatalogQuerySchema, StoreError, StoreInstallRecordSchema, StoreReviewDecisionSchema, StoreSubmissionSchema, StoreListingIdSchema, StoreRatingSetSchema, StoreSearchQuerySchema, storeErrorStatus } from '@matrix-os/contracts/store';
 import { authenticateStoreMachine } from './machine-auth.js';
 import { listStoreReviews, recordStoreInstall, recordStoreUninstall, setStoreRating } from './ratings-repository.js';
 import type { StoreArtifactStore } from './artifact-store.js';
@@ -14,7 +14,7 @@ import { getPublicListing, listPublicCatalog } from './catalog-repository.js';
 
 export interface StoreRoutesOptions {
   db: PlatformDB | null;
-  /** Signs search cursors with a key shared by every instance (derived from the platform secret). */
+  /** Signs catalog and search cursors with a key shared by every instance (derived from the platform secret). */
   cursorSecret?: string;
   /** Public keys of the artifact keyring (`GET /keys`); computers pin them. */
   keyring?: { id: string; publicKeyPem: string }[];
@@ -50,9 +50,9 @@ export function createStoreRoutes(options: StoreRoutesOptions): Hono {
 
   app.get('/catalog', async c => {
     try {
-      const query = StoreCatalogQuerySchema.safeParse(c.req.query());
+      const query = StorePlatformCatalogQuerySchema.safeParse(c.req.query());
       if (!query.success) throw new StoreError('invalid_request');
-      return c.json(await listPublicCatalog(options.db!, query.data));
+      return c.json(await listPublicCatalog(options.db!, query.data, cursorKey));
     } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
   });
 
@@ -107,8 +107,8 @@ async function readJson(c: Context): Promise<unknown> {
 export function createStoreMachineRoutes(options: { db: PlatformDB | null; platformSecret: string | undefined; artifacts?: StoreArtifactStore | null; signer?: StoreSigner | null }): Hono {
   const app = new Hono();
   const small = bodyLimit({ maxSize: 32 * 1024, onError: c => c.json({ error: 'too_large' }, 413) });
-  const submission = bodyLimit({ maxSize: 12 * 1024 * 1024, onError: c => c.json({ error: 'too_large' }, 413) });
-  // Submissions carry the artifact (8 MB as base64); every other machine route stays at 32 KB.
+  const submission = bodyLimit({ maxSize: STORE_ARTIFACT_HTTP_MAX_BYTES, onError: c => c.json({ error: 'too_large' }, 413) });
+  // Submissions carry the encoded artifact. Every other machine route stays at 32 KB.
   app.use('*', (c, next) => (c.req.path.endsWith('/submissions') ? submission : small)(c, next));
   app.use('*', async (c, next) => { c.header('Cache-Control', 'no-store'); await next(); });
 
@@ -177,7 +177,7 @@ export function createStoreMachineRoutes(options: { db: PlatformDB | null; platf
  * Operator review queue, mounted at `/admin/store` behind the platform admin bearer. The Clerk
  * reviewer console with the `STORE_REVIEWER_USER_IDS` allowlist (spec 2786 Q2) replaces it.
  */
-export function createStoreAdminRoutes(options: { db: PlatformDB | null }): Hono {
+export function createStoreAdminRoutes(options: { db: PlatformDB | null; signer: StoreSigner | null }): Hono {
   const app = new Hono();
   app.use('*', bodyLimit({ maxSize: 16 * 1024, onError: c => c.json({ error: 'too_large' }, 413) }));
   app.get('/reviews', async c => {
@@ -192,7 +192,7 @@ export function createStoreAdminRoutes(options: { db: PlatformDB | null }): Hono
       const versionId = z.uuid().safeParse(c.req.param('versionId'));
       const body = StoreReviewDecisionSchema.safeParse(await readJson(c));
       if (!versionId.success || !body.success) throw new StoreError('invalid_request');
-      return c.json(await decideStoreReview(options.db, { versionId: versionId.data, baseRevision: body.data.baseRevision, reviewerId: 'operator', decision: body.data.decision, ruleId: body.data.ruleId, message: body.data.message }));
+      return c.json(await decideStoreReview(options.db, { versionId: versionId.data, baseRevision: body.data.baseRevision, reviewerId: 'operator', signer: options.signer, decision: body.data.decision, ruleId: body.data.ruleId, message: body.data.message }));
     } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
   });
   return app;
