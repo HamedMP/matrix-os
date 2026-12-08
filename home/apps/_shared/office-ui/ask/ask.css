@@ -8,6 +8,7 @@
 .oui-ask-chip:focus-visible { outline: none; box-shadow: var(--oui-focus); }
 .oui-ask-card {
   position: absolute; z-index: 6; box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; width: min(420px, calc(100% - 24px));
+  max-height: calc(100vh - 16px); overflow: auto;
   padding: 12px; border: 1px solid var(--oui-line); border-radius: 12px; background: var(--app-card); color: var(--app-fg); box-shadow: var(--oui-shadow);
 }
 .oui-ask-card__head { display: flex; align-items: center; gap: 8px; font-size: 13px; }

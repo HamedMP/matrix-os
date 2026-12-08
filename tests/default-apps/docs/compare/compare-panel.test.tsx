@@ -173,7 +173,12 @@ describe("Compare with siblings (spec 2788 OFF-2)", () => {
       entries: [{ name: "contract.docx", path: `${dir}/contract.docx` }, { name: "contract-v2.docx", path: `${dir}/contract-v2.docx` }]
         .map((entry) => ({ ...entry, kind: "file" as const, size: 1, modifiedAt: "2026-12-01T00:00:00Z" })),
     });
-    render(<ComparePanel session={session} editor={fakeEditor() as unknown as DocumentEditorController} files={{ ...files, list }} suggestVersions onClose={() => undefined} />);
+    const view = render(<ComparePanel session={session} editor={fakeEditor() as unknown as DocumentEditorController} files={{ ...files, list }} suggestVersions onClose={() => undefined} />);
+    await until(() => screen.queryByRole("button", { name: /contract-v2\.docx/ }) !== null);
+    // Fault: turning the flag off leaves the loaded suggestions usable.
+    view.rerender(<ComparePanel session={session} editor={fakeEditor() as unknown as DocumentEditorController} files={{ ...files, list }} suggestVersions={false} onClose={() => undefined} />);
+    expect(screen.queryByRole("button", { name: /contract-v2\.docx/ })).toBeNull();
+    view.rerender(<ComparePanel session={session} editor={fakeEditor() as unknown as DocumentEditorController} files={{ ...files, list }} suggestVersions onClose={() => undefined} />);
     await until(() => screen.queryByRole("button", { name: /contract-v2\.docx/ }) !== null);
     fireEvent.click(screen.getByRole("button", { name: /contract-v2\.docx/ }));
     await until(() => screen.queryByRole("article") !== null);

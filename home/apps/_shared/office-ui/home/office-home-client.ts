@@ -100,6 +100,24 @@ export const UNDO_WINDOW_MS = 5_000;
 const memory = new Map<string, { items: OfficeHomeItem[]; pinned: OfficeHomeItem[]; counts: OfficeHomeCounts; asOf: string }>();
 const MEMORY_MAX = 4;
 
+/** Pages the server reads at most to find one row: the whole 500-row home at 50 a page, per view. */
+const FIND_ROW_MAX_PAGES = Math.ceil(500 / 50);
+
+/** The row's current server state from Pinned, then Recent, or null when it is not on the home. */
+async function findCurrentRow(officeHome: MatrixOSOfficeHome, id: string): Promise<OfficeHomeItem | null> {
+  for (const view of ["pinned", "recent"] as const) {
+    let cursor: string | undefined;
+    for (let page = 0; page < FIND_ROW_MAX_PAGES; page++) {
+      const reply = await officeHome.list({ view, limit: 50, ...(cursor ? { cursor } : {}) });
+      const found = reply.items.find((entry) => entry.id === id);
+      if (found) return found;
+      if (!reply.nextCursor) break;
+      cursor = reply.nextCursor;
+    }
+  }
+  return null;
+}
+
 export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheKey: string, now: () => Date = () => new Date()): OfficeHomeState {
   const cached = memory.get(cacheKey);
   const [status, setStatus] = useState<OfficeHomeState["status"]>(cached ? "ready" : "loading");
@@ -187,16 +205,21 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
     sendPin(item, item.pinnedAt === null);
   }, [sendPin, pending]);
 
+  /** Why the last remove, undo or kept pin failed, shown in the undo bar; null when nothing failed. */
+  const [removeError, setRemoveError] = useState<string | null>(null);
   const keepMine = useCallback((id: string) => {
     const choice = pending.find((entry) => entry.id === id);
     if (!choice || !officeHome) return;
-    // Read the server's current revision, then re-apply the owner's choice on it.
-    officeHome.list({ view: "recent", limit: 50 }).then((reply) => {
-      const fresh = reply.items.find((entry) => entry.id === id);
-      if (fresh) sendPin(fresh, choice.pinned);
-      else setPending((list) => list.filter((entry) => entry.id !== id));
+    // Read the server's current revision, then re-apply the owner's choice on it. The row can
+    // be on any page (reached through Show more), so read Pinned, then Recent, page by page.
+    void findCurrentRow(officeHome, id).then((fresh) => {
+      if (!live.current) return;
+      if (fresh) { sendPin(fresh, choice.pinned); return; }
+      setPending((list) => list.filter((entry) => entry.id !== id));
+      setRemoveError("Couldn't pin · No longer on your home");
+      reload();
     }, (error: unknown) => console.warn("[office-home] reread failed", error instanceof Error ? error.name : "UnknownError"));
-  }, [pending, officeHome, sendPin]);
+  }, [pending, officeHome, sendPin, reload]);
 
   const useTheirs = useCallback((id: string) => {
     setPending((list) => list.filter((entry) => entry.id !== id));
@@ -204,8 +227,6 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
   }, [reload]);
 
   const [removed, setRemoved] = useState<{ item: OfficeHomeItem; revision: number } | null>(null);
-  /** Why the last remove or undo failed, shown in the undo bar; null when nothing failed. */
-  const [removeError, setRemoveError] = useState<string | null>(null);
   const remove = useCallback((item: OfficeHomeItem) => {
     if (!officeHome) return;
     // Optimistic: the card goes at once; a failure puts it back and says so.

@@ -47,7 +47,9 @@ export function busyMinutesToday(event: CalendarEvent, today: DayKey, timeZone: 
   const start = Math.max(instantToMs(block.start), dayStart);
   const end = Math.min(instantToMs(block.end), dayEnd);
   if (end <= start) return null;
-  return [(start - dayStart) / 60_000, end >= dayEnd ? 24 * 60 : (end - dayStart) / 60_000] as const;
+  // Wall-clock minutes, like the Now marker and the workday bounds: on a day the clocks
+  // change, elapsed time since midnight is not the time on the clock.
+  return [start <= dayStart ? 0 : wallMinutesAt(start, timeZone), end >= dayEnd ? 24 * 60 : wallMinutesAt(end, timeZone)] as const;
 }
 
 /** Today's timed events and agent proposals in wall-time order, the Now marker, and free gaps. */

@@ -78,7 +78,9 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
     setDeclining((list) => list.filter((id) => id !== proposalId));
   };
 
-  const answered = state.accountsStatus === "ready" && state.eventsStatus === "ready" && state.unreadAccounts.length === 0;
+  // "Free" needs today's events: the loaded range must hold now (not another week the owner visited).
+  const rangeHasToday = instantToMs(state.range.start) <= now && now < instantToMs(state.range.end);
+  const answered = rangeHasToday && state.accountsStatus === "ready" && state.eventsStatus === "ready" && state.unreadAccounts.length === 0;
   const timeline = useMemo(() => todayTimeline({ events: state.events, proposals: state.proposals, timeZone: state.timeZone, now, allAccountsAnswered: answered }),
     [state.events, state.proposals, state.timeZone, now, answered]);
   const approvals = useMemo(() => toApprove(state.proposals, state.events, now, state.timeZone).filter((item) => !declining.includes(item.proposal.id)),

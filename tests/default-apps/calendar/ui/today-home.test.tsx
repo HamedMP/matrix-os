@@ -35,8 +35,13 @@ describe("Calendar Today home", () => {
     expect(screen.getByRole("heading", { name: "Upcoming" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Open week view" }));
     expect(screen.getByRole("toolbar", { name: "Calendar" })).toBeTruthy();
+    // Fault: coming back from another week draws that week's events as today.
+    act(() => { store.shift(1); });
+    await settle();
     fireEvent.click(screen.getByRole("button", { name: "Today home" }));
     expect(screen.getByRole("heading", { name: /^Today/ })).toBeTruthy();
+    await settle();
+    expect(screen.getByText("Standup")).toBeTruthy();
   });
 
   // Fault: Approve creates an event or sends an invite without the owner's confirm.
