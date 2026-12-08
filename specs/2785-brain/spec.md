@@ -266,7 +266,7 @@ Every bundle in the window keeps working because the tables it reads still recei
 - **Startup:** `startup/brain.ts` (`startBrain({app, kysely, homePath, flags, ports})`, all dependencies injected, no `globalThis`) runs, in order:
   1. `bootstrapBrainDatabase(kysely)` (advisory lock, ordered migrations);
   2. `new BrainEventBus({kysely, maxSubscribersPerOwner: 32, maxSubscribers: 256})`;
-  3. `new VaultService({homePath, lock: withOwnerFileMutation, events})`, then the boot temp-file sweep (P-1);
+  3. Construct `VaultService` with `withOwnerFileMutation`, `withOwnerFilePublishLock` and the event bus, then run the boot temp-file sweep (P-1). The first guard orders in-process vault operations. The per-path publish lock is shared with sync. Revalidate each source and destination under its publish lock before changing the file. Check `lock.assertHeld()` immediately before each rename, link or unlink. Expired and busy locks return a retryable error. A changed version returns a conflict and preserves the newer file. Acquire multiple path locks in sorted order and keep network calls and large writes outside them;
   4. `new VaultWatcher({root: ~/brain, ...})`: a dedicated chokidar instance with native events (`usePolling: false`), falling back to 5 s polling on `ENOSPC`/watch-limit errors and reporting that as a degraded footer state; reconcile runs with `fs/promises` only;
   5. `new BrainJobRunner({kysely, leaseMs: 60_000, concurrency})`, which resumes expired leases and overdue forgets;
   6. route factories for personal, company and internal routes, mounted with one line in `server.ts`. Every request passes WS-2 `featureGate` first, so with the flags off they answer 503 `unavailable` (2780 interfaces), never 404.

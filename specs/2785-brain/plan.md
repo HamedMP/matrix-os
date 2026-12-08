@@ -86,6 +86,7 @@ WS-7 also deletes these, by agreement with WS-15:
   - the flag off returns 503 `unavailable` through `featureGate` (never 404);
   - an oversized PUT returns 413, and a DELETE without a body still passes `bodyLimit`;
   - a stale `baseEtag` returns 409, and the UI keeps the local text;
+  - when sync publishes after an editor reads its base and before Brain obtains the same path lock, the save returns 409 and keeps the synced bytes. If the lock is lost just before publication, return retryable busy and preserve the current file;
   - concurrent `bootstrapBrainDatabase` calls are idempotent;
   - templates are created with `wx` and never overwrite;
   - the tree is paginated (≤ 500 entries per page);
