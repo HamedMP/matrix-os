@@ -10,6 +10,7 @@ import { computerDisplayName } from "./mobile-rows.js";
 
 export * from "./mobile-rows.js";
 export * from "./mobile-pairing.js";
+export * from "./mobile-rabbits-view.js";
 
 const BASE64URL_32_BYTES = /^[A-Za-z0-9_-]{43}$/;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
@@ -1211,6 +1212,8 @@ export interface RabbitRow {
   blockingNeed: RabbitNeedKind | null;
   revision: number;
   asOf: number;
+  /** Measured spend today in micro-USD; null when unknown or paid through a plan (M6.1 card corner). */
+  spendMicroUsd: number | null;
 }
 
 const RABBIT_WORD: Record<RabbitRowState, string> = {
@@ -1239,6 +1242,7 @@ export function rabbitRowFromWs6(computerId: string, wire: Ws6Rabbit): RabbitRow
     blockingNeed,
     revision: wire.revision,
     asOf: Date.parse(wire.status.asOf) || 0,
+    spendMicroUsd: wire.today.kind === "usd" && typeof wire.today.microUsd === "number" ? wire.today.microUsd : null,
   };
 }
 
