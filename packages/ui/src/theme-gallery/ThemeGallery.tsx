@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Check } from "lucide-react";
 import { ACCENT_SWATCHES, type ThemeActive, type ThemeList, type ThemeSummary } from "@matrix-os/contracts/theme-file";
 import { ACCENT_NAMES, checkCustomAccent, themeGallerySections } from "./model.js";
+import { ModePreview } from "./ModePreview.js";
 
 export interface ThemeGalleryProps {
   themes: ThemeList | null;
@@ -22,7 +23,7 @@ const TILE_GRID = "grid grid-cols-1 gap-[10px] @min-[350px]:grid-cols-2 @min-[53
 function Heading({ title, detail }: { title: string; detail?: string }) {
   return (
     <div className="mb-2">
-      <h3 className="text-[14px] font-semibold" style={{ color: PRIMARY }}>{title}</h3>
+      <h3 className="text-[15px] leading-5 font-semibold" style={{ color: PRIMARY }}>{title}</h3>
       {detail ? <p className="text-[12px]" style={{ color: SECONDARY }}>{detail}</p> : null}
     </div>
   );
@@ -36,18 +37,18 @@ function ThemeTile({ theme, selected, disabled, onPick }: { theme: ThemeSummary;
       aria-label={`Theme: ${theme.name}${selected ? ", applied" : ""}`}
       disabled={disabled}
       onClick={onPick}
-      className="flex min-w-0 flex-col gap-1.5 rounded-lg border p-1.5 text-left disabled:opacity-60"
+      className="flex min-w-0 flex-col gap-2 rounded-[14px] border p-2 text-left aria-pressed:border-2 disabled:opacity-60"
       style={{ borderColor: selected ? PRIMARY : LINE }}
     >
-      <span className="flex h-9 overflow-hidden rounded">
+      <span className="flex h-10 overflow-hidden rounded-md">
         <span className="flex-1" style={{ background: theme.preview.background }} />
         <span className="flex-1" style={{ background: theme.preview.foreground }} />
         <span className="flex-1" style={{ background: theme.preview.accent }} />
       </span>
-      <span className="flex items-center justify-between px-0.5 text-[12px]" style={{ color: PRIMARY }}>
+      <span className="flex items-center justify-between text-[12px] leading-4 font-medium" style={{ color: PRIMARY }}>
         <span className="truncate">{theme.name}</span>
         {theme.source !== "builtin" ? <span className="rounded px-1 text-[10px] font-medium" style={{ background: "rgba(59,130,246,0.12)", color: "#2563eb" }}>{theme.source === "file" ? "File" : "App"}</span> : null}
-        {selected ? <Check size={12} aria-hidden="true" /> : null}
+        {selected ? <Check size={14} aria-hidden="true" /> : null}
       </span>
     </button>
   );
@@ -80,10 +81,14 @@ export function ThemeGallery({ themes, active, offline, onApply, onOpenFolder }:
               aria-checked={active?.mode === mode}
               disabled={disabled}
               onClick={() => onApply({ mode })}
-              className="min-w-0 rounded-lg border px-3 py-2 text-left text-[13px] capitalize disabled:opacity-60"
+              className="flex min-w-0 flex-col gap-2 rounded-[14px] border p-2 text-left text-[13px] leading-[18px] font-medium capitalize aria-checked:border-[1.5px] disabled:opacity-60"
               style={{ borderColor: active?.mode === mode ? PRIMARY : LINE, color: PRIMARY }}
             >
-              {mode}
+              <ModePreview mode={mode} />
+              <span className="flex items-center gap-1.5 px-1">
+                {mode}
+                {active?.mode === mode ? <Check size={14} aria-hidden="true" /> : null}
+              </span>
             </button>
           ))}
         </div>
