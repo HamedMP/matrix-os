@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { WHATSAPP_REGION_NOTE, type RabbitChannel, type RabbitConnectionStatus, type RabbitLinkStart } from "@matrix-os/contracts";
 import { MessagingRequestError, type MessagingClient } from "./messaging-client.js";
-import { Button } from "../Button.js";
-import { Input } from "../Input.js";
 
 /**
  * Spec 2795 C1, Figma 41.1 right (WhatsApp group 3140:86650): phone number, one-time link code
@@ -42,26 +40,16 @@ export function LinkedRow({ channel, label, maskedHandle, client, onUnlinked }: 
   const [undoing, setUndoing] = useState(false);
   const [failed, setFailed] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const mounted = useRef(true);
-  // Closing the panel during the undo window still unlinks: the request was made, only the undo chance ends.
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      if (!timer.current) return;
-      clearTimeout(timer.current); timer.current = null;
-      void client.rabbit.unlink(channel).catch((error: unknown) => console.warn("[messaging] unlink failed", error instanceof Error ? error.name : "UnknownError"));
-    };
-  }, [client, channel]);
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   const unlink = () => {
     setUndoing(true); setFailed(false);
     timer.current = setTimeout(async () => {
       timer.current = null;
       setUndoing(false);
-      try { await client.rabbit.unlink(channel); if (mounted.current) onUnlinked(); }
+      try { await client.rabbit.unlink(channel); onUnlinked(); }
       catch (error: unknown) {
         console.warn("[messaging] unlink failed", error instanceof Error ? error.name : "UnknownError");
-        if (mounted.current) setFailed(true);
+        setFailed(true);
       }
     }, UNLINK_UNDO_MS);
   };
@@ -75,9 +63,9 @@ export function LinkedRow({ channel, label, maskedHandle, client, onUnlinked }: 
         </div>
         {undoing ? (
           <span style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12 }}>
-            Unlinking… <Button size="sm" variant="secondary" type="button" onClick={undo}>Undo</Button>
+            Unlinking… <button type="button" onClick={undo}>Undo</button>
           </span>
-        ) : <Button size="sm" variant="secondary" type="button" onClick={unlink}>Unlink</Button>}
+        ) : <button type="button" onClick={unlink}>Unlink</button>}
       </div>
       {failed ? <p role="alert" style={alertStyle}>Couldn't unlink. Try again.</p> : null}
     </>
@@ -99,10 +87,10 @@ function LinkForm({ client, hasCode, onStarted }: { client: MessagingClient; has
       <form style={panelRow} onSubmit={(event) => { event.preventDefault(); void start(); }}>
         <label style={{ display: "flex", flexDirection: "column", gap: 4, flex: 1, fontSize: 13, fontWeight: 500 }}>
           Phone number
-          <Input type="tel" inputMode="tel" autoComplete="tel" placeholder="+49 151 1234 5678" value={phone} maxLength={24}
+          <input type="tel" inputMode="tel" autoComplete="tel" placeholder="+49 151 1234 5678" value={phone} maxLength={24}
             onChange={(event) => setPhone(event.target.value)} style={{ fontSize: 13, padding: "6px 8px" }} />
         </label>
-        <Button size="sm" variant="secondary" type="submit" disabled={busy || phone.trim().length < 7}>{hasCode ? "New code" : "Get code"}</Button>
+        <button type="submit" disabled={busy || phone.trim().length < 7}>{hasCode ? "New code" : "Get code"}</button>
       </form>
       {error ? <p role="alert" style={alertStyle}>{error}</p> : null}
     </>
@@ -119,8 +107,8 @@ function CodeRow({ code, remaining, onOpen }: { code: RabbitLinkStart; remaining
         <p style={panelMuted}>{`Send ${code.code} to the Matrix WhatsApp number. ${remaining}.`}</p>
       </div>
       <span style={{ display: "flex", gap: 8 }}>
-        <Button size="sm" variant="secondary" type="button" onClick={() => { void navigator.clipboard?.writeText(code.code); }}>Copy code</Button>
-        {deepLink && onOpen ? <Button size="sm" variant="secondary" type="button" onClick={() => onOpen(deepLink)}>Open WhatsApp</Button> : null}
+        <button type="button" onClick={() => { void navigator.clipboard?.writeText(code.code); }}>Copy code</button>
+        {deepLink && onOpen ? <button type="button" onClick={() => onOpen(deepLink)}>Open WhatsApp</button> : null}
         {deepLink && !onOpen ? <a href={deepLink} target="_blank" rel="noreferrer noopener">Open WhatsApp</a> : null}
       </span>
     </div>
@@ -157,7 +145,7 @@ export function RabbitChannelPanel({ client, onOpen }: { client: MessagingClient
     return (
       <div style={{ ...panelBox, padding: 14 }} role="alert">
         <p style={{ margin: 0, fontSize: 13 }}>WhatsApp status is unavailable right now.</p>
-        <Button size="sm" variant="secondary" type="button" onClick={() => void refresh()} style={{ marginTop: 8 }}>Try again</Button>
+        <button type="button" onClick={() => void refresh()} style={{ marginTop: 8 }}>Try again</button>
       </div>
     );
   }

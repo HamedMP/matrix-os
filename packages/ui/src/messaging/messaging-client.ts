@@ -43,7 +43,7 @@ export interface MessagingClient {
       remove(teamId: string, channelId: string, grantId: string): Promise<void>;
     };
     spend: {
-      list(teamId: string, month?: string, cursor?: string | null): Promise<SlackSpendPage>;
+      list(teamId: string, month?: string): Promise<SlackSpendPage>;
       /** `null` returns the person to the org default. */
       setCap(teamId: string, actorId: string, capMicrousd: number | null, baseRevision: number): Promise<"ok" | "conflict">;
       setDefaultCap(teamId: string, defaultCapMicrousd: number, baseRevision: number): Promise<"ok" | "conflict">;
@@ -119,11 +119,9 @@ export function createMessagingClient(transport: MessagingTransport): MessagingC
         },
       },
       spend: {
-        async list(teamId, month, cursor) {
+        async list(teamId, month) {
           if (month !== undefined && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new MessagingRequestError(422);
-          if (cursor && !/^[A-Za-z0-9_-]{1,160}$/.test(cursor)) throw new MessagingRequestError(422);
-          const query = new URLSearchParams({ ...(month ? { month } : {}), ...(cursor ? { cursor } : {}) }).toString();
-          return SlackSpendPageSchema.parse(await transport.get(teamPath(teamId, `/spend${query ? `?${query}` : ""}`)));
+          return SlackSpendPageSchema.parse(await transport.get(teamPath(teamId, `/spend${month ? `?month=${month}` : ""}`)));
         },
         async setCap(teamId, actorId, capMicrousd, baseRevision) {
           if (!/^user_[A-Za-z0-9_-]{1,120}$/.test(actorId)) throw new MessagingRequestError(422);

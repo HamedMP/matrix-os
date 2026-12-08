@@ -16,7 +16,6 @@ export const TELEGRAM_TEXT = {
   unlinked: "Link this chat from Matrix Settings > Messaging > Telegram first.",
   stopped: "Unlinked from Matrix. You can link again from Matrix Settings > Messaging.",
   notLinked: "This chat isn't linked to Matrix.",
-  slowDown: "That's a lot of messages at once. Wait a minute, then send the rest.",
   linked: "You're linked. Send a message to talk to Matrix. Reply STOP to unlink.",
   textOnly: "Matrix on Telegram accepts text for now. Send your request as text.",
   attention: (url: string) => `Matrix needs you. Open this Chat to continue:\n${url}`,
@@ -35,15 +34,10 @@ const UpdateSchema = z.object({
   }).passthrough().optional(),
 }).passthrough();
 
-/** `connectionId` pins the link that existed when the message arrived; a later link never runs older text. */
-const IncomingSchema = z.object({ kind: z.literal("incoming"), text: z.string().max(4096).optional(), username: z.string().max(64).nullable(),
-  connectionId: z.string().max(160).nullable().default(null), failures: z.number().int().min(0).max(10).optional() }).strict();
+const IncomingSchema = z.object({ kind: z.literal("incoming"), text: z.string().max(4096).optional(), username: z.string().max(64).nullable() }).strict();
 const RunSchema = z.object({ kind: z.literal("run"), owner: z.string().max(160), connectionId: z.string().max(160),
-  checkpoint: z.object({ machineId: z.string().max(160), chatId: z.string().max(160), runId: z.string().max(160) }).strict(),
-  failures: z.number().int().min(0).max(10).optional(), notified: z.array(z.string().max(160)).max(20).optional() }).strict();
-/** A reply carries the link it answers, so an unlink before sending cancels it. */
-const ReplySchema = z.object({ kind: z.literal("reply"), text: z.string().min(1).max(4096), connectionId: z.string().max(160).nullable().default(null) }).strict();
-export class TelegramAdmissionError extends Error { constructor() { super("Telegram admission unavailable"); this.name = "TelegramAdmissionError"; } }
+  checkpoint: z.object({ machineId: z.string().max(160), chatId: z.string().max(160), runId: z.string().max(160) }).strict() }).strict();
+const ReplySchema = z.object({ kind: z.literal("reply"), text: z.string().min(1).max(4096) }).strict();
 const PayloadSchema = z.discriminatedUnion("kind", [IncomingSchema, RunSchema, ReplySchema]);
 
 function constantTimeIncludes(candidates: string[], value: string | undefined): boolean {
@@ -79,33 +73,13 @@ export function createTelegramService(deps: {
     const message = update.success ? update.data.message : undefined;
     // Private chats with people only; groups, channels and bots are ignored.
     if (!update.success || !message || message.from.is_bot || message.chat.type !== "private" || message.chat.id !== message.from.id) return;
-    const sender = String(message.from.id);
-    const id = `tg:${update.data.update_id}`;
-    const text = message.text?.trim() ?? "";
-    // R-W4: STOP unlinks immediately at admission, revoking queued and in-flight work, then confirms once.
-    if (/^stop$/i.test(text) || text === "/stop") {
-      const removed = await repo.disconnect({ telegramUserId: sender });
-      const queued = await repo.enqueue({ id, sender, expiresAt: now() + 86_400_000, notice: true,
-        payload: { kind: "reply", text: removed ? TELEGRAM_TEXT.stopped : TELEGRAM_TEXT.notLinked, connectionId: null } });
-      if (queued === "full") throw new TelegramAdmissionError();
-      return;
-    }
-    const connection = await repo.getConnectionBySender(sender);
-    const queued = await repo.enqueue({ id, sender, expiresAt: now() + 86_400_000,
-      payload: { kind: "incoming", text: message.text, username: message.from.username ?? null, connectionId: connection?.id ?? null } });
-    // Nothing stored: answer non-2xx so Telegram retries instead of losing the message.
-    if (queued === "full") throw new TelegramAdmissionError();
-    if (queued === "rate_limited") {
-      await repo.enqueue({ id: `tg:slow:${sender}:${Math.floor(now() / 60_000)}`, sender, expiresAt: now() + 60_000, notice: true,
-        payload: { kind: "reply", text: TELEGRAM_TEXT.slowDown, connectionId: null } });
-    }
+    await repo.enqueue({ id: `tg:${update.data.update_id}`, sender: String(message.from.id), expiresAt: now() + 86_400_000,
+      payload: { kind: "incoming", text: message.text, username: message.from.username ?? null } });
   }
 
-  async function deliver(job: TelegramJob, text: string, connectionId: string | null = null): Promise<void> {
+  async function deliver(job: TelegramJob, text: string): Promise<void> {
     if (!await deps.enabled()) { await repo.finish(job.id, job.fence, "failed"); return; }
-    // An answer for a link that was removed (or replaced) is never sent to the old account.
-    if (connectionId && (await repo.getConnectionBySender(job.sender))?.id !== connectionId) { await repo.finish(job.id, job.fence, "failed"); return; }
-    if (!await repo.checkpoint(job.id, job.fence, { kind: "reply", text, connectionId })) return;
+    if (!await repo.checkpoint(job.id, job.fence, { kind: "reply", text })) return;
     if (!await repo.markSending(job.id, job.fence)) return;
     try {
       await api.sendMessage(job.sender, text);
@@ -121,30 +95,26 @@ export function createTelegramService(deps: {
     const parsed = PayloadSchema.safeParse(job.payload);
     if (!parsed.success || job.expiresAt <= now()) { await repo.finish(job.id, job.fence, "failed"); return; }
     const payload = parsed.data;
-    if (payload.kind === "reply") { await deliver(job, payload.text, payload.connectionId); return; }
+    if (payload.kind === "reply") { await deliver(job, payload.text); return; }
     if (!await deps.enabled()) { await repo.finish(job.id, job.fence, "failed"); return; }
     if (payload.kind === "run") {
       const current = await repo.getConnectionBySender(job.sender);
       if (current?.owner !== payload.owner || current.id !== payload.connectionId) { await repo.finish(job.id, job.fence, "failed"); return; }
       const result = await agent.poll(payload.owner, payload.checkpoint as WhatsAppAgentCheckpoint);
-      // A healthy poll resets the consecutive-failure count.
-      if (result.state === "pending") { if (await repo.checkpoint(job.id, job.fence, { ...payload, failures: 0 })) await repo.retry(job.id, job.fence, 2_000); return; }
+      if (result.state === "pending") { await repo.retry(job.id, job.fence, 2_000); return; }
       if (result.state === "approval" && deps.approvalLink) {
-        if (payload.notified?.includes(result.approval.approvalId)) {
-          if (await repo.checkpoint(job.id, job.fence, { ...payload, failures: 0 })) await repo.retry(job.id, job.fence, 5_000);
-          return;
-        }
-        const url = await deps.approvalLink({ owner: payload.owner, ...payload.checkpoint, approval: result.approval });
-        await repo.enqueue({ id: `${job.id}:after:${result.approval.approvalId}`.slice(0, 200), sender: job.sender, expiresAt: job.expiresAt, notice: true,
-          payload: { ...payload, notified: [...(payload.notified ?? []), result.approval.approvalId].slice(-20) } });
-        await deliver(job, approvalText(result.approval.title, url), payload.connectionId);
+        await deliver(job, approvalText(result.approval.title, await deps.approvalLink({ owner: payload.owner, ...payload.checkpoint, approval: result.approval })));
         return;
       }
       const chatUrl = matrixChatHandoffUrl(deps.publicUrl, payload.checkpoint.chatId);
-      await deliver(job, result.state === "complete" ? result.text || TELEGRAM_TEXT.finished : TELEGRAM_TEXT.attention(chatUrl), payload.connectionId);
+      await deliver(job, result.state === "complete" ? result.text || TELEGRAM_TEXT.finished : TELEGRAM_TEXT.attention(chatUrl));
       return;
     }
     const text = payload.text?.trim() ?? "";
+    if (/^stop$/i.test(text) || text === "/stop") {
+      await deliver(job, await repo.disconnect({ telegramUserId: job.sender }) ? TELEGRAM_TEXT.stopped : TELEGRAM_TEXT.notLinked);
+      return;
+    }
     const start = /^\/start(?:@\w+)?(?:\s+([A-Za-z0-9_-]{1,64}))?$/.exec(text);
     if (start?.[1]) {
       const bound = await repo.bindStart(start[1], job.sender, payload.username);
@@ -152,9 +122,7 @@ export function createTelegramService(deps: {
       return;
     }
     const connection = await repo.getConnectionBySender(job.sender);
-    // Text sent before linking, or under an earlier link, never becomes an AI request.
-    if (!payload.connectionId || !connection) { await deliver(job, TELEGRAM_TEXT.unlinked); return; }
-    if (connection.id !== payload.connectionId) { await repo.finish(job.id, job.fence, "failed"); return; }
+    if (!connection) { await deliver(job, TELEGRAM_TEXT.unlinked); return; }
     if (!text) { await deliver(job, TELEGRAM_TEXT.textOnly); return; }
     if (start) { await deliver(job, TELEGRAM_TEXT.linked); return; }
     const checkpoint = await agent.start({ owner: connection.owner, sender: `tg:${job.sender}`, messageId: job.id, text,
@@ -173,11 +141,8 @@ export function createTelegramService(deps: {
     try { await process(job); }
     catch (error: unknown) {
       log(error);
-      // Count consecutive failures only; successful polls reset the count.
-      const failures = (typeof job.payload.failures === "number" ? job.payload.failures : 0) + 1;
-      const connectionId = typeof job.payload.connectionId === "string" ? job.payload.connectionId : null;
-      if (failures >= 5) await deliver(job, TELEGRAM_TEXT.unavailable, connectionId);
-      else if (await repo.checkpoint(job.id, job.fence, { ...job.payload, failures })) await repo.retry(job.id, job.fence, Math.min(30_000, 1_000 * 2 ** failures));
+      if (job.attempts >= 5) await deliver(job, TELEGRAM_TEXT.unavailable);
+      else await repo.retry(job.id, job.fence, Math.min(30_000, 1_000 * 2 ** job.attempts));
     }
   }
   async function tick(): Promise<void> {
@@ -209,7 +174,6 @@ export function createTelegramService(deps: {
       }
       try { await ingest(body); }
       catch (error: unknown) {
-        // TelegramAdmissionError (queue full) and database errors both ask Telegram to retry.
         console.warn("[telegram] webhook admission failed", error instanceof Error ? error.name : "UnknownError");
         // Telegram retries non-2xx deliveries; the update_id keeps the retry idempotent.
         return c.json({ error: "unavailable" }, 503);

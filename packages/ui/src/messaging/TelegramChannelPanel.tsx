@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from "react";
 import { TELEGRAM_BOT_DISPLAY, type RabbitConnectionStatus, type RabbitLinkStart } from "@matrix-os/contracts";
 import type { MessagingClient } from "./messaging-client.js";
 import { LinkedRow, panelBox, panelDivider, panelMuted, panelRow, remainingLabel } from "./RabbitChannelPanel.js";
-import { Button } from "../Button.js";
 
 /**
  * Spec 2795 C2 (R-T2, Figma 41.4): "Open Telegram" deep link (10 min), then "Link @handle?" so a
@@ -17,12 +16,7 @@ export function TelegramChannelPanel({ client, onOpen }: { client: MessagingClie
   const [clock, setClock] = useState(() => Date.now());
 
   const refresh = useCallback(async () => {
-    try {
-      const next = await client.rabbit.status("telegram");
-      setStatus(next); setFailed(false);
-      // Linked or unavailable: the pending link is done, so polling stops.
-      if (next.state === "linked" || next.state === "unavailable") setLink(null);
-    }
+    try { setStatus(await client.rabbit.status("telegram")); setFailed(false); }
     catch (refreshError: unknown) {
       console.warn("[messaging] Telegram status unavailable", refreshError instanceof Error ? refreshError.name : "UnknownError");
       setFailed(true);
@@ -50,7 +44,7 @@ export function TelegramChannelPanel({ client, onOpen }: { client: MessagingClie
     return (
       <div style={{ ...panelBox, padding: 14 }} role="alert">
         <p style={{ margin: 0, fontSize: 13 }}>Telegram status is unavailable right now.</p>
-        <Button size="sm" variant="secondary" type="button" onClick={() => void refresh()} style={{ marginTop: 8 }}>Try again</Button>
+        <button type="button" onClick={() => void refresh()} style={{ marginTop: 8 }}>Try again</button>
       </div>
     );
   }
@@ -77,8 +71,8 @@ function ConfirmRow({ handle, busy, error, onLink, onNotMe }: { handle: string |
           <p style={panelMuted}>Only confirm if this is your own Telegram account.</p>
         </div>
         <span style={{ display: "flex", gap: 8 }}>
-          <Button size="sm" variant="secondary" type="button" disabled={busy} onClick={onLink}>Link</Button>
-          <Button size="sm" variant="secondary" type="button" disabled={busy} onClick={onNotMe}>Not me</Button>
+          <button type="button" disabled={busy} onClick={onLink}>Link</button>
+          <button type="button" disabled={busy} onClick={onNotMe}>Not me</button>
         </span>
       </div>
       {error ? <p role="alert" style={{ ...panelMuted, padding: "0 14px 12px" }}>{error}</p> : null}
@@ -97,12 +91,12 @@ function LinkView({ link, remaining, busy, error, onOpen, onGetLink }: {
           <p style={{ margin: 0, fontSize: 13, fontWeight: 500 }}>Telegram</p>
           <p style={panelMuted}>{`Talk to Matrix through ${TELEGRAM_BOT_DISPLAY}, from anywhere.`}</p>
         </div>
-        <Button size="sm" variant="secondary" type="button" disabled={busy} onClick={onGetLink}>{link ? "New link" : "Get link"}</Button>
+        <button type="button" disabled={busy} onClick={onGetLink}>{link ? "New link" : "Get link"}</button>
       </div>
       {link && remaining && deepLink ? (
         <div style={panelDivider}>
           <p style={panelMuted}>{`Open Telegram and press Start. ${remaining}.`}</p>
-          {onOpen ? <Button size="sm" variant="secondary" type="button" onClick={() => onOpen(deepLink)}>Open Telegram</Button>
+          {onOpen ? <button type="button" onClick={() => onOpen(deepLink)}>Open Telegram</button>
             : <a href={deepLink} target="_blank" rel="noreferrer noopener">Open Telegram</a>}
         </div>
       ) : null}

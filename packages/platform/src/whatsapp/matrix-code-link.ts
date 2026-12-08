@@ -69,12 +69,8 @@ export function createWhatsAppMatrixCodeLinks(platform: PlatformDB, configuredKe
       const live = await trx.selectFrom('whatsapp_link_challenges').select((eb) => eb.fn.countAll<number>().as('count'))
         .where('expires_at', '>', time).executeTakeFirstOrThrow();
       if (Number(live.count) >= 10_000) throw new MatrixCodeLinkError('capacity');
-      // At most 5 codes per owner per 10 minutes, so one account cannot crowd out everyone else.
-      const recent = await trx.selectFrom('whatsapp_link_challenges').select((eb) => eb.fn.countAll<number>().as('count'))
-        .where('direction', '=', 'matrix_code').where('owner', '=', owner).where('created_at', '>', time - MATRIX_CODE_TTL_MS).executeTakeFirstOrThrow();
-      if (Number(recent.count) >= 5) throw new MatrixCodeLinkError('capacity');
-      // One live code per owner: a new request replaces the old one, which stops counting as live capacity.
-      await trx.updateTable('whatsapp_link_challenges').set({ state: 'blocked', code_hash: null, expires_at: time })
+      // One live code per owner: a new request replaces the old one.
+      await trx.updateTable('whatsapp_link_challenges').set({ state: 'blocked', code_hash: null })
         .where('direction', '=', 'matrix_code').where('owner', '=', owner).where('state', '=', 'claimed').execute();
       for (let attempt = 0; attempt < 5; attempt++) {
         const code = newCode();

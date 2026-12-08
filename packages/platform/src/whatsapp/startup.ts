@@ -25,7 +25,6 @@ import { createJourneyUserResolver } from '../journey-routes.js';
 import { createWhatsAppSettingsRoutes } from './settings-routes.js';
 import { createMessagingHandoffRoutes } from './handoff-routes.js';
 import { appOrigin } from '../origins.js';
-import { getAccountDeletionAdmission } from '../account-deletion/admission.js';
 import { createWhatsAppMatrixCodeLinks } from './matrix-code-link.js';
 import { createRabbitLinkRoutes } from '../messaging-rabbit/link-routes.js';
 import { createMessagingFeatureGate } from '../messaging-rabbit/feature-gate.js';
@@ -48,11 +47,8 @@ export function createConfiguredWhatsAppRuntime(deps: {
     rabbit?: Parameters<typeof createRabbitLinkRoutes>[0]['whatsapp']) =>
     new Hono().route('/', createMessagingHandoffRoutes()).route('/', createWhatsAppSettingsRoutes({ resolveOwner, getConnection,
       phoneNumber: deps.env.WHATSAPP_BUSINESS_PHONE_NUMBER, admissionMode: config?.admissionMode }))
-      .route('/', createRabbitLinkRoutes({ resolveOwner, gate, publicOrigin, analytics, isDeletionPending, ...(rabbit ? { whatsapp: rabbit } : {}) }));
+      .route('/', createRabbitLinkRoutes({ resolveOwner, gate, publicOrigin, analytics, ...(rabbit ? { whatsapp: rabbit } : {}) }));
   const analytics = createMessagingAnalytics(deps.env);
-  // Link writes are refused while the owner's account deletion blocks new work.
-  const isDeletionPending = async (owner: string) => deps.env.ACCOUNT_DELETION_SECRET !== undefined
-    && (await getAccountDeletionAdmission(deps.db, owner, deps.env)).runtimeAccess === 'blocked';
   // Spec 2795 C5 (R-W7): approval links for both rabbit channels, decided on /approve/:token.
   const links = createApprovalLinks(deps.db.kysely as unknown as Kysely<ApprovalLinkDatabase>);
   const jwtSecret = deps.env.PLATFORM_JWT_SECRET ?? '';
@@ -75,7 +71,7 @@ export function createConfiguredWhatsAppRuntime(deps: {
   const sweep = setInterval(() => { void links.sweep().catch((error: unknown) => console.warn('[messaging] approval link sweep failed', error instanceof Error ? error.name : 'UnknownError')); }, 60_000);
   sweep.unref();
   // Spec 2795 C2: the rabbit channels share this runtime, so platform startup keeps one mount.
-  const telegram = createConfiguredTelegramRuntime({ db: deps.db, env: deps.env, gate, publicOrigin, resolveOwner, approvalLink: approvalLink('telegram'), analytics, isDeletionPending });
+  const telegram = createConfiguredTelegramRuntime({ db: deps.db, env: deps.env, gate, publicOrigin, resolveOwner, approvalLink: approvalLink('telegram'), analytics });
   // Spec 2795 C4 (R-W6): pings the rabbit sends first, WhatsApp inside its 24 h window, else Telegram.
   const outboxKey = payloadKeyFor(deps.env, jwtSecret);
   const outbox = outboxKey ? createRabbitOutbox(deps.db.kysely as unknown as Kysely<RabbitOutboxDatabase>, outboxKey) : null;
