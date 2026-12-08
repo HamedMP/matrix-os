@@ -1,0 +1,40 @@
+// P3 (spec 2772): idle herdr terminals send nothing. Real pinned core; runs in
+// the Terminal Perf lane. Asserts bytes before idle so it cannot pass on an empty stream.
+import { afterEach, describe, expect, it } from "vitest";
+import { HerdrCoreRuntimeAdapter } from "../../packages/terminal-runtime/src/herdr-core-adapter.js";
+import { createScratchCore, PINNED_HC_VERSION, realHcOrSkip, type ScratchCore } from "./helpers/real-hc.js";
+
+const { hc, skip } = realHcOrSkip();
+const IDLE_WINDOW_MS = Number(process.env.MATRIX_IDLE_WINDOW_MS ?? 60_000);
+const SESSION = `matrix-h-${"d".repeat(32)}`;
+const cleanups: Array<() => Promise<void>> = [];
+afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
+
+describe.skipIf(skip)("idle herdr terminals", () => {
+  it(`5 idle attached terminals send 0 bytes in ${IDLE_WINDOW_MS / 1000}s after first paint`, async () => {
+    const core: ScratchCore = await createScratchCore(hc!);
+    cleanups.push(() => core.dispose());
+    await core.start();
+    const adapter = new HerdrCoreRuntimeAdapter({
+      socketPath: core.socketPath, homePath: core.root,
+      mode: { managed: true, expectedVersion: PINNED_HC_VERSION, startUnit: async () => undefined },
+    });
+    cleanups.push(async () => adapter.close());
+    let bytes = 0;
+    for (let i = 0; i < 5; i += 1) {
+      const tab = await adapter.createTab(SESSION, { internalName: `matrix-tab-${String(i).repeat(32)}`, cwd: "", command: ["sh", "-c", "echo ready; exec cat"] });
+      const attachment = await adapter.openAttachment(SESSION, {
+        paneId: tab.paneId, size: { cols: 80, rows: 24 }, onData: (data) => { bytes += data.byteLength; }, onExit: () => undefined,
+      });
+      cleanups.push(() => attachment.close());
+    }
+    // First paint: every terminal has drawn something.
+    const deadline = Date.now() + 10_000;
+    while (bytes === 0 && Date.now() < deadline) await new Promise((done) => setTimeout(done, 100));
+    await new Promise((done) => setTimeout(done, 1_000));
+    expect(bytes).toBeGreaterThan(0);
+    const before = bytes;
+    await new Promise((done) => setTimeout(done, IDLE_WINDOW_MS));
+    expect(bytes - before).toBe(0);
+  }, IDLE_WINDOW_MS + 40_000);
+});
