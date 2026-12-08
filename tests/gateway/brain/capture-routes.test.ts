@@ -151,3 +151,23 @@ describe("Capture into Todo (A-6)", () => {
     }
   });
 });
+
+describe("Capture into Todo with source columns (7C-L4)", () => {
+  it("links the task back through source columns, with no marker in the notes", async () => {
+    const { sql } = await import("kysely");
+    const h = await createBrainHarness();
+    try {
+      await sql.raw(`CREATE SCHEMA IF NOT EXISTS todo`).execute(h.db);
+      await sql.raw(`CREATE TABLE todo.tasks (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), title text, notes text, due timestamptz, priority text, status text, source_kind text, source_ref text, linked_note_path text, created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now())`).execute(h.db);
+      const body = { clientCaptureId: randomUUID(), text: "Buy plants\nfor the balcony", target: { kind: "todo" }, localDate: "2026-12-08", localTime: "08:00" };
+      await h.request("/captures", { method: "POST", body: json(body) });
+      await h.request("/captures", { method: "POST", body: json(body) });
+      const rows = await sql<{ title: string; notes: string; source_kind: string; source_ref: string; linked_note_path: string }>`SELECT title, notes, source_kind, source_ref, linked_note_path FROM todo.tasks`.execute(h.db);
+      expect(rows.rows).toHaveLength(1);
+      expect(rows.rows[0]).toMatchObject({ title: "Buy plants", notes: "for the balcony", source_kind: "brain_capture", linked_note_path: "Daily/2026-12-08.md" });
+      expect(rows.rows[0]!.notes).not.toContain("brain-capture:");
+    } finally {
+      await h.close();
+    }
+  });
+});
