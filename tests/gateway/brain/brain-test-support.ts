@@ -5,15 +5,15 @@ import { Hono } from "hono";
 import { Kysely } from "kysely";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
 import type { BrainDatabase } from "../../../packages/gateway/src/brain/database.js";
-import type { BrainFlagReader } from "../../../packages/gateway/src/brain/flags.js";
+import type { BrainFeatureGate } from "../../../packages/gateway/src/brain/flags.js";
 import { startBrain, type BrainHandle } from "../../../packages/gateway/src/startup/brain.js";
 import { createTestPGlite } from "../../helpers/pglite-test-helper.js";
 
 export const OWNER = "user_owner";
 
-export function flagsOn(on = true): BrainFlagReader & { set(value: boolean): void } {
+export function flagsOn(on = true): BrainFeatureGate & { set(value: boolean): void } {
   let enabled = on;
-  return { isOn: (flag) => enabled && !flag.endsWith("_kill"), set(value) { enabled = value; } };
+  return { isEnabled: async () => enabled, set(value) { enabled = value; } };
 }
 
 export async function createBrainDb(): Promise<{ db: Kysely<BrainDatabase>; destroy(): Promise<void> }> {
