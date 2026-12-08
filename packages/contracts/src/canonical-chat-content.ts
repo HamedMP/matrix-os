@@ -184,7 +184,7 @@ export function canonicalChatSafeFailureReason(code: unknown, reviewedDetail?: u
 }
 
 type CanonicalChatRecoveryAction = NonNullable<CanonicalChatSafeError["recoveryActions"]>[number];
-export type CanonicalChatFailureActionKind = "retry" | "open_setup_terminal" | "select_provider" | "start_new_chat";
+export type CanonicalChatFailureActionKind = "retry" | "open_setup_terminal" | "select_provider" | "fork_chat" | "start_new_chat";
 export type CanonicalChatFailureAction = { kind: CanonicalChatFailureActionKind; label: string };
 export type CanonicalChatFailurePresentation = { title: string; message: string; actions: CanonicalChatFailureAction[] };
 
@@ -193,6 +193,9 @@ const FAILURE_ACTIONS: ReadonlyArray<CanonicalChatFailureAction & { from: readon
   { kind: "retry", label: "Retry", from: ["retry"] },
   { kind: "open_setup_terminal", label: "Open Agents & providers", from: ["open_setup_terminal"] },
   { kind: "select_provider", label: "Choose model", from: ["select_provider"] },
+  // A real Fork keeps the conversation under another model (spec 2783 R1); renderers without fork hide it,
+  // and New chat stays as the fallback.
+  { kind: "fork_chat", label: "Fork with another model", from: ["fork_chat"] },
   { kind: "start_new_chat", label: "New chat", from: ["start_new_chat", "fork_chat"] },
 ];
 const MAX_FAILURE_ACTIONS = 3;
