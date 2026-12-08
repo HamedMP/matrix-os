@@ -7,7 +7,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../shell/src/components/terminal/TerminalApp.js", () => ({
-  TerminalApp: ({ initialSessionId }: { initialSessionId?: string }) => <div data-testid="terminal-app">{initialSessionId}</div>,
+  TerminalApp: ({ initialSessionId, persistence }: { initialSessionId?: string; persistence?: string }) => <div data-testid="terminal-app" data-persistence={persistence}>{initialSessionId}</div>,
 }));
 vi.mock("../../shell/src/components/mobile/MobileShell.js", () => ({ MobileShell: () => <div data-testid="classic-mobile-shell" /> }));
 let mockFlag: boolean | null = true;
@@ -106,6 +106,8 @@ describe("Web Mobile Studio (spec 2794 A6)", () => {
     expect(await screen.findByText("This computer only")).toBeInTheDocument();
     fireEvent.click(await screen.findByText("fix-ci · claude"));
     expect(screen.getByTestId("terminal-app")).toHaveTextContent("tws_1:tt_1");
+    // The phone view never saves over the user's terminal layout (Greptile #4134).
+    expect(screen.getByTestId("terminal-app")).toHaveAttribute("data-persistence", "ephemeral");
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(screen.queryByTestId("terminal-app")).toBeNull();
   });
@@ -358,5 +360,24 @@ describe("Web Mobile round 3 (Greptile #4134)", () => {
     const { webMobileFlagOverrides } = await vi.importActual<typeof import("../../shell/src/components/mobile/studio/use-web-mobile-studio-flag.js")>("../../shell/src/components/mobile/studio/use-web-mobile-studio-flag.js");
     expect(webMobileFlagOverrides("studio_v2,studio_v2_mobile", "production")).toEqual({});
     expect(webMobileFlagOverrides("studio_v2,studio_v2_mobile", "development")).toMatchObject({ studio_v2: true, studio_v2_mobile: true });
+  });
+});
+
+describe("Web Mobile read limit (Greptile #4134)", () => {
+  it("keeps at most 6 computer reads in flight", async () => {
+    const { readComputerSummary } = await import("../../shell/src/components/mobile/studio/web-mobile-data");
+    let active = 0;
+    let peak = 0;
+    const fetchImpl = vi.fn(async () => {
+      active += 1;
+      peak = Math.max(peak, active);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      active -= 1;
+      return json({ workspaces: [] });
+    });
+    const computers = Array.from({ length: 9 }, (_, i) => ({ id: `c${i}:primary`, handle: `c${i}`, slot: "primary", label: `C${i}`, kind: "customer", availability: "available", baseUrl: `https://app.matrix-os.com/vm/c${i}` }));
+    await Promise.all(computers.map((computer) => readComputerSummary(computer as never, fetchImpl as unknown as typeof fetch)));
+    expect(fetchImpl).toHaveBeenCalledTimes(9);
+    expect(peak).toBeLessThanOrEqual(6);
   });
 });
