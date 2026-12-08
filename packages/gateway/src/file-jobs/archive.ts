@@ -5,7 +5,7 @@ import { Unzip, UnzipInflate, zip, type Zippable } from "fflate";
 import { FILE_EXTRACT_MAX_RATIO, FILE_JOB_MAX_BYTES, FILE_JOB_MAX_ENTRIES } from "@matrix-os/contracts";
 import { isDeniedFileApiMutationPath, isDeniedFileApiPath, resolveWithinHome } from "../path-security.js";
 
-export type FileJobErrorCode = "invalid_path" | "not_found" | "conflict" | "too_large" | "unsafe_archive" | "busy" | "unavailable";
+export type FileJobErrorCode = "invalid_path" | "not_found" | "conflict" | "brain_tracked" | "too_large" | "unsafe_archive" | "busy" | "unavailable";
 
 export class FileJobError extends Error {
   constructor(public readonly code: FileJobErrorCode) {

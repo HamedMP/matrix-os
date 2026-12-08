@@ -12,6 +12,7 @@ import { compressFiles, extractArchive, FileJobError } from "./archive.js";
 import { batchRename } from "./batch-rename.js";
 import type { ProjectWriteAdmit } from "../files/versions-routes.js";
 import { homeRelativePath, type FilesMovedListener } from "../files/files-moved.js";
+import { prepareBrainFileMoves, type BrainFileMovesSource } from "../files/brain-file-moves.js";
 
 const parentOf = (path: string) => path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
 const joinRel = (folder: string, name: string) => folder ? `${folder}/${name}` : name;
@@ -20,6 +21,7 @@ const MESSAGES: Record<FileJobError["code"], { status: 400 | 404 | 409 | 413 | 4
   invalid_path: { status: 400, error: "Invalid path" },
   not_found: { status: 404, error: "Not found" },
   conflict: { status: 409, error: "A file with that name already exists" },
+  brain_tracked: { status: 409, error: "Use Rename for tracked Brain content" },
   too_large: { status: 413, error: "Too large for this action" },
   unsafe_archive: { status: 422, error: "This archive isn't safe to extract" },
   busy: { status: 429, error: "Another job is still running" },
@@ -41,6 +43,7 @@ export function registerFileJobRoutes(app: Hono, deps: {
   onJob?: (kind: "compress" | "extract" | "batch_rename", outcome: "ok" | FileJobError["code"]) => void;
   /** Told once a batch rename committed (all its moves together), so tags and Recent files follow. A failure is logged; the rename stands. */
   onMoved?: FilesMovedListener;
+  brainFileMoves?: BrainFileMovesSource;
 }): void {
   const running = new Map<string, number>();
   const limit = bodyLimit({ maxSize: FILES_JSON_MUTATION_BODY_LIMIT, onError: (c) => c.json({ error: "Request body too large" }, 413) });
@@ -50,7 +53,7 @@ export function registerFileJobRoutes(app: Hono, deps: {
     kind: "compress" | "extract" | "batch_rename",
     schema: z.ZodType<T>,
     writes: (body: T) => string[],
-    run: (body: T) => Promise<Record<string, unknown>>,
+    run: (body: T, ownerId: string) => Promise<Record<string, unknown>>,
   ): Promise<Response> {
     if (!(await deps.enabled())) return c.json({ error: "unavailable" }, 503);
     let ownerId: string;
@@ -74,7 +77,7 @@ export function registerFileJobRoutes(app: Hono, deps: {
     running.set(ownerId, count + 1);
     try {
       const work = async () => {
-        const result = await run(body.data);
+        const result = await run(body.data, ownerId);
         deps.onJob?.(kind, "ok");
         return c.json({ ok: true, ...result });
       };
@@ -97,8 +100,9 @@ export function registerFileJobRoutes(app: Hono, deps: {
 
   app.post("/api/files/jobs/compress", limit, (c) => job(c, "compress", FilesCompressRequestSchema, (body) => body.paths.map(parentOf), async (body) => ({ path: await compressFiles(deps.homePath, body.paths) })));
   app.post("/api/files/jobs/extract", limit, (c) => job(c, "extract", FilesExtractRequestSchema, (body) => [parentOf(body.path)], async (body) => ({ path: await extractArchive(deps.homePath, body.path) })));
-  app.post("/api/files/jobs/batch-rename", limit, (c) => job(c, "batch_rename", FilesBatchRenameRequestSchema, (body) => body.renames.flatMap(({ from, to }) => [joinRel(body.folder, from), joinRel(body.folder, to)]), async (body) => {
-    const renamed = await batchRename(deps.homePath, body.folder, body.renames);
+  app.post("/api/files/jobs/batch-rename", limit, (c) => job(c, "batch_rename", FilesBatchRenameRequestSchema, (body) => body.renames.flatMap(({ from, to }) => [joinRel(body.folder, from), joinRel(body.folder, to)]), async (body, ownerId) => {
+    const prepare = deps.brainFileMoves && prepareBrainFileMoves(deps.brainFileMoves, ownerId);
+    const renamed = await batchRename(deps.homePath, body.folder, body.renames, undefined, prepare);
     await reportMoved(c, body.folder, body.renames);
     return { renamed };
   }));

@@ -12,6 +12,7 @@ type Env = Readonly<Record<string, string | undefined>>;
 const PARENTS: Readonly<Record<string, string | null>> = {
   [WS9_FLAGS.umbrella]: null,
   [WS9_FLAGS.workstream]: WS9_FLAGS.umbrella,
+  studio_v2_brain: WS9_FLAGS.umbrella,
   [WS9_FLAGS.routedBrowserKill]: WS9_FLAGS.workstream,
   [WS9_FLAGS.fileTransferKill]: WS9_FLAGS.workstream,
 };

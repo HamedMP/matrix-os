@@ -1,9 +1,10 @@
 import { randomBytes } from "node:crypto";
-import { lstat, mkdir, readFile, rename as fsRename, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, extname, join } from "node:path";
+import { lstat, mkdir, readFile, realpath, rename as fsRename, rm, writeFile } from "node:fs/promises";
+import { basename, dirname, extname, join, relative, sep } from "node:path";
 import { z } from "zod/v4";
 import { FILE_BATCH_RENAME_MAX, FileNameSchema } from "@matrix-os/contracts";
 import { withOwnerFilePublishLock } from "../owner-file-mutations.js";
+import { inBrainVault, type PrepareBrainFileMoves } from "../files/brain-file-moves.js";
 import { renameWithoutReplacing } from "../rename-no-replace.js";
 import { checkedJobPath, FileJobError, freeName } from "./archive.js";
 
@@ -236,6 +237,7 @@ export async function batchRename(
   folderPath: string,
   renames: ReadonlyArray<{ from: string; to: string }>,
   fs: BatchRenameFs = fsFor(homePath),
+  prepareTrackedMove?: PrepareBrainFileMoves,
 ): Promise<number> {
   const folder = batchFolder(homePath, folderPath);
   const rel = folder.rel;
@@ -251,6 +253,19 @@ export async function batchRename(
     // A target may only be taken by a file this batch moves away. The moves below check again, without replacing.
     if (!sources.has(item.to) && (await exists(join(folder.full, item.to)))) throw new FileJobError("conflict");
     items.push({ from: item.from, to: item.to, node });
+  }
+
+  if (prepareTrackedMove) {
+    const [root, canonicalFolder] = await Promise.all([realpath(homePath), realpath(folder.full)]);
+    const prefix = relative(root, canonicalFolder).split(sep).join("/");
+    if (prefix === ".." || prefix.startsWith("../")) throw new FileJobError("invalid_path");
+    const fromFolder = (name: string) => prefix ? `${prefix}/${name}` : name;
+    const moves = items.map(({ from, to }) => ({ from: fromFolder(from), to: fromFolder(to) }));
+    if (moves.some(({ from, to }) => inBrainVault(from) || inBrainVault(to))) {
+      // The batch journal can replay disk changes only. Use the single-item
+      // Files rename until batch recovery can reconcile Brain's metadata too.
+      if ((await prepareTrackedMove(moves)).kind !== "untracked") throw new FileJobError("brain_tracked");
+    }
   }
 
   const journalPath = join(homePath, ...JOURNAL);
