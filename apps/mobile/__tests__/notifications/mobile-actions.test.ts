@@ -77,3 +77,17 @@ describe("decorated pushes still route on a default tap", () => {
     expect(parseNotificationAlert({ ...alert, mobileAction: { bogus: true } })).toBeNull();
   });
 });
+
+import { parseNotificationDestination } from "../../lib/push";
+
+describe("agents pushes (coordinator D24)", () => {
+  const base = { v: 1, notificationId: "11111111-2222-4333-8444-555555555555", handle: "alice", runtimeSlot: "primary" };
+  it("accepts the agent_item target and routes it to the Inbox destination", () => {
+    expect(parseNotificationDestination({ ...base, target: { type: "agent_item", itemId: "item-1", approvalId: "apr-1" } }))
+      .toEqual({ handle: "alice", runtimeSlot: "primary", target: null, agentItem: { type: "agent_item", itemId: "item-1", approvalId: "apr-1" } });
+  });
+  it("ignores an unknown target instead of crashing", () => {
+    expect(parseNotificationDestination({ ...base, target: { type: "galaxy", id: "x" } })).toEqual({ handle: null, target: null });
+    expect(parseNotificationAlert({ ...base, target: { type: "galaxy" } })).toBeNull();
+  });
+});
