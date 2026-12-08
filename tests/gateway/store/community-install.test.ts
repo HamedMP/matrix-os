@@ -11,6 +11,7 @@ import { StoreError, StoreInstallJobSchema, StoreInstallPlanSchema, StoreInstall
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
 import { createStorePlatformClient, type InstallableListing } from "../../../packages/gateway/src/store/platform-client.js";
 import { AppManifestSchema } from "../../../packages/gateway/src/app-runtime/manifest-schema.js";
+import type { StoreInstallJobTiming } from "../../../packages/gateway/src/store/install-jobs.js";
 import { registerStoreRoutes, type StoreRuntime } from "../../../packages/gateway/src/store/routes.js";
 import { verifySignedArtifact } from "../../../packages/gateway/src/store/artifact-verify.js";
 import { installCommunityApp, ownerDatabaseHasStoreNamespace, replaceWithTrash } from "../../../packages/gateway/src/store/community-installer.js";
@@ -59,6 +60,7 @@ let reportAttempts: string[];
 let reportsOffline: boolean;
 
 beforeEach(async () => {
+  lookupListing = undefined;
   installReports = [];
   reportAttempts = [];
   reportsOffline = false;
@@ -72,11 +74,13 @@ beforeEach(async () => {
 afterEach(async () => { await runtime?.close(); await rm(root, { recursive: true, force: true }); });
 
 let currentListing: InstallableListing;
+let lookupListing: ((path: string, signal?: AbortSignal | null) => Promise<Response>) | undefined;
 /** The Store of the last build(): one gateway process. */
 let runtime: StoreRuntime;
 function build(
-  artifact: StoreSignedArtifact | (() => StoreSignedArtifact | Promise<StoreSignedArtifact>),
+  artifact: StoreSignedArtifact | ((signal?: AbortSignal | null) => StoreSignedArtifact | Promise<StoreSignedArtifact>),
   namespaceExists?: (slug: string) => Promise<boolean>,
+  installJobTiming?: StoreInstallJobTiming,
 ) {
   currentListing = listing;
   const app = new Hono();
@@ -85,7 +89,8 @@ function build(
     url: "http://platform.test", machine: { token: "t", handle: "maya" },
     fetchImpl: async (url, init) => {
       const path = decodeURIComponent(new URL(String(url)).pathname);
-      if (path.endsWith("/artifact")) return Response.json(typeof artifact === "function" ? await artifact() : artifact);
+      if (path.endsWith("/artifact")) return Response.json(typeof artifact === "function" ? await artifact(init?.signal) : artifact);
+      if (path.startsWith("/api/store/v2/listings/") && lookupListing) return lookupListing(path, init?.signal);
       if (path === `/api/store/v2/listings/${currentListing.id}`) return Response.json(currentListing);
       if (path.endsWith("/store/installs") || (init?.method === "DELETE" && path.endsWith("/install"))) {
         const report = init?.method === "DELETE"
@@ -99,7 +104,7 @@ function build(
       return Response.json({ items: [], nextCursor: null, asOf: new Date().toISOString(), stale: false });
     },
   });
-  runtime = registerStoreRoutes(app, { homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: "all", NODE_ENV: "production", MATRIX_STORE_PUBLIC_KEYS: JSON.stringify({ "test-key": PEM }) } as NodeJS.ProcessEnv, platform, appRegistry, namespaceExists, computer: () => ({ name: "Test", version: "2026.12.1" }), gallery: { list: async () => [], install: async () => { throw new Error("unused"); } } });
+  runtime = registerStoreRoutes(app, { installJobTiming, homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: "all", NODE_ENV: "production", MATRIX_STORE_PUBLIC_KEYS: JSON.stringify({ "test-key": PEM }) } as NodeJS.ProcessEnv, platform, appRegistry, namespaceExists, computer: { name: "Test", version: "2026.12.1" }, gallery: { list: async () => [], install: async () => { throw new Error("unused"); } } });
   return app;
 }
 const post = (app: Hono, path: string, body: unknown) => app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -114,6 +119,65 @@ async function install(app: Hono, skipped: string[] = [], listingId = LISTING_ID
 }
 
 describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, R-IN-9b)", () => {
+  it("stalls an install with no progress and aborts its in-flight artifact download", async () => {
+    const download = Promise.withResolvers<StoreSignedArtifact>();
+    const cancelled = vi.fn();
+    const app = build(signal => {
+      signal?.addEventListener("abort", () => { cancelled(); download.reject(signal.reason); }, { once: true });
+      return download.promise;
+    }, undefined, { noProgressMs: 100, deadlineMs: 5_000, shutdownMs: 100 });
+    try {
+      expect(await install(app, ["gmail"])).toMatchObject({ state: "failed", errorCode: "stalled", failedStep: 0 });
+      expect(cancelled).toHaveBeenCalledOnce();
+    } finally { download.resolve(signed(GOOD)); }
+  });
+
+  it("returns unavailable when a listing lookup fails during an update check", async () => {
+    const app = build(signed(GOOD));
+    expect((await install(app)).state).toBe("installed");
+    lookupListing = async () => new Response(null, { status: 503 });
+    const check = await app.request("/api/store/updates");
+    expect(check.status).toBe(503);
+    expect(await check.json()).toEqual({ error: "unavailable" });
+  });
+
+  it("checks updates with a bounded worker pool and aborts outstanding lookups at the shared deadline", async () => {
+    let artifact = signed(GOOD);
+    const app = build(() => artifact);
+    for (let i = 0; i < 5; i += 1) {
+      const slug = `garden-${i}`;
+      const id = `abc123:${slug}`;
+      artifact = signed(GOOD, { slug }, privateKey, undefined, id);
+      currentListing = { ...listing, id, slug };
+      expect((await install(app, [], id)).state).toBe("installed");
+    }
+    const release = Promise.withResolvers<void>();
+    const started = vi.fn();
+    const aborted = vi.fn();
+    lookupListing = async (_, signal) => {
+      started();
+      return new Promise<Response>((resolve, reject) => {
+        signal?.addEventListener("abort", () => { aborted(); reject(signal.reason); }, { once: true });
+        void release.promise.then(() => resolve(new Response(null, { status: 404 })));
+      });
+    };
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const check = app.request("/api/store/updates");
+    try {
+      await vi.waitFor(() => expect(started).toHaveBeenCalledTimes(4));
+      await vi.advanceTimersByTimeAsync(10_000);
+      const response = await check;
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({ error: "unavailable" });
+      expect(aborted).toHaveBeenCalledTimes(4);
+      expect(started).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+      release.resolve();
+      await check;
+    }
+  });
+
   it("requires the listing's minimum Matrix version before starting an install", async () => {
     const app = build(signed(GOOD));
     currentListing = { ...listing, minMatrixVersion: "2026.12.2" };
@@ -515,6 +579,32 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
       expect(await readdir(join(homePath, "data"))).not.toContain("store-installs");
     });
 
+    it("lets the same listing retry after provisioning leaves a namespace, while other listings conflict", async () => {
+      const policyPath = join(homePath, "system/app-capabilities.json");
+      const policy = await readFile(policyPath, "utf8");
+      appRegistry = { register: async app => {
+        registered.push(app);
+        if (registered.length === 1) await writeFile(policyPath, "{");
+      } };
+      let artifact = signed(WITH_TABLES);
+      const app = build(() => artifact, async () => registered.length > 0);
+      const failed = await install(app);
+      expect(failed).toMatchObject({ state: "failed", errorCode: "grants_failed" });
+      expect(await readdir(homePath)).not.toContain("apps");
+      await writeFile(policyPath, policy);
+
+      const other = "other:garden";
+      artifact = signed(WITH_TABLES, {}, privateKey, undefined, other);
+      currentListing = { ...listing, id: other };
+      expect(await install(app, [], other)).toMatchObject({ state: "failed", errorCode: "conflict" });
+      expect(registered).toHaveLength(1);
+
+      artifact = signed(WITH_TABLES);
+      currentListing = listing;
+      expect(await install(app)).toMatchObject({ state: "installed", launchPath: "apps/garden" });
+      expect(registered).toHaveLength(2);
+    });
+
     it("an app that declares tables is not installed on a computer without a database; one without tables is", async () => {
       appRegistry = null;
       expect(await install(build(signed(WITH_TABLES)))).toMatchObject({ state: "failed", errorCode: "tables_failed", failedStep: 2 });
@@ -585,6 +675,22 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
       currentListing = { ...listing, version: "1.2.0" };
       expect((await post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: false })).status).toBe(503);
       expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>v2</html>");
+    });
+  });
+
+  it("My apps shows when an explicit grant no longer covers every declared action", async () => {
+    const capabilities = [{ id: "google_calendar", name: "Google Calendar", optional: false, actions: ["list_events", "create_event"] }];
+    const app = build(signed(GOOD, { capabilities }));
+    currentListing = { ...listing, worksWith: capabilities };
+    expect((await install(app)).state).toBe("installed");
+    const mine = async () => StoreInstalledPageSchema.parse(await (await app.request("/api/store/installed")).json()).items[0];
+    expect(await mine()).toMatchObject({ integrationGrants: [{ id: "google_calendar", granted: true }] });
+    await writeFile(join(homePath, "system/app-capabilities.json"), JSON.stringify({
+      apps: { garden: { services: { google_calendar: ["list_events"] } } },
+    }));
+    expect(await mine()).toMatchObject({
+      worksWith: capabilities,
+      integrationGrants: [{ id: "google_calendar", granted: false }],
     });
   });
 

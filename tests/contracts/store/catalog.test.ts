@@ -86,6 +86,31 @@ describe("store contracts: one artifact validation for the platform and the comp
   it("refuses a file over the per-file limit", () => {
     expect(validateStoreArtifact([file("index.html"), { path: "big.bin", bytes: new Uint8Array(5 * 1024 * 1024 + 1) }])).toEqual({ ok: false, check: "size", detail: "file_too_large" });
   });
+  it.each(["indexes", "uniqueIndexes"])("refuses storage %s on undeclared columns", index => {
+    const manifest = (column: string) => file("matrix.json", JSON.stringify({
+      storage: { tables: { plants: { columns: { name: "text" }, [index]: [column] } } },
+    }));
+    expect(validateStoreArtifact([file("index.html"), manifest("missing")])).toEqual({
+      ok: false, check: "manifest", detail: "invalid_storage",
+    });
+    expect(validateStoreArtifact([file("index.html"), manifest("name")]).ok).toBe(true);
+  });
+
+  it.each([
+    [["assets", "assets/images/logo.png"]],
+    [["assets/images/logo.png", "assets"]],
+    [["matrix.json/asset.js"]],
+  ])("rejects a directory where extraction needs a file (%j)", paths => {
+    expect(validateStoreArtifact([file("index.html"), ...paths.map(path => file(path))])).toEqual({
+      ok: false, check: "manifest", detail: "path_conflict",
+    });
+  });
+
+  it("rejects a manifest over the runtime manifest limit independently of the file limit", () => {
+    const text = JSON.stringify({ description: "x".repeat(1024 * 1024) });
+    const result = validateStoreArtifact([file("index.html"), file("matrix.json", text)]);
+    expect(result.ok ? "accepted" : result.detail).toBe("manifest_too_large");
+  });
 });
 
 describe("store contracts: first-party listings", () => {
