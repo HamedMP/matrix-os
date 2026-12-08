@@ -117,6 +117,7 @@ function InboxItemView({ item, view, offline, now, onBack, decisions, onOpenSess
 function DecisionNotice({ view, onUndo }: { view: DecisionView | undefined; onUndo: () => void }) {
   if (view?.phase === "elsewhere") return <p role="status" className="rounded-md bg-secondary px-3 py-2 text-sm">{elsewhereMessage(view)}</p>;
   if (view?.phase === "failed") return <p role="alert" className="rounded-md border border-destructive px-3 py-2 text-sm">Couldn&apos;t send your answer. Try again.</p>;
+  if (view?.phase === "changed") return <p role="status" className="rounded-md bg-secondary px-3 py-2 text-sm">This request changed. Look again before you answer.</p>;
   if (view?.phase !== "applied") return null;
   return (
     <div role="status" className="flex items-center justify-between rounded-md bg-secondary px-3 py-2 text-sm">

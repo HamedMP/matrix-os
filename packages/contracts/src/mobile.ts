@@ -526,7 +526,8 @@ export type ApprovalDecisionRequest = z.infer<typeof ApprovalDecisionRequestSche
 
 /** `{ outcome, revision, decidedAt, replayed }` (APR-8); a 409 `stale_approval` carries the real outcome. */
 export const ApprovalDecisionResultSchema = z.object({
-  outcome: z.enum(["applied", "stale", "expired", "resolved_elsewhere"]),
+  /** "changed": the approval moved to a new revision and is still pending; it needs a fresh look and a new tap. */
+  outcome: z.enum(["applied", "stale", "expired", "resolved_elsewhere", "changed"]),
   revision: z.number().int().min(0).optional(),
   decidedAt: z.number().int().optional(),
   /** A retry with the same clientRequestId got the stored result; nothing applied again. */
@@ -691,6 +692,8 @@ export type DecisionView =
   /** Another surface answered first (M4.9): calm notice with the real outcome. */
   | { phase: "elsewhere"; option: ApprovalOption | null; via: string | null }
   | { phase: "expired" }
+  /** The request changed (another device decided and undid): show it again and ask for a new tap. */
+  | { phase: "changed" }
   | { phase: "failed"; option: ApprovalOption };
 
 /** Decisions kept per Inbox (MB-I4): the newest stay; an in-flight one is never evicted. */
@@ -737,6 +740,8 @@ export function viewForResult(option: ApprovalOption, result: ApprovalDecisionRe
       return { phase: "applied", option, decisionId: result.decisionId ?? null, revision: result.revision ?? null, undo: result.decisionId && result.revision ? "available" : "gone" };
     case "expired":
       return { phase: "expired" };
+    case "changed":
+      return { phase: "changed" };
     case "stale":
     case "resolved_elsewhere":
       return { phase: "elsewhere", option: result.decision ?? null, via: result.decidedVia ?? null };
@@ -989,6 +994,8 @@ export function decisionResultFromWs4(status: number, body: unknown, requested: 
   const record = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
   const approval = Ws4ApprovalSchema.safeParse(record.approval);
   if (status === 409) {
+    // Still pending at a newer revision (decided and undone elsewhere): nothing won; look again.
+    if (approval.success && approval.data.state === "pending") return { outcome: "changed" };
     return {
       outcome: approval.success && approval.data.state === "expired" ? "expired" : "stale",
       ...(approval.success && approval.data.decision ? { decision: approval.data.decision } : {}),

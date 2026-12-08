@@ -159,6 +159,8 @@ export function useWebDecide(computers: readonly StudioComputer[], onSettled: ()
       if (view.phase === "applied" && view.undo === "available") {
         setDecided((current) => ({ ...keepNewest(current, MAX_DECISION_VIEWS - 1), [key]: item }));
       }
+      // A changed request is a new question: the next tap is a new decision with its own id.
+      if (view.phase === "changed") requestIds.delete(key);
       onSettled();
     } catch (error: unknown) {
       console.warn("[web-mobile] decision failed", error instanceof Error ? error.name : typeof error);
