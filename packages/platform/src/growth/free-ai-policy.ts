@@ -2,7 +2,10 @@ import { sql } from 'kysely';
 import type { FreeAiPolicy } from '@matrix-os/contracts/growth';
 import type { PlatformDB } from '../db.js';
 import { AiFundedPolicyError } from '../ai-funded-policy-errors.js';
-import { claimCampaignInTransaction, type CampaignClaimResult, type CampaignLedgerGrant } from './campaign-claim.js';
+import {
+  backfillCampaignFromLedger, claimCampaignInTransaction, lockCampaignFundingPolicy,
+  type CampaignClaimResult, type CampaignLedgerGrant,
+} from './campaign-claim.js';
 
 /**
  * The free AI policy (spec 2793 R-CR-4, Figma 81.4/81.8). A singleton row:
@@ -56,13 +59,22 @@ export async function getFreeAiPolicy(executor: Executor): Promise<FreeAiPolicy>
 export async function patchFreeAiPolicy(db: PlatformDB, input: {
   baseRevision: number; dailyOwnerCapMicrousd?: number | null; starterCampaignId?: string | null; updatedBy: string; at: Date;
 }): Promise<FreeAiPolicy | null> {
-  const row = await db.executor.updateTable('growth_free_ai_policy').set({
-    ...(input.dailyOwnerCapMicrousd === undefined ? {} : { daily_owner_cap_microusd: input.dailyOwnerCapMicrousd }),
-    ...(input.starterCampaignId === undefined ? {} : { starter_campaign_id: input.starterCampaignId }),
-    revision: sql<number>`revision + 1`, updated_by: input.updatedBy, updated_at: input.at.toISOString(),
-  }).where('policy_id', '=', 'default').where('revision', '=', input.baseRevision)
-    .returning('revision').executeTakeFirst();
-  return row ? getFreeAiPolicy(db.executor) : null;
+  return db.transaction(async (trx) => {
+    await lockCampaignFundingPolicy(trx);
+    let update = trx.executor.updateTable('growth_free_ai_policy').set({
+      ...(input.dailyOwnerCapMicrousd === undefined ? {} : { daily_owner_cap_microusd: input.dailyOwnerCapMicrousd }),
+      ...(input.starterCampaignId === undefined ? {} : { starter_campaign_id: input.starterCampaignId }),
+      revision: sql<number>`revision + 1`, updated_by: input.updatedBy, updated_at: input.at.toISOString(),
+    }).where('policy_id', '=', 'default').where('revision', '=', input.baseRevision);
+    const campaignId = input.starterCampaignId;
+    if (campaignId) {
+      update = update.where((eb) => eb.exists(trx.executor.selectFrom('ai_funded_promotion_campaigns')
+        .select('campaign_id').where('campaign_id', '=', campaignId).where('audience', '=', 'free')));
+    }
+    if (!await update.returning('revision').executeTakeFirst()) return null;
+    if (campaignId) await backfillCampaignFromLedger(trx, campaignId);
+    return getFreeAiPolicy(trx.executor);
+  });
 }
 
 export function utcDayStartIso(at: Date): string {
@@ -129,5 +141,5 @@ export async function claimFreeStarterIfConfigured(
   if (!policy.starterCampaignId) return null;
   // Refusals (exhausted/inactive) are results, not rollbacks: the caller's
   // funding read still succeeds when the starter budget is used up.
-  return claimCampaignInTransaction(trx, { campaignId: policy.starterCampaignId, ...input });
+  return claimCampaignInTransaction(trx, { campaignId: policy.starterCampaignId, requiredAudience: 'free', ...input });
 }
