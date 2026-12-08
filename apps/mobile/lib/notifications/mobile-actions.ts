@@ -181,3 +181,59 @@ export function outcomeNotice(outcome: SubmitOutcome): string | null {
 export async function postLocalNotice(message: string): Promise<void> {
   await Notifications.scheduleNotificationAsync({ content: { title: "Matrix", body: message }, trigger: null });
 }
+
+/** The background task that answers Approve/Deny while no screen is mounted (app closed). */
+export const MOBILE_ACTION_TASK_NAME = "matrix-mobile-action-response";
+
+const MAX_HANDLED_ACTIONS = 64;
+const handledActions: string[] = [];
+
+/** True the first time this runtime sees a notification's action (listener and task share it). */
+function firstHandling(key: string): boolean {
+  if (handledActions.includes(key)) return false;
+  handledActions.push(key);
+  if (handledActions.length > MAX_HANDLED_ACTIONS) handledActions.shift();
+  return true;
+}
+
+interface ActionResponse {
+  actionIdentifier: string;
+  notification: { request: { identifier: string; content: { data: unknown } } };
+}
+
+export function isActionResponse(value: unknown): value is ActionResponse {
+  if (typeof value !== "object" || value === null || !("actionIdentifier" in value) || !("notification" in value)) return false;
+  const { actionIdentifier, notification } = value as { actionIdentifier: unknown; notification: unknown };
+  return typeof actionIdentifier === "string" && typeof notification === "object" && notification !== null
+    && typeof (notification as { request?: { identifier?: unknown } }).request?.identifier === "string";
+}
+
+/**
+ * Answers Approve or Deny from a notification response, from the foreground
+ * listener or the background task. The gateway applies a token once, so a
+ * second delivery is harmless; this only avoids a second notice.
+ */
+export async function answerPushAction(
+  response: ActionResponse,
+  options: { fetchImpl?: typeof fetch; onOutcome?: (outcome: SubmitOutcome) => void } = {},
+): Promise<"submitted" | "open" | "skipped"> {
+  const id = response.actionIdentifier;
+  if (id !== ACTION_IDS.approve && id !== ACTION_IDS.deny && id !== ACTION_IDS.open) return "skipped";
+  if (!firstHandling(`${response.notification.request.identifier}:${id}`)) return "skipped";
+  const data = parsePushAction(response.notification.request.content.data);
+  if (id === ACTION_IDS.open || !data) return "open";
+  const outcome = await submitPushAction(data, id === ACTION_IDS.approve ? "approve" : "deny", { fetchImpl: options.fetchImpl });
+  options.onOutcome?.(outcome);
+  const notice = outcomeNotice(outcome);
+  if (notice) await postLocalNotice(notice);
+  return "submitted";
+}
+
+/** Lets action responses reach the background task (best effort: older builds lack the module). */
+export async function registerMobileActionTask(): Promise<void> {
+  try {
+    await Notifications.registerTaskAsync(MOBILE_ACTION_TASK_NAME);
+  } catch (error: unknown) {
+    console.warn("[mobile] push action task unavailable", error instanceof Error ? error.name : typeof error);
+  }
+}
