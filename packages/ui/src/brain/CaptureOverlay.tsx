@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { formatShortcut } from "../studio/primitives/primitive-model.js";
 import type { BrainCaptureTarget, BrainDetection } from "@matrix-os/contracts/brain";
 import type { BrainClient } from "./brain-client.js";
 import { captureTargetLabel, localStamp, type CaptureSubmit } from "./capture-controller.js";
@@ -101,8 +102,8 @@ export function CaptureOverlay({ client, onSubmit, onClose, onAsk, stamp = local
         />
         <Chips target={target} detection={detection} />
         <footer className="mxb-capture__keys">
-          <span><kbd>⏎</kbd> Save</span>
-          {onAsk && <span><kbd>⌘⏎</kbd> Save and ask</span>}
+          <span><kbd>{formatShortcut("Enter")}</kbd> Save</span>
+          {onAsk && <span><kbd>{formatShortcut("Mod+Enter")}</kbd> Save and ask</span>}
           {targets.length > 1 && <span><kbd>Tab</kbd> Today, a note or Todo</span>}
           <span className="mxb-capture__spacer" />
           <span><kbd>Esc</kbd> Close</span>

@@ -425,11 +425,6 @@
 .mxb-privacy__title { margin: 0; font-size: 15px; font-weight: 600; }
 .mxb-privacy__list { margin: 0; padding-left: 18px; display: grid; gap: 8px; line-height: 1.5; }
 .mxb-privacy__error { color: var(--mxb-danger); }
-.mxb-sidebar__footer-link {
-  align-self: flex-start; padding: 0; border: 0; background: none; cursor: pointer;
-  color: var(--mxb-muted); font: inherit; font-size: 11px; text-decoration: underline;
-}
-.mxb-sidebar__footer-link:hover { color: var(--mxb-text); }
 
 /* Settings → Brain */
 .mxb-settings { position: relative; height: auto; min-height: 100%; }
