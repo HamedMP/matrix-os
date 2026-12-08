@@ -38,6 +38,7 @@ import type { FileTag } from "@matrix-os/contracts";
 import { DesktopContextMenu } from "../desktop/DesktopContextMenu";
 import { DesktopUndoToast } from "../desktop/DesktopDialogs";
 import { RenameInput } from "./RenameInput";
+import { BatchRenameDialog } from "./BatchRenameDialog";
 
 export const FILES_ROW_HEIGHT = 28;
 
@@ -51,9 +52,9 @@ export interface FilesExplorerProps {
   initialLocation?: FilesLocation;
   /**
    * A folder another surface asked Files to show ("Open in Files", project
-   * folders). Each new `id` navigates once; the host clears its own request store.
+   * folders). Each new request object navigates once; the host clears its own request store.
    */
-  request?: { id: number; location: FilesLocation } | null;
+  request?: { location: FilesLocation } | null;
   /** Opens a file in its app (editor, preview window…). */
   onOpenFile?: (computer: FilesComputer, path: string, entry: FileEntry) => void;
   /** `panel` is the Studio right-panel variant (F-15): no sidebar, compact chrome. */
@@ -417,9 +418,9 @@ export function FilesExplorer({ computers, initialLocation, request, onOpenFile,
     setSelection(EMPTY_SELECTION);
   };
   // A new navigation request moves here once (adjusting state while rendering, not in an effect).
-  const [handledRequestId, setHandledRequestId] = useState<number | null>(null);
-  if (request && request.id !== handledRequestId) {
-    setHandledRequestId(request.id);
+  const [handledRequest, setHandledRequest] = useState<{ location: FilesLocation } | null>(null);
+  if (request && request !== handledRequest) {
+    setHandledRequest(request);
     if (computers.some((candidate) => candidate.id === request.location.computerId)) go(request.location);
   }
   const back = () => {
@@ -726,6 +727,7 @@ export function FilesExplorer({ computers, initialLocation, request, onOpenFile,
             onDismiss={transfer.dismiss}
           />
         ) : null}
+        <BatchRenameDialog names={actions.batchRenaming} onApply={actions.applyBatchRename} onClose={actions.closeBatchRename} />
         {transfer.state?.question ? <ConflictDialog question={transfer.state.question} destName={transfer.state.to.name} onAnswer={transfer.answer} /> : null}
         {quickLook && focusedEntry ? <FilesQuickLook computer={computer} folder={location.path} entry={focusedEntry} onClose={() => setQuickLook(false)} /> : null}
       </section>
