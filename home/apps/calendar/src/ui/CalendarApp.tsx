@@ -7,6 +7,7 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } fro
 import { CalendarDays } from "lucide-react";
 import { AppFrame, ShortcutSheet, openIntegrationsSettings, useOfficeHomeFlag, useShortcutSheet, type ConnectBridge, type OfficeHomeBridge } from "../../../_shared/office-ui";
 import { CalendarHome } from "./home/CalendarHome";
+import { usePendingDeclines } from "./home/pending-declines";
 import { instantToMs, type EventResponse, type IsoInstant } from "../../../_shared/office-accounts/types/calendar";
 import { dayKeyAt, defaultCalendar, type CalendarStore } from "../model";
 import { AgentSlot } from "./AgentSlot";
@@ -51,6 +52,9 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
   const officeHomeOn = useOfficeHomeFlag(officeBridge) === true;
   // CAL-2 also holds when a composer was opened before the proposal's start and saved after it.
   useEffect(() => { store.setProposalExpiry(officeHomeOn); }, [store, officeHomeOn]);
+  // Pending declines belong to the app, so Decline and its Undo survive switching from Today to the grid.
+  const dismissProposal = useCallback((proposalId: string) => store.dismissProposal(proposalId), [store]);
+  const declines = usePendingDeclines(dismissProposal);
   const [homeOpen, setHomeOpen] = useState(true);
   const [rabbitRequest, setRabbitRequest] = useState<{ text: string } | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useShortcutSheet();
@@ -209,7 +213,8 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
             setHomeOpen(false);
             onProposal(proposalId);
           }}
-          onDecline={(proposalId) => store.dismissProposal(proposalId)}
+          onDecline={dismissProposal}
+          declines={declines}
           onConnect={() => void openIntegrationsSettings(officeBridge as ConnectBridge | undefined, "google_calendar")}
           onAskRabbit={(text) => {
             setHomeOpen(false);
@@ -277,6 +282,15 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
             marker={state.draft ? null : marker}
           />
           {sheet}
+          {/* A Decline made on Today keeps its Undo after switching to the grid (spec 2788 §4). */}
+          {declines.declining.length > 0 && (
+            <div className="oui-home__live" aria-live="polite">
+              <div className="oui-home__undo" role="status">
+                <span>{declines.declining.length === 1 ? "Proposal declined" : `${declines.declining.length} proposals declined`}</span>
+                <button type="button" className="oui-button oui-button--ghost" onClick={declines.undo}>Undo</button>
+              </div>
+            </div>
+          )}
         </div>
       </AppFrame>
       )}

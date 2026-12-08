@@ -6,7 +6,7 @@
  * until the owner saves there. Decline waits 5 s with Undo before it applies.
  */
 import { CalendarClock, CalendarDays, CalendarRange, Grid2x2, House, List, Plug, Plus, Users } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { AppFrame, AskRabbitBox, EmptyHome, connectAppsHint } from "../../../../_shared/office-ui";
 import { instantToMs, type CalendarEvent, type IsoInstant } from "../../../../_shared/office-accounts/types/calendar";
 import type { CalendarState } from "../../model";
@@ -14,14 +14,16 @@ import { addDays, dayKeyAt, dayStartMs, instantAtWall } from "../../model/dates"
 import type { CalendarView } from "../../model/ranges";
 import { formatTime, formatWeekdayShort } from "../format";
 import { freeBusyRows, todayTimeline, toApprove, uncheckedAccounts, upcoming, type TimelineEntry } from "./home-model";
+import { usePendingDeclines, type PendingDeclines } from "./pending-declines";
 import "./calendar-home.css";
 
 const RABBIT_SUGGESTIONS = ["Protect two focus blocks a day", "Move all 1:1s off Friday", "What's my week like?"] as const;
 
-/** How long a Decline can be undone before the proposal is dismissed (spec 2788 §4). */
-export const DECLINE_UNDO_MS = 5_000;
+export { DECLINE_UNDO_MS } from "./pending-declines";
 
 export interface CalendarHomeProps {
+  /** The app's pending declines, so Decline and its Undo survive switching views. */
+  declines?: PendingDeclines;
   state: CalendarState;
   now: number;
   canCreate: boolean;
@@ -81,36 +83,10 @@ function useUpcomingEvents(read: CalendarHomeProps["readEvents"], state: Calenda
   return loaded !== null && loaded.key === key ? loaded.events : null;
 }
 
-export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal, onDecline, onAskRabbit, onConnect, readEvents }: CalendarHomeProps) {
-  // Declines waiting out their Undo window, oldest first. Each has its own timer; a second
-  // Decline never cancels the first, and leaving the home applies them (no Undo was chosen).
-  const [declining, setDeclining] = useState<string[]>([]);
-  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
-  const onDeclineRef = useRef(onDecline);
-  useEffect(() => { onDeclineRef.current = onDecline; }, [onDecline]);
-  useEffect(() => {
-    const pending = timers.current;
-    return () => {
-      for (const [proposalId, timer] of pending) { clearTimeout(timer); onDeclineRef.current(proposalId); }
-      pending.clear();
-    };
-  }, []);
-  const startDecline = (proposalId: string) => {
-    if (timers.current.has(proposalId)) return;
-    timers.current.set(proposalId, setTimeout(() => {
-      timers.current.delete(proposalId);
-      setDeclining((list) => list.filter((id) => id !== proposalId));
-      onDeclineRef.current(proposalId);
-    }, DECLINE_UNDO_MS));
-    setDeclining((list) => [...list, proposalId]);
-  };
-  const undoDecline = () => {
-    const proposalId = declining.at(-1);
-    if (proposalId === undefined) return;
-    clearTimeout(timers.current.get(proposalId));
-    timers.current.delete(proposalId);
-    setDeclining((list) => list.filter((id) => id !== proposalId));
-  };
+export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal, onDecline, onAskRabbit, onConnect, readEvents, declines }: CalendarHomeProps) {
+  // Pending declines live in the Calendar app (they survive switching to Week); standalone, the home keeps its own.
+  const own = usePendingDeclines(onDecline);
+  const { declining, start: startDecline, undo: undoDecline } = declines ?? own;
 
   // "Free" needs today's events: the loaded range must hold now (not another week the owner visited).
   const rangeHasToday = instantToMs(state.range.start) <= now && now < instantToMs(state.range.end);
