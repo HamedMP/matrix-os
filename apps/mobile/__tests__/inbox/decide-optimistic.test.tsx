@@ -72,3 +72,15 @@ describe("deciding an approval (MB-I4, APR-8)", () => {
     expect(mockHaptic).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("decision views stay bounded (Greptile #4132)", () => {
+  it("keeps the newest 64 and never evicts one still sending", () => {
+    const { MAX_DECISION_VIEWS, withDecisionView } = require("../../lib/inbox/use-decide");
+    let views: Record<string, unknown> = { sending: { phase: "sending", option: "allow_once" } };
+    for (let i = 0; i < MAX_DECISION_VIEWS + 10; i += 1) views = withDecisionView(views, `k${i}`, { phase: "failed", option: "deny" });
+    expect(Object.keys(views)).toHaveLength(MAX_DECISION_VIEWS);
+    expect(views.sending).toBeDefined();
+    expect(views[`k${MAX_DECISION_VIEWS + 9}`]).toBeDefined();
+    expect(views.k0).toBeUndefined();
+  });
+});
