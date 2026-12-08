@@ -20,7 +20,11 @@ export function DiscoverTabNavigation({ organizationId, children }: { organizati
   return <ActiveOrganization value={organizationId}>{children}</ActiveOrganization>;
 }
 
-/** When Discover is closed, the group can still launch it through its host adapter. */
+/**
+ * When Discover is closed, the group can still launch it through its host adapter. It shows no
+ * counts: `/status` counts the whole computer, not this organization (org-scoped counts wait on
+ * the organization's Discover host, WS-11 OrgComputerRef).
+ */
 export function DiscoverTeamSlot({ organizationId, onOpen }: { organizationId: string; onOpen: (view: DiscoveryView) => void }) {
   const [claimed, setClaimed] = useState(false);
   const attach = useCallback((element: HTMLDivElement | null) => {
@@ -35,11 +39,15 @@ export function DiscoverTeamSlot({ organizationId, onOpen }: { organizationId: s
       }
     };
   }, [organizationId]);
-  return <><div ref={attach} className="mdisc-team-slot" />{claimed ? null : <DiscoverySidebarGroup title="Discovery" counts={null} active={null} onSelect={onOpen} />}</>;
+  // The slot carries the Studio rail styling and palette for the tab navigation portaled into it.
+  return <><div ref={attach} className="mdisc-team-slot mdisc-rail-nav" />{claimed ? null : <DiscoverySidebarGroup rail title="Discovery" counts={null} active={null} onSelect={onOpen} />}</>;
 }
 
-/** Move the actual tab navigation so its selected programme, filters and active row stay in sync. */
-export function DiscoverNavigationLocation({ children }: { children: ReactNode }) {
+/**
+ * Move the actual tab navigation so its selected programme, filters and active row stay in sync.
+ * `children` receives where it renders: in the organization's Team sidebar or inline in the tab.
+ */
+export function DiscoverNavigationLocation({ children }: { children: (placement: "team" | "inline") => ReactNode }) {
   const organizationId = useContext(ActiveOrganization);
   const current = useSyncExternalStore(subscribe, snapshot, empty);
   const slot = current?.organizationId === organizationId ? current : null;
@@ -48,5 +56,5 @@ export function DiscoverNavigationLocation({ children }: { children: ReactNode }
     slot.setClaimed(true);
     return () => slot.setClaimed(false);
   }, [slot]);
-  return slot ? createPortal(children, slot.element) : <aside className="mdisc-aside">{children}</aside>;
+  return slot ? createPortal(children("team"), slot.element) : <aside className="mdisc-aside">{children("inline")}</aside>;
 }

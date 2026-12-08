@@ -93,7 +93,9 @@ describe("Public interview link end to end: /talk page → platform → signed r
   });
 
   it("shows an expired link as expired", async () => {
-    render(<PublicInterview slug={"a".repeat(26)} />);
+    const { container } = render(<PublicInterview slug={"a".repeat(26)} />);
     expect(await screen.findByText("This link has expired")).toBeTruthy();
+    // Phone layouts: the narrow Discover rules are container queries on this frame.
+    expect(container.querySelector(".mdisc-frame > .mdisc-root.mdisc-public")).toBeTruthy();
   });
 });

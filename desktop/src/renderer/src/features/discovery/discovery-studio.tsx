@@ -9,7 +9,7 @@ function DiscoverTab({ tabRef, active }: TabSurfaceProps) {
   const requested = tabRef.kind === "builtin" ? tabRef.instance : undefined;
   if (requested && requested !== organizationId) return <p>Switch to this organization to open Discover.</p>;
   return <DiscoverTabNavigation organizationId={active ? organizationId : null}>
-    <DiscoveryRoute key={organizationId ?? "personal"} initialView={discoverViewFromRef(tabRef)} />
+    <DiscoveryRoute key={organizationId ?? "personal"} studio initialView={discoverViewFromRef(tabRef)} />
   </DiscoverTabNavigation>;
 }
 

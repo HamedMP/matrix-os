@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { CheckCircle2 } from "lucide-react";
 import { DELETE_CONFIRMATION, type MyNameRequest } from "@matrix-os/contracts/discovery";
-import { Dialog } from "../../Dialog.js";
+import { DiscoverDialog as Dialog } from "../primitives/DiscoverDialog.js";
 import { DialogFooter } from "../../DialogFooter.js";
 import { DialogTitle } from "../../DialogTitle.js";
 import { DiscoveryClientError } from "../client/discovery-client.js";

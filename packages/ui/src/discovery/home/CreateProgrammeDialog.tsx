@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { CreateProgrammeRequestSchema, PROGRAMME_LIMITS, type CreateProgrammeRequest } from "@matrix-os/contracts/discovery";
-import { Dialog } from "../../Dialog.js";
+import { DiscoverDialog as Dialog } from "../primitives/DiscoverDialog.js";
 import { DialogFooter } from "../../DialogFooter.js";
 import { DialogTitle } from "../../DialogTitle.js";
 import { parseTeams } from "./parse-teams.js";

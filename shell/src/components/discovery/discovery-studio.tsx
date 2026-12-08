@@ -12,7 +12,7 @@ function DiscoverTab({ tabRef, active }: TabSurfaceProps) {
   const requested = tabRef.kind === "builtin" ? tabRef.instance : undefined;
   if (requested && requested !== organization?.id) return <p>Switch to this organization to open Discover.</p>;
   return <DiscoverTabNavigation organizationId={active ? organization?.id ?? null : null}>
-    <div className="h-full overflow-hidden"><DiscoverApp key={organization?.id ?? "personal"} baseUrl={getGatewayUrl()} captureAvailable={false} initialView={discoverViewFromRef(tabRef)} /></div>
+    <div className="h-full overflow-hidden"><DiscoverApp key={organization?.id ?? "personal"} studio baseUrl={getGatewayUrl()} captureAvailable={false} initialView={discoverViewFromRef(tabRef)} /></div>
   </DiscoverTabNavigation>;
 }
 
