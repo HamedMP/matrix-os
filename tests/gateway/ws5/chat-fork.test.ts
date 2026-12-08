@@ -105,3 +105,14 @@ it("validates input, limits the body, and is off with the host kill switch", asy
   expect((await missing.request(`/api/chats/${parentId}/fork`, { method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ clientRequestId: "req_fork_missing", throughMessageId: ids[1] }) })).status).toBe(503);
 });
+
+// Fault: a fork copies Google-sourced content outside the revocation and retention records that clean it up.
+it("refuses to fork a chat that holds Google context, and creates nothing", async () => {
+  await sql`CREATE TABLE IF NOT EXISTS google_context_markers (id UUID PRIMARY KEY, owner_id TEXT NOT NULL, chat_id TEXT NOT NULL)`.execute(h.fixture.db);
+  await sql`INSERT INTO google_context_markers (id, owner_id, chat_id) VALUES (gen_random_uuid(), ${h.owner().ownerId}, ${parentId})`.execute(h.fixture.db);
+  const response = await fork({ clientRequestId: "req_fork_google", throughMessageId: ids[3] });
+  expect(response.status).toBe(409);
+  expect((await response.json()).error.safeMessage).toContain("Google");
+  const leftovers = await sql<{ count: string }>`SELECT count(*)::text AS count FROM chats WHERE title LIKE 'Fork ·%'`.execute(h.fixture.db);
+  expect(leftovers.rows[0]?.count).toBe("0");
+});

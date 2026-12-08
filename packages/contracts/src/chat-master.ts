@@ -83,5 +83,13 @@ export function chatCreatePrefill(input: ChatCreateRequest): string | null {
   const parts: string[] = [];
   if (input.seedSkill) parts.push(`/${input.seedSkill}`);
   if (input.prompt?.trim()) parts.push(input.prompt.trim());
-  return parts.length ? parts.join(" ") : null;
+  const text = parts.join(" ");
+  const context = Object.entries(input.context ?? {}).map(([key, value]) => `${key}=${String(value)}`).join(" · ");
+  const withContext = context ? `${text}${text ? "\n\n" : ""}Context: ${context}` : text;
+  return withContext ? withContext : null;
+}
+
+/** Where a created chat should open: the caller routes to this computer and folder. */
+export function chatCreateTarget(input: ChatCreateRequest): { cwd?: string; computerId?: string } {
+  return { ...(input.cwd ? { cwd: input.cwd } : {}), ...(input.computerId ? { computerId: input.computerId } : {}) };
 }

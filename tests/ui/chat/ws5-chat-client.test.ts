@@ -34,3 +34,12 @@ it("validates input before any request is sent", async () => {
   await expect(client.create({ seedSkill: "Bad Skill" })).rejects.toThrow();
   expect(calls).toBe(0);
 });
+
+// Fault: startWithContext silently drops the caller's context, folder or computer.
+it("keeps context in the prefill and returns the folder and computer as the routing target", async () => {
+  const client = createWs5ChatClient(harness.request);
+  const created = await client.startWithContext({ prompt: "Explain this", context: { file: "src/app.ts", line: 42 }, cwd: "/home/matrix/home/projects/app", computerId: "mac_studio" });
+  expect(created.prefill).toBe("Explain this\n\nContext: file=src/app.ts · line=42");
+  expect(created.target).toEqual({ cwd: "/home/matrix/home/projects/app", computerId: "mac_studio" });
+  expect((await client.startTask({ prompt: "x" })).target).toEqual({});
+});

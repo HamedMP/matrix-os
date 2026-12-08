@@ -1,9 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { MessageActionBar, useChatBranching, useStudioV2Chat } from "@matrix-os/ui";
+import { ChatForkProvenance, MessageActionBar, useChatBranching, useStudioV2Chat } from "@matrix-os/ui";
 import { getShellFeatureFlagSource } from "@/lib/posthog-client";
-import { webWs5ChatClient } from "./web-ws5-chat-client";
+import { webWs5ChatClient, webWs5Request } from "./web-ws5-chat-client";
 
 /**
  * Web Desktop / Web Canvas message action bar (34.12, WS-5 A1). Revealed on hover or focus with opacity in
@@ -23,4 +23,12 @@ export function WebMessageActions({ chatId, messageId, onOpenChat }: { chatId: s
       />
     </div>
   );
+}
+
+/** "Forked from <parent>" above a forked chat's transcript on Web (R1). Hidden unless the flags are on. */
+export function WebForkProvenance({ chatId, onOpenChat }: { chatId: string | null; onOpenChat(chatId: string): void }) {
+  const [flagSource] = useState(() => getShellFeatureFlagSource());
+  const enabled = useStudioV2Chat(flagSource);
+  const [request] = useState(() => webWs5Request());
+  return enabled ? <ChatForkProvenance request={request} chatId={chatId} onOpenParent={onOpenChat} /> : null;
 }
