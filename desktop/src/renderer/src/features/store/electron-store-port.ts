@@ -26,8 +26,12 @@ function query(params: StoreCatalogQuery): string {
 
 /** Electron Desktop transport for the Store, bound to one computer's runtime slot. */
 export function createElectronStorePort(api: ApiClient, runtimeSlot: string, platformHost: string, openApp: (path: string, name: string) => void): StorePort {
-  const runtime = api.forRuntime(runtimeSlot);
-  const get = (path: string, signal: AbortSignal) => runtime.get<unknown>(path, { cache: "no-store", signal, timeoutMs: REQUEST_TIMEOUT_MS }).catch(toStoreError);
+  let runtime: ApiClient | null = null;
+  // Bound on first request, so merely rendering the launcher never touches the runtime client.
+  const get = async (path: string, signal: AbortSignal) => {
+    runtime ??= api.forRuntime(runtimeSlot);
+    return runtime.get<unknown>(path, { cache: "no-store", signal, timeoutMs: REQUEST_TIMEOUT_MS }).catch(toStoreError);
+  };
   return {
     flags: signal => get("/api/store/flags", signal),
     home: signal => get("/api/store/catalog/home", signal),
