@@ -36,7 +36,7 @@ describe("mobile schema upgrades a database that ran the first migration (Grepti
     expect(applied).toEqual(MOBILE_MIGRATIONS.filter((m) => m.version > 1).map((m) => m.version));
     expect(applied.length).toBeGreaterThan(0);
     const store = createActionTokenStore({ db, now: () => 1_000 });
-    const approval = { approvalId: "apr_1", revision: 1, actionDigest: "d".repeat(64), sessionGeneration: 2 };
+    const approval = { approvalId: "apr_1", revision: 1, actionDigest: "d".repeat(64), sessionGeneration: "gen-3" };
     const minted = await store.mint({ ownerId: "u", deviceTokenHash: "e".repeat(64), approval, allowed: ["approve", "deny"], expiresAt: 60_000 });
     await expect(store.claim(minted!.tokenHash, "approve")).resolves.toMatchObject({ kind: "claimed" });
     await expect(store.consume(minted!.tokenHash, { result: "applied" })).resolves.toBe(true);
