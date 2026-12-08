@@ -10,6 +10,8 @@ const CONNECTION: Record<MachineConnection, { label: string; tone: PillTone }> =
   connected: { label: "Online", tone: "done" },
   reconnecting: { label: "Reconnecting", tone: "working" },
   offline: { label: "Offline", tone: "neutral" },
+  "signed-out": { label: "Not signed in", tone: "neutral" },
+  unavailable: { label: "Unavailable", tone: "failed" },
 };
 const TAB_STATUS: Record<string, { label: string; tone: PillTone }> = {
   working: { label: "Working", tone: "working" },
