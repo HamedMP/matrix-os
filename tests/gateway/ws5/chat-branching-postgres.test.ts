@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { sql } from "kysely";
+import { catalog } from "../chat-orchestrator-test-support.js";
 import { ChatRepository } from "../../../packages/gateway/src/chat/repository.js";
 import { ChatForkRepository, ChatForkRequestMismatchError, ChatForkTargetError } from "../../../packages/gateway/src/chat/fork-repository.js";
+import { ChatRewindRepository, ChatRewindUnavailableError } from "../../../packages/gateway/src/chat/rewind-repository.js";
 import { MasterChatRepository } from "../../../packages/gateway/src/chat/master-chat-repository.js";
 import { createRealCollaborationTestDatabase } from "../collaboration-test-support.js";
 import { seedChatMessages } from "./ws5-test-app.js";
@@ -75,4 +77,51 @@ it("keeps one master chat per scope across concurrent ensures on separate connec
   const masters = new MasterChatRepository(chats);
   const results = await Promise.all(Array.from({ length: 6 }, () => masters.ensure(owner, "global")));
   expect(new Set(results.map((r) => r.record.chat.id)).size).toBe(1);
+});
+
+it("checks Undo after a concurrent turn admission releases the chat lock", async () => {
+  const chatId = "chat_pg_undo_race";
+  await chats.create(owner, { id: chatId, clientRequestId: "req_pg_undo_race", title: "Transcript" });
+  const ids = await seedChatMessages(fixture.db, chatId, 4);
+  const rewinds = new ChatRewindRepository(chats);
+  const { rewind } = await rewinds.rewind(owner, chatId, {
+    clientRequestId: "req_pg_rewind", throughMessageId: ids[1]!, baseRevision: (await chats.get(owner, chatId))!.chat.revision,
+  });
+  const ready = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const admission = chats.withTransaction(async (scoped) => {
+    const now = new Date().toISOString();
+    const turnId = "cturn_pg_undo_race";
+    const messageId = "msg_pg_undo_race";
+    const clientRequestId = "req_pg_new_turn";
+    const selection = { instanceId: "codex_default", model: "gpt-5.6-sol" };
+    await scoped.admitTurn(owner, {
+      chatId, baseRevision: rewind.revisionAfter,
+      message: { id: messageId, chatId, seq: 5, role: "user", purpose: "ai_request", state: "committed",
+        turnId, parts: [{ type: "text", text: "New work" }], createdAt: now },
+      turn: { id: turnId, chatId, clientRequestId, baseMessageSeq: 4, inputMessageId: messageId,
+        status: "accepted", createdAt: now, updatedAt: now },
+      run: { id: "run_pg_undo_race", chatId, turnId, attempt: 1, driverKind: "codex", instanceId: selection.instanceId,
+        selection, interactionMode: "default", permissionMode: "supervised", status: "accepted", historyBoundarySeq: 4,
+        capabilitySnapshot: { revision: catalog().revision, rootChat: true, attachments: ["file"], resources: ["file"],
+          tools: ["read"], approvals: true, userInput: true, resume: true, cancellation: true, steering: "same_run",
+          worktrees: "optional", interactionModes: ["default"], permissionModes: ["supervised"] },
+        createdAt: now, updatedAt: now },
+    });
+    ready.resolve();
+    await release.promise;
+  });
+  try {
+    await Promise.race([ready.promise, admission]);
+    const undo = rewinds.undo(owner, chatId, rewind.id, { baseRevision: rewind.revisionAfter })
+      .then(() => null, (error: unknown) => error);
+    const settled = await Promise.race([undo.then(() => true), new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 80))]);
+    release.resolve();
+    await admission;
+    expect(settled).toBe(false);
+    expect(await undo).toBeInstanceOf(ChatRewindUnavailableError);
+  } finally {
+    release.resolve();
+    await admission;
+  }
 });
