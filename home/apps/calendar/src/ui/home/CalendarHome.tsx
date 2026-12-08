@@ -6,7 +6,7 @@
  * until the owner saves there. Decline waits 5 s with Undo before it applies.
  */
 import { CalendarClock, CalendarDays, CalendarRange, Grid2x2, House, List, Plug, Plus, Users } from "lucide-react";
-import { useEffect, useEffectEvent, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AppFrame, AskRabbitBox, EmptyHome } from "../../../../_shared/office-ui";
 import { instantToMs } from "../../../../_shared/office-accounts/types/calendar";
 import type { CalendarState } from "../../model";
@@ -48,22 +48,41 @@ const NAV: Array<{ id: "today" | CalendarView; label: string; icon: ReactNode }>
 ];
 
 export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal, onDecline, onAskRabbit, onConnect }: CalendarHomeProps) {
-  const [declining, setDeclining] = useState<string | null>(null);
-  const decline = useEffectEvent((proposalId: string) => onDecline(proposalId));
+  // Declines waiting out their Undo window, oldest first. Each has its own timer; a second
+  // Decline never cancels the first, and leaving the home applies them (no Undo was chosen).
+  const [declining, setDeclining] = useState<string[]>([]);
+  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const onDeclineRef = useRef(onDecline);
+  useEffect(() => { onDeclineRef.current = onDecline; }, [onDecline]);
   useEffect(() => {
-    if (declining === null) return undefined;
-    const timer = setTimeout(() => {
-      decline(declining);
-      setDeclining(null);
-    }, DECLINE_UNDO_MS);
-    return () => clearTimeout(timer);
-  }, [declining]);
+    const pending = timers.current;
+    return () => {
+      for (const [proposalId, timer] of pending) { clearTimeout(timer); onDeclineRef.current(proposalId); }
+      pending.clear();
+    };
+  }, []);
+  const startDecline = (proposalId: string) => {
+    if (timers.current.has(proposalId)) return;
+    timers.current.set(proposalId, setTimeout(() => {
+      timers.current.delete(proposalId);
+      setDeclining((list) => list.filter((id) => id !== proposalId));
+      onDeclineRef.current(proposalId);
+    }, DECLINE_UNDO_MS));
+    setDeclining((list) => [...list, proposalId]);
+  };
+  const undoDecline = () => {
+    const proposalId = declining.at(-1);
+    if (proposalId === undefined) return;
+    clearTimeout(timers.current.get(proposalId));
+    timers.current.delete(proposalId);
+    setDeclining((list) => list.filter((id) => id !== proposalId));
+  };
 
   const answered = state.accountsStatus === "ready" && state.eventsStatus === "ready" && state.unreadAccounts.length === 0;
   const timeline = useMemo(() => todayTimeline({ events: state.events, proposals: state.proposals, timeZone: state.timeZone, now, allAccountsAnswered: answered }),
     [state.events, state.proposals, state.timeZone, now, answered]);
-  const approvals = useMemo(() => toApprove(state.proposals, state.events, now).filter((item) => item.proposal.id !== declining),
-    [state.proposals, state.events, now, declining]);
+  const approvals = useMemo(() => toApprove(state.proposals, state.events, now, state.timeZone).filter((item) => !declining.includes(item.proposal.id)),
+    [state.proposals, state.events, now, state.timeZone, declining]);
   const next = useMemo(() => upcoming(state.events, state.proposals, state.timeZone, now), [state.events, state.proposals, state.timeZone, now]);
   const visibleCalendars = state.calendars.filter((calendar) => calendar.visible).length;
   const freeBusy = useMemo(() => freeBusyRows({
@@ -161,7 +180,7 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
                     <div className="cal-home__approval-actions">
                       <button type="button" className="oui-button oui-button--primary" onClick={() => onProposal(proposal.id)}>Approve</button>
                       <button type="button" className="oui-button oui-button--ghost" onClick={() => onProposal(proposal.id)}>Move</button>
-                      <button type="button" className="oui-button oui-button--ghost" onClick={() => setDeclining(proposal.id)}>Decline</button>
+                      <button type="button" className="oui-button oui-button--ghost" onClick={() => startDecline(proposal.id)}>Decline</button>
                     </div>
                   </li>
                 ))}
@@ -204,10 +223,10 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
           </section>
         </div>
         <div className="oui-home__live" aria-live="polite">
-          {declining !== null && (
+          {declining.length > 0 && (
             <div className="oui-home__undo" role="status">
-              <span>Proposal declined</span>
-              <button type="button" className="oui-button oui-button--ghost" onClick={() => setDeclining(null)}>Undo</button>
+              <span>{declining.length === 1 ? "Proposal declined" : `${declining.length} proposals declined`}</span>
+              <button type="button" className="oui-button oui-button--ghost" onClick={undoDecline}>Undo</button>
             </div>
           )}
         </div>

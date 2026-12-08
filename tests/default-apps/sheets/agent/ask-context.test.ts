@@ -37,10 +37,12 @@ describe("Sheets Ask about this context (ASK-2)", () => {
     workbook.setFormula(sheet, parseA1("B3"), "SUM(E11:E80)");
     const context = cellAskContext(workbook, sheet, parseA1("B3"));
     const listed = context.text.split("\n").filter((line) => line.startsWith("- "));
-    // The trace walk keeps up to 60 cells of a range (limits.ts), so more than 50 reach the cut.
-    expect(context.precedentCount).toBeGreaterThan(ASK_PRECEDENTS_MAX);
+    // 70 filled inputs: the trace keeps 60 cells of the range (limits.ts) and counts 10 as
+    // omitted; the range wrapper itself is not a cell. 50 are listed, so 20 are "more".
+    expect(context.precedentCount).toBe(60);
     expect(listed).toHaveLength(ASK_PRECEDENTS_MAX);
-    expect(context.text).toContain(`and ${context.precedentCount - ASK_PRECEDENTS_MAX} more`);
+    expect(listed.some((line) => line.includes(":E"))).toBe(false);
+    expect(context.text).toContain("and 20 more");
   });
 
   // Fault: a typed-in value is described as a formula, or gets invented precedents.

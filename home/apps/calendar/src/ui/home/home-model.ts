@@ -4,8 +4,9 @@
  * free gaps, the agent proposals to approve with their clashes, and the next
  * days. "Free" is drawn only when every connected account answered (CAL-4).
  */
-import { instantToMs, type CalendarEvent } from "../../../../_shared/office-accounts/types/calendar";
-import { dayKeyAt, wallMinutesAt, type DayKey } from "../../model/dates";
+import { allDayDate, instantToMs, type CalendarEvent } from "../../../../_shared/office-accounts/types/calendar";
+import { addDays, dayKeyAt, dayStartMs, wallMinutesAt, type DayKey } from "../../model/dates";
+import { eventBusyBlock } from "../../model/owner-busy";
 import type { Proposal } from "../../model/proposals";
 
 /** Free gaps are looked for between these wall times, and only if at least this long. */
@@ -33,6 +34,22 @@ function startsToday(start: string, today: DayKey, timeZone: string): boolean {
   return dayKeyAt(instantToMs(start), timeZone) === today;
 }
 
+/**
+ * The part of `today` (wall minutes, 0 to 1440) an event keeps busy, or null.
+ * Uses the same busy rule as every free-time search ({@link eventBusyBlock}),
+ * so all-day events and events that began yesterday count.
+ */
+export function busyMinutesToday(event: CalendarEvent, today: DayKey, timeZone: string): readonly [number, number] | null {
+  const block = eventBusyBlock(event, "me", timeZone);
+  if (!block) return null;
+  const dayStart = dayStartMs(today, timeZone);
+  const dayEnd = dayStartMs(addDays(today, 1), timeZone);
+  const start = Math.max(instantToMs(block.start), dayStart);
+  const end = Math.min(instantToMs(block.end), dayEnd);
+  if (end <= start) return null;
+  return [(start - dayStart) / 60_000, end >= dayEnd ? 24 * 60 : (end - dayStart) / 60_000] as const;
+}
+
 /** Today's timed events and agent proposals in wall-time order, the Now marker, and free gaps. */
 export function todayTimeline(input: HomeInput): TimelineEntry[] {
   const today = dayKeyAt(input.now, input.timeZone);
@@ -58,8 +75,8 @@ export function todayTimeline(input: HomeInput): TimelineEntry[] {
 /** Free gaps left today (after now, inside the workday), from busy events only. */
 export function freeGaps(input: HomeInput, today: DayKey, nowMinute: number): TimelineEntry[] {
   const busy = input.events
-    .filter((event) => !event.allDay && event.showAs !== "free" && event.myResponse !== "declined" && startsToday(event.start, today, input.timeZone))
-    .map((event) => [wallMinutesAt(instantToMs(event.start), input.timeZone), endMinute(event, today, input.timeZone)] as const)
+    .map((event) => busyMinutesToday(event, today, input.timeZone))
+    .filter((span): span is readonly [number, number] => span !== null)
     .sort((a, b) => a[0] - b[0]);
   const gaps: TimelineEntry[] = [];
   let cursor = Math.max(WORKDAY_START_MINUTE, nowMinute);
@@ -69,11 +86,6 @@ export function freeGaps(input: HomeInput, today: DayKey, nowMinute: number): Ti
   }
   if (WORKDAY_END_MINUTE - cursor >= MIN_FREE_MINUTES) gaps.push(gap(cursor, WORKDAY_END_MINUTE));
   return gaps;
-}
-
-function endMinute(event: CalendarEvent, today: DayKey, timeZone: string): number {
-  const end = instantToMs(event.end);
-  return dayKeyAt(end, timeZone) === today ? wallMinutesAt(end, timeZone) : 24 * 60;
 }
 
 function gap(start: number, end: number): TimelineEntry {
@@ -87,15 +99,17 @@ export interface ApprovalItem {
 }
 
 /** Agent proposals still in the future, earliest first, each with its first clash. Expired ones are left out (CAL-2). */
-export function toApprove(proposals: readonly Proposal[], events: readonly CalendarEvent[], now: number): ApprovalItem[] {
+export function toApprove(proposals: readonly Proposal[], events: readonly CalendarEvent[], now: number, timeZone = "UTC"): ApprovalItem[] {
   return proposals
     .filter((proposal) => proposal.source === "agent" && instantToMs(proposal.start) > now)
     .sort((a, b) => instantToMs(a.start) - instantToMs(b.start))
     .map((proposal) => {
       const start = instantToMs(proposal.start);
       const end = instantToMs(proposal.end);
-      const clash = events.find((event) => !event.allDay && event.showAs !== "free" && event.myResponse !== "declined"
-        && instantToMs(event.start) < end && start < instantToMs(event.end));
+      const clash = events.find((event) => {
+        const block = eventBusyBlock(event, "me", timeZone);
+        return block !== null && instantToMs(block.start) < end && start < instantToMs(block.end);
+      });
       return { proposal, clash: clash ? `Clashes with ${clash.title || "another event"}` : null };
     });
 }
@@ -106,7 +120,8 @@ export interface UpcomingItem { id: string; day: DayKey; title: string; start: n
 export function upcoming(events: readonly CalendarEvent[], proposals: readonly Proposal[], timeZone: string, now: number): UpcomingItem[] {
   const today = dayKeyAt(now, timeZone);
   const items: UpcomingItem[] = [
-    ...events.map((event) => ({ id: event.id, day: dayKeyAt(instantToMs(event.start), timeZone), title: event.title || "(No title)", start: instantToMs(event.start), allDay: event.allDay, proposed: false })),
+    // An all-day event's start is a calendar date, not an instant to shift into the zone; declined invitations are not plans.
+    ...events.filter((event) => event.myResponse !== "declined").map((event) => ({ id: event.id, day: event.allDay ? allDayDate(event.start) : dayKeyAt(instantToMs(event.start), timeZone), title: event.title || "(No title)", start: instantToMs(event.start), allDay: event.allDay, proposed: false })),
     ...proposals.filter((proposal) => proposal.source === "agent").map((proposal) => ({ id: proposal.id, day: dayKeyAt(instantToMs(proposal.start), timeZone), title: proposal.title || "Proposed time", start: instantToMs(proposal.start), allDay: false, proposed: true })),
   ];
   return items.filter((item) => item.day > today).sort((a, b) => a.start - b.start).slice(0, UPCOMING_MAX);
@@ -140,11 +155,12 @@ export function freeBusyRows(input: {
     const label = account.displayName || account.address || "Account";
     if (input.unreadAccounts.includes(account.id)) return { accountId: account.id, label, busy: null };
     const busy = input.events
-      .filter((event) => accountOf.get(event.calendarId) === account.id && !event.allDay && event.showAs !== "free"
-        && event.myResponse !== "declined" && startsToday(event.start, today, input.timeZone))
-      .map((event) => {
-        const from = (wallMinutesAt(instantToMs(event.start), input.timeZone) - WORKDAY_START_MINUTE) / span;
-        const to = (endMinute(event, today, input.timeZone) - WORKDAY_START_MINUTE) / span;
+      .filter((event) => accountOf.get(event.calendarId) === account.id)
+      .map((event) => busyMinutesToday(event, today, input.timeZone))
+      .filter((minutes): minutes is readonly [number, number] => minutes !== null)
+      .map(([start, end]) => {
+        const from = (start - WORKDAY_START_MINUTE) / span;
+        const to = (end - WORKDAY_START_MINUTE) / span;
         return { from: Math.max(0, Math.min(1, from)), to: Math.max(0, Math.min(1, to)) };
       })
       .filter((bar) => bar.to > bar.from)

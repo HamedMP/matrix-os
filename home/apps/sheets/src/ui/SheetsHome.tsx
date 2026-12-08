@@ -6,7 +6,7 @@
 import { Grid2x2, Plus, Table } from "lucide-react";
 import { useEffect, useMemo } from "react";
 import type { MatrixOSOfficeHome } from "../../../_shared/matrix-os";
-import { OfficeHome, importSlotOnce, useOfficeHome, type SlotImportBridge, type StartTemplate } from "../../../_shared/office-ui";
+import { OfficeHome, openIntegrationsSettings, type ConnectBridge, importSlotOnce, useOfficeHome, type SlotImportBridge, type StartTemplate } from "../../../_shared/office-ui";
 import type { RecentFiles } from "../session";
 import { templateArt } from "./template-art";
 import { SHEETS_TEMPLATES, type SheetsTemplateId } from "./templates";
@@ -28,17 +28,19 @@ export interface SheetsHomeScreenProps {
   onAskRabbit?: (prompt: string) => void;
   /** Why the rabbit cannot help (no AI access), or null. */
   aiHint?: string | null;
+  /** Opens a spreadsheet from this computer (the "This computer" source chip). */
+  onOpenLocal?: () => void;
 }
 
 const RABBIT_SUGGESTIONS = ["Build a monthly budget", "Track a project's tasks and owners", "Plan a three-year revenue model"] as const;
 
-export function SheetsHomeScreen({ officeHome, bridge, recents, opening, onOpenPath, onOpenPicker, onTemplate, onImport, onAskRabbit, aiHint = null }: SheetsHomeScreenProps) {
+export function SheetsHomeScreen({ officeHome, bridge, recents, opening, onOpenPath, onOpenPicker, onTemplate, onImport, onAskRabbit, aiHint = null, onOpenLocal }: SheetsHomeScreenProps) {
   const home = useOfficeHome(officeHome, "sheets");
   const { reload } = home;
   const slotImport = useMemo(() => ({ ...bridge, officeHome }), [bridge, officeHome]);
   useEffect(() => {
     let live = true;
-    void importSlotOnce(slotImport, () => recents.list()).then((imported) => {
+    void importSlotOnce(slotImport, () => (recents.listStrict ? recents.listStrict() : recents.list())).then((imported) => {
       if (live && imported !== null && imported > 0) reload();
     });
     return () => { live = false; };
@@ -53,6 +55,10 @@ export function SheetsHomeScreen({ officeHome, bridge, recents, opening, onOpenP
       home={home}
       templates={TEMPLATES}
       busy={opening}
+      sources={{
+        ...(onOpenLocal ? { onThisComputer: onOpenLocal } : {}),
+        onConnectDrive: () => void openIntegrationsSettings(bridge as ConnectBridge, "google_drive"),
+      }}
       {...(onAskRabbit ? {
         askRabbit: {
           example: "Build a cash-flow model for next quarter",

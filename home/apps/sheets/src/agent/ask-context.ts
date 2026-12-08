@@ -40,11 +40,21 @@ export function headerLabels(workbook: Workbook, sheet: SheetId, address: CellAd
   return { column, row: rowLabel };
 }
 
-function flatten(node: TraceNode, out: TraceNode[]): void {
+/**
+ * The trace's cells, each once: range wrappers are not cells (their cells are
+ * their children) and repeats were listed higher up. Returns how many inputs
+ * the trace left out and whether a range was cut before its end.
+ */
+function flatten(node: TraceNode, out: TraceNode[]): { omitted: number; unscanned: boolean } {
+  let omitted = node.omitted;
+  let unscanned = node.unscanned;
   for (const child of node.children) {
-    if (child.kind !== "repeat") out.push(child);
-    flatten(child, out);
+    if (child.kind !== "repeat" && child.kind !== "range") out.push(child);
+    const below = flatten(child, out);
+    omitted += below.omitted;
+    unscanned ||= below.unscanned;
   }
+  return { omitted, unscanned };
 }
 
 export function cellAskContext(workbook: Workbook, sheet: SheetId, address: CellAddress): CellAskContext {
@@ -57,13 +67,15 @@ export function cellAskContext(workbook: Workbook, sheet: SheetId, address: Cell
   if (headers.column) lines.push(`Column header: ${oneLine(headers.column, 80)}`);
   if (headers.row) lines.push(`Row label: ${oneLine(headers.row, 80)}`);
   const precedents: TraceNode[] = [];
-  if (cell.formula !== null) flatten(traceValue(workbook, sheet, address).root, precedents);
+  const left = cell.formula !== null ? flatten(traceValue(workbook, sheet, address).root, precedents) : { omitted: 0, unscanned: false };
   if (precedents.length > 0) {
     lines.push(`It depends on ${precedents.length} cell${precedents.length === 1 ? "" : "s"}:`);
     for (const node of precedents.slice(0, ASK_PRECEDENTS_MAX)) {
       lines.push(`- ${node.location}${node.formula ? ` = ${oneLine(node.formula, 200)}` : ""} → ${oneLine(node.display || "(empty)", 120)}`);
     }
-    if (precedents.length > ASK_PRECEDENTS_MAX) lines.push(`and ${precedents.length - ASK_PRECEDENTS_MAX} more`);
+    // "and N more" counts every input not listed: the cut at 50 plus what the trace bounds left out.
+    const more = Math.max(0, precedents.length - ASK_PRECEDENTS_MAX) + left.omitted;
+    if (more > 0) lines.push(`and ${more} more${left.unscanned ? " (at least; a range was too large to read in full)" : ""}`);
   }
   return { anchor, location, text: lines.join("\n"), precedentCount: precedents.length };
 }
