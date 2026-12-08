@@ -22,7 +22,8 @@ function googleStub(read: BrainGoogleRead, currentConsent = () => consentId): Br
       return {
         connectionId, consentId, ownAddresses: ["me@example.org"], accessGranted: true, read,
         origin: { connectionId: googleContextOriginId(ownerId, connectionId, consentId), profileId: "test-profile", profileRevision: 1, purpose },
-        retention: { choice: "until", deadline: new Date(Date.now() + 60_000).toISOString(), decisionId: "test-consent" },
+        // The slow/partial fixtures advance the worker clock up to ten minutes with a valid consent.
+        retention: { choice: "until", deadline: new Date(Date.now() + 3_600_000).toISOString(), decisionId: "test-consent" },
       };
     },
     grant: async () => true,
