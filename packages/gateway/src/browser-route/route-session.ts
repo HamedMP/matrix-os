@@ -18,6 +18,9 @@ const CONNECT_TIMEOUT_MS = 10_000;
 const DATA_CHUNK = ROUTE_FRAME_MAX_BYTES - ROUTE_FRAME_HEADER_BYTES;
 /** Pause a target socket while this much is queued on the route WebSocket. */
 const HIGH_WATER_BYTES = 4 * 1024 * 1024;
+/** Bytes queued toward one target (and all of a session's) before the stream is closed as over the limit. */
+export const STREAM_QUEUE_LIMIT_BYTES = 2 * 1024 * 1024;
+export const SESSION_QUEUE_LIMIT_BYTES = 16 * 1024 * 1024;
 
 export interface RouteSessionTransport {
   send(frame: Uint8Array<ArrayBuffer>): void;
@@ -53,6 +56,9 @@ export function createRouteSession(deps: RouteSessionDeps) {
   });
   const connect = deps.connect ?? ((address, port) => netConnect({ host: address, port }));
   const streams = new Map<number, Socket>();
+  /** Streams whose OPEN is waiting on the egress decision; a duplicate id or a CLOSE meanwhile is honoured. */
+  const pending = new Set<number>();
+  const cancelledWhilePending = new Set<number>();
   let authed = false;
   let closed = false;
   let windowStart = now();
@@ -74,6 +80,12 @@ export function createRouteSession(deps: RouteSessionDeps) {
       socket.destroy();
     }
     send(ROUTE_FRAME.CLOSE, streamId, JSON.stringify({ code }));
+  };
+
+  const queuedBytes = () => {
+    let total = 0;
+    for (const socket of streams.values()) total += socket.writableLength;
+    return total;
   };
 
   function shutdown(code: CloseCode = "closed"): void {
@@ -100,13 +112,21 @@ export function createRouteSession(deps: RouteSessionDeps) {
 
   async function open(streamId: number, payload: unknown): Promise<void> {
     const parsed = RouteOpenSchema.safeParse(payload);
-    if (!parsed.success || streams.has(streamId) || streamId === 0) { closeStream(streamId, "invalid"); return; }
+    if (!parsed.success || streams.has(streamId) || pending.has(streamId) || streamId === 0) { closeStream(streamId, "invalid"); return; }
     const time = now();
     if (time - windowStart >= 1_000) { windowStart = time; openedInWindow = 0; }
-    if (streams.size >= ROUTE_STREAMS_PER_SESSION || openedInWindow >= ROUTE_NEW_STREAMS_PER_SECOND) { closeStream(streamId, "limit"); return; }
+    if (streams.size + pending.size >= ROUTE_STREAMS_PER_SESSION || openedInWindow >= ROUTE_NEW_STREAMS_PER_SECOND) { closeStream(streamId, "limit"); return; }
     openedInWindow += 1;
-    const decision = await deps.decide(parsed.data.host, parsed.data.port);
+    pending.add(streamId);
+    let decision: Awaited<ReturnType<typeof deps.decide>>;
+    try {
+      decision = await deps.decide(parsed.data.host, parsed.data.port);
+    } finally {
+      pending.delete(streamId);
+    }
     if (closed) return;
+    // The client closed the stream while we were deciding: open nothing.
+    if (cancelledWhilePending.delete(streamId)) return;
     if (!decision.ok) { closeStream(streamId, decision.reason); return; }
     const socket = connect(decision.address, parsed.data.port);
     streams.set(streamId, socket);
@@ -155,18 +175,23 @@ export function createRouteSession(deps: RouteSessionDeps) {
       case ROUTE_FRAME.OPEN:
         void open(frame.streamId, routeFrameJson(frame)).catch((error: unknown) => {
           console.warn("[browser-route] Open failed:", error instanceof Error ? error.name : "UnknownError");
+          cancelledWhilePending.delete(frame.streamId);
           closeStream(frame.streamId, "unreachable");
         });
         return;
       case ROUTE_FRAME.DATA: {
         const socket = streams.get(frame.streamId);
-        if (socket && !socket.destroyed) socket.write(frame.payload);
+        if (!socket || socket.destroyed) return;
+        socket.write(frame.payload);
+        // A target that stops reading would otherwise make the gateway queue without bound.
+        if (socket.writableLength > STREAM_QUEUE_LIMIT_BYTES || queuedBytes() > SESSION_QUEUE_LIMIT_BYTES) closeStream(frame.streamId, "limit");
         return;
       }
       case ROUTE_FRAME.END:
         streams.get(frame.streamId)?.end();
         return;
       case ROUTE_FRAME.CLOSE: {
+        if (pending.has(frame.streamId)) cancelledWhilePending.add(frame.streamId);
         const socket = streams.get(frame.streamId);
         streams.delete(frame.streamId);
         socket?.destroy();

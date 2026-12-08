@@ -105,6 +105,48 @@ describe("WS-9 B5 relay copy and move between computers", () => {
     expect(readdirSync(join(source.home, "p")).sort()).toEqual(["a.txt", "b.txt"]);
   });
 
+  it("keeps the source of a move when Keep both runs out of names", async () => {
+    const taken: Record<string, string> = { "r.md": "old" };
+    for (let n = 2; n < 100; n += 1) taken[`r (${n}).md`] = "old";
+    const source = makeComputer("computer:a", "Main", { "r.md": "new" });
+    const dest = makeComputer("computer:b", "Build", taken);
+    const result = await relayTransfer({
+      source: source.computer, dest: dest.computer, entries: [{ path: "r.md", entry: entry("r.md") }],
+      destFolder: "", move: true, signal: new AbortController().signal, onProgress: () => {},
+      onConflict: async () => ({ action: "keep_both", applyToAll: false }),
+    });
+    expect(result).toMatchObject({ status: "failed", sourceRemoved: false });
+    expect(result.failed).toEqual([{ path: "r.md", reason: "name_taken" }]);
+    expect(readFileSync(join(source.home, "r.md"), "utf8")).toBe("new");
+  });
+
+  it("keeps the source of a move when a file appeared in it while copying", async () => {
+    const source = makeComputer("computer:a", "Main", { "m/a.txt": "a" });
+    const dest = makeComputer("computer:b", "Build");
+    const result = await relayTransfer({
+      source: source.computer, dest: dest.computer, entries: [{ path: "m", entry: entry("m", "directory") }],
+      destFolder: "", move: true, signal: new AbortController().signal,
+      // An agent saves a new file into the source folder mid-move.
+      onProgress: (progress) => { if (progress.doneEntries === 1) writeFileSync(join(source.home, "m/late.txt"), "late"); },
+      onConflict: async () => ({ action: "skip", applyToAll: true }),
+    });
+    expect(result).toMatchObject({ status: "done", sourceRemoved: false, sourceChanged: true });
+    expect(readFileSync(join(source.home, "m/late.txt"), "utf8")).toBe("late");
+  });
+
+  it("reports a folder that can't be created instead of moving past it", async () => {
+    const source = makeComputer("computer:a", "Main", {});
+    mkdirSync(join(source.home, "empty"));
+    const dest = makeComputer("computer:b", "Build");
+    const refusing = { ...dest.computer, provider: { ...dest.computer.provider!, mutate: { ...dest.computer.provider!.mutate!, mkdir: async () => { const { FilesProviderError } = await import("../../packages/ui/src/files"); throw new FilesProviderError("no_access"); } } } };
+    const result = await relayTransfer({
+      source: source.computer, dest: refusing, entries: [{ path: "empty", entry: entry("empty", "directory") }],
+      destFolder: "", move: true, signal: new AbortController().signal, onProgress: () => {}, onConflict: async () => ({ action: "skip", applyToAll: true }),
+    });
+    expect(result).toMatchObject({ status: "failed", sourceRemoved: false });
+    expect(existsSync(join(source.home, "empty"))).toBe(true);
+  });
+
   it("stops on Cancel", async () => {
     const source = makeComputer("computer:a", "Main", { "c/1.txt": "1", "c/2.txt": "2" });
     const dest = makeComputer("computer:b", "Build");
