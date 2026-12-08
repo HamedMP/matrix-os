@@ -28,6 +28,22 @@ function failNextDraftSave() {
   });
 }
 
+function holdNextDraftSave() {
+  const mock = vi.mocked(rename);
+  const original = mock.getMockImplementation()!;
+  const entered = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  mock.mockImplementation(async (source, target) => {
+    if (String(target).endsWith("/draft.json")) {
+      mock.mockImplementation(original);
+      entered.resolve();
+      await gate.promise;
+    }
+    return original(source, target);
+  });
+  return { entered: entered.promise, release: gate.resolve };
+}
+
 let root: string, homePath: string;
 const appDir = (slug: string) => join(homePath, "apps", slug);
 async function makeApp(slug: string, manifest: Record<string, unknown>, files: Record<string, string>) {
@@ -105,6 +121,42 @@ describe.skipIf(process.platform !== "linux")("gateway store publish drafts and 
     expect((await send(build(), "POST", "/api/store/drafts", { type: "create", appSlug: "built-in-matrix" })).status).toBe(201);
     expect(items.find(i => i.slug === "server-app")?.blockedReason).toBe("needs_server");
     expect((await send(build(), "POST", "/api/store/drafts", { type: "create", appSlug: "server-app" })).status).toBe(409);
+  });
+
+  it("returns not_found for an unknown draft even when the draft slots lock is held", async () => {
+    const app = build();
+    const held = holdNextDraftSave();
+    const creating = send(app, "POST", "/api/store/drafts", { type: "create", appSlug: "garden" });
+    await held.entered;
+    const received = vi.fn();
+    const missing = send(app, "POST", `/api/store/drafts/${crypto.randomUUID()}/new-version`, { type: "new_version" })
+      .then(response => { received(response.status); return response; });
+    try {
+      await vi.waitFor(() => expect(received).toHaveBeenCalledWith(404));
+      expect(await (await missing).json()).toEqual({ error: "not_found" });
+    } finally { held.release(); await Promise.all([creating, missing]); }
+  });
+
+  it("returns busy for excess writes to a held draft and admits new work once it drains", async () => {
+    const app = build();
+    const draft = StorePublishDraftSchema.parse(await (await send(app, "POST", "/api/store/drafts", { type: "create", appSlug: "garden" })).json());
+    const route = `/api/store/drafts/${draft.id}`;
+    const patch = (baseRevision: number) => send(app, "PATCH", route, { type: "seen", group: "secret", baseRevision });
+    const held = holdNextDraftSave();
+    const writing = patch(draft.revision);
+    await held.entered;
+    const busy = vi.fn();
+    const waiting = Array.from({ length: 9 }, async () => {
+      const response = await patch(draft.revision);
+      if (response.status === 429) busy(await response.json());
+      return response.status;
+    });
+    try {
+      await vi.waitFor(() => expect(busy).toHaveBeenCalledExactlyOnceWith({ error: "busy" }));
+    } finally { held.release(); await Promise.all([writing, ...waiting]); }
+    const saved = StorePublishDraftSchema.parse(await (await writing).json());
+    expect((await Promise.all(waiting)).filter(status => status === 409)).toHaveLength(8);
+    expect((await patch(saved.revision)).status).toBe(200);
   });
 
   it("makes a clean copy without node_modules or dotfiles, finds the code's integrations, and never changes the owner's app", async () => {
