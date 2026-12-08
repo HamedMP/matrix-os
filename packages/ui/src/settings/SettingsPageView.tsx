@@ -1,6 +1,7 @@
 import { useEffect, useState, type ComponentType } from "react";
 import type { SettingsHostContext, SettingsPage, SettingsPageProps } from "./registry.js";
 import { loadSettingsPage } from "./page-loader.js";
+import { Button } from "../Button.js";
 
 type LoadState =
   | { status: "loading"; page: SettingsPage }
@@ -41,7 +42,7 @@ export function SettingsPageView({ page, context }: { page: SettingsPage; contex
     return (
       <div className="mx-settings-error" role="alert">
         <p>This page didn’t load.</p>
-        <button type="button" onClick={() => setAttempt((value) => value + 1)}>Retry</button>
+        <Button variant="secondary" onClick={() => setAttempt((value) => value + 1)}>Retry</Button>
       </div>
     );
   }

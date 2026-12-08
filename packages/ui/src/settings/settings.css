@@ -47,7 +47,7 @@
 .mx-settings-empty__icon { width: 28px; height: 28px; color: var(--muted-foreground, #6b6b6b); }
 .mx-settings-empty__headline { margin: 0; font-weight: 600; }
 .mx-settings-empty__description { margin: 0; font-size: 13px; color: var(--muted-foreground, #6b6b6b); max-width: 360px; }
-.mx-settings-empty__action, .mx-settings-error button {
+.mx-settings-empty__action {
   margin-top: 8px; padding: 6px 12px; border-radius: 8px; font: inherit; font-size: 13px; cursor: pointer;
   border: 1px solid var(--border, #e4e4e4); background: var(--background, #fff); color: inherit;
 }
@@ -59,3 +59,4 @@
   .mx-settings-column { padding: 16px 12px 32px; }
 }
 @media (prefers-reduced-motion: reduce) { .mx-settings-nav__item { transition: none; } }
+.mx-settings-nav__footer { margin-top: auto; padding-top: 8px; border-top: 1px solid var(--border, #e4e4e4); }

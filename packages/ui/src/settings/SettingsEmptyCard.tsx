@@ -1,4 +1,5 @@
 import type { ComponentType } from "react";
+import { Button } from "../Button.js";
 
 /**
  * The L6.7 list empty state (Figma 3185:130865): the card keeps its title and
@@ -19,7 +20,7 @@ export function SettingsEmptyCard({ title, icon: Icon, headline, description, ac
         <p className="mx-settings-empty__headline">{headline}</p>
         <p className="mx-settings-empty__description">{description}</p>
         {action ? (
-          <button type="button" className="mx-settings-empty__action" onClick={action.onClick}>{action.label}</button>
+          <Button variant="secondary" className="mx-settings-empty__action" onClick={action.onClick}>{action.label}</Button>
         ) : null}
       </div>
     </section>
