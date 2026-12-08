@@ -7,5 +7,5 @@
  * Dependent branches must rebase and allocate a new generation after landing. */
 export const PLATFORM_SCHEMA_REVISION = {
   generation: 42,
-  fingerprint: "521f3604fd1d23e1946954d256a17ef1153753bbdec30925607fb83fe27a8894",
+  fingerprint: "e2758077adc9b3d89ae73d2a5b7e90737d3cc609ea8e12b52698545cbd76aa53",
 } as const;

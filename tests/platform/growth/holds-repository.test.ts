@@ -1,0 +1,158 @@
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { PlatformDB } from '../../../packages/platform/src/db.js';
+import {
+  claimHold, getHoldByToken, getOwnerHold, inviteNext, releaseExpiredHolds, rotateClaimToken, HOLD_DURATION_MS,
+} from '../../../packages/platform/src/growth/holds-repository.js';
+import { createFreeCapacityPort, readRegionOccupancy } from '../../../packages/platform/src/growth/capacity-port.js';
+import { ensureFreeRegion } from '../../../packages/platform/src/growth/regions-repository.js';
+import { joinWaitlist, listActiveEntries, waitingPosition } from '../../../packages/platform/src/growth/waitlist-repository.js';
+import { getFreeTierInvite } from '../../../packages/platform/src/free-tier/invites.js';
+import { admitFreeOwners, destroyTestPlatformDb, growthDb, REGION } from './growth-test-db.js';
+import { createScopedPlatformDbs, freeTierPostgresUrl, type ScopedPlatformDbs } from '../free-tier-postgres-helper.js';
+
+/**
+ * Waitlist holds (spec 2793 R-WL-5..8). Faults detected: a hold that does not
+ * count against the cap (so "You're in" turns into "busy"), a hold committed
+ * without its free-tier invite, two winners for one claim, an expired hold
+ * claimed after the grace, a sweeper that double-releases, and an owner's own
+ * hold refusing their admission.
+ */
+const T0 = new Date('2026-12-08T09:00:00.000Z');
+const at = (ms: number) => new Date(T0.getTime() + ms);
+
+async function join(db: PlatformDB, clerkUserId: string, now = T0) {
+  return joinWaitlist(db, { regionId: REGION.id, clerkUserId, emailHmac: 'c'.repeat(64), useCase: 'coding', now });
+}
+
+describe('waitlist holds', () => {
+  let db: PlatformDB;
+  beforeEach(async () => { db = await growthDb(3); });
+  afterEach(async () => { await destroyTestPlatformDb(db); });
+
+  it('invites in queue order, writing the hold, entry status and free-tier invite together', async () => {
+    for (const owner of ['user_a', 'user_b', 'user_c', 'user_d']) await join(db, owner);
+    const result = await inviteNext(db, { regionId: REGION.id, count: 2, at: T0, invitedBy: 'ops' });
+    expect(result.kind === 'invited' && result.holds.map((hold) => hold.clerkUserId)).toEqual(['user_a', 'user_b']);
+    expect((await getFreeTierInvite(db, 'user_a'))?.consumedAt).toBeNull();
+    expect(await getFreeTierInvite(db, 'user_c')).toBeUndefined();
+    const outbox = await db.executor.selectFrom('growth_outbox').select('clerk_user_id').execute();
+    expect(outbox.map((row) => row.clerk_user_id).sort()).toEqual(['user_a', 'user_b']);
+    const c = (await listActiveEntries(db, 'user_c'))[0]!;
+    expect(await waitingPosition(db, REGION.id, c.seq)).toBe(1);
+  });
+
+  it('counts holds against the cap and never invites past cap − admitted − holds', async () => {
+    for (const owner of ['user_a', 'user_b', 'user_c', 'user_d']) await join(db, owner);
+    await admitFreeOwners(db, 1, T0);
+    const result = await inviteNext(db, { regionId: REGION.id, count: 50, at: T0, invitedBy: 'ops' });
+    expect(result.kind === 'invited' && result.holds).toHaveLength(2);
+    const occupancy = await readRegionOccupancy(db, { regionId: REGION.id, at: T0 });
+    expect(occupancy).toMatchObject({ admitted: 1, holds: 2, state: 'full' });
+    expect((await inviteNext(db, { regionId: REGION.id, count: 5, at: T0, invitedBy: 'ops' }))).toEqual({ kind: 'invited', holds: [] });
+  });
+
+  it('lets the hold owner through admission while a stranger gets busy', async () => {
+    await join(db, 'user_held');
+    await admitFreeOwners(db, 2, T0);
+    await inviteNext(db, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'ops' });
+    const port = createFreeCapacityPort({ regionId: REGION.id });
+    expect(await db.transaction((trx) => port.admit(trx, { clerkUserId: 'user_stranger', at: T0 }))).toBe('busy');
+    expect(await db.transaction((trx) => port.admit(trx, { clerkUserId: 'user_held', at: T0 }))).toBe('ok');
+  });
+
+  it('gives exactly one success to 20 concurrent claims of one hold', async () => {
+    await join(db, 'user_a');
+    await inviteNext(db, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'ops' });
+    const results = await Promise.all(Array.from({ length: 20 }, () =>
+      claimHold(db, { clerkUserId: 'user_a', regionId: REGION.id, at: T0 })));
+    expect(results.filter((result) => result.kind === 'claimed')).toHaveLength(1);
+    expect(results.filter((result) => result.kind === 'already_claimed')).toHaveLength(19);
+  });
+
+  it('accepts a claim within the 2 min grace and refuses one after it', async () => {
+    await join(db, 'user_a');
+    await join(db, 'user_b');
+    await inviteNext(db, { regionId: REGION.id, count: 2, at: T0, invitedBy: 'ops' });
+    const late = at(HOLD_DURATION_MS + 60_000);
+    expect((await claimHold(db, { clerkUserId: 'user_a', regionId: REGION.id, at: late })).kind).toBe('claimed');
+    const tooLate = at(HOLD_DURATION_MS + 3 * 60_000);
+    expect((await claimHold(db, { clerkUserId: 'user_b', regionId: REGION.id, at: tooLate })).kind).toBe('expired');
+  });
+
+  it('does not let another owner claim a hold', async () => {
+    await join(db, 'user_a');
+    await inviteNext(db, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'ops' });
+    expect((await claimHold(db, { clerkUserId: 'user_mallory', regionId: REGION.id, at: T0 })).kind).toBe('not_found');
+  });
+
+  it('sweeps expired holds once: releases the place, expires the entry and removes the unused invite', async () => {
+    await join(db, 'user_a');
+    await inviteNext(db, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'ops' });
+    const sweepAt = at(HOLD_DURATION_MS + 3 * 60_000);
+    expect(await releaseExpiredHolds(db, { at: at(HOLD_DURATION_MS) })).toHaveLength(0);
+    expect(await releaseExpiredHolds(db, { at: sweepAt })).toHaveLength(1);
+    expect(await releaseExpiredHolds(db, { at: sweepAt })).toHaveLength(0);
+    expect(await getFreeTierInvite(db, 'user_a')).toBeUndefined();
+    expect((await readRegionOccupancy(db, { regionId: REGION.id, at: sweepAt }))?.holds).toBe(0);
+    expect((await getOwnerHold(db, { clerkUserId: 'user_a', regionId: REGION.id, at: sweepAt }))?.state).toBe('expired');
+    const [entry] = await listActiveEntries(db, 'user_a', sweepAt);
+    expect(entry?.status).toBe('expired');
+  });
+
+  it('puts an owner who joins again after expiry back at their old place', async () => {
+    await join(db, 'user_a');
+    await join(db, 'user_b');
+    await inviteNext(db, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'ops' });
+    await join(db, 'user_c');
+    await releaseExpiredHolds(db, { at: at(HOLD_DURATION_MS + 3 * 60_000) });
+    const again = await join(db, 'user_a', at(HOLD_DURATION_MS + 4 * 60_000));
+    if (again.kind === 'waitlist_full') throw new Error('unexpected');
+    expect(await waitingPosition(db, REGION.id, again.entry.seq)).toBe(1);
+  });
+
+  it('stores only the token hash and finds the hold by the raw token', async () => {
+    await join(db, 'user_a');
+    const result = await inviteNext(db, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'ops' });
+    if (result.kind !== 'invited') throw new Error('unexpected');
+    const token = await rotateClaimToken(db, result.holds[0]!.holdId);
+    expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const rows = await db.executor.selectFrom('growth_waitlist_holds').selectAll().execute();
+    expect(JSON.stringify(rows)).not.toContain(token!);
+    expect((await getHoldByToken(db, token!, T0))?.clerkUserId).toBe('user_a');
+    expect(await getHoldByToken(db, 'x'.repeat(43), T0)).toBeNull();
+    const rotated = await rotateClaimToken(db, result.holds[0]!.holdId);
+    expect(await getHoldByToken(db, token!, T0)).toBeNull();
+    expect(await getHoldByToken(db, rotated!, T0)).not.toBeNull();
+  });
+});
+
+describe.skipIf(!freeTierPostgresUrl)('holds against real Postgres', () => {
+  let scoped: ScopedPlatformDbs;
+  beforeAll(async () => {
+    scoped = await createScopedPlatformDbs('growth_holds', 2);
+    await ensureFreeRegion(scoped.pools[0]!, { ...REGION, cap: 100 });
+  });
+  afterAll(async () => { await scoped?.close(); });
+
+  it('gives one winner to 20 concurrent claims across independent pools', async () => {
+    const [a, b] = scoped.pools as [PlatformDB, PlatformDB];
+    await join(a, 'user_race');
+    await inviteNext(a, { regionId: REGION.id, count: 1, at: new Date(), invitedBy: 'ops' });
+    const results = await Promise.all(Array.from({ length: 20 }, (_, index) =>
+      claimHold(index % 2 ? a : b, { clerkUserId: 'user_race', regionId: REGION.id, at: new Date() })));
+    expect(results.filter((result) => result.kind === 'claimed')).toHaveLength(1);
+  });
+
+  it('never over-invites when two pools invite at once', async () => {
+    const [a, b] = scoped.pools as [PlatformDB, PlatformDB];
+    for (let index = 0; index < 150; index += 1) await join(a, `user_q${index}`);
+    const now = new Date();
+    const [first, second] = await Promise.all([
+      inviteNext(a, { regionId: REGION.id, count: 80, at: now, invitedBy: 'ops' }),
+      inviteNext(b, { regionId: REGION.id, count: 80, at: now, invitedBy: 'ops' }),
+    ]);
+    const total = (first.kind === 'invited' ? first.holds.length : 0) + (second.kind === 'invited' ? second.holds.length : 0);
+    expect(total).toBe(99);
+    expect((await readRegionOccupancy(a, { regionId: REGION.id, at: now }))?.holds).toBeLessThanOrEqual(100);
+  });
+});
