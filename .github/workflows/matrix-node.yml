@@ -91,8 +91,12 @@ jobs:
       - name: Build (Linux, static musl through zig)
         if: runner.os == 'Linux'
         run: |
-          pipx install "cargo-zigbuild==${CARGO_ZIGBUILD_VERSION}"
-          pipx inject cargo-zigbuild "ziglang==${ZIGLANG_VERSION}"
+          # One virtualenv for both, first on PATH: cargo-zigbuild finds zig
+          # through `python3 -m ziglang`, so it must be that Python's package.
+          python3 -m venv "$RUNNER_TEMP/zigbuild"
+          "$RUNNER_TEMP/zigbuild/bin/pip" install --quiet \
+            "cargo-zigbuild==${CARGO_ZIGBUILD_VERSION}" "ziglang==${ZIGLANG_VERSION}"
+          export PATH="$RUNNER_TEMP/zigbuild/bin:$PATH"
           cargo zigbuild --release --locked --target "$TARGET"
       - name: Build (macOS)
         if: runner.os == 'macOS'
