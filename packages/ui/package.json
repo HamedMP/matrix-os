@@ -25,6 +25,7 @@
     "./studio-commands": "./src/studio-commands/index.ts",
     "./view-host": "./src/view-host/index.ts",
     "./views/xp-classic": "./src/views/xp-classic/index.ts",
+    "./views/win11": "./src/views/win11/index.ts",
     "./terminal-agents": "./src/terminal-agents/index.ts",
     "./terminal-pane-tree": "./src/terminal-pane-tree/index.ts",
     "./terminal-status-sidebar": "./src/terminal-status-sidebar/index.ts",
