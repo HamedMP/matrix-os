@@ -27,8 +27,13 @@ function RouteCell({ row, canEdit, bound, onChange }: { row: SlackChannelRouteRo
       options={[{ value: "unbound", label: RUNS_ON.project }, { value: "disabled", label: RUNS_ON.disabled }]}
       onChange={(value) => onChange(value as "disabled" | "unbound")} />;
   }
-  return <MessagingSelect label={label} value={row.route}
-    options={[{ value: "org_agent", label: RUNS_ON.org_agent }, { value: "disabled", label: RUNS_ON.disabled }, { value: "unbound", label: RUNS_ON.unbound }]}
+  // The org agent computer (route 3) is not built yet, so it is never offered; a channel that already has it
+  // shows it as its current value, so an admin can move it away.
+  const options = [
+    ...(row.route === "org_agent" ? [{ value: "org_agent", label: `${RUNS_ON.org_agent} (not available yet)` }] : []),
+    { value: "disabled", label: RUNS_ON.disabled }, { value: "unbound", label: RUNS_ON.unbound },
+  ];
+  return <MessagingSelect label={label} value={row.route} options={options}
     onChange={(value) => onChange(value as "org_agent" | "disabled" | "unbound")} />;
 }
 

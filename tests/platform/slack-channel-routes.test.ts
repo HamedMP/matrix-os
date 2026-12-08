@@ -99,37 +99,43 @@ const grant = (channel: string, id: string, baseRevision: number | null, method 
   { method, headers: { "content-type": "application/json", origin: config.publicBaseUrl },
     body: method === "PUT" ? JSON.stringify({ access: "read", ...(baseRevision === null ? {} : { baseRevision }) }) : undefined });
 async function bindProject(channelId: string) {
-  await repo.saveChannelBinding({ appId: "A123", teamId: "T123", channelId, organizationId: org, scopeId: "10000000-0000-4000-8000-000000000001", approvedOutput: true, configuredBy: "user_admin" });
+  await repo.saveChannelBinding({ appId: "A123", teamId: "T123", channelId, organizationId: org, scopeId: "10000000-0000-4000-8000-000000000001", approvedOutput: true, configuredBy: "user_admin" }, { baseRevision: 0 });
 }
 
 describe("Slack channels, routes and grants (42.3)", () => {
+  it("rejects enabling the unavailable org agent route without changing the channel revision", async () => {
+    const response = await setRoute("C200", "org_agent", 0);
+    expect(response.status).toBe(422);
+    expect((await (await channels()).json()).channels[1]).toMatchObject({ route: "unbound", revision: 0 });
+  });
+
   it("lists only channels the bot is in, without Slack Connect, with each route and its grants", async () => {
     await bindProject("C100");
-    expect((await setRoute("C200", "org_agent", 0)).status).toBe(200);
+    expect((await setRoute("C200", "unbound", 0)).status).toBe(200);
     expect((await setRoute("C300", "disabled", 0)).status).toBe(200);
     expect((await grant("C200", "hubspot", 1)).status).toBe(200);
     const page = await (await channels()).json();
     expect(page.canEdit).toBe(true);
-    expect(page.channels.map((row: { channelId: string; route: string }) => [row.channelId, row.route])).toEqual([["C100", "project"], ["C200", "org_agent"], ["C300", "disabled"]]);
+    expect(page.channels.map((row: { channelId: string; route: string }) => [row.channelId, row.route])).toEqual([["C100", "project"], ["C200", "unbound"], ["C300", "disabled"]]);
     expect(page.channels[1].grants).toEqual([{ grantId: "hubspot", access: "read" }]);
     expect(JSON.stringify(page)).not.toContain("partner-acme");
   });
 
   it("refuses a stale route write and lets the current revision through", async () => {
-    expect((await setRoute("C200", "org_agent", 0)).status).toBe(200);
+    expect((await setRoute("C200", "unbound", 0)).status).toBe(200);
     expect((await setRoute("C200", "disabled", 0)).status).toBe(409);
     expect((await setRoute("C200", "disabled", 1)).status).toBe(200);
     expect((await setRoute("C200", "unbound", 2)).status).toBe(200);
     // Unbound keeps its revision history, so an admin holding revision 1 still gets a conflict.
     expect((await (await channels()).json()).channels[1]).toMatchObject({ route: "unbound", revision: 3 });
-    expect((await setRoute("C200", "org_agent", 1)).status).toBe(409);
-    expect((await setRoute("C200", "org_agent", 0)).status).toBe(409);
+    expect((await setRoute("C200", "disabled", 1)).status).toBe(409);
+    expect((await setRoute("C200", "unbound", 0)).status).toBe(409);
   });
 
   it("lets members read but not change anything", async () => {
     admin = false;
     expect((await (await channels()).json()).canEdit).toBe(false);
-    expect((await setRoute("C200", "org_agent", 0)).status).toBe(403);
+    expect((await setRoute("C200", "unbound", 0)).status).toBe(403);
     expect((await grant("C200", "hubspot", 0)).status).toBe(403);
   });
 
@@ -141,17 +147,17 @@ describe("Slack channels, routes and grants (42.3)", () => {
 
   // Codex P1-11. Fault: an admin looking at an old table overwriting or deleting a newer grant.
   it("refuses a stale grant write or removal and returns the current state", async () => {
-    expect((await setRoute("C200", "org_agent", 0)).status).toBe(200);
+    expect((await setRoute("C200", "unbound", 0)).status).toBe(200);
     expect(await (await grant("C200", "hubspot", 1)).json()).toEqual({ saved: true, revision: 2 });
     const staleAdd = await grant("C200", "linear", 1);
     expect(staleAdd.status).toBe(409);
-    expect(await staleAdd.json()).toEqual({ error: "conflict", current: { route: "org_agent", revision: 2, grants: [{ grantId: "hubspot", access: "read" }] } });
+    expect(await staleAdd.json()).toEqual({ error: "conflict", current: { route: "unbound", revision: 2, grants: [{ grantId: "hubspot", access: "read" }] } });
     const staleRemove = await grant("C200", "hubspot", 1, "DELETE");
     expect(staleRemove.status).toBe(409);
     expect((await staleRemove.json()).current.revision).toBe(2);
     // One revision covers the channel's route and its grants.
     expect((await setRoute("C200", "disabled", 1)).status).toBe(409);
-    expect((await (await channels()).json()).channels[1]).toMatchObject({ route: "org_agent", grants: [{ grantId: "hubspot", access: "read" }], revision: 2 });
+    expect((await (await channels()).json()).channels[1]).toMatchObject({ route: "unbound", grants: [{ grantId: "hubspot", access: "read" }], revision: 2 });
     expect((await grant("C200", "hubspot", 2, "DELETE")).status).toBe(204);
     expect((await (await channels()).json()).channels[1]).toMatchObject({ grants: [], revision: 3 });
   });
@@ -223,7 +229,7 @@ describe("Slack channels, routes and grants (42.3)", () => {
     await routeSettings.update("A123", "T123", { ...routesOn(), baseRevision: 0 }, "user_admin");
     await bindProject("C100");
     await bindProject("C300");
-    await setRoute("C300", "disabled", 0);
+    expect((await setRoute("C300", "disabled", 1)).status).toBe(200);
     await event(mention("C100", "130.000"), "Ev10");
     expect(dispatch).toHaveBeenCalledTimes(1);
     await event(mention("C300", "131.000"), "Ev11");

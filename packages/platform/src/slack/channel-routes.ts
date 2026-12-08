@@ -80,6 +80,7 @@ export function createSlackChannelRoutes(options: SlackAppRouteOptions & { route
     if (!input.success) return fail(c, "invalid", 422);
     const found = await access(c, true);
     if ("error" in found) return found.error;
+    if (input.data.route === "org_agent") return fail(c, "invalid", 422);
     const result = await options.routeSettings.setChannelRoute(options.config.appId, found.teamId, params.data.channelId, input.data, found.actorId, found.installed.generation);
     if (result === "forbidden") return fail(c, "forbidden", 403);
     if (result === "conflict") return fail(c, "conflict", 409);

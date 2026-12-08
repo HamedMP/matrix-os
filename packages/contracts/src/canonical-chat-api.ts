@@ -476,6 +476,12 @@ export const CanonicalChatApprovalSubmissionResponseSchema = z.object({
   submission: z.literal("accepted"),
 }).strict();
 
+export const CanonicalChatApprovalOutcomeResponseSchema = z.object({
+  decision: CanonicalChatApprovalDecisionSchema,
+  reason: z.literal("expired").optional(),
+}).strict();
+export type CanonicalChatApprovalOutcomeResponse = z.infer<typeof CanonicalChatApprovalOutcomeResponseSchema>;
+
 export const CanonicalChatRunAdmissionResponseSchema = z.object({
   record: CanonicalChatRecordSchema,
   turn: CanonicalChatTurnSchema,

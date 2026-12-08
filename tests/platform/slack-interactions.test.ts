@@ -77,7 +77,7 @@ async function postPrompt(approvalId = prompt.approvalId): Promise<string> {
   return calls.at(-1)![0].blocks[1].elements[0].action_id as string;
 }
 /** A second platform process on the same database: what runs after a restart, or beside a busy instance. */
-function worker(extra: { relayCapacity?: number } = {}) {
+function worker(extra: { relayCapacity?: number; gate?: ReturnType<typeof createMessagingFeatureGate> } = {}) {
   return createSlackInteractionRoutes({ config, repository: repo, api, resolveActor: async () => null, now: () => clock,
     resolveDestination: async () => ({ ownerId: "user_employee", runtimeId: "runtime_1" }), requireOrgAdmin: async () => false, isCurrentMember: async () => true,
     authorizeChannelBinding: async () => true, authenticateRuntime: async () => ({ ownerId: "user_employee" }), authorizeReply: async () => true, dispatch: vi.fn(),
@@ -145,6 +145,34 @@ describe("Requester-only approvals (R-S5, R-X3)", () => {
     expect(api.postMessage.mock.calls.filter((args) => args[0].blocks)).toHaveLength(1);
   });
 
+  it("posts an unsent approval on a later poll after the posting claim fails", async () => {
+    await sql`CREATE FUNCTION fail_prompt_claim() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF OLD.message_ts IS NULL AND NEW.message_ts IS NULL THEN RAISE EXCEPTION 'platform stopped before posting'; END IF;
+        RETURN NEW;
+      END $$`.execute(db);
+    await sql`CREATE TRIGGER fail_prompt_claim BEFORE UPDATE ON slack_interaction_prompts FOR EACH ROW EXECUTE FUNCTION fail_prompt_claim()`.execute(db);
+    const first = await progress({ items: items(false), prompt });
+    expect(first.status).toBeGreaterThanOrEqual(500);
+    expect(api.postMessage.mock.calls.filter(([input]) => input.blocks)).toHaveLength(0);
+    await sql`DROP TRIGGER fail_prompt_claim ON slack_interaction_prompts`.execute(db);
+    await postPrompt();
+    expect(api.postMessage.mock.calls.filter(([input]) => input.blocks)).toHaveLength(1);
+  });
+
+  it("reconciles an approval Slack posted before the HTTP response was lost", async () => {
+    api.postMessage.mockImplementationOnce(async (input) => {
+      api.replies.mockResolvedValue({ messages: [{ ts: "210.000", user: "UBOT", text: input.text,
+        actionIds: input.blocks[1].elements.map((element: { action_id: string }) => element.action_id) }], hasMore: false });
+      throw new Error("response lost");
+    });
+    expect((await progress({ items: items(false), prompt })).status).toBe(503);
+    clock = new Date(clock.getTime() + 60_000);
+    await postPrompt();
+    expect(api.postMessage.mock.calls.filter(([input]) => input.blocks)).toHaveLength(1);
+    expect((await sql`SELECT message_ts FROM slack_interaction_prompts`.execute(db)).rows).toEqual([{ message_ts: "210.000" }]);
+  });
+
   it("denies anyone but the requester with an ephemeral note and decides nothing", async () => {
     const actionId = await postPrompt();
     expect((await click("U999", actionId)).status).toBe(200);
@@ -195,6 +223,18 @@ describe("Requester-only approvals (R-S5, R-X3)", () => {
     expect(relay).toHaveBeenCalledTimes(1);
   });
 
+  it("denies an approval when the requester unlinks during the cosmetic Slack edit", async () => {
+    const actionId = await postPrompt();
+    relay.mockResolvedValue("applied");
+    api.updateMessage.mockImplementationOnce(async () => {
+      await repo.removeLink("A123", "T123", "user_employee");
+    });
+    expect((await click("U123", actionId)).status).toBe(200);
+    await app.shutdownSlack();
+    expect(relay).not.toHaveBeenCalled();
+    expect(await prompts()).toEqual([{ approval_id: "approval_1", state: "pending", decision: null }]);
+  });
+
   it("does not relay when the Slack user is now linked to a different Matrix account", async () => {
     const actionId = await postPrompt();
     await repo.removeLink("A123", "T123", "user_employee");
@@ -202,6 +242,19 @@ describe("Requester-only approvals (R-S5, R-X3)", () => {
     await click("U123", actionId);
     await vi.waitFor(() => expect(api.postEphemeral).toHaveBeenCalledWith(expect.objectContaining({ userId: "U123", text: SLACK_PROMPT_COPY.denied })));
     expect(relay).not.toHaveBeenCalled();
+  });
+
+  it("leaves an expired decision queued when the Slack child flag is off", async () => {
+    const actionId = await postPrompt();
+    const paused = worker({ relayCapacity: 0 });
+    await click("U123", actionId, paused);
+    clock = new Date(clock.getTime() + 31_000);
+    const disabled = worker({ gate: createMessagingFeatureGate({ env: { MATRIX_FLAGS: "all,-messaging_slack_routes" } }) });
+    relay.mockResolvedValue("applied");
+    await disabled.recoverInteractions();
+    expect(relay).not.toHaveBeenCalled();
+    expect(await prompts()).toEqual([{ approval_id: "approval_1", state: "deciding", decision: "approve" }]);
+    await Promise.all([paused.shutdown(), disabled.shutdown()]);
   });
 
   // Codex P1-4. Fault: a decision acknowledged with 200 and then lost when the process restarts.

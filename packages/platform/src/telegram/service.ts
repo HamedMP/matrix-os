@@ -7,7 +7,7 @@ import { WhatsAppPreparedAdmissionSchema, type WhatsAppAgentClient, type WhatsAp
 import { TelegramSendError, type TelegramBotApi } from "./bot-api.js";
 import type { TelegramConfig } from "./config.js";
 import type { TelegramJob, TelegramRepository } from "./repository.js";
-import { approvalText } from "../whatsapp/service.js";
+import { approvalHandoffText, approvalText } from "../whatsapp/service.js";
 
 /** Spec 2795 C2 (R-T1-R-T3, Figma 41.4): the Telegram rabbit routes to the owner's canonical Chat, like WhatsApp. */
 export const TELEGRAM_TEXT = {
@@ -35,7 +35,7 @@ const UpdateSchema = z.object({
   }).passthrough().optional(),
 }).passthrough();
 
-/** `connectionId` pins the link that existed when the message arrived; a later link never runs older text. */
+/** `connectionId` pins the current link only when it predates the provider's send time. */
 const IncomingSchema = z.object({ kind: z.literal("incoming"), text: z.string().max(4096).optional(), username: z.string().max(64).nullable(),
   connectionId: z.string().max(160).nullable().default(null), failures: z.number().int().min(0).max(10).optional(),
   /** Saved before submission, so a retry after a lost response re-sends the exact accepted request. */
@@ -98,8 +98,10 @@ export function createTelegramService(deps: {
     }
     if (!on) return;
     const connection = await repo.getConnectionBySender(sender);
+    // Telegram dates have second precision. The confirmation second is ambiguous.
+    const connectionId = connection && message.date * 1000 > connection.createdAt ? connection.id : null;
     const queued = await repo.enqueue({ id, sender, expiresAt: now() + 86_400_000,
-      payload: { kind: "incoming", text: message.text, username: message.from.username ?? null, connectionId: connection?.id ?? null } });
+      payload: { kind: "incoming", text: message.text, username: message.from.username ?? null, connectionId } });
     // Nothing stored: answer non-2xx so Telegram retries instead of losing the message.
     if (queued === "full") throw new TelegramAdmissionError();
     if (queued === "rate_limited") {
@@ -146,7 +148,7 @@ export function createTelegramService(deps: {
       const result = await agent.poll(payload.owner, payload.checkpoint as WhatsAppAgentCheckpoint);
       // A healthy poll resets the consecutive-failure count.
       if (result.state === "pending") { if (await saveCheckpoint(job, { ...payload, failures: 0 })) await repo.retry(job.id, job.fence, 2_000); return; }
-      if (result.state === "approval" && deps.approvalLink) {
+      if (result.state === "approval" && result.approval.risk !== "high" && deps.approvalLink) {
         if (payload.notified?.includes(result.approval.approvalId)) {
           if (await saveCheckpoint(job, { ...payload, failures: 0 })) await repo.retry(job.id, job.fence, 5_000);
           return;
@@ -158,10 +160,11 @@ export function createTelegramService(deps: {
           await deliver(job, approvalText(result.approval.title, url), payload.connectionId);
           return;
         }
-        // No link may be issued for this approval: the owner decides in Matrix.
       }
       const chatUrl = matrixChatHandoffUrl(deps.publicUrl, payload.checkpoint.chatId);
-      await deliver(job, result.state === "complete" ? result.text || TELEGRAM_TEXT.finished : TELEGRAM_TEXT.attention(chatUrl), payload.connectionId);
+      const text = result.state === "approval" ? approvalHandoffText(chatUrl)
+        : result.state === "complete" ? result.text || TELEGRAM_TEXT.finished : TELEGRAM_TEXT.attention(chatUrl);
+      await deliver(job, text, payload.connectionId);
       return;
     }
     const text = payload.text?.trim() ?? "";

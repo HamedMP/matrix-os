@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, hkdfSync, randomBytes, randomUUID } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes, randomUUID } from "node:crypto";
 import { sql, type ColumnType, type Kysely } from "kysely";
 import type { SlackInboundEvent } from "./types.js";
 import type { SlackMessagingV2Database } from "./route-settings.js";
@@ -28,15 +28,26 @@ export interface HeldSlackMessage { event: SlackInboundEvent; leaseToken: string
 
 export interface MessagingPayloadKey { id: string; key: Buffer }
 
-/** `MESSAGING_PAYLOAD_KEY` (base64, 32 bytes) when set; otherwise a key derived from the Slack token key. */
+const MAX_PREVIOUS_KEYS = 4;
+// A colon keeps generated IDs distinct from every valid legacy operator-assigned ID.
+const KEY_ID_PREFIX = "slack-k:";
+const replayKeyId = (key: Buffer) => KEY_ID_PREFIX + createHash("sha256").update("matrix-slack-replay-key-id\0").update(key).digest("hex").slice(0, 20);
+
+function decodeKey(value: string | undefined): Buffer | null {
+  const key = Buffer.from(value?.trim() ?? "", "base64");
+  return key.length === 32 ? key : null;
+}
+
+/** Write with the current key. Keep previous keys and the old derived key available for reads. */
 export function loadMessagingPayloadKeys(env: Readonly<Record<string, string | undefined>>, slackTokenKey: string): MessagingPayloadKey[] {
-  const keys: MessagingPayloadKey[] = [];
-  const explicit = env.MESSAGING_PAYLOAD_KEY ? Buffer.from(env.MESSAGING_PAYLOAD_KEY, "base64") : null;
-  if (explicit?.length === 32) keys.push({ id: env.MESSAGING_PAYLOAD_KEY_ID?.match(/^[a-z0-9-]{1,32}$/)?.[0] ?? "p1", key: explicit });
-  const base = Buffer.from(slackTokenKey, "base64");
-  if (base.length === 32) keys.push({ id: "slack-hkdf-v1", key: Buffer.from(hkdfSync("sha256", base, Buffer.alloc(0), "matrix-messaging-payload-v1", 32)) });
-  if (!keys.length) throw new Error("Messaging payload key unavailable");
-  return keys;
+  const base = decodeKey(slackTokenKey);
+  const derived = base ? Buffer.from(hkdfSync("sha256", base, Buffer.alloc(0), "matrix-messaging-payload-v1", 32)) : null;
+  const current = decodeKey(env.MESSAGING_PAYLOAD_KEY) ?? derived;
+  if (!current) throw new Error("Messaging payload key unavailable");
+  const previous = (env.MESSAGING_PAYLOAD_KEY_PREVIOUS ?? "").split(",", MAX_PREVIOUS_KEYS).flatMap((value) => decodeKey(value) ?? []);
+  return [current, ...previous, ...(derived ? [derived] : [])]
+    .filter((key, index, list) => list.findIndex((other) => other.equals(key)) === index)
+    .map((key) => ({ id: replayKeyId(key), key }));
 }
 
 function seal(key: MessagingPayloadKey, text: string, aad: string): string {
@@ -103,15 +114,28 @@ export class SlackReplayStore {
     const held: HeldSlackMessage[] = [];
     const unreadable: string[] = [];
     for (const row of rows.sort((a, b) => Number(a.ts) - Number(b.ts))) {
-      const key = this.keys.find((candidate) => candidate.id === row.key_id);
-      if (!key) { console.warn("[slack] held message key unavailable"); unreadable.push(row.event_id); continue; }
-      try {
-        held.push({ leaseToken, event: { eventId: row.event_id, appId: row.app_id, teamId: row.team_id, userId: row.slack_user_id, channelId: row.channel_id, ts: row.ts,
-          ...(row.thread_ts ? { threadTs: row.thread_ts } : {}), kind: row.kind, text: open(key, row.text_cipher, `${row.app_id}:${row.team_id}:${row.event_id}`) } });
-      } catch (error: unknown) {
-        console.warn("[slack] held message unreadable", error instanceof Error ? error.name : "UnknownError");
-        unreadable.push(row.event_id);
+      const match = this.keys.find((candidate) => candidate.id === row.key_id);
+      // Older rows used an operator-assigned ID (often reused across rotations). Their GCM tag
+      // authenticates both the payload and its receipt identity when tried against the bounded ring.
+      const candidates = match ? [match] : row.key_id.startsWith(KEY_ID_PREFIX) ? [] : this.keys;
+      let text: string | undefined;
+      let failure = "UnknownError";
+      for (const key of candidates) {
+        try {
+          text = open(key, row.text_cipher, `${row.app_id}:${row.team_id}:${row.event_id}`);
+          break;
+        } catch (error: unknown) {
+          failure = error instanceof Error ? error.name : "UnknownError";
+        }
       }
+      if (text === undefined) {
+        if (candidates.length) console.warn("[slack] held message unreadable", failure);
+        else console.warn("[slack] held message key unavailable");
+        unreadable.push(row.event_id);
+        continue;
+      }
+      held.push({ leaseToken, event: { eventId: row.event_id, appId: row.app_id, teamId: row.team_id, userId: row.slack_user_id, channelId: row.channel_id, ts: row.ts,
+        ...(row.thread_ts ? { threadTs: row.thread_ts } : {}), kind: row.kind, text } });
     }
     // An unreadable row is kept (its key may be loaded again) and backed off so it cannot occupy every pass.
     if (unreadable.length) {

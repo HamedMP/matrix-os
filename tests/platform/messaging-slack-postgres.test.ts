@@ -3,8 +3,8 @@
  * Faults: two admins both "winning" a first write (R-X2); more than three held
  * messages per Slack user when holds race (R-S2 cap enforced in the insert).
  */
-import { Kysely } from "kysely";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { Kysely, sql } from "kysely";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRealCollaborationTestDatabase } from "../gateway/collaboration-test-support.js";
 import { migrateMessagingV2 } from "../../packages/platform/src/database/migrations/messaging-v2.js";
 import { SlackRouteSettingsRepository, type SlackMessagingV2Database } from "../../packages/platform/src/slack/route-settings.js";
@@ -42,6 +42,19 @@ describe.skipIf(!url)("messaging v2 Slack races on PostgreSQL", () => {
     const base = { appId: "A1", teamId: "T1", userId: "U1", channelId: "D1", kind: "direct_message" as const, text: "hi" };
     const outcomes = await Promise.all(Array.from({ length: 12 }, (_, i) => store.hold({ ...base, eventId: `EvR${i}`, ts: `${i + 1}.0` })));
     expect(outcomes.filter((o) => o === "held")).toHaveLength(3);
+  });
+
+  it("replays held messages across Slack payload key rotation, including legacy key IDs", async () => {
+    const fallback = Buffer.alloc(32, 7).toString("base64");
+    const previous = Buffer.alloc(32, 8).toString("base64");
+    const current = Buffer.alloc(32, 9).toString("base64");
+    const before = new SlackReplayStore(db, [{ id: "slack-k-" + "0".repeat(20), key: Buffer.from(previous, "base64") }]);
+    const event = { appId: "A1", teamId: "T1", userId: "U1", channelId: "D1", kind: "direct_message" as const, text: "held before rotation", eventId: "EvOld", ts: "1.0" };
+    await before.hold(event);
+    const after = new SlackReplayStore(db, loadMessagingPayloadKeys({ MESSAGING_PAYLOAD_KEY: current, MESSAGING_PAYLOAD_KEY_PREVIOUS: previous }, fallback));
+    const newer = { ...event, eventId: "EvNew", text: "held after rotation", ts: "2.0" };
+    await after.hold(newer);
+    expect((await after.claim("A1", "T1", "U1")).map((row) => row.event)).toEqual([event, newer]);
   });
 
   it("leases each held message to exactly one of eight racing replay workers and deletes nothing up front (codex P0-3)", async () => {
@@ -87,6 +100,32 @@ describe.skipIf(!url)("messaging v2 Slack races on PostgreSQL", () => {
       slack.saveChannelBinding({ ...binding, scopeId: "40000000-0000-4000-8000-000000000004" }, { baseRevision: 1 })]);
     expect(rebound.map((result) => result.status).sort()).toEqual(["conflict", "ok"]);
     expect((await repo.channelRoute("A1", "T1", "C2"))?.revision).toBe(2);
+  });
+
+  it.each(["requester override", "org policy"] as const)("serializes admission with first-time %s creation", async (kind) => {
+    const spend = new SlackSpendRepository(db as never);
+    const table = kind === "requester override" ? "slack_spend_caps" : "slack_spend_policy";
+    await sql`CREATE FUNCTION block_cap_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN PERFORM pg_advisory_xact_lock(58319, 77421); RETURN NEW; END $$`.execute(db);
+    await sql`CREATE TRIGGER block_cap_insert AFTER INSERT ON ${sql.table(table)} FOR EACH ROW EXECUTE FUNCTION block_cap_insert()`.execute(db);
+    const waiters = () => sql<{ count: number }>`SELECT count(*)::int AS count FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+      AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`.execute(db).then(({ rows }) => rows[0]!.count);
+    let write: Promise<unknown> | undefined;
+    let admission: ReturnType<SlackSpendRepository["reserve"]> | undefined;
+    let finished = false;
+    await db.transaction().execute(async (trx) => {
+      await sql`SELECT pg_advisory_xact_lock(58319, 77421)`.execute(trx);
+      write = kind === "requester override"
+        ? spend.setCap("org_cap", "user_theo", { capMicrousd: 0, baseRevision: 0 }, "user_admin")
+        : spend.updatePolicy("org_cap", { defaultCapMicrousd: 0, baseRevision: 0 }, "user_admin");
+      await vi.waitFor(async () => expect(await waiters()).toBe(1));
+      admission = spend.reserve({ appId: "A1", teamId: "T1", orgId: "org_cap", actorId: "user_theo", eventId: "EvCapRace" });
+      void admission.then(() => { finished = true; }, () => { finished = true; });
+      // Hold the first writer until the admission either waits behind it or escapes at the default cap.
+      await vi.waitFor(async () => expect(finished || await waiters() >= 2).toBe(true));
+    });
+    await expect(write).resolves.toBe("ok");
+    await expect(admission).resolves.toEqual({ status: "at_cap", capMicrousd: 0 });
   });
 
   it("admits only one of two concurrent requests at $17 with a $2 ceiling and a $20 cap", async () => {

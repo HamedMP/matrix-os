@@ -259,7 +259,13 @@ export async function migrateMessagingV2(db: PlatformMigrationExecutor): Promise
   // receipt completes, so a crash mid-replay leaves the row for the next worker.
   await sql`ALTER TABLE slack_pending_replays ADD COLUMN IF NOT EXISTS lease_token TEXT`.execute(db);
   await sql`ALTER TABLE slack_pending_replays ADD COLUMN IF NOT EXISTS lease_until TIMESTAMPTZ`.execute(db);
+  // codex run 2 slack: an approval prompt is recoverable before Slack confirms its post (unsent, posting, posted).
+  await sql`ALTER TABLE slack_interaction_prompts ADD COLUMN IF NOT EXISTS post_state TEXT
+    CHECK (post_state IN ('unsent', 'posting', 'posted'))`.execute(db);
+  await sql`ALTER TABLE slack_interaction_prompts ADD COLUMN IF NOT EXISTS post_lease_until TIMESTAMPTZ`.execute(db);
   // codex P1 rabbit: each outbox row records which payload key sealed it (NULL = written before key ids),
   // so a rotated key is picked directly and a row no key can open is quarantined instead of retried.
   await sql`ALTER TABLE messaging_rabbit_outbox ADD COLUMN IF NOT EXISTS key_id TEXT`.execute(db);
+  // codex run 2 rabbit: Telegram jobs pin their payload key. NULL denotes a pre-rotation row.
+  await sql`ALTER TABLE telegram_jobs ADD COLUMN IF NOT EXISTS key_id TEXT`.execute(db);
 }

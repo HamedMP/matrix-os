@@ -7,15 +7,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import { sql } from "kysely";
-import { createTestPlatformDb, destroyTestPlatformDb } from "./platform-db-test-helper.js";
+import { createCanonicalPlatformTestDb } from "./canonical-phase-postgres.js";
 import type { PlatformDB } from "../../packages/platform/src/db.js";
-import { migrateMessagingV2 } from "../../packages/platform/src/database/migrations/messaging-v2.js";
 import { readTelegramConfig } from "../../packages/platform/src/telegram/config.js";
 import { createTelegramRepository, TELEGRAM_PER_MINUTE } from "../../packages/platform/src/telegram/repository.js";
 import { createTelegramService, TELEGRAM_TEXT } from "../../packages/platform/src/telegram/service.js";
 import { createTelegramLinkRoutes } from "../../packages/platform/src/messaging-rabbit/telegram-link-routes.js";
 import { createMessagingFeatureGate } from "../../packages/platform/src/messaging-rabbit/feature-gate.js";
 import { eraseMessagingV2Owner } from "../../packages/platform/src/messaging-rabbit/account-deletion.js";
+import { messagingPayloadKeyId, resolveMessagingPayloadKeys } from "../../packages/platform/src/messaging-rabbit/payload-keys.js";
+import { encryptWhatsAppPayload } from "../../packages/platform/src/whatsapp/crypto.js";
 
 const owner = "user_owner";
 const secret = "s".repeat(40);
@@ -23,6 +24,7 @@ const path = "p".repeat(40);
 const config = readTelegramConfig({ TELEGRAM_BOT_TOKEN: `123456:${"A".repeat(35)}`, TELEGRAM_BOT_USERNAME: "matrix_os_bot",
   TELEGRAM_WEBHOOK_SECRET: secret, TELEGRAM_WEBHOOK_PATH_SECRET: path })!;
 let db: PlatformDB;
+let closeDb: (() => Promise<void>) | undefined;
 let now: number;
 let on: boolean;
 const api = { sendMessage: vi.fn() };
@@ -31,13 +33,12 @@ const agent = { start: vi.fn(), poll: vi.fn() };
 beforeEach(async () => {
   vi.resetAllMocks();
   now = Date.UTC(2026, 11, 8, 3); on = true;
-  ({ db } = await createTestPlatformDb());
-  await migrateMessagingV2(db.kysely as never);
+  ({ db, close: closeDb } = await createCanonicalPlatformTestDb());
   api.sendMessage.mockResolvedValue(undefined);
   agent.start.mockResolvedValue({ machineId: "machine_1", chatId: "chat_1", runId: "run_1" });
   agent.poll.mockResolvedValue({ state: "complete", text: "Booked for 7pm." });
 });
-afterEach(async () => { await destroyTestPlatformDb(db); });
+afterEach(async () => { await closeDb?.(); closeDb = undefined; });
 
 function runtime() {
   const repository = createTelegramRepository(db, Buffer.alloc(32, 9), () => now);
@@ -57,6 +58,35 @@ async function drain(service: ReturnType<typeof runtime>["service"]) { for (let 
 const write = (routes: Hono, route: string, method = "POST") => routes.request(route, { method, headers: { origin: "https://app.matrix-os.com" } });
 
 describe("Telegram review fixes", () => {
+  it("only runs Telegram text provably sent after the current owner's link was confirmed", async () => {
+    const { routes, service, repository } = runtime();
+    const first = await repository.startLink(owner);
+    await repository.bindStart(first.code, "42", "hamed");
+    await repository.confirm(owner, first.linkId);
+    const delayed = update(42, "sent to the previous owner");
+    await repository.disconnect({ owner });
+
+    now += 1_400;
+    const replacementOwner = "user_replacement";
+    const replacement = await repository.startLink(replacementOwner);
+    await repository.bindStart(replacement.code, "42", "hamed");
+    const ambiguous = update(42, "sent in the confirmation second");
+    await repository.confirm(replacementOwner, replacement.linkId);
+    expect((await hook(routes, delayed)).status).toBe(200);
+    expect((await hook(routes, ambiguous)).status).toBe(200);
+    await drain(service);
+    expect(agent.start).not.toHaveBeenCalled();
+    expect(api.sendMessage.mock.calls).toEqual([["42", TELEGRAM_TEXT.unlinked], ["42", TELEGRAM_TEXT.unlinked]]);
+
+    now += 1_000;
+    await hook(routes, update(42, "sent to the current owner"));
+    await drain(service);
+    expect(agent.start).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ owner: replacementOwner, text: "sent to the current owner" }),
+      expect.any(Function), expect.any(Function),
+    );
+  });
+
   it("never runs text sent before linking, revokes in-flight work on STOP, and asks Telegram to retry when full", async () => {
     const { routes, service, repository } = runtime();
     await hook(routes, update(42, "sent before linking"));
@@ -66,6 +96,7 @@ describe("Telegram review fixes", () => {
     await drain(service);
     expect(agent.start).not.toHaveBeenCalled();
     expect(api.sendMessage).toHaveBeenLastCalledWith("42", TELEGRAM_TEXT.unlinked);
+    now += 1_000;
     await hook(routes, update(42, "real request"));
     const leased = await repository.lease();
     expect(leased).not.toBeNull();
@@ -84,6 +115,55 @@ describe("Telegram review fixes", () => {
   });
 });
 
+describe("Telegram payload key rotation", () => {
+  const previous = Buffer.alloc(32, 9);
+  const current = Buffer.alloc(32, 10);
+  const payload = { kind: "reply", text: "queued before rotation" };
+
+  it("leases Telegram jobs sealed with the previous key and reseals checkpoints with the current key", async () => {
+    const writer = createTelegramRepository(db, previous, () => now);
+    const expiresAt = now + 60_000;
+    await writer.enqueue({ id: "tg:rotated", sender: "42", payload, expiresAt });
+    await sql`INSERT INTO telegram_jobs (id, sender, payload, state, available_at, expires_at, created_at)
+      VALUES ('tg:legacy', '77', ${encryptWhatsAppPayload(payload, previous)}, 'ready', ${now}, ${expiresAt}, ${now})`.execute(db.kysely);
+
+    const keys = resolveMessagingPayloadKeys({
+      MESSAGING_PAYLOAD_KEY: current.toString("base64"),
+      MESSAGING_PAYLOAD_KEY_PREVIOUS: previous.toString("base64"),
+    }, "s".repeat(32), "matrix-telegram-payload-v1")!;
+    const reader = createTelegramRepository(db, keys, () => now);
+    const rotated = await reader.lease();
+    expect(rotated).toMatchObject({ id: "tg:rotated", payload });
+    const legacy = await reader.lease();
+    expect(legacy).toMatchObject({ id: "tg:legacy", payload });
+    const storedKey = async (id: string) => (await sql<{ key_id: string | null }>`
+      SELECT key_id FROM telegram_jobs WHERE id = ${id}`.execute(db.kysely)).rows[0]?.key_id;
+    expect(await storedKey("tg:rotated")).toBe(messagingPayloadKeyId(previous));
+    expect(await storedKey("tg:legacy")).toBeNull();
+    expect(await reader.checkpoint(rotated!.id, rotated!.fence, { ...payload, text: "updated after rotation" })).toBe(true);
+    expect(await storedKey("tg:rotated")).toBe(messagingPayloadKeyId(current));
+    await reader.retry(rotated!.id, rotated!.fence, 0);
+    const currentOnly = createTelegramRepository(db, current, () => now);
+    expect(await currentOnly.lease()).toMatchObject({ id: "tg:rotated", payload: { text: "updated after rotation" } });
+  });
+
+  it("quarantines unreadable Telegram jobs durably and continues leasing", async () => {
+    const { repository } = runtime();
+    const expiresAt = now + 60_000;
+    await repository.enqueue({ id: "tg:damaged", sender: "42", payload, expiresAt });
+    await sql`UPDATE telegram_jobs SET payload = 'bad ciphertext' WHERE id = 'tg:damaged'`.execute(db.kysely);
+    await createTelegramRepository(db, current, () => now).enqueue({ id: "tg:no-key", sender: "77", payload, expiresAt });
+    await repository.enqueue({ id: "tg:healthy", sender: "42", payload, expiresAt });
+
+    expect(await repository.lease()).toMatchObject({ id: "tg:healthy", payload });
+    const rows = await sql`SELECT id, state, payload, fence FROM telegram_jobs WHERE id IN ('tg:damaged', 'tg:no-key') ORDER BY id`.execute(db.kysely);
+    expect(rows.rows).toEqual([
+      { id: "tg:damaged", state: "failed", payload: null, fence: null },
+      { id: "tg:no-key", state: "failed", payload: null, fence: null },
+    ]);
+  });
+});
+
 describe("Telegram STOP and checkpoints (codex P1-8, P1-9)", () => {
   async function link(repository: ReturnType<typeof runtime>["repository"]) {
     const started = await repository.startLink(owner);
@@ -94,6 +174,7 @@ describe("Telegram STOP and checkpoints (codex P1-8, P1-9)", () => {
   it("honours STOP while the kill switch is off: unlinks, revokes queued work, runs and sends nothing", async () => {
     const { routes, service, repository } = runtime();
     await link(repository);
+    now += 1_000;
     await hook(routes, update(42, "queued before the pause"));
     on = false;
     expect((await hook(routes, update(42, "STOP"))).status).toBe(200);
@@ -139,6 +220,7 @@ describe("Telegram STOP and checkpoints (codex P1-8, P1-9)", () => {
   it("keeps the saved admission when the owner computer fails after it was persisted, and retries with it", async () => {
     const { routes, service, repository } = runtime();
     await link(repository);
+    now += 1_000;
     const prepared = { machineId: "machine_1", chatId: "chat_0123456789abcdef", request: { clientRequestId: `req_${"a".repeat(64)}`, baseRevision: 3,
       parts: [{ type: "text", text: "Book dinner" }], selection: { instanceId: "matrix_pi", model: "model_1" }, permissionMode: "supervised", interactionMode: "default" } };
     agent.start.mockImplementationOnce(async (_input: unknown, _authorize: unknown, persist: (value: unknown) => Promise<boolean>) => {
@@ -177,6 +259,7 @@ describe("Telegram rabbit (C2)", () => {
     expect(status).toMatchObject({ state: "confirm", maskedHandle: "@hamed", region: "everywhere" });
     expect((await write(routes, `/api/messaging/rabbit/telegram/link/${status.pendingLinkId}/confirm`)).status).toBe(200);
     expect(await (await routes.request("/api/messaging/rabbit/telegram")).json()).toMatchObject({ state: "linked", maskedHandle: "@hamed" });
+    now += 1_000;
     await hook(routes, update(42, "Book dinner for two"));
     await drain(service);
     expect(agent.start).toHaveBeenCalledWith(expect.objectContaining({ owner, sender: "tg:42", text: "Book dinner for two" }), expect.any(Function), expect.any(Function));

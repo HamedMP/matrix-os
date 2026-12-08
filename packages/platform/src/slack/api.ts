@@ -5,6 +5,9 @@ import { SlackAppIdSchema, SlackTeamIdSchema, SlackUserIdSchema, SlackTimestampS
 export const SLACK_BOT_SCOPES = ["app_mentions:read", "channels:history", "groups:history", "im:history", "im:read", "channels:read", "groups:read", "chat:write", "reactions:write"] as const;
 const MessagePageSchema = z.object({ messages: z.array(z.object({ user: SlackUserIdSchema.optional(), text: z.string().max(65_536).optional(), ts: SlackTimestampSchema, thread_ts: SlackTimestampSchema.optional() }).passthrough()).max(100),
   has_more: z.boolean().optional(), response_metadata: z.object({ next_cursor: z.string().max(1_024).optional() }).optional() }).passthrough();
+const ActionBlocksSchema = z.array(z.object({
+  elements: z.array(z.object({ action_id: z.string().max(120).optional() }).passthrough()).max(25).optional(),
+}).passthrough()).max(50);
 const MAX_RESPONSE_BYTES = 256 * 1024;
 
 export class SlackApiError extends Error {
@@ -57,11 +60,16 @@ export function createSlackApi(options: { clientId: string; clientSecret: string
       throw new SlackApiError(error instanceof SlackApiError && error.confirmedRejection);
     }
   }
-  async function messagePage(method: "conversations.replies" | "conversations.history", input: { token: string; channelId: string; cursor?: string; ts?: string; signal?: AbortSignal }): Promise<SlackMessagePage> {
+  async function messagePage(method: "conversations.replies" | "conversations.history", input: { token: string; channelId: string; cursor?: string; ts?: string; includeActionIds?: boolean; signal?: AbortSignal }): Promise<SlackMessagePage> {
     const parsed = MessagePageSchema.parse(await call(method, { channel: SlackChannelIdSchema.parse(input.channelId), limit: 15,
       ...(input.ts ? { ts: SlackTimestampSchema.parse(input.ts) } : {}), ...(input.cursor ? { cursor: z.string().max(1_024).parse(input.cursor) } : {}) }, input.token, input.signal));
-    return { messages: parsed.messages.map(({ user, text, ts, thread_ts }) => ({ ...(user ? { user } : {}), ...(text !== undefined ? { text } : {}), ts, ...(thread_ts ? { thread_ts } : {}) })),
-      hasMore: parsed.has_more ?? false, ...(parsed.response_metadata?.next_cursor ? { nextCursor: parsed.response_metadata.next_cursor } : {}) };
+    return { messages: parsed.messages.map(({ user, text, ts, thread_ts, blocks }) => {
+      const parsedBlocks = input.includeActionIds ? ActionBlocksSchema.safeParse(blocks) : null;
+      const actionIds = parsedBlocks?.success ? parsedBlocks.data.flatMap((block) =>
+        (block.elements ?? []).flatMap((element) => element.action_id ? [element.action_id] : [])) : [];
+      return { ...(user ? { user } : {}), ...(text !== undefined ? { text } : {}), ts, ...(thread_ts ? { thread_ts } : {}),
+        ...(actionIds.length ? { actionIds } : {}) };
+    }), hasMore: parsed.has_more ?? false, ...(parsed.response_metadata?.next_cursor ? { nextCursor: parsed.response_metadata.next_cursor } : {}) };
   }
   return {
     async exchangeCode(input) {
