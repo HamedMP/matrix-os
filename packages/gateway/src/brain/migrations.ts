@@ -125,6 +125,25 @@ export const BRAIN_MIGRATIONS: readonly BrainMigration[] = [
       await sql`CREATE UNIQUE INDEX IF NOT EXISTS brain_onboarding_one_active ON brain_onboarding_sessions (owner_id) WHERE status = 'active'`.execute(trx);
     },
   },
+  {
+    id: "0004_suggestions",
+    async up(trx) {
+      await sql`CREATE TABLE IF NOT EXISTS brain_suggestions (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        session_id uuid NOT NULL REFERENCES brain_onboarding_sessions(id) ON DELETE CASCADE,
+        owner_id text NOT NULL,
+        kind text NOT NULL CHECK (kind IN ('app')),
+        key text NOT NULL,
+        payload jsonb NOT NULL CHECK (octet_length(payload::text) <= 2048),
+        status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'declined')),
+        previous_status text,
+        undo_until timestamptz,
+        revision integer NOT NULL DEFAULT 1 CHECK (revision > 0),
+        created_at timestamptz NOT NULL DEFAULT now(),
+        UNIQUE (session_id, kind, key)
+      )`.execute(trx);
+    },
+  },
 ];
 
 /**

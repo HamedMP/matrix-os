@@ -1,16 +1,29 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { BrainOnboardingAdvanceSchema, BrainOnboardingAnswerSchema, BrainOnboardingNotedUpdateSchema, BrainPauseRequestSchema } from "@matrix-os/contracts/brain";
+import { z } from "zod/v4";
+import {
+  BrainOnboardingAdvanceSchema, BrainOnboardingAnswerSchema, BrainOnboardingNotedUpdateSchema, BrainPauseRequestSchema,
+  BrainSuggestionDecisionSchema,
+} from "@matrix-os/contracts/brain";
 import { BrainError, brainErrorResponse } from "../errors.js";
 import type { BrainFeatureGate } from "../flags.js";
 import type { BrainOnboardingService } from "./session-repository.js";
+import type { BrainSuggestionService } from "./suggestions.js";
+import type { VaultService } from "../vault-service.js";
+
+export interface BrainOnboardingRuntime {
+  sessions: BrainOnboardingService;
+  suggestions: BrainSuggestionService;
+  vault: VaultService;
+}
 
 const LIMIT = 16 * 1024;
 const tooLarge = (c: Context) => c.json(brainErrorResponse("too_large").body, 413);
 
 /** Her onboarding (C1–C8), behind `brain_her`. Mounted inside the personal Brain router. */
-export function createBrainOnboardingRoutes(service: () => BrainOnboardingService, owner: (c: Context) => string, flags: BrainFeatureGate): Hono {
+export function createBrainOnboardingRoutes(runtime: () => BrainOnboardingRuntime, owner: (c: Context) => string, flags: BrainFeatureGate): Hono {
   const app = new Hono();
+  const service = () => runtime().sessions;
   app.use("/onboarding/*", async (_c, next) => {
     if (!(await flags.isEnabled("brain_her"))) throw new BrainError("unavailable");
     await next();
@@ -39,6 +52,22 @@ export function createBrainOnboardingRoutes(service: () => BrainOnboardingServic
   app.post("/onboarding/complete", bodyLimit({ maxSize: 1024, onError: tooLarge }), async (c) => {
     const input = BrainPauseRequestSchema.parse(await c.req.json());
     return c.json({ session: await service().complete(owner(c), input.baseRevision) });
+  });
+  app.get("/onboarding/suggestions", async (c) => {
+    const session = await service().get(owner(c));
+    if (!session) throw new BrainError("not_found");
+    return c.json(await runtime().suggestions.ensure(owner(c), session.id, session.noted));
+  });
+  app.post("/onboarding/suggestions/:id/decision", bodyLimit({ maxSize: 1024, onError: tooLarge }), async (c) => {
+    const id = z.string().uuid().parse(c.req.param("id"));
+    const input = BrainSuggestionDecisionSchema.parse(await c.req.json());
+    return c.json(await runtime().suggestions.decide(owner(c), id, input.decision, input.baseRevision));
+  });
+  app.get("/onboarding/summary", async (c) => {
+    const session = await service().latest(owner(c));
+    if (!session) throw new BrainError("not_found");
+    const notes = (await runtime().vault.walkNotes()).paths.length;
+    return c.json(await runtime().suggestions.summary(owner(c), session.id, notes, session.noted.length));
   });
   return app;
 }
