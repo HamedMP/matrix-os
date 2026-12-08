@@ -7,6 +7,7 @@ import { WhatsAppPreparedAdmissionSchema, type WhatsAppAgentClient, type WhatsAp
 import { TelegramSendError, type TelegramBotApi } from "./bot-api.js";
 import type { TelegramConfig } from "./config.js";
 import type { TelegramJob, TelegramRepository } from "./repository.js";
+import { approvalText } from "../whatsapp/service.js";
 
 /** Spec 2795 C2 (R-T1-R-T3, Figma 41.4): the Telegram rabbit routes to the owner's canonical Chat, like WhatsApp. */
 export const TELEGRAM_TEXT = {
@@ -63,6 +64,8 @@ export function createTelegramService(deps: {
   /** `messaging_telegram_rabbit` kill switch (fail closed). */
   enabled: () => Promise<boolean>;
   publicUrl: string; now?: () => number; logError?: (error: unknown) => void;
+  /** R-W7 / R-T3: approval links, the same as WhatsApp. */
+  approvalLink?: (input: { owner: string; machineId: string; chatId: string; runId: string; approval: import('../whatsapp/agent-client.js').WhatsAppAgentApproval }) => Promise<string>;
 }) {
   const { repository: repo, agent, api } = deps;
   const now = deps.now ?? Date.now;
@@ -129,6 +132,10 @@ export function createTelegramService(deps: {
       if (current?.owner !== payload.owner || current.id !== payload.connectionId) { await repo.finish(job.id, job.fence, "failed"); return; }
       const result = await agent.poll(payload.owner, payload.checkpoint as WhatsAppAgentCheckpoint);
       if (result.state === "pending") { await repo.retry(job.id, job.fence, 2_000); return; }
+      if (result.state === "approval" && deps.approvalLink) {
+        await deliver(job, approvalText(result.approval.title, await deps.approvalLink({ owner: payload.owner, ...payload.checkpoint, approval: result.approval })));
+        return;
+      }
       const chatUrl = matrixChatHandoffUrl(deps.publicUrl, payload.checkpoint.chatId);
       await deliver(job, result.state === "complete" ? result.text || TELEGRAM_TEXT.finished : TELEGRAM_TEXT.attention(chatUrl));
       return;

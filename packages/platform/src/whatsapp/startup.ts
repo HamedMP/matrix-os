@@ -3,7 +3,11 @@ import type { PlatformDB } from '../db.js';
 import type { ClerkAuth } from '../clerk-auth.js';
 import { readWhatsAppConfig } from './config.js';
 import { createWhatsAppRepository } from './repository.js';
-import { createWhatsAppAgentClient } from './agent-client.js';
+import { createWhatsAppAgentClient, type WhatsAppAgentApproval } from './agent-client.js';
+import type { Kysely } from 'kysely';
+import { MESSAGING_APPROVAL_PATH } from '@matrix-os/contracts';
+import { createApprovalLinks, type ApprovalLinkDatabase } from '../messaging-rabbit/approval-links.js';
+import { createApprovalRoutes } from '../messaging-rabbit/approval-routes.js';
 import { createPrimaryAgentTargetResolver } from './primary-target.js';
 import { createWhatsAppService } from './service.js';
 import { createWhatsAppRoutes } from './routes.js';
@@ -37,12 +41,33 @@ export function createConfiguredWhatsAppRuntime(deps: {
       .route('/', createMessagingHandoffRoutes()).route('/', createWhatsAppSettingsRoutes({ resolveOwner, getConnection,
       phoneNumber: deps.env.WHATSAPP_BUSINESS_PHONE_NUMBER, admissionMode: config?.admissionMode }))
       .route('/', createRabbitLinkRoutes({ resolveOwner, gate, publicOrigin, ...(rabbit ? { whatsapp: rabbit } : {}) }));
+  // Spec 2795 C5 (R-W7): approval links for both rabbit channels, decided on /approve/:token.
+  const links = createApprovalLinks(deps.db.kysely as unknown as Kysely<ApprovalLinkDatabase>);
+  const jwtSecret = deps.env.PLATFORM_JWT_SECRET ?? '';
+  // The WhatsApp agent relays decisions when configured; otherwise one client is created on first use.
+  let relayAgent: ReturnType<typeof createWhatsAppAgentClient> | null = null;
+  const relayClient = () => relayAgent ??= jwtSecret.length >= 32
+    ? createWhatsAppAgentClient(createPrimaryAgentTargetResolver({ db: deps.db, env: deps.env, secret: jwtSecret, publicUrl: publicOrigin })) : null;
+  const approvalRoutes = createApprovalRoutes({ links, resolveOwner, publicOrigin,
+    publishableKey: deps.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY ?? deps.env.CLERK_PUBLISHABLE_KEY, relay: async (input) => {
+    const client = relayClient();
+    if (!client) throw new Error('Approval relay unavailable');
+    return client.decide(input.owner, input);
+  } });
+  const approvalLink = (channel: 'whatsapp' | 'telegram') => async (input: { owner: string; machineId: string; chatId: string; runId: string; approval: WhatsAppAgentApproval }) => {
+    const { token } = await links.create({ owner: input.owner, machineId: input.machineId, chatId: input.chatId, runId: input.runId, channel,
+      approvalId: input.approval.approvalId, title: input.approval.title, risk: input.approval.risk,
+      ...(input.approval.actionDigest ? { actionDigest: input.approval.actionDigest } : {}) });
+    return `${publicOrigin}${MESSAGING_APPROVAL_PATH}/${token}`;
+  };
+  const sweep = setInterval(() => { void links.sweep().catch((error: unknown) => console.warn('[messaging] approval link sweep failed', error instanceof Error ? error.name : 'UnknownError')); }, 60_000);
+  sweep.unref();
   // Spec 2795 C2: the rabbit channels share this runtime, so platform startup keeps one mount.
-  const telegram = createConfiguredTelegramRuntime({ db: deps.db, env: deps.env, gate, publicOrigin, resolveOwner });
+  const telegram = createConfiguredTelegramRuntime({ db: deps.db, env: deps.env, gate, publicOrigin, resolveOwner, approvalLink: approvalLink('telegram') });
   const withTelegram = <T extends { routes: Hono; start: () => void; shutdown: () => Promise<void> }>(runtime: T) => ({
-    routes: runtime.routes.route('/', telegram.routes),
+    routes: runtime.routes.route('/', telegram.routes).route('/', approvalRoutes),
     start: () => { runtime.start(); telegram.start(); },
-    shutdown: async () => { await Promise.all([runtime.shutdown(), telegram.shutdown()]); },
+    shutdown: async () => { clearInterval(sweep); await Promise.all([runtime.shutdown(), telegram.shutdown()]); },
   });
   if (!config) return withTelegram({ routes: readRoutes(), start: () => undefined, shutdown: async () => undefined });
   const secret = deps.env.PLATFORM_JWT_SECRET ?? '';
@@ -51,8 +76,9 @@ export function createConfiguredWhatsAppRuntime(deps: {
   const clerkAuth = deps.clerkAuth;
   const repository = createWhatsAppRepository(deps.db, config.encryptionKey);
   const agent = createWhatsAppAgentClient(createPrimaryAgentTargetResolver({ db: deps.db, env: deps.env, secret, publicUrl: config.publicUrl }));
+  relayAgent = agent;
   const codes = createWhatsAppMatrixCodeLinks(deps.db, config.encryptionKey);
-  const service = createWhatsAppService({ config, repository, agent, enabled, codes });
+  const service = createWhatsAppService({ config, repository, agent, enabled, codes, approvalLink: approvalLink('whatsapp') });
   const routes = createWhatsAppRoutes({ config, repository, service, publishableKey,
     admissionMiddleware: createAccountDeletionMutationGuard({ db: deps.db, env: deps.env,
       resolveOwner: (c) => c.get('whatsappOwner') as string | undefined }),
