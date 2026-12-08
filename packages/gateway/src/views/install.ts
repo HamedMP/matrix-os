@@ -14,7 +14,7 @@ import { invalidateAppIndexCache } from "../app-runtime/app-index.js";
 import { resolveWithinHome } from "../path-security.js";
 import { fetchGitViewSource, GitFetchError, type GitFetchResult } from "./git-fetch.js";
 import {
-  createKeyedLock, hasLocalChanges, listUndo, readUndoRecord, recoverAppsDir, removeUndo, sweepStaging, writeInstalledRecord, writeUndoRecord,
+  createKeyedLock, hashInstalledFiles, hasLocalChanges, listUndo, MAX_PREBUILT_FILES, readUndoRecord, recoverAppsDir, removeUndo, sweepStaging, writeInstalledRecord, writeUndoRecord,
   type UndoRecord,
 } from "./install-store.js";
 
@@ -25,7 +25,6 @@ const MAX_PREVIEWS = 16;
 const MAX_UNDO = 32;
 const UNDO_DIR = "system/view-trash";
 const MAX_MANIFEST_BYTES = 64 * 1024;
-const MAX_PREBUILT_FILES = 5_000;
 const SWEEP_MS = 60_000;
 
 export type ViewInstallErrorCode = "invalid" | "refused" | "not_prebuilt" | "conflict" | "expired" | "busy" | "too_large" | "unavailable";
@@ -303,8 +302,6 @@ export function createViewInstaller(options: {
       if (exists) {
         const current = await readInstalled(preview.public.app);
         if (!current || current.commit !== preview.public.update!.fromCommit) throw new ViewInstallError("conflict");
-        // Codex P0: never delete files the owner added since install; they move them, then update.
-        if (await hasLocalChanges(target)) throw new ViewInstallError("conflict");
       }
       const staging = join(appsDir, `.${preview.public.app}.installing-${randomUUID()}`);
       await mkdir(appsDir, { recursive: true });
@@ -324,8 +321,11 @@ export function createViewInstaller(options: {
           views, scopes, git: preview.git, commit: preview.public.sha, digest: preview.public.digest,
         });
         await writeFile(join(staging, "matrix.json"), `${JSON.stringify(installed, null, 2)}\n`, { flag: "wx" });
-        await writeInstalledRecord(staging, files.filter((file) => file !== "matrix.json"), preview.public.digest);
+        const hashes = await hashInstalledFiles(staging);
+        if (!hashes) throw new ViewInstallError("too_large");
+        await writeInstalledRecord(staging, hashes, preview.public.digest);
         if (exists) {
+          if (await hasLocalChanges(target)) throw new ViewInstallError("conflict");
           // Swap in the new version; on any failure the old one goes back. A crash between the
           // renames is finished at the next start (recoverAppsDir puts `.previous-*` back).
           const previous = join(appsDir, `.${preview.public.app}.previous-${randomUUID()}`);
