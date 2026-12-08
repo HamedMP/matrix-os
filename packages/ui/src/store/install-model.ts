@@ -16,6 +16,15 @@ export function skippedServices(integrations: readonly StoreWorksWith[], invento
   return integrations.filter(s => !isServiceConnected(s.id, inventory));
 }
 
+/**
+ * The selection the owner reviews and the install request sends: unconnected services, plus every
+ * service the owner chose to install without. That choice holds even when the service connects
+ * afterwards (a sign-in that finishes late, another window), so the app is never granted it.
+ */
+export function reviewedSkips(integrations: readonly StoreWorksWith[], inventory: readonly StoreConnection[] | null | undefined, ownerSkipped: readonly string[]): StoreWorksWith[] {
+  return integrations.filter(s => ownerSkipped.includes(s.id) || !isServiceConnected(s.id, inventory));
+}
+
 export function humanizeAction(action: string): string {
   const words = action.replace(/_/g, " ").trim();
   return words.charAt(0).toUpperCase() + words.slice(1);
