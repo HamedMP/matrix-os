@@ -19,6 +19,8 @@ export const ACCOUNT_SWITCH_PORT: StudioV2Port<AccountSwitchPort> = { id: "ws15.
 /** WS-2 provides it (decision D25); same id and shape as its token. */
 export const FEATURE_GATE_PORT: StudioV2Port<{ isEnabled(flag: string): Promise<boolean> }> = { id: "public-api.featureGate" };
 export const SESSION_CAPACITY_PORT: StudioV2Port<SessionCapacitySource> = { id: "ws4.session-capacity" };
+/** The composer's built-in product analytics; same id and shape as its PRODUCT_ANALYTICS_PORT. */
+export const PRODUCT_ANALYTICS_PORT: StudioV2Port<{ capture(event: string, properties: Record<string, string | number | boolean>): void }> = { id: "gateway.productAnalytics" };
 
 /**
  * The one composer for WS-15 gateway routes (spec 2792 "Integration
@@ -36,6 +38,8 @@ export function registerStudioLifecycleRoutes(app: Hono, options: UsageSummaryRo
   sessionCapacity?: () => SessionCapacitySource | null;
   /** Provider V3 accounts, for the pool's "Add an account" list. */
   providerAccounts?: () => Promise<ReadonlyArray<{ id: string; vendor: string; authMethod: string | null; accountLabel: string | null; state: string }>>;
+  /** Product analytics (LC-23): enums, counts and booleans only. */
+  capture?: (event: string, properties: Record<string, string | number | boolean>) => void;
 }): { close(): void; switcher: AccountSwitchPort } {
   const usageSummary = createUsageSummaryRoutes(options);
   app.route("/", usageSummary.routes);
@@ -98,6 +102,7 @@ export function registerStudioLifecycleRoutes(app: Hono, options: UsageSummaryRo
   const switcher = createAccountSwitcher({
     homePath: options.homePath, pool: () => poolReady, events: () => switchesReady, env: options.env ?? process.env,
     ...(options.flagOn ? { flagOn: options.flagOn } : {}),
+    ...(options.capture ? { capture: options.capture } : {}),
   });
   const sweep = setInterval(() => {
     void switchesReady.then((events) => events?.sweep(new Date())).catch((error: unknown) => {
@@ -136,6 +141,7 @@ export async function startLifecycleStudio(ctx: StudioV2ModuleContext): Promise<
     ...(ctx.kysely ? { ownerDb: ctx.kysely } : {}),
     providerAccounts: async () => (await ctx.aiProviders.getSnapshot()).accounts,
     sessionCapacity: () => ctx.ports.get(SESSION_CAPACITY_PORT),
+    capture: (event, properties) => ctx.ports.get(PRODUCT_ANALYTICS_PORT)?.capture(event, properties),
     env: ctx.env as NodeJS.ProcessEnv,
   });
   ctx.ports.provide(ACCOUNT_SWITCH_PORT, registered.switcher);

@@ -63,14 +63,21 @@ export class SwitchEventRepository {
 
   /** Inserts the decision once; a replay returns the stored one. */
   async record(event: Omit<AccountSwitchEvent, "id" | "undoneAt">): Promise<AccountSwitchEvent> {
+    return (await this.recordDecision(event)).event;
+  }
+
+  /** As `record`, and says whether this call made the decision (false for a replay). */
+  async recordDecision(event: Omit<AccountSwitchEvent, "id" | "undoneAt">): Promise<{ event: AccountSwitchEvent; created: boolean }> {
+    const id = randomUUID();
     await sql`
       INSERT INTO ai_account_switch_events (id, session_ref, limit_event_id, harness, from_member, to_member, to_label, model, outcome, resets_at, decided_at)
-      VALUES (${randomUUID()}, ${event.sessionRef}, ${event.limitEventId}, ${event.harness}, ${event.fromMemberId}, ${event.toMemberId},
+      VALUES (${id}, ${event.sessionRef}, ${event.limitEventId}, ${event.harness}, ${event.fromMemberId}, ${event.toMemberId},
               ${event.toLabel}, ${event.model}, ${event.outcome}, ${event.resetsAt}, ${event.decidedAt})
       ON CONFLICT (session_ref, limit_event_id) DO NOTHING`.execute(this.db);
     const row = await this.db.selectFrom("ai_account_switch_events").selectAll()
       .where("session_ref", "=", event.sessionRef).where("limit_event_id", "=", event.limitEventId).executeTakeFirstOrThrow();
-    return toEvent(row as SwitchRow);
+    const stored = toEvent(row as SwitchRow);
+    return { event: stored, created: stored.id === id };
   }
 
   async undo(id: string, at: Date): Promise<AccountSwitchEvent | null> {
@@ -110,6 +117,8 @@ export function createAccountSwitcher(deps: {
   flagOn?: FlagReader;
   now?: () => Date;
   unavailable?: () => ReadonlySet<string>;
+  /** Composer's product analytics (LC-23): enums and booleans only, never ids, labels or models. */
+  capture?: (event: string, properties: Record<string, string | number | boolean>) => void;
 }): AccountSwitchPort {
   const now = deps.now ?? (() => new Date());
   return {
@@ -123,11 +132,13 @@ export function createAccountSwitcher(deps: {
         autoSwitchEnabled: await lifecycleFlagOn(deps.flagOn, deps.env, "account_pool_autoswitch"),
         ...(deps.unavailable ? { unavailable: deps.unavailable() } : {}),
       });
-      return events.record({
+      const { event, created } = await events.recordDecision({
         sessionRef: signal.sessionRef, limitEventId: signal.limitEventId, harness: signal.harness,
         fromMemberId: signal.memberId, toMemberId: decision.to?.id ?? null, toLabel: decision.to?.label ?? null,
         model: signal.model, outcome: decision.outcome, resetsAt: signal.resetsAt, decidedAt: now().toISOString(),
       });
+      if (created) captureDecision(deps.capture, signal, event, decision.to?.kind ?? null);
+      return event;
     },
     async resolveHarnessAccountEnv(harness, memberId) {
       return resolveHarnessAccountEnv(deps.homePath, harness, memberId);
@@ -139,6 +150,25 @@ export function createAccountSwitcher(deps: {
         .map((member) => ({ memberId: member.id, label: member.label, kind: member.kind }));
     },
   };
+}
+
+/** One product event per new decision (spec 2792 LC-23); analytics never fails a switch. */
+function captureDecision(
+  capture: ((event: string, properties: Record<string, string | number | boolean>) => void) | undefined,
+  signal: HarnessLimitSignal,
+  event: AccountSwitchEvent,
+  toKind: string | null,
+): void {
+  if (!capture) return;
+  try {
+    if (event.outcome === "exhausted") {
+      capture("ai_account_exhausted", { harness: signal.harness, window: signal.window, in_pool: signal.memberId !== null });
+    } else {
+      capture("ai_account_switched", { harness: signal.harness, window: signal.window, outcome: event.outcome, to_kind: toKind ?? "none" });
+    }
+  } catch (error: unknown) {
+    console.warn("[ai-accounts] analytics capture failed", error instanceof Error ? error.name : typeof error);
+  }
 }
 
 const EventParam = z.strictObject({ eventId: z.uuid() });
