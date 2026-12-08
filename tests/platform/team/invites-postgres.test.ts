@@ -366,13 +366,15 @@ describe.skipIf(!process.env.MATRIX_TEST_POSTGRES_URL)("team groups and invites 
 
   it("deny and revoke of the same invite at once both finish (one lock order, no deadlock)", async () => {
     const service = invites();
-    const join = new TeamJoin({ db, upstream: { createMembership: async () => undefined, listVerifiedEmails: async () => [], revokeInvitation: async () => undefined } });
+    const { join } = joining();
     for (let round = 0; round < 5; round += 1) {
       const { url, invite } = await service.createLink({ organizationId: org, organizationSlug: "race", actorId: admin, role: "org:member", groupIds: [], expiresInDays: 7, maxUses: 5, requireApproval: true });
       const requester = `user_waiting${String(round).padStart(14, "0")}`;
-      await join.accept(url.split("/").pop()!, requester);
+      expect((await join.accept(url.split("/").pop()!, requester)).status).toBe("awaiting_approval");
+      // The deny carries the waiting join's revision, so it is a real contender and not a stale write.
+      const waiting = await db.selectFrom("organization_invite_redemptions").select("revision").where("invite_id", "=", invite.inviteId).where("actor_id", "=", requester).executeTakeFirstOrThrow();
       const results = await Promise.allSettled([
-        join.decide({ organizationId: org, inviteId: invite.inviteId, actorId: requester, decision: "deny", decidedBy: admin }),
+        join.decide({ organizationId: org, inviteId: invite.inviteId, actorId: requester, revision: Number(waiting.revision), decision: "deny", decidedBy: admin }),
         service.revoke({ organizationId: org, inviteId: invite.inviteId, actorId: admin }),
       ]);
       for (const result of results) {
