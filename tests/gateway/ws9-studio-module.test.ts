@@ -131,6 +131,16 @@ describe("WS-9 flags through the composer's feature gate (D25)", () => {
     await handle?.close();
   });
 
+  // Detects: an operator's MATRIX_WS9_FILE_TRANSFER=off that the renderers never hear about.
+  it("reports the transfer kill switch as on when MATRIX_WS9_FILE_TRANSFER=off, whatever the gate says", async () => {
+    const app = new Hono();
+    const on = new Set(["studio_v2", "studio_v2_ws9"]);
+    const { ctx } = moduleCtx(app, { isEnabled: async (flag) => on.has(flag) }, { MATRIX_WS9_FILE_TRANSFER: " OFF " });
+    const handle = await startDesktopFilesStudio(ctx);
+    expect(await flags(app)).toMatchObject({ studio_v2_ws9: true, ws9_file_transfer_kill: true, ws9_routed_browser_kill: false });
+    await handle?.close();
+  });
+
   it("fails closed when the gate throws: features off, kill switches on", async () => {
     const app = new Hono();
     const { ctx } = moduleCtx(app, { isEnabled: async () => { throw new Error("posthog down"); } }, { MATRIX_FLAGS: "all" });

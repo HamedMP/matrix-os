@@ -219,6 +219,18 @@ describe("WS-9 B5 conditional trash (delete-if-unchanged)", () => {
     expect((await post("/api/files/delete-if-unchanged", { path: "a.txt" })).status).toBe(400);
     expect(readdirSync(homePath).sort()).toEqual(["a.txt", "dir"]);
   });
+
+  // Detects: the transfer kill switch stopping the UI while a move's removal step still runs.
+  it("answers 503 and trashes nothing while relay transfers are switched off", async () => {
+    let enabled = false;
+    const gated = new Hono();
+    registerFileRoutes(gated, { homePath, transfersEnabled: async () => enabled });
+    const request = () => gated.request("/api/files/delete-if-unchanged", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: "a.txt", expect: { size: 4, sha256: sha256("aaaa") } }) });
+    expect((await request()).status).toBe(503);
+    expect(readFileSync(join(homePath, "a.txt"), "utf8")).toBe("aaaa");
+    enabled = true;
+    expect((await request()).status).toBe(200);
+  });
 });
 
 describe("WS-9 F-17 files.trash.list({ ext })", () => {

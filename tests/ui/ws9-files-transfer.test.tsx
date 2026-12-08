@@ -265,6 +265,42 @@ describe("WS-9 B5 relay copy and move between computers", () => {
     expect(existsSync(join(source.home, "empty"))).toBe(true);
   });
 
+  // Detects: a cancelled (or kill-switched) transfer that keeps creating folders on the destination.
+  it("stops creating folders once cancelled", async () => {
+    const source = makeComputer("computer:a", "Main", { "t/one/a.txt": "a", "t/two/b.txt": "b" });
+    const dest = makeComputer("computer:b", "Build");
+    const controller = new AbortController();
+    const made: string[] = [];
+    const mutate = dest.computer.provider!.mutate!;
+    const cancelling = { ...dest.computer, provider: { ...dest.computer.provider!, mutate: { ...mutate, mkdir: async (path: string) => { made.push(path); await mutate.mkdir(path); controller.abort(); } } } };
+    const result = await relayTransfer({
+      source: source.computer, dest: cancelling, entries: [{ path: "t", entry: entry("t", "directory") }],
+      destFolder: "", move: true, signal: controller.signal, onProgress: () => {}, onConflict: async () => ({ action: "skip", applyToAll: true }),
+    });
+    expect(result).toMatchObject({ status: "cancelled", copied: 0 });
+    expect(made).toEqual(["t"]);
+    expect(readdirSync(join(dest.home, "t"))).toEqual([]);
+    expect(readFileSync(join(source.home, "t/one/a.txt"), "utf8")).toBe("a");
+  });
+
+  it("a move cancelled while its last file is written trashes nothing on the source", async () => {
+    const source = makeComputer("computer:a", "Main", { "r.md": "new" });
+    const dest = makeComputer("computer:b", "Build");
+    const controller = new AbortController();
+    let asked = 0;
+    const mutate = source.computer.provider!.mutate!;
+    const watched = { ...source.computer, provider: { ...source.computer.provider!, mutate: { ...mutate, trashIfUnchanged: async (...args: Parameters<NonNullable<typeof mutate.trashIfUnchanged>>) => { asked += 1; return mutate.trashIfUnchanged!(...args); } } } };
+    const result = await relayTransfer({
+      source: watched, dest: dest.computer, entries: [{ path: "r.md", entry: entry("r.md") }],
+      destFolder: "", move: true, signal: controller.signal,
+      onProgress: (progress) => { if (progress.doneEntries === 1) controller.abort(); },
+      onConflict: async () => ({ action: "skip", applyToAll: true }),
+    });
+    expect(result.status).toBe("cancelled");
+    expect(asked).toBe(0);
+    expect(readFileSync(join(source.home, "r.md"), "utf8")).toBe("new");
+  });
+
   it("stops on Cancel", async () => {
     const source = makeComputer("computer:a", "Main", { "c/1.txt": "1", "c/2.txt": "2" });
     const dest = makeComputer("computer:b", "Build");
