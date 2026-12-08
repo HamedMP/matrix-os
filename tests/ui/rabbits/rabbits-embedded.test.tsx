@@ -51,6 +51,24 @@ describe("rabbitInventoryCount (Agents badge)", () => {
   });
 });
 
+describe("a computer added to the source (Codex r6 P1-7)", () => {
+  it("counts as loading until it answers, so the badge never claims a complete count early", async () => {
+    const first = client();
+    let answer!: (value: Awaited<ReturnType<RabbitsClient["list"]>>) => void;
+    const second = client(() => new Promise((resolve) => { answer = resolve; }));
+    const one = [{ id: "main", label: "Main", client: first }];
+    const two = [...one, { id: "build", label: "build-server", client: second }];
+    const hook = renderHook(({ computers }) => useRabbitsInventorySource(computers), { initialProps: { computers: one } });
+    await waitFor(() => expect(rabbitInventoryCount(hook.result.current.inventory)).toEqual({ state: "ready", count: 2 }));
+    hook.rerender({ computers: two });
+    await waitFor(() => expect(second.list).toHaveBeenCalled());
+    expect(rabbitInventoryCount(hook.result.current.inventory).state).toBe("partial");
+    answer({ rabbits: [rabbit({ rabbitId: "bot_00000000000000aa", handle: "medic", name: "Medic" })], nextCursor: null, asOf: now });
+    await waitFor(() => expect(rabbitInventoryCount(hook.result.current.inventory)).toEqual({ state: "ready", count: 3 }));
+    hook.unmount();
+  });
+});
+
 describe("embedded gallery inside Agents (3c.1)", () => {
   it("renders from the host's inventory without a second subscription and without the Rabbits navigation", async () => {
     const main = client();
