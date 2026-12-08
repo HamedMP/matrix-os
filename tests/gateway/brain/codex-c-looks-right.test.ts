@@ -17,8 +17,11 @@ const exists = (path: string) => access(path).then(() => true, () => false);
 async function start(h: BrainHarness) {
   return (await (await h.request("/onboarding/start", { method: "POST" })).json()).session;
 }
-async function toStage(h: BrainHarness, session: { id: string; revision: number }, stage: string) {
-  return (await (await h.request("/onboarding/stage", { method: "POST", body: json({ sessionId: session.id, baseRevision: session.revision, stage }) })).json()).session;
+async function toStage(h: BrainHarness, session: { id: string; revision: number; stage?: string }, stage: string) {
+  const move = async (from: { id: string; revision: number }, to: string) =>
+    (await (await h.request("/onboarding/stage", { method: "POST", body: json({ sessionId: from.id, baseRevision: from.revision, stage: to }) })).json()).session;
+  // C5 is reached through the talk (C2), never straight from hello.
+  return move(session.stage === "hello" && stage === "learned" ? await move(session, "life") : session, stage);
 }
 const reviewedOf = (entities: Array<{ id: string; revision: number }>) => entities.map((entity) => ({ id: entity.id, revision: entity.revision }));
 
