@@ -1,4 +1,4 @@
-import { useEffect, useState, type DragEvent, type FormEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent, type FormEvent } from "react";
 import { WARREN_COLUMNS, type RabbitSummary, type Warren, type WarrenCard, type WarrenColumn } from "@matrix-os/contracts/rabbits";
 import { RabbitAvatar } from "../RabbitAvatar.js";
 import { RabbitsClientError, type RabbitsClient } from "../rabbits-client.js";
@@ -32,6 +32,8 @@ export function WarrenView({ client, warrenId, rabbits, onBack }: {
   const [newMemory, setNewMemory] = useState("");
   // Cards with a move in flight: their controls wait for the saved revision.
   const [moving, setMoving] = useState<string[]>([]);
+  // A form whose save is in flight takes no second submit (no duplicate cards or notes).
+  const submitting = useRef({ card: false, memory: false });
   const movingIds = new Set(moving);
   const reload = () => setGeneration((value) => value + 1);
   useEffect(() => {
@@ -65,7 +67,10 @@ export function WarrenView({ client, warrenId, rabbits, onBack }: {
     void run(async () => {
       const saved = await client.warrens.moveCard(warrenId, card.cardId, { baseRevision: card.revision, column });
       setWarren((current) => current && { ...current, cards: current.cards.map((entry) => entry.cardId === saved.cardId ? saved : entry) });
-    }, "That move didn't save.").finally(() => setMoving((current) => current.filter((id) => id !== card.cardId)));
+    }, "That move didn't save.").then((ok) => {
+      // A failed move goes back to its saved place at once, even if the reload fails too.
+      if (!ok) setWarren((current) => current && { ...current, cards: current.cards.map((entry) => entry.cardId === card.cardId ? card : entry) });
+    }).finally(() => setMoving((current) => current.filter((id) => id !== card.cardId)));
   };
   const drop = (column: WarrenColumn) => (event: DragEvent) => {
     event.preventDefault();
@@ -76,16 +81,22 @@ export function WarrenView({ client, warrenId, rabbits, onBack }: {
     event.preventDefault();
     const title = newCard.trim();
     if (!title) return;
+    if (submitting.current.card) return;
+    submitting.current.card = true;
     // The text stays until the card saves; newer typing is never overwritten.
     void run(() => client.warrens.addCard(warrenId, { title, column: "up_next" }), "The card didn't save.")
-      .then((ok) => { if (ok) setNewCard((current) => current.trim() === title ? "" : current); });
+      .then((ok) => { if (ok) setNewCard((current) => current.trim() === title ? "" : current); })
+      .finally(() => { submitting.current.card = false; });
   };
   const addMemory = (event: FormEvent) => {
     event.preventDefault();
     const text = newMemory.trim();
     if (!text) return;
+    if (submitting.current.memory) return;
+    submitting.current.memory = true;
     void run(() => client.warrens.addMemory(warrenId, text), "That note didn't save.")
-      .then((ok) => { if (ok) setNewMemory((current) => current.trim() === text ? "" : current); });
+      .then((ok) => { if (ok) setNewMemory((current) => current.trim() === text ? "" : current); })
+      .finally(() => { submitting.current.memory = false; });
   };
   const addRabbit = (rabbitId: string) => {
     if (!warren) return;
