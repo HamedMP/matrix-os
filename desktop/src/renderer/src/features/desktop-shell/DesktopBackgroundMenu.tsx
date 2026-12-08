@@ -63,14 +63,17 @@ function WallpaperPreview({
   return <img src={resolvedUrl} alt={wallpaperLabel(name)} className="block h-24 w-full object-cover" />;
 }
 
+const NO_ENTRIES: readonly DesktopSortEntry[] = [];
+
 export default function DesktopBackgroundMenu({
   children,
   onTidy,
   extras,
-  entries = [],
+  entries = NO_ENTRIES,
   bounds,
   onOpenInFiles,
   onDisplaySettings,
+  onNewFolder,
 }: {
   children: ReactElement;
   onTidy: () => void;
@@ -80,6 +83,7 @@ export default function DesktopBackgroundMenu({
   bounds?: OsViewDesktopBounds;
   onOpenInFiles?: () => void;
   onDisplaySettings?: () => void;
+  onNewFolder?: () => void;
 }) {
   const api = useConnection((state) => state.api);
   const requestRefresh = useUi((state) => state.requestDesktopBackgroundRefresh);
@@ -184,6 +188,7 @@ export default function DesktopBackgroundMenu({
           bounds={bounds}
           zIndex={DESKTOP_Z_INDEX.nativeDesktopLaunchpad}
           handlers={{
+            newFolder: onNewFolder,
             ...(api ? { tidy: onTidy } : {}),
             changeBackground: () => {
               setChooserOpen(true);

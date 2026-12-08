@@ -1,0 +1,108 @@
+import { z } from "zod/v4";
+
+/**
+ * Studio v2 WS-9 Files API contract (spec 2787 F-1–F-3, "Zod modules").
+ * Every JSON mutation is validated at the route boundary; list pages are
+ * bounded with an opaque cursor.
+ */
+
+export const FILES_LIST_MAX_LIMIT = 500;
+export const FILES_JSON_MUTATION_BODY_LIMIT = 64 * 1024;
+/** `touch` may carry initial file content, so it keeps a larger (still bounded) body. */
+export const FILES_TOUCH_BODY_LIMIT = 1024 * 1024;
+
+export const FilesPathSchema = z.string().max(4096).refine((value) => !value.includes("\0"), "Invalid path");
+const RequiredPathSchema = FilesPathSchema.refine((value) => value.length > 0, "path required");
+
+export const FilesMkdirRequestSchema = z.object({ path: RequiredPathSchema }).strict();
+export const FilesDuplicateRequestSchema = z.object({ path: RequiredPathSchema }).strict();
+export const FilesRenameRequestSchema = z.object({ from: RequiredPathSchema, to: RequiredPathSchema }).strict();
+export const FilesCopyRequestSchema = z.object({ from: RequiredPathSchema, to: RequiredPathSchema }).strict();
+export const FilesTouchRequestSchema = z.object({
+  path: RequiredPathSchema,
+  content: z.string().max(FILES_TOUCH_BODY_LIMIT).optional(),
+}).strict();
+
+export const FilesListQuerySchema = z.object({
+  path: FilesPathSchema.default(""),
+  cursor: z.string().min(1).max(512).optional(),
+  limit: z.coerce.number().int().min(1).max(FILES_LIST_MAX_LIMIT).optional(),
+}).strict();
+
+export const FileEntrySchema = z.object({
+  name: z.string(),
+  type: z.enum(["file", "directory"]),
+  size: z.number().optional(),
+  gitStatus: z.string().nullable(),
+  changedCount: z.number().optional(),
+  modified: z.string().optional(),
+  created: z.string().optional(),
+  mime: z.string().optional(),
+  children: z.number().optional(),
+});
+
+export const FilesListPageSchema = z.object({
+  path: z.string(),
+  entries: z.array(FileEntrySchema),
+  /** Present only on paged requests; null on the last page. */
+  nextCursor: z.string().nullable().optional(),
+});
+
+export type FileEntry = z.infer<typeof FileEntrySchema>;
+export type FilesListPage = z.infer<typeof FilesListPageSchema>;
+export type FilesListQuery = z.infer<typeof FilesListQuerySchema>;
+
+const CursorPayloadSchema = z.object({ v: z.literal(2), p: z.string().regex(/^[0-9a-f]{16}$/), offset: z.number().int().min(0).max(10_000_000) }).strict();
+
+/**
+ * A short digest of the folder path (two FNV-1a 32-bit hashes over its UTF-8
+ * bytes), so a cursor stays far under its 512-character limit for any path.
+ * It only binds a cursor to its folder; it is not a security boundary.
+ */
+function pathDigest(path: string): string {
+  let first = 0x811c9dc5;
+  let second = 0x01000193 ^ 0x5bd1e995;
+  for (const byte of new TextEncoder().encode(path)) {
+    first = Math.imul(first ^ byte, 0x01000193) >>> 0;
+    second = Math.imul(second ^ byte, 0x01000193) >>> 0;
+  }
+  return first.toString(16).padStart(8, "0") + second.toString(16).padStart(8, "0");
+}
+
+function toBase64Url(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+}
+
+function fromBase64Url(value: string): string | null {
+  if (!/^[A-Za-z0-9_-]+$/.test(value)) return null;
+  try {
+    const binary = atob(value.replaceAll("-", "+").replaceAll("_", "/"));
+    return new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(binary, (char) => char.charCodeAt(0)));
+  } catch (error: unknown) {
+    if (error instanceof TypeError || (error instanceof Error && error.name === "InvalidCharacterError")) return null;
+    throw error;
+  }
+}
+
+export function encodeFilesListCursor(path: string, offset: number): string {
+  return toBase64Url(JSON.stringify({ v: 2, p: pathDigest(path), offset }));
+}
+
+/** The offset a cursor names, or null when it is malformed or was minted for another folder. */
+export function decodeFilesListCursor(cursor: string, path: string): number | null {
+  const text = fromBase64Url(cursor);
+  if (text === null) return null;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  }
+  const parsed = CursorPayloadSchema.safeParse(raw);
+  if (!parsed.success || parsed.data.p !== pathDigest(path)) return null;
+  return parsed.data.offset;
+}
