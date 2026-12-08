@@ -394,6 +394,7 @@ Ticket: ENG-765 (shared by all three stacks, per the repo stack rule) · Spec: `
   - A job with no progress write for 60 s is marked `stalled`, resumed once, then failed.
   - The kill switch (`MATRIX_WS9_FILE_TRANSFER=off` or the flag) returns `503 unavailable`, and a running job pauses instead of corrupting the destination.
   - e2e: `files-transfer-conflict`.
+  - In the real move path, edit an already-copied source and add a new child before cleanup. Confirm the destination copy exists, the newer source bytes and new child survive, and the move reports the source conflict.
 - **Depends on:** S-T1 outcome; the WS-4 `InboxSource` interface; the WS-3 computer kind from `StudioComputerIdSchema` (choosing relay vs direct).
 
 ### B6 `feat(files): Studio right-panel Files and Search tabs, and legacy Files removal`

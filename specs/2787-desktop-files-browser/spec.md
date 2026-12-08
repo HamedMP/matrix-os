@@ -451,7 +451,7 @@ The first-party routes below use session auth through `requireRequestPrincipal`,
   - **relay**: Electron main streams. Used for This Mac, or when the direct preflight fails.
   - **Web without a direct path:** "Copy with the desktop app".
   - Entries go to `.matrix-transfer-<jobId>/`, are renamed atomically, and resume per entry with `Range`.
-  - A move trashes the source (undoable) only after every entry is confirmed.
+  - A move trashes the source (undoable) only after every destination entry is confirmed. Hold the source write guard when comparing each entry's current identity and revision or content hash against the copy manifest and trashing an unchanged entry. Retain changed or new source entries and report them as a conflict. For a directory, leave the original directory when any child remains. Do not hold the guard while transferring bytes.
 - **Crash recovery.** Jobs resume from their journal. Batch rename rolls back completed renames in reverse.
 - **Concurrency.** An os-view 409 rebases, then shows the conflict UI. The tag path rewrite is one `UPDATE` after the filesystem succeeds; a daily `lstat` sweep drops stale tags.
 - **Offline and reconnect.** Each computer's last listing is cached (capped) and marked stale. A lost route shows "Route lost" and never retries over another network. Events resume from the cursor.

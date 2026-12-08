@@ -313,7 +313,7 @@ Third-party data flow: Clerk receives invite emails, roles and the join URL (it 
   - Approve, deny, undo-revoke, grant set and payer decide use revision-checked UPDATEs.
   - Group names are unique by index; create uses `ON CONFLICT DO NOTHING` and then selects the existing row.
   - The published pointer is updated with `WHERE revision = :base`.
-  - Task-source mirror upserts use `ON CONFLICT (project_id, source, source_ref)`.
+  - Task-source mirror upserts use `ON CONFLICT (project_id, source, source_ref) WHERE source IS NOT NULL`, matching the partial unique index.
 - **Partial failure:**
   - Link accept writes the redemption row, then calls Clerk (outside the transaction). If Clerk fails, the redemption stays `awaiting_upstream` and the sweeper retries 5 times; then it becomes `failed`, returns the seat, and the page shows "Couldn't add you, try again" with a retry button.
   - A Clerk webhook that arrives before the redemption row exists is idempotent: the projection records the membership, and the later accept finds it and marks the redemption joined.

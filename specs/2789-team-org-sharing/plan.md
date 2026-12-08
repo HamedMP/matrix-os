@@ -386,7 +386,7 @@ Before F1, test that current members can run the published release and only curr
   - `packages/gateway/src/org-apps/mount.ts` (adds the task-sources mount; `server.ts` unchanged)
   - `packages/ui/src/team/TaskSourcesSettings.tsx`, `TicketsTab.tsx`
 - **Failing tests first:**
-  - `tests/gateway/task-sources/sync-postgres.test.ts`: a resync with the same cursor creates no duplicates (`ON CONFLICT (project_id, source, source_ref)`); the 5,000-item cap holds; a provider 5xx keeps the last mirror marked stale; an older host bundle without the columns is untouched.
+  - `tests/gateway/task-sources/sync-postgres.test.ts`: the production upsert targets the partial unique index with `ON CONFLICT (project_id, source, source_ref) WHERE source IS NOT NULL`; a real resync with the same cursor creates no duplicates. The 5,000-item cap holds, a provider 5xx keeps the last mirror marked stale, and an older host bundle without the columns is untouched.
   - `tests/gateway/task-sources/routes.test.ts`: provider errors map to a generic message; every provider fetch has a 10 s timeout; hiding the last visible provider is refused.
   - `tests/e2e/team/task-sources.spec.ts`: E2E-14, with the provider stubbed at the HTTP boundary.
 - **Acceptance:** Linear and GitHub issues appear on the Team board and assignment writes back.
