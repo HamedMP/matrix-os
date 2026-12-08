@@ -278,6 +278,8 @@ export function createStripeBillingClient(options: {
         }] : [])),
         hasMore: invoices.has_more,
       };
+    },
+
     // Org billing (WS-11 D7). Every org object carries the explicit discriminator
     // matrix_billing_kind=org_setup, so per-user webhook branches never see it.
     async createOrganizationCustomer(input) {
