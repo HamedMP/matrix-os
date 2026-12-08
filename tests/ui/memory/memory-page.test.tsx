@@ -291,6 +291,7 @@ it("refreshes only the stale row after a pin conflict, keeping loaded rows and o
   expect(screen.getAllByTestId("memory-row")).toHaveLength(102);
   expect((screen.getByLabelText("Edit memory") as HTMLTextAreaElement).value).toBe("The oldest fact, half typed");
   void oldest;
+});
 
 // Fault: a suggested fact can never be kept or dismissed, so it is either lost or silently used.
 it("keeps or dismisses suggestions, and shows no section when there are none", async () => {
