@@ -69,7 +69,8 @@ async function canonicalRunGrant(kind: "start" | "resume", scope: "call" | "disc
       return { threadId: "thread_native", turnId: "turn_native", status: "accepted" as const, acceptedAt: occurredAt };
     }),
     getThread: vi.fn(async () => snapshot([event({ type: "turn.accepted", eventId: "evt_accepted", turnId: "turn_native",
-      clientRequestId: "req_followup", acceptedAt: occurredAt }), ...done])),
+      // The adapter matches its own admission by the run's request id (`req_` + the run id without `run_`).
+      clientRequestId: `req_bound_${kind}`, acceptedAt: occurredAt }), ...done])),
     abortThread: vi.fn(async () => snapshot([])), steerTurn: vi.fn(async () => undefined), submitApproval: vi.fn(async () => snapshot([])),
     registerEventSink: vi.fn(() => ({ dispose: vi.fn() })),
   } as unknown as CodingAgentThreadStore & CodingAgentTurnStore;
