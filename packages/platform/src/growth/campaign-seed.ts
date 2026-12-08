@@ -13,7 +13,7 @@ export const FREE_STARTER_MAX_CLAIMS = 1_000;
 export const REFERRAL_CAMPAIGN_ID = 'referral';
 
 /**
- * Seeds the Figma free AI policy once, when `growth-starter-campaigns` is on.
+ * Seeds the Figma free AI policy independently of the owner's rollout.
  * Never overwrites an operator's choice: campaigns are insert-if-absent and
  * the policy is set only while it still has no starter campaign.
  */

@@ -28,7 +28,7 @@ describe('free daily cap and starter credit', () => {
     ({ db } = await createTestPlatformDb());
     clock = { now: DAY };
     await enableGlobalPolicy(db);
-    setFreeAiPolicyGate(async () => true);
+    setFreeAiPolicyGate({ enabled: async () => true });
   });
   afterEach(async () => { setFreeAiPolicyGate(null); await destroyTestPlatformDb(db); });
 
@@ -107,7 +107,7 @@ describe('free daily cap and starter credit', () => {
 
   it('changes nothing while the switch is off, even with the policy saved', async () => {
     await seedFigmaFreeAiPolicy(db, DAY);
-    setFreeAiPolicyGate(async () => false);
+    setFreeAiPolicyGate({ enabled: async () => false });
     const h = fundedHarness(db, clock);
     const credential = await h.credential(await addRuntime(db, 'user_free', 'free', DAY));
     await h.spend(credential, 2 * USD);

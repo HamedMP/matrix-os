@@ -1,9 +1,10 @@
 import { FREE_MANAGED_MODEL_ID, RETIRED_FREE_MANAGED_MODEL_IDS } from '@matrix-os/contracts';
+import type { FreeAiPolicy } from '@matrix-os/contracts/growth';
 import { createHash } from 'node:crypto';
 import { sql } from 'kysely';
 import type { PlatformDB } from '../db.js';
 import { AiFundedPolicyError } from '../ai-funded-policy-errors.js';
-import { claimFreeStarterIfConfigured } from '../growth/free-ai-policy.js';
+import { claimFreeStarterIfConfigured, getLiveFreeAiPolicy } from '../growth/free-ai-policy.js';
 
 /**
  * Funded AI for free metal runtimes (spec 2691 D2, ENG-520 Task P7; ported
@@ -158,7 +159,7 @@ async function replayStrandedAllowance(
  * credit follows the owner while it still counts toward the cap.
  */
 export async function grantFreeDailyAllowance(
-  trx: PlatformDB, identity: Identity, at: Date, grant: FreeAllowanceGrant,
+  trx: PlatformDB, identity: Identity, at: Date, grant: FreeAllowanceGrant, policy?: FreeAiPolicy,
 ): Promise<void> {
   await replayStrandedAllowance(trx, identity, legacyMonthlyEntryId(identity.ownerId, at), at, grant);
   const entryId = freeAllowanceEntryId(identity.ownerId, at);
@@ -166,7 +167,8 @@ export async function grantFreeDailyAllowance(
   // Spec 2793 R-CR-4 (Q1, Figma): with a starter campaign configured, free
   // owners get the one-time starter credit (capped per UTC day in admission)
   // instead of a new daily allowance. Without one, today's allowance stands.
-  if (await claimFreeStarterIfConfigured(trx, { identity, at, grant })) return;
+  const { starterCampaignId } = policy ?? await getLiveFreeAiPolicy(trx.executor, identity.ownerId);
+  if (await claimFreeStarterIfConfigured(trx, { identity, at, grant, starterCampaignId })) return;
   const amountMicrousd = Math.min(FREE_DAILY_ALLOWANCE_MICROUSD,
     FREE_MONTHLY_ALLOWANCE_CAP_MICROUSD - await readMonthAllowanceUsage(trx.executor, identity.ownerId, at));
   if (amountMicrousd <= 0) return;
