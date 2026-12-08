@@ -1,6 +1,6 @@
 import { desktopFonts, desktopPalette } from '@matrix-os/brand/tokens';
 import { rabbitMarkSvg } from '@matrix-os/brand/marks';
-import { DEVICE_CLIENT_KIND_LABELS, type DeviceApprovalDetails } from '@matrix-os/contracts/lifecycle';
+import { DEVICE_CLIENT_KIND_LABELS } from '@matrix-os/contracts/lifecycle';
 
 const BRICOLAGE_FONT_LINKS = `<link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -36,7 +36,12 @@ export function approvalPage(
   scriptNonce: string,
   nativeRedirectUri: string | null,
   nativeRedirectSig: string | null,
-  details: DeviceApprovalDetails | null = null,
+  /**
+   * Studio v2 (spec 2792 LC-2): leave room for the request details and Deny.
+   * This page is public, so it never contains the details themselves; the
+   * script fetches them with the Clerk bearer after sign-in.
+   */
+  requestDetails = false,
 ): string {
   // Renders an HTML page that lets a Clerk-authenticated user confirm the
   // device pairing. The Clerk widget is loaded for sign-in if needed; once a
@@ -346,6 +351,60 @@ export function approvalPage(
       if (area) area.hidden = !visible;
     }
 
+    var clientKindLabels = ${JSON.stringify(DEVICE_CLIENT_KIND_LABELS)};
+
+    // Every value is written as text; nothing from the server is parsed as markup.
+    function renderDeviceDetails(details) {
+      var list = document.getElementById('device-details');
+      if (!list) return;
+      while (list.firstChild) list.removeChild(list.firstChild);
+      function addRow(label, value) {
+        if (typeof value !== 'string' || !value) return;
+        var item = document.createElement('div');
+        item.className = 'device-detail';
+        var term = document.createElement('dt');
+        term.textContent = label;
+        var description = document.createElement('dd');
+        description.textContent = value.slice(0, 80);
+        item.appendChild(term);
+        item.appendChild(description);
+        list.appendChild(item);
+      }
+      addRow('Code', userCode);
+      if (!details || typeof details !== 'object') return;
+      var kind = details.clientKind;
+      if (typeof kind === 'string' && Object.prototype.hasOwnProperty.call(clientKindLabels, kind)) addRow('Client', clientKindLabels[kind]);
+      addRow('Command', details.clientLabel);
+      addRow('Computer', details.hostLabel);
+      if (typeof details.requestedAt === 'string') addRow('Requested', details.requestedAt.slice(0, 16).replace('T', ' ') + ' UTC');
+      addRow('Network', details.ipPrefix);
+    }
+
+    // After sign-in only: the details are served to a verified Clerk bearer, never in this page.
+    async function loadDeviceDetails(token) {
+      if (!document.getElementById('deny-area') || deviceDenied) return;
+      var details = null;
+      try {
+        var res = await fetchWithTimeout('/auth/device/details?user_code=' + encodeURIComponent(userCode), {
+          headers: { Accept: 'application/json', Authorization: \`Bearer \${token}\` },
+          credentials: 'same-origin',
+          cache: 'no-store',
+        });
+        if (res.status === 401 || res.status === 403 || res.status === 404 || res.status === 503) {
+          // Signed out, nothing pending under this code, or the feature is off: no details and no Deny.
+          setDenyVisible(false);
+          return;
+        }
+        if (res.ok) details = await res.json();
+      } catch (err) {
+        console.error('[matrix] Device request details failed', err instanceof Error ? err.message : String(err));
+      }
+      if (deviceDenied) return;
+      // A failed read still shows the code and Deny: refusing must not depend on it.
+      renderDeviceDetails(details);
+      setDenyVisible(true);
+    }
+
     async function continueDeviceOnboarding() {
       try {
         var token = await clerkTokenOrNull();
@@ -355,7 +414,7 @@ export function approvalPage(
           return;
         }
         // Signed in: what is asking, and Deny, show before any computer setup (spec 2792 LC-2).
-        setDenyVisible(true);
+        await loadDeviceDetails(token);
         showLoadingState('Checking your Matrix computer...');
         var computerState = await loadComputers(token);
         if (computerState === 'auth') {
@@ -389,7 +448,8 @@ export function approvalPage(
           // New and unprovisioned clients continue through browser billing and return here afterward.
           // With the request details on screen, the owner can deny first instead of being sent away.
           if (deviceDenied) return;
-          if (document.getElementById('deny-area')) {
+          var denyArea = document.getElementById('deny-area');
+          if (denyArea && !denyArea.hidden) {
             renderActionState('Approve after setup', 'Set up your Matrix computer, then come back here to approve. Or deny this sign-in now.', 'Continue setup', redirectToBillingSetup);
             return;
           }
@@ -826,7 +886,8 @@ export function approvalPage(
         <h2>Approve ${productLabel}</h2>
         <p>Allow this device to open your Matrix OS cloud computer.</p>
       </div>
-      ${details ? `<div id="deny-area" hidden>${deviceDetailsHtml(details, escapedCode)}<button id="deny-button" class="deny-button" type="button">Deny</button></div>` : ''}
+      ${requestDetails ? `<div id="deny-area" hidden><dl id="device-details" class="device-details" aria-label="What is asking to sign in"></dl>
+        <p class="device-details-note">Only approve if this matches what you just ran.</p><button id="deny-button" class="deny-button" type="button">Deny</button></div>` : ''}
       <div id="signin-area" style="display:none"></div>
       <form id="confirm-area" method="POST" action="/auth/device/approve" style="display:none">
         <input type="hidden" name="userCode" value="${escapedCode}">
@@ -855,27 +916,6 @@ export function approvalPage(
   ${clerkScript}
 </body>
 </html>`;
-}
-
-/**
- * What is asking to sign in (spec 2792 LC-2, Figma L2.5 3182:121248): the
- * code to compare with the terminal, the client kind, the command, the
- * computer, when it asked, and a coarse network prefix. Every value is
- * escaped; absent values are left out rather than guessed.
- */
-export function deviceDetailsHtml(details: DeviceApprovalDetails | null, escapedCode: string): string {
-  if (!details) return '';
-  const rows: Array<[string, string]> = [['Code', escapedCode]];
-  if (details.clientKind) rows.push(['Client', DEVICE_CLIENT_KIND_LABELS[details.clientKind]]);
-  if (details.clientLabel) rows.push(['Command', details.clientLabel]);
-  if (details.hostLabel) rows.push(['Computer', details.hostLabel]);
-  rows.push(['Requested', `${details.requestedAt.slice(0, 16).replace('T', ' ')} UTC`]);
-  if (details.ipPrefix) rows.push(['Network', details.ipPrefix]);
-  const items = rows
-    .map(([label, value]) => `<div class="device-detail"><dt>${escapeHtmlAttr(label)}</dt><dd>${escapeHtmlAttr(value)}</dd></div>`)
-    .join('');
-  return `<dl id="device-details" class="device-details" aria-label="What is asking to sign in">${items}</dl>
-        <p class="device-details-note">Only approve if this matches what you just ran.</p>`;
 }
 
 export function approvalSuccessPage(nativeRedirectUri: string | null = null): string {

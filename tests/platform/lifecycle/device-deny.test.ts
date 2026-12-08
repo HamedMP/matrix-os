@@ -1,3 +1,4 @@
+import { Script } from 'node:vm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { coarseIpPrefix } from '@matrix-os/contracts/lifecycle';
 import { createTestPlatformDb, destroyTestPlatformDb } from '../native-platform-db-test-helper.js';
@@ -71,6 +72,11 @@ describe('device approval: what is asking, and Deny', () => {
     return app.request('/auth/device/deny', { method: 'POST', headers, body: new URLSearchParams({ userCode, csrf }).toString() });
   }
 
+  /** `GET /auth/device/details`: the only place the request metadata is served. */
+  function details(userCode: string, headers: Record<string, string> = { authorization: 'Bearer clerk-alice' }) {
+    return app.request(`/auth/device/details?user_code=${encodeURIComponent(userCode)}`, { headers });
+  }
+
   function poll(deviceCode: string) {
     return app.request('/api/auth/device/token', {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ deviceCode, clientId: 'matrixos-cli' }),
@@ -79,11 +85,9 @@ describe('device approval: what is asking, and Deny', () => {
 
   it('never shows a network the caller chose through unverified forwarding headers', async () => {
     const forged = await newCode({ kind: 'cli' }, { 'x-forwarded-for': '198.51.100.9', 'x-real-ip': '198.51.100.9' });
-    const { html } = await page(forged.userCode);
-    expect(html).not.toContain('203.0.113.0/24');
-    expect(html).not.toContain('198.51.100.0/24');
+    expect((await (await details(forged.userCode)).json()).ipPrefix).toBeNull();
     const wrongSecret = await newCode({ kind: 'cli' }, { 'x-matrix-edge-secret': 'guess' });
-    expect((await page(wrongSecret.userCode)).html).not.toContain('203.0.113.0/24');
+    expect((await (await details(wrongSecret.userCode)).json()).ipPrefix).toBeNull();
   });
 
   it('Deny sends one request at a time and keeps a finished denial on screen', async () => {
@@ -96,30 +100,132 @@ describe('device approval: what is asking, and Deny', () => {
     expect(handler).toContain('if (deviceDenied) return;');
   });
 
-  it('shows the code, the client kind, the command, the computer and a /24 network, escaped', async () => {
-    const code = await newCode({ kind: 'cli', label: 'matrix login', hostLabel: 'ava-mbp (work)' });
+  // Codex review P0: the public page embedded these for anyone holding the URL
+  // (link previews, forwarded links). They are now served only after sign-in.
+  it('keeps the computer, command, request time and network out of the page anyone can open', async () => {
+    const code = await newCode({ kind: 'cli', label: 'matrix run -it codex', hostLabel: 'ava-mbp (work)' });
     const { html } = await page(code.userCode);
+    for (const secret of ['ava-mbp', 'matrix run -it codex', '203.0.113', 'Matrix CLI</dd>', new Date().toISOString().slice(0, 10)]) {
+      expect(html).not.toContain(secret);
+    }
+    // The page says nothing about whether the code exists either.
+    const unknown = await page('BCDF-GHJK');
+    expect(unknown.html.includes('id="deny-area"')).toBe(html.includes('id="deny-area"'));
+    // The empty container and Deny are there, hidden, outside the approve form.
+    expect(html).toContain('<div id="deny-area" hidden>');
     expect(html).toContain('What is asking to sign in');
-    expect(html).toContain(code.userCode);
-    expect(html).toContain('Matrix CLI');
-    expect(html).toContain('matrix login');
-    expect(html).toContain('ava-mbp (work)');
-    expect(html).toContain('203.0.113.0/24');
-    expect(html).not.toContain('203.0.113.77');
     expect(html).toContain('id="deny-button"');
-    // Details and Deny sit outside the approve form, so they show before any computer setup.
     const form = html.slice(html.indexOf('id="confirm-area"'), html.indexOf('</form>', html.indexOf('id="confirm-area"')));
     expect(form).not.toContain('deny-button');
     expect(html.indexOf('id="deny-area"')).toBeLessThan(html.indexOf('id="confirm-area"'));
   });
 
+  it('serves the request details only to a verified Clerk bearer, uncached', async () => {
+    const code = await newCode({ kind: 'cli', label: 'matrix login', hostLabel: 'ava-mbp (work)' });
+    const res = await details(code.userCode);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    const body = await res.json();
+    expect(body).toEqual({
+      clientKind: 'cli', clientLabel: 'matrix login', hostLabel: 'ava-mbp (work)',
+      requestedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/), ipPrefix: '203.0.113.0/24',
+    });
+    expect(JSON.stringify(body)).not.toContain('203.0.113.77');
+
+    for (const headers of [{}, { authorization: 'Bearer forged' }, { cookie: '__session=clerk-alice' }] as Record<string, string>[]) {
+      const refused = await details(code.userCode, headers);
+      expect(refused.status).toBe(401);
+      expect(refused.headers.get('cache-control')).toBe('no-store');
+      expect(await refused.text()).not.toContain('ava-mbp');
+    }
+  });
+
+  it('answers generic errors for a malformed, unknown, denied or approved code, and 503 while the switch is off', async () => {
+    for (const bad of ['', 'BCDF', 'BCDF-GHJK-LMNP', '<script>']) {
+      const res = await details(bad);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: 'invalid_request' });
+    }
+    const unknown = await details('BCDF-GHJK');
+    expect(unknown.status).toBe(404);
+    expect(await unknown.json()).toEqual({ error: 'invalid_user_code' });
+    const code = await newCode({ kind: 'cli', hostLabel: 'ava-mbp' });
+    const { csrf } = await page(code.userCode);
+    expect((await deny(code.userCode, csrf)).status).toBe(200);
+    expect((await details(code.userCode)).status).toBe(404);
+    const other = await newCode({ kind: 'cli', hostLabel: 'ava-mbp' });
+    vi.stubEnv('MATRIX_FLAGS', '');
+    const off = await details(other.userCode);
+    expect(off.status).toBe(503);
+    expect(await off.text()).not.toContain('ava-mbp');
+  });
+
+  it('limits the details endpoint per verified source, whatever forwarding headers say', async () => {
+    const code = await newCode({ kind: 'cli' });
+    const statuses: number[] = [];
+    for (let index = 0; index < 110; index += 1) {
+      const res = await details(code.userCode, { authorization: 'Bearer clerk-alice', 'x-forwarded-for': `198.51.100.${index}`, 'cf-connecting-ip': `198.51.100.${index}` });
+      statuses.push(res.status);
+    }
+    expect(statuses.filter((status) => status === 200).length).toBeLessThanOrEqual(100);
+    expect(statuses.at(-1)).toBe(429);
+  });
+
+  it('the page fetches the details after sign-in and writes them as text', async () => {
+    const code = await newCode({ kind: 'cli', hostLabel: 'ava-mbp' });
+    const { html } = await page(code.userCode);
+    const loader = html.slice(html.indexOf('async function loadDeviceDetails('), html.indexOf('async function continueDeviceOnboarding()'));
+    expect(loader).toContain("'/auth/device/details?user_code=' + encodeURIComponent(userCode)");
+    expect(loader).toContain('Authorization: `Bearer ${token}`');
+    const render = html.slice(html.indexOf('function renderDeviceDetails('), html.indexOf('async function loadDeviceDetails('));
+    expect(render).toContain('textContent');
+    expect(render).not.toContain('innerHTML');
+    // Only after a session token exists.
+    const onboarding = html.slice(html.indexOf('async function continueDeviceOnboarding()'), html.indexOf('async function continueDeviceOnboarding()') + 600);
+    expect(onboarding.indexOf('if (!token)')).toBeLessThan(onboarding.indexOf('loadDeviceDetails(token)'));
+    expect(onboarding.indexOf('loadDeviceDetails(token)')).toBeGreaterThan(-1);
+    // The inline script still parses.
+    const inline = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((match) => match[1]!).filter((body) => body.trim());
+    expect(inline.length).toBeGreaterThan(0);
+    for (const body of inline) expect(() => new Script(body)).not.toThrow();
+  });
+
   it('ignores invalid metadata and still serves old clients', async () => {
     const hostile = await newCode({ kind: 'cli', label: '<script>alert(1)</script>' });
     expect((await page(hostile.userCode)).html).not.toContain('<script>alert(1)');
+    expect(await (await details(hostile.userCode)).json()).toMatchObject({ clientKind: null, clientLabel: null });
     const old = await newCode();
-    const { html } = await page(old.userCode);
-    expect(html).toContain('id="device-details"');
-    expect(html).not.toContain('Matrix CLI</dd>');
+    expect(await (await details(old.userCode)).json()).toMatchObject({ clientKind: null, clientLabel: null, hostLabel: null });
+    expect((await page(old.userCode)).html).toContain('id="device-details"');
+  });
+
+  // Codex review P1: LC-2 asks for a Clerk bearer; a cookie-derived token is not one.
+  it('refuses Deny from a session cookie without an Authorization bearer', async () => {
+    const code = await newCode({ kind: 'cli' });
+    const { csrf } = await page(code.userCode);
+    const res = await deny(code.userCode, csrf, { token: null, cookie: `device_csrf=${csrf}; __session=clerk-alice` });
+    expect(res.status).toBe(401);
+    expect((await poll(code.deviceCode)).status).toBe(428);
+  });
+
+  // Codex review P1: the throttle keyed on headers any caller can set.
+  it('throttles Deny per verified source, not per forwarding header', async () => {
+    const code = await newCode({ kind: 'cli' });
+    const { csrf } = await page(code.userCode);
+    const statuses: number[] = [];
+    for (let index = 0; index < 110; index += 1) {
+      const res = await app.request('/auth/device/deny', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/x-www-form-urlencoded', cookie: `device_csrf=${csrf}`,
+          'cf-connecting-ip': `198.51.100.${index}`, 'x-forwarded-for': `198.51.100.${index}`, 'x-real-ip': `198.51.100.${index}`,
+        },
+        body: new URLSearchParams({ userCode: code.userCode, csrf }).toString(),
+      });
+      statuses.push(res.status);
+    }
+    expect(statuses[0]).toBe(401);
+    expect(statuses.at(-1)).toBe(429);
   });
 
   it('makes the next poll answer access_denied, once, and refuses a later approval', async () => {
