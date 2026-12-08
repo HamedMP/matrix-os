@@ -6,6 +6,7 @@ import { useNoteMode, type NoteMode } from "./use-note-mode.js";
 import { ConflictBanner } from "./ConflictBanner.js";
 import { formatAgo, noteBreadcrumb } from "./brain-format.js";
 import { NoteTitle } from "./NoteTitle.js";
+import { formatShortcut } from "../studio/primitives/primitive-model.js";
 import type { BrainConflictErrorLike, BrainSaveState } from "./note-editor-types.js";
 
 export interface NoteEditorProps {
@@ -45,7 +46,7 @@ function ModeToggle({ mode, onToggle }: { mode: NoteMode; onToggle(): void }) {
   const editing = mode === "edit";
   return (
     <button type="button" className="mxb-button" aria-pressed={editing} onClick={onToggle}
-      title={editing ? "Show the rendered note (⌘⇧E)" : "Edit the Markdown (⌘⇧E)"}>
+      title={`${editing ? "Show the rendered note" : "Edit the Markdown"} (${formatShortcut("Mod+Shift+E")})`}>
       {editing ? <Eye size={14} aria-hidden="true" /> : <PenLine size={14} aria-hidden="true" />}
       {editing ? "Preview" : "Edit"}
     </button>

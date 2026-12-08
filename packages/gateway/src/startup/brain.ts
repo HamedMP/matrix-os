@@ -1,4 +1,3 @@
-import { hostname } from "node:os";
 import { Hono } from "hono";
 import { PRODUCT_ANALYTICS_PORT, type StudioV2ModuleContext, type StudioV2ModuleHandle } from "../server/studio-v2-startup.js";
 import { safeBrainAnalytics } from "../brain/analytics.js";
@@ -78,7 +77,8 @@ export interface BrainHandle {
 export async function startBrain(options: StartBrainOptions): Promise<BrainHandle> {
   const env = options.env ?? process.env;
   const flags = options.flags ?? createBrainFeatureGate(env);
-  const computerName = () => env.MATRIX_COMPUTER_NAME ?? env.MATRIX_HANDLE ?? hostname();
+  const computerName = () => env.MATRIX_COMPUTER_NAME?.trim()
+    || ((env.MATRIX_RUNTIME_SLOT ?? "primary") === "primary" ? "Main computer" : "This computer");
   let runtime: BrainRuntime | null = null;
   let watcher: VaultWatcher | null = null;
   let sweepTimer: NodeJS.Timeout | null = null;

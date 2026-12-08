@@ -170,13 +170,22 @@ describe("Brain note editor conflicts", () => {
     }
   });
 
-  it("uses the Linux capture shortcut hint in the Brain toolbar", async () => {
+  it("shows a single vault count, local index details and Linux shortcut hints", async () => {
     const vault = fakeVault({ "Inbox/Idea.md": "first draft" });
     const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     try {
       render(<BrainSurface client={vault.client} computerName="Main computer" />);
       const capture = await screen.findByRole("button", { name: "Capture Ctrl+Shift+C" });
       expect(capture).toHaveAttribute("title", "Capture to Brain (Ctrl+Shift+C)");
+      const sidebar = within(screen.getByRole("complementary", { name: "Brain" }));
+      expect(sidebar.getByRole("button", { name: /^Search/ })).toHaveAttribute("title", "Search your brain (Ctrl+Shift+F or /)");
+      expect(sidebar.getByText("Vault")).toHaveAttribute("title", "~/brain");
+      const footer = sidebar.getByRole("status");
+      expect(footer).toHaveTextContent("Main computer · 1 note");
+      expect(footer).not.toHaveTextContent("Indexed 1 note");
+      expect(within(footer).getByRole("button", { name: /Brain privacy/ })).toHaveAttribute("title", expect.stringContaining("Indexed 1 note"));
+      expect(screen.getByRole("heading", { name: "Pick a note" })).toBeVisible();
+      expect(screen.getByText("Or start a new one.")).toBeVisible();
     } finally {
       platform.mockRestore();
     }

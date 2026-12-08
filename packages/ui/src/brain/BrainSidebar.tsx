@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
-import { Brain, CalendarDays, Monitor, Network, Plus, Search, Sparkles, Heart } from "lucide-react";
+import { Brain, CalendarDays, Info, Monitor, Network, Plus, Search, Sparkles, Heart } from "lucide-react";
 import type { BrainIndexState } from "@matrix-os/contracts/brain";
 import type { BrainConnection, BrainFolderState, BrainView } from "./brain-store.js";
 import { VaultTree } from "./VaultTree.js";
 import { formatAgo } from "./brain-format.js";
+import { formatShortcut } from "../studio/primitives/primitive-model.js";
 
 export interface BrainSidebarProps {
   folders: Readonly<Record<string, BrainFolderState>>;
@@ -61,10 +62,14 @@ function NavItem({ active, onClick, title, icon, label, kbd }: { active: boolean
 export function BrainSidebar(props: BrainSidebarProps) {
   const { computerName, noteCount, connection, lastSyncAt, nowMs } = props;
   const noteLabel = noteCount === null ? "" : ` · ${noteCount} ${noteCount === 1 ? "note" : "notes"}`;
+  const index = props.index;
+  const details = indexLabel(index);
+  const showIndexStatus = index && index.mode !== "off" &&
+    (index.mode === "polling" || index.limitReached || index.indexed !== noteCount);
   return (
     <aside className="mxb-sidebar" aria-label="Brain">
       <nav className="mxb-sidebar__nav" aria-label="Brain views">
-        <NavItem active={props.view === "search"} onClick={props.onSearch} title="Search your brain (⌘⇧F or /)" icon={<Search size={15} aria-hidden="true" />} label="Search" kbd="/" />
+        <NavItem active={props.view === "search"} onClick={props.onSearch} title={`Search your brain (${formatShortcut("Mod+Shift+F")} or /)`} icon={<Search size={15} aria-hidden="true" />} label="Search" kbd="/" />
         <NavItem active={props.view === "daily"} onClick={props.onToday} title="Today's daily note" icon={<CalendarDays size={15} aria-hidden="true" />} label="Today" />
         <NavItem active={props.view === "graph"} onClick={props.onGraph} title="How your notes link together" icon={<Network size={15} aria-hidden="true" />} label="Graph" />
         <NavItem active={props.view === "ask"} onClick={props.onAsk} title="Ask your brain" icon={<Sparkles size={15} aria-hidden="true" />} label="Ask" />
@@ -72,7 +77,7 @@ export function BrainSidebar(props: BrainSidebarProps) {
         {props.meet && <NavItem active={false} onClick={props.meet.onOpen} title="Tell Matrix about your life" icon={<Heart size={15} aria-hidden="true" />} label={props.meet.label} />}
       </nav>
       <div className="mxb-sidebar__section">
-        <span className="mxb-sidebar__label">Vault · ~/brain</span>
+        <span className="mxb-sidebar__label" title="~/brain">Vault</span>
         <button type="button" className="mxb-icon-button" onClick={props.onNewNote} disabled={props.creating} aria-label="New note" title="New note">
           <Plus size={15} aria-hidden="true" />
         </button>
@@ -83,15 +88,17 @@ export function BrainSidebar(props: BrainSidebarProps) {
         <span className="mxb-sidebar__footer-line">
           <Monitor size={13} aria-hidden="true" />
           <span>{computerName}{noteLabel} · {syncLabel(connection, lastSyncAt, nowMs)}</span>
+          <button type="button" className="mxb-icon-button" onClick={props.onPrivacy}
+            aria-label="Brain privacy and indexing" aria-current={props.view === "privacy" ? "page" : undefined}
+            title={details ? `${details}. View Brain privacy.` : "View Brain privacy"}>
+            <Info size={13} aria-hidden="true" />
+          </button>
         </span>
-        {indexLabel(props.index) && (
-          <span className={`mxb-sidebar__footer-line${props.index?.mode === "polling" || props.index?.limitReached ? " mxb-sidebar__footer-line--warn" : ""}`}>
-            {indexLabel(props.index)}
+        {showIndexStatus && (
+          <span className={`mxb-sidebar__footer-line${index.mode === "polling" || index.limitReached ? " mxb-sidebar__footer-line--warn" : ""}`}>
+            {details}
           </span>
         )}
-        <button type="button" className="mxb-sidebar__footer-link" onClick={props.onPrivacy} aria-current={props.view === "privacy" ? "page" : undefined}>
-          Processing on your computer
-        </button>
       </footer>
     </aside>
   );

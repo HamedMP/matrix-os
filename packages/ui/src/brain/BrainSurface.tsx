@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { formatShortcut } from "../studio/primitives/primitive-model.js";
 import { useRegistry } from "../studio/registry/create-registry.js";
 import { studioCommands } from "../studio/registry/registries.js";
-import { NotebookPen } from "lucide-react";
+import { FileText, NotebookPen } from "lucide-react";
 import { BRAIN_VAULT_FOLDERS } from "@matrix-os/contracts/brain";
 import type { BrainClient } from "./brain-client.js";
 import { BrainStore, useBrainState, type BrainState } from "./brain-store.js";
@@ -76,9 +76,10 @@ function useClock(intervalMs = 30_000): number {
   return now;
 }
 
-function Notice({ title, body, alert, children }: { title: string; body: string; alert?: boolean; children?: ReactNode }) {
+function Notice({ title, body, alert, icon, children }: { title: string; body: string; alert?: boolean; icon?: ReactNode; children?: ReactNode }) {
   return (
     <div className="mxb-empty" role={alert ? "alert" : undefined}>
+      {icon && <div className="mxb-empty__icon" aria-hidden="true">{icon}</div>}
       <h2 className="mxb-empty__title">{title}</h2>
       <p className="mxb-empty__body">{body}</p>
       {children && <div className="mxb-empty__actions">{children}</div>}
@@ -197,7 +198,7 @@ function BrainMainPane({ store, state, nowMs, creating, onNewNote, onCapture, on
   if (state.noteLoading) return <div aria-busy="true" className="mxb-main__fill">{showSkeleton && <div className="mxb-skeleton" />}</div>;
   if (state.noteError) return <Notice title="This note couldn't open" body={state.noteError} alert />;
   return (
-    <Notice title="Pick a note" body="Choose a note in the vault, or start a new one.">
+    <Notice title="Pick a note" body="Or start a new one." icon={<FileText size={18} />}>
       <button type="button" className="mxb-button" onClick={onNewNote} disabled={creating}>New note</button>
     </Notice>
   );

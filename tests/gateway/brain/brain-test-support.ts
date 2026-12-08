@@ -37,7 +37,7 @@ export interface BrainHarness {
 }
 
 /** A gateway-shaped app: auth middleware sets the principal, then the real Brain startup mounts its routes. */
-export async function createBrainHarness(options: { db?: "none"; principal?: string | null; answer?: BrainAnswerPort | null; appPlacer?: BrainAppPlacer | null; watchVault?: boolean; voicePorts?: () => HerVoicePorts | null; env?: Record<string, string>; installApps?: boolean; analytics?: (event: string, props: Record<string, string | number | boolean>) => void } = {}): Promise<BrainHarness> {
+export async function createBrainHarness(options: { db?: "none"; principal?: string | null; answer?: BrainAnswerPort | null; appPlacer?: BrainAppPlacer | null; watchVault?: boolean; voicePorts?: () => HerVoicePorts | null; env?: Record<string, string | undefined>; installApps?: boolean; analytics?: (event: string, props: Record<string, string | number | boolean>) => void } = {}): Promise<BrainHarness> {
   const home = await mkdtemp(join(tmpdir(), "brain-home-"));
   // The five suggestable apps ship in home/apps, so a real home has them; tests can opt out.
   if (options.installApps !== false) {
