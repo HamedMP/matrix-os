@@ -80,7 +80,7 @@ describe("Files moves tracked by Brain", () => {
     const from = "brain/People/Family";
     const to = "exports/Family";
     expect((await rename(from, to)).status).toBe(409);
-    expect(prepare).toHaveBeenCalledWith("owner-a", [expect.objectContaining({ from, to })]);
+    expect(prepare).toHaveBeenCalledWith("owner-a", [expect.objectContaining({ from, to })], expect.any(Array));
     await expect(readFile(join(home, original), "utf8")).resolves.toBe(contents);
     await expect(access(join(home, "exports"))).rejects.toMatchObject({ code: "ENOENT" });
   });
@@ -100,7 +100,7 @@ describe("Files moves tracked by Brain", () => {
     const prepare = vi.fn(async () => ({ kind: "blocked" as const }));
     const rename = fileRoute(prepare);
     expect((await rename("alias/Family", "Family")).status).toBe(409);
-    expect(prepare).toHaveBeenCalledWith("owner-a", [expect.objectContaining({ from: "brain/People/Family", to: "Family" })]);
+    expect(prepare).toHaveBeenCalledWith("owner-a", [expect.objectContaining({ from: "brain/People/Family", to: "Family" })], expect.any(Array));
     await expect(readFile(join(home, original), "utf8")).resolves.toBe(contents);
     await expect(access(join(home, "Family"))).rejects.toMatchObject({ code: "ENOENT" });
   });

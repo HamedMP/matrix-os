@@ -81,6 +81,27 @@ describe("Files settles each tracked Brain move with a confirmed outcome (D55)",
     await expect(readFile(join(home, "brain/People/Ada Lovelace.md"), "utf8")).resolves.toBe("Ada");
   });
 
+  it("single rename: hands Brain the two endpoint locks Files holds, for prepare and settle", async () => {
+    const lockArgs: unknown[] = [];
+    const app = new Hono();
+    registerFileRoutes(app, { homePath: home, getOwnerId: () => "owner-a", brainFileMoves: () => ({
+      async prepare(_ownerId: string, _moves: readonly Move[], heldLocks?: unknown) {
+        lockArgs.push(heldLocks);
+        return { kind: "tracked" as const, commit: async () => undefined, async settle(_entry: Settlement, held?: unknown) { lockArgs.push(held); } };
+      },
+    }) });
+    const response = await app.request("/api/files/rename", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ from: "brain/People/Ada.md", to: "brain/People/Ada2.md" }),
+    });
+    expect(response.status).toBe(200);
+    expect(lockArgs).toHaveLength(2);
+    for (const held of lockArgs as Array<Array<{ absolutePath: string; lock: { assertHeld(): Promise<void> } }>>) {
+      expect(held.map((entry) => entry.absolutePath).sort()).toEqual([join(home, "brain/People/Ada.md"), join(home, "brain/People/Ada2.md")].sort());
+      expect(typeof held[0]!.lock.assertHeld).toBe("function");
+    }
+  });
+
   it("single rename: a directory carries kind directory", async () => {
     const tracked = trackedPort();
     expect((await renameRoute(tracked.port)("brain/People", "brain/Contacts")).status).toBe(200);
@@ -219,6 +240,67 @@ describe("Files settles each tracked Brain move with a confirmed outcome (D55)",
     await expect(recoverInterruptedFileMoves(home, "owner-a", () => tracked.port)).resolves.toEqual({ rolledBack: true, brainPending: 0 });
     expect(tracked.recover).toHaveBeenCalledWith("owner-a");
     expect(order).toEqual(["ada-restored"]);
+  });
+
+  it("restart after a tracked batch began publishing completes it, so moves Brain already settled stay true", async () => {
+    // Brain boots before Files in the composer and settles an entry it sees published. Rolling that
+    // entry back afterwards would split the note from its provenance, so a tracked batch past its
+    // commit point (phase 2) rolls forward instead.
+    const tracked = trackedPort();
+    let moves = 0;
+    const exitingFs: BatchRenameFs = {
+      async rename(from, to, expected) {
+        moves += 1;
+        if (moves === 4) await new Promise<void>(() => undefined); // exits before publishing Bo
+        await moveWithoutReplacing(from, to, expected);
+      },
+    };
+    const prepare = async (list: readonly Move[]) => tracked.port.prepare("owner-a", list);
+    void batchRename(home, "brain/People", [{ from: "Ada.md", to: "01 Ada.md" }, { from: "Bo.md", to: "02 Bo.md" }], exitingFs, prepare);
+    await vi.waitFor(() => expect(moves).toBe(4));
+    await expect(recoverInterruptedFileMoves(home, "owner-a", () => tracked.port)).resolves.toMatchObject({ rolledBack: true });
+    await expect(readFile(join(home, "brain/People/01 Ada.md"), "utf8")).resolves.toBe("Ada");
+    await expect(readFile(join(home, "brain/People/02 Bo.md"), "utf8")).resolves.toBe("Bo");
+    await expect(access(join(home, "system/file-jobs/rename-journal.json"))).rejects.toMatchObject({ code: "ENOENT" });
+    expect(tracked.recover).toHaveBeenCalledWith("owner-a");
+  });
+
+  it("restart of a tracked batch still in staging (phase 1) rolls it back", async () => {
+    const tracked = trackedPort();
+    let moves = 0;
+    const exitingFs: BatchRenameFs = {
+      async rename(from, to, expected) {
+        moves += 1;
+        if (moves === 2) await new Promise<void>(() => undefined);
+        await moveWithoutReplacing(from, to, expected);
+      },
+    };
+    const prepare = async (list: readonly Move[]) => tracked.port.prepare("owner-a", list);
+    void batchRename(home, "brain/People", [{ from: "Ada.md", to: "01 Ada.md" }, { from: "Bo.md", to: "02 Bo.md" }], exitingFs, prepare);
+    await vi.waitFor(() => expect(moves).toBe(2));
+    await recoverInterruptedFileMoves(home, "owner-a", () => tracked.port);
+    await expect(readFile(join(home, "brain/People/Ada.md"), "utf8")).resolves.toBe("Ada");
+    await expect(readFile(join(home, "brain/People/Bo.md"), "utf8")).resolves.toBe("Bo");
+  });
+
+  it("rolling forward never replaces a target someone took; that entry goes back to its name", async () => {
+    const tracked = trackedPort();
+    let moves = 0;
+    const exitingFs: BatchRenameFs = {
+      async rename(from, to, expected) {
+        moves += 1;
+        if (moves === 4) await new Promise<void>(() => undefined);
+        await moveWithoutReplacing(from, to, expected);
+      },
+    };
+    const prepare = async (list: readonly Move[]) => tracked.port.prepare("owner-a", list);
+    void batchRename(home, "brain/People", [{ from: "Ada.md", to: "01 Ada.md" }, { from: "Bo.md", to: "02 Bo.md" }], exitingFs, prepare);
+    await vi.waitFor(() => expect(moves).toBe(4));
+    await writeFile(join(home, "brain/People/02 Bo.md"), "theirs");
+    await recoverInterruptedFileMoves(home, "owner-a", () => tracked.port);
+    await expect(readFile(join(home, "brain/People/01 Ada.md"), "utf8")).resolves.toBe("Ada");
+    await expect(readFile(join(home, "brain/People/02 Bo.md"), "utf8")).resolves.toBe("theirs");
+    await expect(readFile(join(home, "brain/People/Bo.md"), "utf8")).resolves.toBe("Bo");
   });
 
   it("restart with nothing interrupted still reconciles Brain, and tolerates no Brain", async () => {
