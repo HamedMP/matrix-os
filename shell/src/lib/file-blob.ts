@@ -7,8 +7,8 @@ import { getGatewayUrl } from "./gateway";
  * works behind the platform session router, while direct `/files/*` requests
  * can 401/404 for signed-in users depending on routing state.
  */
-export function fileBlobUrl(path: string): string {
-  return `${getGatewayUrl()}/api/files/blob?path=${encodeURIComponent(path)}`;
+export function fileBlobUrl(path: string, gatewayUrl = getGatewayUrl()): string {
+  return `${gatewayUrl}/api/files/blob?path=${encodeURIComponent(path)}`;
 }
 
 /**

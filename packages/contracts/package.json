@@ -42,6 +42,8 @@
     "./owner-file-lock": "./src/owner-file-lock.ts",
     "./office-open-with": "./src/office-open-with.ts",
     "./office-documents": "./src/office-documents.ts",
+    "./office-home": "./src/office-home.ts",
+    "./ask-about": "./src/ask-about.ts",
     "./keyboard-shortcuts": "./src/keyboard-shortcuts.ts",
     "./herdr-terminals": "./src/herdr-terminals.ts",
     "./onboarding-guardian": "./src/onboarding-guardian.ts"

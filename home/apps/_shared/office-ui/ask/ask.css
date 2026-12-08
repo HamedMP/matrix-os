@@ -1,0 +1,41 @@
+/* Ask about this: chip, inline card and context chip. Tokens only. */
+.oui-ask-chip {
+  position: absolute; z-index: 5; display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px;
+  border: 1px solid var(--oui-line); border-radius: 999px; background: var(--app-card); color: var(--app-fg);
+  box-shadow: var(--oui-shadow); font: inherit; font-size: 12px; font-weight: 560; cursor: pointer; white-space: nowrap;
+}
+.oui-ask-chip:hover { background: color-mix(in srgb, var(--oui-accent) 8%, var(--app-card)); }
+.oui-ask-chip:focus-visible { outline: none; box-shadow: var(--oui-focus); }
+.oui-ask-card {
+  position: absolute; z-index: 6; box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; width: min(420px, calc(100% - 24px));
+  max-height: calc(100vh - 16px); overflow: auto;
+  padding: 12px; border: 1px solid var(--oui-line); border-radius: 12px; background: var(--app-card); color: var(--app-fg); box-shadow: var(--oui-shadow);
+}
+.oui-ask-card__head { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.oui-ask-card__close { margin-left: auto; display: grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: 6px; background: none; color: var(--app-muted-fg); cursor: pointer; }
+.oui-ask-card__close:hover { background: var(--oui-hover); }
+.oui-ask-card__quote {
+  margin: 0; padding-left: 8px; border-left: 2px solid var(--oui-accent); font-size: 12px; color: var(--app-muted-fg);
+  overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+}
+.oui-ask-card__form { display: flex; gap: 6px; }
+.oui-ask-card__input {
+  flex: 1 1 auto; min-width: 0; min-height: 32px; padding: 0 10px; border: 1px solid var(--oui-line); border-radius: 8px;
+  background: var(--app-bg); color: var(--app-fg); font: inherit; font-size: 13px;
+}
+.oui-ask-card__input:focus-visible { outline: none; box-shadow: var(--oui-focus); }
+.oui-ask-card__suggestions { display: flex; flex-wrap: wrap; gap: 6px; }
+.oui-ask-card__suggestion {
+  padding: 3px 8px; border: 1px solid var(--oui-line); border-radius: 999px; background: none; color: var(--app-fg); font: inherit; font-size: 12px; cursor: pointer;
+}
+.oui-ask-card__suggestion:hover { background: var(--oui-hover); }
+.oui-ask-card__answer { font-size: 13px; line-height: 1.5; max-height: 260px; overflow: auto; }
+.oui-ask-card__muted { margin: 0; font-size: 12px; color: var(--app-muted-fg); }
+.oui-ask-card__foot { display: flex; justify-content: flex-end; }
+.oui-ask-context {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 4px 3px 8px; border-radius: 999px;
+  background: color-mix(in srgb, var(--oui-accent) 12%, var(--app-card)); color: var(--app-fg); font-size: 12px;
+}
+.oui-ask-context__label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.oui-ask-context__remove { display: grid; place-items: center; width: 18px; height: 18px; border: 0; border-radius: 50%; background: none; color: inherit; cursor: pointer; }
+.oui-ask-context__remove:hover { background: var(--oui-hover); }

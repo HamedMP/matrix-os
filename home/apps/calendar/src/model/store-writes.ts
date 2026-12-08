@@ -234,7 +234,26 @@ export interface WriteActions {
   clearMutationError(): void;
 }
 
-export function createWriteActions(ctx: StoreContext, hooks: { log: WriteLog; onProposalUsed(proposalId: string): void; onSeriesChanged(): void }): WriteActions {
+/** Shown when the owner saves a draft from an agent proposal whose start has passed (spec 2788 CAL-2). */
+export const PROPOSAL_EXPIRED_MESSAGE = "This proposed time has passed. Pick another time or ask again.";
+
+export function createWriteActions(ctx: StoreContext, hooks: {
+  log: WriteLog; onProposalUsed(proposalId: string): void; onSeriesChanged(): void;
+  /** Whether the CAL-2 expiry rule is on (office flag). */
+  expiresAgentProposals?(): boolean;
+}): WriteActions {
+  /**
+   * Refuses a draft from an agent proposal whose start (as the draft holds it now) has
+   * passed, checked against the live clock right before the provider write. The draft
+   * carries its own source and time, so a proposal pushed out of the list still counts,
+   * and a draft the owner moved to a future time saves.
+   */
+  function refuseExpired(draftState: NonNullable<CalendarState["draft"]>): boolean {
+    if (draftState.proposalSource !== "agent" || !hooks.expiresAgentProposals?.()) return false;
+    if (instantToMs(draftState.draft.start) > ctx.now()) return false;
+    ctx.set((current) => (current.draft?.draft === draftState.draft ? { ...current, draft: { ...current.draft, error: PROPOSAL_EXPIRED_MESSAGE } } : current));
+    return true;
+  }
   /**
    * Who saving `draftState` with invites reaches now, or a fixed sentence when
    * that cannot be known. An edit reads the event from the provider (a day
@@ -282,6 +301,7 @@ export function createWriteActions(ctx: StoreContext, hooks: { log: WriteLog; on
       ctx.set((current) => (current.draft ? { ...current, draft: { ...current.draft, error: connection } } : current));
       return false;
     }
+    if (refuseExpired(draftState)) return false;
     const draft = draftState.draft;
     const tempId = ctx.nextId("pending");
     const write: PendingWrite = { id: ctx.nextId("write"), kind: "create", eventId: tempId, optimistic: eventFromDraft(draft, tempId), previous: null, previousRead: 0 };
@@ -360,6 +380,7 @@ export function createWriteActions(ctx: StoreContext, hooks: { log: WriteLog; on
       }
       if (draftState.mode === "create") return createFromDraft(options);
       if (!draftState.eventId || !draftState.original || draftState.status === "saving") return false;
+      if (refuseExpired(draftState)) return false;
       const issues = eventDraftIssues(draftState.draft);
       if (issues.length > 0) {
         ctx.set((current) => (current.draft ? { ...current, draft: { ...current.draft, issues } } : current));

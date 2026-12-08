@@ -4,7 +4,9 @@
 // accelerator, so the action runs once. It carries only the Apps group, and
 // never terminal control chords; everything else is left to the page and the
 // menu, so apps inside Matrix can still claim keys such as Cmd+N. A focused
-// Terminal also keeps the keys its active profile binds (isClaimed).
+// Terminal also keeps the keys its active profile binds (isClaimed). Actions
+// marked `anywhere` (talk, dictation, the agent toggle) ride along, and hold
+// actions (`keyUp`) also report the release, for push-to-talk.
 import {
   bindingFromKeyEvent,
   characterBindingFromKeyEvent,
@@ -43,13 +45,17 @@ export function isTerminalControlChord(binding: string): boolean {
 }
 
 const MAIN_PROCESS_ACTIONS: ReadonlySet<ShortcutActionId> = new Set(
-  SHORTCUT_ACTIONS.filter((action) => action.group === "apps").map((action) => action.id),
+  SHORTCUT_ACTIONS.filter((action) => action.group === "apps" || action.anywhere).map((action) => action.id),
 );
+const KEY_UP_ACTIONS: ReadonlySet<ShortcutActionId> = new Set(
+  SHORTCUT_ACTIONS.filter((action) => action.keyUp).map((action) => action.id),
+);
+const MODIFIER_KEYS: ReadonlySet<string> = new Set(["Meta", "Control", "Alt", "Shift"]);
 
 /**
- * Apps-group actions must work with focus anywhere, so the main process runs
- * them before the page. Other groups run only through menu accelerators, which
- * a focused page can claim by cancelling the key.
+ * Apps-group and `anywhere` actions must work with focus anywhere, so the main
+ * process runs them before the page. Other groups run only through menu
+ * accelerators, which a focused page can claim by cancelling the key.
  */
 export function isMainProcessShortcut(id: ShortcutActionId): boolean {
   return MAIN_PROCESS_ACTIONS.has(id);
@@ -58,6 +64,12 @@ export function isMainProcessShortcut(id: ShortcutActionId): boolean {
 /** Whether the matcher runs this binding; the menu adds hidden items for the rest. */
 export function isCarriedByMatcher(id: ShortcutActionId, binding: string): boolean {
   return isMainProcessShortcut(id) && !isTerminalControlChord(binding);
+}
+
+export interface ShortcutInputMatcher {
+  (event: { preventDefault(): void }, input: ShortcutInput, source: object): void;
+  /** Reports the release of the hold in progress, if any: its key-up can no longer arrive (the window lost focus). */
+  releaseHold(): void;
 }
 
 export function createShortcutInputMatcher(deps: {
@@ -69,7 +81,9 @@ export function createShortcutInputMatcher(deps: {
   /** True when a Terminal focused in `source` handles this binding itself. */
   isClaimed(source: object, binding: string): boolean;
   run(id: ShortcutActionId): void;
-}): (event: { preventDefault(): void }, input: ShortcutInput, source: object) => void {
+  /** The release of a hold action's key. Without it, key-up is left to the page. */
+  runUp?(id: ShortcutActionId): void;
+}): ShortcutInputMatcher {
   // Rebuilt only when effective() returns a different object.
   let indexed: EffectiveShortcuts | null = null;
   let actionByBinding = new Map<string, ShortcutActionId>();
@@ -90,7 +104,27 @@ export function createShortcutInputMatcher(deps: {
     return actionByBinding.get(binding);
   }
 
-  return (event, input, source) => {
+  // The one hold in progress: its action and the physical key that started it.
+  let held: { id: ShortcutActionId; code: string } | null = null;
+
+  function releaseHold(): void {
+    if (!held || !deps.runUp) return;
+    const { id } = held;
+    held = null;
+    deps.runUp(id);
+  }
+
+  function release(event: { preventDefault(): void }, input: ShortcutInput): void {
+    if (!held || !deps.runUp) return;
+    // Releasing the key, or any modifier, ends the hold; the order of release does not matter.
+    if (input.code !== held.code && !MODIFIER_KEYS.has(input.key)) return;
+    // The key itself never reaches the page; a modifier release still does, so the page keeps its modifier state.
+    if (!MODIFIER_KEYS.has(input.key)) event.preventDefault();
+    releaseHold();
+  }
+
+  const onInput = (event: { preventDefault(): void }, input: ShortcutInput, source: object): void => {
+    if (input.type === "keyUp") { release(event, input); return; }
     if (input.type !== "keyDown" || deps.isRecording()) return;
     // The same function the recorder uses, so a recorded key matches on any layout.
     const keyEvent = {
@@ -115,6 +149,13 @@ export function createShortcutInputMatcher(deps: {
     // A held key still must not reach the page as a stream of shortcut keys.
     event.preventDefault();
     if (input.isAutoRepeat && !REPEATABLE.has(id)) return;
+    if (!KEY_UP_ACTIONS.has(id) || !deps.runUp) { deps.run(id); return; }
+    // A new hold replaces one whose release never arrived.
+    releaseHold();
     deps.run(id);
+    // The hold starts only once the press has run: running it can move focus to another window,
+    // and a blur from that must not report the release ahead of the press.
+    held = { id, code: input.code };
   };
+  return Object.assign(onInput, { releaseHold });
 }
