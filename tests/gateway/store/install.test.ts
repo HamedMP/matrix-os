@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StoreInstallJobSchema, StoreInstallPlanSchema, StoreInstalledPageSchema, StoreUninstallResultSchema, type StoreInstallJob } from "../../../packages/contracts/src/store/index.js";
 import { mkdir as mkdirP } from "node:fs/promises";
 import { createAppGalleryService, type AppGalleryService } from "../../../packages/gateway/src/app-gallery/service.js";
@@ -14,13 +14,14 @@ import { appCapabilityActionAllowed, appCapabilityIntegrationsAvailable, appCapa
 const placeholder = "__MATRIX_APP_DEFINITION__";
 const folio = { id: "folio", name: "Folio", collection: "personal", category: "Finance", description: "A ledger", tagline: "Your spending", icon: "wallet", accent: "forest", view: "finance", entity: "Expense", fields: [{ key: "amount", label: "Amount", kind: "money" }], services: [{ id: "gmail", name: "Gmail", actions: ["list_messages"] }], importGoal: "Extract receipts", highlights: ["Currency totals"] };
 const notes = { ...folio, id: "notes", name: "Notes", services: [] };
+const focus = { ...notes, id: "focus", name: "Focus" };
 let root: string, homePath: string, catalogPath: string, templatePath: string;
 
 beforeEach(async () => {
   root = await mkdtemp(join(await realpath(tmpdir()), "matrix-store-install-"));
   homePath = join(root, "home"); catalogPath = join(root, "catalog.json"); templatePath = join(root, "starter");
   await mkdir(homePath); await mkdir(join(templatePath, "dist"), { recursive: true }); await mkdir(join(templatePath, "src"));
-  await writeFile(catalogPath, JSON.stringify({ version: 1, apps: [folio, notes] }));
+  await writeFile(catalogPath, JSON.stringify({ version: 1, apps: [folio, notes, focus] }));
   await writeFile(join(templatePath, "dist/index.html"), `<script type="application/json" id="matrix-app-definition">${placeholder}</script>`);
   await writeFile(join(templatePath, "index.html"), `<script>${placeholder}</script>`);
   await writeFile(join(templatePath, "src/definition.json"), "{}");
@@ -32,13 +33,19 @@ type AppTables = { register(app: { slug: string; tables: Record<string, unknown>
 /** Every Made by Matrix app declares tables, so installs need the owner database's app registry. */
 const anyTables: AppTables = { register: async () => undefined };
 
-function build(options: { gallery?: AppGalleryService; flags?: string; version?: string; appRegistry?: AppTables | null } = {}) {
+type BuildOptions = {
+  gallery?: AppGalleryService; flags?: string; version?: string; appRegistry?: AppTables | null;
+  installJobTiming?: { deadlineMs?: number; shutdownMs?: number };
+};
+
+function buildRuntime(options: BuildOptions = {}) {
   const app = new Hono();
   app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
   const gallery = options.gallery ?? createAppGalleryService({ homePath, catalogPath, templatePath });
-  registerStoreRoutes(app, { homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: options.flags ?? "all" } as NodeJS.ProcessEnv, platform: null, gallery, appRegistry: options.appRegistry === undefined ? anyTables : options.appRegistry, computer: () => ({ name: "Maya's Matrix", version: options.version ?? "2026.12.1" }) });
-  return app;
+  const runtime = registerStoreRoutes(app, { installJobTiming: options.installJobTiming, homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: options.flags ?? "all" } as NodeJS.ProcessEnv, platform: null, gallery, appRegistry: options.appRegistry === undefined ? anyTables : options.appRegistry, computer: () => ({ name: "Maya's Matrix", version: options.version ?? "2026.12.1" }) });
+  return { app, runtime };
 }
+const build = (options?: BuildOptions) => buildRuntime(options).app;
 const post = (app: Hono, path: string, body: unknown) => app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
 async function waitForTerminal(app: Hono, id: string): Promise<StoreInstallJob> {
@@ -90,6 +97,95 @@ describe.skipIf(process.platform !== "linux")("gateway store install (first-part
     expect(b.id).toBe(a.id);
     release();
     expect((await waitForTerminal(app, a.id)).state).toBe("installed");
+  });
+
+  async function startJob(app: Hono, slug: string): Promise<StoreInstallJob> {
+    const plan = StoreInstallPlanSchema.parse(await (await post(app, "/api/store/installs/plan", { listingId: `matrix:${slug}` })).json());
+    const res = await post(app, "/api/store/installs", { type: "start", planId: plan.planId, planRevision: 1, skipped: [] });
+    expect(res.status).toBe(202);
+    return StoreInstallJobSchema.parse(await res.json());
+  }
+
+  it("serves completed and interrupted job ids after the gateway restarts", async () => {
+    const blocked = Promise.withResolvers<void>();
+    const tablesEntered = Promise.withResolvers<void>();
+    const first = buildRuntime({ appRegistry: {
+      async register(app) {
+        if (app.slug === "notes") { tablesEntered.resolve(); await blocked.promise; }
+      },
+    } });
+    const completed = await waitForTerminal(first.app, (await startJob(first.app, "folio")).id);
+    const interrupted = await startJob(first.app, "notes");
+    await tablesEntered.promise;
+    // Open the persisted state as a new process would after the old one stopped abruptly.
+    const restarted = buildRuntime();
+    try {
+      const readJob = (id: string) => restarted.app.request(`/api/store/installs/${id}`);
+      const result = await readJob(completed.id);
+      expect(result.status).toBe(200);
+      expect(await result.json()).toEqual(completed);
+      expect(await (await readJob(interrupted.id)).json()).toMatchObject({ state: "failed", errorCode: "stalled" });
+    } finally { blocked.resolve(); await first.runtime.close(); await restarted.runtime.close(); }
+  });
+
+  it("recovers a publishing job as installed if the app and its record already committed", async () => {
+    const published = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const gallery = createAppGalleryService({ homePath, catalogPath, templatePath });
+    const first = buildRuntime({ gallery: {
+      list: () => gallery.list(),
+      async install(slug) {
+        const result = await gallery.install(slug);
+        published.resolve();
+        await release.promise;
+        return result;
+      },
+    } });
+    const job = await startJob(first.app, "notes");
+    await published.promise;
+    const restarted = buildRuntime();
+    try {
+      const result = await restarted.app.request(`/api/store/installs/${job.id}`);
+      expect(result.status).toBe(200);
+      expect(await result.json()).toMatchObject({ state: "installed", launchPath: "apps/notes", errorCode: null });
+    } finally { release.resolve(); await first.runtime.close(); await restarted.runtime.close(); }
+  });
+
+  it("stalled jobs free their slots and cannot publish after their deadline", async () => {
+    const blocked = Promise.withResolvers<void>();
+    const { app, runtime } = buildRuntime({
+      installJobTiming: { deadlineMs: 500 },
+      appRegistry: { async register(app) { if (app.slug !== "focus") await blocked.promise; } },
+    });
+    try {
+      const a = await startJob(app, "folio");
+      const b = await startJob(app, "notes");
+      const c = await startJob(app, "focus");
+      expect((await waitForTerminal(app, a.id))).toMatchObject({ state: "failed", errorCode: "stalled" });
+      expect((await waitForTerminal(app, b.id))).toMatchObject({ state: "failed", errorCode: "stalled" });
+      expect((await waitForTerminal(app, c.id))).toMatchObject({ state: "installed" });
+    } finally { blocked.resolve(); await runtime.close(); }
+    expect(await readdir(join(homePath, "apps"))).toEqual(["focus"]);
+  });
+
+  it("close waits for active work to settle and bounds the wait for stalled work", async () => {
+    const blocked = Promise.withResolvers<void>();
+    const entered = Promise.withResolvers<void>();
+    const { app, runtime } = buildRuntime({
+      installJobTiming: { shutdownMs: 100 },
+      appRegistry: { async register() { entered.resolve(); await blocked.promise; } },
+    });
+    const job = await startJob(app, "folio");
+    await entered.promise;
+    const closed = vi.fn();
+    const closing = Promise.resolve(runtime.close()).then(closed);
+    try {
+      await new Promise(resolve => setTimeout(resolve, 20));
+      expect(closed).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(closed).toHaveBeenCalledOnce());
+      expect(await waitForTerminal(app, job.id)).toMatchObject({ state: "failed", errorCode: "stalled" });
+    } finally { blocked.resolve(); await closing; }
+    expect(await readdir(homePath)).not.toContain("apps");
   });
 
   it("a failed install reports a generic step code and leaves no visible app folder", async () => {
@@ -246,8 +342,23 @@ describe.skipIf(process.platform !== "linux")("gateway store install (first-part
     expect((await installStarter(app, "folio")).state).toBe("installed");
     const revoked = { apps: { folio: { services: {} } } };
     await writeFile(join(homePath, "system/app-capabilities.json"), JSON.stringify(revoked));
-    expect(await installStarter(app, "folio")).toMatchObject({ state: "installed", launchPath: "apps/folio" });
-    expect(JSON.parse(await readFile(join(homePath, "system/app-capabilities.json"), "utf8"))).toEqual(revoked);
+    const real = createAppGalleryService({ homePath, catalogPath, templatePath });
+    const policyPath = join(homePath, "system/app-capabilities.json");
+    const before = await readFile(policyPath, "utf8");
+    const release = Promise.withResolvers<void>();
+    const entered = Promise.withResolvers<void>();
+    const held = build({ gallery: { list: () => real.list(), install: async id => {
+      entered.resolve();
+      await release.promise;
+      return real.install(id);
+    } } });
+    const install = installStarter(held, "folio");
+    try {
+      await Promise.race([install, entered.promise]);
+      expect(await readFile(policyPath, "utf8")).toBe(before);
+    } finally { release.resolve(); await install; }
+    expect(await install).toMatchObject({ state: "installed", launchPath: "apps/folio" });
+    expect(await readFile(policyPath, "utf8")).toBe(before);
   });
 
   // The owner-file lock is released while the gallery copies the app in. A grant the owner sets in
@@ -258,7 +369,6 @@ describe.skipIf(process.platform !== "linux")("gateway store install (first-part
       const policy = async () => JSON.parse(await readFile(policyPath, "utf8")) as { apps: Record<string, unknown> };
       const other = { services: { slack: ["post_message"] } };
       const real = createAppGalleryService({ homePath, catalogPath, templatePath });
-      if (outcome === "finds the app already there") await real.install("folio");
       // What the install snapshots: the owner had allowed folio a second Gmail action by hand.
       await mkdirP(join(homePath, "system"), { recursive: true });
       await writeFile(policyPath, JSON.stringify({ apps: { other, folio: { services: { gmail: ["list_messages", "send_email"] } } } }));
@@ -269,6 +379,7 @@ describe.skipIf(process.platform !== "linux")("gateway store install (first-part
         entered();
         await gate;
         if (outcome === "fails") throw new Error("disk full");
+        await real.install(id);
         return real.install(id);
       } };
       const app = build({ gallery: held });

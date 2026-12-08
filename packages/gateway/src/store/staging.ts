@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, opendir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { isFsError, pinDirectory, type PinnedDirectory } from "../app-gallery/pinned-directory.js";
+import { resolveWithinHome } from "../path-security.js";
 import { z } from "zod/v4";
 import { StoreError, StoreSlugSchema } from "@matrix-os/contracts/store";
 
@@ -10,6 +12,9 @@ export const STAGING_SLOTS = 4;
 export const STAGING_MAX_AGE_MS = 60 * 60_000;
 const SWEEP_INTERVAL_MS = 10 * 60_000;
 const SWEEP_MAX_ENTRIES = 500;
+const JOB_UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+// Early update attempts used a millisecond timestamp instead of a UUID.
+const INSTALL_STAGE_NAME = new RegExp(`^(?:${JOB_UUID}|update-[a-z][a-z0-9-]{0,47}-(?:${JOB_UUID}|[0-9]{13}))$`);
 
 /**
  * The staging folders an install or update is writing right now (absolute paths). Bounded by
@@ -22,6 +27,57 @@ export function enterStage(stage: string): () => void {
   if (activeStages.size >= STAGING_SLOTS) throw new StoreError("busy");
   activeStages.add(stage);
   return () => { activeStages.delete(stage); };
+}
+
+/** Small gateway state files. All IO uses pinned directories and one crash-recoverable temp name. */
+export function createStoreStateFile<T>(
+  homePath: string, area: "jobs" | null, name: "state.json" | "reports.json", schema: z.ZodType<T>, maxBytes: number,
+) {
+  async function access<R>(create: boolean, operation: (directory: PinnedDirectory) => Promise<R>): Promise<R | undefined> {
+    const directories: PinnedDirectory[] = [];
+    try {
+      let directory = await pinDirectory(homePath);
+      directories.push(directory);
+      for (const component of ["data", "store-staging", ...(area ? [area] : [])]) {
+        directory = await (create ? directory.ensureChild(component) : directory.child(component));
+        directories.push(directory);
+      }
+      return await operation(directory);
+    } catch (error) {
+      if (!create && isFsError(error, "ENOENT")) return undefined;
+      throw error;
+    } finally {
+      for (const directory of directories.reverse()) await directory.close();
+    }
+  }
+
+  return {
+    read: () => access(false, async directory => schema.parse(JSON.parse((await directory.readFile(name, maxBytes)).toString("utf8")))),
+    async write(value: T): Promise<void> {
+      const serialized = JSON.stringify(value);
+      if (Buffer.byteLength(serialized) > maxBytes) throw new StoreError("busy");
+      await access(true, async directory => {
+        const path = join(directory.path, name);
+        const temporary = `${path}.tmp`;
+        const info = await lstat(temporary).catch((error: unknown) => {
+          if (isFsError(error, "ENOENT")) return null;
+          throw error;
+        });
+        if (info) {
+          if (!info.isFile() || info.nlink !== 1) throw new StoreError("unavailable");
+          await rm(temporary);
+        }
+        let written = false;
+        try {
+          await writeFile(temporary, serialized, { flag: "wx", mode: 0o600 });
+          await rename(temporary, path);
+          written = true;
+        } finally {
+          if (!written) await rm(temporary, { force: true });
+        }
+      });
+    },
+  };
 }
 
 /**
@@ -112,7 +168,7 @@ export async function readInstallCheckpoints(homePath: string): Promise<{ slug: 
  * - Bounded: at most 500 entries a run. The timer is unref'd and cleared by close().
  */
 export function createStoreStagingSweeper(options: { homePath: string; intervalMs?: number; maxAgeMs?: number; now?: () => number }) {
-  const root = join(options.homePath, "data/store-staging/installs");
+  const root = resolveWithinHome(options.homePath, "data/store-staging/installs")!;
   const now = options.now ?? Date.now;
   const maxAgeMs = options.maxAgeMs ?? STAGING_MAX_AGE_MS;
   let timer: ReturnType<typeof setInterval> | null = null;
@@ -120,27 +176,30 @@ export function createStoreStagingSweeper(options: { homePath: string; intervalM
   let closed = false;
 
   async function sweep(): Promise<number> {
-    let rootInfo;
-    try { rootInfo = await lstat(root); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return 0; throw error; }
-    if (rootInfo.isSymbolicLink() || !rootInfo.isDirectory()) return 0;
-    let removed = 0;
-    let seen = 0;
-    for await (const entry of await opendir(root)) {
-      if (closed || (seen += 1) > SWEEP_MAX_ENTRIES) break;
-      const path = join(root, entry.name);
-      if (activeStages.has(path)) continue;
-      let info;
-      try { info = await lstat(path); }
-      catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") continue; throw error; }
-      if (info.isSymbolicLink() || now() - info.mtimeMs < maxAgeMs) continue;
-      // The root is checked again right before each removal: swapped for a link, nothing is removed.
-      const current = await lstat(root);
-      if (current.isSymbolicLink() || current.ino !== rootInfo.ino || current.dev !== rootInfo.dev) break;
-      await rm(path, { recursive: true, force: true });
-      removed += 1;
+    if (closed || process.platform !== "linux") return 0;
+    let directory: PinnedDirectory;
+    try { directory = await pinDirectory(root); }
+    catch (error) {
+      if (isFsError(error, "ENOENT") || isFsError(error, "ELOOP") || isFsError(error, "ENOTDIR")) return 0;
+      throw error;
     }
-    return removed;
+    try {
+      let removed = 0;
+      let seen = 0;
+      for await (const entry of await directory.entries()) {
+        if (closed || (seen += 1) > SWEEP_MAX_ENTRIES) break;
+        if (!INSTALL_STAGE_NAME.test(entry.name) || activeStages.has(join(root, entry.name))) continue;
+        const path = join(directory.path, entry.name);
+        let info;
+        try { info = await lstat(path); }
+        catch (error) { if (isFsError(error, "ENOENT")) continue; throw error; }
+        if (!info.isDirectory() || now() - info.mtimeMs < maxAgeMs) continue;
+        if (closed || activeStages.has(join(root, entry.name))) continue;
+        await rm(path, { recursive: true, force: true });
+        removed += 1;
+      }
+      return removed;
+    } finally { await directory.close(); }
   }
 
   /** One sweep at a time: a run that is still going is the run a second caller gets. */
