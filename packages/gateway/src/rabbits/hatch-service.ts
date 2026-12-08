@@ -1,6 +1,6 @@
 import { sql } from "kysely";
 import {
-  DEFAULT_RABBIT_SLIDERS, MATRIX_RABBIT_ID, compileRabbitInstructions, lookFromSeed,
+  DEFAULT_RABBIT_SLIDERS, RABBIT_DEFAULT_BUDGET_MICRO_USD, MATRIX_RABBIT_ID, compileRabbitInstructions, lookFromSeed,
   type HatchCommitResponse, type HatchDraftPayload,
 } from "@matrix-os/contracts/rabbits";
 import { RabbitError } from "./errors.js";
@@ -51,9 +51,16 @@ export class RabbitHatchService {
       sliders: payload.sliders ?? DEFAULT_RABBIT_SLIDERS,
     });
     // Network/file work stays outside every transaction (lock order rule).
-    const created = await this.options.hatcher.create(ownerId, {
-      clientRequestId: request.clientRequestId, name, description: payload.purpose.slice(0, 400), instructions,
-    });
+    let created: Awaited<ReturnType<RabbitHatcher["create"]>>;
+    try {
+      created = await this.options.hatcher.create(ownerId, {
+        clientRequestId: request.clientRequestId, name, description: payload.purpose.slice(0, 400), instructions,
+      });
+    } catch (error: unknown) {
+      // A refusal frees the draft for edits; a conflict means a bot may exist for this request, so the claim stays.
+      if (error instanceof RabbitError && error.code !== "conflict") await this.options.drafts.release(ownerId, draftId, request.clientRequestId);
+      throw error;
+    }
     if (created.agentId === MATRIX_RABBIT_ID) throw new RabbitError("unavailable");
     await this.options.rabbits.reconcile(ownerId, true);
 
@@ -65,7 +72,7 @@ export class RabbitHatchService {
           aspirations = ${JSON.stringify(payload.aspirations ?? [])}::jsonb, trait_chips = ${payload.traitChips ?? []}::text[],
           sliders = ${JSON.stringify(payload.sliders ?? DEFAULT_RABBIT_SLIDERS)}::jsonb,
           look = ${JSON.stringify(payload.look ?? lookFromSeed(created.agentId))}::jsonb,
-          autonomy = ${payload.autonomy ?? "ask_risky"}, daily_budget_micro_usd = ${payload.dailyBudgetMicroUsd ?? null},
+          autonomy = ${payload.autonomy ?? "ask_risky"}, daily_budget_micro_usd = ${payload.dailyBudgetMicroUsd === undefined ? RABBIT_DEFAULT_BUDGET_MICRO_USD : payload.dailyBudgetMicroUsd},
           home_computer_id = ${payload.homeComputerId ?? null}, voice_id = ${payload.voiceId ?? null},
           skill_areas = ${payload.skillAreas ?? []}::text[],
           template_ref = ${JSON.stringify({ draftId, source: draft.source })}::jsonb,

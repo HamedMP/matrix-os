@@ -75,7 +75,7 @@ export class HatchDraftRepository {
         payload = payload || ${JSON.stringify(input.payload ?? {})}::jsonb,
         revision = revision + 1, updated_at = ${at}
       WHERE owner_id = ${ownerId} AND draft_id = ${draftId} AND revision = ${input.baseRevision}
-        AND hatched_rabbit_id IS NULL AND expires_at > ${at}
+        AND hatched_rabbit_id IS NULL AND hatch_request_id IS NULL AND expires_at > ${at}
         AND octet_length((payload || ${JSON.stringify(input.payload ?? {})}::jsonb)::text) <= 32768
       RETURNING ${COLUMNS}`.execute(this.db);
     if (result.rows[0]) return toDraft(result.rows[0]);
@@ -84,9 +84,18 @@ export class HatchDraftRepository {
     throw new RabbitError(current.hatchedRabbitId ? "invalid_request" : "conflict");
   }
 
+  /** A draft being hatched (claimed) cannot be discarded until the hatch finishes or is released. */
   async discard(ownerId: string, draftId: string): Promise<void> {
-    const result = await sql`DELETE FROM rabbit_hatch_drafts WHERE owner_id = ${ownerId} AND draft_id = ${draftId} AND hatched_rabbit_id IS NULL RETURNING draft_id`.execute(this.db);
-    if (result.rows.length === 0) throw new RabbitError("not_found");
+    const result = await sql`DELETE FROM rabbit_hatch_drafts WHERE owner_id = ${ownerId} AND draft_id = ${draftId}
+      AND hatched_rabbit_id IS NULL AND hatch_request_id IS NULL RETURNING draft_id`.execute(this.db);
+    if (result.rows.length > 0) return;
+    throw new RabbitError(await this.get(ownerId, draftId) ? "conflict" : "not_found");
+  }
+
+  /** Releases a claim after the hatcher refused, so the owner can edit and hatch again. */
+  async release(ownerId: string, draftId: string, hatchRequestId: string): Promise<void> {
+    await sql`UPDATE rabbit_hatch_drafts SET hatch_request_id = NULL, updated_at = ${this.now().toISOString()}
+      WHERE owner_id = ${ownerId} AND draft_id = ${draftId} AND hatch_request_id = ${hatchRequestId} AND hatched_rabbit_id IS NULL`.execute(this.db);
   }
 
   /**

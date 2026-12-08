@@ -5,9 +5,10 @@ import {
 } from "@matrix-os/contracts/rabbits";
 import type { z } from "zod/v4";
 import { RabbitError } from "./errors.js";
+import { isInteractiveOwnerPrincipal, type RequestPrincipal } from "../request-principal.js";
 import { RabbitConflictError, type RabbitProfileService } from "./profile-service.js";
 
-type Principal = { userId: string; scopes?: readonly string[] };
+type Principal = RequestPrincipal & { scopes?: readonly string[] };
 
 /** Mounts R.2 profile, edit, lifecycle and memory routes on the rabbit router. */
 export function registerRabbitProfileRoutes(routes: Hono, options: {
@@ -64,7 +65,8 @@ export function registerRabbitProfileRoutes(routes: Hono, options: {
    */
   routes.post("/api/rabbits/:rabbitId/autonomy", options.limit, (context) => guard(context, async () => {
     const value = options.getPrincipal(context);
-    if (value.scopes) throw new RabbitError("forbidden");
+    // Owner session only: not a configured-owner/dev identity, run bearer or scoped token.
+    if (value.scopes || !isInteractiveOwnerPrincipal(context, value)) throw new RabbitError("forbidden");
     const request = await body(context, RabbitAutonomyRequestSchema);
     return json(context, { profile: await options.profiles.setAutonomy(value.userId, rabbitId(context), request) });
   }));
