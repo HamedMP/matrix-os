@@ -59,7 +59,8 @@ export class MemoryLearningService {
           scope: input.scope === "project" && !chat?.project_id ? "everywhere" : input.scope,
           ...(input.scope === "project" && chat?.project_id ? { scopeRef: chat.project_id } : {}),
           source: chat ? { kind: "chat", ref: chat.id, label: chat.title.slice(0, 200) || "a chat" } : { kind: "app", label: "Matrix" },
-          state: decision.state,
+          // A project fact with no project to scope it to is only a suggestion: nothing uses it until the owner keeps it.
+          state: input.scope === "project" && !chat?.project_id ? "suggested" : decision.state,
         }, tx);
         return { stored: true as const, created: result.created, state: result.item.state === "active" ? "active" as const : "suggested" as const, item: result.item };
       } catch (error: unknown) {
