@@ -10,6 +10,8 @@ import { TerminalRuntimeSocketServer } from "./socket-server.js";
 import { TerminalExitRecorder } from "./exit-recorder.js";
 import { TerminalWorkspaceStore } from "./workspace-store.js";
 import { createTerminalAgentStatusIndex } from "./agent-status.js";
+import { createEngineStatusReporter, resolveTerminalEngine } from "./engine-status.js";
+import { ensureHerdrCore, herdrCoreSocketPath, HerdrCoreUnavailableError, readPinnedHerdrCoreVersion } from "./herdr-core-service.js";
 import { ZellijCliRuntimeAdapter } from "./zellij-adapter.js";
 import { resolveTerminalRuntimeLimits } from "./runtime-config.js";
 import { startHeldPaneExitSweep } from "./held-pane-exit-sweep.js";
@@ -112,10 +114,26 @@ async function main(): Promise<void> {
     ...resolveTerminalRuntimeLimits(process.env),
   });
   await runtime.restoreAll();
+  // herdr-core readiness (spec 2772 A1). It never gates Zellij terminals.
+  const herdrVersion = await readPinnedHerdrCoreVersion(process.env).catch((error: unknown) => {
+    console.warn("[terminal-runtime] herdr-core version unreadable:", error instanceof Error ? error.name : "UnknownError");
+    return null;
+  });
+  const engineStatus = createEngineStatusReporter({
+    engine: resolveTerminalEngine(process.env),
+    probe: async () => {
+      if (!herdrVersion) throw new HerdrCoreUnavailableError("not_installed");
+      return ensureHerdrCore({
+        socketPath: herdrCoreSocketPath({ XDG_RUNTIME_DIR: runtimeEnvironment.XDG_RUNTIME_DIR }),
+        mode: { managed: true, expectedVersion: herdrVersion, startUnit: () => controller.startHerdrCore() },
+      });
+    },
+  });
   const server = new TerminalRuntimeSocketServer({
     socketPath,
     runtime,
     agentStatus: createTerminalAgentStatusIndex({ homePath, store }),
+    engineStatus,
   });
   await server.start();
   const orphanSweep = startTerminalOrphanSweepLifecycle({

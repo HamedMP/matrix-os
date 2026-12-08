@@ -1,0 +1,28 @@
+[Unit]
+Description=Matrix OS herdr-core terminal engine
+Documentation=https://github.com/herdrdev/herdr-core
+ConditionPathExists=/opt/matrix/bin/hc
+
+[Service]
+# `hc serve` is the core in the foreground. Programs live in herdr-core's own
+# holder units, so a core restart never ends them (spec 2772 A1).
+Type=exec
+Environment=HC_SESSION=matrix
+Environment=MATRIX_HOME=/home/matrix/home
+Environment=XDG_RUNTIME_DIR=%t
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=%t/bus
+Environment=XDG_STATE_HOME=/home/matrix/home/.local/state
+Environment=XDG_CONFIG_HOME=/home/matrix/home/.config
+WorkingDirectory=/home/matrix/home
+ExecStart=/opt/matrix/bin/hc serve
+Slice=matrix-terminal.slice
+Restart=always
+RestartSec=1
+TimeoutStartSec=15
+TimeoutStopSec=10
+KillMode=process
+MemoryAccounting=yes
+TasksAccounting=yes
+
+[Install]
+WantedBy=default.target
