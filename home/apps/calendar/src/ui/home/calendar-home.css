@@ -3,6 +3,7 @@
   box-sizing: border-box; display: grid; grid-template-columns: minmax(260px, 1fr) minmax(0, 1.6fr); gap: 16px; align-items: start;
   height: 100%; min-height: 0; overflow: auto; padding: 24px clamp(16px, 2.4vw, 32px); background: var(--app-bg); color: var(--app-fg);
 }
+.cal-home:not(.cal-home--empty) { align-content: start; }
 .cal-home__nav { padding: 12px 10px; }
 .cal-home__nav ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
 .cal-home__side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
@@ -29,6 +30,18 @@
 .cal-home__upcoming li { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 8px; font-size: 13px; }
 .cal-home__upcoming-day { color: var(--app-muted-fg); }
 @media (max-width: 860px) { .cal-home { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 720px) {
+  :root[data-studio-v2] .cal-app .oui-frame__body:has(> .oui-frame__rail > .cal-home__nav) {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  :root[data-studio-v2] .oui-frame__rail:has(> .cal-home__nav) {
+    display: block; min-width: 0; padding: 0; overflow-x: auto;
+    border-right: 0; border-bottom: 1px solid var(--oui-line); background: var(--app-bg);
+  }
+  :root[data-studio-v2] .cal-home__nav { padding: 4px 12px; }
+  :root[data-studio-v2] .cal-home__nav ul { flex-direction: row; }
+  :root[data-studio-v2] .cal-home__nav .oui-home__nav-item { width: auto; white-space: nowrap; }
+}
 .cal-home__rabbit { grid-column: 1 / -1; justify-self: stretch; align-self: start; }
 .cal-home--empty { display: grid; place-items: center; grid-template-columns: minmax(0, 1fr); }
 /* Free-busy across accounts (CAL-4). */
