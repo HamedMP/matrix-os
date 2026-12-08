@@ -219,10 +219,17 @@ export function applyHarnessSettings(input: {
       : instance;
     const systemSource = enabledHarness
       ? input.settings?.accessSources.find((source) => source.id === enabledHarness.accessSourceId) : undefined;
+    // Settings negotiation only: an installed system runtime that cannot run its saved route keeps the server-issued
+    // setup command Settings advertises ("Open setup in Terminal"). Chat admission still sees it as not runnable.
+    const withSystemSetup = (projected: ReturnType<typeof unavailableInstance>) => (
+      input.includeSettingsSetupActions && executable && systemHarness !== null
+        ? { ...projected, setupActions: instance.setupActions.length > 0
+          ? instance.setupActions : [input.systemRepairAction(systemHarness)] }
+        : projected);
     if (systemHarness !== null && configuredHarnesses.length > 0) {
       if (enabledHarnesses.length !== 1 || !enabledHarness
         || !isSupportedGenericHarnessCredentialRoute(enabledHarness, systemSource)) {
-        return unavailableInstance(configuredInstance, "runtime_not_runnable");
+        return withSystemSetup(unavailableInstance(configuredInstance, "runtime_not_runnable"));
       }
       // Local native inventory cannot override an explicit negative owner route.
       // Unknown native authentication remains eligible for an owner attempt.
@@ -234,7 +241,7 @@ export function applyHarnessSettings(input: {
       }
       if (systemSource?.kind === "harness_profile") {
         if (!isLocallyObservedNativeHarnessRoute(enabledHarness, systemSource, input.now) || !executable) {
-          return unavailableInstance(configuredInstance, "runtime_not_runnable");
+          return withSystemSetup(unavailableInstance(configuredInstance, "runtime_not_runnable"));
         }
         return configuredSystemInstance(configuredInstance, enabledHarness, systemSource);
       }
