@@ -1,6 +1,7 @@
 import { sql } from 'kysely';
 import type { Campaign, CampaignCreate, CampaignPatch } from '@matrix-os/contracts/growth';
 import type { PlatformDB } from '../db.js';
+import { backfillCampaignFromLedger, lockCampaignFundingPolicy } from './campaign-claim.js';
 
 /** Promotion campaign rows (spec 2793 §6, R-CR-1). Writes are revision-checked in the statement. */
 
@@ -38,13 +39,20 @@ export async function listCampaigns(db: PlatformDB): Promise<Campaign[]> {
 /** Creates a campaign once; an existing id is left untouched and returned. */
 export async function createCampaign(db: PlatformDB, input: CampaignCreate & { updatedBy: string; at: Date }): Promise<Campaign> {
   const at = input.at.toISOString();
-  await db.executor.insertInto('ai_funded_promotion_campaigns').values({
-    campaign_id: input.campaignId, audience: input.audience, amount_microusd: input.amountMicrousd,
-    budget_microusd: input.budgetMicrousd, max_claims: input.maxClaims, valid_from: input.validFrom ?? at,
-    valid_until: input.validUntil ?? null, credit_ttl_days: input.creditTtlDays ?? null,
-    updated_by: input.updatedBy, created_at: at, updated_at: at,
-  }).onConflict((oc) => oc.column('campaign_id').doNothing()).execute();
-  return (await getCampaign(db, input.campaignId))!;
+  return db.transaction(async (trx) => {
+    await lockCampaignFundingPolicy(trx);
+    await trx.executor.insertInto('ai_funded_promotion_campaigns').values({
+      campaign_id: input.campaignId, audience: input.audience, amount_microusd: input.amountMicrousd,
+      budget_microusd: input.budgetMicrousd, max_claims: input.maxClaims, valid_from: input.validFrom ?? at,
+      valid_until: input.validUntil ?? null, credit_ttl_days: input.creditTtlDays ?? null,
+      updated_by: input.updatedBy, created_at: at, updated_at: at,
+    }).onConflict((oc) => oc.column('campaign_id').doNothing()).execute();
+    const stored = await trx.executor.selectFrom('ai_funded_promotion_campaigns').selectAll()
+      .where('campaign_id', '=', input.campaignId).executeTakeFirstOrThrow();
+    if (stored.history_backfilled) return toCampaign(stored);
+    await backfillCampaignFromLedger(trx, input.campaignId);
+    return (await getCampaign(trx, input.campaignId))!;
+  });
 }
 
 export type PatchResult = { kind: 'ok'; campaign: Campaign } | { kind: 'conflict'; current: Campaign } | { kind: 'not_found' } | { kind: 'invalid' };
@@ -57,19 +65,27 @@ export type PatchResult = { kind: 'ok'; campaign: Campaign } | { kind: 'conflict
 export async function patchCampaign(db: PlatformDB, input: { campaignId: string; patch: CampaignPatch; updatedBy: string; at: Date }): Promise<PatchResult> {
   const { patch } = input;
   try {
-    const row = await db.executor.updateTable('ai_funded_promotion_campaigns').set({
-      ...(patch.state === undefined ? {} : { state: patch.state }),
-      ...(patch.budgetMicrousd === undefined ? {} : { budget_microusd: patch.budgetMicrousd }),
-      ...(patch.maxClaims === undefined ? {} : { max_claims: patch.maxClaims }),
-      ...(patch.validUntil === undefined ? {} : { valid_until: patch.validUntil }),
-      revision: sql<number>`revision + 1`, updated_by: input.updatedBy, updated_at: input.at.toISOString(),
-    }).where('campaign_id', '=', input.campaignId).where('revision', '=', patch.baseRevision)
-      .returningAll().executeTakeFirst();
-    if (row) return { kind: 'ok', campaign: toCampaign(row) };
+    return await db.transaction(async (trx) => {
+      await lockCampaignFundingPolicy(trx);
+      let current = await getCampaign(trx, input.campaignId);
+      if (!current) return { kind: 'not_found' };
+      if (current.revision !== patch.baseRevision) return { kind: 'conflict', current };
+      if (patch.state === 'active') {
+        await backfillCampaignFromLedger(trx, input.campaignId);
+        current = (await getCampaign(trx, input.campaignId))!;
+      }
+      const row = await trx.executor.updateTable('ai_funded_promotion_campaigns').set({
+        ...(patch.state === undefined ? {} : { state: patch.state }),
+        ...(patch.budgetMicrousd === undefined ? {} : { budget_microusd: patch.budgetMicrousd }),
+        ...(patch.maxClaims === undefined ? {} : { max_claims: patch.maxClaims }),
+        ...(patch.validUntil === undefined ? {} : { valid_until: patch.validUntil }),
+        revision: sql<number>`revision + 1`, updated_by: input.updatedBy, updated_at: input.at.toISOString(),
+      }).where('campaign_id', '=', input.campaignId).where('revision', '=', current.revision)
+        .returningAll().executeTakeFirstOrThrow();
+      return { kind: 'ok', campaign: toCampaign(row) };
+    });
   } catch (error: unknown) {
     if (error instanceof Error && 'code' in error && error.code === '23514') return { kind: 'invalid' };
     throw error;
   }
-  const current = await getCampaign(db, input.campaignId);
-  return current ? { kind: 'conflict', current } : { kind: 'not_found' };
 }

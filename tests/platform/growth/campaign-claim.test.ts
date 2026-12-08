@@ -5,6 +5,7 @@ import { createCampaign, getCampaign, patchCampaign } from '../../../packages/pl
 import { createTestPlatformDb, destroyTestPlatformDb } from '../platform-db-test-helper.js';
 import { createScopedPlatformDbs, freeTierPostgresUrl, type ScopedPlatformDbs } from '../free-tier-postgres-helper.js';
 import { addRuntime, enableGlobalPolicy, fundedHarness, USD } from './funded-fixture.js';
+import { claimFreeStarterIfConfigured, patchFreeAiPolicy, setFreeAiPolicyGate } from '../../../packages/platform/src/growth/free-ai-policy.js';
 
 /**
  * Authoritative promotion campaigns (spec 2793 R-CR-1..3, ENG-275). Faults
@@ -35,7 +36,7 @@ describe('campaign claims', () => {
     ({ db } = await createTestPlatformDb());
     grant = fundedHarness(db, { now: T0 }).repo.grantCreditInTransaction;
   });
-  afterEach(async () => { await destroyTestPlatformDb(db); });
+  afterEach(async () => { setFreeAiPolicyGate(null); await destroyTestPlatformDb(db); });
 
   it('grants once per owner across runtimes, idempotent on retry', async () => {
     await setup(db);
@@ -102,6 +103,43 @@ describe('campaign claims', () => {
     expect(await getCampaign(db, 'starter-test')).toMatchObject({ claimedCount: 1, claimedMicrousd: 5 * USD });
     expect((await claimCampaign(db, { campaignId: 'starter-test', identity, at: T0, grant })).kind).toBe('already_claimed');
     expect(await ledgerFor(db, 'user_env')).toHaveLength(1);
+  });
+
+  it('guards the free claim even when the stored starter points to a paid campaign', async () => {
+    await enableGlobalPolicy(db);
+    await createCampaign(db, { campaignId: 'starter-test', audience: 'paid', amountMicrousd: 5 * USD,
+      budgetMicrousd: 5 * USD, maxClaims: 1, updatedBy: 'test', at: T0 });
+    await db.executor.updateTable('growth_free_ai_policy').set({ starter_campaign_id: 'starter-test' }).execute();
+    setFreeAiPolicyGate(async () => true);
+    const identity = await addRuntime(db, 'user_free', 'customer', T0);
+    expect(await db.transaction((trx) => claimFreeStarterIfConfigured(trx, { identity, at: T0, grant }))).toEqual({ kind: 'inactive' });
+    expect(await ledgerFor(db, 'user_free')).toHaveLength(0);
+    expect(await getCampaign(db, 'starter-test')).toMatchObject({ claimedCount: 0 });
+  });
+
+  it('counts historical credit on campaign creation and replays its recorded amount and expiry', async () => {
+    await enableGlobalPolicy(db);
+    const identity = await addRuntime(db, 'user_legacy', 'customer', T0);
+    const expiresAt = new Date(T0.getTime() + 86_400_000).toISOString();
+    const entryId = campaignLedgerEntryId('starter-test', identity.ownerId);
+    await grant(db, { entryId, identity, kind: 'promotional_grant', amountMicrousd: 2 * USD,
+      sourceReference: 'starter-test', expiresAt }, T0.toISOString());
+    await setup(db, { maxClaims: 1 });
+    const replay = await claimCampaign(db, { campaignId: 'starter-test', identity, at: T0, grant });
+    expect(replay).toEqual({ kind: 'already_claimed', ledgerEntryId: entryId });
+    expect(await getCampaign(db, 'starter-test')).toMatchObject({ claimedCount: 1, claimedMicrousd: 2 * USD });
+    const next = await addRuntime(db, 'user_next', 'customer', T0);
+    expect(await claimCampaign(db, { campaignId: 'starter-test', identity: next, at: T0, grant })).toEqual({ kind: 'exhausted' });
+    expect(await ledgerFor(db, 'user_legacy')).toHaveLength(1);
+  });
+
+  it('accounts for historical grants before saving the starter policy', async () => {
+    await setup(db, { maxClaims: 1 });
+    const identity = await addRuntime(db, 'user_migrated', 'customer', T0);
+    await grant(db, { entryId: campaignLedgerEntryId('starter-test', identity.ownerId), identity, kind: 'promotional_grant',
+      amountMicrousd: 2 * USD, sourceReference: 'starter-test', expiresAt: null }, T0.toISOString());
+    await patchFreeAiPolicy(db, { baseRevision: 1, starterCampaignId: 'starter-test', updatedBy: 'operator', at: T0 });
+    expect(await getCampaign(db, 'starter-test')).toMatchObject({ claimedCount: 1, claimedMicrousd: 2 * USD });
   });
 
   it('applies the credit lifetime when a campaign sets one', async () => {

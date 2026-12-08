@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { sql } from 'kysely';
+import type { Campaign } from '@matrix-os/contracts/growth';
 import type { PlatformDB } from '../db.js';
 import { withAccountDeletionOwnerLock } from '../account-deletion/admission.js';
 import { AiFundedPolicyError } from '../ai-funded-policy-errors.js';
@@ -53,12 +54,18 @@ function creditExpiry(at: Date, ttlDays: number | null): string | null {
   return ttlDays === null ? null : new Date(at.getTime() + ttlDays * 86_400_000).toISOString();
 }
 
+/** Serialize activation/backfill with claims before taking any campaign or policy row lock. */
+export async function lockCampaignFundingPolicy(trx: PlatformDB): Promise<void> {
+  await sql`SELECT 1 FROM ai_funded_global_policy WHERE policy_id = 'default' FOR UPDATE`.execute(trx.executor);
+}
+
 export async function claimCampaignInTransaction(
   trx: PlatformDB,
   input: {
     campaignId: string;
     identity: CampaignGrantInput['identity'];
     reasonKey?: string;
+    requiredAudience?: Campaign['audience'];
     at: Date;
     grant: CampaignLedgerGrant;
   },
@@ -69,13 +76,20 @@ export async function claimCampaignInTransaction(
   const atIso = input.at.toISOString();
   await withAccountDeletionOwnerLock(trx, ownerId, async () => undefined);
   await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`funded-ai-owner:${ownerId}`}, 0))`.execute(trx.executor);
-  const existing = await trx.executor.selectFrom('ai_funded_promotion_claims').select('ledger_entry_id')
-    .where('campaign_id', '=', input.campaignId).where('clerk_user_id', '=', ownerId)
-    .where('reason_key', '=', reasonKey).executeTakeFirst();
   // Program lock order for funded rows: the global policy row before the
   // campaign row, as free admission takes it, so a funding read and an
   // admission for two owners can never wait on each other.
-  await sql`SELECT 1 FROM ai_funded_global_policy WHERE policy_id = 'default' FOR UPDATE`.execute(trx.executor);
+  await lockCampaignFundingPolicy(trx);
+  const campaign = await trx.executor.selectFrom('ai_funded_promotion_campaigns')
+    .select(['state', 'valid_from', 'valid_until', 'audience', 'history_backfilled'])
+    .where('campaign_id', '=', input.campaignId).executeTakeFirst();
+  if (!campaign) return { kind: 'not_found' };
+  if (!campaign.history_backfilled || (input.requiredAudience && campaign.audience !== input.requiredAudience)) {
+    return { kind: 'inactive' };
+  }
+  const existing = await trx.executor.selectFrom('ai_funded_promotion_claims').select('ledger_entry_id')
+    .where('campaign_id', '=', input.campaignId).where('clerk_user_id', '=', ownerId)
+    .where('reason_key', '=', reasonKey).executeTakeFirst();
   if (existing) {
     // Replaying the original grant (same entry, amount and expiry) moves any
     // unallocated remainder to this runtime when the owner replaced their
@@ -96,20 +110,19 @@ export async function claimCampaignInTransaction(
     }
     return { kind: 'already_claimed', ledgerEntryId: existing.ledger_entry_id };
   }
-  const reserved = await trx.executor.updateTable('ai_funded_promotion_campaigns').set({
+  let reserve = trx.executor.updateTable('ai_funded_promotion_campaigns').set({
     claimed_count: sql<number>`claimed_count + 1`,
     claimed_microusd: sql<number>`claimed_microusd + amount_microusd`,
   }).where('campaign_id', '=', input.campaignId)
     .where('state', '=', 'active')
+    .where('history_backfilled', '=', true)
     .where(sql<boolean>`valid_from <= ${atIso}::timestamptz`)
     .where(sql<boolean>`(valid_until IS NULL OR valid_until > ${atIso}::timestamptz)`)
     .where(sql<boolean>`claimed_count < max_claims`)
-    .where(sql<boolean>`claimed_microusd + amount_microusd <= budget_microusd`)
-    .returning(['amount_microusd', 'credit_ttl_days']).executeTakeFirst();
+    .where(sql<boolean>`claimed_microusd + amount_microusd <= budget_microusd`);
+  if (input.requiredAudience) reserve = reserve.where('audience', '=', input.requiredAudience);
+  const reserved = await reserve.returning(['amount_microusd', 'credit_ttl_days']).executeTakeFirst();
   if (!reserved) {
-    const campaign = await trx.executor.selectFrom('ai_funded_promotion_campaigns').select(['state', 'valid_from', 'valid_until'])
-      .where('campaign_id', '=', input.campaignId).executeTakeFirst();
-    if (!campaign) return { kind: 'not_found' };
     const open = campaign.state === 'active' && Date.parse(campaign.valid_from) <= input.at.getTime()
       && (campaign.valid_until === null || Date.parse(campaign.valid_until) > input.at.getTime());
     return { kind: open ? 'exhausted' : 'inactive' };
@@ -150,6 +163,7 @@ export async function claimCampaign(
  */
 export async function backfillCampaignFromLedger(db: PlatformDB, campaignId: string): Promise<number> {
   return db.transaction(async (trx) => {
+    await lockCampaignFundingPolicy(trx);
     // Same lock order as live claims: the campaign row before any claim row.
     await sql`SELECT 1 FROM ai_funded_promotion_campaigns WHERE campaign_id = ${campaignId} FOR UPDATE`.execute(trx.executor);
     const added = await sql<{ amount_microusd: string }>`
@@ -161,17 +175,17 @@ export async function backfillCampaignFromLedger(db: PlatformDB, campaignId: str
       ON CONFLICT DO NOTHING
       RETURNING amount_microusd
     `.execute(trx.executor);
-    if (added.rows.length === 0) return 0;
     const total = added.rows.reduce((sum, row) => sum + Number(row.amount_microusd), 0);
     // Budget and cap are raised to fit history, never refused: these grants already happened.
     await sql`
       UPDATE ai_funded_promotion_campaigns SET
+        history_backfilled = true,
         claimed_count = claimed_count + ${added.rows.length},
         claimed_microusd = claimed_microusd + ${total},
         max_claims = GREATEST(max_claims, claimed_count + ${added.rows.length}),
         budget_microusd = GREATEST(budget_microusd, claimed_microusd + ${total}),
-        revision = revision + 1
-      WHERE campaign_id = ${campaignId}
+        revision = revision + ${added.rows.length > 0 ? 1 : 0}
+      WHERE campaign_id = ${campaignId} AND (NOT history_backfilled OR ${added.rows.length} > 0)
     `.execute(trx.executor);
     return added.rows.length;
   });
