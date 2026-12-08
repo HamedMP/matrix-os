@@ -101,6 +101,12 @@ describe("MatrixOS.officeHome on Web", () => {
     expect(hostErrors).toHaveLength(1);
   });
 
+  // Fault: Calendar's flag probe is refused by the host, or Calendar can send a home kind.
+  it("lets Calendar ask only whether the home is on", async () => {
+    expect(JSON.parse(prepareAppBridgeFetch("calendar", OFFICE_HOME_BRIDGE_PATH, { method: "POST", body: JSON.stringify({ kind: "home.enabled" }) }).init.body as string)).toEqual({ app: "calendar", input: { kind: "home.enabled" } });
+    expect(() => prepareAppBridgeFetch("calendar", OFFICE_HOME_BRIDGE_PATH, { method: "POST", body: JSON.stringify({ kind: "home.list", view: "recent" }) })).toThrow();
+  });
+
   // Fault: a server conflict reaches the app as a generic failure instead of `conflict`.
   it("surfaces the route's error code", async () => {
     const { officeHome } = mountBridge("docs");

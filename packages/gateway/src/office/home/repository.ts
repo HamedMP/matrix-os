@@ -18,6 +18,9 @@ import type { OfficeHomeKeyset } from "./cursor.js";
 
 type Row = Selectable<OfficeHomeDatabase["office_home_items"]>;
 
+/** A removed row is kept this long for its undo, then deleted by the next touch. */
+export const OFFICE_HOME_REMOVED_TTL_MS = 30_000;
+
 export const OFFICE_SOURCE_LABELS: Record<OfficeSource, string> = {
   this_computer: "This computer",
   matrix_home: "Matrix home",
@@ -132,6 +135,10 @@ export class OfficeHomeRepository {
         updated_at: at,
       }))).returningAll().executeTakeFirstOrThrow();
       await evict(trx, input.ownerId, input.app, row.id);
+      // Removed rows outlive their undo window by a margin, then go.
+      await trx.deleteFrom("office_home_items")
+        .where("owner_id", "=", input.ownerId).where("app", "=", input.app)
+        .where("removed_at", "<", new Date(at.getTime() - OFFICE_HOME_REMOVED_TTL_MS)).execute();
       return toRecord(row);
     });
   }
@@ -152,12 +159,29 @@ export class OfficeHomeRepository {
   async remove(ownerId: string, app: OfficeApp, id: string, baseRevision: number): Promise<number> {
     const at = this.clock();
     const row = await this.db.updateTable("office_home_items")
-      .set({ removed_at: at, pinned_at: null, revision: sql`revision + 1`, updated_at: at })
+      .set({ removed_at: at, revision: sql`revision + 1`, updated_at: at })
       .where("owner_id", "=", ownerId).where("app", "=", app).where("id", "=", id)
       .where("revision", "=", baseRevision).where("removed_at", "is", null)
       .returning("revision").executeTakeFirst();
     if (row) return Number(row.revision);
     throw new OfficeHomeError(await this.missOrConflict(ownerId, app, id));
+  }
+
+  /**
+   * Undoes a remove (the 5 s undo of spec 2788 §4), only at `baseRevision`:
+   * the row comes back with its pin and its place in Recent (same opened time).
+   */
+  async restore(ownerId: string, app: OfficeApp, id: string, baseRevision: number): Promise<OfficeHomeRecord> {
+    const at = this.clock();
+    const row = await this.db.updateTable("office_home_items")
+      .set({ removed_at: null, revision: sql`revision + 1`, updated_at: at })
+      .where("owner_id", "=", ownerId).where("app", "=", app).where("id", "=", id)
+      .where("revision", "=", baseRevision).where("removed_at", "is not", null)
+      .returningAll().executeTakeFirst();
+    if (row) return toRecord(row);
+    const current = await this.db.selectFrom("office_home_items").select(["removed_at"])
+      .where("owner_id", "=", ownerId).where("app", "=", app).where("id", "=", id).executeTakeFirst();
+    throw new OfficeHomeError(!current ? "not_found" : "conflict");
   }
 
   /**

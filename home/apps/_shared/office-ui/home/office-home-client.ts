@@ -21,8 +21,8 @@ export interface OfficeHomeBridge extends FeatureSnapshotBridge {
 export type OfficeHomeFlag = boolean | null;
 
 function readFlag(bridge: OfficeHomeBridge | undefined): OfficeHomeFlag | "probe" {
+  if (bridge?.features && "office_v2" in bridge.features) return bridge.features.office_v2 ?? null;
   if (!bridge?.officeHome) return false;
-  if (bridge.features && "office_v2" in bridge.features) return bridge.features.office_v2 ?? null;
   // swarm-stub: MatrixOS.features from WS-2. Until the host provides the
   // snapshot, the gateway's own gate decides: the home is on only when the
   // office home routes answer.
@@ -50,7 +50,7 @@ export function useOfficeHomeFlag(bridge: OfficeHomeBridge | undefined): OfficeH
   useEffect(() => {
     if (read !== "probe" || !bridge?.officeHome) return undefined;
     let live = true;
-    bridge.officeHome.list({ view: "recent", limit: 1 }).then(
+    bridge.officeHome.enabled().then(
       () => { if (live) setProbed(true); },
       (error: unknown) => {
         if (!isUnavailable(error)) console.warn("[office-home] probe failed", error instanceof Error ? error.name : "UnknownError");
@@ -78,8 +78,18 @@ export interface OfficeHomeState {
   keepMine: (id: string) => void;
   /** Drop the owner's choice after a conflict and show the server's state. */
   useTheirs: (id: string) => void;
-  remove: (item: OfficeHomeItem) => Promise<void>;
+  /** Removes from Recent at once; the server confirms, then an Undo stays offered for {@link UNDO_WINDOW_MS}. */
+  remove: (item: OfficeHomeItem) => void;
+  /** The last removal the owner can still undo. */
+  removed: OfficeHomeItem | null;
+  /** A remove or its undo failed; the list was reloaded from the server. */
+  removeFailed: boolean;
+  undoRemove: () => void;
+  dismissRemoved: () => void;
 }
+
+/** How long Undo is offered after a removal (spec 2788 §4 Coyote time). */
+export const UNDO_WINDOW_MS = 5_000;
 
 /** The home cache kept in memory per app, so a reopened home paints in one frame and then reconciles (spec §4). */
 const memory = new Map<string, { items: OfficeHomeItem[]; pinned: OfficeHomeItem[]; counts: OfficeHomeCounts; asOf: string }>();
@@ -162,13 +172,41 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
     reload();
   }, [reload]);
 
-  const remove = useCallback(async (item: OfficeHomeItem) => {
+  const [removed, setRemoved] = useState<{ item: OfficeHomeItem; revision: number } | null>(null);
+  const [removeError, setRemoveError] = useState(false);
+  const remove = useCallback((item: OfficeHomeItem) => {
     if (!officeHome) return;
-    await officeHome.remove({ id: item.id, baseRevision: item.revision });
-    if (!live.current) return;
+    // Optimistic: the card goes at once; a failure puts it back and says so.
     setItems((list) => list.filter((entry) => entry.id !== item.id));
     setPinnedServer((list) => list.filter((entry) => entry.id !== item.id));
-  }, [officeHome]);
+    officeHome.remove({ id: item.id, baseRevision: item.revision }).then(
+      ({ revision }) => { if (live.current) setRemoved({ item, revision }); },
+      (error: unknown) => {
+        console.warn("[office-home] remove failed", error instanceof Error ? error.name : "UnknownError");
+        if (!live.current) return;
+        setRemoveError(true);
+        reload();
+      },
+    );
+  }, [officeHome, reload]);
+  useEffect(() => {
+    if (!removed) return undefined;
+    const timer = setTimeout(() => setRemoved(null), UNDO_WINDOW_MS);
+    return () => clearTimeout(timer);
+  }, [removed]);
+  const undoRemove = useCallback(() => {
+    if (!removed || !officeHome) return;
+    const { item, revision } = removed;
+    setRemoved(null);
+    officeHome.restore({ id: item.id, baseRevision: revision }).then(
+      () => { if (live.current) reload(); },
+      (error: unknown) => {
+        console.warn("[office-home] undo failed", error instanceof Error ? error.name : "UnknownError");
+        if (live.current) { setRemoveError(true); reload(); }
+      },
+    );
+  }, [removed, officeHome, reload]);
+  const dismissRemoved = useCallback(() => { setRemoved(null); setRemoveError(false); }, []);
 
   const at = now();
   const visible = withPendingPins(items, pending, at);
@@ -184,6 +222,7 @@ export function useOfficeHome(officeHome: MatrixOSOfficeHome | undefined, cacheK
     officeHome, status, items: visible, pinned, counts: shownCounts, asOf,
     conflicts: pending.filter((entry) => entry.conflict).map((entry) => entry.id),
     reload, togglePin, keepMine, useTheirs, remove,
+    removed: removed?.item ?? null, removeFailed: removeError, undoRemove, dismissRemoved,
   };
 }
 

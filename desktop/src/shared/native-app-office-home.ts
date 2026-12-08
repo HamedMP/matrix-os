@@ -3,7 +3,7 @@ import {
   OFFICE_HOME_ERROR_MESSAGES,
   createOfficeHomeClient,
   isOfficeHomeBridgeError,
-  type OfficeBridgeInput,
+  type OfficeBridgeAnyInput,
   type OfficeHomeErrorCode,
 } from "@matrix-os/contracts/office-home";
 
@@ -29,13 +29,15 @@ async function settle<T>(run: () => Promise<T>): Promise<NativeAppOfficeHomeResu
 }
 
 /** The object the preload exposes as `officeHome`. */
-export function createNativeAppOfficeHomeBridge(invoke: (input: OfficeBridgeInput) => Promise<unknown>) {
+export function createNativeAppOfficeHomeBridge(invoke: (input: OfficeBridgeAnyInput) => Promise<unknown>) {
   const client = createOfficeHomeClient(invoke);
   return Object.freeze({
+    enabled: () => settle(() => client.enabled()),
     list: (request: Parameters<typeof client.list>[0]) => settle(() => client.list(request)),
     touch: (request: Parameters<typeof client.touch>[0]) => settle(() => client.touch(request)),
     pin: (request: Parameters<typeof client.pin>[0]) => settle(() => client.pin(request)),
     remove: (request: Parameters<typeof client.remove>[0]) => settle(() => client.remove(request)),
+    restore: (request: Parameters<typeof client.restore>[0]) => settle(() => client.restore(request)),
     import: (entries: Parameters<typeof client.import>[0]) => settle(() => client.import(entries)),
     thumbnail: (path: string) => settle(() => client.thumbnail(path)),
   });

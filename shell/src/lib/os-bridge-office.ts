@@ -6,11 +6,11 @@ import {
   OFFICE_HOME_IMPORT_MAX_BYTES,
   OFFICE_HOME_REPLY_MAX_BYTES,
   OFFICE_HOME_TIMEOUT_MS,
-  OfficeAppSchema,
-  OfficeBridgeInputSchema,
+  OfficeBridgeAnyInputSchema,
+  OfficeBridgeRequestSchema,
   OfficeHomeErrorBodySchema,
   officeBridgeRequestBytes,
-  type OfficeBridgeKind,
+  type OfficeBridgeAnyKind,
 } from "@matrix-os/contracts/office-home";
 
 /** The frame waits a little longer than the parent so the parent's own timeout reply arrives first. */
@@ -59,10 +59,12 @@ export function buildOfficeHomeBridgeSource(): string {
         return input;
       }
       return Object.freeze({
+        enabled: function() { return request({ kind: "home.enabled" }); },
         list: function(options) { return request(withKind("home.list", options)); },
         touch: function(options) { return request(withKind("home.touch", options)); },
         pin: function(options) { return request(withKind("home.pin", options)); },
         remove: function(options) { return request(withKind("home.remove", options)); },
+        restore: function(options) { return request(withKind("home.restore", options)); },
         import: function(entries) { return request({ kind: "home.import", entries: entries }); },
         thumbnail: function(path) { return request({ kind: "thumbnail", path: path }); }
       });
@@ -75,7 +77,7 @@ function utf8BytesWithin(text: string, maxBytes: number): boolean {
 }
 
 /** Kind of each bound office request, so the reply is checked against the right schema. */
-const officeRequestKinds = new WeakMap<RequestInit, OfficeBridgeKind>();
+const officeRequestKinds = new WeakMap<RequestInit, OfficeBridgeAnyKind>();
 
 /**
  * Binds the trusted app identity to an office home request. The app sends
@@ -83,7 +85,6 @@ const officeRequestKinds = new WeakMap<RequestInit, OfficeBridgeKind>();
  * the office bridge; any other app is refused here before a request is made.
  */
 export function prepareAppOfficeRequest(app: string, init: RequestInit): RequestInit {
-  const officeApp = OfficeAppSchema.parse(app);
   if (init.method !== "POST" || typeof init.body !== "string" || !utf8BytesWithin(init.body, OFFICE_HOME_IMPORT_MAX_BYTES)) {
     throw new Error("Invalid office request");
   }
@@ -91,21 +92,22 @@ export function prepareAppOfficeRequest(app: string, init: RequestInit): Request
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Invalid office request");
   const candidate: Record<string, unknown> = { ...raw };
   delete candidate.app;
-  const input = OfficeBridgeInputSchema.parse(candidate);
-  const body = JSON.stringify({ app: officeApp, input });
+  // The app and the input are checked together: Calendar and Mail may only ask whether the home is on.
+  const { input } = OfficeBridgeRequestSchema.parse({ app, input: candidate });
+  const body = JSON.stringify({ app, input });
   if (!utf8BytesWithin(body, officeBridgeRequestBytes(input.kind))) throw new Error("Invalid office request");
   const bound: RequestInit = { method: "POST", headers: { "content-type": "application/json" }, body };
   officeRequestKinds.set(bound, input.kind);
   return bound;
 }
 
-function officeKindOf(init: RequestInit): OfficeBridgeKind {
+function officeKindOf(init: RequestInit): OfficeBridgeAnyKind {
   const known = officeRequestKinds.get(init);
   if (known) return known;
   if (typeof init.body !== "string") throw new Error("Invalid office request");
   const parsed: unknown = JSON.parse(init.body);
   if (!parsed || typeof parsed !== "object" || !("input" in parsed)) throw new Error("Invalid office request");
-  return OfficeBridgeInputSchema.parse(parsed.input).kind;
+  return OfficeBridgeAnyInputSchema.parse(parsed.input).kind;
 }
 
 /**

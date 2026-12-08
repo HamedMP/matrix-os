@@ -4,7 +4,7 @@
  * Recent grid and the template strip. Data comes from `useOfficeHome`; this
  * component only renders and routes clicks.
  */
-import { Clock, FolderOpen, Grid2x2, House, LayoutTemplate, Paperclip, Pin, PinOff, Play, Plus, RotateCw, Sparkles, Trash2 } from "lucide-react";
+import { Clock, FolderOpen, Grid2x2, House, LayoutTemplate, Paperclip, Pin, PinOff, Play, Plus, RotateCw, Sparkles, Trash2, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { OfficeHomeItem } from "../../matrix-os";
 import { AppFrame } from "../AppFrame";
@@ -109,6 +109,9 @@ export function OfficeHome({ appName, titleIcon, kind, newLabel, noun, home, tem
         <span className="oui-home__card-name">{item.name}</span>
         <span className="oui-home__card-line">{item.state === "missing" ? "File not found" : cardLine(item, at)}</span>
       </button>
+      <button type="button" className="oui-home__card-remove" aria-label={`Remove ${item.name} from Recent`} onClick={() => home.remove(item)}>
+        <X size={14} />
+      </button>
       <button type="button" className="oui-home__card-pin" aria-pressed={item.pinnedAt !== null}
         aria-label={item.pinnedAt !== null ? `Unpin ${item.name}` : `Pin ${item.name}`} onClick={() => home.togglePin(item)}>
         {item.pinnedAt !== null ? <PinOff size={14} /> : <Pin size={14} />}
@@ -194,6 +197,20 @@ export function OfficeHome({ appName, titleIcon, kind, newLabel, noun, home, tem
     <AppFrame title={appName} titleIcon={titleIcon} titleActions={header} leftRail={nav} leftRailLabel={`${appName} home`}>
       <div className="oui-home" data-section={section}>
         {notice}
+        <div className="oui-home__live" aria-live="polite">
+          {home.removed && (
+            <div className="oui-home__undo" role="status">
+              <span>Removed {home.removed.name} from Recent</span>
+              <button type="button" className="oui-button oui-button--ghost" onClick={home.undoRemove}>Undo</button>
+            </div>
+          )}
+          {home.removeFailed && !home.removed && (
+            <div className="oui-home__undo" role="alert">
+              <span>That change didn't go through. Your list was refreshed.</span>
+              <button type="button" className="oui-button oui-button--ghost" onClick={home.dismissRemoved}>Dismiss</button>
+            </div>
+          )}
+        </div>
         {section === "home" && home.status === "ready" && home.items.length === 0 && home.pinned.length === 0 ? (
           <EmptyHome
             {...empty}

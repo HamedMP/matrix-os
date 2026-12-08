@@ -11,7 +11,7 @@ import {
   OFFICE_HOME_BRIDGE_MAX_IN_FLIGHT, OFFICE_HOME_ERROR_STATUS, OFFICE_HOME_IMPORT_MAX_BYTES, OFFICE_HOME_REQUEST_MAX_BYTES,
   OFFICE_HOME_ROUTES as R, OfficeBridgeRequestSchema, OfficeHomeImportRequestSchema, OfficeHomeListRequestSchema,
   OfficeHomePinRequestSchema, OfficeHomeRemoveRequestSchema, OfficeHomeTouchRequestSchema, OfficeThumbnailRequestSchema, officeHomeErrorBody,
-  type OfficeApp, type OfficeBridgeInput, type OfficeHomeErrorCode,
+  type OfficeApp, type OfficeBridgeInput, type OfficeHomeErrorCode, type OfficeSuiteApp,
 } from "@matrix-os/contracts/office-home";
 import { appFilesAllowed } from "../../app-files/access.js";
 import { OfficeHomeError, logOfficeHomeFailure, officeHomeErrorCodeFor } from "./errors.js";
@@ -95,6 +95,7 @@ export function createOfficeHomeRoutes(options: OfficeHomeRouteOptions): Hono {
   post(R.touch, small, OfficeHomeTouchRequestSchema, async (s, owner, input) => ({ item: await s.touch(owner, input) }));
   post(R.pin, small, OfficeHomePinRequestSchema, async (s, owner, input) => ({ item: await s.pin(owner, input) }));
   post(R.remove, small, OfficeHomeRemoveRequestSchema, (s, owner, input) => s.remove(owner, input));
+  post(R.restore, small, OfficeHomeRemoveRequestSchema, async (s, owner, input) => ({ item: await s.restore(owner, input) }));
   post(R.import, large, OfficeHomeImportRequestSchema, (s, owner, input) => s.import(owner, input));
   post(R.thumbnail, small, OfficeThumbnailRequestSchema, (s, _owner, input) => s.thumbnail(input.path));
   return routes;
@@ -106,6 +107,7 @@ async function runBridge(service: OfficeHomeService, owner: string, app: OfficeA
     case "home.touch": return { item: await service.touch(owner, { app, path: input.path, source: input.source ?? "matrix_home", anchor: input.anchor, edited: input.edited }) };
     case "home.pin": return { item: await service.pin(owner, { app, id: input.id, pinned: input.pinned, baseRevision: input.baseRevision }) };
     case "home.remove": return service.remove(owner, { app, id: input.id, baseRevision: input.baseRevision });
+    case "home.restore": return { item: await service.restore(owner, { app, id: input.id, baseRevision: input.baseRevision }) };
     case "home.import": return service.import(owner, { app, entries: input.entries });
     case "thumbnail": return service.thumbnail(input.path);
     default: {
@@ -126,14 +128,15 @@ export function createOfficeHomeBridgeRoutes(options: OfficeHomeRouteOptions): H
   const routes = new Hono();
   const admission = createAdmission(options);
   const appAllowed = options.appAllowed ?? appFilesAllowed;
-  const inFlight = new Map<OfficeApp, number>();
+  // One entry per office app (at most four), so the map is bounded by the schema.
+  const inFlight = new Map<OfficeSuiteApp, number>();
   routes.post("/", admission, bodyLimit({ maxSize: OFFICE_HOME_IMPORT_MAX_BYTES, onError: (c) => fail(c, "too_large") }), async (context) => {
     const body = await readJson(context);
     if (!body.ok) return fail(context, body.code);
     const app = (body.value as { app?: unknown } | null)?.app;
-    if (typeof app === "string" && app !== "docs" && app !== "sheets") return fail(context, "forbidden");
+    if (typeof app === "string" && !["docs", "sheets", "calendar", "mail"].includes(app)) return fail(context, "forbidden");
     const parsed = OfficeBridgeRequestSchema.safeParse(body.value);
-    if (!parsed.success) return fail(context, "invalid_request");
+    if (!parsed.success) return fail(context, (app === "calendar" || app === "mail") ? "forbidden" : "invalid_request");
     const { app: officeApp, input } = parsed.data;
     if (input.kind !== "home.import" && JSON.stringify(body.value).length > OFFICE_HOME_REQUEST_MAX_BYTES) return fail(context, "too_large");
     const current = inFlight.get(officeApp) ?? 0;
@@ -141,8 +144,10 @@ export function createOfficeHomeBridgeRoutes(options: OfficeHomeRouteOptions): H
     inFlight.set(officeApp, current + 1);
     try {
       return await run(context, input.kind, async () => {
+        // Admission already checked the gate and the owner; the flag is all this kind reveals.
+        if (input.kind === "home.enabled") return { enabled: true };
         if (!await appAllowed(options.homePath as string, officeApp)) throw new OfficeHomeError("forbidden");
-        return runBridge(options.service as OfficeHomeService, ownerOf(context), officeApp, input);
+        return runBridge(options.service as OfficeHomeService, ownerOf(context), officeApp as OfficeApp, input);
       });
     } finally {
       inFlight.set(officeApp, (inFlight.get(officeApp) ?? 1) - 1);
