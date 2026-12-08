@@ -53,11 +53,19 @@ export function StudioAddAccount({ capabilities, client, personal, harnesses, ac
     title={!choices.length ? "No supported account connection on this computer" : undefined}
     onClick={single?.onSelect}><Plus size={12} aria-hidden />{single?.label.startsWith("Manage ") ? single.label : "Add account"}</Button>;
   if (choices.length < 2) return trigger;
-  return <Menu trigger={trigger} label="Choose a connection" align="end" sections={[{
-    id: "connections", items: choices.map(choice => ({...choice, onSelect: () => {
+  const menuItems = choices.map(choice => {
+    const peers = choices.filter(item => item.label === choice.label);
+    const model = harnesses.find(item => item.id === choice.id)?.route.modelId;
+    const matching = peers.filter(peer => harnesses.find(item => item.id === peer.id)?.route.modelId === model);
+    const label = peers.length === 1 ? choice.label
+      : [choice.label, model, matching.length > 1 ? String(matching.indexOf(choice) + 1) : null].filter(Boolean).join(" · ");
+    return {...choice, label, onSelect: () => {
       // Move focus after the menu has returned it to its trigger.
       if (frame.current !== null) cancelAnimationFrame(frame.current);
       frame.current = requestAnimationFrame(choice.onSelect);
-    }})),
+    }};
+  });
+  return <Menu trigger={trigger} label="Choose a connection" align="end" sections={[{
+    id: "connections", items: menuItems,
   }]} />;
 }

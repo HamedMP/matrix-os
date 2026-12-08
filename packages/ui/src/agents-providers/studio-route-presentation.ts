@@ -1,4 +1,4 @@
-import type { ProviderAccessSource, ProviderHarnessCatalogEntry, ProviderHarnessInstance, ProviderSettingsSnapshot } from "@matrix-os/contracts";
+import { isSupportedGenericHarnessCredentialRoute, type ProviderAccessSource, type ProviderHarnessCatalogEntry, type ProviderHarnessInstance, type ProviderSettingsSnapshot } from "@matrix-os/contracts";
 import { capabilityRowStatus } from "./workflow-row-status.js";
 import { gatewayChatAvailableMicrousd, gatewayPolicyAllowsModel } from "./utils.js";
 
@@ -7,12 +7,13 @@ export function studioRoutePresentation(harness: ProviderHarnessInstance, source
   const effective = sources.find(item => item.id === harness.accessSourceId);
   const saved = sources.find(item => item.id === harness.configuredAccessSourceId);
   const provider = snapshot.modelProviders.find(item => item.id === harness.route.providerId);
-  const invalidNative = harness.harness === "claude" && effective?.kind === "matrix_gateway";
+  const invalidEffective = effective?.kind === "matrix_gateway" && (harness.harness === "claude"
+    || !isSupportedGenericHarnessCredentialRoute(harness, effective, snapshot));
   const model = provider?.models.find(item => item.id === harness.route.modelId);
   const disallowed = effective?.kind === "matrix_gateway" && (!model?.enabled
     || !effective.eligibleModelIds.includes(harness.route.modelId)
     || !gatewayPolicyAllowsModel(snapshot.gatewayPolicy, harness.route.modelId));
-  const unavailable = disallowed || harness.routeAvailability === "catalog_unavailable" || invalidNative || (!effective && Boolean(harness.configuredAccessSourceId || harness.accessSourceId));
+  const unavailable = disallowed || harness.routeAvailability === "catalog_unavailable" || invalidEffective || (!effective && Boolean(harness.configuredAccessSourceId || harness.accessSourceId));
   const activeOperation = ["Installing", "Uninstalling", "Connecting"].includes(connection);
   let status = connection;
   if (!activeOperation && harness.installState === "installed") {
@@ -20,6 +21,7 @@ export function studioRoutePresentation(harness: ProviderHarnessInstance, source
       status = "Route unavailable";
       if (!effective && harness.harness !== "claude" && harness.routeAvailability !== "catalog_unavailable"
         && saved?.kind === "matrix_gateway" && saved.providerId === harness.route.providerId
+        && isSupportedGenericHarnessCredentialRoute({...harness, accessSourceId: saved.id}, saved, snapshot)
         && saved.eligibleModelIds.includes(harness.route.modelId) && saved.readiness.checkedAt
         && Date.parse(saved.readiness.checkedAt) <= now && Date.parse(saved.readiness.staleAfter ?? "") > now) {
         switch (saved.readiness.safeReason) {
@@ -44,7 +46,7 @@ export function studioRoutePresentation(harness: ProviderHarnessInstance, source
   }
   return {
     status,
-    paidThrough: effective && !invalidNative ? effective.displayName : saved ? `${saved.displayName} · saved` : undefined,
+    paidThrough: effective && !invalidEffective ? effective.displayName : saved ? `${saved.displayName} · saved` : undefined,
     model: model?.displayName ?? harness.route.modelId,
     modelProvider: provider?.displayName ?? harness.route.providerId,
     unavailable: unavailable && status !== "Route unavailable",

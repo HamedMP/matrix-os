@@ -73,8 +73,9 @@ export function LocalChatgptSubscription({ actionRef, client, disabled, readOnly
         setReceipt({ client, status: value });
         setPendingRevocation(previous => previous?.client === client && previous.accountId === value.account?.id ? previous : null);
         if (value.bridgeConnected) setError(previous => previous?.client === client && previous.recovery ? null : previous);
-        if ((value.state === "connecting" || value.state === "connected" && !value.bridgeConnected && !value.bridgeFailure) && Date.now() < expires) {
-          timer = setTimeout(() => void read(), 1500);
+        if (value.state === "connecting" || value.state === "connected" && !value.bridgeConnected && !value.bridgeFailure) {
+          if (Date.now() < expires) timer = setTimeout(() => void read(), 1500);
+          else setError({client, text: "Connection is taking longer than expected."});
         } else changed.current();
       } catch (caught) {
         console.warn("[chatgpt-plan] Connection check unavailable:", caught instanceof Error ? caught.name : typeof caught);

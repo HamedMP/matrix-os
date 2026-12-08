@@ -3,6 +3,7 @@ import React from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { AgentsProvidersView } from "../../packages/ui/src/agents-providers/AgentsProvidersView";
+import { StudioAddAccount } from "../../packages/ui/src/agents-providers/StudioAddAccount";
 import { projectProviderSettings } from "../../packages/gateway/src/ai-providers/provider-settings-projector";
 import { initialProviderSettingsConfiguration } from "../../packages/gateway/src/ai-providers/provider-settings-persistence";
 import { providerSettingsCanonicalFixture, providerSettingsFundingSummaryFixture, PROVIDER_SETTINGS_NOW } from "../gateway/provider-settings-test-support";
@@ -10,6 +11,7 @@ import { snapshot } from "./provider-managed-credit-fixture";
 
 it("opens the selected route from the Studio table while keeping account management reachable", () => {
   const data = snapshot();
+  data.accessSources[0]!.readiness.staleAfter = new Date(Date.now() + 60_000).toISOString();
   data.supportedActions = [];
   const pi = {...data.harnesses[0]!, id: "pi_default", harness: "pi" as const, displayName: "Pi", enabled: true,
     route: {kind: "configurable" as const, modelId: "sonnet", providerId: "anthropic"}, accessSourceId: data.accessSources[0]!.id};
@@ -166,6 +168,36 @@ it("uses catalog setup status when Hermes is also discovered by the workflow inv
   expect(setup).toHaveBeenCalledWith("hermes");
 });
 
+it("opens Terminal setup from an installed, configured OpenClaw row when its runtime is stopped", async () => {
+  const data = snapshot();
+  const entry = data.harnessCatalog!.find(item => item.harness === "openclaw")!;
+  Object.assign(entry, {available: true, runnable: false, installState: "installed", setupAction: "open_terminal", safeReason: "setup_required"});
+  const harness = {...data.harnesses[0]!, id: "openclaw_default", harness: "openclaw" as const, displayName: "OpenClaw", installState: "installed" as const};
+  data.harnesses.push(harness);
+  const item = {harnessInstanceId: harness.id, harness: harness.harness, displayName: harness.displayName, installState: harness.installState,
+    loginMethods: [], apiKeyProviders: [], install: false, uninstall: false, logs: false};
+  const client = { capabilities: vi.fn().mockResolvedValue([item]), start:vi.fn(), get:vi.fn(), cancel:vi.fn(), submitKey:vi.fn(), logs:vi.fn() };
+  const setup = vi.fn().mockResolvedValue(true);
+  render(<AgentsProvidersView studioRoutes snapshot={data} workflowClient={client} onSetupHarness={setup} selectedHarnessId={null} onSelectHarness={vi.fn()}
+    onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} />);
+  const row = within(screen.getByRole("row", {name: /^OpenClaw /}));
+  fireEvent.click(row.getByRole("button", {name: "OpenClaw"}));
+  fireEvent.click(await screen.findByRole("button", {name: "Open setup in Terminal"}));
+  expect(setup).toHaveBeenCalledWith("openclaw");
+  expect(row.getByText("Setup required")).toBeTruthy();
+});
+
+it.each(["hermes", "openclaw"] as const)("does not offer credit recovery for a saved Matrix source on %s", kind => {
+  const data = snapshot();
+  const source = data.accessSources[0]!;
+  Object.assign(source.readiness, {safeReason: "credit_required", checkedAt: new Date().toISOString(), staleAfter: new Date(Date.now() + 60_000).toISOString()});
+  Object.assign(data.harnesses[0]!, {harness: kind, displayName: "Saved system agent", accessSourceId: null, configuredAccessSourceId: source.id,
+    route: {kind: "configurable", providerId: "anthropic", modelId: "sonnet"}});
+  render(<AgentsProvidersView studioRoutes snapshot={data} selectedHarnessId={null} onSelectHarness={vi.fn()}
+    onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} />);
+  expect(within(screen.getByRole("row", {name: /^Saved system agent /})).queryByText("Credit needed")).toBeNull();
+});
+
 it("opens the actual ChatGPT connection action without a harness workflow or starting sign-in", async () => {
   const local = {status: vi.fn().mockResolvedValue({state:"disconnected", scope:"this_device", models:[],
     grant:{revision:0,enabled:false,background:false}, bridgeConnected:false, revocation:"none"}),
@@ -237,4 +269,15 @@ it("focuses the retained native sign-in when only the Settings start_login actio
   expect(login.closest("details")?.open).toBe(true);
   expect(document.activeElement).toBe(login);
   expect(mutate).not.toHaveBeenCalled();
+});
+
+it("identifies which of two identically named harnesses Add account will open", async () => {
+  const first = snapshot().harnesses[0]!;
+  const instances = ["sonnet","opus"].map(modelId => ({...first, displayName:"Claude Code", id:modelId,
+    loginMethods:["terminal" as const], accountIds:[], route:{...first.route, modelId}}));
+  const open = vi.fn();
+  render(<StudioAddAccount capabilities={[]} personal={[]} harnesses={instances} accounts={[]} legacyLogin disabled={false} open={open}/>);
+  fireEvent.keyDown(screen.getByRole("button", {name:"Add account"}), {key:"ArrowDown"});
+  fireEvent.click(await screen.findByRole("menuitem", {name:/Connect Claude Code.*opus/}));
+  await waitFor(() => expect(open).toHaveBeenCalledWith("opus", "claude"));
 });

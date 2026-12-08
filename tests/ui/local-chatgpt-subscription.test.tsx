@@ -278,3 +278,17 @@ it("continues polling after Retry still finds a connecting device", async () => 
     expect(native.connect).not.toHaveBeenCalled();
   } finally { vi.useRealTimers(); }
 });
+
+it("can read a late browser sign-in after the bounded status checks end", async () => {
+  const native = client({...disconnected, state: "connecting"});
+  vi.useFakeTimers();
+  try {
+    await act(async () => { render(<LocalChatgptSubscription client={native} disabled={false} readOnly={false} onChanged={vi.fn()} />); });
+    vi.setSystemTime(Date.now() + 5 * 60_000);
+    await act(async () => vi.advanceTimersByTimeAsync(1500));
+    vi.mocked(native.status).mockResolvedValue(connected);
+    await act(async () => fireEvent.click(screen.getByRole("button", {name: "Retry connection check"})));
+    expect(screen.getByText("Connected on this device")).toBeVisible();
+    expect(native.connect).not.toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
+});
