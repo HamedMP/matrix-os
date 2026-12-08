@@ -34,6 +34,8 @@ interface State {
   live: boolean;
   lastTouched: number;
   closed: boolean;
+  /** Bumped by every resume: older positioning work stops delivering (ordered stream). */
+  generation: number;
 }
 
 export interface AgentsStreamHub {
@@ -73,7 +75,8 @@ export function createAgentsStreamHub(options: {
           evict(state, "stale");
           continue;
         }
-        if (state.live) deliver(state, { type: "heartbeat", seq: state.cursor, at: new Date(now()).toISOString() });
+        // A socket that fails a heartbeat is gone: evict it now, not at the stale timeout.
+        if (state.live && !deliver(state, { type: "heartbeat", seq: state.cursor, at: new Date(now()).toISOString() })) evict(state, "send_failed");
       }
       if (states.size === 0) owners.delete(ownerId);
     }
@@ -127,21 +130,31 @@ export function createAgentsStreamHub(options: {
   }
 
   /** Puts a subscriber at `cursor`: replays what it missed, or asks it to resnapshot. */
-  async function position(state: State, cursor: number | null): Promise<void> {
+  async function position(state: State, cursor: number | null, generation: number): Promise<void> {
+    const current = () => state.generation === generation && !state.closed;
+    const send = (frame: AgentsServerFrame) => {
+      if (deliver(state, frame)) return true;
+      evict(state, "send_failed");
+      return false;
+    };
     const { min, max } = await head(state.ownerId);
+    if (!current()) return;
     if (cursor === null) {
       state.cursor = max;
-      deliver(state, { type: "ready", seq: max });
+      if (!send({ type: "ready", seq: max })) return;
     } else if (cursor > max || (max > 0 && cursor < min - 1) || max - cursor > maxReplay) {
       // A cursor past the head belongs to another log (a reset database); one older than the
       // retained log, or too far behind, cannot be replayed: the client refetches and resumes.
       state.cursor = max;
-      deliver(state, { type: "resync_required", seq: max });
+      if (!send({ type: "resync_required", seq: max })) return;
     } else {
+      const entries = await page(state.ownerId, cursor, maxReplay);
+      // A newer resume started while this one read: it owns the subscriber now.
+      if (!current()) return;
       state.cursor = cursor;
-      deliver(state, { type: "ready", seq: max });
-      for (const entry of await page(state.ownerId, cursor, maxReplay)) {
-        if (!deliver(state, { type: "event", seq: entry.seq, event: entry.event })) break;
+      if (!send({ type: "ready", seq: max })) return;
+      for (const entry of entries) {
+        if (!send({ type: "event", seq: entry.seq, event: entry.event })) return;
         state.cursor = entry.seq;
       }
     }
@@ -156,8 +169,10 @@ export function createAgentsStreamHub(options: {
     for (;;) {
       const entries = await page(ownerId, after, PUMP_PAGE);
       for (const state of states) {
-        if (state.closed || failed.has(state)) continue;
+        // A subscriber being repositioned by a resume is not live: its replay delivers in order.
+        if (state.closed || failed.has(state) || !state.live) continue;
         for (const entry of entries) {
+          if (!state.live) break;
           if (entry.seq <= state.cursor) continue;
           if ((state.subscriber.backlog?.() ?? 0) > STREAM_MAX_BACKLOG_BYTES) {
             const { max } = await head(ownerId);
@@ -213,10 +228,11 @@ export function createAgentsStreamHub(options: {
         const stalest = [...states].sort((a, b) => a.lastTouched - b.lastTouched)[0];
         if (stalest) evict(stalest, "capacity");
       }
-      const state: State = { ownerId, subscriber, cursor: 0, live: false, lastTouched: now(), closed: false };
+      const state: State = { ownerId, subscriber, cursor: 0, live: false, lastTouched: now(), closed: false, generation: 0 };
       states.add(state);
       try {
-        await position(state, cursor);
+        await position(state, cursor, 0);
+        if (state.closed) throw new Error("Agents stream subscriber failed");
       } catch (error: unknown) {
         evict(state, "subscribe_failed");
         throw error;
@@ -228,7 +244,8 @@ export function createAgentsStreamHub(options: {
         resume(next) {
           state.lastTouched = now();
           state.live = false;
-          void position(state, next).then(() => notify(ownerId), (error: unknown) => {
+          state.generation += 1;
+          void position(state, next, state.generation).then(() => notify(ownerId), (error: unknown) => {
             console.warn("[agents] stream resume failed:", error instanceof Error ? error.name : "unknown_error");
             evict(state, "resume_failed");
           });

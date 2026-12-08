@@ -75,6 +75,8 @@ export interface InboxService {
   resolveIn(trx: Transaction<AgentsDatabase>, ownerId: string, source: string, sourceRef: string): Promise<ActivityInboxItem | null>;
   /** A source reports the condition cleared. Returns null when there was no open item. */
   resolveBySource(ownerId: string, source: string, sourceRef: string): Promise<ActivityInboxItem | null>;
+  /** Source refs of a source's open items (at most 1,000), for reconciling after a restart. */
+  openSourceRefs(ownerId: string, source: string): Promise<string[]>;
   list(ownerId: string, query: InboxListQuery): Promise<InboxListResponse>;
   counts(ownerId: string): Promise<InboxCounts>;
   get(ownerId: string, itemId: string): Promise<ActivityInboxItem>;
@@ -115,6 +117,9 @@ export function createInboxService(options: {
       ownerId, type, subjectKind: "inbox_item", subjectId: row.id, revision: row.revision, at: now(),
       payload: { item: inboxItemFromRow({ ...row, last_seq: "0" }) },
     });
+    // The published item carries its own position (the contract's `seq`), so a client that
+    // got it from the stream can send it back as `upToSeq`. Same transaction, same lock.
+    await sql`UPDATE agent_events SET payload = jsonb_set(payload, '{item,seq}', to_jsonb(${seq}::bigint)) WHERE seq = ${seq}`.execute(trx);
     // The row records its latest seq so "mark all read" can send `upToSeq`. Event first,
     // then this one-column write, both inside the transaction holding the sequence lock.
     const updated = await trx.updateTable("agent_inbox_items").set({ last_seq: seq }).where("id", "=", row.id)
@@ -180,8 +185,12 @@ export function createInboxService(options: {
         OR agent_inbox_items.state IN ('resolved','expired')`))
         .returningAll().executeTakeFirst();
       if (!row) return null;
-      if (reopening) await enforceSoftCap(trx, ownerId);
-      return writeEvent(trx, ownerId, row, "inbox.item.upserted");
+      const published = await writeEvent(trx, ownerId, row, "inbox.item.upserted");
+      if (!reopening) return published;
+      // The cap may resolve this very item; publish and return its final state, not the open one.
+      await enforceSoftCap(trx, ownerId);
+      const fresh = await trx.selectFrom("agent_inbox_items").selectAll().where("id", "=", row.id).executeTakeFirstOrThrow();
+      return fresh.revision === row.revision ? published : inboxItemFromRow(fresh);
   }
 
   async function resolveIn(trx: Transaction<AgentsDatabase>, ownerId: string, source: string, sourceRef: string): Promise<ActivityInboxItem | null> {
@@ -205,6 +214,12 @@ export function createInboxService(options: {
       const result = await db.transaction().execute((trx) => resolveIn(trx, ownerId, source, sourceRef));
       if (result) changed(ownerId, result.seq);
       return result;
+    },
+
+    async openSourceRefs(ownerId, source) {
+      const rows = await db.selectFrom("agent_inbox_items").select("source_ref").where("owner_id", "=", ownerId)
+        .where("source", "=", source).where("state", "in", OPEN_STATES).limit(1_000).execute();
+      return rows.map((row) => row.source_ref);
     },
 
     async list(ownerId, query) {
@@ -241,12 +256,13 @@ export function createInboxService(options: {
 
     async counts(ownerId) {
       const at = now();
+      // Head first (as list does): counts newer than the seq only replay an event; the reverse loses one.
+      const head = await db.selectFrom("agent_events").select(sql<string | null>`max(seq)`.as("seq"))
+        .where("owner_id", "=", ownerId).executeTakeFirst();
       const rows = await db.selectFrom("agent_inbox_items").select(["source", "kind", sql<string>`count(*)`.as("n")])
         .where("owner_id", "=", ownerId)
         .where((eb) => eb.or([eb("state", "=", "open"), eb.and([eb("state", "=", "snoozed"), eb("snoozed_until", "<=", at)])]))
         .groupBy(["source", "kind"]).execute();
-      const head = await db.selectFrom("agent_events").select(sql<string | null>`max(seq)`.as("seq"))
-        .where("owner_id", "=", ownerId).executeTakeFirst();
       const byFilter: Record<InboxFilter, number> = { all: 0, agents: 0, rabbits: 0, computers: 0 };
       let needsYou = 0;
       for (const row of rows) {
@@ -316,13 +332,17 @@ export function createInboxService(options: {
         if (request.itemIds) builder = builder.where("id", "in", request.itemIds.length ? request.itemIds : ["00000000-0000-0000-0000-000000000000"]);
         if (request.upToSeq !== undefined) builder = builder.where("last_seq", "<=", String(request.upToSeq));
         const rows = await builder.returning("id").execute();
-        const itemIds = rows.map((row) => row.id).slice(0, 2_000);
+        const itemIds = rows.map((row) => row.id);
         if (itemIds.length === 0) return { itemIds, seq: null };
-        const seq = await appendAgentEvent(trx, {
-          ownerId, type: "inbox.read", subjectKind: "owner", subjectId: ownerId, revision: 0, at,
-          payload: { itemIds: itemIds.slice(0, 200), readAt: at.toISOString(), device: request.device },
-        });
-        return { itemIds, seq };
+        // Every changed item reaches the other devices: bounded batches of 200 (payload cap).
+        let seq = 0;
+        for (let start = 0; start < itemIds.length; start += 200) {
+          seq = await appendAgentEvent(trx, {
+            ownerId, type: "inbox.read", subjectKind: "owner", subjectId: ownerId, revision: 0, at,
+            payload: { itemIds: itemIds.slice(start, start + 200), readAt: at.toISOString(), device: request.device },
+          });
+        }
+        return { itemIds: itemIds.slice(0, 2_000), seq };
       });
       if (result.seq !== null) changed(ownerId, result.seq);
       return { itemIds: result.itemIds };
