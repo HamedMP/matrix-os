@@ -94,7 +94,9 @@ export async function startOwnerSlack(options:{app:Hono;ownerId?:string;token?:s
         personal=new SlackPersonalService({db:personalDb,ownerId,
           ...createSlackPersonalChatResolver({ownerId,instantiation:options.bots.instantiation}),
           submitPersonal:createSlackPersonalSubmitter({db:botDb,orchestrator:options.orchestrator}),
-          readResult:createSlackPersonalResultReader(botDb),sendReply:client.sendReply,onAdmitted:client.react});
+          readResult:createSlackPersonalResultReader(botDb),sendReply:client.sendReply,onAdmitted:client.react,
+          // R-S5: Approve/Decline in the DM; the decision goes through decideApproval below (personal principal).
+          async prompt(record,input){await client.progress(record.envelope,[{label:"Read your request",done:true},{label:"Waiting for your approval",done:false}],{kind:"approval",...input});}});
       }
     } catch(error:unknown) {
       console.warn("[slack] owner composition unavailable",error instanceof Error?error.name:"UnknownError");
@@ -108,7 +110,10 @@ export async function startOwnerSlack(options:{app:Hono;ownerId?:string;token?:s
         {clientRequestId:input.clientRequestId,decision:input.decision});
       return "applied";
     } catch(error:unknown) {
-      if(error instanceof CanonicalChatOrchestrationError && error.status===409) return "already_decided";
+      // A 409 can mean "decided elsewhere" or "this writer cannot apply it" (shared company Chats); only
+      // a resolved approval is reported as decided. Otherwise the relay fails and the buttons come back.
+      if(error instanceof CanonicalChatOrchestrationError && error.status===409
+        && !await options.repository?.getPendingApproval({type:"personal",ownerId:input.ownerId},{chatId:input.chatId,runId:input.runId,approvalId:input.approvalId})) return "already_decided";
       throw error;
     }
   }:undefined;
