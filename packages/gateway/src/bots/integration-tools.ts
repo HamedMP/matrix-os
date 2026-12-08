@@ -353,9 +353,11 @@ export function createBotIntegrationTools(deps: {
       // The owner may have denied this action or paused the rabbit while the approval was claimed and the grant
       // re-read. Outside the try below: a refusal here is decided before any provider call.
       await deps.assertEffect?.(binding, args, signal);
+      const { assertEffect } = deps;
       try {
         const result = await deps.client.call(binding.ownerId, {
           service: args.service, action: args.action, label: grant.accountLabel, connectionId: grant.connectionId, params: attachment?.params ?? args.params, read: effect === "read",
+          ...(assertEffect ? { beforeSend: (bounded: AbortSignal) => assertEffect(binding, args, bounded) } : {}),
         }, signal);
         if (attachment) {
           // A read may finish after grant, canonical root or source revocation. Expose no bytes until refreshed.

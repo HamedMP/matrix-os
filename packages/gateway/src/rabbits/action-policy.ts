@@ -70,12 +70,14 @@ export function createRabbitActionPolicy<Database>(db: Kysely<Database>, options
     const result = await sql<{ autonomy: RabbitAutonomy; action_overrides: unknown }>`
       SELECT autonomy, action_overrides FROM rabbit_profiles WHERE owner_id = ${ownerId} AND rabbit_id = ${botId} AND archived_at IS NULL`.execute(db);
     const row = result.rows[0];
-    const overrides = RabbitActionOverridesSchema.safeParse(row?.action_overrides);
+    const overrides = RabbitActionOverridesSchema.safeParse(row?.action_overrides ?? {});
+    // A legacy or damaged rule must never turn a stored Deny into the level's default Allow.
+    if (!overrides.success) return { rule: "deny", profiled: true };
     const rule = resolveActionRule({
       level: row?.autonomy ?? "ask_all",
       action,
       ...(amountMicroUsd !== undefined ? { amountMicroUsd } : {}),
-      overrides: pathOverride(overrides.success ? overrides.data : {}, action),
+      overrides: pathOverride(overrides.data, action),
       ownerRules: (await options.ownerRules?.(ownerId)) ?? {},
       orgDenies: (await options.orgDenies?.(ownerId)) ?? [],
     });

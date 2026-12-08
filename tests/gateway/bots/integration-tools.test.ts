@@ -19,7 +19,7 @@ import { createBotAccessHandlers } from "../../../packages/gateway/src/bots/acce
 import { BotBrokerActionError } from "../../../packages/gateway/src/bots/broker-actions.js";
 import type { OwnerBotDatabase } from "../../../packages/gateway/src/bots/database.js";
 import { createBotStateTransactions, type BotStateTransactions } from "../../../packages/gateway/src/bots/events.js";
-import { BotIntegrationError, createBotIntegrationClient, type BotIntegrationConnection } from "../../../packages/gateway/src/bots/integration-client.js";
+import { BotIntegrationError, createBotIntegrationClient, createPlatformIntegrationTransport, type BotIntegrationConnection } from "../../../packages/gateway/src/bots/integration-client.js";
 import { approvalDigest, createBotIntegrationTools, effectOf } from "../../../packages/gateway/src/bots/integration-tools.js";
 import { createBotInteractionService } from "../../../packages/gateway/src/bots/interactions.js";
 import { createBotRecipeCatalog, type BotRecipe } from "../../../packages/gateway/src/bots/recipe-catalog.js";
@@ -757,6 +757,49 @@ describe("final rabbit effect guard on the provider call", () => {
     const dispatcher = createBotToolDispatcher({ homePath: tmpdir(), integrations: tools });
     await dispatcher.dispatch(binding, BotToolRequestSchema.parse({ toolCallId: "call_read", capability: "integration.call", args: read }), new AbortController().signal);
     expect(order).toEqual(["source", "source", "guard:list_threads", "provider"]);
+  });
+
+  it.each(["deny", "pause"] as const)("refuses an approved send if %s lands while waiting for the platform pacer", async (change) => {
+    await grant(WORK);
+    const state = { denied: false, paused: false };
+    const gate = createRabbitActionGate(
+      { decide: async () => ({ rule: state.denied ? "deny" : "allow", profiled: true }) },
+      { enabled: async () => true, paused: async () => state.paused },
+    );
+    const startSend = vi.fn(async () => Response.json({ data: { id: "sent" } }));
+    const inventory = [{ id: WORK.connectionId, service: WORK.service, account_label: WORK.label, status: "active" }];
+    const transport = createPlatformIntegrationTransport({
+      baseUrl: "https://platform.internal/i", machineToken: "test",
+      fetchImpl: async (url) => String(url).endsWith("/call") ? startSend() : Response.json(inventory),
+    });
+    const queued = Promise.withResolvers<void>();
+    const pacedClient = createBotIntegrationClient((owner, request) => {
+      if (request.path === "/call") queued.resolve();
+      return transport(owner, request);
+    });
+    const { tools, interactions } = setup(vi.fn(pacedClient.call), undefined, undefined, undefined, RECIPE,
+      (bound, args) => gate.assertEffect(bound, { capability: "integration.call", args }));
+    const dispatcher = createBotToolDispatcher({ homePath: tmpdir(), integrations: tools });
+    const request = (toolCallId: string) => BotToolRequestSchema.parse({ toolCallId, capability: "integration.call", args: send });
+    const signal = new AbortController().signal;
+    await dispatcher.dispatch(binding, request("call_ask"), signal);
+    const [approval] = await pending();
+    await interactions.resolve(OWNER, CHAT, approval!.interaction_id, { kind: "approval", baseRevision: 1, decision: "approve" });
+
+    // Freeze the pacer's monotonic clock while a recent start holds the next slot.
+    const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+    try {
+      await pacedClient.inventory(OWNER);
+      const effect = dispatcher.dispatch({ ...binding, runId: "run_mail2" }, request("call_effect"), signal);
+      const check = expect(effect).rejects.toEqual(new BotBrokerActionError(change === "deny" ? "denied" : "not_granted"));
+      await queued.promise;
+      expect(startSend).not.toHaveBeenCalled();
+      state.denied = change === "deny";
+      state.paused = change === "pause";
+      clock.mockReturnValue(1_000);
+      await check;
+      expect(startSend).not.toHaveBeenCalled();
+    } finally { clock.mockRestore(); }
   });
 });
 

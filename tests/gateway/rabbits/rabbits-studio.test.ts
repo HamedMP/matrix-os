@@ -88,6 +88,21 @@ describe("flags through the composer port (D25)", () => {
     await runStudioV2Modules(context(app, { chatKysely: database.db as never, env: {} }), [rabbitsModule], { log: () => undefined });
     expect((await app.request("/api/rabbits", { headers: { "x-test-user": OWNER } })).status).toBe(503);
   });
+
+  it("honors a named opt-out after enabling all flags without a composer port", async () => {
+    const database = await createBotStateDatabase();
+    const home = await mkdtemp(join(tmpdir(), "matrix-rabbits-opt-out-"));
+    await new ChatAgentStore({ homePath: home, db: database.db as never }).bootstrap();
+    cleanups.push(async () => { await database.destroy(); await rm(home, { recursive: true, force: true }); });
+    const app = new Hono();
+    const module = STUDIO_V2_MODULES.find((entry) => entry.id === "ws6-rabbits")!;
+    const started = await runStudioV2Modules(context(app, {
+      chatKysely: database.db as never, homePath: home, env: { MATRIX_FLAGS: "all,-studio_v2_rabbits" },
+    }), [module], { log: () => undefined });
+    cleanups.push(() => started.close());
+    const response = await app.request("/api/rabbits", { headers: { "x-test-user": OWNER } });
+    expect(response.status).toBe(503);
+  });
 });
 
 describe("lazy migrations are single-flight", () => {

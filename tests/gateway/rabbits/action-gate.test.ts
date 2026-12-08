@@ -95,6 +95,17 @@ describe("rabbit action gate (FR-16 enforcement)", () => {
     expect(await policy.decide({ ownerId: OWNER, botId: pixel.id, action: "push_main" })).toEqual({ rule: "ask", profiled: false });
   });
 
+  it("keeps a Deny in force when the stored overrides include a legacy path glob", async () => {
+    harness = await createRabbitHarness();
+    const pixel = await harness.createAgent(OWNER, "Pixel", 4);
+    expect((await harness.request("/api/rabbits")).status).toBe(200);
+    const overrides = { push_code: { rule: "deny" }, "edit_path:archive/a,b.md": { rule: "allow" } };
+    await sql`UPDATE rabbit_profiles SET autonomy = 'full', action_overrides = ${JSON.stringify(overrides)}::jsonb
+      WHERE owner_id = ${OWNER} AND rabbit_id = ${pixel.id}`.execute(harness.db);
+    const gate = createRabbitActionGate(createRabbitActionPolicy(harness.db), { enabled: async () => true });
+    await expect(gate.assertEffect(bot(pixel.id), push)).rejects.toEqual(new BotBrokerActionError("denied"));
+  });
+
   it("does nothing when rabbits are off or the run is a managed chat", async () => {
     const decide = vi.fn(async () => ({ rule: "deny" as const, profiled: true }));
     const gate = createRabbitActionGate({ decide }, { enabled: async () => false });
