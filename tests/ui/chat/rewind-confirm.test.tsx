@@ -23,6 +23,8 @@ beforeEach(async () => {
         if (runStops) await sql`UPDATE chat_runs SET status='aborted' WHERE id=${runId} AND chat_id=${chat}`.execute(chats.kysely);
         return undefined as never;
       },
+      // A confirmed Stop and rewind holds the chat's queue first; this stand-in has no queue to hold.
+      holdQueuedDispatch: () => () => undefined,
     }),
   });
   await h.chats.create(h.owner(), { id: chatId, clientRequestId: "req_ui_rewind_busy", title: "Ship it" });
