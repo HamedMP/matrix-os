@@ -89,7 +89,6 @@ import { appDomainServiceWorkerResponse, serviceWorkerMaintenanceResponse } from
 import { isPostHogRelayPath, proxyPostHogRelay } from './posthog-relay.js';
 import {
   CODE_SESSION_EXPIRES_IN_SEC,
-  NATIVE_APP_SESSION_PROXY_HEADER,
   buildCodeSessionCookie,
 } from './session-cookies.js';
 import { HANDLE_PATTERN, describeError } from './platform-route-utils.js';
@@ -107,7 +106,6 @@ import {
   isCodeDomainStaticAssetPath,
   isViteAppAssetPath,
   readAppAssetRouteToken,
-  setVerifiedHumanDeviceProxyHeader,
   shouldForwardProxyHeader,
 } from './session-routing-proxy.js';
 import {
@@ -126,8 +124,8 @@ import {
   readShellRuntimeSlotCookie,
   resolveAppDomainIdentity,
   renewedUserSessionLifetime,
-  shouldMarkNativeAppSession,
 } from './session-routing-identity.js';
+import { hasCurrentHumanBrowserProof, setHumanSessionProxyHeaders } from './session-routing-human.js';
 import {
   buildPlatformUserProof,
   getTrustedSessionRouteHost,
@@ -474,8 +472,7 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
       handle: target.handle,
       gatewayUrl: 'https://code.matrix-os.com',
       sessionProvenance: identity.sessionProvenance,
-      verifiedHumanBrowser: identity.source === 'auth' && identity.sessionProvenance === 'clerk-browser' && identity.verifiedHumanBrowserExpiresAt !== undefined
-        && identity.verifiedHumanBrowserExpiresAt > now ? true : undefined,
+      verifiedHumanBrowser: hasCurrentHumanBrowserProof(identity, now) || undefined,
       runtimeSlot: target.runtimeSlot,
       expiresInSec,
       now,
@@ -975,9 +972,8 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
           if (previewTerminalAccess) headers.set(PREVIEW_TERMINAL_ACCESS_HEADER, previewTerminalAccess);
         }
       }
-      if (!scopedBearer && shouldMarkNativeAppSession(identity, authHeader, cookieHeader, platformJwtSecret)) {
-        headers.set(NATIVE_APP_SESSION_PROXY_HEADER, '1');
-        setVerifiedHumanDeviceProxyHeader(headers, identity, runtimeToken);
+      if (!scopedBearer) {
+        setHumanSessionProxyHeaders(headers, identity, authHeader, cookieHeader, platformJwtSecret, runtimeToken);
       }
       applyUpstreamCredentials(headers, resolution.upstream);
 
@@ -1189,9 +1185,8 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
           }
         }
       }
-      if (isAppDomain && shouldMarkNativeAppSession(identity, authHeader, cookieHeader, platformJwtSecret)) {
-        headers.set(NATIVE_APP_SESSION_PROXY_HEADER, '1');
-        setVerifiedHumanDeviceProxyHeader(headers, identity, runtimeToken);
+      if (isAppDomain) {
+        setHumanSessionProxyHeaders(headers, identity, authHeader, cookieHeader, platformJwtSecret, runtimeToken);
       }
       withholdValidatorsBesideLogin(headers, identity, cookieHeader);
       applyUpstreamCredentials(headers, resolution.upstream);
@@ -1424,9 +1419,8 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
         }
       }
     }
-    if (isAppDomain && shouldMarkNativeAppSession(identity, authHeader, cookieHeader, platformJwtSecret)) {
-      headers.set(NATIVE_APP_SESSION_PROXY_HEADER, '1');
-      setVerifiedHumanDeviceProxyHeader(headers, identity, runtimeToken);
+    if (isAppDomain) {
+      setHumanSessionProxyHeaders(headers, identity, authHeader, cookieHeader, platformJwtSecret, runtimeToken);
     }
     withholdValidatorsBesideLogin(headers, identity, cookieHeader);
 

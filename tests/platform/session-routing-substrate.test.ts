@@ -111,6 +111,7 @@ describe('session routing through runtime substrates', () => {
       const forwarded = new Headers(fetchMock.mock.lastCall?.[1]?.headers);
       expect(forwarded.get('x-matrix-native-app-session')).toBe('1');
       expect(forwarded.get('x-matrix-verified-human-device')).toBeNull();
+      expect(forwarded.get('x-matrix-human-unverified')).toBe('1');
     }
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
