@@ -917,7 +917,7 @@ function ChatAppContent({
           <div className="flex flex-1 flex-col min-h-0">
             {/* The loaded transcript is paged, so its length can stay put after a send: key on the newest message too.
                 The scope wraps the menu: the menu trigger's asChild child must stay the DOM-forwarding Conversation. */}
-            <WebChatBranchingScope chatId={sessionId} transcriptKey={`${messages.length}:${messages.at(-1)?.id ?? ""}`}>
+            <WebChatBranchingScope chatId={sessionId} refreshKey={`${messages.length}:${messages.at(-1)?.id ?? ""}`}>
             <ChatContextMenu chatId={sessionId} zIndex={SHELL_Z_INDEX.popover}>
             <Conversation className={setupView ? "min-h-0" : undefined}>
               <ConversationContent className={setupView
