@@ -126,7 +126,8 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
     }
     const vault = new VaultService({
       homePath: options.homePath,
-      prepareMove: moves && ownerId ? (move) => moves.prepare(ownerId, [move]) : undefined,
+      prepareMove: moves && ownerId ? (move, heldLocks) => moves.prepare(ownerId, [move], heldLocks) : undefined,
+      recoverMovePaths: moves && ownerId ? (paths) => moves.recoverPaths(ownerId, paths) : undefined,
       onChange: (change) => {
         if (!ownerId) return;
         void events.append(ownerId, { type: "brain.note.changed", payload: change }).catch((error: unknown) => {

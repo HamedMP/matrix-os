@@ -12,7 +12,7 @@ import { fileDelete, trashList, trashRestore } from "../trash.js";
 import { rewriteTrashedBrainNote } from "./trashed-notes.js";
 import { BrainNotePathSchema } from "@matrix-os/contracts/brain";
 import { BrainError } from "./errors.js";
-import { brainMoveIdentity, type BrainFileMove, type BrainFileMovePlan } from "./file-moves.js";
+import { brainMoveIdentity, type BrainFileMove, type BrainFileMovePlan, type BrainMoveHeldLock } from "./file-moves.js";
 import { publishNoteMove } from "./publish-note-move.js";
 import {
   assertInsideVault, BRAIN_TEMP_NAME, createVaultTemp, readVaultFile, resolveVaultPath, toVaultPath, vaultRoot,
@@ -42,6 +42,16 @@ function errorCode(error: unknown): string | undefined {
   return error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : undefined;
 }
 
+async function entryExists(absolute: string): Promise<boolean> {
+  try {
+    await lstat(absolute);
+    return true;
+  } catch (error: unknown) {
+    if (errorCode(error) === "ENOENT") return false;
+    throw error;
+  }
+}
+
 export interface VaultChange {
   path: string;
   change: "created" | "updated" | "deleted" | "restored";
@@ -59,7 +69,8 @@ export interface VaultServiceOptions {
   now?: () => Date;
   onChange?: (change: VaultChange) => void;
   hooks?: VaultIndexHooks;
-  prepareMove?: (move: BrainFileMove) => Promise<BrainFileMovePlan>;
+  prepareMove?: (move: BrainFileMove, heldLocks: readonly BrainMoveHeldLock[]) => Promise<BrainFileMovePlan>;
+  recoverMovePaths?: (paths: readonly string[]) => Promise<{ pending: number }>;
   /** Tests replace the inside-the-vault check to drive a folder swap between two steps of a save. */
   checkInsideVault?: InsideVaultCheck;
 }
@@ -73,6 +84,7 @@ export class VaultService {
   private hooks: VaultIndexHooks | null;
   private readonly inside: InsideVaultCheck;
   private readonly prepareMove?: VaultServiceOptions["prepareMove"];
+  private readonly recoverMovePaths?: VaultServiceOptions["recoverMovePaths"];
 
   constructor(options: VaultServiceOptions) {
     this.inside = options.checkInsideVault ?? assertInsideVault;
@@ -81,6 +93,7 @@ export class VaultService {
     this.now = options.now ?? (() => new Date());
     this.onChange = options.onChange ?? (() => undefined);
     this.prepareMove = options.prepareMove;
+    this.recoverMovePaths = options.recoverMovePaths;
     this.hooks = options.hooks ?? null;
   }
 
@@ -115,19 +128,42 @@ export class VaultService {
 
   /** Creates the vault lazily. Folders are created if missing; templates never overwrite (`wx`). */
   async ensureVault(): Promise<void> {
+    return this.withOwnerMutation(() => this.initializeVault());
+  }
+
+  /** Called inside the owner guard, before taking individual publication locks. */
+  private async writable(paths: string[]): Promise<boolean> {
+    if (!this.recoverMovePaths) return true;
+    const homePaths = paths.map(path => path ? `${BRAIN_VAULT_DIR}/${path}` : BRAIN_VAULT_DIR);
+    return (await this.recoverMovePaths(homePaths)).pending === 0;
+  }
+
+  private async missingSeed(path: string, kind: "folder" | "note"): Promise<string | null> {
+    const absolute = await resolveVaultPath(this.homePath, path, kind);
+    if (await entryExists(absolute)) return null;
+    if (kind === "note" && !await entryExists(dirname(absolute))) return null;
+    // A built-in folder or template might itself be the source of an interrupted move.
+    return await this.writable([path]) ? absolute : null;
+  }
+
+  private async initializeVault(): Promise<void> {
     try {
       const info = await lstat(this.root);
       if (info.isSymbolicLink() || !info.isDirectory()) throw new BrainError("unavailable");
     } catch (error: unknown) {
       if (errorCode(error) !== "ENOENT") throw error;
+      if (!await this.writable([""])) throw new BrainError("conflict");
       await mkdir(this.root, { recursive: true, mode: 0o700 });
     }
     for (const folder of BRAIN_VAULT_FOLDERS) {
-      await mkdir(await resolveVaultPath(this.homePath, folder, "folder"), { recursive: true });
+      const missing = await this.missingSeed(folder, "folder");
+      if (missing) await mkdir(missing, { recursive: true });
     }
     for (const [path, content] of Object.entries(BRAIN_TEMPLATES)) {
+      const missing = await this.missingSeed(path, "note");
+      if (!missing) continue;
       try {
-        await writeFile(await resolveVaultPath(this.homePath, path, "note"), content, { flag: "wx" });
+        await writeFile(missing, content, { flag: "wx" });
         await this.runHook(() => this.hooks?.afterWrite(path, content, noteEtag(content), this.now()));
       } catch (error: unknown) {
         if (errorCode(error) !== "EEXIST") throw error;
@@ -151,17 +187,28 @@ export class VaultService {
   }
 
   /**
-   * Optimistic save. The new bytes go to a temp file in the same folder and are fsynced first; the
-   * owner lock then covers only the etag check and the rename, so a crash never leaves a half note.
+   * Stage under the same owner guard as directory moves. Keep the cross-process publication lock
+   * around the final etag check and rename, after the new bytes are durable.
    */
   async write(input: BrainWriteNoteRequest, targetStillCurrent?: () => Promise<boolean>): Promise<BrainWriteNoteResult> {
-    return this.writeNote(input, false, targetStillCurrent);
+    const result = await this.withOwnerMutation(() => this.writeNote(input, targetStillCurrent));
+    return this.reportWrite(input, result);
   }
 
-  private async writeNote(input: BrainWriteNoteRequest, holdsMutationLock: boolean, targetStillCurrent?: () => Promise<boolean>): Promise<BrainWriteNoteResult> {
-    await this.ensureVault();
+  private async reportWrite(input: BrainWriteNoteRequest, result: { created: boolean; mtime: Date }): Promise<BrainWriteNoteResult> {
+    const etag = noteEtag(input.content);
+    await this.runHook(() => this.hooks?.afterWrite(input.path, input.content, etag, result.mtime));
+    this.onChange({ path: input.path, change: result.created ? "created" : "updated", etag });
+    return { path: input.path, etag, updatedAt: result.mtime.toISOString(), created: result.created };
+  }
+
+  private async writeNote(input: BrainWriteNoteRequest, targetStillCurrent?: () => Promise<boolean>) {
     const absolute = await resolveVaultPath(this.homePath, input.path, "note");
     if (Buffer.byteLength(input.content) > BRAIN_NOTE_MAX_BYTES) throw new BrainError("too_large");
+    if (!await this.writable([input.path])) throw new BrainNoteConflict(await this.readAbsolute(input.path, absolute));
+    if (targetStillCurrent && !await targetStillCurrent()) throw new BrainNoteConflict(await this.readAbsolute(input.path, absolute));
+    if (input.baseEtag !== null && !await entryExists(absolute)) throw new BrainNoteConflict(null);
+    await this.initializeVault();
     await mkdir(dirname(absolute), { recursive: true });
     // Parents may have been created just now; re-check no component became a link.
     await resolveVaultPath(this.homePath, input.path, "note");
@@ -180,7 +227,7 @@ export class VaultService {
     try {
       // The same boundaries as every other owner-file writer: the home mutation queue (Files, office)
       // and the cross-process publish lock (sync daemon), held only for the etag check and the rename.
-      const publish = () => withOwnerFilePublishLock(this.homePath, absolute, async (lock) => {
+      return await withOwnerFilePublishLock(this.homePath, absolute, async (lock) => {
         const current = await this.readAbsolute(input.path, absolute);
         if (input.baseEtag === null ? current !== null : current?.etag !== input.baseEtag) {
           throw new BrainNoteConflict(current);
@@ -194,11 +241,6 @@ export class VaultService {
         // A queued move may rename this path as soon as the owner lock is released.
         return { created: current === null, mtime: (await lstat(absolute)).mtime };
       });
-      const result = await (holdsMutationLock ? publish() : withOwnerFileMutation(this.homePath, publish));
-      const etag = noteEtag(input.content);
-      await this.runHook(() => this.hooks?.afterWrite(input.path, input.content, etag, result.mtime));
-      this.onChange({ path: input.path, change: result.created ? "created" : "updated", etag });
-      return { path: input.path, etag, updatedAt: result.mtime.toISOString(), created: result.created };
     } finally {
       if (!renamed) await unlink(temp).catch((error: unknown) => {
         if (errorCode(error) !== "ENOENT") console.warn("[brain] temp cleanup failed:", errorCode(error) ?? "unknown");
@@ -210,11 +252,15 @@ export class VaultService {
   async rewriteStoredNote(path: string, rewrite: (content: string) => string): Promise<boolean> {
     return withOwnerFileMutation(this.homePath, async () => {
       const absolute = await resolveVaultPath(this.homePath, path, "note");
+      if (!await this.writable([path])) throw new BrainError("conflict");
       const trashed = await rewriteTrashedBrainNote(this.homePath, path, rewrite);
       const note = await this.readAbsolute(path, absolute);
       if (!note) return trashed;
       const content = rewrite(note.content);
-      if (content !== note.content) await this.writeNote({ path, content, baseEtag: note.etag }, true);
+      if (content !== note.content) {
+        const input = { path, content, baseEtag: note.etag };
+        await this.reportWrite(input, await this.writeNote(input));
+      }
       return true;
     });
   }
@@ -223,7 +269,10 @@ export class VaultService {
   async remove(path: string): Promise<BrainDeleteNoteResult> {
     await resolveVaultPath(this.homePath, path, "note");
     // Under the home mutation queue, so a delete never interleaves with a save's check and rename.
-    const result = await withOwnerFileMutation(this.homePath, () => fileDelete(this.homePath, `${BRAIN_VAULT_DIR}/${path}`, { withUndo: true }));
+    const result = await withOwnerFileMutation(this.homePath, async () => {
+      if (!await this.writable([path])) throw new BrainError("conflict");
+      return fileDelete(this.homePath, `${BRAIN_VAULT_DIR}/${path}`, { withUndo: true });
+    });
     if (!result.ok || !result.trashPath || !result.entryId) {
       throw new BrainError(result.status === 404 ? "not_found" : result.status === 409 ? "conflict" : "unavailable");
     }
@@ -243,7 +292,10 @@ export class VaultService {
     if (!original.startsWith(`${BRAIN_VAULT_DIR}/`) || !BrainNotePathSchema.safeParse(original.slice(BRAIN_VAULT_DIR.length + 1)).success) {
       throw new BrainError("invalid");
     }
-    const result = await withOwnerFileMutation(this.homePath, () => trashRestore(this.homePath, input.trashPath, input.entryId));
+    const result = await withOwnerFileMutation(this.homePath, async () => {
+      if (!await this.writable([original.slice(BRAIN_VAULT_DIR.length + 1)])) throw new BrainError("conflict");
+      return trashRestore(this.homePath, input.trashPath, input.entryId);
+    });
     if (!result.ok || !result.restoredTo) {
       throw new BrainError(result.status === 404 ? "not_found" : result.status === 409 ? "conflict" : "invalid");
     }
@@ -258,27 +310,28 @@ export class VaultService {
 
   /** Renames a note under the owner lock after checking its etag; the destination must not exist. */
   async move(from: string, to: string, baseEtag: string): Promise<void> {
-    await this.ensureVault();
-    const source = await resolveVaultPath(this.homePath, from, "note");
-    const target = await resolveVaultPath(this.homePath, to, "note");
-    await mkdir(dirname(target), { recursive: true });
-    await resolveVaultPath(this.homePath, to, "note");
-    // Both files are locked, in path order, so the sync daemon cannot create the destination between
-    // the existence check and the rename (and two renames can never deadlock on each other).
-    const [first, second] = source < target ? [source, target] : [target, source];
-    const note = await withOwnerFileMutation(this.homePath, () => withOwnerFilePublishLock(this.homePath, first, (firstLock) => withOwnerFilePublishLock(this.homePath, second, async (secondLock) => {
-      return this.publishMove(from, to, source, target, baseEtag, async () => {
-        await firstLock.assertHeld();
-        await secondLock.assertHeld();
-      });
-    })));
+    if (from === to) throw new BrainError("invalid");
+    const note = await this.withOwnerMutation(async () => {
+      const source = await resolveVaultPath(this.homePath, from, "note");
+      const target = await resolveVaultPath(this.homePath, to, "note");
+      if (!await this.writable([from, to])) throw new BrainError("conflict");
+      await this.initializeVault();
+      await mkdir(dirname(target), { recursive: true });
+      await resolveVaultPath(this.homePath, to, "note");
+      const [first, second] = source < target ? [source, target] : [target, source];
+      return withOwnerFilePublishLock(this.homePath, first, (firstLock) =>
+        withOwnerFilePublishLock(this.homePath, second, (secondLock) =>
+          this.publishMove(from, to, source, target, baseEtag, [
+            { absolutePath: first, lock: firstLock }, { absolutePath: second, lock: secondLock },
+          ])));
+    });
     await this.runHook(() => this.hooks?.afterRemove(from));
     await this.runHook(() => this.hooks?.afterWrite(to, note.content, note.etag, new Date()));
     this.onChange({ path: from, change: "deleted", etag: null });
     this.onChange({ path: to, change: "created", etag: note.etag });
   }
 
-  private async publishMove(from: string, to: string, source: string, target: string, baseEtag: string, assertHeld: () => Promise<void>) {
+  private async publishMove(from: string, to: string, source: string, target: string, baseEtag: string, heldLocks: readonly BrainMoveHeldLock[]) {
     // Keep this inode allocated until the native rename checks it. An unlink and recreation
     // during intent preparation cannot silently reuse the original inode number.
     const handle = await open(source, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch((error: unknown) => {
@@ -303,14 +356,14 @@ export class VaultService {
       }
       await this.inside(this.homePath, source, handle);
       const paths = { from: `${BRAIN_VAULT_DIR}/${from}`, to: `${BRAIN_VAULT_DIR}/${to}` };
-      const plan = await this.prepareMove?.({ ...paths, identity: brainMoveIdentity(info) });
+      const plan = await this.prepareMove?.({ ...paths, identity: brainMoveIdentity(info) }, heldLocks);
       if (plan?.kind === "blocked") throw new BrainError("conflict");
       await this.inside(this.homePath, target);
-      await assertHeld();
+      for (const { lock } of heldLocks) await lock.assertHeld();
       await publishNoteMove(this.homePath, paths.from, paths.to, info);
       // An interruption here is recovered from the durable intent. Reversing the rename
       // on a database error could replace a new file the owner put at the old location.
-      if (plan?.kind === "tracked") await plan.settle({ ...paths, outcome: "published" });
+      if (plan?.kind === "tracked") await plan.settle({ ...paths, outcome: "published" }, heldLocks);
       return current;
     } finally {
       await handle.close();
