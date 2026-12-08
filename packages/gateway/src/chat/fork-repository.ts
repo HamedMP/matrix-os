@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { sql, type Kysely, type Transaction } from "kysely";
 import {
   CanonicalChatIdSchema, CanonicalChatModelSelectionSchema, CanonicalForkChatRequestSchema, FORK_MAX_MESSAGES,
@@ -21,6 +21,18 @@ export class ChatForkTargetError extends Error {
 /** The parent holds Google-sourced context; a copy would escape its revocation and retention records. */
 export class ChatForkGoogleContextError extends Error {
   constructor() { super("Fork unavailable for Google context"); this.name = "ChatForkGoogleContextError"; }
+}
+
+/** The request id was already used for another fork (parent, cut or selection) or for an unrelated chat. */
+export class ChatForkRequestMismatchError extends Error {
+  constructor() { super("Fork request id reused"); this.name = "ChatForkRequestMismatchError"; }
+}
+
+/** What a fork request id is bound to. The parsed request has a fixed key order, so the JSON is stable. */
+function forkRequestDigest(parentChatId: string, request: CanonicalForkChatRequest): string {
+  return createHash("sha256").update(JSON.stringify({
+    parentChatId, throughMessageId: request.throughMessageId ?? null, selection: request.selection ?? null,
+  })).digest("hex");
 }
 
 export interface ChatForkResult {
@@ -46,7 +58,8 @@ async function hasRewoundColumn(tx: Transaction<ChatDatabase>): Promise<boolean>
 
 /**
  * R1: fork a chat at a committed message into a new private chat owned by the caller. One transaction:
- * the parent is only read, never written. Idempotent by the caller's `clientRequestId`. Credentials,
+ * the parent is share-locked and only read, never written. Idempotent by the caller's `clientRequestId`,
+ * which a receipt binds to the parent, cut and selection. Credentials,
  * runs, run events, approvals and attachments rows are not copied.
  */
 export class ChatForkRepository {
@@ -58,33 +71,48 @@ export class ChatForkRepository {
     const result = await this.chats.withTransaction(async (scoped) => {
       const tx = scoped.kysely as Transaction<ChatDatabase>;
       await sql`SET LOCAL statement_timeout = '5s'`.execute(tx);
+      await lockGoogleContexts(tx);
+      // The authorized parent row stays share-locked until commit: a rewind (FOR UPDATE) or a delete of the
+      // parent waits, so cut validation and the copy read one state. Other forks of the parent are not blocked.
       const parent = await sql<{
         id: string; owner_type: ChatOwner["type"]; owner_id: string; project_id: string | null; title: string; current_selection: unknown;
       }>`SELECT c.id, c.owner_type, c.owner_id, c.project_id, c.title, c.current_selection
         FROM chats c WHERE c.id=${parentChatId} AND (
           (c.owner_type=${forker.type} AND c.owner_id=${forker.ownerId})
-          OR EXISTS (SELECT 1 FROM chat_members m WHERE m.chat_id=c.id AND m.principal_id=${forker.ownerId}))`.execute(tx);
+          OR EXISTS (SELECT 1 FROM chat_members m WHERE m.chat_id=c.id AND m.principal_id=${forker.ownerId}))
+        FOR SHARE OF c`.execute(tx);
       const parentRow = parent.rows[0];
       if (!parentRow) throw new ChatNotFoundError(parentChatId);
-      await lockGoogleContexts(tx);
       if (await hasGoogleContextMarker(tx, parentRow.owner_id, parentChatId)) throw new ChatForkGoogleContextError();
 
+      const digest = forkRequestDigest(parentChatId, request);
+      const replayed = await this.replayedFork(tx, forker, request.clientRequestId, digest);
+      if (replayed) return replayed;
       // A fork keeps the parent's project and saved worktree when the forker still has access in the same scope.
       const sameOwner = parentRow.owner_type === forker.type && parentRow.owner_id === forker.ownerId;
       const projectId = sameOwner && parentRow.project_id && await scoped.canAccessProject(forker, parentRow.project_id)
         ? parentRow.project_id : undefined;
       const executionDefault = projectId ? await scoped.getExecutionDefault(forker, parentChatId) : null;
+      const chatId = newId("chat_");
       const created = await scoped.create(forker, {
-        id: newId("chat_"),
+        id: chatId,
         clientRequestId: request.clientRequestId,
         title: request.title ?? forkChatTitle(parentRow.title),
         ...(projectId ? { projectId } : {}),
         ...(executionDefault ? { defaultWorktreeId: executionDefault.worktreeId } : {}),
       });
-      if (created.chat.forkProvenance || created.chat.revision > 0) {
-        // A retried request: the first attempt committed the whole fork.
-        return { chatId: created.chat.id, copied: Number(created.chat.messageCount ?? 0) };
+      if (created.chat.id !== chatId) {
+        // The request id already created a chat. Only a fork receipt for this same request makes it a replay
+        // (a concurrent retry committed first); an unrelated chat is never returned or written to.
+        const concurrent = await this.replayedFork(tx, forker, request.clientRequestId, digest);
+        if (!concurrent) throw new ChatForkRequestMismatchError();
+        return concurrent;
       }
+      const receipt = await sql<{ fork_chat_id: string }>`INSERT INTO chat_fork_receipts
+          (owner_type, owner_id, client_request_id, parent_chat_id, request_digest, fork_chat_id)
+        VALUES (${forker.type}, ${forker.ownerId}, ${request.clientRequestId}, ${parentChatId}, ${digest}, ${chatId})
+        ON CONFLICT (owner_type, owner_id, client_request_id) DO NOTHING RETURNING fork_chat_id`.execute(tx);
+      if (!receipt.rows[0]) throw new ChatForkRequestMismatchError();
 
       const rewoundFilter = (await hasRewoundColumn(tx)) ? sql`AND rewound_by IS NULL` : sql``;
       const cut = await sql<{ seq: string }>`SELECT seq::text AS seq FROM chat_messages
@@ -112,6 +140,18 @@ export class ChatForkRepository {
     if (!record) throw new ChatNotFoundError(result.chatId);
     const parentTitle = record.chat.forkProvenance ? await this.parentTitle(record.chat.forkProvenance.parentChatId) : "";
     return { record, parent: { chatId: parentChatId, title: parentTitle }, copiedMessages: result.copied };
+  }
+
+  /** The fork this request id already produced, or null. A receipt for another parent, cut or selection is a conflict. */
+  private async replayedFork(tx: Transaction<ChatDatabase>, forker: ChatOwner, clientRequestId: string,
+    digest: string): Promise<{ chatId: string; copied: number } | null> {
+    const row = await sql<{ fork_chat_id: string; request_digest: string; copied: string }>`SELECT r.fork_chat_id, r.request_digest, c.message_count::text AS copied
+      FROM chat_fork_receipts r JOIN chats c ON c.id = r.fork_chat_id
+      WHERE r.owner_type=${forker.type} AND r.owner_id=${forker.ownerId} AND r.client_request_id=${clientRequestId}`.execute(tx);
+    const receipt = row.rows[0];
+    if (!receipt) return null;
+    if (receipt.request_digest !== digest) throw new ChatForkRequestMismatchError();
+    return { chatId: receipt.fork_chat_id, copied: Number(receipt.copied) };
   }
 
   private async parentTitle(chatId: string): Promise<string> {

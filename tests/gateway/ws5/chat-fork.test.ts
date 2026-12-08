@@ -146,6 +146,39 @@ it("is idempotent by clientRequestId", async () => {
   expect(messages.rows[0]?.count).toBe("4");
 });
 
+// Fault: a request id already used to create a chat returns that unrelated chat as the fork, or copies into it.
+it("rejects a clientRequestId that already created an unrelated chat", async () => {
+  const response = await fork({ clientRequestId: "req_fork_parent", throughMessageId: ids[3] });
+  expect(response.status).toBe(409);
+  const parent = await h.chats.get(h.owner(), parentId);
+  expect(parent?.chat.forkProvenance).toBeUndefined();
+  const messages = await sql<{ count: string }>`SELECT count(*)::text AS count FROM chat_messages WHERE chat_id=${parentId}`.execute(h.fixture.db);
+  expect(messages.rows[0]?.count).toBe("30");
+  const chats = await sql<{ count: string }>`SELECT count(*)::text AS count FROM chats`.execute(h.fixture.db);
+  expect(chats.rows[0]?.count).toBe("1");
+});
+
+// Fault: a replayed request id answers with a fork of another parent, cut or model selection.
+it("returns the same fork only for the same parent, cut and selection", async () => {
+  const selection = { instanceId: "inst_claude", model: "claude-opus-5" };
+  const first = await fork({ clientRequestId: "req_fork_bound", throughMessageId: ids[3] });
+  expect(first.status).toBe(201);
+  const forkId = (await first.json()).record.chat.id;
+  expect((await fork({ clientRequestId: "req_fork_bound", throughMessageId: ids[5] })).status).toBe(409);
+  expect((await fork({ clientRequestId: "req_fork_bound" })).status).toBe(409);
+  expect((await fork({ clientRequestId: "req_fork_bound", throughMessageId: ids[3], selection })).status).toBe(409);
+  const other = await h.chats.create(h.owner(), { id: "chat_fork_other_parent", clientRequestId: "req_fork_other_parent", title: "Other" });
+  const otherIds = await seedChatMessages(h.fixture.db, other.chat.id, 4);
+  expect((await fork({ clientRequestId: "req_fork_bound", throughMessageId: otherIds[1] }, other.chat.id)).status).toBe(409);
+  const again = await fork({ clientRequestId: "req_fork_bound", throughMessageId: ids[3] });
+  expect(again.status).toBe(201);
+  expect((await again.json()).record.chat.id).toBe(forkId);
+  const copied = await sql<{ count: string }>`SELECT count(*)::text AS count FROM chat_messages WHERE chat_id=${forkId}`.execute(h.fixture.db);
+  expect(copied.rows[0]?.count).toBe("4");
+  const forks = await sql<{ count: string }>`SELECT count(*)::text AS count FROM chats WHERE fork_provenance IS NOT NULL`.execute(h.fixture.db);
+  expect(forks.rows[0]?.count).toBe("1");
+});
+
 // Fault: an outsider can read another owner's chat by forking it; a member cannot fork into their own chat.
 it("lets members fork into their own chat and hides the parent from everyone else", async () => {
   h.actAs("user_outsider");
