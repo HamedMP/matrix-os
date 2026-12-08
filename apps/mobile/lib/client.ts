@@ -136,10 +136,14 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
   return { computers: { list }, computer };
 }
 
-export function defaultMobileClientDeps(getToken: () => Promise<string | null>): MobileClientDeps {
+/**
+ * `getLive` is the app's live gateway connection: for a self-hosted computer it
+ * holds the Basic Auth value, which storage deliberately never keeps.
+ */
+export function defaultMobileClientDeps(getToken: () => Promise<string | null>, getLive: () => GatewayConnection | null = () => null): MobileClientDeps {
   return {
     getToken,
-    getConnection: getSelectedGatewayConnection,
+    getConnection: async () => getLive() ?? getSelectedGatewayConnection(),
     isHosted: isHostedGatewayUrl,
     hostedUrl: HOSTED_GATEWAY_URL,
     listInventory: fetchComputers,
@@ -150,16 +154,21 @@ export function defaultMobileClientDeps(getToken: () => Promise<string | null>):
 
 /** The latest Clerk token getter; set by the provider after each render that changes it. */
 const clerkTokenSource: { get: () => Promise<string | null> } = { get: async () => null };
+/** The live gateway connection; set by the provider from the app's gateway context. */
+const liveConnectionSource: { get: () => GatewayConnection | null } = { get: () => null };
 
 const MobileClientContext = createContext<MobileMatrixClient | null>(null);
 
 /** Holds the app's one client for the Studio v2 screens; it always asks the latest Clerk session for a token. */
-export function MobileClientProvider({ children }: { children: ReactNode }) {
+export function MobileClientProvider({ children, liveConnection = null }: { children: ReactNode; liveConnection?: GatewayConnection | null }) {
   const { getToken } = useAuth();
   useEffect(() => {
     clerkTokenSource.get = getToken;
   }, [getToken]);
-  const [client] = useState(() => createMobileMatrixClient(defaultMobileClientDeps(() => clerkTokenSource.get())));
+  useEffect(() => {
+    liveConnectionSource.get = () => liveConnection;
+  }, [liveConnection]);
+  const [client] = useState(() => createMobileMatrixClient(defaultMobileClientDeps(() => clerkTokenSource.get(), () => liveConnectionSource.get())));
   return createElement(MobileClientContext.Provider, { value: client }, children);
 }
 

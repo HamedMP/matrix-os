@@ -19,3 +19,14 @@ describe("legacy route redirects under Studio v2", () => {
     expect(legacyRouteRedirect("/terminal", false)).toBe("/terminal");
   });
 });
+
+describe("opening the shell after flags resolve (Greptile #4130)", () => {
+  it("does not navigate when the launch was superseded while flags loaded", async () => {
+    const { openShell } = require("../../lib/studio/shell-href");
+    const replace = jest.fn();
+    await openShell({ replace }, () => false);
+    expect(replace).not.toHaveBeenCalled();
+    await openShell({ replace }, () => true);
+    expect(replace).toHaveBeenCalledTimes(1);
+  });
+});
