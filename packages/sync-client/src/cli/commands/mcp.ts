@@ -76,16 +76,22 @@ const serveCommand = defineCommand({
     },
   },
   run: async ({ args }) => {
-    // Registry tools (spec 2773 M1) need the public API; without it the hand-written tools still serve.
+    const scoped = process.env.MATRIX_TOKEN !== undefined;
     let registry: Awaited<ReturnType<typeof cliApiConnection>> | null = null;
     try { registry = await cliApiConnection(args, { transport: "mcp" }); }
     catch (error: unknown) {
-      console.error("Matrix registry tools unavailable; serving the core tools only.", error instanceof Error ? error.name : "UnknownError");
+      if (!scoped) console.error("Matrix registry tools unavailable; serving the core tools only.", error instanceof Error ? error.name : "UnknownError");
+    }
+    const scopes = registry?.scopes() ?? null;
+    if (scoped && scopes === null) {
+      console.error("Matrix MCP token authentication failed.");
+      process.exitCode = 1;
+      return;
     }
     const server = createMatrixMcpServer({
       profileName: typeof args.profile === "string" ? args.profile : undefined,
       apiOrigin: process.env.MATRIXOS_API_URL,
-      ...(registry ? { registry: { client: registry.client, scopes: registry.scopes() } } : {}),
+      ...(registry ? { registry: { client: registry.client, scopes } } : {}),
     });
     try {
       await server.connect(new StdioServerTransport());
