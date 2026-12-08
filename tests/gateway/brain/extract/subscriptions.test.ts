@@ -92,3 +92,26 @@ describe("subscription extraction (7B-L2, S-7)", () => {
     expect(calls).toBe(0);
   });
 });
+
+describe("Greptile #4207 extractor fixes", () => {
+  it("keeps zero-decimal currencies unscaled", () => {
+    expect(parseAmount("Total: JPY 1,200")).toEqual({ amountMinor: 1200, currency: "JPY" });
+    expect(parseAmount("¥980 charged")).toEqual({ amountMinor: 980, currency: "JPY" });
+  });
+
+  it("clamps month-end renewals to the last valid day", () => {
+    const [sub] = extractSubscriptions([
+      mail("billing@app.example", "Your receipt", "2026-12-31", "Total: $5.00"),
+      mail("billing@app.example", "Your receipt", "2027-01-31", "Total: $5.00"),
+    ]);
+    expect(sub!.data.nextRenewal).toBe("2027-02-28");
+  });
+
+  it("uses a renewal's amount over a single unrelated receipt", () => {
+    const [sub] = extractSubscriptions([
+      mail("store@service.example", "Your receipt", "2026-11-02", "Total: $99.00"),
+      mail("billing@service.example", "Your plan renews on 3 January", "2026-12-20", "You will be charged $12.00"),
+    ]);
+    expect(sub!.data.amountMinor).toBe(1200);
+  });
+});

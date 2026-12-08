@@ -204,3 +204,93 @@ describe("Looks right confirms what Brain learned (O-4)", () => {
     }
   });
 });
+
+describe("brain.entity.changed events", () => {
+  it("publishes counts and kinds only when entities are learned, confirmed, dismissed or corrected", async () => {
+    const h = await createBrainHarness();
+    try {
+      const repo = h.brain.runtime!.entities!;
+      await repo.upsertCandidates(OWNER, extractSubscriptions([receipt("netflix.com", "2026-10-03", "€13.99"), receipt("netflix.com", "2026-11-03", "€13.99")]));
+      const [entity] = await repo.list(OWNER);
+      await h.request(`/entities/${entity!.id}/confirm`, { method: "POST", body: json({ baseRevision: entity!.revision }) });
+      const rows = await h.db.selectFrom("brain_events").select(["type", "payload"]).where("type", "=", "brain.entity.changed").orderBy("seq").execute();
+      const payloads = rows.map((row) => (typeof row.payload === "string" ? JSON.parse(row.payload) : row.payload));
+      expect(payloads).toEqual([
+        { kind: "subscription", change: "learned", count: 1 },
+        { kind: "subscription", change: "confirmed", count: 1 },
+      ]);
+    } finally {
+      await h.close();
+    }
+  });
+});
+
+describe("Looks right is bounded per call (no confirmed row without its side effects)", () => {
+  it("confirms at most one batch per call and leaves the rest as candidates", async () => {
+    const h = await createBrainHarness();
+    try {
+      const { BrainEntityRepository: Repo, CONFIRM_BATCH } = await import("../../../packages/gateway/src/brain/entities/repository.js");
+      const repo = new Repo(h.db, null);
+      const docs = Array.from({ length: CONFIRM_BATCH + 5 }, (_, i) => [receipt(`s${i}.example`, "2026-10-03", "€1.00"), receipt(`s${i}.example`, "2026-11-03", "€1.00")]).flat();
+      await repo.upsertCandidates(OWNER, extractSubscriptions(docs));
+      const first = await repo.confirmCandidates(OWNER);
+      expect(first.subscription).toBe(CONFIRM_BATCH);
+      expect((await repo.list(OWNER, { status: "candidate" })).length).toBe(5);
+      expect((await repo.confirmCandidates(OWNER)).subscription).toBe(5);
+    } finally {
+      await h.close();
+    }
+  }, 60_000);
+});
+
+describe("Greptile #4207 store and route fixes", () => {
+  async function toLearned(h: Awaited<ReturnType<typeof createBrainHarness>>) {
+    const started = (await (await h.request("/onboarding/start", { method: "POST" })).json()).session;
+    return (await (await h.request("/onboarding/stage", { method: "POST", body: json({ sessionId: started.id, baseRevision: started.revision, stage: "learned" }) })).json()).session;
+  }
+
+  it("Looks right leaves entities alone while brain_personal_apps is off", async () => {
+    const h = await createBrainHarness();
+    try {
+      const repo = new BrainEntityRepository(h.db, null);
+      await repo.upsertCandidates(OWNER, extractSubscriptions([receipt("netflix.com", "2026-10-03", "€13.99"), receipt("netflix.com", "2026-11-03", "€13.99")]));
+      h.flags.off.add("brain_personal_apps");
+      const learned = await toLearned(h);
+      const res = await (await h.request("/onboarding/learned/confirm", { method: "POST", body: json({ sessionId: learned.id, baseRevision: learned.revision }) })).json();
+      expect(res.entities).toBeNull();
+      expect((await repo.list(OWNER))[0]!.status).toBe("candidate");
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("a retried Looks right succeeds after a stale first attempt", async () => {
+    const h = await createBrainHarness();
+    try {
+      const repo = new BrainEntityRepository(h.db, null);
+      await repo.upsertCandidates(OWNER, extractSubscriptions([receipt("netflix.com", "2026-10-03", "€13.99"), receipt("netflix.com", "2026-11-03", "€13.99")]));
+      const learned = await toLearned(h);
+      const stale = await h.request("/onboarding/learned/confirm", { method: "POST", body: json({ sessionId: learned.id, baseRevision: learned.revision - 1 }) });
+      expect(stale.status).toBe(409);
+      const retry = await h.request("/onboarding/learned/confirm", { method: "POST", body: json({ sessionId: learned.id, baseRevision: learned.revision }) });
+      expect(retry.status).toBe(200);
+      expect((await repo.list(OWNER))[0]!.status).toBe("confirmed");
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("refuses to correct a confirmed entity (its copy lives in the app now)", async () => {
+    const h = await createBrainHarness();
+    try {
+      const repo = new BrainEntityRepository(h.db, null);
+      await repo.upsertCandidates(OWNER, extractSubscriptions([receipt("netflix.com", "2026-10-03", "€13.99"), receipt("netflix.com", "2026-11-03", "€13.99")]));
+      const [entity] = await repo.list(OWNER);
+      const confirmed = await repo.decide(OWNER, entity!.id, "confirm", entity!.revision);
+      const res = await h.request(`/entities/${entity!.id}`, { method: "PATCH", body: json({ data: { ...confirmed.data, amountMinor: 1 }, baseRevision: confirmed.revision }) });
+      expect(res.status).toBe(400);
+    } finally {
+      await h.close();
+    }
+  });
+});

@@ -3,7 +3,7 @@ import { z } from "zod/v4";
 import {
   BrainErrorCodeSchema, BrainOnboardingStateSchema, BrainOnboardingSummarySchema, BrainSuggestionSchema, BrainSuggestionsResponseSchema,
   type BrainErrorCode, type BrainNotedChip, type BrainOnboardingStage, type BrainOnboardingState, type BrainOnboardingSummary,
-  type BrainSuggestion, type BrainSuggestionsResponse,
+  type BrainSuggestion, type BrainSuggestionsResponse, BrainEntityListSchema, type BrainEntity,
 } from "@matrix-os/contracts/brain";
 import type { BrainFetch } from "../brain/brain-client.js";
 
@@ -23,6 +23,9 @@ export interface OnboardingClient {
   complete(sessionId: string, baseRevision: number): Promise<BrainOnboardingState>;
   /** C5 "Looks right": writes the person notes and moves on to suggestions. */
   confirmLearned(sessionId: string, baseRevision: number): Promise<BrainOnboardingState>;
+  /** C5: what Brain learned from sources, still to confirm; empty when there are no sources yet. */
+  learnedEntities(): Promise<BrainEntity[]>;
+  dismissEntity(id: string, baseRevision: number): Promise<void>;
   suggestions(): Promise<BrainSuggestionsResponse>;
   decide(id: string, decision: "accept" | "not_now" | "undo", baseRevision: number): Promise<BrainSuggestion>;
   summary(): Promise<BrainOnboardingSummary>;
@@ -66,6 +69,18 @@ export function createOnboardingClient(fetch: BrainFetch): OnboardingClient {
     advance: (sessionId, baseRevision, stage) => call("POST", `${base}/stage`, session, { sessionId, baseRevision, stage }),
     complete: (sessionId, baseRevision) => call("POST", `${base}/complete`, session, { sessionId, baseRevision }),
     confirmLearned: (sessionId, baseRevision) => call("POST", `${base}/learned/confirm`, session, { sessionId, baseRevision }),
+    learnedEntities: async () => {
+      try {
+        return await call("GET", "/api/brain/entities?status=candidate", (value) => BrainEntityListSchema.parse(value).entities);
+      } catch (error: unknown) {
+        // Personal sources off or not set up yet: C5 simply shows no source groups.
+        if (error instanceof OnboardingRequestError && (error.status === 503 || error.status === 404)) return [];
+        throw error;
+      }
+    },
+    dismissEntity: async (id, baseRevision) => {
+      await call("POST", `/api/brain/entities/${encodeURIComponent(id)}/dismiss`, () => undefined, { baseRevision });
+    },
     suggestions: () => call("GET", `${base}/suggestions`, (value) => BrainSuggestionsResponseSchema.parse(value)),
     decide: (id, decision, baseRevision) => call("POST", `${base}/suggestions/${encodeURIComponent(id)}/decision`, (value) => BrainSuggestionSchema.parse(value), { decision, baseRevision }),
     summary: () => call("GET", `${base}/summary`, (value) => BrainOnboardingSummarySchema.parse(value)),

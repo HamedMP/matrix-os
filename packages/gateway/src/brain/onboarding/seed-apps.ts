@@ -15,6 +15,7 @@ export async function seedPeopleApp(db: Kysely<any>, noted: readonly BrainNotedC
   const present = new Set(columns.rows.map((row) => row.column_name));
   if (!present.has("name")) return 0;
   return db.transaction().execute(async (trx) => {
+    await sql`SELECT pg_advisory_xact_lock(hashtext('brain-app:brain-people'))`.execute(trx);
     const existing = await sql<{ name: string }>`SELECT lower(name) AS name FROM "brain-people".people`.execute(trx);
     const known = new Set(existing.rows.map((row) => row.name));
     let added = 0;
@@ -45,6 +46,8 @@ async function appColumns(db: Kysely<any>, schema: string, table: string): Promi
 export async function addSubscriptionToApp(trx: Kysely<any>, sub: { name: string; amountMinor: number | null; currency: string | null; cadence: string; nextRenewal: string | null; lastUsedAt: string | null }): Promise<boolean> {
   const present = await appColumns(trx, "brain-subscriptions", "subscriptions");
   if (!present.has("name")) return false;
+  // The app table has no unique key to ON CONFLICT on, so concurrent confirmations serialize here.
+  await sql`SELECT pg_advisory_xact_lock(hashtext('brain-app:brain-subscriptions'))`.execute(trx);
   const existing = await sql<{ n: string }>`SELECT count(*) AS n FROM "brain-subscriptions".subscriptions WHERE lower(name) = lower(${sub.name})`.execute(trx);
   if (Number(existing.rows[0]?.n ?? 0) > 0) return false;
   const values: Record<string, unknown> = { name: sub.name };
@@ -62,6 +65,7 @@ export async function addSubscriptionToApp(trx: Kysely<any>, sub: { name: string
 export async function addPersonToApp(trx: Kysely<any>, person: { name: string; relation: string | null }): Promise<boolean> {
   const present = await appColumns(trx, "brain-people", "people");
   if (!present.has("name")) return false;
+  await sql`SELECT pg_advisory_xact_lock(hashtext('brain-app:brain-people'))`.execute(trx);
   const existing = await sql<{ n: string }>`SELECT count(*) AS n FROM "brain-people".people WHERE lower(name) = lower(${person.name})`.execute(trx);
   if (Number(existing.rows[0]?.n ?? 0) > 0) return false;
   if (present.has("relation") && person.relation) {

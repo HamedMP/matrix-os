@@ -34,18 +34,23 @@ export function parseAmount(text: string): { amountMinor: number; currency: stri
   for (const pattern of AMOUNT_PATTERNS) {
     const match = pattern.re.exec(text);
     if (!match || (best && best.index <= match.index)) continue;
-    const minor = toMinor(pattern.number(match));
+    const currency = pattern.currency(match);
+    const minor = toMinor(pattern.number(match), ZERO_DECIMAL.has(currency) ? 0 : 2);
     if (minor === null) continue;
-    best = { index: match.index, amountMinor: minor, currency: pattern.currency(match) };
+    best = { index: match.index, amountMinor: minor, currency };
   }
   return best ? { amountMinor: best.amountMinor, currency: best.currency } : null;
 }
 
-function toMinor(raw: string): number | null {
+/** Currencies with no minor unit: their amounts are stored as whole units. */
+const ZERO_DECIMAL = new Set(["JPY", "KRW", "CLP", "ISK", "VND", "UGX", "PYG"]);
+
+function toMinor(raw: string, digits: 0 | 2): number | null {
   const compact = raw.replace(/\s/g, "");
   const decimal = /[.,](\d{1,2})$/.exec(compact);
   const whole = (decimal ? compact.slice(0, decimal.index) : compact).replace(/[.,]/g, "");
   if (!/^\d+$/.test(whole)) return null;
+  if (digits === 0) return Number.isSafeInteger(Number(whole)) ? Number(whole) : null;
   const cents = decimal ? Number(decimal[1]!.padEnd(2, "0")) : 0;
   const value = Number(whole) * 100 + cents;
   return Number.isSafeInteger(value) ? value : null;
@@ -66,6 +71,8 @@ function classify(doc: SourceDoc): Classified | null {
 }
 
 const DAY = 86_400_000;
+const MAX_DOMAINS = 5_000;
+const MAX_ITEMS_PER_DOMAIN = 500;
 
 function cadenceOf(dates: readonly string[], text: string): BrainCadence {
   if (dates.length >= 2) {
@@ -82,11 +89,16 @@ function cadenceOf(dates: readonly string[], text: string): BrainCadence {
 
 function addCadence(isoDate: string, cadence: BrainCadence): string | null {
   const date = new Date(`${isoDate.slice(0, 10)}T00:00:00.000Z`);
-  if (cadence === "weekly") date.setUTCDate(date.getUTCDate() + 7);
-  else if (cadence === "monthly") date.setUTCMonth(date.getUTCMonth() + 1);
-  else if (cadence === "yearly") date.setUTCFullYear(date.getUTCFullYear() + 1);
-  else return null;
-  return date.toISOString().slice(0, 10);
+  if (cadence === "weekly") {
+    date.setUTCDate(date.getUTCDate() + 7);
+    return date.toISOString().slice(0, 10);
+  }
+  if (cadence !== "monthly" && cadence !== "yearly") return null;
+  // Month-end and leap days clamp to the last valid day instead of overflowing into the next month.
+  const year = date.getUTCFullYear() + (cadence === "yearly" ? 1 : date.getUTCMonth() === 11 ? 1 : 0);
+  const month = cadence === "yearly" ? date.getUTCMonth() : (date.getUTCMonth() + 1) % 12;
+  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(year, month, Math.min(date.getUTCDate(), lastDay))).toISOString().slice(0, 10);
 }
 
 const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
@@ -124,9 +136,13 @@ export function extractSubscriptions(docs: readonly SourceDoc[]): ExtractedSubsc
   for (const doc of docs) {
     const item = classify(doc);
     if (!item) continue;
-    const list = byDomain.get(item.domain) ?? [];
-    list.push(item);
-    byDomain.set(item.domain, list);
+    const list = byDomain.get(item.domain);
+    if (list) {
+      if (list.length < MAX_ITEMS_PER_DOMAIN) list.push(item);
+    } else if (byDomain.size < MAX_DOMAINS) {
+      // Bounded: past the cap, new services wait for the next pass (first seen are kept).
+      byDomain.set(item.domain, [item]);
+    }
   }
   const found: ExtractedSubscription[] = [];
   for (const [domain, items] of [...byDomain].sort(([a], [b]) => a.localeCompare(b))) {
@@ -143,7 +159,8 @@ export function extractSubscriptions(docs: readonly SourceDoc[]): ExtractedSubsc
     const recurring = [...counts.values()].sort((a, b) => b.length - a.length || b.at(-1)!.doc.date.localeCompare(a.at(-1)!.doc.date))[0] ?? [];
     if (recurring.length < 2 && renewals.length === 0) continue;
     const latestRenewal = renewals.at(-1);
-    const amount = recurring[0]?.amount ?? latestRenewal?.amount ?? null;
+    // A charge amount counts only when it recurs; otherwise the renewal email's amount is the price.
+    const amount = (recurring.length >= 2 ? recurring[0]?.amount : null) ?? latestRenewal?.amount ?? null;
     const evidenceItems = [...(recurring.length >= 2 ? recurring : []), ...renewals, ...usage].sort((a, b) => a.doc.date.localeCompare(b.doc.date));
     const cadence = cadenceOf(recurring.map((item) => item.doc.date), items.map((item) => `${item.doc.subject} ${item.doc.snippet}`).join(" "));
     const fromRenewal = latestRenewal ? renewalDate(`${latestRenewal.doc.subject} ${latestRenewal.doc.snippet}`, latestRenewal.doc.date) : null;

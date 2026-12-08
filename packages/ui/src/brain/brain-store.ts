@@ -453,6 +453,7 @@ export class BrainStore {
 
   private handleEvent(event: BrainEvent): void {
     if (event.type === "brain.paused") return this.pause.applyEvent(event.payload, event.at);
+    if (event.type !== "brain.note.changed") return; // Entity changes are for the personal apps and C5.
     const { path, change, etag } = event.payload;
     this.noteChanged();
     if (change !== "updated") void this.refreshAfterChange(path);

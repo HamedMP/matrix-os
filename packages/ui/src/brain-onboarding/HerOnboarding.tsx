@@ -128,7 +128,7 @@ function HerBody({ phase, emptyDone, extraStep: ExtraStep, her, client, voice, o
   const session = phase.session;
   if (session.stage === "hello") return <HelloView busy={her.busy} onStart={her.begin} voice={voice} />;
   if (session.stage === "suggestions") return <SuggestionsView client={client} onContinue={onAfterSuggestions} onBack={her.toLearned} />;
-  if (session.stage === "learned") return <LearnedView session={session} busy={her.busy} onNoted={her.updateNoted} onConfirm={her.confirmLearned} onBack={her.backToLife} />;
+  if (session.stage === "learned") return <LearnedView client={client} session={session} busy={her.busy} onNoted={her.updateNoted} onConfirm={her.confirmLearned} onBack={her.backToLife} />;
   return (
     <LifeInterview session={session} busy={her.busy} onAnswer={her.answer} onNoted={her.updateNoted}
       onDone={() => { void voice.stop(); her.toLearned(); }}

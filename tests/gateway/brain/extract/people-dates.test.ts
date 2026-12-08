@@ -46,3 +46,19 @@ describe("important dates and recurring events", () => {
     expect(extractRecurring([at("03"), at("10")])).toEqual([]);
   });
 });
+
+describe("Greptile #4207 date and cap fixes", () => {
+  it("recognises multi-word names before 's birthday", () => {
+    const dates = extractImportantDates([
+      doc({ kind: "calendar", subject: "Mia Park's birthday", date: "2026-03-14T00:00:00.000Z" }),
+      doc({ kind: "note", subject: "x", snippet: "Theo van Dijk's birthday is on 2 May." }),
+    ]);
+    expect(dates.map((d) => d.data.person).sort()).toEqual(["Mia Park", "Theo van Dijk"]);
+  });
+
+  it("bounds recipients per message", () => {
+    const many = Array.from({ length: 500 }, (_, i) => ({ address: `p${i}@x.org`, name: null }));
+    const docs = [1, 2, 3].map((m) => doc({ direction: "sent", to: many, date: `2026-0${m}-02T09:00:00.000Z` }));
+    expect(extractPeople(docs).length).toBeLessThanOrEqual(100);
+  });
+});

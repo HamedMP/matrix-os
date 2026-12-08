@@ -18,6 +18,8 @@ export class BrainEntityConflict extends BrainError {
 }
 
 const LIST_MAX = 500;
+/** Candidates one "Looks right" confirms; the rest stay candidates for the next call. */
+export const CONFIRM_BATCH = 1_000;
 const UPSERT_BATCH = 200;
 
 type Row = { id: string; kind: string; status: string; data: unknown; evidence: unknown; revision: number };
@@ -32,11 +34,30 @@ function toEntity(row: Row): BrainEntity {
  * Reruns update candidates in place by key; confirmed and dismissed entities are never touched by
  * extraction, so a dismissed one never comes back and a confirmed one keeps the owner's version.
  */
+export type BrainEntityChange = { kind: BrainEntityKind; change: "learned" | "confirmed" | "dismissed" | "updated"; count: number };
+
 export class BrainEntityRepository {
-  constructor(private readonly db: Kysely<BrainDatabase>, private readonly vault: VaultService | null) {}
+  constructor(
+    private readonly db: Kysely<BrainDatabase>,
+    private readonly vault: VaultService | null,
+    /** Publishes brain.entity.changed after a commit; a failure is logged, never fails the request. */
+    private readonly onChanged: (ownerId: string, change: BrainEntityChange) => Promise<unknown> = async () => undefined,
+  ) {}
+
+  private async publish(ownerId: string, changes: readonly BrainEntityChange[]): Promise<void> {
+    for (const change of changes) {
+      if (change.count <= 0) continue;
+      try {
+        await this.onChanged(ownerId, change);
+      } catch (error: unknown) {
+        console.warn("[brain] entity event failed:", error instanceof Error ? error.name : typeof error);
+      }
+    }
+  }
 
   async upsertCandidates(ownerId: string, entities: ReadonlyArray<ExtractedEntity<BrainEntityKind, unknown>>): Promise<number> {
     let written = 0;
+    const learned = new Map<BrainEntityKind, number>();
     for (let i = 0; i < entities.length; i += UPSERT_BATCH) {
       const rows = entities.slice(i, i + UPSERT_BATCH).map((entity) => {
         // Validated against the shared schema before anything is stored.
@@ -47,9 +68,11 @@ export class BrainEntityRepository {
         .onConflict((oc) => oc.columns(["owner_id", "key"]).doUpdateSet({
           data: sql`excluded.data`, evidence: sql`excluded.evidence`, revision: sql`brain_entities.revision + 1`, updated_at: sql`now()`,
         }).where("brain_entities.status", "=", "candidate").where("brain_entities.owner_edited", "=", false).where("brain_entities.deleted_at", "is", null).where(sql<boolean>`(brain_entities.data, brain_entities.evidence) IS DISTINCT FROM (excluded.data, excluded.evidence)`))
-        .returning("id").execute();
+        .returning(["id", "kind"]).execute();
       written += result.length;
+      for (const row of result) learned.set(row.kind, (learned.get(row.kind) ?? 0) + 1);
     }
+    await this.publish(ownerId, [...learned].map(([kind, count]) => ({ kind, change: "learned" as const, count })));
     return written;
   }
 
@@ -64,8 +87,14 @@ export class BrainEntityRepository {
 
   /** Confirmed subscriptions, totalled per currency (A-1). */
   async subscriptionTotals(ownerId: string): Promise<BrainSubscriptionTotals> {
-    const subs = await this.list(ownerId, { kind: "subscription", status: "confirmed" });
-    return subscriptionTotals(subs.map((entity) => entity.data as SubscriptionData));
+    // Aggregated in SQL over every confirmed subscription (not the display-capped list).
+    const groups = await sql<{ currency: string; cadence: string; total: string | number }>`
+      SELECT data->>'currency' AS currency, data->>'cadence' AS cadence, sum((data->>'amountMinor')::bigint) AS total
+      FROM brain_entities
+      WHERE owner_id = ${ownerId} AND kind = 'subscription' AND status = 'confirmed' AND deleted_at IS NULL
+        AND data->>'currency' IS NOT NULL AND data->>'amountMinor' IS NOT NULL
+      GROUP BY 1, 2`.execute(this.db);
+    return subscriptionTotals(groups.rows.map((row) => ({ currency: row.currency, cadence: row.cadence as SubscriptionData["cadence"], amountMinor: Number(row.total) })));
   }
 
   /**
@@ -81,10 +110,14 @@ export class BrainEntityRepository {
         .returning(["id", "kind", "status", "data", "evidence", "revision"]).executeTakeFirst();
       if (!row) return null;
       const entity = toEntity(row);
-      if (decision === "confirm") await this.afterConfirm(trx, entity);
+      if (decision === "confirm") await this.addToApps(trx, entity);
       return entity;
     });
-    if (updated) return updated;
+    if (updated) {
+      if (decision === "confirm") await this.writeNotes([updated]);
+      await this.publish(ownerId, [{ kind: updated.kind, change: decision === "confirm" ? "confirmed" : "dismissed", count: 1 }]);
+      return updated;
+    }
     const current = await this.db.selectFrom("brain_entities").select(["id", "kind", "status", "data", "evidence", "revision"])
       .where("id", "=", id).where("owner_id", "=", ownerId).where("deleted_at", "is", null).executeTakeFirst();
     if (!current) throw new BrainError("not_found");
@@ -96,31 +129,53 @@ export class BrainEntityRepository {
    * note and app row; dismissed entities stay dismissed. Returns how many of each kind.
    */
   async confirmCandidates(ownerId: string): Promise<Record<BrainEntityKind, number>> {
-    return this.db.transaction().execute(async (trx) => {
+    const confirmed: BrainEntity[] = [];
+    const counts = await this.db.transaction().execute(async (trx) => {
+      // One bounded batch per call, locked, so every confirmed row also gets its note and app row.
+      const batch = await trx.selectFrom("brain_entities").select("id")
+        .where("owner_id", "=", ownerId).where("status", "=", "candidate").where("deleted_at", "is", null)
+        .orderBy("created_at").limit(CONFIRM_BATCH).forUpdate().execute();
+      const counts: Record<BrainEntityKind, number> = { person: 0, subscription: 0, important_date: 0, recurring: 0 };
+      if (batch.length === 0) return counts;
       const rows = await trx.updateTable("brain_entities")
         .set({ status: "confirmed", revision: sql`revision + 1`, updated_at: sql`now()` })
-        .where("owner_id", "=", ownerId).where("status", "=", "candidate").where("deleted_at", "is", null)
+        .where("id", "in", batch.map((row) => row.id)).where("status", "=", "candidate")
         .returning(["id", "kind", "status", "data", "evidence", "revision"]).execute();
-      const counts: Record<BrainEntityKind, number> = { person: 0, subscription: 0, important_date: 0, recurring: 0 };
-      for (const row of rows.slice(0, LIST_MAX)) {
+      for (const row of rows) {
         const entity = toEntity(row);
         counts[entity.kind] += 1;
-        await this.afterConfirm(trx, entity);
+        confirmed.push(entity);
+        await this.addToApps(trx, entity);
       }
       return counts;
     });
+    await this.writeNotes(confirmed);
+    await this.publish(ownerId, (Object.entries(counts) as Array<[BrainEntityKind, number]>).map(([kind, count]) => ({ kind, change: "confirmed" as const, count })));
+    return counts;
   }
 
   /** What confirming adds outside the row: the person's note (created only when missing) and the app rows. */
-  private async afterConfirm(trx: Kysely<BrainDatabase>, entity: BrainEntity): Promise<void> {
-    if (entity.kind === "person") {
-      if (this.vault) {
-        const notePath = await this.writePersonNote(entity.data.name, entity.data.relation);
-        if (notePath) await trx.updateTable("brain_entities").set({ note_path: notePath }).where("id", "=", entity.id).execute();
-      }
-      await addPersonToApp(trx, entity.data);
-    }
+  private async addToApps(trx: Kysely<BrainDatabase>, entity: BrainEntity): Promise<void> {
+    if (entity.kind === "person") await addPersonToApp(trx, entity.data);
     if (entity.kind === "subscription") await addSubscriptionToApp(trx, entity.data);
+  }
+
+  /**
+   * Person notes are written after the commit: a vault save triggers index work that needs its own pool
+   * connection, so it must not wait inside an open transaction. Create-only, so a retry is harmless; a
+   * failed write is logged and the confirmation stands (the person can add the note by hand).
+   */
+  private async writeNotes(entities: readonly BrainEntity[]): Promise<void> {
+    if (!this.vault) return;
+    for (const entity of entities) {
+      if (entity.kind !== "person") continue;
+      try {
+        const notePath = await this.writePersonNote(entity.data.name, entity.data.relation);
+        if (notePath) await this.db.updateTable("brain_entities").set({ note_path: notePath }).where("id", "=", entity.id).execute();
+      } catch (error: unknown) {
+        console.warn("[brain] person note failed:", error instanceof Error ? error.name : typeof error);
+      }
+    }
   }
 
   /**
@@ -131,14 +186,17 @@ export class BrainEntityRepository {
     const current = await this.db.selectFrom("brain_entities").select(["id", "kind", "status", "data", "evidence", "revision"])
       .where("id", "=", id).where("owner_id", "=", ownerId).where("deleted_at", "is", null).executeTakeFirst();
     if (!current) throw new BrainError("not_found");
-    if (current.status === "dismissed") throw new BrainError("invalid");
+    // Only candidates are corrected here; once confirmed, the copy in the personal app is the one to edit.
+    if (current.status !== "candidate") throw new BrainError("invalid");
     const next = toEntity({ ...current, data });
     const row = await this.db.updateTable("brain_entities")
       .set({ data: JSON.stringify(next.data), owner_edited: true, revision: sql`revision + 1`, updated_at: sql`now()` })
-      .where("id", "=", id).where("owner_id", "=", ownerId).where("revision", "=", baseRevision).where("deleted_at", "is", null).where("status", "!=", "dismissed")
+      .where("id", "=", id).where("owner_id", "=", ownerId).where("revision", "=", baseRevision).where("deleted_at", "is", null).where("status", "=", "candidate")
       .returning(["id", "kind", "status", "data", "evidence", "revision"]).executeTakeFirst();
     if (!row) throw new BrainEntityConflict(toEntity(current));
-    return toEntity(row);
+    const entity = toEntity(row);
+    await this.publish(ownerId, [{ kind: entity.kind, change: "updated", count: 1 }]);
+    return entity;
   }
 
   private async writePersonNote(name: string, relation: string | null): Promise<string | null> {
