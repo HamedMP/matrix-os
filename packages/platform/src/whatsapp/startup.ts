@@ -14,6 +14,7 @@ import { createJourneyUserResolver } from '../journey-routes.js';
 import { createWhatsAppSettingsRoutes } from './settings-routes.js';
 import { createMessagingHandoffRoutes } from './handoff-routes.js';
 import { appOrigin } from '../origins.js';
+import { getAccountDeletionAdmission } from '../account-deletion/admission.js';
 import { createWhatsAppMatrixCodeLinks } from './matrix-code-link.js';
 import { createRabbitLinkRoutes } from '../messaging-rabbit/link-routes.js';
 import { createMessagingFeatureGate } from '../messaging-rabbit/feature-gate.js';
@@ -31,11 +32,14 @@ export function createConfiguredWhatsAppRuntime(deps: {
   const businessNumber = /^[1-9][0-9]{6,14}$/.test(deps.env.WHATSAPP_BUSINESS_PHONE_NUMBER ?? '') ? deps.env.WHATSAPP_BUSINESS_PHONE_NUMBER! : null;
   const resolveOwner = createJourneyUserResolver({ clerkAuth: deps.clerkAuth, syncJwtSecret: deps.env.PLATFORM_JWT_SECRET });
   const publicOrigin = appOrigin(deps.env);
+  // Link writes are refused while the owner's account deletion blocks new work.
+  const isDeletionPending = async (owner: string) => deps.env.ACCOUNT_DELETION_SECRET !== undefined
+    && (await getAccountDeletionAdmission(deps.db, owner, deps.env)).runtimeAccess === 'blocked';
   const readRoutes = (getConnection?: Parameters<typeof createWhatsAppSettingsRoutes>[0]['getConnection'],
     rabbit?: Parameters<typeof createRabbitLinkRoutes>[0]['whatsapp']) =>
     new Hono().route('/', createMessagingHandoffRoutes()).route('/', createWhatsAppSettingsRoutes({ resolveOwner, getConnection,
       phoneNumber: deps.env.WHATSAPP_BUSINESS_PHONE_NUMBER, admissionMode: config?.admissionMode }))
-      .route('/', createRabbitLinkRoutes({ resolveOwner, gate, publicOrigin, ...(rabbit ? { whatsapp: rabbit } : {}) }));
+      .route('/', createRabbitLinkRoutes({ resolveOwner, gate, publicOrigin, isDeletionPending, ...(rabbit ? { whatsapp: rabbit } : {}) }));
   if (!config) return { routes: readRoutes(), start: () => {}, shutdown: async () => {} };
   const secret = deps.env.PLATFORM_JWT_SECRET ?? '';
   const publishableKey = deps.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY ?? deps.env.CLERK_PUBLISHABLE_KEY ?? '';
