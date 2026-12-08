@@ -210,7 +210,7 @@ interface ChatAppProps {
   navigationTruncated?:boolean;
   chatChangeRevision?:number;
   chatReadStateUpdates?: readonly import("@matrix-os/ui").ChatNavigationRecord[];
-  chatRunStatusChange?:import("@/hooks/useChatState").ChatState["chatRunStatusChange"];
+  chatRunStatusChange?:import("@/hooks/useChatState").ChatState["chatRunStatusChange"]; planAwaitingApproval?: boolean;
   loadNavigationPage?: (input: import("@matrix-os/contracts").CanonicalChatNavigationPageQuery) => Promise<import("@matrix-os/contracts").CanonicalChatNavigationPageResponse>;
   searchConversations?: (query: string, input?: { lifecycle?: "active" | "archived"; limit?: number; cursor?: string }) => Promise<import("@matrix-os/contracts").CanonicalChatListResponse>;
   navigationUpdatedAt?: number;
@@ -276,7 +276,7 @@ function ChatAppContent({
   providerSelection,
   executionControls,
   boundProviderInstanceId,
-  browserPermissions, agentClient, agentSummaryClient, authorityKey, gatewayUrl, sideChatClient, terminalSessionIds = [], composerIdentity, isCurrentAuthority, botEventRevision,routineOriginEvents,routineOriginChat,navigationTruncated,chatChangeRevision,chatReadStateUpdates,chatRunStatusChange,navigationClassifications,navigationFresh,loadNavigationPage,searchConversations,navigationUpdatedAt, queuedTurns = [], onCancelQueuedTurn, onSteerQueuedTurn, canSteerQueuedTurns = false, chatProjectId, chatFileScope, projectSkillRootAvailable, onSetChatProject,
+  browserPermissions, agentClient, agentSummaryClient, authorityKey, gatewayUrl, sideChatClient, terminalSessionIds = [], composerIdentity, isCurrentAuthority, botEventRevision,routineOriginEvents,routineOriginChat,navigationTruncated,chatChangeRevision,chatReadStateUpdates,chatRunStatusChange,planAwaitingApproval = false,navigationClassifications,navigationFresh,loadNavigationPage,searchConversations,navigationUpdatedAt, queuedTurns = [], onCancelQueuedTurn, onSteerQueuedTurn, canSteerQueuedTurns = false, chatProjectId, chatFileScope, projectSkillRootAvailable, onSetChatProject,
   onSubmitApproval,
   onRetryTurn,
   onSubmitInput,
@@ -658,7 +658,7 @@ function ChatAppContent({
 
   const composerToolbar = !collaborationView && !botIdentityUnknown && !directBotId
     ? <WebChatComposerControls providerState={providerState} lockedInstanceId={boundProviderInstanceId} permissionModeRequest={permissionModeRequest} modelPickerRequest={modelPickerRequest}
-      onSetupAction={(instance, action) => { void runProviderSetupAction(instance, action); }} plan={{ canApprove: !busy && messages.at(-1)?.role === "assistant", draftEmpty: !composer.text.trim(), onApprove: () => { void submitWithHermesSetup(APPROVE_PLAN_TEXT, undefined, { interactionMode: "default" }); } }} />
+      onSetupAction={(instance, action) => { void runProviderSetupAction(instance, action); }} plan={{ canApprove: !busy && planAwaitingApproval, draftEmpty: !composer.text.trim(), onApprove: () => { void submitWithHermesSetup(APPROVE_PLAN_TEXT, undefined, { interactionMode: "default" }); } }} />
     : undefined;
   // Electron Desktop's pane toggle at the top-left of the Chat pane; the phone drawer has its own close button.
   const sidebarToggle = mobile && sidebarOpen ? null : (

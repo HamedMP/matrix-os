@@ -26,7 +26,7 @@ export function PlanModeControl({ supported, on, onToggle, canApprove = false, o
       if (event.key === "Tab" && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey && state.supported) {
         event.preventDefault();
         state.onToggle();
-      } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && state.on && state.canApprove && state.draftEmpty && state.onApprove) {
+      } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && state.canApprove && state.draftEmpty && state.onApprove) {
         event.preventDefault();
         event.stopPropagation();
         state.onApprove();
@@ -48,7 +48,8 @@ export function PlanModeControl({ supported, on, onToggle, canApprove = false, o
           {on ? "Plan mode" : "Plan"}
         </button>
       </Tooltip>
-      {on && canApprove && onApprove ? (
+      {/* `canApprove` comes from the latest completed Plan run, not the toggle: switching away keeps Approve. */}
+      {canApprove && onApprove ? (
         <button type="button" onClick={onApprove} disabled={!draftEmpty}
           title={draftEmpty ? "Approving switches to Act mode, same agent" : "Send or clear your draft first"}
           className="inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-medium focus-visible:outline-2 focus-visible:outline-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"

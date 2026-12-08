@@ -35,6 +35,8 @@ export interface ChatState {
   chatReadStateUpdates?: readonly import("@matrix-os/ui").ChatNavigationRecord[];
   /** The newest run start/end/wait changes, each tagged with its revision. */
   chatRunStatusChange?:import("@/hooks/useCanonicalChatState").ChatRunStatusChanges;
+  /** WS-5 Plan mode: the latest message is the reply of a completed Plan run (Approve plan). */
+  planAwaitingApproval?: boolean;
   navigationPage?: import("@/lib/canonical-chat-client").CanonicalShellChatClient["navigationPage"];
   searchConversations?: import("@/lib/canonical-chat-client").CanonicalShellChatClient["search"];
   navigationUpdatedAt?: number;
