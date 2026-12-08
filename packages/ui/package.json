@@ -54,7 +54,8 @@
     "./date-picker": "./src/date-picker/index.ts",
     "./owned-computers": "./src/owned-computers/index.ts",
     "./desktop": "./src/desktop/index.ts",
-    "./files-explorer": "./src/files/index.ts"
+    "./files-explorer": "./src/files/index.ts",
+    "./browser-app": "./src/browser-app/index.ts"
   },
   "dependencies": {
     "@dnd-kit/core": "6.3.1",
