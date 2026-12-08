@@ -55,9 +55,8 @@ async function readJson(context: Context): Promise<{ ok: true; value: unknown } 
 function createAdmission(options: OfficeHomeRouteOptions, admitWhenOff = false): MiddlewareHandler {
   const enabled = options.enabled ?? (() => officeHomeEnabled());
   return async (context, next) => {
-    if (!options.service || !options.homePath) return fail(context, "unavailable");
     const on = await enabled();
-    if (!on && !admitWhenOff) return fail(context, "unavailable");
+    if ((!on && !admitWhenOff) || !options.service || !options.homePath) return fail(context, "unavailable");
     let owner: string | null;
     try { owner = options.resolveOwner(context); }
     catch (error: unknown) {
