@@ -33,8 +33,11 @@ export type TeamPageView =
     organizationName: string;
     subtitle: string;
     people: readonly TeamMember[];
-    /** Null while WS-6 org rabbits are not available: the column is hidden, never "0 AI employees". */
-    aiEmployees: null;
+    /**
+     * The org's rabbits that have a work role (WS-6 owns the record; Team shows them with an "Employee"
+     * badge). Null while WS-6 org rabbits are not available: the column is hidden, never "0 rabbits".
+     */
+    rabbits: null;
     canInvite: boolean;
     hasMore: boolean;
     stale: { observedAt: string } | null;
@@ -80,7 +83,7 @@ export function deriveTeamPageView(state: TeamRosterState, now: number): TeamPag
     organizationName: state.organization.name,
     subtitle: `${state.organization.name} · ${plural(state.organization.memberCount, "person", "people")}`,
     people: state.members,
-    aiEmployees: null,
+    rabbits: null,
     canInvite,
     hasMore: Boolean(state.nextCursor),
     stale: isRosterStale(state.observedAt, now) ? { observedAt: state.observedAt } : null,
