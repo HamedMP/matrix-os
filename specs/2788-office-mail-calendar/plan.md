@@ -190,7 +190,7 @@ A working slice on its own: Chat agents and the bridge can list and read threads
 
 **Files (PoC ~1,700 lines):**
 - `packages/gateway/src/integrations/gmail-compose.ts`, read actions only: `list_threads_query`, `get_thread`, `get_label`, `list_drafts`
-- `packages/gateway/src/integrations/office-actions.ts` and `packages/gateway/src/google-data/runtime/collection-action-kinds.ts`. Register the four action names in the closed native Gmail classification checked by the host and receiver. Keep the existing Google profile and consent checks. Use the existing text classification for bounded list and label reads. Classify `get_thread` like `get_message` because its full payload can contain inline attachment data. Unknown names still fail closed.
+- `packages/gateway/src/integrations/office-actions.ts` and `packages/gateway/src/google-data/runtime/collection-action-kinds.ts`. Reuse the closed native Gmail action map from [#4209](https://github.com/HamedMP/matrix-os/pull/4209). `list_threads_query`, `get_label` and `list_drafts` require `gmail-metadata`, `gmail-content` and `google-derived-context`. All `get_thread` calls also require `gmail-attachments` because the default full payload can contain inline attachment data. The host and receiver check the reviewed profile and current consent. Unknown names fail closed.
 - `home/apps/_shared/office-accounts/types/mail.ts`
 - `home/apps/_shared/office-accounts/mail/{bridge,addresses,text,support,gmail-normalize,gmail-provider,provider-options,index}.ts`
 - `home/apps/_shared/office-accounts/accounts.ts` (new; it does not exist on `main`)
@@ -198,7 +198,7 @@ A working slice on its own: Chat agents and the bridge can list and read threads
 **Tests written first:**
 - `tests/integrations/gmail-compose.test.ts`: reads only; replies are bounded by `appIntegrationReplyBytes`; a provider error maps to a generic code.
 - `tests/integrations/office-actions-wiring.test.ts`: the read set grows by exactly these four, and none is in `MANAGED_WRITE_ACTIONS`.
-- `tests/gateway/google-collection-action-kinds.test.ts` and the native collection admission suite cover the same four names, permitted profiles, unapproved calls and `get_thread` without attachment consent. Reject before contacting the provider.
+- Reuse the #4209 tests. The mounted [native listing test](https://github.com/HamedMP/matrix-os/blob/43d3de56c3c470bbded2afd51ee7dcabcbdd40af/tests/gateway/app-capabilities/gmail-app-admission.test.ts#L181-L200) accepts text-only consent. The [full-thread tests](https://github.com/HamedMP/matrix-os/blob/43d3de56c3c470bbded2afd51ee7dcabcbdd40af/tests/gateway/app-capabilities/gmail-app-admission.test.ts#L220-L241) admit attachment consent and assert no provider request when consent lacks attachment kinds. The [transport suite](https://github.com/HamedMP/matrix-os/blob/43d3de56c3c470bbded2afd51ee7dcabcbdd40af/tests/integrations/gmail-compose-transport.test.ts#L227-L240) checks the declared kinds across all Mail actions.
 - `tests/default-apps/office-accounts/mail/{gmail-reads,support,accounts}.test.ts` with the PoC Gmail fixtures at the HTTP boundary.
 
 **Acceptance:** a Chat agent using a consented native Gmail connection lists and reads a fixture thread through the host and receiver admission paths.
