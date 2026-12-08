@@ -1,0 +1,231 @@
+import { randomBytes } from "node:crypto";
+import { sql, type Kysely } from "kysely";
+
+import type { MobileActionDecision, MobileCapability } from "@matrix-os/contracts/mobile";
+
+import type { MobileDatabase } from "./schema.js";
+import { sha256Hex } from "./device-proof.js";
+
+/** Outstanding action tokens per owner (spec 2794 §9). */
+export const MAX_OUTSTANDING_ACTION_TOKENS = 256;
+/** Rows are deleted this long after use or expiry. */
+export const ACTION_TOKEN_RETENTION_MS = 24 * 60 * 60 * 1000;
+
+export interface ApprovalBinding {
+  approvalId: string;
+  revision: number;
+  actionDigest: string;
+  sessionGeneration: number;
+}
+
+export interface MintInput {
+  ownerId: string;
+  deviceTokenHash: string;
+  approval: ApprovalBinding;
+  allowed: readonly MobileActionDecision[];
+  expiresAt: number;
+}
+
+export interface ActionTokenRow {
+  tokenHash: string;
+  ownerId: string;
+  deviceTokenHash: string;
+  approval: ApprovalBinding;
+  allowed: MobileActionDecision[];
+  expiresAt: number;
+  claimedDecision: MobileActionDecision | null;
+  consumed: boolean;
+}
+
+export type ClaimResult =
+  | { kind: "claimed"; row: ActionTokenRow }
+  | { kind: "already_decided"; decision: MobileActionDecision }
+  | { kind: "expired" }
+  | { kind: "not_found" }
+  | { kind: "not_allowed" };
+
+export interface DeviceRecord {
+  ownerId: string;
+  capabilities: MobileCapability[];
+  deviceSecret: Buffer;
+}
+
+type Row = MobileDatabase["mobile_action_tokens"];
+
+function toRow(row: Row): ActionTokenRow {
+  return {
+    tokenHash: row.token_hash,
+    ownerId: row.owner_id,
+    deviceTokenHash: row.device_token_hash,
+    approval: {
+      approvalId: row.approval_id,
+      revision: row.approval_revision,
+      actionDigest: row.action_digest,
+      sessionGeneration: row.session_generation,
+    },
+    allowed: row.allowed as MobileActionDecision[],
+    expiresAt: new Date(row.expires_at).getTime(),
+    claimedDecision: (row.claimed_decision as MobileActionDecision | null) ?? null,
+    consumed: row.consumed_at !== null,
+  };
+}
+
+export interface ActionTokenStoreOptions {
+  db: Kysely<MobileDatabase>;
+  now?: () => number;
+  random?: (size: number) => Buffer;
+}
+
+/**
+ * Single-use action tokens (spec 2794 §6). The raw token leaves only inside
+ * the push; the table keeps its SHA-256. Applying a decision is claim →
+ * decide (outside any transaction) → consume, so Approve and Deny racing on
+ * one token cannot both win, and a crash between claim and consume can be
+ * retried with the same decision only. Verified against
+ * specs/2794-mobile/models/MobileActionTokens.tla.
+ */
+export function createActionTokenStore(options: ActionTokenStoreOptions) {
+  const { db } = options;
+  const now = options.now ?? Date.now;
+  const random = options.random ?? randomBytes;
+
+  return {
+    async mint(input: MintInput): Promise<{ token: string; tokenHash: string; expiresAt: number }> {
+      const token = random(32).toString("base64url");
+      const tokenHash = sha256Hex(token);
+      const at = new Date(now());
+      await db.transaction().execute(async (trx) => {
+        // Make room: expired tokens go first, then the oldest unclaimed ones.
+        const outstanding = await trx.selectFrom("mobile_action_tokens")
+          .select((eb) => eb.fn.countAll<string>().as("n"))
+          .where("owner_id", "=", input.ownerId)
+          .where("consumed_at", "is", null)
+          .executeTakeFirstOrThrow();
+        let excess = Number(outstanding.n) - MAX_OUTSTANDING_ACTION_TOKENS + 1;
+        if (excess > 0) {
+          const expired = await trx.deleteFrom("mobile_action_tokens")
+            .where("owner_id", "=", input.ownerId).where("consumed_at", "is", null).where("expires_at", "<=", at)
+            .returning("token_hash")
+            .execute();
+          excess -= expired.length;
+        }
+        if (excess > 0) {
+          const oldest = await trx.selectFrom("mobile_action_tokens").select("token_hash")
+            .where("owner_id", "=", input.ownerId).where("consumed_at", "is", null).where("claimed_decision", "is", null)
+            .orderBy("created_at", "asc").orderBy("token_hash", "asc").limit(excess).execute();
+          if (oldest.length > 0) {
+            await trx.deleteFrom("mobile_action_tokens").where("token_hash", "in", oldest.map((row) => row.token_hash)).execute();
+          }
+        }
+        await trx.insertInto("mobile_action_tokens").values({
+          token_hash: tokenHash,
+          owner_id: input.ownerId,
+          device_token_hash: input.deviceTokenHash,
+          approval_id: input.approval.approvalId,
+          approval_revision: input.approval.revision,
+          action_digest: input.approval.actionDigest,
+          session_generation: input.approval.sessionGeneration,
+          allowed: [...input.allowed],
+          expires_at: new Date(input.expiresAt),
+          created_at: at,
+        }).execute();
+      });
+      return { token, tokenHash, expiresAt: input.expiresAt };
+    },
+
+    async lookup(tokenHash: string): Promise<ActionTokenRow | null> {
+      const row = await db.selectFrom("mobile_action_tokens").selectAll().where("token_hash", "=", tokenHash).executeTakeFirst();
+      return row ? toRow(row) : null;
+    },
+
+    /** Step 1: one decision wins per token; the same decision may claim again until consumed. */
+    async claim(tokenHash: string, decision: MobileActionDecision): Promise<ClaimResult> {
+      const at = new Date(now());
+      const claimed = await db.updateTable("mobile_action_tokens")
+        .set({ claimed_decision: decision, claimed_at: at })
+        .where("token_hash", "=", tokenHash)
+        .where("consumed_at", "is", null)
+        .where("expires_at", ">", at)
+        .where((eb) => eb.or([eb("claimed_decision", "is", null), eb("claimed_decision", "=", decision)]))
+        .where(sql<boolean>`${decision} = ANY(allowed)`)
+        .returningAll()
+        .executeTakeFirst();
+      if (claimed) return { kind: "claimed", row: toRow(claimed) };
+      const row = await db.selectFrom("mobile_action_tokens").selectAll().where("token_hash", "=", tokenHash).executeTakeFirst();
+      if (!row) return { kind: "not_found" };
+      const current = toRow(row);
+      if (current.claimedDecision) return { kind: "already_decided", decision: current.claimedDecision };
+      if (!current.allowed.includes(decision)) return { kind: "not_allowed" };
+      return { kind: "expired" };
+    },
+
+    /** Step 3: marks the token used; later requests read already_decided. */
+    async consume(tokenHash: string): Promise<boolean> {
+      const updated = await db.updateTable("mobile_action_tokens")
+        .set({ consumed_at: new Date(now()) })
+        .where("token_hash", "=", tokenHash)
+        .where("consumed_at", "is", null)
+        .returning("token_hash")
+        .execute();
+      return updated.length === 1;
+    },
+
+    /** Deletes rows 24 h after use or expiry. */
+    async sweep(): Promise<number> {
+      const cutoff = new Date(now() - ACTION_TOKEN_RETENTION_MS);
+      const deleted = await db.deleteFrom("mobile_action_tokens")
+        .where((eb) => eb.or([eb("expires_at", "<=", cutoff), eb("consumed_at", "<=", cutoff)]))
+        .returning("token_hash")
+        .execute();
+      return deleted.length;
+    },
+  };
+}
+
+export type ActionTokenStore = ReturnType<typeof createActionTokenStore>;
+
+/** Device capabilities and the device secret, keyed by push-token hash. */
+export function createDeviceStore(options: { db: Kysely<MobileDatabase>; now?: () => number }) {
+  const { db } = options;
+  const now = options.now ?? Date.now;
+  return {
+    /** Records capabilities only for a push token the owner registered (spec 652 table). */
+    async upsert(input: { ownerId: string; tokenHash: string; capabilities: readonly MobileCapability[]; deviceSecret: Buffer; appBuild: string }): Promise<"saved" | "unknown_token"> {
+      const tokens = await db.selectFrom("notification_push_tokens").select("token").where("owner_id", "=", input.ownerId).limit(64).execute();
+      if (!tokens.some((row) => sha256Hex(row.token) === input.tokenHash)) return "unknown_token";
+      await db.insertInto("mobile_device_capabilities").values({
+        token_hash: input.tokenHash,
+        owner_id: input.ownerId,
+        capabilities: [...new Set(input.capabilities)],
+        device_secret: input.deviceSecret,
+        app_build: input.appBuild,
+        updated_at: new Date(now()),
+      }).onConflict((oc) => oc.column("token_hash").doUpdateSet({
+        owner_id: input.ownerId,
+        capabilities: [...new Set(input.capabilities)],
+        device_secret: input.deviceSecret,
+        app_build: input.appBuild,
+        updated_at: new Date(now()),
+      })).execute();
+      return "saved";
+    },
+
+    async get(tokenHash: string): Promise<DeviceRecord | null> {
+      const row = await db.selectFrom("mobile_device_capabilities").selectAll().where("token_hash", "=", tokenHash).executeTakeFirst();
+      if (!row) return null;
+      return { ownerId: row.owner_id, capabilities: row.capabilities as MobileCapability[], deviceSecret: Buffer.from(row.device_secret) };
+    },
+
+    /** Removes rows whose push token is no longer registered. */
+    async sweepOrphans(): Promise<number> {
+      const live = new Set((await db.selectFrom("notification_push_tokens").select("token").limit(10_000).execute()).map((row) => sha256Hex(row.token)));
+      const rows = await db.selectFrom("mobile_device_capabilities").select("token_hash").limit(10_000).execute();
+      const orphans = rows.map((row) => row.token_hash).filter((hash) => !live.has(hash));
+      if (orphans.length === 0) return 0;
+      const deleted = await db.deleteFrom("mobile_device_capabilities").where("token_hash", "in", orphans).returning("token_hash").execute();
+      return deleted.length;
+    },
+  };
+}
+
+export type DeviceStore = ReturnType<typeof createDeviceStore>;
