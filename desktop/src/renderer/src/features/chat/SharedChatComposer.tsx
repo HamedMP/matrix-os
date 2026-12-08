@@ -216,7 +216,7 @@ export function SharedChatComposer({
   const speechActive = speechDraft ? platformSpeechControlState(speechDraft).active : false;
   const studioChat = useDesktopStudioV2Chat() === true;
   const currentValue = useRef(value);
-  currentValue.current = value;
+  useLayoutEffect(() => { currentValue.current = value; });
   const submitOrBtw = (submission: SharedChatComposerSubmission) => {
     const question = btw ? parseBtwCommand(submission.text) : null;
     if (btw && question !== null) { btw.onBtw(question); onChange(""); return; }
