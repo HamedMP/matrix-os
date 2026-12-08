@@ -85,8 +85,9 @@ export function createSlackProgressRoutes(options: SlackAppRouteOptions & { db: 
           await options.db.updateTable("slack_interaction_prompts").set({ message_ts: posted.ts }).where("token_hash", "=", inserted.token_hash).execute();
         } catch (error: unknown) {
           console.warn("[slack] approval prompt post failed", error instanceof Error ? error.name : "UnknownError");
-          // Only a confirmed rejection may drop the token; an unknown result may have posted live buttons.
-          if (error instanceof SlackApiError && !(error instanceof SlackApiRateLimitError) && error.confirmedRejection) {
+          // Only a confirmed "nothing posted" (a refusal or a 429) drops the token so a later poll posts again;
+          // an unknown result may have posted live buttons, so its token is kept.
+          if (error instanceof SlackApiRateLimitError || (error instanceof SlackApiError && error.confirmedRejection)) {
             await options.db.deleteFrom("slack_interaction_prompts").where("token_hash", "=", inserted.token_hash).where("message_ts", "is", null).execute();
           }
           return c.json({ error: "unavailable" }, 503);

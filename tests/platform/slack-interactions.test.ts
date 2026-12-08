@@ -5,7 +5,7 @@
  * decides once; the webhook answers before a slow relay; a relay failure restores the buttons.
  */
 import { createHmac } from "node:crypto";
-import { Kysely } from "kysely";
+import { Kysely, sql } from "kysely";
 import { KyselyPGlite } from "kysely-pglite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bootstrapSlackDatabase, type SlackDatabase } from "../../packages/platform/src/slack/database.js";
@@ -89,6 +89,22 @@ describe("Slack progress checklist (R-S4)", () => {
     expect(api.postMessage).toHaveBeenCalledTimes(1);
     expect(api.postMessage.mock.calls[0]![0]).toMatchObject({ channelId: "D123", threadTs: "100.000", text: "✓ Read your request\n○ Working on it" });
     expect(api.updateMessage).toHaveBeenCalledTimes(40);
+  });
+
+  it("removes checklists after 7 days and on workspace removal (Greptile #4147)", async () => {
+    await progress({ items: items(false) });
+    const v2 = db as unknown as Kysely<SlackMessagingV2Database>;
+    const settings = new SlackRouteSettingsRepository(v2, { now: () => clock });
+    const rows = async () => Number((await sql<{ n: string }>`SELECT count(*)::text AS n FROM slack_progress_messages`.execute(v2)).rows[0]!.n);
+    expect(await rows()).toBe(1);
+    await settings.sweepNotices();
+    expect(await rows()).toBe(1);
+    clock = new Date(clock.getTime() + 7 * 86_400_000 + 1);
+    await settings.sweepNotices();
+    expect(await rows()).toBe(0);
+    await progress({ items: items(false) });
+    await settings.purgeWorkspace("A123", "T123");
+    expect(await rows()).toBe(0);
   });
 
   it("refuses a computer that does not own the request", async () => {
