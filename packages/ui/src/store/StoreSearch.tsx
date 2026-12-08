@@ -79,6 +79,16 @@ function SearchBody({ q, state, retry, filters, inventory, iconUrl, onBuild, act
 }) {
   if (state.status === "loading") return skeleton ? <div className="mxs-skeleton" aria-label="Searching"><div className="mxs-skeleton__row" /><div className="mxs-skeleton__row" /></div> : <div className="mxs-pending" />;
   if (state.status === "error") return <div className="mxs-error" role="alert"><p>{storeErrorCopy(state.code)}</p><Button variant="secondary" size="sm" onClick={retry}>Try again</Button></div>;
+  if (state.page.items.length === 0 && state.page.incomplete) {
+    // The Store did not answer: this is not "no app does this", so nothing is pitched.
+    return (
+      <div className="mxs-error" role="alert">
+        <h2 id="mxs-search-title" className="mxs-page-title">Couldn't finish searching for “{q}”</h2>
+        <p className="mxs-muted">The Matrix Store didn't answer, so this search is incomplete.</p>
+        <Button variant="secondary" size="sm" onClick={retry}>Try again</Button>
+      </div>
+    );
+  }
   if (state.page.items.length === 0) {
     return (
       <div className="mxs-empty-state" role="status">
@@ -88,11 +98,11 @@ function SearchBody({ q, state, retry, filters, inventory, iconUrl, onBuild, act
       </div>
     );
   }
-  return <SearchResults q={q} page={state.page} filters={filters} inventory={inventory} iconUrl={iconUrl} onBuild={onBuild} actions={actions} prompt={prompt} fetchMore={fetchMore} />;
+  return <SearchResults q={q} page={state.page} retry={retry} filters={filters} inventory={inventory} iconUrl={iconUrl} onBuild={onBuild} actions={actions} prompt={prompt} fetchMore={fetchMore} />;
 }
 
-function SearchResults({ q, page, filters, inventory, iconUrl, onBuild, actions, prompt, fetchMore }: {
-  q: string; page: StoreSearchPage; filters: StoreSearchFilters; inventory: readonly StoreConnection[] | null | undefined; fetchMore: SearchPageFetcher;
+function SearchResults({ q, page, retry, filters, inventory, iconUrl, onBuild, actions, prompt, fetchMore }: {
+  q: string; page: StoreSearchPage; retry(): void; filters: StoreSearchFilters; inventory: readonly StoreConnection[] | null | undefined; fetchMore: SearchPageFetcher;
   iconUrl(l: StoreListingView): string; onBuild(prompt: string): void; prompt: string | null;
   actions: { onSelect(l: StoreListingView): void; onGet(l: StoreListingView): void; onOpen(l: StoreListingView): void };
 }) {
@@ -102,17 +112,24 @@ function SearchResults({ q, page, filters, inventory, iconUrl, onBuild, actions,
   return (
     <>
       <h2 id="mxs-search-title" className="mxs-page-title">
-        {state.page.match === "any" ? <>No exact matches for “{q}” · Close matches</>
+        {page.incomplete ? <>{count} app{count === 1 ? "" : "s"} found so far for “{q}”</>
+          : state.page.match === "any" ? <>No exact matches for “{q}” · Close matches</>
           : <>{count}{state.page.nextCursor ? "+" : ""} app{count === 1 ? "" : "s"} for “{q}” · sorted by {filters.readyFirst ? "ready to use first" : "best match"}</>}
         {filters.category ? <span className="mxs-muted"> · {storeCategoryLabel(filters.category)}</span> : null}
       </h2>
+      {page.incomplete ? (
+        <div className="mxs-banner" role="alert">
+          <p>The Matrix Store didn't answer, so this search is incomplete.</p>
+          <Button variant="secondary" size="sm" onClick={retry}>Try again</Button>
+        </div>
+      ) : null}
       <ul className="mxs-rows">
         {orderResults(state.page.items, filters.readyFirst, inventory).map(({ listing, matched }) => (
           <StoreResultRow key={listing.id} listing={listing} matched={matched} iconUrl={iconUrl(listing)} {...actions} />
         ))}
       </ul>
       <StoreShowMore more={more} />
-      {state.page.match === "any" && prompt ? (
+      {state.page.match === "any" && prompt && !page.incomplete ? (
         <p className="mxs-build-hint">Not quite it? <Button variant="ghost" size="sm" onClick={() => onBuild(prompt)}>Build it with Matrix</Button></p>
       ) : null}
     </>

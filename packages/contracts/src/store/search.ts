@@ -26,6 +26,11 @@ export type StoreMatchField = (typeof STORE_MATCH_FIELDS)[number];
 export const StoreSearchPageSchema = StoreCatalogPageSchema.extend({
   items: z.array(z.strictObject({ listing: StoreListingViewSchema, matched: z.array(z.enum(STORE_MATCH_FIELDS)).max(5) })).max(24),
   match: z.enum(["all", "any"]),
+  /**
+   * The Store platform did not answer, so `items` holds only what was found before that. An empty
+   * incomplete page is not "nothing matches": the caller offers a retry.
+   */
+  incomplete: z.boolean().optional(),
 });
 export type StoreSearchPage = z.infer<typeof StoreSearchPageSchema>;
 

@@ -117,4 +117,33 @@ describe("gateway store search (R-BR-6..9)", () => {
     expect(seen.filter(id => id.startsWith("matrix:")).length).toBeGreaterThan(0);
     expect((await app.request("/api/store/search?q=note&cursor=bm90LWpzb24")).status).toBe(400);
   });
+
+  // Codex r4 P1-13. Fault: a search the platform did not answer reading as a finished search, so
+  // an outage with no bundled match is shown as "no app does this".
+  it("marks a search the platform did not answer as incomplete, keeps the bundled matches, and never marks a finished empty search", async () => {
+    let down = true;
+    const platform = createStorePlatformClient({ url: "http://platform.test", fetchImpl: async url => {
+      if (down) return new Response("", { status: 503 });
+      const match = new URL(String(url)).searchParams.get("match") === "any" ? "any" : "all";
+      return Response.json({ items: [], nextCursor: null, asOf: new Date().toISOString(), stale: false, match } satisfies StoreSearchPage);
+    } });
+    const app = new Hono();
+    app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
+    registerStoreRoutes(app, { homePath: "/x", ownerIds: ["owner"], env: { MATRIX_FLAGS: "all" } as NodeJS.ProcessEnv, platform,
+      gallery: { async list(): Promise<GalleryAppListing[]> { return gallery.apps.map(a => ({ ...a, installed: false })); }, async install() { throw new Error("unused"); } } });
+    const page = async (qs: string) => StoreSearchPageSchema.parse(await (await app.request(`/api/store/search?${qs}`)).json());
+
+    const outage = await page("q=stripe");
+    expect(outage.incomplete).toBe(true);
+    expect(outage.nextCursor).toBeNull();
+    expect(outage.items.map(item => item.listing.slug)).toEqual(expect.arrayContaining(["revenue", "cashflow"]));
+    const outageEmpty = await page("q=qqqzzz");
+    expect(outageEmpty).toMatchObject({ items: [], incomplete: true });
+
+    down = false;
+    const finishedEmpty = await page("q=qqqzzz");
+    expect(finishedEmpty.items).toEqual([]);
+    expect(finishedEmpty.incomplete ?? false).toBe(false);
+    expect((await page("q=stripe")).incomplete ?? false).toBe(false);
+  });
 });
