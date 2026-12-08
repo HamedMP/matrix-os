@@ -1,0 +1,35 @@
+import type { MatrixHostedBillingRegionSlug } from "@matrix-os/contracts";
+import { regionOptionModels } from "./plan-presentation.js";
+
+export interface RegionPickerProps {
+  selected: MatrixHostedBillingRegionSlug;
+  onSelect(region: MatrixHostedBillingRegionSlug): void;
+  /** Finished probe results only (at most 3 probes, 2 s each); a missing region shows no number. */
+  latencies?: Partial<Record<MatrixHostedBillingRegionSlug, number>>;
+  /** Regions the owner may not pick here. */
+  allowed?: readonly MatrixHostedBillingRegionSlug[];
+}
+
+/** L4.1 region choice (Figma 3183:123715). */
+export function RegionPicker({ selected, onSelect, latencies, allowed }: RegionPickerProps) {
+  const allowedSet = allowed ? new Set(allowed) : null;
+  const options = regionOptionModels(latencies).filter((option) => !allowedSet || allowedSet.has(option.slug));
+  return (
+    <div className="mx-region-picker" role="radiogroup" aria-label="Region">
+      {options.map((option) => (
+        <button
+          key={option.slug}
+          type="button"
+          role="radio"
+          aria-checked={option.slug === selected}
+          className="mx-region-option"
+          data-selected={option.slug === selected ? "true" : undefined}
+          onClick={() => onSelect(option.slug)}
+        >
+          <span className="mx-region-option__title">{option.title}</span>
+          <span className="mx-region-option__detail">{option.detail}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
