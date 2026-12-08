@@ -1,6 +1,6 @@
 import { z } from "zod/v4";
-import { ClientRequestIdSchema } from "./inbox.js";
-import { TerminalCallerInputSchema } from "./approvals.js";
+import { ClientRequestIdSchema } from "#agents-orchestration/inbox";
+import { TerminalCallerInputSchema } from "#agents-orchestration/approvals";
 
 /** Spawning panes, tabs and spaces (spec 2782 SPN-1..10). */
 export const SpawnTargetSchema = z.enum(["split_right", "split_below", "tab", "space", "computer"]);

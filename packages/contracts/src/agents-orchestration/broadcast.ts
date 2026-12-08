@@ -1,6 +1,6 @@
 import { z } from "zod/v4";
-import { ClientRequestIdSchema } from "./inbox.js";
-import { NodeIdSchema } from "./spawn.js";
+import { ClientRequestIdSchema } from "#agents-orchestration/inbox";
+import { NodeIdSchema } from "#agents-orchestration/spawn";
 
 /**
  * Spec 2782 BRD-1: one note to up to 20 agents with an outcome each. A recipient moves

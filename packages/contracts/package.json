@@ -220,6 +220,8 @@
     "#matrix-openai-connection": "./src/matrix-openai-connection.ts",
     "#app-capabilities": "./src/app-capabilities.ts",
     "#app-files": "./src/app-files.ts",
+    "#agents-orchestration": "./src/agents-orchestration/index.ts",
+    "#agents-orchestration/*": "./src/agents-orchestration/*.ts",
     "#app-os/*": "./src/app-os/*.ts",
     "#public-api/*": "./src/public-api/*.ts",
     "#view-registry": "./src/view-registry.ts",
