@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useState } from "react";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { AppState } from "react-native";
 
 import { useMobileClient } from "@/lib/client";
@@ -8,6 +9,22 @@ import { sessionKey } from "@/lib/studio/sessions";
 import { toggled, useSessionPrefs } from "@/lib/studio/session-prefs";
 import { UNDO_WINDOW_MS, createUndoQueue, type UndoQueue } from "@/lib/studio/undo-queue";
 import { studioQueryKeys } from "@/lib/studio/cache-keys";
+import { createOfflineActionQueue, type QueuedEntry } from "@/lib/studio/offline-action-queue";
+
+function newRequestId(): string {
+  const random = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto?.randomUUID;
+  if (typeof random === "function") return random.call(globalThis.crypto);
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (char) => {
+    const value = Math.floor(Math.random() * 16);
+    return (char === "x" ? value : (value & 0x3) | 0x8).toString(16);
+  });
+}
+
+export interface SessionActionsContext {
+  /** Whether the computer is past its connection grace window (MB-S7: routine edits queue then). */
+  isOffline?: (computerId: string) => boolean;
+  labelOf?: (computerId: string) => string;
+}
 
 export interface StudioToast {
   id: string;
@@ -21,8 +38,10 @@ export interface StudioToast {
  * archive sends only when its 5 s Undo closes (or when the app backgrounds),
  * and a failure brings the row back with a short error, never silently.
  */
-export function useSessionActions(ownerId: string | null | undefined) {
+export function useSessionActions(ownerId: string | null | undefined, context: SessionActionsContext = {}) {
   const client = useMobileClient();
+  const { isOffline, labelOf } = context;
+  const offlineQueue = useMemo(() => createOfflineActionQueue({ storage: AsyncStorage, ownerId: ownerId ?? "self-hosted", newId: newRequestId }), [ownerId]);
   const queryClient = useQueryClient();
   const { prefs, update } = useSessionPrefs(ownerId);
   const [toast, setToast] = useState<StudioToast | null>(null);
@@ -80,20 +99,51 @@ export function useSessionActions(ownerId: string | null | undefined) {
     const trimmed = name.trim();
     if (!trimmed || trimmed === session.name) return;
     setRenames((current) => ({ ...current, [key]: trimmed }));
+    const clear = () => setRenames((current) => {
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
     try {
       await client.computer(session.computerId).sessions.rename(session, trimmed);
       await queryClient.invalidateQueries({ queryKey: studioQueryKeys.summary(ownerId ?? "self-hosted", session.computerId) });
+      clear();
     } catch (error: unknown) {
       console.warn("[studio] rename failed", error instanceof Error ? error.name : typeof error);
+      if (isOffline?.(session.computerId)) {
+        // The computer is away: keep the new name on screen and send it when it is back.
+        const queued = await offlineQueue.enqueue({ kind: "rename", computerId: session.computerId, sessionId: session.id, name: trimmed, baseRevision: session.revision ?? 0 });
+        if (queued.ok) {
+          setToast({ id: `rename-${key}`, message: `Saved on this phone. It renames when ${labelOf?.(session.computerId) ?? "your computer"} is back.`, tone: "neutral" });
+          return;
+        }
+      }
+      clear();
       setToast({ id: `rename-${key}`, message: `Couldn't rename ${session.name}. Pull to refresh and try again.`, tone: "error" });
-    } finally {
+    }
+  }, [client, isOffline, labelOf, offlineQueue, ownerId, queryClient]);
+
+  /** Sends queued routine edits in order; stops at the first that still fails (MB-S7). */
+  const replayOffline = useCallback(async () => {
+    const send = async (entry: QueuedEntry) => {
+      const { action } = entry;
+      // swarm-stub: pin, archive and move are device-local until WS-4; only renames reach the computer.
+      if (action.kind !== "rename") return;
+      await client.computer(action.computerId).sessions.rename({ id: action.sessionId, revision: action.baseRevision }, action.name);
+      const key = `${action.computerId}/${action.sessionId}`;
       setRenames((current) => {
         const next = { ...current };
         delete next[key];
         return next;
       });
+      await queryClient.invalidateQueries({ queryKey: studioQueryKeys.summary(ownerId ?? "self-hosted", action.computerId) });
+    };
+    try {
+      await offlineQueue.replay(send);
+    } catch (error: unknown) {
+      console.warn("[studio] offline replay failed", error instanceof Error ? error.name : typeof error);
     }
-  }, [client, ownerId, queryClient]);
+  }, [client, offlineQueue, ownerId, queryClient]);
 
-  return { prefs, toast, dismissToast: () => setToast(null), archive, togglePin, rename, renames };
+  return { prefs, toast, dismissToast: () => setToast(null), archive, togglePin, rename, renames, replayOffline };
 }

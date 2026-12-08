@@ -1,7 +1,7 @@
 // swarm-stub: agents.sessions.{pin,archive} from WS-4
 // Until WS-4 owns pin and archive on the computer, they live on this device.
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod/v4";
 
 import type { SessionPrefs } from "@/lib/studio/sessions";
@@ -47,26 +47,44 @@ export function toggled(list: readonly string[], key: string, on: boolean): stri
   return on ? capped([...without, key]) : without;
 }
 
+type PrefsChange = (current: StoredPrefs) => StoredPrefs;
+
+function persist(ownerId: string, prefs: StoredPrefs): void {
+  void writeSessionPrefs(ownerId, prefs).catch((error: unknown) => {
+    console.warn("[studio] session prefs write failed", error instanceof Error ? error.name : typeof error);
+  });
+}
+
 export function useSessionPrefs(ownerId: string | null | undefined) {
   const [stored, setStored] = useState<StoredPrefs>({ pinned: [], archived: [] });
+  // Edits made before the stored prefs load are replayed on top of them, so the
+  // load never undoes a pin or archive (and they are not written over the file early).
+  const pending = useRef<PrefsChange[] | null>([]);
   useEffect(() => {
     if (!ownerId) return;
     let active = true;
+    pending.current = [];
     void readSessionPrefs(ownerId).then((value) => {
-      if (active) setStored(value);
+      if (!active) return;
+      const changes = pending.current ?? [];
+      pending.current = null;
+      const next = changes.reduce((current, change) => change(current), value);
+      setStored(next);
+      if (changes.length > 0) persist(ownerId, next);
     });
     return () => {
       active = false;
     };
   }, [ownerId]);
-  const update = useCallback((change: (current: StoredPrefs) => StoredPrefs) => {
+  const update = useCallback((change: PrefsChange) => {
+    if (pending.current) {
+      pending.current.push(change);
+      setStored(change);
+      return;
+    }
     setStored((current) => {
       const next = change(current);
-      if (ownerId) {
-        void writeSessionPrefs(ownerId, next).catch((error: unknown) => {
-          console.warn("[studio] session prefs write failed", error instanceof Error ? error.name : typeof error);
-        });
-      }
+      if (ownerId) persist(ownerId, next);
       return next;
     });
   }, [ownerId]);
