@@ -38,7 +38,7 @@ Encoding and stitching need macOS (`swiftc` and AVFoundation). There is no ffmpe
 
 ## Pipeline
 
-1. Verify the real frontend/backend runtime and intended flow above (see the `launch-app` skill for the local stack).
+1. Verify the real frontend/backend runtime and intended flow above (local stack: `bun run dev`).
 2. Use the browser/app tools permitted by the user and repository. Where permitted, write a recorder using `scripts/record-lib.cjs` with Playwright for web surfaces or `_electron.launch` for Electron Desktop.
 3. Drive the actual product controls, capture the UI action and result, and collect the backend evidence. Add the cosmetic cursor overlay only where permitted.
 4. Capture with `startCapture` / `stopCapture` (CDP screencast at 1440×810 CSS pixels, DPR 2) where available. If restricted to the built-in browser, capture that real tab with its supported screenshot API, saving frames and capture timestamps to a timeline; use the encoding helpers without launching a separate browser.

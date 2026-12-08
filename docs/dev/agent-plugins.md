@@ -32,7 +32,7 @@ Start a new Codex session afterwards. To pick up a newer pstack, run `codex plug
 
 `matrix-dev` packages this repository's own workflow skills: `worktree-pr-monitor`, `monitor-stack-reviews`, `unblock-tickets`, `daily-update`, `release-notes`, `release-full-stable`, `release-matrix-stable`, `release-platform`, and `wrap-up`. It lives in `dev/matrix-dev/` and is listed in the `matrix-os-dev` marketplace in `dev/`, which is separate from the customer marketplace at the repository root.
 
-Inside a Matrix OS checkout you do not need the plugin: the same skills load from `.claude/skills/` (Claude Code) and `.agents/skills/` (Codex), for example `/wrap-up`. Install the plugin to use them from other repositories or to keep one self-updating copy. Plugin skills are namespaced, for example `/matrix-dev:wrap-up`. If the plugin is installed and you work in this checkout, both forms are listed; the unprefixed one is the checkout's own copy.
+Inside a Matrix OS checkout you do not need the plugin: the same skills load from `.claude/skills/` (Claude Code) and `.agents/skills/` (Codex), for example `/wrap-up`. Install the plugin to use them from other repositories or to keep one self-updating copy. Plugin skills are namespaced, for example `/matrix-dev:wrap-up`. If you install the plugin and work in this checkout, you get both: the unprefixed checkout copy and a prefixed `matrix-dev:` copy of each skill. The unprefixed one is the checkout's own copy, so it reflects your branch. To list each skill once here, turn the plugin off for this checkout only in your untracked `.claude/settings.local.json` (`"enabledPlugins": {"matrix-dev@matrix-os-dev": false}`); do not change the shared `.claude/settings.json`.
 
 ### Claude Code
 

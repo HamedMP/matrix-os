@@ -109,23 +109,9 @@ shell/playwright-report/
 !.claude/skills/preview-env/
 /skills/
 skills-lock.json
-# Symphony worker skills must be present in unattended repo clones
+# Repo-shared .agents skills are re-included one by one
 !.agents/skills/
 .agents/skills/*
-!.agents/skills/commit/
-!.agents/skills/commit/**
-!.agents/skills/debug/
-!.agents/skills/debug/**
-!.agents/skills/land/
-!.agents/skills/land/**
-!.agents/skills/launch-app/
-!.agents/skills/launch-app/**
-!.agents/skills/linear/
-!.agents/skills/linear/**
-!.agents/skills/pull/
-!.agents/skills/pull/**
-!.agents/skills/push/
-!.agents/skills/push/**
 !.agents/skills/worktree-pr-monitor/
 !.agents/skills/worktree-pr-monitor/**
 !.agents/skills/matrix-handoff/
