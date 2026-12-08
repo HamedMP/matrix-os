@@ -343,6 +343,29 @@ describe("Connect DM and replay for unlinked people (R-S2)", () => {
     expect(dispatch).toHaveBeenCalledTimes(1);
   });
 
+  it("retains a held message when the requester unlinks while replay pins its destination", async () => {
+    await routeSettings.update("A123", "T123", { ...routesOn(), baseRevision: 0 }, "user_admin");
+    await replay.hold(held("EvRace", "1.0"));
+    await link();
+    const record = repo.recordDestination.bind(repo);
+    const pin = vi.spyOn(repo, "recordDestination").mockImplementationOnce(async (...args) => {
+      await record(...args);
+      await repo.removeLink("A123", "T123", "user_employee");
+    });
+    await app.replayPending();
+    await vi.waitFor(() => expect(pin).toHaveBeenCalledOnce());
+    await app.shutdownSlack();
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(await heldIds()).toEqual(["EvRace"]);
+    pin.mockRestore();
+    await repo.createChallenge({ hash: "a".repeat(64), appId: "A123", teamId: "T123", slackUserId: "U123" });
+    await repo.completeLink({ hash: "a".repeat(64), actorId: "user_employee", organizationId: org });
+    app = makeApp();
+    await app.replayPending();
+    await vi.waitFor(async () => expect(await heldIds()).toEqual([]));
+    expect(dispatch).toHaveBeenCalledOnce();
+  });
+
   it("keeps a held message when the person is no longer linked at replay time (codex P0-3)", async () => {
     await routeSettings.update("A123", "T123", { ...routesOn(), baseRevision: 0 }, "user_admin");
     await replay.hold(held("Ev1", "1.0"));
