@@ -5,3 +5,4 @@ export * from "./TerminalAddress";
 export * from "./use-hover-intent";
 export * from "./QuickTerminalSearch";
 export * from "./use-fanout-search";
+export * from "./SearchAllPanel";
