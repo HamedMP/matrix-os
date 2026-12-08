@@ -582,6 +582,24 @@ describe("Docs home sources (H.1)", () => {
     expect(await within(sources).findByRole("button", { name: /Connect Drive/ })).toBeTruthy();
   });
 
+  // Fault (Codex r9 P1 9): Drive connected but not granted to Docs looks like "no Drive", and Docs
+  // asked the owner to connect a Drive they already have.
+  it("offers Connect Drive only when Docs may use Drive and none is connected", async () => {
+    installOfficeHome(true, { rows: [row("Documents/a.docx")] });
+    let allowed = false;
+    Object.assign((window as unknown as { MatrixOS: Record<string, unknown> }).MatrixOS, {
+      integrations: async () => [],
+      describeService: async () => (allowed ? { service: "google_drive", name: "Google Drive", actions: [] } : { error: "App integration access denied" }),
+    });
+    renderApp();
+    const sources = await screen.findByRole("group", { name: "Sources" });
+    await act(async () => { for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(within(sources).queryByRole("button", { name: /Connect Drive/ })).toBeNull();
+    allowed = true;
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    expect(await within(sources).findByRole("button", { name: /Connect Drive/ })).toBeTruthy();
+  });
+
   // Fault: a failed integrations read claimed Drive was disconnected (or connected).
   it("shows no Drive chip while the connection cannot be read", async () => {
     installOfficeHome(true, { rows: [row("Documents/a.docx")] });
