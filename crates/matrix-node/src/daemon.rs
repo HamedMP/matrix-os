@@ -153,9 +153,10 @@ impl SystemPacer {
                 libc::signal(signal, on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t);
             }
         }
-        // SAFETY: getppid has no preconditions and cannot fail.
-        let supervisor =
-            (std::env::var(SUPERVISED_ENV).as_deref() == Ok("1")).then(|| unsafe { libc::getppid() });
+        // The supervisor passes its own pid. Comparing against that, not
+        // against whatever the parent is right now, also catches a
+        // supervisor that died before this line ran.
+        let supervisor = std::env::var(SUPERVISED_ENV).ok().and_then(|pid| pid.parse::<libc::pid_t>().ok());
         SystemPacer { started: Instant::now(), supervisor }
     }
 
@@ -289,9 +290,14 @@ impl Daemon<'_, '_> {
                     let body = heartbeat::encode_body(uptime_sec, report, &reach)?;
                     let wall_ms = unix_ms(pacer.wall());
                     let timestamp_ms = wall_ms.saturating_add_signed(clock_offset_ms);
+                    // Pacing counts from the moment the request leaves, not
+                    // from the top of this loop turn: refreshing reach or
+                    // sampling can take seconds, and the platform's rate
+                    // limit is measured between requests.
+                    let sent_at = pacer.now_ms();
                     let outcome =
                         heartbeat::send(&self.client, &self.identity, &self.node, &body, timestamp_ms)?;
-                    last_send = Some(now);
+                    last_send = Some(sent_at);
                     match &outcome {
                         Outcome::Ok { display_name } => {
                             sent_level = Some(level);
@@ -320,7 +326,7 @@ impl Daemon<'_, '_> {
                     }
                     let delay = schedule.next_delay(&outcome, report.is_active(), pacer.jitter());
                     state.consecutive_failures = schedule.failures();
-                    next_send = now + millis(delay);
+                    next_send = sent_at + millis(delay);
                     self.logger.debug(
                         "heartbeat",
                         &[
@@ -395,8 +401,15 @@ pub const REVOKED_MESSAGE: &str = "This machine was removed from your Matrix, so
 /// `matrix-node run`: checks that this machine is paired and not already
 /// running, then runs the loop until a signal or a revocation.
 pub fn run_command(ctx: &crate::cli::Context<'_, '_>) -> Result<()> {
-    let node = NodeRecord::load(&ctx.paths)?
-        .ok_or_else(|| Error::local("This machine is not paired yet. Run `matrix-node pair` first."))?;
+    let env = ctx.env;
+    // An unpaired machine has nothing to run. Under a service manager this
+    // must end like a revocation (no restart), or a disconnected machine
+    // would be restarted every few seconds for ever.
+    let Some(node) = NodeRecord::load(&ctx.paths)? else {
+        return Err(Error::Revoked(
+            "This machine is not paired yet. Run `matrix-node pair` first.".to_string(),
+        ));
+    };
     let identity = Identity::load(&ctx.paths)?.ok_or_else(|| {
         Error::local(
             "This machine's key is missing. Run `matrix-node disconnect --yes --local`, then `matrix-node pair`.",
@@ -407,7 +420,6 @@ pub fn run_command(ctx: &crate::cli::Context<'_, '_>) -> Result<()> {
             "matrix-node is already running for this user. Check it with `matrix-node status`.",
         ));
     };
-    let env = ctx.env;
     let arch = crate::hostinfo::arch_name(std::env::consts::ARCH);
     let mut daemon = Daemon {
         paths: &ctx.paths,

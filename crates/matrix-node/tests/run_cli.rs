@@ -59,7 +59,9 @@ fn status_json(home: &std::path::Path, platform_url: &str) -> serde_json::Value 
 fn run_refuses_an_unpaired_machine() {
     let home = tempfile::tempdir().expect("home");
     let output = run(home.path(), &dead_url(), &["run"]);
-    assert_eq!(output.status.code(), Some(1));
+    // The "do not restart" status: a service manager must not start an
+    // unpaired (for instance, just disconnected) machine over and over.
+    assert_eq!(output.status.code(), Some(3));
     assert!(stderr(&output).contains("matrix-node pair"), "{}", stderr(&output));
 }
 
