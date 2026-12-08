@@ -146,4 +146,18 @@ describe("My apps (79.11)", () => {
     await screen.findByText(/1 app installed/);
     await waitFor(() => expect(screen.queryByText("Updates available")).toBeNull());
   });
+
+  it("a refresh after an install elsewhere keeps an open Undo offer (Greptile #4111)", async () => {
+    let apps = [folio, { ...folio, slug: "notes", listingId: "matrix:notes", name: "Notes" }];
+    const port = { installed: async () => ({ items: apps, nextCursor: null, computer: { name: "Maya's Matrix" } }), iconUrl: () => "", openApp: vi.fn(), updates: async () => ({ items: [] }),
+      uninstall: async (slug: string) => { apps = apps.filter(a => a.slug !== slug); return { slug, undo: { trashPath: ".trash/0b9b1c8e-2f7a-4a59-9e8e-3d1c7a5f6b21", entryId: "8d2a0f1e-4c3b-4e5d-9f6a-7b8c9d0e1f2a", expiresAt: "2026-12-08T02:00:05.000Z" } }; },
+    } as unknown as StorePort;
+    const client = createStoreClient(port);
+    const view = render(<MyApps client={client} port={port} inventory={[]} refresh={0} onBrowse={() => undefined} onChanged={() => undefined} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Uninstall Folio" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Move to Trash" }));
+    expect(await screen.findByRole("button", { name: "Undo" })).toBeTruthy();
+    view.rerender(<MyApps client={client} port={port} inventory={[]} refresh={1} onBrowse={() => undefined} onChanged={() => undefined} />);
+    expect(await screen.findByRole("button", { name: "Undo" })).toBeTruthy();
+  });
 });

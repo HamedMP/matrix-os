@@ -52,12 +52,13 @@ function InstalledRow({ app, port, inventory, row, setRow, onUninstall }: {
 }
 
 /** R-MY-1..4: installed Store apps on this computer, Open, and uninstall with a 5 s Undo. */
-export function MyApps({ client, port, inventory, onBrowse, onChanged }: {
+/** `refresh` changes when an install finishes elsewhere: the lists reload in place (an Undo offer stays). */
+export function MyApps({ client, port, inventory, refresh = 0, onBrowse, onChanged }: {
   client: StoreClient; port: Pick<StorePort, "iconUrl" | "openApp">; inventory: readonly StoreConnection[] | null | undefined;
-  onBrowse(): void; onChanged(): void;
+  refresh?: number; onBrowse(): void; onChanged(): void;
 }) {
-  const [state, reload] = useStoreLoad("installed", signal => client.installed(signal));
-  const [updates, reloadUpdates] = useStoreLoad("updates", signal => client.updates(signal));
+  const [state, reload] = useStoreLoad(`installed:${refresh}`, signal => client.installed(signal));
+  const [updates, reloadUpdates] = useStoreLoad(`updates:${refresh}`, signal => client.updates(signal));
   const updateItems = updates.status === "ready" ? updates.value : [];
   const [row, setRow] = useState<RowState>(null);
   const [error, setError] = useState<string | null>(null);
