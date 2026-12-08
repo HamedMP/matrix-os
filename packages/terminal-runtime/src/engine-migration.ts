@@ -243,7 +243,7 @@ export class TerminalEngineMigration {
           internalName: tab.zellijTabName, cwd, command: [this.deps.seed, file, ...(launch ? ["--after-cutover", ...launch.argv] : [])],
         });
         if (signal.aborted) {
-          await this.deps.herdr.closeTab(target, created.tabId);
+          await this.deps.herdr.closeTab(target, created.tabId, tab.zellijTabName);
           signal.throwIfAborted();
         }
         return created;
@@ -265,7 +265,7 @@ export class TerminalEngineMigration {
         // A failure acknowledged after the atomic rename can still have committed.
         const saved = (await this.deps.store.getRuntimeWorkspace(ref.workspaceId))?.tabs[ref.tabId];
         if (saved?.engine !== "herdr" || saved.zellijPaneId !== ids.paneId) {
-          await this.step(() => this.deps.herdr.closeTab(target, ids!.tabId), true).catch((error: unknown) => this.log(error));
+          await this.step(() => this.deps.herdr.closeTab(target, ids!.tabId, tab.zellijTabName), true).catch((error: unknown) => this.log(error));
         }
       }
       await rm(file, { force: true });
@@ -309,7 +309,7 @@ export class TerminalEngineMigration {
     for (const entry of await this.step(() => this.deps.herdr.migrationTerminals())) {
       if (this.stopping || this.now() >= deadline) return;
       if (!saved.has(`${entry.session}:${entry.name}:${entry.paneId}`)) {
-        await this.step(() => this.deps.herdr.closeTab(entry.session, entry.tabId));
+        await this.step(() => this.deps.herdr.closeTab(entry.session, entry.tabId, entry.name));
       }
     }
     for (const workspace of workspaces) for (const tab of Object.values(workspace.tabs)) {
@@ -334,7 +334,7 @@ export class TerminalEngineMigration {
       } else {
         const adapter = this.deps[engine];
         const ids = await adapter.findTabByInternalName?.(session, name, { includeEnded: true });
-        if (ids) await adapter.closeTab!(session, ids.tabId);
+        if (ids) await adapter.closeTab!(session, ids.tabId, name);
       }
     });
   }
