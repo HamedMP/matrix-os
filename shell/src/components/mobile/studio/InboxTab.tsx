@@ -31,7 +31,7 @@ function remaining(expiresAt: number, now: number): string {
 }
 
 /** M4 Inbox on Web Mobile (`3219:4018`), with the approval card (M4.4–M4.6). */
-export function InboxTab({ data, decisions, now }: { data: WebMobileData; decisions: ReturnType<typeof useWebDecide>; now: number }) {
+export function InboxTab({ data, decisions, now, onOpenSession }: { data: WebMobileData; decisions: ReturnType<typeof useWebDecide>; now: number; onOpenSession: (computerId: string, sessionRef: string) => void }) {
   const openItem = useMobileShellStore((state) => state.openItem);
   const openInboxItem = useMobileShellStore((state) => state.openInboxItem);
   const [segment, setSegment] = useState<"needs_you" | "earlier">("needs_you");
@@ -41,7 +41,7 @@ export function InboxTab({ data, decisions, now }: { data: WebMobileData; decisi
   const items = segment === "needs_you" ? inbox.needsYou : inbox.earlier;
   const open = openItem ? [...inbox.needsYou, ...inbox.earlier].find((item) => `${item.computerId}/${item.id}` === openItem) : undefined;
 
-  if (openItem) return <InboxItemView item={open} view={open ? decisions.viewOf(open) : undefined} now={now} onBack={() => openInboxItem(null)} decisions={decisions} />;
+  if (openItem) return <InboxItemView item={open} view={open ? decisions.viewOf(open) : undefined} now={now} onBack={() => openInboxItem(null)} decisions={decisions} onOpenSession={onOpenSession} />;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
@@ -77,7 +77,14 @@ export function InboxTab({ data, decisions, now }: { data: WebMobileData; decisi
   );
 }
 
-function InboxItemView({ item, view, now, onBack, decisions }: { item: MergedInboxItem | undefined; view: DecisionView | undefined; now: number; onBack: () => void; decisions: ReturnType<typeof useWebDecide> }) {
+function InboxItemView({ item, view, now, onBack, decisions, onOpenSession }: {
+  item: MergedInboxItem | undefined;
+  view: DecisionView | undefined;
+  now: number;
+  onBack: () => void;
+  decisions: ReturnType<typeof useWebDecide>;
+  onOpenSession: (computerId: string, sessionRef: string) => void;
+}) {
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 pt-[max(env(safe-area-inset-top),12px)]">
       <button type="button" onClick={onBack} className="min-h-11 self-start text-sm font-medium">Back</button>
@@ -89,6 +96,10 @@ function InboxItemView({ item, view, now, onBack, decisions }: { item: MergedInb
           {item.approval && view?.phase !== "applied" && view?.phase !== "elsewhere" ? (
             <WebApprovalCard item={item} busy={view?.phase === "sending"} now={now} onDecide={(option) => void decisions.decide(item, option)} />
           ) : item.preview ? <p>{item.preview}</p> : null}
+          {/* Questions, stalls and approvals that need the pane are answered in the session. */}
+          {item.sessionRef ? (
+            <Button variant="outline" className="min-h-11" onClick={() => onOpenSession(item.computerId, item.sessionRef as string)}>Open the session</Button>
+          ) : null}
         </>
       )}
     </div>

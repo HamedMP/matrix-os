@@ -4,7 +4,7 @@ const DISMISSED_KEY = "matrix.web-push.preprompt.dismissed-at";
 
 /** This browser's notification permission; "unsupported" without the Notification and Push APIs. */
 export function readWebPushPermission(): PushPermission {
-  if (typeof window === "undefined" || !("Notification" in window) || !("serviceWorker" in navigator)) return "unsupported";
+  if (typeof window === "undefined" || typeof window.Notification === "undefined" || !navigator.serviceWorker) return "unsupported";
   const value = window.Notification.permission;
   return value === "granted" ? "granted" : value === "denied" ? "denied" : "undetermined";
 }
