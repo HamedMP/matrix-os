@@ -10,7 +10,7 @@ import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../pac
 import { registerStoreRoutes } from "../../../packages/gateway/src/store/routes.js";
 import { createStorePlatformClient } from "../../../packages/gateway/src/store/platform-client.js";
 import { Publishing } from "../../../packages/ui/src/store/Publishing.js";
-import { createStoreClient, storeRequestErrorFromBody, type StorePort } from "../../../packages/ui/src/store/store-port.js";
+import { createStoreClient, StoreRequestError, storeRequestErrorFromBody, type StorePort } from "../../../packages/ui/src/store/store-port.js";
 
 /** A fake key in the Stripe live-key shape, assembled at runtime so no key-shaped literal is committed. */
 const FAKE_STRIPE = ["sk", "live", "51HxyzABCDEFGHIJKLMNOPQRS"].join("_");
@@ -137,4 +137,19 @@ describe.skipIf(process.platform !== "linux")("Publishing journey (79.12 → 79.
     expect(await screen.findByRole("button", { name: "Publish" })).toBeTruthy();
     expect(await readdir(join(homePath, "data/store-staging/drafts"))).toEqual([]);
   });
+
+  it("when the check cannot start after a save, the retry uses the saved revision (Greptile #4174)", async () => {
+    const real = client();
+    let scrubFailures = 1;
+    const flaky = { ...real, draftAction: (id: string, action: "scrub" | "refresh" | "submit" | "new-version") => action === "scrub" && scrubFailures-- > 0 ? Promise.reject(new StoreRequestError("busy")) : real.draftAction(id, action) };
+    render(<Publishing client={flaky as typeof real} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Publish" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    expect(await screen.findByText("google calendar")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByRole("heading", { name: "Review what the check found" }, { timeout: 8000 })).toBeTruthy();
+    expect(screen.queryByText("Changed elsewhere · Review")).toBeNull();
+  }, 20_000);
 });
