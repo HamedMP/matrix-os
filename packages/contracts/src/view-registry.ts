@@ -139,3 +139,32 @@ export function resolveLaunchView(list: ViewList | null, requested: unknown): { 
   if (!view.enabled) return { id: DEFAULT_VIEW_ID, refused: "disabled" };
   return { id, refused: null };
 }
+
+/** Installing a sandboxed view from Git (spec 2773 V5, B5): preview, then commit with the scopes left on. */
+export const VIEW_INSTALL_PREVIEW_TTL_MS = 10 * 60 * 1000;
+export const ViewInstallSourceSchema = z.strictObject({
+  git: z.string().min(1).max(300),
+  ref: z.string().max(100).optional(),
+});
+export const ViewInstallPreviewSchema = z.object({
+  previewId: z.string().regex(/^vip_[a-z0-9]{24}$/),
+  expiresAt: z.string().max(40),
+  app: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/),
+  title: SafeText(64),
+  publisher: SafeText(64),
+  version: z.string().regex(/^[0-9A-Za-z.+-]{1,32}$/),
+  /** The pinned commit. */
+  sha: z.string().regex(/^[0-9a-f]{40}$/),
+  /** SHA-256 over the prebuilt files, checked again at commit. */
+  digest: z.string().regex(/^[0-9a-f]{64}$/),
+  views: z.array(z.object({ id: ViewIdSchema, title: SafeText(64) })).min(1).max(MAX_VIEW_CONTRIBUTIONS),
+  permissions: z.array(z.object({ scope: z.string().max(64), title: SafeText(120), risky: z.boolean() })).max(64),
+});
+export type ViewInstallPreview = z.infer<typeof ViewInstallPreviewSchema>;
+export const ViewInstallResultSchema = z.object({
+  app: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/),
+  views: z.array(ViewIdSchema).min(1).max(MAX_VIEW_CONTRIBUTIONS),
+  sha: z.string().regex(/^[0-9a-f]{40}$/),
+  scopes: z.array(z.string().max(64)).max(64),
+});
+export type ViewInstallResult = z.infer<typeof ViewInstallResultSchema>;
