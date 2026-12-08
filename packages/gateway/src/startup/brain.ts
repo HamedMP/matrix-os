@@ -1,5 +1,5 @@
 import { hostname } from "node:os";
-import type { Hono } from "hono";
+import { Hono } from "hono";
 import type { StudioV2ModuleContext, StudioV2ModuleHandle } from "../server/studio-v2-startup.js";
 import { BRAIN_CAPTURE_PORT, BRAIN_SEARCH_PORT, DESKTOP_PLACE_NEW_PORT } from "../brain/ports.js";
 import { createKernelBrainAnswer } from "../brain/ask/kernel-answer.js";
@@ -148,11 +148,12 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
         });
         if (await vault.isInitialized()) ensureWatcher();
         let indexedCount = 0;
-        const search = new BrainSearchService({ db, index, computerName, apps: new BrainAppSources(db, options.homePath, computerName) });
+        const apps = new BrainAppSources(db, options.homePath, computerName);
+        const search = new BrainSearchService({ db, index, computerName, apps });
         runtime.index = {
           search,
           graph: new BrainGraphService(db, index),
-          ask: new BrainAskService({ db, index, answer: options.answer ?? null }),
+          ask: new BrainAskService({ db, index, answer: options.answer ?? null, apps }),
           links: new BrainLinksService({ db, vault, index }),
           state: () => {
             void index.liveCount().then((count) => { indexedCount = count; }, (error: unknown) => {
@@ -193,13 +194,21 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
  * answers Ask on the owner's kernel AI access. One line in STUDIO_V2_MODULES; closes in reverse order.
  */
 export async function startBrainStudio(ctx: StudioV2ModuleContext): Promise<StudioV2ModuleHandle> {
+  // Composer contract: every fallible step first, routes mounted last (Hono cannot unmount).
+  const routes = new Hono();
   const brain = await startBrain({
-    app: ctx.app, homePath: ctx.homePath, db: ctx.kysely, ownerIds: ctx.ownerIds, env: ctx.env,
+    app: routes, homePath: ctx.homePath, db: ctx.kysely, ownerIds: ctx.ownerIds, env: ctx.env,
     answer: createKernelBrainAnswer({ homePath: ctx.homePath, fundedProvider: ctx.fundedCredentialProvider, env: ctx.env as NodeJS.ProcessEnv }),
     appPlacer: () => ctx.ports.get(DESKTOP_PLACE_NEW_PORT),
     voicePorts: () => ctx.ports.get(VOICE_INTERVIEW_PORT),
   });
-  if (brain.capturePort) ctx.ports.provide(BRAIN_CAPTURE_PORT, brain.capturePort);
-  if (brain.searchPort) ctx.ports.provide(BRAIN_SEARCH_PORT, brain.searchPort);
+  try {
+    if (brain.capturePort) ctx.ports.provide(BRAIN_CAPTURE_PORT, brain.capturePort);
+    if (brain.searchPort) ctx.ports.provide(BRAIN_SEARCH_PORT, brain.searchPort);
+  } catch (error: unknown) {
+    await brain.close();
+    throw error;
+  }
+  ctx.app.route("/", routes);
   return { close: () => brain.close() };
 }

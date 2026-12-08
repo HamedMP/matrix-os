@@ -100,8 +100,8 @@ export class BrainSuggestionService {
   }
 
   /** C8: only accepted apps, read back from the database, plus true counts. */
-  async summary(ownerId: string, sessionId: string, notes: number, noted: number): Promise<BrainOnboardingSummary> {
+  async summary(ownerId: string, sessionId: string, notes: number, noted: number, people: number): Promise<BrainOnboardingSummary> {
     const accepted = (await this.list(ownerId, sessionId)).suggestions.filter((entry) => entry.status === "accepted");
-    return { apps: accepted.map((entry) => ({ app: entry.app, title: entry.title, path: `apps/${entry.app}/index.html` })), notes, noted };
+    return { apps: accepted.map((entry) => ({ app: entry.app, title: entry.title, path: `apps/${entry.app}/index.html` })), notes, noted, people };
   }
 }

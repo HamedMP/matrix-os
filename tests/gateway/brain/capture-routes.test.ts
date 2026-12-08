@@ -118,3 +118,36 @@ describe("capture text helpers", () => {
     expect(detectCapture("plain", "2026-12-08", []).suggestedTarget).toEqual({ kind: "daily" });
   });
 });
+
+describe("Capture into Todo (A-6)", () => {
+  it("adds one task per capture (replay-safe) with a detected due date, and logs it in today's note", async () => {
+    const { sql } = await import("kysely");
+    const h = await createBrainHarness();
+    try {
+      await sql.raw(`CREATE SCHEMA IF NOT EXISTS todo`).execute(h.db);
+      await sql.raw(`CREATE TABLE todo.tasks (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), title text, text text, notes text, due timestamptz, priority text, project text, category text, status text, done boolean, recur text, created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now())`).execute(h.db);
+      const body = { clientCaptureId: randomUUID(), text: "Call the dentist tomorrow", target: { kind: "todo" }, localDate: "2026-12-08", localTime: "08:00" };
+      const first = await h.request("/captures", { method: "POST", body: json(body) });
+      expect(first.status).toBe(200);
+      await h.request("/captures", { method: "POST", body: json(body) });
+      const tasks = await sql<{ title: string; status: string; due: Date }>`SELECT title, status, due FROM todo.tasks`.execute(h.db);
+      expect(tasks.rows).toHaveLength(1);
+      expect(tasks.rows[0]).toMatchObject({ title: "Call the dentist tomorrow", status: "open" });
+      expect(new Date(tasks.rows[0]!.due).toISOString().slice(0, 10)).toBe("2026-12-09");
+      expect(await readFile(join(h.home, "brain/Daily/2026-12-08.md"), "utf8")).toContain("- 08:00 ☐ Call the dentist tomorrow");
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("refuses a Todo capture when Todo has no table yet, leaving no capture behind", async () => {
+    const h = await createBrainHarness();
+    try {
+      const res = await h.request("/captures", { method: "POST", body: json({ clientCaptureId: randomUUID(), text: "x", target: { kind: "todo" }, localDate: "2026-12-08" }) });
+      expect(res.status).toBe(503);
+      expect(await h.brain.runtime!.capture.captures.count(OWNER)).toBe(0);
+    } finally {
+      await h.close();
+    }
+  });
+});

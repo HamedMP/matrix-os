@@ -120,7 +120,34 @@ describe("Her onboarding suggestions (C6/C8)", () => {
       const counts = (await (await h.request("/onboarding/suggestions")).json()).counts;
       expect(counts).toEqual({ accepted: 1, declined: 0, pending: list.suggestions.length - 1 });
       const summary = await (await h.request("/onboarding/summary")).json();
-      expect(summary).toEqual({ apps: [{ app: "brain-people", title: "People", path: "apps/brain-people/index.html" }], notes: 0, noted: 2 });
+      expect(summary).toEqual({ apps: [{ app: "brain-people", title: "People", path: "apps/brain-people/index.html" }], notes: 0, noted: 2, people: 0 });
+    } finally {
+      await h.close();
+    }
+  });
+});
+
+describe("Her onboarding writes person notes (O-4)", () => {
+  it("creates People/<Name>.md once per Noted person on completion and never overwrites one", async () => {
+    const { readFile, mkdir, writeFile } = await import("node:fs/promises");
+    const { join } = await import("node:path");
+    const { createBrainHarness: make } = await import("./brain-test-support.js");
+    const h = await make({ answer: null });
+    try {
+      await h.request("/notes", { method: "PUT", body: json({ path: "Inbox/Seed.md", content: "seed", baseEtag: null }) });
+      await mkdir(join(h.home, "brain/People"), { recursive: true });
+      await writeFile(join(h.home, "brain/People/Sam.md"), "# Sam\nMy own words.\n");
+      const started = BrainOnboardingStateSchema.parse((await (await h.request("/onboarding/start", { method: "POST" })).json()).session);
+      const answered = BrainOnboardingStateSchema.parse((await (await h.request("/onboarding/answers", { method: "POST", body: json({ baseRevision: started.revision, text: "My daughter Mia and my flatmate Sam ../../etc." }) })).json()).session);
+      expect(answered.noted.filter((chip) => chip.kind === "person").map((chip) => chip.label).sort()).toEqual(["Mia", "Sam"]);
+      await h.request("/onboarding/complete", { method: "POST", body: json({ baseRevision: answered.revision }) });
+      const mia = await readFile(join(h.home, "brain/People/Mia.md"), "utf8");
+      expect(mia).toContain("# Mia");
+      expect(mia).toContain("- Relation: daughter");
+      expect(mia).toContain("<!-- matrix:derived source=onboarding -->");
+      expect(await readFile(join(h.home, "brain/People/Sam.md"), "utf8")).toBe("# Sam\nMy own words.\n");
+      const summary = await (await h.request("/onboarding/summary")).json();
+      expect(summary).toMatchObject({ people: 2, noted: 2 });
     } finally {
       await h.close();
     }

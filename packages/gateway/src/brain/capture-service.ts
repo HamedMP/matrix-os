@@ -8,6 +8,7 @@ import { detectCapture } from "./detect.js";
 import { BrainError } from "./errors.js";
 import { BrainRateLimiter } from "./rate-limit.js";
 import { BRAIN_TEMPLATES, BrainNoteConflict, type VaultService } from "./vault-service.js";
+import { addCaptureTask } from "./todo-target.js";
 
 const APPEND_ATTEMPTS = 3;
 /** Server-side grace on top of the 5 s undo window the UI shows, for network latency. */
@@ -77,7 +78,9 @@ export class BrainCaptureService implements BrainCapturePort {
     const now = this.now();
     const localDate = input.localDate ?? now.toISOString().slice(0, 10);
     const localTime = input.localTime ?? now.toISOString().slice(11, 16);
-    const targetPath = input.target.kind === "daily" ? dailyPath(localDate) : input.target.path;
+    // A Todo capture is logged in today's note too, so the capture still has one place in the vault.
+    const targetPath = input.target.kind === "note" ? input.target.path : dailyPath(localDate);
+    const todo = input.target.kind === "todo";
     const inserted = await this.options.db.insertInto("brain_captures")
       .values({ owner_id: ownerId, client_capture_id: input.clientCaptureId, channel: input.channel, text: input.text, target_path: targetPath, local_date: localDate })
       .onConflict((oc) => oc.columns(["owner_id", "client_capture_id"]).doNothing())
@@ -88,9 +91,19 @@ export class BrainCaptureService implements BrainCapturePort {
       await this.options.db.deleteFrom("brain_captures").where("id", "=", inserted.id).execute();
       throw new BrainError("capacity");
     }
-    // A replay of a capture that never finished appending finishes it; the marker keeps it single.
+    // A replay of a capture that never finished appending finishes it; the markers keep it single.
+    if (row.status === "pending" && todo) {
+      try {
+        const due = detectCapture(row.text, localDateOf(row.local_date), []).dates[0]?.date ?? null;
+        await addCaptureTask(this.options.db, { captureId: row.id, text: row.text, due, dailyPath: row.target_path });
+      } catch (error: unknown) {
+        // No Todo table yet: refuse the whole capture rather than log a task that does not exist.
+        if (inserted) await this.options.db.deleteFrom("brain_captures").where("id", "=", inserted.id).where("status", "=", "pending").execute();
+        throw error;
+      }
+    }
     if (row.status === "pending") {
-      await this.mutateNote(row.target_path, (content) => appendCapture(content, row.id, localTime, row.text),
+      await this.mutateNote(row.target_path, (content) => appendCapture(content, row.id, localTime, todo ? `☐ ${row.text}` : row.text),
         row.target_path === dailyPath(localDateOf(row.local_date)) ? localDateOf(row.local_date) : null);
       await this.options.db.updateTable("brain_captures").set({ status: "saved" }).where("id", "=", row.id).where("status", "=", "pending").execute();
     }

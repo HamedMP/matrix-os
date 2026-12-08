@@ -24,9 +24,12 @@ export const BrainAskSourceSchema = z.object({
   /** The number the answer cites as [n]. */
   n: z.number().int().positive(),
   itemId: z.string(),
-  type: z.enum(["note"]),
+  type: z.enum(["note", "app"]),
   title: z.string(),
   path: BrainNotePathSchema.nullable(),
+  /** For app rows: the app that holds it (opens on click) and its name. */
+  appSlug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/).optional(),
+  appLabel: z.string().max(80).optional(),
   excerpt: z.string().max(BRAIN_ASK_SNIPPET_MAX_CHARS),
   occurredAt: z.iso.datetime(),
 });

@@ -41,3 +41,22 @@ describe("Brain search over first-party app tables", () => {
     expect(result.searched.app).toBe(0);
   });
 });
+
+describe("Ask over first-party app rows", () => {
+  it("cites a Subscriptions row with its renewal date and the app that holds it", async () => {
+    const prompts: string[] = [];
+    const h = await createBrainHarness({ answer: { describe: async () => ({ available: true, label: "Stub", allowsGoogleData: false }), complete: async (prompt) => { prompts.push(prompt); return "Netflix renews on 2026-12-20 [1]."; } } });
+    try {
+      await installApp(h, "brain-subscriptions", "system", "subscriptions", "name text, amount_minor integer, currency text, cadence text, renews_on date, remind_days_before integer, cancel_url text, used_on date");
+      await sql`INSERT INTO "brain-subscriptions".subscriptions (name, amount_minor, currency, cadence, renews_on) VALUES ('Netflix', 1299, 'EUR', 'monthly', '2026-12-20'), ('Gym', 3000, 'EUR', 'monthly', '2026-12-28')`.execute(h.db);
+      const result = await (await h.request("/ask", { method: "POST", body: JSON.stringify({ question: "When does Netflix renew?" }), headers: { "content-type": "application/json" } })).json();
+      expect(result.status).toBe("answered");
+      expect(result.sources[0]).toMatchObject({ n: 1, type: "app", title: "Netflix", appSlug: "brain-subscriptions", appLabel: "Subscriptions", path: null });
+      expect(result.sources[0].excerpt).toContain("renews on: 2026-12-20");
+      expect(prompts[0]).toContain("renews on: 2026-12-20");
+      expect(result.sources.some((source: { title: string }) => source.title === "Gym")).toBe(false);
+    } finally {
+      await h.close();
+    }
+  });
+});

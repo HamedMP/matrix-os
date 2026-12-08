@@ -11,6 +11,7 @@ import type { BrainOnboardingService } from "./session-repository.js";
 import type { BrainSuggestionService } from "./suggestions.js";
 import { HER_BRIEF_ID, type HerVoiceBridge } from "./her-voice.js";
 import type { VaultService } from "../vault-service.js";
+import { writePersonNotes } from "./person-notes.js";
 
 export interface BrainOnboardingRuntime {
   voice: HerVoiceBridge | null;
@@ -58,7 +59,10 @@ export function createBrainOnboardingRoutes(runtime: () => BrainOnboardingRuntim
   });
   app.post("/onboarding/complete", bodyLimit({ maxSize: 1024, onError: tooLarge }), async (c) => {
     const input = BrainPauseRequestSchema.parse(await c.req.json());
-    return c.json({ session: await service().complete(owner(c), input.baseRevision) });
+    const session = await service().complete(owner(c), input.baseRevision);
+    // After the session is final: person notes are created only when missing, so a retry is harmless.
+    await writePersonNotes(runtime().vault, session.noted);
+    return c.json({ session });
   });
   app.get("/onboarding/suggestions", async (c) => {
     const session = await service().get(owner(c));
@@ -73,8 +77,9 @@ export function createBrainOnboardingRoutes(runtime: () => BrainOnboardingRuntim
   app.get("/onboarding/summary", async (c) => {
     const session = await service().latest(owner(c));
     if (!session) throw new BrainError("not_found");
-    const notes = (await runtime().vault.walkNotes()).paths.length;
-    return c.json(await runtime().suggestions.summary(owner(c), session.id, notes, session.noted.length));
+    const paths = (await runtime().vault.walkNotes()).paths;
+    const people = paths.filter((path) => path.startsWith("People/")).length;
+    return c.json(await runtime().suggestions.summary(owner(c), session.id, paths.length, session.noted.length, people));
   });
   return app;
 }

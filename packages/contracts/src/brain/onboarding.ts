@@ -94,5 +94,7 @@ export const BrainOnboardingSummarySchema = z.object({
   apps: z.array(z.object({ app: BrainSuggestableAppSchema, title: z.string(), path: z.string() })).max(20),
   notes: z.number().int().nonnegative(),
   noted: z.number().int().nonnegative(),
+  /** Person notes in People/ after onboarding wrote one per Noted person. */
+  people: z.number().int().nonnegative(),
 });
 export type BrainOnboardingSummary = z.infer<typeof BrainOnboardingSummarySchema>;

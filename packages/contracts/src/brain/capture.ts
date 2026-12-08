@@ -16,6 +16,8 @@ export type BrainCaptureChannel = z.infer<typeof BrainCaptureChannelSchema>;
 export const BrainCaptureTargetSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("daily") }),
   z.object({ kind: z.literal("note"), path: BrainNotePathSchema }),
+  /** A task in the Todo app (A-6); the capture is also logged in today's note. */
+  z.object({ kind: z.literal("todo") }),
 ]);
 export type BrainCaptureTarget = z.infer<typeof BrainCaptureTargetSchema>;
 

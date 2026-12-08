@@ -14,12 +14,14 @@ export interface AskViewProps {
   scope?: BrainAskScope;
   nowMs: number;
   onOpenNote(path: string): void;
+  /** Opens the app that holds a cited app row (Subscriptions, People, …); omitted, app rows don't open. */
+  onOpenApp?: (slug: string, title: string) => void;
   onSearch(query: string): void;
 }
 
 /** Renders `[n]` markers as citation chips that open their source; other text stays text. */
-export function AnswerText({ answer, sources, cited, onOpenNote }: {
-  answer: string; sources: readonly BrainAskSource[]; cited: readonly number[]; onOpenNote(path: string): void;
+export function AnswerText({ answer, sources, cited, onOpenSource }: {
+  answer: string; sources: readonly BrainAskSource[]; cited: readonly number[]; onOpenSource(source: BrainAskSource): void;
 }) {
   const byNumber = new Map(sources.map((entry) => [entry.n, entry]));
   const citedSet = new Set(cited);
@@ -32,7 +34,7 @@ export function AnswerText({ answer, sources, cited, onOpenNote }: {
     parts.push(answer.slice(last, match.index));
     parts.push(
       <button key={`${match.index}-${n}`} type="button" className="mxb-cite" title={source.title}
-        aria-label={`Open source ${n}: ${source.title}`} onClick={() => source.path && onOpenNote(source.path)}>[{n}]</button>,
+        aria-label={`Open source ${n}: ${source.title}`} onClick={() => onOpenSource(source)}>[{n}]</button>,
     );
     last = match.index! + match[0].length;
   }
@@ -55,7 +57,7 @@ function StatusLine({ result, onRetry, onSearch }: { result: BrainAskResult; onR
   }
 }
 
-function Turn({ turn, nowMs, onOpenNote, onRetry, onSearch }: { turn: BrainAskTurn; nowMs: number; onOpenNote(path: string): void; onRetry(): void; onSearch(): void }) {
+function Turn({ turn, nowMs, onOpenSource, canOpenApps, onRetry, onSearch }: { turn: BrainAskTurn; nowMs: number; onOpenSource(source: BrainAskSource): void; canOpenApps: boolean; onRetry(): void; onSearch(): void }) {
   const waiting = turn.phase !== "done";
   const showSkeleton = useDelayedFlag(waiting);
   const result = turn.result;
@@ -67,11 +69,11 @@ function Turn({ turn, nowMs, onOpenNote, onRetry, onSearch }: { turn: BrainAskTu
       <div className="mxb-ask__by"><Sparkles size={14} aria-hidden="true" /> <strong>Matrix</strong> <span className="mxb-ask__meta">{meta}</span></div>
       {turn.error && <p className="mxb-ask__status mxb-ask__status--warn" role="alert">{turn.error} · <button type="button" className="mxb-link" onClick={onRetry}>Retry</button></p>}
       {result?.status === "answered" && result.answer && (
-        <AnswerText answer={result.answer} sources={result.sources} cited={result.cited} onOpenNote={onOpenNote} />
+        <AnswerText answer={result.answer} sources={result.sources} cited={result.cited} onOpenSource={onOpenSource} />
       )}
       {result && <StatusLine result={result} onRetry={onRetry} onSearch={onSearch} />}
       {waiting && showSkeleton && <div className="mxb-skeleton" aria-label="Answering" />}
-      <CitationList sources={sources} cited={result?.cited ?? []} nowMs={nowMs} onOpenNote={onOpenNote} />
+      <CitationList sources={sources} cited={result?.cited ?? []} nowMs={nowMs} onOpenSource={onOpenSource} canOpenApps={canOpenApps} />
     </article>
   );
 }
@@ -83,7 +85,11 @@ function scopeFromKey(key: string): BrainAskScope {
   return key ? { kind: "note", path: key } : ALL_SCOPE;
 }
 
-export function AskView({ client, initialQuestion, scope: scopeProp, nowMs, onOpenNote, onSearch }: AskViewProps) {
+export function AskView({ client, initialQuestion, scope: scopeProp, nowMs, onOpenNote, onOpenApp, onSearch }: AskViewProps) {
+  const openSource = (source: BrainAskSource) => {
+    if (source.path) onOpenNote(source.path);
+    else if (source.appSlug && onOpenApp) onOpenApp(source.appSlug, source.appLabel ?? source.title);
+  };
   const { turn, ask } = useBrainAsk(client);
   const [draft, setDraft] = useState("");
   // A string key keeps the effect from re-asking when the caller passes a new but equal scope object.
@@ -109,7 +115,7 @@ export function AskView({ client, initialQuestion, scope: scopeProp, nowMs, onOp
       <div className="mxb-ask__body">
         <div className="mxb-ask__thread">
           {turn ? (
-            <Turn turn={turn} nowMs={nowMs} onOpenNote={onOpenNote} onRetry={() => ask(turn.question, turn.scope)} onSearch={() => onSearch(turn.question)} />
+            <Turn turn={turn} nowMs={nowMs} onOpenSource={openSource} canOpenApps={Boolean(onOpenApp)} onRetry={() => ask(turn.question, turn.scope)} onSearch={() => onSearch(turn.question)} />
           ) : (
             <p className="mxb-search__note">Ask a question. Every answer cites the notes it came from.</p>
           )}

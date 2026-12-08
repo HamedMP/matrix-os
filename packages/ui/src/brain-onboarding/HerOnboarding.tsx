@@ -46,7 +46,7 @@ export function HerOnboarding({ fetch, client: injected, onClose, onAsk }: HerOn
     const counts = (await client.suggestions()).counts;
     if (counts.accepted === 0) {
       // Nothing accepted: say so and keep the suggestions one click away (O-7).
-      setEmptyDone({ apps: [], notes: 0, noted: session?.noted.length ?? 0 });
+      setEmptyDone({ apps: [], notes: 0, noted: session?.noted.length ?? 0, people: 0 });
       return;
     }
     if (extraSteps.length > 0) setExtraIndex(0);
