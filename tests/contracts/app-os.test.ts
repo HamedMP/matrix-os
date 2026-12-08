@@ -234,6 +234,15 @@ describe("App OS operations", () => {
 });
 
 describe("App OS protocol", () => {
+  it("accepts every registered operation name on its call or stream transport", () => {
+    for (const [operation, { kind }] of Object.entries(APP_OS_OPERATIONS)) {
+      const request = kind === "call"
+        ? AppOsCallRequestSchema.safeParse({ app: "my-app", operation, input: {}, installation: "a".repeat(64) })
+        : AppOsClientFrameSchema.safeParse({ type: "open", id: "s1", operation, input: {} });
+      expect(request.success, operation).toBe(true);
+    }
+  });
+
   it("bounds calls, replies and grants", () => {
     const installation = "a".repeat(64);
     expect(AppOsCallRequestSchema.safeParse({ app: "my-app", operation: "terminal.tabs.list", input: {}, installation }).success).toBe(true);
@@ -551,7 +560,7 @@ describe.each([
     const { matrix, transport } = await setup();
     const os = matrix.os as unknown as { call(name: string): Promise<unknown>; subscribe(name: string, input: object): Promise<unknown> };
     // The host's own calls: `os.describe` names the installation, and `kernel.submit` only admits generate() and navigate().
-    for (const name of [`a.${"b".repeat(127)}`, "toString", "Kernel.submit", "a..b", "a.b\n", "os.describe", "os.anything", "kernel.submit"]) {
+    for (const name of [`a.${"b".repeat(127)}`, "toString", "Kernel.submit", "myDomain.list", "agents.WaitGraph.get", "a..b", "a.b\n", "os.describe", "os.anything", "kernel.submit"]) {
       expect(await failure(() => os.call(name)), name.slice(0, 20)).toEqual(fails("invalid_request"));
       expect(await failure(() => os.subscribe(name, {})), name.slice(0, 20)).toEqual(fails("invalid_request"));
     }
