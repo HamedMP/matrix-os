@@ -63,6 +63,8 @@ export interface FilesExplorerProps {
   onReconnect?: (computer: FilesComputer) => void;
   /** Per-folder view memory (F-4, 500 folders); in-memory when absent. */
   viewPreferences?: FilesViewPreferences;
+  /** `ws9_file_transfer_kill`: Copy/Move to another computer is not offered. */
+  transfersDisabled?: boolean;
   /** WS-1 "Terminal here"; hidden when absent. */
   onOpenTerminal?: FileActionsHost["onOpenTerminal"];
   /** WS-5 "Ask agent"; hidden when absent. */
@@ -380,7 +382,7 @@ function ListingBody({
  * Desktop and WS-3's Studio right panel. Every request goes to the selected
  * computer's own provider; switching computers never re-binds the app's runtime.
  */
-export function FilesExplorer({ computers, initialLocation, request, onOpenFile, variant = "window", onReconnect, viewPreferences, onOpenTerminal, onAskAgent }: FilesExplorerProps) {
+export function FilesExplorer({ computers, initialLocation, request, transfersDisabled = false, onOpenFile, variant = "window", onReconnect, viewPreferences, onOpenTerminal, onAskAgent }: FilesExplorerProps) {
   const [fallbackPreferences] = useState(() => createFilesViewPreferences());
   const preferences = viewPreferences ?? fallbackPreferences;
   const [, setPreferenceRevision] = useState(0);
@@ -471,7 +473,7 @@ export function FilesExplorer({ computers, initialLocation, request, onOpenFile,
   const transfer = useTransfer(() => setReloadKey((key) => key + 1));
   const transferItems = (selected: FileEntry[], paths: string[]) => {
     const targets = computers.filter((candidate) => candidate.id !== computer?.id && candidate.status !== "offline" && candidate.provider?.mutate);
-    if (!computer?.provider?.read || targets.length === 0 || transfer.running) return { copyTo: [], moveTo: [] };
+    if (transfersDisabled || !computer?.provider?.read || targets.length === 0 || transfer.running) return { copyTo: [], moveTo: [] };
     const entriesFor = () => selected.map((entry, index) => ({ path: paths[index]!, entry }));
     const items = (move: boolean) => targets.map((target) => ({
       kind: "action" as const,
