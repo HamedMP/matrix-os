@@ -16,6 +16,18 @@ import { createOperationHandlerLookup } from "./operation-handlers.js";
 import type { AppOsOperationHandler } from "../app-os/dispatch.js";
 import type { AppOsCallName } from "@matrix-os/contracts/app-os";
 
+/**
+ * Whose tokens this computer accepts: its configured owner. A local dev build
+ * with no owner and MATRIX_AUTH_ALLOW_INSECURE_DEV=1 accepts the dev owner
+ * (`default`, or MATRIX_PLATFORM_DEV_OWNER), never in production.
+ */
+export function tokenOwnerIds(env: Readonly<Record<string, string | undefined>>): string[] {
+  const configured = [env.MATRIX_CLERK_USER_ID, env.MATRIX_USER_ID].filter((id): id is string => Boolean(id));
+  if (configured.length > 0) return configured;
+  if (env.NODE_ENV === "production" || env.MATRIX_AUTH_ALLOW_INSECURE_DEV !== "1") return [];
+  return [env.MATRIX_PLATFORM_DEV_OWNER?.trim() || "default"];
+}
+
 export interface PublicApiRegistration {
   gate: FeatureGate;
   /** Pass to `registerAppOs` so apps answer `system.describe` from the same snapshot. */
@@ -68,7 +80,7 @@ export function registerPublicApi(app: Hono, deps: Omit<AppOsDispatchDeps, "desc
   const handle = createPublicApiRoutes({
     dispatch, gate, resolveOwner: createAppOsOwnerResolver(deps.env), auditLog,
     runtimeSlot: deps.env.MATRIX_RUNTIME_SLOT || "primary",
-    ownerIds: [deps.env.MATRIX_CLERK_USER_ID, deps.env.MATRIX_USER_ID].filter((id): id is string => Boolean(id)),
+    ownerIds: tokenOwnerIds(deps.env),
   });
   app.route(PUBLIC_API_PREFIX, handle.routes);
   bindPublicApi(handle);
