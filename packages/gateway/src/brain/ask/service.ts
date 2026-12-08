@@ -9,6 +9,7 @@ import { BrainError } from "../errors.js";
 import { linkTargetsFor } from "../indexer/markdown.js";
 import { authorizeBrainGoogleSnippets, type BrainGoogleAskPolicy } from "./google-policy.js";
 import type { VaultIndex } from "../indexer/vault-index.js";
+import type { VaultService } from "../vault-service.js";
 import { BrainRateLimiter } from "../rate-limit.js";
 import { resolveReturnedAnswer } from "./citations.js";
 import { serializeAskPrompt } from "./prompt.js";
@@ -43,6 +44,7 @@ export interface BrainAskOptions {
   analytics?: BrainAnalytics;
   db: Kysely<BrainDatabase>;
   index: VaultIndex;
+  vault: VaultService;
   answer: BrainAnswerPort | null;
   /** First-party app rows (Subscriptions, People, Events, …) as extra sources for "all" scope. */
   apps?: BrainAppSources | null;
@@ -53,9 +55,9 @@ export interface BrainAskOptions {
 }
 
 /** `text` is what the note was ranked on: the full text of a long note, else its body. */
-interface Row { id: string; kind: string; title: string; path: string | null; text: string; occurred_at: Date; google_origin: boolean }
+interface Row { id: string; kind: string; title: string; path: string | null; text: string; occurred_at: Date; google_origin: boolean; content_hash: string }
 
-const ROW_COLUMNS = ["id", "kind", "title", "path", sql<string>`coalesce(search_text, body)`.as("text"), "occurred_at", "google_origin"] as const;
+const ROW_COLUMNS = ["id", "kind", "title", "path", sql<string>`coalesce(search_text, body)`.as("text"), "occurred_at", "google_origin", "content_hash"] as const;
 
 /** Characters of context kept before the first matched word of an excerpt. */
 const EXCERPT_LEAD_CHARS = 300;
@@ -124,6 +126,8 @@ export class BrainAskService {
       rows = await this.options.db.selectFrom("brain_items").select(ROW_COLUMNS)
         .where("source_id", "=", sourceId).where("deleted_at", "is", null).where("path", "=", request.scope.path).execute();
     }
+    const live = await Promise.all(rows.map((row) => this.matchesVault(row)));
+    rows = rows.filter((_, i) => live[i]);
     const searched = paths ? paths.length : await this.options.index.liveCount();
     const apps = request.scope.kind === "all" && this.options.apps ? await this.options.apps.retrieve(request.question, MAX_APP_SOURCES) : [];
     rows = rows.slice(0, BRAIN_ASK_MAX_SNIPPETS - apps.length);
@@ -142,6 +146,18 @@ export class BrainAskService {
     // Aligned with `sources` for the S-6 check; app rows are owner-entered, never Google-origin.
     const googleOrigin = [...rows.map((row) => row.google_origin), ...apps.map(() => false)];
     return { sources, searched, googleOrigin, rows };
+  }
+
+  private async matchesVault(row: Row): Promise<boolean> {
+    // Connected sources have no vault file. Their snippets are subject to the Google policy.
+    if (row.kind === "email" || row.kind === "calendar") return true;
+    if (!row.path) return false;
+    try {
+      return (await this.options.vault.read(row.path)).etag === row.content_hash;
+    } catch (error: unknown) {
+      if (error instanceof BrainError && ["not_found", "invalid", "too_large"].includes(error.code)) return false;
+      throw error;
+    }
   }
 
   private async neighbourhood(sourceId: string, path: string): Promise<string[]> {
@@ -184,8 +200,11 @@ export class BrainAskService {
     const googleAllowed = googleRows.length > 0 && route.allowsGoogleData && this.options.googlePolicy
       ? await authorizeBrainGoogleSnippets(this.options.db, this.options.googlePolicy, ownerId, route, googleRows, signal)
       : false;
-    const allowed = retrieved.sources.filter((_, i) => googleAllowed || !retrieved.googleOrigin[i]);
-    const droppedGoogle = retrieved.sources.length - allowed.length;
+    const live = await Promise.all(retrieved.rows.map((row) => this.matchesVault(row)));
+    const verified = retrieved.sources.filter((_, i) => i >= retrieved.rows.length || live[i]);
+    const allowed = retrieved.sources.filter((_, i) =>
+      (i >= retrieved.rows.length || live[i]) && (googleAllowed || !retrieved.googleOrigin[i]));
+    const droppedGoogle = verified.length - allowed.length;
     const scope = { searched: { note: retrieved.searched }, droppedGoogle };
     // Only the sources written into the prompt count: a long question can leave no room for the last ones.
     const { prompt, sources } = serializeAskPrompt(request.question, allowed.map((source, i) => ({ ...source, n: i + 1 })));
