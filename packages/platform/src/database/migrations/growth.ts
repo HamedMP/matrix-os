@@ -208,6 +208,22 @@ async function migrateGrowthCampaigns(db: PlatformMigrationExecutor): Promise<vo
   await sql`
     ALTER TABLE ai_funded_promotion_campaigns ADD COLUMN IF NOT EXISTS history_backfilled BOOLEAN NOT NULL DEFAULT false
   `.execute(db);
+  // An older backfill could leave a claim for a deleted grant. Erase those
+  // claims before adding the FK, while preserving the campaign's totals.
+  await sql`
+    DO $$ BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'ai_funded_promotion_claims'::regclass
+          AND conname = 'ai_funded_promotion_claims_ledger_entry_id_fkey'
+      ) THEN
+        DELETE FROM ai_funded_promotion_claims c
+        WHERE NOT EXISTS (SELECT 1 FROM ai_funded_credit_ledger l WHERE l.entry_id = c.ledger_entry_id);
+        ALTER TABLE ai_funded_promotion_claims ADD CONSTRAINT ai_funded_promotion_claims_ledger_entry_id_fkey
+          FOREIGN KEY (ledger_entry_id) REFERENCES ai_funded_credit_ledger(entry_id) ON DELETE CASCADE;
+      END IF;
+    END $$
+  `.execute(db);
   await sql`
     CREATE INDEX IF NOT EXISTS ai_funded_promotion_claims_owner ON ai_funded_promotion_claims (clerk_user_id, claimed_at)
   `.execute(db);
