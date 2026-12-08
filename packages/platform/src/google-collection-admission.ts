@@ -13,13 +13,16 @@ export interface GatewayGoogleCollectionAdmissionOptions<DB> {
   gmailConfig?: { clientId: string };
 }
 
+/** All native Gmail admission wiring lives here, so platform startup only passes its Gmail runtime through.
+ * `gmail.collectionConfig` exists only while native Gmail is enabled; without it the gateway admits no app
+ * claim. `createAdmission` is the gateway's `createGoogleCollectionAdmissionForPlatform`. */
 export function createPlatformGoogleCollectionAdmission<DB>(options: {
   integrationDb: DB; platformSecret: string;
-  gmailConfig?: GatewayGoogleCollectionAdmissionOptions<DB>['gmailConfig'];
+  gmail?: { collectionConfig?: GatewayGoogleCollectionAdmissionOptions<DB>['gmailConfig'] };
   createAdmission(input: GatewayGoogleCollectionAdmissionOptions<DB>): InternalGoogleCollectionAdmission;
 }): InternalGoogleCollectionAdmission {
   if (!options.platformSecret || typeof options.createAdmission !== 'function') throw new Error('Internal Gmail admission unavailable');
-  return options.createAdmission({ db: options.integrationDb, gmailConfig: options.gmailConfig,
+  return options.createAdmission({ db: options.integrationDb, gmailConfig: options.gmail?.collectionConfig,
     machineTokenForHandle: (handle, context) => {
     if (!HANDLE_PATTERN.test(handle)) throw new Error('Internal Gmail admission unavailable');
     // Spec 2707: the integration middleware stores the bearer it matched for this handle; an

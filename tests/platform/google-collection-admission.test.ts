@@ -33,4 +33,14 @@ describe('platform-owned Google collection token adapter', () => {
     expect(() => createPlatformGoogleCollectionAdmission({ integrationDb: {}, platformSecret: '', createAdmission })).toThrow('Internal Gmail admission unavailable');
     expect(createAdmission).not.toHaveBeenCalled();
   });
+  it('wires native Gmail app admission from the configured Gmail runtime, and none without one', () => {
+    const createAdmission = vi.fn((): InternalGoogleCollectionAdmission => ({ admit: async () => { throw new Error('unused'); } }));
+    const base = { integrationDb: {}, platformSecret: 'synthetic-private-platform-secret', createAdmission };
+    createPlatformGoogleCollectionAdmission({ ...base, gmail: { collectionConfig: { clientId: 'fixture.apps.googleusercontent.com' } } });
+    // Rollback or a disabled native Gmail runtime has no collection config: app admission stays off.
+    createPlatformGoogleCollectionAdmission({ ...base, gmail: {} });
+    createPlatformGoogleCollectionAdmission(base);
+    expect(createAdmission.mock.calls.map(([options]: unknown[]) => (options as { gmailConfig?: unknown }).gmailConfig))
+      .toEqual([{ clientId: 'fixture.apps.googleusercontent.com' }, undefined, undefined]);
+  });
 });

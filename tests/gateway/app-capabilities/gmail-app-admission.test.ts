@@ -161,8 +161,7 @@ async function fixture(options: {
   } });
   const token = vi.spyOn(runtime.oauth!, "token").mockResolvedValue("synthetic-google-token");
   const pipedream = runtime.client;
-  const googleCollection = createPlatformGoogleCollectionAdmission({ integrationDb: db, platformSecret: secret,
-    gmailConfig: runtime.collectionConfig,
+  const googleCollection = createPlatformGoogleCollectionAdmission({ integrationDb: db, platformSecret: secret, gmail: runtime,
     createAdmission: createGoogleCollectionAdmissionForPlatform });
   const admitToPlatform = googleCollection.admit.bind(googleCollection);
   const admit = vi.spyOn(googleCollection, "admit").mockImplementation(admitToPlatform);
