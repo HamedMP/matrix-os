@@ -35,7 +35,7 @@ export interface BrainEventBusOptions {
   timers?: boolean;
 }
 
-type AppendableEvent = Omit<BrainEvent, "seq" | "at">;
+type AppendableEvent = { [E in BrainEvent as E["type"]]: Omit<E, "seq" | "at"> }[BrainEvent["type"]];
 
 /**
  * One ordered stream per owner, backed by `brain_events` (bigserial `seq`). Every view reads it, so
@@ -81,6 +81,15 @@ export class BrainEventBus {
     const run = this.appendTail.then(() => this.appendNow(ownerId, input, payload));
     this.appendTail = run.catch((error: unknown) => logFailure("event append", error));
     return run;
+  }
+
+  /** Report a committed mutation without turning a stream failure into a failed state write. */
+  async appendCommitted(ownerId: string, input: AppendableEvent): Promise<void> {
+    try {
+      await this.append(ownerId, input);
+    } catch (error: unknown) {
+      logFailure(input.type, error);
+    }
   }
 
   private async appendNow(ownerId: string, input: AppendableEvent, payload: string): Promise<BrainEvent> {
@@ -140,7 +149,11 @@ export class BrainEventBus {
           .where("owner_id", "=", ownerId).where("seq", ">", after).orderBy("seq").limit(BRAIN_EVENT_REPLAY_MAX + 1).execute();
         const oldest = await this.db.selectFrom("brain_events").select(sql<string>`min(seq)`.as("seq"))
           .where("owner_id", "=", ownerId).executeTakeFirst();
-        const gap = oldest?.seq !== null && oldest?.seq !== undefined && BigInt(oldest.seq) > BigInt(after) + 1n;
+        // The watermark covers an owner whose events were all swept (min(seq) is null then).
+        const watermark = await this.db.selectFrom("brain_settings").select("events_swept_seq")
+          .where("owner_id", "=", ownerId).executeTakeFirst();
+        const swept = watermark?.events_swept_seq ? BigInt(watermark.events_swept_seq) > BigInt(after) : false;
+        const gap = swept || (oldest?.seq !== null && oldest?.seq !== undefined && BigInt(oldest.seq) > BigInt(after) + 1n);
         if (gap || rows.length > BRAIN_EVENT_REPLAY_MAX) {
           sink.resyncRequired();
           subscriber.lastSeq = rows.length > 0 ? BigInt(rows.at(-1)!.seq) : subscriber.lastSeq;
@@ -177,14 +190,22 @@ export class BrainEventBus {
     for (const subscriber of [...this.subscribers]) if (subscriber.lastTouched < cutoff) this.subscribers.delete(subscriber);
   }
 
+  /**
+   * Deletes events past retention and, in the same statement, records the highest swept seq per
+   * owner, so a cursor older than that watermark gets `resync_required` even when no event is left.
+   */
   async sweepRetention(): Promise<void> {
     const cutoff = new Date(this.now() - RETENTION_MS);
-    await this.db.deleteFrom("brain_events").where("created_at", "<", cutoff).execute();
-    await sql`DELETE FROM brain_events e USING (
-      SELECT owner_id, seq FROM (
-        SELECT owner_id, seq, row_number() OVER (PARTITION BY owner_id ORDER BY seq DESC) AS rank FROM brain_events
-      ) ranked WHERE rank > ${RETENTION_ROWS}
-    ) old WHERE e.seq = old.seq`.execute(this.db);
+    await sql`WITH gone AS (
+      DELETE FROM brain_events WHERE created_at < ${cutoff} RETURNING owner_id, seq
+    ) ${WATERMARK_UPSERT}`.execute(this.db);
+    await sql`WITH gone AS (
+      DELETE FROM brain_events e USING (
+        SELECT owner_id, seq FROM (
+          SELECT owner_id, seq, row_number() OVER (PARTITION BY owner_id ORDER BY seq DESC) AS rank FROM brain_events
+        ) ranked WHERE rank > ${RETENTION_ROWS}
+      ) old WHERE e.seq = old.seq RETURNING e.owner_id, e.seq
+    ) ${WATERMARK_UPSERT}`.execute(this.db);
   }
 
   /** Shutdown: tell every subscriber, then clear the registry and timers. Idempotent. */
@@ -198,6 +219,12 @@ export class BrainEventBus {
     this.subscribers.clear();
   }
 }
+
+/** The watermark lives on the owner's settings row; the pause revision is left untouched. */
+const WATERMARK_UPSERT = sql`INSERT INTO brain_settings (owner_id, events_swept_seq)
+  SELECT owner_id, max(seq) FROM gone GROUP BY owner_id
+  ON CONFLICT (owner_id) DO UPDATE
+    SET events_swept_seq = greatest(coalesce(brain_settings.events_swept_seq, 0), excluded.events_swept_seq)`;
 
 function logFailure(what: string, error: unknown): void {
   console.warn(`[brain] ${what} failed:`, error instanceof Error ? error.name : typeof error);

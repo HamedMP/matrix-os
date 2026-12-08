@@ -21,8 +21,8 @@ export function createBrainEntityRoutes(repository: () => BrainEntityRepository,
     await next();
   });
   app.get("/entities", async (c) => {
-    const filter = BrainEntityListQuerySchema.parse({ kind: c.req.query("kind"), status: c.req.query("status") });
-    return c.json({ entities: await repository().list(owner(c), filter) });
+    const filter = BrainEntityListQuerySchema.parse({ kind: c.req.query("kind"), status: c.req.query("status"), limit: c.req.query("limit"), cursor: c.req.query("cursor") });
+    return c.json(await repository().listPage(owner(c), filter));
   });
   app.get("/entities/subscription-totals", async (c) => c.json({ totals: await repository().subscriptionTotals(owner(c)) }));
   // A stale revision throws BrainEntityConflict, answered 409 with the current entity by the Brain error mapper.
@@ -36,7 +36,8 @@ export function createBrainEntityRoutes(repository: () => BrainEntityRepository,
   app.patch("/entities/:id", bodyLimit({ maxSize: 8 * 1024, onError: tooLarge }), async (c) => {
     const id = IdSchema.parse(c.req.param("id"));
     const input = BrainEntityUpdateSchema.parse(await c.req.json());
-    return c.json({ entity: await repository().update(owner(c), id, input.data, input.baseRevision) });
+    const { baseRevision, ...correction } = input;
+    return c.json({ entity: await repository().update(owner(c), id, correction, baseRevision) });
   });
   return app;
 }

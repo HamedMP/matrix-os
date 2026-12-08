@@ -28,8 +28,6 @@ export const BrainSearchResultSchema = z.object({
   snippet: BrainSnippetSchema,
   occurredAt: z.iso.datetime(),
   source: z.object({ kind: z.string(), label: z.string(), computerName: z.string() }),
-  /** For app results: the app that holds the row, so the result opens it. */
-  appSlug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/).optional(),
 });
 export type BrainSearchResult = z.infer<typeof BrainSearchResultSchema>;
 
@@ -39,8 +37,6 @@ export const BrainSearchGroupSchema = z.object({
   total: z.number().int().nonnegative(),
   results: z.array(BrainSearchResultSchema).max(BRAIN_SEARCH_LIMIT_MAX),
 });
-
-export type BrainSearchGroup = z.infer<typeof BrainSearchGroupSchema>;
 
 export const BrainSearchResponseSchema = z.object({
   query: z.string(),
@@ -93,6 +89,8 @@ export const BrainMoveNoteResultSchema = z.object({
   rewrittenLinks: z.number().int().nonnegative(),
   /** Notes that changed concurrently and kept their old links. */
   skippedNotes: z.array(BrainNotePathSchema).max(200),
+  /** Ambiguous written targets preserved for the owner to resolve. */
+  ambiguousLinks: z.array(z.object({ path: BrainNotePathSchema, target: z.string().max(300) })).max(200).optional(),
   /** More notes linked here than one rename rewrites (10,000) or than skippedNotes can list. */
   rewriteTruncated: z.boolean().optional(),
 });

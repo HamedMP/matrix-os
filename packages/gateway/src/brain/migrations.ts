@@ -1,4 +1,5 @@
 import { sql, type Kysely, type Transaction } from "kysely";
+import { migrateGoogleProvenance } from "../google-data/provenance/index.js";
 import type { BrainDatabase } from "./database.js";
 
 /** Fixed advisory key for Brain schema changes; distinct from every other owner-database bootstrap. */
@@ -185,14 +186,175 @@ export const BRAIN_MIGRATIONS: readonly BrainMigration[] = [
       )`.execute(trx);
     },
   },
+  {
+    id: "0008_full_text_search",
+    async up(trx) {
+      // Notes up to 1 MiB are accepted, so search covers all of it: `body` stays the 64 KiB preview,
+      // `search_text` holds the full text of longer notes, and the vector is rebuilt over either.
+      // One statement, keyed on the new column, so a repeated run never drops the rebuilt vector.
+      await sql`DO $$ BEGIN
+        IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+            WHERE table_schema = current_schema() AND table_name = 'brain_items' AND column_name = 'search_text') THEN
+          ALTER TABLE brain_items ADD COLUMN search_text text CHECK (octet_length(search_text) <= 1048576);
+          DROP INDEX IF EXISTS brain_items_search;
+          ALTER TABLE brain_items DROP COLUMN IF EXISTS search;
+          ALTER TABLE brain_items ADD COLUMN search tsvector GENERATED ALWAYS AS (
+            setweight(to_tsvector('english', coalesce(title, '')), 'A') ||
+            setweight(to_tsvector('english', coalesce(search_text, body, '')), 'B')
+          ) STORED;
+          CREATE INDEX brain_items_search ON brain_items USING gin (search) WHERE deleted_at IS NULL;
+          -- Notes indexed before this step stopped at the 64 KiB preview: blank their hash so the next
+          -- reconcile re-reads them and fills search_text (reindexing is keyed on the content hash).
+          UPDATE brain_items SET content_hash = '' WHERE octet_length(body) >= 65000 AND deleted_at IS NULL;
+        END IF;
+      END $$`.execute(trx);
+    },
+  },
+  {
+    id: "0009_events_swept_seq",
+    async up(trx) {
+      // The highest event seq retention removed for the owner. A cursor below it must resync, even
+      // when no event row is left to show the gap.
+      await sql`ALTER TABLE brain_settings ADD COLUMN IF NOT EXISTS events_swept_seq bigint CHECK (events_swept_seq >= 0)`.execute(trx);
+    },
+  },
+  {
+    id: "0010_item_passages",
+    async up(trx) {
+      // One search vector per note stops counting word positions at 16,383 and keeps 256 positions
+      // per word, so a phrase late in a long note was not found. Notes longer than the 64 KiB preview
+      // are also indexed as bounded, overlapping passages, each with its own vector; a phrase is
+      // matched within a passage, and the matching passage is the search snippet.
+      await sql`CREATE TABLE IF NOT EXISTS brain_item_passages (
+        item_id uuid NOT NULL REFERENCES brain_items(id) ON DELETE CASCADE,
+        seq integer NOT NULL CHECK (seq >= 0),
+        content text NOT NULL CHECK (octet_length(content) <= 16384),
+        search tsvector GENERATED ALWAYS AS (to_tsvector('english', content)) STORED,
+        PRIMARY KEY (item_id, seq)
+      )`.execute(trx);
+      await sql`CREATE INDEX IF NOT EXISTS brain_item_passages_search ON brain_item_passages USING gin (search)`.execute(trx);
+      // Long notes indexed before this step have no passages: blank their hash so the next
+      // reconcile re-reads them (reindexing is keyed on the content hash).
+      await sql`UPDATE brain_items SET content_hash = ''
+        WHERE deleted_at IS NULL AND (search_text IS NOT NULL OR octet_length(body) >= 65000)
+          AND NOT EXISTS (SELECT 1 FROM brain_item_passages p WHERE p.item_id = brain_items.id)`.execute(trx);
+    },
+  },
+  {
+    id: "0011_confirmed_people",
+    async up(trx) {
+      // Older sessions have no trustworthy snapshot of what the owner reviewed.
+      await sql`ALTER TABLE brain_onboarding_sessions ADD COLUMN IF NOT EXISTS confirmed_people jsonb`.execute(trx);
+    },
+  },
+  {
+    id: "0011_personal_source_jobs",
+    async up(trx) {
+      await sql`ALTER TABLE brain_items ADD COLUMN source_doc jsonb`.execute(trx);
+      await sql`CREATE TABLE brain_source_jobs (
+        source_id uuid PRIMARY KEY REFERENCES brain_sources(id) ON DELETE CASCADE,
+        checkpoint jsonb NOT NULL DEFAULT '{}'::jsonb,
+        started_at timestamptz NOT NULL,
+        progressed_at timestamptz NOT NULL,
+        lease_until timestamptz,
+        discovered integer NOT NULL DEFAULT 0 CHECK (discovered >= 0),
+        revision integer NOT NULL DEFAULT 1 CHECK (revision > 0)
+      )`.execute(trx);
+    },
+  },
+  {
+    id: "0012_personal_source_forget",
+    async up(trx) {
+      await sql`ALTER TABLE brain_sources ADD COLUMN forget_previous_status text, ADD COLUMN forget_lease_until timestamptz`.execute(trx);
+      await sql`CREATE TABLE brain_source_artifacts (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        source_id uuid NOT NULL REFERENCES brain_sources(id) ON DELETE CASCADE,
+        kind text NOT NULL CHECK (kind IN ('app', 'note', 'reminder')),
+        ref text NOT NULL CHECK (length(ref) BETWEEN 1 AND 1024),
+        app text CHECK (app IN ('brain-people', 'brain-subscriptions')),
+        CHECK ((kind = 'app') = (app IS NOT NULL)),
+        UNIQUE NULLS NOT DISTINCT (source_id, kind, ref, app)
+      )`.execute(trx);
+    },
+  },
+  {
+    id: "0012_positional_passages",
+    async up(trx) {
+      // Rebuild passages for notes that may have exceeded the vector's position budget.
+      await sql`UPDATE brain_items SET content_hash = ''
+        WHERE source_id IN (SELECT id FROM brain_sources WHERE kind = 'vault')
+          AND deleted_at IS NULL AND char_length(coalesce(search_text, body)) > 510`.execute(trx);
+    },
+  },
+  {
+    id: "0013_personal_source_google_provenance",
+    async up(trx) {
+      await migrateGoogleProvenance<BrainDatabase>(trx);
+      await sql`ALTER TABLE brain_sources ADD COLUMN forget_revoke boolean NOT NULL DEFAULT true`.execute(trx);
+      await sql`ALTER TABLE brain_entities ADD COLUMN google_source_id uuid REFERENCES brain_sources(id)`.execute(trx);
+      await sql`CREATE INDEX brain_entities_google_source ON brain_entities (google_source_id) WHERE google_source_id IS NOT NULL`.execute(trx);
+      await sql`ALTER TABLE brain_source_artifacts ADD COLUMN write_until timestamptz, ADD COLUMN name_key text`.execute(trx);
+    },
+  },
+  {
+    id: "0014_personal_source_retries",
+    async up(trx) {
+      await sql`ALTER TABLE brain_source_jobs ADD COLUMN retry_at timestamptz,
+        ADD COLUMN timeout_attempts integer NOT NULL DEFAULT 0 CHECK (timeout_attempts BETWEEN 0 AND 3)`.execute(trx);
+    },
+  },
+  {
+    id: "0015_personal_source_consent_origin",
+    async up(trx) {
+      await sql`ALTER TABLE brain_sources ADD COLUMN google_origin_id text`.execute(trx);
+    },
+  },
+  {
+    id: "0016_personal_source_consent_id",
+    async up(trx) {
+      await sql`ALTER TABLE brain_sources ADD COLUMN google_consent_id uuid`.execute(trx);
+    },
+  },
+  {
+    id: "0017_personal_source_retired_kind",
+    async up(trx) {
+      await sql`ALTER TABLE brain_sources ADD COLUMN retired_kind text CHECK (retired_kind IN ('gmail', 'calendar'))`.execute(trx);
+    },
+  },
+  {
+    id: "0018_onboarding_entity_people",
+    async up(trx) {
+      await sql`ALTER TABLE brain_onboarding_sessions ADD COLUMN confirmed_entity_people jsonb NOT NULL DEFAULT '[]'::jsonb`.execute(trx);
+    },
+  },
+  {
+    id: "0019_personal_source_retention",
+    async up(trx) {
+      await sql`CREATE INDEX IF NOT EXISTS google_copy_brain_expiry
+        ON google_copy_registry (owner_id, retention_deadline)
+        WHERE kind = 'derived' AND entity_ref LIKE 'brain-%' AND state <> 'deleted'`.execute(trx);
+    },
+  },
 ];
+
+// Single-connection owner databases cannot start overlapping transactions on the same handle.
+const bootstrapping = new WeakMap<Kysely<BrainDatabase>, Promise<{ applied: string[] }>>();
 
 /**
  * Runs pending steps under one transaction-scoped advisory lock, so concurrent boots serialize and
  * each step runs once. The caller owns the pool and its shutdown.
  */
-export async function bootstrapBrainDatabase(db: Kysely<BrainDatabase>): Promise<{ applied: string[] }> {
-  return db.transaction().execute(async (trx) => {
+export async function bootstrapBrainDatabase(db: Kysely<BrainDatabase>, options: { timeoutMs?: number } = {}): Promise<{ applied: string[] }> {
+  const running = bootstrapping.get(db);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new AbortController();
+  const timeoutMs = options.timeoutMs;
+  const work = running ?? db.transaction().execute(async (trx) => {
+    deadline.signal.throwIfAborted();
+    if (timeoutMs !== undefined) {
+      // Bound the SQL wait too, so a held lock does not pin an owner pool connection.
+      await sql`SELECT set_config('statement_timeout', ${String(timeoutMs)}, true)`.execute(trx);
+    }
     await sql`SELECT pg_advisory_xact_lock(${BRAIN_MIGRATION_LOCK})`.execute(trx);
     await sql`CREATE TABLE IF NOT EXISTS brain_schema_migrations (
       id text PRIMARY KEY,
@@ -202,10 +364,27 @@ export async function bootstrapBrainDatabase(db: Kysely<BrainDatabase>): Promise
     const applied: string[] = [];
     for (const migration of BRAIN_MIGRATIONS) {
       if (done.has(migration.id)) continue;
+      deadline.signal.throwIfAborted();
       await migration.up(trx);
       await trx.insertInto("brain_schema_migrations").values({ id: migration.id }).onConflict((oc) => oc.column("id").doNothing()).execute();
       applied.push(migration.id);
     }
+    deadline.signal.throwIfAborted();
     return { applied };
+  }).finally(() => { bootstrapping.delete(db); });
+  if (!running) bootstrapping.set(db, work);
+  // Also bound pool acquisition and drivers that do not honor a server-side statement timeout.
+  const timeout = timeoutMs === undefined ? null : new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      const error = new Error("Brain migration timed out");
+      deadline.abort(error);
+      reject(error);
+    }, timeoutMs);
   });
+  try {
+    const result = await (timeout ? Promise.race([work, timeout]) : work);
+    return running ? { applied: [] } : result;
+  } finally {
+    clearTimeout(timer);
+  }
 }

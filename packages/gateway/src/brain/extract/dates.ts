@@ -55,7 +55,9 @@ function monthDay(dayA: string | undefined, monthA: string | undefined, monthB: 
 }
 
 function evidenceKind(doc: SourceDoc): BrainEvidenceKind {
-  return doc.kind === "calendar" ? "calendar" : "note";
+  if (doc.kind === "calendar") return "calendar";
+  if (doc.kind === "email") return doc.direction === "sent" ? "sent_mail" : "received_mail";
+  return "note";
 }
 
 const titleCase = (text: string) => text.charAt(0).toUpperCase() + text.slice(1).toLowerCase();
@@ -63,6 +65,9 @@ const titleCase = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 /** Birthdays and anniversaries from calendar titles ("Mia's birthday") and plain text ("Theo's birthday is on 2 May"). */
 export function extractImportantDates(docs: readonly SourceDoc[]): ExtractedImportantDate[] {
   const found = new Map<string, ExtractedImportantDate>();
+  // Evidence per stated date ("month-day") for each key. Docs arrive oldest first, so the date the
+  // newest doc states wins, and the entity cites only the evidence that states that date.
+  const stated = new Map<string, Map<string, ExtractedImportantDate["evidence"]>>();
   const add = (doc: SourceDoc, person: string | null, kindText: string, when: { month: number; day: number }) => {
     const kind = kindText.toLowerCase() as "birthday" | "anniversary";
     const label = person ? `${person}'s ${kind}` : titleCase(kind);
@@ -70,11 +75,17 @@ export function extractImportantDates(docs: readonly SourceDoc[]): ExtractedImpo
     const existing = found.get(key);
     const evidence = { itemId: doc.itemId, kind: evidenceKind(doc), at: doc.date };
     if (!existing && found.size >= MAX_DATES) return; // bounded: first seen are kept
-    if (existing) {
-      if (!existing.evidence.some((item) => item.itemId === doc.itemId)) existing.evidence = [...existing.evidence, evidence].slice(-BRAIN_ENTITY_EVIDENCE_MAX);
-      return;
-    }
-    found.set(key, { kind: "important_date", key, data: { label, person, kind, month: when.month, day: when.day, year: null }, evidence: [evidence] });
+    const values = stated.get(key) ?? new Map<string, ExtractedImportantDate["evidence"]>();
+    stated.set(key, values);
+    const value = `${when.month}-${when.day}`;
+    const agreeing = values.get(value) ?? [];
+    // Bounded: at most 8 pointers per stated date, and the dates one key can state are at most 366.
+    if (!agreeing.some((item) => item.itemId === doc.itemId)) values.set(value, [...agreeing, evidence].slice(-BRAIN_ENTITY_EVIDENCE_MAX));
+    found.set(key, {
+      kind: "important_date", key,
+      data: { label: existing?.data.label ?? label, person: existing?.data.person ?? person, kind, month: when.month, day: when.day, year: null },
+      evidence: values.get(value)!,
+    });
   };
   for (const doc of [...docs].sort((a, b) => a.date.localeCompare(b.date))) {
     if (doc.kind === "calendar") {

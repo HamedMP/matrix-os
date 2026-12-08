@@ -17,3 +17,16 @@ export function resolveCitations(answer: string, sourceCount: number): { text: s
   }).replace(/[ \t]+([.,;:!?])/g, "$1").replace(/[ \t]{2,}/g, " ").trim();
   return { text, cited, removed };
 }
+
+/**
+ * The answer exactly as it is returned (at most `maxChars`) with the citations that are in that
+ * text. A cut never leaves half a marker, and a citation that only existed past the cut is not
+ * reported as cited.
+ */
+export function resolveReturnedAnswer(answer: string, sourceCount: number, maxChars: number): { text: string; cited: number[]; removed: number } {
+  const whole = resolveCitations(answer, sourceCount);
+  if (whole.text.length <= maxChars) return whole;
+  const cut = whole.text.slice(0, maxChars).replace(/\[[\d,\s]*$/, "").trimEnd();
+  const returned = resolveCitations(cut, sourceCount);
+  return { text: returned.text, cited: returned.cited, removed: whole.removed };
+}

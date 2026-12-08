@@ -2,12 +2,12 @@ import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { sql, type Kysely } from "kysely";
 import {
-  BRAIN_UNDO_WINDOW_MS, type BrainNotedChip, type BrainOnboardingSummary, type BrainSuggestion, type BrainSuggestionsResponse,
+  BRAIN_UNDO_WINDOW_MS, type BrainNotedChip, type BrainOnboardingState, type BrainOnboardingSummary, type BrainSuggestion, type BrainSuggestionsResponse,
   BrainSuggestableAppSchema,
 } from "@matrix-os/contracts/brain";
 import type { BrainDatabase } from "../database.js";
 import { BrainError } from "../errors.js";
-import { seedPeopleApp } from "./seed-apps.js";
+import { BrainOnboardingConflict } from "./session-repository.js";
 
 type App = BrainSuggestion["app"];
 const APP_TITLES: Readonly<Record<App, string>> = {
@@ -16,8 +16,8 @@ const APP_TITLES: Readonly<Record<App, string>> = {
 /** Server-side grace on top of the 5 s Undo the UI shows. */
 const UNDO_GRACE_MS = 3_000;
 
-// desktop.icons.placeNew from WS-9 (createNewAppPlacer, cf555f3034), read through the Studio v2 port
-// `desktop.icons.placeNew` (D20). Defined here with the same id and shape until WS-9 exports its token.
+// swarm-stub: desktop.icons.placeNew from WS-9 (createNewAppPlacer in apps-created/placement.ts, cf555f3034).
+// Same signature; the integrator passes WS-9's placer into startBrain once registerWs9Routes exposes it.
 export type BrainAppPlacementResult = "added" | "already-present" | "desktop-full" | "not-found" | "failed";
 export interface BrainAppPlacer {
   placeNew(slug: string): Promise<BrainAppPlacementResult>;
@@ -55,28 +55,35 @@ function toSuggestion(row: { id: string; payload: unknown; status: string; revis
 }
 
 export class BrainSuggestionService {
-  /** `placer` is read at decision time (WS-9 provides it as a Studio v2 port); null leaves apps in the launcher. */
   constructor(
     private readonly db: Kysely<BrainDatabase>,
-    private readonly placer: () => BrainAppPlacer | null = () => null,
+    private readonly placer: BrainAppPlacer | null = null,
     private readonly now: () => Date = () => new Date(),
     /** Whether the app is in the owner's ~/apps; only installed apps are offered or accepted. */
     private readonly installed: (app: string) => Promise<boolean> = async () => true,
   ) {}
 
   /** Creates the session's suggestions once (ON CONFLICT DO NOTHING), then lists them with exact counts. */
-  async ensure(ownerId: string, sessionId: string, noted: readonly BrainNotedChip[]): Promise<BrainSuggestionsResponse> {
+  async ensure(ownerId: string, session: BrainOnboardingState): Promise<BrainSuggestionsResponse> {
+    if (session.stage !== "suggestions") throw new BrainOnboardingConflict(session);
     const offered: Array<{ app: App; why: string }> = [];
-    for (const entry of suggestApps(noted)) if (await this.installed(entry.app)) offered.push(entry);
-    const rows = offered.map((entry) => ({ session_id: sessionId, owner_id: ownerId, kind: "app" as const, key: entry.app, payload: JSON.stringify(entry) }));
-    if (rows.length > 0) {
-      await this.db.insertInto("brain_suggestions").values(rows).onConflict((oc) => oc.columns(["session_id", "kind", "key"]).doNothing()).execute();
-    }
-    return this.list(ownerId, sessionId);
+    for (const entry of suggestApps(session.noted)) if (await this.installed(entry.app)) offered.push(entry);
+    const rows = offered.map((entry) => ({ session_id: session.id, owner_id: ownerId, kind: "app" as const, key: entry.app, payload: JSON.stringify(entry) }));
+    return this.db.transaction().execute(async (trx) => {
+      const current = await trx.selectFrom("brain_onboarding_sessions").select("id")
+        .where("id", "=", session.id).where("owner_id", "=", ownerId).where("revision", "=", session.revision)
+        .where("stage", "=", "suggestions").where("status", "=", "active").where("expires_at", ">", this.now())
+        .forUpdate().executeTakeFirst();
+      if (!current) throw new BrainOnboardingConflict(null);
+      if (rows.length > 0) {
+        await trx.insertInto("brain_suggestions").values(rows).onConflict((oc) => oc.columns(["session_id", "kind", "key"]).doNothing()).execute();
+      }
+      return this.list(ownerId, session.id, trx);
+    });
   }
 
-  async list(ownerId: string, sessionId: string): Promise<BrainSuggestionsResponse> {
-    const rows = await this.db.selectFrom("brain_suggestions").select(["id", "payload", "status", "revision", "undo_until"])
+  async list(ownerId: string, sessionId: string, db = this.db): Promise<BrainSuggestionsResponse> {
+    const rows = await db.selectFrom("brain_suggestions").select(["id", "payload", "status", "revision", "undo_until"])
       .where("owner_id", "=", ownerId).where("session_id", "=", sessionId).orderBy("created_at").orderBy("key").limit(20).execute();
     const suggestions = rows.map(toSuggestion);
     const count = (status: BrainSuggestion["status"]) => suggestions.filter((entry) => entry.status === status).length;
@@ -91,7 +98,11 @@ export class BrainSuggestionService {
       // Never report an app as set up when it is not there to open.
       if (!target || !(await this.installed(target.key))) throw new BrainError("not_found");
     }
-    const query = this.db.updateTable("brain_suggestions").where("id", "=", id).where("owner_id", "=", ownerId).where("revision", "=", baseRevision);
+    const query = this.db.updateTable("brain_suggestions").where("id", "=", id).where("owner_id", "=", ownerId).where("revision", "=", baseRevision)
+      .where((eb) => eb.exists(eb.selectFrom("brain_onboarding_sessions").select("id")
+        .whereRef("id", "=", "brain_suggestions.session_id").where("owner_id", "=", ownerId)
+        .where("stage", "=", "suggestions").where("status", "=", "active").where("expires_at", ">", this.now())
+        .forUpdate()));
     const row = decision === "undo"
       ? await query.set({ status: sql`coalesce(previous_status, 'pending')`, previous_status: null, undo_until: null, revision: sql`revision + 1` })
         .where("undo_until", ">", new Date(now.getTime() - UNDO_GRACE_MS)).returningAll().executeTakeFirst()
@@ -106,9 +117,8 @@ export class BrainSuggestionService {
     const suggestion = toSuggestion(row);
     // Placement runs after the decision committed; it is idempotent (WS-9), and a failure leaves the
     // decision standing: the app opens from the launcher either way.
-    const placer = suggestion.status === "accepted" ? this.placer() : null;
-    if (placer) {
-      const placed = await placer.placeNew(suggestion.app).catch((error: unknown) => {
+    if (suggestion.status === "accepted" && this.placer) {
+      const placed = await this.placer.placeNew(suggestion.app).catch((error: unknown) => {
         console.warn("[brain] app placement failed:", error instanceof Error ? error.name : typeof error);
         return "failed" as const;
       });
@@ -117,20 +127,10 @@ export class BrainSuggestionService {
     return suggestion;
   }
 
-  /** Seeds the People app with Noted people when People is accepted (see seed-apps.ts). */
-  async seedPeople(noted: readonly BrainNotedChip[]): Promise<number> {
-    try {
-      return await seedPeopleApp(this.db, noted);
-    } catch (error: unknown) {
-      console.warn("[brain] People app seed failed:", error instanceof Error ? error.name : typeof error);
-      return 0;
-    }
-  }
-
   /** C8: only accepted apps, read back from the database, plus true counts. */
-  async summary(ownerId: string, sessionId: string, notes: number, noted: number, people: number): Promise<BrainOnboardingSummary> {
+  async summary(ownerId: string, sessionId: string, notes: number, noted: number): Promise<BrainOnboardingSummary> {
     const accepted = (await this.list(ownerId, sessionId)).suggestions.filter((entry) => entry.status === "accepted");
-    return { apps: accepted.map((entry) => ({ app: entry.app, title: entry.title, path: `apps/${entry.app}/index.html` })), notes, noted, people };
+    return { apps: accepted.map((entry) => ({ app: entry.app, title: entry.title, path: `apps/${entry.app}/index.html` })), notes, noted };
   }
 }
 

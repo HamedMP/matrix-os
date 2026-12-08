@@ -22,8 +22,10 @@ import errno
 import os
 import sys
 
-directory, source, target, expected = sys.argv[1:]
-if any(name in ("", ".", "..") or "/" in name for name in (source, target)):
+directory, source, target, expected, create_parents = sys.argv[1:]
+source_parts = source.split("/")
+target_parts = target.split("/")
+if any(name in ("", ".", "..") for name in source_parts + target_parts):
     sys.exit(1)
 
 libc = ctypes.CDLL(None, use_errno=True)
@@ -38,15 +40,38 @@ else:
 rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
 rename.restype = ctypes.c_int
 
-held = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+root = os.open(directory, directory_flags)
+
+def pin_parent(parts, create):
+    held = os.dup(root)
+    for name in parts[:-1]:
+        try:
+            child = os.open(name, directory_flags, dir_fd=held)
+        except FileNotFoundError:
+            if not create:
+                sys.exit(19)
+            try:
+                os.mkdir(name, dir_fd=held)
+            except FileExistsError:
+                pass
+            child = os.open(name, directory_flags, dir_fd=held)
+        os.close(held)
+        held = child
+    return held
+
+source_parent = pin_parent(source_parts, False)
+source = source_parts[-1]
 if expected:
     try:
-        info = os.stat(source, dir_fd=held, follow_symlinks=False)
+        info = os.stat(source, dir_fd=source_parent, follow_symlinks=False)
     except FileNotFoundError:
         sys.exit(19)
     if "%d:%d" % (info.st_dev, info.st_ino) != expected:
         sys.exit(18)
-if rename(held, os.fsencode(source), held, os.fsencode(target), flag) != 0:
+target_parent = pin_parent(target_parts, create_parents == "1")
+target = target_parts[-1]
+if rename(source_parent, os.fsencode(source), target_parent, os.fsencode(target), flag) != 0:
     code = ctypes.get_errno()
     if code in (errno.EEXIST, errno.ENOTEMPTY):
         sys.exit(17)
@@ -68,8 +93,20 @@ export async function renameWithoutReplacing(
   to: string,
   expect?: { dev: bigint | number; ino: bigint | number },
 ): Promise<RenameOutcome> {
+  if (from.includes("/") || to.includes("/")) throw new Error("Expected file names");
+  return renameWithinHomeWithoutReplacing(directory, from, to, expect);
+}
+
+/** Publishes a validated home-relative rename through pinned parent directories. */
+export async function renameWithinHomeWithoutReplacing(
+  home: string,
+  from: string,
+  to: string,
+  expect?: { dev: bigint | number; ino: bigint | number },
+  createParents = false,
+): Promise<RenameOutcome> {
   try {
-    await run("/usr/bin/python3", ["-I", "-c", RENAME_WITHOUT_REPLACING, directory, from, to, expect ? `${expect.dev}:${expect.ino}` : ""], {
+    await run("/usr/bin/python3", ["-I", "-c", RENAME_WITHOUT_REPLACING, home, from, to, expect ? `${expect.dev}:${expect.ino}` : "", createParents ? "1" : "0"], {
       env: {}, timeout: 5_000, killSignal: "SIGKILL", maxBuffer: 1024,
     });
     return "renamed";
