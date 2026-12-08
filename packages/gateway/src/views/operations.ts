@@ -1,0 +1,74 @@
+import type { Kysely } from "kysely";
+import { appOsFailure } from "@matrix-os/contracts/app-os";
+import { DEFAULT_VIEW_ID } from "@matrix-os/contracts/view-registry";
+import { registerOperationHandler } from "../public-api/operation-handlers.js";
+import { listViews } from "./registry.js";
+import { ViewSlotConflictError, ViewSlotLimitError, ViewSlotRepository, ViewSlotTooLargeError } from "./slot-repository.js";
+
+/**
+ * Serves `views.*` (spec 2773 B1) from the owner database. The repository is
+ * created on first use, because the owner database may start after the
+ * public API; without it every view operation answers `unavailable`.
+ */
+export function registerViewOperations(deps: { kysely: () => Kysely<any> | null }): void {
+  let ready: Promise<ViewSlotRepository> | null = null;
+  async function slots(): Promise<ViewSlotRepository | null> {
+    const kysely = deps.kysely();
+    if (!kysely) return null;
+    ready ??= (async () => {
+      const repository = new ViewSlotRepository(kysely);
+      await repository.bootstrap();
+      return repository;
+    })().catch((error: unknown) => {
+      ready = null;
+      throw error;
+    });
+    return await ready;
+  }
+  const gated = async (enabled: Promise<boolean>) => (await enabled) ? null : appOsFailure("unavailable");
+
+  registerOperationHandler("views.list", async (principal, _input, ctx) => {
+    const off = await gated(ctx.isEnabled("studio_v2_api"));
+    if (off) return off;
+    const repository = await slots();
+    return { ok: true, result: await listViews({ disabled: async () => repository ? repository.disabled(principal.userId) : new Set() }) };
+  });
+
+  registerOperationHandler("views.state.get", async (principal, input, ctx) => {
+    const off = await gated(ctx.isEnabled("studio_v2_api"));
+    if (off) return off;
+    const repository = await slots();
+    if (!repository) return appOsFailure("unavailable");
+    return { ok: true, result: await repository.get(principal.userId, input.view) };
+  });
+
+  registerOperationHandler("views.state.patch", async (principal, input, ctx) => {
+    const off = await gated(ctx.isEnabled("studio_v2_api"));
+    if (off) return off;
+    const repository = await slots();
+    if (!repository) return appOsFailure("unavailable");
+    try {
+      return { ok: true, result: { view: input.view, revision: await repository.patch(principal.userId, input.view, input.baseRevision, input.document) } };
+    } catch (error: unknown) {
+      if (error instanceof ViewSlotConflictError) return appOsFailure("conflict");
+      if (error instanceof ViewSlotTooLargeError || error instanceof ViewSlotLimitError) return appOsFailure("too_large");
+      throw error;
+    }
+  });
+
+  for (const [operation, enabled] of [["views.enable", true], ["views.disable", false]] as const) {
+    registerOperationHandler(operation, async (principal, input, ctx) => {
+      const off = await gated(ctx.isEnabled("studio_v2_api"));
+      if (off) return off;
+      if (input.view === DEFAULT_VIEW_ID) return enabled ? { ok: true, result: { view: input.view, enabled: true } } : appOsFailure("denied");
+      const repository = await slots();
+      if (!repository) return appOsFailure("unavailable");
+      try { await repository.setEnabled(principal.userId, input.view, enabled); }
+      catch (error: unknown) {
+        if (error instanceof ViewSlotLimitError) return appOsFailure("too_large");
+        throw error;
+      }
+      return { ok: true, result: { view: input.view, enabled } };
+    });
+  }
+}

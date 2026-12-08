@@ -2,6 +2,7 @@ import type { Hono } from "hono";
 import type { AppOsCallName } from "@matrix-os/contracts/app-os";
 import type { ExtraApiRoute } from "./openapi.js";
 import type { PublicApiHandle } from "./routes.js";
+import { clearOperationHandlers } from "./operation-handlers.js";
 
 /**
  * The gateway's public API, bound once at startup before route factories run.
@@ -14,9 +15,10 @@ export function bindPublicApi(handle: PublicApiHandle): void {
   bound = handle;
 }
 
-/** For tests that build more than one gateway in one process. */
+/** For tests that build more than one gateway in one process. Also forgets registered operation handlers. */
 export function unbindPublicApi(): void {
   bound = null;
+  clearOperationHandlers();
 }
 
 /**

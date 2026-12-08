@@ -3,6 +3,8 @@ import { exposed, notForApps, planned, type ClassificationGroup } from "./types.
 export const SYSTEM_ROUTES: ClassificationGroup[] = [
   // `system.describe` is the public projection of system info (spec 2773 F2).
   exposed("system.describe", ["GET /api/system/info"]),
+  // The public operation API itself: apps reach the same operations through /api/app-os/call with their grants.
+  notForApps("The owner's and tokens' public API; apps use /api/app-os/call", ["GET POST /api/v1/:p"]),
   // Pairing and machines. Accounts and computers belong to the platform: see non-gateway.ts
   notForApps("Handles raw credentials or tokens", [
     "GET /api/desktop-pairing",
