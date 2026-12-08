@@ -6,8 +6,9 @@ import { z } from "zod/v4";
  * Views share product state (chats, terminals, apps); each keeps one bounded
  * state slot of its own.
  */
-export const VIEW_ID_PATTERN = /^(studio|desktop|canvas|view:[a-z0-9-]{1,32}\.[a-z0-9-]{1,48})$/;
-export const ViewIdSchema = z.string().max(90).regex(VIEW_ID_PATTERN);
+export const INSTALLED_VIEW_ID_PATTERN = /^view:([a-z0-9][a-z0-9-]{0,63})\.([a-z0-9-]{1,48})$/;
+export const VIEW_ID_PATTERN = new RegExp(`^(?:studio|desktop|canvas|${INSTALLED_VIEW_ID_PATTERN.source.slice(1, -1)})$`);
+export const ViewIdSchema = z.string().max(118).regex(VIEW_ID_PATTERN);
 export type ViewId = z.infer<typeof ViewIdSchema>;
 
 /** Picker order (V1): Studio, Canvas, Desktop. */

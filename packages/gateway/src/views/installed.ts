@@ -1,12 +1,30 @@
 import { join } from "node:path";
 import { APP_OS_SCOPES, type AppOsScope } from "@matrix-os/contracts/app-os";
 import {
-  MAX_VIEW_CONTRIBUTIONS, ViewContributionSchema, ViewSummarySchema, type ViewList,
+  MAX_VIEW_CONTRIBUTIONS, ViewContributionSchema, ViewSummarySchema, type ViewList, type ViewId,
 } from "@matrix-os/contracts/view-registry";
 import { listUniqueAppManifests } from "../app-runtime/app-index.js";
+import type { AppManifest } from "../app-runtime/manifest-schema.js";
 import type { InstalledViewSummary } from "./registry.js";
 
 const MAX_APPS_SCANNED = 200;
+
+export function installedViewId(slug: string, contribution: string): ViewId {
+  return `view:${slug}.${contribution}`;
+}
+
+function rawViewContributions(manifest: AppManifest): unknown {
+  const raw = manifest.contributes;
+  return raw && typeof raw === "object" ? (raw as { views?: unknown }).views : undefined;
+}
+
+export function declaresView(manifest: AppManifest, contributionId: string): boolean {
+  const views = rawViewContributions(manifest);
+  return Array.isArray(views) && views.slice(0, MAX_VIEW_CONTRIBUTIONS).some((entry) => {
+    const contribution = ViewContributionSchema.safeParse(entry);
+    return contribution.success && contribution.data.id === contributionId;
+  });
+}
 
 /**
  * Sandboxed views from installed apps' `contributes.views` (spec 2773 V3, V5):
@@ -18,9 +36,7 @@ export async function listInstalledViews(homePath: string): Promise<{ items: Ins
   const excluded: ViewList["excluded"] = [];
   const apps = (await listUniqueAppManifests(join(homePath, "apps"))).slice(0, MAX_APPS_SCANNED);
   for (const app of apps) {
-    const raw = (app.manifest as { contributes?: unknown }).contributes;
-    if (raw === undefined) continue;
-    const views = raw && typeof raw === "object" ? (raw as { views?: unknown }).views : undefined;
+    const views = rawViewContributions(app.manifest);
     if (views === undefined) continue;
     if (!Array.isArray(views)) {
       excluded.push({ app: app.slug, reason: "invalid_contribution" });
@@ -35,7 +51,7 @@ export async function listInstalledViews(homePath: string): Promise<{ items: Ins
         continue;
       }
       const summary = ViewSummarySchema.safeParse({
-        id: `view:${app.slug.slice(0, 32)}.${contribution.data.id}`,
+        id: installedViewId(app.slug, contribution.data.id),
         title: contribution.data.title,
         description: contribution.data.description ?? app.manifest.description?.slice(0, 120) ?? contribution.data.title,
         icon: contribution.data.icon ?? "app",
