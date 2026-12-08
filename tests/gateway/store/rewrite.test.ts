@@ -59,3 +59,11 @@ describe("rewriteRemovedFindings across lines and key blocks (Greptile #4174)", 
     expect(() => removeAll("certs/server.pem", pem)).toThrow();
   });
 });
+
+describe("repeated secrets and chunk edges (Greptile #4174 round 5)", () => {
+  const removeAll = (file: string, text: string) => rewriteRemovedFindings(file, text, new Set(scanDeterministicSecrets(text).map(hit => findingId(file, hit))));
+  it("removes every occurrence of the same secret on one line", () => {
+    const line = 'a = { token: "abcdefghijklmnopqrstuvwx", backup: { token: "abcdefghijklmnopqrstuvwx" } }';
+    expect(removeAll("a.ts", line).text).not.toContain("abcdefghijklmnopqrstuvwx");
+  });
+});

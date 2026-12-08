@@ -304,4 +304,14 @@ describe.skipIf(process.platform !== "linux")("gateway store publish drafts and 
     expect(await hashTree(clean)).toBe(before);
     expect(await readdir(join(homePath, "data/store-staging/drafts", created.id))).not.toContain("clean.next");
   });
+
+  it("finds an assignment split across what used to be a scan chunk edge (Greptile #4174)", async () => {
+    const filler = "x".repeat(70 * 1024);
+    await makeApp("bigjson", {}, { "index.html": "<html>x</html>", "config.json": `{"pad":"${filler}","api_key":\n  "abcdefghijklmnopqrstuvwx"}` });
+    const app = build();
+    const created = StorePublishDraftSchema.parse(await (await send(app, "POST", "/api/store/drafts", { type: "create", appSlug: "bigjson" })).json());
+    await send(app, "POST", `/api/store/drafts/${created.id}/scrub`, { type: "start" });
+    const draft = await waitScrub(app, created.id);
+    expect(draft.findings.some(f => f.file === "config.json" && f.kind === "secret")).toBe(true);
+  });
 });

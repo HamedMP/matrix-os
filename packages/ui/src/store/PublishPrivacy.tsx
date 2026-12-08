@@ -62,7 +62,7 @@ export function PrivacyReview({ draft, busy, onDecide, onSeen, onLeaveOut, onChe
             <p key={f.id} className="mxs-blocked-row">
               <code>{f.file}:{f.line}</code> <span className="mxs-muted">{f.maskedBefore}</span>
               <Button variant="secondary" size="sm" disabled={busy} onClick={() => onLeaveOut(f.file)}>Leave the file out</Button>
-              <span className="mxs-muted">or move the key to matrix.secret(), rebuild, then</span>
+              <span className="mxs-muted">or call the service through a Matrix integration instead of the key, rebuild, then</span>
               <Button variant="ghost" size="sm" disabled={busy} onClick={onCheckAgain}>Check again</Button>
             </p>
           ))}

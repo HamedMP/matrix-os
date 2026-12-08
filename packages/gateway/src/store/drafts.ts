@@ -211,14 +211,11 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
         const hits: StoreScanHit[] = [];
         if (isCredentialFilePath(file.path)) hits.push({ kind: "credential", ruleId: "credential.file", line: 1, match: file.path, confidence: "high", after: "removed", why: "A saved integration sign-in file." });
         if (file.text) {
+          // The whole file is scanned at once (files are capped at 5 MB), exactly as the rewriter scans
+          // it at submit: a match that crosses a chunk edge is still found, and finding ids match.
           const text = await readText(draft, file.path);
-          const lines = text.split("\n");
-          let lineOffset = 0;
-          let buffer: string[] = [];
-          let size = 0;
-          const flush = () => { if (!buffer.length) return; hits.push(...scanDeterministicSecrets(buffer.join("\n"), lineOffset)); lineOffset += buffer.length; buffer = []; size = 0; chunk += 1; };
-          for (const line of lines) { buffer.push(line); size += line.length + 1; if (size >= STORE_SCRUB_CHUNK_BYTES) flush(); }
-          flush();
+          hits.push(...scanDeterministicSecrets(text));
+          chunk += Math.max(1, Math.ceil(file.bytes / STORE_SCRUB_CHUNK_BYTES));
         } else chunk += 1;
         await withLock(id, async () => {
           draft = await get(id);
