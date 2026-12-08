@@ -81,9 +81,18 @@ export function bindGeminiSession(client: GeminiLiveClient, emit: VoiceAdapterEm
   let discarding = false;
   let turnId = id("vturn_");
   let heard = "";
+  // A provider interruption closed the owner's previous turn; the interrupted reply's own end follows it.
+  let interruptedReplyEnding = false;
   let responseId: string | null = null;
   let spoken = "";
 
+  /**
+   * Closes the owner's turn. Gemini sends input transcription on its own schedule,
+   * with no ordering against the reply: pieces of one answer keep arriving after the
+   * first reply audio and after a push-to-talk release. So a turn closes only where
+   * the provider ends it (`turn_complete`) or the owner speaks again (a provider
+   * interruption, the next hold), and its text is one final transcript.
+   */
   const finishHeard = () => {
     const text = heard.trim();
     heard = "";
@@ -93,7 +102,6 @@ export function bindGeminiSession(client: GeminiLiveClient, emit: VoiceAdapterEm
   };
   const ensureResponse = (): string => {
     if (responseId) return responseId;
-    finishHeard();
     responseId = id("vresp_");
     spoken = "";
     emit({ type: "state", state: "speaking" });
@@ -126,9 +134,17 @@ export function bindGeminiSession(client: GeminiLiveClient, emit: VoiceAdapterEm
       spoken += text;
       emit({ type: "response.segment", responseId: current, text, final: false });
     },
-    turn_complete: () => { discarding = false; finishHeard(); endResponse(); },
+    turn_complete: () => {
+      discarding = false;
+      // The end of an interrupted reply is not the end of what the owner is saying now.
+      if (interruptedReplyEnding) interruptedReplyEnding = false;
+      else finishHeard();
+      endResponse();
+    },
     interrupted: () => {
       discarding = false;
+      finishHeard();
+      interruptedReplyEnding = true;
       if (responseId) emit({ type: "interrupted", responseId });
       responseId = null;
       emit({ type: "state", state: "listening" });
@@ -147,8 +163,9 @@ export function bindGeminiSession(client: GeminiLiveClient, emit: VoiceAdapterEm
       if ((state === "started") === capturing) return;
       capturing = state === "started";
       // Gemini's own turn detection is off in push-to-talk: the hold is the turn, and only the release ends it.
-      if (capturing) client.sendActivityStart?.();
-      else { client.sendActivityEnd?.(); finishHeard(); }
+      // The release does not end the transcription, though: the next hold or the provider's turn end does.
+      if (capturing) { finishHeard(); client.sendActivityStart?.(); }
+      else client.sendActivityEnd?.();
     },
     sendText(text) {
       if (closed) return;

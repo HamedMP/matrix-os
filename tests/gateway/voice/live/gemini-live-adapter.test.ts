@@ -51,7 +51,8 @@ describe("Gemini Live voice adapter", () => {
     client.emit("output_transcript", { type: "output_transcript", text: "Sure." });
     client.emit("turn_complete", { type: "turn_complete" });
     const types = frames().map((frame) => frame.type);
-    expect(types).toEqual(["state", "transcript.provisional", "transcript.provisional", "transcript.final", "state", "response.audio", "response.audio", "response.audio", "response.segment", "response.segment", "state"]);
+    // The owner's turn is final at the provider's turn boundary, not at the first reply audio.
+    expect(types).toEqual(["state", "transcript.provisional", "transcript.provisional", "state", "response.audio", "response.audio", "response.audio", "response.segment", "transcript.final", "response.segment", "state"]);
     expect(frames().find((frame) => frame.type === "transcript.final")).toMatchObject({ text: "Plan my week" });
     expect(frames().at(-1)).toMatchObject({ type: "state", state: "listening" });
   });
@@ -123,6 +124,70 @@ describe("Gemini adapter review fixes", () => {
     const { client, session } = await connect();
     session.close();
     expect(() => client.emit("error", new Error("socket closed early"))).not.toThrow();
+  });
+});
+
+describe("the owner's turn is final at the provider's turn boundary", () => {
+  const finals = (events: VoiceServerEvent[]) => events.filter((event) => event.type === "transcript.final").map((event) => event.text);
+  const heard = (client: ReturnType<typeof fakeClient>, text: string) => client.emit("input_transcript", { type: "input_transcript", text });
+
+  it("keeps transcription that arrives after the reply began in the same turn", async () => {
+    const { client, events } = await connect();
+    heard(client, "I always forget birthdays, that's");
+    // The reply starts before the provider has delivered the rest of what the owner said.
+    client.emit("audio", { type: "audio", data: "AAAA" });
+    expect(finals(events)).toEqual([]);
+    heard(client, " it.");
+    client.emit("output_transcript", { type: "output_transcript", text: "Got it." });
+    expect(finals(events)).toEqual([]);
+    client.emit("turn_complete", { type: "turn_complete" });
+    expect(finals(events)).toEqual(["I always forget birthdays, that's it."]);
+    // One turn, one id: the provisional captions and the final are the same caption.
+    const turnIds = new Set(events.filter((event) => event.type === "transcript.provisional" || event.type === "transcript.final").map((event) => event.turnId));
+    expect(turnIds.size).toBe(1);
+  });
+
+  it("does not treat a push-to-talk release as the end of the transcription", async () => {
+    const { client, events, session } = await connect("push_to_talk");
+    session.setCapture("started");
+    heard(client, "I live with");
+    session.setCapture("stopped");
+    expect(finals(events)).toEqual([]);
+    heard(client, " Sam, that's it");
+    client.emit("audio", { type: "audio", data: "AAAA" });
+    client.emit("turn_complete", { type: "turn_complete" });
+    expect(finals(events)).toEqual(["I live with Sam, that's it"]);
+  });
+
+  it("ends the turn when the owner speaks again: a provider interruption, or the next hold", async () => {
+    const { client, events } = await connect();
+    heard(client, "Tell me a story");
+    client.emit("audio", { type: "audio", data: "AAAA" });
+    client.emit("interrupted", { type: "interrupted" });
+    expect(finals(events)).toEqual(["Tell me a story"]);
+    // The interrupted reply's own end must not cut the new speech in two.
+    heard(client, "wait,");
+    client.emit("turn_complete", { type: "turn_complete" });
+    heard(client, " stop");
+    expect(finals(events)).toEqual(["Tell me a story"]);
+    client.emit("audio", { type: "audio", data: "BBBB" });
+    client.emit("turn_complete", { type: "turn_complete" });
+    expect(finals(events)).toEqual(["Tell me a story", "wait, stop"]);
+
+    const ptt = await connect("push_to_talk");
+    ptt.session.setCapture("started");
+    heard(ptt.client, "one");
+    ptt.session.setCapture("stopped");
+    ptt.session.setCapture("started");
+    expect(finals(ptt.events)).toEqual(["one"]);
+  });
+
+  it("keeps a long turn within the transcript limit", async () => {
+    const { client, events } = await connect();
+    for (let index = 0; index < 5; index += 1) heard(client, "x".repeat(2_000));
+    client.emit("turn_complete", { type: "turn_complete" });
+    expect(finals(events)).toHaveLength(1);
+    expect(finals(events)[0]!.length).toBeLessThanOrEqual(8_000);
   });
 });
 

@@ -58,9 +58,8 @@ export function createVoiceSessionHost(options: {
   let started = false;
   let backpressureNotified = false;
   let media: VoiceMediaAdapterSession | null = null;
-  // The answer so far: final input transcripts since the last "that's it".
-  let answerParts: string[] = [];
-  let answerChars = 0;
+  // The answer so far: final input transcripts since the last "that's it", at most maxTranscriptChars.
+  let answerSoFar = "";
   /** Push-to-talk: audio is forwarded only between capture started and stopped. */
   let capturing = true;
   let turnModeIsPushToTalk = false;
@@ -106,20 +105,15 @@ export function createVoiceSessionHost(options: {
   function onOwnerFinal(text: string, source: "voice" | "typed"): void {
     const interview = options.interview;
     if (!interview) return;
-    const { ended: answered, answer } = source === "typed" ? { ended: true, answer: text.trim() } : matchEndOfAnswer(text);
-    if (answer) {
-      // Bounded as it grows: an answer that reaches the transcript limit ends there.
-      const room = VOICE_SESSION_LIMITS.maxTranscriptChars - answerChars;
-      const kept = answer.slice(0, Math.max(0, room));
-      if (kept) { answerParts.push(kept); answerChars += kept.length + 1; }
-    }
-    const full = answerParts.join(" ");
-    if (!answered && answerChars < VOICE_SESSION_LIMITS.maxTranscriptChars) return;
-    answerParts = [];
-    answerChars = 0;
+    // Bounded as it grows: an answer that reaches the transcript limit ends there.
+    const soFar = [answerSoFar, text.trim()].filter(Boolean).join(" ").slice(0, VOICE_SESSION_LIMITS.maxTranscriptChars);
+    // The grammar reads the whole answer, once per turn: a closing phrase the provider split across transcripts still ends it.
+    const { ended: answered, answer } = source === "typed" ? { ended: true, answer: soFar } : matchEndOfAnswer(soFar);
+    if (!answered && soFar.length < VOICE_SESSION_LIMITS.maxTranscriptChars) { answerSoFar = soFar; return; }
+    answerSoFar = "";
     send({ type: "state", state: "thinking" });
     try {
-      interview.onAnswer({ sessionId: options.sessionId, ownerId: options.ownerId, briefId: interview.briefId, answer: full, source });
+      interview.onAnswer({ sessionId: options.sessionId, ownerId: options.ownerId, briefId: interview.briefId, answer, source });
     } catch (error: unknown) {
       log("interview listener failed", error instanceof Error ? error.name : typeof error);
     }

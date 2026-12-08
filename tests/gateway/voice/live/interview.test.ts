@@ -44,6 +44,26 @@ describe("interview mode (HR-2, HR-3)", () => {
     expect(frames.find((frame) => frame.type === "ready")).toMatchObject({ audioLocality: "on_device" });
   });
 
+  it("runs the closing-phrase grammar on the whole answer, so a phrase split across transcripts still ends it", async () => {
+    const { answers, fake } = await interviewHost();
+    fake.emit({ type: "transcript.final", turnId: "vturn_1", text: "I live with Sam." });
+    fake.emit({ type: "transcript.final", turnId: "vturn_2", text: "And I always forget birthdays, that's" });
+    expect(answers).toEqual([]);
+    fake.emit({ type: "transcript.final", turnId: "vturn_3", text: "it." });
+    expect(answers).toEqual([expect.objectContaining({ answer: "I live with Sam. And I always forget birthdays", source: "voice" })]);
+    // The next answer starts clean.
+    fake.emit({ type: "transcript.final", turnId: "vturn_4", text: "Mum is Farah, that's all" });
+    expect(answers.map((answer) => answer.answer)).toEqual(["I live with Sam. And I always forget birthdays", "Mum is Farah"]);
+  });
+
+  it("does not end an answer on a closing phrase in the middle of a turn", async () => {
+    const { answers, fake } = await interviewHost();
+    fake.emit({ type: "transcript.final", turnId: "vturn_1", text: "That's it for the flat, and I also hate mornings" });
+    expect(answers).toEqual([]);
+    fake.emit({ type: "transcript.final", turnId: "vturn_2", text: "that's it" });
+    expect(answers).toEqual([expect.objectContaining({ answer: "That's it for the flat, and I also hate mornings" })]);
+  });
+
   it("bounds a long answer: reaching the transcript limit ends it", async () => {
     const { answers, fake } = await interviewHost();
     for (let index = 0; index < 4; index += 1) fake.emit({ type: "transcript.final", turnId: `vturn_${index}`, text: "x".repeat(3_000) });
