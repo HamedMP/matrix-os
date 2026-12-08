@@ -16,12 +16,10 @@ describe("discovery host key", () => {
     expect((await readdir(join(home, "data/discovery"))).filter((f) => f.endsWith(".tmp"))).toEqual([]);
   });
 
-  it("recovers from a partial key left by an interrupted write instead of failing forever", async () => {
+  it("fails closed on a malformed key and never replaces it", async () => {
     await mkdir(join(home, "data/discovery"), { recursive: true });
     await writeFile(join(home, "data/discovery/.host-key"), "abc", { mode: 0o600 });
-    const key = await loadOrCreateDiscoveryHostKey(home);
-    expect(key.decrypt(key.encrypt("x@acme.example"))).toBe("x@acme.example");
-    expect((await loadOrCreateDiscoveryHostKey(home)).emailHmac("x")).toBe(key.emailHmac("x"));
-    expect((await readdir(join(home, "data/discovery"))).some((f) => f.startsWith(".host-key.malformed-"))).toBe(true);
+    await expect(loadOrCreateDiscoveryHostKey(home)).rejects.toThrow(/malformed/);
+    expect(await readdir(join(home, "data/discovery"))).toEqual([".host-key"]);
   });
 });

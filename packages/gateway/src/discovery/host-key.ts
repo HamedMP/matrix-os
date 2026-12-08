@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto";
-import { link, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { resolveWithinHome } from "../path-security.js";
 
@@ -64,7 +64,11 @@ export async function loadOrCreateDiscoveryHostKey(homePath: string): Promise<Di
   return hostKeyFromBytes(key);
 }
 
-/** The key bytes, or null when missing; a malformed file (an older interrupted write) is moved aside. */
+/**
+ * The key bytes, or null when missing. A malformed file fails closed: keys are only ever
+ * published whole (temp file + link), so a malformed one is not a crash leftover to replace,
+ * and replacing it automatically could race another starter and split the key.
+ */
 async function readKey(path: string): Promise<Buffer | null> {
   let hex: string;
   try {
@@ -74,6 +78,5 @@ async function readKey(path: string): Promise<Buffer | null> {
     throw error;
   }
   if (/^[a-f0-9]{64}$/.test(hex)) return Buffer.from(hex, "hex");
-  await rename(path, `${path}.malformed-${Date.now()}`);
-  return null;
+  throw new Error("discovery host key is malformed");
 }
