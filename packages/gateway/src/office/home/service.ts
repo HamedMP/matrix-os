@@ -3,13 +3,19 @@
  * Pinned rows of one owner. `list` is read-only: it checks each returned path
  * with an async `stat` (at most 8 at once) and reports gone files as
  * `missing` per response, never writing that state back.
+ *
+ * `missing` and `not_found` mean a confirmed absence. A home that cannot be
+ * reached fails the request with `unavailable` (retryable) instead of marking
+ * its files missing, and a single file whose state cannot be read is not
+ * marked missing either.
  */
+import { stat } from "node:fs/promises";
 import {
   OFFICE_HOME_LIST_TIMEOUT_MS,
   type OfficeActor, type OfficeAnchor, type OfficeApp, type OfficeHomeChangedEvent, type OfficeHomeCounts,
   type OfficeHomeItem, type OfficeHomeListResponse, type OfficeHomeTouchIntent, type OfficeHomeView, type OfficeSource, type OfficeThumbnail,
 } from "@matrix-os/contracts/office-home";
-import { AppFileError } from "../../app-files/errors.js";
+import { AppFileError, errnoCode } from "../../app-files/errors.js";
 import { resolveExistingAppFilePath } from "../../app-files/paths.js";
 import { isLexicallyDeniedFileApiPath, resolveWithinHome } from "../../path-security.js";
 import { decodeOfficeHomeCursor, encodeOfficeHomeCursor } from "./cursor.js";
@@ -17,6 +23,19 @@ import { OfficeHomeError } from "./errors.js";
 import type { OfficeHomeRecord, OfficeHomeRepository } from "./repository.js";
 
 const STAT_CONCURRENCY = 8;
+
+type OfficeFileState = "ok" | "missing" | "forbidden" | "unknown";
+
+/**
+ * The card state `list` reports for each file state. The contract has `ok` and
+ * `missing` only, and no state is stored between responses. A refused path
+ * cannot be opened by the apps, so its card is `missing` like a gone file. A
+ * file whose state could not be read is not confirmed gone, so its card stays
+ * `ok`: opening it reports the real failure.
+ */
+const LISTED_STATE: Record<OfficeFileState, OfficeHomeItem["state"]> = {
+  ok: "ok", missing: "missing", forbidden: "missing", unknown: "ok",
+};
 
 export interface OfficeHomeServiceOptions {
   homePath: string;
@@ -75,17 +94,41 @@ export class OfficeHomeService {
       const [page, pinned] = await Promise.all([
         this.options.repository.page(ownerId, input.app, input.view as "recent" | "pinned", { limit: input.limit, ...(after ? { after } : {}), ...(input.source ? { source: input.source } : {}) }),
         this.options.repository.countPinned(ownerId, input.app),
+        this.requireHome(),
       ]);
-      const items = await mapLimited(page.records, STAT_CONCURRENCY, (record) => this.reconcile(record, deadline));
+      const checked = await mapLimited(page.records, STAT_CONCURRENCY, async (record) => {
+        if (deadline.aborted) throw new OfficeHomeError("unavailable");
+        return { record, file: await this.fileState(record.path) };
+      });
+      // A home that went away while its files were checked makes each of them look gone.
+      if (checked.some(({ file }) => file.state !== "ok")) await this.requireHome();
+      const unknown = checked.filter(({ file }) => file.state === "unknown");
+      if (unknown.length > 0) console.warn("[office-home] file state unknown", { files: unknown.length, reason: unknown[0]?.file.reason });
+      const items = checked.map(({ record, file }) => withState(record, LISTED_STATE[file.state]));
       const counts: OfficeHomeCounts = { pinned, shared: null, org: null, trash: null };
       return { items, nextCursor: page.last ? encodeOfficeHomeCursor(page.last) : null, counts, asOf: this.clock().toISOString() };
     })();
     return raceDeadline(work, deadline);
   }
 
-  /** Records an open (the default), a save, or where the owner left the file; see `OfficeHomeTouchIntentSchema`. */
+  /**
+   * Records an open (the default), a save, or where the owner left the file;
+   * see `OfficeHomeTouchIntentSchema`. The file must be there: `not_found` only
+   * when it is confirmed gone, `unavailable` when that cannot be told.
+   */
   async touch(ownerId: string, input: OfficeHomeTouchInput): Promise<OfficeHomeItem> {
-    await this.requireExisting(input.path);
+    await this.requireHome();
+    const file = await this.fileState(input.path);
+    if (file.state === "forbidden") throw new OfficeHomeError("forbidden");
+    if (file.state === "unknown") {
+      console.warn("[office-home] file state unknown", { files: 1, reason: file.reason });
+      throw new OfficeHomeError("unavailable");
+    }
+    if (file.state === "missing") {
+      // Gone only if the home is still there to say so.
+      await this.requireHome();
+      throw new OfficeHomeError("not_found");
+    }
     const record = await this.options.repository.touch({ ownerId, ...input });
     this.changed(input.app, record.revision);
     return withState(record, "ok");
@@ -124,22 +167,40 @@ export class OfficeHomeService {
     return { thumbnail: await this.options.thumbnail(path) };
   }
 
-  private async requireExisting(path: string): Promise<void> {
-    try { await resolveExistingAppFilePath(this.options.homePath, path); }
-    catch (error: unknown) {
-      if (error instanceof AppFileError) throw new OfficeHomeError(error.code === "forbidden" ? "forbidden" : "not_found");
-      throw error;
+  /**
+   * The home itself must be reachable before any file under it is called
+   * missing. A home that cannot be read is a misconfiguration or an outage:
+   * `unavailable`, which the caller may retry.
+   */
+  private async requireHome(): Promise<void> {
+    try {
+      if ((await stat(this.options.homePath)).isDirectory()) return;
+      console.warn("[office-home] home unavailable", "ENOTDIR");
+    } catch (error: unknown) {
+      console.warn("[office-home] home unavailable", errnoCode(error) ?? (error instanceof Error ? error.name : "UnknownError"));
     }
+    throw new OfficeHomeError("unavailable");
   }
 
-  private async reconcile(record: OfficeHomeRecord, signal: AbortSignal): Promise<OfficeHomeItem> {
-    if (signal.aborted) throw new OfficeHomeError("unavailable");
+  /**
+   * Whether one file of the home is there. `missing` is a confirmed absence;
+   * `forbidden` a path the app file rules refuse (a link, a protected path);
+   * `unknown` a check the disk could not answer. Anything that is not a file
+   * system answer is a bug and propagates.
+   */
+  private async fileState(path: string): Promise<{ state: OfficeFileState; reason?: string }> {
     try {
-      await resolveExistingAppFilePath(this.options.homePath, record.path);
-      return withState(record, "ok");
+      await resolveExistingAppFilePath(this.options.homePath, path);
+      return { state: "ok" };
     } catch (error: unknown) {
-      if (error instanceof AppFileError) return withState(record, "missing");
-      throw error;
+      if (error instanceof AppFileError) {
+        if (error.code === "not_found") return { state: "missing" };
+        if (error.code === "forbidden") return { state: "forbidden" };
+        return { state: "unknown", reason: error.code };
+      }
+      const errno = errnoCode(error);
+      if (errno === undefined) throw error;
+      return { state: "unknown", reason: errno };
     }
   }
 

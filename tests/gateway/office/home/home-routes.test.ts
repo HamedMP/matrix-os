@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -66,6 +66,19 @@ describe("/api/office/home", () => {
     await post(`${OFFICE_HOME_BASE_PATH}/import`, { app: "docs", entries: [{ path: "docs/gone.docx", openedAt: "2026-12-01T00:00:00.000Z" }] });
     const listed = OfficeHomeListResponseSchema.parse(await (await post(`${OFFICE_HOME_BASE_PATH}/list`, { app: "docs", view: "recent" })).json());
     expect(listed.items[0]?.state).toBe("missing");
+  });
+
+  // Fault: a home that cannot be reached answers 200 with every card missing, and 404 to a touch.
+  it("answers 503 unavailable, not missing files, when the home cannot be reached", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    expect((await post(`${OFFICE_HOME_BASE_PATH}/touch`, { app: "docs", path: "docs/plan.docx", edited: false })).status).toBe(200);
+    await rm(home, { recursive: true, force: true });
+    const listed = await post(`${OFFICE_HOME_BASE_PATH}/list`, { app: "docs", view: "recent" });
+    expect(listed.status).toBe(503);
+    expect(await listed.json()).toEqual({ error: { code: "unavailable", message: OFFICE_HOME_ERROR_MESSAGES.unavailable } });
+    expect((await post(`${OFFICE_HOME_BASE_PATH}/touch`, { app: "docs", path: "docs/plan.docx", edited: false })).status).toBe(503);
+    expect((await bridge({ app: "docs", input: { kind: "home.touch", path: "docs/plan.docx", intent: "save" } })).status).toBe(503);
+    warn.mockRestore();
   });
 
   // Fault: touch accepts a path outside the home or a file that does not exist.
