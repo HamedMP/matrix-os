@@ -279,6 +279,7 @@ OfficeHomeListResponseSchema  = { items: OfficeHomeItemSchema[] /* ≤50 */, nex
 OfficeHomeTouchRequestSchema  = { app, path, source, anchor?: OfficeAnchorSchema, edited: z.boolean() }
 OfficeHomePinRequestSchema    = { app, id, pinned: z.boolean(), baseRevision: z.int().min(1) }
 OfficeHomeRemoveRequestSchema = { app, id, baseRevision }
+OfficeHomeRestoreRequestSchema = { app, id, baseRevision }   /* baseRevision = the revision returned by remove */
 OfficeHomeImportRequestSchema = { app, entries: z.array({ path, openedAt, source? }).max(100) }
 OfficeThumbnailRequestSchema  = { path, version: BridgeFileVersionSchema }
 OfficeThumbnailSchema = z.discriminatedUnion("kind", [
@@ -312,8 +313,9 @@ The text is untrusted: it is always wrapped as external content before any promp
   - **Migrate:** on the first flag-on home load, each app posts its slot once to `import`, using `ON CONFLICT DO NOTHING`, and marks `office_home_migrated` in its KV.
   - **Contract:** drop the slot writes, the slot reads and the `recent_documents`/`recent_files` declarations. This runs one stable host bundle after `studio_v2_office` reaches 100% (plan, contract phase), so the previous bundle still reads its slots.
 - **Writes:**
-  - `touch` upserts (`ON CONFLICT (owner_id, app, path) DO UPDATE`, bumping `revision` and clearing `removed_at`, so reopening a removed file brings it back) and, in the same transaction, deletes removed rows first and then the oldest unpinned rows beyond 500 per (owner, app).
+  - `touch` upserts (`ON CONFLICT (owner_id, app, path) DO UPDATE`, bumping `revision` and clearing `removed_at`, so reopening a removed file brings it back) and, in the same transaction, deletes removed rows whose `removed_at` is older than 30 s (never a row still inside its 5 s Undo window) and then the oldest unpinned rows beyond 500 per (owner, app).
   - `pin` and `remove` are single `UPDATE`s with `WHERE revision = :base AND removed_at IS NULL`; zero rows updated maps to `conflict` or `not_found` after one read. A repeated `remove` never refreshes the tombstone.
+  - `restore` (the Undo for remove-from-Recent) is one `UPDATE … SET removed_at = NULL, revision = revision + 1 WHERE id = :id AND revision = :base AND removed_at IS NOT NULL`. It keeps `opened_at` and `pinned`, so the item returns to its previous position and pinned state; it is not a reopen. Zero rows updated maps to `conflict` (changed elsewhere, shown as "Couldn't undo · Changed elsewhere"). The 30 s retention guarantees the row still exists while Undo is shown.
   - `import` is one `INSERT … ON CONFLICT DO NOTHING` of at most 100 rows. The app marks `office_home_migrated` only after it succeeds; two windows importing at once insert each row once.
 - **Owner id.** HTTP and bridge requests take the owner from the request-principal helpers. Agent tools call the document service in process with no principal; their `touch` uses the VPS owner (`officeFenceOwnerIds()[0]`, `office/routes.ts:52-58`). With no owner id, the agent `touch` is skipped and logged; the edit still succeeds.
 - **Agent writes:** a successful `/api/office` propose/accept/reject on a path calls `touch(edited: true, by: agent)` after the engine write, outside the path lock. A failure is logged and never fails the edit.
@@ -326,19 +328,20 @@ The text is untrusted: it is always wrapped as external content before any promp
 - `/api/office/home/touch`
 - `/api/office/home/pin`
 - `/api/office/home/remove`
+- `/api/office/home/restore`
 - `/api/office/home/import`
 - `/api/office/document/thumbnail`
 - `/api/office/sheet/thumbnail`
 
 These are generated into WS-2's OpenAPI.
 
-The apps use the bridge route `POST /api/bridge/office` with `{ app, input: { kind: "home.list" | "home.touch" | "home.pin" | "home.remove" | "home.import" | "thumbnail" } }`. It is a discriminated union, mirroring `/api/bridge/files`, and the apps reach it through a typed `MatrixOS.officeHome` API (same shape on both hosts), never raw `gatewayFetch`:
+The apps use the bridge route `POST /api/bridge/office` with `{ app, input: { kind: "home.list" | "home.touch" | "home.pin" | "home.remove" | "home.restore" | "home.import" | "thumbnail" } }`. It is a discriminated union, mirroring `/api/bridge/files`, and the apps reach it through a typed `MatrixOS.officeHome` API (same shape on both hosts), never raw `gatewayFetch`:
 - **Web** (`shell`): a new `shell/src/lib/os-bridge-office.ts` like `os-bridge-files.ts`; one entry in `EXACT_BRIDGE_PATHS` (`shell/src/components/app-viewer-bridge-policy.ts:5`); the timeout, request preparation (the shell binds `app`) and reply reader in `shell/src/components/app-capability-request.ts:26-71`; and the request size limit in the relay (`shell/src/lib/os-bridge.ts:275`).
 - **Electron**: the native `gatewayFetch` allowlist (`desktop/src/shared/native-app-gateway.ts:56`) is deliberately narrow, so office home gets its own IPC channel `APP_OFFICE_HOME_CHANNEL`, built like `APP_FILES_CHANNEL`: a shared client in `@matrix-os/contracts/office-home`, a renderer half in a new `desktop/src/shared/native-app-office-home.ts`, and a main-process handler in a new `desktop/src/main/embeds/native-app-office-home.ts` that binds the app identity and posts to the gateway (pattern: `desktop/src/main/embeds/native-app-files.ts`), plus one preload line.
 - A contract test drives one real request through each host adapter into the real gateway route.
 
 **SDK** (in WS-2's `@matrix-os/client`, generated from the contract):
-- `client.office.home.list`, `.touch`, `.pin`, `.remove`, `.import`;
+- `client.office.home.list`, `.touch`, `.pin`, `.remove`, `.restore`, `.import`;
 - `client.office.thumbnail`;
 - event `office.home.changed` on the ordered event stream.
 
@@ -385,7 +388,7 @@ Rules:
 - **WS-6:** `client.rabbits.*` and `resolveMascotAsset` (spec 2784). "The default rabbit" is not defined in 2784; WS-10 requests a `default` marker, and until then shows "the rabbit" with the Matrix mascot.
 - **WS-7:** `brain.ask({ query, scope, citations: true })` for Research (X-2).
 - **WS-9:** per-file version history (git, spec 2787 F-6) as `files.versions.list/read`, `files.trash.list({ ext })`, the `files.moved` event, and launcher gating (above). 2787 accepts all four by name (2787 Integration wiring: F-6 in B2, F-17 in B3, D-16 in A4).
-- **WS-11:** `sharing.sharedWithMe({ kinds: ["docx","xlsx"] })`, `org.drive.list`, `sharing.openDialog({ path })`, `team.freeBusy`. **None of these is in spec 2789's client namespaces** (`sharing.{get,update,links.*}` only); WS-10 requests them, and every dependent entry stays hidden until they exist (§14 Q9).
+- **WS-11:** `sharing.sharedWithMe({ kinds: ["docx","xlsx"] })` and `sharing.openDialog({ ref })` (a file ref for the document's path), both produced in WS-11 B1 (open question 31, accepted 2026-12-08); Shared with me and Share stay hidden until B1 merges. `org.drive.list` and `team.freeBusy` are not produced in v1, so the Org entry, the Org drive source chip and the team free-busy row are hidden in v1.
 - **WS-14:** `openMatrixAgent({ context?: AgentContextRef[], prefill?: string })` (spec 2791 OV-7).
 - **WS-15:** the Settings → Integrations deep link `settings://integrations?connect=<service>`.
 - **WS-16:** Gmail connection health (ENG-637); co-review of `gmail-compose.ts`/`gmail-mime.ts`.

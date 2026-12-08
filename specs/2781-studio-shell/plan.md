@@ -193,3 +193,12 @@ Program consistency: stacks stay at ≤ 6 layers (A 5, B 6, C 5). Wave 1 holds t
 ## Evidence per layer
 
 Figma frame comparison at 1440×900 for each listed node (agent check, then human), recorded in the PR with the node ids; live captures on a preview VPS (Web Desktop, Web Canvas) and Electron on the Mac (`/mac-verify`); macOS material only on the Mac capture. Web Mobile and Native Mobile are N/A with the recorded parity exception.
+
+## Public docs deliverable
+
+Required by the constitution (documentation-driven development) and the 2780 quality bar §7.
+
+- **What:** a separate PR in `FinnaAI/matrix-os-site` under `content/docs/` covering a Studio tour (rail, computers sidebar, tabs, ⌘K and shortcuts), the account-free first run on Electron, and the retired standalone Terminal window. Copy follows the shipped UI; no provider names or internal paths.
+- **Owner:** the WS-3 builder (ENG-759), reviewed by Hamed. ENG-702 (website) does not cover it.
+- **When:** drafted with the last user-visible layer of each stack, merged before `studio_v2_shell` passes internal rollout.
+- **Done when:** the pages are live on matrix-os.com/docs and the site PR is linked from ENG-759 and from that last layer's PR body.

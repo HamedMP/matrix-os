@@ -84,9 +84,9 @@ Not WS-1, listed so nothing is lost:
 ### Engine (E)
 
 - **E1.** Every client can create, attach, type, resize, rename, read and end a terminal on the herdr engine, through the unchanged `/api/terminal/workspaces` and `/ws/terminal/tab` contracts. Clients: Web Desktop, Web Canvas, Electron, Native and Web Mobile, the `matrix` CLI, and the Chat terminal tools.
-- **E2.** `MATRIX_TERMINAL_ENGINE=herdr|zellij` picks the engine for new workspaces. Each workspace records its own `engine`, and both engines run until migration ends.
+- **E2.** `MATRIX_TERMINAL_ENGINE=herdr|zellij` picks the engine for new workspaces. Each workspace records its own `engine` (the engine for its new tabs), and both engines run until migration ends. Migration moves single tabs, so a workspace can be mixed: each tab also records its own `engine`, and every per-tab call (attach, read, write, resize, rename, observe, close) routes by the tab's engine. Workspace-wide calls (list, `subscribeWorkspace`) query both engines and merge while any tab is still on the other one.
 - **E3.** Agent status, exit code and live cwd come from herdr FACTS. Herdr workspaces run none of these: the 2 s pane sweep, the scroll bridge plugin, the `matrix-status` file shim.
-- **E4.** Managed launches (`PrepareNativeTab`/`CompleteNativeTab`) on herdr use `terminal.run` with keep and create no `matrix-terminal-native-*.service`. Admission still counts against the tab caps (64 per workspace and 256 in total by default, `runtime-config.ts:17-18`). Over the cap, the runtime returns `capacity_exceeded`; it never silently queues.
+- **E4.** Managed launches (`PrepareNativeTab`/`CompleteNativeTab`) on herdr use `terminal.run` with keep and create no `matrix-terminal-native-*.service`. Tab creation is rate-limited, not count-capped (repo rule): there is no user-facing tab ceiling, and herdr admission does not apply the legacy `MATRIX_TERMINAL_MAX_TABS_*` counts in `runtime-config.ts`. Creation goes through the existing canonical route rate limiter (`SHELL_SESSION_CREATE_RATE_LIMIT`); over it the client gets 429 `rate_limited` with `Retry-After`, never a silent queue. Resources stay bounded instead: connections, attachments, observers, output buffers and pending writes have caps with eviction (Small caps, Resource management), and the runtime's cgroup limits bound processes and memory.
 - **E5.** Clients advertising `features:["binary-output"]` get binary output frames. Mobile and the CLI keep JSON frames.
 - **E6.** Herdr terminals without the `matrix.workspace`/`matrix.tab` labels (the owner's own Herdr sessions on self-host) are never listed as Matrix tabs, killed or migrated.
 - **E7.** If the core or the computer is unreachable, tabs stay open with their last frame dimmed.
@@ -102,11 +102,13 @@ Not WS-1, listed so nothing is lost:
   2. Capture up to 10,000 lines.
   3. Create the herdr terminal.
   4. Seed it.
-  5. Commit the store, revision-checked.
-  6. Re-check idle.
-  7. Close the Zellij tab.
+  5. Fence input: new client input to the tab is held (the existing 64 KB held-input buffer per attachment, at most 2 s), not written to either terminal.
+  6. Re-check idle, under the fence.
+  7. Commit the store, revision-checked: the tab's runtime id and `engine` switch to the herdr terminal.
+  8. Release the fence: held input goes to the herdr terminal.
+  9. Close the Zellij tab.
 
-  A crash leaves two terminals, never zero.
+  If the re-check fails (or the fence hits 2 s or the buffer fills), the store is not touched: the fence releases held input to the Zellij tab, the new herdr terminal is ended, and the tab is retried on a later pass. A crash before step 7 leaves the Zellij tab as the saved reference plus an orphan labelled herdr terminal that the next pass ends; a crash after step 7 leaves two terminals, never zero, and the next pass closes the Zellij one.
 - **M2.** Idle means:
   - no agent in `working` or `waiting`;
   - no foreground process except the shell or an idle agent;

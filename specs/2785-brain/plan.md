@@ -83,7 +83,7 @@ WS-7 also deletes these, by agreement with WS-15:
 - **Failing tests first** (`tests/gateway/brain/vault-routes.test.ts`, `vault-path-policy.test.ts`, `migrations.test.ts`; `tests/ui/brain/note-editor-conflict.test.tsx`; `tests/contracts/brain-vault.test.ts`):
   - `../`, absolute, symlinked and non-`.md` paths are rejected;
   - a `dev-default` principal is rejected;
-  - the flag off returns 404;
+  - the flag off returns 503 `unavailable` through `featureGate` (never 404);
   - an oversized PUT returns 413, and a DELETE without a body still passes `bodyLimit`;
   - a stale `baseEtag` returns 409, and the UI keeps the local text;
   - concurrent `bootstrapBrainDatabase` calls are idempotent;
@@ -92,6 +92,7 @@ WS-7 also deletes these, by agreement with WS-15:
   - a crash between temp write and rename leaves the old note intact, and the boot sweep removes the stray temp (symlinked temps are skipped);
   - a startup failure in the brain bootstrap leaves the gateway up and Brain routes returning 503 `unavailable`;
   - shutdown drains SSE subscribers before the pool closes.
+  - with fake timers, a quiet healthy events stream (heartbeat every 15 s) never shows Reconnecting or offline; a missed heartbeat shows Reconnecting at due + 800 ms and offline at due + 5 s; a closed stream shows them at once.
 - **Acceptance:** with the flags on, Brain opens from the rail and `__brain__` in all three surfaces. Notes are created, edited and saved with conflict handling. L6.3 shows "Meet your brain" (wired to 7B-L3 once it exists; until then it is hidden). Delete goes to trash with a 5 s undo.
 - **Frames:** A1 `3158:149730` (tree and editor), L6.3 `3185:127840`.
 - **Consumes:** WS-3 `registerRailItem` and `packages/ui` primitives; WS-2 client base and flag reader.
@@ -407,3 +408,12 @@ WS-7 also deletes these, by agreement with WS-15:
 | WS-15 | first-run door, Settings host, free allowance; retire `/ws/onboarding` and the `company_brain` goal after 7B lands |
 | WS-16 | ENG-637 and ENG-638 |
 | WS-17 | mobile Brain surfaces on `@matrix-os/client/brain` |
+
+## Public docs deliverable
+
+Required by the constitution (documentation-driven development) and the 2780 quality bar §7.
+
+- **What:** a separate PR in `FinnaAI/matrix-os-site` under `content/docs/` covering Brain (sources, search, privacy and hidden spaces), personal apps, Her onboarding, and the company brain. Copy follows the shipped UI; no provider names or internal paths.
+- **Owner:** the WS-7 builder (ENG-763), reviewed by Hamed. ENG-702 (website) does not cover it.
+- **When:** drafted with the last user-visible layer of each stack, merged before `studio_v2_brain` passes internal rollout.
+- **Done when:** the pages are live on matrix-os.com/docs and the site PR is linked from ENG-763 and from that last layer's PR body.

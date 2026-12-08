@@ -51,6 +51,7 @@ Principles, applied to every workstream spec, plan and PR.
 - Production shell build passes.
 - Live evidence per surface.
 - No agent self-approval; human approval for High/Critical risk.
+- Public docs (constitution, documentation-driven development): every workstream plan names its own separate `FinnaAI/matrix-os-site` PR under `content/docs/`, with an owner and a completion check. It merges before that workstream's flag passes internal rollout. ENG-702 (website) does not replace it.
 
 ## 8. Feel and correctness: named principles, each with a concrete rule
 - **Perceived latency:** respond within 1 frame, always. Show skeletons only after 150 ms, never flash them. Prefetch on hover/focus (the next tab, the session under the pointer). Warm-attach the terminal of the most likely next session.

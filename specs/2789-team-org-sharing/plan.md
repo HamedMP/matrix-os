@@ -157,14 +157,18 @@ Every layer is a vertical slice (contract, server, client, UI, tests) behind its
   - Retire the tab layout in `SharePanel.tsx`, `OrganizationTab.tsx`, `PrivateTab.tsx` and `PublicTab.tsx`; logic moves to the model
   - `packages/contracts/src/org-apps.ts` (`AppShareStateSchema`)
   - `packages/gateway/src/collaboration/collaborative-app-share-service.ts` (a read that aggregates org, allowlist and public state)
-  - `packages/client/src/org-apps/index.ts` (`sharing.get` / `sharing.update`)
+  - `packages/client/src/org-apps/index.ts` (`sharing.get` / `sharing.update`, plus `sharing.sharedWithMe` and `sharing.openDialog` for WS-10, Q31)
 - **Failing tests first:**
-  - `tests/ui/share/share-dialog.test.tsx`: for a creator-hosted app the org row is on/off and shows Can use only when readiness is `ready` and View only when `blocked`, with no level picker; the public toggle is off by default; an optimistic org change keeps the user's value on a 409.
+  - `tests/platform/team/shared-with-me-postgres.test.ts`: lists only items shared with the caller, filtered by `kinds`, paged with an opaque cursor; an item whose share was removed disappears; another member's shares never show.
+  - `tests/ui/share/share-dialog.test.tsx`: `sharing.openDialog({ ref })` opens the same dialog as the Share button; for a creator-hosted app the org row is on/off and shows Can use only when readiness is `ready` and View only when `blocked`, with no level picker; the public toggle is off by default; an optimistic org change keeps the user's value on a 409.
   - `tests/gateway/collaborative-app-share-state.test.ts`: the real service output parses with the client schema.
   - `tests/e2e/team/perf.spec.ts` (extends): share dialog input-to-paint under 50 ms.
 - **Acceptance:** E2E-05 first half. Behavior is identical on Web Desktop, Web Canvas and Electron.
 
 ### B2 · Viewer card, request access, approve and remove, access removed (Wave 2)
+
+Scope: creator-hosted apps only (R-24). Approve turns on the org audience and remove turns it or the link off; no `organization_app_grants` writes. Per-person grants, levels and grant-based remove for org-owned apps move to F1.
+
 
 - **Frames:** L9.2 (3186:135519), L9.3 (3186:135671), L9.4 (3186:136510), A.2 (3145:92450)
 - **Files:**
@@ -173,7 +177,7 @@ Every layer is a vertical slice (contract, server, client, UI, tests) behind its
   - `packages/ui/src/share/ViewerFirstOpen.tsx`, `RequestAccessCard.tsx`, `AccessRemoved.tsx`, `RequestsBanner.tsx`
   - `packages/client/src/org-apps/index.ts`
 - **Failing tests first:**
-  - `tests/platform/team/access-requests-postgres.test.ts` (independent connections): a duplicate pending request is deduplicated by the index; a concurrent approve and deny produces one winner; the request expires at 14 days; with the owning group empty the request routes to org admins.
+  - `tests/platform/team/access-requests-postgres.test.ts` (independent connections): a duplicate pending request is deduplicated by the index; a concurrent approve and deny produces one winner; approving a creator-hosted request turns on the org audience in the same revision-checked transaction as the decision and writes no grant row; the request expires at 14 days; with the owning group empty the request routes to org admins.
   - `tests/platform/team/access-request-routes.test.ts`: a non-owner decider gets 403; a non-member resolving `/a/<appRef>` gets the same generic body for an existing and a missing app.
   - `tests/e2e/sharing/request-remove.spec.ts`: E2E-06, including L9.4 within 60 s for an open session.
 - **Acceptance:** requests appear in the WS-4 inbox and at the top of the dialog.
@@ -410,7 +414,8 @@ Every layer is a vertical slice (contract, server, client, UI, tests) behind its
 - **Failing tests first:**
   - `tests/gateway/org-apps/role-policy-postgres.test.ts`: a Submitter reads only own rows; a denied field is absent from find, findOne and count results; an update outside the row scope affects 0 rows; an expired guest is refused.
   - `tests/gateway/org-apps/policy.bench.ts`: overhead under 2 ms p95.
-  - `tests/platform/org-apps/grants-postgres.test.ts`: revision-checked set; the org admin can always manage.
+  - `tests/platform/org-apps/grants-postgres.test.ts`: revision-checked set; the org admin can always manage; approving an org-owned app access request writes the grant and the decision in one transaction; remove deletes the grant and fences open sessions within 60 s (L9.4).
+  - `tests/e2e/sharing/request-remove-org-app.spec.ts`: E2E-06 on an org-owned app with per-person "asks to edit".
 - **Acceptance:** the access matrix is computed from the same policy object that enforcement uses. "No rules" renders as such.
 
 ### F2 · In-app approval steps and app audit view
@@ -442,3 +447,12 @@ Every layer is a vertical slice (contract, server, client, UI, tests) behind its
   5. E1 shows connector rows only after C2; E2 does not depend on E1 for credentials.
 - Each stack is rebased by the coordinator daily. A cross-workstream contract change goes through a WS-2 contract PR, including the WS-15 interfaces in spec Q7 and the WS-13 interfaces in spec §10.
 - The join page (A3) and Team-without-a-computer reach users only after a platform/app-shell deploy, which Hamed runs.
+
+## Public docs deliverable
+
+Required by the constitution (documentation-driven development) and the 2780 quality bar §7.
+
+- **What:** a separate PR in `FinnaAI/matrix-os-site` under `content/docs/` covering teams and orgs, invites, sharing, org apps and access requests, connectors, the vault, and fleets. Copy follows the shipped UI; no provider names or internal paths.
+- **Owner:** the WS-11 builder (ENG-767), reviewed by Hamed. ENG-702 (website) does not cover it.
+- **When:** drafted with the last user-visible layer of each stack, merged before `studio_v2_team_org` passes internal rollout.
+- **Done when:** the pages are live on matrix-os.com/docs and the site PR is linked from ENG-767 and from that last layer's PR body.

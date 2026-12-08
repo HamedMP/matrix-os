@@ -258,7 +258,7 @@ Individual owners come first. Org members see the same UI; org permissions come 
 | `file_recents(owner_id, path, opened_at)`: upsert and trim in one transaction | each | 200 |
 | `file_saved_searches(owner_id, search_id, name, query jsonb, revision)` | primary | 100 |
 | `file_jobs(job_id, owner_id, kind transfer\|archive\|extract\|batch_rename, state, revision, spec, progress, journal, error_code, heartbeat_at, expires_at)`. The 4-active cap is enforced inside the insert transaction under `pg_advisory_xact_lock(hashtext('file_jobs:'\|\|owner_id))`, so two concurrent starts cannot both pass a count check. | the job's computer | 4 active/owner, 500 rows, TTL 7 d |
-| `file_transfer_exports(ticket_hash, owner_id, entries, dest_computer_id, reads, expires_at)` | source | 15 min, 32 reads |
+| `file_transfer_exports(ticket_hash, owner_id, entries, dest_computer_id, reads, max_reads, expires_at, hard_expires_at)` | source | read budget `max_reads = 3 × entries + 32` (one read plus two `Range` resumes per entry, ≤ 30,032 at 10k entries); 15 min idle TTL that each read slides forward, hard cap 24 h from mint |
 | `browser_bookmarks`, `browser_history` (PK `owner_id,url_hash`, 90-day TTL), `browser_downloads`, `browser_profile_settings` (revisioned) | the routing computer | 5k / 10k / 1k / 1 |
 
 Old clients never request `desktopExtras`; previous host bundles ignore the new column. **Contract step:** a later PR folds the extras into `document.schemaVersion: 2` once the minimum supported Electron version reads `desktopExtras`. Every multi-write runs in one transaction (recents trim, tag path rewrite, job state + progress).
@@ -323,7 +323,7 @@ The first-party routes below use session auth through `requireRequestPrincipal`,
 | `GET /api/files/*`, `/files/*` | owner | `files.read` |
 | mutating `/api/files/*` (POST, PUT, DELETE) | owner + `withOwnerFileMutation` + project admission (existing) | `files.write` |
 | `POST /transfers/exports`, `/transfers`, `GET\|DELETE /jobs/:id`, `POST /jobs/:id/resolve` | owner | `files.write` + `files.transfer` |
-| `GET /transfers/source/:ticketId/entries/:i` | Ticket only: `Authorization: MatrixTransfer <secret>`, stored as SHA-256, compared in constant time, bound to the destination computer, 15 min, ≤32 reads; a ticket in the query string is refused | never token-reachable |
+| `GET /transfers/source/:ticketId/entries/:i` | Ticket only: `Authorization: MatrixTransfer <secret>`, stored as SHA-256, compared in constant time, bound to the destination computer, the job's read budget (`3 × entries + 32`) and a 15 min idle TTL (24 h hard cap); a ticket in the query string is refused. A job that exhausts the budget or the TTL pauses as `stalled`; its Retry mints a fresh ticket for the unconfirmed entries only | never token-reachable |
 | `POST /api/browser/route-tickets` | owner only | `browser.route` (never grantable to apps or views) |
 | `WS /ws/browser/route` | Opened only by Electron main, which can set headers, so it needs no query-token allowlist entry. The gateway's auth middleware exempts this one path; the 60 s single-use ticket must arrive as the first frame within 5 s or the socket closes. | never token-reachable |
 | `/api/browser/*` library | owner | `browser.read` / `browser.write` |
