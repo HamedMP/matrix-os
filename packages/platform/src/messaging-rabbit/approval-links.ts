@@ -1,6 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { sql, type Kysely } from 'kysely';
-import { MESSAGING_APPROVAL_PATH, type MessagingApprovalOutcome } from '@matrix-os/contracts';
+import { sql, type Kysely, type Transaction } from 'kysely';
+import { MESSAGING_APPROVAL_PATH, RoutineActionIdSchema, type MessagingApprovalOutcome } from '@matrix-os/contracts';
+import { withAccountDeletionOwnerLock } from '../account-deletion/admission.js';
+import type { PlatformDB } from '../db.js';
 
 /** Spec 2795 C5 (R-W7, R-X3). */
 export interface ApprovalLinkDatabase {
@@ -25,8 +27,8 @@ export class ApprovalLinkError extends Error {
  */
 export function createApprovalLinks(db: Kysely<ApprovalLinkDatabase>, now: () => Date = () => new Date()) {
   async function create(input: { owner: string; machineId: string; chatId: string; runId: string; approvalId: string; actionDigest?: string;
-    title: string; risk: 'low' | 'medium'; channel: 'whatsapp' | 'telegram' }): Promise<{ token: string; expiresAt: Date }> {
-    return db.transaction().execute(async (trx) => {
+    title: string; risk: 'low' | 'medium'; channel: 'whatsapp' | 'telegram' }, transaction?: Transaction<ApprovalLinkDatabase>): Promise<{ token: string; expiresAt: Date }> {
+    const write = async (trx: Kysely<ApprovalLinkDatabase>) => {
       await sql`SELECT pg_advisory_xact_lock(hashtext(${`approval-links:${input.owner}`}))`.execute(trx);
       const at = now();
       await trx.updateTable('messaging_approval_links').set({ state: 'expired' }).where('owner', '=', input.owner).where('state', '=', 'pending')
@@ -43,21 +45,26 @@ export function createApprovalLinks(db: Kysely<ApprovalLinkDatabase>, now: () =>
         run_id: input.runId, approval_id: input.approvalId, action_digest: input.actionDigest ?? null, title: input.title.slice(0, 640), risk: input.risk, channel: input.channel,
         state: 'pending', lease_until: null, decided_surface: null, decision: null, revision: 1, expires_at: expiresAt, decided_at: null, created_at: at }).execute();
       return { token, expiresAt };
-    });
+    };
+    return transaction ? write(transaction) : db.transaction().execute(write);
   }
 
   /** Read-only: rendering a link (or a chat app's preview fetch) never consumes it. */
   async function view(token: string, owner: string): Promise<ApprovalLinkRow | null> {
     const row = await db.selectFrom('messaging_approval_links').selectAll().where('token_hash', '=', hashApprovalToken(token)).executeTakeFirst();
-    return row && row.owner === owner ? row : null;
+    if (!row || row.owner !== owner) return null;
+    if (row.state !== 'decided' && RoutineActionIdSchema.safeParse(row.approval_id).success) return { ...row, state: 'expired' };
+    return row;
   }
 
   /** The first decision wins: claim the link for one relay attempt. */
   async function claim(token: string, owner: string, decision: 'approve' | 'decline'): Promise<ApprovalLinkRow | null> {
     const at = now();
+    const current = await view(token, owner);
+    if (!current || current.state === 'expired') return null;
     return await db.updateTable('messaging_approval_links').set({ state: 'submitting', decision, lease_until: new Date(at.getTime() + APPROVAL_LEASE_MS), revision: sql<number>`revision + 1` })
       .where('token_hash', '=', hashApprovalToken(token)).where('owner', '=', owner).where('expires_at', '>', at)
-      .where('risk', 'in', ['low', 'medium'])
+      .where('risk', 'in', ['low', 'medium']).where('approval_id', '=', current.approval_id)
       .where((eb) => eb.or([eb('state', '=', 'pending'), eb.and([eb('state', '=', 'submitting'), eb('lease_until', '<', at)])]))
       .returningAll().executeTakeFirst() ?? null;
   }
@@ -90,19 +97,27 @@ export function createApprovalLinks(db: Kysely<ApprovalLinkDatabase>, now: () =>
 }
 export type ApprovalLinks = ReturnType<typeof createApprovalLinks>;
 
-export interface ApprovalLinkRequest { owner: string; machineId: string; chatId: string; runId: string;
+export interface ApprovalLinkRequest { owner: string; connectionId: string; machineId: string; chatId: string; runId: string;
   approval: { approvalId: string; actionDigest?: string; title: string; risk: 'low' | 'medium' | 'high' } }
 
 /**
  * R-W7: High-risk approvals require decision details the canonical approval does
  * not carry yet (amount, vendor, payment method and requester). Send the owner to Matrix.
  */
-export function createApprovalLinkIssuer(links: Pick<ApprovalLinks, 'create'>, publicOrigin: string) {
+export function createApprovalLinkIssuer(links: Pick<ApprovalLinks, 'create'>, publicOrigin: string, platform: PlatformDB, env: NodeJS.ProcessEnv) {
   return (channel: 'whatsapp' | 'telegram') => async (input: ApprovalLinkRequest): Promise<string | null> => {
-    if (input.approval.risk === 'high') return null;
-    const { token } = await links.create({ owner: input.owner, machineId: input.machineId, chatId: input.chatId, runId: input.runId, channel,
-      approvalId: input.approval.approvalId, title: input.approval.title, risk: input.approval.risk,
-      ...(input.approval.actionDigest ? { actionDigest: input.approval.actionDigest } : {}) });
-    return `${publicOrigin}${MESSAGING_APPROVAL_PATH}/${token}`;
+    const { risk, approvalId, title, actionDigest } = input.approval;
+    if (risk === 'high' || RoutineActionIdSchema.safeParse(approvalId).success) return null;
+    return withAccountDeletionOwnerLock(platform, input.owner, async (db, admission) => {
+      if (!admission.newWorkAllowed) return null;
+      const table = channel === 'whatsapp' ? 'whatsapp_connections' : 'telegram_connections';
+      const connection = await sql`SELECT id FROM ${sql.table(table)}
+        WHERE owner = ${input.owner} AND id = ${input.connectionId} FOR SHARE`.execute(db.executor);
+      if (!connection.rows.length) return null;
+      const { token } = await links.create({ owner: input.owner, machineId: input.machineId, chatId: input.chatId,
+        runId: input.runId, channel, approvalId, title, risk, ...(actionDigest ? { actionDigest } : {}) },
+        db.executor as unknown as Transaction<ApprovalLinkDatabase>);
+      return `${publicOrigin}${MESSAGING_APPROVAL_PATH}/${token}`;
+    }, env);
   };
 }

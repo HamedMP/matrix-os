@@ -6,7 +6,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
-import type { Kysely } from "kysely";
+import { sql, type Kysely } from "kysely";
+import { AccountDeletionRepository } from "../../packages/platform/src/account-deletion/repository.js";
 import { createTestPlatformDb, destroyTestPlatformDb } from "./platform-db-test-helper.js";
 import type { PlatformDB } from "../../packages/platform/src/db.js";
 import { migrateMessagingV2 } from "../../packages/platform/src/database/migrations/messaging-v2.js";
@@ -91,8 +92,10 @@ describe("Approval links (R-W7)", () => {
 
   it("refuses high-risk approval links even with a digest and keeps low- and medium-risk links", async () => {
     const { links } = setup();
-    const issue = createApprovalLinkIssuer(links, origin)("whatsapp");
-    const base = { owner: "user_owner", machineId: "machine_1", chatId: "chat_1", runId: "run_1" };
+    const issue = createApprovalLinkIssuer(links, origin, db, {})("whatsapp");
+    const base = { owner: "user_owner", connectionId: "link_1", machineId: "machine_1", chatId: "chat_1", runId: "run_1" };
+    await sql`INSERT INTO whatsapp_connections (id, owner, sender, consent_version, created_at)
+      VALUES ('link_1','user_owner','49123456789','v1',0)`.execute(db.kysely);
     const approval = { approvalId: "approval_pay", title: "Pay $310 for the flight", risk: "high" as const, allowedDecisions: ["approve", "decline"] };
     expect(await issue({ ...base, approval })).toBeNull();
     expect(await issue({ ...base, approval: { ...approval, actionDigest: "d".repeat(64) } })).toBeNull();
@@ -103,11 +106,26 @@ describe("Approval links (R-W7)", () => {
     }
   });
 
-  it("blocks an already-issued high-risk link from offering or relaying a decision", async () => {
+  it("checks the polled connection and account deletion before storing an approval", async () => {
+    const { links } = setup();
+    const secret = "test-account-deletion-secret-32-bytes";
+    const issue = createApprovalLinkIssuer(links, origin, db, { ACCOUNT_DELETION_SECRET: secret })("telegram");
+    const request = { owner: "user_owner", connectionId: "original", machineId: "machine_1", chatId: "chat_1", runId: "run_1",
+      approval: { approvalId: "approval_1", title: "Check report", risk: "medium" as const } };
+    await sql`INSERT INTO telegram_connections (id, owner, telegram_user_id, created_at) VALUES ('replacement','user_owner','42',0)`.execute(db.kysely);
+    expect(await issue(request)).toBeNull();
+    expect(await issue({ ...request, connectionId: "replacement", approval: { ...request.approval, approvalId: "rcact_" + "a".repeat(32) } })).toBeNull();
+    await new AccountDeletionRepository(db.kysely, { secret, now: () => clock }).accept({ clerkUserId: request.owner, appleTokens: [] }, false);
+    expect(await issue({ ...request, connectionId: "replacement" })).toBeNull();
+    expect((await sql`SELECT approval_id FROM messaging_approval_links`.execute(db.kysely)).rows).toEqual([]);
+  });
+
+  it.each([{ risk: "high" as const, approval_id: "approval_1" },
+    { risk: "medium" as const, approval_id: "rcact_" + "b".repeat(32) }])("blocks a saved link requiring Matrix approval ($approval_id)", async (approval) => {
     const { links, app } = setup();
     const { token } = await link(links);
     await (db.kysely as unknown as Kysely<ApprovalLinkDatabase>).updateTable("messaging_approval_links")
-      .set({ risk: "high", action_digest: "d".repeat(64) })
+      .set({ ...approval, action_digest: "d".repeat(64) })
       .where("token_hash", "=", hashApprovalToken(token)).executeTakeFirstOrThrow();
     expect(await (await app.request(`/api/messaging/approvals/${token}`)).json()).toMatchObject({ state: "expired" });
     expect((await decide(app, token)).status).toBe(409);
@@ -195,7 +213,7 @@ describe("Telegram sends an approval link for a run waiting on approval", () => 
       poll: vi.fn(async () => ({ state: "approval", approval: { approvalId: "approval_1", title: "Pay $310 for the flight", risk: "high", actionDigest: "d".repeat(64), allowedDecisions: ["approve", "decline"] } })) };
     const links = createApprovalLinks(db.kysely as unknown as Kysely<ApprovalLinkDatabase>, () => clock);
     const service = createTelegramService({ config, repository, agent: agent as never, api, enabled: async () => true, publicUrl: origin, now: () => clock.getTime(),
-      approvalLink: createApprovalLinkIssuer(links, origin)("telegram"), logError: () => undefined });
+      approvalLink: createApprovalLinkIssuer(links, origin, db, {})("telegram"), logError: () => undefined });
     await repository.enqueue({ id: "tg:1", sender: "42", payload: { kind: "incoming", text: "Book the flight", username: "hamed", connectionId: linked.id }, expiresAt: clock.getTime() + 60_000 });
     for (let i = 0; i < 4; i++) await service.tick();
     expect(api.sendMessage).toHaveBeenCalledTimes(1);

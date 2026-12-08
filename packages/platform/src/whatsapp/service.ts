@@ -59,7 +59,7 @@ export function createWhatsAppService(deps: {
   /** R-W7: a run waiting on an approval gets a single-use approval link instead of a bare Chat link. */
   analytics?: import('../messaging-rabbit/analytics.js').MessagingAnalytics;
   /** Null sends the owner to the Matrix Chat to review the approval. */
-  approvalLink?: (input: { owner: string; machineId: string; chatId: string; runId: string; approval: import('./agent-client.js').WhatsAppAgentApproval }) => Promise<string | null>;
+  approvalLink?: (input: import('../messaging-rabbit/approval-links.js').ApprovalLinkRequest) => Promise<string | null>;
 }) {
   const { config, repository: repo, agent } = deps;
   const now = deps.now ?? Date.now;
@@ -194,7 +194,7 @@ export function createWhatsAppService(deps: {
           if (await saveCheckpoint(job, { ...job.payload, failures: 0 })) await repo.retry(job.id, job.fence, APPROVAL_POLL_DELAY_MS, { from: 'leased' });
           return;
         }
-        const url = await deps.approvalLink({ owner: payload.owner, ...payload.checkpoint, approval: result.approval });
+        const url = await deps.approvalLink({ owner: payload.owner, connectionId: payload.connectionId, ...payload.checkpoint, approval: result.approval });
         if (url) {
           // Checkpoint the run at the send fence in its existing slot, even when the queue is full.
           const continuation = { ...payload, failures: 0, notified: [...(payload.notified ?? []), result.approval.approvalId].slice(-20) };

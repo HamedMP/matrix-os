@@ -66,7 +66,7 @@ export function createConfiguredWhatsAppRuntime(deps: {
     return client.decide(input.owner, input);
   } });
   // High-risk approvals go to the Matrix Chat for review.
-  const approvalLink = createApprovalLinkIssuer(links, publicOrigin);
+  const approvalLink = createApprovalLinkIssuer(links, publicOrigin, deps.db, deps.env);
   const sweep = setInterval(() => { void links.sweep().catch((error: unknown) => console.warn('[messaging] approval link sweep failed', error instanceof Error ? error.name : 'UnknownError')); }, 60_000);
   sweep.unref();
   // Spec 2795 C2: the rabbit channels share this runtime, so platform startup keeps one mount.

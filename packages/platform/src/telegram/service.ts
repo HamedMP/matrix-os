@@ -76,7 +76,7 @@ export function createTelegramService(deps: {
   enabled: () => Promise<boolean>;
   publicUrl: string; now?: () => number; logError?: (error: unknown) => void;
   /** R-W7 / R-T3: approval links, the same as WhatsApp. */
-  approvalLink?: (input: { owner: string; machineId: string; chatId: string; runId: string; approval: import('../whatsapp/agent-client.js').WhatsAppAgentApproval }) => Promise<string | null>;
+  approvalLink?: (input: import('../messaging-rabbit/approval-links.js').ApprovalLinkRequest) => Promise<string | null>;
 }) {
   const { repository: repo, agent, api } = deps;
   const now = deps.now ?? Date.now;
@@ -183,7 +183,7 @@ export function createTelegramService(deps: {
           }
           return;
         }
-        const url = await deps.approvalLink({ owner: payload.owner, ...payload.checkpoint, approval: result.approval });
+        const url = await deps.approvalLink({ owner: payload.owner, connectionId: payload.connectionId, ...payload.checkpoint, approval: result.approval });
         if (url) {
           await deliver(job, approvalText(result.approval.title, url), payload.connectionId,
             { run: payload, approvalId, attempt: attempts + 1 });
