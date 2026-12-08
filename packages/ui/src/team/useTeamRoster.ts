@@ -6,6 +6,7 @@ import {
   deriveTeamPageView,
   initialTeamRosterState,
   membershipEventIsNewer,
+  pageChangesEpoch,
   TEAM_SKELETON_DELAY_MS,
   type TeamPageView,
   type TeamRosterState,
@@ -72,6 +73,7 @@ export function useTeamRoster(options: {
     stateRef.current = state;
   }, [state]);
   const generation = useRef(0);
+  const restart = useRef<() => void>(() => undefined);
 
   const load = useCallback((mode: "replace" | "append", cursor?: string) => {
     const request = ++generation.current;
@@ -79,12 +81,18 @@ export function useTeamRoster(options: {
     dispatch({ type: "start", scope, now: now() });
     options.client.members.list({ organizationId: scope, ...(cursor ? { cursor } : {}) })
       .then((page) => {
-        if (request === generation.current) dispatch({ type: "page", scope, page, mode });
+        if (request !== generation.current) return;
+        // The membership changed between pages: start again from the first page instead of mixing epochs.
+        if (mode === "append" && pageChangesEpoch(stateRef.current, page)) restart.current();
+        else dispatch({ type: "page", scope, page, mode });
       })
       .catch((error: unknown) => {
         if (request === generation.current) dispatch({ type: "failed", scope, error: errorKind(error) });
       });
   }, [now, options.client, options.organizationId]);
+  useEffect(() => {
+    restart.current = () => load("replace");
+  }, [load]);
 
   // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- the roster is an account-scoped platform read with no server-rendered consumer; stale responses are discarded by generation.
   useEffect(() => {
