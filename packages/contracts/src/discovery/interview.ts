@@ -2,6 +2,8 @@ import { z } from "zod/v4";
 import { InterviewIdSchema, InvitationIdSchema, ProgrammeIdSchema } from "./ids.js";
 
 export const INTERVIEW_LIMITS = {
+  /** Interviews per programme (archived included), so one page always lists them all. */
+  interviewsPerProgrammeMax: 100,
   titleMax: 120,
   purposeMax: 500,
   goalsMax: 10,
