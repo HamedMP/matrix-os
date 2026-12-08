@@ -284,6 +284,21 @@ describe("voice session routes and socket (real Hono route, real ws client)", ()
     expect(voice.registry.size()).toBe(0);
   });
 
+  it("declines an in-flight ticket when shutdown overtakes the preference read", async () => {
+    const loading = Promise.withResolvers<void>();
+    const preferences = Promise.withResolvers<VoicePreferences>();
+    const { port, voice } = await gateway(ENV_ON, true, { preferences: {
+      ...savedPreferences({}),
+      load: () => { loading.resolve(); return preferences.promise; },
+    } });
+    const admission = createSession(port);
+    await loading.promise;
+    voice.shutdown();
+    preferences.resolve(DEFAULT_VOICE_PREFERENCES);
+    expect((await admission).status).toBe(503);
+    expect(voice.tickets.size()).toBe(0);
+  });
+
   it("connects the provider with the owner's saved Interrupt by speaking choice unless the start frame names one", async () => {
     const recorded = recordingAdapter();
     const { port } = await gateway(ENV_ON, true, { adapter: recorded.adapter, preferences: savedPreferences({ interruptBySpeaking: false }) });

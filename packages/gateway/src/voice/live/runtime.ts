@@ -90,7 +90,7 @@ export function createVoiceRuntime(options: VoiceRuntimeOptions) {
   ticketSweep.unref?.();
   const enabled = async (): Promise<boolean> => {
     // The host switch first, and on its own: a flag source can never turn a switched-off host back on.
-    if (!isVoiceHostEnabled(options.env)) return false;
+    if (registry.isClosing() || !isVoiceHostEnabled(options.env)) return false;
     const gate = options.featureGate?.() ?? null;
     if (!gate) return isVoiceFlagEnabled("studio_v2_voice", options.env);
     try {
@@ -205,6 +205,7 @@ export function createVoiceRuntime(options: VoiceRuntimeOptions) {
     // Supersede churn must not run up platform reservations: 10 creates a minute per owner.
     if (!limiter.take(result.principal.userId)) return c.json({ error: "session_limit_reached" }, 429);
     const interruptBySpeaking = await savedInterruptBySpeaking();
+    if (registry.isClosing()) return c.json({ error: "unavailable" }, 503);
     const sessionId = newSessionId();
     const epoch = 1;
     // Issuing a ticket reserves nothing: the platform reservation starts with the first `start` frame.
@@ -330,6 +331,7 @@ export function createVoiceRuntime(options: VoiceRuntimeOptions) {
       /** The interview's language, voice and length. Each is the caller's choice for the session: the respondent's client cannot change it. */
       locale?: string; persona?: VoicePersonaId; maxSessionMs?: number;
     }) {
+      if (registry.isClosing()) throw new Error("Voice unavailable");
       if (!briefs.has(input.briefId)) throw new Error("Unknown interview brief");
       const request = CreateVoiceSessionRequestSchema.parse({ mode: "interview", turnMode: input.turnMode ?? "hands_free", surface: "web_desktop", briefId: input.briefId, ...(input.locale === undefined ? {} : { locale: input.locale }) });
       const choices = RespondentChoicesSchema.parse({
