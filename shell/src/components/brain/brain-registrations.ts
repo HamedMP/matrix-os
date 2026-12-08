@@ -1,13 +1,15 @@
 /**
- * WS-7's Studio registrations for Web Desktop / Web Canvas (program D12/D13), called once from
- * components/studio/studio-registrations.ts with the shared Studio host. The `__brain__` window
- * itself mounts through WS-9's registerBuiltinSurface (register-brain-surface.tsx).
+ * Web Studio's Brain registration (program D12/D13). Standalone Desktop and Canvas windows
+ * mount through WS-9's registerBuiltinSurface (register-brain-surface.tsx).
  */
-import type { StudioHost } from "@matrix-os/ui/studio";
-import { registerBrainSettingsPage, registerBrainStudio as registerBrainEntries } from "@matrix-os/ui/brain-studio";
+import { Brain } from "lucide-react";
+import { registerTabSurface, type StudioHost } from "@matrix-os/ui/studio";
+import { BRAIN_BUILTIN_PATH, BRAIN_STUDIO_FLAG, registerBrainSettingsPage, registerBrainStudio as registerBrainEntries } from "@matrix-os/ui/brain-studio";
+import { LazyShellBrain } from "./LazyShellBrain";
 
 export function registerBrainStudio(host: StudioHost): () => void {
   const removeEntries = registerBrainEntries(host);
+  const removeSurface = registerTabSurface({ id: "builtin:__brain__", kind: "builtin", path: BRAIN_BUILTIN_PATH, title: "Brain", icon: Brain, component: LazyShellBrain, flag: BRAIN_STUDIO_FLAG });
   const removeSettings = registerBrainSettingsPage(async () => (await import("./BrainSettingsPage")).default);
-  return () => { removeSettings(); removeEntries(); };
+  return () => { removeSettings(); removeSurface(); removeEntries(); };
 }

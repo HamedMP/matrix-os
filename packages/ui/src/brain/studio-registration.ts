@@ -1,8 +1,10 @@
 import { Brain, NotebookPen } from "lucide-react";
 import { STUDIO_LOCAL_COMPUTER_ID } from "@matrix-os/contracts/studio";
-import { registerRailItem, registerStudioCommand } from "../studio/registry/registries.js";
+import { registerRailItem, registerSidebarPane, registerStudioCommand } from "../studio/registry/registries.js";
 import type { StudioHost } from "../studio/registry/studio-host.js";
 import { registerSettingsPage, settingsPages, type SettingsPage } from "../settings/registry.js";
+import { BrainStudioSidebar } from "./BrainStudioSidebar.js";
+import { BRAIN_CAPTURE_SHORTCUT } from "./capture-request.js";
 
 /** Brain's own flag; the Studio host hides every entry whose flag resolves off (R7). */
 export const BRAIN_STUDIO_FLAG = "studio_v2_brain";
@@ -14,9 +16,8 @@ export interface BrainStudioOptions {
 }
 
 /**
- * Mounts Brain into Studio from WS-7's own files (program D12/D13): the "brain" rail slot and its
- * ⌘K commands, opening the `__brain__` built-in tab through the shared Studio host. Hosts register
- * the tab surface component themselves. Returns one function that removes everything registered here.
+ * Mounts Brain's rail item, sidebar and commands. Hosts register the tab surface and open it through
+ * the shared Studio host. Returns one function that removes the Brain entries.
  */
 export function registerBrainStudio(host: StudioHost, options: BrainStudioOptions = {}): () => void {
   const computerId = options.computerId ?? (() => STUDIO_LOCAL_COMPUTER_ID);
@@ -26,13 +27,14 @@ export function registerBrainStudio(host: StudioHost, options: BrainStudioOption
   );
   const undo = [
     registerRailItem({ id: "brain", label: "Brain", icon: Brain, flag: BRAIN_STUDIO_FLAG, onSelect: () => open() }),
+    registerSidebarPane({ id: "brain", railId: "brain", title: "Brain", flag: BRAIN_STUDIO_FLAG, component: BrainStudioSidebar }),
     registerStudioCommand({
       id: "brain.open", title: "Open Brain", group: "Brain", icon: Brain, flag: BRAIN_STUDIO_FLAG,
       keywords: ["notes", "vault", "second brain", "search"], run: () => open(),
     }),
     registerStudioCommand({
       id: "brain.capture", title: "Capture to Brain", group: "Brain", icon: NotebookPen, flag: BRAIN_STUDIO_FLAG,
-      shortcut: "⌘⇧C", keywords: ["capture", "quick note", "remember"], run: () => open("capture"),
+      shortcut: BRAIN_CAPTURE_SHORTCUT, keywords: ["capture", "quick note", "remember"], run: () => open("capture"),
     }),
   ];
   return () => { for (const remove of undo.reverse()) remove(); };

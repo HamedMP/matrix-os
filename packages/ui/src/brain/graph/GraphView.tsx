@@ -169,8 +169,21 @@ export function GraphView({ loadGraph, currentPath, onOpenNote }: GraphViewProps
     const canvas = canvasRef.current;
     const wrap = wrapRef.current;
     if (!canvas || !wrap || !graph || !positions || positions.length < graph.nodes.length * 2) return;
-    const frame = requestAnimationFrame(() => drawGraph(canvas, wrap, graph, positions, viewport, selectedIndex));
-    return () => cancelAnimationFrame(frame);
+    const paint = () => drawGraph(canvas, wrap, graph, positions, viewport, selectedIndex);
+    let frame = requestAnimationFrame(paint);
+    const repaint = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(paint);
+    };
+    const appearance = new MutationObserver(repaint);
+    appearance.observe(canvas.ownerDocument.documentElement, { attributeFilter: ["data-studio-theme", "data-studio-v2"] });
+    const system = window.matchMedia?.("(prefers-color-scheme: dark)");
+    system?.addEventListener("change", repaint);
+    return () => {
+      appearance.disconnect();
+      system?.removeEventListener("change", repaint);
+      cancelAnimationFrame(frame);
+    };
   }, [graph, positions, viewport, selectedIndex]);
 
   const pointer = useGraphPointer({ canvasRef, graph, positions, viewport, setViewport, setHover, setSelected });

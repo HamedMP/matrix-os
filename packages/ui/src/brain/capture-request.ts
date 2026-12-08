@@ -1,5 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 
+export const BRAIN_CAPTURE_SHORTCUT = "Mod+Shift+C";
+
 /**
  * A pending "open Brain capture" request from the app-wide ⌘⇧C (Electron menu accelerator, Web global
  * shortcut; contract D9). The Brain surface takes it once, so reopening the tab later never re-opens

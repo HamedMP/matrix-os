@@ -1,9 +1,14 @@
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { formatShortcut } from "../studio/primitives/primitive-model.js";
+import { useRegistry } from "../studio/registry/create-registry.js";
+import { studioCommands } from "../studio/registry/registries.js";
 import { NotebookPen } from "lucide-react";
 import { BRAIN_VAULT_FOLDERS } from "@matrix-os/contracts/brain";
 import type { BrainClient } from "./brain-client.js";
 import { BrainStore, useBrainState, type BrainState } from "./brain-store.js";
 import { BrainSidebar } from "./BrainSidebar.js";
+import { useBrainStudioSidebar } from "./BrainStudioSidebar.js";
 import { EmptyVault } from "./EmptyVault.js";
 import { NoteEditor } from "./NoteEditor.js";
 import { BacklinksPane } from "./BacklinksPane.js";
@@ -11,6 +16,7 @@ import { SearchView } from "./SearchView.js";
 import { AskView } from "./AskView.js";
 import { DailyNote } from "./DailyNote.js";
 import { CaptureOverlay } from "./CaptureOverlay.js";
+import { BRAIN_CAPTURE_SHORTCUT } from "./capture-request.js";
 import { localStamp, type BrainCaptureController, type CaptureControllerState } from "./capture-controller.js";
 import type { CaptureQueueStorage } from "./capture-queue.js";
 import { useBrainCapture } from "./use-brain-capture.js";
@@ -35,12 +41,16 @@ export interface BrainSurfaceProps {
   onOpenApp?: (slug: string, title: string) => void;
   /** Opens the capture overlay once whenever this key changes to a new non-null value (Studio `brain.capture`). */
   openCaptureKey?: string | null;
+  /** Provided by the Studio tab host. Only its active tab supplies the rail pane. */
+  studioActive?: boolean;
+  /** The host has enabled the Chat Memory surface. */
+  memoryAvailable?: boolean;
 }
 
 const NEW_NOTE_FOLDER: string = BRAIN_VAULT_FOLDERS.includes("Inbox") ? "Inbox" : "";
 
 /** Brain · ~/brain: the vault tree, the note editor and their states. Shared by Web and Electron. */
-export function BrainSurface({ client, computerName, captureStorage, openCaptureKey, onOpenApp }: BrainSurfaceProps) {
+export function BrainSurface({ client, ...view }: BrainSurfaceProps) {
   const [store, setStore] = useState<BrainStore | null>(null);
   useEffect(() => {
     const next = new BrainStore(client);
@@ -51,9 +61,11 @@ export function BrainSurface({ client, computerName, captureStorage, openCapture
       void next.flush().finally(() => next.dispose());
     };
   }, [client]);
-  if (!store) return <div className="mxb-root" aria-busy="true" />;
-  return <BrainSurfaceView store={store} computerName={computerName} captureStorage={captureStorage} openCaptureKey={openCaptureKey} onOpenApp={onOpenApp} />;
+  if (!store) return <div className={rootClass(view.studioActive)} aria-busy="true" />;
+  return <BrainSurfaceView store={store} {...view} />;
 }
+
+const rootClass = (studioActive: boolean | undefined) => studioActive === undefined ? "mxb-root" : "mxb-root mxb-root--studio";
 
 function useClock(intervalMs = 30_000): number {
   const [now, setNow] = useState(() => Date.now());
@@ -75,14 +87,14 @@ function Notice({ title, body, alert, children }: { title: string; body: string;
 }
 
 /** Loading, turned-off and failed states before the vault can show. Null once Brain is ready. */
-function BrainGate({ state, name, onRetry }: { state: BrainState; name: string; onRetry(): void }) {
+function BrainGate({ state, name, className, onRetry }: { state: BrainState; name: string; className: string; onRetry(): void }) {
   const showSkeleton = useDelayedFlag(state.statusLoading);
-  if (state.statusLoading) return <div className="mxb-root" aria-busy="true">{showSkeleton && <div className="mxb-skeleton" />}</div>;
+  if (state.statusLoading) return <div className={className} aria-busy="true">{showSkeleton && <div className="mxb-skeleton" />}</div>;
   if (!state.available) {
-    return <div className="mxb-root"><Notice title="Brain isn't turned on" body={`Brain isn't available on ${name} yet.`} /></div>;
+    return <div className={className}><Notice title="Brain isn't turned on" body={`Brain isn't available on ${name} yet.`} /></div>;
   }
   return (
-    <div className="mxb-root">
+    <div className={className}>
       <Notice title="Brain couldn't load" body={state.statusError ?? ""} alert>
         <button type="button" className="mxb-button" onClick={onRetry}>Try again</button>
       </Notice>
@@ -230,7 +242,7 @@ function BrainToasts({ store, state, children }: { store: BrainStore; state: Bra
   );
 }
 
-export function BrainSurfaceView({ store, computerName, captureStorage, openCaptureKey, onOpenApp }: { store: BrainStore; computerName: string; captureStorage?: CaptureQueueStorage; openCaptureKey?: string | null; onOpenApp?: (slug: string, title: string) => void }) {
+export function BrainSurfaceView({ store, computerName, captureStorage, openCaptureKey, onOpenApp, studioActive, memoryAvailable }: Omit<BrainSurfaceProps, "client"> & { store: BrainStore }) {
   const state = useBrainState(store, (current) => current);
   const pause = useBrainPause(store.pause);
   const nowMs = useClock();
@@ -240,6 +252,11 @@ export function BrainSurfaceView({ store, computerName, captureStorage, openCapt
   const her = useHerAvailable(store.client);
   const onMeet = her.available ? () => setMeeting(true) : undefined;
   const name = state.status?.computerName || computerName;
+  const className = rootClass(studioActive);
+  const sidebarTarget = useBrainStudioSidebar(studioActive === true);
+  const commands = useRegistry(studioCommands);
+  const openMemory = memoryAvailable ? commands.find((command) => command.id === "memory.open")?.run : undefined;
+  const captureShortcut = formatShortcut(BRAIN_CAPTURE_SHORTCUT);
   const { setOpen: setCaptureOpen } = capture;
   useEffect(() => {
     if (openCaptureKey) setCaptureOpen(true);
@@ -253,7 +270,7 @@ export function BrainSurfaceView({ store, computerName, captureStorage, openCapt
   };
 
   if (state.statusLoading || !state.available || (state.statusError && !state.status)) {
-    return <BrainGate state={state} name={name} onRetry={() => void store.start()} />;
+    return <BrainGate state={state} name={name} className={className} onRetry={() => void store.start()} />;
   }
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
@@ -266,34 +283,39 @@ export function BrainSurfaceView({ store, computerName, captureStorage, openCapt
       store.showNotes();
     }
   };
+  const sidebar = (
+    <BrainSidebar
+      folders={state.folders} expanded={state.expanded} selectedPath={state.openPath}
+      computerName={name} noteCount={state.status?.noteCount ?? null}
+      connection={state.connection} lastSyncAt={state.lastSyncAt} nowMs={nowMs} creating={creating}
+      index={state.index} view={state.view} onSearch={() => store.showSearch()}
+      onToday={() => store.showDaily(localStamp().localDate)} onAsk={() => store.showAsk()}
+      onGraph={() => store.showView("graph")} onPrivacy={() => store.showView("privacy")} onMemory={openMemory}
+      meet={onMeet ? { label: her.resumable ? "Continue meeting your brain" : "Meet your brain", onOpen: onMeet } : undefined}
+      onNewNote={newNote}
+      onToggleFolder={(path) => store.toggleFolder(path)}
+      onOpenNote={(path) => void store.openNote(path)}
+      onLoadMore={(dir) => void store.loadFolder(dir, true)}
+      onRetry={(dir) => void store.loadFolder(dir)}
+    />
+  );
   return (
-    <div className="mxb-root" onKeyDown={onKeyDown}>
+    <div className={className} onKeyDown={onKeyDown}>
       <header className="mxb-header">
-        <span className="mxb-header__title">Brain</span>
-        <span className="mxb-header__where">~/brain on {name}</span>
+        {!sidebarTarget && <>
+          <span className="mxb-header__title">Brain</span>
+          <span className="mxb-header__where">~/brain on {name}</span>
+        </>}
         <span className="mxb-note__spacer" />
         {capture.state.queued > 0 && <span className="mxb-header__where" role="status">{capture.state.queued} waiting to send</span>}
         <PauseButton state={pause} onToggle={() => void store.pause.toggle()} />
-        <button type="button" className="mxb-button mxb-header__action" onClick={() => capture.setOpen(true)} title="Capture to Brain (⌘⇧C)">
-          <NotebookPen size={14} aria-hidden="true" /> Capture <kbd className="mxb-nav__kbd">⌘⇧C</kbd>
+        <button type="button" className="mxb-button mxb-header__action" onClick={() => capture.setOpen(true)} title={`Capture to Brain (${captureShortcut})`}>
+          <NotebookPen size={14} aria-hidden="true" /> Capture <kbd className="mxb-nav__kbd">{captureShortcut}</kbd>
         </button>
       </header>
       <PausedBanner state={pause} onResume={() => void store.pause.toggle()} onDismissError={() => store.pause.dismissError()} />
       <div className="mxb-body">
-        <BrainSidebar
-          folders={state.folders} expanded={state.expanded} selectedPath={state.openPath}
-          computerName={name} noteCount={state.status?.noteCount ?? null}
-          connection={state.connection} lastSyncAt={state.lastSyncAt} nowMs={nowMs} creating={creating}
-          index={state.index} view={state.view} onSearch={() => store.showSearch()}
-          onToday={() => store.showDaily(localStamp().localDate)} onAsk={() => store.showAsk()}
-          onGraph={() => store.showView("graph")} onPrivacy={() => store.showView("privacy")}
-          meet={onMeet ? { label: her.resumable ? "Continue meeting your brain" : "Meet your brain", onOpen: onMeet } : undefined}
-          onNewNote={newNote}
-          onToggleFolder={(path) => store.toggleFolder(path)}
-          onOpenNote={(path) => void store.openNote(path)}
-          onLoadMore={(dir) => void store.loadFolder(dir, true)}
-          onRetry={(dir) => void store.loadFolder(dir)}
-        />
+        {sidebarTarget ? createPortal(sidebar, sidebarTarget) : sidebar}
         <main className="mxb-main">
           <BrainMainPane store={store} state={state} nowMs={nowMs} creating={creating} onNewNote={newNote} onCapture={() => capture.setOpen(true)} onMeet={onMeet} onOpenApp={onOpenApp} />
         </main>

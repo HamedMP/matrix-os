@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BrainNote, BrainWriteNoteRequest } from "../../../packages/contracts/src/brain/index";
 import { BrainSurface } from "../../../packages/ui/src/brain/BrainSurface";
 import { BrainConflictError, BrainRequestError, type BrainClient } from "../../../packages/ui/src/brain/brain-client";
+import { registerBrainStudio } from "../../../packages/ui/src/brain/studio-registration.js";
+import { registerStudioCommand, sidebarPanes } from "../../../packages/ui/src/studio/registry/registries.js";
 
 afterEach(cleanup);
 
@@ -122,5 +124,61 @@ describe("Brain note editor conflicts", () => {
     fireEvent.click(screen.getByRole("button", { name: /Start writing/ }));
     await waitFor(() => expect(vault.notes.has("Inbox/Untitled.md")).toBe(true));
     expect(vault.writes[0]).toMatchObject({ path: "Inbox/Untitled.md", baseEtag: null });
+  });
+
+  it("opens the note from the mounted Studio pane and keeps the selected note when navigation returns inline", async () => {
+    const vault = fakeVault({ "Inbox/Idea.md": "first draft" });
+    const remove = registerBrainStudio({ openTab: vi.fn(), openSettings: vi.fn() });
+    const openMemory = vi.fn();
+    const removeMemory = registerStudioCommand({ id: "memory.open", title: "Memory", group: "Navigate", flag: "studio_v2_chat", run: openMemory });
+    try {
+      const Pane = sidebarPanes.get("brain")?.component;
+      expect(Pane).toBeDefined();
+      const view = (showPane: boolean, active?: boolean, memoryAvailable = false) => (
+        <>
+          <div data-testid="studio-sidebar">{showPane && Pane ? <Pane /> : null}</div>
+          <div data-testid="main-pane">
+            <BrainSurface client={vault.client} computerName="Main computer" studioActive={active} memoryAvailable={memoryAvailable} />
+          </div>
+        </>
+      );
+      const { rerender } = render(view(true, true, true));
+      const rail = within(screen.getByTestId("studio-sidebar"));
+      const main = within(screen.getByTestId("main-pane"));
+      fireEvent.click(await rail.findByRole("treeitem", { name: /Inbox/ }));
+      fireEvent.click(await rail.findByRole("treeitem", { name: /Idea/ }));
+      expect(await main.findByText("first draft")).toBeInTheDocument();
+      expect(main.queryByRole("navigation", { name: "Brain views" })).not.toBeInTheDocument();
+      fireEvent.click(rail.getByRole("button", { name: "Memory" }));
+      expect(openMemory).toHaveBeenCalledOnce();
+
+      rerender(view(true, true));
+      expect(rail.queryByRole("button", { name: "Memory" })).not.toBeInTheDocument();
+
+      rerender(view(true, false));
+      expect(rail.queryByRole("navigation", { name: "Brain views" })).not.toBeInTheDocument();
+
+      rerender(view(false, true));
+      expect(await main.findByRole("navigation", { name: "Brain views" })).toBeInTheDocument();
+      expect(main.getByText("first draft")).toBeInTheDocument();
+
+      rerender(view(false));
+      expect(main.getByRole("navigation", { name: "Brain views" })).toBeInTheDocument();
+    } finally {
+      removeMemory();
+      remove();
+    }
+  });
+
+  it("uses the Linux capture shortcut hint in the Brain toolbar", async () => {
+    const vault = fakeVault({ "Inbox/Idea.md": "first draft" });
+    const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    try {
+      render(<BrainSurface client={vault.client} computerName="Main computer" />);
+      const capture = await screen.findByRole("button", { name: "Capture Ctrl+Shift+C" });
+      expect(capture).toHaveAttribute("title", "Capture to Brain (Ctrl+Shift+C)");
+    } finally {
+      platform.mockRestore();
+    }
   });
 });
