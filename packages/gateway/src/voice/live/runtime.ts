@@ -204,7 +204,7 @@ export function createVoiceRuntime(options: VoiceRuntimeOptions) {
    * handlers for one socket; an invalid ticket closes before any audio is read.
    */
   async function openSocket(c: Context): Promise<{
-    onOpen(socket: VoiceSocket): void; onMessage(data: string | ArrayBuffer | Uint8Array): void; onClose(): void;
+    onOpen(socket: VoiceSocket): void; onMessage(data: string | ArrayBuffer | Uint8Array): void; onClose(): void; onError(): void;
   }> {
     let principalId: string | null = null;
     let denied: "unavailable" | "invalid_ticket" | null = null;
@@ -251,6 +251,8 @@ export function createVoiceRuntime(options: VoiceRuntimeOptions) {
       },
       onMessage(data) { host?.receive(data); },
       onClose() { if (host && !host.isEnded()) host.end("user"); host = null; },
+      // The socket failed (an over-limit frame refused by the receiver, or a transport error): free the slot at once.
+      onError() { if (host && !host.isEnded()) host.end("error"); host = null; },
     };
   }
 

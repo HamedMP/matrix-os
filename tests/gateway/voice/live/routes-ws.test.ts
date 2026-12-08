@@ -1,14 +1,16 @@
+import { randomBytes } from "node:crypto";
 import { once } from "node:events";
+import { connect as connectTcp } from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Hono } from "hono";
 import { serve } from "@hono/node-server";
 import { createNodeWebSocket } from "@hono/node-ws";
 import { WebSocket } from "ws";
-import { VoiceServerFrameSchema, type VoiceServerFrame } from "@matrix-os/contracts/voice-session";
+import { VOICE_SESSION_LIMITS, VoiceServerFrameSchema, type VoiceServerFrame } from "@matrix-os/contracts/voice-session";
 import { authMiddleware } from "../../../../packages/gateway/src/auth.js";
 import { requireRequestPrincipal } from "../../../../packages/gateway/src/request-principal.js";
 import { createVoiceRuntime } from "../../../../packages/gateway/src/voice/live/runtime.js";
-import { registerVoiceSessionWebSocket } from "../../../../packages/gateway/src/voice/live/ws.js";
+import { limitInboundMessageBytes, registerVoiceSessionWebSocket } from "../../../../packages/gateway/src/voice/live/ws.js";
 
 const OWNER = "voice-owner";
 const TOKEN = "v".repeat(48);
@@ -72,6 +74,50 @@ function connect(port: number, ticket: string, auth = true) {
   return { socket, frames, state, opened };
 }
 
+/**
+ * A hand-written WebSocket handshake on a plain TCP socket, so a test can send a
+ * frame header that declares a length without ever sending that much payload.
+ */
+async function connectRaw(port: number, ticket: string, withHandshake: Buffer = Buffer.alloc(0)) {
+  const socket = connectTcp({ port, host: "127.0.0.1" });
+  const state = { received: Buffer.alloc(0), failed: false };
+  socket.on("data", (chunk: Buffer) => { state.received = Buffer.concat([state.received, chunk]); });
+  socket.on("error", () => { state.failed = true; });
+  cleanup.push(() => { socket.destroy(); });
+  await once(socket, "connect");
+  socket.write(Buffer.concat([Buffer.from([
+    `GET /ws/voice/session?ticket=${encodeURIComponent(ticket)} HTTP/1.1`, `Host: 127.0.0.1:${port}`, "Upgrade: websocket", "Connection: Upgrade",
+    `Sec-WebSocket-Key: ${randomBytes(16).toString("base64")}`, "Sec-WebSocket-Version: 13", `Authorization: Bearer ${TOKEN}`, "", "",
+  ].join("\r\n")), withHandshake]));
+  await expect.poll(() => state.received.includes("\r\n\r\n")).toBe(true);
+  const bodyStart = state.received.indexOf("\r\n\r\n") + 4;
+  expect(state.received.subarray(0, 12).toString()).toBe("HTTP/1.1 101");
+  /** The status code of the server's close frame, or null while it has not sent one. */
+  const closeCode = (): number | null => {
+    const bytes = state.received.subarray(bodyStart);
+    for (let offset = 0; offset + 2 <= bytes.length;) {
+      const short = bytes[offset + 1]! & 0x7f;
+      const headerBytes = short === 126 ? 4 : 2;
+      if (short === 127 || offset + headerBytes > bytes.length) return null;
+      const length = short === 126 ? bytes.readUInt16BE(offset + 2) : short;
+      if ((bytes[offset]! & 0x0f) === 0x08) return offset + headerBytes + 2 <= bytes.length ? bytes.readUInt16BE(offset + headerBytes) : null;
+      offset += headerBytes + length;
+    }
+    return null;
+  };
+  return { socket, closeCode };
+}
+
+/** A masked client text-frame header declaring `declaredBytes` of payload (64-bit length form). */
+function textFrameHeader(declaredBytes: number): Buffer {
+  const header = Buffer.alloc(14);
+  header[0] = 0x81;
+  header[1] = 0x80 | 127;
+  header.writeBigUInt64BE(BigInt(declaredBytes), 2);
+  randomBytes(4).copy(header, 10);
+  return header;
+}
+
 describe("voice session routes and socket (real Hono route, real ws client)", () => {
   it("opens a session with a ticket and reaches ready after start", async () => {
     const { port } = await gateway();
@@ -120,6 +166,56 @@ describe("voice session routes and socket (real Hono route, real ws client)", ()
     const second = connect(port, talk.body.ticket);
     await second.opened;
     await expect.poll(() => client.frames.at(-1)).toMatchObject({ type: "ended", reason: "superseded" });
+  });
+
+  it("refuses a frame over 32 KiB from its header, before the payload is received", async () => {
+    const { port, voice } = await gateway();
+    const created = await createSession(port);
+    const raw = await connectRaw(port, created.body.ticket);
+    await expect.poll(() => voice.registry.size()).toBe(1);
+    // 50 MiB declared, 16 bytes sent: a server that waits to assemble the message never answers.
+    raw.socket.write(Buffer.concat([textFrameHeader(50 * 1024 * 1024), Buffer.alloc(16)]));
+    await expect.poll(() => raw.closeCode()).toBe(1009);
+    // The session ends with the refusal, not when the peer gets round to closing.
+    await expect.poll(() => voice.registry.size()).toBe(0);
+  });
+
+  it("applies the limit to a frame sent in the same packet as the upgrade request", async () => {
+    const { port, voice } = await gateway();
+    const created = await createSession(port);
+    const raw = await connectRaw(port, created.body.ticket, Buffer.concat([textFrameHeader(50 * 1024 * 1024), Buffer.alloc(16)]));
+    await expect.poll(() => raw.closeCode()).toBe(1009);
+    await expect.poll(() => voice.registry.size()).toBe(0);
+  });
+
+  it("refuses a complete message just over the limit at the socket, and still takes one just under it", async () => {
+    const { port } = await gateway();
+    const created = await createSession(port);
+    const client = connect(port, created.body.ticket);
+    await client.opened;
+    const closed = once(client.socket, "close") as Promise<[number, Buffer]>;
+    // Under the limit the frame reaches the host, which refuses it as a frame (text over 4,000 chars).
+    client.socket.send(JSON.stringify({ type: "text_input", text: "x".repeat(VOICE_SESSION_LIMITS.maxFrameBytes - 64) }));
+    await expect.poll(() => client.frames.find((frame) => frame.type === "error")).toMatchObject({ code: "invalid_frame" });
+    await closed;
+
+    const second = connect(port, (await createSession(port)).body.ticket);
+    await second.opened;
+    const refused = once(second.socket, "close") as Promise<[number, Buffer]>;
+    second.socket.send("x".repeat(VOICE_SESSION_LIMITS.maxFrameBytes + 1));
+    expect((await refused)[0]).toBe(1009);
+    // Refused by the receiver: the host never saw a frame, so it answered with none.
+    expect(second.frames).toEqual([]);
+  });
+
+  it("limits only the socket it is given, and reports a socket it cannot limit", () => {
+    const receiver = { _maxPayload: 100 * 1024 * 1024, _extensions: { "permessage-deflate": { _maxPayload: 100 * 1024 * 1024 } } };
+    expect(limitInboundMessageBytes({ _receiver: receiver }, 32 * 1024)).toBe(true);
+    expect(receiver._maxPayload).toBe(32 * 1024);
+    expect(receiver._extensions["permessage-deflate"]._maxPayload).toBe(32 * 1024);
+    for (const unknown of [undefined, null, {}, { _receiver: null }, { _receiver: {} }, { _receiver: { _maxPayload: "big" } }]) {
+      expect(limitInboundMessageBytes(unknown, 32 * 1024)).toBe(false);
+    }
   });
 
   it("answers 503 unavailable, never 404, with the flag off", async () => {
