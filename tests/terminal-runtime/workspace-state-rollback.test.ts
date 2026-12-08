@@ -130,6 +130,22 @@ describe("terminal workspace state across a rollback", () => {
     expect(restored!.tabs[ref.tabId]).toMatchObject({ zellijPaneId: "terminal_7", heldOnExit: false });
   });
 
+  // Fault detected (Greptile on #4086): the rolled-back release made a workspace
+  // for the same project, and the next save dropped the hidden herdr workspace.
+  it("keeps a herdr workspace on disk while a rolled-back release's workspace hides it", async () => {
+    const homePath = await home();
+    const store = new TerminalWorkspaceStore({ homePath, newWorkspaceEngine: "herdr" });
+    const onHerdr = await store.ensureWorkspace({ projectId: "next" });
+    const tab = await store.createTab(onHerdr.id, { name: "shell", cwd: "" });
+    const onZellij = await new PreStackStore({ homePath }).ensureWorkspace({ projectId: "next" });
+
+    const current = new TerminalWorkspaceStore({ homePath, newWorkspaceEngine: "herdr" });
+    await current.ensureWorkspace({ projectId: "other" });
+    expect((await current.listWorkspaces()).map((entry) => entry.id)).not.toContain(onHerdr.id);
+    await current.removeWorkspace(onZellij.id);
+    expect((await current.getRuntimeWorkspace(onHerdr.id))?.tabs[tab.id]).toMatchObject({ name: "shell" });
+  });
+
   it("fails closed on an unreadable herdr workspace file instead of forgetting herdr workspaces", async () => {
     const homePath = await home();
     const store = new TerminalWorkspaceStore({ homePath, newWorkspaceEngine: "herdr" });
