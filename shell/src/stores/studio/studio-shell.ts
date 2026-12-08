@@ -14,6 +14,9 @@ interface WebStudioShellState {
   active: boolean;
   lastNonStudioView: StudioShellPrefsV1["lastNonStudioView"];
   layout: StudioLayoutPrefsV1;
+  /** Studio flags resolved on (not persisted): the launcher lists Studio only then. */
+  available: boolean;
+  setAvailable(available: boolean): void;
   setView(mode: ClientViewMode): void;
   setLayout(patch: Partial<StudioLayoutPrefsV1>): void;
 }
@@ -29,6 +32,8 @@ export const useWebStudioShell = create<WebStudioShellState>()(
       active: DEFAULT_STUDIO_SHELL_PREFS.active,
       lastNonStudioView: DEFAULT_STUDIO_SHELL_PREFS.lastNonStudioView,
       layout: DEFAULT_STUDIO_LAYOUT_PREFS,
+      available: false,
+      setAvailable: (available) => { if (get().available !== available) set({ available }); },
       setView: (mode) => {
         if (mode === "studio") {
           if (!get().active) set({ active: true });

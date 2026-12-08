@@ -13,6 +13,8 @@ vi.mock("@/components/Desktop", () => ({ Desktop: () => <div data-testid="web-de
 vi.mock("@/components/studio/WebTabSurfaces", () => ({
   WebTabSurface: ({ win, active }: { win: { path: string; title: string }; active: boolean }) => <div data-testid="surface">{`${win.path}:${active ? "active" : "bg"}`}</div>,
 }));
+vi.mock("@/components/Settings", () => ({ Settings: ({ open }: { open: boolean }) => (open ? <div>settings open</div> : null) }));
+vi.mock("@/components/studio/use-web-studio-startup", () => ({ useWebStudioStartup: () => undefined }));
 vi.mock("@/components/studio/WebAppsPage", () => ({ WebAppsPage: ({ onBack }: { onBack: () => void }) => <button type="button" onClick={onBack}>apps page</button> }));
 vi.mock("@/lib/posthog-client", () => ({ getShellFeatureFlagSource: () => undefined }));
 
@@ -73,10 +75,10 @@ describe("Web Studio", () => {
   });
 
   it("the launcher lists Studio only when available, and launching it never opens a window", () => {
-    launch.setWebStudioAvailable(false);
-    expect(launch.buildWebDesktopLauncherApps([], "desktop").some((a) => a.path === "__studio__")).toBe(false);
+    expect(launch.buildWebDesktopLauncherApps([], "desktop", false).some((a) => a.path === "__studio__")).toBe(false);
     launch.setWebStudioAvailable(true);
-    const apps = launch.buildWebDesktopLauncherApps([], "desktop");
+    expect(useWebStudioShell.getState().available).toBe(true);
+    const apps = launch.buildWebDesktopLauncherApps([], "desktop", useWebStudioShell.getState().available);
     expect(apps.slice(0, 2).map((a) => a.name)).toEqual(["Web Canvas", "Studio"]);
     expect(launch.isOsViewDestinationPath("__studio__")).toBe(true);
     expect(launch.resolveWebDesktopBuiltInLaunch("__studio__")).toMatchObject({ kind: "os-view" });
@@ -89,6 +91,17 @@ describe("Web Studio", () => {
     fireEvent.click(screen.getByRole("button", { name: "Apps" }));
     fireEvent.click(screen.getByRole("button", { name: "apps page" }));
     expect(screen.getByRole("region", { name: /Nothing open on/ })).toBeInTheDocument();
+  });
+
+  it("Settings opens the real Settings overlay, and the Apps page keeps tabs mounted", () => {
+    useWindowManager.setState({ windows: [{ id: "w1", title: "Notes", path: "apps/notes/index.html", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }], focusedWindowId: "w1" });
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(screen.getByText("settings open")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Apps" }));
+    expect(screen.getByRole("button", { name: "apps page" })).toBeInTheDocument();
+    expect(screen.getByTestId("surface")).toHaveTextContent("apps/notes/index.html:active");
   });
 
   it("a corrupt stored value falls back to defaults", async () => {

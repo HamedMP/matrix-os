@@ -140,8 +140,11 @@
 /* Right panel host `3097:51487` */
 .st-right-panel {
   width: var(--st-right-w, 300px); flex: none; display: flex; flex-direction: column; background: var(--studio-surface-base);
-  border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-lg); overflow: hidden; position: relative;
+  border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-lg); position: relative;
 }
+/* The panel itself does not clip, so the resize guide stays visible while widening past the old edge. */
+.st-right-panel > .st-right-panel-tabs { border-top-left-radius: var(--studio-radius-lg); border-top-right-radius: var(--studio-radius-lg); }
+.st-right-panel > .st-right-panel-body { overflow: auto; border-bottom-left-radius: var(--studio-radius-lg); border-bottom-right-radius: var(--studio-radius-lg); }
 .st-right-panel-tabs { display: flex; align-items: center; gap: 2px; height: 36px; padding: 0 6px; border-bottom: 1px solid var(--studio-border-default); }
 .st-right-panel-body { flex: 1; min-height: 0; overflow: auto; position: relative; }
 
@@ -287,3 +290,6 @@
 .st-overview-line { margin: 0; font: var(--studio-text-body); color: var(--studio-text-primary); }
 .st-overview-list { list-style: none; margin: 0; padding: 0; }
 .st-signin-code { font: var(--studio-text-display); font-family: var(--studio-font-mono); letter-spacing: 0.12em; padding: 10px 14px; border-radius: var(--studio-radius-lg); background: var(--studio-surface-sunken); border: 1px solid var(--studio-border-default); text-align: center; user-select: text; }
+/* Full pages over the tab panels: tabs stay mounted (and keep unsaved state) underneath */
+.st-page-overlay { position: absolute; inset: 0; z-index: 7; display: flex; background: var(--studio-surface-base); }
+.st-page-overlay > .st-full-page { border: 0; border-radius: 0; }

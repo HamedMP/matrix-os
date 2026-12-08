@@ -33,6 +33,18 @@ export function WebViewHost(props: ComponentProps<typeof Desktop>) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [flags.shell, active, setView]);
 
-  if (flags.shell === true && active) return <WebStudio chat={props.chat} onOpenCommandPalette={props.onOpenCommandPalette} onViewChange={setView} />;
+  if (flags.shell === true && active) {
+    return (
+      <WebStudio
+        chat={props.chat}
+        onOpenCommandPalette={props.onOpenCommandPalette}
+        onViewChange={setView}
+        launchAppPath={props.launchAppPath}
+        sharedTerminalScopeId={props.sharedTerminalScopeId}
+        cacheScope={props.cacheScope}
+        sessionId={props.sessionId}
+      />
+    );
+  }
   return <Desktop {...props} />;
 }
