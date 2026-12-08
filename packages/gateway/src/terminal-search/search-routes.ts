@@ -16,7 +16,7 @@ const MAX_CONCURRENT_PER_OWNER = 2;
 const MAX_TRACKED_OWNERS = 1_000;
 
 export interface TerminalSearchRuntime {
-  search(input: { q: string; limit: number; cursor?: string; since?: string; agentsOnly?: boolean }): Promise<TerminalSearchResult | null>;
+  search(input: { q: string; limit: number; cursor?: string; since?: string; agentsOnly?: boolean; computer?: string }): Promise<TerminalSearchResult | null>;
 }
 
 export interface TerminalSearchRouteDeps {
@@ -68,6 +68,7 @@ export function createTerminalSearchRoutes(deps: TerminalSearchRouteDeps): Hono 
         ...(query.data.cursor ? { cursor: query.data.cursor } : {}),
         ...(query.data.since ? { since: query.data.since } : {}),
         ...(query.data.agentsOnly !== undefined ? { agentsOnly: query.data.agentsOnly } : {}),
+        ...(query.data.computer ? { computer: query.data.computer } : {}),
       }), RUNTIME_TIMEOUT_MS);
       if (!result) return c.json({ error: "unavailable" }, 503);
       return c.json(TerminalSearchResultSchema.parse(result));

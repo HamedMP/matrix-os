@@ -72,6 +72,53 @@ describe("terminal search index", () => {
     expect(index.search("hello", [entry(1), entry(2)])).toHaveLength(1);
   }, 10_000);
 
+  // Fault detected (review of #4089): one slow capture held the whole search
+  // past the browser's 2 s budget, hiding healthy terminals' matches.
+  it("returns healthy matches inside the deadline while slow terminals are still being read", async () => {
+    const index = new TerminalSearchIndex({ capture: async (e) => (e.number === 1 ? new Promise(() => undefined) : [`hello ${e.number}`]) });
+    const started = Date.now();
+    const { failed } = await index.refresh([entry(1), entry(2), entry(3)]);
+    expect(Date.now() - started).toBeLessThan(1_500);
+    expect(failed).toBe(1);
+    expect(index.search("hello", [entry(1), entry(2), entry(3)]).map((hit) => hit.entry.number).sort()).toEqual([2, 3]);
+  }, 10_000);
+
+  it("bounds the whole refresh, however many terminals are slow", async () => {
+    const index = new TerminalSearchIndex({ capture: async () => new Promise(() => undefined) });
+    const entries = Array.from({ length: 12 }, (_, i) => entry(i + 1));
+    const started = Date.now();
+    const { failed } = await index.refresh(entries);
+    expect(Date.now() - started).toBeLessThan(1_600);
+    expect(failed).toBe(12);
+  }, 15_000);
+
+  // Fault detected (review of #4089): a capture that returned null (pane gone,
+  // screen read failed) counted as searched.
+  it("counts an unreadable terminal as failed", async () => {
+    const index = new TerminalSearchIndex({ capture: async (e) => (e.number === 2 ? null : ["text"]) });
+    expect(await index.refresh([entry(1), entry(2)])).toEqual({ failed: 1 });
+  });
+
+  // Fault detected (review of #4089): name and address matches needed captured text.
+  it("finds a terminal by name or address with no text: empty, unreadable or never read", async () => {
+    const index = new TerminalSearchIndex({ capture: async (e) => (e.number === 1 ? [] : null) });
+    const named = [entry(1, { name: "deploy box" }), entry(2, { name: "deploy worker" }), entry(3, { name: "deploy queue" })];
+    await index.refresh(named.slice(0, 2));
+    const hits = index.search("deploy", named);
+    expect(hits.map((hit) => hit.entry.number).sort()).toEqual([1, 2, 3]);
+    expect(hits.every((hit) => hit.line === "" && hit.lineNumber === 1)).toBe(true);
+  });
+
+  // Fault detected (review of #4089): the full address shown in the panel
+  // (`<computer>:<space>/<n>`) never matched.
+  it("matches the full address with this computer's slug, and not another computer's", async () => {
+    const index = new TerminalSearchIndex({ capture: async () => ["output"] });
+    const entries = [entry(3), entry(4)];
+    await index.refresh(entries);
+    expect(index.search("main:main/3", entries, "main").map((hit) => hit.entry.number)).toEqual([3]);
+    expect(index.search("other:main/3", entries, "main")).toEqual([]);
+  });
+
   it("p95 < 150ms over 200×2000 lines", async () => {
     const lines = Array.from({ length: 2_000 }, (_, i) => `build step ${i} ok ${"z".repeat(80)}`);
     const entries = Array.from({ length: 200 }, (_, i) => entry(i + 1));
@@ -111,6 +158,8 @@ describe("terminal search service", () => {
     expect(all.searchedTerminals).toBe(2);
     const agents = await search.search({ q: "deploy", limit: 20, agentsOnly: true });
     expect(agents.hits.map((hit) => hit.entry.ref.tabId)).toEqual([agent.id]);
+    const byAddress = await search.search({ q: "main:main/1", limit: 20, computer: "main" });
+    expect(byAddress.hits.map((hit) => hit.entry.ref.tabId)).toEqual([shell.id]);
     const future = await search.search({ q: "deploy", limit: 20, since: "2099-01-01T00:00:00.000Z" });
     expect(future.hits).toHaveLength(0);
     expect(future.searchedTerminals).toBe(0);

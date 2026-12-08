@@ -1,6 +1,6 @@
 // One computer's terminal search (spec 2772 C2): the directory says which
 // terminals exist, the index holds their recent text.
-import { TerminalSearchResultSchema, type TerminalSearchResult } from "@matrix-os/contracts/terminal-search";
+import { TerminalComputerSlugSchema, TerminalSearchResultSchema, type TerminalSearchResult } from "@matrix-os/contracts/terminal-search";
 import { z } from "zod/v4";
 import { SEARCH_LINES_PER_TERMINAL, TerminalSearchIndex } from "./search-index.js";
 import type { TerminalDirectory } from "./terminal-directory.js";
@@ -11,6 +11,8 @@ export const TerminalSearchRequestSchema = z.object({
   cursor: z.string().regex(/^[0-9]{1,6}$/).optional(),
   since: z.string().datetime().optional(),
   agentsOnly: z.boolean().optional(),
+  /** The slug the client calls this computer, so full addresses match. */
+  computer: TerminalComputerSlugSchema.optional(),
 }).strict();
 export type TerminalSearchRequest = z.infer<typeof TerminalSearchRequestSchema>;
 
@@ -35,7 +37,7 @@ export function createTerminalSearch(options: {
       const scope = live.filter((entry) => (since === undefined || Date.parse(entry.updatedAt) >= since)
         && (!request.agentsOnly || entry.agent !== undefined || AGENT_STATUSES.has(entry.status)));
       const { failed } = await index.refresh(scope);
-      const hits = index.search(request.q, scope);
+      const hits = index.search(request.q, scope, request.computer);
       const offset = Number(request.cursor ?? "0");
       const page = hits.slice(offset, offset + request.limit);
       const next = offset + page.length;

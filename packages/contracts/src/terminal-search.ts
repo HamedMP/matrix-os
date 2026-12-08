@@ -102,6 +102,8 @@ export const TerminalSearchQuerySchema = z.object({
   cursor: z.string().regex(/^[0-9]{1,6}$/).optional(),
   since: z.string().datetime().optional(),
   agentsOnly: z.enum(["true", "false"]).transform((value) => value === "true").optional(),
+  /** The slug the client calls this computer, so `<computer>:<space>/<n>` matches. */
+  computer: TerminalComputerSlugSchema.optional(),
 }).strict();
 export type TerminalSearchQuery = z.infer<typeof TerminalSearchQuerySchema>;
 
