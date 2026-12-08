@@ -8,7 +8,8 @@ import {
 import type { StripeBillingClient, StripeBillingDetailsProjection } from '../billing/stripe-client.js';
 import type { PlatformDB } from '../db.js';
 import { getBillingCustomerByClerkUserId } from '../db.js';
-import { LIFECYCLE_UNAVAILABLE, featureGateOpen } from './feature-gate.js';
+import { LIFECYCLE_UNAVAILABLE, lifecycleSwitchOpen } from './feature-gate.js';
+import type { ServerFeatureFlags } from '../feature-flags/server-flags.js';
 
 /**
  * `GET /billing/details` (spec 2792 LC-9): default card and invoices, 12 a
@@ -52,13 +53,14 @@ export function createBillingDetailsRoutes(deps: {
   db: PlatformDB;
   stripe: StripeBillingClient;
   env: NodeJS.ProcessEnv;
+  flags?: ServerFeatureFlags;
   resolveClerkUserId(c: Context): Promise<string | null>;
 }): Hono {
   const app = new Hono();
   app.get('/details', async (c) => {
     c.header('Cache-Control', 'private, no-store');
-    if (!featureGateOpen(deps.env)) return c.json(LIFECYCLE_UNAVAILABLE, 503);
     const owner = await deps.resolveClerkUserId(c);
+    if (!await lifecycleSwitchOpen(deps, owner)) return c.json(LIFECYCLE_UNAVAILABLE, 503);
     if (!owner) return c.json({ error: 'Unauthorized' }, 401);
     const entries = Object.entries(c.req.queries());
     const query = QuerySchema.safeParse(Object.fromEntries(entries.map(([key, values]) => [key, values[0]])));

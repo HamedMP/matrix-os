@@ -22,7 +22,7 @@ import {
   isAmbiguousProvisioningTimeout,
 } from "@/lib/provisioning-handoff";
 import { JOURNEY_STAGES, type JourneyStage } from "@matrix-os/contracts/lifecycle";
-import { studioLifecycleEnabled } from "@/lib/billing";
+import { useStudioLifecycleEnabled } from "@/lib/billing";
 import { StudioProvisioningSteps } from "./onboarding/StudioProvisioningSteps";
 import { ComputerReady } from "@matrix-os/ui/billing";
 import type { DeveloperToolId } from "@/components/onboarding/developer-tools";
@@ -374,7 +374,8 @@ function BootSequenceInner({
   const [sawBuild, setSawBuild] = useState(false);
   const [readyDoorsShown, setReadyDoorsShown] = useState(false);
   if (state?.phase === "provisioning" && !sawBuild) setSawBuild(true);
-  const readyDoorsDue = sawBuild && !readyDoorsShown && studioLifecycleEnabled();
+  const studioLifecycle = useStudioLifecycleEnabled();
+  const readyDoorsDue = sawBuild && !readyDoorsShown && studioLifecycle;
 
   useEffect(() => {
     // BillingGate keeps this sequence mounted behind its billing UI. It already
@@ -622,7 +623,7 @@ function BootSequenceInner({
         <BootShell activeStep="computer">
           <Spinner />
           <h1 className="text-lg font-medium text-forest">Building your Matrix computer</h1>
-          {studioLifecycleEnabled() && state.progress && isJourneyStage(state.progress.stage) ? (
+          {studioLifecycle && state.progress && isJourneyStage(state.progress.stage) ? (
             <StudioProvisioningSteps stage={state.progress.stage} startedAt={state.progress.startedAt} />
           ) : (
             <p className="max-w-sm text-sm">
