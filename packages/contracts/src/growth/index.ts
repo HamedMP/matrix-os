@@ -5,3 +5,4 @@ export * from "#growth/errors";
 export * from "#growth/holds";
 export * from "#growth/campaigns";
 export * from "#growth/milestones";
+export * from "#growth/first-run";

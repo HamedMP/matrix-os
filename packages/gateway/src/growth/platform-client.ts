@@ -1,4 +1,6 @@
 import {
+  RuntimeGrowthStateSchema,
+  type RuntimeGrowthState,
   MilestoneReportResponseSchema,
   type MilestoneReport,
   type MilestoneReportResponse,
@@ -11,6 +13,8 @@ import {
  */
 export interface GrowthPlatformClient {
   reportMilestone(report: MilestoneReport): Promise<MilestoneReportResponse>;
+  /** The owner's plan and activation (81.4 eligibility). Optional for older fakes. */
+  runtimeState?(): Promise<RuntimeGrowthState>;
 }
 
 export class GrowthPlatformError extends Error {
@@ -43,7 +47,34 @@ export function loadGrowthPlatformClient(env: NodeJS.ProcessEnv, fetchImpl: type
 
 export function createGrowthPlatformClient(input: { base: string; token: string; fetchImpl?: typeof fetch }): GrowthPlatformClient {
   const doFetch = input.fetchImpl ?? fetch;
+  async function readJson(response: Response): Promise<unknown> {
+    const text = await response.text();
+    if (text.length > MAX_RESPONSE_BYTES) throw new GrowthPlatformError('invalid_response');
+    try { return JSON.parse(text); } catch (error: unknown) {
+      void error;
+      throw new GrowthPlatformError('invalid_response');
+    }
+  }
   return {
+    async runtimeState() {
+      let response: Response;
+      try {
+        response = await doFetch(new URL('state', input.base), {
+          headers: { authorization: `Bearer ${input.token}`, accept: 'application/json' },
+          signal: AbortSignal.timeout(GROWTH_PLATFORM_TIMEOUT_MS),
+        });
+      } catch (error: unknown) {
+        void error;
+        throw new GrowthPlatformError('unavailable');
+      }
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new GrowthPlatformError(response.status >= 500 || response.status === 429 ? 'unavailable' : 'refused', response.status);
+      }
+      const parsed = RuntimeGrowthStateSchema.safeParse(await readJson(response));
+      if (!parsed.success) throw new GrowthPlatformError('invalid_response');
+      return parsed.data;
+    },
     async reportMilestone(report) {
       let response: Response;
       try {
