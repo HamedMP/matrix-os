@@ -8,7 +8,8 @@ import type { Kysely } from 'kysely';
 import { MESSAGING_APPROVAL_PATH, matrixChatHandoffUrl } from '@matrix-os/contracts';
 import { createApprovalLinks, type ApprovalLinkDatabase } from '../messaging-rabbit/approval-links.js';
 import { createApprovalRoutes } from '../messaging-rabbit/approval-routes.js';
-import { createRabbitOutbox, type RabbitOutboxDatabase } from '../messaging-rabbit/outbox.js';
+import { createRabbitOutbox, type DeliveryOutcome, type OutboxItem, type RabbitOutboxDatabase } from '../messaging-rabbit/outbox.js';
+import { createMessagingAnalytics } from '../messaging-rabbit/analytics.js';
 import { createNotifyRoutes, createRabbitNotifier } from '../messaging-rabbit/notify-routes.js';
 import { TelegramSendError } from '../telegram/bot-api.js';
 import { sendWhatsAppText } from './cloud-api.js';
@@ -50,7 +51,8 @@ export function createConfiguredWhatsAppRuntime(deps: {
     rabbit?: Parameters<typeof createRabbitLinkRoutes>[0]['whatsapp']) =>
     new Hono().route('/', createMessagingHandoffRoutes()).route('/', createWhatsAppSettingsRoutes({ resolveOwner, getConnection,
       phoneNumber: deps.env.WHATSAPP_BUSINESS_PHONE_NUMBER, admissionMode: config?.admissionMode }))
-      .route('/', createRabbitLinkRoutes({ resolveOwner, gate, publicOrigin, isDeletionPending, ...(rabbit ? { whatsapp: rabbit } : {}) }));
+      .route('/', createRabbitLinkRoutes({ resolveOwner, gate, publicOrigin, analytics, isDeletionPending, ...(rabbit ? { whatsapp: rabbit } : {}) }));
+  const analytics = createMessagingAnalytics(deps.env);
   // Spec 2795 C5 (R-W7): approval links for both rabbit channels, decided on /approve/:token.
   const links = createApprovalLinks(deps.db.kysely as unknown as Kysely<ApprovalLinkDatabase>);
   const jwtSecret = deps.env.PLATFORM_JWT_SECRET ?? '';
@@ -58,7 +60,7 @@ export function createConfiguredWhatsAppRuntime(deps: {
   let relayAgent: ReturnType<typeof createWhatsAppAgentClient> | null = null;
   const relayClient = () => relayAgent ??= jwtSecret.length >= 32
     ? createWhatsAppAgentClient(createPrimaryAgentTargetResolver({ db: deps.db, env: deps.env, secret: jwtSecret, publicUrl: publicOrigin })) : null;
-  const approvalRoutes = createApprovalRoutes({ links, resolveOwner, publicOrigin,
+  const approvalRoutes = createApprovalRoutes({ links, resolveOwner, publicOrigin, analytics,
     publishableKey: deps.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY ?? deps.env.CLERK_PUBLISHABLE_KEY, relay: async (input) => {
     const client = relayClient();
     if (!client) throw new Error('Approval relay unavailable');
@@ -73,17 +75,23 @@ export function createConfiguredWhatsAppRuntime(deps: {
   const sweep = setInterval(() => { void links.sweep().catch((error: unknown) => console.warn('[messaging] approval link sweep failed', error instanceof Error ? error.name : 'UnknownError')); }, 60_000);
   sweep.unref();
   // Spec 2795 C2: the rabbit channels share this runtime, so platform startup keeps one mount.
-  const telegram = createConfiguredTelegramRuntime({ db: deps.db, env: deps.env, gate, publicOrigin, resolveOwner, isDeletionPending, approvalLink: approvalLink('telegram') });
+  const telegram = createConfiguredTelegramRuntime({ db: deps.db, env: deps.env, gate, publicOrigin, resolveOwner, isDeletionPending, approvalLink: approvalLink('telegram'), analytics });
   // Spec 2795 C4 (R-W6): pings the rabbit sends first, WhatsApp inside its 24 h window, else Telegram.
   const outboxKey = payloadKeyFor(deps.env, jwtSecret);
   const outbox = outboxKey ? createRabbitOutbox(deps.db.kysely as unknown as Kysely<RabbitOutboxDatabase>, outboxKey) : null;
   let whatsappPing: ((owner: string, text: string) => Promise<boolean>) | null = null;
   const notifier = outbox && createRabbitNotifier({ outbox, deliver: async (item) => {
+    const outcome = await deliverPing(item);
+    if (outcome.status === 'sent') analytics.capture(item.owner, { event: 'messaging_notify_sent', channel: outcome.channel, kind: item.kind, template: false });
+    else if (outcome.status !== 'unknown') analytics.capture(item.owner, { event: 'messaging_notify_dropped', reason: outcome.status });
+    return outcome;
+  } });
+  async function deliverPing(item: OutboxItem): Promise<DeliveryOutcome> {
     const text = item.kind === 'needs_you' && item.chatId ? `${item.text}\n${matrixChatHandoffUrl(publicOrigin, item.chatId)}` : item.text;
     if (whatsappPing && await whatsappPing(item.owner, text)) return { status: 'sent', channel: 'whatsapp' };
     try { return await telegram.sendToOwner(item.owner, text) ? { status: 'sent', channel: 'telegram' } : { status: 'no_channel' }; }
     catch (error: unknown) { return error instanceof TelegramSendError && !error.ambiguous ? { status: 'failed' } : { status: 'unknown', channel: 'telegram' }; }
-  } });
+  }
   const notifyRoutes = !outbox ? misconfiguredNotifyRoutes() : createNotifyRoutes({ outbox, gate, publicOrigin, resolveOwner, authenticateMachine: async (c) => {
     const handle = c.req.header('x-matrix-handle');
     const platformSecret = deps.env.PLATFORM_SECRET ?? '';
@@ -95,7 +103,7 @@ export function createConfiguredWhatsAppRuntime(deps: {
   const withTelegram = <T extends { routes: Hono; start: () => void; shutdown: () => Promise<void> }>(runtime: T) => ({
     routes: runtime.routes.route('/', telegram.routes).route('/', approvalRoutes).route('/', notifyRoutes),
     start: () => { runtime.start(); telegram.start(); notifier?.start(); },
-    shutdown: async () => { clearInterval(sweep); await Promise.all([runtime.shutdown(), telegram.shutdown(), notifier?.shutdown()]); },
+    shutdown: async () => { clearInterval(sweep); await Promise.all([runtime.shutdown(), telegram.shutdown(), notifier?.shutdown()]); await analytics.shutdown(); },
   });
   if (!config) return withTelegram({ routes: readRoutes(), start: () => undefined, shutdown: async () => undefined });
   const secret = deps.env.PLATFORM_JWT_SECRET ?? '';
@@ -114,7 +122,7 @@ export function createConfiguredWhatsAppRuntime(deps: {
     return true;
   };
   const codes = createWhatsAppMatrixCodeLinks(deps.db, config.encryptionKey);
-  const service = createWhatsAppService({ config, repository, agent, enabled, codes, approvalLink: approvalLink('whatsapp') });
+  const service = createWhatsAppService({ config, repository, agent, enabled, codes, analytics, approvalLink: approvalLink('whatsapp') });
   const routes = createWhatsAppRoutes({ config, repository, service, publishableKey,
     admissionMiddleware: createAccountDeletionMutationGuard({ db: deps.db, env: deps.env,
       resolveOwner: (c) => c.get('whatsappOwner') as string | undefined }),
