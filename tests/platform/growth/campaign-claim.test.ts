@@ -6,7 +6,7 @@ import { createCampaign, getCampaign, patchCampaign } from '../../../packages/pl
 import { createTestPlatformDb, destroyTestPlatformDb } from '../platform-db-test-helper.js';
 import { createScopedPlatformDbs, freeTierPostgresUrl, type ScopedPlatformDbs } from '../free-tier-postgres-helper.js';
 import { addRuntime, enableGlobalPolicy, fundedHarness, USD } from './funded-fixture.js';
-import { claimFreeStarterIfConfigured, patchFreeAiPolicy, setFreeAiPolicyGate } from '../../../packages/platform/src/growth/free-ai-policy.js';
+import { claimFreeStarterIfConfigured, getLiveFreeAiPolicy, patchFreeAiPolicy, setFreeAiPolicyGate } from '../../../packages/platform/src/growth/free-ai-policy.js';
 
 /**
  * Authoritative promotion campaigns (spec 2793 R-CR-1..3, ENG-275). Faults
@@ -111,9 +111,12 @@ describe('campaign claims', () => {
     await createCampaign(db, { campaignId: 'starter-test', audience: 'paid', amountMicrousd: 5 * USD,
       budgetMicrousd: 5 * USD, maxClaims: 1, updatedBy: 'test', at: T0 });
     await db.executor.updateTable('growth_free_ai_policy').set({ starter_campaign_id: 'starter-test' }).execute();
-    setFreeAiPolicyGate(async () => true);
+    setFreeAiPolicyGate({ enabled: async () => true });
     const identity = await addRuntime(db, 'user_free', 'customer', T0);
-    expect(await db.transaction((trx) => claimFreeStarterIfConfigured(trx, { identity, at: T0, grant }))).toEqual({ kind: 'inactive' });
+    expect(await db.transaction(async (trx) => {
+      const { starterCampaignId } = await getLiveFreeAiPolicy(trx.executor, identity.ownerId);
+      return claimFreeStarterIfConfigured(trx, { identity, at: T0, grant, starterCampaignId });
+    })).toEqual({ kind: 'inactive' });
     expect(await ledgerFor(db, 'user_free')).toHaveLength(0);
     expect(await getCampaign(db, 'starter-test')).toMatchObject({ claimedCount: 0 });
   });
