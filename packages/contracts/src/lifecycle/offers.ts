@@ -8,6 +8,9 @@ import { MATRIX_HOSTED_BILLING_PLAN_SLUGS, MATRIX_HOSTED_BILLING_REGION_SLUGS } 
  * Never an error state in the UI.
  */
 export const FREE_OFFER_STATES = ["open", "full", "closed", "unavailable"] as const;
+/** Signed-in read of the effective sleep policy, independent of the owner-facing offer rollout. */
+export const FREE_SLEEP_OFFERS_PATH = "/billing/offers?view=free-sleep";
+
 export type FreeOfferState = (typeof FREE_OFFER_STATES)[number];
 
 export const FreeOfferSchema = z.object({

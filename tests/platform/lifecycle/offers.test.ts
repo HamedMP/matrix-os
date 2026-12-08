@@ -108,6 +108,30 @@ describe('GET /billing/offers', () => {
     expect(freeOfferState).not.toHaveBeenCalled();
   });
 
+  it('reports the effective sleep policy to signed-in owners without opening rollout-gated offers', async () => {
+    const freeOfferState = vi.fn(async () => 'open' as const);
+    const view = '/billing/offers?view=free-sleep';
+    for (const [env, platformOn, expected] of [[ON, true, 360], [ON, false, 60], [{}, true, 60]] as const) {
+      const flags = {
+        configured: true,
+        evaluate: vi.fn(async (_flag: string, subject: { distinctId: string }) =>
+          subject.distinctId === 'platform:studio-v2-lifecycle' && platformOn),
+        onFlagChange: () => () => undefined,
+        shutdown: async () => undefined,
+      };
+      const root = app({ env, flags, freeOfferState });
+      expect((await root.request('/billing/offers')).status).toBe(503);
+      const response = await root.request(view);
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(body.free.idleSleepMinutes).toBe(expected);
+      expect(body.free.state).toBe('unavailable');
+      expect(body.machines).toBeUndefined();
+    }
+    expect(freeOfferState).not.toHaveBeenCalled();
+    expect((await app({ env: {}, resolveClerkUserId: async () => null }).request(view)).status).toBe(401);
+  });
+
   it('refuses a caller without a session', async () => {
     const freeOfferState = vi.fn(async () => 'open' as const);
     const res = await app({ resolveClerkUserId: async () => null, freeOfferState }).request('/billing/offers');

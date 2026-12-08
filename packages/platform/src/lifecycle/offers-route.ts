@@ -1,4 +1,5 @@
 import { Hono, type Context } from 'hono';
+import { z } from 'zod/v4';
 import { BillingOffersSchema, type FreeOfferState } from '@matrix-os/contracts/lifecycle';
 import { LIFECYCLE_UNAVAILABLE, lifecycleSwitchOpen } from './feature-gate.js';
 import type { ServerFeatureFlags } from '../feature-flags/server-flags.js';
@@ -10,6 +11,8 @@ import { createFreeTierIdleSleepMinutesResolver } from '../free-tier/config.js';
  * Paid plan cards render from the bundled catalog first, then take the memory
  * this reports, which is what checkout sells here.
  */
+const OffersViewSchema = z.literal("free-sleep").optional();
+
 export interface BillingOffersRouteDeps {
   env: NodeJS.ProcessEnv;
   /** PostHog switch `studio-v2-lifecycle`; absent behaves as unconfigured (env decides). */
@@ -31,11 +34,14 @@ export function createBillingOffersRoutes(deps: BillingOffersRouteDeps): Hono {
   });
 
   app.get('/offers', async (c) => {
+    const view = OffersViewSchema.safeParse(c.req.query('view'));
+    if (!view.success) return c.json({ error: 'Invalid offers view' }, 400);
+    const sleepOnly = view.data === 'free-sleep';
     const owner = await deps.resolveClerkUserId(c);
-    if (!await lifecycleSwitchOpen(deps, owner)) return c.json(LIFECYCLE_UNAVAILABLE, 503);
+    if (!sleepOnly && !await lifecycleSwitchOpen(deps, owner)) return c.json(LIFECYCLE_UNAVAILABLE, 503);
     if (!owner) return c.json({ error: 'Unauthorized' }, 401);
     let state: FreeOfferState = 'unavailable';
-    if (deps.freeOfferState) {
+    if (!sleepOnly && deps.freeOfferState) {
       try {
         state = await deps.freeOfferState(owner);
       } catch (error: unknown) {
@@ -48,7 +54,7 @@ export function createBillingOffersRoutes(deps: BillingOffersRouteDeps): Hono {
       free: { state, region: 'eu', idleSleepMinutes: await resolveIdleSleepMinutes() },
       catalog: selectedMachineCatalog(deps.env),
       // From the catalog checkout reads, so a custom catalog's memory is the one shown.
-      machines: offeredMachines(runtimeCatalog),
+      machines: sleepOnly ? undefined : offeredMachines(runtimeCatalog),
       observedAt: now().toISOString(),
     });
     c.header('Cache-Control', 'private, no-store');
