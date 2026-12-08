@@ -34,6 +34,19 @@ function fakeClient(sources: BrainSource[]): BrainSourcesClient & { calls: strin
 describe("Brain sources in Settings (C3/C10/C11)", () => {
   afterEach(cleanup);
 
+  it("explains incomplete Forget and checks whether the worker finished without submitting it again", async () => {
+    const client = fakeClient([gmail({ status: "forgetting", error: "move_pending" }), calendar()]);
+    render(<SourcesPanel client={client} />);
+    const row = await screen.findByRole("listitem", { name: "Gmail" });
+    expect(row).toHaveTextContent(/Forget is incomplete.*moved note/i);
+    expect(screen.queryByRole("button", { name: "Forget Gmail" })).toBeNull();
+    vi.mocked(client.list).mockResolvedValueOnce({ sources: [gmail({ id: null, status: "not_connected", scopes: null, items: 0, discovered: 0 }), calendar()],
+      complete: 0, total: 0, partial: false });
+    fireEvent.click(screen.getByRole("button", { name: "Check Gmail status" }));
+    expect(await screen.findByRole("button", { name: "Connect Gmail" })).toBeEnabled();
+    expect(client.forget).not.toHaveBeenCalled();
+  });
+
   it("lists Gmail and Calendar with status, and connects a source", async () => {
     const client = fakeClient([gmail(), calendar()]);
     render(<SourcesPanel client={client} />);

@@ -28,6 +28,9 @@ const GMAIL_SCOPES: ReadonlyArray<{ key: "headers" | "receiptBodies" | "frequent
 ];
 
 function meta(source: BrainSource): string {
+  if (source.status === "forgetting" && source.error === "move_pending") {
+    return "Forget is incomplete. Brain will retry when it can identify the moved note.";
+  }
   const parts = [STATUS[source.status]];
   if (source.items > 0 || source.discovered > 0) parts.push(`${source.items.toLocaleString()} read · ${source.discovered.toLocaleString()} found`);
   return parts.join(" · ");
@@ -64,6 +67,7 @@ export function SourcesPanel({ client, onPause }: { client: BrainSourcesClient; 
   const refresh = useCallback(async () => {
     try {
       setSources((await client.list()).sources);
+      setError(null);
     } catch (caught: unknown) {
       // Personal sources off (flag) or not offered on this computer: no rows, not an error.
       if (caught instanceof SourcesRequestError && (caught.status === 503 || caught.status === 404)) { setHidden(true); return; }
@@ -125,6 +129,11 @@ export function SourcesPanel({ client, onPause }: { client: BrainSourcesClient; 
     void run(() => client.undoForget(source.id ?? source.kind, revision));
   };
 
+  const checkStatus = () => {
+    setBusy(true);
+    void refresh().finally(() => setBusy(false));
+  };
+
   if (hidden) return null;
   return (
     <div className="mxb-sources">
@@ -136,13 +145,14 @@ export function SourcesPanel({ client, onPause }: { client: BrainSourcesClient; 
             const name = NAMES[source.kind];
             const Icon = source.kind === "gmail" ? Mail : Calendar;
             const connected = source.status !== "not_connected";
+            const cleanupPending = source.status === "forgetting" || source.status === "forget_pending";
             return (
               <li key={source.kind} className="mxb-settings__source" aria-label={name}>
                 <Icon size={16} aria-hidden="true" />
                 <span className="mxb-settings__source-main">
                   <span className="mxb-settings__source-name">{name}</span>
                   <span className="mxb-settings__source-meta">{meta(source)}</span>
-                  {source.scopes?.kind === "gmail" && (
+                  {!cleanupPending && source.scopes?.kind === "gmail" && (
                     <span className="mxb-sources__scopes">
                       {GMAIL_SCOPES.map((scope) => (
                         <label key={scope.key} className="mxb-sources__scope">
@@ -160,9 +170,9 @@ export function SourcesPanel({ client, onPause }: { client: BrainSourcesClient; 
                     </span>
                   )}
                 </span>
-                {!connected
-                  ? <button type="button" className="mxb-button" disabled={busy} aria-label={`Connect ${name}`} onClick={() => void run(() => client.connect(source.kind))}>Connect</button>
-                  : <button type="button" className="mxb-button mxb-button--ghost" disabled={busy} aria-label={`Forget ${name}`} onClick={() => void openForget(source)}>Forget</button>}
+                {!connected && <button type="button" className="mxb-button" disabled={busy} aria-label={`Connect ${name}`} onClick={() => void run(() => client.connect(source.kind))}>Connect</button>}
+                {connected && !cleanupPending && <button type="button" className="mxb-button mxb-button--ghost" disabled={busy} aria-label={`Forget ${name}`} onClick={() => void openForget(source)}>Forget</button>}
+                {cleanupPending && <button type="button" className="mxb-button mxb-button--ghost" disabled={busy} aria-label={`Check ${name} status`} onClick={checkStatus}>Check status</button>}
               </li>
             );
           })}
