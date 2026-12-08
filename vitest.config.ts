@@ -108,6 +108,8 @@ export default defineConfig({
       "@matrix-os/contracts/owner-file-lock": path.resolve(__dirname, "packages/contracts/src/owner-file-lock.ts"),
       "@matrix-os/contracts/office-open-with": path.resolve(__dirname, "packages/contracts/src/office-open-with.ts"),
       "@matrix-os/contracts/office-documents": path.resolve(__dirname, "packages/contracts/src/office-documents.ts"),
+      "@matrix-os/contracts/office-home": path.resolve(__dirname, "packages/contracts/src/office-home.ts"),
+      "@matrix-os/contracts/ask-about": path.resolve(__dirname, "packages/contracts/src/ask-about.ts"),
       "@matrix-os/contracts/project-tasks": path.resolve(__dirname, "packages/contracts/src/project-tasks.ts"),
       "@matrix-os/contracts": path.resolve(__dirname, "packages/contracts/src/index.ts"),
       "@matrix-os/observability/postgres": path.resolve(__dirname, "packages/observability/src/postgres.ts"),
