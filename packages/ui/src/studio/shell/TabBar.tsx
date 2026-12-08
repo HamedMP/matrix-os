@@ -39,7 +39,7 @@ export interface TabProps extends TabView {
 }
 
 /** Figma Tab `3031:481`: 28 px pill, kind icon, label, machine chip, badge, close. */
-export function Tab({ id, title, kind, badge = "none", computer, pulse, active, onActivate, onClose, onDragStart, onDrop }: TabProps) {
+export function Tab({ id, title, kind, badge = "none", computer, pulse, active, onActivate, onClose, onContextMenu, onDragStart, onDrop }: TabProps) {
   const Icon = KIND_ICON[kind];
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onActivate(); }
@@ -53,6 +53,7 @@ export function Tab({ id, title, kind, badge = "none", computer, pulse, active, 
       draggable
       title={`${title} · ${computer.name}`}
       onAuxClick={(event) => { if (event.button === 1) onClose(); }}
+      onContextMenu={onContextMenu}
       onDragStart={onDragStart}
       onDragOver={(event) => event.preventDefault()}
       onDrop={onDrop}

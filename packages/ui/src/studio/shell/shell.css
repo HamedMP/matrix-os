@@ -286,3 +286,4 @@
 .st-overview-card-title svg { width: 14px; height: 14px; }
 .st-overview-line { margin: 0; font: var(--studio-text-body); color: var(--studio-text-primary); }
 .st-overview-list { list-style: none; margin: 0; padding: 0; }
+.st-signin-code { font: var(--studio-text-display); font-family: var(--studio-font-mono); letter-spacing: 0.12em; padding: 10px 14px; border-radius: var(--studio-radius-lg); background: var(--studio-surface-sunken); border: 1px solid var(--studio-border-default); text-align: center; user-select: text; }
