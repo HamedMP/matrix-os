@@ -7,7 +7,7 @@ import { CanonicalChatIdSchema, MatrixComputerHandleSchema, ThreadIdSchema } fro
 import {
   confirmHostedDeliveryDetached, notificationDeliveryGuard, rememberHostedDeliveryTarget,
 } from "@/lib/notifications/native-state";
-import { parseNotificationAlert, sameNotificationRuntime, type NotificationTarget } from "@/lib/notifications/wire";
+import { parseNotificationAlert, sameNotificationRuntime, type AgentItemTarget, type NotificationTarget } from "@/lib/notifications/wire";
 
 import { fetchPushRegistrationStatus, refreshPushRegistration, unregisterPushRegistration, updatePushRegistration } from "@/lib/requests/settings";
 import { ensureNotificationChannels } from "@/lib/notification-channels";
@@ -27,6 +27,8 @@ export interface NotificationDestination {
   handle: string | null;
   runtimeSlot?: string;
   target: NotificationTarget | null;
+  /** A WS-4 agents push (D24): opens the Inbox; `target` is null then. */
+  agentItem?: AgentItemTarget;
 }
 
 // What gateways send until the notifications router: coding-agent pushes carry
@@ -50,7 +52,9 @@ export function parseNotificationDestination(data: unknown): NotificationDestina
     const alert = parseNotificationAlert(data);
     if (!alert) return CHAT_LIST;
     const { handle, runtimeSlot, target } = alert;
-    return { handle, ...(runtimeSlot === undefined ? {} : { runtimeSlot }), target };
+    const runtime = runtimeSlot === undefined ? {} : { runtimeSlot };
+    if (target.type === "agent_item") return { handle, ...runtime, target: null, agentItem: target };
+    return { handle, ...runtime, target };
   }
   const payload = PreRouterPayloadSchema.safeParse(data);
   if (!payload.success) return CHAT_LIST;

@@ -30,9 +30,10 @@ export async function startMobileStudio(ctx: StudioV2ModuleContext): Promise<Stu
     approvals,
     resolveApproval: async (attention) => (await approvals()?.approvalForPush?.(attention)) ?? null,
   });
+  // Composer contract: every fallible step first (schema bootstrap), routes mounted last.
+  await services.ready;
   ctx.pushAdapter.setDecorator(services.decorateAttention);
   services.register(ctx.app);
-  await services.ready;
   return {
     close: async () => {
       ctx.pushAdapter.setDecorator(null);
