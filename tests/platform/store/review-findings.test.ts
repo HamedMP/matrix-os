@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Readable } from 'node:stream';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import { StoreSearchPageSchema, type StoreSubmission } from '../../../packages/contracts/src/store/index.js';
 import type { PlatformDB } from '../../../packages/platform/src/db.js';
-import { memoryArtifacts, sweepOrphanArtifacts } from '../../../packages/platform/src/store/artifact-store.js';
+import { memoryArtifacts, objectStoreArtifacts, sweepOrphanArtifacts } from '../../../packages/platform/src/store/artifact-store.js';
 import { createStoreChecksWorker, runChecksOnce, runStoreChecks } from '../../../packages/platform/src/store/checks-worker.js';
 import { createStoreRoutes } from '../../../packages/platform/src/store/routes.js';
 import { decideStoreReview, listPublisherListings, reviewQueue, signedArtifactFor, submitStoreVersion } from '../../../packages/platform/src/store/submissions.js';
@@ -377,5 +378,45 @@ describe('store artifact entitlement (Codex P0)', () => {
     await listing('org-orphan', 'org', null);
     await expect(download('org-orphan', 'user_maya')).rejects.toMatchObject({ code: 'not_found' });
     await expect(download('org-orphan', 'user_sam')).resolves.toMatchObject({ listingId: 'org-orphan' });
+  });
+});
+
+describe('object store artifact reads', () => {
+  const sha = 'a'.repeat(64);
+  const bytes = Buffer.from('artifact contents');
+  const getFrom = (body: Readable | ReadableStream<Uint8Array>) => objectStoreArtifacts({
+    putObject: async () => ({}),
+    getObject: async () => ({ body }),
+  }).get(sha);
+
+  it('reads a Node Readable through the adapter', async () => {
+    await expect(getFrom(Readable.from([bytes.subarray(0, 5), bytes.subarray(5)]))).resolves.toEqual(bytes);
+  });
+
+  it('still reads Web streams', async () => {
+    await expect(getFrom(new ReadableStream({ start(c) { c.enqueue(bytes); c.close(); } }))).resolves.toEqual(bytes);
+  });
+
+  it('stops a Node stream when its chunks exceed the byte cap', async () => {
+    const body = Readable.from([Buffer.alloc(8 * 1024 * 1024), bytes]);
+    await expect(getFrom(body)).rejects.toMatchObject({ code: 'too_large' });
+    expect(body.destroyed).toBe(true);
+  });
+
+  it.each(['node', 'web'])('aborts a stalled %s body after headers arrive', async kind => {
+    const deadline = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal);
+    const body = new Readable({ read() { /* awaiting the next chunk */ } });
+    const cancel = vi.fn();
+    const web = new ReadableStream<Uint8Array>({ cancel });
+    try {
+      const pending = expect(getFrom(kind === 'node' ? body : web)).rejects.toMatchObject({ code: 'unavailable' });
+      const abort = new Promise<void>(resolve => setImmediate(() => { deadline.abort(); resolve(); }));
+      await Promise.all([pending, abort]);
+      if (kind === 'node') expect(body.destroyed).toBe(true);
+      else expect(cancel).toHaveBeenCalledOnce();
+    } finally {
+      timeout.mockRestore();
+    }
   });
 });
