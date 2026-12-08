@@ -11,6 +11,9 @@ export type ExtractedPerson = ExtractedEntity<"person", PersonData>;
 
 /** Messages you sent to someone before they count as a person you know (S-2c). */
 export const PERSON_MIN_SENT = 3;
+const MAX_PEOPLE_TRACKED = 20_000;
+const MAX_RECIPIENTS_PER_MESSAGE = 50;
+const MAX_OWN_ADDRESSES = 50;
 const AUTOMATED = /^(no-?reply|do-?not-?reply|notifications?|mailer-daemon|postmaster|support|billing|info|hello|team)([+.-]|@|$)/i;
 
 function nameFrom(address: string, name: string | null): string {
@@ -22,18 +25,23 @@ function nameFrom(address: string, name: string | null): string {
 
 /** People you write to: at least three sent messages, excluding automated and your own addresses. */
 export function extractPeople(docs: readonly SourceDoc[], options: { ownAddresses?: readonly string[] } = {}): ExtractedPerson[] {
-  const own = new Set((options.ownAddresses ?? []).map((address) => address.toLowerCase()));
+  const own = new Set((options.ownAddresses ?? []).slice(0, MAX_OWN_ADDRESSES).map((address) => address.toLowerCase()));
   const byAddress = new Map<string, { names: string[]; docs: SourceDoc[] }>();
   for (const doc of docs) {
     if (doc.kind !== "email" || doc.direction !== "sent") continue;
-    own.add(doc.from.address.toLowerCase());
-    for (const recipient of doc.to) {
+    if (own.size < MAX_OWN_ADDRESSES) own.add(doc.from.address.toLowerCase());
+    // A mass mailing is not a person you write to: only the first recipients of a message count.
+    for (const recipient of doc.to.slice(0, MAX_RECIPIENTS_PER_MESSAGE)) {
       const address = recipient.address.trim().toLowerCase();
       if (!address.includes("@") || address.length > 254) continue;
-      const entry = byAddress.get(address) ?? { names: [], docs: [] };
-      if (recipient.name) entry.names.push(recipient.name);
-      if (!entry.docs.includes(doc)) entry.docs.push(doc);
-      byAddress.set(address, entry);
+      let entry = byAddress.get(address);
+      if (!entry) {
+        if (byAddress.size >= MAX_PEOPLE_TRACKED) continue; // bounded: first seen are kept
+        entry = { names: [], docs: [] };
+        byAddress.set(address, entry);
+      }
+      if (recipient.name && entry.names.length < 5) entry.names.push(recipient.name);
+      if (!entry.docs.includes(doc) && entry.docs.length < 1_000) entry.docs.push(doc);
     }
   }
   const people: ExtractedPerson[] = [];

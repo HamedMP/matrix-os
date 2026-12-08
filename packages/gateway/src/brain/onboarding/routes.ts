@@ -55,9 +55,15 @@ export function createBrainOnboardingRoutes(runtime: () => BrainOnboardingRuntim
   // C5 "Looks right": nothing is written before this; then person notes, the learned entities, and on to suggestions.
   app.post("/onboarding/learned/confirm", bodyLimit({ maxSize: 1024, onError: tooLarge }), async (c) => {
     const input = BrainOnboardingCompleteSchema.parse(await c.req.json());
+    const current = await service().get(owner(c));
+    if (!current || current.id !== input.sessionId) throw new BrainError("not_found");
+    // Idempotent steps first, the session move last: a failure leaves the session on C5, and "Looks
+    // right" again is safe (notes are create-only; confirmed entities are not candidates any more).
+    const people = await writePersonNotes(runtime().vault, current.noted);
+    // Learned entities belong to personal apps: with that flag off they stay candidates.
+    const repository = runtime().entities;
+    const entities = repository && (await flags.isEnabled("brain_personal_apps")) ? await repository.confirmCandidates(owner(c)) : null;
     const session = await service().advance(owner(c), input.sessionId, input.baseRevision, "suggestions");
-    const people = await writePersonNotes(runtime().vault, session.noted);
-    const entities = await runtime().entities?.confirmCandidates(owner(c)) ?? null;
     return c.json({ session, people, entities });
   });
   app.post("/onboarding/complete", bodyLimit({ maxSize: 1024, onError: tooLarge }), async (c) => {
