@@ -131,6 +131,81 @@ describe("Gemini adapter review fixes", () => {
   });
 });
 
+describe("Gemini response watchdog", () => {
+  const states = (events: VoiceServerEvent[]) => events.filter((event) => event.type === "state").map((event) => event.state);
+  const speech = Buffer.alloc(3_200, Buffer.from([0, 0x10])).toString("base64");
+  const silence = Buffer.alloc(3_200).toString("base64");
+  beforeEach(() => { vi.useFakeTimers(); });
+
+  it("enters thinking after hands-free speech ends even when Gemini sends nothing", async () => {
+    const { client, events, session } = await connect();
+    session.sendAudio(silence);
+    await vi.advanceTimersByTimeAsync(1_200);
+    expect(states(events)).toEqual(["listening"]);
+    session.sendAudio(speech);
+    await vi.advanceTimersByTimeAsync(950);
+    session.sendAudio(speech);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(states(events)).toEqual(["listening"]);
+    for (let frame = 0; frame < 12; frame += 1) {
+      session.sendAudio(silence);
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    expect(states(events)).toEqual(["listening", "thinking"]);
+    client.emit("output_transcript", { type: "output_transcript", text: "Here I am." });
+    expect(states(events)).toEqual(["listening", "thinking", "speaking"]);
+    session.close();
+  });
+
+  it("enters thinking on push-to-talk release and clears it on a provider interruption", async () => {
+    const { client, events, session } = await connect("push_to_talk");
+    session.setCapture("started");
+    session.sendAudio(speech);
+    await vi.advanceTimersByTimeAsync(1_200);
+    expect(states(events)).toEqual(["listening"]);
+    session.setCapture("stopped");
+    session.setCapture("stopped");
+    expect(states(events)).toEqual(["listening", "thinking"]);
+    client.emit("interrupted", { type: "interrupted" });
+    expect(states(events)).toEqual(["listening", "thinking", "listening"]);
+    session.close();
+  });
+
+  it("enters thinking on typed input and clears it on an explicit interruption", async () => {
+    const { events, session } = await connect();
+    session.sendText("Tell me a story");
+    expect(states(events)).toEqual(["listening", "thinking"]);
+    session.interrupt("vresp_x", 0);
+    expect(states(events)).toEqual(["listening", "thinking", "listening"]);
+    session.close();
+  });
+
+  it("keeps thinking for a new typed turn when the preceding reply completes", async () => {
+    const { client, events, session } = await connect();
+    client.emit("audio", { type: "audio", data: "AAAA" });
+    session.sendText("One more thing");
+    client.emit("turn_complete", { type: "turn_complete" });
+    expect(states(events)).toEqual(["listening", "speaking", "thinking"]);
+    client.emit("audio", { type: "audio", data: "BBBB" });
+    expect(states(events)).toEqual(["listening", "speaking", "thinking", "speaking"]);
+    session.close();
+  });
+
+  it("cancels the pending hands-free transition when output arrives or the session closes", async () => {
+    const { client, events, session } = await connect();
+    session.sendAudio(speech);
+    client.emit("audio", { type: "audio", data: "AAAA" });
+    client.emit("turn_complete", { type: "turn_complete" });
+    await vi.advanceTimersByTimeAsync(1_200);
+    expect(states(events)).toEqual(["listening", "speaking", "listening"]);
+    session.sendAudio(speech);
+    session.close();
+    await vi.advanceTimersByTimeAsync(1_200);
+    expect(states(events)).toEqual(["listening", "speaking", "listening"]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
 describe("Gemini input transcript boundaries", () => {
   beforeEach(() => { vi.useFakeTimers(); });
   const finals = (events: VoiceServerEvent[]) => events.filter((event) => event.type === "transcript.final").map((event) => event.text);
