@@ -71,7 +71,7 @@ export function applyInboxItem(state: ComputerInboxState, item: ActivityInboxIte
   const items = { ...state.items };
   if (isVisible(stamped, now)) items[item.id] = stamped;
   else delete items[item.id];
-  return { ...state, items: capped(items), cursor, counts: recount(state.counts, items, cursor) };
+  return { ...state, items: capped(items), cursor, counts: recount(state.counts, Object.keys(state.items).length, items, cursor) };
 }
 
 export function applyReadMarks(state: ComputerInboxState, itemIds: readonly string[], readAt: string, device: string, seq: number): ComputerInboxState {
@@ -83,12 +83,14 @@ export function applyReadMarks(state: ComputerInboxState, itemIds: readonly stri
   return { ...state, items, cursor: Math.max(state.cursor, seq) };
 }
 
-function recount(previous: InboxCounts | null, items: Record<string, ActivityInboxItem>, seq: number): InboxCounts | null {
+function recount(previous: InboxCounts | null, previousVisible: number, items: Record<string, ActivityInboxItem>, seq: number): InboxCounts | null {
   if (!previous) return previous;
-  // Counts from the server cover rows we may not hold (paging); adjust only the needs-you total we can see.
+  // Counts from the server cover rows we may not hold (paging): move the open total by the change in
+  // the rows we hold (an item resolved lowers it), never below what we can see.
   const visible = Object.values(items);
   const needsYou = visible.filter((item) => isNeedsYou(item.kind)).length;
-  return { ...previous, needsYou: Math.max(needsYou, 0), open: Math.max(previous.open, visible.length), seq };
+  const open = Math.max(visible.length, previous.open + (visible.length - previousVisible));
+  return { ...previous, needsYou: Math.max(needsYou, 0), open, seq };
 }
 
 /** Needs-you first (INB-11), then newest. */
