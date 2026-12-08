@@ -198,7 +198,7 @@ export const INVOKE_CHANNELS = {
     response: z
       .object({
         status: z.enum(["pending", "authorized", "expired"]),
-        reason: z.literal("preview_account_mismatch").optional(),
+        reason: z.enum(["preview_account_mismatch", "denied"]).optional(),
         profile: ProfileSchema.optional(),
       })
       .strict(),
