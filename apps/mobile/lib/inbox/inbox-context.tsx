@@ -15,6 +15,7 @@ export interface InboxContextValue {
   decide: (item: MergedInboxItem, option: ApprovalOption) => Promise<void>;
   undo: (item: MergedInboxItem) => Promise<"revoked" | "conflict" | "failed">;
   viewOf: (item: MergedInboxItem) => DecisionView | undefined;
+  decidedItem: (computerId: string, itemId: string) => MergedInboxItem | undefined;
 }
 
 const InboxContext = createContext<InboxContextValue | null>(null);
@@ -28,7 +29,7 @@ export function InboxProvider({ children }: { children: ReactNode }) {
     return () => clearInterval(timer);
   }, []);
   const inbox = useInbox(studio, now);
-  const { decide, undo, viewOf } = useDecide(() => void inbox.refresh());
+  const { decide, undo, viewOf, decidedItem } = useDecide(() => void inbox.refresh());
   const value: InboxContextValue = {
     inbox,
     computerCount: studio.computers.length,
@@ -39,6 +40,7 @@ export function InboxProvider({ children }: { children: ReactNode }) {
     decide,
     undo,
     viewOf,
+    decidedItem,
   };
   return <InboxContext.Provider value={value}>{children}</InboxContext.Provider>;
 }
