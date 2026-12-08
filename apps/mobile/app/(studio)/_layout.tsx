@@ -10,6 +10,7 @@ export default function StudioLayout() {
     <MobileClientProvider>
     <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.v2.colors.background } }}>
       <Stack.Screen name="(tabs)" options={{ animation: "fade" }} />
+      <Stack.Screen name="session/[computer]/[ref]" />
     </Stack>
     </MobileClientProvider>
   );
