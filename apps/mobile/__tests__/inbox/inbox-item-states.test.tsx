@@ -4,9 +4,10 @@ import { inboxQueryKey } from "../../lib/inbox/use-inbox";
 
 jest.mock("expo-router", () => ({ useLocalSearchParams: () => ({ computer: "a:primary", item: "inb_1" }), useRouter: () => ({ push: jest.fn(), back: jest.fn() }) }));
 let mockState: { kind: string } = { kind: "loading" };
+let mockNeedsYou: unknown[] = [];
 jest.mock("../../lib/inbox/inbox-context", () => ({
   useInboxContext: () => ({
-    inbox: { merged: { needsYou: [], earlier: [] }, states: { "a:primary": mockState }, refresh: jest.fn() },
+    inbox: { merged: { needsYou: mockNeedsYou, earlier: [] }, states: { "a:primary": mockState }, refresh: jest.fn() },
     decide: jest.fn(), undo: jest.fn(), viewOf: () => undefined, decidedItem: () => undefined, isOffline: () => false,
   }),
 }));
@@ -39,5 +40,25 @@ describe("inbox cache key (Greptile #4132)", () => {
   it("differs between two self-hosted gateways", () => {
     expect(inboxQueryKey("self-hosted", { id: "self:primary", baseUrl: "https://a.example" }))
       .not.toEqual(inboxQueryKey("self-hosted", { id: "self:primary", baseUrl: "https://b.example" }));
+  });
+});
+
+describe("a question that was an approval keeps its text out of session replay (Codex run 4 P0)", () => {
+  afterEach(() => { mockNeedsYou = []; });
+
+  it("masks the title, the carried-over request and who asked", () => {
+    const { AnalyticsMask } = jest.requireActual("../../lib/analytics");
+    const { within } = jest.requireActual("@testing-library/react-native");
+    mockState = { kind: "ok" };
+    mockNeedsYou = [{
+      id: "inb_1", source: "approval", kind: "question", state: "needs_you", title: "Answer in the pane",
+      preview: "rm -rf /tmp/private", actor: { name: "fix-ci", harness: "codex" }, createdAt: 0, revision: 2,
+      computerId: "a:primary", computerLabel: "Main computer",
+    }];
+    render(<InboxItemRoute />);
+    const masks = screen.UNSAFE_getAllByType(AnalyticsMask);
+    for (const text of ["Answer in the pane", "rm -rf /tmp/private", "fix-ci · codex · Main computer"]) {
+      expect(masks.some((mask: unknown) => within(mask as never).queryByText(text) !== null)).toBe(true);
+    }
   });
 });
