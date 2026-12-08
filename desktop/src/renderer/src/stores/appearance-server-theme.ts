@@ -1,4 +1,5 @@
 import { ThemeActiveSchema, type ThemeActive } from '@matrix-os/contracts/theme-file';
+import { z } from 'zod/v4';
 import { deriveThemeVariant, getThemeVariant } from '@matrix-os/brand/themes';
 import { chromeToSemanticVars } from '@matrix-os/brand/themes/desktop-theme';
 import type { ApiClient } from '../lib/api';
@@ -26,7 +27,38 @@ export class ThemeRevisionConflict extends Error {
 }
 
 export async function readActiveTheme(api: Pick<ApiClient, 'post'>): Promise<ThemeActive> {
-  return ThemeActiveSchema.parse(await api.post('/api/v1/themes.active', {}, { timeoutMs: 10_000 }));
+  const raw = await api.post('/api/v1/themes.active', {}, { timeoutMs: 10_000 });
+  rememberThemeNotice(raw);
+  return ThemeActiveSchema.parse(raw);
+}
+
+/**
+ * The fallback notice WS-2 writes when the applied file or app theme is
+ * deleted (1ce0067f3c): toast once while it is under 10 minutes old, as Web
+ * does. Read from the themes.active answer when it carries `notice`.
+ */
+const NoticeSchema = z.object({ notice: z.object({ kind: z.literal('theme_missing'), at: z.string().max(40) }) });
+const NOTICE_FRESH_MS = 10 * 60_000;
+const shownNotices = new Set<string>();
+let pendingNotice: string | null = null;
+
+function rememberThemeNotice(raw: unknown): void {
+  const parsed = NoticeSchema.safeParse(raw);
+  if (parsed.success) pendingNotice = parsed.data.notice.at;
+}
+
+export const THEME_MISSING_TOAST = 'Your theme file is gone, so Matrix is showing.';
+
+/** The toast text for a fresh notice not yet shown in this app run, or null. Marks it shown. */
+export function takeThemeNotice(now = Date.now()): string | null {
+  const at = pendingNotice;
+  pendingNotice = null;
+  if (!at || shownNotices.has(at)) return null;
+  const time = Date.parse(at);
+  if (!Number.isFinite(time) || now - time > NOTICE_FRESH_MS || time - now > 60_000) return null;
+  shownNotices.add(at);
+  if (shownNotices.size > 32) shownNotices.delete(shownNotices.values().next().value!);
+  return THEME_MISSING_TOAST;
 }
 
 export async function applyActiveTheme(
