@@ -137,7 +137,7 @@ describe('device approval: what is asking, and Deny', () => {
     expect((await page(code.userCode)).html).not.toContain('id="deny-button"');
   });
 
-  it('answers 503 when the PostHog switch is off for the owner', async () => {
+  it('answers 503 when the PostHog switch is off, asking for the same identity as the page', async () => {
     const flags = { configured: true, evaluate: vi.fn(async () => false), onFlagChange: () => () => undefined, shutdown: async () => undefined };
     const gated = createApp({
       db, orchestrator: createOrchestrator({ db, docker: { listNetworks: vi.fn().mockResolvedValue([{ Name: 'matrixos-net' }]) } as never }),
@@ -151,7 +151,9 @@ describe('device approval: what is asking, and Deny', () => {
       body: new URLSearchParams({ userCode: code.userCode, csrf }).toString(),
     });
     expect(res.status).toBe(503);
-    expect(flags.evaluate).toHaveBeenCalledWith('studio-v2-lifecycle', { distinctId: 'user_alice' });
+    // The page and the endpoint ask PostHog for the same identity, so Deny never shows and then refuses.
+    expect(flags.evaluate.mock.calls.map((call) => call[1])).toEqual(expect.arrayContaining([{ distinctId: 'platform:studio-v2-lifecycle' }]));
+    expect(flags.evaluate.mock.calls.every((call) => call[1].distinctId === 'platform:studio-v2-lifecycle')).toBe(true);
     expect((await gated.request(`/auth/device?user_code=${code.userCode}`).then((r) => r.text()))).not.toContain('id="deny-button"');
   });
 
