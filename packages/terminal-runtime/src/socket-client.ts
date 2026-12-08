@@ -64,6 +64,11 @@ export class TerminalRuntimeSocketClient {
     return TerminalEngineStatusSchema.nullable().parse(await this.call("EngineStatus", {}));
   }
 
+  async engineHealth(): Promise<string | null> {
+    return z.enum(["herdr_core_incompatible", "herdr_terminals_lost", "herdr_terminals_unverified"]).nullable()
+      .parse(await this.call("EngineHealth", {}));
+  }
+
   async requestMigration(): Promise<boolean> {
     return this.engineMigration("request");
   }

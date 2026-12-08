@@ -94,7 +94,7 @@ export async function runHerdrDevRuntime(options: HerdrDevRuntimeOptions): Promi
     agentStatus,
     directory,
     search,
-    engineStatus: createEngineStatusReporter({ engine: "herdr", probe: () => ensureHerdrCore({ socketPath: herdrSocket, mode }) }),
+    engineStatus: createEngineStatusReporter({ engine: "herdr", bindings: { store, herdr }, lostTerminals: () => runtime.lostTerminals(), probe: () => ensureHerdrCore({ socketPath: herdrSocket, mode }) }),
   });
   await server.start();
   console.info("[terminal-runtime] dev runtime ready on herdr-core", { socket: options.socketPath });

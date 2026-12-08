@@ -554,6 +554,11 @@ export class TerminalRuntime {
           : this.zellij.findTabByInternalName
             ? await sessionScoped(() => this.zellij.findTabByInternalName!(session, tab.zellijTabName, options))
             : undefined;
+        // A live label at a different Herdr address cannot replace the saved holder.
+        if (ids && isHerdrSessionName(session) && tab.zellijTabId !== null && tab.zellijPaneId !== null
+          && (ids.tabId !== tab.zellijTabId || ids.paneId !== tab.zellijPaneId)) {
+          await sessionScoped(async () => { throw new TerminalRuntimeError("unavailable"); });
+        }
         if (tab.status === "starting" && tab.startupCommand === undefined) {
           // Records without startup intent predate stable client-supplied tab
           // IDs. Recover an already-created Zellij tab when possible; an

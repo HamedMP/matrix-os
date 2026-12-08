@@ -104,11 +104,14 @@ describe("herdr tabs across a runtime restart", () => {
     const zellij = new FakeHerdr();
     zellij.endedTabExit = async () => ({ exitCode: null });
     for (const name of ["finished", "lost"]) {
+      await store.setZellijTabDefaults();
       const tab = await store.createTab(workspace.id, { name, cwd: "" });
       const ref = { workspaceId: workspace.id, tabId: tab.id };
       await store.activateTab(ref, { tabId: 7, paneId: "terminal_7" });
       const saved = (await store.getRuntimeWorkspace(workspace.id))!.tabs[tab.id]!;
       await store.commitEngineMove(ref, saved, { engine: "herdr", tabId: 1, paneId: "terminal_1", cwd: "" }, () => undefined);
+      // This is a completed move. Pending moves recover the surviving source first.
+      await store.clearPreviousEngine(ref, saved.zellijTabName, "zellij");
       if (name === "finished") herdr.finished.set(saved.zellijTabName, 23);
     }
     const runtime = new TerminalRuntime({ store: new TerminalWorkspaceStore({ homePath }), zellij: createEngineRoutingAdapter({ zellij, herdr }) });

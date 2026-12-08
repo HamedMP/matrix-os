@@ -6,6 +6,9 @@ import {
   type TerminalEngine,
   type TerminalEngineStatus,
 } from "@matrix-os/contracts/terminal-engine";
+import { engineSessionName, storedTabEngine } from "./engine-routing-adapter.js";
+import type { HerdrCoreRuntimeAdapter } from "./herdr-core-adapter.js";
+import type { TerminalWorkspaceStore } from "./workspace-store.js";
 import { HerdrCoreUnavailableError, type HerdrCoreHandle } from "./herdr-core-service.js";
 
 /** Zellij stays the default until the flip layer (A6). */
@@ -38,10 +41,12 @@ export function herdrHealthFailure(status: TerminalEngineStatus | null): "herdr_
 
 export interface EngineStatusReporter {
   status(): Promise<TerminalEngineStatus>;
+  health(): Promise<string | null>;
 }
 
 export function createEngineStatusReporter(options: {
   engine: TerminalEngine;
+  bindings?: { store: TerminalWorkspaceStore; herdr?: HerdrCoreRuntimeAdapter | undefined };
   /** Resolves when the core answers its handshake; rejects with HerdrCoreUnavailableError otherwise. */
   probe(): Promise<HerdrCoreHandle>;
   /** `TerminalRuntime.lostTerminals`: saved tabs found with no terminal and no exit record. */
@@ -75,6 +80,40 @@ export function createEngineStatusReporter(options: {
   }
 
   return {
+    async health() {
+      if (!options.bindings) throw new Error("Terminal binding inventory unavailable");
+      const status = await observe();
+      const failure = herdrHealthFailure(status);
+      if (failure) return failure;
+      if (options.lostTerminals?.()) return "herdr_terminals_lost";
+      const expected = new Map<string, { tabId: number | null; paneId: string | null }>();
+      for (const workspace of await options.bindings.store.listRuntimeWorkspaces(true)) {
+        const session = engineSessionName(workspace.zellijSessionName, "herdr");
+        for (const tab of Object.values(workspace.tabs)) {
+          const key = `${session}:${tab.zellijTabName}`;
+          if (tab.previousEngine === "herdr") {
+            if (!tab.previousBinding) return "herdr_terminals_unverified";
+            if (expected.has(key)) return "herdr_terminals_unverified";
+            expected.set(key, tab.previousBinding);
+          } else if (storedTabEngine(workspace, tab) === "herdr" && tab.status !== "exited" && tab.status !== "failed"
+            && !(tab.status === "starting" && tab.zellijPaneId === null && tab.zellijTabId === null)) {
+            if (expected.has(key)) return "herdr_terminals_unverified";
+            expected.set(key, { tabId: tab.zellijTabId, paneId: tab.zellijPaneId });
+          }
+        }
+      }
+      if (!expected.size) return null;
+      if (!status.herdr.ready || !options.bindings.herdr) return "herdr_terminals_unverified";
+      const matched = new Set<string>();
+      for (const holder of await options.bindings.herdr.liveBindings()) {
+        const key = `${holder.session}:${holder.name}`;
+        const binding = expected.get(key);
+        if (!binding) continue;
+        if (matched.has(key) || binding.tabId !== holder.tabId || binding.paneId !== holder.paneId) return "herdr_terminals_unverified";
+        matched.add(key);
+      }
+      return matched.size === expected.size ? null : "herdr_terminals_unverified";
+    },
     status() {
       if (cached && now() - cached.at < STATUS_CACHE_MS) return Promise.resolve(cached.value);
       // Single-flight: concurrent readers share one probe.

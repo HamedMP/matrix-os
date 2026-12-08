@@ -94,7 +94,7 @@ export interface TerminalRuntimeSocketServerOptions {
     resolvePane?(sessionName: string, paneId: string): Promise<unknown>;
   };
   /** Engine and herdr-core readiness (spec 2772 A1); absent means a Zellij-only runtime. */
-  engineStatus?: { status(): Promise<unknown> };
+  engineStatus?: { status(): Promise<unknown>; health?(): Promise<string | null> };
   engineMigration?: (action: "request" | "migrate" | "rollback") => Promise<boolean>;
   /** Every terminal with its address (spec 2772 C1); absent answers an empty list. */
   directory?: { list(): Promise<unknown[]> };
@@ -426,6 +426,9 @@ export class TerminalRuntimeSocketServer {
       case "ListWorkspaces": return this.options.runtime.listWorkspaces();
       case "ListAgentStatuses": return this.options.agentStatus?.list() ?? [];
       case "EngineMigration": return (await this.options.engineMigration?.(request.input.action)) ?? false;
+      case "EngineHealth":
+        if (!this.options.engineStatus?.health) throw new TerminalRuntimeError("unavailable");
+        return this.options.engineStatus.health();
       case "EngineStatus": return (await this.options.engineStatus?.status()) ?? null;
       case "Directory": return (await this.options.directory?.list()) ?? [];
       case "Search": return (await this.options.search?.search(request.input)) ?? null;

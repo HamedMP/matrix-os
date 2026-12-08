@@ -37,6 +37,7 @@ export const TerminalRuntimeRequestSchema = z.discriminatedUnion("operation", [
   z.object({ ...RequestBase, operation: z.literal("EngineMigration"), input: z.object({
     action: z.enum(["request", "migrate", "rollback"]),
   }).strict() }).strict(),
+  z.object({ ...RequestBase, operation: z.literal("EngineHealth"), input: z.object({}).strict() }).strict(),
   z.object({ ...RequestBase, operation: z.literal("EngineStatus"), input: z.object({}).strict() }).strict(),
   z.object({ ...RequestBase, operation: z.literal("Directory"), input: z.object({}).strict() }).strict(),
   z.object({ ...RequestBase, operation: z.literal("Search"), input: TerminalSearchRequestSchema }).strict(),

@@ -14,7 +14,7 @@ import { TerminalRuntimeSocketServer } from "./socket-server.js";
 import { TerminalExitRecorder } from "./exit-recorder.js";
 import { TerminalWorkspaceStore } from "./workspace-store.js";
 import { createTerminalAgentStatusIndex } from "./agent-status.js";
-import { createEngineStatusReporter, herdrHealthFailure, resolveTerminalEngine } from "./engine-status.js";
+import { createEngineStatusReporter, resolveTerminalEngine } from "./engine-status.js";
 import { ensureHerdrCore, herdrCoreSocketPath, HerdrCoreUnavailableError, readPinnedHerdrCoreVersion } from "./herdr-core-service.js";
 import { HerdrCoreRuntimeAdapter } from "./herdr-core-adapter.js";
 import { createEngineRoutingAdapter } from "./engine-routing-adapter.js";
@@ -96,7 +96,7 @@ async function main(): Promise<void> {
   // left the core on another version or saved herdr tabs without their terminals.
   if (mode === "--herdr-health-check") {
     const client = new TerminalRuntimeSocketClient({ socketPath, timeoutMs: 10_000 });
-    const failure = herdrHealthFailure(await client.engineStatus());
+    const failure = await client.engineHealth();
     if (failure) throw new Error(failure);
     return;
   }
@@ -196,7 +196,7 @@ async function runInstalledRuntime(options: {
     ...resolveTerminalRuntimeLimits(process.env),
   });
   const engineStatus = createEngineStatusReporter({
-    engine: newWorkspaceEngine,
+    engine: newWorkspaceEngine, bindings: { store, herdr },
     lostTerminals: () => runtime.lostTerminals(),
     probe: async () => {
       if (!herdrMode) throw new HerdrCoreUnavailableError("not_installed");
@@ -251,6 +251,7 @@ async function runInstalledRuntime(options: {
     runtime,
     agentStatus,
     engineStatus: {
+      health: engineStatus.health,
       async status() {
         const status = await engineStatus.status();
         const report = migration?.status();

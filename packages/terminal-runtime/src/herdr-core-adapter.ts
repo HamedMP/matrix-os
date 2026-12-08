@@ -49,7 +49,7 @@ const STATUS_READ_CONCURRENCY = 8;
 const LabelsSchema = z.record(z.string().max(128), z.string().max(1_024)).nullable().optional().catch(null);
 const TerminalSchema = z.object({
   address: z.string().max(64),
-  pid: z.number().int().positive().nullable().optional(),
+  pid: z.number().int().positive().nullable().optional().catch(undefined),
   state: z.enum(["live", "finished"]).optional().catch(undefined),
   exit_code: z.number().int().nullable().optional().catch(null),
   finished_ms: z.number().nullable().optional().catch(null),
@@ -261,11 +261,15 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
     return this.createTab(session, { ...input, migration: true });
   }
 
-  async migrationTerminals(): Promise<Array<{ session: string; name: string; tabId: number; paneId: string }>> {
+  migrationTerminals() { return this.terminalBindings(true); }
+  liveBindings() { return this.terminalBindings(false); }
+
+  private async terminalBindings(migration: boolean): Promise<Array<{ session: string; name: string; tabId: number; paneId: string }>> {
     const listed = terminals(await this.call("terminal.list", {
-      all: true, labels: { [HERDR_LABEL.owner]: MATRIX_OWNER_VALUE, "matrix.migration": "zellij" },
+      all: migration, labels: { [HERDR_LABEL.owner]: MATRIX_OWNER_VALUE, ...(migration && { "matrix.migration": "zellij" }) },
     }));
     return listed.flatMap((terminal) => {
+      if (!migration && (terminal.state !== "live" || isFinished(terminal))) return [];
       const session = terminal.labels?.[HERDR_LABEL.workspace];
       const name = terminal.labels?.[HERDR_LABEL.tab];
       const ids = locate(terminal);
