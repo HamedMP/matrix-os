@@ -160,6 +160,24 @@ describe("Electron Desktop device authorization sign-in", () => {
     expect(vi.mocked(invoke).mock.calls.filter(([channel]) => channel === "auth:poll")).toHaveLength(1);
   });
 
+  it("says the sign-in was denied, not expired, when the owner pressed Deny", async () => {
+    vi.useFakeTimers();
+    vi.mocked(invoke).mockImplementation(async (channel) => {
+      if (channel === "auth:start-device-flow") return { userCode: "ABCD-EFGH", verificationUri: "https://app.matrix-os.com/auth/device", expiresIn: 2700 } as never;
+      if (channel === "auth:poll") return { status: "expired", reason: "denied" } as never;
+      return undefined as never;
+    });
+    render(<SignIn />);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Sign in" })));
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    const alert = screen.getByRole("alert").textContent ?? "";
+    expect(alert).toMatch(/sign-in denied/i);
+    expect(alert).not.toMatch(/expired/i);
+    expect((screen.getByRole("button", { name: "Sign in" }) as HTMLButtonElement).disabled).toBe(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
+    expect(vi.mocked(invoke).mock.calls.filter(([channel]) => channel === "auth:poll")).toHaveLength(1);
+  });
+
   it.each(["signed-out", "rejected"])("offers recovery when the approved connection refresh is %s", async (outcome) => {
     vi.useFakeTimers();
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);

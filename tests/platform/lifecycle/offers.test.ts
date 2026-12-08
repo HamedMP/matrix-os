@@ -27,8 +27,18 @@ describe('GET /billing/offers', () => {
     for (const state of ['open', 'full', 'closed'] as const) {
       const res = await app({ freeOfferState: async () => state }).request('/billing/offers');
       expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({ free: { state, region: 'eu' }, catalog: 'current', observedAt: AT.toISOString() });
+      expect(await res.json()).toMatchObject({
+        free: { state, region: 'eu' }, builder: { availability: 'available' }, catalog: 'current', observedAt: AT.toISOString(),
+      });
     }
+  });
+
+  // Codex review P1: the Free card promised six hours whatever the sleeper used.
+  it('reports the idle threshold the sleeper uses, so the Free card copy matches it', async () => {
+    const byDefault = await app({ freeOfferState: async () => 'open' }).request('/billing/offers');
+    expect((await byDefault.json()).free.idleSleepMinutes).toBe(360);
+    const explicit = await app({ env: { ...ON, MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES: '90' }, freeOfferState: async () => 'open' }).request('/billing/offers');
+    expect((await explicit.json()).free.idleSleepMinutes).toBe(90);
   });
 
   it('reports the catalog checkout sells, so plan cards never promise more memory', async () => {
@@ -36,6 +46,30 @@ describe('GET /billing/offers', () => {
     expect((await v2.json()).catalog).toBe('studio-v2');
     const override = await app({ env: { ...ON, MATRIX_RUNTIME_CATALOG: 'studio-v2', MATRIX_RUNTIME_CATALOG_JSON: '{}' } }).request('/billing/offers');
     expect((await override.json()).catalog).toBe('current');
+  });
+
+  // Codex review P1: a custom catalog answered `current`, so cards showed memory checkout does not sell.
+  it('reports the memory checkout sells per plan and region, including a custom catalog', async () => {
+    const memory = async (env: NodeJS.ProcessEnv, planSlug: string, regionSlug: string) => {
+      const body = await (await app({ env }).request('/billing/offers')).json() as { machines: { planSlug: string; regionSlug: string; memoryGb: number }[] };
+      return body.machines.find((machine) => machine.planSlug === planSlug && machine.regionSlug === regionSlug)?.memoryGb;
+    };
+    expect(await memory(ON, 'matrix_builder', 'region_fsn1')).toBe(16);
+    expect(await memory({ ...ON, MATRIX_RUNTIME_CATALOG: 'studio-v2' }, 'matrix_builder', 'region_fsn1')).toBe(32);
+    const custom = {
+      ...ON,
+      MATRIX_RUNTIME_CATALOG: 'studio-v2',
+      MATRIX_RUNTIME_CATALOG_JSON: JSON.stringify({ profiles: [
+        { sku: 'builder', label: 'Builder', provider: 'hetzner', serverType: 'ccx23', vcpu: 4, memoryGb: 24, diskGb: 160, active: true },
+        { sku: 'builder', label: 'Builder', provider: 'hetzner', serverType: 'ccx33', vcpu: 8, memoryGb: 48, diskGb: 240, regionSlug: 'region_ash', active: true },
+        { sku: 'max', label: 'Max', provider: 'hetzner', serverType: 'ccx43', vcpu: 16, memoryGb: 64, diskGb: 360, active: false },
+      ] }),
+    };
+    expect(await memory(custom, 'matrix_builder', 'region_fsn1')).toBe(24);
+    expect(await memory(custom, 'matrix_builder', 'region_ash')).toBe(48);
+    // Checkout sells no Starter or active Max shape from this catalog: nothing is promised for them.
+    expect(await memory(custom, 'matrix_starter', 'region_fsn1')).toBeUndefined();
+    expect(await memory(custom, 'matrix_max', 'region_fsn1')).toBeUndefined();
   });
 
   it('is unavailable, not an error, when there is no free provisioner or the read fails', async () => {

@@ -47,6 +47,29 @@ describe("PlanCards", () => {
     expect(text).not.toContain("32 GB");
   });
 
+  it("shows the memory the server says checkout sells, over either bundled catalog", () => {
+    const machines = [
+      { planSlug: "matrix_builder", regionSlug: "region_fsn1", memoryGb: 24 },
+      { planSlug: "matrix_builder", regionSlug: "region_ash", memoryGb: 48 },
+    ] as const;
+    render(<PlanCards regionSlug="region_fsn1" selected={null} onSelect={() => undefined} catalog="studio-v2" machines={machines} />);
+    const builder = screen.getByText("Builder").closest("button")!.textContent ?? "";
+    expect(builder).toContain("24 GB · always on");
+    expect(builder).not.toContain("32 GB");
+    // A plan the server named no shape for falls back to today's shapes; Max is never offered.
+    expect(screen.getByText("Starter").closest("button")!.textContent).toContain("4 GB");
+    expect(screen.queryByText("Max")).toBeNull();
+  });
+
+  it("says the Free computer sleeps after the threshold the server reports", () => {
+    const { rerender } = render(<PlanCards regionSlug="region_fsn1" selected={null} onSelect={() => undefined} freeOffer="open" />);
+    expect(screen.getByText("Free").closest("button")!.textContent).toContain("sleeps after 6 h idle");
+    rerender(<PlanCards regionSlug="region_fsn1" selected={null} onSelect={() => undefined} freeOffer="open" freeIdleSleepMinutes={90} />);
+    const text = screen.getByText("Free").closest("button")!.textContent ?? "";
+    expect(text).toContain("sleeps after 90 min idle");
+    expect(text).not.toContain("6 h");
+  });
+
   it("reports the chosen plan", () => {
     const onSelect = vi.fn();
     render(<PlanCards regionSlug="region_ash" selected={null} onSelect={onSelect} freeOffer="open" />);
@@ -109,7 +132,12 @@ describe("lifecycle flag stub and offers client", () => {
     expect(await fetchBillingOffers(async () => new Response("{}", { status: 503 }))).toBeNull();
     expect(await fetchBillingOffers(async () => Response.json({ free: { state: "weird", region: "eu" } }))).toBeNull();
     expect(await fetchBillingOffers(async () => { throw new TypeError("offline"); })).toBeNull();
-    const ok = { free: { state: "full", region: "eu" }, catalog: "current", observedAt: "2026-12-08T01:00:00.000Z" };
+    const ok = {
+      free: { state: "full", region: "eu", idleSleepMinutes: 360 },
+      catalog: "current",
+      machines: [{ planSlug: "matrix_builder", regionSlug: "region_fsn1", memoryGb: 24 }],
+      observedAt: "2026-12-08T01:00:00.000Z",
+    };
     expect(await fetchBillingOffers(async () => Response.json(ok))).toEqual(ok);
     warn.mockRestore();
   });

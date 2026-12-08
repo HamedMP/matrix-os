@@ -2,7 +2,7 @@
 
 import { getMatrixDeveloperToolPreinstallLimit, type MatrixHostedBillingRegionSlug } from "@matrix-os/contracts";
 import { useEffect, useState } from "react";
-import type { MachineCatalog } from "@matrix-os/contracts/lifecycle";
+import type { BillingOffers } from "@matrix-os/contracts/lifecycle";
 import { PlanCards, RegionPicker, fetchBillingOffers, type PlanChoice } from "@matrix-os/ui/billing";
 import { DeveloperToolsSelector } from "@/components/onboarding/DefaultInstallsStep";
 import type { DeveloperToolId } from "@/components/onboarding/developer-tools";
@@ -35,11 +35,11 @@ export function BillingStudioPlanPicker({
   onClearDeveloperTools: () => void;
 }) {
   // Cards show the catalog checkout sells here; until /billing/offers answers, today's shapes.
-  const [catalog, setCatalog] = useState<MachineCatalog>("current");
+  const [offers, setOffers] = useState<Pick<BillingOffers, "catalog" | "machines">>({ catalog: "current" });
   useEffect(() => {
     let live = true;
     void fetchBillingOffers((input, init) => fetch(input, { ...init, credentials: "include", cache: "no-store" }))
-      .then((offers) => { if (live && offers) setCatalog(offers.catalog); });
+      .then((answer) => { if (live && answer) setOffers({ catalog: answer.catalog, machines: answer.machines }); });
     return () => { live = false; };
   }, []);
   const allowedPlans = new Set(profiles.map((profile) => profile.planSlug));
@@ -56,7 +56,8 @@ export function BillingStudioPlanPicker({
         selected={selectedProfile.planSlug}
         onSelect={handlePlan}
         disabledPlans={disabledPlans}
-        catalog={catalog}
+        catalog={offers.catalog}
+        machines={offers.machines}
       />
       <div className="space-y-2">
         <p className="text-sm font-medium">Region</p>

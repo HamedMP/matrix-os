@@ -451,16 +451,42 @@ function getPlanDefinition(slug: MatrixBillingPlanSlug): BillingPlanDefinition {
   return plan;
 }
 
+function resolveCatalogProfile(
+  catalog: RuntimeCatalog,
+  sku: string,
+  regionSlug: MatrixHostedBillingRegionSlug,
+): RuntimeCatalogProfile | null {
+  return catalog.profiles.find(
+    (profile) => profile.sku === sku && profile.active && profile.regionSlug === regionSlug,
+  ) ?? catalog.profiles.find(
+    (profile) => profile.sku === sku && profile.active && profile.regionSlug === null,
+  ) ?? null;
+}
+
 export function resolveServerType(
   catalog: RuntimeCatalog,
   sku: string,
   regionSlug: MatrixHostedBillingRegionSlug,
 ): string | null {
-  return catalog.profiles.find(
-    (profile) => profile.sku === sku && profile.active && profile.regionSlug === regionSlug,
-  )?.serverType ?? catalog.profiles.find(
-    (profile) => profile.sku === sku && profile.active && profile.regionSlug === null,
-  )?.serverType ?? null;
+  return resolveCatalogProfile(catalog, sku, regionSlug)?.serverType ?? null;
+}
+
+/**
+ * The memory checkout sells per plan and region (spec 2792 LC-3), resolved
+ * exactly as checkout resolves the server type, so `/billing/offers` and the
+ * plan cards agree with it for the bundled catalogs and for custom JSON.
+ * A plan and region with no sellable shape is left out.
+ */
+export function offeredMachines(catalog: RuntimeCatalog): Array<{
+  planSlug: MatrixBillingPlanSlug;
+  regionSlug: MatrixHostedBillingRegionSlug;
+  memoryGb: number;
+}> {
+  return DEFAULT_BILLING_PLAN_DEFINITIONS.flatMap((plan) => MATRIX_HOSTED_BILLING_REGIONS.flatMap((region) => {
+    const memoryGb = resolveCatalogProfile(catalog, plan.defaultCatalogSku, region.slug)?.memoryGb;
+    if (memoryGb === undefined || !Number.isFinite(memoryGb) || memoryGb <= 0 || memoryGb > 4096) return [];
+    return [{ planSlug: plan.slug, regionSlug: region.slug, memoryGb }];
+  }));
 }
 
 function resolveServerTypes(catalog: RuntimeCatalog, sku: string): string[] {

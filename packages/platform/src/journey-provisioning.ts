@@ -122,7 +122,7 @@ export function createJourneyProvisioner(
       handle: identity.handle,
       displayName: identity.displayName,
       email: identity.email,
-      runtimeId: `vps:${provisioned.machineId}`,
+      runtimeId: `${provisioned.substrate === 'metal' ? 'metal' : 'vps'}:${provisioned.machineId}`,
     });
     await provisionMatrixAccounts(clerkUserId, identity.handle);
   };

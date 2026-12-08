@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RuntimeLifecycleStatus } from '@matrix-os/contracts/runtime-lifecycle';
 import { freePlanSleepSentence } from '@matrix-os/contracts/free-plan-copy';
+import { FREE_PLAN_PRESENTATION, freePlanCardSummary } from '@matrix-os/contracts/lifecycle';
 import { getUserMachine, insertUserMachine, upsertBillingEntitlement, type PlatformDB } from '../../../packages/platform/src/db.js';
 import { buildFreeEntitlement } from '../../../packages/platform/src/free-tier/free-entitlement.js';
 import { loadFreeTierIdleSleepMinutes } from '../../../packages/platform/src/free-tier/config.js';
@@ -101,8 +102,25 @@ describe('free computer idle threshold', () => {
     }
     expect(loadFreeTierIdleSleepMinutes({ MATRIX_FLAGS: 'all', MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES: '15' })).toBe(15);
     expect(loadFreeTierIdleSleepMinutes(STUDIO)).toBe(360);
-    expect(loadFreeTierIdleSleepMinutes({ MATRIX_FLAGS: 'all' })).toBe(60);
     expect(loadFreeTierIdleSleepMinutes({})).toBe(60);
+  });
+
+  // Codex review P1: turning the capability on without the override kept 60 minutes.
+  it('defaults to six hours where the lifecycle capability is installed and no threshold is set', () => {
+    expect(loadFreeTierIdleSleepMinutes({ MATRIX_FLAGS: 'all' })).toBe(360);
+    expect(loadFreeTierIdleSleepMinutes({ MATRIX_FLAGS: 'studio_v2,studio_v2_lifecycle', MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES: ' ' })).toBe(360);
+    expect(loadFreeTierIdleSleepMinutes({ MATRIX_FLAGS: 'studio_v2,studio_v2_lifecycle', MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES: '90' })).toBe(90);
+    expect(loadFreeTierIdleSleepMinutes({ MATRIX_FLAGS: 'studio_v2' })).toBe(60);
+    expect(() => loadFreeTierIdleSleepMinutes({ MATRIX_FLAGS: 'all', MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES: '6h' })).toThrow(/15 to 1440/);
+  });
+
+  it('sleeps a computer idle 6 h, not 1 h, when only the capability is set', async () => {
+    const hourIdle = await seedIdle(61 * MINUTE);
+    const due = await seedIdle(6 * HOUR);
+    const { sleeper } = sleeperWith({ MATRIX_FLAGS: 'studio_v2,studio_v2_lifecycle' });
+    await sleeper.sleepTick(NOW);
+    expect((await getUserMachine(db, hourIdle))?.status).toBe('running');
+    expect((await getUserMachine(db, due))?.status).toBe('suspended');
   });
 
   it('derives the sleep sentence from the same value', () => {
@@ -110,6 +128,9 @@ describe('free computer idle threshold', () => {
     expect(freePlanSleepSentence(60)).toContain('after 60 minutes without use');
     expect(freePlanSleepSentence(90)).toContain('after 90 minutes without use');
     expect(freePlanSleepSentence(1440)).toContain('after 24 hours without use');
+    expect(freePlanCardSummary(360)).toBe('Shared · sleeps after 6 h idle · starter AI credit');
+    expect(freePlanCardSummary(90)).toBe('Shared · sleeps after 90 min idle · starter AI credit');
+    expect(FREE_PLAN_PRESENTATION.summary).toBe(freePlanCardSummary(360));
   });
 });
 

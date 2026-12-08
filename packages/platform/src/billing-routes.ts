@@ -3,7 +3,7 @@ import { matrixServerTypesForPlan } from '@matrix-os/contracts';
 import { rememberGoogleAttribution } from './billing/google-attribution-store.js';
 import { createStripeWebhookHandler } from './billing/webhook-handler.js';
 import { createBillingTrackingRoutes } from './billing/tracking-routes.js';
-import { resolveNewCardTrialDays } from './billing/trial-policy.js';
+import { newCardTrialsEnabledFor, resolveNewCardTrialDays } from './billing/trial-policy.js';
 import { Hono, type Context } from 'hono';
 import { createBillingStatusHandler } from './billing-status-route.js';
 import { bodyLimit } from 'hono/body-limit';
@@ -87,6 +87,8 @@ export type {
   StripeWebhookEvent,
 } from './billing/stripe-client.js';
 import { errorCodeOf, errorNameOf, logEvent, logOperatorDetail } from './structured-log.js';
+import { resolveBuilderAvailability } from './lifecycle/builder-availability.js';
+import { METAL_SERVER_TYPE } from './substrates/metal-paid-builder.js';
 
 const BILLING_BODY_LIMIT = 16 * 1024;
 const STRIPE_WEBHOOK_BODY_LIMIT = 1024 * 1024;
@@ -180,8 +182,14 @@ export function createBillingRoutes(options: {
   ) => void;
   /** Writes an owner's plan to Clerk metadata after their entitlement write commits (ENG-520). */
   planSync?: Pick<OwnerPlanSync, 'schedule'>;
-  /** Server PostHog flags: `large-plan-sales` gates plans above Builder. */
+  /**
+   * Server PostHog flags: `studio-v2-lifecycle` (spec 2792 LC-6: no card trials
+   * under it; absent means env decides) and `large-plan-sales` (plans above
+   * Builder; absent means not sold).
+   */
   flags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
+  /** Read-only metal capacity for one Builder (spec 2792 LC-3); absent means this deployment has no metal. */
+  builderAvailability?: import('./lifecycle/builder-availability.js').BuilderAvailabilityReader;
 }): Hono {
   const app = new Hono();
   const env = options.env ?? process.env;
@@ -222,7 +230,8 @@ export function createBillingRoutes(options: {
     attempt: NonNullable<Awaited<ReturnType<typeof getActiveCheckoutAttempt>>>,
     retryFailed = false,
   ) {
-    if (attempt.runtimeSlot !== 'primary') {
+    // A metal plan is built after payment: it has no server prepared before billing.
+    if (attempt.runtimeSlot !== 'primary' || attempt.serverType === METAL_SERVER_TYPE) {
       if (!attempt.checkoutUrl) throw new Error('checkout_url_missing');
       return c.json({ url: attempt.checkoutUrl }, 200);
     }
@@ -291,6 +300,25 @@ export function createBillingRoutes(options: {
       distinctId: clerkUserId,
       properties: checkoutProperties,
     });
+
+    // A plan on Matrix bare metal never runs on Hetzner (spec 2792 LC-3): with
+    // no room it is a waitlist, refused here before any Stripe call or attempt.
+    const onMetal = serverType === METAL_SERVER_TYPE;
+    if (onMetal) {
+      // Only Builder has a metal shape to build.
+      const refusal = parsed.data.planSlug !== 'matrix_builder'
+        ? 'plan_unavailable'
+        : await resolveBuilderAvailability({ env, read: options.builderAvailability }) === 'available' ? null : 'builder_waitlist';
+      if (refusal) {
+        emitTelemetry(BILLING_CHECKOUT_FAILED_EVENT, {
+          distinctId: clerkUserId,
+          properties: { ...checkoutProperties, failure_code: refusal, http_status: 409 },
+        });
+        return c.json({ error: refusal }, 409);
+      }
+    }
+    // Prebilling prepares a Hetzner server before payment; a metal plan has none.
+    const prebilling = onMetal ? undefined : options.prebilling;
 
     const refuseFreeOwner = () => {
       emitTelemetry(BILLING_CHECKOUT_FAILED_EVENT, {
@@ -379,7 +407,7 @@ export function createBillingRoutes(options: {
       if (serverType && !developerToolsAllowedForServerType(serverType, developerTools)) {
         return c.json({ error: 'Invalid request' }, 400);
       }
-      if (primaryPrebillingRequired && parsed.data.runtimeSlot === 'primary' && !options.prebilling) {
+      if (primaryPrebillingRequired && !onMetal && parsed.data.runtimeSlot === 'primary' && !prebilling) {
         return c.json(BILLING_UNAVAILABLE_RESPONSE, 503);
       }
       const checkoutClaim = {
@@ -392,11 +420,14 @@ export function createBillingRoutes(options: {
         regionSlug: parsed.data.regionSlug,
         ...(serverType ? { serverType } : {}),
       };
+      // Resolved once per request, before the claim transaction (PostHog is never asked inside it).
+      const newCardTrials = parsed.data.runtimeSlot === 'primary'
+        && await newCardTrialsEnabledFor({ env, flags: options.flags }, clerkUserId);
       const claimAttempt = () => parsed.data.runtimeSlot === 'primary'
         ? claimCardTrialCheckoutAttempt(options.db, {
             id: randomUUID(),
             ...checkoutClaim,
-          }, env.MATRIX_CARD_TRIALS_ENABLED === 'true'
+          }, newCardTrials
             ? resolveNewCardTrialDays(parsed.data.planSlug, starterTrialDays, cardTrialDays)
             : null)
         : claimCheckoutAttempt(options.db, {
@@ -492,9 +523,9 @@ export function createBillingRoutes(options: {
       }
       const customer = await getBillingCustomerByClerkUserId(options.db, clerkUserId);
       let preparation: { intentId: string; expiresAt: string } | undefined;
-      if (options.prebilling && serverType && parsed.data.runtimeSlot === 'primary') {
+      if (prebilling && serverType && parsed.data.runtimeSlot === 'primary') {
         try {
-          preparation = await options.prebilling.createIntent({
+          preparation = await prebilling.createIntent({
             checkoutAttemptId: attempt.attempt.id,
             clerkUserId,
             runtimeSlot: 'primary',
@@ -509,7 +540,7 @@ export function createBillingRoutes(options: {
           logEvent('WARNING', 'billing.prebilling_intent_unavailable', { clerkUserId, errorName: errorNameOf(err) });
         }
       }
-      if (options.prebilling && parsed.data.runtimeSlot === 'primary' && !preparation) {
+      if (prebilling && parsed.data.runtimeSlot === 'primary' && !preparation) {
         await abandonCreatingCheckoutAttempt(options.db, attempt.attempt.id, currentTime.toISOString());
         return c.json(BILLING_UNAVAILABLE_RESPONSE, 503);
       }
@@ -547,7 +578,7 @@ export function createBillingRoutes(options: {
       }
       if (preparation) {
         try {
-          const started = await options.prebilling?.startPreparation({
+          const started = await prebilling?.startPreparation({
             intentId: preparation.intentId,
             stripeSessionId: session.id,
             stripeSessionExpiresAt: session.expiresAt ?? preparation.expiresAt,
@@ -744,6 +775,7 @@ export function createBillingRoutes(options: {
     now,
     cardTrialDays,
     starterTrialDays,
+    ...(options.flags ? { flags: options.flags } : {}),
     resolveClerkUserId: (c) => resolveRouteClerkUserId(c, 'status'),
     resolvePublicRecurringPrice,
     resolveRuntimePlacement,

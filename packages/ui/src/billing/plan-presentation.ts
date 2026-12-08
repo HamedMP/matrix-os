@@ -9,7 +9,7 @@ import {
   type MatrixHostedBillingRegion,
   type MatrixHostedBillingRegionSlug,
 } from "@matrix-os/contracts";
-import { FREE_PLAN_PRESENTATION, PLAN_PRESENTATIONS, type MachineCatalog } from "@matrix-os/contracts/lifecycle";
+import { FREE_PLAN_PRESENTATION, PLAN_PRESENTATIONS, freePlanCardSummary, type MachineCatalog, type OfferedMachine } from "@matrix-os/contracts/lifecycle";
 
 /**
  * Plan and region cards derived only from the bundled catalog (spec 2792
@@ -24,17 +24,23 @@ export interface PlanCardModel {
 }
 
 /**
- * Cards follow the catalog checkout sells (from `/billing/offers`); unknown
- * means today's shapes, never more memory than delivered. Only sold plans
- * get a card (Starter, Builder); 64 GB is the contact card instead.
+ * Cards follow what checkout sells. `machines` (from `/billing/offers`) is the
+ * memory per plan and region and wins when present; a plan it does not name,
+ * or no answer at all, shows today's shapes, never more memory than delivered.
+ * Only sold plans get a card (Starter, Builder); 64 GB is the contact card instead.
  */
-export function planCardModels(regionSlug: MatrixHostedBillingRegionSlug, catalog: MachineCatalog = "current"): PlanCardModel[] {
-  const profiles = catalog === "studio-v2" ? MATRIX_STUDIO_V2_MACHINE_PROFILES : MATRIX_HOSTED_MACHINE_PROFILES;
+export function planCardModels(
+  regionSlug: MatrixHostedBillingRegionSlug,
+  catalog: MachineCatalog = "current",
+  machines?: readonly OfferedMachine[],
+): PlanCardModel[] {
+  const profiles = catalog === "studio-v2" && !machines ? MATRIX_STUDIO_V2_MACHINE_PROFILES : MATRIX_HOSTED_MACHINE_PROFILES;
   return MATRIX_HOSTED_BILLING_PLANS.filter((plan) => MATRIX_SOLD_PLAN_SLUGS.includes(plan.slug)).flatMap((plan) => {
     const machine = resolveMatrixMachineProfile(plan.slug, regionSlug, profiles);
     if (!machine) return [];
+    const sold = machines?.find((entry) => entry.planSlug === plan.slug && entry.regionSlug === regionSlug);
     const presentation = PLAN_PRESENTATIONS[plan.slug];
-    const parts = [`${machine.memoryGb} GB`, presentation.alwaysOn ? "always on" : "sleeps when idle", presentation.agentsEstimate];
+    const parts = [`${sold?.memoryGb ?? machine.memoryGb} GB`, presentation.alwaysOn ? "always on" : "sleeps when idle", presentation.agentsEstimate];
     return [{
       slug: plan.slug,
       label: plan.label,
@@ -52,6 +58,11 @@ export const FREE_CARD_MODEL = {
   hosting: FREE_PLAN_PRESENTATION.hostingLabel,
   ownMachinesNote: FREE_PLAN_PRESENTATION.ownMachinesNote,
 } as const;
+
+/** The Free card line for the threshold `/billing/offers` reported; without one, the Studio v2 default. */
+export function freeCardDetail(idleSleepMinutes?: number): string {
+  return idleSleepMinutes === undefined ? FREE_CARD_MODEL.detail : freePlanCardSummary(idleSleepMinutes);
+}
 
 export interface RegionOptionModel {
   slug: MatrixHostedBillingRegionSlug;
