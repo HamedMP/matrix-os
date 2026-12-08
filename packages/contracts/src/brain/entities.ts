@@ -13,7 +13,7 @@ export const BrainEntityStatusSchema = z.enum(["candidate", "confirmed", "dismis
 export type BrainEntityStatus = z.infer<typeof BrainEntityStatusSchema>;
 
 export const BRAIN_ENTITY_EVIDENCE_MAX = 8;
-export const BrainEvidenceKindSchema = z.enum(["receipt", "renewal", "invoice", "usage", "sent_mail", "calendar", "note"]);
+export const BrainEvidenceKindSchema = z.enum(["receipt", "renewal", "invoice", "usage", "sent_mail", "received_mail", "calendar", "note"]);
 export type BrainEvidenceKind = z.infer<typeof BrainEvidenceKindSchema>;
 
 /** A pointer to the source item behind a fact; never the item's content. */
