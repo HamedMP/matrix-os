@@ -16,7 +16,7 @@ export interface ChatBranchingRouteOptions {
 
 function branchingFailure(context: Context, error: unknown) {
   if (error instanceof ChatForkTooLargeError) {
-    return context.json({ error: ws5SafeError("resource_unavailable", "This chat is too long to fork here. Fork from a later reply.") }, 413);
+    return context.json({ error: ws5SafeError("resource_unavailable", "This chat is too long to fork here. Fork from an earlier reply.") }, 413);
   }
   if (error instanceof ChatForkGoogleContextError) {
     return context.json({ error: ws5SafeError("chat_conflict", "Chats with Google data can't be forked yet.") }, 409);

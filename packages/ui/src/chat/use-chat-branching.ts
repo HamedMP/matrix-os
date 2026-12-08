@@ -4,7 +4,7 @@ import type { Ws5ChatClient } from "./ws5-chat-client.js";
 
 /** Allowlisted copy only: server and transport errors never reach the UI verbatim. */
 export const FORK_FAILED = "Couldn't fork this chat. Try again.";
-export const FORK_TOO_LARGE = "This chat is too long to fork here. Fork from a later reply.";
+export const FORK_TOO_LARGE = "This chat is too long to fork here. Fork from an earlier reply.";
 
 /** Web clients throw `{status}`, the Electron API client throws `{httpStatus}`. */
 export function ws5HttpStatus(error: unknown): number | undefined {

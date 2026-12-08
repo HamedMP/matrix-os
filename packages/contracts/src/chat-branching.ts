@@ -60,6 +60,6 @@ export function forkChatTitle(parentTitle: string): string {
   return title.length > 200 ? `${title.slice(0, 199)}…` : title;
 }
 
-/** Copy limits (spec 2783 "Resource management"). Over either, the fork answers 413 "Fork from a later reply". */
+/** Copy limits (spec 2783 "Resource management"). Over either, the fork answers 413 "Fork from an earlier reply". */
 export const FORK_MAX_MESSAGES = 5_000;
 export const FORK_MAX_PART_BYTES = 32 * 1024 * 1024;
