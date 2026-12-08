@@ -170,9 +170,10 @@ export function registerGrowthWorkers(input: {
   const appOrigin = input.env.MATRIX_APP_ORIGIN ?? 'https://app.matrix-os.com';
   if (input.mailer && loaded.config.clerkSecretKey) {
     const emails = createClerkVerifiedEmailReader({ secretKey: loaded.config.clerkSecretKey });
+    const { claimTokenKey } = loaded.config;
     const mailer = input.mailer;
     workers.push({ name: 'outbox-sender', intervalMs: 30_000, singleFlight: false, run: gated(async (db, at) => {
-      await sendDueInvites({ db, mailer, emails, now: () => at, claimUrl: (token) => `${appOrigin}/claim/${token}` });
+      await sendDueInvites({ db, mailer, emails, claimTokenKey, now: () => at, claimUrl: (token) => `${appOrigin}/claim/${token}` });
     }) });
   }
   const running = startGrowthWorkers({ db: input.db, workers });

@@ -9,6 +9,8 @@ import { DEFAULT_FREE_REGION_ID, GrowthRegionIdSchema } from '@matrix-os/contrac
 export interface GrowthConfig {
   /** Key for the email HMAC (R-AB-1, R-WL-2); never a plain hash, never logged. */
   emailHmacKey: Buffer;
+  /** Separate platform key for retry-stable claim tokens. */
+  claimTokenKey: Buffer;
   defaultRegion: { id: string; label: string };
   /** Seed cap for the default region: the existing global free ceiling. */
   defaultRegionCap: number;
@@ -48,6 +50,7 @@ export function loadGrowthConfig(env: NodeJS.ProcessEnv): GrowthConfigResult {
     ok: true,
     config: {
       emailHmacKey,
+      claimTokenKey: Buffer.from(hkdfSync('sha256', material, 'matrix-growth', 'claim-token-v1', 32)),
       defaultRegion: { id: data.GROWTH_DEFAULT_REGION, label: data.GROWTH_DEFAULT_REGION_LABEL },
       defaultRegionCap: data.MATRIX_FREE_TIER_MAX_RUNTIMES,
       ...(data.CLERK_SECRET_KEY ? { clerkSecretKey: data.CLERK_SECRET_KEY } : {}),

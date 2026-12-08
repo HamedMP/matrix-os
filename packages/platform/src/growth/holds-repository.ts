@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { sql } from 'kysely';
 import type { PlatformDB } from '../db.js';
 import { withAccountDeletionOwnerLock } from '../account-deletion/admission.js';
@@ -316,12 +316,33 @@ async function releaseLapsedClaims(trx: PlatformDB, input: { at: Date; limit?: n
   return released;
 }
 
-/** Rotates the hold's claim token for a new invite email; returns the raw token once. */
+/** Installs a new random token when the caller explicitly requests rotation. */
 export async function rotateClaimToken(db: PlatformDB, holdId: string): Promise<string | null> {
   const token = newClaimToken();
   const row = await db.executor.updateTable('growth_waitlist_holds')
     .set({ token_hash: hashClaimToken(token) })
     .where('id', '=', holdId).where('claimed_at', 'is', null).where('released_at', 'is', null)
+    .returning('id').executeTakeFirst();
+  return row ? token : null;
+}
+
+/** Reconstructs the same token while this outbox generation owns the lease. */
+export async function prepareInviteClaimToken(db: PlatformDB, input: {
+  holdId: string; outboxId: string; generation: number; leaseToken: string; key: Buffer;
+}): Promise<string | null> {
+  const derive = (generation: number) => createHmac('sha256', input.key)
+    .update(`${input.holdId}:${generation}`).digest('base64url');
+  const token = derive(input.generation);
+  const hash = hashClaimToken(token);
+  const recognizedHashes = [hash];
+  if (input.generation > 1) recognizedHashes.push(hashClaimToken(derive(input.generation - 1)));
+  const row = await db.executor.updateTable('growth_waitlist_holds').set({ token_hash: hash })
+    .where('id', '=', input.holdId).where('claimed_at', 'is', null).where('released_at', 'is', null)
+    // Keep an older randomly issued link valid if this worker cannot recover it.
+    .where((eb) => eb.or([eb('token_hash', 'is', null), eb('token_hash', 'in', recognizedHashes)]))
+    .where((eb) => eb.exists(eb.selectFrom('growth_outbox').select('id')
+      .where('id', '=', input.outboxId).where('hold_id', '=', input.holdId)
+      .where('generation', '=', input.generation).where('lease_token', '=', input.leaseToken)))
     .returning('id').executeTakeFirst();
   return row ? token : null;
 }
