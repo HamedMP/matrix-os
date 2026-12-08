@@ -5,6 +5,7 @@ import {
 } from "@matrix-os/contracts/app-os";
 import { isPublicApiOperationName, type ApiAccessClaims } from "@matrix-os/contracts/public-api";
 import { requiredAppOsScope, type AppOsScope } from "@matrix-os/contracts/app-os";
+import { createPublicTerminalAdmission, type PublicTerminalAdmission } from "./terminal-socket.js";
 import { createTokenCallAuditor, logAuditWriteFailure } from "./token-call-audit.js";
 import { mountPublicStreams } from "./streams.js";
 import type { ExternalActionLog } from "./external-action-log.js";
@@ -187,6 +188,7 @@ function isGatewayCall(name: string): name is AppOsCallName {
 
 export interface PublicApiHandle {
   routes: Hono;
+  publicTerminal: PublicTerminalAdmission;
   /** Mount a first-party REST path onto an operation (spec 2773 A6). */
   defineApiRoute(app: Hono, operation: AppOsCallName, route: { method: ExtraApiRoute["method"]; path: string }): void;
   extraRoutes(): readonly ExtraApiRoute[];
@@ -202,6 +204,7 @@ export interface PublicApiHandle {
  */
 export function createPublicApiRoutes(deps: PublicApiDeps): PublicApiHandle {
   const auditTokenCall = createTokenCallAuditor(deps);
+  const publicTerminal = createPublicTerminalAdmission(deps, auditTokenCall);
   const run = createPublicCallRunner(deps, auditTokenCall);
   const extra: ExtraApiRoute[] = [];
   const routes = new Hono();
@@ -233,10 +236,13 @@ export function createPublicApiRoutes(deps: PublicApiDeps): PublicApiHandle {
   });
 
   return {
-    routes,
+    routes, publicTerminal,
     extraRoutes: () => extra,
     closeStreams: () => streams.closeAll(),
-    closeTokenStreams: (tokenIds) => streams.closeTokenStreams(tokenIds),
+    closeTokenStreams(tokenIds) {
+      streams.closeTokenStreams(tokenIds);
+      publicTerminal.closeTokenStreams(tokenIds);
+    },
     defineApiRoute(app, operation, route) {
       if (!isGatewayCall(operation)) throw new Error(`defineApiRoute: ${operation} has no public gateway binding`);
       if (!route.path.startsWith("/api/") || route.path.startsWith(`${PUBLIC_API_PREFIX}/`)) {

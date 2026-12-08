@@ -9,6 +9,7 @@ import {
   isPublicSseStreamName, PUBLIC_SSE_STREAMS, type PublicSseEvent, type PublicSseInput, type PublicSseStreamName, type StreamCursor,
 } from "@matrix-os/contracts/public-api";
 import { MatrixClientError } from "./errors.js";
+import { createTerminalSocket, type TerminalAttach, type TerminalSocket } from "./terminal-socket.js";
 import { sseConnector } from "./stream-sse.js";
 import { subscribeWithResume, type Subscription } from "./subscribe.js";
 
@@ -27,7 +28,9 @@ export type SubscribeFn = <N extends PublicSseStreamName>(
 import { httpTransport, type ClientAuth } from "./transport-http.js";
 
 /** One computer: the gateway namespaces, its own flags and its own connection state (spec 2773 S1, S4). */
-export type ComputerClient = GatewayNamespaces & {
+export type TerminalNamespace = { readonly terminal: GatewayNamespaces["terminal"] & { tab: { attach: TerminalAttach } } };
+
+export type ComputerClient = GatewayNamespaces & TerminalNamespace & {
   readonly slot: string;
   readonly connection: ConnectionMonitor;
   readonly flags: ClientFlags;
@@ -42,13 +45,18 @@ export type ComputerClient = GatewayNamespaces & {
   dispose(): void;
 };
 
-export function createComputerClient(slot: string, transport: ClientTransport, connection: ConnectionMonitor, subscribe: SubscribeFn = resyncWithoutStream): ComputerClient {
+export function createComputerClient(
+  slot: string, transport: ClientTransport, connection: ConnectionMonitor,
+  subscribe: SubscribeFn = resyncWithoutStream, terminalSocket: TerminalSocket = createTerminalSocket(),
+): ComputerClient {
   const describe = (options?: CallOptions) => callOperation(transport, "system.describe", {}, options);
   const flags = createClientFlags(async () => (await describe()).flags as Partial<Record<StudioV2Flag, boolean>>);
-  return Object.assign(buildNamespaces(GATEWAY_CALL_NAMES, transport), {
+  const namespaces = buildNamespaces(GATEWAY_CALL_NAMES, transport);
+  return Object.assign(namespaces, {
     slot, connection, flags, describe, subscribe,
+    terminal: Object.assign(namespaces.terminal, { tab: { attach: terminalSocket.attach } }),
     call: <N extends GatewayCallName>(name: N, input?: unknown, options?: CallOptions) => callOperation(transport, name, input, options),
-    dispose: () => connection.dispose(),
+    dispose() { terminalSocket.dispose(); connection.dispose(); },
   }) as unknown as ComputerClient;
 }
 
@@ -109,11 +117,13 @@ export function createComputerDirectory(options: {
   platformUrl: string;
   auth: ClientAuth;
   fetch?: typeof fetch;
+  WebSocket?: typeof WebSocket;
   computers: ComputersNamespace;
   /** The computer this renderer is served from, reached at `gatewayUrl` without a lookup. */
-  local?: { slot: string; transport: ClientTransport; connection: ConnectionMonitor; subscribe?: SubscribeFn };
+  local?: { slot: string; transport: ClientTransport; connection: ConnectionMonitor; subscribe?: SubscribeFn; terminalSocket?: TerminalSocket };
 }) {
   const clients = new Map<string, ComputerClient>();
+  let disposed = false;
   function lazyTransport(slot: string, connection: ConnectionMonitor): ClientTransport {
     let resolved: Promise<ClientTransport> | null = null;
     return {
@@ -131,7 +141,8 @@ export function createComputerDirectory(options: {
       },
     };
   }
-  return (slot: string): ComputerClient => {
+  function computer(slot: string): ComputerClient {
+    if (disposed) throw new MatrixClientError("unavailable");
     const cached = clients.get(slot);
     if (cached) {
       clients.delete(slot);
@@ -139,11 +150,12 @@ export function createComputerDirectory(options: {
       return cached;
     }
     const client = options.local && options.local.slot === slot
-      ? createComputerClient(slot, options.local.transport, options.local.connection, options.local.subscribe)
+      ? createComputerClient(slot, options.local.transport, options.local.connection, options.local.subscribe, options.local.terminalSocket)
       : (() => {
         const connection = createConnectionMonitor();
         const base = () => options.computers.get(slot).then((computer) => `${options.platformUrl.replace(/\/+$/, "")}${computer.gatewayPath}`);
-        return createComputerClient(slot, lazyTransport(slot, connection), connection, sseSubscribe(base, options.auth, connection, options.fetch));
+        const terminal = createTerminalSocket({ base, auth: options.auth, WebSocket: options.WebSocket });
+        return createComputerClient(slot, lazyTransport(slot, connection), connection, sseSubscribe(base, options.auth, connection, options.fetch), terminal);
       })();
     if (clients.size >= MAX_COMPUTER_CLIENTS) {
       const [oldest, evicted] = clients.entries().next().value!;
@@ -152,5 +164,12 @@ export function createComputerDirectory(options: {
     }
     clients.set(slot, client);
     return client;
-  };
+  }
+  return Object.assign(computer, {
+    dispose() {
+      disposed = true;
+      for (const client of clients.values()) client.dispose();
+      clients.clear();
+    },
+  });
 }

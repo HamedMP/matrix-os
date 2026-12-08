@@ -45,7 +45,7 @@ export function isApiAccessTokenCandidate(bearer: string): boolean {
   }
 }
 
-/** Set by the auth middleware on `/api/v1/*` only, after the access JWT verified (spec 2773 K3). */
+/** Set by auth on `/api/v1/*` or an App OS upgrade after the access JWT verified (spec 2773 K3). */
 export const API_TOKEN_CLAIMS_CONTEXT_KEY = "apiTokenClaims";
 
 /** Token ids revoked on the platform, pushed to this gateway (A4); capped and expiring. */

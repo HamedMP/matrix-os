@@ -18,6 +18,7 @@ export interface AppOsDeps extends AppOsDispatchDeps {
   homePath: string;
   /** Shared with whatever removes apps. Created here when absent; closed here either way. */
   grants?: AppOsGrantStore;
+  publicTerminal?: AppOsSocketOptions["publicTerminal"];
   /** Defaults to `process.env`; read once at registration. */
   env?: NodeJS.ProcessEnv;
   /** Defaults to `APP_OS_GATEWAY_TIMEOUT_MS`. */
@@ -93,7 +94,7 @@ export function registerAppOs(app: Hono, deps: AppOsDeps): AppOsHandle {
       const required = ["terminalWorkspaceRuntime", "terminalLiveOwnership", "workspaceSessionRuntimeBridge", "terminalWorkspaceProjectAdmission"] as const;
       for (const name of required) if (!terminal[name]) throw new Error(`App OS streams need ${name}`);
       socket = registerAppOsSocket({
-        app, upgradeWebSocket, terminal, terminalEvents, authorize, resolveOwner,
+        app, upgradeWebSocket, terminal, terminalEvents, authorize, resolveOwner, publicTerminal: deps.publicTerminal,
         onGrantsChanged: listener => grants.onChanged(listener),
         resolveIdentity: async name => (await describeInstalledApp(homePath, name))?.app.identity ?? name,
       });

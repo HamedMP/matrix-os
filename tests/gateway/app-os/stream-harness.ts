@@ -1,3 +1,6 @@
+import { once } from "node:events";
+import { serve } from "@hono/node-server";
+import { createNodeWebSocket } from "@hono/node-ws";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,7 +12,7 @@ import {
   type AppOsFailure, type AppOsOperationName, type AppOsScope, type AppOsServerFrame,
 } from "@matrix-os/contracts/app-os";
 import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
-import { registerAppOsSocket } from "../../../packages/gateway/src/app-os/socket.js";
+import { registerAppOsSocket, type AppOsSocketOptions } from "../../../packages/gateway/src/app-os/socket.js";
 import { createTerminalEventHub } from "../../../packages/gateway/src/terminal-agent/events.js";
 import { createTerminalLiveOwnership } from "../../../packages/gateway/src/terminal-live-ownership.js";
 
@@ -21,7 +24,7 @@ export const OWNERSHIP_KEY = `${OWNER}:${REF.workspaceId}:${REF.tabId}`;
 /** Any app installation. The authorizer sends one with every approval request. */
 export const INSTALLATION = "a".repeat(64);
 export const needsApproval = () => appOsFailure("approval_required", "terminal.control", INSTALLATION);
-export const ATTACH = { ref: REF, mode: "control", cols: 80, rows: 24 };
+export const ATTACH = { ref: REF, mode: "control", cols: 80, rows: 24 } as const;
 const SIZE = { cols: 80, rows: 24 };
 
 type Authorized = { ok: true; app: { identity: string }; scope: AppOsScope } | AppOsFailure;
@@ -39,7 +42,9 @@ function tab(ref: { workspaceId: string; tabId: string }, name: string, accessSc
  * a fake peer and a fake terminal runtime. `peer.hold()` stops write completions,
  * which is what a connection that does not drain looks like to the gateway.
  */
-export async function appOsHarness(overrides: Record<string, unknown> = {}, admission: Record<string, unknown> = {}) {
+export async function appOsHarness(overrides: Record<string, unknown> = {}, admission: Record<string, unknown> = {},
+  native?: (app: Hono) => Pick<AppOsSocketOptions, "publicTerminal">,
+) {
   const homePath = await mkdtemp(join(tmpdir(), "app-os-stream-"));
   cleanup.push(() => rm(homePath, { recursive: true, force: true }));
   const workspaces = [
@@ -79,13 +84,15 @@ export async function appOsHarness(overrides: Record<string, unknown> = {}, admi
     ({ ok: true, app: { identity: app }, scope: requiredAppOsScope(operation as AppOsOperationName, input) }));
 
   const app = new Hono();
+  const nativeOptions = native?.(app);
+  const ws = native && createNodeWebSocket({ app });
   let upgraded: WSEvents | undefined;
   const upgradeWebSocket = ((createEvents: (context: never) => WSEvents | Promise<WSEvents>) => async (context: never) => {
     upgraded = await createEvents(context);
     return new Response(null, { status: 200 });
   }) as unknown as UpgradeWebSocket;
   const socket = registerAppOsSocket({
-    app, upgradeWebSocket, authorize,
+    app, upgradeWebSocket: ws?.upgradeWebSocket ?? upgradeWebSocket, authorize,
     onGrantsChanged: (listener: (identity: string) => void) => {
       grantListeners.add(listener);
       return () => { grantListeners.delete(listener); };
@@ -108,9 +115,21 @@ export async function appOsHarness(overrides: Record<string, unknown> = {}, admi
       logBestEffortFailure: vi.fn(),
       logUnexpectedWsSendFailure: vi.fn(),
     },
+    ...nativeOptions,
     ...overrides,
   });
   cleanup.push(() => socket.close());
+
+  async function listen(): Promise<string> {
+    if (!ws) throw new Error("native transport disabled");
+    const server = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" });
+    ws.injectWebSocket(server);
+    cleanup.splice(cleanup.length - 1, 0, () => new Promise<void>((resolve) => { server.close(() => resolve()); }));
+    if (!server.listening) await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("no listener");
+    return `http://127.0.0.1:${address.port}`;
+  }
 
   async function connect(query = "app=my-terminal", installation = `&installation=${INSTALLATION}`) {
     upgraded = undefined;
@@ -169,7 +188,7 @@ export async function appOsHarness(overrides: Record<string, unknown> = {}, admi
   }
 
   return {
-    app, socket, authorize, attachments, runtime, listWorkspaces, ownership, hub, connect, grantListeners,
+    app, socket, authorize, attachments, runtime, listWorkspaces, ownership, hub, connect, listen, grantListeners,
     grantsChanged: (identity = "my-terminal") => { for (const listener of grantListeners) listener(identity); },
   };
 }

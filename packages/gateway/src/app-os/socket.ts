@@ -14,6 +14,9 @@ import {
   type AppOsClientFrame,
   type AppOsSubscribeName,
 } from "@matrix-os/contracts/app-os";
+import { isPublicSocketStreamName } from "@matrix-os/contracts/public-api";
+import { API_TOKEN_CLAIMS_CONTEXT_KEY } from "../public-api/token-auth.js";
+import type { PublicTerminalAdmission } from "../public-api/terminal-socket.js";
 import { AppIdentitySchema } from "@matrix-os/contracts";
 import type { RequestPrincipal } from "../request-principal.js";
 import type { AppOsOwnerResolver } from "./owner.js";
@@ -40,6 +43,7 @@ export interface AppOsSocketOptions extends AppOsTerminalDeps {
   onGrantsChanged(listener: (identity: string) => void): () => void;
   /** The owner rule of the call route, so a caller refused there is refused here. */
   resolveOwner: AppOsOwnerResolver;
+  publicTerminal?: PublicTerminalAdmission;
   /** The installed app's one identity, or the name as given when none is installed. */
   resolveIdentity(app: string): Promise<string>;
 }
@@ -60,6 +64,8 @@ interface Connection {
   raw: RawSocket;
   outbox: AppOsOutbox;
   lastFrameAt: number;
+  publicTerminal?: Extract<ReturnType<PublicTerminalAdmission["resolve"]>, { ok: true }>;
+  expiry?: ReturnType<typeof setTimeout>;
   /** Open streams by the host's id. */
   streams: Map<string, { stream: AppOsStream; sends: boolean }>;
   /** Streams holding a slot: the open ones, and closed ones still settling. At most 8. */
@@ -67,7 +73,7 @@ interface Connection {
 }
 
 /** An upgrade. It counts as a socket from before its app is looked up. */
-type Admitted = Pick<Connection, "app" | "installation" | "identity" | "principal">;
+type Admitted = Pick<Connection, "app" | "installation" | "identity" | "principal" | "publicTerminal">;
 /** `late` settles with null once the time for the whole upgrade is over. */
 interface Place { timer: NodeJS.Timeout; late: Promise<null>; giveUp(): void }
 
@@ -96,6 +102,7 @@ export function registerAppOsSocket(options: AppOsSocketOptions): { close(): Pro
   /** Forget a connection, whatever state its peer is in. Nothing is sent. */
   function release(connection: Connection): boolean {
     if (!connections.delete(connection)) return false;
+    clearTimeout(connection.expiry);
     connection.outbox.close();
     for (const stream of [...connection.slots]) stream.close();
     if (connections.size === 0 && sweepTimer) {
@@ -181,6 +188,11 @@ export function registerAppOsSocket(options: AppOsSocketOptions): { close(): Pro
       outbox: createAppOsOutbox({ send: (text, done) => { raw.send(text, done); } }, () => { evictDead(connection); }),
     };
     connections.add(connection);
+    const expiresAt = connection.publicTerminal?.expiresAt;
+    if (expiresAt !== undefined) {
+      connection.expiry = setTimeout(() => disconnect(connection, 1008, "Expired"), Math.max(0, expiresAt - Date.now()));
+      connection.expiry.unref();
+    }
     if (!sweepTimer) {
       sweepTimer = setInterval(sweepIdle, IDLE_SWEEP_MS);
       sweepTimer.unref();
@@ -193,18 +205,23 @@ export function registerAppOsSocket(options: AppOsSocketOptions): { close(): Pro
     const { id, operation, input } = frame;
     const refuse = (code: AppOsRefusalCode) => { connection.outbox.reply({ type: "error", id, error: appOsFailure(code).error }); };
     if (!isSubscribeOperation(operation)) { refuse("invalid_request"); return; }
+    if (connection.publicTerminal && !isPublicSocketStreamName(operation)) { refuse("denied"); return; }
     const parsed = parseAppOsStreamInput(operation, input);
     if (!parsed.ok) { refuse(parsed.code); return; }
     if (connection.slots.size >= APP_OS_STREAMS_PER_DOCUMENT || streamSlots >= APP_OS_STREAMS) { refuse("busy"); return; }
     // Both slots are taken here, before anything is awaited.
     streamSlots++;
+    const publicAttach = connection.publicTerminal?.attach();
     const stream = openAppOsStream({
       app: connection.app, installation: connection.installation, id, operation, input,
-      authorize: options.authorize,
-      open: (sink) => openAppOsSource(options, connection.principal, operation, parsed.input, sink),
+      authorize: publicAttach?.authorize ?? options.authorize,
+      open: (sink) => openAppOsSource(options, connection.principal, operation, parsed.input, publicAttach ? {
+        ...sink, opened() { sink.opened(); publicAttach.finish("ok"); },
+      } : sink),
       outbox: connection.outbox,
       onClosed: () => { connection.streams.delete(id); },
       onReleased: () => {
+        publicAttach?.finish("error");
         connection.slots.delete(stream);
         streamSlots--;
       },
@@ -237,9 +254,26 @@ export function registerAppOsSocket(options: AppOsSocketOptions): { close(): Pro
     }
   });
 
+  const stopRevocations = options.publicTerminal?.onRevoked((ids) => {
+    for (const connection of connections) {
+      const tokenId = connection.publicTerminal?.tokenId;
+      if (tokenId && ids.includes(tokenId)) disconnect(connection, 1008, "Revoked");
+    }
+  });
+
   /** Everything the upgrade depends on, its place included, decided before it. */
   async function admit(c: Context): Promise<Admitted | { status: 400 | 401 | 403 | 429 | 500 | 503 }> {
     if (stopped) return { status: 503 };
+    const hasApp = c.req.query("app") !== undefined || c.req.query("installation") !== undefined;
+    if (!hasApp && options.publicTerminal) {
+      const caller = options.publicTerminal.resolve(c);
+      if (!caller.ok) return { status: caller.status };
+      const identity = caller.tokenId ?? "public-owner";
+      const admitted: Admitted = { app: identity, identity, installation: "", principal: caller.principal, publicTerminal: caller };
+      if (appIsFull(admitted) || !reserve(admitted)) return { status: 429 };
+      return admitted;
+    }
+    if (c.get(API_TOKEN_CLAIMS_CONTEXT_KEY as never)) return { status: 403 };
     const owner = options.resolveOwner(c);
     if (!owner.ok) return { status: owner.status };
     const apps = c.req.queries("app") ?? [];
@@ -304,6 +338,7 @@ export function registerAppOsSocket(options: AppOsSocketOptions): { close(): Pro
       if (stopped) return;
       stopped = true;
       stopListening();
+      stopRevocations?.();
       for (const [admitted, place] of [...upgrading]) {
         unreserve(admitted);
         // One whose app is still being looked up is answered now.
