@@ -162,3 +162,17 @@ describe("push actions only where the unlock check holds (Codex P0)", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 });
+
+describe("a failed answer that cannot post its notice (Codex run 4 P1-2)", () => {
+  it("opens the Inbox instead of rejecting", async () => {
+    mockStore.set(DEVICE_SECRET_KEY, SECRET.toString("base64url"));
+    const secureStore = jest.requireMock("expo-secure-store");
+    secureStore.getItemAsync.mockImplementation(async (key: string) => mockStore.get(key) ?? null);
+    const { answerPushAction } = require("../../lib/notifications/mobile-actions");
+    jest.requireMock("expo-notifications").scheduleNotificationAsync.mockRejectedValueOnce(new Error("unavailable"));
+    const action = { v: 1, approvalId: "apr_n", revision: 2, actionToken: TOKEN, diffLines: 3 };
+    const response = { actionIdentifier: "deny", notification: { request: { identifier: "n-notice", content: { data: { v: 1, notificationId: "n", handle: "alice", runtimeSlot: "primary", mobileAction: action } } } } };
+    const fetchImpl = jest.fn(async () => new Response("{}", { status: 503 }));
+    await expect(answerPushAction(response, { fetchImpl, os: "ios" })).resolves.toBe("open");
+  });
+});
