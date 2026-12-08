@@ -58,6 +58,29 @@ describe("useOfficeHome reconciliation", () => {
     expect(result.current.counts?.pinned).toBe(0);
   });
 
+  // Fault (Codex r8 P1 6): another window swapped pin A for pin B, so the count stayed at one. Show more
+  // appended A's newer unpinned revision while Pinned still listed A, and nothing reloaded.
+  it("reconciles Pinned when a later Recent page shows a newer pin change at the same count", async () => {
+    const first = Array.from({ length: 24 }, (_, index) => row(`Documents/${index}.docx`));
+    const a = row("Documents/a.docx", { pinnedAt: "2026-12-01T00:00:00.000Z", lastOpenedAt: "2026-11-29T00:00:00.000Z" });
+    const b = row("Documents/b.docx", { lastOpenedAt: "2026-11-28T00:00:00.000Z" });
+    const aUnpinned = { ...a, pinnedAt: null, revision: 2 };
+    const bPinned = { ...b, pinnedAt: "2026-12-02T00:00:00.000Z", revision: 2 };
+    let swapped = false;
+    const list = vi.fn(async ({ view, cursor }: { view: string; cursor?: string }) => {
+      if (view === "pinned") return page([swapped ? bPinned : a], 1);
+      if (cursor === "page-two") { swapped = true; return page([aUnpinned, bPinned], 1); }
+      return { ...page(first, 1), nextCursor: "page-two" };
+    });
+    const bridge = { list } as unknown as MatrixOSOfficeHome;
+    const { result } = renderHook(() => useOfficeHome(bridge, "swap"));
+    await waitFor(() => expect(result.current.pinned.map((item) => item.id)).toEqual([a.id]));
+    await act(async () => result.current.loadMore("recent"));
+    await waitFor(() => expect(result.current.pinned.map((item) => item.id)).toEqual([bPinned.id]));
+    expect(result.current.items.find((item) => item.id === a.id)?.pinnedAt).toBeNull();
+    expect(result.current.counts?.pinned).toBe(1);
+  });
+
   it("keeps a restored file on the second Recent page after reconciliation", async () => {
     const first = Array.from({ length: 24 }, (_, index) => row(`Documents/${index}.docx`));
     const later = row("Documents/later.docx", { lastOpenedAt: "2026-11-30T00:00:00.000Z" });
@@ -509,5 +532,38 @@ describe("useOfficeHomeFlag recheck", () => {
     act(() => { window.dispatchEvent(new Event("focus")); });
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(result.current).toBe(true);
+  });
+
+  // Fault (Codex r8 P1 7): two failed probes during a gateway outage dropped a confirmed home back to
+  // the legacy start screen, hiding the cached Home and its stale state.
+  it("keeps a probe-confirmed home on through a gateway outage of several rechecks", async () => {
+    let answer: () => Promise<unknown> = async () => ({ enabled: true });
+    const bridge = { officeHome: { enabled: () => answer() } } as never;
+    const { result } = renderHook(() => useOfficeHomeFlag(bridge));
+    await waitFor(() => expect(result.current).toBe(true));
+    answer = async () => { throw bridgeError("unavailable"); };
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      act(() => { window.dispatchEvent(new Event("focus")); });
+      await new Promise((resolve) => setTimeout(resolve, 2_100));
+    }
+    expect(result.current).toBe(true);
+  }, 15_000);
+
+  // Fault: the gateway's explicit off (flag or kill switch) waited for a second answer.
+  it("switches off at once when the gateway answers that the home is off", async () => {
+    let answer: () => Promise<unknown> = async () => ({ enabled: true });
+    const bridge = { features: { office_v2: true }, officeHome: { enabled: () => answer() } } as never;
+    const { result } = renderHook(() => useOfficeHomeFlag(bridge));
+    await waitFor(() => expect(result.current).toBe(true));
+    answer = async () => ({ enabled: false });
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    await waitFor(() => expect(result.current).toBe(false));
+  });
+
+  // Fault: a cold start on a host without a snapshot showed the new home when the gateway did not answer.
+  it("stays on the shipped screen on a cold start whose probe fails", async () => {
+    const bridge = { officeHome: { enabled: async () => { throw bridgeError("unavailable"); } } } as never;
+    const { result } = renderHook(() => useOfficeHomeFlag(bridge));
+    await waitFor(() => expect(result.current).toBe(false));
   });
 });

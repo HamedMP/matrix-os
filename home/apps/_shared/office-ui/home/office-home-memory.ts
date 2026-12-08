@@ -96,19 +96,37 @@ export function cacheHomeLists(key: string, recent: OfficeHomeListReply, pinned:
   return "applied";
 }
 
-/** Expanding reads a single page. A changed pin count calls for a fresh read of all the loaded pages. */
+/**
+ * Expanding reads a single page. The page is checked against the other view with the same rules as a
+ * full refresh: a newer revision of a row wins in both lists at once, and any disagreement (or a changed
+ * pin count) calls for a fresh read of all the loaded pages.
+ */
 export function cacheHomePage(key: string, view: HomeListView, cursor: string, reply: OfficeHomeListReply, generation: number): boolean {
   const entry = memory.get(key);
   const snapshot = entry?.snapshot;
   if (!entry || !snapshot || entry.generation !== generation || snapshot.cursors[view] !== cursor) return true;
-  const field = view === "recent" ? "items" : "pinned";
   const rows = reply.items.filter((item) => !stillRemoved(entry.removed, item));
   const pages = { ...snapshot.pages, [view]: Math.min(HOME_PAGE_CAP, snapshot.pages[view] + 1) };
-  const combined = mergeById(rows, snapshot[field]);
   const nextCursor = pages[view] < HOME_PAGE_CAP ? reply.nextCursor : null;
-  const changed = reply.counts.pinned !== snapshot.counts.pinned
-    || (view === "pinned" && reply.counts.pinned !== null && nextCursor === null && combined.length !== reply.counts.pinned);
-  publish(key, entry, { ...snapshot, [field]: combined, pages, cursors: { ...snapshot.cursors, [view]: nextCursor },
+  let items = view === "recent" ? mergeById(rows, snapshot.items) : snapshot.items;
+  let pinned = view === "pinned" ? mergeById(rows, snapshot.pinned) : snapshot.pinned;
+  let disagrees = false;
+  const pinnedComplete = (view === "pinned" ? nextCursor : snapshot.cursors.pinned) === null;
+  for (const row of rows) {
+    const other = (view === "recent" ? snapshot.pinned : snapshot.items).find((item) => item.id === row.id);
+    if (!other) {
+      if (view === "recent" && row.pinnedAt !== null && pinnedComplete) disagrees = true;
+      continue;
+    }
+    if (other.revision === row.revision) continue;
+    if (other.pinnedAt !== row.pinnedAt) disagrees = true;
+    const newer = other.revision > row.revision ? other : row;
+    items = replaceHomeRow(items, newer, false);
+    pinned = replacePinnedRow(pinned, newer);
+  }
+  const changed = disagrees || reply.counts.pinned !== snapshot.counts.pinned
+    || (view === "pinned" && reply.counts.pinned !== null && nextCursor === null && pinned.length !== reply.counts.pinned);
+  publish(key, entry, { ...snapshot, items, pinned, pages, cursors: { ...snapshot.cursors, [view]: nextCursor },
     counts: changed ? { ...snapshot.counts, pinned: null } : snapshot.counts });
   return !changed;
 }

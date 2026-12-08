@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+
 /**
  * Opens Settings → Integrations to connect an account (spec 2788 MAIL-2, CAL-3).
  *
@@ -8,6 +10,46 @@
  */
 export interface ConnectBridge {
   openApp?: (name: string, path: string) => void;
+  integrations?: () => Promise<Array<{ service: string; status: string }>>;
+}
+
+/**
+ * Whether the owner has `service` connected: "connected" (an active account),
+ * "disconnected" (none, or a host without the integrations list, where Connect
+ * still applies), or "unknown" while the list is loading or could not be read;
+ * an unknown state claims neither. Read again when the window comes back, so a
+ * connection made in Settings shows without a reload.
+ */
+export type ServiceConnection = "connected" | "disconnected" | "unknown";
+
+export function useServiceConnection(bridge: ConnectBridge | undefined, service: string): ServiceConnection {
+  const list = bridge?.integrations;
+  const [state, setState] = useState<ServiceConnection>(list ? "unknown" : "disconnected");
+  const [check, setCheck] = useState(0);
+  useEffect(() => {
+    if (typeof window === "undefined") return undefined;
+    const again = () => { if (typeof document === "undefined" || document.visibilityState !== "hidden") setCheck((value) => value + 1); };
+    window.addEventListener("focus", again);
+    document.addEventListener("visibilitychange", again);
+    return () => { window.removeEventListener("focus", again); document.removeEventListener("visibilitychange", again); };
+  }, []);
+  useEffect(() => {
+    if (!list) { setState("disconnected"); return undefined; }
+    let live = true;
+    list.call(bridge).then(
+      (services) => {
+        if (!live) return;
+        const active = Array.isArray(services) && services.some((entry) => entry?.service === service && entry.status === "active");
+        setState(active ? "connected" : "disconnected");
+      },
+      (error: unknown) => {
+        console.warn("[office] integrations unavailable", error instanceof Error ? error.name : "UnknownError");
+        if (live) setState("unknown");
+      },
+    );
+    return () => { live = false; };
+  }, [bridge, list, service, check]);
+  return state;
 }
 
 export const SETTINGS_INTEGRATIONS_LINK = (service: string) => `settings://integrations?connect=${encodeURIComponent(service)}`;
