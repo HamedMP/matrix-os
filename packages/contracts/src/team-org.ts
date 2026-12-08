@@ -30,7 +30,8 @@ export const TeamMemberSchema = z.object({
   displayName: z.string().trim().min(1).max(200),
   emailAddress: z.email().max(320).optional(),
   role: OrganizationManagementRoleSchema,
-  joinedAt: z.iso.datetime(),
+  /** Omitted until the projection keeps the membership's creation time (its update time is not a join date). */
+  joinedAt: z.iso.datetime().optional(),
 }).strict();
 
 export const TeamOrganizationSummarySchema = z.object({
