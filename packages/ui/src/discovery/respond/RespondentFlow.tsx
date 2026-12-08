@@ -11,6 +11,11 @@ function messageOf(cause: unknown): string {
   return cause instanceof DiscoveryClientError ? cause.message : "Something went wrong. Try again.";
 }
 
+/** Start and decline need an invitation (Codex P0-1); the generic 403 copy talks about admins. */
+function notInvited(cause: unknown): string | null {
+  return cause instanceof DiscoveryClientError && cause.code === "forbidden" ? "You are not invited to this interview. Ask the organiser for an invitation." : null;
+}
+
 /** One person's own interview in Matrix (R5 member path): consent → text interview → review → Share. */
 export function RespondentFlow({ transport, interviewer, title, voiceAvailable, now }: { transport: RespondentTransport; interviewer?: string; title?: string; voiceAvailable: boolean; now: () => number }) {
   const [mine, setMine] = useState<MyInterview | null>(null);
@@ -55,14 +60,30 @@ export function RespondentFlow({ transport, interviewer, title, voiceAvailable, 
     transport.get(sessionId).then(setSession).catch((cause: unknown) => setError(messageOf(cause)));
   }, [transport, sessionId]);
 
-  const start = () => void write(() => transport.start()).then((ok) => { if (ok) setDeclined(false); });
+  /** Starts on the exact card shown; if the organiser changed it meanwhile, show the new card and ask again. */
+  const start = async () => {
+    if (!mine) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setSession(await transport.start(mine.consentCard.cardHash));
+      setDeclined(false);
+    } catch (cause: unknown) {
+      if (cause instanceof DiscoveryClientError && cause.code === "revision_conflict") {
+        setMine(await transport.mine());
+        setError("The consent card changed while you were reading. Please read it again before you start.");
+      } else setError(notInvited(cause) ?? messageOf(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
   const decline = async () => {
     setBusy(true);
     try {
       await transport.decline();
       setDeclined(true);
     } catch (cause: unknown) {
-      setError(messageOf(cause));
+      setError(notInvited(cause) ?? messageOf(cause));
     } finally {
       setBusy(false);
     }
@@ -88,8 +109,8 @@ export function RespondentFlow({ transport, interviewer, title, voiceAvailable, 
       <div className="mdisc-respond">
         {banner}
         {declined
-          ? <Declined onAnswerInWriting={start} />
-          : <ConsentCard title={title || mine.interviewTitle || "Before we start"} interviewer={interviewer ?? mine.interviewer} text={mine.consentCard.text} voiceAvailable={voiceAvailable} busy={busy} onStart={start} onDecline={() => void decline()} />}
+          ? <Declined onAnswerInWriting={() => void start()} />
+          : <ConsentCard title={title || mine.interviewTitle || "Before we start"} interviewer={interviewer ?? mine.interviewer} text={mine.consentCard.text} voiceAvailable={voiceAvailable} busy={busy} onStart={() => void start()} onDecline={() => void decline()} />}
       </div>
     );
   }

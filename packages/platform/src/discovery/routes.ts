@@ -38,7 +38,8 @@ export interface DiscoveryRoutesOptions {
 
 const RelayActionSchema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('mine') }),
-  z.strictObject({ action: z.literal('start') }),
+  // The hash of the consent card the respondent saw; the host refuses a start on any other card.
+  z.strictObject({ action: z.literal('start'), cardHash: z.string().regex(/^[a-f0-9]{64}$/) }),
   z.strictObject({ action: z.literal('decline') }),
   z.strictObject({ action: z.literal('get'), sessionId: z.string().max(40) }),
   z.strictObject({ action: z.literal('answer'), sessionId: z.string().max(40), baseRevision: z.number().int().positive(), text: z.string().max(4096) }),

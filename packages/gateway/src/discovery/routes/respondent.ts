@@ -32,7 +32,7 @@ const Who = { ...Base, participantId: ParticipantIdSchema };
 export const RespondentRelaySchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("identify"), ...Base, email: z.string().trim().toLowerCase().max(254).pipe(z.email()) }),
   z.strictObject({ action: z.literal("mine"), ...Who }),
-  z.strictObject({ action: z.literal("start"), ...Who }),
+  z.strictObject({ action: z.literal("start"), ...Who, cardHash: z.string().regex(/^[a-f0-9]{64}$/) }),
   z.strictObject({ action: z.literal("decline"), ...Who }),
   z.strictObject({ action: z.literal("get"), ...Who, sessionId: SessionIdSchema }),
   z.strictObject({ action: z.literal("answer"), ...Who, sessionId: SessionIdSchema, baseRevision: AnswerRequestSchema.shape.baseRevision, text: AnswerRequestSchema.shape.text }),
@@ -144,7 +144,7 @@ export function createRespondentRelayRoutes(deps: RespondentRelayDeps): Hono {
     const person = { actorId: who, displayName: "Guest" };
     switch (body.action) {
       case "mine": return c.json(await deps.sessions.mine(body.programmeId, body.interviewId, who));
-      case "start": return c.json(await deps.sessions.start(body.programmeId, body.interviewId, person), 201);
+      case "start": return c.json(await deps.sessions.start(body.programmeId, body.interviewId, person, { cardHash: body.cardHash }), 201);
       case "decline": await deps.sessions.decline(body.programmeId, body.interviewId, person); return c.json({ ok: true });
       case "get": return c.json(await deps.sessions.get(body.sessionId, who));
       case "answer": return c.json(await deps.sessions.answer(body.sessionId, who, body.baseRevision, body.text));

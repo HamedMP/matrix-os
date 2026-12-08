@@ -235,8 +235,9 @@ export function createDiscoveryClient(options: DiscoveryClientOptions) {
     },
     sessions: {
       mine: (programmeId: string, interviewId: string, signal?: AbortSignal) => call(MyInterviewSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/mine`, { signal }),
-      start: (programmeId: string, interviewId: string) =>
-        call(RespondentSessionSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/sessions`, { method: "POST", body: { mode: "text", consent: { decision: "agreed", policyVersion: CONSENT_POLICY_VERSION } } }),
+      /** `cardHash` is the consent card the person saw (from `mine`); a changed card answers 409. */
+      start: (programmeId: string, interviewId: string, cardHash: string) =>
+        call(RespondentSessionSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/sessions`, { method: "POST", body: { mode: "text", consent: { decision: "agreed", policyVersion: CONSENT_POLICY_VERSION, cardHash } } }),
       decline: (programmeId: string, interviewId: string, followUp: "none" | "remind_friday" | "talk_to_person" = "none") =>
         call(OkSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/decline`, { method: "POST", body: { policyVersion: CONSENT_POLICY_VERSION, followUp } }),
       get: (sessionId: string, signal?: AbortSignal) => call(RespondentSessionSchema, `/sessions/${enc(sessionId)}`, { signal }),

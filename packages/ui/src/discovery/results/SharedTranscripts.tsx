@@ -51,7 +51,7 @@ export function SharedTranscripts({ client, programmeId, interviewId }: { client
       {items.map((item) => (
         <li key={item.sessionId} className="mdisc-card">
           <details>
-            <summary><strong>{item.attribution}</strong> <span className="mdisc-muted">· {item.minutes} min · shared {new Date(item.sharedAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}</span></summary>
+            <summary><strong>{item.attribution}</strong> <span className="mdisc-muted">· shared {new Date(`${item.sharedOn}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric" })}</span></summary>
             <ol className="mdisc-transcript">
               {item.segments.map((segment) => <li key={segment.seq}><span className={segment.speaker === "interviewer" ? "mdisc-speaker-ai" : "mdisc-muted"}>{segment.speaker === "interviewer" ? "Interviewer" : item.attribution}</span><p>{segment.text}</p></li>)}
             </ol>

@@ -5,7 +5,8 @@ import { DiscoveryClientError, type DiscoveryClient } from "../client/discovery-
 /** What the respondent screens need, whether the person is a Matrix member or came through a public link. */
 export interface RespondentTransport {
   mine(signal?: AbortSignal): Promise<MyInterview>;
-  start(): Promise<RespondentSession>;
+  /** `cardHash`: the consent card the person read (from `mine`). */
+  start(cardHash: string): Promise<RespondentSession>;
   decline(): Promise<void>;
   get(sessionId: string): Promise<RespondentSession>;
   answer(sessionId: string, baseRevision: number, text: string): Promise<RespondentSession>;
@@ -24,7 +25,7 @@ export interface RespondentTransport {
 export function memberTransport(client: DiscoveryClient, programmeId: string, interviewId: string): RespondentTransport {
   return {
     mine: (signal) => client.sessions.mine(programmeId, interviewId, signal),
-    start: () => client.sessions.start(programmeId, interviewId),
+    start: (cardHash) => client.sessions.start(programmeId, interviewId, cardHash),
     decline: async () => { await client.sessions.decline(programmeId, interviewId); },
     get: (id) => client.sessions.get(id),
     answer: (id, rev, text) => client.sessions.answer(id, rev, text),
@@ -71,7 +72,7 @@ export function publicLinkTransport(options: { baseUrl: string; slug: string; fe
   }
   return {
     mine: (signal) => rpc(MyInterviewSchema, { action: "mine" }, signal),
-    start: () => rpc(RespondentSessionSchema, { action: "start" }),
+    start: (cardHash) => rpc(RespondentSessionSchema, { action: "start", cardHash }),
     decline: () => rpc(null, { action: "decline" }),
     get: (sessionId) => rpc(RespondentSessionSchema, { action: "get", sessionId }),
     answer: (sessionId, baseRevision, text) => rpc(RespondentSessionSchema, { action: "answer", sessionId, baseRevision, text }),
