@@ -227,3 +227,25 @@ describe("POST /api/mobile/actions (spec 2794 §6)", () => {
     expect((await registerDevice()).status).toBe(503);
   });
 });
+
+import { STUDIO_V2_MODULES } from "../../../packages/gateway/src/server/studio-v2-startup.js";
+import { startMobileStudio } from "../../../packages/gateway/src/mobile/studio.js";
+
+describe("WS-17 Studio v2 gateway module (D18)", () => {
+  it("is listed once and mounts its routes, then closes them and the push decorator", async () => {
+    expect(STUDIO_V2_MODULES.filter((module) => module.id === "ws17-mobile")).toHaveLength(1);
+    const pglite = await createTestPGlite();
+    const db = new Kysely<NotificationDatabase>({ dialect: pglite.dialect });
+    await bootstrapNotificationDatabase(db);
+    const app = new Hono();
+    const decorators: unknown[] = [];
+    const ctx = { app, env: {}, ownerKysely: db, kysely: null, ownerIds: ["owner_a"], handle: "alice", pushAdapter: { setDecorator: (d: unknown) => decorators.push(d) } };
+    const handle = await startMobileStudio(ctx as never);
+    expect(typeof decorators[0]).toBe("function");
+    const flagOff = await app.request("/api/mobile/actions", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    expect(flagOff.status).toBe(503);
+    await handle.close?.();
+    expect(decorators.at(-1)).toBeNull();
+    await db.destroy();
+  });
+});
