@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import type { MatrixOSOfficeHome, OfficeHomeItem, OfficeHomeThumbnail } from "../../matrix-os";
 
 const THUMBNAIL_CONCURRENCY = 2; // The bridge admits four calls per app, including list and mutations.
@@ -80,6 +80,36 @@ export function useThumbnails(officeHome: MatrixOSOfficeHome | undefined, items:
     };
   }, [officeHome, work]);
   return Object.fromEntries(items.map((item) => [item.id, thumbnails.get(thumbnailKey(item)) ?? null]));
+}
+
+/** Load the Continue thumbnail and the Recent cards in or close to the visible grid. */
+export function useVisibleThumbnails(officeHome: MatrixOSOfficeHome | undefined, items: readonly OfficeHomeItem[], resume: OfficeHomeItem | null, grid: HTMLUListElement | null) {
+  const [visible, setVisible] = useState<ReadonlySet<string>>(() => new Set());
+  const canObserve = typeof IntersectionObserver !== "undefined";
+  // Only attach new observers when cards are added or removed, including Show more.
+  const ids = JSON.stringify(items.map(({ id }) => id));
+  useEffect(() => {
+    if (!grid || !canObserve) return;
+    let active = true;
+    const mounted = new Set<string>(JSON.parse(ids) as string[]);
+    const observer = new IntersectionObserver((entries) => {
+      if (!active) return;
+      setVisible((previous) => {
+        const next = new Set([...previous].filter((id) => mounted.has(id)));
+        for (const entry of entries) {
+          const id = (entry.target as HTMLElement).dataset.thumbnailId;
+          if (!id) continue;
+          if (entry.isIntersecting) next.add(id);
+          else next.delete(id);
+        }
+        return next;
+      });
+    }, { rootMargin: "160px" });
+    for (const card of grid.querySelectorAll("[data-thumbnail-id]")) observer.observe(card);
+    return () => { active = false; observer.disconnect(); };
+  }, [grid, ids, canObserve]);
+  const work = items.filter((item) => item.id !== resume?.id && (!canObserve || (grid && visible.has(item.id))));
+  return useThumbnails(officeHome, resume ? [resume, ...work] : work);
 }
 
 /** Reset between tests. Replies still in flight cannot populate the replacement queues. */
