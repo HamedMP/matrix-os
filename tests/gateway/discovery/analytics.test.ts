@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { defaultInterviewDraft, InterviewAnalyticsSchema } from "../../../packages/contracts/src/discovery/index.js";
 import { weekStart } from "../../../packages/gateway/src/discovery/analytics-service.js";
 import { startDiscovery, type DiscoveryRuntime } from "../../../packages/gateway/src/startup/discovery.js";
-import { createTestDb, headerActor, req, staticGate } from "./helpers.js";
+import { createTestDb, headerActor, req, startAsInvitedMember, staticGate } from "./helpers.js";
 
 describe("interview analytics (R13, 78.8)", () => {
   let handle: Awaited<ReturnType<typeof createTestDb>>;
@@ -26,7 +26,7 @@ describe("interview analytics (R13, 78.8)", () => {
   }
   async function complete(pid: string, iid: string, member: string) {
     const actor = `member:${member}` as const;
-    let s = await (await app.request(req(`/api/discovery/programmes/${pid}/interviews/${iid}/sessions`, { method: "POST", actor, body: { mode: "text", consent: { decision: "agreed", policyVersion: "2026-12-08" } } }))).json();
+    let s = await (await startAsInvitedMember(app, runtime, pid, iid, actor)).json();
     clock = new Date(clock.getTime() + 12 * 60_000);
     s = await (await app.request(req(`/api/discovery/sessions/${s.id}/answers`, { method: "POST", actor, body: { baseRevision: s.revision, text: "answer" } }))).json();
     await app.request(req(`/api/discovery/sessions/${s.id}/share`, { method: "POST", actor, body: { baseRevision: s.revision, showName: false, keepAudio: false } }));
@@ -37,6 +37,7 @@ describe("interview analytics (R13, 78.8)", () => {
     const b = await programmeWithInterview("B");
     await complete(a.pid, a.iid, "x");
     await complete(b.pid, b.iid, "y");
+    await runtime.interviews!.invite(b.pid, b.iid, { people: [{ kind: "member", actorId: "z", displayName: "Z", roleLabel: "", teamLabel: "" }], message: "", dueAt: null });
     await app.request(req(`/api/discovery/programmes/${b.pid}/interviews/${b.iid}/decline`, { method: "POST", actor: "member:z", body: { policyVersion: "2026-12-08" } }));
     const all = InterviewAnalyticsSchema.parse(await (await app.request(req("/api/discovery/analytics/interviews"))).json());
     expect(all).toMatchObject({ programmeId: null, started: 2, completed: 2, declined: 1, averageMinutes: 12, targetMinutes: 15 });

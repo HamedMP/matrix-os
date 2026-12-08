@@ -7,7 +7,7 @@ import { defaultInterviewDraft } from "../../../packages/contracts/src/discovery
 import { DiscoverApp } from "../../../packages/ui/src/discovery/DiscoverApp.js";
 import { createDiscoveryClient } from "../../../packages/ui/src/discovery/client/discovery-client.js";
 import { startDiscovery, type DiscoveryRuntime } from "../../../packages/gateway/src/startup/discovery.js";
-import { createTestDb, headerActor, staticGate } from "../../gateway/discovery/helpers.js";
+import { createTestDb, headerActor, startAsInvitedMember, staticGate } from "../../gateway/discovery/helpers.js";
 
 const draft = { ...defaultInterviewDraft(["Finance"]), title: "How we pay suppliers", goals: ["g"], topics: [{ id: "t", title: "Receiving", required: true, questions: ["Where does it arrive?"] }] };
 
@@ -24,7 +24,7 @@ describe("Discovery settings, name requests and withdraw (78.33, 78.7b, 78.7c)",
   }
   async function share(member: string) {
     const post = async (path: string, body: unknown) => (await gateway.request(new Request(`http://g.test/api/discovery${path}`, { method: "POST", headers: { "content-type": "application/json", "x-test-actor": `member:${member}` }, body: JSON.stringify(body) }))).json();
-    let s = await post(`/programmes/${pid}/interviews/${iid}/sessions`, { mode: "text", consent: { decision: "agreed", policyVersion: "2026-12-08" } });
+    let s = await (await startAsInvitedMember(gateway, runtime, pid, iid, `member:${member}`)).json();
     s = await post(`/sessions/${s.id}/answers`, { baseRevision: s.revision, text: "Invoices wait for the buyer" });
     await post(`/sessions/${s.id}/share`, { baseRevision: s.revision, showName: false, keepAudio: false });
   }

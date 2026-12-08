@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { defaultInterviewDraft, InterviewResultsSchema } from "../../../packages/contracts/src/discovery/index.js";
 import { startDiscovery, type DiscoveryRuntime } from "../../../packages/gateway/src/startup/discovery.js";
-import { createTestDb, headerActor, req, staticGate } from "./helpers.js";
+import { createTestDb, headerActor, req, startAsInvitedMember, staticGate } from "./helpers.js";
 
 const draft = { ...defaultInterviewDraft(["Finance"]), title: "Pay suppliers", goals: ["g"], topics: [{ id: "t", title: "T", required: true, questions: ["Where does it arrive?"] }] };
 
@@ -28,7 +28,7 @@ describe("privacy, people and roles, name reveals, erase and withdraw (B1)", () 
   const call = async (path: string, init: Parameters<typeof req>[1] = {}) => app.request(req(`/api/discovery${path}`, init));
   async function share(member: string) {
     const actor = `member:${member}` as const;
-    let s = await (await call(`/programmes/${pid}/interviews/${iid}/sessions`, { method: "POST", actor, body: { mode: "text", consent: { decision: "agreed", policyVersion: "2026-12-08" } } })).json();
+    let s = await (await startAsInvitedMember(app, runtime, pid, iid, actor)).json();
     s = await (await call(`/sessions/${s.id}/answers`, { method: "POST", actor, body: { baseRevision: s.revision, text: "Invoices wait for the buyer" } })).json();
     await call(`/sessions/${s.id}/share`, { method: "POST", actor, body: { baseRevision: s.revision, showName: false, keepAudio: false } });
   }

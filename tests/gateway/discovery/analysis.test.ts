@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { defaultInterviewDraft, InterviewResultsSchema } from "../../../packages/contracts/src/discovery/index.js";
 import { startDiscovery, type DiscoveryRuntime } from "../../../packages/gateway/src/startup/discovery.js";
 import { AnalysisNeedsCreditError, type DiscoveryAnalysisPort } from "../../../packages/gateway/src/discovery/analysis-service.js";
-import { createTestDb, headerActor, req, staticGate } from "./helpers.js";
+import { createTestDb, headerActor, req, startAsInvitedMember, staticGate } from "./helpers.js";
 
 const draft = {
   ...defaultInterviewDraft(["Finance"]),
@@ -42,10 +42,7 @@ describe("interview analysis jobs and results (A6)", () => {
   afterEach(async () => { await runtime.close(); await handle.destroy(); });
 
   async function shareInterview(actorId: string, answers: string[]) {
-    const s = runtime as DiscoveryRuntime;
-    const sessions = (s as unknown as { routes: Hono }).routes && app;
-    void sessions;
-    let session = await (await app.request(req(`/api/discovery/programmes/${pid}/interviews/${iid}/sessions`, { method: "POST", actor: `member:${actorId}`, body: { mode: "text", consent: { decision: "agreed", policyVersion: "2026-12-08" } } }))).json();
+    let session = await (await startAsInvitedMember(app, runtime, pid, iid, `member:${actorId}`)).json();
     for (const text of answers) {
       session = await (await app.request(req(`/api/discovery/sessions/${session.id}/answers`, { method: "POST", actor: `member:${actorId}`, body: { baseRevision: session.revision, text } }))).json();
     }

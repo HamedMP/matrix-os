@@ -8,7 +8,7 @@ import { DiscoverApp } from "../../../packages/ui/src/discovery/DiscoverApp.js";
 import { createDiscoveryClient } from "../../../packages/ui/src/discovery/client/discovery-client.js";
 import { startDiscovery, type DiscoveryRuntime } from "../../../packages/gateway/src/startup/discovery.js";
 import type { DiscoveryAnalysisPort } from "../../../packages/gateway/src/discovery/analysis-service.js";
-import { createTestDb, headerActor, staticGate } from "../../gateway/discovery/helpers.js";
+import { createTestDb, headerActor, startAsInvitedMember, staticGate } from "../../gateway/discovery/helpers.js";
 
 const draft = { ...defaultInterviewDraft(["Finance"]), title: "How we pay suppliers", goals: ["Map it"], topics: [{ id: "receiving", title: "Receiving invoices", required: true, questions: ["Where does an invoice arrive first?"] }] };
 
@@ -24,7 +24,7 @@ describe("Results and Responses tabs (78.7, 78.3)", () => {
     const sessions = (runtime as unknown as { routes: Hono }).routes;
     const app = new Hono().route("/api/discovery", sessions);
     const call = async (path: string, body: unknown) => (await app.request(new Request(`http://g.test/api/discovery${path}`, { method: "POST", headers: { "content-type": "application/json", "x-test-actor": "member:jonas" }, body: JSON.stringify(body) }))).json();
-    let s = await call(`/programmes/${programme.id}/interviews/${interview.id}/sessions`, { mode: "text", consent: { decision: "agreed", policyVersion: "2026-12-08" } });
+    let s = await (await startAsInvitedMember(app, runtime, programme.id, interview.id, "member:jonas")).json();
     s = await call(`/sessions/${s.id}/answers`, { baseRevision: s.revision, text: "It lands in the AP inbox and waits for the buyer" });
     await call(`/sessions/${s.id}/share`, { baseRevision: s.revision, showName: false, keepAudio: false });
     await runtime.analysis!.drain();

@@ -5,7 +5,7 @@ import { CONSENT_POLICY_VERSION, defaultInterviewDraft, RespondentSessionSchema,
 import { startDiscovery, type DiscoveryRuntime } from "../../../packages/gateway/src/startup/discovery.js";
 import { hostKeyFromBytes } from "../../../packages/gateway/src/discovery/host-key.js";
 import type { DiscoveryVoiceAnswer, DiscoveryVoicePort } from "../../../packages/gateway/src/discovery/voice-bridge.js";
-import { createTestDb, headerActor, programmeBody, req, staticGate } from "./helpers.js";
+import { createTestDb, headerActor, programmeBody, req, startAsInvitedMember, staticGate } from "./helpers.js";
 
 /** A stand-in for WS-14's interview port with the same shape. */
 function fakeVoicePort() {
@@ -53,7 +53,7 @@ describe("A4 voice answers through the voice module's interview port", () => {
   afterEach(async () => { await runtime.close(); await handle.destroy(); });
 
   const call = (path: string, init: Parameters<typeof req>[1] = {}) => app.request(req(`/api/discovery${path}`, { actor: "member:jonas", ...init }));
-  const begin = async () => RespondentSessionSchema.parse(await (await call(`/programmes/${pid}/interviews/${iid}/sessions`, { method: "POST", body: { mode: "text", consent: { decision: "agreed", policyVersion: CONSENT_POLICY_VERSION } } })).json());
+  const begin = async () => RespondentSessionSchema.parse(await (await startAsInvitedMember(app, runtime, pid, iid, "member:jonas")).json());
   const settle = () => new Promise((r) => setTimeout(r, 50));
 
   it("opens a voice turn, speaks the current question, records answers in order and speaks the next one", async () => {

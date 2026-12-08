@@ -22,6 +22,12 @@ describe("public-link respondent relay (A3, host side)", () => {
     return (await runtime.interviews!.publish(pid, created.id, 1)).id;
   }
 
+  /** A public respondent starts on the consent card they were shown (hash from `mine`). */
+  async function startPublic(interviewId: string, participantId: string) {
+    const mine = await (await send({ action: "mine", interviewId, participantId })).json() as { consentCard: { cardHash: string } };
+    return send({ action: "start", interviewId, participantId, cardHash: mine.consentCard.cardHash });
+  }
+
   function send(body: Record<string, unknown>, options: { secret?: string; timestamp?: number; jti?: string } = {}) {
     const raw = JSON.stringify({ jti: options.jti ?? randomUUID().replaceAll("-", ""), programmeId: pid, ...body });
     const timestamp = String(options.timestamp ?? nowMs);
@@ -45,7 +51,7 @@ describe("public-link respondent relay (A3, host side)", () => {
     const iid = await interview(true);
     const who = await (await send({ action: "identify", interviewId: iid, email: "Contractor@Example.com" })).json();
     expect(who.invited).toBe(false);
-    let s = await (await send({ action: "start", interviewId: iid, participantId: who.participantId })).json();
+    let s = await (await startPublic(iid, who.participantId)).json();
     expect(s.state).toBe("active");
     s = await (await send({ action: "answer", interviewId: iid, participantId: who.participantId, sessionId: s.id, baseRevision: s.revision, text: "By email" })).json();
     expect(s.state).toBe("ended");
@@ -90,7 +96,7 @@ describe("public-link respondent relay (A3, host side)", () => {
     const iid = await interview(true);
     const a = await (await send({ action: "identify", interviewId: iid, email: "a@example.com" })).json();
     const b = await (await send({ action: "identify", interviewId: iid, email: "b@example.com" })).json();
-    const s = await (await send({ action: "start", interviewId: iid, participantId: a.participantId })).json();
+    const s = await (await startPublic(iid, a.participantId)).json();
     expect((await send({ action: "get", interviewId: iid, participantId: b.participantId, sessionId: s.id })).status).toBe(404);
   });
 

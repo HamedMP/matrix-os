@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { defaultInterviewDraft, IdeaSchema } from "../../../packages/contracts/src/discovery/index.js";
 import { startDiscovery, type DiscoveryRuntime } from "../../../packages/gateway/src/startup/discovery.js";
-import { createTestDb, headerActor, req, staticGate } from "./helpers.js";
+import { createTestDb, headerActor, req, startAsInvitedMember, staticGate } from "./helpers.js";
 
 const idea = (title: string, impact: number, effort: number) => ({ title, problem: "Manual", teams: ["Finance"], impact, effort, hoursPerWeek: 4, valuePerYear: 12000, setupCost: 3000, risks: [{ risk: "Wrong coding", mitigation: "Draft-only first" }], assumption: "AP agrees", findingIds: [] });
 
@@ -47,7 +47,7 @@ describe("opportunities and ideas (D1)", () => {
     const iid = (await runtime.interviews!.publish(pid, (await runtime.interviews!.create(pid, "owner_1", { ...defaultInterviewDraft(["Finance"]), title: "T", goals: ["g"], topics: [{ id: "t", title: "T", required: true, questions: ["Q?"] }] })).id, 1)).id;
     for (const m of ["a", "b"]) {
       const actor = `member:${m}` as const;
-      let s = await (await app.request(req(`/api/discovery/programmes/${pid}/interviews/${iid}/sessions`, { method: "POST", actor, body: { mode: "text", consent: { decision: "agreed", policyVersion: "2026-12-08" } } }))).json();
+      let s = await (await startAsInvitedMember(app, runtime, pid, iid, actor)).json();
       s = await (await app.request(req(`/api/discovery/sessions/${s.id}/answers`, { method: "POST", actor, body: { baseRevision: s.revision, text: "They wait for the buyer" } }))).json();
       await app.request(req(`/api/discovery/sessions/${s.id}/share`, { method: "POST", actor, body: { baseRevision: s.revision, showName: false, keepAudio: false } }));
     }

@@ -13,6 +13,7 @@ describe("Start my own interview: consent, text answers, review and share (78.4â
   let handle: Awaited<ReturnType<typeof createTestDb>>;
   let runtime: DiscoveryRuntime;
   let actor: string;
+  let ids: { pid: string; iid: string };
 
   function client() {
     const app = new Hono().route("/api/discovery", runtime.routes);
@@ -33,6 +34,7 @@ describe("Start my own interview: consent, text answers, review and share (78.4â
     const draft = { ...defaultInterviewDraft(["Finance"]), title: "How we pay suppliers", goals: ["Map it"], topics: [{ id: "receiving", title: "Receiving invoices", required: true, questions: ["Where does an invoice arrive first?", "Who checks it?"] }] };
     const created = await runtime.interviews!.create(programme.id, "owner_1", draft);
     await runtime.interviews!.publish(programme.id, created.id, 1);
+    ids = { pid: programme.id, iid: created.id };
   });
   afterEach(async () => { cleanup(); await runtime.close(); await handle.destroy(); });
 
@@ -41,6 +43,27 @@ describe("Start my own interview: consent, text answers, review and share (78.4â
     fireEvent.click(await screen.findByRole("button", { name: /^Interviews/ }));
     fireEvent.click(await screen.findByRole("button", { name: /How we pay suppliers/ }));
   }
+
+  it("shows the new consent card when the organiser changed it while the person was reading", async () => {
+    await openInterview();
+    fireEvent.click(await screen.findByRole("button", { name: "Start my own interview" }));
+    await screen.findByText(/Nothing is shared until you review the transcript/);
+    const current = await runtime.interviews!.get(ids.pid, ids.iid);
+    await runtime.interviews!.update(ids.pid, ids.iid, current.revision, { ...current.draft, interviewer: { ...current.draft.interviewer, maxMinutes: 30 } });
+    fireEvent.click(screen.getByRole("button", { name: "Answer in writing" }));
+    expect(await screen.findByText("The consent card changed while you were reading. Please read it again before you start.")).toBeTruthy();
+    expect(await handle.db.selectFrom("discovery_interview_sessions").selectAll().execute()).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Answer in writing" }));
+    expect(await screen.findByRole("heading", { name: "Where does an invoice arrive first?" })).toBeTruthy();
+  });
+
+  it("tells an uninvited member they need an invitation, and records nothing", async () => {
+    actor = "member:stranger";
+    await openInterview();
+    fireEvent.click(await screen.findByRole("button", { name: "Answer in writing" }));
+    expect(await screen.findByText("You are not invited to this interview. Ask the organiser for an invitation.")).toBeTruthy();
+    expect(await handle.db.selectFrom("discovery_interview_sessions").selectAll().execute()).toEqual([]);
+  });
 
   it("takes the admin through consent, answers, an edit and Share, then shows Done on the invite tab", async () => {
     await openInterview();
@@ -71,6 +94,7 @@ describe("Start my own interview: consent, text answers, review and share (78.4â
   });
 
   it("lets a member say Not now: nothing is recorded, and they can still answer in writing", async () => {
+    await runtime.interviews!.invite(ids.pid, ids.iid, { people: [{ kind: "member", actorId: "maya", displayName: "Maya", roleLabel: "", teamLabel: "" }], message: "", dueAt: null });
     actor = "member:maya";
     await openInterview();
     fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
