@@ -76,6 +76,7 @@ import {
 import { closeCanonicalChatEventLifecycle } from "./chat/routes.js";
 import { createGatewayChatProviderCatalog } from "./chat/runtime-provider-catalog.js";
 import { createCanonicalChatRuntime } from "./chat/runtime.js";
+import { createChatSeams } from "./chat/chat-seams.js";
 import { createBackgroundChatProjection, restoreBackgroundChatThread } from "./coding-agents/background-chat-recovery.js";
 import {
   createChatIdleReaper,
@@ -830,6 +831,7 @@ export async function createGateway(config: GatewayConfig) {
   canvasCleanupTimer = ownerDatabaseServices?.canvasCleanupTimer ?? null;
   chatRepository = ownerDatabaseServices?.chatRepository ?? null;
   if (chatRepository) gmailChat.bindContexts(createChatGmailContextInspector(chatRepository.kysely));
+  const chatSeams = chatRepository ? createChatSeams({ db: chatRepository.kysely as never, addOutboxObserver: chatRepository.addOutboxObserver.bind(chatRepository) }) : null; // WS-5 D3 seams (run settled, turn boundary, ephemeral context)
   if (googlePilot.enabled && (!chatRepository || !ownerDatabaseServices?.googleCopies)) throw new Error('Google pilot unavailable');
   canonicalChatEventStream = ownerDatabaseServices?.chatEventStream ?? null;
   canonicalChatExecutionRoots = ownerDatabaseServices?.chatExecutionRoots ?? null;
@@ -1576,7 +1578,7 @@ export async function createGateway(config: GatewayConfig) {
     canonicalChatRuntime = await createCanonicalChatRuntime({
       homePath, browserApprovals: supervisedBrowserRuntime?.control, routineActions: botServices?.routineCli,
       beforeRoutineCreationAdmission: botServices?.beforeRoutineCreationAdmission,
-      executionAdmissionFence,
+      executionAdmissionFence, ...(chatSeams ? { ephemeralContext: chatSeams.ephemeralContext } : {}),
       ...(chatDriveContext.service ? {drives:chatDriveContext.service} : {}),
       assertChatReferenceAllowed: chatDriveContext.assertChatReferenceAllowed,
       repository: chatRepository,
@@ -1885,6 +1887,7 @@ export async function createGateway(config: GatewayConfig) {
       slackRuntime = undefined;
       await canonicalChatOrchestrator?.close();
       canonicalChatOrchestrator = null;
+      chatSeams?.close();
       const [nativeClose, officeClose] = await Promise.allSettled([Promise.resolve().then(() => nativeClaudeChatRuntime?.close()), officeDocuments.close()]);
       if (officeClose.status === "rejected") logBestEffortFailure("Office documents shutdown failed", officeClose.reason);
       nativeClaudeChatRuntime = null;
