@@ -23,6 +23,8 @@ export interface PublicApiRegistration {
   handle: PublicApiHandle;
   /** Pass to `registerAppOs`, so apps reach domain operations through the same handlers. */
   operationHandler: (operation: AppOsCallName) => AppOsOperationHandler | undefined;
+  /** Ends streams and stops the theme watcher (gateway shutdown). */
+  close(): void;
   /** External agent activity (22.3); null until the owner database is up. */
   auditLog: () => Promise<ExternalActionLog | null>;
 }
@@ -83,6 +85,9 @@ export function registerPublicApi(app: Hono, deps: Omit<AppOsDispatchDeps, "desc
     const items = await log.page({ ...(input.tokenId ? { tokenId: input.tokenId } : {}), ...(input.before ? { before: input.before } : {}) });
     return { ok: true, result: { items, nextBefore: items.length === 50 ? items.at(-1)!.id : null } };
   });
-  registerThemeOperations({ homePath: deps.homePath ?? null });
-  return { gate, describeSystem, handle, operationHandler, auditLog };
+  const themes = registerThemeOperations({ homePath: deps.homePath ?? null });
+  return {
+    gate, describeSystem, handle, operationHandler, auditLog,
+    close() { handle.closeStreams(); themes.close(); },
+  };
 }
