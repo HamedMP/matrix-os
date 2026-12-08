@@ -96,7 +96,8 @@
     "./files-explorer": "./src/files/index.ts",
     "./brain-studio": "./src/brain/studio-registration.ts",
     "./files/right-panel-tabs": "./src/files/right-panel-tabs.tsx",
-    "./browser-app": "./src/browser-app/index.ts"
+    "./browser-app": "./src/browser-app/index.ts",
+    "./owned-computers": "./src/owned-computers/index.ts"
   },
   "dependencies": {
     "@matrix-os/client": "workspace:*",

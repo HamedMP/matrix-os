@@ -1,3 +1,4 @@
+import { featureGateOpen } from '../lifecycle/feature-gate.js';
 import { z } from 'zod/v4';
 
 /**
@@ -78,14 +79,15 @@ export const FREE_TIER_IDLE_SLEEP_MINUTES_LEGACY = 60;
 const IdleSleepMinutesSchema = z.coerce.number().int().min(15).max(1440);
 
 /**
- * `MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES` (15-1440): infrastructure config.
- * Unset keeps today's 60, so unsetting it and restarting restores the old
- * threshold; Studio v2 sets 360 (open question 1). Invalid throws at startup.
+ * `MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES` (15-1440): infrastructure config,
+ * applied only where the Studio v2 lifecycle capability is installed, because
+ * today's Free screens promise 60 minutes. Unset, or the capability off,
+ * keeps 60; Studio v2 sets 360 (open question 1). Invalid throws at startup.
  */
 export function loadFreeTierIdleSleepMinutes(env: NodeJS.ProcessEnv): number {
   const raw = env.MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES?.trim();
   if (!raw) return FREE_TIER_IDLE_SLEEP_MINUTES_LEGACY;
   const parsed = IdleSleepMinutesSchema.safeParse(raw);
   if (!parsed.success) throw new Error('MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES must be a whole number from 15 to 1440');
-  return parsed.data;
+  return featureGateOpen(env) ? parsed.data : FREE_TIER_IDLE_SLEEP_MINUTES_LEGACY;
 }
