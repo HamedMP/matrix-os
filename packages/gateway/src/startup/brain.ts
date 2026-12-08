@@ -19,6 +19,7 @@ import { BrainSettingsService } from "../brain/settings-service.js";
 import { BrainOnboardingService } from "../brain/onboarding/session-repository.js";
 import { BrainSuggestionService, isOwnerAppInstalled, type BrainAppPlacer } from "../brain/onboarding/suggestions.js";
 import { BrainDailyService } from "../brain/daily-service.js";
+import { BrainEntityRepository } from "../brain/entities/repository.js";
 import { BrainAskService, type BrainAnswerPort } from "../brain/ask/service.js";
 import { createBrainSearchPort, type BrainSearchPort } from "../brain/search-port.js";
 
@@ -109,7 +110,8 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
       });
     }
     runtime = { vault, events, index: null, capture: { captures, daily: new BrainDailyService(vault, captures), vault }, settings, answer: options.answer ?? null,
-      onboarding: { sessions: new BrainOnboardingService(db, options.answer ?? null), suggestions: new BrainSuggestionService(db, options.appPlacer ?? null, undefined, (app) => isOwnerAppInstalled(options.homePath, app)) } };
+      onboarding: { sessions: new BrainOnboardingService(db, options.answer ?? null), suggestions: new BrainSuggestionService(db, options.appPlacer ?? null, undefined, (app) => isOwnerAppInstalled(options.homePath, app)) },
+      entities: ownerId ? new BrainEntityRepository(db, vault, (owner, change) => events.append(owner, { type: "brain.entity.changed", payload: change })) : null };
     if (ownerId) {
       try {
         const index = new VaultIndex(db, ownerId);

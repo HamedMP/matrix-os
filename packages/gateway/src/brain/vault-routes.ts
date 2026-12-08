@@ -20,6 +20,8 @@ import { createBrainAskRoutes } from "./ask/routes.js";
 import { BrainSettingsConflict, type BrainSettingsService } from "./settings-service.js";
 import type { BrainAnswerPort } from "./ask/service.js";
 import { createBrainOnboardingRoutes } from "./onboarding/routes.js";
+import { createBrainEntityRoutes } from "./entities/routes.js";
+import { BrainEntityConflict, type BrainEntityRepository } from "./entities/repository.js";
 import { BrainOnboardingConflict, type BrainOnboardingService } from "./onboarding/session-repository.js";
 import { BrainSuggestionConflict, type BrainSuggestionService } from "./onboarding/suggestions.js";
 
@@ -34,6 +36,8 @@ export interface BrainRuntime {
   settings: BrainSettingsService | null;
   answer: BrainAnswerPort | null;
   onboarding: { sessions: BrainOnboardingService; suggestions: BrainSuggestionService } | null;
+  /** What Brain learned from sources (7B-L2); null without a database or owner. */
+  entities: BrainEntityRepository | null;
 }
 
 export interface BrainRouteOptions {
@@ -72,6 +76,9 @@ export function createBrainRoutes(options: BrainRouteOptions): Hono {
       return c.json({ ...brainErrorResponse("conflict").body, session: error.current }, 409);
     }
     if (error instanceof BrainSettingsConflict) {
+      return c.json({ ...brainErrorResponse("conflict").body, current: error.current }, 409);
+    }
+    if (error instanceof BrainEntityConflict) {
       return c.json({ ...brainErrorResponse("conflict").body, current: error.current }, 409);
     }
     if (error instanceof BrainNoteConflict) {
@@ -178,7 +185,13 @@ export function createBrainRoutes(options: BrainRouteOptions): Hono {
   app.route("/", createBrainOnboardingRoutes(() => {
     const started = runtime();
     if (!started.onboarding) throw new BrainError("unavailable");
-    return { ...started.onboarding, vault: started.vault };
+    return { ...started.onboarding, vault: started.vault, entities: started.entities };
+  }, owner, options.flags));
+
+  app.route("/", createBrainEntityRoutes(() => {
+    const repository = runtime().entities;
+    if (!repository) throw new BrainError("unavailable");
+    return repository;
   }, owner, options.flags));
 
   app.get("/index", (c) => {

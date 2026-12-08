@@ -11,10 +11,13 @@ import type { BrainOnboardingService } from "./session-repository.js";
 import type { BrainSuggestionService } from "./suggestions.js";
 import type { VaultService } from "../vault-service.js";
 
+import { writePersonNotes } from "./person-notes.js";
+import type { BrainEntityRepository } from "../entities/repository.js";
 export interface BrainOnboardingRuntime {
   sessions: BrainOnboardingService;
   suggestions: BrainSuggestionService;
   vault: VaultService;
+  entities: BrainEntityRepository | null;
 }
 
 const LIMIT = 16 * 1024;
@@ -48,6 +51,14 @@ export function createBrainOnboardingRoutes(runtime: () => BrainOnboardingRuntim
   app.post("/onboarding/stage", bodyLimit({ maxSize: 1024, onError: tooLarge }), async (c) => {
     const input = BrainOnboardingAdvanceSchema.parse(await c.req.json());
     return c.json({ session: await service().advance(owner(c), input.sessionId, input.baseRevision, input.stage) });
+  });
+  // C5 "Looks right": nothing is written before this; then person notes, the learned entities, and on to suggestions.
+  app.post("/onboarding/learned/confirm", bodyLimit({ maxSize: 1024, onError: tooLarge }), async (c) => {
+    const input = BrainOnboardingCompleteSchema.parse(await c.req.json());
+    const session = await service().advance(owner(c), input.sessionId, input.baseRevision, "suggestions");
+    const people = await writePersonNotes(runtime().vault, session.noted);
+    const entities = await runtime().entities?.confirmCandidates(owner(c)) ?? null;
+    return c.json({ session, people, entities });
   });
   app.post("/onboarding/complete", bodyLimit({ maxSize: 1024, onError: tooLarge }), async (c) => {
     const input = BrainOnboardingCompleteSchema.parse(await c.req.json());

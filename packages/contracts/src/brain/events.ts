@@ -24,7 +24,19 @@ export const BrainPausedEventSchema = z.object({
   payload: z.object({ paused: z.boolean(), revision: z.number().int().positive() }),
 });
 
-export const BrainEventSchema = z.discriminatedUnion("type", [BrainNoteChangedEventSchema, BrainPausedEventSchema]);
+/** Learned entities changed (7B-L2): kinds and counts only, so views refresh without ids or content. */
+export const BrainEntityChangedEventSchema = z.object({
+  type: z.literal("brain.entity.changed"),
+  seq,
+  at: z.iso.datetime(),
+  payload: z.object({
+    kind: z.enum(["person", "subscription", "important_date", "recurring"]),
+    change: z.enum(["learned", "confirmed", "dismissed", "updated"]),
+    count: z.number().int().positive().max(100_000),
+  }),
+});
+
+export const BrainEventSchema = z.discriminatedUnion("type", [BrainNoteChangedEventSchema, BrainPausedEventSchema, BrainEntityChangedEventSchema]);
 export type BrainEvent = z.infer<typeof BrainEventSchema>;
 export type BrainEventType = BrainEvent["type"];
 
