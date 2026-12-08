@@ -20,6 +20,7 @@ import { githubOwnerEnvironment } from "../github-owner-environment.js";
 import type { createProjectManager } from "../project-manager.js";
 import type { OwnerScope } from "../state-ops.js";
 import type { createWorktreeManager } from "../worktree-manager.js";
+import { terminalNativeOrdinaryCommand } from "../terminal/native-launch.js";
 import {
   TaskPortUnavailableError, type ChatPort, type GitPort, type ProjectRootPort, type PullRequestLookup, type PullRequestPort,
   type TaskSessionPorts, type TerminalPort, type WorktreePort,
@@ -388,7 +389,9 @@ export function createTaskSessionPorts(options: TaskSessionPortOptions): TaskSes
       ];
       const harness = input.harness ? HARNESS_COMMANDS[input.harness] : undefined;
       if (input.harness && !harness) throw new TaskPortUnavailableError("terminals", "unsupported_harness");
-      const command = harness
+      const command = harness === "codex"
+        ? ["env", ...assignments, ...terminalNativeOrdinaryCommand({ harness })]
+        : harness
         ? ["env", ...assignments, "sh", "-lc", 'exec "$0"', harness]
         : ["env", ...assignments, "sh", "-lc", 'exec "${SHELL:-/bin/sh}" -l'];
       const tab = await options.terminalRuntime.createTab(input.workspaceId, {
