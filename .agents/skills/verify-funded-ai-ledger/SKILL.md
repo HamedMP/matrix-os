@@ -34,6 +34,7 @@ Each rule is an invariant in `model/FundedLedger.tla` with the same name.
 | Rule | The promise | The harm when it breaks |
 | --- | --- | --- |
 | `CreditMatchesLedger` | Every microdollar of a runtime's credit is explained by a ledger entry, and the promotional balance equals what is left of the grant. | Credit appears or disappears with no audit trail. |
+| `NoNewExpiredPromoHold` | New reservations can use a promotional grant only until its expiry. | A request delayed by a lock spends expired credit. |
 | `ReservedMatchesHolds` | The reserved total of a runtime is exactly the holds of its open requests. | A customer's balance stays locked by a request that is gone, or a hold is spendable twice. |
 | `HoldsAreBacked` | Open holds never exceed the credit, the add-on credit, and the promotional grant that back them. | Settlement throws "invariant violated" and the request cannot be charged or closed. |
 | `ChargeIsCapped` | A request is charged once, never above its hold, and never after its customer charge was released. | A customer is overcharged or charged twice. |
@@ -48,8 +49,8 @@ Each rule is an invariant in `model/FundedLedger.tla` with the same name.
 
 | Config | Size | Rules | Expected |
 | --- | --- | --- | --- |
-| `OneRuntime` | 1 runtime, 3 requests | all ten | PASS |
-| `TwoRuntimes` | 2 runtimes, 2 requests | all ten | PASS |
+| `OneRuntime` | 1 runtime, 3 requests | all eleven | PASS |
+| `TwoRuntimes` | 2 runtimes, 2 requests | all eleven | PASS |
 
 Both configs: clocks may arrive late, amounts up to 2, one promotional grant of 2 that can expire, one add-on grant of 2, a monthly budget of 3, and one month change.
 
@@ -79,7 +80,7 @@ What the model treats as one step:
 
 - Authorize, start, settle, finalize, cleanup, promotional grant, and summary each hold `pg_advisory_xact_lock('funded-ai-owner:<owner>')` for their whole transaction. Each is one step.
 - `releaseReservation` does not take that lock. It locks the reservation row, then the balance row. It is two steps, and every action that needs the same reservation row waits while `lock[r].held`.
-- `options.now()`: authorize, start, release, summary, and grant read it before their transaction. They may act on an older month or an older "has it expired" answer than a transaction that already committed, and every config checks the rules that way (`StaleClock = TRUE`). Settle and `releaseCustomerCharge` read it after their locks.
+- `options.now()`: authorize, start, release, summary, and grant read it before their transaction. They may act on an older month or an older "has it expired" answer than a transaction that already committed, and every config checks the rules that way (`StaleClock = TRUE`). Authorize samples the clock again under the policy lock for starter credit and at reservation for source allocation. Settle and `releaseCustomerCharge` read it after their locks.
 
 If your change breaks one of these three statements, for example it removes the owner lock from a transaction, the model's steps are wrong for the new code. Split that action into the steps between its lock acquisitions before you trust a PASS.
 
@@ -101,7 +102,7 @@ If your change breaks one of these three statements, for example it removes the 
 
 ## Prove a rule can fail
 
-`check.sh --mutants` makes eight small edits to a copy of the model. Each mirrors one mistake in the code, such as "releaseCustomerCharge does not give the hold back", and TLC must report the named rule as broken. TLC stops at the first broken rule, so a month mutant passes when any of the four month rules breaks.
+`check.sh --mutants` makes nine small edits to a copy of the model. Each mirrors one mistake in the code, such as "releaseCustomerCharge does not give the hold back", and TLC must report the named rule as broken. TLC stops at the first broken rule, so a month mutant passes when any of the four month rules breaks.
 
 A check that still passes after you removed a guard from the real code has a gap. Mirror that removal in the model: if the rules still pass, the model is missing that guard or a rule that needs it.
 
