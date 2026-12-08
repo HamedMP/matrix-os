@@ -17,7 +17,8 @@ function activityLine(rabbit: ProgrammeRabbit, now: number): { text: string; sta
   const role = BUILTIN_PROGRAMME_RABBITS[rabbit.role].title;
   if (rabbit.hatch === "pending") return { text: `${role} · hatching`, stale: false };
   if (rabbit.hatch === "failed") return { text: `${role} · hatch failed, using the built-in ${rabbit.name}`, stale: false };
-  if (!rabbit.activity) return { text: `${role} · waiting for work`, stale: false };
+  // Idle: the role alone; the Idle pill already says it is waiting.
+  if (!rabbit.activity) return { text: role, stale: false };
   const stale = now - Date.parse(rabbit.activity.at) > RABBIT_ACTIVITY_STALE_MS;
   return { text: `${role} · ${rabbit.activity.text} · ${relative(rabbit.activity.at, now)}`, stale };
 }

@@ -112,6 +112,12 @@ describe("DiscoverApp against the real gateway routes", () => {
     render(<DiscoverApp client={client()} studio pollMs={60_000} />);
 
     expect(await screen.findByRole("heading", { name: "Finance ops discovery" })).toBeTruthy();
+    // An idle rabbit says its role once; the Idle pill carries the state (copy pass, row 1).
+    const rabbits = await screen.findByRole("region", { name: "Rabbits on this programme" });
+    expect(within(rabbits).getByText("Interviewer", { exact: true })).toBeTruthy();
+    expect(within(rabbits).queryByText(/waiting for work/)).toBeNull();
+    // "SOPs" is explained where Home first uses it (copy pass, row 5).
+    expect(within(screen.getByRole("table")).getByTitle("Standard operating procedures").textContent).toBe("SOPs");
     const header = screen.getByRole("heading", { name: "Finance ops discovery" }).closest("header")!;
     expect(within(header).queryByRole("button", { name: "New programme" })).toBeNull();
     fireEvent.click(within(header).getByRole("button", { name: "Share report" }));

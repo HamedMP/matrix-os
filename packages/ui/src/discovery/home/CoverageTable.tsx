@@ -17,7 +17,7 @@ export function CoverageTable({ rows, onOpen }: { rows: CoverageRow[]; onOpen: (
       </header>
       <table className="mdisc-table">
         <thead>
-          <tr><th scope="col">Team</th><th scope="col">Interviews</th><th scope="col">Captures</th><th scope="col">SOPs</th><th scope="col">Status</th></tr>
+          <tr><th scope="col">Team</th><th scope="col">Interviews</th><th scope="col">Captures</th><th scope="col"><abbr title="Standard operating procedures">SOPs</abbr></th><th scope="col">Status</th></tr>
         </thead>
         <tbody>
           {rows.map((row) => {
