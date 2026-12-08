@@ -65,6 +65,20 @@ describe("Web Mobile full-screen Store (M9, D32 host for WS-17)", () => {
     expect(requested.every(url => url.startsWith(`${SELECTED}/api/`) && !url.includes("studio-mac//"))).toBe(true);
   });
 
+  it("a parent re-render with new callbacks neither reloads the Store nor calls a stale callback", async () => {
+    const first = vi.fn();
+    const latest = vi.fn();
+    const { rerender } = render(<WebMobileStoreHost baseUrl={SELECTED} onBack={() => undefined} onOpenApp={first} onBuildWithMatrix={() => undefined} />);
+    await screen.findAllByRole("button", { name: "Open Folio" });
+    const homeLoads = () => requested.filter(url => url.endsWith("/api/store/catalog/home")).length;
+    const before = homeLoads();
+    rerender(<WebMobileStoreHost baseUrl={SELECTED} onBack={() => undefined} onOpenApp={latest} onBuildWithMatrix={() => undefined} />);
+    fireEvent.click(screen.getAllByRole("button", { name: "Open Folio" })[0]!);
+    expect(latest).toHaveBeenCalledWith("apps/folio", "Folio");
+    expect(first).not.toHaveBeenCalled();
+    expect(homeLoads()).toBe(before);
+  });
+
   it("refuses a base URL that isn't http(s), without requesting anything", async () => {
     render(<WebMobileStoreHost baseUrl="javascript:alert(1)" onBack={() => undefined} onOpenApp={() => undefined} onBuildWithMatrix={() => undefined} />);
     expect(await screen.findByRole("alert")).toBeTruthy();

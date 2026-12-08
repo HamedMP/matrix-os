@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import { ChevronLeft } from "lucide-react";
 import { StoreView } from "@matrix-os/ui/store";
 import { Button } from "@/components/ui/button";
@@ -36,13 +36,11 @@ export function WebMobileStoreHost({ baseUrl, onBack, onOpenApp, onBuildWithMatr
   // The port lives as long as the computer does; callbacks are read at call time so a re-render
   // of the parent never rebuilds it (which would reload the Store).
   const callbacks = useRef({ onOpenApp, onBuildWithMatrix });
-  callbacks.current = { onOpenApp, onBuildWithMatrix };
+  useLayoutEffect(() => { callbacks.current = { onOpenApp, onBuildWithMatrix }; });
+  const openApp = useCallback((path: string, name: string) => callbacks.current.onOpenApp(path, name), []);
+  const buildWithMatrix = useCallback((prompt: string) => callbacks.current.onBuildWithMatrix(prompt), []);
   const base = httpBase(baseUrl);
-  const port = useMemo(() => base === null ? null : createWebStorePort(
-    (path, name) => callbacks.current.onOpenApp(path, name),
-    prompt => callbacks.current.onBuildWithMatrix(prompt),
-    { baseUrl: base },
-  ), [base]);
+  const port = useMemo(() => base === null ? null : createWebStorePort(openApp, buildWithMatrix, { baseUrl: base }), [base, openApp, buildWithMatrix]);
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col bg-background pt-[max(env(safe-area-inset-top),8px)]" data-testid="web-mobile-store">
       <div className="flex items-center px-2">
