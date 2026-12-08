@@ -62,8 +62,25 @@ describe("RabbitProfileView (R.2)", () => {
     const { unmount } = render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
     fireEvent.change(await screen.findByRole("slider", { name: "Careful to Bold" }), { target: { value: "90" } });
     unmount();
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     expect(view.update).toHaveBeenCalledTimes(1);
     expect(view.update.mock.calls[0]![1]).toMatchObject({ baseRevision: 3, sliders: { careful_bold: 90 } });
+  });
+
+  it("still saves an edit made while a save was running, after that save returns", async () => {
+    let finish: () => void = () => undefined;
+    const view = client((patch) => new Promise((resolve) => {
+      finish = () => resolve({ ok: true, profile: profile(4, { sliders: patch.sliders! }) });
+    }));
+    const { unmount } = render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    const slider = await screen.findByRole("slider", { name: "Careful to Bold" });
+    fireEvent.change(slider, { target: { value: "90" } });
+    await act(async () => { vi.advanceTimersByTime(PROFILE_SAVE_DEBOUNCE_MS + 10); });
+    fireEvent.change(screen.getByRole("slider", { name: "Careful to Bold" }), { target: { value: "10" } });
+    unmount();
+    await act(async () => { finish(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
+    expect(view.update).toHaveBeenCalledTimes(2);
+    expect(view.update.mock.calls[1]![1]).toMatchObject({ baseRevision: 4, sliders: { careful_bold: 10 } });
   });
 
   it("queues Pause behind a save and retries it on the fresher revision", async () => {
