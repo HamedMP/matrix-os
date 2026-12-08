@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { RabbitSummarySchema } from "../../../packages/contracts/src/rabbits/index.js";
 import { RelationshipsGraph } from "../../../packages/ui/src/rabbits/relationships/RelationshipsGraph.js";
 import { RabbitsClientError, type RabbitsClient } from "../../../packages/ui/src/rabbits/rabbits-client.js";
+import { chooseOption } from "./select-support.js";
 
 afterEach(cleanup);
 const at = new Date().toISOString();
@@ -21,8 +22,8 @@ describe("RelationshipsGraph (R.8)", () => {
       to: { kind: "rabbit", ref: scout.rabbitId }, kind: "hands_off_to", createdAt: at }]), add, remove: vi.fn() } } as unknown as RabbitsClient;
     render(<RelationshipsGraph client={client} rabbits={[pixel, scout]} onBack={() => undefined} />);
     expect(await screen.findByText(/Pixel hands off to Scout/)).toBeTruthy();
-    fireEvent.change(screen.getByRole("combobox", { name: "From" }), { target: { value: scout.rabbitId } });
-    fireEvent.change(screen.getByRole("combobox", { name: "To" }), { target: { value: pixel.rabbitId } });
+    await chooseOption("From", scout.name);
+    await chooseOption("To", pixel.name);
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Add link" })); });
     expect(add).toHaveBeenCalledWith({ fromRabbitId: scout.rabbitId, toRabbitId: pixel.rabbitId, kind: "hands_off_to" });
     expect(screen.getByRole("alert").textContent).toContain("That would make a loop");

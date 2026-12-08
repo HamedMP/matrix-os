@@ -26,6 +26,7 @@ export function DailyRoutine({ client, rabbits, onBack, timeZone }: {
   useEffect(() => {
     let cancelled = false;
     setBlocks(null);
+    setFrequent([]);
     client.routineDay(date, tz).then(
       (day) => { if (!cancelled) { setBlocks(day.blocks); setFrequent(day.frequent); setFailed(false); } },
       (error: unknown) => {

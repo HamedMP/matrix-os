@@ -1,10 +1,13 @@
-import { useEffect, useState, type DragEvent, type FormEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent, type FormEvent } from "react";
 import { WARREN_COLUMNS, type RabbitSummary, type Warren, type WarrenCard, type WarrenColumn } from "@matrix-os/contracts/rabbits";
 import { RabbitAvatar } from "../RabbitAvatar.js";
 import { RabbitsClientError, type RabbitsClient } from "../rabbits-client.js";
+import { RabbitSelect } from "../RabbitSelect.js";
 
 const COLUMN_LABEL: Record<WarrenColumn, string> = { up_next: "Up next", doing: "Doing", waiting_on_people: "Waiting on people", done_today: "Done today" };
 const EMPTY_COLUMN: Record<WarrenColumn, string> = { up_next: "Nothing queued", doing: "Nobody is on it", waiting_on_people: "Nothing waiting on people", done_today: "Nothing finished today" };
+
+const COLUMN_OPTIONS = WARREN_COLUMNS.map((column) => ({ value: column, label: COLUMN_LABEL[column] }));
 
 function Card({ card, rabbits, onMove, busy }: { card: WarrenCard; rabbits: readonly RabbitSummary[]; onMove: (column: WarrenColumn) => void; busy: boolean }) {
   const rabbit = card.assignee?.kind === "rabbit" ? rabbits.find((entry) => entry.rabbitId === card.assignee!.ref) : undefined;
@@ -13,9 +16,7 @@ function Card({ card, rabbits, onMove, busy }: { card: WarrenCard; rabbits: read
       <span className="matrix-warren-card-title">{card.title}</span>
       {rabbit ? <span className="matrix-warren-card-owner"><RabbitAvatar look={rabbit.look} size={18} />{rabbit.name}</span>
         : card.assignee ? <span className="matrix-warren-card-owner">{card.assignee.ref}</span> : null}
-      <select aria-label={`Move ${card.title}`} value={card.column} disabled={busy} onChange={(event) => onMove(event.target.value as WarrenColumn)}>
-        {WARREN_COLUMNS.map((column) => <option key={column} value={column}>{COLUMN_LABEL[column]}</option>)}
-      </select>
+      <RabbitSelect label={`Move ${card.title}`} value={card.column} options={COLUMN_OPTIONS} disabled={busy} onChange={onMove} />
     </li>
   );
 }
@@ -31,6 +32,8 @@ export function WarrenView({ client, warrenId, rabbits, onBack }: {
   const [newMemory, setNewMemory] = useState("");
   // Cards with a move in flight: their controls wait for the saved revision.
   const [moving, setMoving] = useState<string[]>([]);
+  // A form whose save is in flight takes no second submit (no duplicate cards or notes).
+  const submitting = useRef({ card: false, memory: false });
   const movingIds = new Set(moving);
   const reload = () => setGeneration((value) => value + 1);
   useEffect(() => {
@@ -64,7 +67,10 @@ export function WarrenView({ client, warrenId, rabbits, onBack }: {
     void run(async () => {
       const saved = await client.warrens.moveCard(warrenId, card.cardId, { baseRevision: card.revision, column });
       setWarren((current) => current && { ...current, cards: current.cards.map((entry) => entry.cardId === saved.cardId ? saved : entry) });
-    }, "That move didn't save.").finally(() => setMoving((current) => current.filter((id) => id !== card.cardId)));
+    }, "That move didn't save.").then((ok) => {
+      // A failed move goes back to its saved place at once, even if the reload fails too.
+      if (!ok) setWarren((current) => current && { ...current, cards: current.cards.map((entry) => entry.cardId === card.cardId ? card : entry) });
+    }).finally(() => setMoving((current) => current.filter((id) => id !== card.cardId)));
   };
   const drop = (column: WarrenColumn) => (event: DragEvent) => {
     event.preventDefault();
@@ -75,16 +81,22 @@ export function WarrenView({ client, warrenId, rabbits, onBack }: {
     event.preventDefault();
     const title = newCard.trim();
     if (!title) return;
+    if (submitting.current.card) return;
+    submitting.current.card = true;
     // The text stays until the card saves; newer typing is never overwritten.
     void run(() => client.warrens.addCard(warrenId, { title, column: "up_next" }), "The card didn't save.")
-      .then((ok) => { if (ok) setNewCard((current) => current.trim() === title ? "" : current); });
+      .then((ok) => { if (ok) setNewCard((current) => current.trim() === title ? "" : current); })
+      .finally(() => { submitting.current.card = false; });
   };
   const addMemory = (event: FormEvent) => {
     event.preventDefault();
     const text = newMemory.trim();
     if (!text) return;
+    if (submitting.current.memory) return;
+    submitting.current.memory = true;
     void run(() => client.warrens.addMemory(warrenId, text), "That note didn't save.")
-      .then((ok) => { if (ok) setNewMemory((current) => current.trim() === text ? "" : current); });
+      .then((ok) => { if (ok) setNewMemory((current) => current.trim() === text ? "" : current); })
+      .finally(() => { submitting.current.memory = false; });
   };
   const addRabbit = (rabbitId: string) => {
     if (!warren) return;
@@ -106,10 +118,7 @@ export function WarrenView({ client, warrenId, rabbits, onBack }: {
         <span className="matrix-rabbits-count">Warren · {warren.rabbitIds.length} {warren.rabbitIds.length === 1 ? "rabbit" : "rabbits"}{warren.people ? `, ${warren.people} people` : ""}</span>
         <span className="matrix-rabbits-header-spacer" />
         {candidates.length ? (
-          <select aria-label="Add rabbit" value="" onChange={(event) => { if (event.target.value) addRabbit(event.target.value); }}>
-            <option value="">Add rabbit</option>
-            {candidates.map((rabbit) => <option key={rabbit.rabbitId} value={rabbit.rabbitId}>{rabbit.name}</option>)}
-          </select>
+          <RabbitSelect label="Add rabbit" value="" options={candidates.map((rabbit) => ({ value: rabbit.rabbitId, label: rabbit.name }))} onChange={addRabbit} />
         ) : null}
       </header>
       {error ? <div className="matrix-rabbits-stale" role="alert">{error}</div> : null}
