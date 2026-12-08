@@ -59,7 +59,11 @@ export function useSessionConnection(computerId: string, sessionId: string, surf
         view?.clear();
         view?.resize(frame.canonicalSize.cols, frame.canonicalSize.rows);
         dispatch({ type: "attached", ownership: frame.ownership === "observer" ? "observer" : "writer" });
-        if (frame.ownership !== "observer") view?.focus();
+        if (frame.ownership !== "observer") {
+          view?.focus();
+          // Writing again ends the outage: the next one gets its own window, even with nothing left to send.
+          setHeld((value) => reopenHeldInput(value));
+        }
         return;
       case "lease-revoked":
         view?.blur();
@@ -133,11 +137,6 @@ export function useSessionConnection(computerId: string, sessionId: string, surf
       connection.current = null;
     };
   }, [client, computerId, sessionId, wantsControl, attempt, onFrame]);
-
-  // Writing again ends the outage: the next one gets its own window, even when nothing is left to send.
-  useEffect(() => {
-    if (mode.phase === "controlling") setHeld((value) => reopenHeldInput(value));
-  }, [mode.phase]);
 
   // Held keys go out, in order, once this device writes again.
   useEffect(() => {
