@@ -34,6 +34,8 @@ interface TerminalAppearanceOptions {
   lineHeight?: number;
   scrollback?: number;
   macOptionIsMeta?: boolean;
+  /** Inner padding in px, set on the xterm element so fit subtracts it. */
+  padding?: number;
 }
 
 export function applyTerminalAppearance(
@@ -53,6 +55,7 @@ export function applyTerminalAppearance(
   if (options.macOptionIsMeta !== undefined) term.options.macOptionIsMeta = options.macOptionIsMeta;
   if (term.element) {
     term.element.style.fontVariantLigatures = options.ligatures ? "normal" : "none";
+    if (options.padding !== undefined) term.element.style.padding = `${options.padding}px`;
   }
   if (options.fit !== false) {
     fitAddon.fit();

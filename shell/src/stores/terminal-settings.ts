@@ -23,6 +23,7 @@ export {
 export const TERMINAL_FONT_FAMILIES = ["MesloLGS NF", "Berkeley Mono", "JetBrains Mono", "Fira Code"] as const;
 export type TerminalFontFamily = (typeof TERMINAL_FONT_FAMILIES)[number];
 export type TerminalCursorStyle = "block" | "bar" | "underline";
+export type TerminalBellMode = "off" | "visual" | "sound";
 
 /**
  * The account's terminal look (spec 2772 B1/B2), resolved for this client.
@@ -46,6 +47,8 @@ export interface AccountTerminalLook {
   lineHeight?: number;
   scrollback?: number;
   optionAsMeta?: boolean;
+  padding?: number;
+  bell?: TerminalBellMode;
 }
 
 interface TerminalSettings {

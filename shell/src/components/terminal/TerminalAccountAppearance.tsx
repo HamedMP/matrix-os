@@ -109,6 +109,8 @@ function AccountAppearanceOwner(): null {
       lineHeight: state.appearance.font.lineHeight,
       scrollback: state.appearance.scrollbackLines,
       optionAsMeta: state.appearance.optionAsMeta,
+      padding: state.appearance.padding,
+      bell: state.appearance.bell,
     });
   }, [state, mode, setAccount]);
 
