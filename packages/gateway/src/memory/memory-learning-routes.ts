@@ -42,7 +42,9 @@ export function createMemoryLearningRoutes(options: {
     const owner = { type: "personal" as const, ownerId: options.getPrincipal(context).userId };
     if (!ws5GateEnabled("studio_v2_chat", options.env) || !options.learning || !options.port) throw new Error("MemoryLearningUnavailable");
     const run = context.get(MATRIX_MCP_RUN_CONTEXT_KEY as never) as MatrixMcpRunContext | undefined;
-    return { owner, run: run?.runId ? { runId: run.runId } : null, delegated: Boolean(run), learning: options.learning, port: options.port };
+    // Only chat-run credentials name a chat run; Core sessions (Codex workspaces, OpenCode) are owner tools without a chat.
+    const chatRun = run?.runId && run.scope.startsWith("chat_") ? { runId: run.runId } : null;
+    return { owner, run: chatRun, delegated: Boolean(run), learning: options.learning, port: options.port };
   };
 
   routes.post("/api/memory/remember", bodyLimit({ maxSize: 8 * 1024 }), async (context) => {
@@ -61,9 +63,9 @@ export function createMemoryLearningRoutes(options: {
       const { owner, run, learning, port } = access(context);
       const input = RecallSchema.parse(await context.req.json());
       const runChat = run ? await learning.runChatInfo(owner, run.runId) : null;
-      const items = input.query
-        ? (await port.recall(owner, input.query, input.limit)).filter((item) => !(runChat?.shared && item.scope === "private"))
-        : await port.recallForConsumer(owner, { kind: "chat", shared: runChat?.shared ?? false, ...(runChat?.projectId ? { projectId: runChat.projectId } : {}) }, input.limit);
+      // Search and browse share one scope filter: private never reaches a shared chat, other projects never leak.
+      const items = await port.recallForConsumer(owner, { kind: "chat", shared: runChat?.shared ?? false,
+        ...(runChat?.projectId ? { projectId: runChat.projectId } : {}), ...(input.query ? { query: input.query } : {}) }, input.limit);
       return context.json({ memories: items.map((item) => ({ id: item.id, content: item.content, kind: item.kind, pinned: item.pinned })) });
     } catch (error: unknown) { return fail(context, error); }
   });
