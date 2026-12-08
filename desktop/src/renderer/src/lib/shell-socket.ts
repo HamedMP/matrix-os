@@ -150,6 +150,8 @@ export class ShellSocket {
    * observe, so a hidden tab never takes the writer lease from a visible one.
    */
   private parked = false;
+  /** The current connection attempt asked only to observe because the view was parked. */
+  private socketObservesWhileParked = false;
   private resizeSentSinceAttach = false;
   private inStartupWindow = true;
   private reconnectTimer: TimerHandle | null = null;
@@ -249,7 +251,8 @@ export class ShellSocket {
    * The view went to the background (true) or came back (false). Parking
    * withdraws this client's hard size proposal, so other views size the shared
    * workspace grid, and makes reconnects observe-only. Coming back proposes the
-   * size again; a lease lost while parked is not reclaimed here.
+   * size again and replaces an unfinished observe-only reconnect; a lease lost
+   * after an observer attach is not reclaimed here (the view reattaches).
    */
   setParked(parked: boolean): void {
     if (this.disposed || this.parked === parked) return;
@@ -261,6 +264,12 @@ export class ShellSocket {
     // The server forgets the proposal, so the same dims must be proposed again.
     this.lastSentDims = null;
     if (!parked) {
+      // A reconnect still in flight asked only to observe: ask again as the writer.
+      if (this.socket !== null && this.socketObservesWhileParked && this.currentState !== "attached") {
+        this.clearAttachHandshakeTimer();
+        this.teardownSocket();
+        this.openSocket(true);
+      }
       if (this.lastKnownDims) this.resize(this.lastKnownDims.cols, this.lastKnownDims.rows);
       return;
     }
@@ -308,6 +317,7 @@ export class ShellSocket {
     this.lastWorkspaceRevisionValue = 0;
 
     const url = this.buildUrl(isReconnect);
+    this.socketObservesWhileParked = this.parked;
     let socket: WebSocketLike;
     try {
       socket = this.createWs(url);

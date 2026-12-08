@@ -1050,6 +1050,26 @@ describe("ShellSocket resize coalescing", () => {
     expect(h.latest().url).toContain("&lease=exclusive");
   });
 
+  it("replaces an unfinished observe-only reconnect with a writer request when the tab comes back", () => {
+    const h = createHarness();
+    connectAndAttach(h);
+    h.socket.setParked(true);
+    h.latest().serverClose();
+    h.timers.advance(500);
+    const observing = h.latest();
+    expect(observing.url).toContain("&lease=observe");
+    observing.open();
+
+    h.socket.setParked(false);
+
+    expect(observing.closed).toBe(true);
+    expect(h.latest()).not.toBe(observing);
+    expect(h.latest().url).toContain("&lease=exclusive");
+    h.latest().open();
+    h.latest().frame({ type: "attached", nextSeq: 0, capabilities: ["binary-input-v1"] });
+    expect(h.events.ownership.at(-1)).toBe("writer");
+  });
+
   it("sends last known dims 900ms after attach when none were sent", () => {
     const h = createHarness();
     h.socket.connect();
