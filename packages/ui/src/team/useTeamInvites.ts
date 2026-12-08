@@ -44,7 +44,8 @@ export function useTeamInvites(options: { client: TeamClient; organizationId: st
   const [error, setError] = useState<string | null>(null);
   const [, setTick] = useState(0);
   const generation = useRef(0);
-  const revokeRevisions = useRef(new Map<string, number>());
+  /** Revision answered by each revoke; Undo waits for a revoke still in flight. */
+  const revokes = useRef(new Map<string, Promise<number | null>>());
 
   const reload = useCallback(() => {
     const request = ++generation.current;
@@ -119,23 +120,27 @@ export function useTeamInvites(options: { client: TeamClient; organizationId: st
       previous = entry;
       return { ...entry, invite: { ...entry.invite, status: "revoked" }, undoUntil: now() + INVITE_UNDO_MS };
     }));
-    try {
-      const { revision } = await client.invites.revoke(organizationId, inviteId);
-      revokeRevisions.current.set(inviteId, revision);
+    const request = client.invites.revoke(organizationId, inviteId).then(({ revision }) => {
       setEntries((current) => current.map((entry) => (entry.invite.inviteId === inviteId ? { ...entry, invite: { ...entry.invite, revision } } : entry)));
-    } catch (failure: unknown) {
+      return revision;
+    }, (failure: unknown) => {
       // The server did not revoke: show the row as it really is, with the reason.
       if (previous) setEntries((current) => current.map((entry) => (entry.invite.inviteId === inviteId ? previous! : entry)));
       setError(inviteErrorCopy(failure));
-    }
+      return null;
+    });
+    revokes.current.set(inviteId, request);
+    // Bounded like the server's pending-invite cap; the oldest finished revoke is forgotten first.
+    if (revokes.current.size > 500) revokes.current.delete(revokes.current.keys().next().value!);
+    await request;
   }, [client, now, organizationId]);
 
   const undo = useCallback(async (inviteId: string) => {
-    const revision = revokeRevisions.current.get(inviteId);
-    if (revision === undefined) return;
+    const revision = await revokes.current.get(inviteId);
+    if (revision === undefined || revision === null) return;
     try {
       const restored = await client.invites.undoRevoke(organizationId, inviteId, revision);
-      revokeRevisions.current.delete(inviteId);
+      revokes.current.delete(inviteId);
       setEntries((current) => current.map((entry) => (entry.invite.inviteId === inviteId ? { invite: restored } : entry)));
     } catch (failure: unknown) {
       setEntries((current) => current.map((entry) => {

@@ -69,9 +69,14 @@ export function teamErrorKindForStatus(status: number): TeamClientErrorKind {
 }
 
 /** Same-origin fetch transport with the platform session cookie and a 10 s timeout. */
-export function createFetchTeamTransport(options: { baseUrl: string; fetchImpl?: typeof fetch; headers?: () => Promise<Record<string, string>> | Record<string, string> }): TeamTransport {
+export function createFetchTeamTransport(options: {
+  /** The platform origin, or a getter when it can change after sign-in (Electron). */
+  baseUrl: string | (() => string);
+  fetchImpl?: typeof fetch;
+  headers?: () => Promise<Record<string, string>> | Record<string, string>;
+}): TeamTransport {
   return async (method, path, body) => {
-    const url = new URL(path, options.baseUrl);
+    const url = new URL(path, typeof options.baseUrl === "function" ? options.baseUrl() : options.baseUrl);
     const headers: Record<string, string> = { Accept: "application/json", ...(await options.headers?.()) };
     if (body !== undefined) headers["Content-Type"] = "application/json";
     const response = await (options.fetchImpl ?? fetch)(url.href, {

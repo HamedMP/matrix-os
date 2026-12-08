@@ -8,3 +8,4 @@ import { registerStudioBuiltins } from "@matrix-os/ui/studio";
 registerStudioBuiltins();
 
 // ── Workstream registrations (one line each, alphabetical by workstream) ──
+import "@/components/organization/team-studio"; // WS-11 Team
