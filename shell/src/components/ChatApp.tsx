@@ -1,4 +1,6 @@
 "use client";
+import { ChatBusyIndicator } from "./chat/ChatBusyIndicator";
+import { WebForkProvenance, WebMessageActions } from "./chat/WebMessageActions";
 import { PROJECT_SETUP_COLUMN_CLASS, PROJECT_SETUP_COMPOSER_CLASS } from "@matrix-os/ui";
 import { useWebProjectSetup } from "./chat/useWebProjectSetup";
 import { useRoutineOrigin, routineApprovalPlacement, RoutineOriginApprovals, RoutineReceipt, routineOriginChatEligible } from "@matrix-os/ui";
@@ -918,7 +920,7 @@ function ChatAppContent({
               <ConversationContent className={setupView
                 ? `${PROJECT_SETUP_COLUMN_CLASS} justify-start gap-4 py-4`
                 : "min-h-full justify-end gap-5 px-4 py-5 md:px-0 mx-auto w-full max-w-[720px]"}>
-                <RoutineOriginApprovals state={routineOrigin} items={routineApprovals.earlier} notices={false} earlier />
+                <WebForkProvenance chatId={sessionId ?? null} onOpenChat={onSwitchConversation} /><RoutineOriginApprovals state={routineOrigin} items={routineApprovals.earlier} notices={false} earlier />
                 <BotTranscriptMessages groups={grouped}>{(group, groupIndex, scheduled) => {
                   const id = group.type === "tool_group" ? group.messages[0]!.id : group.message.id;
                   const inlineApprovals = routineApprovals.after.get(id);
@@ -930,7 +932,7 @@ function ChatAppContent({
                   const setupControls = msg.id === projectSetup.messageId ? projectSetup.controls : null;
                   const setupReply = setupControls && projectSetup.active && projectSetup.draft?.interview && msg.role === "assistant";
                   return (
-                    <div key={msg.id}>
+                    <div key={msg.id} className="group/ws5msg">
                       {msg.id === projectSetup.messageId ? projectSetup.note : null}
                       {msg.routineReceipt ? <RoutineReceipt sourceChatId={sessionId} receipt={msg.routineReceipt} text={msg.content} onOpenChat={onSwitchConversation}/> : msg.role === "user" || msg.scheduledMessage ? (
                         <Message from="user">
@@ -987,6 +989,7 @@ function ChatAppContent({
                     />
                       )}
                     {setupControls ? <div className={setupReply ? undefined : "mt-2.5"}>{setupControls(setupReply ? msg.content : undefined)}</div> : null}
+                    {!setupControls && sessionId && (msg.role === "assistant" || msg.role === "user") ? <WebMessageActions chatId={sessionId} messageId={msg.id} onOpenChat={onSwitchConversation} /> : null}
                     <ChatContextReceipt context={ChatRunContextSchema.safeParse(msg.metadata?.chatRunContext).data} />
                     <BotTranscriptRunState placement={botTranscript} index={groupIndex}/>
                     {review}
@@ -1000,15 +1003,7 @@ function ChatAppContent({
                   </p>
                 ) : null)}
                 <BotTranscriptFallback placement={botTranscript}/>
-                {busy && (
-                  <div className="flex items-center gap-2.5 text-sm text-muted-foreground py-1">
-                    <div className="flex gap-1">
-                      <span className="size-1.5 rounded-full bg-foreground/40 animate-pulse" style={{ animationDelay: "0ms" }} />
-                      <span className="size-1.5 rounded-full bg-foreground/40 animate-pulse" style={{ animationDelay: "150ms" }} />
-                      <span className="size-1.5 rounded-full bg-foreground/40 animate-pulse" style={{ animationDelay: "300ms" }} />
-                    </div>
-                  </div>
-                )}
+                {busy && <ChatBusyIndicator />}
                 <RoutineOriginApprovals state={routineOrigin} items={routineApprovals.currentChanges} notices={false} label="Pending schedule changes" />
                 <RoutineOriginApprovals state={routineOrigin} items={[]} />
               </ConversationContent>

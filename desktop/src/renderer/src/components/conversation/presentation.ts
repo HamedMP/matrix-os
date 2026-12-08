@@ -155,6 +155,8 @@ export interface ConversationPresentationCallbacks {
   openPermissionMode?: () => void;
   renderCredentialMarker?: (message: ConversationMessagePresentation, offset: number, marker: string, number: number) => ReactNode;
   copyText: (text: string) => Promise<void>;
+  /** WS-5 message action bar (Fork · Rewind · Reply), rendered before Copy. */
+  renderMessageActions?: (message: ConversationMessagePresentation) => ReactNode;
   loadImage?: (src: string) => Promise<Blob>;
   loadFileImage?: (path: string, executionRoot?: CanonicalChatExecutionRootRef) => Promise<Blob>;
   fileImageKey?: (path: string, executionRoot?: CanonicalChatExecutionRootRef) => string;

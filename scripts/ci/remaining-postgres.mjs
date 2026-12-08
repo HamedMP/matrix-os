@@ -25,6 +25,7 @@ export const REMAINING_POSTGRES_FILES = [
   'tests/gateway/jev-repository-postgres.test.ts',
   'tests/gateway/sites-bootstrap-postgres.test.ts',
   'tests/gateway/slack-pi-integration.test.ts',
+  'tests/gateway/ws5/chat-branching-postgres.test.ts',
   'tests/guardian/cases.test.ts',
   'tests/guardian/fleet.test.ts',
   'tests/guardian/store.test.ts',
