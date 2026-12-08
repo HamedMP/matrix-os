@@ -151,7 +151,10 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
         // re-reads the file, so a delayed step can never publish an older snapshot over a newer one,
         // and a reconcile step can never remove a note a save is indexing.
         const indexing = new Map<string, Promise<void>>();
-        const enqueue = (path: string, bounded: boolean): Promise<IndexFromDiskResult | null> => {
+        const enqueue = async (path: string, bounded: boolean, removed = false): Promise<IndexFromDiskResult | null> => {
+          if (removed) {
+            while (!indexing.has(path) && indexing.size >= MAX_INDEX_QUEUE) await Promise.race(indexing.values());
+          }
           // Bounded: past the cap the path is left to a rescan (which re-reads every file) rather than
           // queued. Reconcile is exempt: it waits for each path, so it adds one entry at a time.
           if (bounded && !indexing.has(path) && indexing.size >= MAX_INDEX_QUEUE) {
@@ -161,8 +164,8 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
           // The gate is read again when the job starts (it may have waited behind another job for
           // this path since it was queued) and once more by the fence, right before its write commits.
           const run = (indexing.get(path) ?? Promise.resolve()).then(async () => {
-            if (await learningOff()) return null;
-            return indexFromDisk(options.homePath, index, path, stillLearning);
+            if (removed) return (await index.removeNote(path)) ? "removed" : "unchanged";
+            return indexFromDisk(options.homePath, index, path, stillLearning, !(await learningOff()));
           });
           const settled = run.then(() => undefined, (error: unknown) => {
             console.warn("[brain] index update failed:", error instanceof Error ? error.name : typeof error);
@@ -210,7 +213,6 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
             onPaths: async (paths) => {
               // Paused or switched off: nothing new is learned; resume rescans, so nothing is missed either.
               for (const path of paths) {
-                if (await learningOff()) return;
                 await indexPath(path);
               }
             },
@@ -219,7 +221,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
           });
           watcher.start();
         };
-        // Save and capture hooks stop on the same pause, kill switch and flag as the watcher.
+        // Writes respect the learning gates. Removals invalidate the mirror regardless of the gates.
         vault.setHooks({
           afterWrite: async (path) => {
             if (await learningOff()) return;
@@ -227,8 +229,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
             await ensureWatcher();
           },
           afterRemove: async (path) => {
-            if (await learningOff()) return;
-            await indexPath(path);
+            await enqueue(path, false, true);
           },
         });
         if (await vault.isInitialized()) await ensureWatcher();
@@ -260,7 +261,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
         runtime.index = {
           search,
           graph: new BrainGraphService(db, index),
-          ask: new BrainAskService({ db, index, answer: options.answer ?? null }),
+          ask: new BrainAskService({ db, index, vault, answer: options.answer ?? null }),
           links: new BrainLinksService({ db, vault, index }),
           state: () => {
             void index.liveCount().then((count) => { indexedCount = count; }, (error: unknown) => {

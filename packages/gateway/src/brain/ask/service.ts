@@ -7,6 +7,7 @@ import type { BrainDatabase } from "../database.js";
 import { BrainError } from "../errors.js";
 import { linkTargetsFor } from "../indexer/markdown.js";
 import type { VaultIndex } from "../indexer/vault-index.js";
+import type { VaultService } from "../vault-service.js";
 import { BrainRateLimiter } from "../rate-limit.js";
 import { resolveReturnedAnswer } from "./citations.js";
 import { serializeAskPrompt } from "./prompt.js";
@@ -37,15 +38,16 @@ export interface BrainAnswerPort {
 export interface BrainAskOptions {
   db: Kysely<BrainDatabase>;
   index: VaultIndex;
+  vault: VaultService;
   answer: BrainAnswerPort | null;
   now?: () => number;
   timeoutMs?: number;
 }
 
 /** `text` is what the note was ranked on: the full text of a long note, else its body. */
-interface Row { id: string; title: string; path: string | null; text: string; occurred_at: Date; google_origin: boolean }
+interface Row { id: string; title: string; path: string | null; text: string; occurred_at: Date; google_origin: boolean; content_hash: string }
 
-const ROW_COLUMNS = ["id", "title", "path", sql<string>`coalesce(search_text, body)`.as("text"), "occurred_at", "google_origin"] as const;
+const ROW_COLUMNS = ["id", "title", "path", sql<string>`coalesce(search_text, body)`.as("text"), "occurred_at", "google_origin", "content_hash"] as const;
 
 /** Characters of context kept before the first matched word of an excerpt. */
 const EXCERPT_LEAD_CHARS = 300;
@@ -107,6 +109,8 @@ export class BrainAskService {
       rows = await this.options.db.selectFrom("brain_items").select(ROW_COLUMNS)
         .where("source_id", "=", sourceId).where("deleted_at", "is", null).where("path", "=", request.scope.path).execute();
     }
+    const live = await Promise.all(rows.map((row) => this.matchesVault(row)));
+    rows = rows.filter((_, i) => live[i]);
     const searched = paths ? paths.length : await this.options.index.liveCount();
     const sources = rows.map((row, i) => ({
       n: i + 1, itemId: row.id, type: "note" as const, title: row.title, path: row.path,
@@ -114,6 +118,16 @@ export class BrainAskService {
       excerpt: excerptFor(row.text, request.question), occurredAt: new Date(row.occurred_at).toISOString(),
     }));
     return { sources, searched, rows };
+  }
+
+  private async matchesVault(row: Row): Promise<boolean> {
+    if (!row.path) return false;
+    try {
+      return (await this.options.vault.read(row.path)).etag === row.content_hash;
+    } catch (error: unknown) {
+      if (error instanceof BrainError && ["not_found", "invalid", "too_large"].includes(error.code)) return false;
+      throw error;
+    }
   }
 
   private async neighbourhood(sourceId: string, path: string): Promise<string[]> {
@@ -150,8 +164,10 @@ export class BrainAskService {
     const route = this.options.answer ? await this.options.answer.describe(signal) : null;
     if (!route?.available || !this.options.answer) return finish({ ...base, status: "no_route", sources: retrieved.sources, route: null });
     // S-6: Google-origin snippets reach a model only when the route is authorized for them.
-    const allowed = retrieved.sources.filter((_, i) => route.allowsGoogleData || !retrieved.rows[i]!.google_origin);
-    const droppedGoogle = retrieved.sources.length - allowed.length;
+    const live = await Promise.all(retrieved.rows.map((row) => this.matchesVault(row)));
+    const verified = retrieved.sources.filter((_, i) => live[i]);
+    const allowed = retrieved.sources.filter((_, i) => live[i] && (route.allowsGoogleData || !retrieved.rows[i]!.google_origin));
+    const droppedGoogle = verified.length - allowed.length;
     const scope = { searched: { note: retrieved.searched }, droppedGoogle };
     // Only the sources written into the prompt count: a long question can leave no room for the last ones.
     const { prompt, sources } = serializeAskPrompt(request.question, allowed.map((source, i) => ({ ...source, n: i + 1 })));

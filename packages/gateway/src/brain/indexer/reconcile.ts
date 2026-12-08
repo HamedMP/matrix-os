@@ -14,18 +14,19 @@ export type IndexFromDiskResult = "indexed" | "unchanged" | "removed" | "over_li
  *
  * `fence` is asked right before the index write commits; when it refuses, nothing is written.
  */
-export async function indexFromDisk(homePath: string, index: VaultIndex, path: string, fence?: IndexWriteFence): Promise<IndexFromDiskResult> {
-  const remove = async (): Promise<"removed" | "unchanged"> => ((await index.removeNote(path, fence)) ? "removed" : "unchanged");
+export async function indexFromDisk(homePath: string, index: VaultIndex, path: string, fence?: IndexWriteFence, learn = true): Promise<IndexFromDiskResult> {
+  const remove = async (): Promise<"removed" | "unchanged"> => ((await index.removeNote(path)) ? "removed" : "unchanged");
   let file: VaultFileRead | null;
   try {
     const absolute = await resolveVaultPath(homePath, path, "note");
     // No-follow, bounded read through one handle; a file over the cap is not read at all.
-    file = await readVaultFile(homePath, absolute, BRAIN_NOTE_MAX_BYTES);
+    file = await readVaultFile(homePath, absolute, learn ? BRAIN_NOTE_MAX_BYTES : 0);
   } catch (error: unknown) {
     if (error instanceof Error && error.name === "BrainError") return remove();
     throw error;
   }
   if (!file) return remove();
+  if (!learn) return "fenced";
   // Files over the cap are indexed by title only.
   const bytes = file.bytes ?? Buffer.alloc(0);
   return index.indexNote(path, bytes.toString("utf8"), noteEtag(bytes), file.info.mtime, fence);
