@@ -1,9 +1,7 @@
-import { createHash } from "node:crypto";
-import { lstat, readFile, realpath, rm } from "node:fs/promises";
+import { lstat, realpath, rm } from "node:fs/promises";
 import { basename, isAbsolute, join, relative } from "node:path";
 import type { TerminalRef } from "@matrix-os/contracts";
 import type { TerminalEngine, TerminalMigrationReport, TerminalMigrationReason } from "@matrix-os/contracts/terminal-engine";
-import { z } from "zod/v4";
 import { migrationAgent, resolveAgentResume } from "./agent-resume.js";
 import { engineSessionName, storedTabEngine } from "./engine-routing-adapter.js";
 import { buildMigrationSeed, MIGRATION_RETENTION_MS, releaseMigrationSeed, stageMigrationSeed, waitForMigrationSeed } from "./migration-seed.js";
@@ -11,18 +9,14 @@ import type { HerdrCoreRuntimeAdapter } from "./herdr-core-adapter.js";
 import type { TerminalRuntime, ZellijRuntimeAdapter } from "./runtime.js";
 import { writeTextAtomic, type TerminalWorkspaceStore, type TerminalRuntimeTabState, type TerminalRuntimeWorkspaceState } from "./workspace-store.js";
 
-const HOUR = 60 * 60_000;
 const PASS_BUDGET = 5 * 60_000;
 const STEP_TIMEOUT = 30_000;
 const SHELL = /^(?:\S*\/)?-?(?:bash|dash|sh|zsh|fish|ksh|ash)(?:\s+(?:-[dfil]+|--login|--noprofile|--norc))*$/;
 
-const BusyState = z.object({ key: z.string().length(64), since: z.number(), notifiedAt: z.number().optional() });
-const BusyFacts = z.record(z.string().regex(/^matrix-tab-[a-f0-9]{32}$/), BusyState);
-type Busy = z.infer<typeof BusyState>;
 type RuntimeIds = { tabId: number; paneId: string };
 type AgentStatus = { status: string; reportedAt: string };
 type Pane = { cwd: string; command: string };
-type Candidate = { pane: Pane; forced: boolean; agent: ReturnType<typeof migrationAgent> };
+type Candidate = { pane: Pane; agent: ReturnType<typeof migrationAgent> };
 interface Dependencies {
   store: TerminalWorkspaceStore;
   runtime: TerminalRuntime;
@@ -57,12 +51,10 @@ export class TerminalEngineMigration {
   private report: TerminalMigrationReport | undefined;
   private readonly now: () => number;
   private readonly marker: string;
-  private readonly busyPath: string;
 
   constructor(private readonly deps: Dependencies) {
     this.now = deps.now ?? Date.now;
     this.marker = join(deps.directory, "rollback");
-    this.busyPath = join(deps.directory, "busy.json");
   }
 
   status(): TerminalMigrationReport | undefined { return this.report; }
@@ -184,21 +176,18 @@ export class TerminalEngineMigration {
     const deadline = this.passDeadline = this.now() + PASS_BUDGET;
     const workspaces = await this.deps.store.listRuntimeWorkspaces();
     await this.reconcileOrphans(workspaces, deadline);
-    const busy = await this.loadBusy();
-    const originalBusy = JSON.stringify(busy);
     for (const workspace of workspaces) {
       for (const tab of Object.values(workspace.tabs)) {
         if (this.stopping || this.now() >= deadline || await this.pinned()) break;
         if (!live(tab) || storedTabEngine(workspace, tab) !== "zellij") continue;
         try {
-          const outcome = await this.migrate(workspace, tab, busy);
+          const outcome = await this.migrate(workspace, tab);
           if (typeof outcome === "string") {
             result.waiting++;
             this.record(result, outcome);
           } else {
             result.moved++;
             if (outcome.relaunched) result.relaunched++;
-            delete busy[tab.zellijTabName];
           }
         } catch (error) {
           result.failed++;
@@ -207,7 +196,6 @@ export class TerminalEngineMigration {
         }
       }
     }
-    if (JSON.stringify(busy) !== originalBusy) await writeTextAtomic(this.busyPath, JSON.stringify(busy));
     this.report = result;
     if (!this.stopping && !this.stoppedZellij && !this.rollingBack && !await this.pinned()) {
       this.stoppedZellij = await this.deps.runtime.stopZellijWhenUnused(() => this.step(() => this.deps.stopZellijUnits()));
@@ -215,7 +203,7 @@ export class TerminalEngineMigration {
     return result;
   }
 
-  private async migrate(workspace: TerminalRuntimeWorkspaceState, tab: TerminalRuntimeTabState, busy: Record<string, Busy>):
+  private async migrate(workspace: TerminalRuntimeWorkspaceState, tab: TerminalRuntimeTabState):
   Promise<TerminalMigrationReason | { relaunched: boolean }> {
     const ref = { workspaceId: workspace.id, tabId: tab.id };
     const source = engineSessionName(workspace.zellijSessionName, "zellij");
@@ -223,7 +211,7 @@ export class TerminalEngineMigration {
     if (tab.previousEngine || tab.nativeHost || tab.status !== "running" && tab.status !== "idle"
       || tab.zellijTabId === null || tab.zellijPaneId === null) return "unsupported_tab";
 
-    const first = await this.step(() => this.inspect(ref, source, tab, busy));
+    const first = await this.step(() => this.inspect(ref, source, tab));
     if (typeof first === "string") return first;
     const cwd = await this.step(async () => relative(await realpath(this.deps.homePath), await realpath(first.pane.cwd)));
     if (!isAbsolute(first.pane.cwd) || cwd === ".." || cwd.startsWith("../") || isAbsolute(cwd)) return "unsupported_tab";
@@ -232,7 +220,7 @@ export class TerminalEngineMigration {
     const capture = await this.step(() => this.deps.zellij.dumpPaneText!(source, tab.zellijPaneId!, true, tab.zellijTabName));
     const now = new Date(this.now());
     const notices = launch ? [`Relaunched · ${launch.join(" ")} · ${now.toISOString().slice(11, 16)}`]
-      : first.forced ? [`Was running · ${first.pane.command}`] : [];
+      : [];
     const file = await this.stageSeed(buildMigrationSeed(capture, now, notices));
     let ids: RuntimeIds | undefined;
     let committed = false;
@@ -250,7 +238,7 @@ export class TerminalEngineMigration {
       });
       await this.step((signal) => waitForMigrationSeed(file, signal));
       committed = await this.deps.runtime.moveEngine(ref, { ...ids, cwd, engine: "herdr", ...(launch ? { migrationSeed: basename(file) } : {}) }, tab, async (signal) => {
-        const current = await this.inspect(ref, source, tab, busy);
+        const current = await this.inspect(ref, source, tab);
         if (signal.aborted) return false;
         if (typeof current === "string") { deferred = current; return false; }
         return current.pane.cwd === first.pane.cwd && current.pane.command === first.pane.command;
@@ -272,10 +260,9 @@ export class TerminalEngineMigration {
     }
   }
 
-  private async inspect(ref: TerminalRef, session: string, tab: TerminalRuntimeTabState, busy: Record<string, Busy>):
+  private async inspect(ref: TerminalRef, session: string, tab: TerminalRuntimeTabState):
   Promise<Candidate | TerminalMigrationReason> {
     if (this.deps.runtime.recentlyTyped(ref, this.now())) {
-      delete busy[tab.zellijTabName];
       return "recent_input";
     }
     const pane = await this.deps.zellij.migrationPane?.(session, tab.zellijTabId!, tab.zellijPaneId!, tab.zellijTabName);
@@ -290,16 +277,9 @@ export class TerminalEngineMigration {
     if (agent || tab.agent) {
       if (!agent || status?.status !== "idle" && status?.status !== "done") return "agent_unknown";
     } else if (!SHELL.test(pane.command.trim())) {
-      const key = createHash("sha256").update(pane.command).update("\u0000").update(pane.cwd).digest("hex");
-      let fact = busy[tab.zellijTabName];
-      if (!fact || fact.key !== key) busy[tab.zellijTabName] = fact = { key, since: this.now() };
-      if (this.now() - fact.since < 23 * HOUR) return "busy";
-      fact.notifiedAt ??= this.now();
-      if (this.now() - fact.notifiedAt < HOUR) return "moves_in_one_hour";
-      return { pane, forced: true, agent };
+      return "busy";
     }
-    delete busy[tab.zellijTabName];
-    return { pane, forced: false, agent };
+    return { pane, agent };
   }
 
   private async reconcileOrphans(workspaces: TerminalRuntimeWorkspaceState[], deadline = Infinity): Promise<void> {
@@ -337,18 +317,6 @@ export class TerminalEngineMigration {
         if (ids) await adapter.closeTab!(session, ids.tabId, name);
       }
     });
-  }
-
-  private async loadBusy(): Promise<Record<string, Busy>> {
-    try {
-      const info = await lstat(this.busyPath);
-      if (!info.isFile() || info.size > 2 * 1024 * 1024) return {};
-      const values = BusyFacts.parse(JSON.parse(await readFile(this.busyPath, "utf8")));
-      return Object.fromEntries(Object.entries(values).filter(([, fact]) => this.now() - fact.since <= MIGRATION_RETENTION_MS));
-    } catch (error) {
-      if (!missing(error)) this.log(error);
-      return {};
-    }
   }
 
   private record(result: TerminalMigrationReport, reason: TerminalMigrationReason): void {

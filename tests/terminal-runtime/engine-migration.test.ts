@@ -229,15 +229,15 @@ describe.skipIf(skip)("terminal engine migration with real herdr-core", () => {
     expect(h.zellij.closeTab).not.toHaveBeenCalled();
   });
 
-  it("moves a busy non-agent after 24h with a 23h notice and a Was running marker", async () => {
+  it("leaves a busy command running after 24 hours without a delivered warning", async () => {
     const h = await setup();
     h.zellij.migrationPane.mockResolvedValue({ cwd: h.cwd, command: "bun run watch" });
-    expect(await h.migration.run()).toMatchObject({ moved: 0, reasons: { busy: 1 } });
-    h.advance(23 * 60 * 60_000);
-    expect(await h.migration.run()).toMatchObject({ moved: 0, reasons: { moves_in_one_hour: 1 } });
-    h.advance(60 * 60_000);
-    expect(await h.migration.run()).toMatchObject({ moved: 1 });
-    expect(await h.herdr.dumpPaneText(h.session, (await h.current()).zellijPaneId!, true, h.internalName)).toContain("Was running · bun run watch");
+    for (const elapsed of [0, 23 * day / 24, day / 24, 7 * day]) {
+      h.advance(elapsed);
+      expect(await h.migration.run()).toMatchObject({ moved: 0, reasons: { busy: 1 } });
+    }
+    expect(h.zellij.closeTab).not.toHaveBeenCalled();
+    expect((await h.current()).engine).toBeUndefined();
   });
 
   it("marks a timed-out step failed, stays on Zellij and retries next pass", async () => {
