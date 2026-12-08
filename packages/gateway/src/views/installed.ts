@@ -1,9 +1,10 @@
 import { join } from "node:path";
 import { APP_OS_SCOPES, type AppOsScope } from "@matrix-os/contracts/app-os";
 import {
-  MAX_VIEW_CONTRIBUTIONS, ViewContributionSchema, ViewSummarySchema, type ViewList, type ViewSummary,
+  MAX_VIEW_CONTRIBUTIONS, ViewContributionSchema, ViewSummarySchema, type ViewList,
 } from "@matrix-os/contracts/view-registry";
 import { listUniqueAppManifests } from "../app-runtime/app-index.js";
+import type { InstalledViewSummary } from "./registry.js";
 
 const MAX_APPS_SCANNED = 200;
 
@@ -12,8 +13,8 @@ const MAX_APPS_SCANNED = 200;
  * id `view:<appSlug>.<viewId>`, permissions from the app's App OS scopes.
  * A malformed entry is excluded with a reason; the app and its other views stay.
  */
-export async function listInstalledViews(homePath: string): Promise<{ items: ViewSummary[]; excluded: ViewList["excluded"] }> {
-  const items: ViewSummary[] = [];
+export async function listInstalledViews(homePath: string): Promise<{ items: InstalledViewSummary[]; excluded: ViewList["excluded"] }> {
+  const items: InstalledViewSummary[] = [];
   const excluded: ViewList["excluded"] = [];
   const apps = (await listUniqueAppManifests(join(homePath, "apps"))).slice(0, MAX_APPS_SCANNED);
   for (const app of apps) {
@@ -48,7 +49,7 @@ export async function listInstalledViews(homePath: string): Promise<{ items: Vie
         state: "ready",
         skin: contribution.data.skin === true,
       });
-      if (summary.success) items.push(summary.data);
+      if (summary.success) items.push({ ...summary.data, app: app.slug });
       else excluded.push({ app: app.slug, reason: "invalid_contribution" });
     }
   }

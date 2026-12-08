@@ -13,8 +13,11 @@ export interface ViewRegistrySources {
    * Sandboxed views from installed apps' `contributes.views` (B5). Each entry
    * is already validated; refused manifests come back in `excluded`.
    */
-  installed?(): Promise<{ items: ViewSummary[]; excluded: ViewList["excluded"] }>;
+  installed?(): Promise<{ items: InstalledViewSummary[]; excluded: ViewList["excluded"] }>;
 }
+
+/** An installed view with the slug of the app that contributes it (named on exclusions, never listed). */
+export type InstalledViewSummary = ViewSummary & { app?: string };
 
 /** `views.list`: built-ins first in picker order, then first-party skins, then installed views (spec 2773 V1, V3). */
 export async function listViews(sources: ViewRegistrySources): Promise<ViewList> {
@@ -30,13 +33,15 @@ export async function listViews(sources: ViewRegistrySources): Promise<ViewList>
   const seen = new Set(builtins.map((view) => view.id));
   const excluded = [...installed.excluded];
   const items = [...builtins];
-  for (const view of installed.items) {
+  for (const { app, ...view } of installed.items) {
+    // The contributing app's slug; the id fragment only for a source that doesn't say.
+    const appName = app ?? view.id.slice(5, 69);
     if (seen.has(view.id)) {
-      excluded.push({ app: view.id.slice(5, 69), reason: "duplicate_id" });
+      excluded.push({ app: appName, reason: "duplicate_id" });
       continue;
     }
     if (items.length >= MAX_LISTED_VIEWS) {
-      excluded.push({ app: view.id.slice(5, 69), reason: "too_many" });
+      excluded.push({ app: appName, reason: "too_many" });
       continue;
     }
     seen.add(view.id);
