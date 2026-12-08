@@ -4,13 +4,13 @@ import { Notebook } from "@renderer/lib/hugeicons";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { openNewStudioTerminal, useStudioTabsView } from "../studio/studio-actions";
 import type { AgentThreadSummary, ReviewSummary, RuntimeSummary, TerminalSessionSummary } from "@matrix-os/contracts";
-import { ClipboardCheck, GitBranch, Globe2, Kanban, LayoutGrid, MessageSquarePlus, PanelsTopLeft, Search, Settings, Sparkles, SquareTerminal } from "@renderer/lib/hugeicons";
+import { ClipboardCheck, FolderOpen, GitBranch, Globe2, Kanban, LayoutGrid, MessageSquarePlus, PanelsTopLeft, Search, Settings, Sparkles, SquareTerminal } from "@renderer/lib/hugeicons";
 import { appIconUrl, useAppsQuery } from "../apps/apps.api";
 import { useBoard } from "../../stores/board";
 import { useCodingAgentWorkspace } from "../../stores/coding-agent-workspace";
 import { useConnection } from "../../stores/connection";
 import { useShellSessions, type ShellSessionSummary } from "../../stores/shell-sessions";
-import { useTabs } from "../../stores/tabs";
+import { FILES_WORKSPACE_TAB_SPEC, useTabs } from "../../stores/tabs";
 import { useThreads } from "../../stores/threads";
 import { useUi } from "../../stores/ui";
 import { CODING_AGENTS_DESKTOP_WORKSPACE } from "../../lib/feature-flags";
@@ -386,6 +386,7 @@ export default function CommandPalette() {
               if (useStudioTabsView.getState().mounted) void openNewStudioTerminal();
               else openTab({ kind: "terminals", title: "Terminal" });
             })} />
+            <PaletteItem icon={<FolderOpen size={14} />} label="Open Files" onSelect={() => run(() => openTab(FILES_WORKSPACE_TAB_SPEC))} />
             <PaletteItem icon={<Notebook size={14} />} label="Open Notes" onSelect={() => run(() => openTab({ kind: "notes", title: "Notes" }))} />
             <PaletteItem
               icon={<LayoutGrid size={14} />}
