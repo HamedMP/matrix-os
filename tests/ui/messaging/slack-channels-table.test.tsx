@@ -18,7 +18,7 @@ const rows = [
   { channelId: "C200", name: "sales", isPrivate: false, route: "org_agent", whoCanAsk: "members", grants: [{ grantId: "hubspot", access: "read" }], revision: 1 },
   { channelId: "C300", name: "general", isPrivate: false, route: "disabled", whoCanAsk: "members", grants: [], revision: 1 },
 ];
-const page = (overrides: object = {}) => ({ channels: rows, nextCursor: null, canEdit: true, checkedAt: "2026-12-08T03:00:00.000Z", ...overrides });
+const page = (overrides: object = {}) => ({ channels: rows, nextCursor: null, canEdit: true, generation: 4, checkedAt: "2026-12-08T03:00:00.000Z", ...overrides });
 const flush = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 function transport(get: () => unknown, put: (path: string, body: unknown) => unknown = () => ({ saved: true })): MessagingTransport {
   return { get: vi.fn(async () => get()), put: vi.fn(async (path: string, body: unknown) => put(path, body)), post: vi.fn(), delete: vi.fn(async () => undefined) };
@@ -30,7 +30,7 @@ describe("SlackChannelsTable (42.3)", () => {
   it("binds a project only after the admin approves replies in the named channel", async () => {
     const project = { value: "11111111-1111-4111-8111-111111111111", label: "Launch" };
     const t = transport(() => page({ channels: [{ ...rows[2], route: "unbound" }] }), () => ({ connected: true, revision: 2 }));
-    render(<SlackChannelsTable client={createMessagingClient(t)} teamId="T123" installationGeneration={4}
+    render(<SlackChannelsTable client={createMessagingClient(t)} teamId="T123"
       loadProjects={async () => [project]} />);
     await flush();
     fireEvent.click(screen.getByRole("button", { name: "Bind project to #general" }));
@@ -68,7 +68,7 @@ describe("SlackChannelsTable (42.3)", () => {
     render(<SlackChannelsTable client={createMessagingClient(t)} teamId="T123" />);
     await flush();
     await choose("Runs on for #general", "Project computer");
-    expect(t.put).toHaveBeenCalledWith("/api/slack/workspaces/T123/channels/C300/route", { route: "unbound", baseRevision: 1, whoCanAsk: "members" });
+    expect(t.put).toHaveBeenCalledWith("/api/slack/workspaces/T123/channels/C300/route", { route: "unbound", baseRevision: 1, generation: 4, whoCanAsk: "members" });
     expect(screen.getByRole("combobox", { name: "Runs on for #general" }).textContent).toBe("Project computer");
   });
 
@@ -79,11 +79,24 @@ describe("SlackChannelsTable (42.3)", () => {
     await choose("Runs on for #sales", "Not enabled");
     expect(screen.getByRole("combobox", { name: "Runs on for #sales" }).textContent).toContain("Not enabled");
     await flush();
-    expect(t.put).toHaveBeenCalledWith("/api/slack/workspaces/T123/channels/C200/route", { route: "disabled", baseRevision: 1, whoCanAsk: "members" });
+    expect(t.put).toHaveBeenCalledWith("/api/slack/workspaces/T123/channels/C200/route", { route: "disabled", baseRevision: 1, generation: 4, whoCanAsk: "members" });
     expect(screen.getByRole("alert").textContent).toContain("Changed elsewhere");
     expect(screen.getByRole("combobox", { name: "Runs on for #sales" }).textContent).toContain("Not enabled");
     fireEvent.click(screen.getByRole("button", { name: "Use theirs" }));
     await flush();
+    expect(screen.getByRole("combobox", { name: "Runs on for #sales" }).textContent).toContain("Org agent computer");
+  });
+
+  it("reloads a replacement installation before allowing another edit after a conflict", async () => {
+    let current = page();
+    const t = transport(() => current, () => { throw new MessagingRequestError(409); });
+    render(<SlackChannelsTable client={createMessagingClient(t)} teamId="T123" />);
+    await flush();
+    current = page({ generation: 5 });
+    await choose("Runs on for #sales", "Not enabled");
+    fireEvent.click(await screen.findByRole("button", { name: "Keep mine" }));
+    await flush();
+    expect(t.put).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("combobox", { name: "Runs on for #sales" }).textContent).toContain("Org agent computer");
   });
 
@@ -108,7 +121,7 @@ describe("SlackChannelsTable (42.3)", () => {
     expect(screen.getByText("hubspot read")).toBeTruthy();
     await act(async () => { release(); });
     expect(screen.queryByText("hubspot read")).toBeNull();
-    expect(t.delete).toHaveBeenCalledWith("/api/slack/workspaces/T123/channels/C200/grants/hubspot?baseRevision=1");
+    expect(t.delete).toHaveBeenCalledWith("/api/slack/workspaces/T123/channels/C200/grants/hubspot?baseRevision=1&generation=4");
   });
 
   // Codex P1-11: every grant write carries the channel revision this table holds.
@@ -120,11 +133,11 @@ describe("SlackChannelsTable (42.3)", () => {
     fireEvent.change(input, { target: { value: "linear" } });
     fireEvent.submit(input.closest("form")!);
     await flush();
-    expect(t.put).toHaveBeenCalledWith("/api/slack/workspaces/T123/channels/C200/grants/linear", { access: "read", baseRevision: 1 });
+    expect(t.put).toHaveBeenCalledWith("/api/slack/workspaces/T123/channels/C200/grants/linear", { access: "read", baseRevision: 1, generation: 4 });
     expect(screen.getByText("linear read")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Remove hubspot from #sales" }));
     await flush();
-    expect(t.delete).toHaveBeenCalledWith("/api/slack/workspaces/T123/channels/C200/grants/hubspot?baseRevision=2");
+    expect(t.delete).toHaveBeenCalledWith("/api/slack/workspaces/T123/channels/C200/grants/hubspot?baseRevision=2&generation=4");
   });
 
   it("shows the latest grants instead of overwriting them when a grant changed elsewhere", async () => {

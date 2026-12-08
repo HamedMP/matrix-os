@@ -40,12 +40,12 @@ export interface MessagingClient {
       list(teamId: string, cursor?: string | null): Promise<z.infer<typeof SlackChannelPageSchema>>;
       bindProject(teamId: string, channelId: string, input: { scopeId: string; generation: number; baseRevision: number }): Promise<number>;
       /** 409 → "conflict": another admin changed this channel first (R-X2). */
-      setRoute(teamId: string, channelId: string, input: { route: "org_agent" | "disabled" | "unbound"; baseRevision: number }): Promise<"ok" | "conflict">;
+      setRoute(teamId: string, channelId: string, input: { route: "org_agent" | "disabled" | "unbound"; baseRevision: number; generation: number }): Promise<"ok" | "conflict">;
     };
     grants: {
       /** `baseRevision` is the channel row's revision; 409 → "conflict": the channel changed first (R-X2). */
-      set(teamId: string, channelId: string, grantId: string, access: "read" | "write", baseRevision: number): Promise<"ok" | "conflict">;
-      remove(teamId: string, channelId: string, grantId: string, baseRevision: number): Promise<"ok" | "conflict">;
+      set(teamId: string, channelId: string, grantId: string, access: "read" | "write", baseRevision: number, generation: number): Promise<"ok" | "conflict">;
+      remove(teamId: string, channelId: string, grantId: string, baseRevision: number, generation: number): Promise<"ok" | "conflict">;
     };
     spend: {
       list(teamId: string, month?: string, cursor?: string | null): Promise<SlackSpendPage>;
@@ -160,12 +160,12 @@ export function createMessagingClient(transport: MessagingTransport): MessagingC
         },
       },
       grants: {
-        async set(teamId, channelId, grantId, access, baseRevision) {
-          return conflictAware(() => transport.put(teamPath(teamId, `/channels/${channelPath(channelId)}/grants/${grantPath(grantId)}`), { access, baseRevision }));
+        async set(teamId, channelId, grantId, access, baseRevision, generation) {
+          return conflictAware(() => transport.put(teamPath(teamId, `/channels/${channelPath(channelId)}/grants/${grantPath(grantId)}`), { access, baseRevision, generation }));
         },
-        async remove(teamId, channelId, grantId, baseRevision) {
+        async remove(teamId, channelId, grantId, baseRevision, generation) {
           if (!Number.isSafeInteger(baseRevision) || baseRevision < 0) throw new MessagingRequestError(422);
-          return conflictAware(() => transport.delete(teamPath(teamId, `/channels/${channelPath(channelId)}/grants/${grantPath(grantId)}?baseRevision=${baseRevision}`)));
+          return conflictAware(() => transport.delete(teamPath(teamId, `/channels/${channelPath(channelId)}/grants/${grantPath(grantId)}?baseRevision=${baseRevision}&generation=${generation}`)));
         },
       },
     },

@@ -197,6 +197,7 @@ export const SlackChannelPageSchema = z.object({
   channels: z.array(SlackChannelRouteRowSchema).max(50),
   nextCursor: z.string().max(512).nullable(),
   canEdit: z.boolean(),
+  generation: z.number().int().positive(),
   checkedAt: z.string().datetime(),
 }).strict();
 export const SlackChannelPageQuerySchema = z.object({ cursor: z.string().max(512).regex(/^[A-Za-z0-9=_-]*$/).optional() }).strict();
@@ -205,11 +206,14 @@ export const SlackChannelRouteUpdateSchema = z.object({
   /** The group option stays hidden until WS-11 group membership lands. */
   whoCanAsk: z.literal("members"),
   baseRevision: z.number().int().min(0),
+  generation: z.number().int().positive().optional(),
 }).strict();
 /** R-X2: `baseRevision` is the channel row's revision the admin holds; one revision covers the route and its grants. */
-export const SlackChannelGrantUpdateSchema = z.object({ access: z.enum(["read", "write"]), baseRevision: z.number().int().min(0) }).strict();
-/** A grant removal carries the same revision as `?baseRevision=`. */
-export const SlackChannelGrantRemoveQuerySchema = z.object({ baseRevision: z.string().regex(/^(0|[1-9]\d{0,8})$/).transform(Number) }).strict();
+export const SlackChannelGrantUpdateSchema = z.object({ access: z.enum(["read", "write"]), baseRevision: z.number().int().min(0),
+  generation: z.number().int().positive().optional() }).strict();
+/** A grant removal carries the channel revision and installation generation in the query. */
+export const SlackChannelGrantRemoveQuerySchema = z.object({ baseRevision: z.string().regex(/^(0|[1-9]\d{0,8})$/).transform(Number),
+  generation: z.string().regex(/^[1-9]\d{0,8}$/).transform(Number).optional() }).strict();
 export const SLACK_CHANNELS_EMPTY = "Matrix isn't in any channel yet. Invite @Matrix to a channel in Slack first.";
 
 /** R-W7 (Figma 41.3): what the approval page shows. Purchase details stay on this page, never in the chat. */

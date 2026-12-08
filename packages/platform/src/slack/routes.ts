@@ -157,7 +157,8 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
       generation: z.number().int().positive().optional() }).strict()); if (!params.success || !request || params.data.channelId.startsWith("D")) return fail(c, "Invalid request", 422);
     const installed = await options.repository.getInstallation(options.config.appId, params.data.teamId);
     if (!installed || installed.state !== "active" || !await options.requireOrgAdmin({ actorId, organizationId: installed.organizationId })) return fail(c, "Forbidden", 403);
-    if (request.generation !== undefined && request.generation !== installed.generation) return fail(c, "Workspace changed", 409);
+    const generation = request.generation ?? 1;
+    if (generation !== installed.generation) return fail(c, "Workspace changed", 409);
     const binding = { appId: installed.appId, teamId: installed.teamId, channelId: params.data.channelId, organizationId: installed.organizationId, scopeId: request.scopeId, approvedOutput: request.approvedOutput, configuredBy: actorId };
     if (!await options.authorizeChannelBinding({ ...binding, actorId })) return fail(c, "Forbidden", 403);
     const channel = await options.api.conversationInfo({ token: decryptSlackToken(installed.encryptedBotToken, options.config.tokenEncryptionKey, `${installed.appId}:${installed.teamId}`), channelId: binding.channelId });
@@ -167,7 +168,7 @@ export function createSlackAppRoutes(options: SlackAppRouteOptions): Hono & { sh
       || !await options.requireOrgAdmin({ actorId, organizationId: installed.organizationId })) return fail(c, "Forbidden", 403);
     let saved: SlackChannelBindingWrite;
     try {
-      saved = await options.repository.saveChannelBinding(binding, { expectedInstallationGeneration: installed.generation, baseRevision: request.baseRevision });
+      saved = await options.repository.saveChannelBinding(binding, { expectedInstallationGeneration: generation, baseRevision: request.baseRevision });
     } catch (error: unknown) { return repositoryFailure(c, error); }
     if (saved.status === "conflict") return c.json({ error: "conflict", current: saved.current }, 409);
     return c.json({ connected: true, revision: saved.revision });

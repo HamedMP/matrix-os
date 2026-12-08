@@ -104,6 +104,22 @@ async function bindProject(channelId: string) {
 }
 
 describe("Slack channels, routes and grants (42.3)", () => {
+  it("rejects a channel or grant edit from the previous installation when its revision matches", async () => {
+    const snapshot = await (await channels()).json();
+    await repo.saveInstallation({ appId: "A123", teamId: "T123", organizationId: org, installedBy: "user_admin",
+      botUserId: "UBOT", encryptedBotToken: encryptSlackToken("xoxb-fresh", config.tokenEncryptionKey, "A123:T123") });
+    const headers = { "content-type": "application/json", origin: config.publicBaseUrl };
+    const route = await app.request("/api/slack/workspaces/T123/channels/C200/route", {
+      method: "PUT", headers, body: JSON.stringify({ route: "disabled", whoCanAsk: "members", generation: snapshot.generation, baseRevision: 0 }),
+    });
+    const adding = await app.request("/api/slack/workspaces/T123/channels/C200/grants/linear", {
+      method: "PUT", headers, body: JSON.stringify({ access: "read", generation: snapshot.generation, baseRevision: 0 }),
+    });
+
+    expect([route.status, adding.status]).toEqual([409, 409]);
+    expect((await (await channels()).json()).channels[1]).toMatchObject({ route: "unbound", revision: 0, grants: [] });
+  });
+
   it("rejects enabling the unavailable org agent route without changing the channel revision", async () => {
     const response = await setRoute("C200", "org_agent", 0);
     expect(response.status).toBe(422);

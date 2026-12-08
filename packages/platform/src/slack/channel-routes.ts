@@ -71,7 +71,9 @@ export function createSlackChannelRoutes(options: SlackAppRouteOptions & { route
         whoCanAsk: route?.who_can_ask ?? "members", grants: stored.grants.get(channel.id) ?? [], revision: route?.revision ?? 0 };
     });
     c.header("Cache-Control", "no-store");
-    return c.json({ channels: rows, nextCursor: page.nextCursor, canEdit: found.admin, checkedAt: now().toISOString() });
+    const current = await options.repository.getInstallation(options.config.appId, found.teamId);
+    if (current?.state !== "active" || current.generation !== found.installed.generation) return fail(c, "conflict", 409);
+    return c.json({ channels: rows, nextCursor: page.nextCursor, canEdit: found.admin, generation: current.generation, checkedAt: now().toISOString() });
   });
 
   app.put("/api/slack/workspaces/:teamId/channels/:channelId/route", limit, async (c) => {
@@ -82,7 +84,10 @@ export function createSlackChannelRoutes(options: SlackAppRouteOptions & { route
     const found = await access(c, true);
     if ("error" in found) return found.error;
     if (input.data.route === "org_agent") return fail(c, "invalid", 422);
-    const result = await options.routeSettings.setChannelRoute(options.config.appId, found.teamId, params.data.channelId, input.data, found.actorId, found.installed.generation);
+    // Older clients can address the first installation. Reinstalled workspaces require an explicit snapshot.
+    const generation = input.data.generation ?? 1;
+    if (generation !== found.installed.generation) return fail(c, "conflict", 409);
+    const result = await options.routeSettings.setChannelRoute(options.config.appId, found.teamId, params.data.channelId, input.data, found.actorId, generation);
     if (result === "forbidden") return fail(c, "forbidden", 403);
     if (result === "conflict") return fail(c, "conflict", 409);
     c.header("Cache-Control", "no-store");
@@ -104,8 +109,10 @@ export function createSlackChannelRoutes(options: SlackAppRouteOptions & { route
     if (!params.success || !grantId.success || !input.success) return fail(c, "invalid", 422);
     const found = await access(c, true);
     if ("error" in found) return found.error;
+    const generation = input.data.generation ?? 1;
+    if (generation !== found.installed.generation) return fail(c, "conflict", 409);
     return grantWritten(c, await options.routeSettings.setGrant(options.config.appId, found.teamId, params.data.channelId, grantId.data, input.data.access, found.actorId,
-      { baseRevision: input.data.baseRevision, generation: found.installed.generation }), false);
+      { baseRevision: input.data.baseRevision, generation }), false);
   });
 
   app.delete("/api/slack/workspaces/:teamId/channels/:channelId/grants/:grantId", limit, async (c) => {
@@ -115,8 +122,10 @@ export function createSlackChannelRoutes(options: SlackAppRouteOptions & { route
     if (!params.success || !grantId.success || !query.success) return fail(c, "invalid", 422);
     const found = await access(c, true);
     if ("error" in found) return found.error;
+    const generation = query.data.generation ?? 1;
+    if (generation !== found.installed.generation) return fail(c, "conflict", 409);
     return grantWritten(c, await options.routeSettings.removeGrant(options.config.appId, found.teamId, params.data.channelId, grantId.data, found.actorId,
-      { baseRevision: query.data.baseRevision, generation: found.installed.generation }), true);
+      { baseRevision: query.data.baseRevision, generation }), true);
   });
   return app;
 }

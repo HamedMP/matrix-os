@@ -149,7 +149,7 @@ export function SlackWorkspacePanel({ client, onOpen, collaboration }: {
     <section aria-label="Slack">
       <SlackWorkspaceNavigation workspace={workspace} workspaces={workspaces} tab={tab} onTab={setTab} choose={choose} />
       {tab === "spend" ? <SlackSpendTable client={client} teamId={workspace.teamId} /> : tab === "channels" ? (
-        <SlackChannelsTable key={workspace.teamId} client={client} teamId={workspace.teamId} installationGeneration={settings.generation} loadProjects={loadProjects} />
+        <SlackChannelsTable key={`${workspace.teamId}:${settings.generation}`} client={client} teamId={workspace.teamId} loadProjects={loadProjects} />
       ) : <>
       {readOnly ? <p style={{ ...muted, marginBottom: 12 }}>Only org admins can change these settings.</p> : null}
       {conflict ? (

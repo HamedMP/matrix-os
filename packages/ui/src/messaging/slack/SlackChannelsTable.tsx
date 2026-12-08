@@ -16,7 +16,7 @@ const cell: CSSProperties = { padding: "10px 12px", fontSize: 13, textAlign: "le
 const head: CSSProperties = { ...cell, fontSize: 11, fontWeight: 500, textTransform: "uppercase", letterSpacing: 0.4, color: "var(--matrix-muted-fg, var(--muted-foreground))" };
 const chip: CSSProperties = { display: "inline-flex", gap: 4, alignItems: "center", fontSize: 11, padding: "1px 6px", borderRadius: 5, background: "var(--matrix-muted, #f1f1f1)", marginRight: 4 };
 
-type Load = { state: "loading" } | { state: "error" } | { state: "ready"; rows: SlackChannelRouteRow[]; nextCursor: string | null; canEdit: boolean };
+type Load = { state: "loading" } | { state: "error" } | { state: "ready"; rows: SlackChannelRouteRow[]; nextCursor: string | null; canEdit: boolean; generation: number };
 
 function RouteCell({ row, canEdit, onChange }: { row: SlackChannelRouteRow; canEdit: boolean; onChange: (route: "org_agent" | "disabled" | "unbound") => void }) {
   if (!canEdit) return <span>{RUNS_ON[row.route]}</span>;
@@ -58,17 +58,17 @@ function GrantsCell({ row, canEdit, onAdd, onRemove }: { row: SlackChannelRouteR
   );
 }
 
-export function SlackChannelsTable({ client, teamId, installationGeneration, loadProjects }: {
-  client: MessagingClient; teamId: string; installationGeneration?: number; loadProjects?: () => Promise<MessagingSelectOption[]>;
+export function SlackChannelsTable({ client, teamId, loadProjects }: {
+  client: MessagingClient; teamId: string; loadProjects?: () => Promise<MessagingSelectOption[]>;
 }) {
   const [load, setLoad] = useState<Load>({ state: "loading" });
-  const [conflict, setConflict] = useState<{ channelId: string; route: "org_agent" | "disabled" | "unbound" } | null>(null);
+  const [conflict, setConflict] = useState<{ channelId: string; generation: number; route: "org_agent" | "disabled" | "unbound" } | null>(null);
   const [failed, setFailed] = useState(false);
   const [grantsChanged, setGrantsChanged] = useState(false);
   const refresh = useCallback(async () => {
     try {
       const page = await client.slack.channels.list(teamId);
-      setLoad({ state: "ready", rows: page.channels, nextCursor: page.nextCursor, canEdit: page.canEdit });
+      setLoad({ state: "ready", rows: page.channels, nextCursor: page.nextCursor, canEdit: page.canEdit, generation: page.generation });
     } catch (error: unknown) {
       console.warn("[messaging] Slack channels unavailable", error instanceof Error ? error.name : "UnknownError");
       setLoad({ state: "error" });
@@ -80,6 +80,7 @@ export function SlackChannelsTable({ client, teamId, installationGeneration, loa
     if (load.state !== "ready" || !load.nextCursor) return;
     try {
       const page = await client.slack.channels.list(teamId, load.nextCursor);
+      if (page.generation !== load.generation) { setConflict(null); await refresh(); return; }
       setLoad({ ...load, rows: [...load.rows, ...page.channels], nextCursor: page.nextCursor });
     } catch (error: unknown) {
       console.warn("[messaging] more Slack channels unavailable", error instanceof Error ? error.name : "UnknownError");
@@ -90,12 +91,13 @@ export function SlackChannelsTable({ client, teamId, installationGeneration, loa
     setLoad((current) => current.state === "ready" ? { ...current, rows: current.rows.map((row) => row.channelId === channelId ? { ...row, ...patch } : row) } : current);
 
   const changeRoute = async (row: SlackChannelRouteRow, route: "org_agent" | "disabled" | "unbound", baseRevision = row.revision) => {
+    if (load.state !== "ready") return;
     const projectBound = row.projectBound || row.route === "project";
     patchRow(row.channelId, { projectBound, route: route === "unbound" && projectBound ? "project" : route });
     setFailed(false);
     try {
-      const result = await client.slack.channels.setRoute(teamId, row.channelId, { route, baseRevision });
-      if (result === "conflict") { setConflict({ channelId: row.channelId, route }); return; }
+      const result = await client.slack.channels.setRoute(teamId, row.channelId, { route, baseRevision, generation: load.generation });
+      if (result === "conflict") { setConflict({ channelId: row.channelId, generation: load.generation, route }); return; }
       setConflict(null);
       patchRow(row.channelId, { revision: baseRevision + 1 });
     } catch (error: unknown) {
@@ -110,6 +112,9 @@ export function SlackChannelsTable({ client, teamId, installationGeneration, loa
     try {
       for (let page = 0; page < 20; page++) {
         const latest = await client.slack.channels.list(teamId, cursor);
+        if (latest.generation !== conflict.generation || load.state !== "ready" || load.generation !== conflict.generation) {
+          setConflict(null); setGrantsChanged(true); await refresh(); return;
+        }
         const row = latest.channels.find((candidate) => candidate.channelId === conflict.channelId);
         if (row) { await changeRoute(row, conflict.route, row.revision); return; }
         if (!latest.nextCursor) break;
@@ -122,12 +127,13 @@ export function SlackChannelsTable({ client, teamId, installationGeneration, loa
     setFailed(true);
   };
   const grant = async (row: SlackChannelRouteRow, grantId: string, add: boolean) => {
+    if (load.state !== "ready") return;
     setFailed(false);
     setGrantsChanged(false);
     try {
       // Every grant write carries the channel revision this table holds (R-X2).
-      const result = add ? await client.slack.grants.set(teamId, row.channelId, grantId, "read", row.revision)
-        : await client.slack.grants.remove(teamId, row.channelId, grantId, row.revision);
+      const result = add ? await client.slack.grants.set(teamId, row.channelId, grantId, "read", row.revision, load.generation)
+        : await client.slack.grants.remove(teamId, row.channelId, grantId, row.revision, load.generation);
       // Changed elsewhere: nothing was written, so show what is there now instead of a merged guess.
       if (result === "conflict") { setGrantsChanged(true); await refresh(); return; }
       // The row changes only after the server confirms.
@@ -169,14 +175,14 @@ export function SlackChannelsTable({ client, teamId, installationGeneration, loa
         <thead><tr><th style={head}>Channel</th><th style={head}>Runs on</th><th style={head}>Tool grants</th><th style={head}>Who can ask</th></tr></thead>
         <tbody>
           {load.rows.map((row) => (
-            <tr key={row.channelId} style={{ borderTop: "1px solid var(--matrix-border, var(--border))" }}>
+            <tr key={`${load.generation}:${row.channelId}`} style={{ borderTop: "1px solid var(--matrix-border, var(--border))" }}>
               <td style={{ ...cell, fontWeight: 500 }}>{`# ${row.name ?? row.channelId}`}</td>
               <td style={cell}>
                 <RouteCell row={row} canEdit={load.canEdit} onChange={(route) => void changeRoute(row, route)} />
-                {load.canEdit && row.route === "unbound" && loadProjects && installationGeneration !== undefined ? (
+                {load.canEdit && row.route === "unbound" && loadProjects ? (
                   <SlackProjectBinding row={row} loadProjects={loadProjects} onBind={async (scopeId) => {
                     const revision = await client.slack.channels.bindProject(teamId, row.channelId, {
-                      scopeId, generation: installationGeneration, baseRevision: row.revision,
+                      scopeId, generation: load.generation, baseRevision: row.revision,
                     });
                     patchRow(row.channelId, { route: "project", projectBound: true, revision });
                   }} onConflict={() => { setGrantsChanged(true); void refresh(); }} />
