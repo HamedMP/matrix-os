@@ -66,6 +66,7 @@ import { useTerminalSessionCreate } from "./useTerminalSessionCreate";
 import { ShellSharedTerminal } from "./ShellSharedTerminal";
 import { useTerminalAddressOpen } from "./terminal-address-links";
 import { TerminalAddressHoverLayer } from "./TerminalAddressHoverLayer";
+import { TerminalQuickSearch } from "./TerminalQuickSearch";
 
 export { TERMINAL_INPUT_EVENT };
 export type { TerminalInputEventDetail };
@@ -1259,6 +1260,7 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
     >
       <TerminalAppContext.Provider value={storeApi}>
         {mobile ? null : <TerminalAddressHoverLayer containerRef={containerRef} />}
+        {mobile ? null : <TerminalQuickSearch containerRef={containerRef} />}
         {mobile ? (embeddedChrome ? <TerminalEmbeddedToolbar /> : <TerminalWorkspaceChrome />) : null}
         {terminalDesign && !mobile ? <TerminalDesignTabStrip design={terminalDesign} instanceId={tabStripInstanceId} /> : null}
         <div
