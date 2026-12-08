@@ -144,6 +144,39 @@ describe("PlatformCollaborationRepository", () => {
     expect(stopped?.app?.iconSha256).toBeUndefined();
   });
 
+  it("adds the member-access column to an existing directory, stores what the owner published and clears it when omitted (ENG-767)", async () => {
+    await sql`ALTER TABLE collaboration_directory DROP COLUMN app_access`.execute(fixture.collaborationDb);
+    await bootstrapPlatformCollaborationDatabase(fixture.collaborationDb);
+    await bootstrapPlatformCollaborationDatabase(fixture.collaborationDb);
+
+    const appScope = "10000000-0000-4000-8000-000000000106";
+    const event = (revision: number, state: "active" | "stopped", access?: "full" | "read_only") => repository.applyDirectoryEvent({
+      eventId: `20000000-0000-4000-8000-00000000011${revision}`,
+      scopeId: appScope,
+      runtimeId: "runtime_owner",
+      ownerId: platformCollaborationActors.owner,
+      kind: "app",
+      organizationId: "org_matrix_team",
+      ...(state === "active" ? { audience: "current_membership" as const } : {}),
+      authorityGeneration: 1,
+      metadataRevision: revision,
+      app: {
+        appId: "team-tracker", catalogId: "50000000-0000-4000-8000-000000000001", readinessId: "60000000-0000-4000-8000-000000000001",
+        registrationIncarnation: "a".repeat(64), buildId: "b".repeat(64), shareRevision: revision, state, ...(access ? { access } : {}),
+      },
+      recipients: [],
+    });
+    const stored = async () => (await sql<{ app_access: string | null }>`SELECT app_access FROM collaboration_directory WHERE scope_id = ${appScope}`
+      .execute(fixture.collaborationDb)).rows[0]?.app_access;
+    await event(1, "active", "read_only");
+    expect(await stored()).toBe("read_only");
+    await event(2, "active", "full");
+    expect(await stored()).toBe("full");
+    // An older host bundle, or a stopped share, says nothing: the platform must not keep a stale claim.
+    await event(3, "stopped");
+    expect(await stored()).toBeNull();
+  });
+
   it("does not let a different event at the same revision replace newer directory state", async () => {
     await repository.applyDirectoryEvent({
       eventId: "20000000-0000-4000-8000-000000000010",

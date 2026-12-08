@@ -868,6 +868,12 @@ export const CollaborationDirectoryEventSchema = z.object({
     thumbnail: CollaborativeAppThumbnailSchema.optional().catch(undefined),
     /** Accepted for rolling compatibility with the original preview; never resolves external bytes. */
     iconSha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+    /**
+     * What members can do with an active share, from its bound readiness: `ready` is `full`,
+     * `blocked` is `read_only`. Display only (the viewer card's level); the owner home derives the
+     * real access again on every request. Absent from older homes; an unknown value is dropped.
+     */
+    access: z.enum(["full", "read_only"]).optional().catch(undefined),
   }).strict().optional(),
   authorityGeneration: z.number().int().positive(),
   metadataRevision: z.number().int().nonnegative(),
