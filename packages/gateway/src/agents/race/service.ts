@@ -389,14 +389,24 @@ export function createRaceService(options: {
   }
 
   /** One entry state change (CAS on its current state) and its stream event, committed together. */
-  async function changeEntry(ownerId: string, entryId: string, from: "pending" | "running", set: Updateable<AgentRaceEntriesTable>): Promise<EntryRow | undefined> {
-    const row = await db.transaction().execute(async (trx) => {
-      const updated = await trx.updateTable("agent_race_entries").set(set).where("id", "=", entryId).where("state", "=", from).returningAll().executeTakeFirst();
-      if (updated) await appendProgress(trx, ownerId, updated);
-      return updated;
+  async function changeEntry(ownerId: string, entry: Pick<EntryRow, "id" | "race_id">, from: "pending" | "running", set: Updateable<AgentRaceEntriesTable>) {
+    const result = await db.transaction().execute(async (trx) => {
+      const failed = set.state === "failed";
+      if (failed) {
+        // Lock in the same order as launch and Pick. A failure invalidates any Pick
+        // that read the entry before this transaction, even if other racers are still running.
+        await trx.selectFrom("agent_races").select("id").where("owner_id", "=", ownerId)
+          .where("id", "=", entry.race_id).forUpdate().executeTakeFirstOrThrow();
+      }
+      const updated = await trx.updateTable("agent_race_entries").set(set).where("id", "=", entry.id).where("state", "=", from).returningAll().executeTakeFirst();
+      if (!updated) return undefined;
+      const race = failed ? await trx.updateTable("agent_races").set({ revision: sql<number>`revision + 1` })
+        .where("owner_id", "=", ownerId).where("id", "=", entry.race_id).returningAll().executeTakeFirstOrThrow() : undefined;
+      await appendProgress(trx, ownerId, updated);
+      return { entry: updated, race };
     });
-    if (row) changed(ownerId);
-    return row;
+    if (result) changed(ownerId);
+    return result;
   }
 
   /** True once the agent is known not to be running: its stop went through, or it had already ended. */
@@ -436,7 +446,7 @@ export function createRaceService(options: {
         return { ok: false };
       });
     if (!made.ok) {
-      await changeEntry(ownerId, entry.id, "pending", { state: "failed", failure: "worktree" });
+      await changeEntry(ownerId, entry, "pending", { state: "failed", failure: "worktree" });
       return;
     }
     const worktree = { id: made.id, path: made.path };
@@ -475,7 +485,7 @@ export function createRaceService(options: {
       }, { kind: "user" }));
     } catch (error: unknown) {
       console.warn("[agents] race entry spawn failed:", error instanceof Error ? error.name : "unknown_error");
-      await changeEntry(ownerId, entry.id, "pending", { state: "failed", failure: "spawn" });
+      await changeEntry(ownerId, entry, "pending", { state: "failed", failure: "spawn" });
       return;
     }
     // Registration is fenced on the race row: a cancel or pick either sees this entry running (and
@@ -512,7 +522,11 @@ export function createRaceService(options: {
         if (ended) {
           // An agent that said it was done is done; otherwise an error exit is a failure, not a result.
           const errored = node !== undefined && node.agent_status !== "done" && (node.state === "failed" || (node.exit_code !== null && node.exit_code !== 0));
-          row = (await changeEntry(ownerId, entry.id, "running", errored ? { state: "failed", failure: "exit", finished_at: now() } : { state: "done", finished_at: now() })) ?? row;
+          const change = await changeEntry(ownerId, entry, "running", errored ? { state: "failed", failure: "exit", finished_at: now() } : { state: "done", finished_at: now() });
+          if (change) {
+            row = change.entry;
+            if (change.race) Object.assign(race, change.race);
+          }
         }
       }
       if (row.state === "done") startTests(ownerId, race, row);
@@ -869,7 +883,7 @@ export function createRaceService(options: {
       // Entries a previous gateway left pending. Each is checked against what its launch saved (the
       // claim with its worktree, and the node spawn recorded) before anything is called a failure.
       const pending = await db.selectFrom("agent_race_entries as e").innerJoin("agent_races as r", "r.id", "e.race_id")
-        .select(["e.id", "e.launch_claimed_at", "r.state as race_state"]).where("r.owner_id", "=", ownerId).where("e.state", "=", "pending")
+        .select(["e.id", "e.race_id", "e.launch_claimed_at", "r.state as race_state"]).where("r.owner_id", "=", ownerId).where("e.state", "=", "pending")
         .where((eb) => eb.or([eb("r.state", "=", "running"), eb("e.launch_claimed_at", "is not", null)]))
         .orderBy("r.created_at", "asc").limit(RECONCILE_MAX_ENTRIES).execute();
       let settled = 0;
@@ -879,7 +893,7 @@ export function createRaceService(options: {
         const refs = node ? { node_id: node.id, workspace_id: node.workspace_id, tab_id: node.tab_id } : null;
         if (entry.race_state === "running") {
           // Its agent started: the racer runs on. Otherwise nothing runs for it (spawn's own reconcile ended any unsaved terminal).
-          const row = await changeEntry(ownerId, entry.id, "pending", refs ? { ...refs, state: "running", started_at: now() } : { state: "failed", failure: "crash" });
+          const row = await changeEntry(ownerId, entry, "pending", refs ? { ...refs, state: "running", started_at: now() } : { state: "failed", failure: "crash" });
           if (row) settled += 1;
         } else if (refs) {
           // Launched for a race that was cancelled or picked meanwhile: the cancel is finished here.

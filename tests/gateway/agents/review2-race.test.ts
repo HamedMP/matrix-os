@@ -3,7 +3,7 @@ import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectFenceError } from "../../../packages/gateway/src/collaboration/project-fence.js";
 import { createProjectRegistry } from "../../../packages/gateway/src/project-registry.js";
 import { createWorktreeManager } from "../../../packages/gateway/src/worktree-manager.js";
@@ -332,6 +332,33 @@ describe("round 2: races", () => {
         { projectSlug: "site", worktreeId: "wt_fedcba9876543210", confirmDirtyDelete: true },
       ]);
     });
+  });
+
+  it("rejects a stale Pick when the selected racer fails before the write", async () => {
+    await boot();
+    const race = await createRace();
+    await vi.waitFor(async () => expect((await entryRows(race.id)).map((row) => row.state)).toEqual(["running", "running"]));
+    const [first] = await entryRows(race.id);
+    await services.nodes.track(OWNER, { ref: { workspaceId: first!.workspace_id!, tabId: first!.tab_id! }, state: "finished", exitCode: 17 });
+    const transaction = fixture.db.transaction.bind(fixture.db);
+    const intercept = vi.spyOn(fixture.db, "transaction").mockImplementationOnce(() => {
+      const builder = transaction();
+      const execute = builder.execute.bind(builder);
+      vi.spyOn(builder, "execute").mockImplementationOnce(async (callback) => {
+        await services.races.advance();
+        return execute(callback);
+      });
+      return builder;
+    });
+    try {
+      await expect(services.races.pick(OWNER, race.id, { entryId: first!.id, baseRevision: race.revision, confirmNoTests: true }))
+        .rejects.toMatchObject({ code: "stale_revision" });
+      const current = await services.races.get(OWNER, race.id);
+      expect(current.state).toBe("running");
+      expect(current.entries[0]!.state).toBe("failed");
+    } finally {
+      intercept.mockRestore();
+    }
   });
 
   describe("P1-1: cancel and launch share a claim", () => {
