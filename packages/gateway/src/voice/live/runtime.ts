@@ -13,10 +13,13 @@ import { createVoiceSessionHost, WS_CLOSE_POLICY, type VoiceSessionHost, type Vo
 import { createOwnerRateLimiter } from "./limits.js";
 import { createVoiceSessionRegistry } from "./registry.js";
 import { createVoiceTicketStore } from "./tickets.js";
+import { VoicePreferencesPatchSchema } from "@matrix-os/contracts/voice-preferences";
+import { VoicePreferencesConflictError, type VoicePreferencesStore } from "../preferences-store.js";
 
 export const VOICE_SESSION_WS_PATH = "/ws/voice/session" as const;
 const CREATE_BODY_BYTES = 4 * 1024;
 const DELETE_BODY_BYTES = 1024;
+const PREFERENCES_BODY_BYTES = 8 * 1024;
 
 function newSessionId(): string {
   return `vs_${randomUUID().replaceAll("-", "")}`;
@@ -38,6 +41,8 @@ export interface VoiceRuntimeOptions {
   /** The computer's owner; collaborators get 403 on every voice route. */
   isOwner(principal: RequestPrincipal): boolean;
   adapter?: VoiceMediaAdapter | null;
+  /** Owner voice settings (24.5); absent only in tests that do not need them. */
+  preferences?: VoicePreferencesStore;
   now?: () => number;
 }
 
@@ -79,6 +84,44 @@ export function createVoiceRuntime(options: VoiceRuntimeOptions) {
     const result = guard(c);
     if ("response" in result) return result.response;
     return c.json(voiceCapabilities(selected.adapter, selected.reason));
+  });
+  routes.get("/preferences", async (c) => {
+    const result = guard(c);
+    if ("response" in result) return result.response;
+    if (!options.preferences) return c.json({ error: "unavailable" }, 503);
+    try {
+      const preferences = await options.preferences.load();
+      c.header("ETag", String(preferences.revision));
+      return c.json(preferences);
+    } catch (error: unknown) {
+      console.warn("[voice] preferences read failed:", error instanceof Error ? error.name : typeof error);
+      return c.json({ error: "unavailable" }, 503);
+    }
+  });
+  routes.patch("/preferences", bodyLimit({ maxSize: PREFERENCES_BODY_BYTES, onError: (c) => c.json({ error: "invalid_request" }, 413) }), async (c) => {
+    const result = guard(c);
+    if ("response" in result) return result.response;
+    if (!options.preferences) return c.json({ error: "unavailable" }, 503);
+    const ifMatch = c.req.header("If-Match")?.replaceAll('"', "").trim();
+    if (!ifMatch) return c.json({ error: "precondition_required" }, 428);
+    if (!/^\d{1,15}$/.test(ifMatch)) return c.json({ error: "invalid_request" }, 400);
+    let raw: unknown;
+    try { raw = await c.req.json(); } catch (error: unknown) {
+      if (error instanceof SyntaxError) return c.json({ error: "invalid_request" }, 400);
+      throw error;
+    }
+    const patch = VoicePreferencesPatchSchema.safeParse(raw);
+    if (!patch.success) return c.json({ error: "invalid_request" }, 400);
+    try {
+      const preferences = await options.preferences.update(patch.data, Number(ifMatch));
+      c.header("ETag", String(preferences.revision));
+      return c.json(preferences);
+    } catch (error: unknown) {
+      // The other device's copy comes back so the owner can choose "Use mine" or "Use theirs".
+      if (error instanceof VoicePreferencesConflictError) return c.json({ error: "conflict", current: error.current }, 409);
+      console.warn("[voice] preferences write failed:", error instanceof Error ? error.name : typeof error);
+      return c.json({ error: "unavailable" }, 503);
+    }
   });
   routes.post("/sessions", bodyLimit({ maxSize: CREATE_BODY_BYTES, onError: (c) => c.json({ error: "invalid_request" }, 413) }), async (c) => {
     const result = guard(c);
