@@ -26,11 +26,14 @@ import { SharedAppDeepLinkOpener, wireSharedAppDeepLinks } from "./features/coll
 import { DesktopStudioGalleryGate } from "./features/studio/StudioGallery";
 import AgentNotificationHost from "./features/agents/AgentNotificationHost";
 import { DesktopAccountEventsGate } from "./features/settings/DesktopAccountEvents";
-import { DesktopStudioFlagsBridge } from "./features/studio/use-desktop-studio-flags";
+import { DesktopStudioFlagsBridge, useDesktopStudioGate } from "./features/studio/use-desktop-studio-flags";
+import { useClientViewMode } from "./stores/studio/studio-shell";
 
 export default function App() {
   const scope = useConnection((s) => JSON.stringify([s.platformHost, s.handle, s.runtimeSlot, s.authGeneration, s.status === "signed-out"]));
   const status = useConnection((s) => s.status);
+  const studioAvailable = useDesktopStudioGate((state) => state.shell === true);
+  const currentView = useClientViewMode(studioAvailable);
   const refresh = useConnection((s) => s.refresh);
   const loadAppearance = useAppearance((s) => s.load);
   const loadShortcuts = useShortcuts((s) => s.load);
@@ -67,7 +70,7 @@ export default function App() {
             <DesktopDefaultOrganization />
             <SharedAppDeepLinkOpener />
             <RuntimeCompatibilityGate key={scope}><MissionControl /></RuntimeCompatibilityGate>
-            <DesktopMatrixAgentHost />
+            <DesktopMatrixAgentHost showMinimizedRabbit={currentView !== "studio"} />
           </>
         )}
       </div>

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { MessageSquare, Plus, Terminal } from "lucide-react";
 import { Button } from "@matrix-os/ui";
 import {
-  buildCurrentComputer, buildSessionTree, SetupChecklist, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, EmptyState, fleetHealth, FleetStatus, MatrixAgentButton, Rail, RightPanelHost, setActiveContext, ShellLayout,
+  buildCurrentComputer, buildSessionTree, SetupChecklist, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, EmptyState, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
   ShortcutSheet, StatusBar, StudioSidebar, TabBar, Titlebar, ViewSwitcher, RailPaneHost, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
   type SidebarRow,
 } from "@matrix-os/ui/studio";
@@ -28,6 +28,7 @@ import { desktopTabViews } from "./desktop-tab-views";
 import { useChecklistObservation, useOverlayLease, useShowReopenedHiddenTab, useStudioKeys } from "./desktop-studio-hooks";
 import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, isNativeEmbedTab, openStudioRow, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
 import { desktopStudioMaterial, desktopTrafficLights, useDesktopFlagLookup } from "./use-desktop-studio-flags";
+import DesktopRabbitMark from "../matrix-agent/DesktopRabbitMark";
 
 const REFRESH_MS = 30_000;
 const NO_FACTS: readonly LocalTerminalFact[] = [];
@@ -231,7 +232,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
           <Titlebar
             trafficLights={desktopTrafficLights()}
             signedIn={status === "signed-in"}
-            agentSlot={<MatrixAgentButton context={{ computerId, projectId: activeProject, tabId: activeTabId }} isFlagOn={isFlagOn} />}
+            agentSlot={<DesktopRabbitMark />}
             actions={<ViewSwitcher value="studio" onChange={onViewChange} />}
             sidebarCollapsed={layout.sidebarCollapsed}
             onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })}
