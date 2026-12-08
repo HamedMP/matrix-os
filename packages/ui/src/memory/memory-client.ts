@@ -29,6 +29,8 @@ export function createMemoryClient(request: Ws5ChatRequest): MemoryClient {
       const params = new URLSearchParams({ tab: query.tab, limit: String(query.limit), state: query.state });
       if (query.q) params.set("q", query.q);
       if (query.cursor) params.set("cursor", query.cursor);
+      if (query.sourceRef) params.set("sourceRef", query.sourceRef);
+      if (query.includeSuggested) params.set("includeSuggested", "true");
       return MemoryListResponseSchema.parse(await request(`/api/memory?${params.toString()}`, "GET"));
     },
     get: async (id) => MemoryItemResponseSchema.parse(await request(itemPath(id), "GET")).item,
