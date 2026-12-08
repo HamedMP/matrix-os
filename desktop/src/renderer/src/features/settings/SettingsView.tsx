@@ -45,10 +45,12 @@ import { studioLifecycleEnabledNow, useStudioLifecycleEnabled } from "./studio-l
 import "@matrix-os/ui/settings.css";
 import { ensureDesktopSettingsPages, INSTALLED_APPS_FLAG } from "./studio-settings-pages";
 import { ensureDesktopUsageSegment } from "./studio-status-usage";
+import { ensureDesktopSettingsCommands } from "./studio-commands";
 
 // Studio v2 (spec 2792 LC-11): pages for the shared frame; shown only when the flags are on.
 ensureDesktopSettingsPages();
 ensureDesktopUsageSegment();
+ensureDesktopSettingsCommands();
 
 export type SettingsSectionId =
   | "account"
