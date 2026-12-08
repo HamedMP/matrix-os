@@ -86,12 +86,15 @@ Success is defined by 79.0:
 | 79.30 (3195:182573) | Error · needs a newer Matrix | R-ER-4 |
 | Section header (3187:148389) and 36 "Note / 79.x" frames (for example 3188:200504 and 3203:6963) | Annotations, not screens | none; see the design defects below |
 | 03 Components "Board / Store" (linked from the 79.L pointer) | `Store/…` components and the `App=…` listing icon set (3188:146304 "Invoice Chaser" … 3188:146333 "Board Notes") | R-UI-2 |
-| Mobile page, section "M9 · Matrix Store" (3210:190625) | Header only ("Browse, app detail, install with integra…"); no frames yet | Surface matrix, Web Mobile and Native Mobile rows |
+| M9.1 (3230:8850), M9.2 (3230:8993) | Home in Light and Dark | R-BR-1, R-UI-1 |
+| M9.3 (3230:9043), M9.4 (3230:9188) | Search and app detail | R-BR-6..9, R-DT-1..6 |
+| M9.5 (3230:9268), M9.6 (3230:9339) | Integration review and permission consent | R-IN-1..8 |
+| M9.7 (3230:9453), M9.8 (3230:9507) | Installed result and running app | R-IN-9..12, Mobile MB-T3 |
 
 Checked against `get_metadata` on 3187:148388 on 2026-12-07: the section has 74 direct children, which are 37 frames (30 screens, 4 dark variants, the journey card, the base and the pointer), 36 note frames and the section header. Every one of the 37 frames is mapped above. Design defects to send back:
 
 - Every "Note / 79.x" body and the section subtitle still carry text copied from section 78 ("Programme status, coverage by team, rabb…" / "Rabbits interview, watch and read…").
-- Section 79 has no Web Mobile or Native Mobile frames. The Mobile page has a section "M9 · Matrix Store" (3210:190625), but it holds only its header. Its M15 journey-coverage section (3210:190649) is also empty.
+- Section 79 covers desktop. The Mobile page supplies the Store browse, install and launch frames in M9.1–M9.8.
 - 79.26 shows "Close matches" but no "Build it with Matrix" state, so R-BR-9's second fallback has no frame.
 - There is no frame for a reviewer console (Q2), for "Report a problem" (R-ER-2), or for Store loading skeletons. Loading uses the shared `packages/ui` skeleton row until a frame exists.
 
@@ -99,7 +102,7 @@ Checked against `get_metadata` on 3187:148388 on 2026-12-07: the section has 74 
 
 **UI shell**
 
-- **R-UI-1.** The Store is one `packages/ui` feature, `StoreView`, with the tabs Discover, My apps, Publishing and `<Org> store`, plus "Publish an app". Every surface renders it through the built-in path `__matrix-store__`: as a Studio tab, a Web Desktop/Web Canvas/Electron Desktop window, and full screen on Web Mobile. The Apps sidebar row reads "Matrix Store · browse and install". Unknown `__…` paths never fall through to `AppViewer`.
+- **R-UI-1.** The Store is one `packages/ui` feature, `StoreView`, with the tabs Discover, My apps, Publishing and `<Org> store`, plus "Publish an app". Every surface renders it through the built-in path `__matrix-store__`: as a Studio tab, a Web Desktop/Web Canvas/Electron Desktop window, and full screen on Web Mobile. The Apps sidebar row reads "Matrix Store · browse and install". On Electron, the hosted Studio Apps launcher opens the existing Store tab using the Store flags and selected computer (program D44). Unknown `__…` paths never fall through to `AppViewer`.
 - **R-UI-2.** The 79.L components are built in `packages/ui/src/store/`:
   - `StoreAppTile`, `StoreAppRow` and `StoreResultRow`;
   - `StoreIntegrationChip` (connected, needs connecting, optional, failed);
@@ -643,7 +646,7 @@ The perf suite runs in the e2e CI lane on every PR that touches a WS-8 path. A b
 
 - **Proposed, awaiting Hamed (Q6):** on Web Mobile and Native Mobile, publishing shows listing states, review replies and appeals (79.20, 79.21), but drafting, the scrub review (79.13–79.17) and blocked-secret fixes are desktop-only. Those screens need a code diff and file editing.
 - **Recorded:** Web Canvas places a new app in the launcher, not on a Desktop icon grid (R-IN-12). Web OAuth uses a popup where Electron uses an auth window (R-IN-3). Web screenshots use the in-frame rasterizer where Electron uses `capturePage` (R-PB-3, Q12).
-- **Design gap:** the Mobile page's "M9 · Matrix Store" section (3210:190625) has only its header. Web Mobile and Native Mobile layers follow the desktop frames' content in the M0 mobile components until M9 frames exist, and their real-evidence gate stays open until then.
+- Web Mobile and Native Mobile use M9.1–M9.8 for browse, install and launch. WS-8 supplies the full-screen Web Mobile host. WS-17 mounts it from More for the selected computer under program D32, and owns the native `client.store` screens. Verify both live on their respective surfaces.
 
 ## Acceptance (journey e2e, Web Desktop and Electron; Web Mobile where noted)
 
@@ -686,7 +689,7 @@ Kept on purpose:
 3. **Review guidelines.** They have to exist before public launch, because 79.21 cites "Rule 2.1". Who writes them? The proposed home is `docs/store/review-guidelines.md`.
 4. **Scrub cost caps.** Proposed: 400k tokens per draft, 2M per owner per day, $50 per day globally, all Matrix-absorbed. This has to be confirmed with WS-15 against the starter-credit policy.
 5. **Excluding `node` runtime apps from v1** (R-PB-7).
-6. **Mobile parity exception** for publishing (surface matrix). The Mobile page's "M9 · Matrix Store" section (3210:190625) exists but holds only its header: who designs its frames, and by when, given that WS-17's Native Mobile Store screens and the Web Mobile real-evidence gate depend on them?
+6. **Mobile parity exception** for publishing (surface matrix). Confirm whether mobile publishing is limited to listing status, review replies and appeals, with drafting and scrub review on desktop.
 7. **Existing homes keep `apps/app-gallery`.** Hiding it and aliasing it relies on the template update path; protected user paths are never deleted.
 8. **Production rows in `apps_registry`.** The count is unknown. The migration hides them all (`status='removed'`).
 9. **Account-free first run** (WS-3): the Store requires sign-in, and Browse shows "Sign in to browse".
