@@ -61,22 +61,25 @@ export function useMemoryView(client: MemoryClient) {
   /** A Forget keeps its request id until its outcome is known, so a retry after a lost response is recognized. */
   const forgetIds = useRef(new Map<string, string>());
   /**
-   * The latest mutation per row (save, Keep mine, pin): an older request's late response never overwrites a newer
-   * one's result, its conflict or its draft.
+   * The latest mutation per row and kind: text (save, Keep mine) and pin are tracked apart, so a late response never
+   * overwrites a newer one of its kind, and a pin never cancels a text save.
    */
   const pendingSaves = useRef(new Map<string, symbol>());
+  /** Rows whose text save is in flight: a pin result there updates only `pinned`, keeping the owner's new text. */
+  const savingText = useRef(new Set<string>());
   /** The tab and search the loaded page belongs to; Show more uses its cursor only for that same view. */
   const loadedView = useRef<string | null>(null);
   const viewKey = `${tab}\u0000${query.trim()}`;
 
-  const beginRowMutation = useCallback((id: string) => {
+  const beginRowMutation = useCallback((id: string, kind: "text" | "pin" = "text") => {
     const saves = pendingSaves.current;
+    const key = `${kind}:${id}`;
     const token = Symbol();
-    saves.delete(id);
-    saves.set(id, token);
+    saves.delete(key);
+    saves.set(key, token);
     // Tokens stay until a newer mutation of the row replaces them or the cap evicts the oldest row.
-    if (saves.size > MAX_PENDING_ROWS) saves.delete(saves.keys().next().value!);
-    return { latest: () => saves.get(id) === token };
+    if (saves.size > MAX_PENDING_ROWS * 2) saves.delete(saves.keys().next().value!);
+    return { latest: () => saves.get(key) === token };
   }, []);
 
   useEffect(() => {
@@ -110,9 +113,13 @@ export function useMemoryView(client: MemoryClient) {
     setPage((current) => current ? { ...current, items: current.items.map((row) => row.id === item.id ? item : row) } : current);
   }, []);
 
-  /** Re-reads the current tab after a write so counts and filtered rows match the saved state, without a skeleton. */
-  const refreshQuietly = useCallback(() => {
-    const current = generation.current;
+  /**
+   * Re-reads the current tab after a write so counts and filtered rows match the saved state, without a skeleton.
+   * `since` is the view generation the write started in; a refresh for a view that has since changed is dropped.
+   */
+  const refreshQuietly = useCallback((since?: number) => {
+    const current = since ?? generation.current;
+    if (generation.current !== current) return;
     // Counts and filters only: loaded pages (and any row being edited) stay as they are.
     client.list({ tab, ...(query.trim() ? { q: query.trim() } : {}), limit: 1 })
       .then((next) => {
@@ -162,8 +169,26 @@ export function useMemoryView(client: MemoryClient) {
     // Only this row's pending state: another row's failed draft or open conflict stays as it is.
     setFailedEdits((rows) => withoutRow(rows, item.id));
     replaceItem({ ...item, content });
+    savingText.current.add(item.id);
     try {
-      const saved = await client.update(item.id, { baseRevision: item.revision, content });
+      let saved: MemoryItem;
+      try {
+        saved = await client.update(item.id, { baseRevision: item.revision, content });
+      } catch (cause: unknown) {
+        if (!latest() || !isRevisionConflict(cause)) throw cause;
+        const theirs = await fetchTheirs(item.id).catch((reason: unknown) => {
+          console.warn("[memory] Conflict reload failed:", reason instanceof Error ? reason.name : "UnknownError");
+          return null;
+        });
+        if (!latest()) return;
+        // Only the pin or metadata moved (often the owner's own pin): the text this edit replaced is unchanged, so
+        // save it on the newer revision instead of reporting a conflict.
+        if (!theirs || theirs.content !== item.content) {
+          if (theirs) { setConflicts((rows) => withRow(rows, item.id, { id: item.id, mine: content, theirs })); return; }
+          throw cause;
+        }
+        saved = await client.update(item.id, { baseRevision: theirs.revision, content });
+      }
       if (!latest()) return;
       replaceItem(saved);
       setConflicts((rows) => withoutRow(rows, item.id));
@@ -181,6 +206,8 @@ export function useMemoryView(client: MemoryClient) {
       replaceItem(item);
       setFailedEdits((rows) => withRow(rows, item.id, { id: item.id, content, attempt: (rows[item.id]?.attempt ?? 0) + 1 }));
       setActionError(memoryErrorCode(cause) === "duplicate" ? MEMORY_COPY.duplicate : MEMORY_COPY.saveFailed);
+    } finally {
+      if (latest()) savingText.current.delete(item.id);
     }
   }, [client, beginRowMutation, fetchTheirs, replaceItem]);
 
@@ -212,27 +239,44 @@ export function useMemoryView(client: MemoryClient) {
 
   const togglePin = useCallback(async (item: MemoryItem) => {
     setActionError(null);
-    const { latest } = beginRowMutation(item.id);
-    replaceItem({ ...item, pinned: !item.pinned });
+    const { latest } = beginRowMutation(item.id, "pin");
+    const started = generation.current;
+    const pinned = !item.pinned;
+    // While the row's text is saving, a pin result carries only `pinned`; the text save settles the rest.
+    const applyPin = (saved: MemoryItem) => {
+      if (!savingText.current.has(item.id)) { replaceItem(saved); return; }
+      setPage((current) => current ? { ...current, items: current.items.map((row) => row.id === item.id ? { ...row, pinned: saved.pinned } : row) } : current);
+    };
+    setPage((current) => current ? { ...current, items: current.items.map((row) => row.id === item.id ? { ...row, pinned } : row) } : current);
     try {
-      const saved = await client.update(item.id, { baseRevision: item.revision, pinned: !item.pinned });
-      if (latest()) replaceItem(saved);
-      refreshQuietly();
+      let saved: MemoryItem;
+      try {
+        saved = await client.update(item.id, { baseRevision: item.revision, pinned });
+      } catch (cause: unknown) {
+        if (!latest() || !isRevisionConflict(cause) || memoryErrorCode(cause) === "limit") throw cause;
+        // Pinning never changes the text, so a newer revision (an edit here or elsewhere) is not a conflict for it:
+        // apply the pin once more on the row as it is now.
+        const current = await fetchTheirs(item.id);
+        if (!current) throw cause;
+        saved = current.pinned === pinned ? current : await client.update(item.id, { baseRevision: current.revision, pinned });
+      }
+      if (latest()) applyPin(saved);
+      refreshQuietly(started);
     } catch (cause: unknown) {
-      if (!latest()) { refreshQuietly(); return; }
-      replaceItem(item);
+      if (!latest()) { refreshQuietly(started); return; }
+      setPage((current) => current ? { ...current, items: current.items.map((row) => row.id === item.id ? { ...row, pinned: item.pinned } : row) } : current);
       const capped = ws5HttpStatus(cause) === 409 && !item.pinned && memoryErrorCode(cause) === "limit";
       // Only the pin cap says "Unpin one first"; a stale revision (changed in another window) is a plain retry.
       setActionError(capped ? MEMORY_COPY.pinLimit : MEMORY_COPY.saveFailed);
-      if (capped) refreshQuietly();
+      if (capped) refreshQuietly(started);
       else if (isRevisionConflict(cause)) {
         // Refresh only this row, so rows loaded with Show more and any open edit stay as they are.
-        client.get(item.id).then((current) => { if (latest()) replaceItem(current); }).catch((reason: unknown) => {
+        client.get(item.id).then((current) => { if (latest()) applyPin(current); }).catch((reason: unknown) => {
           console.warn("[memory] Row refresh failed:", reason instanceof Error ? reason.name : "UnknownError");
         });
       }
     }
-  }, [client, beginRowMutation, replaceItem, refreshQuietly]);
+  }, [client, beginRowMutation, fetchTheirs, replaceItem, refreshQuietly]);
 
   const forget = useCallback(async (item: MemoryItem, suppress: boolean) => {
     setActionError(null);
@@ -242,16 +286,17 @@ export function useMemoryView(client: MemoryClient) {
     const clientRequestId = ids.get(key) ?? newRequestId();
     ids.set(key, clientRequestId);
     if (ids.size > MAX_PENDING_FORGET_IDS) ids.delete(ids.keys().next().value!);
+    const started = generation.current;
     try {
       const result = await client.forget(item.id, { baseRevision: item.revision, suppress, clientRequestId });
       ids.delete(key);
       setPage((current) => current ? { ...current, items: current.items.filter((row) => row.id !== item.id) } : current);
       setPendingForget({ item, revision: result.revision, expiresAt: Date.now() + MEMORY_UNDO_MS });
-      refreshQuietly();
+      refreshQuietly(started);
     } catch (cause: unknown) {
       console.warn("[memory] Forget failed:", cause instanceof Error ? cause.name : "UnknownError");
       const status = ws5HttpStatus(cause);
-      if (status !== undefined && status < 500) { ids.delete(key); refreshQuietly(); }
+      if (status !== undefined && status < 500) { ids.delete(key); refreshQuietly(started); }
       setActionError(MEMORY_COPY.forgetFailed);
     }
   }, [client, refreshQuietly]);

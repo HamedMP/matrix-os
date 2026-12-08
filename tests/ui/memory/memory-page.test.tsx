@@ -302,14 +302,17 @@ it("keeps a conflict open on each row that has one", async () => {
 });
 
 // Fault (Codex P2): pinning a memory changed in another window said the 50-pin cap was reached.
-it("does not blame the pin cap when a pin hits a stale revision", async () => {
+// A pin never changes the text, so a newer revision from elsewhere is re-read and the pin applied to it.
+it("does not blame the pin cap when a pin hits a stale revision, and still pins", async () => {
   const { item } = await memory.remember(h.owner(), fact("Works from Stockholm"));
   render(<MemoryPage client={client()} />);
   await screen.findByText("Works from Stockholm");
   await memory.update(h.owner(), item.id, { baseRevision: item.revision, content: "Works from Oslo" });
   fireEvent.click(screen.getByLabelText("Pin"));
-  await screen.findByText("Couldn't save that change. Try again.");
+  await screen.findByText("Works from Oslo");
+  await waitFor(async () => expect((await memory.get(h.owner(), item.id)).pinned).toBe(true));
   expect(screen.queryByText("You can pin up to 50 memories. Unpin one first.")).toBeNull();
+  expect(screen.queryByText("Couldn't save that change. Try again.")).toBeNull();
 });
 
 // Fault (Greptile #4152): a pin that hit a stale revision reloaded the first 100 rows, dropping rows loaded with
@@ -326,8 +329,8 @@ it("refreshes only the stale row after a pin conflict, keeping loaded rows and o
   const newest = (await memory.list(h.owner(), {})).items[0]!;
   await memory.update(h.owner(), newest.id, { baseRevision: newest.revision, content: "Fact number 100, edited elsewhere" });
   fireEvent.click(within(screen.getByText("Fact number 100").closest("li")!).getByLabelText("Pin"));
-  await screen.findByText("Couldn't save that change. Try again.");
   await screen.findByText("Fact number 100, edited elsewhere");
+  await waitFor(async () => expect((await memory.get(h.owner(), newest.id)).pinned).toBe(true));
   expect(screen.getAllByTestId("memory-row")).toHaveLength(102);
   expect((screen.getByLabelText("Edit memory") as HTMLTextAreaElement).value).toBe("The oldest fact, half typed");
   void oldest;
@@ -361,11 +364,16 @@ it("ignores an older save's late response on the same row", async () => {
     fireEvent.click(screen.getByLabelText("Edit"));
     fireEvent.change(screen.getByLabelText("Edit memory"), { target: { value: "Works from Bergen" } });
     fireEvent.click(screen.getByText("Save"));
-    await screen.findByText("Changed elsewhere");
+    // The second save was based on the owner's own first save, so it lands on the newer revision without a conflict.
+    await waitFor(async () => expect((await memory.list(h.owner(), {})).items[0]?.content).toBe("Works from Bergen"));
   } finally {
     await act(async () => { releaseFirst.resolve(); });
   }
-  expect(screen.getByText("Changed elsewhere")).toBeTruthy();
+  // The first save's late response must not put "Works from Oslo" back.
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(screen.getByText("Works from Bergen")).toBeTruthy();
+  expect(screen.queryByText("Works from Oslo")).toBeNull();
+  expect(screen.queryByText("Changed elsewhere")).toBeNull();
 });
 
 // Fault: an older 409 lookup finishes late and replaces the newer conflict's draft.
@@ -495,4 +503,57 @@ it("keeps what the owner is typing when an earlier save fails late", async () =>
   await act(async () => { releaseFailure.resolve(); });
   await screen.findByText("Couldn't save that change. Try again.");
   expect((screen.getByLabelText("Edit memory") as HTMLTextAreaElement).value).toBe("Works from Bergen, typing");
+});
+
+// Fault (Codex r3 P1-2): pinning a row while its edit is saving uses the same revision; the pin wins and the edit's
+// conflict is ignored, so the new text silently disappears.
+it("keeps an edit that is still saving when the same row is pinned", async () => {
+  const { item } = await memory.remember(h.owner(), fact("Works from Stockholm"));
+  const real = client();
+  const releaseEdit = Promise.withResolvers<void>();
+  let holdEdit = true;
+  const gated = { ...real, update: async (...args: Parameters<typeof real.update>) => {
+    if (holdEdit && args[1].content !== undefined) { holdEdit = false; await releaseEdit.promise; }
+    return real.update(...args);
+  } };
+  render(<MemoryPage client={gated} />);
+  await screen.findByText("Works from Stockholm");
+  fireEvent.click(screen.getByLabelText("Edit"));
+  fireEvent.change(screen.getByLabelText("Edit memory"), { target: { value: "Works from Oslo" } });
+  fireEvent.click(screen.getByText("Save"));
+  fireEvent.click(await screen.findByLabelText("Pin"));
+  await act(async () => { releaseEdit.resolve(); });
+  await waitFor(async () => {
+    const saved = await memory.get(h.owner(), item.id);
+    expect(saved.content).toBe("Works from Oslo");
+    expect(saved.pinned).toBe(true);
+  });
+  expect(screen.getByText("Works from Oslo")).toBeTruthy();
+  expect(screen.queryByText("Changed elsewhere")).toBeNull();
+});
+
+// Fault (Codex r3 P1-3): a late unpin refresh from the Pinned tab filters the All tab's rows after a tab switch.
+it("applies a late pin refresh only to the tab it came from", async () => {
+  await memory.remember(h.owner(), fact("Pinned fact", { pinned: true }));
+  await memory.remember(h.owner(), fact("Plain fact"));
+  const real = client();
+  const releaseUnpin = Promise.withResolvers<void>();
+  const gated = { ...real, update: async (...args: Parameters<typeof real.update>) => {
+    if (args[1].pinned === false) await releaseUnpin.promise;
+    return real.update(...args);
+  } };
+  render(<MemoryPage client={gated} />);
+  await screen.findByText("Plain fact");
+  fireEvent.click(screen.getByRole("tab", { name: /^Pinned/ }));
+  await waitFor(() => expect(screen.queryByText("Plain fact")).toBeNull());
+  fireEvent.click(screen.getByLabelText("Unpin"));
+  fireEvent.click(screen.getByRole("tab", { name: /^All/ }));
+  await screen.findByText("Plain fact");
+  await act(async () => { releaseUnpin.resolve(); });
+  await waitFor(async () => expect((await memory.list(h.owner(), { tab: "pinned" })).items).toEqual([]));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const rows = screen.getAllByTestId("memory-row").map((row) => row.textContent ?? "");
+  expect(rows).toHaveLength(2);
+  expect(rows.some((text) => text.includes("Plain fact"))).toBe(true);
+  expect(rows.some((text) => text.includes("Pinned fact"))).toBe(true);
 });
