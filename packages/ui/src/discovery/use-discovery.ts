@@ -51,10 +51,7 @@ export function useDiscovery(client: DiscoveryClient, options: { pollMs?: number
   const [stale, setStale] = useState(false);
   /** Bumps when the event stream reports changes; views with their own lists reload on it. */
   const [changeSeq, setChangeSeq] = useState(0);
-  const cursor = useRef(0);
   const ready = useRef(false);
-  /** A failed refresh stays pending and is retried on the next poll, events or not. */
-  const pending = useRef(false);
   const markOffline = useCallback((error: unknown) => {
     console.warn("[discover] event stream unavailable", errorClass(error));
     setStale(true);
@@ -62,11 +59,13 @@ export function useDiscovery(client: DiscoveryClient, options: { pollMs?: number
 
   const refreshRoot = useCallback(async (signal?: AbortSignal) => {
     try {
-      const [nextStatus, items] = await Promise.all([client.status(signal), allProgrammes(client, signal)]);
-      const list = { items };
+      const nextStatus = await client.status(signal);
+      if (signal?.aborted) return false;
+      const items = nextStatus.role === "admin" ? await allProgrammes(client, signal) : [];
+      if (signal?.aborted) return false;
       setStatus(nextStatus);
       setProgrammes(items);
-      setSelectedId((current) => (current && list.items.some((p) => p.id === current) ? current : list.items.find((p) => p.status === "active")?.id ?? list.items[0]?.id ?? null));
+      setSelectedId((current) => (current && items.some((p) => p.id === current) ? current : items.find((p) => p.status === "active")?.id ?? items[0]?.id ?? null));
       setLoad({ kind: "ready" });
       ready.current = true;
       return true;
@@ -83,6 +82,7 @@ export function useDiscovery(client: DiscoveryClient, options: { pollMs?: number
   const refreshOverview = useCallback(async (programmeId: string, signal?: AbortSignal) => {
     try {
       const next = await client.programmes.overview(programmeId, signal);
+      if (signal?.aborted) return false;
       setOverview(next);
       setOverviewError(null);
       setStale(false);
@@ -120,40 +120,55 @@ export function useDiscovery(client: DiscoveryClient, options: { pollMs?: number
       return;
     }
     const controller = new AbortController();
-    cursor.current = 0;
+    const { signal } = controller;
+    const interval = options.pollMs ?? DISCOVERY_EVENT_POLL_MS;
+    let timer: ReturnType<typeof setTimeout>;
+    let cursor: number | null = null;
+    let opened = false;
+    // A failed refresh stays pending and is retried on the next poll, even without new events.
+    let pending = false;
     setOverview((current) => (current?.programme.id === selectedId ? current : null));
-    void (async () => {
+    const poll = async () => {
       try {
-        // Take the cursor before reading the overview, so a change landing in between is
-        // replayed by the next poll instead of being skipped.
-        let page = await client.programmes.events(selectedId, 0, controller.signal);
-        while (page.items.length === 200) page = await client.programmes.events(selectedId, page.cursor, controller.signal);
-        cursor.current = page.cursor;
-      } catch (error: unknown) {
-        if (!controller.signal.aborted) markOffline(error);
-      }
-      pending.current = !(await refreshOverview(selectedId, controller.signal));
-    })();
-    const timer = setInterval(async () => {
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      try {
-        const page = await client.programmes.events(selectedId, cursor.current, controller.signal);
-        cursor.current = page.cursor;
+        if (opened && typeof document !== "undefined" && document.visibilityState === "hidden") return;
+        if (cursor === null) {
+          // Start from the head before reading the overview. Changes between the two
+          // reads still arrive in the first poll, without replaying retained history.
+          const head = await client.programmes.events(selectedId, "latest", signal);
+          if (signal.aborted) return;
+          cursor = head.cursor;
+          pending = !(await refreshOverview(selectedId, signal));
+          if (opened && !signal.aborted) setChangeSeq((n) => n + 1);
+          opened = true;
+          return;
+        }
+
+        const page = await client.programmes.events(selectedId, cursor, signal);
+        if (signal.aborted) return;
+        cursor = page.cursor;
         const changed = page.items.length > 0 || page.gap;
         if (changed) setChangeSeq((n) => n + 1);
-        if (changed || pending.current) {
-          const [overviewOk, rootOk] = await Promise.all([refreshOverview(selectedId, controller.signal), refreshRoot(controller.signal)]);
-          pending.current = !(overviewOk && rootOk);
+        if (changed || pending) {
+          const [overviewOk, rootOk] = await Promise.all([refreshOverview(selectedId, signal), refreshRoot(signal)]);
+          pending = !(overviewOk && rootOk);
         } else {
           setStale(false);
         }
       } catch (error: unknown) {
-        if (!controller.signal.aborted) markOffline(error);
+        if (!signal.aborted && !opened) {
+          // The overview can still open if the event stream is temporarily unavailable.
+          opened = true;
+          await refreshOverview(selectedId, signal);
+        }
+        if (!signal.aborted) markOffline(error);
+      } finally {
+        if (!signal.aborted) timer = setTimeout(() => void poll(), interval);
       }
-    }, options.pollMs ?? DISCOVERY_EVENT_POLL_MS);
+    };
+    void poll();
     return () => {
       controller.abort();
-      clearInterval(timer);
+      clearTimeout(timer);
     };
   }, [client, selectedId, refreshOverview, refreshRoot, markOffline, options.pollMs]);
 
