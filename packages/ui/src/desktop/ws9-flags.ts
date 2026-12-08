@@ -36,6 +36,12 @@ const cache = new Map<string, { at: number; flags: Ws9Flags }>();
 export function useWs9Flags(key: string | null, load: (() => Promise<unknown>) | null): Ws9Flags | null {
   const cached = key ? cache.get(key) : undefined;
   const [flags, setFlags] = useState<Ws9Flags | null>(cached && Date.now() - cached.at < TTL_MS ? cached.flags : null);
+  // Re-check after each TTL while mounted, so a kill switch reaches open windows, not only new ones.
+  const [revalidation, setRevalidation] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setRevalidation((count) => count + 1), TTL_MS);
+    return () => clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     if (!key || !load) {
@@ -64,7 +70,7 @@ export function useWs9Flags(key: string | null, load: (() => Promise<unknown>) |
       if (!cancelled) setFlags(WS9_FLAGS_OFF);
     });
     return () => { cancelled = true; };
-  }, [key, load]);
+  }, [key, load, revalidation]);
 
   return flags;
 }
