@@ -55,6 +55,11 @@ export interface VoiceRuntimeOptions {
   /** The computer's owner; collaborators get 403 on every voice route. */
   isOwner(principal: RequestPrincipal): boolean;
   adapter?: VoiceMediaAdapter | null;
+  /**
+   * WS-2's feature gate (composer port `public-api.featureGate`), read lazily per
+   * request. Null falls back to the MATRIX_FLAGS stub, failing closed.
+   */
+  featureGate?: () => { isEnabled(flag: string): Promise<boolean> } | null;
   /** Owner voice settings (24.5); absent only in tests that do not need them. */
   preferences?: VoicePreferencesStore;
   now?: () => number;
@@ -73,7 +78,17 @@ export function createVoiceRuntime(options: VoiceRuntimeOptions) {
   const registry = createVoiceSessionRegistry({ now });
   const ticketSweep = setInterval(() => tickets.sweep(), VOICE_SESSION_LIMITS.ticketTtlMs);
   ticketSweep.unref?.();
-  const enabled = () => isVoiceFlagEnabled("studio_v2_voice", options.env);
+  const enabled = async (): Promise<boolean> => {
+    const gate = options.featureGate?.() ?? null;
+    if (!gate) return isVoiceFlagEnabled("studio_v2_voice", options.env);
+    try {
+      return await gate.isEnabled("studio_v2_voice");
+    } catch (error: unknown) {
+      // An unreadable gate is off, never on.
+      console.warn("[voice] feature gate failed:", error instanceof Error ? error.name : typeof error);
+      return false;
+    }
+  };
   /** Brief ids WS-7/WS-12 registered; an interview session needs one. Bounded. */
   const briefs = new Set<string>();
   /** WS-7's onboarding service (and WS-12) listen for interview answers; at most 8 listeners. */
@@ -85,8 +100,8 @@ export function createVoiceRuntime(options: VoiceRuntimeOptions) {
   };
 
   type Guarded = { principal: RequestPrincipal } | { response: Response };
-  const guard = (c: Context): Guarded => {
-    if (!enabled()) return { response: c.json({ error: "unavailable" }, 503) };
+  const guard = async (c: Context): Promise<Guarded> => {
+    if (!(await enabled())) return { response: c.json({ error: "unavailable" }, 503) };
     let principal: RequestPrincipal;
     try {
       principal = options.getPrincipal(c);
@@ -103,13 +118,13 @@ export function createVoiceRuntime(options: VoiceRuntimeOptions) {
   };
 
   const routes = new Hono();
-  routes.get("/capabilities", (c) => {
-    const result = guard(c);
+  routes.get("/capabilities", async (c) => {
+    const result = await guard(c);
     if ("response" in result) return result.response;
     return c.json(voiceCapabilities(selected.adapter, selected.reason));
   });
   routes.get("/preferences", async (c) => {
-    const result = guard(c);
+    const result = await guard(c);
     if ("response" in result) return result.response;
     if (!options.preferences) return c.json({ error: "unavailable" }, 503);
     try {
@@ -122,7 +137,7 @@ export function createVoiceRuntime(options: VoiceRuntimeOptions) {
     }
   });
   routes.patch("/preferences", bodyLimit({ maxSize: PREFERENCES_BODY_BYTES, onError: (c) => c.json({ error: "invalid_request" }, 413) }), async (c) => {
-    const result = guard(c);
+    const result = await guard(c);
     if ("response" in result) return result.response;
     if (!options.preferences) return c.json({ error: "unavailable" }, 503);
     const ifMatch = c.req.header("If-Match")?.replaceAll('"', "").trim();
@@ -147,7 +162,7 @@ export function createVoiceRuntime(options: VoiceRuntimeOptions) {
     }
   });
   routes.post("/sessions", bodyLimit({ maxSize: CREATE_BODY_BYTES, onError: (c) => c.json({ error: "invalid_request" }, 413) }), async (c) => {
-    const result = guard(c);
+    const result = await guard(c);
     if ("response" in result) return result.response;
     if (!selected.adapter) return c.json({ error: "unavailable" }, 503);
     let raw: unknown;
@@ -173,8 +188,8 @@ export function createVoiceRuntime(options: VoiceRuntimeOptions) {
       },
     }), 201);
   });
-  routes.delete("/sessions/:sessionId", bodyLimit({ maxSize: DELETE_BODY_BYTES, onError: (c) => c.json({ error: "invalid_request" }, 413) }), (c) => {
-    const result = guard(c);
+  routes.delete("/sessions/:sessionId", bodyLimit({ maxSize: DELETE_BODY_BYTES, onError: (c) => c.json({ error: "invalid_request" }, 413) }), async (c) => {
+    const result = await guard(c);
     if ("response" in result) return result.response;
     const sessionId = VoiceSessionIdSchema.safeParse(c.req.param("sessionId"));
     if (!sessionId.success) return c.json({ error: "invalid_request" }, 400);
@@ -188,12 +203,12 @@ export function createVoiceRuntime(options: VoiceRuntimeOptions) {
    * already ran; the single-use ticket must also belong to this principal. Returns the
    * handlers for one socket; an invalid ticket closes before any audio is read.
    */
-  function openSocket(c: Context): {
+  async function openSocket(c: Context): Promise<{
     onOpen(socket: VoiceSocket): void; onMessage(data: string | ArrayBuffer | Uint8Array): void; onClose(): void;
-  } {
+  }> {
     let principalId: string | null = null;
     let denied: "unavailable" | "invalid_ticket" | null = null;
-    if (!enabled() || !selected.adapter) denied = "unavailable";
+    if (!(await enabled()) || !selected.adapter) denied = "unavailable";
     else {
       try {
         const principal = options.getPrincipal(c);

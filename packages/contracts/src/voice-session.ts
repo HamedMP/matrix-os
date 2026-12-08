@@ -90,6 +90,8 @@ export type SafeVoiceErrorCode = z.infer<typeof SafeVoiceErrorCodeSchema>;
 export const VoiceEndReasonSchema = z.enum(["user", "superseded", "idle", "max_duration", "server_shutdown", "error", "paused_expired"]);
 
 const PcmFormatSchema = z.object({ codec: z.literal("pcm_s16le"), sampleRateHz: z.union([z.literal(16_000), z.literal(24_000)]) }).strict();
+/** Input is 16 kHz PCM16 only: every adapter labels and times input at that rate. */
+const InputPcmFormatSchema = z.object({ codec: z.literal("pcm_s16le"), sampleRateHz: z.literal(16_000) }).strict();
 
 // --- Client → gateway -------------------------------------------------------
 
@@ -99,7 +101,7 @@ export const VoiceClientFrameSchema = z.discriminatedUnion("type", [
     turnMode: VoiceTurnModeSchema,
     persona: VoicePersonaIdSchema.optional(),
     locale: z.string().regex(/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/).optional(),
-    input: PcmFormatSchema,
+    input: InputPcmFormatSchema,
   }).strict(),
   z.object({ type: z.literal("audio"), seq: VoiceSeqSchema, data: VoiceAudioDataSchema }).strict(),
   /** Push-to-talk boundaries: the owner pressed or released talk. */

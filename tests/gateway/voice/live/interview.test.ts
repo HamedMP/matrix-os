@@ -44,6 +44,13 @@ describe("interview mode (HR-2, HR-3)", () => {
     expect(frames.find((frame) => frame.type === "ready")).toMatchObject({ audioLocality: "on_device" });
   });
 
+  it("bounds a long answer: reaching the transcript limit ends it", async () => {
+    const { answers, fake } = await interviewHost();
+    for (let index = 0; index < 4; index += 1) fake.emit({ type: "transcript.final", turnId: `vturn_${index}`, text: "x".repeat(3_000) });
+    expect(answers).toHaveLength(1);
+    expect(answers[0]!.answer.length).toBeLessThanOrEqual(8_000);
+  });
+
   it("never ends an answer from model output", async () => {
     const { answers, fake } = await interviewHost();
     fake.emit({ type: "response.segment", responseId: "vresp_1", text: "Got it, that's it.", final: true });

@@ -12,8 +12,8 @@ export function registerVoiceSessionWebSocket({ app, upgradeWebSocket, runtime }
   upgradeWebSocket: ReturnType<typeof createNodeWebSocket>["upgradeWebSocket"];
   runtime: VoiceRuntime;
 }): void {
-  app.get(VOICE_SESSION_WS_PATH, upgradeWebSocket((c) => {
-    const handlers = runtime.openSocket(c);
+  app.get(VOICE_SESSION_WS_PATH, upgradeWebSocket(async (c) => {
+    const handlers = await runtime.openSocket(c);
     return {
       onOpen(_event, ws) {
         handlers.onOpen({

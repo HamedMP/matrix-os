@@ -56,6 +56,10 @@ export function createVoiceSessionHost(options: {
   let media: VoiceMediaAdapterSession | null = null;
   // The answer so far: final input transcripts since the last "that's it".
   let answerParts: string[] = [];
+  let answerChars = 0;
+  /** Push-to-talk: audio is forwarded only between capture started and stopped. */
+  let capturing = true;
+  let turnModeIsPushToTalk = false;
   let noted = 0;
   const connectAbort = new AbortController();
   const inboundGate = createFrameRateGate({ perSecond: VOICE_SESSION_LIMITS.maxInboundFramesPerSecond, now });
@@ -99,10 +103,16 @@ export function createVoiceSessionHost(options: {
     const interview = options.interview;
     if (!interview) return;
     const { ended: answered, answer } = source === "typed" ? { ended: true, answer: text.trim() } : matchEndOfAnswer(text);
-    if (answer) answerParts.push(answer);
-    if (!answered) return;
-    const full = answerParts.join(" ").slice(0, VOICE_SESSION_LIMITS.maxTranscriptChars);
+    if (answer) {
+      // Bounded as it grows: an answer that reaches the transcript limit ends there.
+      const room = VOICE_SESSION_LIMITS.maxTranscriptChars - answerChars;
+      const kept = answer.slice(0, Math.max(0, room));
+      if (kept) { answerParts.push(kept); answerChars += kept.length + 1; }
+    }
+    const full = answerParts.join(" ");
+    if (!answered && answerChars < VOICE_SESSION_LIMITS.maxTranscriptChars) return;
     answerParts = [];
+    answerChars = 0;
     send({ type: "state", state: "thinking" });
     try {
       interview.onAnswer({ sessionId: options.sessionId, ownerId: options.ownerId, briefId: interview.briefId, answer: full, source });
@@ -113,6 +123,8 @@ export function createVoiceSessionHost(options: {
 
   async function start(frame: { turnMode: "hands_free" | "push_to_talk"; persona?: "juniper" | "sage" | "ember" | "atlas"; locale?: string }) {
     started = true;
+    capturing = frame.turnMode === "hands_free";
+    turnModeIsPushToTalk = frame.turnMode === "push_to_talk";
     const persona = frame.persona ?? DEFAULT_VOICE_PERSONA;
     // A cleared timer rather than AbortSignal.timeout, so the deadline also ends with the session.
     const timeout = new AbortController();
@@ -124,6 +136,8 @@ export function createVoiceSessionHost(options: {
           if (ended) return;
           // A provider failure ends the session: the client offers Retry, the registry frees the slot.
           if (event.type === "error") { send(event); end("error", WS_CLOSE_NORMAL); return; }
+          // Paused: no reply audio, captions or state changes reach the owner until resume.
+          if (paused && (event.type === "response.audio" || event.type === "response.segment" || event.type === "state")) return;
           send(event);
           // Only the adapter's transcription of the owner's input can end an answer; model output never does.
           if (event.type === "transcript.final") onOwnerFinal(event.text, "voice");
@@ -194,8 +208,8 @@ export function createVoiceSessionHost(options: {
       // Everything else needs a connected adapter; frames before `ready` are a client bug.
       if (!media) { fail("invalid_frame", false); return; }
       switch (frame.type) {
-        case "audio": if (!paused) media.sendAudio(frame.data); return;
-        case "capture": media.setCapture(frame.state); return;
+        case "audio": if (!paused && capturing) media.sendAudio(frame.data); return;
+        case "capture": if (turnModeIsPushToTalk) capturing = frame.state === "started"; media.setCapture(frame.state); return;
         case "text_input":
           // Interview mode with the mic unavailable: a typed answer is the whole answer (HR-2 fallback).
           if (options.interview) { send({ type: "transcript.final", turnId: `vturn_typed${lastActivity}`, text: frame.text }); onOwnerFinal(frame.text, "typed"); return; }

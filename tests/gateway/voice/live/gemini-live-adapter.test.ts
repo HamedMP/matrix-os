@@ -7,8 +7,9 @@ import type { GeminiLiveClient } from "../../../../packages/gateway/src/onboardi
 
 function fakeClient() {
   const emitter = new EventEmitter();
-  const client: GeminiLiveClient & { emit(name: string, event?: unknown): void; sent: string[]; texts: string[]; closed: boolean } = {
-    sent: [], texts: [], closed: false,
+  const client: GeminiLiveClient & { emit(name: string, event?: unknown): void; sent: string[]; texts: string[]; closed: boolean; streamEnds: number } = {
+    sent: [], texts: [], closed: false, streamEnds: 0,
+    sendAudioStreamEnd() { client.streamEnds += 1; },
     connect: vi.fn(async () => undefined),
     sendAudio(data) { client.sent.push(data); },
     sendText(text) { client.texts.push(text); },
@@ -22,12 +23,12 @@ function fakeClient() {
   return client;
 }
 
-async function connect() {
+async function connect(turnMode: "hands_free" | "push_to_talk" = "hands_free") {
   const client = fakeClient();
   const events: VoiceServerEvent[] = [];
   const createClient = vi.fn(() => client);
   const adapter = createGeminiVoiceAdapter({ connection: "owner-key", createClient });
-  const session = await adapter.connect({ persona: "atlas", turnMode: "hands_free", emit: (event) => events.push(event), signal: new AbortController().signal });
+  const session = await adapter.connect({ persona: "atlas", turnMode, emit: (event) => events.push(event), signal: new AbortController().signal });
   // Every event must be a valid server frame once the host stamps it.
   const frames = () => events.map((event, index) => VoiceServerFrameSchema.parse({ ...event, epoch: 1, seq: index + 1 }));
   return { client, events, session, createClient, frames };
@@ -75,6 +76,38 @@ describe("Gemini Live voice adapter", () => {
   it("splits large provider audio to the frame limit on sample boundaries", () => {
     const parts = splitBase64Pcm(Buffer.alloc(50_001).toString("base64"));
     expect(parts.map((part) => Buffer.from(part, "base64").length)).toEqual([19_200, 19_200, 11_601]);
+  });
+});
+
+describe("Gemini adapter review fixes", () => {
+  it("push-to-talk forwards audio only while held and ends the turn on release", async () => {
+    const { client, session } = await connect("push_to_talk");
+    session.sendAudio("AAAA");
+    session.setCapture("started");
+    session.sendAudio("BBBB");
+    session.setCapture("stopped");
+    session.sendAudio("CCCC");
+    expect(client.sent).toEqual(["BBBB"]);
+    expect(client.streamEnds).toBe(1);
+  });
+
+  it("drops the rest of a reply after a tap interrupt until the provider ends it", async () => {
+    const { client, events, session } = await connect();
+    client.emit("audio", { type: "audio", data: "AAAA" });
+    session.interrupt("vresp_x", 10);
+    const before = events.filter((event) => event.type === "response.audio").length;
+    client.emit("audio", { type: "audio", data: "BBBB" });
+    client.emit("output_transcript", { type: "output_transcript", text: "still talking" });
+    expect(events.filter((event) => event.type === "response.audio")).toHaveLength(before);
+    client.emit("turn_complete", { type: "turn_complete" });
+    client.emit("audio", { type: "audio", data: "CCCC" });
+    expect(events.filter((event) => event.type === "response.audio")).toHaveLength(before + 1);
+  });
+
+  it("does not crash the gateway when the socket errors after close", async () => {
+    const { client, session } = await connect();
+    session.close();
+    expect(() => client.emit("error", new Error("socket closed early"))).not.toThrow();
   });
 });
 
