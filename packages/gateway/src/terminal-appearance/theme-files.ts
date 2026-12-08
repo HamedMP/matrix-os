@@ -10,7 +10,7 @@
 // write, delete or cleanup outside the home.
 import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
-import { link, lstat, mkdir, open, readdir, realpath, rename, unlink } from "node:fs/promises";
+import { link, lstat, mkdir, open, readdir, realpath, rename, unlink, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod/v4";
 import { TerminalThemeSchema, type TerminalTheme } from "@matrix-os/contracts/terminal-themes";
@@ -22,9 +22,8 @@ const STAGING_PREFIX = ".";
 const STALE_STAGING_MS = 60_000;
 const MAX_DIRECTORY_SCAN = 1_000;
 const THEME_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
-// Absent flags (non-POSIX platforms) are 0, so the open still works without them.
-const OPEN_DIRECTORY = constants.O_RDONLY | (constants.O_DIRECTORY ?? 0) | (constants.O_NOFOLLOW ?? 0);
-const OPEN_THEME = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+const OPEN_DIRECTORY = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
+const OPEN_THEME = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 
 /** What a client sends to create or import a theme; the server assigns the id. */
 export const TerminalThemeInputSchema = TerminalThemeSchema.omit({ id: true, source: true }).extend({
@@ -74,65 +73,47 @@ export class TerminalThemeFiles {
    * below its real location must be a real directory.
    */
   private async withDirectory<T>(create: boolean, work: (directory: string) => Promise<T>): Promise<T | null> {
-    let current: string;
+    if (process.platform !== "linux" || !constants.O_NOFOLLOW || !constants.O_DIRECTORY) throw new ThemeStoreUnsafeError();
+    const handles: FileHandle[] = [];
+    let directory: string;
     try {
-      current = await realpath(this.options.homePath);
-    } catch (error: unknown) {
-      if (errorCode(error) === "ENOENT" && !create) return null;
-      throw error;
-    }
-    for (const segment of THEME_DIRECTORY) {
-      current = join(current, segment);
-      let info = await lstat(current).catch((error: unknown) => {
-        if (errorCode(error) === "ENOENT") return null;
+      try {
+        let expected = await realpath(this.options.homePath);
+        let handle = await open(expected, OPEN_DIRECTORY);
+        handles.push(handle);
+        directory = await this.anchor(handle, expected);
+        for (const segment of THEME_DIRECTORY) {
+          const child = join(directory, segment);
+          if (create) {
+            await mkdir(child, { mode: 0o700 }).catch((error: unknown) => {
+              if (errorCode(error) !== "EEXIST") throw error;
+            });
+          }
+          handle = await open(child, OPEN_DIRECTORY);
+          handles.push(handle);
+          expected = join(expected, segment);
+          directory = await this.anchor(handle, expected);
+        }
+      } catch (error: unknown) {
+        const code = errorCode(error);
+        if (code === "ENOENT" && !create) return null;
+        if (code === "ELOOP" || code === "ENOTDIR") throw new ThemeStoreUnsafeError();
         throw error;
-      });
-      if (!info) {
-        if (!create) return null;
-        // Not recursive: each new directory is made inside a parent that was just verified.
-        await mkdir(current, { mode: 0o700 }).catch((error: unknown) => {
-          if (errorCode(error) !== "EEXIST") throw error;
-        });
-        info = await lstat(current);
       }
-      if (info.isSymbolicLink() || !info.isDirectory()) throw new ThemeStoreUnsafeError();
-    }
-    let handle;
-    try {
-      handle = await open(current, OPEN_DIRECTORY);
-    } catch (error: unknown) {
-      const code = errorCode(error);
-      // The last entry became a symlink or a file after the check above.
-      if (code === "ELOOP" || code === "ENOTDIR") throw new ThemeStoreUnsafeError();
-      throw error;
-    }
-    try {
-      // The open handle must be the directory that was verified, still at its real place in the home.
-      const [held, entry, real] = await Promise.all([handle.stat(), lstat(current), realpath(current)]);
-      if (real !== current || !held.isDirectory() || entry.dev !== held.dev || entry.ino !== held.ino) {
-        throw new ThemeStoreUnsafeError();
-      }
-      return await work(await this.anchor(handle.fd, current));
+      return await work(directory);
     } finally {
-      await handle.close();
+      await Promise.all(handles.map((handle) => handle.close()));
     }
   }
 
-  /**
-   * On Linux, a path through the open handle: it names the verified directory itself,
-   * so swapping a parent for a symlink afterwards cannot redirect it. Elsewhere, or
-   * without /proc, the verified path.
-   */
-  private async anchor(fd: number, verified: string): Promise<string> {
-    if (process.platform !== "linux") return verified;
-    const anchored = `/proc/self/fd/${fd}`;
+  private async anchor(handle: FileHandle, expected: string): Promise<string> {
+    const anchored = `/proc/self/fd/${handle.fd}`;
     try {
-      return (await realpath(anchored)) === verified ? anchored : verified;
+      if (await realpath(anchored) === expected) return anchored;
     } catch (error: unknown) {
-      const code = errorCode(error);
-      if (code === "ENOENT" || code === "EACCES" || code === "ENOTDIR") return verified;
-      throw error;
+      if (!["ENOENT", "EACCES", "ENOTDIR", "EPERM", "ELOOP"].includes(errorCode(error) ?? "")) throw error;
     }
+    throw new ThemeStoreUnsafeError();
   }
 
   private file(directory: string, id: string): string {

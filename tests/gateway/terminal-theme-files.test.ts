@@ -1,4 +1,4 @@
-import { link, mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 // Real fs throughout; `link` is wrappable so a test can put an outside writer in its race window.
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
-  return { ...actual, link: vi.fn(actual.link) };
+  return { ...actual, link: vi.fn(actual.link), realpath: vi.fn(actual.realpath) };
 });
 import { BUILTIN_TERMINAL_THEMES, BUILTIN_TERMINAL_THEME_IDS } from "@matrix-os/terminal-themes";
 import { MAX_USER_THEMES, TerminalThemeFiles, ThemeLimitError, ThemeStoreUnsafeError, type TerminalThemeInput } from "../../packages/gateway/src/terminal-appearance/theme-files.js";
@@ -230,6 +230,25 @@ describe.each([
 });
 
 describe("terminal theme directory checks", () => {
+  it.each(["moved", "unavailable"])("refuses a write when the descriptor anchor is %s", async (fault) => {
+    const { homePath, files } = await store();
+    await files.create(input("Original"));
+    const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    vi.mocked(realpath).mockImplementation(async (path) => {
+      if (String(path).startsWith("/proc/self/fd/")) {
+        if (fault === "moved") return join(homePath, "moved");
+        throw Object.assign(new Error("descriptor unavailable"), { code: "ENOENT" });
+      }
+      return fs.realpath(path);
+    });
+    try {
+      await expect(files.create(input("New"))).rejects.toBeInstanceOf(ThemeStoreUnsafeError);
+      expect(await readdir(join(homePath, "system", "terminal-themes"))).toEqual(["original.json"]);
+    } finally {
+      vi.mocked(realpath).mockImplementation(fs.realpath);
+    }
+  });
+
   it("a regular file where the theme directory should be fails closed", async () => {
     const { homePath, files } = await store();
     await mkdir(join(homePath, "system"));
