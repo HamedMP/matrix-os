@@ -38,6 +38,22 @@ describe("store kill list on the computer (spec 2786, kill-list trust)", () => {
     expect(await isQuarantined(homePath, "garden")).toBe(false);
   });
 
+  it("a list at the stored sequence is taken only when it names the same listings (Codex r5 P1-2)", async () => {
+    await installed("garden", "abc:garden");
+    await installed("notes", "abc:notes");
+    expect(await applyKillList(homePath, signed(7, ["abc:garden", "abc:notes"]), keyring)).toBe("applied");
+    // The same list again (any order): nothing to do, and not an error.
+    expect(await applyKillList(homePath, signed(7, ["abc:notes", "abc:garden"]), keyring)).toBe("applied");
+    // A correctly signed list at the same sequence with other contents neither releases nor adds.
+    expect(await applyKillList(homePath, signed(7, ["abc:notes"]), keyring)).toBe("rejected");
+    expect(await applyKillList(homePath, signed(7, []), keyring)).toBe("rejected");
+    expect(await applyKillList(homePath, signed(7, ["abc:garden", "abc:notes", "abc:other"]), keyring)).toBe("rejected");
+    expect(JSON.parse(await readFile(killListPath(homePath), "utf8"))).toEqual({ sequence: 7, listingIds: ["abc:garden", "abc:notes"] });
+    expect(await isQuarantined(homePath, "garden")).toBe(true);
+    expect(await applyKillList(homePath, signed(8, ["abc:notes"]), keyring)).toBe("applied");
+    expect(await isQuarantined(homePath, "garden")).toBe(false);
+  });
+
   it("the guard refuses a quarantined app's documents and serves others", async () => {
     await installed("garden", "abc:garden");
     await installed("notes", "abc:notes");
