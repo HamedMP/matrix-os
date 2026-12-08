@@ -1,5 +1,6 @@
 // Spawn primitives for other workstreams (spec 2772 X1–X3; WS-4 builds 80.1–80.7
-// and the 39.5 verbs on them). Owner-only, studio_v2_terminals gated:
+// and the 39.5 verbs on them). Owner-only, studio_v2_terminals gated; a caller that is
+// not the owner in person (an agent's credential) stays in its own space (agent-space.ts):
 //   POST /api/terminal/spawn  start a labelled child with a lifetime and a placement
 //   POST /api/terminal/wait   wait on children or targets, refused if it closes a cycle
 //   POST /api/terminal/send   send to one terminal or up to 16 by label, tagged with the sender
@@ -29,6 +30,7 @@ import type { TerminalAgentRecord } from "../terminal-agent/registry.js";
 import { reportPredatesSend, type TerminalAgentStatusSource } from "../terminal-agent/status-source.js";
 import { TERMINAL_SEND_TEXT_MAX_CHARS, TerminalAgentVerbError, type TerminalAgentStatus } from "../terminal-agent/verbs.js";
 import { TERMINAL_WAIT_MAX_MS as WAIT_CHECK_IN_MAX_MS, TerminalWaitCapacityError, type TerminalWaitResult } from "../terminal-agent/wait.js";
+import { agentSpace, isOwnerSession, type AgentSpace } from "./agent-space.js";
 import { advanceChildBaseline, ChildWaitCursors, statusEvents, type ChildFact, type WaitUntil } from "./child-wait.js";
 import { studioV2TerminalsEnabled } from "./studio-v2-flag.js";
 import { WaitCapacityError, WaitCycleError, WaitGraph, type OpenWaitHandle } from "./wait-graph.js";
@@ -145,7 +147,17 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
     }
     const parsed = schema.safeParse(body);
     if (!parsed.success) return { response: c.json({ error: "invalid_request" }, 400) };
-    return { data: parsed.data, principal };
+    return { data: parsed.data, principal, agent: !isOwnerSession(c, principal) };
+  }
+
+  /**
+   * The space the caller is confined to. An owner session has none (undefined). An
+   * agent caller acts as `self`, the terminal it names as parent, waiter or sender,
+   * and stays in that terminal's workspace; null when `self` is missing or not running.
+   */
+  async function callerSpace(admitted: { agent: boolean }, self: TerminalRef | undefined): Promise<AgentSpace | null | undefined> {
+    if (!admitted.agent) return undefined;
+    return agentSpace(await deps.workspaces.list(), self);
   }
 
   function failure(c: Context, error: unknown, label: string) {
@@ -183,13 +195,18 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
     // after the terminal exists must never start a command.
     if (!TerminalLabelsSchema.safeParse(labels).success) return c.json({ error: "invalid_request" }, 400);
     try {
-      const result = await deps.projectAdmission.withProject(admitted.principal.userId, request.projectId, "run", () => deps.agents.run({
+      // An agent's child starts in the agent's own space: the parent's workspace.
+      const space = await callerSpace(admitted, request.parent);
+      if (space === null) return c.json({ error: "forbidden" }, 403);
+      if (space && request.projectId !== undefined && request.projectId !== space.projectId) return c.json({ error: "forbidden" }, 403);
+      const projectId = space ? space.projectId : request.projectId;
+      const result = await deps.projectAdmission.withProject(admitted.principal.userId, projectId, "run", () => deps.agents.run({
         name: request.name,
         cwd: request.cwd,
         ...(request.argv ? { argv: request.argv } : {}),
         ...(request.template ? { template: request.template } : {}),
         ...(request.task ? { task: request.task } : {}),
-        ...(request.projectId ? { projectId: request.projectId } : {}),
+        ...(projectId ? { projectId } : {}),
         ...(request.parent ? { parent: request.parent } : { noParent: true }),
         outliveParent: request.lifetime === "outlives-parent",
         labels,
@@ -213,10 +230,16 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
     const request = TerminalWaitRequestSchema.parse(admitted.data);
     const waiter = refKey(request.waiter);
     let targets: string[];
+    // What this caller may watch: everything for the owner, its own space for an agent.
+    let watched = (_ref: TerminalRef): boolean => true;
     try {
+      const space = await callerSpace(admitted, request.waiter);
+      if (space === null) return c.json({ error: "forbidden" }, 403);
+      if (space) watched = (ref) => ref.workspaceId === space.workspaceId;
+      if (request.targets?.some((target) => !watched(target))) return c.json({ error: "forbidden" }, 403);
       targets = request.targets
         ? request.targets.map(refKey)
-        : (await deps.registry.children(request.waiter)).map((record) => refKey(record.ref));
+        : (await deps.registry.children(request.waiter)).filter((record) => watched(record.ref)).map((record) => refKey(record.ref));
     } catch (error: unknown) {
       return failure(c, error, "wait lookup");
     }
@@ -234,7 +257,7 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
     c.req.raw.signal?.addEventListener("abort", () => controller.abort(), { once: true });
     try {
       if (!request.targets) {
-        const outcome = await waitForChildren(request.waiter, until, deadline, controller.signal, open, request.cursor);
+        const outcome = await waitForChildren(request.waiter, until, deadline, controller.signal, open, request.cursor, watched);
         return c.json({ kind: "children", ...outcome });
       }
       const outcome = await waitForTargets(request.targets, until, deadline, controller.signal);
@@ -279,7 +302,7 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
    */
   async function waitForChildren(
     parent: TerminalRef, until: ReadonlySet<WaitUntil>, deadline: number, signal: AbortSignal, open: OpenWaitHandle,
-    cursor: string | undefined,
+    cursor: string | undefined, watched: (ref: TerminalRef) => boolean,
   ): Promise<ChildrenWaitOutcome> {
     const waiter = refKey(parent);
     let baseline = cursors.read(cursor, waiter);
@@ -288,7 +311,7 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
       { result, cursor: cursors.save(cursor, waiter, baseline ?? new Map()) }
     );
     for (;;) {
-      const children = await deps.registry.children(parent);
+      const children = (await deps.registry.children(parent)).filter((record) => watched(record.ref));
       open.update(children.map((record) => refKey(record.ref)));
       const current = await childFacts(children);
       const step = advanceChildBaseline(baseline ?? current, current, until);
@@ -378,14 +401,19 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
     let recipients: TerminalRef[];
     let senderName = "agent";
     try {
+      // An agent sends as itself (`sender`) and reaches only terminals in its own space.
+      const space = await callerSpace(admitted, request.sender);
+      if (space === null) return c.json({ error: "forbidden" }, 403);
+      const reachable = (ref: TerminalRef) => !space || ref.workspaceId === space.workspaceId;
       const records = await deps.registry.list();
       if ("ref" in request.to) {
+        if (!reachable(request.to.ref)) return c.json({ error: "forbidden" }, 403);
         recipients = [request.to.ref];
       } else {
         const wanted = Object.entries(request.to.labels);
         if (wanted.length === 0 || wanted.length > TERMINAL_SPAWN_MAX_LABELS) return c.json({ error: "invalid_request" }, 400);
         recipients = records
-          .filter((record) => wanted.every(([key, value]) => record.labels[key] === value))
+          .filter((record) => reachable(record.ref) && wanted.every(([key, value]) => record.labels[key] === value))
           .map((record) => record.ref);
         if (recipients.length > MAX_SEND_TARGETS) return c.json({ error: "invalid_request", reason: "too_many_targets" }, 400);
         if (recipients.length === 0) return c.json({ error: "not_found" }, 404);
