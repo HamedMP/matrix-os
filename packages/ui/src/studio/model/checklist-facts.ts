@@ -9,7 +9,7 @@ export interface ChecklistItem { id: ChecklistFact; title: string; todo: string;
 export const SETUP_CHECKLIST: readonly ChecklistItem[] = [
   { id: "computer-connected", title: "Computers", todo: "Connect This Mac, a server or a Matrix computer.", done: "A computer is connected." },
   { id: "terminal-opened", title: "First terminal", todo: "Open a terminal", shortcut: "Mod+T", done: "You opened a terminal." },
-  { id: "agent-started", title: "Subscriptions", todo: "Start Claude, Codex or another agent with your own login.", done: "An agent ran with your login." },
+  { id: "agent-started", title: "Subscriptions", todo: "Sign in to Claude, Codex and more.", done: "An agent ran with your login." },
   { id: "project-opened", title: "First project", todo: "Open or add a project on any computer.", done: "You opened a project." },
   { id: "signed-in", title: "Matrix account", todo: "Optional: sign in for Matrix computers and your phone.", done: "Signed in." },
 ];

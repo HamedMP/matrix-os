@@ -369,6 +369,8 @@
 .st-checklist-item { display: flex; gap: 12px; align-items: center; padding: 12px 16px; border-top: 1px solid var(--studio-border-default); }
 .st-checklist-item > svg { width: 20px; height: 20px; flex: none; color: var(--studio-text-faint); }
 .st-checklist-item[data-checked="true"] > svg { color: var(--studio-status-done); }
+/* Copy audit row 7, as live Figma 3a.9: a done row greys its title and keeps its short result line. */
+.st-checklist-item[data-checked="true"] .st-checklist-title { color: var(--studio-text-muted); }
 .st-checklist-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
 .st-checklist-title { font: var(--studio-text-body-medium); color: var(--studio-text-primary); }
 .st-checklist-body { font: var(--studio-text-small); color: var(--studio-text-muted); }
