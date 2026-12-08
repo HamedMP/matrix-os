@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { SLACK_CHANNELS_EMPTY, type SlackChannelRouteRow } from "@matrix-os/contracts";
 import type { MessagingClient } from "../messaging-client.js";
+import { Button } from "../../Button.js";
+import { Input } from "../../Input.js";
 
 /**
  * Spec 2795 B3 (R-S10), Figma 42.3 (3141:88153): channels the bot is in, what each runs on, its
@@ -44,12 +46,12 @@ function GrantsCell({ row, canEdit, onAdd, onRemove }: { row: SlackChannelRouteR
       {row.grants.map((grant) => (
         <span key={grant.grantId} style={chip}>
           {`${grant.grantId} ${grant.access}`}
-          {canEdit ? <button type="button" aria-label={`Remove ${grant.grantId} from #${row.name ?? row.channelId}`} onClick={() => onRemove(grant.grantId)}>×</button> : null}
+          {canEdit ? <Button size="sm" variant="secondary" type="button" aria-label={`Remove ${grant.grantId} from #${row.name ?? row.channelId}`} onClick={() => onRemove(grant.grantId)}>×</Button> : null}
         </span>
       ))}
       {canEdit && row.route === "org_agent" ? (
         <form style={{ display: "inline-flex", gap: 4 }} onSubmit={(event) => { event.preventDefault(); if (/^[a-z0-9][a-z0-9_-]{0,63}$/.test(draft)) { onAdd(draft); setDraft(""); } }}>
-          <input aria-label={`Add a read grant to #${row.name ?? row.channelId}`} placeholder="integration" value={draft} maxLength={64}
+          <Input aria-label={`Add a read grant to #${row.name ?? row.channelId}`} placeholder="integration" value={draft} maxLength={64}
             onChange={(event) => setDraft(event.target.value.toLowerCase())} style={{ width: 96, fontSize: 12 }} />
         </form>
       ) : null}
@@ -135,7 +137,7 @@ export function SlackChannelsTable({ client, teamId }: { client: MessagingClient
     return (
       <div role="alert">
         <p style={{ fontSize: 13 }}>Slack channels are unavailable right now.</p>
-        <button type="button" onClick={() => void refresh()}>Try again</button>
+        <Button size="sm" variant="secondary" type="button" onClick={() => void refresh()}>Try again</Button>
       </div>
     );
   }
@@ -150,8 +152,8 @@ export function SlackChannelsTable({ client, teamId }: { client: MessagingClient
       {conflict ? (
         <div role="alert" style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8 }}>
           <span style={{ fontSize: 13 }}>Changed elsewhere.</span>
-          <button type="button" onClick={() => void keepMine()}>Keep mine</button>
-          <button type="button" onClick={() => { setConflict(null); void refresh(); }}>Use theirs</button>
+          <Button size="sm" variant="secondary" type="button" onClick={() => void keepMine()}>Keep mine</Button>
+          <Button size="sm" variant="secondary" type="button" onClick={() => { setConflict(null); void refresh(); }}>Use theirs</Button>
         </div>
       ) : null}
       {failed ? <p role="alert" style={{ fontSize: 12 }}>Couldn't save. Your change is still shown; try again.</p> : null}
@@ -168,7 +170,7 @@ export function SlackChannelsTable({ client, teamId }: { client: MessagingClient
           ))}
         </tbody>
       </table>
-      {load.nextCursor ? <button type="button" onClick={() => void more()} style={{ marginTop: 8 }}>Load more channels</button> : null}
+      {load.nextCursor ? <Button size="sm" variant="secondary" type="button" onClick={() => void more()} style={{ marginTop: 8 }}>Load more channels</Button> : null}
     </section>
   );
 }
