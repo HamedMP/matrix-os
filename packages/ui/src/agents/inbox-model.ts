@@ -24,6 +24,8 @@ export interface ComputerInboxState {
   connection: InboxConnection;
   /** When this computer last answered (ms). */
   answeredAt: number | null;
+  /** Elapsed time of the last successful Activity list, including its pages. */
+  latencyMs?: number;
   /** Spawned agents (A4): the same stream keeps them fresh. */
   nodesStatus: InboxLoadStatus;
   nodes: Readonly<Record<string, AgentNode>>;
@@ -104,6 +106,8 @@ export interface InboxRowModel {
   item: ActivityInboxItem;
   computerId: string;
   computerName: string;
+  /** The last confirmed read while showing saved rows from an unavailable computer. */
+  lastSeenAt?: number;
 }
 
 /** An item's UUID is local to the computer that produced it. */
@@ -111,8 +115,15 @@ export function inboxRowKey(row: { computerId: string; item: Pick<ActivityInboxI
   return `${row.computerId}:${row.item.id}`;
 }
 
+export function inboxComputerUnavailable(computer: ComputerInboxState): boolean {
+  return computer.status === "error" || computer.connection === "offline";
+}
+
 export function inboxRows(computers: readonly ComputerInboxState[]): InboxRowModel[] {
-  return computers.flatMap((computer) => Object.values(computer.items).map((item) => ({ item, computerId: computer.computerId, computerName: computer.name })))
+  return computers.flatMap((computer) => Object.values(computer.items).map(item => ({
+    item, computerId: computer.computerId, computerName: computer.name,
+    lastSeenAt: inboxComputerUnavailable(computer) ? computer.answeredAt ?? undefined : undefined,
+  })))
     .sort((a, b) => compareInboxItems(a.item, b.item));
 }
 
@@ -133,21 +144,18 @@ export const INBOX_UNREACHABLE_GRACE_MS = 5_000;
 export function summarizeInbox(computers: readonly ComputerInboxState[]): InboxSummary {
   if (computers.length === 0) return { kind: "loading" };
   const rows = inboxRows(computers);
-  const answered = computers.filter((computer) => computer.status === "ready");
-  const failed = computers.filter((computer) => computer.status === "error");
-  const pending = computers.filter((computer) => computer.status === "loading" || computer.status === "idle");
-  const unreachable = failed.map((computer) => computer.name);
+  const answered = computers.filter((computer) => computer.status === "ready" && computer.connection !== "offline");
+  const unreachable = computers.filter(computer => computer.status !== "ready" || computer.connection === "offline").map(computer => computer.name);
   if (rows.length > 0) {
     return { kind: "items", needsYou: rows.filter((row) => isNeedsYou(row.item.kind)).length, total: rows.length, unreachable };
   }
-  if (answered.length === 0 && failed.length === 0) return { kind: "loading" };
-  if (computers.length === 1 && failed.length === 1) return { kind: "error", code: computers[0]!.errorCode ?? "unknown" };
+  if (computers.every(computer => computer.status === "loading" || computer.status === "idle")) return { kind: "loading" };
+  if (computers.length === 1 && computers[0]?.status === "error") return { kind: "error", code: computers[0].errorCode ?? "unknown" };
   // An answer from a computer that has since gone offline is stale: it is unreachable, not empty.
-  const offline = answered.filter((computer) => computer.connection === "offline");
-  if (failed.length > 0 || pending.length > 0 || offline.length > 0) {
+  if (unreachable.length > 0) {
     // A computer still loading has not answered: it never counts as empty.
-    return { kind: "partial", answered: answered.length - offline.length, total: computers.length,
-      unreachable: [...unreachable, ...pending.map((computer) => computer.name), ...offline.map((computer) => computer.name)] };
+    const empty = answered.filter(computer => computer.counts?.open === 0);
+    return { kind: "partial", answered: empty.length, total: computers.length, unreachable };
   }
   // The server says items are open that we have not loaded: never "caught up".
   if (answered.some((computer) => (computer.counts?.open ?? 0) > 0)) return { kind: "loading" };
@@ -173,6 +181,11 @@ export function formatAge(iso: string, now: number): string {
   if (elapsed < 60 * MINUTE) return `${Math.floor(elapsed / MINUTE)}m`;
   if (elapsed < 24 * 60 * MINUTE) return `${Math.floor(elapsed / (60 * MINUTE))}h`;
   return `${Math.floor(elapsed / (24 * 60 * MINUTE))}d`;
+}
+
+export function inboxLastSeen(timestamp: number, now: number): string {
+  const age = formatAge(new Date(timestamp).toISOString(), now);
+  return age === "now" ? "Last seen just now" : `Last seen ${age} ago`;
 }
 
 /** Applies a node from the list or the stream; an older revision never overwrites a newer one. */

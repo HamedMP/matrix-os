@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { inboxPill, isNeedsYou } from "@matrix-os/contracts/agents-orchestration";
 import { inboxRowKey, inboxRows, summarizeInbox, type InboxRowModel } from "./inbox-model.js";
 import type { AgentsInboxStore } from "./inbox-store.js";
+import { InboxCoverage } from "./InboxCoverage.js";
 import { InboxEmpty } from "./InboxEmpty.js";
 import { InboxRow } from "./InboxRow.js";
 import { DOT, PILL_LABEL, PILL_STYLE, rowSubtitle } from "./inbox-presentation.js";
@@ -25,7 +26,7 @@ function groups(rows: readonly InboxRowModel[]) {
  * 3c.3 Activity: needs-you first, then finished work and rabbit tasks; the selected
  * item previews on the right with the waiting prompt tinted. ⌘⇧A selects the next needs-you item.
  */
-export function ActivityView({ store, onOpen, device }: { store: AgentsInboxStore; onOpen: InboxOpenHandler; device: string }) {
+export function ActivityView({ store, onOpen, device, onOpenComputers }: { store: AgentsInboxStore; onOpen: InboxOpenHandler; device: string; onOpenComputers?: () => void }) {
   const computers = useAgentsInbox(store);
   const now = useNow();
   const rows = useMemo(() => inboxRows(computers), [computers]);
@@ -55,17 +56,16 @@ export function ActivityView({ store, onOpen, device }: { store: AgentsInboxStor
     style={summary.kind === "caught_up" ? { paddingBottom: "min(120px, 15vh)" } : undefined}>
     {selected ? <>
       <div className="min-h-0 overflow-y-auto border-r p-2" style={border}>
+        {summary.kind === "items" && summary.unreachable.length > 0 && <InboxCoverage computers={computers} onRetry={store.retry} />}
         {grouped.map((group) => <div key={group.id} className="mb-2">
           <p className="px-3 pb-1 pt-2 text-[11px] font-medium" style={muted}>{group.label}</p>
           {group.rows.map((row) => <InboxRow key={inboxRowKey(row)} row={row} now={now} selected={row === selected} onSelect={() => setSelectedKey(inboxRowKey(row))} />)}
         </div>)}
-        {summary.kind === "items" && summary.unreachable.length > 0
-          ? <p className="px-3 py-2 text-xs" style={muted}>{summary.unreachable.join(", ")} unreachable</p> : null}
       </div>
       <div className="min-h-0 overflow-y-auto p-4">
         <ItemPreview key={inboxRowKey(selected)} row={selected} approval={approvalFor(store, selected, device, true)} onAction={(type) => { void actions.run(selected, type); }} />
       </div>
-    </> : <InboxEmpty summary={summary} onRetry={() => store.retry()} />}
+    </> : <InboxEmpty summary={summary} computers={computers} onRetry={store.retry} onOpenComputers={onOpenComputers} />}
     <UndoBar pending={actions.pending} notice={actions.notice} onUndo={() => { void actions.undo(); }} />
   </div>;
 }

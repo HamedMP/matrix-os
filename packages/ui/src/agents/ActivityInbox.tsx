@@ -3,6 +3,7 @@ import { inboxFilterOf, type InboxFilter } from "@matrix-os/contracts/agents-orc
 import { inboxRowKey, inboxRows, summarizeInbox } from "./inbox-model.js";
 import type { AgentsInboxStore } from "./inbox-store.js";
 import { InboxCard } from "./InboxRow.js";
+import { InboxCoverage } from "./InboxCoverage.js";
 import { InboxEmpty } from "./InboxEmpty.js";
 import { approvalFor, useInboxActions, type InboxOpenHandler } from "./inbox-actions.js";
 import { useAgentsInbox, useNow } from "./use-agents-inbox.js";
@@ -22,12 +23,13 @@ export function UndoBar({ pending, notice, onUndo }: { pending: { label: string 
 }
 
 /** 34.4 Activity inbox: one place for everything that needs you, across agents, rabbits and computers. */
-export function ActivityInbox({ store, onOpen, device, singleComputer = true }: {
+export function ActivityInbox({ store, onOpen, device, onOpenComputers, singleComputer = true }: {
   store: AgentsInboxStore;
   onOpen: InboxOpenHandler;
   device: string;
   /** Until WS-3's multi-computer store lands, this inbox covers this computer only and says so. */
   singleComputer?: boolean;
+  onOpenComputers?: () => void;
 }) {
   const computers = useAgentsInbox(store);
   const now = useNow();
@@ -61,15 +63,13 @@ export function ActivityInbox({ store, onOpen, device, singleComputer = true }: 
         onClick={() => { void store.markAllRead(device); }}>Mark all read</button>
     </div>
     <div className="min-h-0 flex-1 overflow-y-auto">
+      {summary.kind === "items" && summary.unreachable.length > 0 && <InboxCoverage computers={computers} onRetry={store.retry} />}
       {visible.length > 0
         ? <ul aria-label="Inbox items">{visible.map((row) => <li key={inboxRowKey(row)}><InboxCard row={row} now={now} onAction={(type) => { void actions.run(row, type); }}
           approval={approvalFor(store, row, device)} /></li>)}</ul>
         : rows.length > 0
           ? <p className="p-8 text-center text-xs" style={muted}>Nothing in this filter.</p>
-          : <InboxEmpty summary={summary} onRetry={() => store.retry()} />}
-      {summary.kind === "items" && summary.unreachable.length > 0
-        ? <p className="p-3 text-center text-xs" style={muted}>{summary.unreachable.join(", ")} unreachable · <button type="button" className="underline" onClick={() => store.retry()}>Retry</button></p>
-        : null}
+          : <InboxEmpty summary={summary} computers={computers} onRetry={store.retry} onOpenComputers={onOpenComputers} />}
     </div>
     <UndoBar pending={actions.pending} notice={actions.notice} onUndo={() => { void actions.undo(); }} />
   </section>;

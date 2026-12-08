@@ -28,3 +28,33 @@ it("discards callbacks queued by a closed slot socket after a new subscription o
     expect(onClose).not.toHaveBeenCalled();
   } finally { current.close(); }
 });
+
+it("measures a computer's offline deadline from its first disconnect until a ready frame", async () => {
+  const { createAgentsInboxStore, OFFLINE_AFTER_MS } = await import("../../../packages/ui/src/agents/inbox-store");
+  vi.useFakeTimers();
+  const sockets: ReturnType<typeof fakeSocket>[] = [];
+  const client = createAgentsClient({
+    request: async path => path.includes("/inbox") ? Response.json({ items: [], nextCursor: null,
+      counts: { needsYou: 0, open: 0, byFilter: { all: 0, agents: 0, rabbits: 0, computers: 0 }, seq: 0 } }) : Response.json({ nodes: [] }),
+    socketUrl: () => "ws://localhost/ws/agents/stream",
+    createSocket: () => {
+      const sock = fakeSocket();
+      sockets.push(sock);
+      if (sockets.length > 1) setTimeout(() => sock.emit("close"), 1);
+      return sock;
+    },
+  });
+  const store = createAgentsInboxStore({ computers: [{ computerId: "build", name: "Build", client }] });
+  try {
+    store.start();
+    await vi.advanceTimersByTimeAsync(0);
+    sockets[0]!.emit("message", { data: JSON.stringify({ type: "ready", seq: 0 }) });
+    vi.setSystemTime(Date.now() + 60_000);
+    const lastHeartbeat = Date.now();
+    sockets[0]!.emit("message", { data: JSON.stringify({ type: "heartbeat", seq: 0, at: new Date().toISOString() }) });
+    sockets[0]!.emit("close");
+    await vi.advanceTimersByTimeAsync(OFFLINE_AFTER_MS);
+    expect(sockets.length).toBeGreaterThan(2);
+    expect(store.getSnapshot()[0]).toMatchObject({ connection: "offline", answeredAt: lastHeartbeat });
+  } finally { store.stop(); vi.useRealTimers(); }
+});

@@ -19,12 +19,13 @@ import { muted, border } from "./agent-styles.js";
 type AgentsTab = "running" | "races" | "rabbits" | "activity";
 
 /** INB-7 Agents page: header, Running · Activity tabs with counts, and "New agent" (SPN-1). */
-export function AgentsPage({ store, onOpen, device, computerCount, rabbits, windowTitled }: {
+export function AgentsPage({ store, onOpen, device, computerCount, rabbits, windowTitled, onOpenComputers }: {
   store: AgentsInboxStore;
   onOpen: InboxOpenHandler;
   device: string;
   computerCount?: number;
   windowTitled?: boolean;
+  onOpenComputers?: () => void;
   rabbits?: { count: number | null; content: ReactNode };
 }) {
   // Spec 2782 agents_inbox_opened: once per mount of the page.
@@ -74,7 +75,7 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, wind
       </button>)}
     </nav>
     {tab === "rabbits" ? <div className="min-h-0 flex-1 overflow-y-auto">{rabbits?.content}</div> :
-      <AgentsTabBody tab={tab} view={runningView} onView={setRunningView} grouping={grouping} scope={scope?.computerId ?? null} store={store} onOpen={onOpen} device={device} computerId={spawnComputer} client={spawnClient}
+      <AgentsTabBody onOpenComputers={onOpenComputers} tab={tab} view={runningView} onView={setRunningView} grouping={grouping} scope={scope?.computerId ?? null} store={store} onOpen={onOpen} device={device} computerId={spawnComputer} client={spawnClient}
         version={launchComputer?.cursor ?? 0} onNewAgent={spawnClient ? () => setSpawning(true) : undefined} onNewRace={() => setRacing(true)} />}
     {spawnClient ? <RaceLauncher open={racing} onClose={() => setRacing(false)} client={spawnClient} onStarted={() => setTab("races")} /> : null}
     {spawnClient && spawnComputer ? <SpawnPicker open={spawning} onClose={() => setSpawning(false)} client={spawnClient} initialTarget="tab"
@@ -104,7 +105,7 @@ function AgentsPageAction({ tab, canLaunch, allRead, onMarkAllRead, onNewAgent, 
     : <Button tone="studio" className="ml-auto" data-testid="new-race" onClick={onNewRace}>Race</Button>;
 }
 
-function AgentsTabBody({ tab, view, onView, grouping, scope, store, onOpen, device, computerId, client, version, onNewAgent, onNewRace }: {
+function AgentsTabBody({ tab, view, onView, grouping, scope, store, onOpen, device, computerId, client, version, onNewAgent, onNewRace, onOpenComputers }: {
   tab: AgentsTab;
   view: RunningView;
   onView(view: RunningView): void;
@@ -117,6 +118,7 @@ function AgentsTabBody({ tab, view, onView, grouping, scope, store, onOpen, devi
   client: AgentsClient | null;
   version: number;
   onNewAgent?: () => void;
+  onOpenComputers?: () => void;
   onNewRace(): void;
 }) {
   const openTab = (ref: { workspaceId: string | null; tabId: string | null }, targetComputer = computerId) => {
@@ -128,5 +130,5 @@ function AgentsTabBody({ tab, view, onView, grouping, scope, store, onOpen, devi
   if (tab === "running") {
     return <div className="min-h-0 flex-1 overflow-y-auto"><RunningTab key={JSON.stringify(scope)} display={{ view, setView: onView }} grouping={grouping} scope={scope} store={store} onOpenNode={openTab} onNewAgent={onNewAgent} /></div>;
   }
-  return <ActivityView store={store} onOpen={onOpen} device={device} />;
+  return <ActivityView onOpenComputers={onOpenComputers} store={store} onOpen={onOpen} device={device} />;
 }

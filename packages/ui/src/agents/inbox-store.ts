@@ -123,7 +123,12 @@ export function createAgentsInboxStore(options: {
     let listing: AbortController | null = null;
     let snapshot: InboxCounts | null = null;
 
-    const set = (connection: InboxConnection) => update(computer.computerId, (state) => (state.connection === connection ? state : { ...state, connection }));
+    let lastFrameAt: number | null = null;
+    const lastAnswer = (state: ComputerInboxState) => lastFrameAt === null
+      ? state.answeredAt : Math.max(state.answeredAt ?? lastFrameAt, lastFrameAt);
+    const set = (connection: InboxConnection) => update(computer.computerId, state => ({
+      ...state, connection, answeredAt: lastAnswer(state),
+    }));
     const clearLost = () => {
       for (const timer of lostTimers) clearTimeout(timer);
       lostTimers = [];
@@ -149,6 +154,7 @@ export function createAgentsInboxStore(options: {
 
     /** The first page and, following `nextCursor`, up to MAX_PAGES more, as one snapshot. */
     async function listPages(signal: AbortSignal) {
+      const started = now();
       const first = await computer.client.inbox.list({ limit: FIRST_PAGE, signal });
       const items = [...first.items];
       let cursor = first.nextCursor;
@@ -157,7 +163,8 @@ export function createAgentsInboxStore(options: {
         items.push(...next.items);
         cursor = next.nextCursor;
       }
-      return { ...first, items };
+      const answeredAt = now();
+      return { ...first, items, answeredAt, latencyMs: Math.max(0, answeredAt - started) };
     }
 
     /** Superseded loads leave subscription and retry decisions to the current load. */
@@ -176,8 +183,8 @@ export function createAgentsInboxStore(options: {
       if (activity.status === "fulfilled") snapshot = activity.value.counts;
       update(computer.computerId, (state) => {
         const next: ComputerInboxState = activity.status === "fulfilled"
-          ? applyInboxPage(state, activity.value.items, activity.value.counts, now(), true)
-          : { ...state, status: "error", errorCode: errorCode(activity.reason) };
+          ? { ...applyInboxPage(state, activity.value.items, activity.value.counts, activity.value.answeredAt, true), latencyMs: activity.value.latencyMs }
+          : { ...state, status: "error", errorCode: errorCode(activity.reason), answeredAt: lastAnswer(state) };
         return nodes.status === "fulfilled" ? applyNodeList(next, nodes.value) : { ...next, nodesStatus: "error" };
       });
       const buffered = buffering;
@@ -228,6 +235,7 @@ export function createAgentsInboxStore(options: {
           attempt = 0;
         },
         onFrame(frame) {
+          lastFrameAt = now();
           if (frame.type === "ready") {
             clearLost();
             set("live");
@@ -258,11 +266,13 @@ export function createAgentsInboxStore(options: {
         onClose() {
           socket = null;
           if (stopped) return;
-          clearLost();
-          lostTimers = [
-            setTimeout(() => set("reconnecting"), RECONNECTING_AFTER_MS),
-            setTimeout(() => set("offline"), OFFLINE_AFTER_MS),
-          ];
+          // Subsequent failed handshakes belong to the same outage until a ready frame arrives.
+          if (lostTimers.length === 0) {
+            lostTimers = [
+              setTimeout(() => set("reconnecting"), RECONNECTING_AFTER_MS),
+              setTimeout(() => set("offline"), OFFLINE_AFTER_MS),
+            ];
+          }
           scheduleReconnect();
         },
       });
