@@ -13,6 +13,7 @@ import { BrainRateLimiter } from "../rate-limit.js";
 import { resolveReturnedAnswer } from "./citations.js";
 import { bestMatchingPassage, noteTextMatches } from "../search/passages.js";
 import { HL_END, HL_START } from "../search/snippet.js";
+import { brainCopyHash } from "../sources/provenance.js";
 import { serializeAskPrompt } from "./prompt.js";
 
 /** The longest answer the Ask result carries (`BrainAskResultSchema.answer`). */
@@ -66,6 +67,16 @@ interface Row {
 }
 
 const ROW_COLUMNS = ["id", "kind", "title", "path", "occurred_at", "google_origin", "content_hash"] as const;
+const ASKABLE_SOURCE_STATES = ["queued", "running", "slow", "partial", "complete", "failed"];
+
+const isConnectedSource = (row: Row) => row.kind === "email" || row.kind === "calendar";
+
+function googleVersions(rows: readonly Row[]) {
+  return rows.filter((row) => row.google_origin).map((row) => ({
+    id: row.id,
+    contentHash: isConnectedSource(row) ? row.content_hash : brainCopyHash(row.content_hash),
+  }));
+}
 
 /** Characters of context kept before the first matched word of an excerpt. */
 const EXCERPT_LEAD_CHARS = 300;
@@ -132,7 +143,7 @@ export class BrainAskService {
         eb("source_id", "=", sourceId),
         eb("source_id", "in", eb.selectFrom("brain_sources").select("id").where("scope_kind", "=", "personal")
           .where("scope_id", "=", this.options.index.ownerId).where("kind", "in", ["gmail", "calendar"])
-          .where("status", "in", ["queued", "running", "slow", "partial", "complete", "failed"])),
+          .where("status", "in", ASKABLE_SOURCE_STATES)),
       ]) : eb("source_id", "=", sourceId));
     const selectedPath = request.scope.kind === "note" ? request.scope.path : null;
     const paths = selectedPath ? await this.neighbourhood(sourceId, selectedPath) : null;
@@ -164,7 +175,7 @@ export class BrainAskService {
 
   private async matchesVault(row: Row): Promise<boolean> {
     // Connected sources have no vault file. Their snippets are subject to the Google policy.
-    if (row.kind === "email" || row.kind === "calendar") return true;
+    if (isConnectedSource(row)) return true;
     if (!row.path) return false;
     try {
       return (await this.options.vault.read(row.path)).etag === row.content_hash;
@@ -172,6 +183,19 @@ export class BrainAskService {
       if (error instanceof BrainError && ["not_found", "invalid", "too_large"].includes(error.code)) return false;
       throw error;
     }
+  }
+
+  private async matchesConnectedSources(ownerId: string, rows: readonly Row[]): Promise<boolean> {
+    const connected = rows.filter(isConnectedSource);
+    if (connected.length === 0) return true;
+    if (!await this.options.personalSourcesEnabled?.()) return false;
+    const current = await this.options.db.selectFrom("brain_items as item")
+      .innerJoin("brain_sources as source", "source.id", "item.source_id").select(["item.id", "item.content_hash"])
+      .where("item.scope_id", "=", ownerId).where("item.deleted_at", "is", null).where("item.google_origin", "=", true)
+      .where("item.id", "in", connected.map((row) => row.id))
+      .where("source.scope_kind", "=", "personal").where("source.scope_id", "=", ownerId)
+      .where("source.status", "in", ASKABLE_SOURCE_STATES).execute();
+    return connected.every((row) => current.some((item) => item.id === row.id && item.content_hash === row.content_hash));
   }
 
   private async neighbourhood(sourceId: string, path: string): Promise<string[]> {
@@ -208,13 +232,14 @@ export class BrainAskService {
     const route = this.options.answer ? await this.options.answer.describe(signal) : null;
     if (!route?.available || !this.options.answer) return finish({ ...base, status: "no_route", sources: retrieved.sources, route: null });
     // S-6: Google-origin snippets reach a model only when the route is authorized for them.
-    const googleRows = retrieved.rows.filter(({ google_origin }) => google_origin).map(({ id }) => id);
-    const googleAllowed = googleRows.length > 0 && route.allowsGoogleData && this.options.googlePolicy
-      ? await authorizeBrainGoogleSnippets(this.options.db, this.options.googlePolicy, ownerId, route, googleRows, signal)
-      : false;
+    const googleRows = googleVersions(retrieved.rows);
+    const googlePolicy = this.options.googlePolicy;
+    const approvedCopies = googleRows.length > 0 && route.allowsGoogleData && googlePolicy
+      ? await authorizeBrainGoogleSnippets(this.options.db, googlePolicy, ownerId, route, googleRows, signal)
+      : null;
     const live = await Promise.all(retrieved.rows.map((row) => this.matchesVault(row)));
     const verified = retrieved.sources.filter((_, i) => live[i]);
-    const allowed = retrieved.sources.filter((_, i) => live[i] && (googleAllowed || !retrieved.rows[i]!.google_origin));
+    const allowed = retrieved.sources.filter((_, i) => live[i] && (approvedCopies || !retrieved.rows[i]!.google_origin));
     const droppedGoogle = verified.length - allowed.length;
     const scope = { searched: { note: retrieved.searched }, droppedGoogle };
     // Only the sources written into the prompt count: a long question can leave no room for the last ones.
@@ -223,9 +248,16 @@ export class BrainAskService {
     let text: string;
     try {
       // Bound to the route described above: the adapter refuses if it is no longer the destination.
-      const sentIds = new Set(sources.map(source => source.itemId));
-      const sentRows = retrieved.rows.filter(row => sentIds.has(row.id));
-      const revalidateSources = async () => (await Promise.all(sentRows.map(row => this.matchesVault(row)))).every(Boolean);
+      const sentIds = new Set(sources.map((source) => source.itemId));
+      const sentRows = retrieved.rows.filter((row) => sentIds.has(row.id));
+      const sentGoogle = googleVersions(sentRows);
+      const revalidateSources = async () => {
+        const fresh = await Promise.all(sentRows.map((row) => this.matchesVault(row)));
+        if (!fresh.every(Boolean) || !await this.matchesConnectedSources(ownerId, sentRows)) return false;
+        if (sentGoogle.length === 0) return true;
+        return Boolean(googlePolicy && approvedCopies &&
+          await authorizeBrainGoogleSnippets(this.options.db, googlePolicy, ownerId, route, sentGoogle, signal, approvedCopies));
+      };
       text = await this.options.answer.complete(prompt, signal, route, revalidateSources);
     } catch (error: unknown) {
       const timedOut = signal.aborted;

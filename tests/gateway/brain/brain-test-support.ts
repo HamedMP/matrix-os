@@ -10,6 +10,7 @@ import { startBrain, type BrainHandle } from "../../../packages/gateway/src/star
 import type { BrainGoogleSourcesPort } from "../../../packages/gateway/src/brain/sources/google.js";
 import type { BrainPorts, FreeOnboardingAllowance } from "../../../packages/gateway/src/brain/ports.js";
 import type { BrainAnswerPort } from "../../../packages/gateway/src/brain/ask/service.js";
+import type { BrainGoogleAskPolicy } from "../../../packages/gateway/src/brain/ask/google-policy.js";
 import type { BrainAppPlacer } from "../../../packages/gateway/src/brain/onboarding/suggestions.js";
 import { createTestPGlite } from "../../helpers/pglite-test-helper.js";
 
@@ -42,7 +43,7 @@ export interface BrainHarness {
 }
 
 /** A gateway-shaped app: auth middleware sets the principal, then the real Brain startup mounts its routes. */
-export async function createBrainHarness(options: { db?: "none"; principal?: string | null; answer?: BrainAnswerPort | null; ports?: BrainPorts; googleSources?: BrainGoogleSourcesPort; sourceNow?: () => Date; appPlacer?: BrainAppPlacer | null; env?: Record<string, string>; watchVault?: boolean; installApps?: boolean } = {}): Promise<BrainHarness> {
+export async function createBrainHarness(options: { db?: "none"; principal?: string | null; answer?: BrainAnswerPort | null; ports?: BrainPorts; googleSources?: BrainGoogleSourcesPort; googleAskPolicy?: BrainGoogleAskPolicy; sourceNow?: () => Date; appPlacer?: BrainAppPlacer | null; env?: Record<string, string>; watchVault?: boolean; installApps?: boolean } = {}): Promise<BrainHarness> {
   const home = await mkdtemp(join(tmpdir(), "brain-home-"));
   // The five suggestable apps ship in home/apps, so a real home has them; tests can opt out.
   if (options.installApps !== false) {
@@ -65,7 +66,7 @@ export async function createBrainHarness(options: { db?: "none"; principal?: str
     app, homePath: home, db: store?.db ?? null, ownerIds: [OWNER], flags,
     env: { MATRIX_COMPUTER_NAME: "Test Mac", ...(options.env ?? {}) },
     answer: options.answer ?? null, onboardingAnswer: options.answer ?? null,
-    googleSources: options.googleSources, sourceNow: options.sourceNow,
+    googleSources: options.googleSources, googleAskPolicy: options.googleAskPolicy, sourceNow: options.sourceNow,
     ports: options.ports, appPlacer: options.appPlacer ?? null, watchVault: options.watchVault ?? true,
   });
   return {
