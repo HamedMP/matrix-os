@@ -114,7 +114,9 @@ fn validate_start(response: &StartResponse, platform_base: &str) -> Result<()> {
         return Err(bad());
     }
     for uri in [&response.verification_uri, &response.qr_uri] {
-        if !is_safe_uri(uri, platform_base) || uri.contains(&response.device_code) {
+        // No percent-escapes at all: an opaque handle needs none, and an
+        // escaped copy of the device code would slip past a plain search.
+        if !is_safe_uri(uri, platform_base) || uri.contains('%') || uri.contains(&response.device_code) {
             return Err(bad());
         }
     }
@@ -152,14 +154,19 @@ pub fn poll_until_done(
         if waited >= deadline {
             return Ok(PollOutcome::Expired);
         }
-        sleep(Duration::from_secs(interval));
-        waited += Duration::from_secs(interval);
+        // Never sleep past the deadline, and count a sleep that ran long.
+        let nap = Duration::from_secs(interval).min(deadline - waited);
+        let slept = std::time::Instant::now();
+        sleep(nap);
+        waited += nap.max(slept.elapsed());
         if waited >= deadline {
             return Ok(PollOutcome::Expired);
         }
         let asked = std::time::Instant::now();
         let result = client.post_json(POLL_PATH, &body, &[]);
         waited += asked.elapsed();
+        // An answer that arrives after the code ran out is not acted on.
+        let late = waited >= deadline;
         let reply = match result {
             Ok(reply) => reply,
             Err(err) if err.is_network() => {
@@ -181,6 +188,7 @@ pub fn poll_until_done(
                     }
                     PollResponse::Expired => return Ok(PollOutcome::Expired),
                     PollResponse::Denied => return Ok(PollOutcome::Denied),
+                    PollResponse::Ready(_) if late => return Ok(PollOutcome::Expired),
                     PollResponse::Ready(node) => {
                         validate_ready(&node)?;
                         return Ok(PollOutcome::Ready(node));
@@ -279,6 +287,7 @@ mod tests {
             StartResponse { qr_uri: format!("{BASE}/?d={device_code}"), ..response() },
             StartResponse { qr_uri: format!("{BASE}/{}", "x".repeat(600)), ..response() },
             StartResponse { verification_uri: "https://phish.example/connect".into(), ..response() },
+            StartResponse { qr_uri: format!("{BASE}/connect?d=%61%61%61"), ..response() },
             StartResponse { expires_in: 0, ..response() },
         ];
         for (index, bad) in cases.iter().enumerate() {

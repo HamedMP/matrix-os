@@ -191,7 +191,9 @@ fn revoke(ctx: &Context<'_, '_>, node: &NodeRecord) -> Result<String> {
         reply = send(server_time_ms)?;
     }
     match reply.status {
-        200..=299 => {
+        // The platform's own confirmation, not just any 2xx: a proxy page
+        // answering 200 must not make the node delete an unrevoked key.
+        200..=299 if confirms_revocation(&reply) => {
             Ok(format!("Disconnected \"{}\" from your Matrix and revoked its key.\n", node.display_name))
         }
         // Only the platform saying so in words proves the key is already
@@ -205,6 +207,13 @@ fn revoke(ctx: &Context<'_, '_>, node: &NodeRecord) -> Result<String> {
              Try again in a moment. {offline_hint}"
         ))),
     }
+}
+
+/// True for the platform's `{"status":"revoked"}` success body.
+fn confirms_revocation(reply: &crate::http::Reply) -> bool {
+    reply
+        .json::<serde_json::Value>()
+        .is_ok_and(|body| body.get("status").and_then(serde_json::Value::as_str) == Some("revoked"))
 }
 
 /// The `error` code and optional `serverTimeMs` of a rejection body.

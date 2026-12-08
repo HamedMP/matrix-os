@@ -337,6 +337,10 @@ fn a_rejection_that_is_not_a_revocation_keeps_the_key() {
         (401, r#"{"error":"Unauthorized"}"#),
         (403, "<html>forbidden</html>"),
         (404, r#"{"error":"Not found"}"#),
+        // A proxy or fallback page answering 200: the DELETE may never
+        // have reached the platform.
+        (200, "<html>ok</html>"),
+        (200, r#"{"status":"ok"}"#),
     ] {
         let home = tempfile::tempdir().expect("home");
         let platform = approving_platform();
