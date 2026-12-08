@@ -790,6 +790,8 @@ const MOBILE_FLAG_PARENTS: Record<string, string | null> = {
   ws17_live_activities: "studio_v2_mobile",
   ws17_widgets: "studio_v2_mobile",
   ws17_watch: "studio_v2_mobile",
+  // WS-8's Store gate (D32): Web Mobile shows More → Store only with it.
+  studio_v2_store: "studio_v2",
 };
 export const MOBILE_FLAG_NAMES = Object.keys(MOBILE_FLAG_PARENTS);
 

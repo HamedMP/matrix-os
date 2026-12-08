@@ -10,7 +10,7 @@ vi.mock("../../shell/src/components/terminal/TerminalApp.js", () => ({
   TerminalApp: ({ initialSessionId }: { initialSessionId?: string }) => <div data-testid="terminal-app">{initialSessionId}</div>,
 }));
 vi.mock("../../shell/src/components/mobile/MobileShell.js", () => ({ MobileShell: () => <div data-testid="classic-mobile-shell" /> }));
-vi.mock("../../shell/src/components/mobile/studio/use-web-mobile-studio-flag.js", () => ({ useWebMobileStudioFlag: () => true }));
+vi.mock("../../shell/src/components/mobile/studio/use-web-mobile-studio-flag.js", () => ({ useWebMobileStudioFlag: () => true, useWebMobileStoreFlag: () => true }));
 
 import { MobileShellSwitch } from "../../shell/src/components/mobile/studio/MobileShellSwitch.js";
 import { useMobileShellStore } from "../../shell/src/stores/mobile-shell-store.js";

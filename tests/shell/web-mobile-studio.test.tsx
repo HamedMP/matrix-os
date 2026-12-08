@@ -13,7 +13,7 @@ vi.mock("../../shell/src/components/terminal/TerminalApp.js", () => ({
 }));
 vi.mock("../../shell/src/components/mobile/MobileShell.js", () => ({ MobileShell: () => <div data-testid="classic-mobile-shell" /> }));
 let mockFlag: boolean | null = true;
-vi.mock("../../shell/src/components/mobile/studio/use-web-mobile-studio-flag.js", () => ({ useWebMobileStudioFlag: () => mockFlag }));
+vi.mock("../../shell/src/components/mobile/studio/use-web-mobile-studio-flag.js", () => ({ useWebMobileStudioFlag: () => mockFlag, useWebMobileStoreFlag: () => true }));
 
 import { MobileShellSwitch } from "../../shell/src/components/mobile/studio/MobileShellSwitch.js";
 import { useMobileShellStore } from "../../shell/src/stores/mobile-shell-store.js";

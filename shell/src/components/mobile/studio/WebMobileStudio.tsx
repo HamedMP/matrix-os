@@ -10,7 +10,10 @@ import { useMobileShellStore } from "@/stores/mobile-shell-store";
 import { WebMobileTabBar } from "../m/TabBar";
 import { BackGlyph } from "../m/icons";
 import { InboxTab } from "./InboxTab";
-import { BrainTab, RabbitsTab, StoreScreen } from "./ReachTabs";
+import { BrainTab, RabbitsTab } from "./ReachTabs";
+import { useWebMobileStoreFlag } from "./use-web-mobile-studio-flag";
+import { homeComputer } from "./web-mobile-reach";
+import { WebMobileStoreMount } from "./web-mobile-store-mount";
 import { StudioTab } from "./StudioTab";
 import { useWebDecide, useWebMobileData } from "./use-web-mobile-data";
 import { WebMobileOverlays } from "./web-mobile-overlays";
@@ -52,6 +55,10 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
   const openSessionView = useMobileShellStore((state) => state.openSessionView);
   const gateway = getGatewayUrl();
   const [storeOpen, setStoreOpen] = useState(false);
+  const storeEnabled = useWebMobileStoreFlag();
+  const openInClassic = useMobileShellStore((state) => state.openInClassic);
+  // The Store installs on and opens apps from this page's own computer (its launcher is here).
+  const storeHome = data.computers.find((computer) => isThisComputer(computer, gateway)) ?? homeComputer(data.computers);
 
   // A session tapped in another computer's Studio arrives as ?mobileSession=<workspace:tab>
   // on this computer's page: open it here, then drop the parameter so a reload does not reopen it.
@@ -124,17 +131,27 @@ export function WebMobileStudio({ onClassic }: { onClassic: () => void }) {
       {tab === "inbox" ? <InboxTab data={data} decisions={decisions} now={now} onOpenSession={(computerId, sessionRef) => open({ id: sessionRef, computerId } as StudioSession)} /> : null}
       {tab === "rabbits" ? <RabbitsTab computers={data.computers} /> : null}
       {tab === "brain" ? <BrainTab computers={data.computers} /> : null}
-      {tab === "more" && storeOpen ? <StoreScreen computers={data.computers} onBack={() => setStoreOpen(false)} /> : null}
-      {tab === "more" && !storeOpen ? (
+      {tab === "more" && storeOpen && storeHome ? (
+        <WebMobileStoreMount
+          baseUrl={storeHome.baseUrl}
+          onBack={() => setStoreOpen(false)}
+          onOpenApp={(path) => openInClassic(path)}
+          // swarm-stub: Chat does not take a prompt from Web Mobile yet; Build with Matrix opens Chat.
+          onBuildWithMatrix={() => openInClassic("__chat__")}
+        />
+      ) : null}
+      {tab === "more" && !(storeOpen && storeHome) ? (
         <div className="flex flex-1 flex-col overflow-y-auto px-4 pt-[max(env(safe-area-inset-top),12px)]">
           <h1 className="pb-2 text-[30px] font-semibold leading-[41px]">More</h1>
           <h2 className="pt-2 text-xs font-medium text-muted-foreground">Notifications</h2>
           <WebPushSettingsRow />
           <h2 className="pt-4 text-xs font-medium text-muted-foreground">Apps</h2>
-          <button type="button" onClick={() => setStoreOpen(true)} className="flex min-h-[60px] flex-col justify-center text-left">
-            <span className="text-base">Store</span>
-            <span className="text-xs text-muted-foreground">Free apps for your computer</span>
-          </button>
+          {storeEnabled && storeHome ? (
+            <button type="button" onClick={() => setStoreOpen(true)} className="flex min-h-[60px] flex-col justify-center text-left">
+              <span className="text-base">Store</span>
+              <span className="text-xs text-muted-foreground">Free apps for your computer</span>
+            </button>
+          ) : null}
           {MORE_LINKS.map((link) => (
             <button key={link.id} type="button" onClick={onClassic} className="flex min-h-[60px] flex-col justify-center text-left">
               <span className="text-base">{link.label}</span>
