@@ -10,15 +10,17 @@
  * Slack (thread read and reply) and the model are fakes; the fake model never
  * echoes context, so any stored thread canary is a storage defect.
  */
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sql, type Kysely } from "kysely";
+import { CollaborationAiRequestAcceptedResponseSchema, CollaborationCreateAiRequestSchema } from "@matrix-os/contracts";
 import { createCollaborationTestDatabase, createRealCollaborationTestDatabase, collaborationActors as actors, collaborationIds as ids,
   collaborationExecutionEligibility, type CollaborationTestDatabase } from "../../gateway/collaboration-test-support.js";
 import { bootstrapChatDatabase } from "../../../packages/gateway/src/chat/database.js";
+import { createChatSeams, type ChatEphemeralEntry } from "../../../packages/gateway/src/chat/chat-seams.js";
 import { ChatRepository } from "../../../packages/gateway/src/chat/repository.js";
 import { bootstrapCollaborationDatabase } from "../../../packages/gateway/src/collaboration/database.js";
 import { CollaborationRepository } from "../../../packages/gateway/src/collaboration/repository.js";
@@ -28,13 +30,22 @@ import { CompanyBrainService } from "../../../packages/gateway/src/company-brain
 import { bootstrapCompanyBrainDatabase, type CompanyBrainDatabase } from "../../../packages/gateway/src/company-brain/database.js";
 import { bootstrapSlackCompanyDatabase, type SlackCompanyDatabase } from "../../../packages/gateway/src/slack/database.js";
 import { SlackCompanyService } from "../../../packages/gateway/src/slack/company-service.js";
-import { SlackEphemeralContext, type ChatEphemeralContextPort } from "../../../packages/gateway/src/slack/ephemeral-context.js";
+import { SlackEphemeralContext } from "../../../packages/gateway/src/slack/ephemeral-context.js";
+import { slackIdentity } from "../../../packages/gateway/src/slack/repository.js";
 import type { SlackHomeEnvelope } from "../../../packages/gateway/src/slack/schemas.js";
 
 const now = new Date("2026-09-30T11:00:00.000Z");
 const childId = "10000000-0000-4000-8000-000000000002";
 const MENTION_CANARY = `mentioncanary${randomUUID().replaceAll("-", "")}`;
 const THREAD_CANARIES = Array.from({ length: 20 }, (_, index) => `threadcanary${index}x${randomUUID().replaceAll("-", "")}`);
+const owner = { type: "personal", ownerId: actors.owner } as const;
+const providerAuthority = {
+  driverKind: "claude_code" as const,
+  selection: { instanceId: "claude_code_default", model: "opus" },
+  currentOwnerRoute: true as const,
+  providerAccessSourceId: "audit-owner-profile",
+  routeGeneration: "a".repeat(64),
+};
 
 interface CanaryHit { location: string; canary: string }
 
@@ -99,11 +110,11 @@ describe("R-S8 Slack storage audit: only messages sent to Matrix are stored", ()
     await db.updateTable("collaboration_scopes").set({ lifecycle: "shared" }).where("id", "=", ids.scope).execute();
     await db.updateTable("collaboration_scopes").set({ lifecycle: "shared", membership_mode: "inherited", parent_scope_id: ids.scope, execution_generation: 1,
       execution_eligibility: JSON.stringify(collaborationExecutionEligibility()) }).where("id", "=", childId).execute();
-    await db.insertInto("chats").values({ id: ids.chat, owner_type: "personal", owner_id: actors.owner, create_request_id: "req_slack_audit", project_id: null,
+    await db.insertInto("chats").values({ id: ids.chat, owner_type: "personal", owner_id: actors.owner, create_request_id: "req_slack_audit", project_id: "company_project",
       title: "Slack company thread", lifecycle: "active", attention: "none", revision: 1, message_count: 0,
       collaboration: JSON.stringify({ scopeId: childId, mode: "shared_ai", executionFenced: true }), user_state: null, shell_state: null,
-      fork_provenance: null, last_message_preview: null, current_selection: JSON.stringify({ instanceId: "claude_code_default", model: "opus" }),
-      bound_driver_kind: "claude_code", bound_instance_id: "claude_code_default", bound_at_turn_id: null,
+      fork_provenance: null, last_message_preview: null, current_selection: JSON.stringify(providerAuthority.selection),
+      bound_driver_kind: null, bound_instance_id: null, bound_at_turn_id: null,
       created_at: now.toISOString(), updated_at: now.toISOString() }).execute();
     const organizationPrecondition = createOrganizationPrecondition({
       source: { async assertMembership() {
@@ -114,35 +125,49 @@ describe("R-S8 Slack storage audit: only messages sent to Matrix are stored", ()
     const authority = new CollaborationAuthority(collaboration, { now: () => now, organizationPrecondition });
     const brain = new CompanyBrainService({ db: db as unknown as Kysely<CompanyBrainDatabase>, authority, ownerId: actors.owner, now: () => now });
     const chats = new ChatRepository(db);
+    chats.setSharedAuthorizer((scopeId, actorId, action) => authority.authorize({ scopeId, actorId, action }));
+    chats.setSharedProviderAuthorityResolver(async () => providerAuthority);
+    const seams = createChatSeams({ db: db as unknown as Kysely<unknown>, addOutboxObserver: (observer) => chats.addOutboxObserver(observer) });
+    const ephemeral = new SlackEphemeralContext({ port: withPort ? seams.ephemeralContext : undefined, now: () => now });
 
-    // The fake model sees only what the run is given and answers without echoing it.
-    const modelInputs: string[] = [];
-    const attached = new Map<string, string>();
-    const port: ChatEphemeralContextPort | undefined = withPort ? {
-      registerSource(_source, read) { return () => { void read; }; },
-    } : undefined;
-    const ephemeral = new SlackEphemeralContext({ port, now: () => now });
-    let queued = 0;
+    // The fake model reads the committed input and the real Chat port's separate context.
+    const modelInputs: { prompt: string; context: readonly ChatEphemeralEntry[] }[] = [];
+    const readThread = vi.fn(async () => ({
+      messages: THREAD_CANARIES.map((canary, index) => ({ ts: `1790765000.${String(index).padStart(6, "0")}`, text: `Earlier note ${canary}`, user: "U999" })),
+    }));
     const service = new SlackCompanyService({
       db: db as unknown as Kysely<SlackCompanyDatabase>, ownerId: actors.owner, authority, now: () => now, brain, ephemeral,
       execution: {
         resourceRevision: async () => "1",
-        async submit(_context, request) {
-          const context = ephemeral.read(request.clientRequestId);
-          if (context) attached.set(request.clientRequestId, context);
-          modelInputs.push(request.text + (context ?? ""));
-          const queuedTurnId = `qturn_audit_${++queued}`;
-          await chats.enqueueSharedQueuedTurn({ type: "personal", ownerId: actors.owner }, {
+        async submit(context, input) {
+          const request = CollaborationCreateAiRequestSchema.parse(input);
+          const queuedTurnId = "qturn_slack_audit";
+          const queued = await chats.enqueueSharedQueuedTurn(owner, {
             chatId: ids.chat, scopeId: childId, queuedTurnId, clientRequestId: request.clientRequestId, requestingActorId: actors.owner,
-            acceptedAuthEpoch: 1, payloadHash: createHash("sha256").update(request.text).digest("hex"), expectedRevision: 1,
+            acceptedAuthEpoch: context.authEpoch, payloadHash: slackIdentity(request),
+            expectedRevision: Number(request.expectedRevision), canonicalProviderAuthority: providerAuthority,
             parts: [{ type: "text", text: request.text }], interactionMode: "default", permissionMode: "supervised", acceptedAt: now.toISOString(),
             capabilitySnapshot: { revision: "shared-catalog-1", rootChat: true, attachments: [], resources: [], tools: [], approvals: true,
               userInput: false, resume: true, cancellation: true, steering: "none", worktrees: "none", interactionModes: ["default"], permissionModes: ["supervised"] } });
-          return { request: { id: queuedTurnId } };
+          const claimed = await chats.claimNextQueuedTurn(owner, {
+            chatId: ids.chat, collaborationScopeId: childId, turnId: "cturn_slack_audit", runId: "run_slack_audit",
+            messageId: "msg_slack_audit", claimedAt: now.toISOString(),
+          });
+          if (!claimed) throw new Error("Slack audit turn was not claimed");
+          modelInputs.push({
+            prompt: claimed.message.parts.flatMap((part) => part.type === "text" ? part.text : []).join("\n"),
+            context: await seams.ephemeralContext.forRun(owner, claimed.run),
+          });
+          return CollaborationAiRequestAcceptedResponseSchema.parse({
+            request: { id: queuedTurnId, chatId: ids.chat, acceptedSequence: String(queued.acceptedSequence),
+              actor: { actorId: actors.owner, displayName: "Owner" }, state: "queued", text: request.text, selection: queued.selection,
+              acceptedAt: queued.createdAt, updatedAt: queued.updatedAt },
+            resourceRevision: String(queued.resourceRevision),
+          });
         },
       },
       resolveThread: async () => ({ scopeId: childId, chatId: ids.chat, projectScopeId: ids.scope, projectId: "company_project" }),
-      readThread: async () => ({ messages: THREAD_CANARIES.map((canary, index) => ({ ts: `1790765000.${String(index).padStart(6, "0")}`, text: `Earlier note ${canary}`, user: "U999" })) }),
+      readThread,
       readResult: async () => ({ status: "completed", requestingActorId: actors.owner, runId: "run_slack_audit", text: "Done. The launch is on track." }),
       sendReply: async () => ({ status: "sent", messageTs: "1790766001.000001" }),
     });
@@ -150,17 +175,19 @@ describe("R-S8 Slack storage audit: only messages sent to Matrix are stored", ()
       companyPublicationApproved: true,
       event: { appId: "A123", teamId: "T123", userId: "U123", channelId: "C123", eventId: "Ev123", ts: "1790766000.000001", threadTs: "1790765000.000000",
         text: `<@UMATRIX> what is the launch status? ${MENTION_CANARY}`, kind: "mention" } };
-    await service.receive(envelope);
-    await service.drain();
-    await service.drain();
-    await writeFile(join(home, "note.txt"), "home files are scanned too");
-    await service.close();
-    ephemeral.close();
-    return { modelInputs, attached };
+    try {
+      await service.receive(envelope);
+      await service.drain();
+      await service.drain();
+      await writeFile(join(home, "note.txt"), "home files are scanned too");
+      return { modelInputs, readThread };
+    } finally {
+      try { await service.close(); } finally { seams.close(); }
+    }
   }
 
   it.each([true, false])("stores the mention and never a fetched thread canary (ephemeral port present=%s)", async (withPort) => {
-    const { modelInputs, attached } = await runAudit(withPort);
+    const { modelInputs, readThread } = await runAudit(withPort);
     const canaries = [MENTION_CANARY, ...THREAD_CANARIES];
     const hits = [
       ...(await scanDatabase(fixture.db as unknown as Kysely<unknown>, canaries)),
@@ -168,17 +195,21 @@ describe("R-S8 Slack storage audit: only messages sent to Matrix are stored", ()
       ...(await scanFiles(home, canaries)),
     ];
     // Non-vacuous: the run happened, the mention reached storage and the model saw the request.
-    expect(modelInputs.length).toBeGreaterThan(0);
-    expect(modelInputs[0]).toContain(MENTION_CANARY);
+    expect(modelInputs).toHaveLength(1);
+    const input = modelInputs[0]!;
+    expect(input.prompt).toContain(MENTION_CANARY);
     const mentionLocations = new Set(hits.filter((hit) => hit.canary === MENTION_CANARY).map((hit) => hit.location));
     expect(mentionLocations.size).toBeGreaterThan(0);
     expect(mentionLocations.has("slack_company_inbox.request_text")).toBe(true);
-    // The thread was read and, when the port exists, given to the model for this run only.
+    expect(mentionLocations.has("chat_messages.parts")).toBe(true);
+    // Thread text reaches the transient channel only for a run with the port.
+    expect(readThread).toHaveBeenCalledTimes(withPort ? 1 : 0);
     if (withPort) {
-      expect(attached.size).toBe(1);
-      expect(THREAD_CANARIES.every((canary) => modelInputs[0].includes(canary))).toBe(true);
+      expect(input.context).toHaveLength(1);
+      expect(input.context[0]?.source).toBe("slack");
+      expect(THREAD_CANARIES.every((canary) => input.context[0]!.text.includes(canary))).toBe(true);
     } else {
-      expect(attached.size).toBe(0);
+      expect(input.context).toEqual([]);
     }
     expect(hits.filter((hit) => hit.canary !== MENTION_CANARY)).toEqual([]);
   });

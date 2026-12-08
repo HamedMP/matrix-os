@@ -1681,7 +1681,7 @@ export async function createGateway(config: GatewayConfig) {
     app, ownerId: process.env.MATRIX_USER_ID?.trim(), token: internalPlatformToken,
     platformUrl: internalPlatformUrl, handle: internalHandle, repository: chatRepository,
     orchestrator: canonicalChatOrchestrator, executionRoots: canonicalChatExecutionRoots,
-    collaboration: gatewayCollaboration, bots: botServices,
+    collaboration: gatewayCollaboration, bots: botServices, ephemeralPort: chatSeams?.ephemeralContext,
   });
   // Bind deletion and run tombstone recovery only after Chat dependencies are ready.
   const workspaceStartupRecoveryController = await registerWorkspaceLifecycle({

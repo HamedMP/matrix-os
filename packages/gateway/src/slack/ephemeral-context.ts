@@ -1,14 +1,16 @@
 import { SLACK_EPHEMERAL_CONTEXT_MAX_BYTES } from "@matrix-os/contracts";
+import type { ChatEphemeralContextPort, ChatEphemeralRequest } from "../chat/chat-seams.js";
 
-/**
- * swarm-stub: ChatEphemeralContextPort from WS-5 (spec 2783 D3, `gateway/src/chat/chat-seams.ts`).
- * Run-scoped context that the canonical Chat gives the model in memory only and
- * never writes to a table, log or Brain source. The integrator replaces this
- * local interface with the WS-5 export when it lands.
- */
-export interface ChatEphemeralContextPort {
-  /** The Chat reads a source's context for one admitted request; returns an unregister function. */
-  registerSource(source: "slack", read: (clientRequestId: string) => string | null): () => void;
+export type SlackEphemeralContextPort = Pick<ChatEphemeralContextPort, "registerSource">;
+export type SlackEphemeralRequestScope = Pick<ChatEphemeralRequest, "owner" | "chatId" | "clientRequestId">;
+
+/** Match the canonical request id written by shared Chat admission. */
+export function slackEphemeralScope(ownerId: string, chatId: string, actorRequestId: string): SlackEphemeralRequestScope {
+  return { owner: { type: "personal", ownerId }, chatId, clientRequestId: `req_${actorRequestId.replaceAll("-", "")}` };
+}
+
+function scopeKey({ owner, chatId, clientRequestId }: SlackEphemeralRequestScope): string {
+  return JSON.stringify([owner.type, owner.ownerId, chatId, clientRequestId]);
 }
 
 export const SLACK_EPHEMERAL_CONTEXT_MAX_ENTRIES = 256;
@@ -27,38 +29,40 @@ export class SlackEphemeralContext {
   private readonly now: () => Date;
   private unregister: (() => void) | null = null;
 
-  constructor(options: { port?: ChatEphemeralContextPort; now?: () => Date } = {}) {
+  constructor(options: { port?: SlackEphemeralContextPort; now?: () => Date } = {}) {
     this.now = options.now ?? (() => new Date());
-    if (options.port) this.unregister = options.port.registerSource("slack", (clientRequestId) => this.read(clientRequestId));
+    if (options.port) this.unregister = options.port.registerSource("slack", (request) => this.read(request));
   }
 
   get available(): boolean { return this.unregister !== null; }
 
   /** Hold one request's context for the run. Returns false when it cannot reach the model. */
-  stage(clientRequestId: string, context: string): boolean {
+  stage(scope: SlackEphemeralRequestScope, context: string): boolean {
     if (!this.unregister) return false;
     this.sweep();
-    this.entries.delete(clientRequestId);
+    const key = scopeKey(scope);
+    this.entries.delete(key);
     while (this.entries.size >= SLACK_EPHEMERAL_CONTEXT_MAX_ENTRIES) {
       const oldest = this.entries.keys().next().value;
       if (oldest === undefined) break;
       this.entries.delete(oldest);
     }
-    this.entries.set(clientRequestId, {
+    this.entries.set(key, {
       context: truncateUtf8(context, SLACK_EPHEMERAL_CONTEXT_MAX_BYTES),
       expiresAt: this.now().getTime() + SLACK_EPHEMERAL_CONTEXT_TTL_MS,
     });
     return true;
   }
 
-  read(clientRequestId: string): string | null {
-    const entry = this.entries.get(clientRequestId);
+  read(scope: SlackEphemeralRequestScope): string | null {
+    const key = scopeKey(scope);
+    const entry = this.entries.get(key);
     if (!entry) return null;
-    if (entry.expiresAt <= this.now().getTime()) { this.entries.delete(clientRequestId); return null; }
+    if (entry.expiresAt <= this.now().getTime()) { this.entries.delete(key); return null; }
     return entry.context;
   }
 
-  release(clientRequestId: string): void { this.entries.delete(clientRequestId); }
+  release(scope: SlackEphemeralRequestScope): void { this.entries.delete(scopeKey(scope)); }
 
   get size(): number { return this.entries.size; }
 

@@ -20,7 +20,7 @@ import { createSlackThreadResolver } from "../slack/thread-resolver.js";
 import { createSlackCanonicalReaders } from "../slack/canonical-readers.js";
 import { SlackCompanyError } from "../slack/schemas.js";
 import type { createSlackOwnerClient } from "./slack-owner-client.js";
-import { SlackEphemeralContext } from "../slack/ephemeral-context.js";
+import { SlackEphemeralContext, type SlackEphemeralContextPort } from "../slack/ephemeral-context.js";
 import { runSlackStorageScrub } from "../slack/storage-scrub.js";
 import { SlackProgressReporter } from "../slack/progress-reporter.js";
 import { readSlackRunCost } from "../slack/run-cost.js";
@@ -55,7 +55,8 @@ export function createCompanyBotSetup(options:{homePath:string;ownerId:string;re
 }
 
 export async function startSlackCompany(options:{ownerId:string;repository:ChatRepository;collaboration:GatewayCollaborationRuntime;
-  executionRoots:ChatExecutionRootResolver;bots:BotServices;client:ReturnType<typeof createSlackOwnerClient>}) {
+  executionRoots:ChatExecutionRootResolver;bots:BotServices;client:ReturnType<typeof createSlackOwnerClient>;
+  ephemeralPort?:SlackEphemeralContextPort}) {
   const {collaboration,repository}=options;
   const db=repository.kysely as unknown as Kysely<OwnerCollaborationDatabase>;
   const brainDb=repository.kysely as unknown as Kysely<CompanyBrainDatabase>;
@@ -113,8 +114,8 @@ export async function startSlackCompany(options:{ownerId:string;repository:ChatR
       }
     },
   });
-  // swarm-stub: ChatEphemeralContextPort from WS-5. Without the port, thread context is never read or stored (R-S8).
-  const ephemeral=new SlackEphemeralContext();
+  // The shared company Chat uses the Matrix Bot adapter. Only fetch when that adapter can keep the context out of transcripts.
+  const ephemeral=new SlackEphemeralContext({port:options.bots.adapter?.transientContext?options.ephemeralPort:undefined});
   const progress=new SlackProgressReporter((envelope,items)=>options.client.progress(envelope,items));
   // R-S6: teleport links point at the platform app origin; an invalid override disables them.
   const teleportOrigin=resolveMessagingPlatformOrigin(process.env.MATRIX_APP_ORIGIN)??undefined;

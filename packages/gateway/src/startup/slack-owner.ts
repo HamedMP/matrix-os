@@ -64,6 +64,7 @@ import type {BotServices} from "./bots.js";
 import {createSlackOwnerClient} from "./slack-owner-client.js";
 import {CanonicalChatOrchestrationError} from "../chat/orchestration-errors.js";
 import {startSlackCompany} from "./slack-company.js";
+import type {SlackEphemeralContextPort} from "../slack/ephemeral-context.js";
 import {bootstrapSlackPersonalDatabase,type SlackPersonalDatabase} from "../slack/personal-database.js";
 import {SlackPersonalService,createSlackPersonalChatResolver,createSlackPersonalSubmitter,createSlackPersonalResultReader} from "../slack/personal-service.js";
 
@@ -71,6 +72,7 @@ import {SlackPersonalService,createSlackPersonalChatResolver,createSlackPersonal
 export async function startOwnerSlack(options:{app:Hono;ownerId?:string;token?:string;platformUrl?:string;handle?:string;
   repository:ChatRepository|null;orchestrator:CanonicalChatOrchestrator|null;executionRoots:ChatExecutionRootResolver|null;
   collaboration:GatewayCollaborationRuntime|null;bots:BotServices|undefined;
+  ephemeralPort?:SlackEphemeralContextPort;
 }) {
   let personal:SlackPersonalService|undefined;
   let company:Awaited<ReturnType<typeof startSlackCompany>>|undefined;
@@ -83,7 +85,7 @@ export async function startOwnerSlack(options:{app:Hono;ownerId?:string;token?:s
       if(options.collaboration) {
         try {
           company=await startSlackCompany({ownerId,repository:options.repository,
-            collaboration:options.collaboration,executionRoots:options.executionRoots,bots:options.bots,client});
+            collaboration:options.collaboration,executionRoots:options.executionRoots,bots:options.bots,client,ephemeralPort:options.ephemeralPort});
         } catch(error:unknown) {
           console.warn("[slack] company composition unavailable",error instanceof Error?error.name:"UnknownError");
         }

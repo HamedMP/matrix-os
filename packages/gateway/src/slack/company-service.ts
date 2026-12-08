@@ -2,7 +2,7 @@ import { sanitizePinnedSlackRequest, slackMention } from "./stored-request.js";
 import { truncateSlackText } from "./text-boundary.js";
 import { matrixChatHandoffUrl, slackSpendLine, SLACK_SPEND_LINE, SLACK_CONTEXT_TRANSIENT_NOTE, SLACK_CONTEXT_UNAVAILABLE_NOTE, SLACK_EPHEMERAL_CONTEXT_MAX_BYTES, SLACK_TELEPORT_LABEL } from "@matrix-os/contracts";
 import type { SlackChecklistItem } from "./progress-reporter.js";
-import { SlackEphemeralContext } from "./ephemeral-context.js";
+import { SlackEphemeralContext, slackEphemeralScope, type SlackEphemeralRequestScope } from "./ephemeral-context.js";
 import { z } from "zod/v4";
 import { createHash } from "node:crypto";
 import type { Kysely } from "kysely";
@@ -177,7 +177,7 @@ export class SlackCompanyService {
     let proofs: Array<{scopeId:string;sourceId:string;incarnation:string;revision:number}> = [];
     let ingestion: SlackInbox["ingestion_status"]="not_requested";
     // R-S8: thread context is fetched again on every attempt and held only in memory for this run.
-    const contextStaged = await this.stageThreadContext(row.id, envelope);
+    const contextStaged = await this.stageThreadContext(slackEphemeralScope(envelope.ownerId, binding.chatId, row.id), envelope);
     if (text === null) {
       const brain = this.options.brain ? await this.options.brain.retrieveForRun(project.scopeId, binding.scopeId, envelope.actorId, { query: truncateSlackText(envelope.event.text.replace(/<@[A-Z0-9]+>/g," ").trim(),500) || "company", limit: 5 }) : null;
       proofs=(brain?.sources ?? []).map((source)=>({scopeId:project.scopeId,sourceId:source.sourceId,incarnation:source.incarnation,revision:source.revision}));
@@ -282,7 +282,7 @@ export class SlackCompanyService {
   }
 
   /** Read the thread for this attempt and hold it in memory only. Returns whether the run can see it. */
-  private async stageThreadContext(clientRequestId: string, envelope: SlackHomeEnvelope): Promise<boolean> {
+  private async stageThreadContext(scope: SlackEphemeralRequestScope, envelope: SlackHomeEnvelope): Promise<boolean> {
     if (!this.options.readThread || !this.ephemeral.available) return false;
     try {
       const thread = await this.options.readThread(envelope);
@@ -291,7 +291,7 @@ export class SlackCompanyService {
       const partialNote = "\n(Slack thread context is partial; messages or text were omitted.)";
       const bounded = boundedThread(thread.messages, SLACK_EPHEMERAL_CONTEXT_MAX_BYTES-Buffer.byteLength(heading+partialNote,"utf8"));
       const partial = thread.partial || bounded.partial ? partialNote : "";
-      return this.ephemeral.stage(clientRequestId, `${heading}${bounded.serialized}${partial}`);
+      return this.ephemeral.stage(scope, `${heading}${bounded.serialized}${partial}`);
     } catch (error: unknown) {
       console.warn("[slack-company] bounded thread context unavailable", error instanceof Error ? error.name : "UnknownError");
       return false;
@@ -329,7 +329,7 @@ export class SlackCompanyService {
         ...(silentFor >= 10 * 60_000 ? [{ label: "Still working…", done: false }] : [])]);
       await this.repository.deferResult(row); return;
     }
-    this.ephemeral.release(row.id);
+    this.ephemeral.release(slackEphemeralScope(envelope.ownerId, binding.chatId, row.id));
     if (result.status === "failed" || !result.runId || !result.text) {
       this.report(envelope, [{ label: "Read your request", done: true }, { label: "Couldn't finish this request", done: false }]);
       await this.repository.finish(row, null); return;

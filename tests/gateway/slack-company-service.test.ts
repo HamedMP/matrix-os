@@ -23,6 +23,11 @@ const childId = "10000000-0000-4000-8000-000000000002";
 const now = new Date("2026-09-30T11:00:00.000Z");
 const envelope: SlackHomeEnvelope = { ownerId: actors.owner, organizationId: "org_team", actorId: actors.owner, channelScopeId: ids.scope,
   event: { appId: "A123", teamId: "T123", userId: "U123", channelId: "C123", eventId: "Ev123", ts: "1790766000.000001", text: "Summarize the launch decision", kind: "mention" } };
+const chatRequestScope = (receiptId: string) => ({
+  owner: { type: "personal" as const, ownerId: actors.owner },
+  chatId: ids.chat,
+  clientRequestId: `req_${receiptId.replaceAll("-", "")}`,
+});
 
 describe("durable Slack company requests use canonical shared Chat admission", () => {
   let fixture: CollaborationTestDatabase;
@@ -215,7 +220,7 @@ describe("durable Slack company requests use canonical shared Chat admission", (
     readThread.mockResolvedValue(thread);
     await service.receive({...envelope,companyPublicationApproved:true});await service.drain();
     const row=await db.selectFrom("slack_company_inbox").select("id").executeTakeFirstOrThrow();
-    expect(ephemeral.read(row.id)).toContain("Slack thread context is partial");
+    expect(ephemeral.read(chatRequestScope(row.id))).toContain("Slack thread context is partial");
     expect(submit.mock.calls[0][1].text).not.toContain("Slack thread (untrusted");
     expect(brain.captureSlackMention.mock.calls[0][3].text).toBe(envelope.event.text);
   });
@@ -709,7 +714,7 @@ describe("durable Slack company requests use canonical shared Chat admission", (
         if (approved) expect(brain.captureSlackMention.mock.calls[0]?.[3].text).toBe(mention);
         // Non-vacuous: with the port and a readable thread, the run did get the thread in memory.
         const row = stored.find((candidate) => candidate.request_text?.startsWith(mention.slice(0, 8000)));
-        const transient = row ? local.read(row.id) : null;
+        const transient = row ? local.read(chatRequestScope(row.id)) : null;
         if (withPort && threadMode === "ok" && messages.length > 0) expect(transient).toContain(`THREADTOKEN${run}x0`);
         if (!withPort) expect(transient).toBeNull();
         await propertyService.close();
