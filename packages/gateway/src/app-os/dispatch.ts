@@ -37,6 +37,9 @@ export function createAppOsDispatch(deps: AppOsDispatchDeps) {
       release();
       return { ok: true, result: { accepted: true } };
     },
+    // Platform operations are served by the platform, never a computer.
+    async "computers.list"() { return appOsFailure("unavailable"); },
+    async "computers.get"() { return appOsFailure("unavailable"); },
     async "system.describe"() {
       if (!deps.describeSystem) return appOsFailure("unavailable");
       return { ok: true, result: await deps.describeSystem() };

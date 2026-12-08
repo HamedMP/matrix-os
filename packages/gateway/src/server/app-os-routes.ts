@@ -1,7 +1,7 @@
 /** Composes the App OS API: calls, owner approvals and the checks the stream socket shares. */
 import { join } from "node:path";
 import type { Hono } from "hono";
-import { APP_GRANTS_PATH, APP_OS_CALL_PATH, APP_OS_OPERATIONS, appOsFailure, type AppOsFailure } from "@matrix-os/contracts/app-os";
+import { APP_GRANTS_PATH, APP_OS_CALL_PATH, APP_OS_OPERATIONS, appOsFailure, type AppOsFailure, type AppOsOperation } from "@matrix-os/contracts/app-os";
 import type { AppFileApprovals } from "../app-files/apps-write.js";
 import { appsWriteAllowed, authorizeAppOs, isAppInstallation, type AppOsAuthorization } from "../app-os/authorize.js";
 import { createAppOsDispatch, type AppOsDispatchDeps } from "../app-os/dispatch.js";
@@ -69,7 +69,8 @@ export function registerAppOs(app: Hono, deps: AppOsDeps): AppOsHandle {
     isInstalled: name => isInstalled(join(homePath, "apps", name)),
     deps: checks, authorize, resolveOwner, admission,
     dispatch: createAppOsDispatch(deps),
-    served: async operation => (APP_OS_OPERATIONS[operation].kind === "call" || socket !== null)
+    served: async operation => (APP_OS_OPERATIONS[operation] as AppOsOperation).target !== "platform"
+      && (APP_OS_OPERATIONS[operation].kind === "call" || socket !== null)
       && (!operation.startsWith("terminal.") || await terminalReady()),
     isClosed: () => closed,
     ...(deps.callTimeoutMs === undefined ? {} : { timeoutMs: deps.callTimeoutMs }),

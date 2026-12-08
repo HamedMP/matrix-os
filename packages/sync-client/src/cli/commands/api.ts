@@ -31,7 +31,8 @@ async function clientFor(args: Record<string, unknown>) {
   return createMatrixClient({ platformUrl: profile.platformUrl, gatewayUrl: profile.gatewayUrl, auth: { kind: "bearer", token } });
 }
 
-function fail(error: unknown, json: boolean): void {
+/** Prints the fixed message of a failure and sets the mapped exit code. */
+export function reportApiFailure(error: unknown, json: boolean): void {
   const code = isMatrixClientError(error) ? error.code
     : error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : "api_failed";
   const message = isMatrixClientError(error) ? error.message : `Request failed (${code})`;
@@ -59,7 +60,7 @@ export const apiCommand = defineCommand({
           console.log(`Operations (${description.operations.length}):`);
           for (const operation of description.operations) console.log(`  ${operation.name}  ${operation.kind}`);
         } catch (error: unknown) {
-          fail(error, json);
+          reportApiFailure(error, json);
         }
       },
     }),
@@ -79,8 +80,8 @@ export const apiCommand = defineCommand({
           if (!response.ok) throw Object.assign(new Error("api_failed"), { code: "api_failed" });
           console.log(JSON.stringify(await response.json(), null, 2));
         } catch (error: unknown) {
-          if (error instanceof Error && (error.name === "TimeoutError" || error.name === "TypeError")) fail(Object.assign(new Error("offline"), { code: "offline" }), json);
-          else fail(error, json);
+          if (error instanceof Error && (error.name === "TimeoutError" || error.name === "TypeError")) reportApiFailure(Object.assign(new Error("offline"), { code: "offline" }), json);
+          else reportApiFailure(error, json);
         }
       },
     }),
