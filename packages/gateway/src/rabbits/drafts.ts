@@ -4,6 +4,7 @@ import {
   HatchDraftPayloadSchema, RABBIT_DRAFT_CAP, RABBIT_DRAFT_TTL_MS,
   type HatchDraft, type HatchDraftPayload, type HatchStep,
 } from "@matrix-os/contracts/rabbits";
+import { managedCustomHatchRequestId, managedCustomOperationRequestId } from "../bots/custom-creation-authority.js";
 import { RabbitError } from "./errors.js";
 
 interface DraftRow {
@@ -14,6 +15,15 @@ interface DraftRow {
 
 const COLUMNS = sql`draft_id, step, source, payload, revision, hatched_rabbit_id, hatch_request_id, template_id, created_at, updated_at, expires_at`;
 const iso = (value: Date | string) => new Date(value).toISOString();
+/** One sweep looks at up to this many expired drafts still held by a claim; the next sweep continues from the start. */
+const SWEEP_CLAIMED_PAGE = 100;
+const SWEEP_CLAIMED_PAGES = 20;
+/**
+ * A draft that can still be read: not expired, or held by a hatch that has not finished. A held draft outlives its
+ * expiry because it is the only way to finish (or learn about) the rabbit that hatch reserved; the sweep removes it
+ * once nothing is reserved any more.
+ */
+const readable = (at: string) => sql`(expires_at > ${at} OR (hatch_request_id IS NOT NULL AND hatched_rabbit_id IS NULL))`;
 
 type StoredDraft = HatchDraft & { hatchRequestId: string | null; templateId: string | null };
 
@@ -65,14 +75,14 @@ export class HatchDraftRepository {
   }
 
   async get(ownerId: string, draftId: string, executor: Kysely<unknown> | Transaction<unknown> = this.db) {
-    const result = await sql<DraftRow>`SELECT ${COLUMNS} FROM rabbit_hatch_drafts WHERE owner_id = ${ownerId} AND draft_id = ${draftId} AND expires_at > ${this.now().toISOString()}`.execute(executor);
+    const result = await sql<DraftRow>`SELECT ${COLUMNS} FROM rabbit_hatch_drafts WHERE owner_id = ${ownerId} AND draft_id = ${draftId} AND ${readable(this.now().toISOString())}`.execute(executor);
     return result.rows[0] ? toDraft(result.rows[0]) : null;
   }
 
   /** Unfinished drafts, newest first, including one held by an interrupted hatch; optionally only those from one template. */
   async listLive(ownerId: string, filter: { templateId?: string } = {}) {
     const result = await sql<DraftRow>`SELECT ${COLUMNS} FROM rabbit_hatch_drafts
-      WHERE owner_id = ${ownerId} AND hatched_rabbit_id IS NULL AND expires_at > ${this.now().toISOString()}
+      WHERE owner_id = ${ownerId} AND hatched_rabbit_id IS NULL AND ${readable(this.now().toISOString())}
         ${filter.templateId === undefined ? sql`` : sql`AND template_id = ${filter.templateId}`}
       ORDER BY updated_at DESC LIMIT ${RABBIT_DRAFT_CAP}`.execute(this.db);
     return result.rows.map(toDraft);
@@ -96,16 +106,53 @@ export class HatchDraftRepository {
     throw new RabbitError(current.hatchedRabbitId ? "invalid_request" : "conflict");
   }
 
+  /** A claim older than any hatch call (2 minutes) is no longer a hatch in progress. */
+  private staleClaim(): string {
+    return new Date(this.now().getTime() - 2 * 60_000).toISOString();
+  }
+
   /**
-   * Revision-checked in the DELETE itself, so a stale window never erases a newer save.
+   * Whether the hatch that claimed this draft reserved a rabbit it has not finished. Its agent file may already exist
+   * and count toward the owner's agent cap, hidden until activation commits, and this draft's claim is the only
+   * request that can finish it. Called with the draft row locked.
+   */
+  private async holdsUnfinishedRabbit(trx: Transaction<unknown>, ownerId: string, draftId: string, hatchRequestId: string): Promise<boolean> {
+    // The hatch operation, and the ordinary custom operation a pre-upgrade claim used.
+    const operations = [managedCustomHatchRequestId(ownerId, draftId, hatchRequestId), managedCustomOperationRequestId(ownerId, hatchRequestId)];
+    const result = await sql`SELECT 1 FROM bot_operations WHERE owner_id = ${ownerId}
+      AND client_request_id IN (${sql.join(operations)}) AND status <> 'active' LIMIT 1`.execute(trx);
+    return result.rows.length > 0;
+  }
+
+  /**
+   * Deletes one unhatched draft unless a hatch still depends on it. The row is locked first, so a hatch retry (which
+   * re-claims the draft before it touches its operation) waits and then finds the draft gone, or has already
+   * refreshed the claim and keeps the draft. `baseRevision` is checked in the same locked read.
+   */
+  private async removeUnheld(ownerId: string, draftId: string, baseRevision?: number, expiredAt?: string): Promise<boolean> {
+    return this.db.transaction().execute(async (trx) => {
+      const locked = await sql<{ hatch_request_id: string | null }>`SELECT hatch_request_id FROM rabbit_hatch_drafts
+        WHERE owner_id = ${ownerId} AND draft_id = ${draftId} AND hatched_rabbit_id IS NULL
+          AND (hatch_request_id IS NULL OR updated_at < ${this.staleClaim()})
+          ${baseRevision === undefined ? sql`` : sql`AND revision = ${baseRevision}`}
+          ${expiredAt === undefined ? sql`` : sql`AND expires_at <= ${expiredAt}`}
+        FOR UPDATE`.execute(trx);
+      const row = locked.rows[0];
+      if (!row) return false;
+      if (row.hatch_request_id !== null && await this.holdsUnfinishedRabbit(trx, ownerId, draftId, row.hatch_request_id)) return false;
+      const removed = await sql`DELETE FROM rabbit_hatch_drafts WHERE owner_id = ${ownerId} AND draft_id = ${draftId} RETURNING draft_id`.execute(trx);
+      return removed.rows.length > 0;
+    });
+  }
+
+  /**
+   * Revision-checked under the row lock, so a stale window never erases a newer save.
    * A draft being hatched (claimed) cannot be discarded until the hatch finishes, is released, or the claim is stale.
+   * A stale claim that reserved a rabbit still holds the draft: discarding it would strand that rabbit's file, which
+   * nothing else can finish and which keeps counting toward the owner's agent cap. Hatching again settles it.
    */
   async discard(ownerId: string, draftId: string, baseRevision: number): Promise<void> {
-    // A claim older than any hatch call (2 minutes) no longer blocks Start over.
-    const staleClaim = new Date(this.now().getTime() - 2 * 60_000).toISOString();
-    const result = await sql`DELETE FROM rabbit_hatch_drafts WHERE owner_id = ${ownerId} AND draft_id = ${draftId} AND revision = ${baseRevision}
-      AND hatched_rabbit_id IS NULL AND (hatch_request_id IS NULL OR updated_at < ${staleClaim}) RETURNING draft_id`.execute(this.db);
-    if (result.rows.length > 0) return;
+    if (await this.removeUnheld(ownerId, draftId, baseRevision)) return;
     throw new RabbitError(await this.get(ownerId, draftId) ? "conflict" : "not_found");
   }
 
@@ -139,7 +186,8 @@ export class HatchDraftRepository {
         hatch_settings_confirmed = CASE WHEN hatch_request_id IS NULL THEN ${confirmedSettings} ELSE hatch_settings_confirmed END,
         hatch_request_id = ${hatchRequestId}, updated_at = ${this.now().toISOString()}
       WHERE owner_id = ${ownerId} AND draft_id = ${draftId} AND revision = ${baseRevision} AND hatched_rabbit_id IS NULL
-        AND (hatch_request_id IS NULL OR hatch_request_id = ${hatchRequestId}) AND expires_at > ${this.now().toISOString()}
+        -- An expired draft takes no new claim, but the request already holding it can still finish its rabbit.
+        AND ((hatch_request_id IS NULL AND expires_at > ${this.now().toISOString()}) OR hatch_request_id = ${hatchRequestId})
       RETURNING payload->>'name' AS name, hatch_settings_confirmed`.execute(executor);
     const row = result.rows[0];
     if (row?.name) return { kind: "claimed", name: row.name, confirmedSettings: row.hatch_settings_confirmed };
@@ -160,9 +208,29 @@ export class HatchDraftRepository {
     return result.rows.length === 1;
   }
 
-  /** TTL sweep: removes expired drafts only (hatched drafts are kept until they expire too). */
+  /**
+   * TTL sweep: removes expired drafts only (hatched drafts are kept until they expire too). An expired draft whose
+   * claim still holds an unfinished rabbit stays until that hatch settles; each claimed draft is decided on its own,
+   * under its row lock, in bounded pages.
+   */
   async sweep(): Promise<number> {
-    const result = await sql`DELETE FROM rabbit_hatch_drafts WHERE expires_at <= ${this.now().toISOString()} RETURNING draft_id`.execute(this.db);
-    return result.rows.length;
+    const at = this.now().toISOString();
+    const unclaimed = await sql`DELETE FROM rabbit_hatch_drafts WHERE expires_at <= ${at}
+      AND (hatch_request_id IS NULL OR hatched_rabbit_id IS NOT NULL) RETURNING draft_id`.execute(this.db);
+    let removed = unclaimed.rows.length;
+    let after: { owner_id: string; draft_id: string } | undefined;
+    for (let page = 0; page < SWEEP_CLAIMED_PAGES; page += 1) {
+      const claimed: { rows: { owner_id: string; draft_id: string }[] } = await sql<{ owner_id: string; draft_id: string }>`
+        SELECT owner_id, draft_id FROM rabbit_hatch_drafts
+        WHERE expires_at <= ${at} AND hatch_request_id IS NOT NULL AND hatched_rabbit_id IS NULL
+          ${after ? sql`AND (owner_id, draft_id) > (${after.owner_id}, ${after.draft_id})` : sql``}
+        ORDER BY owner_id, draft_id LIMIT ${SWEEP_CLAIMED_PAGE}`.execute(this.db);
+      for (const row of claimed.rows) {
+        if (await this.removeUnheld(row.owner_id, row.draft_id, undefined, at)) removed += 1;
+      }
+      after = claimed.rows.at(-1);
+      if (claimed.rows.length < SWEEP_CLAIMED_PAGE) break;
+    }
+    return removed;
   }
 }

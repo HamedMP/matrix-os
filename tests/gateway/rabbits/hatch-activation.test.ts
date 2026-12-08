@@ -16,6 +16,7 @@ import { createBotOperationsRepository } from "../../../packages/gateway/src/bot
 import { ChatAgentStore } from "../../../packages/gateway/src/chat/agent-store.js";
 import type { ChatDatabase } from "../../../packages/gateway/src/chat/database.js";
 import { ChatRepository } from "../../../packages/gateway/src/chat/repository.js";
+import { HatchDraftRepository } from "../../../packages/gateway/src/rabbits/drafts.js";
 import { startRabbits } from "../../../packages/gateway/src/startup/rabbits.js";
 import { createBotStateDatabase, OWNER } from "../bots/bot-state-support.js";
 
@@ -140,6 +141,55 @@ describe("Hatch activation", () => {
     expect(HatchCommitResponseSchema.parse(await retried.json()).rabbitId).toBe(agent!.id);
     expect(await h.direct.ensureDirectChat(owner, agent!.id)).toBeTruthy();
     expect((await h.request("/api/rabbits/resolve-handle?handle=pixel")).status).toBe(200);
+  });
+
+  it("keeps a draft whose reserved rabbit was never finished through Start over and expiry, until its hatch settles (Codex P1)", async () => {
+    const h = await setup();
+    const draft = await h.createDraft();
+    const path = `/api/rabbits/drafts/${draft.draftId}`;
+    const request = { baseRevision: draft.revision, clientRequestId: "req_hatch_reserved" };
+    h.faults.abortActivation = true;
+    expect((await h.request(`${path}/hatch`, "POST", request)).status).toBe(503);
+    h.faults.abortActivation = false;
+    // The rabbit's file exists and counts toward the owner's 100 agents, but nothing shows it yet.
+    const [reserved] = await h.agents.list(owner);
+    expect(reserved).toBeDefined();
+    const drafts = new HatchDraftRepository(h.db as never, async () => undefined);
+    // Start over, once the claim is older than any hatch call: the draft is the only way back to that file.
+    await sql`UPDATE rabbit_hatch_drafts SET updated_at = now() - interval '3 minutes' WHERE draft_id = ${draft.draftId}`.execute(h.db);
+    const startOver = await h.request(path, "DELETE", { baseRevision: draft.revision });
+    expect([startOver.status, await startOver.json()]).toEqual([409, { code: "conflict", message: expect.any(String) }]);
+    // Expiry: the sweep leaves it, and it can still be read, listed and resumed.
+    await sql`UPDATE rabbit_hatch_drafts SET expires_at = now() - interval '1 second' WHERE draft_id = ${draft.draftId}`.execute(h.db);
+    expect(await drafts.sweep()).toBe(0);
+    expect(HatchDraftResponseSchema.parse(await (await h.request(path)).json()).draft).toMatchObject({ hatchRequestId: request.clientRequestId, hatchedRabbitId: null });
+    const listed = await (await h.request("/api/rabbits/drafts")).json() as { drafts: { draftId: string }[] };
+    expect(listed.drafts.map((entry) => entry.draftId)).toEqual([draft.draftId]);
+    // Another request cannot take the expired draft over; the request that reserved the rabbit finishes it.
+    expect((await h.request(`${path}/hatch`, "POST", { ...request, clientRequestId: "req_hatch_other" })).status).toBe(409);
+    const resumed = await h.request(`${path}/hatch`, "POST", request);
+    expect(resumed.status).toBe(200);
+    expect(HatchCommitResponseSchema.parse(await resumed.json()).rabbitId).toBe(reserved!.id);
+    expect(await h.agents.list(owner)).toHaveLength(1);
+    // Settled: the expired draft is now swept like any other.
+    expect(await drafts.sweep()).toBe(1);
+    expect((await h.request(path)).status).toBe(404);
+  });
+
+  it("still discards and sweeps a claimed draft whose hatch never reserved a rabbit", async () => {
+    const h = await setup();
+    const draft = await h.createDraft();
+    const path = `/api/rabbits/drafts/${draft.draftId}`;
+    const drafts = new HatchDraftRepository(h.db as never, async () => undefined);
+    // A crash right after the claim: no operation, no file, nothing to come back to.
+    await sql`UPDATE rabbit_hatch_drafts SET hatch_request_id = 'req_hatch_lost', updated_at = now() - interval '3 minutes',
+      expires_at = now() - interval '1 second' WHERE draft_id = ${draft.draftId}`.execute(h.db);
+    expect(await drafts.sweep()).toBe(1);
+    expect((await h.request(path)).status).toBe(404);
+    const second = HatchDraftResponseSchema.parse(await (await h.request("/api/rabbits/drafts", "POST", { clientRequestId: "req_activation_second", payload: settings })).json()).draft;
+    await sql`UPDATE rabbit_hatch_drafts SET hatch_request_id = 'req_hatch_lost2', updated_at = now() - interval '3 minutes' WHERE draft_id = ${second.draftId}`.execute(h.db);
+    expect((await h.request(`/api/rabbits/drafts/${second.draftId}`, "DELETE", { baseRevision: second.revision })).status).toBe(200);
+    expect(await h.agents.list(owner)).toEqual([]);
   });
 
   it("uses safe defaults when the owner hatches a token-written draft without confirming the settings", async () => {
