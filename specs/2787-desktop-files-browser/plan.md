@@ -208,12 +208,12 @@ Ticket: ENG-765 (shared by all three stacks, per the repo stack rule) · Spec: `
   - An app whose `availability.flag` is off for the owner is not listed in the launcher.
   - Uninstall from the icon menu opens WS-8's `UninstallDialog`, and the icon stays until `store.installed.uninstall` confirms; WS-8's 5 s Undo puts it back.
   - A failed uninstall keeps the icon (no state cleared before the server confirms).
-  - A locked Org app opens the request flow.
+  - The registration slot stays hidden without WS-11. A registered locked Org app opens its request flow.
   - Launcher keyboard focus shows the raised tile.
   - The view-only Desktop rejects drag and menus, and renders another computer through `clientFor`.
   - e2e: `launcher`.
-- **Depends on:** WS-8 `store.installed.uninstall` and `UninstallDialog`; WS-11 `OrgAppsLauncherTab`, the share flow (L9.1) and the teleport banner; WS-2's manifest `availability` field.
-- **Wave:** Wave 3. WS-11 is a Wave 3 workstream (program spec), so the Org apps tab, Share… and the teleport view cannot be proven end to end in Wave 2. A4 opens for review once WS-11's interfaces are on main; the Uninstall item alone is not split out, because A1 already hides it cleanly.
+- **Depends on:** WS-8 `store.installed.uninstall` and `UninstallDialog`; WS-2's manifest `availability` field.
+- **Wave:** late Wave 2. A4 ships the launcher and teleport host mounts. WS-11 registers its content in its later layers. Share and Org apps stay hidden until those producers are present.
 
 ### A5 `feat(desktop): Studio-foundation Desktop chrome, windows and full screen`
 
@@ -566,11 +566,11 @@ Ticket: ENG-765 (shared by all three stacks, per the repo stack rule) · Spec: `
 
 1. Spikes (during program Wave 1): S-RB and S-T1, with results recorded in the spec.
 2. Wave 2 (program wave for WS-9):
-   - Stack A: A1 → A2 → A3 → A5 → A6 merge in Wave 2. A4 stays open on top of A6 until WS-8 and WS-11 interfaces are on main (Wave 3).
+   - Stack A: A1 → A2 → A3 → A5 → A6 merge in Wave 2. A4 follows A6 and the WS-8 install interfaces in late Wave 2. WS-11 registers into A4 in Wave 3.
    - Stack B: B1 → B2 → B3 → B4 → B5 → B6.
    - Stack C: C1 → C2 → C3 → C4.
    - The stacks are independent of each other except that C3 and C5 consume B1's `files` client, so C3 waits for B1 to merge.
-3. Wave 3: A4; C5 and C6 on top of Stack C (6 layers total); a standalone PR (ENG-765) for the `desktop_extras` → `document.schemaVersion 2` contract step once the minimum Electron version reads `desktopExtras`; and the WS-2 CLI (`matrix files`, `matrix browser open --via`) on top of WS-9's SDK.
+3. Wave 3: C5 and C6 on top of Stack C (6 layers total); a standalone PR (ENG-765) for the `desktop_extras` → `document.schemaVersion 2` contract step once the minimum Electron version reads `desktopExtras`; and the WS-2 CLI (`matrix files`, `matrix browser open --via`) on top of WS-9's SDK.
 4. After each wave: quality week, then a recorded walkthrough of every `tests/e2e/ws9` journey on Web Desktop, Web Canvas and Electron Desktop.
 5. Merges go through `gh stack merge` after Greptile 5/5 and Hamed's approval; agents never merge.
 

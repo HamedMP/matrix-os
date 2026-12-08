@@ -65,7 +65,7 @@ Every layer is a vertical slice (contract, server, client, UI, tests) behind its
   - WS-3 rail registry entry and `registerSidebarPane("team")` with the Search row only
 - **Failing tests first:**
   - `tests/platform/team/team-roster-postgres.test.ts`: real Postgres. A removed member never appears. A member not verified within 60 s is refreshed before listing. Paging returns 100 rows plus a cursor. p95 is under 150 ms with 2,000 rows.
-  - `tests/platform/team/roster-routes.test.ts`: an unauthenticated request gets 401; a non-member gets 404 with the generic body; with the flag off the route is 404; a missing Clerk dependency gets 503.
+  - `tests/platform/team/roster-routes.test.ts`: an unauthenticated request gets 401; a non-member gets 404 with the generic body; with the flag off the route is 503; a missing Clerk dependency gets 503.
   - `tests/ui/team/team-page.test.tsx`: one member renders L6.2, not "0 AI employees". A `org.membership.changed` event with a second member renders 15.1 without a reload. The stale timestamp renders when `observedAt` is older than 2 min.
   - `tests/contracts/team-org.test.ts`: real producer output parses with the client parser.
 - **Acceptance:** Team opens from the rail on Web Desktop, Web Canvas and Electron, with the flag on only. Existing collaboration route tests still pass after the actor-helper extraction.
@@ -184,6 +184,8 @@ Scope: creator-hosted apps only (R-24). Approve turns on the org audience and re
 - **Dependencies:** WS-4 `InboxSource`.
 
 ### B3 · Org host computer and promote (backend) (Wave 3)
+
+Before F1, test that current members can run the published release and only current org admins can administer drafts and releases. Keep grant-dependent access and sole-holder departure behavior in the F1 suite.
 
 - **Frames:** 40.3 (3139:86134) data model; 6.10 org host row (context only)
 - **Files:**
