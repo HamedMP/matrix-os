@@ -13,8 +13,10 @@ export async function resolveShellHref(): Promise<string> {
   return enabled ? STUDIO_SHELL_HREF : LEGACY_SHELL_HREF;
 }
 
-export async function openShell(router: { replace: (href: never) => void }): Promise<void> {
-  router.replace((await resolveShellHref()) as never);
+/** `isCurrent` is checked after flags resolve: a launch that was superseded (or sent to setup) never navigates. */
+export async function openShell(router: { replace: (href: never) => void }, isCurrent: () => boolean = () => true): Promise<void> {
+  const href = await resolveShellHref();
+  if (isCurrent()) router.replace(href as never);
 }
 
 

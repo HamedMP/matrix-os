@@ -1,13 +1,20 @@
-import { Stack } from "expo-router";
+import { Redirect, Stack } from "expo-router";
 import { useUnistyles } from "react-native-unistyles";
 
+import { useGateway } from "@/app/_layout";
 import { MobileClientProvider } from "@/lib/client";
+import { LEGACY_SHELL_HREF } from "@/lib/studio/shell-href";
+import { useStudioV2Mobile } from "@/lib/ws17-flags";
 
-/** Studio v2 mobile shell (spec 2794). Only reached when `studio_v2` and `studio_v2_mobile` are on. */
+/** Studio v2 mobile shell (spec 2794). A direct link with its flags off lands in today's shell. */
 export default function StudioLayout() {
   const { theme } = useUnistyles();
+  const enabled = useStudioV2Mobile();
+  const { gateway } = useGateway();
+  if (enabled === null) return null;
+  if (!enabled) return <Redirect href={LEGACY_SHELL_HREF as never} />;
   return (
-    <MobileClientProvider>
+    <MobileClientProvider liveConnection={gateway}>
     <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.v2.colors.background } }}>
       <Stack.Screen name="(tabs)" options={{ animation: "fade" }} />
     </Stack>

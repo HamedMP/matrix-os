@@ -96,3 +96,12 @@ describe("mobile Matrix client adapter", () => {
     expect(peak).toBeGreaterThan(1);
   });
 });
+
+describe("self-hosted credential (Greptile #4130)", () => {
+  it("uses the live gateway connection, which holds the Basic Auth value storage never keeps", async () => {
+    const { defaultMobileClientDeps } = require("../../lib/client");
+    const live = { id: "custom", url: "https://box.example.com", name: "Self-hosted Matrix OS", addedAt: 0, token: "Basic abc" };
+    const deps = defaultMobileClientDeps(async () => null, () => live);
+    await expect(deps.getConnection()).resolves.toEqual(live);
+  });
+});
