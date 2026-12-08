@@ -116,8 +116,10 @@ function useMicTest(deviceId: string | null) {
       release();
       if (test.cancelled) return;
       setState({ status: "playing" });
+      // The playback context is owned from construction, so every failure path closes it.
+      let playback: AudioContext | null = null;
       void (async () => {
-        const playback = new AudioContext();
+        playback = new AudioContext();
         const buffer = await playback.decodeAudioData(await new Blob(chunks, { type: activeRecorder.mimeType }).arrayBuffer());
         if (test.cancelled) { await playback.close(); return; }
         const source = playback.createBufferSource();
@@ -128,7 +130,11 @@ function useMicTest(deviceId: string | null) {
         source.start();
       })().catch((error: unknown) => {
         console.warn("[voice-settings] playback failed:", error instanceof Error ? error.name : typeof error);
+        if (playback && player?.context !== playback) {
+          void playback.close().catch((closeError: unknown) => console.warn("[voice-settings] playback close failed:", closeError instanceof Error ? closeError.name : typeof closeError));
+        }
         finish();
+        if (!test.cancelled) setState({ status: "failed", message: "Matrix couldn't play the test back. Try again." });
       });
     };
     activeRecorder.start();

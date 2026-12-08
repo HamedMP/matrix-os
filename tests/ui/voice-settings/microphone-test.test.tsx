@@ -54,6 +54,29 @@ describe("Settings · Voice microphone test", () => {
     expect(createObjectURL).not.toHaveBeenCalled();
   });
 
+  it("closes the playback context and says so when the recording cannot be decoded", async () => {
+    stubMedia();
+    const closes: Array<ReturnType<typeof vi.fn>> = [];
+    vi.stubGlobal("MediaRecorder", FakeRecorder);
+    vi.stubGlobal("AudioContext", class {
+      destination = {};
+      close = vi.fn(async () => undefined);
+      constructor() { closes.push(this.close); }
+      createAnalyser() { return { fftSize: 32, getFloatTimeDomainData: vi.fn(), connect: vi.fn() }; }
+      createMediaStreamSource() { return { connect: vi.fn() }; }
+      decodeAudioData = vi.fn(async () => { throw new Error("cannot decode"); });
+      createBufferSource() { return { buffer: null, connect: vi.fn(), start: vi.fn(), stop: vi.fn(), onended: null }; }
+    });
+    render(<MicrophoneSection preferences={DEFAULT_VOICE_PREFERENCES} edit={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Test" }));
+    await waitFor(() => expect(FakeRecorder.last?.state).toBe("recording"));
+    act(() => { FakeRecorder.last!.stop(); });
+    expect(await screen.findByText("Matrix couldn't play the test back. Try again.")).toBeInTheDocument();
+    // Both contexts (recording and playback) were closed.
+    expect(closes).toHaveLength(2);
+    for (const close of closes) expect(close).toHaveBeenCalled();
+  });
+
   it("stops the microphone when audio setup fails after it was granted", async () => {
     const { track } = stubMedia();
     vi.stubGlobal("MediaRecorder", FakeRecorder);
