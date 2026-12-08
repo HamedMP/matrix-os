@@ -7,7 +7,8 @@ import { desktopPlatform } from '../lib/desktop-platform';
 import { syncsNativeTitlebarOverlay } from '../lib/titlebar-chrome';
 import type { ThemeActive } from '@matrix-os/contracts/theme-file';
 import { useConnection } from './connection';
-import { ThemeRevisionConflict, applyActiveTheme, paintActiveTheme, readActiveTheme, serverThemesEnabled } from './appearance-server-theme';
+import { ThemeRevisionConflict, applyActiveTheme, paintActiveTheme, readActiveTheme, serverThemesEnabled, takeThemeNotice } from './appearance-server-theme';
+import { toast } from 'sonner';
 
 export const MIN_ZOOM = 0.5;
 export const MAX_ZOOM = 2;
@@ -94,6 +95,8 @@ export const useAppearance = create<AppearanceState>()((set, get) => {
         const active = await readActiveTheme(api);
         set({ serverTheme: active, mode: active.mode, resolvedMode: resolveThemeMode(active.mode) });
         apply(get(), active);
+        const notice = takeThemeNotice();
+        if (notice) toast(notice);
       } catch (error) {
         // Keep painting the local cache; the next focus or change tries again.
         console.warn('[appearance] theme read failed:', error instanceof Error ? error.name : typeof error);

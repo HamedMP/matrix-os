@@ -58,3 +58,18 @@ describe("Electron server themes", () => {
     expect(post).toHaveBeenLastCalledWith("/api/v1/themes.apply", { baseRevision: 2, themeId: "paper" }, { timeoutMs: 10_000 });
   });
 });
+
+describe("deleted theme notice (WS-2 1ce0067f3c)", () => {
+  it("toasts once while the notice is under 10 minutes old", async () => {
+    const { readActiveTheme: read, takeThemeNotice, THEME_MISSING_TOAST } = await import("../../desktop/src/renderer/src/stores/appearance-server-theme");
+    const at = "2026-12-08T07:10:00.000Z";
+    const post = vi.fn(async () => ({ ...active(), notice: { kind: "theme_missing", themeId: "file:sunrise", at } }));
+    await read({ post } as never);
+    expect(takeThemeNotice(Date.parse("2026-12-08T07:15:00.000Z"))).toBe(THEME_MISSING_TOAST);
+    await read({ post } as never);
+    expect(takeThemeNotice(Date.parse("2026-12-08T07:16:00.000Z"))).toBeNull();
+    const stale = vi.fn(async () => ({ ...active(), notice: { kind: "theme_missing", themeId: "file:x", at: "2026-12-08T06:00:00.000Z" } }));
+    await read({ post: stale } as never);
+    expect(takeThemeNotice(Date.parse("2026-12-08T07:15:00.000Z"))).toBeNull();
+  });
+});
