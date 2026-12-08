@@ -56,6 +56,12 @@ export interface BrainItemsTable {
   deleted_at: Nullable<Date>;
   updated_at: Generated<Date>;
 }
+/** Bounded, overlapping pieces of a note longer than the preview; each has its own search vector. */
+export interface BrainItemPassagesTable {
+  item_id: string;
+  seq: number;
+  content: string;
+}
 export interface BrainLinksTable {
   from_item_id: string;
   kind: "wikilink" | "mention" | "unlinked" | "derived";
@@ -141,6 +147,7 @@ export interface BrainDatabase {
   brain_settings: BrainSettingsTable;
   brain_sources: BrainSourcesTable;
   brain_items: BrainItemsTable;
+  brain_item_passages: BrainItemPassagesTable;
   brain_links: BrainLinksTable;
   brain_events: BrainEventsTable;
 }

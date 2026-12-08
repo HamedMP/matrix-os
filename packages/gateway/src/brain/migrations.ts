@@ -217,6 +217,28 @@ export const BRAIN_MIGRATIONS: readonly BrainMigration[] = [
       await sql`ALTER TABLE brain_settings ADD COLUMN IF NOT EXISTS events_swept_seq bigint CHECK (events_swept_seq >= 0)`.execute(trx);
     },
   },
+  {
+    id: "0010_item_passages",
+    async up(trx) {
+      // One search vector per note stops counting word positions at 16,383 and keeps 256 positions
+      // per word, so a phrase late in a long note was not found. Notes longer than the 64 KiB preview
+      // are also indexed as bounded, overlapping passages, each with its own vector; a phrase is
+      // matched within a passage, and the matching passage is the search snippet.
+      await sql`CREATE TABLE IF NOT EXISTS brain_item_passages (
+        item_id uuid NOT NULL REFERENCES brain_items(id) ON DELETE CASCADE,
+        seq integer NOT NULL CHECK (seq >= 0),
+        content text NOT NULL CHECK (octet_length(content) <= 16384),
+        search tsvector GENERATED ALWAYS AS (to_tsvector('english', content)) STORED,
+        PRIMARY KEY (item_id, seq)
+      )`.execute(trx);
+      await sql`CREATE INDEX IF NOT EXISTS brain_item_passages_search ON brain_item_passages USING gin (search)`.execute(trx);
+      // Long notes indexed before this step have no passages: blank their hash so the next
+      // reconcile re-reads them (reindexing is keyed on the content hash).
+      await sql`UPDATE brain_items SET content_hash = ''
+        WHERE deleted_at IS NULL AND (search_text IS NOT NULL OR octet_length(body) >= 65000)
+          AND NOT EXISTS (SELECT 1 FROM brain_item_passages p WHERE p.item_id = brain_items.id)`.execute(trx);
+    },
+  },
 ];
 
 /**
