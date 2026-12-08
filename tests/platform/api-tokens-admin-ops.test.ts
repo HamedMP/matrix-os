@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createMatrixClient } from "@matrix-os/client";
 import type { PlatformDB } from "../../packages/platform/src/db.js";
 import { createApp } from "../../packages/platform/src/main.js";
 import { issueApiAccessJwt } from "../../packages/platform/src/api-tokens/exchange.js";
@@ -38,6 +39,28 @@ describe("token administration with an Admin token", () => {
     expect(revoked.status).toBe(200);
     expect(await revoked.json()).toMatchObject({ result: { id: reader.id, revoked: true } });
     expect((await call(target, "tokens.list", reader.jwt)).status).toBe(403);
+  });
+
+  it("lists and revokes through the SDK with a scoped Admin bearer", async () => {
+    const target = app();
+    const admin = await tokenFor("admin", "SDK admin");
+    const reader = await tokenFor("read_only", "SDK reader");
+    const clientFor = (jwt: string) => createMatrixClient({
+      platformUrl: "https://app.matrix-os.com",
+      auth: { kind: "bearer", token: jwt },
+      fetch: (url, init) => target.request(String(url), init),
+    });
+    const adminClient = clientFor(admin.jwt);
+    const readerClient = clientFor(reader.jwt);
+    try {
+      expect((await adminClient.tokens.list()).map(({ id }) => id)).toEqual(expect.arrayContaining([admin.id, reader.id]));
+      await expect(readerClient.tokens.revoke(admin.id)).rejects.toMatchObject({ code: "denied" });
+      await expect(adminClient.tokens.revoke(reader.id)).resolves.toBeUndefined();
+      expect((await adminClient.tokens.list()).map(({ id }) => id)).not.toContain(reader.id);
+    } finally {
+      adminClient.dispose();
+      readerClient.dispose();
+    }
   });
 
   it("never lets a token create a token", async () => {
