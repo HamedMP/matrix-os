@@ -30,7 +30,7 @@ const apps = [
   { ...base, id: "notes", name: "Notes", icon: "notes", services: [] },
 ];
 
-function setup(options: { connectResult?: "connected" | StoreConnectFailure; failInstall?: boolean; slowInventory?: boolean } = {}) {
+function setup(options: { connectResult?: "connected" | StoreConnectFailure; failInstall?: boolean; slowInventory?: boolean; gate?: Promise<void> } = {}) {
   const starts: { skipped: string[] }[] = [];
   const installed = new Set<string>();
   const connections: { service: string; status: string }[] = [];
@@ -38,6 +38,7 @@ function setup(options: { connectResult?: "connected" | StoreConnectFailure; fai
     async list(): Promise<GalleryAppListing[]> { return apps.map(a => ({ ...a, installed: installed.has(a.id), ...(installed.has(a.id) ? { launchPath: `apps/${a.id}`, installedName: a.name } : {}) })); },
     async install(id) {
       if (options.failInstall) throw new Error("disk full at /home/matrix");
+      if (options.gate) await options.gate;
       installed.add(id);
       return { status: "installed", slug: id, name: id, path: `apps/${id}` };
     },
@@ -167,4 +168,16 @@ describe("Store install dialog (79.5-79.8)", () => {
     await within(dialog).findByRole("heading", { name: /Folio is installed/ }, { timeout: 4000 });
     expect(starts[0]!.skipped).toEqual(["slack"]);
   });
+
+  it("an install hidden before it finishes still turns Get into Open (Greptile #4111)", async () => {
+    let release!: () => void;
+    const { port } = setup({ gate: new Promise<void>(r => { release = r; }) });
+    render(<StoreView port={port} />);
+    const dialog = await openGet("Notes");
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Allow and install" }));
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Hide" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Install Notes" })).toBeNull());
+    release();
+    expect((await screen.findAllByRole("button", { name: "Open Notes" }, { timeout: 5000 })).length).toBeGreaterThan(0);
+  }, 10_000);
 });

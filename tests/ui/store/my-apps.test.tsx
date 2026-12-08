@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StoreInstalledApp } from "../../../packages/contracts/src/store/index.js";
 import { MyApps } from "../../../packages/ui/src/store/MyApps.js";
@@ -131,5 +131,19 @@ describe("My apps (79.11)", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Allow and update" }));
     await screen.findByText(/1 app installed/);
     expect(calls).toEqual(["folio:false:1.1.0", "folio:true:1.2.0"]);
+  });
+
+  it("uninstalling refreshes updates, so a removed app never offers one (Greptile #4111)", async () => {
+    let apps = [folio, { ...folio, slug: "notes", listingId: "matrix:notes", name: "Notes" }];
+    const port = { installed: async () => ({ items: apps, nextCursor: null, computer: { name: "Maya's Matrix" } }), iconUrl: () => "", openApp: vi.fn(),
+      updates: async () => ({ items: apps.filter(a => a.slug === "folio").map(a => ({ slug: a.slug, name: a.name, fromVersion: "1.0.0", toVersion: "1.1.0", edited: false, newAccess: [] })) }),
+      uninstall: async (slug: string) => { apps = apps.filter(a => a.slug !== slug); return { slug, undo: { trashPath: ".trash/0b9b1c8e-2f7a-4a59-9e8e-3d1c7a5f6b21", entryId: "8d2a0f1e-4c3b-4e5d-9f6a-7b8c9d0e1f2a", expiresAt: "2026-12-08T02:00:05.000Z" } }; },
+    } as unknown as StorePort;
+    render(<MyApps client={createStoreClient(port)} port={port} inventory={[]} onBrowse={() => undefined} onChanged={() => undefined} />);
+    expect(await screen.findByText("Updates available")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Uninstall Folio" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Move to Trash" }));
+    await screen.findByText(/1 app installed/);
+    await waitFor(() => expect(screen.queryByText("Updates available")).toBeNull());
   });
 });

@@ -73,14 +73,14 @@ export function MyApps({ client, port, inventory, onBrowse, onChanged }: {
     setRow({ slug: app.slug, kind: "removing" });
     setError(null);
     client.uninstall(app.slug).then(
-      result => { setRow(null); setUndo({ app, result, status: "idle" }); reload(); onChanged(); },
+      result => { setRow(null); setUndo({ app, result, status: "idle" }); reload(); reloadUpdates(); onChanged(); },
       (failure: unknown) => { setRow(null); setError(storeErrorCopy(codeOf(failure))); },
     );
   };
   const restore = (current: Undo) => {
     setUndo({ ...current, status: "restoring" });
     client.restore(current.app.slug, { trashPath: current.result.undo.trashPath, entryId: current.result.undo.entryId }).then(
-      () => { setUndo(null); reload(); onChanged(); },
+      () => { setUndo(null); reload(); reloadUpdates(); onChanged(); },
       () => setUndo({ ...current, status: "failed" }),
     );
   };

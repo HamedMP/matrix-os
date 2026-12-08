@@ -18,6 +18,7 @@ import { StoreSearchPageView } from "./StoreSearch.js";
 import { useStoreSearch, type StoreSearchFilters } from "./use-store-search.js";
 import { StoreAppIcon, StoreAppRow, StoreGetButton, StoreIntegrationChip, StoreMeta, StoreCreatorAvatar, StoreShowMore } from "./StoreParts.js";
 import { useMorePages } from "./use-more-pages.js";
+import { useBackgroundInstalls } from "./use-background-installs.js";
 import { createStoreClient, type StoreClient, type StorePort } from "./store-port.js";
 import { useDelayedTrue, useStoreLoad, type Loadable, type StoreInventory } from "./use-store-data.js";
 
@@ -219,6 +220,8 @@ export function StoreView({ port, initialView = "discover" }: StoreViewProps) {
   const [listingRevision, setListingRevision] = useState(0);
   const [query, setQuery] = useState("");
   const onInstalled = useCallback(() => { retryHome(); setListingRevision(n => n + 1); }, [retryHome]);
+  // An install hidden before it finished still flips Get to Open when it does.
+  const trackInstall = useBackgroundInstalls(client, onInstalled);
   const searchRef = useRef<HTMLInputElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   // R-UI-3: "/" focuses Store search unless the user is typing somewhere.
@@ -285,7 +288,7 @@ export function StoreView({ port, initialView = "discover" }: StoreViewProps) {
           refreshInventory={refreshInventory}
           onInstalled={onInstalled}
           onOpen={(path, name) => port.openApp(path, name)}
-          onClose={() => setInstalling(null)}
+          onClose={pendingJobId => { if (pendingJobId) trackInstall(pendingJobId); setInstalling(null); }}
         />
       ) : null}
     </div>

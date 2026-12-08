@@ -1,3 +1,4 @@
+\* check-models: helper
 ---------------------------- MODULE StorePublish ----------------------------
 (***************************************************************************)
 (* Spec 2786 (WS-8) Matrix Store: publish pipeline with the on-device       *)

@@ -6,7 +6,8 @@ import { StoreError } from "@matrix-os/contracts/store";
 
 export const CLEAN_COPY_LIMITS = { maxFiles: 2000, maxFileBytes: 5 * 1024 * 1024, maxDepth: 16 } as const;
 const SKIP_DIR = /^(?:node_modules|\.git|\.hg|\.svn|\.matrix|\.cache|\.turbo|\.next)$/;
-const TEXT = /\.(?:js|mjs|cjs|ts|tsx|jsx|json|md|html|htm|css|txt|svg|yml|yaml|csv|xml|env)$/i;
+/** Text is decided from the bytes (no NUL in the first 8 KiB), never from the extension. */
+const TEXT_SNIFF_BYTES = 8192;
 
 export interface CleanFile { path: string; sha256: string; bytes: number; text: boolean }
 
@@ -36,13 +37,17 @@ export async function makeCleanCopy(appDir: string, target: string): Promise<Cle
       if (files.length >= CLEAN_COPY_LIMITS.maxFiles || info.size > CLEAN_COPY_LIMITS.maxFileBytes) throw new StoreError("too_large");
       const handle = await open(source, constants.O_RDONLY | constants.O_NOFOLLOW);
       let sha256: string;
+      let head = Buffer.alloc(0);
       try {
         const hash = createHash("sha256");
-        for await (const chunk of handle.createReadStream({ autoClose: false })) hash.update(chunk as Buffer);
+        for await (const chunk of handle.createReadStream({ autoClose: false })) {
+          hash.update(chunk as Buffer);
+          if (head.length < TEXT_SNIFF_BYTES) head = Buffer.concat([head, (chunk as Buffer).subarray(0, TEXT_SNIFF_BYTES - head.length)]);
+        }
         sha256 = hash.digest("hex");
       } finally { await handle.close(); }
       await copyFile(source, join(target, relPath), constants.COPYFILE_EXCL);
-      files.push({ path: relPath, sha256, bytes: info.size, text: TEXT.test(entry.name) });
+      files.push({ path: relPath, sha256, bytes: info.size, text: !head.includes(0) });
     }
   }
   await walk(appDir, "", 0);

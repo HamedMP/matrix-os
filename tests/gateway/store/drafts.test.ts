@@ -232,4 +232,47 @@ describe.skipIf(process.platform !== "linux")("gateway store publish drafts and 
     expect(submitted[1]!.body.requestId).toBe(submitted[0]!.body.requestId);
     expect(retried.step).toBe("submitted");
   });
+
+  it("checks files by their bytes, so a key in deploy.sh is found (Greptile #4174)", async () => {
+    await makeApp("shipper", {}, { "index.html": "<html>x</html>", "deploy.sh": `export TOKEN=${FAKE_STRIPE}\n` });
+    const app = build();
+    const created = StorePublishDraftSchema.parse(await (await send(app, "POST", "/api/store/drafts", { type: "create", appSlug: "shipper" })).json());
+    await send(app, "POST", `/api/store/drafts/${created.id}/scrub`, { type: "start" });
+    const draft = await waitScrub(app, created.id);
+    expect(draft.findings.some(f => f.file === "deploy.sh")).toBe(true);
+  });
+
+  it("a new version declares integrations the new code calls (Greptile #4174)", async () => {
+    submitted.length = 0;
+    const app = build("all", true);
+    const created = StorePublishDraftSchema.parse(await (await send(app, "POST", "/api/store/drafts", { type: "create", appSlug: "garden" })).json());
+    await send(app, "POST", `/api/store/drafts/${created.id}/scrub`, { type: "start" });
+    let draft = await waitScrub(app, created.id);
+    const patch = async (body: Record<string, unknown>) => { draft = StorePublishDraftSchema.parse(await (await send(app, "PATCH", `/api/store/drafts/${draft.id}`, { baseRevision: draft.revision, ...body })).json()); };
+    for (const f of draft.findings.filter(x => x.state === "unseen")) await patch({ type: "decide", findingId: f.id, decision: "removed" });
+    await patch({ type: "leave_out", file: "dist/assets/index.js" });
+    for (const group of new Set(draft.findings.map(f => f.kind))) await patch({ type: "seen", group });
+    expect((await send(app, "POST", `/api/store/drafts/${draft.id}/submit`, { type: "submit" })).status).toBe(200);
+    await writeFile(join(appDir("garden"), "src/mail.ts"), "window.MatrixOS.service('gmail', 'send_email', {});");
+    const next = StorePublishDraftSchema.parse(await (await send(app, "POST", `/api/store/drafts/${draft.id}/new-version`, { type: "new_version" })).json());
+    expect(next.listing.integrations.map(i => i.service).sort()).toEqual(["gmail", "google_calendar"]);
+  });
+
+  it("while a submit is unconfirmed, edits wait; the retry sends the same content (Greptile #4174)", async () => {
+    submitted.length = 0;
+    const app = build("all", true, { loseReplies: 1 });
+    const created = StorePublishDraftSchema.parse(await (await send(app, "POST", "/api/store/drafts", { type: "create", appSlug: "garden" })).json());
+    await send(app, "POST", `/api/store/drafts/${created.id}/scrub`, { type: "start" });
+    let draft = await waitScrub(app, created.id);
+    const patch = async (body: Record<string, unknown>) => { draft = StorePublishDraftSchema.parse(await (await send(app, "PATCH", `/api/store/drafts/${draft.id}`, { baseRevision: draft.revision, ...body })).json()); };
+    for (const f of draft.findings.filter(x => x.state === "unseen")) await patch({ type: "decide", findingId: f.id, decision: "removed" });
+    await patch({ type: "leave_out", file: "dist/assets/index.js" });
+    for (const group of new Set(draft.findings.map(f => f.kind))) await patch({ type: "seen", group });
+    expect((await send(app, "POST", `/api/store/drafts/${draft.id}/submit`, { type: "submit" })).ok).toBe(false);
+    const edit = await send(app, "PATCH", `/api/store/drafts/${draft.id}`, { baseRevision: draft.revision, type: "visibility", visibility: "public", autoUpdate: true });
+    expect(edit.status).toBe(429);
+    expect((await send(app, "POST", `/api/store/drafts/${draft.id}/submit`, { type: "submit" })).status).toBe(200);
+    expect(submitted[1]!.body.artifact.sha256).toBe(submitted[0]!.body.artifact.sha256);
+    expect(submitted[1]!.body.visibility).toBe(submitted[0]!.body.visibility);
+  });
 });

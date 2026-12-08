@@ -176,4 +176,15 @@ describe.skipIf(process.platform !== "linux")("gateway store install (first-part
     expect(second.nextCursor).toBeNull();
     expect((await app.request("/api/store/catalog?cursor=nope")).status).toBe(400);
   });
+
+  it("two first-party installs with skipped services both keep their grants (Greptile #4109)", async () => {
+    await writeFile(catalogPath, JSON.stringify({ version: 1, apps: [folio, { ...folio, id: "cashflow", name: "Cashflow" }] }));
+    const app = build();
+    const plans = await Promise.all(["folio", "cashflow"].map(async id => StoreInstallPlanSchema.parse(await (await post(app, "/api/store/installs/plan", { listingId: `matrix:${id}` })).json())));
+    const jobs = await Promise.all(plans.map(async plan => StoreInstallJobSchema.parse(await (await post(app, "/api/store/installs", { type: "start", planId: plan.planId, planRevision: 1, skipped: ["gmail"] })).json())));
+    for (const job of jobs) expect((await waitForTerminal(app, job.id)).state).toBe("installed");
+    const policy = JSON.parse(await readFile(join(homePath, "system/app-capabilities.json"), "utf8")) as { apps: Record<string, unknown> };
+    expect(policy.apps.folio).toEqual({ services: {} });
+    expect(policy.apps.cashflow).toEqual({ services: {} });
+  });
 });
