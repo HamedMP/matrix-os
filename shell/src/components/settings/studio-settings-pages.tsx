@@ -66,10 +66,10 @@ const PAGES: SettingsPage[] = [
   {
     id: "integrations", group: "connect", order: 0, label: "Connect apps", icon: CableIcon, keywords: ["integrations", "mcp"],
     load: async () => {
-      const { IntegrationsSection } = await import("./sections/IntegrationsSection");
+      const { ConnectAppsSection } = await import("./sections/ConnectAppsSection");
       return function ConnectPage({ context }) {
         const host = ctx(context);
-        return <IntegrationsSection active={host.open} onOpenGithubDisconnectTerminal={host.onOpenGithubDisconnectTerminal} />;
+        return <ConnectAppsSection active={host.open} onOpenGithubDisconnectTerminal={host.onOpenGithubDisconnectTerminal} />;
       };
     },
   },
