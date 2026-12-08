@@ -20,6 +20,7 @@ import { DiscoveryError } from "./errors.js";
 import { appendDiscoveryEvent } from "./events.js";
 import { newDiscoveryId } from "./ids.js";
 import type { InterviewService } from "./interview-service.js";
+import { enqueueSessionAnalysis } from "./analysis-service.js";
 
 type SessionRow = Selectable<DiscoverySessionsTable>;
 
@@ -33,6 +34,18 @@ export interface SessionServiceOptions {
 export interface ScriptQuestion {
   topicId: string;
   text: string;
+}
+
+/**
+ * Who answers: a member's actor id, or `participant:<dpt_…>` for someone who came
+ * in through a public link (identified by the platform relay, never by name).
+ */
+export const PARTICIPANT_KEY_PREFIX = "participant:";
+export function participantKey(participantId: string): string {
+  return `${PARTICIPANT_KEY_PREFIX}${participantId}`;
+}
+function participantIdOf(key: string): string | null {
+  return key.startsWith(PARTICIPANT_KEY_PREFIX) ? key.slice(PARTICIPANT_KEY_PREFIX.length) : null;
 }
 
 /** Text-mode interviewer script: required topics first, each topic's questions or one open prompt. */
@@ -79,7 +92,9 @@ export class SessionService {
   }
 
   private async participantFor(programmeId: string, actorId: string) {
-    return this.options.db.selectFrom("discovery_participants").selectAll().where("programme_id", "=", programmeId).where("actor_id", "=", actorId).executeTakeFirst();
+    const participantId = participantIdOf(actorId);
+    return this.options.db.selectFrom("discovery_participants").selectAll().where("programme_id", "=", programmeId)
+      .where(participantId ? "id" : "actor_id", "=", participantId ?? actorId).executeTakeFirst();
   }
 
   async mine(programmeId: string, interviewId: string, actorId: string): Promise<MyInterview> {
@@ -132,12 +147,23 @@ export class SessionService {
   }
 
   private async ensureInvitation(trx: DiscoveryTrx, programmeId: string, interviewId: string, actor: { actorId: string; displayName: string }, at: Date) {
+    const participantId = participantIdOf(actor.actorId);
+    if (participantId) {
+      const existing = await trx.selectFrom("discovery_participants").select("id").where("programme_id", "=", programmeId).where("id", "=", participantId).executeTakeFirst();
+      if (!existing) throw new DiscoveryError("not_found");
+      return this.ensureInvitationRow(trx, programmeId, interviewId, existing.id, at);
+    }
     await trx
       .insertInto("discovery_participants")
       .values({ id: newDiscoveryId("participant"), programme_id: programmeId, kind: "member", actor_id: actor.actorId, email_hmac: null, email_enc: null, display_name: actor.displayName.slice(0, 120) || "Member", role_label: "", team_label: "", labels_revision: 1, created_at: at })
       .onConflict((oc) => oc.columns(["programme_id", "actor_id"]).where("actor_id", "is not", null).doNothing())
       .execute();
     const participant = await trx.selectFrom("discovery_participants").select("id").where("programme_id", "=", programmeId).where("actor_id", "=", actor.actorId).executeTakeFirstOrThrow();
+    return this.ensureInvitationRow(trx, programmeId, interviewId, participant.id, at);
+  }
+
+  private async ensureInvitationRow(trx: DiscoveryTrx, programmeId: string, interviewId: string, participantId: string, at: Date) {
+    const participant = { id: participantId };
     await trx
       .insertInto("discovery_invitations")
       .values({ id: newDiscoveryId("invitation"), programme_id: programmeId, interview_id: interviewId, participant_id: participant.id, status: "invited", progress: null, message: "", remind_count: 0, last_reminded_at: null, invited_at: at, due_at: null, updated_at: at })
@@ -167,7 +193,7 @@ export class SessionService {
       .innerJoin("discovery_participants as p", "p.id", "s.participant_id")
       .selectAll("s")
       .where("s.id", "=", sessionId)
-      .where("p.actor_id", "=", actorId)
+      .where(participantIdOf(actorId) ? "p.id" : "p.actor_id", "=", participantIdOf(actorId) ?? actorId)
       .executeTakeFirst();
     // Another person's session looks the same as a missing one.
     if (!row || row.state === "deleted") throw new DiscoveryError("not_found");
@@ -314,6 +340,7 @@ export class SessionService {
       const updated = await this.write(trx, row, baseRevision, "shared", { shared_at: at, show_name: choices.showName, keep_audio: choices.keepAudio });
       await trx.updateTable("discovery_invitations").set({ status: "done", progress: `Done · ${minutesBetween(updated.started_at, updated.ended_at ?? at)} min`, updated_at: at }).where("id", "=", row.invitation_id).execute();
       await appendDiscoveryEvent(trx, row.programme_id, "session.shared", { sessionId, interviewId: row.interview_id, revision: Number(updated.revision) }, at);
+      await enqueueSessionAnalysis(trx, row.programme_id, sessionId, at);
     });
     return this.get(sessionId, actorId);
   }

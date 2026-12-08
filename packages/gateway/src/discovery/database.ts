@@ -2,6 +2,7 @@ import { sql, type ColumnType, type Generated, type Kysely, type Transaction } f
 import { migrateDiscoveryCoreV1 } from "./migrations/v1-core.js";
 import { migrateDiscoveryInterviewsV2 } from "./migrations/v2-interviews.js";
 import { migrateDiscoverySessionsV3 } from "./migrations/v3-sessions.js";
+import { migrateDiscoveryAnalysisV4 } from "./migrations/v4-analysis.js";
 
 type Timestamp = ColumnType<Date, Date | string, Date | string>;
 type Json<T> = ColumnType<T, string, string>;
@@ -141,6 +142,49 @@ export interface DiscoveryConsentsTable {
   at: Timestamp;
 }
 
+export interface DiscoveryJobsTable {
+  id: string;
+  programme_id: string;
+  kind: "analyze_session";
+  target: string;
+  status: "queued" | "running" | "waiting" | "needs_credit" | "done" | "failed";
+  attempts: number;
+  run_after: Timestamp;
+  lease_until: Timestamp | null;
+  error_code: string | null;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface DiscoverySessionAnalysesTable {
+  session_id: string;
+  programme_id: string;
+  interview_id: string;
+  analysis: Json<Record<string, unknown>>;
+  created_at: Timestamp;
+}
+
+export interface DiscoveryFindingsTable {
+  id: string;
+  programme_id: string;
+  interview_id: string;
+  key: string;
+  kind: "step" | "exception" | "tool" | "wait" | "unwritten_rule" | "opinion";
+  statement: string;
+  importance: "key" | "supporting";
+  status: "supported" | "disputed" | "confirmed" | "dropped";
+  mention_count: number;
+  revision: ColumnType<string | number, number | undefined, number>;
+  updated_at: Timestamp;
+}
+
+export interface DiscoveryEvidenceTable {
+  finding_id: string;
+  session_id: string;
+  segment_seq: number;
+  quote: string;
+}
+
 export interface DiscoverySchemaMigrationsTable {
   version: number;
   applied_at: Timestamp;
@@ -159,6 +203,10 @@ export interface DiscoveryDatabase {
   discovery_interview_sessions: DiscoverySessionsTable;
   discovery_transcript_segments: DiscoverySegmentsTable;
   discovery_consents: DiscoveryConsentsTable;
+  discovery_jobs: DiscoveryJobsTable;
+  discovery_session_analyses: DiscoverySessionAnalysesTable;
+  discovery_findings: DiscoveryFindingsTable;
+  discovery_evidence: DiscoveryEvidenceTable;
 }
 
 export type DiscoveryDb = Kysely<DiscoveryDatabase>;
@@ -174,6 +222,7 @@ export const DISCOVERY_MIGRATIONS: readonly DiscoveryMigration[] = [
   { version: 1, up: migrateDiscoveryCoreV1 },
   { version: 2, up: migrateDiscoveryInterviewsV2 },
   { version: 3, up: migrateDiscoverySessionsV3 },
+  { version: 4, up: migrateDiscoveryAnalysisV4 },
 ];
 
 /**

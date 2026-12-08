@@ -292,6 +292,12 @@ export function authMiddleware(
       return nextWithReady(c, next);
     }
 
+    // Public Discover interview links reach the host only through the platform relay; the route verifies its HMAC, freshness and single-use id.
+    if (c.req.method === "POST" && normalizedPath === "/api/internal/discovery/respondent" && c.req.header("x-matrix-discovery-signature") && c.req.header("x-matrix-discovery-timestamp")) {
+      if (!siteDataSignatureRateLimiter.check(getTrustedProxyClientIp(c))) return tooManyRequests(c);
+      return nextWithReady(c, next);
+    }
+
     // Matrix bridge/appservice callbacks and Hermes reply delivery use scoped
     // internal tokens checked by their route handlers. Bypass bearer auth only
     // for those token-bearing paths, while still rate-limiting failed attempts.

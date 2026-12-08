@@ -16,9 +16,11 @@ import { DiscoveryError } from "../errors.js";
 import { requireAdmin, type DiscoveryPrincipalResolver } from "../principal.js";
 import type { ProgrammeService } from "../programme-service.js";
 import type { SessionService } from "../session-service.js";
+import type { AnalysisService } from "../analysis-service.js";
 
 export interface SessionRouteDeps {
   sessions: SessionService;
+  analysis?: AnalysisService;
   programmes: ProgrammeService;
   resolveActor: DiscoveryPrincipalResolver;
   jsonLimit: MiddlewareHandler;
@@ -51,6 +53,8 @@ const SeqSchema = z.coerce.number().int().min(1).max(2000);
 export function registerSessionRoutes(app: Hono, deps: SessionRouteDeps): void {
   const member = async (c: Context) => {
     const actor = deps.resolveActor(c);
+    // Public-link respondents only arrive through the signed platform relay, never as a member principal.
+    if (actor.actorId.startsWith("participant:")) throw new DiscoveryError("forbidden");
     return { actorId: actor.actorId, displayName: (await deps.displayName?.(actor.actorId)) ?? "Member" };
   };
   const interviewIds = async (c: Context) => {
@@ -84,6 +88,22 @@ export function registerSessionRoutes(app: Hono, deps: SessionRouteDeps): void {
     requireAdmin(deps.resolveActor(c));
     const { pid, iid } = await interviewIds(c);
     return c.json({ items: await deps.sessions.sharedTranscripts(pid, iid) });
+  });
+
+  app.get("/programmes/:pid/interviews/:iid/results", async (c) => {
+    requireAdmin(deps.resolveActor(c));
+    const { pid, iid } = await interviewIds(c);
+    if (!deps.analysis) throw new DiscoveryError("unavailable");
+    return c.json(await deps.analysis.results(pid, iid));
+  });
+
+  app.post("/programmes/:pid/interviews/:iid/analysis/rerun", deps.jsonLimit, async (c) => {
+    requireAdmin(deps.resolveActor(c));
+    const { pid, iid } = await interviewIds(c);
+    if (!deps.analysis) throw new DiscoveryError("unavailable");
+    const queued = await deps.analysis.rerun(pid, iid);
+    void deps.analysis.tick();
+    return c.json({ queued });
   });
 
   app.get("/sessions/:sid", async (c) => {

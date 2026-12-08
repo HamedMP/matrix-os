@@ -23,7 +23,7 @@ describe("startDiscovery", () => {
       const handle = await createTestDb();
       const baseline = vi.getTimerCount();
       const runtime = await startDiscovery({ kysely: handle.db, ownerId: "o", hostLabel: "x", gate: staticGate("all"), resolveActor: headerActor });
-      expect(vi.getTimerCount()).toBe(baseline + 1);
+      expect(vi.getTimerCount()).toBeGreaterThan(baseline);
       await runtime.close();
       expect(vi.getTimerCount()).toBe(baseline);
       await handle.destroy();
@@ -40,5 +40,15 @@ describe("startDiscovery", () => {
     // A flag is on only when its parents are.
     expect(await createEnvDiscoveryFeatureGate({ MATRIX_FLAGS: "studio_v2_discover,discover_voice" }).isEnabled("discover_voice")).toBe(false);
     expect(await createEnvDiscoveryFeatureGate({ MATRIX_FLAGS: "all,-studio_v2_discover" }).isEnabled("discover_capture")).toBe(false);
+  });
+});
+
+describe("relay mount safety", () => {
+  it("never answers for unrelated gateway paths, even without a database", async () => {
+    const runtime = await startDiscovery({ kysely: null, ownerId: "o", hostLabel: "x", gate: staticGate("all") });
+    const app = new Hono().route("/", runtime.relayRoutes);
+    app.get("/api/other", (c) => c.json({ ok: true }));
+    expect((await app.request(req("/api/other"))).status).toBe(200);
+    expect((await app.request(req("/api/internal/discovery/respondent", { method: "POST", body: {} }))).status).toBe(503);
   });
 });

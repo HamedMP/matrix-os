@@ -14,6 +14,9 @@ import { loadOrCreateDiscoveryHostKey, type DiscoveryHostKey } from "../discover
 import type { VoicePersonasPort } from "../discovery/routes/interviews.js";
 import { DiscoveryError } from "../discovery/errors.js";
 import { SessionService } from "../discovery/session-service.js";
+import { createRespondentRelayRoutes } from "../discovery/routes/respondent.js";
+import { discoveryEnabled as relayGateOpen } from "../discovery/feature-gate.js";
+import { AnalysisService, type DiscoveryAnalysisPort } from "../discovery/analysis-service.js";
 import type { RequestPrincipal } from "../request-principal.js";
 
 export const DISCOVERY_SWEEP_INTERVAL_MS = 60 * 60 * 1000;
@@ -36,6 +39,12 @@ export interface StartDiscoveryOptions {
   inbox?: DiscoveryInboxPort | null;
   mailer?: DiscoveryMailerPort | null;
   personas?: VoicePersonasPort;
+  /** Ledger's analysis (WS-6 `rabbits.tasks.run`); absent means jobs wait visibly. */
+  analysis?: DiscoveryAnalysisPort | null;
+  /** Job worker poll interval; 0 disables the timer (tests call `analysis.tick()`). */
+  workerIntervalMs?: number;
+  /** This machine's runtime token (`MATRIX_SYNC_RUNTIME_TOKEN`), which the platform relay signs with. */
+  relaySecret?: string;
   getPrincipal?: (c: Context) => RequestPrincipal | null;
   resolveActor?: DiscoveryPrincipalResolver;
   now?: () => Date;
@@ -45,13 +54,23 @@ export interface StartDiscoveryOptions {
 
 export interface DiscoveryRuntime {
   routes: Hono;
+  /** `/api/internal/discovery/respondent`, the signed platform relay for public links (mount at the root). */
+  relayRoutes: Hono;
   /** Null in the degraded (no database) state. */
   programmes: ProgrammeService | null;
   interviews: InterviewService | null;
+  analysis: AnalysisService | null;
   close(): Promise<void>;
 }
 
 const coarseWarn = (event: string, error: unknown) => console.warn(`[discovery] ${event}`, error instanceof Error ? error.name : "UnknownError");
+
+/** Root-mounted, so it must claim only the relay path, never the rest of the gateway. */
+function unavailableRelay(): Hono {
+  const app = new Hono();
+  app.all("/api/internal/discovery/*", (c) => c.json({ error: "unavailable" }, 503));
+  return app;
+}
 
 function unavailableRoutes(): Hono {
   const app = new Hono();
@@ -69,17 +88,18 @@ function unavailableRoutes(): Hono {
 export async function startDiscovery(options: StartDiscoveryOptions): Promise<DiscoveryRuntime> {
   const warn = options.warn ?? coarseWarn;
   if (!options.ownerId) throw new Error("startDiscovery requires ownerId");
-  if (!options.kysely) return { routes: unavailableRoutes(), programmes: null, interviews: null, close: async () => undefined };
+  if (!options.kysely) return { routes: unavailableRoutes(), relayRoutes: unavailableRelay(), programmes: null, interviews: null, analysis: null, close: async () => undefined };
 
   const db = options.kysely as unknown as DiscoveryDb;
   try {
     await runDiscoveryMigrations(db);
   } catch (error: unknown) {
     warn("discovery_migration_failed", error);
-    return { routes: unavailableRoutes(), programmes: null, interviews: null, close: async () => undefined };
+    return { routes: unavailableRoutes(), relayRoutes: unavailableRelay(), programmes: null, interviews: null, analysis: null, close: async () => undefined };
   }
 
   const now = options.now ?? (() => new Date());
+  const gate = options.gate ?? createEnvDiscoveryFeatureGate();
   const host = { kind: "creator_computer" as const, label: options.hostLabel };
   const programmes = new ProgrammeService({ db, ownerId: options.ownerId, host, rabbits: options.rabbits ?? null, now, warn });
   let hostKey: Promise<DiscoveryHostKey> | null = options.hostKey ? Promise.resolve(options.hostKey) : null;
@@ -96,6 +116,8 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
   };
   const interviews = new InterviewService({ db, hostKey: loadHostKey, inbox: options.inbox ?? null, mailer: options.mailer ?? null, now, warn });
   const sessions = new SessionService({ db, interviews, now });
+  const analysis = new AnalysisService({ db, interviews, analysis: options.analysis ?? null, now, warn });
+  if (options.workerIntervalMs !== 0) await analysis.start(options.workerIntervalMs ?? 5_000);
   const overview = new OverviewService(programmes, {
     interviews: (pid) => interviews.coverage(pid),
     counts: async () => ({ interviews: await interviews.countAll(await programmes.activeIds()) }),
@@ -105,7 +127,7 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
     options.resolveActor ?? createOwnerPrincipalResolver({ ownerIds: options.ownerIds ?? [], ...(options.getPrincipal ? { getPrincipal: options.getPrincipal } : {}) });
   const routes = createDiscoveryRoutes({
     db,
-    gate: options.gate ?? createEnvDiscoveryFeatureGate(),
+    gate,
     resolveActor,
     programmes,
     overview,
@@ -113,9 +135,17 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
     rabbitsAvailable: Boolean(options.rabbits),
     interviews,
     sessions,
+    analysis,
     ...(options.personas ? { personas: options.personas } : {}),
     warn,
   });
+
+  const relayRoutes = new Hono();
+  relayRoutes.use("/api/internal/discovery/*", async (c, next) => {
+    if (!(await relayGateOpen(gate))) return c.json({ error: "unavailable" }, 503);
+    await next();
+  });
+  relayRoutes.route("/", createRespondentRelayRoutes({ db, sessions, interviews, hostKey: loadHostKey, secret: options.relaySecret, warn, ...(options.now ? { now: () => options.now!().getTime() } : {}) }));
 
   let sweeping: Promise<unknown> | null = null;
   const timer = setInterval(() => {
@@ -131,12 +161,15 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
   let closed = false;
   return {
     routes,
+    relayRoutes,
     programmes,
     interviews,
+    analysis,
     async close() {
       if (closed) return;
       closed = true;
       clearInterval(timer);
+      await analysis.close();
       if (sweeping) await sweeping;
     },
   };

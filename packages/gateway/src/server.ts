@@ -1206,7 +1206,7 @@ export async function createGateway(config: GatewayConfig) {
   });
   notificationPresence.registerRoutes(app, upgradeWebSocket);
   app.route("/api/desktop-pairing", await createRuntimeDesktopPairingRoutes({ ownerDatabase: kyselyInstance }));
-  const discovery = await startDiscovery({ kysely: kyselyInstance, ownerId: terminalRuntimeOwnerId ?? "default", ownerIds: terminalRuntimeOwnerIds, hostLabel: internalHandle ?? "this computer", homePath }); app.route("/api/discovery", discovery.routes);
+  const discovery = await startDiscovery({ kysely: kyselyInstance, ownerId: terminalRuntimeOwnerId ?? "default", ownerIds: terminalRuntimeOwnerIds, hostLabel: internalHandle ?? "this computer", homePath, relaySecret: process.env.MATRIX_SYNC_RUNTIME_TOKEN }); app.route("/api/discovery", discovery.routes); app.route("/", discovery.relayRoutes);
   app.route("/api/system/private-network", privateNetwork.routes);
   app.route("/api/speech", speechRuntime.routes);
   const isManagedFeatureRestartIdle = () => dispatcher.activeCount === 0 && dispatcher.queueLength === 0

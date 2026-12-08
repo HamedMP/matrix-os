@@ -7,6 +7,7 @@ import {
   RespondentSessionSchema,
   SharedTranscriptListSchema,
   InterviewListSchema,
+  InterviewResultsSchema,
   InterviewSchema,
   InvitationBatchResultSchema,
   InvitationListSchema,
@@ -126,6 +127,10 @@ export function createDiscoveryClient(options: DiscoveryClientOptions) {
         call(InvitationBatchResultSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/invitations`, { method: "POST", body: batch }),
       remind: (programmeId: string, interviewId: string, invitationIds: string[]) =>
         call(RemindResultSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/invitations/remind`, { method: "POST", body: { invitationIds } }),
+    },
+    results: {
+      get: (programmeId: string, interviewId: string, signal?: AbortSignal) => call(InterviewResultsSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/results`, { signal }),
+      rerun: (programmeId: string, interviewId: string) => call(zod.strictObject({ queued: zod.number().int().nonnegative() }), `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/analysis/rerun`, { method: "POST", body: {} }),
     },
     sessions: {
       mine: (programmeId: string, interviewId: string, signal?: AbortSignal) => call(MyInterviewSchema, `/programmes/${enc(programmeId)}/interviews/${enc(interviewId)}/mine`, { signal }),

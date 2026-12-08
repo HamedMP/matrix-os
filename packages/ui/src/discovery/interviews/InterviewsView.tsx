@@ -8,6 +8,8 @@ import { useSingleKeyShortcut } from "../use-shortcut.js";
 import { InterviewWizard } from "./InterviewWizard.js";
 import { InviteManager } from "./InviteManager.js";
 import { RespondentFlow } from "../respond/RespondentFlow.js";
+import { ResultsView } from "../results/ResultsView.js";
+import { SharedTranscripts } from "../results/SharedTranscripts.js";
 
 type Mode = { kind: "list" } | { kind: "edit"; interview: Interview | null } | { kind: "detail"; interviewId: string };
 
@@ -123,7 +125,8 @@ function DetailTabBody({ tab, client, programme, interview, isAdmin, now }: { ta
     if (interview.status !== "published") return <p className="mdisc-muted">Publish the interview to take it yourself.</p>;
     return <RespondentFlow client={client} programmeId={programme.id} interviewId={interview.id} interviewer={interview.draft.interviewer.name} title={interview.draft.title} voiceAvailable={false} now={now} />;
   }
-  if (tab !== "invite") return <div className="mdisc-tile-wrap"><EmptyTile kind={tab === "responses" ? "responses" : "interviews"} /></div>;
+  if (tab === "results") return isAdmin ? <ResultsView client={client} programmeId={programme.id} interviewId={interview.id} /> : null;
+  if (tab === "responses") return isAdmin ? <SharedTranscripts client={client} programmeId={programme.id} interviewId={interview.id} /> : null;
   if (!isAdmin) return <p className="mdisc-muted">Only programme admins manage invitations.</p>;
   return <InviteManager client={client} programmeId={programme.id} interview={interview} teams={programme.teams} now={now} />;
 }
