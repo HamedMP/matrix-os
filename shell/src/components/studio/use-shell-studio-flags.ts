@@ -1,12 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { parseMatrixFlagsList } from "@matrix-os/contracts/studio";
+import { parseMatrixFlagsList, productionSafeFlagOverrides } from "@matrix-os/contracts/studio";
 import { useStudioFlags, type StudioFlags } from "@matrix-os/ui/studio";
 import { getShellFeatureFlagSource } from "@/lib/posthog-client";
 
 // swarm-stub: client.flags.get from WS-2 replaces PostHog + the local MATRIX_FLAGS list.
-const LOCAL_FLAG_OVERRIDES = parseMatrixFlagsList(process.env.NEXT_PUBLIC_MATRIX_FLAGS);
+// Forced-on entries apply in dev builds only; in production PostHog decides (a listed `-name` still turns a flag off).
+const LOCAL_FLAG_OVERRIDES = productionSafeFlagOverrides(parseMatrixFlagsList(process.env.NEXT_PUBLIC_MATRIX_FLAGS), process.env.NODE_ENV !== "production");
 
 /** The Studio gates for Web Desktop and Web Canvas. */
 export function useShellStudioFlags(): StudioFlags {

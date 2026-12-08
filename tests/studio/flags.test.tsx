@@ -107,3 +107,16 @@ describe("studio root attribute", () => {
     expect(document.documentElement.hasAttribute("data-studio-v2")).toBe(false);
   });
 });
+
+// Fault: a production build listing Studio flags in MATRIX_FLAGS stays on after PostHog turns them off,
+// so the kill switch cannot roll it back (Greptile #4101).
+describe("productionSafeFlagOverrides", () => {
+  it("production keeps only forced-off entries; dev keeps everything", async () => {
+    const { parseMatrixFlagsList, productionSafeFlagOverrides } = await import("@matrix-os/contracts/studio");
+    const list = new Map([["studio_v2", true], ["studio_v2_shell", true], ["studio_v2_first_run", false]]);
+    expect([...productionSafeFlagOverrides(list, false)]).toEqual([["studio_v2_first_run", false]]);
+    expect(productionSafeFlagOverrides(list, true)).toBe(list);
+    const all = parseMatrixFlagsList("all");
+    expect(productionSafeFlagOverrides(all, false).size).toBe(0);
+  });
+});

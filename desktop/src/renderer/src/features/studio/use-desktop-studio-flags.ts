@@ -1,10 +1,12 @@
 import { useState } from "react";
-import { parseMatrixFlagsList } from "@matrix-os/contracts/studio";
+import { parseMatrixFlagsList, productionSafeFlagOverrides } from "@matrix-os/contracts/studio";
 import { useStudioFlags, type StudioFlags } from "@matrix-os/ui/studio";
 import { createDesktopFeatureFlagSource } from "../support/desktop-feature-flags";
 
 // swarm-stub: client.flags.get from WS-2 replaces PostHog + the local MATRIX_FLAGS list.
-const LOCAL_FLAG_OVERRIDES = parseMatrixFlagsList((import.meta.env as Record<string, string | undefined>).VITE_MATRIX_FLAGS);
+// Forced-on entries apply in dev builds only; in production PostHog decides (a listed `-name` still turns a flag off).
+const env = import.meta.env as Record<string, string | boolean | undefined>;
+const LOCAL_FLAG_OVERRIDES = productionSafeFlagOverrides(parseMatrixFlagsList(env.VITE_MATRIX_FLAGS as string | undefined), env.DEV === true);
 
 /** The Studio gates for Electron Desktop. */
 export function useDesktopStudioFlags(): StudioFlags {
