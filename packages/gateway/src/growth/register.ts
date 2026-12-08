@@ -71,6 +71,13 @@ export async function registerGrowth(options: RegisterGrowthOptions): Promise<Ga
         log(`[growth] milestone enqueue failed: ${error instanceof Error ? error.name : 'unknown'}`);
       });
     },
+    onActiveDay: (day) => {
+      void growthEnabled().then((on) => (on ? milestones.enqueue({
+        milestone: 'active_day', runRef: `day-${day}`, occurredAt: new Date().toISOString(),
+      }) : undefined)).catch((error: unknown) => {
+        log(`[growth] active day enqueue failed: ${error instanceof Error ? error.name : 'unknown'}`);
+      });
+    },
     evidence: {
       sentAt: (ref) => options.terminals?.status.sentAt?.(ref),
       lastInputAt: (ref) => options.terminals?.inputActivity.lastInputAt(ref),

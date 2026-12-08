@@ -5,7 +5,7 @@ import { MilestoneReportSchema, type MilestoneReportResponse } from '@matrix-os/
 import { getRunningUserMachineByHandle, type PlatformDB } from '../db.js';
 import { buildPlatformRuntimeVerificationToken, timingSafeTokenEquals } from '../platform-token.js';
 import type { GrowthGates } from './flags.js';
-import { recordMilestone } from './milestone-repository.js';
+import { recordMilestone, recordWeek2ReturnIfDue } from './milestone-repository.js';
 import { growthError } from './waitlist-routes.js';
 
 /**
@@ -14,7 +14,7 @@ import { growthError } from './waitlist-routes.js';
  * must be the bearer's machine, 8 KiB body. Events go to PostHog with the
  * owner's Clerk id, ids and counts only.
  */
-export type MilestoneTelemetryEvent = 'matrix_agent_started' | 'matrix_agent_task_completed' | 'matrix_activated';
+export type MilestoneTelemetryEvent = 'matrix_agent_started' | 'matrix_agent_task_completed' | 'matrix_activated' | 'matrix_week2_return';
 
 export interface MilestoneRouteDeps {
   db: PlatformDB;
@@ -74,6 +74,10 @@ export function createMilestoneRuntimeRoutes(deps: MilestoneRouteDeps): Hono {
         };
         if (report.data.milestone === 'agent_started') deps.capture?.('matrix_agent_started', machine.clerkUserId, props);
         if (report.data.milestone === 'agent_task_completed') deps.capture?.('matrix_agent_task_completed', machine.clerkUserId, props);
+        if (report.data.milestone === 'active_day') {
+          const week2 = await recordWeek2ReturnIfDue(deps.db, { clerkUserId: machine.clerkUserId, at });
+          if (week2) deps.capture?.('matrix_week2_return', machine.clerkUserId, { days_after_signup: week2.days });
+        }
         if (result.activated) {
           deps.capture?.('matrix_activated', machine.clerkUserId, props);
           deps.onActivated?.(machine.clerkUserId);
