@@ -42,9 +42,10 @@ beforeEach(async () => {
 });
 afterEach(async () => { await h?.destroy(); });
 
-function routes(options: { run?: boolean; env?: Record<string, string> } = {}) {
+function routes(options: { run?: boolean; env?: Record<string, string>; agent?: string } = {}) {
   const app = new Hono();
   if (options.run) app.use("*", async (c, next) => { c.set(MATRIX_MCP_RUN_CONTEXT_KEY as never, { actorId: "user_ws5_owner", runId, scope: "chat_call" } as never); await next(); });
+  if (options.agent) app.use("*", async (c, next) => { c.set(MATRIX_MCP_RUN_CONTEXT_KEY as never, { actorId: "user_ws5_owner", runId: options.agent, scope: "call" } as never); await next(); });
   app.route("/", createMemoryLearningRoutes({
     learning: new MemoryLearningService(h.fixture.db as never, memory, options.env ?? { MATRIX_FLAGS: "all" }),
     port: createMemoryPort(memory),
@@ -108,4 +109,22 @@ it("allows chat and Core run capabilities to call remember and recall, and nothi
   expect(registry.resolve(chat.token, "GET", "/api/memory")).toBeNull();
   expect(registry.resolve(chat.token, "PATCH", `/api/chats/${chatId}/memory-learning`)).toBeNull();
   registry.close();
+});
+
+// Fault: a search from a project-A chat returns project B's memories.
+it("searches only memories the run's chat may see", async () => {
+  await sql`UPDATE chats SET project_id = 'proj_a' WHERE id = ${chatId}`.execute(h.fixture.db);
+  await memory.remember(h.owner(), { content: "Deploy key lives in vault B", kind: "fact", scope: "project", scopeRef: "proj_b", source: { kind: "chat", label: "x" }, state: "active" });
+  await memory.remember(h.owner(), { content: "Deploy with fly for A", kind: "fact", scope: "project", scopeRef: "proj_a", source: { kind: "chat", label: "x" }, state: "active" });
+  const found = await (await call(routes({ run: true }), "/api/memory/recall", { query: "deploy" })).json();
+  expect(found.memories.map((m: { content: string }) => m.content)).toEqual(["Deploy with fly for A"]);
+});
+
+// Fault: a coding-agent session (no chat run) can never offer a memory, and recall hides the owner's private ones.
+it("lets a coding-agent session suggest and recall without a chat", async () => {
+  await memory.remember(h.owner(), { content: "Salary is private", kind: "fact", scope: "private", source: { kind: "chat", label: "x" }, state: "active" });
+  const offered = await (await call(routes({ agent: "codex_ws_session_1" }), "/api/memory/remember", { content: "Prefers tabs over spaces", kind: "preference" })).json();
+  expect(offered).toMatchObject({ stored: true, state: "suggested" });
+  const recalled = await (await call(routes({ agent: "codex_ws_session_1" }), "/api/memory/recall", {})).json();
+  expect(recalled.memories.map((m: { content: string }) => m.content)).toContain("Salary is private");
 });
