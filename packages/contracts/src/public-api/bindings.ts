@@ -80,9 +80,6 @@ const coreBindings = {
     title: "Follow terminal tab changes", stability: "beta", grantableTo: ["app", "view", "token"], http: true,
     mcp: { server: "core", name: "terminal_events_read" },
   },
-  "terminal.tab.attach": {
-    title: "Attach to a terminal tab", stability: "beta", grantableTo: ["app", "view", "token"], http: true,
-  },
 } as const satisfies Partial<Record<AppOsOperationName, PublicApiBinding>>;
 const bindings = { ...coreBindings, ...DOMAIN_BINDINGS };
 

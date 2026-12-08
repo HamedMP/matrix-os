@@ -17,10 +17,10 @@ const MAX_BACKOFF_MS = 60_000;
 export function startThemeWatcher(homePath: string, options: { onCatalogChange?: () => Promise<unknown> } = {}): { close(): void } {
   const log = createStreamReplayLog<ThemeEvent>({ epoch: `t${Date.now().toString(36)}`, maxEvents: 1_000 });
   const listeners = new Set<(frame: ReturnType<typeof log.append>) => void>();
-  registerStreamSource<ThemeEvent>("themes.events", {
+  const unregister = registerStreamSource<ThemeEvent>("themes.events", {
     log: () => log,
     subscribe: (_principal, listener) => {
-      if (listeners.size >= 1_000) return () => undefined;
+      if (listeners.size >= 1_000) throw new Error("Theme SSE capacity reached");
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
@@ -78,6 +78,7 @@ export function startThemeWatcher(homePath: string, options: { onCatalogChange?:
   return {
     close() {
       closed = true;
+      unregister();
       stopWatchers();
       if (flushTimer) clearTimeout(flushTimer);
       if (retryTimer) clearTimeout(retryTimer);

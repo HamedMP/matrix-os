@@ -18,7 +18,7 @@ export function bindPublicApi(handle: PublicApiHandle): void {
 
 /** For tests that build more than one gateway in one process. Also forgets registered operation handlers. */
 export function unbindPublicApi(): void {
-  bound?.closeStreams();
+  void bound?.closeStreams();
   bound = null;
   clearOperationHandlers();
   clearStreamSources();

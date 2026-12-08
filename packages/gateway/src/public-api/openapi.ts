@@ -1,6 +1,6 @@
 import { z } from "zod/v4";
 import { APP_OS_OPERATIONS, APP_OS_SOCKET_PATH, type AppOsOperation, type AppOsOperationName } from "@matrix-os/contracts/app-os";
-import { PUBLIC_API_BINDINGS, PUBLIC_API_VERSION, type PublicApiBinding } from "@matrix-os/contracts/public-api";
+import { isPublicSseStreamName, PUBLIC_API_BINDINGS, PUBLIC_API_VERSION, PUBLIC_SSE_STREAMS, StreamFrameSchema, type PublicApiBinding } from "@matrix-os/contracts/public-api";
 
 export const PUBLIC_API_PREFIX = "/api/v1";
 export const OPENAPI_PATH = `${PUBLIC_API_PREFIX}/openapi.json`;
@@ -57,8 +57,9 @@ export function buildOpenApiDocument(options: { server: "gateway" | "platform"; 
     if (operation.kind === "call") {
       paths[path] = { post: callOperation(name, binding, name) };
     } else {
-      // Codex P2: streams are served as server-sent events at GET /api/v1/stream/<operation>
-      // (streams.ts); apps use the App OS socket, which x-matrix-stream still names.
+      if (!isPublicSseStreamName(name)) continue;
+      const stream = PUBLIC_SSE_STREAMS[name];
+      const input = schemaOf(stream.input, "input") as { properties: Record<string, JsonSchema>; required?: string[] };
       paths[`${PUBLIC_API_PREFIX}/stream/${name}`] = {
         get: {
           operationId: `stream_${name}`,
@@ -67,13 +68,16 @@ export function buildOpenApiDocument(options: { server: "gateway" | "platform"; 
           "x-matrix-operation": name,
           "x-matrix-stability": binding.stability,
           ...(operation.scope ? { "x-matrix-scope": operation.scope } : {}),
-          parameters: [{
-            name: "after", in: "query", required: false,
-            description: "Cursor of the last event received (<epoch>.<seq>); the stream resends what came after it, or resync_required.",
-            schema: { type: "string", maxLength: 64 },
-          }],
+          parameters: Object.entries(input.properties).map(([name, schema]) => ({
+            name, in: "query", required: input.required?.includes(name) ?? false, schema,
+            ...(name === "after" ? { description: "Cursor of the last event received. The server replays newer events or sends resync_required." } : {}),
+          })),
           responses: {
-            200: { description: "Server-sent events, one per event, each with its cursor as the event id", content: { "text/event-stream": { schema: schemaOf(operation.event, "output") } } },
+            200: {
+              description: "Server-sent events with cursors as event IDs, plus heartbeats",
+              content: { "text/event-stream": { schema: schemaOf(StreamFrameSchema(stream.event), "output") } },
+            },
+            ...errorResponses(),
           },
         },
         "x-matrix-stream": {
@@ -81,7 +85,6 @@ export function buildOpenApiDocument(options: { server: "gateway" | "platform"; 
           ...(operation.scope ? { scope: operation.scope } : {}),
           input: schemaOf(operation.input, "input"),
           event: schemaOf(operation.event, "output"),
-          ...(operation.send ? { send: schemaOf(operation.send, "input") } : {}),
         },
       };
     }

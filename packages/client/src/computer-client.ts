@@ -5,8 +5,10 @@ import type { ComputersNamespace } from "./computers.js";
 import { createClientFlags, type ClientFlags } from "./flags.js";
 import { buildNamespaces, callOperation, GATEWAY_CALL_NAMES, type GatewayCallName, type GatewayNamespaces } from "./namespaces.js";
 import type { CallOptions, ClientTransport } from "./transport.js";
-import type { AppOsSubscribeName } from "@matrix-os/contracts/app-os";
-import type { StreamCursor } from "@matrix-os/contracts/public-api";
+import {
+  isPublicSseStreamName, PUBLIC_SSE_STREAMS, type PublicSseEvent, type PublicSseInput, type PublicSseStreamName, type StreamCursor,
+} from "@matrix-os/contracts/public-api";
+import { MatrixClientError } from "./errors.js";
 import { sseConnector } from "./stream-sse.js";
 import { subscribeWithResume, type Subscription } from "./subscribe.js";
 
@@ -19,7 +21,9 @@ export interface SubscribeHandlers<E> {
   /** The stream was refused for good (unauthorized, denied, not found). */
   onError?(code: "unauthorized" | "denied" | "not_found"): void;
 }
-export type SubscribeFn = <E = unknown>(operation: AppOsSubscribeName, handlers: SubscribeHandlers<E>) => Subscription;
+export type SubscribeFn = <N extends PublicSseStreamName>(
+  operation: N, options: PublicSseInput<N> & SubscribeHandlers<PublicSseEvent<N>>,
+) => Subscription;
 import { httpTransport, type ClientAuth } from "./transport-http.js";
 
 /** One computer: the gateway namespaces, its own flags and its own connection state (spec 2773 S1, S4). */
@@ -34,7 +38,7 @@ export type ComputerClient = GatewayNamespaces & {
   dispose(): void;
 };
 
-export function createComputerClient(slot: string, transport: ClientTransport, connection: ConnectionMonitor, subscribe: SubscribeFn = unavailableSubscribe): ComputerClient {
+export function createComputerClient(slot: string, transport: ClientTransport, connection: ConnectionMonitor, subscribe: SubscribeFn = resyncWithoutStream): ComputerClient {
   const describe = (options?: CallOptions) => callOperation(transport, "system.describe", {}, options);
   const flags = createClientFlags(async () => (await describe()).flags as Partial<Record<StudioV2Flag, boolean>>);
   return Object.assign(buildNamespaces(GATEWAY_CALL_NAMES, transport), {
@@ -46,26 +50,45 @@ export function createComputerClient(slot: string, transport: ClientTransport, c
 
 export const MAX_COMPUTER_CLIENTS = 64;
 
-const unavailableSubscribe: SubscribeFn = (_operation, handlers) => {
-  void handlers.resync().catch((error: unknown) => console.warn("[matrix-client] resync failed", error instanceof Error ? error.name : "UnknownError"));
-  return { cursor: () => handlers.after, close: () => undefined };
+function parseSubscribeInput<N extends PublicSseStreamName>(operation: N, input: unknown) {
+  if (!isPublicSseStreamName(operation)) throw new MatrixClientError("not_found");
+  const parsed = PUBLIC_SSE_STREAMS[operation].input.safeParse(input);
+  if (!parsed.success) throw new MatrixClientError("invalid_request");
+  return parsed.data;
+}
+
+export const unavailableSubscribe: SubscribeFn = (operation, { onEvent, resync, onError, ...input }) => {
+  const { after } = parseSubscribeInput(operation, input);
+  return { cursor: () => after, close: () => undefined };
+};
+
+const resyncWithoutStream: SubscribeFn = (operation, options) => {
+  const sub = unavailableSubscribe(operation, options);
+  void options.resync().catch((error: unknown) => console.warn("[matrix-client] resync failed", error instanceof Error ? error.name : "UnknownError"));
+  return sub;
 };
 
 /** Subscriptions over SSE against one gateway base URL. */
 export function sseSubscribe(base: () => Promise<string>, auth: ClientAuth, connection: ConnectionMonitor, fetcher?: typeof fetch): SubscribeFn {
-  return (operation, handlers) => {
-    let connector: ReturnType<typeof sseConnector> | null = null;
+  return <N extends PublicSseStreamName>(
+    operation: N,
+    { onEvent, resync, onError, ...input }: PublicSseInput<N> & SubscribeHandlers<PublicSseEvent<N>>,
+  ) => {
+    const { after, ...filters } = parseSubscribeInput(operation, input);
+    let connector: ReturnType<typeof sseConnector<PublicSseEvent<N>>> | null = null;
     return subscribeWithResume({
-      ...(handlers.after ? { after: handlers.after } : {}),
-      onEvent: handlers.onEvent as never, resync: handlers.resync, connection,
-      ...(handlers.onError ? { onError: handlers.onError } : {}),
-      connect: (after, streamHandlers) => {
+      ...(after !== undefined ? { after } : {}),
+      // Filters use the same per-owner cursor as the whole stream and can skip sequences.
+      sparse: Object.values(filters).some((value) => value !== undefined),
+      onEvent, resync, connection,
+      ...(onError ? { onError } : {}),
+      connect: (cursor, streamHandlers) => {
         let inner: { close(): void } | null = null;
         let closed = false;
         void base().then((baseUrl) => {
           if (closed) return;
-          connector ??= sseConnector({ baseUrl, operation, auth, connection, ...(fetcher ? { fetch: fetcher } : {}) });
-          inner = connector(after, streamHandlers as never);
+          connector ??= sseConnector({ baseUrl, operation, input: filters, auth, connection, ...(fetcher ? { fetch: fetcher } : {}) });
+          inner = connector(cursor, streamHandlers);
         }, () => streamHandlers.onClose());
         return { close: () => { closed = true; inner?.close(); } };
       },

@@ -17,6 +17,7 @@ const MAX_EVENT_CHARS = 1024 * 1024;
 export function sseConnector<E>(options: {
   baseUrl: string;
   operation: string;
+  input?: Readonly<Record<string, string | undefined>>;
   auth: ClientAuth;
   fetch?: typeof fetch;
   connection?: ConnectionMonitor;
@@ -40,9 +41,14 @@ export function sseConnector<E>(options: {
       try {
         const headers: Record<string, string> = { accept: "text/event-stream" };
         if (options.auth.kind === "bearer") headers.authorization = `Bearer ${typeof options.auth.token === "string" ? options.auth.token : await options.auth.token()}`;
-        const query = after ? `?after=${encodeURIComponent(after)}` : "";
+        const params = new URLSearchParams();
+        if (after !== undefined) params.set("after", after);
+        for (const [key, value] of Object.entries(options.input ?? {})) {
+          if (value !== undefined) params.set(key, value);
+        }
+        const query = params.toString();
         const url = joinUrl(options.baseUrl, `/api/v1/stream/${encodeURIComponent(options.operation)}`);
-        const response = await fetcher(query ? (url.includes("?") ? `${url}&${query.slice(1)}` : `${url}${query}`) : url, {
+        const response = await fetcher(query ? `${url}${url.includes("?") ? "&" : "?"}${query}` : url, {
           headers, credentials: options.auth.kind === "session" ? "include" : "omit",
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(MAX_STREAM_MS)]),
         });

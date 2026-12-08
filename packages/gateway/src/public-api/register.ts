@@ -1,3 +1,5 @@
+import type { TerminalEventHub } from "../terminal-agent/events.js";
+import { registerTerminalEventsSource } from "./terminal-events-source.js";
 import type { Hono } from "hono";
 import { createAppOsDispatch, type AppOsDispatchDeps } from "../app-os/dispatch.js";
 import { createAppOsOwnerResolver } from "../app-os/owner.js";
@@ -38,7 +40,7 @@ export interface PublicApiRegistration {
   /** Pass to `registerAppOs`, so apps reach domain operations through the same handlers. */
   operationHandler: (operation: AppOsCallName) => AppOsOperationHandler | undefined;
   /** Ends streams and stops the theme watcher (gateway shutdown). */
-  close(): void;
+  close(): Promise<void>;
   /** External agent activity (22.3); null until the owner database is up. */
   auditLog: () => Promise<ExternalActionLog | null>;
 }
@@ -56,6 +58,7 @@ export function registerPublicApi(app: Hono, deps: Omit<AppOsDispatchDeps, "desc
   ownerDb?: () => Kysely<any> | null;
   /** The owner's home, for themes. */
   homePath?: string;
+  terminalEvents?: TerminalEventHub;
 }): PublicApiRegistration {
   const gate = createFeatureGate({
     env: deps.env,
@@ -106,6 +109,7 @@ export function registerPublicApi(app: Hono, deps: Omit<AppOsDispatchDeps, "desc
     const items = await log.page({ ...(input.tokenId ? { tokenId: input.tokenId } : {}), ...(input.before ? { before: input.before } : {}) });
     return { ok: true, result: { items, nextBefore: items.length === 50 ? items.at(-1)!.id : null } };
   });
+  const closeTerminalEvents = deps.terminalEvents ? registerTerminalEventsSource(deps.terminalEvents, deps.terminalOwnerIds) : undefined;
   const themes = registerThemeOperations({ homePath: deps.homePath ?? null });
   // 90 days or 100k rows, and crash-left `pending` rows become `unknown` (spec 2773 K5).
   const sweep = setInterval(() => {
@@ -116,9 +120,12 @@ export function registerPublicApi(app: Hono, deps: Omit<AppOsDispatchDeps, "desc
   sweep.unref?.();
   return {
     gate, describeSystem, handle, operationHandler, auditLog,
-    close() {
-      clearInterval(sweep); handle.closeStreams(); themes.close();
-      views.close().catch((error: unknown) => console.warn("[public-api] view installer close failed", error instanceof Error ? error.name : "UnknownError"));
+    async close() {
+      clearInterval(sweep);
+      await handle.closeStreams();
+      closeTerminalEvents?.();
+      themes.close();
+      await views.close().catch((error: unknown) => console.warn("[public-api] view installer close failed", error instanceof Error ? error.name : "UnknownError"));
     },
   };
 }

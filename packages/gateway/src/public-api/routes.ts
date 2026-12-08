@@ -5,10 +5,9 @@ import {
 } from "@matrix-os/contracts/app-os";
 import { isPublicApiOperationName, type ApiAccessClaims } from "@matrix-os/contracts/public-api";
 import { requiredAppOsScope, type AppOsScope } from "@matrix-os/contracts/app-os";
-import { decideTokenCall } from "./token-admission.js";
+import { createTokenCallAuditor, logAuditWriteFailure } from "./token-call-audit.js";
 import { mountPublicStreams } from "./streams.js";
 import type { ExternalActionLog } from "./external-action-log.js";
-import { createTokenRateLimiter } from "./rate-limit.js";
 import { API_TOKEN_CLAIMS_CONTEXT_KEY } from "./token-auth.js";
 import type { AppOsAuthorization } from "../app-os/authorize.js";
 import type { createAppOsDispatch } from "../app-os/dispatch.js";
@@ -119,18 +118,10 @@ async function withDeadline(work: Promise<AppOsCallReply>, timeoutMs: number): P
 }
 
 /** Validate, dispatch and project one call. Shared by `/api/v1/<op>` and `defineApiRoute` paths. */
-/** A short, path-free summary of what a call targets, for the activity log. */
-function targetSummary(input: unknown): string {
-  if (!input || typeof input !== "object") return "";
-  const parts = Object.entries(input as Record<string, unknown>)
-    .filter(([, value]) => typeof value === "string" || typeof value === "number" || typeof value === "boolean")
-    .slice(0, 4).map(([key, value]) => `${key}=${String(value).slice(0, 40)}`);
-  return parts.join(" ").replace(/\/(?:home|Users|root)\/[^\s]*/g, "~").slice(0, 200);
-}
-
-export function createPublicCallRunner(deps: Pick<PublicApiDeps, "dispatch" | "timeoutMs" | "runtimeSlot" | "auditLog">) {
-  const limiter = createTokenRateLimiter();
-  const runtimeSlot = deps.runtimeSlot ?? "primary";
+export function createPublicCallRunner(
+  deps: Pick<PublicApiDeps, "dispatch" | "timeoutMs" | "runtimeSlot" | "auditLog">,
+  auditTokenCall = createTokenCallAuditor(deps),
+) {
   const dispatch = async (caller: PublicApiCaller, operation: AppOsCallName, input: unknown, scope: AppOsScope) => {
     const authorization: AppOsAuthorization = { ok: true, app: OWNER_APP, scope, input };
     try {
@@ -148,25 +139,13 @@ export function createPublicCallRunner(deps: Pick<PublicApiDeps, "dispatch" | "t
     const scope = requiredAppOsScope(operation, parsed.data);
     if (caller.kind === "owner") return dispatch(caller, operation, parsed.data, scope);
 
-    // Token: audited, scoped, per computer, rate limited (spec 2773 K3, K5).
-    const log = deps.auditLog ? await deps.auditLog().catch((error: unknown) => {
-      console.warn("[public-api] audit log unavailable", error instanceof Error ? error.name : "UnknownError");
-      return null;
-    }) : null;
-    if (!log) return appOsFailure("unavailable");
-    const entry = { tokenId: caller.claims.tid, tokenName: caller.claims.tname, operation, targetSummary: targetSummary(parsed.data), computer: runtimeSlot };
-    // Budget first, so a token without the scope cannot write audit rows as fast as it can send.
-    if (!limiter.take(caller.claims.tid)) return appOsFailure("busy");
-    if (!decideTokenCall({ claims: caller.claims, operation, scope, runtimeSlot }).allowed) {
-      await log.record(entry, "denied", "denied").catch((error: unknown) => {
-        console.warn("[public-api] audit write failed", error instanceof Error ? error.name : "UnknownError");
-      });
-      return appOsFailure("denied");
-    }
+    const admission = await auditTokenCall(caller, operation, parsed.data, scope);
+    if (!admission.ok) return admission;
+    const { log, entry } = admission;
     let id: string;
     try { id = await log.record(entry, "pending"); }
     catch (error: unknown) {
-      console.warn("[public-api] audit write failed", error instanceof Error ? error.name : "UnknownError");
+      logAuditWriteFailure(error);
       return appOsFailure("unavailable");
     }
     const reply = await dispatch(caller, operation, parsed.data, scope);
@@ -202,7 +181,7 @@ export interface PublicApiHandle {
   defineApiRoute(app: Hono, operation: AppOsCallName, route: { method: ExtraApiRoute["method"]; path: string }): void;
   extraRoutes(): readonly ExtraApiRoute[];
   /** Ends every open stream (gateway shutdown). */
-  closeStreams(): void;
+  closeStreams(): Promise<void>;
   /** Ends the open streams of revoked tokens. */
   closeTokenStreams(tokenIds: readonly string[]): void;
 }
@@ -212,7 +191,8 @@ export interface PublicApiHandle {
  * `studio_v2_api`. Order: gate, caller, body limit, JSON, schema, dispatch.
  */
 export function createPublicApiRoutes(deps: PublicApiDeps): PublicApiHandle {
-  const run = createPublicCallRunner(deps);
+  const auditTokenCall = createTokenCallAuditor(deps);
+  const run = createPublicCallRunner(deps, auditTokenCall);
   const extra: ExtraApiRoute[] = [];
   const routes = new Hono();
   const gate = deps.gate.require("studio_v2_api");
@@ -223,7 +203,7 @@ export function createPublicApiRoutes(deps: PublicApiDeps): PublicApiHandle {
 
   const streams = mountPublicStreams(routes, {
     guards: [gate, requireCaller(deps.resolveOwner, { allowed: true, ownerIds })],
-    callerOf, runtimeSlot: deps.runtimeSlot ?? "primary",
+    callerOf, auditTokenCall,
   });
 
   /**

@@ -9,7 +9,7 @@ import {
 } from "./namespaces.js";
 import type { CallOptions, ClientTransport } from "./transport.js";
 import { createComputersNamespace, type ComputersNamespace } from "./computers.js";
-import { createComputerDirectory, sseSubscribe, type ComputerClient, type SubscribeFn } from "./computer-client.js";
+import { createComputerDirectory, sseSubscribe, unavailableSubscribe, type ComputerClient, type SubscribeFn } from "./computer-client.js";
 import { createTokensNamespace, type TokensNamespace } from "./tokens.js";
 import { httpTransport, type ClientAuth } from "./transport-http.js";
 
@@ -78,7 +78,7 @@ export function createMatrixClient(options: MatrixClientOptions): MatrixClient {
   buildNamespaces(PLATFORM_CALL_NAMES, platform, namespaces as Record<string, unknown>);
   const computers = createComputersNamespace(platform);
   const subscribe: SubscribeFn = options.gatewayUrl === undefined
-    ? (_operation, handlers) => ({ cursor: () => handlers.after, close: () => undefined })
+    ? unavailableSubscribe
     : sseSubscribe(async () => options.gatewayUrl!, options.auth, connection, options.fetch);
   const computer = createComputerDirectory({
     platformUrl: options.platformUrl, auth: options.auth, computers, ...(options.fetch ? { fetch: options.fetch } : {}),
