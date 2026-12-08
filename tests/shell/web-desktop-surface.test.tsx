@@ -109,7 +109,7 @@ describe("WebDesktopSurface", () => {
     expect(onActivateWindow).toHaveBeenCalledWith("terminal-window");
   });
 
-  it("removes a configured Desktop icon from its context menu", () => {
+  it("removes a configured Desktop icon from its context menu", async () => {
     const onRemoveDesktopIcon = vi.fn();
     render(
       <WebDesktopSurface
@@ -131,7 +131,7 @@ describe("WebDesktopSurface", () => {
     );
 
     fireEvent.contextMenu(screen.getByRole("button", { name: "Chat" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Remove Chat from Desktop" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove Chat from Desktop" }));
     expect(onRemoveDesktopIcon).toHaveBeenCalledWith("__chat__");
   });
 
@@ -399,7 +399,7 @@ describe("WebDesktopSurface", () => {
   });
 });
 
-it("keeps a saved moved-app placement visible and launches its manifest identity without changing its owner coordinates", () => {
+it("keeps a saved moved-app placement visible and launches its manifest identity without changing its owner coordinates", async () => {
   const onOpenApp = vi.fn(); const onRemoveDesktopIcon = vi.fn();
   render(<WebDesktopSurface apps={[{ name: "Folio", path: "apps/folio/index.html", ownerPath: "apps/finance/ledger/index.html" } as typeof apps[number]]}
     windows={[]} fullscreenWindowId={null} launcherOpen={false}
@@ -411,7 +411,7 @@ it("keeps a saved moved-app placement visible and launches its manifest identity
   fireEvent.doubleClick(icon);
   expect(onOpenApp).toHaveBeenCalledWith("apps/folio/index.html", "Folio");
   fireEvent.contextMenu(icon);
-  fireEvent.click(screen.getByRole("menuitem", { name: "Remove Folio from Desktop" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Remove Folio from Desktop" }));
   expect(onRemoveDesktopIcon).toHaveBeenCalledWith("apps/finance/ledger/index.html");
 });
 
