@@ -9,6 +9,12 @@ import { DEFAULT_THEME_ID, unifiedThemes } from "../../desktop/src/renderer/src/
 import { useAppearance } from "../../desktop/src/renderer/src/stores/appearance";
 import { desktopShortcutLabel } from "../../desktop/src/renderer/src/lib/platform-labels";
 
+/** The swatch `steps` after `id` in display order; the order itself is the theme list's, not this test's. */
+function after(id: string, steps: number) {
+  const index = unifiedThemes.findIndex((theme) => theme.id === id);
+  return unifiedThemes[(index + steps) % unifiedThemes.length]!;
+}
+
 const ZOOM_IN_LABEL = `Zoom in (${desktopShortcutLabel("=")})`;
 const ZOOM_OUT_LABEL = `Zoom out (${desktopShortcutLabel("-")})`;
 
@@ -83,15 +89,15 @@ describe("AppearanceSection", () => {
 
     const selected = screen.getByRole("radio", { name: "Use Matrix theme" });
     expect(selected.getAttribute("tabindex")).toBe("0");
-    expect(screen.getByRole("radio", { name: "Use Operator theme" }).getAttribute("tabindex")).toBe("-1");
+    expect(screen.getByRole("radio", { name: `Use ${after("matrix", 1).name} theme` }).getAttribute("tabindex")).toBe("-1");
 
     // ArrowRight selects and focuses the next swatch (WAI-ARIA radio group).
     await act(async () => { fireEvent.keyDown(selected, { key: "ArrowRight" }); });
-    expect(useAppearance.getState().themeId).toBe("operator");
-    expect(document.activeElement).toBe(screen.getByRole("radio", { name: "Use Operator theme" }));
+    expect(useAppearance.getState().themeId).toBe(after("matrix", 1).id);
+    expect(document.activeElement).toBe(screen.getByRole("radio", { name: `Use ${after("matrix", 1).name} theme` }));
 
     // ArrowLeft wraps backwards from the first entry.
-    await act(async () => { fireEvent.keyDown(screen.getByRole("radio", { name: "Use Operator theme" }), { key: "ArrowLeft" }); });
+    await act(async () => { fireEvent.keyDown(screen.getByRole("radio", { name: `Use ${after("matrix", 1).name} theme` }), { key: "ArrowLeft" }); });
     expect(useAppearance.getState().themeId).toBe("matrix");
     await act(async () => { fireEvent.keyDown(screen.getByRole("radio", { name: "Use Matrix theme" }), { key: "ArrowUp" }); });
     expect(useAppearance.getState().themeId).toBe(unifiedThemes.at(-1)?.id);
@@ -106,13 +112,13 @@ describe("AppearanceSection", () => {
     matrix.focus();
     await act(async () => { fireEvent.keyDown(matrix, { key: "ArrowRight" }); });
 
-    const operator = screen.getByRole("radio", { name: "Use Operator theme" });
+    const operator = screen.getByRole("radio", { name: `Use ${after("matrix", 1).name} theme` });
     expect(useAppearance.getState().pending).toBe(true);
     expect(operator).toHaveProperty("disabled", false);
     expect(operator.getAttribute("aria-disabled")).toBe("true");
     expect(document.activeElement).toBe(operator);
     fireEvent.keyDown(operator, { key: "ArrowRight" });
-    fireEvent.click(screen.getByRole("radio", { name: "Use Dracula theme" }));
+    fireEvent.click(screen.getByRole("radio", { name: `Use ${after("matrix", 3).name} theme` }));
     expect(document.activeElement).toBe(operator);
     expect(invoke).toHaveBeenCalledTimes(1);
 
@@ -121,7 +127,7 @@ describe("AppearanceSection", () => {
     expect(operator.getAttribute("aria-disabled")).toBe("false");
     await act(async () => { fireEvent.keyDown(operator, { key: "ArrowRight" }); });
     await act(async () => { finishSave({ ok: true }); });
-    expect(useAppearance.getState().themeId).toBe("matrix-neon");
+    expect(useAppearance.getState().themeId).toBe(after("matrix", 2).id);
   });
 
   it("switches the mode through the store", async () => {
