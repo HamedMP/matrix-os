@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
-import { WHATSAPP_REGION_NOTE, type RabbitConnectionStatus, type RabbitLinkStart } from "@matrix-os/contracts";
+import { WHATSAPP_REGION_NOTE, type RabbitChannel, type RabbitConnectionStatus, type RabbitLinkStart } from "@matrix-os/contracts";
 import { MessagingRequestError, type MessagingClient } from "./messaging-client.js";
 
 /**
@@ -9,9 +9,9 @@ import { MessagingRequestError, type MessagingClient } from "./messaging-client.
  */
 export const UNLINK_UNDO_MS = 5_000;
 const EXPIRY_LEAD_MS = 5_000;
-const row: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "12px 14px" };
-const muted: CSSProperties = { fontSize: 12, color: "var(--matrix-muted-fg, var(--muted-foreground))", margin: "2px 0 0" };
-const box: CSSProperties = { border: "1px solid var(--matrix-border, var(--border))", borderRadius: 12, overflow: "hidden" };
+export const panelRow: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "12px 14px" };
+export const panelMuted: CSSProperties = { fontSize: 12, color: "var(--matrix-muted-fg, var(--muted-foreground))", margin: "2px 0 0" };
+export const panelBox: CSSProperties = { border: "1px solid var(--matrix-border, var(--border))", borderRadius: 12, overflow: "hidden" };
 
 export function remainingLabel(expiresAt: string, now: number): string | null {
   const left = new Date(expiresAt).getTime() - EXPIRY_LEAD_MS - now;
@@ -30,11 +30,13 @@ function linkError(error: unknown): string {
   return "Couldn't start linking. Try again.";
 }
 
-const divider: CSSProperties = { ...row, borderTop: "1px solid var(--matrix-border, var(--border))" };
-const alertStyle: CSSProperties = { ...muted, padding: "0 14px 12px", color: "var(--matrix-danger-fg, #b42318)" };
+export const panelDivider: CSSProperties = { ...panelRow, borderTop: "1px solid var(--matrix-border, var(--border))" };
+const alertStyle: CSSProperties = { ...panelMuted, padding: "0 14px 12px", color: "var(--matrix-danger-fg, #b42318)" };
 
 /** Unlink waits 5 s for Undo before the request; the row changes only after the server confirms. */
-function LinkedRow({ maskedHandle, client, onUnlinked }: { maskedHandle: string | null; client: MessagingClient; onUnlinked: () => void }) {
+export function LinkedRow({ channel, label, maskedHandle, client, onUnlinked }: {
+  channel: RabbitChannel; label: string; maskedHandle: string | null; client: MessagingClient; onUnlinked: () => void;
+}) {
   const [undoing, setUndoing] = useState(false);
   const [failed, setFailed] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -44,9 +46,9 @@ function LinkedRow({ maskedHandle, client, onUnlinked }: { maskedHandle: string 
     timer.current = setTimeout(async () => {
       timer.current = null;
       setUndoing(false);
-      try { await client.rabbit.unlink("whatsapp"); onUnlinked(); }
+      try { await client.rabbit.unlink(channel); onUnlinked(); }
       catch (error: unknown) {
-        console.warn("[messaging] WhatsApp unlink failed", error instanceof Error ? error.name : "UnknownError");
+        console.warn("[messaging] unlink failed", error instanceof Error ? error.name : "UnknownError");
         setFailed(true);
       }
     }, UNLINK_UNDO_MS);
@@ -54,10 +56,10 @@ function LinkedRow({ maskedHandle, client, onUnlinked }: { maskedHandle: string 
   const undo = () => { if (timer.current) clearTimeout(timer.current); timer.current = null; setUndoing(false); };
   return (
     <>
-      <div style={row}>
+      <div style={panelRow}>
         <div>
-          <p style={{ margin: 0, fontSize: 13, fontWeight: 500 }}>Phone number</p>
-          <p style={muted}>{maskedHandle ?? "Linked"}</p>
+          <p style={{ margin: 0, fontSize: 13, fontWeight: 500 }}>{label}</p>
+          <p style={panelMuted}>{maskedHandle ?? "Linked"}</p>
         </div>
         {undoing ? (
           <span style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12 }}>
@@ -82,7 +84,7 @@ function LinkForm({ client, hasCode, onStarted }: { client: MessagingClient; has
   };
   return (
     <>
-      <form style={row} onSubmit={(event) => { event.preventDefault(); void start(); }}>
+      <form style={panelRow} onSubmit={(event) => { event.preventDefault(); void start(); }}>
         <label style={{ display: "flex", flexDirection: "column", gap: 4, flex: 1, fontSize: 13, fontWeight: 500 }}>
           Phone number
           <input type="tel" inputMode="tel" autoComplete="tel" placeholder="+49 151 1234 5678" value={phone} maxLength={24}
@@ -96,13 +98,13 @@ function LinkForm({ client, hasCode, onStarted }: { client: MessagingClient; has
 }
 
 function CodeRow({ code, remaining, onOpen }: { code: RabbitLinkStart; remaining: string | null; onOpen?: (url: string) => void }) {
-  if (!remaining) return <div style={divider}><p style={{ margin: 0, fontSize: 13 }}>This code expired. Get a new code.</p></div>;
+  if (!remaining) return <div style={panelDivider}><p style={{ margin: 0, fontSize: 13 }}>This code expired. Get a new code.</p></div>;
   const deepLink = code.deepLink;
   return (
-    <div style={divider}>
+    <div style={panelDivider}>
       <div>
         <p style={{ margin: 0, fontSize: 13, fontWeight: 500 }}>Link code</p>
-        <p style={muted}>{`Send ${code.code} to the Matrix WhatsApp number. ${remaining}.`}</p>
+        <p style={panelMuted}>{`Send ${code.code} to the Matrix WhatsApp number. ${remaining}.`}</p>
       </div>
       <span style={{ display: "flex", gap: 8 }}>
         <button type="button" onClick={() => { void navigator.clipboard?.writeText(code.code); }}>Copy code</button>
@@ -141,27 +143,27 @@ export function RabbitChannelPanel({ client, onOpen }: { client: MessagingClient
 
   if (failed) {
     return (
-      <div style={{ ...box, padding: 14 }} role="alert">
+      <div style={{ ...panelBox, padding: 14 }} role="alert">
         <p style={{ margin: 0, fontSize: 13 }}>WhatsApp status is unavailable right now.</p>
         <button type="button" onClick={() => void refresh()} style={{ marginTop: 8 }}>Try again</button>
       </div>
     );
   }
-  if (!status) return <div style={{ ...box, height: 96 }} aria-busy="true" aria-label="WhatsApp" />;
+  if (!status) return <div style={{ ...panelBox, height: 96 }} aria-busy="true" aria-label="WhatsApp" />;
   if (status.state === "linked") {
-    return <div style={box} aria-label="WhatsApp"><LinkedRow maskedHandle={status.maskedHandle} client={client} onUnlinked={() => void refresh()} /></div>;
+    return <div style={panelBox} aria-label="WhatsApp"><LinkedRow channel="whatsapp" label="Phone number" maskedHandle={status.maskedHandle} client={client} onUnlinked={() => void refresh()} /></div>;
   }
   const pendingRemaining = status.expiresAt ? remainingLabel(status.expiresAt, clock) : null;
   return (
-    <div style={box} aria-label="WhatsApp">
+    <div style={panelBox} aria-label="WhatsApp">
       <LinkForm client={client} hasCode={link !== null} onStarted={(started) => { setLink(started); void refresh(); }} />
       {link ? <CodeRow code={link} remaining={remainingLabel(link.expiresAt, clock)} onOpen={onOpen} /> : null}
       {!link && status.state === "linking" && pendingRemaining ? (
-        <div style={divider}>
-          <p style={muted}>{`A code for ${status.maskedHandle ?? "your number"} is waiting. ${pendingRemaining}. Get a new code to see it again.`}</p>
+        <div style={panelDivider}>
+          <p style={panelMuted}>{`A code for ${status.maskedHandle ?? "your number"} is waiting. ${pendingRemaining}. Get a new code to see it again.`}</p>
         </div>
       ) : null}
-      <p style={{ ...muted, padding: "0 14px 12px" }}>{WHATSAPP_REGION_NOTE}</p>
+      <p style={{ ...panelMuted, padding: "0 14px 12px" }}>{WHATSAPP_REGION_NOTE}</p>
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import {
-  RabbitConnectionStatusSchema, RabbitLinkStartSchema, SlackRouteSettingsSchema, SlackWorkspaceListSchema,
+  RabbitConnectionStatusSchema, RabbitLinkStartSchema, type RabbitChannel, SlackRouteSettingsSchema, SlackWorkspaceListSchema,
   type RabbitConnectionStatus, type RabbitLinkStart, type SlackRouteSettings, type SlackRouteSettingsUpdate, type SlackWorkspaceSummary,
 } from "@matrix-os/contracts";
 
@@ -34,10 +34,12 @@ export interface MessagingClient {
     };
   };
   rabbit: {
-    /** WhatsApp today; Telegram joins in C2. */
-    status(channel: "whatsapp"): Promise<RabbitConnectionStatus>;
-    link(channel: "whatsapp", input: { phone: string }): Promise<RabbitLinkStart>;
-    unlink(channel: "whatsapp"): Promise<void>;
+    status(channel: RabbitChannel): Promise<RabbitConnectionStatus>;
+    /** WhatsApp needs the declared phone number; Telegram links through a deep link. */
+    link(channel: RabbitChannel, input?: { phone: string }): Promise<RabbitLinkStart>;
+    /** Telegram (R-T2): the owner confirms the account that pressed Start. */
+    confirm(channel: "telegram", linkId: string): Promise<void>;
+    unlink(channel: RabbitChannel): Promise<void>;
   };
 }
 
@@ -52,7 +54,11 @@ export function createMessagingClient(transport: MessagingTransport): MessagingC
   return {
     rabbit: {
       async status(channel) { return RabbitConnectionStatusSchema.parse(await transport.get(`/api/messaging/rabbit/${channel}`)); },
-      async link(channel, input) { return RabbitLinkStartSchema.parse(await transport.post(`/api/messaging/rabbit/${channel}/link`, input)); },
+      async link(channel, input) { return RabbitLinkStartSchema.parse(await transport.post(`/api/messaging/rabbit/${channel}/link`, input ?? {})); },
+      async confirm(channel, linkId) {
+        if (!/^[0-9a-f-]{36}$/i.test(linkId)) throw new MessagingRequestError(422);
+        await transport.post(`/api/messaging/rabbit/${channel}/link/${linkId}/confirm`, {});
+      },
       async unlink(channel) { await transport.delete(`/api/messaging/rabbit/${channel}/connection`); },
     },
     slack: {
