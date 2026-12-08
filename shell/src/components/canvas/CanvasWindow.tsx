@@ -7,7 +7,8 @@ import { useWindowManager, type AppWindow } from "@/hooks/useWindowManager";
 import { useMobileViewport } from "@/hooks/useMobileViewport";
 import { useCanvasSettings } from "@/stores/canvas-settings";
 import { SHELL_Z_INDEX } from "@/lib/shell-layering";
-import { CanvasAppViewer } from "./CanvasAppViewer";
+import { WebEditorWorkspace } from "../editor/WebEditorWorkspace";
+import { CanvasAppViewer, openCanvasApp } from "./CanvasAppViewer";
 import "../desktop/builtin-surface-mounts";
 import { RegisteredBuiltinSurface } from "../desktop/ws9-builtins";
 import { TerminalApp } from "../terminal/TerminalApp";
@@ -509,7 +510,9 @@ export function CanvasWindow({ win, iconUrl, hidden = false, deferAppContent = f
           }}
         />
       ) : win.path === "__file-browser__" ? (
-        <FileBrowser windowId={win.id} mobile={isMobile} />
+        <FileBrowser windowId={win.id} mobile={isMobile} onOpenApp={openCanvasApp} />
+      ) : win.path === "__editor__" ? (
+        <WebEditorWorkspace />
       ) : win.path === "__preview-window__" ? (
         <PreviewWindow />
       ) : win.path === "__chat__" ? (

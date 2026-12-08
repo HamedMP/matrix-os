@@ -10,6 +10,7 @@ const projects = [
   ['packages/platform', 'tsconfig.typecheck.json', true],
   ['packages/proxy', 'tsconfig.json', true],
   ['packages/hostd', 'tsconfig.json', true],
+  ['packages/guardian', 'tsconfig.json', true],
   ['packages/edge-router', 'tsconfig.json', false],
   ['packages/pr-evidence-worker', 'tsconfig.json', false],
   // Browser-and-Node engine: its tsconfig pins `types: []` so no Node built-in leaks in.

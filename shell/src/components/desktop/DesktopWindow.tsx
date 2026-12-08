@@ -18,6 +18,7 @@ import { AppViewer } from "@/components/AppViewer";
 import { publishingAppSlugFromPath } from "@/components/app-viewer-helpers";
 import { AppSiteButton } from "@/components/app-sites/AppSiteButton";
 import { ChatApp } from "@/components/ChatApp";
+import { WebEditorWorkspace } from "@/components/editor/WebEditorWorkspace";
 import { FileBrowser } from "@/components/file-browser/FileBrowser";
 import { PreviewWindow } from "@/components/preview-window/PreviewWindow";
 import { TerminalApp } from "@/components/terminal/TerminalApp";
@@ -230,7 +231,9 @@ export function DesktopWindow({
             }}
           />
         ) : win.path === "__file-browser__" ? (
-          <FileBrowser windowId={win.id} />
+          <FileBrowser windowId={win.id} onOpenApp={onOpenWindow} />
+        ) : win.path === "__editor__" ? (
+          <WebEditorWorkspace />
         ) : win.path === "__preview-window__" ? (
           <PreviewWindow />
         ) : win.path === "__chat__" ? (
