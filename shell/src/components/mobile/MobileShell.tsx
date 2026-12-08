@@ -37,6 +37,7 @@ import {
   tapScale,
 } from "@/lib/motion";
 import { useChatContext } from "@/stores/chat-context";
+import { ShellMobileMatrixAgent } from "../matrix-agent/ShellMobileMatrixAgent";
 import { mobileAppsFromBootstrap } from "./mobile-app";
 import { getGatewayUrl } from "@/lib/gateway";
 import { webShellIconUrlForApp, webGalleryLauncherIconUrl } from "@/lib/web-desktop-app-launch";
@@ -599,6 +600,7 @@ export function MobileShell({ launchAppPath, sharedTerminalScopeId, onOpenComman
         }}
       />
 
+      <ShellMobileMatrixAgent chat={chat} openChat={() => openAppFromBridge("Chat", "__chat__")} />
       <Settings
         open={settingsOpen}
         onOpenChange={setSettingsOpen}

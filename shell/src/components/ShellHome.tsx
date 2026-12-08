@@ -31,6 +31,7 @@ import { isSelfHostedRuntime, SELF_HOSTED_SHELL_USER_ID } from "@/lib/self-host-
 import { AppSiteOwnerIdentityProvider } from "@/components/app-sites/AppSiteOwnerIdentity";
 import { NativeCollaborationActorProvider } from "@/lib/native-collaboration-identity";
 import { OwnerCollaborationParticipantProvider } from "@/lib/owner-collaboration-participant";
+import { ShellTalkHost } from "./voice/ShellTalkHost";
 
 const LAUNCHABLE_BUILT_IN_PATHS = new Set([
   "__terminal__",
@@ -251,6 +252,7 @@ function ShellHomeBody({
         </div>
 
         <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
+        <ShellTalkHost isMobile={isMobile} />
         <ApprovalDialog />
       </div>
     </NotificationChatPresenceContext>

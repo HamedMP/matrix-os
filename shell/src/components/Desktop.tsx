@@ -40,6 +40,7 @@ import { ShellExternalMcpApprovalsPill } from "./ShellExternalMcpApprovalsPill";
 import { DesktopOnboardingWidget } from "./onboarding-widget/DesktopOnboardingWidget";
 import { useGettingStartedDestination } from "./onboarding/use-getting-started-destination";
 import { ShellGetStartedGate } from "./get-started/ShellGetStartedGate";
+import { ShellMatrixAgentHost } from "./matrix-agent/ShellMatrixAgentHost";
 import { nameToSlug } from "@/lib/utils";
 import { iconUrlForSlug } from "@/lib/app-launch";
 import { versionedIconUrl } from "@/lib/icon-url";
@@ -838,6 +839,8 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
     mcpSettingsOpen: settingsOpen,
   }), [openAppOrFocus, openWebSettings, settingsOpen]);
   const openGettingStartedWork = useGettingStartedDestination(chat, openAppOrFocus);
+  const openMatrixChat = useCallback(() => openAppOrFocus("__chat__", "Chat"), [openAppOrFocus]);
+  const openMatrixModelSettings = useCallback(() => openWebSettings("agents-providers"), [openWebSettings]);
 
   const canvasToolbarChild = desktopMode === "canvas" ? (
     <CanvasToolbar
@@ -1379,6 +1382,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
       <ShellGetStartedGate>
         <DesktopOnboardingWidget accountId={cacheScope?.userId ?? null} chat={chat} openApp={openAppOrFocus} onOpenSettings={openWebSettings} />
       </ShellGetStartedGate>
+      <ShellMatrixAgentHost view={desktopMode === "canvas" ? "canvas" : "desktop"} chat={chat} openChat={openMatrixChat} openModelSettings={openMatrixModelSettings} />
       <Settings
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
