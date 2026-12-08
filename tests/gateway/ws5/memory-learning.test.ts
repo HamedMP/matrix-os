@@ -69,11 +69,11 @@ it("saves a fact the owner said as active and anything else as a suggestion, sou
 // Fault: "Remember this chat" off, Pause, a shared chat or the host kill switch still let a fact through.
 it("stores nothing when the chat switch is off, memory is paused, the chat is shared or the host is off", async () => {
   const owner = routes();
-  expect((await call(owner, `/api/chats/${chatId}/memory-learning`, { learning: "off" }, "PATCH")).status).toBe(200);
+  expect((await call(owner, `/api/chats/${chatId}/memory-learning`, { learning: "off", baseRevision: 0 }, "PATCH")).status).toBe(200);
   const off = await (await call(routes({ run: true }), "/api/memory/remember", { content: "I prefer short answers" })).json();
   expect(off).toMatchObject({ stored: false, reason: "chat_off" });
   expect(off.text).not.toContain("short answers");
-  await call(owner, `/api/chats/${chatId}/memory-learning`, { learning: "on" }, "PATCH");
+  expect((await call(owner, `/api/chats/${chatId}/memory-learning`, { learning: "on", baseRevision: 1 }, "PATCH")).status).toBe(200);
   await memory.setSettings(h.owner(), { baseRevision: 0, paused: true });
   expect(await (await call(routes({ run: true }), "/api/memory/remember", { content: "I prefer short answers" })).json()).toMatchObject({ stored: false, reason: "paused" });
   await memory.setSettings(h.owner(), { baseRevision: 1, paused: false });
@@ -85,9 +85,25 @@ it("stores nothing when the chat switch is off, memory is paused, the chat is sh
 });
 
 it("lets only the owner flip the switch, never a delegated run", async () => {
-  expect((await call(routes({ run: true }), `/api/chats/${chatId}/memory-learning`, { learning: "off" }, "PATCH")).status).toBe(403);
-  expect(await (await routes().request(`/api/chats/${chatId}/memory-learning`)).json()).toEqual({ learning: "on", shared: false });
-  expect((await call(routes(), `/api/chats/${chatId}/memory-learning`, { learning: "maybe" }, "PATCH")).status).toBe(400);
+  expect((await call(routes({ run: true }), `/api/chats/${chatId}/memory-learning`, { learning: "off", baseRevision: 0 }, "PATCH")).status).toBe(403);
+  expect(await (await routes().request(`/api/chats/${chatId}/memory-learning`)).json()).toEqual({ learning: "on", shared: false, revision: 0 });
+  expect((await call(routes(), `/api/chats/${chatId}/memory-learning`, { learning: "maybe", baseRevision: 0 }, "PATCH")).status).toBe(400);
+  expect((await call(routes(), `/api/chats/${chatId}/memory-learning`, { learning: "off" }, "PATCH")).status).toBe(400);
+});
+
+// Fault: a delayed On (sent before the owner chose Off) lands last, so the chat keeps learning while the switch reads off.
+it("refuses a switch write based on a superseded state", async () => {
+  const owner = routes();
+  const path = `/api/chats/${chatId}/memory-learning`;
+  const off = await call(owner, path, { learning: "off", baseRevision: 0 }, "PATCH");
+  expect(await off.json()).toEqual({ learning: "off", revision: 1 });
+  const delayedOn = await call(owner, path, { learning: "on", baseRevision: 0 }, "PATCH");
+  expect(delayedOn.status).toBe(409);
+  expect(await delayedOn.json()).toMatchObject({ error: { code: "conflict", currentRevision: 1 } });
+  expect(await (await owner.request(path)).json()).toEqual({ learning: "off", shared: false, revision: 1 });
+  expect(await (await call(routes({ run: true }), "/api/memory/remember", { content: "I prefer short answers" })).json())
+    .toMatchObject({ stored: false, reason: "chat_off" });
+  expect((await call(owner, "/api/chats/chat_missing_switch/memory-learning", { learning: "off", baseRevision: 0 }, "PATCH")).status).toBe(404);
 });
 
 it("never recalls private memories into a shared chat", async () => {
