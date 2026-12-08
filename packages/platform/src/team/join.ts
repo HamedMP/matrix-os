@@ -221,7 +221,7 @@ export class TeamJoin {
       .where("i.invite_id", "=", input.inviteId).where("i.organization_id", "=", input.organizationId)
       .executeTakeFirst();
     if (!invite) throw new TeamOrgError("not_found", "Invite not found");
-    const decided = await this.deps.db.transaction().execute(async (trx) => {
+    const decided = await withSeatReturn(this.deps.db, async (trx, reopen) => {
       // Same lock order as revoke: the invite row before its redemptions (no deny/revoke deadlock).
       await lockInviteRow(trx, input.inviteId);
       const row = await trx.updateTable("organization_invite_redemptions")
@@ -229,7 +229,7 @@ export class TeamJoin {
         .where("invite_id", "=", input.inviteId).where("actor_id", "=", input.actorId).where("state", "=", "awaiting_approval")
         .returning("state")
         .executeTakeFirst();
-      if (row && input.decision === "deny") await returnSeat(trx, input.inviteId);
+      if (row && input.decision === "deny") await returnSeat(trx, input.inviteId, reopen);
       return row;
     });
     if (!decided) throw new TeamOrgError("conflict", "Changed elsewhere");
@@ -250,23 +250,28 @@ export class TeamJoin {
     let retried = 0;
     let failed = 0;
     for (const row of stuck) {
-      if (Number(row.attempts) >= UPSTREAM_MAX_ATTEMPTS || row.state === "revoked") {
-        const leaseStart = new Date(this.now().getTime() - CLAIM_LEASE_MS);
-        const marked = await this.deps.db.transaction().execute(async (trx) => {
-          await lockInviteRow(trx, row.invite_id);
-          const updated = await trx.updateTable("organization_invite_redemptions")
-            .set({ state: "failed", updated_at: this.now() })
-            .where("invite_id", "=", row.invite_id).where("actor_id", "=", row.actor_id).where("state", "=", "awaiting_upstream")
-            .where("updated_at", "<=", leaseStart)
-            .returning("actor_id").executeTakeFirst();
-          if (updated) await returnSeat(trx, row.invite_id);
-          return Boolean(updated);
-        });
-        if (marked) failed += 1;
-        continue;
+      // One bad row is logged and skipped; it never stops the rest of the sweep.
+      try {
+        if (Number(row.attempts) >= UPSTREAM_MAX_ATTEMPTS || row.state === "revoked") {
+          const leaseStart = new Date(this.now().getTime() - CLAIM_LEASE_MS);
+          const marked = await withSeatReturn(this.deps.db, async (trx, reopen) => {
+            await lockInviteRow(trx, row.invite_id);
+            const updated = await trx.updateTable("organization_invite_redemptions")
+              .set({ state: "failed", updated_at: this.now() })
+              .where("invite_id", "=", row.invite_id).where("actor_id", "=", row.actor_id).where("state", "=", "awaiting_upstream")
+              .where("updated_at", "<=", leaseStart)
+              .returning("actor_id").executeTakeFirst();
+            if (updated) await returnSeat(trx, row.invite_id, reopen);
+            return Boolean(updated);
+          });
+          if (marked) failed += 1;
+          continue;
+        }
+        await this.completeUpstream(row, row.actor_id, row.organization_name);
+        retried += 1;
+      } catch (error: unknown) {
+        console.warn("[team] stuck join sweep failed for one row", error instanceof Error ? error.name : "UnknownError");
       }
-      await this.completeUpstream(row, row.actor_id, row.organization_name);
-      retried += 1;
     }
     return { retried, failed };
   }
@@ -317,20 +322,37 @@ async function lockInviteRow(trx: Kysely<TeamOrgDatabase>, inviteId: string) {
   await trx.selectFrom("organization_invites").select("invite_id").where("invite_id", "=", inviteId).forUpdate().execute();
 }
 
-/** Gives a seat back: a used-up invite that is not past its expiry becomes pending again. */
-async function returnSeat(trx: Kysely<TeamOrgDatabase>, inviteId: string) {
+/**
+ * Gives a seat back. A used-up invite reopens only if it is in date and no replacement for the same
+ * email is pending; with `reopen: false` it stays closed (used after a concurrent replacement won).
+ */
+async function returnSeat(trx: Kysely<TeamOrgDatabase>, inviteId: string, reopen = true) {
   await trx.updateTable("organization_invites")
     .set({
       use_count: sql`greatest(use_count - 1, 0)`,
-      // A used-up invite reopens only if it is still in date and no replacement invite for the same
-      // email is pending (the pending-email unique index would otherwise reject it).
-      state: sql`CASE WHEN state = 'exhausted' AND expires_at > now() AND NOT EXISTS (
-        SELECT 1 FROM organization_invites other
-        WHERE other.organization_id = organization_invites.organization_id AND other.state = 'pending'
-          AND other.email_lower = organization_invites.email_lower AND other.invite_id <> organization_invites.invite_id
-      ) THEN 'pending' ELSE state END`,
+      state: reopen
+        ? sql`CASE WHEN state = 'exhausted' AND expires_at > now() AND NOT EXISTS (
+            SELECT 1 FROM organization_invites other
+            WHERE other.organization_id = organization_invites.organization_id AND other.state = 'pending'
+              AND other.email_lower = organization_invites.email_lower AND other.invite_id <> organization_invites.invite_id
+          ) THEN 'pending' ELSE state END`
+        : sql`state`,
       revision: sql`revision + 1`,
     })
     .where("invite_id", "=", inviteId)
     .execute();
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "23505";
+}
+
+/** Runs a seat-returning step; if a replacement invite took the email meanwhile, repeats it with the invite kept closed. */
+async function withSeatReturn<T>(db: Kysely<TeamOrgDatabase>, step: (trx: Kysely<TeamOrgDatabase>, reopen: boolean) => Promise<T>): Promise<T> {
+  try {
+    return await db.transaction().execute((trx) => step(trx, true));
+  } catch (error: unknown) {
+    if (!isUniqueViolation(error)) throw error;
+    return db.transaction().execute((trx) => step(trx, false));
+  }
 }
