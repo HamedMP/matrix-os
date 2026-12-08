@@ -7,3 +7,4 @@ export * from "./SettingsNavItem.js";
 export * from "./SettingsRow.js";
 export * from "./SettingsEmptyCard.js";
 export * from "./SettingsPageView.js";
+export * from "./settings-flags.js";
