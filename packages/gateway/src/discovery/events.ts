@@ -98,7 +98,9 @@ export async function listDiscoveryEvents(db: DiscoveryDb, programmeId: string, 
     });
   }
   const prunedThrough = Number(rows[0]?.pruned_through ?? 0);
-  return { items, cursor: items.at(-1)?.seq ?? after, gap: after < prunedThrough };
+  // An empty page behind the watermark has nothing left to read below it. Continuing from the
+  // watermark reports the gap once, where the old cursor would report it on every poll.
+  return { items, cursor: items.at(-1)?.seq ?? Math.max(after, prunedThrough), gap: after < prunedThrough };
 }
 
 /**

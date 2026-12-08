@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Hono } from "hono";
 import { PROGRAMME_LIMITS, ProgrammeDetailSchema, ProgrammeOverviewSchema, DiscoveryStatusSchema, DiscoveryEventPageSchema } from "../../../packages/contracts/src/discovery/index.js";
 import { startDiscovery, type DiscoveryRuntime } from "../../../packages/gateway/src/startup/discovery.js";
+import { pruneDiscoveryEvents } from "../../../packages/gateway/src/discovery/events.js";
 import { createOwnerPrincipalResolver } from "../../../packages/gateway/src/discovery/principal.js";
 import { createTestDb, headerActor, programmeBody, req, staticGate } from "./helpers.js";
 
@@ -130,6 +131,19 @@ describe("/api/discovery programmes", () => {
     const next = DiscoveryEventPageSchema.parse(await (await app.request(req(`/api/discovery/programmes/${pid}/events?after=${page.cursor}`))).json());
     expect(next.items).toEqual([]);
     expect(next.gap).toBe(false);
+  });
+
+  it("reports an empty retention gap once, then continues from the prune watermark", async () => {
+    const pid = (await (await create()).json()).programme.id;
+    await app.request(req(`/api/discovery/programmes/${pid}`, { method: "PATCH", body: { baseRevision: 1, title: "Renamed" } }));
+    const events = async (after: number) => DiscoveryEventPageSchema.parse(await (await app.request(req(`/api/discovery/programmes/${pid}/events?after=${after}`))).json());
+    expect((await events(0)).cursor).toBe(2);
+    // Retention removes every remaining event while a window still holds cursor 1.
+    expect(await pruneDiscoveryEvents(handle.db as never, new Date(Date.now() + 31 * 86_400_000))).toBe(2);
+    const gap = await events(1);
+    expect(gap).toEqual({ items: [], cursor: 2, gap: true });
+    // The window reloads once and its next poll is quiet.
+    expect(await events(gap.cursor)).toEqual({ items: [], cursor: 2, gap: false });
   });
 
   it("opens at the latest cursor without returning history and polls the next change", async () => {
