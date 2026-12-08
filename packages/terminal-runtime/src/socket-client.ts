@@ -12,6 +12,7 @@ import {
   type TerminalWorkspace,
 } from "@matrix-os/contracts";
 import { z } from "zod/v4";
+import { TerminalEngineStatusSchema, type TerminalEngineStatus } from "@matrix-os/contracts/terminal-engine";
 import { terminalRuntimeErrorFromDetails } from "./errors.js";
 import { TerminalCommandStateRefSchema, TerminalCommandStateSchema, type TerminalCommandState } from "./terminal-command-state.js";
 import { TerminalCommandResultRefSchema, TerminalCommandResultSchema, type TerminalCommandResult } from './terminal-command-state.js';
@@ -53,6 +54,11 @@ export class TerminalRuntimeSocketClient {
 
   async listWorkspaces(): Promise<TerminalWorkspace[]> {
     return z.array(TerminalWorkspaceSchema).max(1_000).parse(await this.call("ListWorkspaces", {}));
+  }
+
+  /** Null from a runtime that predates herdr-core (spec 2772 A1). */
+  async engineStatus(): Promise<TerminalEngineStatus | null> {
+    return TerminalEngineStatusSchema.nullable().parse(await this.call("EngineStatus", {}));
   }
 
   async listAgentStatuses(): Promise<TerminalAgentStatusEntry[]> {
