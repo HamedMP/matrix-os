@@ -164,3 +164,16 @@
 .mxs-matched { font-size: 11px; color: var(--mxs-faint); }
 .mxs-empty-state { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 24px 0; }
 .mxs-build-hint { color: var(--mxs-muted); display: flex; align-items: center; gap: 4px; }
+
+/* Detail: reviews, rating, share (79.4) */
+.mxs-detail__actions { display: flex; gap: 8px; align-items: center; }
+.mxs-review-list { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 !important; }
+.mxs-stars { color: var(--mxs-warning); letter-spacing: 1px; }
+.mxs-stars__off { color: var(--mxs-border); }
+.mxs-rate { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; max-width: 520px; }
+.mxs-rate__stars { display: flex; gap: 2px; }
+.mxs-rate__stars button { background: none; border: 0; font-size: 20px; color: var(--mxs-border); cursor: pointer; padding: 0 2px; }
+.mxs-rate__stars button[data-on] { color: var(--mxs-warning); }
+.mxs-rate textarea { min-height: 64px; border: 1px solid var(--mxs-border); border-radius: 8px; padding: 8px; font: inherit; color: inherit; background: var(--mxs-surface); }
+.mxs-rate__foot { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
+.mxs-rate__foot .mxs-muted { margin-right: auto; }

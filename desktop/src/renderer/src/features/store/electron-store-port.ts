@@ -1,4 +1,4 @@
-import type { StoreCatalogQuery, StoreConnectFailure, StoreIcon, StoreInstallStart, StoreSearchQuery } from "@matrix-os/contracts/store";
+import type { StoreCatalogQuery, StoreConnectFailure, StoreIcon, StoreInstallStart, StoreRatingSet, StoreSearchQuery } from "@matrix-os/contracts/store";
 import { useCreateAppRequest } from "../../stores/create-app-request";
 import { openChatIndex } from "../mission-control/navigation-roots";
 import { activeConnectionIds, hasNewActiveConnection, startConnectPoll } from "@matrix-os/ui";
@@ -47,6 +47,11 @@ export function createElectronStorePort(api: ApiClient, runtimeSlot: string, pla
       return post("/api/store/installs/plan", { listingId });
     },
     installStart: (body: StoreInstallStart) => post("/api/store/installs", body),
+    reviews: (id, cursor, signal) => get(`/api/store/listings/${encodeURIComponent(id)}/reviews${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`, signal),
+    setRating: async (id, body: StoreRatingSet) => {
+      runtime ??= api.forRuntime(runtimeSlot);
+      return runtime.put<unknown>(`/api/store/listings/${encodeURIComponent(id)}/rating`, body, { timeoutMs: REQUEST_TIMEOUT_MS }).catch(toStoreError);
+    },
     installJob: (jobId, signal) => get(`/api/store/installs/${encodeURIComponent(jobId)}`, signal),
     connect: (service, signal) => connectElectron(api, service, signal),
     flags: signal => get("/api/store/flags", signal),

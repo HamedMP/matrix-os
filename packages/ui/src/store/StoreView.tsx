@@ -8,6 +8,7 @@ import {
 } from "@matrix-os/contracts/store";
 import { StoreDiscover } from "./StoreDiscover.js";
 import { InstallDialog } from "./InstallDialog.js";
+import { StoreReviews } from "./StoreReviews.js";
 import { StoreSearchPageView } from "./StoreSearch.js";
 import { useStoreSearch, type StoreSearchFilters } from "./use-store-search.js";
 import { StoreAppIcon, StoreAppRow, StoreGetButton, StoreIntegrationChip, StoreMeta, StoreCreatorAvatar } from "./StoreParts.js";
@@ -68,6 +69,19 @@ function CategoryPage({ client, category, iconUrl, actions }: {
   );
 }
 
+/** R-DT-6: copies the public listing URL; the state message is the only feedback. */
+function ShareButton({ listing }: { listing: StoreListingView }) {
+  const [copied, setCopied] = useState<"idle" | "copied" | "failed">("idle");
+  const publisher = listing.creator.kind === "matrix" ? "matrix" : listing.creator.handle ?? "apps";
+  const url = `https://app.matrix-os.com/store/${encodeURIComponent(publisher)}/${encodeURIComponent(listing.slug)}`;
+  return (
+    <button type="button" className="mxs-btn mxs-btn--ghost" aria-label={`Share ${listing.name}`} onClick={async () => {
+      try { await navigator.clipboard.writeText(url); setCopied("copied"); }
+      catch (error) { console.warn("[store] copy failed", error instanceof Error ? error.name : "UnknownError"); setCopied("failed"); }
+    }}>{copied === "copied" ? "Link copied" : copied === "failed" ? "Couldn't copy" : "Share"}</button>
+  );
+}
+
 function ListingPage({ client, id, inventory, iconUrl, actions }: {
   client: StoreClient; id: string; inventory: StoreInventory | undefined; iconUrl(l: StoreListingView): string;
   actions: { onGet(l: StoreListingView): void; onOpen(l: StoreListingView): void };
@@ -85,7 +99,10 @@ function ListingPage({ client, id, inventory, iconUrl, actions }: {
             <p className="mxs-muted">{listing.tagline}</p>
             <p className="mxs-detail__by"><StoreCreatorAvatar creator={listing.creator} /> <StoreMeta listing={listing} withCategory /> <span className="mxs-muted">· v{listing.version}</span></p>
           </div>
-          <StoreGetButton listing={listing} {...actions} />
+          <div className="mxs-detail__actions">
+            <ShareButton listing={listing} />
+            <StoreGetButton listing={listing} {...actions} />
+          </div>
         </header>
         {/* R-DT-3: "N of M connected" only when M > 0 and the inventory is known. */}
         {listing.worksWith.length > 0 ? (
@@ -99,10 +116,15 @@ function ListingPage({ client, id, inventory, iconUrl, actions }: {
             <p className="mxs-muted">Missing one? You can still install. The app works in limited mode until you connect it.</p>
           </section>
         ) : null}
+        <StoreReviews client={client} listing={listing} />
         <section aria-labelledby="mxs-about">
           <h3 id="mxs-about" className="mxs-section-title">About</h3>
           <p>{listing.description}</p>
           {listing.highlights.length > 0 ? <ul className="mxs-highlights">{listing.highlights.map(h => <li key={h}>{h}</li>)}</ul> : null}
+        </section>
+        <section aria-labelledby="mxs-versions">
+          <h3 id="mxs-versions" className="mxs-section-title">Version</h3>
+          <p className="mxs-muted">Version {listing.version} · updated {new Date(listing.updatedAt).toLocaleDateString()}</p>
         </section>
         <section aria-labelledby="mxs-where">
           <h3 id="mxs-where" className="mxs-section-title">Where it runs</h3>
@@ -180,7 +202,7 @@ export function StoreView({ port }: StoreViewProps) {
       </div>
       <main className="mxs-body">
         {route.kind === "discover" ? render(home, retryHome, value => (
-          <StoreDiscover home={value} inventory={inventoryValue} iconUrl={iconUrl} onCategory={category => setRoute({ kind: "category", category })} {...actions} />
+          <StoreDiscover home={value} onRetry={retryHome} inventory={inventoryValue} iconUrl={iconUrl} onCategory={category => setRoute({ kind: "category", category })} {...actions} />
         )) : route.kind === "search" ? (
           <SearchRoute client={client} q={route.q} inventory={inventoryValue} iconUrl={iconUrl} onBuild={prompt => port.buildWithMatrix(prompt)} actions={actions} />
         ) : route.kind === "category" ? (

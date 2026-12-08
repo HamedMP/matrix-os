@@ -42,7 +42,7 @@ import {
 import type { Orchestrator } from './orchestrator.js';
 import { createSocialApi } from './social.js';
 import { createStoreApi } from './store-api.js';
-import { createStoreRoutes } from './store/routes.js';
+import { createStoreMachineRoutes, createStoreRoutes } from './store/routes.js';
 import { seedStoreFromBundledGallery } from './store/startup.js';
 import { createSocialFeedApi } from './social-api.js';
 import type { ClerkAuth } from './clerk-auth.js';
@@ -880,6 +880,7 @@ export function createApp(deps: {
 
   // --- Matrix Store v2 public catalog (spec 2786); legacy /api/store keeps its GETs until S-R2 ---
   app.route('/api/store/v2', createStoreRoutes({ db, edgeSecret: appEnv.EDGE_ROUTER_SECRET }));
+  app.route('/internal/containers/:handle/store', createStoreMachineRoutes({ db, platformSecret }));
   void db.ready.then(() => seedStoreFromBundledGallery(db)).catch((error: unknown) => console.warn('[store] first-party seed failed', error instanceof Error ? error.name : 'UnknownError'));
 
   // Auth middleware for admin API routes below

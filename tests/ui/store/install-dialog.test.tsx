@@ -52,6 +52,8 @@ function setup(options: { connectResult?: "connected" | StoreConnectFailure; fai
     catalog: q => call(`/api/store/catalog?${new URLSearchParams(q as Record<string, string>)}`),
     listing: id => call(`/api/store/listings/${encodeURIComponent(id)}`),
     search: q => call(`/api/store/search?${new URLSearchParams({ ...q, worksWith: q.worksWith?.join(",") ?? "" } as Record<string, string>)}`.replace(/&worksWith=(?=&|$)/, "")),
+    reviews: id => call(`/api/store/listings/${encodeURIComponent(id)}/reviews`),
+    setRating: async () => ({ average: 5, count: 1 }),
     buildWithMatrix: () => undefined,
     connections: async () => connections,
     iconUrl: () => "",
