@@ -8,7 +8,7 @@ import {
 import { createFreeCapacityPort, readRegionOccupancy } from '../../../packages/platform/src/growth/capacity-port.js';
 import { ensureFreeRegion } from '../../../packages/platform/src/growth/regions-repository.js';
 import { joinWaitlist, listActiveEntries, waitingPosition } from '../../../packages/platform/src/growth/waitlist-repository.js';
-import { getFreeTierInvite } from '../../../packages/platform/src/free-tier/invites.js';
+import { addFreeTierInvite, getFreeTierInvite, redeemFreeTierInvite, removeFreeTierInvite } from '../../../packages/platform/src/free-tier/invites.js';
 import { withAccountDeletionOwnerLock } from '../../../packages/platform/src/account-deletion/admission.js';
 import { buildFreeEntitlement } from '../../../packages/platform/src/free-tier/free-entitlement.js';
 import { writeFreeEntitlement } from '../../../packages/platform/src/free-tier/former-paid-owner.js';
@@ -392,5 +392,37 @@ describe.skipIf(!freeTierPostgresUrl)('holds against real Postgres', () => {
     await Promise.all([paceInvites(a, { at: now }), paceInvites(b, { at: now })]);
     const holds = await a.executor.selectFrom('growth_waitlist_holds').select('id').where('region_id', '=', REGION.id).execute();
     expect(holds).toHaveLength(5);
+  });
+
+  it.each(['unclaimed', 'claimed'] as const)('refuses redemption of an expired %s hold before the sweep', async (state) => {
+    const [a, b] = scoped.pools as [PlatformDB, PlatformDB];
+    const owner = `user_${state}expired`;
+    const now = new Date();
+    const issued = new Date(now.getTime() - (state === 'unclaimed' ? HOLD_DURATION_MS : CLAIMED_HOLD_RESERVE_MS) - 5_000);
+    await ensureFreeRegion(a, { id: 'eu-expiry', label: 'Expiry', cap: 100 });
+    const regionId = 'eu-expiry';
+    await joinWaitlist(a, { regionId, clerkUserId: owner, emailHmac: 'c'.repeat(64), useCase: 'coding', now: issued });
+    const invited = await inviteNext(a, { regionId, count: 1, at: issued, invitedBy: 'growth-pacer' });
+    if (invited.kind !== 'invited' || !invited.holds[0]) throw new Error('test hold not issued');
+    const { holdId } = invited.holds[0];
+    if (state === 'claimed') expect(await claimHold(a, { clerkUserId: owner, holdId, at: issued })).toMatchObject({ kind: 'claimed' });
+    expect(await claimHold(a, { clerkUserId: owner, holdId, at: now })).toEqual({ kind: 'expired' });
+    expect(await redeemFreeTierInvite(b, owner)).toBe('not_invited');
+    expect((await getFreeTierInvite(a, owner))?.consumedAt).toBeNull();
+  });
+
+  it('sweeping a hold leaves a replacement staff invite redeemable', async () => {
+    const [a, b] = scoped.pools as [PlatformDB, PlatformDB];
+    const owner = 'user_replacement';
+    const regionId = 'eu-replacement';
+    await ensureFreeRegion(a, { id: regionId, label: 'Replacement', cap: 100 });
+    await joinWaitlist(a, { regionId, clerkUserId: owner, emailHmac: 'c'.repeat(64), useCase: 'coding', now: T0 });
+    const invited = await inviteNext(a, { regionId, count: 1, at: T0, invitedBy: 'growth-pacer' });
+    if (invited.kind !== 'invited' || !invited.holds[0]) throw new Error('test hold not issued');
+    expect(await removeFreeTierInvite(b, owner)).toBe('removed');
+    expect(await addFreeTierInvite(b, { clerkUserId: owner, invitedBy: 'ops' })).toBe('created');
+    expect(await releaseExpiredHolds(a, { at: at(HOLD_DURATION_MS + HOLD_CLAIM_GRACE_MS) }))
+      .toContainEqual({ holdId: invited.holds[0].holdId, clerkUserId: owner, regionId });
+    expect(await redeemFreeTierInvite(b, owner)).toBe('redeemed');
   });
 });
