@@ -10,6 +10,7 @@ import { snapshot } from "./provider-managed-credit-fixture";
 
 it("opens the selected route from the Studio table while keeping account management reachable", () => {
   const data = snapshot();
+  data.supportedActions = [];
   const pi = {...data.harnesses[0]!, id: "pi_default", harness: "pi" as const, displayName: "Pi", enabled: true,
     route: {kind: "configurable" as const, modelId: "sonnet", providerId: "anthropic"}, accessSourceId: data.accessSources[0]!.id};
   data.harnesses.push(pi);
@@ -150,13 +151,19 @@ it("uses catalog setup status when Hermes is also discovered by the workflow inv
   const data = snapshot();
   const entry = data.harnessCatalog!.find(item => item.harness === "hermes")!;
   Object.assign(entry, {displayName: "Hermes", available: true, runnable: false, installState: "installed", safeReason: "setup_required"});
+  entry.setupAction = "open_terminal";
+  const setup = vi.fn().mockResolvedValue(true);
   const item = {harnessInstanceId: "hermes_default", harness: "hermes", displayName: "Hermes", installState: "installed",
     loginMethods: [], apiKeyProviders: [], install: false, uninstall: false, logs: false};
   const client = { capabilities: vi.fn().mockResolvedValue([item]), start:vi.fn(), get:vi.fn(), cancel:vi.fn(), submitKey:vi.fn(), logs:vi.fn() };
-  render(<AgentsProvidersView studioRoutes snapshot={data} workflowClient={client} selectedHarnessId={null} onSelectHarness={vi.fn()}
+  render(<AgentsProvidersView studioRoutes snapshot={data} workflowClient={client} onSetupHarness={setup} selectedHarnessId={null} onSelectHarness={vi.fn()}
     onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} />);
   await waitFor(() => expect(document.getElementById("matrix-ap-details-hermes_default-trigger")).toBeTruthy());
-  expect(within(screen.getByRole("row", {name: /^Hermes /})).getByText("Setup required")).toBeTruthy();
+  const row = within(screen.getByRole("row", {name: /^Hermes /}));
+  expect(row.getByText("Setup required")).toBeTruthy();
+  fireEvent.click(row.getByRole("button", {name:"Hermes"}));
+  fireEvent.click(screen.getByRole("button", {name:"Open setup in Terminal"}));
+  expect(setup).toHaveBeenCalledWith("hermes");
 });
 
 it("opens the actual ChatGPT connection action without a harness workflow or starting sign-in", async () => {
@@ -165,9 +172,9 @@ it("opens the actual ChatGPT connection action without a harness workflow or sta
     connect:vi.fn(), cancel:vi.fn(), disconnect:vi.fn(), refreshModels:vi.fn(), setGrant:vi.fn()};
   render(<AgentsProvidersView studioRoutes snapshot={snapshot()} localChatgptClient={local} selectedHarnessId={null} onSelectHarness={vi.fn()}
     onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} />);
-  const add = screen.getByRole("button", {name: "Add account"});
-  await waitFor(() => expect((add as HTMLButtonElement).disabled).toBe(false));
-  fireEvent.click(add);
+  await waitFor(() => expect(screen.getByRole("button", {name:"Add account"}).getAttribute("aria-haspopup")).toBe("menu"));
+  fireEvent.keyDown(screen.getByRole("button", {name:"Add account"}), {key:"ArrowDown"});
+  fireEvent.click(await screen.findByRole("menuitem", {name:"Connect ChatGPT"}));
   const connect = screen.getByRole("button", {name: "Continue with ChatGPT"});
   await waitFor(() => expect(document.activeElement).toBe(connect));
   expect(local.connect).not.toHaveBeenCalled();
@@ -200,6 +207,7 @@ it("renders an effective Pi route and a rejected native Claude binding from the 
 
 it("opens the Web API-key form from the advertised Matrix connection independently of native workflows", async () => {
   const data = snapshot();
+  data.supportedActions = [];
   data.matrixAnthropicConnection = {connectionId:"matrix_anthropic_api",providerId:"anthropic",executionKind:"direct_pi",
     billingKind:"api_key",revision:0,enabled:false,credentialGeneration:null,sourceCredentialGeneration:null,
     state:"disconnected",models:[],actions:["connect"],checkedAt:null,staleAfter:null,supports:{rootChat:true,recipeBots:true}};
@@ -212,4 +220,21 @@ it("opens the Web API-key form from the advertised Matrix connection independent
   fireEvent.click(open);
   expect(screen.getByLabelText("Anthropic API key")).toBeTruthy();
   expect(api.connect).not.toHaveBeenCalled();
+});
+
+it("focuses the retained native sign-in when only the Settings start_login action is available", async () => {
+  const data = snapshot();
+  const harness = data.harnesses[0]!;
+  harness.installState = "installed";
+  harness.loginMethods = ["terminal"];
+  harness.accountIds = [];
+  data.supportedActions = ["start_login"];
+  const mutate = vi.fn();
+  render(<AgentsProvidersView studioRoutes snapshot={data} selectedHarnessId={null} onSelectHarness={vi.fn()}
+    onRefresh={vi.fn()} onMutate={mutate} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", {name: "Add account"}));
+  const login = await screen.findByRole("button", {name: "Sign in"});
+  expect(login.closest("details")?.open).toBe(true);
+  expect(document.activeElement).toBe(login);
+  expect(mutate).not.toHaveBeenCalled();
 });

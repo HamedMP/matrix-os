@@ -1,18 +1,20 @@
 import type { StudioAccountTarget } from "./studio-account-target.js";
 import { Plus } from "lucide-react";
 import { useEffect, useRef } from "react";
-import type { ProviderHarnessInstance } from "@matrix-os/contracts";
+import type { ProviderAccount, ProviderHarnessInstance } from "@matrix-os/contracts";
 import { Button } from "../Button.js";
 import { Menu } from "../studio/shell/Menu.js";
 import type { ProviderWorkflowClient, ProviderWorkflowUICapability } from "./types.js";
 
-export function StudioAddAccount({ capabilities, client, personal, harnesses, disabled, open }: {
+export function StudioAddAccount({ capabilities, client, personal, harnesses, accounts, legacyLogin, disabled, open }: {
   capabilities: ProviderWorkflowUICapability[];
   client?: ProviderWorkflowClient;
   personal: readonly (StudioAccountTarget | null)[];
   harnesses: readonly ProviderHarnessInstance[];
+  accounts: readonly ProviderAccount[];
+  legacyLogin: boolean;
   disabled: boolean;
-  open: (capability: ProviderWorkflowUICapability) => void;
+  open: (id: string, kind: ProviderHarnessInstance["harness"]) => void;
 }) {
   const frame = useRef<number | null>(null);
   useEffect(() => () => { if (frame.current !== null) cancelAnimationFrame(frame.current); }, [client]);
@@ -37,12 +39,19 @@ export function StudioAddAccount({ capabilities, client, personal, harnesses, di
     const harness = harnesses.find(row => row.id === item.harnessInstanceId);
     const manage = harness?.authState === "authenticated" && harness.selectedAccountId;
     choices.push({ id: item.harnessInstanceId, label: manage ? `Manage ${item.displayName} connection` : `Connect ${item.displayName}`,
-      onSelect: () => open(item) });
+      onSelect: () => open(item.harnessInstanceId, item.harness) });
+  }
+  for (const harness of harnesses) {
+    if (!legacyLogin || harness.harness !== "claude" || harness.installState !== "installed"
+      || !harness.loginMethods.length || capabilities.some(item => item.harnessInstanceId === harness.id)) continue;
+    const saved = accounts.filter(account => harness.accountIds.includes(account.id));
+    if (saved.length && saved.every(account => account.authState === "authenticated")) continue;
+    choices.push({id: harness.id, label: `Connect ${harness.displayName}`, onSelect: () => open(harness.id, harness.harness)});
   }
   const single = choices.length === 1 ? choices[0] : undefined;
   const trigger = <Button tone="studio" variant="secondary" size="sm" disabled={disabled || choices.length === 0}
     title={!choices.length ? "No supported account connection on this computer" : undefined}
-    onClick={single?.onSelect}><Plus size={12} aria-hidden />Add account</Button>;
+    onClick={single?.onSelect}><Plus size={12} aria-hidden />{single?.label.startsWith("Manage ") ? single.label : "Add account"}</Button>;
   if (choices.length < 2) return trigger;
   return <Menu trigger={trigger} label="Choose a connection" align="end" sections={[{
     id: "connections", items: choices.map(choice => ({...choice, onSelect: () => {

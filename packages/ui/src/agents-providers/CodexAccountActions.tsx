@@ -52,7 +52,7 @@ export function CodexAccountActions({ account, harnessId, scopeOwner, disabled, 
       onClick={() => setState(value => ({ ...value, intent: "logout", error: false }))}>Log out</button> : null}
     {state.intent ? <div className="matrix-ap-dialog-backdrop"><section ref={dialog} className="matrix-ap-dialog" role="dialog" aria-modal="true" aria-label={change ? "Change Codex account?" : "Log out of Codex?"}>
       <h3>{change ? "Change Codex account?" : "Log out of Codex?"}</h3>
-      <p>This logs out {account.displayName} from Codex on this computer and stops its active Codex work. Your chats and projects stay. The separate ChatGPT connection for chats and rabbits stays connected.</p>
+      <p>This logs out {account.displayName} from Codex on this computer and stops its active Codex work. Your chats and projects stay. If you connected ChatGPT separately for chats and rabbits, you can still use it.</p>
       {change ? <p>After signing out, choose how to sign in with your new account. If you cancel that sign-in, Codex stays signed out.</p> : null}
       {state.error ? <p className="matrix-ap-help" role="alert">Could not confirm sign-out. Check the account before trying again.</p> : null}
       <div className="matrix-ap-dialog-actions">

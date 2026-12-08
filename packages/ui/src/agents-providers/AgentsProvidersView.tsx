@@ -155,6 +155,10 @@ export function AgentsProvidersView({
     if (trigger && root.current?.contains(trigger)) {
       const panel = root.current.ownerDocument.getElementById(`matrix-ap-details-${subscriptionTarget}`);
       const action = studioRoutes && panel?.querySelector<HTMLElement>("[data-studio-connection-action]:not(:disabled)");
+      if (action) {
+        const disclosure = action.closest("details");
+        if (disclosure) disclosure.open = true;
+      }
       const target = action || trigger;
       target.scrollIntoView?.({block: "nearest"});
       target.focus({preventScroll: true});
@@ -254,8 +258,8 @@ export function AgentsProvidersView({
           studioActions={studioRoutes && !readOnly ? <StudioAddAccount
             capabilities={workflowCapabilities.filter(item => rowIdentities.some(row => row.id === item.harnessInstanceId))}
             client={workflowPermission === "available" ? workflowClient : undefined} disabled={mutationsDisabled || workflowPermission === "forbidden"}
-            personal={[chatgptAction, anthropicAction, openaiAction]} harnesses={snapshot.harnesses}
-            open={item => openHarness(item.harnessInstanceId, item.harness)} /> : null}
+            personal={[chatgptAction, anthropicAction, openaiAction]} harnesses={snapshot.harnesses} accounts={snapshot.accounts}
+            legacyLogin={supports("start_login")} open={openHarness} /> : null}
           harnesses={snapshot.harnesses}
           inventory={inventoryHarnesses}
           catalog={(snapshot.harnessCatalog ?? []).filter((entry) => !snapshot.harnesses.some((item) => item.harness === entry.harness) && !inventoryHarnesses.some((item) => item.harness === entry.harness))}

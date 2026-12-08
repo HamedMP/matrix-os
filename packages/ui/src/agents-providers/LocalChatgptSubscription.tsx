@@ -83,7 +83,7 @@ export function LocalChatgptSubscription({ actionRef, client, disabled, readOnly
     };
     timer = setTimeout(() => void read(), 1500);
     return () => { stopped = true; clearTimeout(timer); };
-  }, [client, awaitingDevice, busy, refreshRevision]);
+  }, [client, awaitingDevice, busy, refreshRevision, retryRevision]);
 
   async function act(action: (signal: AbortSignal) => Promise<LocalChatgptPlanStatus>, kind: "connect" | "action" | "cancel" | "rebind" | "grant" = "action") {
     const current = scope.current;
@@ -132,7 +132,7 @@ export function LocalChatgptSubscription({ actionRef, client, disabled, readOnly
   const label = !client ? "Unavailable on this surface" : !status ? error && error.client === client ? "Unavailable" : "Checking connection…"
     : connecting ? "Connecting" : connected ? "Connected on this device" : "Not connected";
   return <article className="matrix-ap-subscription" aria-label="ChatGPT subscription"
-    ref={connected && !blocked ? targetRef : undefined} tabIndex={connected && actionRef ? -1 : undefined}>
+    ref={connected && !blocked && status.grant.enabled && !(status.bridgeFailure === "device_conflict" && client?.rebind) ? targetRef : undefined} tabIndex={connected && actionRef ? -1 : undefined}>
     <div className="matrix-ap-subscription-head"><strong>Codex · ChatGPT subscription</strong>
       <span className="matrix-ap-status-chip" data-state={connected ? "ready" : "attention"}><i aria-hidden="true"/>{label}</span>
     </div>
@@ -151,8 +151,8 @@ export function LocalChatgptSubscription({ actionRef, client, disabled, readOnly
       {connecting ? <button className="matrix-ap-button" type="button" disabled={disabled || readOnly} onClick={() => void act(signal => client.cancel(signal), "cancel")}>Cancel ChatGPT connection</button>
         : !connected ? <button ref={status && !blocked ? targetRef : undefined} type="button" className="matrix-ap-button" disabled={blocked || !status} onClick={() => void act(signal => client.connect({ purpose: "personal_local" }, signal), "connect")}>Continue with ChatGPT</button>
         : <>
-          {status.bridgeFailure === "device_conflict" && client.rebind ? <button className="matrix-ap-button" type="button" disabled={blocked} onClick={() => void act(signal => client.rebind!({ purpose: "replace_device" }, signal), "rebind")}>Use this device</button> : null}
-          {!status.grant.enabled ? <button className="matrix-ap-button" type="button" disabled={blocked} onClick={() => void act(signal => client.connect({ purpose: "personal_local" }, signal), "connect")}>Reconnect ChatGPT</button> : null}
+          {status.bridgeFailure === "device_conflict" && client.rebind ? <button ref={blocked ? undefined : targetRef} className="matrix-ap-button" type="button" disabled={blocked} onClick={() => void act(signal => client.rebind!({ purpose: "replace_device" }, signal), "rebind")}>Use this device</button> : null}
+          {!status.grant.enabled ? <button ref={blocked || (status.bridgeFailure === "device_conflict" && client.rebind) ? undefined : targetRef} className="matrix-ap-button" type="button" disabled={blocked} onClick={() => void act(signal => client.connect({ purpose: "personal_local" }, signal), "connect")}>Reconnect ChatGPT</button> : null}
           {!status.models.length ? <button className="matrix-ap-button" type="button" disabled={blocked} onClick={() => void act(signal => client.refreshModels(signal))}>Check subscription models</button> : null}
           <button className="matrix-ap-button" type="button" disabled={blocked} onClick={() => void act(signal => client.disconnect(signal))}>Disconnect ChatGPT</button>
         </>}

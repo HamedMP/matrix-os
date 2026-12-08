@@ -18,7 +18,9 @@ export function studioRoutePresentation(harness: ProviderHarnessInstance, source
   if (!activeOperation && harness.installState === "installed") {
     if (unavailable) {
       status = "Route unavailable";
-      if (!effective && saved?.kind === "matrix_gateway" && saved.readiness.checkedAt
+      if (!effective && harness.harness !== "claude" && harness.routeAvailability !== "catalog_unavailable"
+        && saved?.kind === "matrix_gateway" && saved.providerId === harness.route.providerId
+        && saved.eligibleModelIds.includes(harness.route.modelId) && saved.readiness.checkedAt
         && Date.parse(saved.readiness.checkedAt) <= now && Date.parse(saved.readiness.staleAfter ?? "") > now) {
         switch (saved.readiness.safeReason) {
           case "credit_required": status = "Credit needed"; break;

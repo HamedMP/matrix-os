@@ -83,7 +83,9 @@ export function HarnessRail({
     rows.push({
       id, harness: item.harness, name: item.displayName,
       status: entry ? studioCatalogStatus(entry, statusOverride?.[id]) : capabilityRowStatus(item.installState, statusOverride?.[id]),
-      expanded: id === selectedId, onToggle: () => onSelect(id), children: details,
+      expanded: id === selectedId, onToggle: () => onSelect(id),
+      children: entry?.available && entry.setupAction === "open_terminal" && !("runnable" in item)
+        ? <>{renderCatalog?.(entry)}{details}</> : details,
     });
   }
   const groups: { name: string; kinds: ProviderHarnessKind[] }[] = [

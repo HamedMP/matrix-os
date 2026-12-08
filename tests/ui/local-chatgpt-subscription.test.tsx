@@ -262,3 +262,19 @@ it("retries a failed status read without starting a sign-in or changing grants",
   expect(native.connect).not.toHaveBeenCalled();
   expect(native.setGrant).not.toHaveBeenCalled();
 });
+
+it("continues polling after Retry still finds a connecting device", async () => {
+  const connecting: LocalChatgptPlanStatus = {...disconnected, state:"connecting"};
+  const native = client(connecting);
+  vi.mocked(native.status).mockResolvedValueOnce(connecting).mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce(connecting).mockResolvedValue(connected);
+  vi.useFakeTimers();
+  try {
+    await act(async () => { render(<LocalChatgptSubscription client={native} disabled={false} readOnly={false} onChanged={vi.fn()} />); });
+    await act(async () => vi.advanceTimersByTimeAsync(1500));
+    await act(async () => fireEvent.click(screen.getByRole("button", {name: "Retry connection check"})));
+    await act(async () => vi.advanceTimersByTimeAsync(1500));
+    expect(screen.getByText("Connected on this device")).toBeVisible();
+    expect(native.connect).not.toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
+});
