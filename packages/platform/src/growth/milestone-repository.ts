@@ -1,6 +1,7 @@
+import { createHash } from 'node:crypto';
 import { withAccountDeletionOwnerLock } from '../account-deletion/admission.js';
 import { sql } from 'kysely';
-import type { HarnessId, Milestone } from '@matrix-os/contracts/growth';
+import type { HarnessId, Milestone, OwnerMilestone } from '@matrix-os/contracts/growth';
 import type { PlatformDB } from '../db.js';
 
 /**
@@ -43,15 +44,37 @@ export class MilestoneOwnerDeletedError extends Error {
   }
 }
 
+function receiptQuery(trx: PlatformDB, clerkUserId: string, milestone: Milestone, key: string) {
+  return trx.executor.selectFrom('growth_milestone_receipts').select(['first_time', 'activated', 'count'])
+    .where('clerk_user_id', '=', clerkUserId).where('milestone', '=', milestone).where('run_ref', '=', key);
+}
+
+function saveActiveDayReceipt(trx: PlatformDB, clerkUserId: string, key: string, result: MilestoneRecordResult) {
+  return trx.executor.insertInto('growth_milestone_receipts').values({
+    clerk_user_id: clerkUserId, milestone: 'active_day', run_ref: key,
+    first_time: result.firstTime, activated: result.activated, count: result.count,
+  }).onConflict((oc) => oc.doNothing()).execute();
+}
+
 export async function recordMilestone(
   db: PlatformDB,
-  input: { clerkUserId: string; milestone: Milestone; at: Date; harness?: HarnessId; durationSeconds?: number; runRef?: string },
+  input: { clerkUserId: string; milestone: Milestone; at: Date; harness?: HarnessId; durationSeconds?: number; runRef?: string; reportedAt?: Date },
 ): Promise<MilestoneRecordResult> {
   // Under the owner's account-deletion lock: a report authenticated just before erasure
   // cannot write milestones or receipts back for a deleted owner.
   return withAccountDeletionOwnerLock(db, input.clerkUserId, async (trx, admission) => {
     if (!admission.newWorkAllowed) throw new MilestoneOwnerDeletedError();
     const at = input.at.toISOString();
+    // The original report day is stable across platform clock corrections.
+    // Its receipt preserves the response even if a retry maps to another UTC day.
+    const reportKey = input.milestone === 'active_day' && input.runRef
+      ? 'report-' + createHash('sha256')
+        .update(`${input.runRef}:${(input.reportedAt ?? input.at).toISOString().slice(0, 10)}`).digest('base64url')
+      : undefined;
+    if (reportKey) {
+      const saved = await receiptQuery(trx, input.clerkUserId, input.milestone, reportKey).executeTakeFirst();
+      if (saved) return { firstTime: saved.first_time, activated: saved.activated, count: Number(saved.count), replayed: true };
+    }
     // Runtime reports can come from several computers. The receipt already
     // includes the owner, so use the report's UTC day for active-day dedupe.
     const receiptRef = input.milestone === 'active_day' ? `day-${at.slice(0, 10)}` : input.runRef;
@@ -61,10 +84,10 @@ export async function recordMilestone(
         first_time: false, activated: false, count: 1,
       }).onConflict((oc) => oc.doNothing()).returning('run_ref').executeTakeFirst();
       if (!claimed) {
-        const saved = await trx.executor.selectFrom('growth_milestone_receipts').select(['first_time', 'activated', 'count'])
-          .where('clerk_user_id', '=', input.clerkUserId).where('milestone', '=', input.milestone)
-          .where('run_ref', '=', receiptRef).executeTakeFirstOrThrow();
-        return { firstTime: saved.first_time, activated: saved.activated, count: Number(saved.count), replayed: true };
+        const saved = await receiptQuery(trx, input.clerkUserId, input.milestone, receiptRef).executeTakeFirstOrThrow();
+        const replay = { firstTime: saved.first_time, activated: saved.activated, count: Number(saved.count), replayed: true };
+        if (reportKey) await saveActiveDayReceipt(trx, input.clerkUserId, reportKey, replay);
+        return replay;
       }
     }
     const recorded = await upsert(trx, { ...input, at });
@@ -82,7 +105,9 @@ export async function recordMilestone(
         .where('clerk_user_id', '=', input.clerkUserId).where('milestone', '=', input.milestone)
         .where('run_ref', '=', receiptRef).execute();
     }
-    return { ...recorded, activated };
+    const result = { ...recorded, activated };
+    if (reportKey) await saveActiveDayReceipt(trx, input.clerkUserId, reportKey, result);
+    return result;
   });
 }
 
@@ -94,19 +119,12 @@ export async function pruneMilestoneReceipts(db: PlatformDB, at: Date): Promise<
   return rows.length;
 }
 
-export interface OwnerMilestone {
-  milestone: Milestone;
-  firstAt: string;
-  lastAt: string;
-  count: number;
-  harness: HarnessId | null;
-}
-
 export async function listOwnerMilestones(db: PlatformDB, clerkUserId: string): Promise<OwnerMilestone[]> {
   const rows = await db.executor.selectFrom('growth_owner_milestones').selectAll()
     .where('clerk_user_id', '=', clerkUserId).orderBy('first_at').limit(32).execute();
   return rows.map((row) => ({
     milestone: row.milestone as Milestone, firstAt: new Date(row.first_at).toISOString(),
     lastAt: new Date(row.last_at).toISOString(), count: Number(row.count), harness: row.harness as HarnessId | null,
+    firstDurationSeconds: row.first_duration_seconds,
   }));
 }

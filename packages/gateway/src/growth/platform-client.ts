@@ -1,7 +1,9 @@
 import {
   MilestoneReportResponseSchema,
+  OwnerMilestonesSchema,
   type MilestoneReport,
   type MilestoneReportResponse,
+  type OwnerMilestone,
 } from '@matrix-os/contracts/growth';
 
 /**
@@ -11,6 +13,7 @@ import {
  */
 export interface GrowthPlatformClient {
   reportMilestone(report: MilestoneReport): Promise<MilestoneReportResponse>;
+  listOwnerMilestones(): Promise<OwnerMilestone[]>;
 }
 
 export class GrowthPlatformError extends Error {
@@ -82,33 +85,39 @@ export function createGrowthPlatformClient(input: { base: string; token: string;
     if (input.runtimeSlot) target.searchParams.set('runtimeSlot', input.runtimeSlot);
     return target;
   };
+  async function milestoneRequest(report?: MilestoneReport): Promise<unknown> {
+    let response: Response;
+    try {
+      response = await doFetch(url('milestones'), {
+        method: report ? 'POST' : 'GET',
+        headers: { authorization: `Bearer ${input.token}`, 'content-type': 'application/json', accept: 'application/json' },
+        ...(report ? { body: JSON.stringify(report) } : {}),
+        signal: AbortSignal.timeout(GROWTH_PLATFORM_TIMEOUT_MS),
+      });
+    } catch (error: unknown) {
+      void error;
+      throw new GrowthPlatformError('unavailable');
+    }
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new GrowthPlatformError(response.status >= 500 || response.status === 429 ? 'unavailable' : 'refused', response.status);
+    }
+    const text = await readBoundedText(response);
+    try { return JSON.parse(text); } catch (error: unknown) {
+      void error;
+      throw new GrowthPlatformError('invalid_response');
+    }
+  }
   return {
     async reportMilestone(report) {
-      let response: Response;
-      try {
-        response = await doFetch(url('milestones'), {
-          method: 'POST',
-          headers: { authorization: `Bearer ${input.token}`, 'content-type': 'application/json', accept: 'application/json' },
-          body: JSON.stringify(report),
-          signal: AbortSignal.timeout(GROWTH_PLATFORM_TIMEOUT_MS),
-        });
-      } catch (error: unknown) {
-        void error;
-        throw new GrowthPlatformError('unavailable');
-      }
-      if (!response.ok) {
-        await response.body?.cancel();
-        throw new GrowthPlatformError(response.status >= 500 || response.status === 429 ? 'unavailable' : 'refused', response.status);
-      }
-      const text = await readBoundedText(response);
-      let json: unknown;
-      try { json = JSON.parse(text); } catch (error: unknown) {
-        void error;
-        throw new GrowthPlatformError('invalid_response');
-      }
-      const parsed = MilestoneReportResponseSchema.safeParse(json);
+      const parsed = MilestoneReportResponseSchema.safeParse(await milestoneRequest(report));
       if (!parsed.success) throw new GrowthPlatformError('invalid_response');
       return parsed.data;
+    },
+    async listOwnerMilestones() {
+      const parsed = OwnerMilestonesSchema.safeParse(await milestoneRequest());
+      if (!parsed.success) throw new GrowthPlatformError('invalid_response');
+      return parsed.data.milestones;
     },
   };
 }

@@ -18,7 +18,7 @@ let clock = new Date('2026-12-08T09:00:00.000Z');
 const report = (runRef: string, milestone: MilestoneReport['milestone'] = 'agent_task_completed'): MilestoneReport =>
   ({ milestone, runRef, harness: 'opencode', occurredAt: clock.toISOString(), durationSeconds: 20 });
 
-function platform(answer: (report: MilestoneReport) => MilestoneReportResponse | Error): GrowthPlatformClient & { calls: MilestoneReport[] } {
+function platform(answer: (report: MilestoneReport) => MilestoneReportResponse | Error): Pick<GrowthPlatformClient, 'reportMilestone'> & { calls: MilestoneReport[] } {
   const calls: MilestoneReport[] = [];
   return {
     calls,
@@ -191,6 +191,50 @@ it.skipIf(!process.env.MATRIX_TEST_POSTGRES_URL)('keeps the cap across two datab
     const { rows } = await sql<{ count: string }>`SELECT count(*) FROM growth_milestone_outbox`.execute(db);
     expect(Number(rows[0]!.count)).toBe(MILESTONE_OUTBOX_MAX_ROWS);
   } finally {
+    await fixture.destroy();
+  }
+});
+
+it.skipIf(!process.env.MATRIX_TEST_POSTGRES_URL)('keeps a leased first activation through queue pressure and a second flush', async () => {
+  const fixture = await createRealCollaborationTestDatabase();
+  const { db } = fixture;
+  const at = new Date();
+  const entered = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const delivery = vi.fn(async (input: MilestoneReport) => {
+    entered.resolve();
+    await resume.promise;
+    return ok(input);
+  });
+  const first = createMilestoneOutbox({ db, platform: { reportMilestone: delivery }, now: () => at });
+  const secondPlatform = platform(ok);
+  const second = createMilestoneOutbox({ db, platform: secondPlatform, now: () => at });
+  try {
+    await bootstrapGrowthMilestones(db);
+    await sql`INSERT INTO growth_milestone_outbox (milestone, run_ref, occurred_at, created_at, next_at)
+      SELECT 'agent_task_completed', 'seed_' || n, ${at}::timestamptz,
+        ${at}::timestamptz - interval '1 minute', ${at}::timestamptz + interval '1 minute'
+      FROM generate_series(1, ${MILESTONE_OUTBOX_MAX_ROWS - 1}) n`.execute(db);
+    await sql`INSERT INTO growth_milestone_outbox (milestone, run_ref, occurred_at, created_at, next_at)
+      VALUES ('agent_task_completed', 'first', ${at}::timestamptz, ${at}::timestamptz - interval '2 minutes', ${at}::timestamptz)`.execute(db);
+    const confirmed = vi.fn();
+    first.onConfirmed(confirmed);
+    const inFlight = first.flush();
+    await entered.promise;
+    try {
+      await second.enqueue(report('extra'));
+      await second.flush();
+    } finally {
+      resume.resolve();
+    }
+    expect(await inFlight).toBe(1);
+    expect(secondPlatform.calls.map(({ runRef }) => runRef)).not.toContain('first');
+    expect(confirmed).toHaveBeenCalledWith(expect.objectContaining({ runRef: 'first', firstTime: true, activated: true }));
+    expect((await first.list()).milestones).toContainEqual(expect.objectContaining({ runRef: 'first', activated: true }));
+  } finally {
+    resume.resolve();
+    await first.close();
+    await second.close();
     await fixture.destroy();
   }
 });
