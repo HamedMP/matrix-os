@@ -1,5 +1,8 @@
 import {
+  desktopFavorites,
+  dockPinnedAppsAfter,
   OsViewStateWithExtrasResponseSchema,
+  type DesktopFavorite,
   PatchOsViewStateWithExtrasRequestSchema,
   type OsViewStateWithExtrasResponse,
   type PatchOsViewStateWithExtrasRequest,
@@ -96,12 +99,57 @@ export function createFetchDesktopExtrasTransport(
       }));
     },
     async patch(body) {
-      return json(await fetchFn(`${gatewayUrl}/api/os-view-state`, {
+      return json(await fetchFn(`${gatewayUrl}/api/os-view-state?include=desktopExtras`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         body: JSON.stringify(body),
       }));
+    },
+  };
+}
+
+export class DesktopUnavailableError extends Error {
+  constructor() {
+    super("Desktop preferences are unavailable");
+    this.name = "DesktopUnavailableError";
+  }
+}
+
+/**
+ * The `desktop` SDK module shape (spec 2787 "SDK"): what WS-3 (`favorites`) and
+ * WS-8 (`dock.pin`) call. Each method reads the latest revision first.
+ */
+export interface DesktopModule {
+  getState(): Promise<OsViewStateWithExtrasResponse | null>;
+  favorites(): Promise<DesktopFavorite[]>;
+  dock: {
+    pin(path: string): Promise<void>;
+    unpin(path: string): Promise<void>;
+  };
+}
+
+export function createDesktopModule(client: DesktopExtrasClient): DesktopModule {
+  async function required(): Promise<OsViewStateWithExtrasResponse> {
+    const state = await client.load();
+    if (!state) throw new DesktopUnavailableError();
+    return state;
+  }
+  async function setPinned(path: string, pinned: boolean): Promise<void> {
+    await client.update(await required(), (latest) => {
+      const pinnedApps = dockPinnedAppsAfter(latest.document.pinnedApps, path, pinned);
+      return pinnedApps ? { pinnedApps } : null;
+    });
+  }
+  return {
+    getState: () => client.load(),
+    async favorites() {
+      const state = await client.load();
+      return state ? desktopFavorites(state.desktopExtras) : [];
+    },
+    dock: {
+      pin: (path) => setPinned(path, true),
+      unpin: (path) => setPinned(path, false),
     },
   };
 }

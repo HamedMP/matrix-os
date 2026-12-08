@@ -178,3 +178,23 @@ describe("WS-9 feature gate (swarm stub of WS-2 featureGate)", () => {
     expect(ws9FeatureEnabled({ MATRIX_FLAGS: "all,-studio_v2" })).toBe(false);
   });
 });
+
+describe("WS-9 v1 patch that asks for extras", () => {
+  it("returns the extras shape for a pinnedApps-only patch when include=desktopExtras is set", async () => {
+    const pglite = await KyselyPGlite.create();
+    const repository = new OsViewStateRepository(pglite.dialect);
+    await repository.bootstrap();
+    const app = new Hono();
+    app.route("/api/os-view-state", createOsViewStateRoutes({ repository, getOwnerId: () => "owner-1", desktopExtrasEnabled: () => true }));
+    await app.request("/api/os-view-state");
+    const response = await app.request("/api/os-view-state?include=desktopExtras", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ baseRevision: 1, mutationId: `osvm_${"5".repeat(32)}`, patch: { pinnedApps: ["apps/a"] } }),
+    });
+    const state = OsViewStateWithExtrasResponseSchema.parse(await response.json());
+    expect(state.document.pinnedApps).toEqual(["apps/a"]);
+    expect(state.desktopExtras.schemaVersion).toBe(1);
+    await repository.destroy();
+  });
+});

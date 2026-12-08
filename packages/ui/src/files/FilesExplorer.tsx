@@ -1,0 +1,440 @@
+"use client";
+
+import {
+  ArrowLeft,
+  ArrowRight,
+  Cloud,
+  File as FileGlyph,
+  Folder,
+  HardDrive,
+  Home,
+  Laptop,
+  PanelRight,
+  RotateCw,
+  Server,
+  WifiOff,
+} from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import type { FileEntry } from "@matrix-os/contracts";
+import { fileKindLabel, filePathCrumbs, formatFileSize, formatModified, joinFilePath, parentFilePath } from "./file-presentation";
+import type { FilesComputer } from "./files-provider";
+import { applySelectionGesture, EMPTY_SELECTION, reconcileSelection, type FileSelection } from "./selection-model";
+import { cachedFilesListing, useFilesListing, type FilesListingState } from "./use-files-listing";
+import { virtualWindow } from "./virtual-window";
+import { FilesPreviewPane } from "./FilesPreviewPane";
+
+export const FILES_ROW_HEIGHT = 28;
+
+export interface FilesLocation {
+  computerId: string;
+  path: string;
+}
+
+export interface FilesExplorerProps {
+  computers: readonly FilesComputer[];
+  initialLocation?: FilesLocation;
+  /** Opens a file in its app (editor, preview window…). */
+  onOpenFile?: (computer: FilesComputer, path: string, entry: FileEntry) => void;
+  /** `panel` is the Studio right-panel variant (F-15): no sidebar, compact chrome. */
+  variant?: "window" | "panel";
+  /** Wake/reconnect for an offline computer (F-13); hidden when absent. */
+  onReconnect?: (computer: FilesComputer) => void;
+}
+
+const STATUS_DOT: Record<FilesComputer["status"], string> = {
+  online: "var(--success, #16a34a)",
+  connecting: "var(--warning, #d97706)",
+  offline: "var(--text-tertiary, #9ca3af)",
+};
+
+function ComputerGlyph({ computer }: { computer: FilesComputer }) {
+  if (computer.kind === "this_mac") return <Laptop size={14} aria-hidden="true" />;
+  if (computer.kind === "ssh") return <Server size={14} aria-hidden="true" />;
+  return <Cloud size={14} aria-hidden="true" />;
+}
+
+const sidebarRow = "flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-[13px] outline-none hover:bg-[var(--bg-hover,rgba(0,0,0,.05))] focus-visible:bg-[var(--bg-hover,rgba(0,0,0,.05))] data-[active]:bg-[var(--bg-selected,rgba(0,0,0,.08))]";
+
+function SidebarSection({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="mb-2">
+      <p className="px-2 pb-1 pt-2 text-[11px] font-medium uppercase tracking-wide opacity-55">{title}</p>
+      {children}
+    </div>
+  );
+}
+
+function FilesState({ icon, headline, body, action }: { icon: ReactNode; headline: string; body?: string; action?: ReactNode }) {
+  return (
+    <div role="status" className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center">
+      <span className="opacity-50">{icon}</span>
+      <p className="text-[14px] font-medium">{headline}</p>
+      {body ? <p className="max-w-[320px] text-[13px] opacity-60">{body}</p> : null}
+      {action}
+    </div>
+  );
+}
+
+function Skeleton() {
+  return (
+    <div aria-label="Loading files" role="status" className="space-y-1 p-2">
+      {Array.from({ length: 8 }, (_, index) => (
+        <div key={index} className="h-6 animate-pulse rounded" style={{ background: "var(--bg-hover, rgba(0,0,0,.05))", opacity: 1 - index * 0.1 }} />
+      ))}
+    </div>
+  );
+}
+
+function FileRow({
+  entry,
+  selected,
+  focused,
+  dimmed,
+  onClick,
+  onOpen,
+}: {
+  entry: FileEntry;
+  selected: boolean;
+  focused: boolean;
+  dimmed: boolean;
+  onClick: (event: React.MouseEvent) => void;
+  onOpen: () => void;
+}) {
+  return (
+    <div
+      role="row"
+      aria-selected={selected}
+      data-file-row={entry.name}
+      data-focused={focused || undefined}
+      className="grid cursor-default select-none items-center px-3 text-[13px]"
+      style={{
+        height: FILES_ROW_HEIGHT,
+        gridTemplateColumns: "minmax(0,1fr) 140px 90px 140px",
+        background: selected ? "var(--bg-selected, rgba(0,0,0,.08))" : undefined,
+        opacity: dimmed ? 0.5 : 1,
+      }}
+      onClick={onClick}
+      onDoubleClick={onOpen}
+    >
+      <span role="gridcell" className="flex min-w-0 items-center gap-2">
+        {entry.type === "directory"
+          ? <Folder size={15} aria-hidden="true" style={{ color: "var(--accent, #3b82f6)" }} />
+          : <FileGlyph size={15} aria-hidden="true" className="opacity-60" />}
+        <span className="truncate">{entry.name}</span>
+      </span>
+      <span role="gridcell" className="truncate opacity-65">{fileKindLabel(entry)}</span>
+      <span role="gridcell" className="truncate opacity-65">{formatFileSize(entry.size, entry.type)}</span>
+      <span role="gridcell" className="truncate opacity-65">{formatModified(entry.modified)}</span>
+    </div>
+  );
+}
+
+function FilesList({
+  entries,
+  selection,
+  dimmed,
+  onSelection,
+  onOpen,
+}: {
+  entries: FileEntry[];
+  selection: FileSelection;
+  dimmed: boolean;
+  onSelection: (next: FileSelection) => void;
+  onOpen: (entry: FileEntry) => void;
+}) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [scroll, setScroll] = useState({ top: 0, height: 600 });
+  const order = useMemo(() => entries.map((entry) => entry.name), [entries]);
+  const range = virtualWindow({ count: entries.length, rowHeight: FILES_ROW_HEIGHT, scrollTop: scroll.top, viewportHeight: scroll.height });
+
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (!element) return;
+    const measure = () => setScroll({ top: element.scrollTop, height: element.clientHeight || 600 });
+    measure();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(element);
+    return () => observer?.disconnect();
+  }, []);
+
+  // Keep the focused row in view when the keyboard moves it.
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (!element || !selection.focus) return;
+    const index = order.indexOf(selection.focus);
+    if (index === -1) return;
+    const top = index * FILES_ROW_HEIGHT;
+    if (top < element.scrollTop) element.scrollTop = top;
+    else if (top + FILES_ROW_HEIGHT > element.scrollTop + element.clientHeight) element.scrollTop = top + FILES_ROW_HEIGHT - element.clientHeight;
+  }, [order, selection.focus]);
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      onSelection(applySelectionGesture(selection, order, { kind: "move", delta: event.key === "ArrowDown" ? 1 : -1, extend: event.shiftKey }));
+    } else if (event.key === "a" && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault();
+      onSelection(applySelectionGesture(selection, order, { kind: "all" }));
+    } else if (event.key === "Enter" || (event.key === "ArrowDown" && event.metaKey)) {
+      const focused = entries.find((entry) => entry.name === selection.focus);
+      if (focused) {
+        event.preventDefault();
+        onOpen(focused);
+      }
+    } else if (event.key === "Escape") {
+      onSelection(EMPTY_SELECTION);
+    }
+  };
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col" role="grid" aria-label="Files" aria-rowcount={entries.length} aria-multiselectable="true">
+      <div role="row" className="grid shrink-0 items-center border-b px-3 text-[11px] font-medium uppercase tracking-wide opacity-55"
+        style={{ height: 26, gridTemplateColumns: "minmax(0,1fr) 140px 90px 140px", borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
+        <span role="columnheader">Name</span><span role="columnheader">Kind</span><span role="columnheader">Size</span><span role="columnheader">Modified</span>
+      </div>
+      <div
+        ref={scrollRef}
+        tabIndex={0}
+        data-files-scroll
+        className="min-h-0 flex-1 overflow-auto outline-none"
+        onScroll={(event) => setScroll({ top: event.currentTarget.scrollTop, height: event.currentTarget.clientHeight || 600 })}
+        onKeyDown={onKeyDown}
+      >
+        <div style={{ height: range.totalHeight, position: "relative" }}>
+          <div style={{ position: "absolute", top: range.offsetTop, left: 0, right: 0 }}>
+            {entries.slice(range.start, range.end).map((entry) => (
+              <FileRow
+                key={entry.name}
+                entry={entry}
+                dimmed={dimmed}
+                selected={selection.selected.includes(entry.name)}
+                focused={selection.focus === entry.name}
+                onClick={(event) => onSelection(applySelectionGesture(selection, order, {
+                  kind: "click", name: entry.name, toggle: event.metaKey || event.ctrlKey, range: event.shiftKey,
+                }))}
+                onOpen={() => onOpen(entry)}
+              />
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function errorCopy(code: "offline" | "no_access" | "not_found" | "unavailable", computer: FilesComputer): { headline: string; body: string } {
+  switch (code) {
+    case "offline":
+      return { headline: `${computer.name} is offline`, body: "Showing the last files we saw. They may be out of date." };
+    case "no_access":
+      return { headline: `No access on ${computer.name}`, body: "This folder can't be opened with your account." };
+    case "not_found":
+      return { headline: "This folder isn't there anymore", body: `It may have been moved or deleted on ${computer.name}.` };
+    case "unavailable":
+      return { headline: `Files on ${computer.name} didn't load`, body: "Try again in a moment." };
+    default: {
+      const exhaustive: never = code;
+      return exhaustive;
+    }
+  }
+}
+
+function ListingBody({
+  listing,
+  computer,
+  selection,
+  onSelection,
+  onOpen,
+  onRetry,
+  onReconnect,
+}: {
+  listing: FilesListingState;
+  computer: FilesComputer;
+  selection: FileSelection;
+  onSelection: (next: FileSelection) => void;
+  onOpen: (entry: FileEntry) => void;
+  onRetry: () => void;
+  onReconnect?: (computer: FilesComputer) => void;
+}) {
+  if (listing.status === "loading" && listing.entries.length === 0) {
+    return listing.showSkeleton ? <Skeleton /> : <div className="flex-1" aria-busy="true" />;
+  }
+  if (listing.status === "error") {
+    const copy = errorCopy(listing.code, computer);
+    const action = (
+      <div className="flex gap-2">
+        <button type="button" className="rounded-md border px-3 py-1 text-[13px]" onClick={onRetry}><RotateCw size={12} aria-hidden="true" className="mr-1 inline" />Try again</button>
+        {listing.code === "offline" && onReconnect ? <button type="button" className="rounded-md border px-3 py-1 text-[13px]" onClick={() => onReconnect(computer)}>Reconnect</button> : null}
+      </div>
+    );
+    if (listing.code === "offline" && listing.cached && listing.cached.length > 0) {
+      return (
+        <div className="flex min-h-0 flex-1 flex-col" data-files-offline>
+          <div role="status" className="flex items-center justify-between gap-2 border-b px-3 py-1.5 text-[12px]" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
+            <span><WifiOff size={12} aria-hidden="true" className="mr-1 inline" />{copy.headline}. {copy.body}</span>
+            {action}
+          </div>
+          <FilesList entries={listing.cached} selection={selection} dimmed onSelection={onSelection} onOpen={() => {}} />
+        </div>
+      );
+    }
+    return <FilesState icon={listing.code === "offline" ? <WifiOff size={28} /> : <Folder size={28} />} headline={copy.headline} body={copy.body} action={action} />;
+  }
+  if (listing.entries.length === 0) {
+    return <FilesState icon={<Folder size={28} />} headline="This folder is empty" body="Drop files here, or ask an agent to create some." />;
+  }
+  return (
+    <>
+      <FilesList entries={listing.entries} selection={selection} dimmed={false} onSelection={onSelection} onOpen={onOpen} />
+      {listing.status === "ready" && listing.truncated ? <p role="status" className="border-t px-3 py-1 text-[12px] opacity-60">Showing the first 10,000 items.</p> : null}
+    </>
+  );
+}
+
+/**
+ * One Files explorer for every surface (F-1): Web Desktop, Web Canvas, Electron
+ * Desktop and WS-3's Studio right panel. Every request goes to the selected
+ * computer's own provider; switching computers never re-binds the app's runtime.
+ */
+export function FilesExplorer({ computers, initialLocation, onOpenFile, variant = "window", onReconnect }: FilesExplorerProps) {
+  const firstComputer = computers.find((computer) => computer.id === initialLocation?.computerId) ?? computers[0];
+  const [location, setLocation] = useState<FilesLocation>(() => ({ computerId: firstComputer?.id ?? "", path: initialLocation?.path ?? "" }));
+  const [history, setHistory] = useState<{ back: FilesLocation[]; forward: FilesLocation[] }>({ back: [], forward: [] });
+  const [selection, setSelection] = useState<FileSelection>(EMPTY_SELECTION);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [previewOpen, setPreviewOpen] = useState(variant === "window");
+  const computer = computers.find((candidate) => candidate.id === location.computerId) ?? firstComputer;
+  const listing = useFilesListing(computer?.id ?? "", computer?.status === "offline" ? null : computer?.provider ?? null, location.path, reloadKey);
+  const offlineCached = computer?.status === "offline" ? listingForOffline(computer.id, location.path) : null;
+  const effectiveListing: FilesListingState = offlineCached ?? listing;
+
+  const entries = effectiveListing.status === "error" ? effectiveListing.cached ?? [] : effectiveListing.entries;
+  const order = useMemo(() => entries.map((entry) => entry.name), [entries]);
+  const visibleSelection = useMemo(() => reconcileSelection(selection, order), [order, selection]);
+  const selectedEntry = visibleSelection.selected.length === 1 ? entries.find((entry) => entry.name === visibleSelection.selected[0]) ?? null : null;
+
+  const go = (next: FilesLocation) => {
+    if (next.computerId === location.computerId && next.path === location.path) return;
+    setHistory((current) => ({ back: [...current.back.slice(-49), location], forward: [] }));
+    setLocation(next);
+    setSelection(EMPTY_SELECTION);
+  };
+  const back = () => {
+    const previous = history.back.at(-1);
+    if (!previous) return;
+    setHistory((current) => ({ back: current.back.slice(0, -1), forward: [location, ...current.forward].slice(0, 50) }));
+    setLocation(previous);
+    setSelection(EMPTY_SELECTION);
+  };
+  const forward = () => {
+    const next = history.forward[0];
+    if (!next) return;
+    setHistory((current) => ({ back: [...current.back, location].slice(-50), forward: current.forward.slice(1) }));
+    setLocation(next);
+    setSelection(EMPTY_SELECTION);
+  };
+  const open = (entry: FileEntry) => {
+    if (!computer) return;
+    if (entry.type === "directory") go({ computerId: computer.id, path: joinFilePath(location.path, entry.name) });
+    else onOpenFile?.(computer, joinFilePath(location.path, entry.name), entry);
+  };
+
+  if (!computer) {
+    return <FilesState icon={<HardDrive size={28} />} headline="No computers yet" body="Add a computer to browse its files." />;
+  }
+
+  const crumbs = filePathCrumbs(location.path);
+  return (
+    <div
+      className="flex h-full min-h-0 w-full text-[13px]"
+      data-files-explorer={variant}
+      style={{ background: "var(--bg-surface, var(--background, #fff))", color: "var(--text-primary, var(--foreground, #111))" }}
+      onKeyDown={(event) => {
+        if ((event.metaKey || event.ctrlKey) && event.key === "[") { event.preventDefault(); back(); }
+        else if ((event.metaKey || event.ctrlKey) && event.key === "]") { event.preventDefault(); forward(); }
+        else if ((event.metaKey || event.ctrlKey) && event.key === "ArrowUp" && location.path) {
+          event.preventDefault();
+          go({ computerId: computer.id, path: parentFilePath(location.path) });
+        }
+      }}
+    >
+      {variant === "window" ? (
+        <nav aria-label="Files sidebar" className="w-[200px] shrink-0 overflow-y-auto border-r p-2" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))", background: "var(--bg-sidebar, transparent)" }}>
+          <SidebarSection title="Favorites">
+            <button type="button" className={sidebarRow} data-active={location.path === "" || undefined} onClick={() => go({ computerId: computer.id, path: "" })}>
+              <Home size={14} aria-hidden="true" />Home
+            </button>
+          </SidebarSection>
+          <SidebarSection title="Computers">
+            {computers.map((candidate) => (
+              <button
+                key={candidate.id}
+                type="button"
+                className={sidebarRow}
+                data-active={candidate.id === computer.id || undefined}
+                aria-label={`${candidate.name}, ${candidate.status}`}
+                onClick={() => go({ computerId: candidate.id, path: "" })}
+              >
+                <ComputerGlyph computer={candidate} />
+                <span className="flex-1 truncate">{candidate.name}</span>
+                <span aria-hidden="true" className="size-1.5 rounded-full" style={{ background: STATUS_DOT[candidate.status] }} />
+              </button>
+            ))}
+          </SidebarSection>
+        </nav>
+      ) : null}
+      <section className="flex min-w-0 flex-1 flex-col" aria-label={`Files on ${computer.name}`}>
+        <div className="flex h-10 shrink-0 items-center gap-1 border-b px-2" style={{ borderColor: "var(--border-subtle, rgba(0,0,0,.08))" }}>
+          <button type="button" aria-label="Back" disabled={history.back.length === 0} onClick={back} className="rounded p-1 disabled:opacity-30"><ArrowLeft size={15} /></button>
+          <button type="button" aria-label="Forward" disabled={history.forward.length === 0} onClick={forward} className="rounded p-1 disabled:opacity-30"><ArrowRight size={15} /></button>
+          <nav aria-label="Path" className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
+            <button type="button" className="flex shrink-0 items-center gap-1 rounded px-1 opacity-70 hover:opacity-100" onClick={() => go({ computerId: computer.id, path: "" })}>
+              <ComputerGlyph computer={computer} />{computer.name}
+            </button>
+            {crumbs.map((crumb, index) => (
+              <span key={crumb.path} className="flex min-w-0 items-center gap-1">
+                <span aria-hidden="true" className="opacity-40">›</span>
+                <button
+                  type="button"
+                  aria-current={index === crumbs.length - 1 ? "page" : undefined}
+                  className="truncate rounded px-1 hover:bg-[var(--bg-hover,rgba(0,0,0,.05))]"
+                  onClick={() => go({ computerId: computer.id, path: crumb.path })}
+                >
+                  {crumb.label}
+                </button>
+              </span>
+            ))}
+          </nav>
+          {variant === "window" ? (
+            <button type="button" aria-label={previewOpen ? "Hide preview" : "Show preview"} aria-pressed={previewOpen} onClick={() => setPreviewOpen((open) => !open)} className="rounded p-1"><PanelRight size={15} /></button>
+          ) : null}
+        </div>
+        <div className="flex min-h-0 flex-1">
+          <div className="flex min-w-0 flex-1 flex-col">
+            {computer.provider === null ? (
+              <FilesState icon={<Server size={28} />} headline="Files aren't available on this computer yet" body={`${computer.name} is connected over SSH only. Its files will appear here once Matrix can read them.`} />
+            ) : (
+              <ListingBody
+                listing={effectiveListing}
+                computer={computer}
+                selection={visibleSelection}
+                onSelection={setSelection}
+                onOpen={open}
+                onRetry={() => setReloadKey((key) => key + 1)}
+                onReconnect={onReconnect}
+              />
+            )}
+          </div>
+          {previewOpen && variant === "window" && selectedEntry ? (
+            <FilesPreviewPane computer={computer} path={joinFilePath(location.path, selectedEntry.name)} entry={selectedEntry} onOpen={() => open(selectedEntry)} />
+          ) : null}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+/** An offline computer is never asked; its last good listing shows dimmed (F-13). */
+function listingForOffline(computerId: string, path: string): FilesListingState {
+  return { status: "error", code: "offline", cached: cachedFilesListing(computerId, path) };
+}
