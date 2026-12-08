@@ -5,6 +5,7 @@ import type { OwnerCollaborationDatabase } from "./database.js";
 import { toOutbox, type ChatOutboxEvent } from "../chat/records.js";
 import type { SharedChatExecutionCapability } from "./chat-scope.js";
 import { jsonb } from "./repository-shared.js";
+import { chatHasLivePrivateMemoryRun } from "../memory/chat-sharing.js";
 
 const MAX_PROJECT_RESOURCE_SCOPES = 100_000;
 const MAX_DIRECT_SCOPE_MEMBERS = 8;
@@ -15,6 +16,21 @@ export class ProjectMembershipTransitionError extends Error {
   constructor(public readonly code: "conflict" | "capacity") {
     super("Project membership transition is unavailable");
     this.name = "ProjectMembershipTransitionError";
+  }
+}
+
+/**
+ * A private Chat must not become shared while one of its runs may hold the owner's private memories (WS-5): the
+ * reply would be written into a transcript its new readers can open. The caller holds the Chat lock that admission
+ * and retry take, so the owner retries once the run has finished.
+ */
+export async function fencePrivateMemoryRuns(
+  trx: CollaborationTransaction,
+  input: { chatId: string; ownerType: "personal" | "organization"; ownerId: string },
+): Promise<void> {
+  if (await chatHasLivePrivateMemoryRun(trx as unknown as Transaction<unknown>,
+    { type: input.ownerType, ownerId: input.ownerId }, input.chatId)) {
+    throw new ProjectMembershipTransitionError("conflict");
   }
 }
 
@@ -131,9 +147,13 @@ export async function reconcileProjectMembershipAtPublication(
       if (await hasGoogleContextMarker(trx, input.ownerId, child.resource_id) || await hasCompanyDriveMaterial(trx, child.resource_id)) {
         throw new ProjectMembershipTransitionError("conflict");
       }
+      // Only a Chat that is private until this publication; an already shared one never receives private memory.
+      if (child.lifecycle === "private" || child.lifecycle === "preparing") {
+        await fencePrivateMemoryRuns(trx, { chatId: child.resource_id, ownerType: input.ownerType, ownerId: input.ownerId });
+      }
     }
 
-    const members = await trx.selectFrom("collaboration_members")
+    const members =await trx.selectFrom("collaboration_members")
       .selectAll()
       .where("scope_id", "=", child.id)
       .orderBy("actor_id", "asc")
