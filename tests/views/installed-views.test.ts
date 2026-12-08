@@ -62,4 +62,17 @@ describe("views and themes contributed by apps", () => {
     const store = createThemeStore(home);
     expect(await store.apply({ baseRevision: 0, themeId: "app:notes.paperish" })).toMatchObject({ themeId: "app:notes.paperish", fellBack: false, dataTheme: { canvas: "#f8f5ee" } });
   });
+
+  // Fault: many apps with themes make themes.list fail for everyone.
+  it("caps app themes within the list and lists a repeated id once", async () => {
+    home = await mkdtemp(join(tmpdir(), "themes-many-"));
+    await mkdir(join(home, "system"), { recursive: true });
+    const theme = (id: string) => ({ schemaVersion: 1, id, name: id, base: "light", canvas: "#f8f5ee", accent: "#7a4e1d" });
+    for (let a = 0; a < 18; a++) await app(`themes-${a}`, { contributes: { themes: Array.from({ length: 16 }, (_, i) => theme(`t${i}`)) } });
+    await app("dupes", { contributes: { themes: [theme("same"), theme("same")] } });
+    const list = await listThemes(home);
+    expect(list.items.length).toBeLessThanOrEqual(264);
+    expect(list.skipped).toBeGreaterThan(0);
+    expect(list.items.filter((t) => t.id === "app:dupes.same")).toHaveLength(1);
+  });
 });
