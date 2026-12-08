@@ -56,6 +56,7 @@ export async function createAgentOrchestrationServices(options: {
   /** Race worktrees (worktree-manager) and git; racing is unavailable without worktrees. */
   worktrees?: RaceWorktrees;
   git?: RaceGit;
+  testRunner?: Parameters<typeof createRaceService>[0]["testRunner"];
   /** Tests drive the watchdog by hand. */
   watchdogAutostart?: boolean;
   /** Extra sources injected at startup (never imported). */
@@ -87,6 +88,8 @@ export async function createAgentOrchestrationServices(options: {
   });
   const races = createRaceService({
     db, spawn, nodes, worktrees: options.worktrees ?? { create: async () => ({ ok: false }) },
+    ...(options.homePath ? { homePath: options.homePath } : {}),
+    ...(options.testRunner ? { testRunner: options.testRunner } : {}),
     ...(options.git ? { git: options.git } : {}), ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner),
   });
   await races.reconcile(ownerId);

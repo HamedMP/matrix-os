@@ -3,13 +3,14 @@ import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import { sql, type Kysely, type Selectable } from "kysely";
 import {
-  RACE_MAX_CONCURRENT, RaceSchema, type CreateRaceRequest, type Race, type SpawnHarness,
+  RACE_MAX_CONCURRENT, RACE_PICK_UNDO_MS, RaceBenchmarkSchema, RaceSchema, type CreateRaceRequest, type Race, type RaceBenchmark, type SpawnHarness,
 } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentRaceEntriesTable, AgentRacesTable, AgentsDatabase } from "../database.js";
 import { appendAgentEvent } from "../events.js";
 import { AgentsError } from "../errors.js";
 import type { SpawnService } from "../spawn-service.js";
 import type { NodesService } from "../nodes-service.js";
+import { parseTestCommand, runTests, type TestRunResult } from "./test-runner.js";
 
 const execFileAsync = promisify(execFile);
 const GIT_TIMEOUT_MS = 10_000;
@@ -22,6 +23,8 @@ type EntryRow = Selectable<AgentRaceEntriesTable>;
 /** The worktree manager, narrowed (worktree-manager.ts createWorktree). Paths come only from it, never from input. */
 export interface RaceWorktrees {
   create(input: { projectSlug: string; branch: string; baseRef?: string }): Promise<{ ok: true; id: string; path: string } | { ok: false }>;
+  /** Removes a losing racer's worktree; its branch stays for 7 days (RAC-6). */
+  remove?(input: { projectSlug: string; worktreeId: string }): Promise<void>;
 }
 
 /** `git` in a worktree with a timeout and an output cap; nothing from input reaches argv but a commit hash. */
@@ -72,6 +75,14 @@ export interface RaceService {
   get(ownerId: string, raceId: string): Promise<Race>;
   list(ownerId: string): Promise<Race[]>;
   cancel(ownerId: string, raceId: string, baseRevision: number): Promise<Race>;
+  /** RAC-6: keep one branch; the others' worktrees go after the undo window. */
+  pick(ownerId: string, raceId: string, input: { entryId: string; baseRevision: number; confirmNoTests: boolean }): Promise<Race>;
+  /** Undo within the window: back to finished, nothing removed. */
+  unpick(ownerId: string, raceId: string, baseRevision: number): Promise<Race>;
+  /** RAC-8: save task, base commit, test command and entries. */
+  saveBenchmark(ownerId: string, raceId: string): Promise<RaceBenchmark>;
+  /** RAC-8: a new race from the benchmark (same task, entries and test command). */
+  rerunBenchmark(ownerId: string, benchmarkId: string, clientRequestId: string): Promise<Race>;
   /** Startup: an entry left pending by a crash between the race commit and its worktree fails with Retry. */
   reconcile(ownerId: string): Promise<number>;
   close(): Promise<void>;
@@ -83,6 +94,9 @@ export function createRaceService(options: {
   nodes: NodesService;
   worktrees: RaceWorktrees;
   git?: RaceGit;
+  /** RAC-4 test runs; the default spawns argv in the worktree (tests inject a fake). */
+  testRunner?: (input: { argv: readonly string[]; cwd: string; signal: AbortSignal }) => Promise<TestRunResult>;
+  homePath?: string;
   now?: () => Date;
   onChange?: (ownerId: string) => void;
 }): RaceService {
@@ -90,6 +104,30 @@ export function createRaceService(options: {
   const git = options.git ?? defaultRaceGit;
   const now = options.now ?? (() => new Date());
   const background = new Set<Promise<unknown>>();
+  // At most one test run per entry; bounded by 3 races × 4 entries.
+  const testing = new Map<string, AbortController>();
+  const testRunner = options.testRunner ?? ((input: { argv: readonly string[]; cwd: string; signal: AbortSignal }) =>
+    runTests({ ...input, home: options.homePath ?? input.cwd }));
+
+  /** RAC-4: when a racer is done, run the race's test command once in its worktree. */
+  function startTests(ownerId: string, race: RaceRow, entry: EntryRow): void {
+    if (!race.test_command || !entry.worktree_path || entry.tests_total !== null || testing.has(entry.id)) return;
+    const argv = parseTestCommand(race.test_command);
+    if (!argv) return;
+    const controller = new AbortController();
+    testing.set(entry.id, controller);
+    const task = testRunner({ argv, cwd: entry.worktree_path, signal: controller.signal }).then(async (result) => {
+      if (controller.signal.aborted || !result.counts) return;
+      await db.updateTable("agent_race_entries").set({ tests_passed: result.counts.passed, tests_total: result.counts.total }).where("id", "=", entry.id).execute();
+      await progress(ownerId, { ...entry, tests_passed: result.counts.passed, tests_total: result.counts.total });
+    }).catch((error: unknown) => {
+      console.warn("[agents] race tests failed:", error instanceof Error ? error.name : "unknown_error");
+    }).finally(() => {
+      testing.delete(entry.id);
+      background.delete(task);
+    });
+    background.add(task);
+  }
   const changed = (ownerId: string) => {
     try {
       options.onChange?.(ownerId);
@@ -174,6 +212,7 @@ export function createRaceService(options: {
             .returningAll().executeTakeFirst()) ?? row;
         }
       }
+      if (row.state === "done") startTests(ownerId, race, row);
       if ((row.state === "running" || row.state === "done") && row.worktree_path && race.base_commit) {
         const stat = await git.numstat(row.worktree_path, race.base_commit);
         if (stat) {
@@ -272,6 +311,81 @@ export function createRaceService(options: {
       return toRace(updated, entries);
     },
 
+    async pick(ownerId, raceId, input) {
+      const { race, entries } = await loadRace(ownerId, raceId);
+      const winner = entries.find((entry) => entry.id === input.entryId);
+      if (!winner) throw new AgentsError("not_found");
+      if (winner.state !== "done" && winner.state !== "running") throw new AgentsError("conflict");
+      // Vacuous truth: no "winner" by tests that never ran, unless the person says so.
+      if (winner.tests_total === null && !input.confirmNoTests) throw new AgentsError("conflict", { needsConfirm: "no_tests" });
+      const updated = await db.transaction().execute(async (trx) => {
+        const row = await trx.updateTable("agent_races").set({ state: "picked", winner_entry_id: winner.id, revision: sql<number>`revision + 1` })
+          .where("owner_id", "=", ownerId).where("id", "=", raceId).where("state", "in", ["running", "finished"]).where("revision", "=", input.baseRevision)
+          .returningAll().executeTakeFirst();
+        if (!row) throw new AgentsError("stale_revision");
+        await appendAgentEvent(trx, { ownerId, type: "race.state", subjectKind: "race", subjectId: raceId, revision: row.revision, payload: { raceId, state: "picked", winnerEntryId: winner.id }, at: now() });
+        return row;
+      });
+      changed(ownerId);
+      // After the undo window, if it is still picked: stop the losers and remove their worktrees (branches stay).
+      const pickedRevision = updated.revision;
+      const cleanup = new Promise((resolve) => setTimeout(resolve, RACE_PICK_UNDO_MS)).then(async () => {
+        const current = await db.selectFrom("agent_races").select(["state", "revision"]).where("id", "=", raceId).executeTakeFirst();
+        if (!current || current.state !== "picked" || current.revision !== pickedRevision) return;
+        for (const loser of entries.filter((entry) => entry.id !== winner.id)) {
+          if (loser.node_id && loser.state === "running") await options.nodes.stop(ownerId, loser.node_id).catch((error: unknown) => {
+            console.warn("[agents] race loser stop failed:", error instanceof Error ? error.name : "unknown_error");
+          });
+          if (loser.worktree_id && options.worktrees.remove) await options.worktrees.remove({ projectSlug: race.project_id, worktreeId: loser.worktree_id }).catch((error: unknown) => {
+            console.warn("[agents] race worktree removal failed:", error instanceof Error ? error.name : "unknown_error");
+          });
+        }
+      }).catch((error: unknown) => {
+        console.warn("[agents] race cleanup failed:", error instanceof Error ? error.name : "unknown_error");
+      }).finally(() => background.delete(cleanup));
+      background.add(cleanup);
+      return toRace(updated, entries);
+    },
+
+    async unpick(ownerId, raceId, baseRevision) {
+      const updated = await db.transaction().execute(async (trx) => {
+        const row = await trx.updateTable("agent_races").set({ state: "finished", winner_entry_id: null, revision: sql<number>`revision + 1` })
+          .where("owner_id", "=", ownerId).where("id", "=", raceId).where("state", "=", "picked").where("revision", "=", baseRevision)
+          .returningAll().executeTakeFirst();
+        if (!row) throw new AgentsError("stale_revision");
+        await appendAgentEvent(trx, { ownerId, type: "race.state", subjectKind: "race", subjectId: raceId, revision: row.revision, payload: { raceId, state: "finished" }, at: now() });
+        return row;
+      });
+      changed(ownerId);
+      const entries = await db.selectFrom("agent_race_entries").selectAll().where("race_id", "=", raceId).execute();
+      return toRace(updated, entries);
+    },
+
+    async saveBenchmark(ownerId, raceId) {
+      const { race, entries } = await loadRace(ownerId, raceId);
+      const row = await db.insertInto("agent_race_benchmarks").values({
+        id: randomUUID(), owner_id: ownerId, race_id: race.id, project_id: race.project_id, task: race.task, base_commit: race.base_commit,
+        test_command: race.test_command, created_at: now(),
+        entries: JSON.stringify(entries.sort((a, b) => a.position - b.position).map((entry) => ({ harness: entry.harness, ...(entry.model ? { model: entry.model } : {}) }))),
+      }).returningAll().executeTakeFirstOrThrow();
+      return RaceBenchmarkSchema.parse({
+        id: row.id, raceId: row.race_id, projectId: row.project_id, task: row.task, baseCommit: row.base_commit, testCommand: row.test_command,
+        entries: typeof row.entries === "string" ? JSON.parse(row.entries) : row.entries, createdAt: iso(row.created_at as Date),
+      });
+    },
+
+    async rerunBenchmark(ownerId, benchmarkId, clientRequestId) {
+      const bench = await db.selectFrom("agent_race_benchmarks").selectAll().where("owner_id", "=", ownerId).where("id", "=", benchmarkId).executeTakeFirst();
+      if (!bench) throw new AgentsError("not_found");
+      const entries = (typeof bench.entries === "string" ? JSON.parse(bench.entries) : bench.entries) as CreateRaceRequest["entries"];
+      // Same task from the benchmark's base commit, so the scores compare like for like.
+      const { race } = await this.create(ownerId, {
+        projectId: bench.project_id, task: bench.task, entries, clientRequestId,
+        ...(bench.base_commit ? { baseRef: bench.base_commit } : {}), ...(bench.test_command ? { testCommand: bench.test_command } : {}),
+      });
+      return race;
+    },
+
     async reconcile(ownerId) {
       const stuck = await db.updateTable("agent_race_entries").set({ state: "failed", failure: "crash" })
         .where("state", "=", "pending")
@@ -282,6 +396,8 @@ export function createRaceService(options: {
     },
 
     async close() {
+      // Test processes are killed on shutdown (process group), then their promises settle.
+      for (const controller of testing.values()) controller.abort();
       await Promise.allSettled([...background]);
     },
   };

@@ -18,6 +18,7 @@ describe("race (B1)", () => {
   let fixture: Awaited<ReturnType<typeof createAgentsTestDb>>;
   let services: AgentOrchestrationServices;
   const branches: string[] = [];
+  const removed: string[] = [];
   let failBranch: string | null = null;
 
   function app() {
@@ -35,6 +36,7 @@ describe("race (B1)", () => {
 
   beforeEach(async () => {
     branches.length = 0;
+    removed.length = 0;
     failBranch = null;
     fixture = await createAgentsTestDb();
     let tab = 0;
@@ -44,9 +46,11 @@ describe("race (B1)", () => {
         branches.push(input.branch);
         return failBranch && input.branch.endsWith(failBranch) ? { ok: false } : { ok: true, id: `wt_${branches.length}`.padEnd(16, "x"), path: `/home/matrix/projects/site/worktrees/${branches.length}` };
       },
+      async remove(input) { removed.push(input.worktreeId); },
     };
     services = await createAgentOrchestrationServices({
       db: fixture.db, ownerId: OWNER, computerId: "main", runner, homePath: "/home/matrix", worktrees, watchdogAutostart: false,
+      testRunner: async () => ({ exitCode: 1, timedOut: false, counts: { passed: 17, total: 18 } }),
       git: { headCommit: async () => BASE, numstat: async (cwd) => (cwd.endsWith("/1") ? { files: 3, additions: 40, deletions: 2 } : { files: 1, additions: 5, deletions: 0 }) },
     });
   });
@@ -68,6 +72,52 @@ describe("race (B1)", () => {
     expect(fresh.baseCommit).toBe(BASE);
     // RAC-3: diff stats from git; unknown cost, tokens and tests stay null ("—").
     expect(fresh.entries[0].metrics).toMatchObject({ filesChanged: 3, additions: 40, deletions: 2, costUsd: null, tokens: null, testsTotal: null });
+  });
+
+  it("runs the test command once a racer is done and records passed/total (RAC-4)", async () => {
+    const race = (await (await create({ testCommand: "pnpm exec vitest run" })).json()).race;
+    await settle();
+    const entry = (await services.races.get(OWNER, race.id)).entries[0]!;
+    await services.nodes.track(OWNER, { ref: { workspaceId: entry.workspaceId!, tabId: entry.tabId! }, state: "finished", exitCode: 0 });
+    await services.races.get(OWNER, race.id);
+    await settle();
+    const fresh = await services.races.get(OWNER, race.id);
+    expect(fresh.entries[0]).toMatchObject({ state: "done", metrics: { testsPassed: 17, testsTotal: 18 } });
+    expect(fresh.entries[1]!.metrics.testsTotal).toBeNull();
+  });
+
+  it("picks a winner only with tests run or an explicit 'No tests ran', keeps it on undo, and removes the losers' worktrees after 5 s (RAC-6)", async () => {
+    const race = (await (await create({ entries: [{ harness: "claude" }, { harness: "codex" }] })).json()).race;
+    await settle();
+    const current = await services.races.get(OWNER, race.id);
+    const [winner, loser] = current.entries;
+    const pick = (body: Record<string, unknown>) => app().request(`/api/agents/races/${race.id}/pick`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const ask = await pick({ entryId: winner!.id, baseRevision: current.revision });
+    expect(ask.status).toBe(409);
+    expect(await ask.json()).toEqual({ error: "conflict", needsConfirm: "no_tests" });
+    expect((await pick({ entryId: winner!.id, baseRevision: current.revision + 5, confirmNoTests: true })).status).toBe(409);
+    const picked = (await (await pick({ entryId: winner!.id, baseRevision: current.revision, confirmNoTests: true })).json()).race;
+    expect(picked).toMatchObject({ state: "picked", winnerEntryId: winner!.id });
+    const undone = await services.races.unpick(OWNER, race.id, picked.revision);
+    expect(undone.state).toBe("finished");
+    await new Promise((resolve) => setTimeout(resolve, 5_300));
+    expect(removed).toEqual([]);
+    const again = await services.races.pick(OWNER, race.id, { entryId: winner!.id, baseRevision: undone.revision, confirmNoTests: true });
+    expect(again.state).toBe("picked");
+    await new Promise((resolve) => setTimeout(resolve, 5_300));
+    const loserRow = await fixture.db.selectFrom("agent_race_entries").select("worktree_id").where("id", "=", loser!.id).executeTakeFirstOrThrow();
+    expect(removed).toEqual([loserRow.worktree_id]);
+  }, 20_000);
+
+  it("saves a benchmark and reruns it as a new race from the same base commit (RAC-8)", async () => {
+    const race = (await (await create({ testCommand: "pnpm test" })).json()).race;
+    await settle();
+    await services.races.get(OWNER, race.id);
+    const bench = (await (await app().request(`/api/agents/races/${race.id}/benchmark`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).json()).benchmark;
+    expect(bench).toMatchObject({ raceId: race.id, task: "make the sidebar faster", baseCommit: BASE, testCommand: "pnpm test", entries: [{ harness: "claude" }, { harness: "codex" }, { harness: "claude" }] });
+    const rerun = (await (await app().request(`/api/agents/benchmarks/${bench.id}/rerun`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ clientRequestId: "rerun-bench-1" }) })).json()).race;
+    expect(rerun.id).not.toBe(race.id);
+    expect(rerun).toMatchObject({ baseRef: BASE, testCommand: "pnpm test", task: "make the sidebar faster" });
   });
 
   it("is idempotent on clientRequestId", async () => {

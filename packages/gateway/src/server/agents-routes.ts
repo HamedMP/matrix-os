@@ -70,6 +70,11 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
       const result = await worktreeManager.createWorktree({ projectSlug: input.projectSlug, branch: input.branch, createBranch: true, ...(input.baseRef ? { baseRef: input.baseRef } : {}) });
       return result.ok ? { ok: true, id: result.worktree.id, path: result.worktree.path } : { ok: false };
     },
+    async remove(input) {
+      // A racer's worktree is disposable once another was kept; its branch stays.
+      const result = await worktreeManager.deleteWorktree({ projectSlug: input.projectSlug, worktreeId: input.worktreeId, confirmDirtyDelete: true });
+      if (!result.ok) console.warn("[agents] race worktree not removed:", result.error?.code ?? "unknown");
+    },
   } : undefined;
   const interrupt = terminalAgents ? async (ref: TabRef) => { await terminalAgents.verbs.interrupt(ref); } : undefined;
   const flags = readAgentsFlags(env);

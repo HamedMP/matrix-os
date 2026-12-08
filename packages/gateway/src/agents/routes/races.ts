@@ -1,7 +1,7 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
-import { CreateRaceRequestSchema } from "@matrix-os/contracts/agents-orchestration";
+import { ClientRequestIdSchema, CreateRaceRequestSchema, PickRaceRequestSchema, UnpickRaceRequestSchema } from "@matrix-os/contracts/agents-orchestration";
 import { AgentsError, agentsErrorResponse } from "../errors.js";
 import type { AgentsRouteContext } from "./context.js";
 
@@ -61,6 +61,47 @@ export function createAgentsRaceRoutes(context: AgentsRouteContext): Hono {
       return c.json({ race: await services.races.cancel(services.ownerId, id, input.data.baseRevision) });
     } catch (error: unknown) {
       return agentsErrorResponse(c, error, "race cancel");
+    }
+  });
+  app.post("/races/:raceId/pick", limit, async (c) => {
+    try {
+      const services = await context.authorize(c);
+      const id = raceId(c);
+      const input = PickRaceRequestSchema.safeParse(await body(c));
+      if (!input.success) throw new AgentsError("invalid_request");
+      return c.json({ race: await services.races.pick(services.ownerId, id, input.data) });
+    } catch (error: unknown) {
+      return agentsErrorResponse(c, error, "race pick");
+    }
+  });
+  app.post("/races/:raceId/unpick", limit, async (c) => {
+    try {
+      const services = await context.authorize(c);
+      const id = raceId(c);
+      const input = UnpickRaceRequestSchema.safeParse(await body(c));
+      if (!input.success) throw new AgentsError("invalid_request");
+      return c.json({ race: await services.races.unpick(services.ownerId, id, input.data.baseRevision) });
+    } catch (error: unknown) {
+      return agentsErrorResponse(c, error, "race unpick");
+    }
+  });
+  app.post("/races/:raceId/benchmark", limit, async (c) => {
+    try {
+      const services = await context.authorize(c);
+      return c.json({ benchmark: await services.races.saveBenchmark(services.ownerId, raceId(c)) });
+    } catch (error: unknown) {
+      return agentsErrorResponse(c, error, "race benchmark");
+    }
+  });
+  app.post("/benchmarks/:benchmarkId/rerun", limit, async (c) => {
+    try {
+      const services = await context.authorize(c);
+      const benchmarkId = RaceIdSchema.safeParse(c.req.param("benchmarkId"));
+      const input = z.object({ clientRequestId: ClientRequestIdSchema }).strict().safeParse(await body(c));
+      if (!benchmarkId.success || !input.success) throw new AgentsError("invalid_request");
+      return c.json({ race: await services.races.rerunBenchmark(services.ownerId, benchmarkId.data, input.data.clientRequestId) });
+    } catch (error: unknown) {
+      return agentsErrorResponse(c, error, "benchmark rerun");
     }
   });
   return app;
