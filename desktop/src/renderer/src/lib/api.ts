@@ -251,7 +251,12 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     const base = options.baseUrl.replace(/\/+$/, "");
     const path = url.startsWith(`${base}/`) ? url.slice(base.length) : null;
     if (path === null) throw new TypeError("not a gateway URL");
-    const response = await fetchFn(buildGatewayUrl(base, path, options.getRuntimeSlot()), init);
+    // A session-bound client keeps the same fence as send(), so a queued write cannot follow a computer switch.
+    const response = await fetchFn(buildGatewayUrl(base, path, sessionScope?.runtimeSlot ?? options.getRuntimeSlot()), sessionScope ? {
+      ...init,
+      redirect: "error",
+      headers: { ...Object.fromEntries(new Headers(init?.headers)), [DESKTOP_REQUEST_SESSION_HEADER]: desktopRequestSessionKey(sessionScope) },
+    } : init);
     if (response.status === 401) options.onUnauthorized?.();
     return response;
   }

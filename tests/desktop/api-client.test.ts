@@ -444,6 +444,23 @@ describe("fetchGateway", () => {
     expect(fetchFn).toHaveBeenCalledWith("https://matrix.test/api/projects/alpha/tasks?limit=100&runtime=vm-2", { method: "GET" });
   });
 
+  // Fault detected: a board move queued behind a pending save went out without the session fence after
+  // a computer switch, so Electron attached the newly selected computer's token and the move landed there.
+  it("keeps a session-bound client's requests fenced to the captured computer", async () => {
+    let selectedRuntime = "computer-a";
+    const fetchFn = vi.fn(async () => jsonResponse(200, {}));
+    const api = createApiClient({ baseUrl: "https://matrix.test", getRuntimeSlot: () => selectedRuntime, fetchFn })
+      .forSession({ authGeneration: 3, runtimeSlot: "computer-a" });
+    selectedRuntime = "computer-b";
+
+    await api.fetchGateway("https://matrix.test/api/projects/alpha/tasks/t1/move", { method: "POST", headers: { "content-type": "application/json" } });
+
+    expect(fetchFn).toHaveBeenCalledWith("https://matrix.test/api/projects/alpha/tasks/t1/move?runtime=computer-a", expect.objectContaining({
+      method: "POST", redirect: "error",
+      headers: { "content-type": "application/json", "X-Matrix-Session": '[3,"computer-a"]' },
+    }));
+  });
+
   it("reports an expired session on 401", async () => {
     const onUnauthorized = vi.fn();
     const api = createApiClient({ baseUrl: "https://matrix.test", getRuntimeSlot: () => "primary", onUnauthorized,

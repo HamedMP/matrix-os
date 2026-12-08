@@ -25,16 +25,17 @@ function rendererStorage(): PreferenceStorage | undefined {
 function useDesktopBoardClient(project: Project | undefined): { client: ProjectBoardClient | null; runtimeSlot: unknown } {
   const api = useConnection((s) => s.api);
   const runtimeSlot = useConnection((s) => s.runtimeSlot);
+  const authGeneration = useConnection((s) => s.authGeneration);
   const slug = project?.slug;
   const client = useMemo(() => {
     if (!api || !slug || !isProjectBoardSlug(slug)) return null;
-    // Bound to one computer so a late response cannot land on another one.
-    const gateway = api.forRuntime(runtimeSlot);
+    // Bound to one computer and sign-in, so a late response or a queued move cannot land on another one.
+    const gateway = api.forSession({ authGeneration, runtimeSlot });
     const fetchGateway: typeof fetch = (input, init) => gateway.fetchGateway(
       typeof input === "string" ? input : input instanceof URL ? input.href : input.url, init,
     );
     return createHttpProjectBoardClient({ gatewayUrl: api.baseUrl, projectSlug: slug, fetch: fetchGateway });
-  }, [api, runtimeSlot, slug]);
+  }, [api, authGeneration, runtimeSlot, slug]);
   return { client, runtimeSlot };
 }
 
