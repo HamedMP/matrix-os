@@ -48,6 +48,7 @@ import {
 } from "@/lib/storage";
 import {
   SUMMARY_MAX_IN_FLIGHT,
+  createRequestLimiter,
   computerIdOf,
   sessionStatusFromTerminal,
   type ComputerSummary,
@@ -141,22 +142,6 @@ export function isPermanentRefusal(error: unknown): boolean {
 /** Runs one HTTP read on the client's shared request limit. */
 export type RequestRunner = <T>(task: () => Promise<T>) => Promise<T>;
 
-/** A counting semaphore: at most `limit` tasks run at once. */
-function createLimiter(limit: number): RequestRunner {
-  let active = 0;
-  const queue: (() => void)[] = [];
-  return async function run<T>(task: () => Promise<T>): Promise<T> {
-    if (active >= limit) await new Promise<void>((resolve) => queue.push(resolve));
-    active += 1;
-    try {
-      return await task();
-    } finally {
-      active -= 1;
-      queue.shift()?.();
-    }
-  };
-}
-
 function toSession(computerId: string, terminal: TerminalSession): StudioSession {
   return {
     id: terminal.id,
@@ -175,7 +160,7 @@ function connectorKey(computer: Pick<StudioComputer, "id" | "baseUrl">): string 
 }
 
 export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixClient {
-  const limit = createLimiter(SUMMARY_MAX_IN_FLIGHT);
+  const limit = createRequestLimiter(SUMMARY_MAX_IN_FLIGHT);
   // Bounded by the inventory limit (20) plus one self-hosted entry.
   let known = new Map<string, { computer: StudioComputer; token: () => Promise<string | null> }>();
   // One terminal connector per listed computer; cleared when the list changes.
