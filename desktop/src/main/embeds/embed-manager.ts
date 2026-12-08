@@ -20,6 +20,8 @@ export interface EmbedViewLike {
   setScale(factor: number): void;
   loadUrl(url: string): Promise<void>;
   captureSnapshot?(): Promise<string | null>;
+  /** Present only on app views with the app preload: re-sends the stored theme presentation. */
+  sendPresentation?(): void;
   attach(): void;
   detach(): void;
   destroy(): void;
@@ -33,6 +35,7 @@ type EmbedOriginOptions =
 
 export type EmbedManagerOptions = {
   createView: (opts: {
+    id: string;
     partition: string;
     kind: EmbedKind;
     slug: string | null;
@@ -162,6 +165,7 @@ export class EmbedManager {
       onState(state);
     };
     const view = this.createView({
+      id,
       partition,
       kind,
       slug,
@@ -208,6 +212,14 @@ export class EmbedManager {
     const record = this.records.get(embedId);
     if (!record || !Number.isFinite(factor) || factor < 0.5 || factor > 2) return false;
     record.view.setScale(factor);
+    return true;
+  }
+
+  /** False when the embed is unknown or its view does not take theme presentations. */
+  sendPresentation(embedId: string): boolean {
+    const view = this.records.get(embedId)?.view;
+    if (!view?.sendPresentation) return false;
+    view.sendPresentation();
     return true;
   }
 

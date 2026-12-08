@@ -29,6 +29,7 @@ import { CollaborationSafeErrorCodeSchema } from "@matrix-os/contracts";
 import { APP_DATA_CHANGE_CHANNEL, APP_DATA_CHANNEL, AppDataChangeSchema } from "@matrix-os/contracts/app-data";
 import { createNativeAppData } from "../shared/native-app-data";
 import { CollaborativeAppParticipantSchema } from "@matrix-os/contracts";
+import { STUDIO_PRESENTATION_EVENT, createStudioPresentationReceiver } from "../shared/studio-presentation";
 
 const NATIVE_APP_BRIDGE_ARG = "--matrix-app-bridge";
 
@@ -42,6 +43,7 @@ const api = createOperatorBridge(
 export type OperatorBridge = typeof api;
 
 if (process.argv.includes(NATIVE_APP_BRIDGE_ARG)) {
+  ipcRenderer.on(STUDIO_PRESENTATION_EVENT, createStudioPresentationReceiver(globalThis as unknown as Window));
   const participantArgument = process.argv.find((value) => value.startsWith("--matrix-app-participant="));
   let ownerParticipant = null;
   if (participantArgument && participantArgument.length < 2_048) {

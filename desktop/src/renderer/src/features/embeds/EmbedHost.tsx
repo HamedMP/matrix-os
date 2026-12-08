@@ -8,6 +8,7 @@ import { nativeBrowserProduct } from "../../../../shared/browser-products";
 import { DesktopAppSiteButton } from "../app-sites/DesktopAppSiteButton";
 import { useSurfaceChromeHost } from "../desktop-shell/SurfaceChrome";
 import { InstalledAppWindowMenu } from "../installed-apps/InstalledAppWindowMenu";
+import { useNativeStudioPresentation } from "../studio/use-native-studio-presentation";
 import type { CollaborativeAppDirectoryItem } from "@matrix-os/contracts";
 
 // Hosts a main-process WebContentsView positioned over this element's rect.
@@ -65,6 +66,7 @@ export default function EmbedHost({
   const [retryRevision, setRetryRevision] = useState(0);
   const [state, setState] = useState<"loading" | "ready" | "auth-required" | "host-offline" | "access-ended" | "needs-recheck" | "failed">("loading");
   const [snapshotDataUrl, setSnapshotDataUrl] = useState<string | null>(null);
+  useNativeStudioPresentation(embedIdRef, openedEmbedRevision, kind === "app");
   // Default apps keep the Share host: the button shows only while one is still shared.
   const publishingChrome = useMemo(() => slug && visible && !product ? ({
     rightActions: (
