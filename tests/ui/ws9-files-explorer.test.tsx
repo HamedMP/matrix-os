@@ -155,12 +155,13 @@ describe("WS-9 B1 FilesExplorer on a real gateway", () => {
     const provider = gatewayProvider(homePath);
     const { rerender } = render(<FilesExplorer computers={[main(provider)]} request={null} />);
     await waitFor(async () => expect(await rows()).toEqual(["docs", "readme.md"]));
-    rerender(<FilesExplorer computers={[main(provider)]} request={{ id: 1, location: { computerId: "computer:main", path: "docs" } }} />);
+    const request = { location: { computerId: "computer:main", path: "docs" } };
+    rerender(<FilesExplorer computers={[main(provider)]} request={request} />);
     await waitFor(async () => expect(await rows()).toEqual(["notes.md"]));
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     await waitFor(async () => expect(await rows()).toEqual(["docs", "readme.md"]));
     // The same request does not pull the window back.
-    rerender(<FilesExplorer computers={[main(provider)]} request={{ id: 1, location: { computerId: "computer:main", path: "docs" } }} />);
+    rerender(<FilesExplorer computers={[main(provider)]} request={request} />);
     expect(await rows()).toEqual(["docs", "readme.md"]);
   });
 
