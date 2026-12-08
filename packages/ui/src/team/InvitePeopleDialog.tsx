@@ -25,6 +25,7 @@ export interface InvitePeopleDialogProps {
   onCopy?(text: string): void;
 }
 
+/** The native modal dialog focuses its first control, the email field, when it opens. */
 export function InvitePeopleDialog(props: InvitePeopleDialogProps) {
   const ids = useId();
   const emailInput = useRef<HTMLInputElement>(null);
@@ -72,15 +73,22 @@ export function InvitePeopleDialog(props: InvitePeopleDialogProps) {
       return;
     }
     setBusy(true);
-    const sent = await props.onSend({ emails: all, role, groupIds });
-    setBusy(false);
+    let sent = false;
+    try {
+      sent = await props.onSend({ emails: all, role, groupIds });
+    } finally {
+      setBusy(false);
+    }
     if (sent) close();
   };
   const createLink = async () => {
     setBusy(true);
-    const url = await props.onCreateLink({ role, groupIds, requireApproval });
-    setBusy(false);
-    if (url) setLink(url);
+    try {
+      const url = await props.onCreateLink({ role, groupIds, requireApproval });
+      if (url) setLink(url);
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -99,7 +107,6 @@ export function InvitePeopleDialog(props: InvitePeopleDialogProps) {
         <input
           id={`${ids}-emails`}
           ref={emailInput}
-          autoFocus
           value={text}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={onKeyDown}

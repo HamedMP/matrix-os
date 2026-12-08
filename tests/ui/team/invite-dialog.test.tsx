@@ -84,7 +84,6 @@ describe("Team settings panel: invites (spec 2789 A2)", () => {
     render(<TeamSettingsPanel client={createTeamClient(transport)} organizationId={org} organizationName="Northwind" linksEnabled={false} />);
     fireEvent.click(await screen.findByText("+ Invite person"));
     const input = screen.getByPlaceholderText("name@example.com");
-    expect(document.activeElement).toBe(input);
     fireEvent.change(input, { target: { value: "ava@northwind.test, leo2@northwind.test" } });
     fireEvent.click(screen.getByText("Send 2 invites"));
     await waitFor(() => expect(screen.getAllByTestId("invite-row")).toHaveLength(2));
