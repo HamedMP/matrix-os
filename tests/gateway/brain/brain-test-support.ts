@@ -35,7 +35,7 @@ export interface BrainHarness {
 }
 
 /** A gateway-shaped app: auth middleware sets the principal, then the real Brain startup mounts its routes. */
-export async function createBrainHarness(options: { db?: "none"; principal?: string | null; answer?: BrainAnswerPort | null; appPlacer?: BrainAppPlacer | null; env?: Record<string, string> } = {}): Promise<BrainHarness> {
+export async function createBrainHarness(options: { db?: "none"; principal?: string | null; answer?: BrainAnswerPort | null; appPlacer?: BrainAppPlacer | null; env?: Record<string, string>; watchVault?: boolean } = {}): Promise<BrainHarness> {
   const home = await mkdtemp(join(tmpdir(), "brain-home-"));
   const store = options.db === "none" ? null : await createBrainDb();
   const app = new Hono();
@@ -46,7 +46,7 @@ export async function createBrainHarness(options: { db?: "none"; principal?: str
     await next();
   });
   const flags = flagsOn();
-  const brain = await startBrain({ app, homePath: home, db: store?.db ?? null, ownerIds: [OWNER], flags, env: { MATRIX_COMPUTER_NAME: "Test Mac", ...(options.env ?? {}) }, answer: options.answer ?? null, appPlacer: options.appPlacer ?? null });
+  const brain = await startBrain({ app, homePath: home, db: store?.db ?? null, ownerIds: [OWNER], flags, env: { MATRIX_COMPUTER_NAME: "Test Mac", ...(options.env ?? {}) }, answer: options.answer ?? null, appPlacer: options.appPlacer ?? null, watchVault: options.watchVault ?? true });
   return {
     home, app, brain, flags, db: store?.db as Kysely<BrainDatabase>,
     request(path, init = {}) {
