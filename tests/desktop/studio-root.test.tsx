@@ -69,6 +69,17 @@ describe("Electron Studio root", () => {
     expect(screen.getByRole("group", { name: "Chat" })).toHaveTextContent("New chat");
   });
 
+  // Integration lead on 197e0661bb (Figma 3g.1): the Settings sidebar lacked its "← Back to app" row.
+  it("Back to app returns to the tab open before Settings, and Computers comes back", () => {
+    useTabs.getState().openTab({ kind: "terminal", title: "fix-ci", sessionName: "fix-ci" });
+    useTabs.getState().openTab({ kind: "notes", title: "Notes" });
+    useTabs.getState().openTab({ kind: "settings", title: "Settings" });
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Back to app" }));
+    expect(useTabs.getState().tabs.find((t) => t.id === useTabs.getState().activeTabId)?.title).toBe("Notes");
+    expect(screen.getByRole("listbox", { name: "Computers" })).toBeInTheDocument();
+  });
+
   // Item 13 / row 15 (Figma 3g.1 `3048:9886`): Settings opened a tab with its own 240 px nav beside Studio's
   // Computers sidebar. While Settings is active, its nav takes Studio's sidebar and the tab shows only the page.
   it("Settings takes over the Studio sidebar while its tab is active, with deep links and tab changes", async () => {

@@ -40,6 +40,14 @@
 /* Electron Studio dialog content inside the Desktop Radix dialog (DesktopStudioDialog, Figma Dialog `3032:415`) */
 .st-desktop-dialog { display: flex; flex-direction: column; gap: 8px; padding: 20px; min-height: 0; overflow: auto; }
 
+/* Settings in Studio's sidebar (Figma 3g.1 `3048:9886`): Back to app, then the nav filling the column (no card) */
+.st-settings-sidebar { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; padding: 8px 4px 0; }
+.st-settings-back { display: flex; align-items: center; gap: 8px; height: var(--studio-size-row); padding: 0 8px; border: 0; border-radius: var(--studio-radius-md); background: transparent; color: var(--studio-text-muted); font: var(--studio-text-body); cursor: pointer; flex: none; }
+.st-settings-back:hover { background: var(--studio-sidebar-hover); color: var(--studio-text-primary); }
+.st-settings-back:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: -2px; }
+.st-settings-back svg { width: 14px; height: 14px; }
+.st-settings-sidebar .mx-settings-nav { width: 100%; flex: 1; border: 0; background: transparent; padding: 4px 0; }
+
 /* Titlebar `3031:69` */
 /* While Studio shows, the dev-build / preview label sits in the middle of Studio's status bar instead of a
    separate strip above the window (Hamed P0 item 11), clear of the tab strip. It overrides the banner's inline

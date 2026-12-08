@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MessageSquare, Plus, Terminal } from "lucide-react";
 import { Button } from "@matrix-os/ui";
 import {
@@ -25,7 +25,7 @@ import type { LocalMachine, LocalTerminalFact } from "../../../../shared/local-t
 import { TabErrorBoundary, TabPane } from "../mission-control/TabContent";
 import { StudioSurfaceChrome } from "./StudioSurfaceChrome";
 import { StudioTerminalPane } from "./StudioTerminalPane";
-import { SettingsSidebar } from "../settings/SettingsView";
+import { StudioSettingsSidebar } from "./StudioSettingsSidebar";
 import { useHostedSettingsSection } from "../settings/use-hosted-settings-section";
 import { matrixClientFor } from "../../lib/matrix-client";
 import { InStudioPaneContext } from "./studio-pane-context";
@@ -135,6 +135,15 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const railPane = useRailPane(isFlagOn);
   // Settings (Figma 3g.1): while its tab is active, its nav takes the sidebar and the tab shows only the page.
   const settingsActive = tabs.some((t) => t.id === activeTabId && t.kind === "settings");
+  // "Back to app" (3g.1): the tab that was showing before Settings, else the last other tab, else close Settings.
+  const lastAppTab = useRef<string | null>(null);
+  useEffect(() => { if (activeTabId && !settingsActive) lastAppTab.current = activeTabId; }, [activeTabId, settingsActive]);
+  const backFromSettings = () => {
+    const open = visibleStudioTabs(useTabs.getState().tabs, useStudioTabsView.getState().hidden);
+    const target = open.find((t) => t.id === lastAppTab.current && t.kind !== "settings") ?? open.filter((t) => t.kind !== "settings").at(-1);
+    if (target) activateStudioTab(target.id);
+    else if (activeTabId) closeStudioTab(activeTabId);
+  };
   const [settingsSection, setSettingsSection] = useHostedSettingsSection(tabs.some((t) => t.kind === "settings"));
   useOverlayLease(sheetOpen);
   useShowReopenedHiddenTab(activeTabId);
@@ -276,7 +285,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
           const active = useTabs.getState().activeTabId;
           if ((id === "apps" || id === "settings") && active) activateStudioTab(active);
         }} />}
-        sidebar={settingsActive ? <SettingsSidebar section={settingsSection} onSectionChange={setSettingsSection} /> : railPane.pane ? <RailPaneHost pane={railPane.pane} /> : (
+        sidebar={settingsActive ? <StudioSettingsSidebar section={settingsSection} onSectionChange={setSettingsSection} onBack={backFromSettings} /> : railPane.pane ? <RailPaneHost pane={railPane.pane} /> : (
           <StudioSidebar
             computers={computers}
             rows={rows}
