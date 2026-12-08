@@ -42,7 +42,7 @@ export interface TeamAppAccessDeps {
   /** Projection check with stale-evidence refresh (`OrganizationMembershipProjection.isCurrentMember`). */
   isCurrentMember(input: { organizationId: string; actorId: string }): Promise<boolean>;
   /** Refreshes the org's roles from Clerk; an admin decision must not trust a role up to 60 s old. */
-  reconcileOrganization?(organizationId: string): Promise<void>;
+  reconcileOrganization(organizationId: string): Promise<void>;
   resolveNames?(actorIds: readonly string[]): Promise<Map<string, string>>;
   /** swarm-stub: WS-4 InboxSource `access_requests`; called after a new request is stored. */
   notifyAccessRequest?(input: { organizationId: string; requestId: string; ownerId: string }): Promise<void>;
@@ -169,8 +169,9 @@ export class TeamAppAccess {
   /** Who may decide: the app owner, or an org admin of the owning org (spec 2789 §9). */
   private async requireDecider(actorId: string, app: { owner_id: string; organization_id: string }) {
     if (app.owner_id === actorId) return;
-    // Same as requireOrgAdmin: reconcile first, so a just-demoted admin is refused at once.
-    if (this.deps.reconcileOrganization) await this.deps.reconcileOrganization(app.organization_id);
+    // Same as requireOrgAdmin: reconcile first, so a just-demoted admin is refused at once. A failed
+    // refresh throws (503); it never falls back to the stored role.
+    await this.deps.reconcileOrganization(app.organization_id);
     const admin = await this.db.selectFrom("organization_memberships").select("actor_id")
       .where("organization_id", "=", app.organization_id).where("actor_id", "=", actorId)
       .where("state", "=", "active").where("role", "=", "org:admin")
