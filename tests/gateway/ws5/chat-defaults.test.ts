@@ -1,0 +1,231 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Hono } from "hono";
+import { sql } from "kysely";
+import { CHAT_DEFAULTS_MAX_PROJECTS, ChatDefaultsSchema } from "@matrix-os/contracts";
+import { CanonicalChatOrchestrator } from "../../../packages/gateway/src/chat/orchestrator.js";
+import { CanonicalChatProviderRegistry } from "../../../packages/gateway/src/chat/provider-adapter.js";
+import { ChatDefaultsRepository } from "../../../packages/gateway/src/chat/chat-defaults-repository.js";
+import { createChatDefaultsRoutes } from "../../../packages/gateway/src/chat/chat-defaults-routes.js";
+import { adapter, catalog } from "../chat-orchestrator-test-support.js";
+import { createWs5TestApp } from "./ws5-test-app.js";
+
+const ownerId = "user_ws5_owner";
+const principal = { userId: ownerId, source: "jwt" as const };
+const sol = { instanceId: "codex_default", model: "gpt-5.6-sol" };
+const opus = { instanceId: "claude_default", model: "claude-opus-5", options: [{ id: "effort", value: "high" }],
+  interactionMode: "plan", permissionMode: "supervised" };
+let h: Awaited<ReturnType<typeof createWs5TestApp>>;
+let orchestrator: CanonicalChatOrchestrator;
+
+beforeEach(async () => {
+  // Turn admission reads the shared Studio flag from the host environment, as on a dev build with every flag on.
+  vi.stubEnv("MATRIX_FLAGS", "all");
+  h = await createWs5TestApp(ownerId);
+  orchestrator = new CanonicalChatOrchestrator({ repository: h.chats, catalog: { getCatalog: async () => catalog() },
+    adapters: new CanonicalChatProviderRegistry([adapter(async function* () { yield { type: "run.completed", outcome: "completed" }; })]),
+    executionRoots: {
+      resolve: async (_owner, ref) => ({ ref, fingerprint: "a".repeat(64), primaryWorkspaceRoot: "/workspace/project", projectSlug: "project" }),
+      revalidate: async (_owner, provenance) => ({ ...provenance, primaryWorkspaceRoot: "/workspace/project" }),
+    } });
+});
+afterEach(async () => {
+  await orchestrator?.close();
+  await h?.destroy();
+  vi.unstubAllEnvs();
+});
+
+const send = (method: "GET" | "PUT", path: string, body?: unknown) => h.app.request(path, {
+  method, ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: typeof body === "string" ? body : JSON.stringify(body) }),
+});
+async function defaults() {
+  const response = await send("GET", "/api/chat/defaults");
+  expect(response.status).toBe(200);
+  return ChatDefaultsSchema.parse(await response.json());
+}
+const putNewChat = (baseRevision: number, selection: unknown) => send("PUT", "/api/chat/defaults/new-chat", { baseRevision, selection });
+const putProject = (projectId: string, baseRevision: number, selection: unknown) =>
+  send("PUT", `/api/chat/defaults/projects/${projectId}`, { baseRevision, selection });
+
+/** Create a chat and admit turns through the real orchestrator, the way the composer sends them. */
+async function chatWithTurns(id: string, projectId: string | undefined, turns: number) {
+  await h.chats.create(h.owner(), { id, clientRequestId: `req_${id}`, title: "Chat", ...(projectId ? { projectId } : {}) });
+  for (let index = 0; index < turns; index++) {
+    const revision = (await h.chats.get(h.owner(), id))!.chat.revision;
+    await orchestrator.admitTurn(principal, h.owner(), id, { clientRequestId: `req_${id}_${index}`, baseRevision: revision,
+      selection: sol, interactionMode: "default", permissionMode: "supervised", parts: [{ type: "text", text: `turn ${index}` }] });
+    await orchestrator.drain();
+  }
+}
+const recalled = { selection: { ...sol, interactionMode: "default", permissionMode: "supervised" }, source: "recall" };
+
+// Fault: an owner with no record reads an error or a missing revision instead of an empty record at revision 0.
+it("reads an empty record for an owner who has set nothing", async () => {
+  expect(await defaults()).toEqual({ revision: 0, newChat: null, projects: {} });
+});
+
+// Fault: the New chats default is not stored, not returned, or cannot be cleared.
+it("stores, returns and clears the New chats default", async () => {
+  const set = await putNewChat(0, opus);
+  expect(set.status).toBe(200);
+  expect(ChatDefaultsSchema.parse(await set.json())).toEqual({ revision: 1, newChat: opus, projects: {} });
+  expect(await defaults()).toEqual({ revision: 1, newChat: opus, projects: {} });
+  expect((await putNewChat(1, null)).status).toBe(200);
+  expect(await defaults()).toEqual({ revision: 2, newChat: null, projects: {} });
+});
+
+// Fault: a write from a stale Settings view overwrites a newer default (lost update).
+it("refuses a stale base revision with 409 and the current revision, leaving the record unchanged", async () => {
+  await putNewChat(0, sol);
+  const stale = await putNewChat(0, opus);
+  expect(stale.status).toBe(409);
+  expect(await stale.json()).toMatchObject({ error: { code: "chat_conflict" }, currentRevision: 1 });
+  const staleProject = await putProject("proj_a", 5, opus);
+  expect(staleProject.status).toBe(409);
+  expect(await defaults()).toEqual({ revision: 1, newChat: sol, projects: {} });
+});
+
+describe("project defaults", () => {
+  // Fault: the first message of a new project chat does not remember the project's model.
+  it("records the first turn's selection of a project chat as the project's recall", async () => {
+    await chatWithTurns("chat_proj_first", "proj_a", 1);
+    expect(await defaults()).toEqual({ revision: 1, newChat: null, projects: { proj_a: recalled } });
+  });
+
+  // Fault: later turns, or chats outside a project, write project defaults.
+  it("ignores a second turn and chats without a project", async () => {
+    await chatWithTurns("chat_proj_two", "proj_a", 1);
+    const before = await defaults();
+    await chatWithTurns("chat_proj_two_more", undefined, 2);
+    const revision = (await h.chats.get(h.owner(), "chat_proj_two"))!.chat.revision;
+    await orchestrator.admitTurn(principal, h.owner(), "chat_proj_two", { clientRequestId: "req_second", baseRevision: revision,
+      selection: sol, interactionMode: "default", permissionMode: "supervised", parts: [{ type: "text", text: "again" }] });
+    await orchestrator.drain();
+    expect(await defaults()).toEqual(before);
+  });
+
+  // Fault: recall overwrites a default the owner chose in Settings.
+  it("never lets a recall overwrite a Settings value", async () => {
+    await putProject("proj_a", 0, opus);
+    await chatWithTurns("chat_proj_setting", "proj_a", 1);
+    expect(await defaults()).toEqual({ revision: 1, newChat: null, projects: { proj_a: { selection: opus, source: "setting" } } });
+  });
+
+  // Fault: a Settings write cannot replace a recall, or a cleared default lingers.
+  it("lets a Settings write replace a recall and null clear it", async () => {
+    await chatWithTurns("chat_proj_replace", "proj_a", 1);
+    const replaced = await putProject("proj_a", 1, opus);
+    expect(replaced.status).toBe(200);
+    expect(await defaults()).toEqual({ revision: 2, newChat: null, projects: { proj_a: { selection: opus, source: "setting" } } });
+    expect((await putProject("proj_a", 2, null)).status).toBe(200);
+    expect(await defaults()).toEqual({ revision: 3, newChat: null, projects: {} });
+    await chatWithTurns("chat_proj_after_clear", "proj_a", 1);
+    expect((await defaults()).projects).toEqual({ proj_a: recalled });
+  });
+
+  // Fault: a recall rebinds or edits the chat that produced it.
+  it("leaves the chat itself as admission wrote it", async () => {
+    await chatWithTurns("chat_proj_untouched", "proj_a", 1);
+    await chatWithTurns("chat_no_project_twin", undefined, 1);
+    const [recalling, twin] = [(await h.chats.get(h.owner(), "chat_proj_untouched"))!, (await h.chats.get(h.owner(), "chat_no_project_twin"))!];
+    expect(recalling.chat.revision).toBe(twin.chat.revision);
+    expect(recalling.chat.currentSelection).toEqual(sol);
+    expect(recalling.providerBinding).toMatchObject({ instanceId: "codex_default" });
+  });
+
+  // Fault: with the Studio flag off, admission starts writing defaults before the feature ships.
+  it("records nothing while studio_v2_chat is off", async () => {
+    vi.stubEnv("MATRIX_FLAGS", "");
+    await chatWithTurns("chat_proj_flag_off", "proj_a", 1);
+    const rows = await sql<{ count: number }>`SELECT count(*)::int AS count FROM chat_project_defaults`.execute(h.fixture.db);
+    expect(rows.rows[0]?.count).toBe(0);
+  });
+});
+
+describe("project cap", () => {
+  /** Seed `count` entries for the owner, oldest first. */
+  async function seed(count: number, source: "setting" | "recall") {
+    await sql`INSERT INTO chat_default_records (owner_type, owner_id, revision) VALUES ('personal', ${ownerId}, 1)`.execute(h.fixture.db);
+    await sql`INSERT INTO chat_project_defaults (owner_type, owner_id, project_id, selection, source, updated_at)
+      SELECT 'personal', ${ownerId}, 'seed_' || lpad(n::text, 4, '0'), ${JSON.stringify(sol)}::jsonb, ${source},
+        timestamptz '2026-12-01T00:00:00Z' + n * interval '1 second'
+      FROM generate_series(1, ${count}) AS n`.execute(h.fixture.db);
+  }
+
+  // Fault: project entries grow without bound, or eviction drops a Settings value or the newest recall.
+  it("evicts the oldest recall to make room, for a Settings write and for a new recall", async () => {
+    await seed(CHAT_DEFAULTS_MAX_PROJECTS, "recall");
+    expect((await putProject("proj_new_setting", 1, opus)).status).toBe(200);
+    await chatWithTurns("chat_cap_recall", "proj_new_recall", 1);
+    const projects = (await defaults()).projects;
+    expect(Object.keys(projects)).toHaveLength(CHAT_DEFAULTS_MAX_PROJECTS);
+    expect(projects.seed_0001).toBeUndefined();
+    expect(projects.seed_0002).toBeUndefined();
+    expect(projects.seed_0003).toBeDefined();
+    expect(projects.proj_new_setting?.source).toBe("setting");
+    expect(projects.proj_new_recall).toEqual(recalled);
+  });
+
+  // Fault: a full record of Settings values is silently evicted, or a recall blocks the chat's first message.
+  it("refuses a new Settings entry when every entry is a setting, and admits the turn without a recall", async () => {
+    await seed(CHAT_DEFAULTS_MAX_PROJECTS, "setting");
+    const refused = await putProject("proj_over", 1, opus);
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ error: { code: "resource_unavailable" } });
+    expect((await putProject("seed_0001", 1, opus)).status).toBe(200);
+    await chatWithTurns("chat_cap_full", "proj_over", 1);
+    expect((await h.chats.get(h.owner(), "chat_cap_full"))!.chat.messageCount).toBeGreaterThan(0);
+    const projects = (await defaults()).projects;
+    expect(Object.keys(projects)).toHaveLength(CHAT_DEFAULTS_MAX_PROJECTS);
+    expect(projects.proj_over).toBeUndefined();
+  });
+});
+
+// Fault: one owner reads or overwrites another owner's defaults.
+it("keeps each owner's record separate", async () => {
+  await putNewChat(0, opus);
+  await putProject("proj_a", 1, opus);
+  h.actAs("user_ws5_other");
+  expect(await defaults()).toEqual({ revision: 0, newChat: null, projects: {} });
+  expect((await putNewChat(0, sol)).status).toBe(200);
+  expect((await putProject("proj_a", 1, null)).status).toBe(200);
+  h.actAs(ownerId);
+  expect(await defaults()).toEqual({ revision: 2, newChat: opus, projects: { proj_a: { selection: opus, source: "setting" } } });
+});
+
+// Fault: the routes serve or write while the Studio flag is off, or answer 404 so clients think nothing exists.
+it("answers 503 on every route while studio_v2_chat is off", async () => {
+  const app = new Hono();
+  app.route("/", createChatDefaultsRoutes({ repository: new ChatDefaultsRepository(h.fixture.db as never),
+    getPrincipal: () => principal, env: {} }));
+  const call = (method: string, path: string) => app.request(path, { method,
+    ...(method === "PUT" ? { headers: { "content-type": "application/json" }, body: JSON.stringify({ baseRevision: 0, selection: null }) } : {}) });
+  for (const [method, path] of [["GET", "/api/chat/defaults"], ["PUT", "/api/chat/defaults/new-chat"], ["PUT", "/api/chat/defaults/projects/proj_a"]] as const) {
+    const response = await call(method, path);
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ error: { code: "service_unavailable" } });
+  }
+});
+
+// Fault: malformed input reaches the database, or a validation error leaks schema detail.
+it("refuses invalid bodies and project ids with a generic 400", async () => {
+  const cases = [
+    await putNewChat(0, { instanceId: "codex_default" }),
+    await putNewChat(-1, sol),
+    await send("PUT", "/api/chat/defaults/new-chat", { baseRevision: 0, selection: sol, extra: true }),
+    await send("PUT", "/api/chat/defaults/new-chat", "{not json"),
+    await putProject("bad..id", 0, sol),
+    await putProject("-starts-with-dash", 0, sol),
+    await putProject("x".repeat(161), 0, sol),
+  ];
+  for (const response of cases) {
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "Invalid request" });
+  }
+  expect(await defaults()).toEqual({ revision: 0, newChat: null, projects: {} });
+});
+
+// Fault: an oversized body is buffered and parsed instead of refused at the limit.
+it("refuses an oversized body with 413", async () => {
+  const response = await send("PUT", "/api/chat/defaults/new-chat", { baseRevision: 0, selection: sol, pad: "x".repeat(20 * 1024) });
+  expect(response.status).toBe(413);
+});

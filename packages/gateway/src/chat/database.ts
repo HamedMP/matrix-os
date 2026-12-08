@@ -2,6 +2,7 @@ import { bootstrapProjectSetups, type ChatProjectSetupsTable } from "./project-s
 import { bootstrapMasterChats } from "./master-chat-database.js";
 import { bootstrapChatBranching, bootstrapChatRewoundColumn } from "./branching-database.js";
 import { bootstrapMemory } from "../memory/database.js";
+import { bootstrapChatDefaults } from "./chat-defaults-repository.js";
 import { bootstrapCompanyDriveSharingIndexes } from "./drive-sharing-guard.js";
 import { bootstrapBrowserApprovalMetadata } from "./browser-approval-database.js";
 import { bootstrapChatDriveProjects } from "./drive-project-database.js";
@@ -878,6 +879,7 @@ export async function bootstrapChatDatabase<Database extends ChatDatabase>(
   await bootstrapMasterChats(db);
   await bootstrapChatBranching(db);
   await bootstrapMemory(db);
+  await bootstrapChatDefaults(db);
 }
 
 // Existing history starts read once on upgrade; subsequent bootstraps preserve user choices.

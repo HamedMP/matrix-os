@@ -4,6 +4,7 @@ import { verifyClaudeNativeRecoveryGeneration, type ClaudeNativeRecoveryAdmissio
 import { NATIVE_SCHEDULED_INPUT_TEXT, nativeScheduledRequestHash, nativeScheduledRequestId, NativeScheduledSourceSchema, readNativeScheduledSource, sameNativeScheduledRun, type NativeScheduledSource } from "./native-scheduled-source.js";
 import { associateAdmittedDriveChat } from "./drive-project-database.js";
 import { inheritResumedSessionPrivacy } from "../memory/chat-sharing.js";
+import { recordProjectRecall } from "./chat-defaults-repository.js";
 import { chatContextRequestHash } from "./agent-context.js";
 import {
   chatMessageContentParts, CanonicalChatIdSchema, CanonicalChatMessageSchema, CanonicalChatRunSchema,
@@ -196,6 +197,10 @@ async function admitOwnedChatTurn(deps: TurnAdmissionDependencies, ownerInput: C
           sourceRunId: input.adapterState.sourceRunId })) throw new ChatConflictError(input.chatId, Number(current.revision));
       }
 
+      if (!source && !interview && !run.context?.agent) {
+        await recordProjectRecall(trx, owner, { chatId: input.chatId, turnId: turn.id, projectId: current.project_id,
+          selection: run.selection, interactionMode: run.interactionMode, permissionMode: run.permissionMode });
+      }
       const revision = input.baseRevision + 1;
       const updated = await trx.updateTable("chats").set({
         revision,

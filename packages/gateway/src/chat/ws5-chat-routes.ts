@@ -7,6 +7,8 @@ import { createMasterChatRoutes } from "./master-chat-routes.js";
 import { ChatForkRepository } from "./fork-repository.js";
 import { ChatRewindRepository } from "./rewind-repository.js";
 import { createChatBranchingRoutes } from "./branching-routes.js";
+import { ChatDefaultsRepository } from "./chat-defaults-repository.js";
+import { createChatDefaultsRoutes } from "./chat-defaults-routes.js";
 import { MemoryRepository } from "../memory/repository.js";
 import { createMemoryRoutes } from "../memory/routes.js";
 import { MemoryLearningService } from "../memory/learning.js";
@@ -43,6 +45,7 @@ export function registerWs5ChatRoutes(options: Ws5ChatRouteOptions): void {
   }));
   const memory = chatRepository ? new MemoryRepository(chatRepository.kysely as never) : null;
   app.route("/", createMemoryRoutes({ repository: memory, getPrincipal, env }));
+  app.route("/", createChatDefaultsRoutes({ repository: chatRepository ? new ChatDefaultsRepository(chatRepository.kysely as never) : null, getPrincipal, env }));
   app.route("/", createMemoryLearningRoutes({
     learning: chatRepository && memory ? new MemoryLearningService(chatRepository, memory, env) : null,
     port: memory ? createMemoryPort(memory) : null,
