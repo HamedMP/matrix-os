@@ -22,6 +22,31 @@ const hangingFetch: typeof fetch = ((_input: RequestInfo | URL, init?: RequestIn
   init?.signal?.addEventListener("abort", () => reject(init.signal!.reason));
 })) as typeof fetch;
 
+describe("work fields through the client", () => {
+  it("round-trips draft and profile work fields and sends both employee filters", async () => {
+    harness = await createRabbitHarness();
+    const client = createRabbitsClient({ fetch: gatewayFetch(harness) });
+    const draft = await client.drafts.create({
+      clientRequestId: "req_client_work_draft",
+      payload: { name: "Pixel", purpose: "Watch CI", role: "Release lead" },
+    });
+    const workIdentity = { email: "pixel@example.com", slack: "@pixel" };
+    const saved = await client.drafts.update(draft.draftId, {
+      baseRevision: draft.revision, payload: { workIdentity, homeDedicated: true },
+    });
+    expect(saved.payload).toMatchObject({ role: "Release lead", workIdentity, homeDedicated: true });
+    const { rabbitId } = await client.drafts.hatch(saved.draftId, {
+      baseRevision: saved.revision, clientRequestId: "req_client_work_hatch",
+    });
+    const profile = await client.profile(rabbitId);
+    expect(profile).toMatchObject({ role: "Release lead", workIdentity, employee: true, home: { dedicated: true } });
+    expect((await client.list({ employee: true })).rabbits.map((rabbit) => rabbit.rabbitId)).toEqual([rabbitId]);
+    expect((await client.list({ employee: false })).rabbits.map((rabbit) => rabbit.rabbitId)).toEqual([MATRIX_RABBIT_ID]);
+    await expect(client.update(rabbitId, { baseRevision: profile.revision, role: "Support lead", workIdentity: null }))
+      .resolves.toMatchObject({ ok: true, profile: { role: "Support lead", workIdentity: null, employee: false } });
+  });
+});
+
 describe("revision-checked deletes through the client", () => {
   it("keeps a draft and a card that changed since the caller's revision, and removes them at the current one", async () => {
     harness = await createRabbitHarness();

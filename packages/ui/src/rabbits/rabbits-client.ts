@@ -10,7 +10,7 @@ import {
   type Warren, type WarrenCard, type WarrenColumn, type WarrenMember, type WarrenSummary,
   type RabbitNeedsYouItem, type RabbitRun, type RabbitSkill, type RabbitTemplateSummary,
   type HatchCommitResponse, type HatchDraft, type HatchDraftPayload, type HatchStep,
-  type RabbitErrorCode, type RabbitLifeEvent, type RabbitListResponse, type RabbitMemoryItem, type RabbitPatchRequest,
+  type RabbitErrorCode, type RabbitLifeEvent, type RabbitListQuery, type RabbitListResponse, type RabbitMemoryItem, type RabbitPatchRequest,
   type RabbitProfile, type RabbitSummary,
 } from "@matrix-os/contracts/rabbits";
 
@@ -27,7 +27,7 @@ export class RabbitsClientError extends Error {
 export type RabbitMutation = { ok: true; profile: RabbitProfile } | { ok: false; conflict: RabbitProfile };
 
 export interface RabbitsClient {
-  list(query?: { cursor?: string; limit?: number; default?: boolean }, signal?: AbortSignal): Promise<RabbitListResponse>;
+  list(query?: Partial<RabbitListQuery>, signal?: AbortSignal): Promise<RabbitListResponse>;
   get(rabbitId: string, signal?: AbortSignal): Promise<RabbitSummary>;
   profile(rabbitId: string, signal?: AbortSignal): Promise<RabbitProfile>;
   update(rabbitId: string, patch: RabbitPatchRequest): Promise<RabbitMutation>;
@@ -184,6 +184,7 @@ export function createRabbitsClient(options: {
       if (query.cursor) params.set("cursor", query.cursor);
       if (query.limit) params.set("limit", String(query.limit));
       if (query.default) params.set("default", "true");
+      if (query.employee !== undefined) params.set("employee", String(query.employee));
       const suffix = params.size ? `?${params}` : "";
       const parsed = RabbitListResponseSchema.safeParse(await request(`/api/rabbits${suffix}`, signal));
       if (!parsed.success) throw new RabbitsClientError("unavailable");
