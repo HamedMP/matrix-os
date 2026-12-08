@@ -23,6 +23,8 @@ export interface BrainSourcesTable {
   kind: string;
   connection_id: Nullable<string>;
   google_origin_id: Nullable<string>;
+  google_consent_id: Nullable<string>;
+  retired_kind: Nullable<string>;
   consent: Generated<unknown>;
   status: Generated<string>;
   cursor: Nullable<string>;
@@ -99,6 +101,7 @@ export interface BrainOnboardingSessionsTable {
   stage: string;
   noted: ColumnType<unknown, string, string>;
   confirmed_people: ColumnType<unknown, string | undefined, string>;
+  confirmed_entity_people: Generated<unknown>;
   transcript: ColumnType<unknown, string, string>;
   noted_by: ColumnType<unknown, string, string>;
   status: Generated<"active" | "completed" | "expired">;

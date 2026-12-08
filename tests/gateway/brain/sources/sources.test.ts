@@ -14,10 +14,11 @@ const headers = [
 ];
 const gmailHeaders = { kind: "gmail", headers: true, receiptBodies: false, frequentContactBodies: false };
 
-function googleStub(read: BrainGoogleRead): BrainGoogleSourcesPort {
+function googleStub(read: BrainGoogleRead, currentConsent = () => consentId): BrainGoogleSourcesPort {
   return {
     resolve: async ({ ownerId, purpose }) => {
       expect(purpose).toBe("brain_personal_index");
+      const consentId = currentConsent();
       return {
         connectionId, consentId, ownAddresses: ["me@example.org"], accessGranted: true, read,
         origin: { connectionId: googleContextOriginId(ownerId, connectionId, consentId), profileId: "test-profile", profileRevision: 1, purpose },
@@ -95,10 +96,10 @@ describe("Brain source entry points", () => {
     expect(item?.body).toBe("x".repeat(1_200));
   });
 
-  it("enriches an already indexed receipt when the source has no slots for new items", async () => {
+  it.each(["m1", "outside-headers"])("stores receipt %s when the source is at capacity", async (receiptId) => {
     const read = vi.fn<BrainGoogleRead>(async (request) => {
       if (request.method === "users.messages.list") {
-        return { messages: [{ id: request.params.q.includes("subject:receipt") ? "m1" : "new" }] };
+        return { messages: [{ id: request.params.q.includes("subject:receipt") ? receiptId : "new" }] };
       }
       if (request.method !== "users.messages.get") throw new Error("Unexpected Google method");
       return {
@@ -116,8 +117,8 @@ describe("Brain source entry points", () => {
       method: "PUT", body: JSON.stringify({ baseRevision: source.revision, scopes: { ...gmailHeaders, receiptBodies: true } }),
     })).status).toBe(200);
     await harness.brain.idle();
-    const receipt = await harness.db.selectFrom("brain_items").select("body").where("external_id", "=", "gmail:m1").executeTakeFirstOrThrow();
-    expect(receipt.body).toBe("Approved receipt");
+    const receipt = await harness.db.selectFrom("brain_items").select("body").where("external_id", "=", `gmail:${receiptId}`).executeTakeFirst();
+    expect(receipt?.body).toBe("Approved receipt");
     expect(await (await harness.request("/sources/gmail/status")).json()).toMatchObject({ status: "partial", items: 3000 });
   });
 
@@ -149,6 +150,32 @@ describe("Brain source entry points", () => {
       "users.messages.list", "users.messages.get", "users.history.list", "users.messages.get",
     ]);
     expect(await (await harness.request("/sources/gmail/status")).json()).toMatchObject({ status: "complete", items: 2 });
+  });
+
+  it("keeps a replacement consent source when the old consent is purged", async () => {
+    let activeConsent = consentId;
+    const read = vi.fn<BrainGoogleRead>(async (request) => {
+      if (request.method === "users.messages.list") return { messages: [{ id: activeConsent === consentId ? "old" : "new" }] };
+      if (request.method !== "users.messages.get") throw new Error("Unexpected Google method");
+      return { id: request.params.id, internalDate: String(date.getTime()), payload: { headers } };
+    });
+    harness = await createBrainHarness({ googleSources: googleStub(read, () => activeConsent), watchVault: false });
+    expect((await consent("gmail", gmailHeaders)).status).toBe(200);
+    await harness.brain.idle();
+    const first = await (await harness.request("/sources/gmail/status")).json();
+    activeConsent = "543499ee-1da4-4c7b-8bad-edc17dd1eac9";
+    expect((await harness.request("/sources/gmail/consent", {
+      method: "PUT", body: JSON.stringify({ baseRevision: first.revision, scopes: { ...gmailHeaders, receiptBodies: true } }),
+    })).status).toBe(200);
+    await harness.brain.idle();
+    await harness.brain.runtime!.sources!.purgeDelivery({
+      commandId: "b6041f17-4661-42b8-880d-be82a29a4f6c", revision: 1, ownerId: OWNER, googleAccountId: connectionId,
+      consentId, originId: googleContextOriginId(OWNER, connectionId, consentId),
+    }, AbortSignal.timeout(10_000));
+    const second = await (await harness.request("/sources/gmail/status")).json();
+    expect(second.id).not.toBe(first.id);
+    expect(second).toMatchObject({ status: "complete", items: 1 });
+    expect(await harness.db.selectFrom("brain_items").select("external_id").execute()).toEqual([{ external_id: "gmail:new" }]);
   });
 
   it("fetches frequent-contact bodies only after three sent messages to the same contact", async () => {
@@ -227,6 +254,52 @@ describe("Brain source entry points", () => {
     expect(read).toHaveBeenCalledTimes(3);
     expect(read.mock.calls[2]?.[0]).toMatchObject({ method: "events.list", params: { pageToken: "second-page" } });
     expect(await (await harness.request("/sources/calendar/status")).json()).toMatchObject({ status: "complete", items: 1 });
+  });
+
+  it("resumes frequent-contact discovery without delaying independent receipt reads", async () => {
+    let now = new Date();
+    let fail = true;
+    const read = vi.fn<BrainGoogleRead>(async (request) => {
+      if (request.method === "users.messages.list") {
+        return { messages: request.params.q.includes("in:sent") ? ["sent1", "sent2", "sent3"].map((id) => ({ id })) : [] };
+      }
+      if (request.method !== "users.messages.get") throw new Error("Unexpected Google method");
+      if (request.params.id === "sent3" && fail) {
+        fail = false;
+        throw new DOMException("Provider timed out", "TimeoutError");
+      }
+      return { id: request.params.id, internalDate: String(date.getTime()), labelIds: ["SENT"], payload: { headers: [
+        { name: "From", value: "me@example.org" }, { name: "To", value: "Mia <mia@example.org>" },
+      ] } };
+    });
+    harness = await createBrainHarness({ googleSources: googleStub(read), watchVault: false, sourceNow: () => now });
+    expect((await consent("gmail", { ...gmailHeaders, receiptBodies: true, frequentContactBodies: true })).status).toBe(200);
+    await harness.brain.idle();
+    expect(read.mock.calls.some(([request]) => request.method === "users.messages.list" && request.params.q.includes("subject:receipt"))).toBe(true);
+    now = new Date(now.getTime() + 1_000);
+    harness.brain.runtime!.sources!.wake();
+    await harness.brain.idle();
+    const requests = read.mock.calls.map(([request]) => request);
+    expect(requests.filter((request) => request.method === "users.messages.list" && request.params.q.includes("in:sent"))).toHaveLength(1);
+    expect(requests.filter((request) => request.method === "users.messages.get" && request.params.id === "sent1")).toHaveLength(1);
+    expect(requests.some((request) => request.method === "users.messages.list" && request.params.q.includes("from:mia@example.org"))).toBe(true);
+  });
+
+  it("publishes imported counts before the next provider page returns", async () => {
+    let awaitSecondPage!: () => void;
+    const secondPage = new Promise<void>((resolve) => { awaitSecondPage = resolve; });
+    const read = vi.fn<BrainGoogleRead>().mockResolvedValueOnce({
+      items: [{ id: "event1", summary: "Mia's birthday", start: { date: "2026-12-10" } }], nextPageToken: "second-page",
+    }).mockImplementationOnce(async (_request, signal) => {
+      awaitSecondPage();
+      return new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+    });
+    harness = await createBrainHarness({ googleSources: googleStub(read), watchVault: false });
+    expect((await consent("calendar", { kind: "calendar", events: true })).status).toBe(200);
+    await secondPage;
+    const event = await harness.db.selectFrom("brain_events").select("payload").where("type", "=", "brain.source.status")
+      .orderBy("seq", "desc").executeTakeFirst();
+    expect(event?.payload).toMatchObject({ kind: "calendar", status: "running", items: 1 });
   });
 
   it.each([[90_000, "slow"], [600_000, "partial"]] as const)("keeps discoveries after %d ms without progress (%s)", async (elapsed, status) => {

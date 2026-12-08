@@ -7,7 +7,8 @@ import {
   type BrainWriteNoteResult,
 } from "@matrix-os/contracts/brain";
 import { withOwnerFileMutation, withOwnerFilePublishLock } from "../owner-file-mutations.js";
-import { fileDelete, rewriteTrashedFiles, trashList, trashRestore } from "../trash.js";
+import { fileDelete, trashList, trashRestore } from "../trash.js";
+import { rewriteTrashedBrainNote } from "./trashed-notes.js";
 import { BrainNotePathSchema } from "@matrix-os/contracts/brain";
 import { BrainError } from "./errors.js";
 import {
@@ -198,14 +199,15 @@ export class VaultService {
   }
 
   /** Apply source cleanup to both the live note and any restorable copies at this path. */
-  async rewriteStoredNote(path: string, rewrite: (content: string) => string): Promise<void> {
-    await withOwnerFileMutation(this.homePath, async () => {
-      await rewriteTrashedFiles(this.homePath, `${BRAIN_VAULT_DIR}/${path}`, BRAIN_NOTE_MAX_BYTES, rewrite);
+  async rewriteStoredNote(path: string, rewrite: (content: string) => string): Promise<boolean> {
+    return withOwnerFileMutation(this.homePath, async () => {
       const absolute = await resolveVaultPath(this.homePath, path, "note");
+      const trashed = await rewriteTrashedBrainNote(this.homePath, path, rewrite);
       const note = await this.readAbsolute(path, absolute);
-      if (!note) return;
+      if (!note) return trashed;
       const content = rewrite(note.content);
       if (content !== note.content) await this.writeNote({ path, content, baseEtag: note.etag }, true);
+      return true;
     });
   }
 

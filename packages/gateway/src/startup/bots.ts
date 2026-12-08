@@ -11,6 +11,7 @@ import {createBotRoutineExecution,type BotRoutineExecution} from "../bots/routin
 import {BotStateError} from "../bots/repositories/shared.js";
 import { createGooglePurgeDeliveryPoller, type GoogleLocalPurgeCommand } from '../google-data/purge-delivery/poller.js';
 import { createGooglePilotCopyLifecycle, type GooglePilotPurgeCommand, type GooglePilotPurgeReceipt } from './google-pilot-copy-lifecycle.js';
+import { completeGooglePurgeWithBrain } from '../brain/sources/provenance.js';
 import type { ExecutionAdmissionFence } from '../execution-admission-fence.js';
 import { createGooglePilotArtifactAdmission } from './google-pilot-artifact-admission.js';
 import { createGoogleContextAdmission } from './google-context-admission.js';
@@ -432,11 +433,8 @@ export async function startBots(options: {
   startupDrain.push(async () => { await copyLifecycle?.close(); });
   const purgeDelivery = copyLifecycle ? createGooglePurgeDeliveryPoller({ ownerId: options.runtimeOwnerId!,
     transport: options.integrations!, lifetime: lifetime.signal,
-    async purgeAccount(command, signal) {
-      const brainRequests = await options.purgeBrainCopies?.(command, signal) ?? [];
-      const receipt = await copyLifecycle.purgeAccount(command, signal);
-      return { ...receipt, requestIds: [...new Set([...receipt.requestIds, ...brainRequests])] };
-    },
+    purgeAccount: (command, signal) => completeGooglePurgeWithBrain(options.repository.kysely, command,
+      () => copyLifecycle.purgeAccount(command, signal), options.purgeBrainCopies, signal),
   }) : undefined;
   startupDrain.push(async () => { await purgeDelivery?.close(); });
   let brokerTool: import('../bots/broker-actions.js').BotBrokerActions['callTool'] = async () => { throw new Error('Bot broker not registered'); };

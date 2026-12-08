@@ -9,6 +9,7 @@ const BODY_MAX_BYTES = 16 * 1024;
 const BASE64_MAX_CHARS = Math.ceil(BODY_MAX_BYTES / 3) * 4;
 const MAX_SENT_PREFLIGHT = 500;
 const MAX_FREQUENT_CONTACTS = 100;
+const MAX_CONTACT_CANDIDATES = 2_000;
 const METADATA_HEADERS = ["From", "To", "Subject"];
 const HEADER_FIELDS = "id,internalDate,historyId,labelIds,payload(headers)";
 const PART_FIELDS = "mimeType,filename,headers,body(data,attachmentId)";
@@ -37,7 +38,7 @@ const historyPage = z.object({
 
 type Mime = z.infer<typeof part> & { parts?: Mime[] };
 export const GmailCursorSchema = z.strictObject({
-  mode: z.enum(["headers", "receipts", "frequent", "history"]),
+  mode: z.enum(["headers", "receipts", "frequent", "history", "sent_contacts"]),
   pageToken: token.optional(), nextPageToken: token.optional(),
   ids: z.array(id).max(2_500).optional(), contactBatch: z.number().int().min(0).max(10).optional(),
   historyId: historyId.optional(),
@@ -109,45 +110,62 @@ async function list(read: BrainGoogleRead, signal: AbortSignal, q: string, pageT
   }, callSignal)));
 }
 
-/** Contact selection uses only sent metadata; bootstrap counts are never stored. */
-export async function frequentContactAddresses(
-  read: BrainGoogleRead, signal: AbortSignal, since: number, own: readonly string[], progress: () => Promise<void>,
-): Promise<string[]> {
-  const counts = new Map<string, number>();
-  const seen = new Set<string>();
-  const ownAddresses = new Set(own.slice(0, 50).map((value) => value.toLowerCase()));
-  let pageToken: string | undefined;
-  let pages = 0;
-  do {
-    const page = await list(read, signal, `after:${Math.floor(since / 1000)} in:sent`, pageToken);
-    await progress();
-    for (const { id } of page.messages ?? []) {
-      if (seen.size >= MAX_SENT_PREFLIGHT) break;
-      if (seen.has(id)) continue;
-      seen.add(id);
-      const doc = sourceDoc(await get(read, signal, id, false), false);
-      await progress();
-      if (doc.direction !== "sent" || Date.parse(doc.date) < since) continue;
-      // Only a unique recipient on each sent message counts.
-      for (const address of new Set(doc.to.map((recipient) => recipient.address))) {
-        if (ownAddresses.has(address) || address === doc.from.address || !/^[a-z0-9._+%-]+@[a-z0-9.-]+$/.test(address)) continue;
-        counts.set(address, (counts.get(address) ?? 0) + 1);
-      }
+const contactAddress = z.string().max(254).regex(/^[a-z0-9._+%-]+@[a-z0-9.-]+$/);
+export const GmailContactsSchema = z.array(contactAddress).max(MAX_FREQUENT_CONTACTS);
+export const GmailContactScanSchema = z.object({
+  seen: z.array(id).max(MAX_SENT_PREFLIGHT),
+  counts: z.array(z.tuple([contactAddress, z.number().int().min(1).max(PERSON_MIN_SENT)])).max(MAX_CONTACT_CANDIDATES),
+  pages: z.number().int().min(0).max(Math.ceil(MAX_SENT_PREFLIGHT / PAGE_SIZE)),
+});
+
+type ContactScan = z.infer<typeof GmailContactScanSchema>;
+
+/** One read of sent metadata. Counts live only in the resumable job until contact discovery completes. */
+export async function frequentContactStep(
+  read: BrainGoogleRead, signal: AbortSignal, since: number, own: readonly string[], cursor: GmailCursor,
+  scan: ContactScan,
+): Promise<{ cursor: GmailCursor | null; scan: ContactScan; contacts?: string[] }> {
+  const finished = () => ({
+    cursor: null, scan,
+    contacts: scan.counts.filter(([, count]) => count === PERSON_MIN_SENT).map(([address]) => address).sort().slice(0, MAX_FREQUENT_CONTACTS),
+  });
+  if (scan.seen.length >= MAX_SENT_PREFLIGHT) return finished();
+  if (!cursor.ids) {
+    if (scan.pages >= Math.ceil(MAX_SENT_PREFLIGHT / PAGE_SIZE)) return finished();
+    const page = await list(read, signal, `after:${Math.floor(since / 1000)} in:sent`, cursor.pageToken);
+    return {
+      cursor: { ...cursor, ids: [...new Set(page.messages?.map((row) => row.id) ?? [])], nextPageToken: page.nextPageToken },
+      scan: { ...scan, pages: scan.pages + 1 },
+    };
+  }
+  const [messageId, ...rest] = cursor.ids;
+  if (!messageId) {
+    return cursor.nextPageToken ? { cursor: { mode: "sent_contacts", pageToken: cursor.nextPageToken }, scan } : finished();
+  }
+  const next = { ...cursor, ids: rest };
+  if (scan.seen.includes(messageId)) return { cursor: next, scan };
+  const doc = sourceDoc(await get(read, signal, messageId, false), false);
+  const counts = new Map(scan.counts);
+  if (doc.direction === "sent" && Date.parse(doc.date) >= since) {
+    const ownAddresses = new Set(own.slice(0, 50).map((value) => value.toLowerCase()));
+    for (const address of new Set(doc.to.map((recipient) => recipient.address))) {
+      if (ownAddresses.has(address) || address === doc.from.address || !contactAddress.safeParse(address).success) continue;
+      const count = counts.get(address);
+      if (count === undefined && counts.size >= MAX_CONTACT_CANDIDATES) continue;
+      counts.set(address, Math.min(PERSON_MIN_SENT, (count ?? 0) + 1));
     }
-    pageToken = page.nextPageToken;
-    pages++;
-  } while (pageToken && seen.size < MAX_SENT_PREFLIGHT && pages < Math.ceil(MAX_SENT_PREFLIGHT / PAGE_SIZE));
-  return [...counts].filter(([, count]) => count >= PERSON_MIN_SENT).map(([address]) => address).sort().slice(0, MAX_FREQUENT_CONTACTS);
+  }
+  return { cursor: next, scan: { ...scan, seen: [...scan.seen, messageId], counts: [...counts] } };
 }
 
 type GmailScopes = { headers: boolean; receiptBodies: boolean; frequentContactBodies: boolean };
 const CONTACTS_PER_SEARCH = 10;
 const RECEIPT_QUERY = '{subject:receipt subject:invoice subject:renewal subject:"payment confirmation" subject:"order confirmation"}';
 
-export function gmailCursors(scopes: GmailScopes, contacts: readonly string[], syncHistoryId: string | null): GmailCursor[] {
+export function gmailCursors(scopes: GmailScopes, syncHistoryId: string | null): GmailCursor[] {
   const cursors: GmailCursor[] = [];
   if (scopes.receiptBodies) cursors.push({ mode: "receipts" });
-  if (scopes.frequentContactBodies && contacts.length) cursors.push({ mode: "frequent", contactBatch: 0 });
+  if (scopes.frequentContactBodies) cursors.push({ mode: "sent_contacts" });
   if (scopes.headers) cursors.push({ mode: syncHistoryId && !scopes.receiptBodies && !scopes.frequentContactBodies ? "history" : "headers" });
   return cursors;
 }

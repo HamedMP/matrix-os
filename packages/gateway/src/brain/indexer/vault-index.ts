@@ -171,11 +171,14 @@ export class VaultIndex {
   ): Promise<IndexNoteResult> {
     return this.db.transaction().execute(async (trx) => {
       const bindings: BrainGoogleBinding[] = [];
-      for (const id of derivedSources) {
-        await requireBrainSource(trx, this.ownerId, id);
-        const artifact = await trx.selectFrom("brain_source_artifacts").select("id").where("source_id", "=", id)
-          .where("kind", "=", "note").where("ref", "=", path).executeTakeFirst();
-        if (!artifact) return "fenced";
+      const artifacts = await trx.selectFrom("brain_source_artifacts").select(["id", "source_id"])
+        .where("kind", "=", "note").where("ref", "=", path)
+        .where("source_id", "in", trx.selectFrom("brain_sources").select("id")
+          .where("scope_kind", "=", "personal").where("scope_id", "=", this.ownerId)).limit(3).execute();
+      if (artifacts.length > 2 || derivedSources.some((id) => !artifacts.some(({ source_id }) => source_id === id))) return "fenced";
+      // The registry supplies taint even when a Markdown editor drops the editable fence.
+      for (const artifact of artifacts) {
+        await requireBrainSource(trx, this.ownerId, artifact.source_id);
         const parent = (await brainParentBindings(trx, this.ownerId, "note", [artifact.id])).get(artifact.id)!;
         bindings.push(...parent);
       }
