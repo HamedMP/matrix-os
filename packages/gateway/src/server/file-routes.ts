@@ -97,6 +97,8 @@ export interface FileRouteDeps {
    * files follow it. It must not throw; the rename has happened either way.
    */
   onMoved?: FilesMovedListener;
+  /** Whether copy and move between computers are on; while it answers false the conditional trash refuses. */
+  transfersEnabled?: () => Promise<boolean>;
 }
 
 export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
@@ -376,6 +378,8 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
   app.post("/api/files/delete-if-unchanged", jsonMutationLimit, async (c) => {
     const body = ConditionalTrashSchema.safeParse(await parseJson(c));
     if (!body.success) return c.json({ error: "Invalid request" }, 400);
+    // The transfer kill switch holds here too: a move already running in a window trashes nothing more.
+    if (deps.transfersEnabled && !(await deps.transfersEnabled())) return c.json({ error: "File transfers are switched off" }, 503);
     const { path, expect } = body.data;
     return withProjectFileAdmission(c, [path], async () => {
       const result = await fileDelete(homePath, path, { withUndo: true, expect });

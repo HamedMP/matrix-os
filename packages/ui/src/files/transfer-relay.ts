@@ -187,6 +187,8 @@ export async function relayTransfer(options: {
     // `mkdir` already succeeds for an existing folder, so any error here is real:
     // an empty folder that can't be made would otherwise vanish silently on a move.
     for (const folder of options.destFolder ? [options.destFolder, ...folders] : folders) {
+      // Cancel and the transfer kill switch stop every write, folders included.
+      if (signal.aborted) return { ...result, status: "cancelled" };
       try {
         await destMutate.mkdir(folder);
       } catch (error: unknown) {
