@@ -255,9 +255,11 @@ describe("Docs home content (HOME-2)", () => {
     const { state } = installOfficeHome(true, { rows: Array.from({ length: 52 }, (_, i) => row(`Documents/q-${i}.docx`)) });
     const officeHome = (window as unknown as { MatrixOS: { officeHome: { list: (input: { view: string; cursor?: string; limit?: number }) => Promise<unknown> } } }).MatrixOS.officeHome;
     officeHome.list = async ({ view, cursor, limit = 24 }) => {
-      const rows = view === "pinned" ? state.rows.filter((r) => r.pinnedAt) : state.rows;
+      const pinned = state.rows.filter((r) => r.pinnedAt);
+      const rows = view === "pinned" ? pinned : state.rows;
       const start = cursor ? Number(cursor) : 0;
-      return { items: rows.slice(start, start + limit), nextCursor: start + limit < rows.length ? String(start + limit) : null, counts: { pinned: 0, shared: null, org: null, trash: null }, asOf: new Date().toISOString() };
+      return { items: rows.slice(start, start + limit).map((item) => ({ ...item })), nextCursor: start + limit < rows.length ? String(start + limit) : null,
+        counts: { pinned: pinned.length, shared: null, org: null, trash: null }, asOf: new Date().toISOString() };
     };
     renderApp();
     await screen.findByRole("button", { name: "Open q-0.docx" });
