@@ -3,6 +3,7 @@ import { MemoryKindSchema, MemoryContentSchema, MemoryScopeSchema, type MemoryIt
 import { z } from "zod/v4";
 import { groundedIn } from "../bots/memory-service.js";
 import { ws5GateEnabled } from "../chat/ws5-gates.js";
+import { chatSharedThroughScope } from "./chat-sharing.js";
 import { MemoryConflictError, MemoryNotStoredError } from "./errors.js";
 import { decideLearning, LEARNING_REFUSAL_TEXT, type LearningRefusal } from "./learning-policy.js";
 import { memoryContentHash, type MemoryOwner, type MemoryRepository } from "./repository.js";
@@ -56,7 +57,7 @@ export class MemoryLearningService {
         hostEnabled: ws5GateEnabled("chat_memory_learning", this.env),
         paused: settings.rows[0]?.paused === true,
         chatLearning: chat ? chat.memory_learning : null,
-        sharedChat: chat ? chat.collaboration !== null : false,
+        sharedChat: chat ? chat.collaboration !== null || await chatSharedThroughScope(tx, owner, chat.id) : false,
         suppressed: suppressed.rows.length > 0,
         grounded,
       });
@@ -114,17 +115,25 @@ export class MemoryLearningService {
     throw new MemoryConflictError(Number(current.rows[0].revision));
   }
 
-  /** The run's chat, for recall's scope filter: shared chats and projects. */
+  /**
+   * The run's chat, for recall's scope filter: shared chats and projects. Read on every call, never cached on the
+   * run: a chat that was private when its run started may be shared, directly or through its project, by now.
+   */
   async runChatInfo(owner: MemoryOwner, run: MemoryChatRef): Promise<{ shared: boolean; projectId: string | null } | null> {
-    const row = await sql<{ collaboration: unknown; project_id: string | null }>`SELECT c.collaboration, c.project_id FROM chats c
+    const row = await sql<{ id: string; collaboration: unknown; project_id: string | null }>`SELECT c.id, c.collaboration, c.project_id FROM chats c
       WHERE ${chatOf(run)} AND c.owner_type = ${owner.type} AND c.owner_id = ${owner.ownerId}`.execute(this.db);
-    return row.rows[0] ? { shared: row.rows[0].collaboration !== null, projectId: row.rows[0].project_id } : { shared: true, projectId: null };
+    const chat = row.rows[0];
+    if (!chat) return { shared: true, projectId: null };
+    return { shared: chat.collaboration !== null || await chatSharedThroughScope(this.db, owner, chat.id), projectId: chat.project_id };
   }
 
   async chatLearning(owner: MemoryOwner, chatId: string): Promise<{ learning: "on" | "off"; shared: boolean; revision: number } | null> {
     const row = await sql<{ memory_learning: "on" | "off"; collaboration: unknown; revision: string }>`SELECT memory_learning, collaboration,
         memory_learning_revision::text AS revision FROM chats
       WHERE id = ${chatId} AND owner_type = ${owner.type} AND owner_id = ${owner.ownerId}`.execute(this.db);
-    return row.rows[0] ? { learning: row.rows[0].memory_learning, shared: row.rows[0].collaboration !== null, revision: Number(row.rows[0].revision) } : null;
+    const chat = row.rows[0];
+    if (!chat) return null;
+    const shared = chat.collaboration !== null || await chatSharedThroughScope(this.db, owner, chatId);
+    return { learning: chat.memory_learning, shared, revision: Number(chat.revision) };
   }
 }

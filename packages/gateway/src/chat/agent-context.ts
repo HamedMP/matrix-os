@@ -213,7 +213,7 @@ export class ChatAgentContext {
     const historyText = needsHistory ? transcript(chatContextMessages(current.messages, current.runs), 12_000) : undefined;
     const chats: ChatContextSnapshot[] = [];
     for (const reference of chatReferences) chats.push(await this.snapshot(owner, reference.id, 8_000, chatId));
-    const memory = agent ? undefined : await this.memoryFor(owner, chatId, current.record.projectId);
+    const memory = agent ? undefined : await this.memoryFor(owner, chatId);
     const context: ChatRunContext | undefined = agent || chats.length || needsHistory || driveReferences.length || memory
       ? ChatRunContextSchema.parse({
           version: 1, requestHash: chatContextRequestHash(input),
@@ -244,10 +244,10 @@ export class ChatAgentContext {
   }
 
   /** Memory never blocks a run: an unavailable store means the run proceeds without it. */
-  private async memoryFor(owner: ChatOwner, chatId: string, projectId: string | undefined) {
+  private async memoryFor(owner: ChatOwner, chatId: string) {
     if (!this.options.memory) return undefined;
     try {
-      return await this.options.memory.forChat(owner, { chatId, ...(projectId ? { projectId } : {}), shared: false });
+      return await this.options.memory.forRun(owner, chatId);
     } catch (error: unknown) {
       console.warn("[chat/context] Memory unavailable:", error instanceof Error ? error.name : "UnknownError");
       return undefined;
