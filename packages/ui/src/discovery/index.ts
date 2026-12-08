@@ -6,6 +6,7 @@ export { EMPTY_TILES, type EmptyTileKind } from "./empty/empty-tiles-copy.js";
 export { Stat } from "./primitives/Stat.js";
 export { EvidenceChip } from "./primitives/EvidenceChip.js";
 export { DiscoverySidebarPane } from "./DiscoverySidebarPane.js";
+export { DiscoverTabNavigation, DiscoverTeamSlot } from "./DiscoverTeamNavigation.js";
 export { registerDiscoveryStudio, discoverTabRef, discoverViewFromRef, DISCOVER_BUILTIN_PATH, DISCOVER_FLAG } from "./studio-registration.js";
 export { PublicInterview } from "./public/PublicInterview.js";
 export { RespondentFlow } from "./respond/RespondentFlow.js";
