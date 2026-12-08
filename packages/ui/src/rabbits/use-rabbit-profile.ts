@@ -3,7 +3,7 @@ import type { RabbitLifeEvent, RabbitMemoryItem } from "@matrix-os/contracts/rab
 import { RabbitsClientError, type RabbitMutation, type RabbitsClient } from "./rabbits-client.js";
 import { initialProfileEdit, pendingPatch, profileEditReducer, visibleProfile, type RabbitProfileFields } from "./profile-edit.js";
 import type { RabbitAutonomyChange } from "./AutonomyControl.js";
-import type { RabbitProfile } from "@matrix-os/contracts/rabbits";
+import type { RabbitPatchRequest, RabbitProfile } from "@matrix-os/contracts/rabbits";
 
 export const PROFILE_SAVE_DEBOUNCE_MS = 400;
 
@@ -73,12 +73,20 @@ export function useRabbitProfile(client: RabbitsClient, rabbitId: string) {
     return () => clearTimeout(timer);
   }, [client, rabbitId, patchKey]);
 
-  // Leaving the profile (Back, sidebar) inside the debounce still saves the last edit.
+  // The newest local edits, including ones made while a save was running.
+  const local = useRef<{ rabbitId: string; fields: RabbitProfileFields }>({ rabbitId, fields: {} });
+  useEffect(() => { local.current = { rabbitId, fields: state.local }; }, [rabbitId, state.local]);
+
+  // Leaving the profile (Back, sidebar) still saves the newest edits: queued after any running save,
+  // on the revision that save returns.
   useEffect(() => () => {
-    const last = waiting.current;
-    if (!last) return;
+    const last = local.current;
     waiting.current = null;
-    void client.update(last.rabbitId, last.patch).catch((error: unknown) => {
+    if (Object.keys(last.fields).length === 0) return;
+    queue.current = (queue.current ?? Promise.resolve()).then(() => {
+      if (revision.current === null) return undefined;
+      return client.update(last.rabbitId, { baseRevision: revision.current, ...last.fields } as RabbitPatchRequest);
+    }).catch((error: unknown) => {
       console.warn("[rabbits] profile save on leave failed", error instanceof RabbitsClientError ? error.code : "UnknownError");
     });
   }, [client]);

@@ -14,7 +14,7 @@ import { RabbitProfileService } from "../rabbits/profile-service.js";
 import type { ChatAgentStore } from "../chat/agent-store.js";
 import { FREE_MANAGED_MODEL_ID, MATRIX_PI_CHAT_INSTANCE_ID } from "@matrix-os/contracts";
 import { HatchDraftRepository } from "../rabbits/drafts.js";
-import { RabbitHatchService, type RabbitHatcher } from "../rabbits/hatch-service.js";
+import { RabbitHatchRefusedError, RabbitHatchService, type RabbitHatcher } from "../rabbits/hatch-service.js";
 import { RabbitError } from "../rabbits/errors.js";
 import { BotInstantiationError } from "../bots/instantiation.js";
 import { RabbitWarrenService } from "../rabbits/warrens.js";
@@ -73,7 +73,7 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
   const hatcher: RabbitHatcher = options.hatcher ?? {
     async create(ownerId, input) {
       const instantiation = options.bots?.instantiation;
-      if (!instantiation) throw new RabbitError("unavailable");
+      if (!instantiation) throw new RabbitHatchRefusedError("unavailable");
       let result;
       try {
         result = await instantiation.createCustom(ownerId, {
@@ -84,9 +84,9 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
         // Map the bot runtime's typed codes; "unavailable" covers a computer without the managed Matrix AI runtime.
         const code = error instanceof BotInstantiationError ? error.code : null;
         console.warn("[rabbits] hatch instantiation failed", { code: code ?? (error instanceof Error ? error.name : "UnknownError") });
-        if (code === "rate_limited") throw new RabbitError("capacity");
+        if (code === "rate_limited") throw new RabbitHatchRefusedError("capacity");
         if (code === "conflict") throw new RabbitError("conflict");
-        if (code === "invalid_request") throw new RabbitError("invalid_request");
+        if (code === "invalid_request") throw new RabbitHatchRefusedError("invalid_request");
         throw new RabbitError("unavailable");
       }
       return { agentId: result.agent.id, operation: result.operation };
