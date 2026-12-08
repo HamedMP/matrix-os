@@ -135,8 +135,9 @@ export const OrganizationInviteSchema = z.discriminatedUnion("kind", [
   }).strict(),
 ]);
 
+/** Every pending invite plus the 100 most recent closed ones. */
 export const OrganizationInviteListSchema = z.object({
-  invites: z.array(OrganizationInviteSchema).max(TEAM_PENDING_INVITES_PER_ORG),
+  invites: z.array(OrganizationInviteSchema).max(TEAM_PENDING_INVITES_PER_ORG + 100),
 }).strict();
 
 export const CreateEmailInvitesInputSchema = z.object({

@@ -259,4 +259,42 @@ describe("Team groups and invites (spec 2789 A2)", () => {
       expect((await call("POST", `/api/organizations/${org}/invite-links`, { maxUses: 501 })).status).toBe(422);
     });
   });
+
+  describe("review fixes (#4125)", () => {
+    it("returns an existing team with its members on a repeated create", async () => {
+      const { call } = await app();
+      const group = OrganizationGroupSchema.parse(await (await call("POST", `/api/organizations/${org}/groups`, { name: "Ops" })).json());
+      await call("PUT", `/api/organizations/${org}/groups/${group.groupId}/members/${member}`);
+      const again = OrganizationGroupSchema.parse(await (await call("POST", `/api/organizations/${org}/groups`, { name: "ops" })).json());
+      expect(again).toMatchObject({ groupId: group.groupId, memberCount: 1, memberActorIds: [member] });
+    });
+
+    it("refuses an undo that would pass the 500 pending-invite cap", async () => {
+      const { call } = await app();
+      const link = CreateInviteLinkResultSchema.parse(await (await call("POST", `/api/organizations/${org}/invite-links`, {})).json());
+      const revoked = await (await call("DELETE", `/api/organizations/${org}/invites/${link.invite.inviteId}`)).json() as { revision: number };
+      await db.insertInto("organization_invites").values(Array.from({ length: 500 }, (_, index) => ({
+        invite_id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`, organization_id: org, kind: "link" as const, email_lower: null,
+        code_hash: Buffer.from(index.toString(16).padStart(64, "0"), "hex"), code_preview: "AAAA", role: "org:member" as const,
+        max_uses: 1, state: "pending" as const, created_by: admin, expires_at: new Date(clock.getTime() + 86_400_000),
+      }))).execute();
+      expect((await call("POST", `/api/organizations/${org}/invites/${link.invite.inviteId}/undo-revoke`, { revision: revoked.revision })).status).toBe(409);
+      // Every pending invite stays reachable in the list, beyond the closed-history window.
+      const list = OrganizationInviteListSchema.parse(await (await call("GET", `/api/organizations/${org}/invites`)).json());
+      expect(list.invites.filter((invite) => invite.status === "pending")).toHaveLength(500);
+    });
+
+    it("revokes a Clerk invitation that finished sending after its invite was revoked", async () => {
+      let release!: () => void;
+      upstream.createInvitation.mockImplementationOnce(async () => { await new Promise<void>((resolve) => { release = resolve; }); return { invitationId: "orginv_late" }; });
+      const { call } = await app();
+      const sending = call("POST", `/api/organizations/${org}/invites`, { emailAddresses: ["ava@northwind.test"], role: "org:member" });
+      await vi.waitFor(() => expect(upstream.createInvitation).toHaveBeenCalled());
+      const [row] = await db.selectFrom("organization_invites").select("invite_id").execute();
+      await call("DELETE", `/api/organizations/${org}/invites/${row!.invite_id}`);
+      release();
+      await sending;
+      expect(upstream.revokeInvitation).toHaveBeenCalledWith(org, "orginv_late");
+    });
+  });
 });
