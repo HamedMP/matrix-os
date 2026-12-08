@@ -78,13 +78,13 @@ export async function forgetCounts(db: Kysely<BrainDatabase>, source: Source): P
   });
 }
 
-export async function scrubDerivedNote(vault: VaultService, path: string, sourceId: string, verify = false): Promise<void> {
+export async function scrubDerivedNote(vault: VaultService, path: string, sourceId: string, verify = false): Promise<boolean> {
   // Source IDs are DB UUIDs. Stop before a second opener if a closing fence is missing.
   const open = `<!-- matrix:derived source=${sourceId} -->`;
   const close = "<!-- /matrix:derived -->";
   const cleared = `<!-- matrix:source-cleared source=${sourceId} -->`;
   const fence = new RegExp(`${open}(?:(?!<!-- matrix:derived)[\\s\\S])*?${close}(?:\\r?\\n)?`, "g");
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; ; attempt++) {
     try {
       const found = await vault.rewriteStoredNote(path, (content) => {
         if (verify && !content.includes(open) && !content.includes(cleared)) throw new BrainError("conflict");
@@ -94,9 +94,9 @@ export async function scrubDerivedNote(vault: VaultService, path: string, source
         return remaining;
       });
       if (verify && !found) throw new BrainError("conflict");
-      return;
+      return found && verify;
     } catch (error: unknown) {
-      if (error instanceof BrainError && error.code === "not_found") return;
+      if (error instanceof BrainError && error.code === "not_found") return false;
       if (!(error instanceof BrainNoteConflict) || attempt === 2) throw error;
     }
   }
@@ -228,9 +228,10 @@ export class BrainForgetWorker {
           .where("kind", "=", "note")
           .where((eb) => eb.or([eb("write_until", "is", null), eb("write_until", "<=", now())]))
           .orderBy("id").limit(NOTE_BATCH).execute();
+        const verified: string[] = [];
         for (const note of notes) {
           signal.throwIfAborted();
-          await scrubDerivedNote(vault, note.ref, source.id, true);
+          if (await scrubDerivedNote(vault, note.ref, source.id, true)) verified.push(note.ref);
         }
         const remaining = await db.transaction().execute(async (trx) => {
           signal.throwIfAborted();
@@ -240,8 +241,16 @@ export class BrainForgetWorker {
             .returning("id").executeTakeFirst();
           if (!held) throw new BrainError("conflict");
           if (notes.length) {
-            await trx.deleteFrom("brain_items").where("scope_id", "=", ownerId).where("google_origin", "=", true)
-              .where("path", "in", notes.map((row) => row.ref)).execute();
+            // Earlier watchers could mirror a moved note before its artifact reached this path.
+            // Only a verified scrub can retire a cache entry with no receipt for this consent.
+            await sql`DELETE FROM brain_items i USING brain_sources v
+              WHERE v.id = i.source_id AND v.kind = 'vault' AND v.scope_kind = 'personal' AND v.scope_id = ${source.scope_id}
+                AND i.scope_id = ${source.scope_id} AND i.kind = 'note' AND i.external_id = i.path
+                AND i.path = ANY(${notes.map(({ ref }) => ref)}::text[])
+                AND (i.path = ANY(${verified}::text[]) OR (i.google_origin AND EXISTS (
+                  SELECT 1 FROM google_copy_registry c WHERE c.owner_id = ${source.scope_id} AND c.kind = 'derived'
+                    AND c.entity_ref = 'brain-item-' || i.id AND c.origins @> ${JSON.stringify([{ connectionId: sourceGoogleOrigin(source) }])}::jsonb
+                )))`.execute(trx);
             await trx.deleteFrom("brain_source_artifacts").where((eb) => eb.or(notes.map((note) =>
               eb.and([eb("id", "=", note.id), eb("ref", "=", note.ref)])))).execute();
             return true;
