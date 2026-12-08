@@ -6,8 +6,6 @@ import TaskWorkspace from "../workspace/TaskWorkspace";
 import TerminalView from "../terminal/TerminalView";
 import SettingsView, { type SettingsSectionId } from "../settings/SettingsView";
 import HomeTab from "./HomeTab";
-// swarm-mount (WS-4): remove when WS-3 renders Electron tab surfaces.
-import AgentsTab from "../agents/AgentsTab";
 import AppLauncher from "../embeds/AppLauncher";
 import TerminalsTab from "../terminal/TerminalsTab";
 import EmbedHost from "../embeds/EmbedHost";
@@ -18,6 +16,7 @@ import DesktopEditorWorkspace from "../editor/DesktopEditorWorkspace";
 import NotesWorkspace from "../notes/NotesWorkspace";
 import DesktopChatCollaboration from "../chat/DesktopChatCollaboration";
 import { DesktopSharedTerminal } from "../terminal/DesktopSharedTerminal";
+import { StudioSurfacePane } from "../studio/StudioSurfacePane";
 
 export class TabErrorBoundary extends Component<{
   children: ReactNode;
@@ -119,8 +118,8 @@ export function TabPane({
       return <SettingsView automaticCreditRefreshEnabled={visible} active={active && visible} section={settingsSection} onSectionChange={onSettingsSectionChange} />;
     case "shared":
       return <DesktopChatCollaboration />;
-    case "agents":
-      return <AgentsTab />;
+    case "studio":
+      return tab.studioRef ? <StudioSurfacePane tabId={tab.id} studioRef={tab.studioRef} active={active} /> : null;
     default:
       return null;
   }

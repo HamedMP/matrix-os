@@ -20,6 +20,7 @@ import { handleNewAgentRunShortcut } from "../mission-control/shortcuts";
 import { useShortcutLabel } from "../../stores/shortcuts";
 import { openProviderSetupTerminal, providerSetupCommands, type ProviderSetupCommand } from "../coding-agents/provider-setup-terminal";
 import { runtimeTerminalTabs, type RuntimeTerminalTab } from "../../lib/terminal-workspaces";
+import { StudioPaletteGroup } from "../studio/StudioPaletteGroup";
 
 const EMPTY_REVIEWS: ReviewSummary[] = [];
 const MAX_PALETTE_REVIEWS = 10;
@@ -356,6 +357,8 @@ export default function CommandPalette() {
             />
           </Command.Group> : null}
 
+          {showActions ? <StudioPaletteGroup run={run} /> : null}
+
           {showSettings ? (
             <Command.Group heading="Settings" style={{ color: "var(--text-tertiary)" }}>
               <PaletteItem
@@ -365,8 +368,6 @@ export default function CommandPalette() {
                 keywords={["preferences", "services", "integrations", "account", "runtime"]}
                 onSelect={() => run(() => openTab({ kind: "settings", title: "Settings" }))}
               />
-              <PaletteItem icon={<Sparkles size={14} />} label="Open Agents" keywords={["agents", "inbox", "activity", "needs you"]}
-                onSelect={() => run(() => openTab({ kind: "agents", title: "Agents" }))} />
             </Command.Group>
           ) : null}
 

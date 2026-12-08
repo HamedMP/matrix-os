@@ -17,7 +17,7 @@ export function registerAgentsStudio(host: StudioHost): void {
     registerRailItem({ id: "agents", label: "Agents", icon: STUDIO_RAIL_ICONS.agents, flag: FLAG, onSelect: openAgents, useBadge: () => useAgentsNeedsYou(webAgentsInbox) });
   }
   if (!tabSurfaces.get("builtin:__agents__")) {
-    registerTabSurface({ id: "builtin:__agents__", kind: "builtin", path: "__agents__", flag: FLAG, component: AgentsWindow });
+    registerTabSurface({ id: "builtin:__agents__", kind: "builtin", path: "__agents__", title: "Agents", icon: STUDIO_RAIL_ICONS.agents, flag: FLAG, component: AgentsWindow });
   }
   if (!studioCommands.get("agents.open")) {
     registerStudioCommand({ id: "agents.open", title: "Open Agents", group: "Agents", flag: FLAG, keywords: ["agents", "inbox", "activity", "needs you"], run: openAgents });
