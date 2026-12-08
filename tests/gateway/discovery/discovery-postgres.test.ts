@@ -179,3 +179,66 @@ describe.skipIf(!POSTGRES_URL)("Discover on real PostgreSQL: interview and sessi
     if (deleted.status === 200) expect(await db.selectFrom("discovery_transcript_segments").selectAll().where("session_id", "=", session.id).execute()).toEqual([]);
   });
 });
+
+describe.skipIf(!POSTGRES_URL)("Discover on real PostgreSQL: questionnaire invitations and reminders", () => {
+  let pg: Awaited<ReturnType<typeof createPostgresSchema>>;
+  let db: Kysely<any>;
+  let runtime: DiscoveryRuntime;
+  let app: Hono;
+  let pid: string;
+  let qid: string;
+  const questionnaireDraft = { title: "Pulse", intro: "", team: "Finance", questions: [{ id: "days", prompt: "Days?", required: true, type: "number" }] };
+  const people = ["a", "b", "c"].map((id) => ({ kind: "member", actorId: id, displayName: id, roleLabel: "", teamLabel: "Finance" }));
+
+  beforeEach(async () => {
+    pg = await createPostgresSchema();
+    db = pg.connect(8);
+    runtime = await startDiscovery({ kysely: db, ownerId: "owner_1", hostLabel: "x", gate: staticGate("all"), resolveActor: headerActor, hostKey: hostKeyFromBytes(randomBytes(32)), workerIntervalMs: 0 });
+    app = new Hono().route("/api/discovery", runtime.routes);
+    pid = (await runtime.programmes!.create("owner_1", programmeBody)).programme.id;
+    const created = await (await call("/questionnaires", { method: "POST", body: { draft: questionnaireDraft } })).json();
+    qid = (await (await call(`/questionnaires/${created.id}`, { method: "PUT", body: { baseRevision: created.revision, draft: questionnaireDraft, status: "published" } })).json()).id;
+  });
+  afterEach(async () => { await runtime.close(); await pg.destroy(db); });
+  const call = (path: string, init: Parameters<typeof req>[1] = {}) => app.request(req(`/api/discovery/programmes/${pid}${path}`, init));
+
+  it("invites each person once when the same batch arrives several times at once", async () => {
+    const results = await Promise.all([0, 1, 2, 3].map(() => call(`/questionnaires/${qid}/invitations`, { method: "POST", body: { people: [...people, { kind: "external", email: "maya@vendor.example", roleLabel: "", teamLabel: "" }] } })));
+    expect(results.map((r) => r.status)).toEqual([201, 201, 201, 201]);
+    const bodies = await Promise.all(results.map((r) => r.json()));
+    expect(bodies.reduce((sum, b) => sum + b.added, 0)).toBe(4);
+    expect(Number((await db.selectFrom("discovery_questionnaire_invitations").select((eb) => eb.fn.countAll<string>().as("n")).executeTakeFirstOrThrow()).n)).toBe(4);
+    expect(Number((await db.selectFrom("discovery_participants").select((eb) => eb.fn.countAll<string>().as("n")).executeTakeFirstOrThrow()).n)).toBe(4);
+  });
+
+  it("reminds each person once when Remind is clicked several times at once", async () => {
+    await call(`/questionnaires/${qid}/invitations`, { method: "POST", body: { people } });
+    await sql`UPDATE discovery_questionnaire_invitations SET invited_at = now() - interval '25 hours'`.execute(db);
+    const ids = (await db.selectFrom("discovery_questionnaire_invitations").select("id").execute()).map((r) => r.id as string);
+    const results = await Promise.all([0, 1, 2, 3, 4].map(async () => (await call(`/questionnaires/${qid}/invitations/remind`, { method: "POST", body: { invitationIds: ids } })).json()));
+    expect(results.flatMap((r) => r.reminded).sort()).toEqual([...ids].sort());
+    expect(results.flatMap((r) => r.skipped).every((s: { reason: string }) => s.reason === "too_soon")).toBe(true);
+    expect((await db.selectFrom("discovery_questionnaire_invitations").select("remind_count").execute()).map((r) => r.remind_count)).toEqual([1, 1, 1]);
+  });
+
+  it("does not remind someone whose submit commits first", async () => {
+    await call(`/questionnaires/${qid}/invitations`, { method: "POST", body: { people: people.slice(0, 1) } });
+    await sql`UPDATE discovery_questionnaire_invitations SET invited_at = now() - interval '25 hours'`.execute(db);
+    const [{ id }] = await db.selectFrom("discovery_questionnaire_invitations").select("id").execute() as [{ id: string }];
+    await call(`/questionnaires/${qid}/answers`, { method: "PUT", actor: "member:a", body: { questionId: "days", answer: { kind: "number", value: 3 } } });
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    const submit = db.transaction().execute(async (trx) => {
+      // What submit does: lock the response row, then mark it submitted.
+      await sql`SELECT id FROM discovery_questionnaire_responses FOR UPDATE`.execute(trx);
+      await sql`UPDATE discovery_questionnaire_responses SET submitted_at = now()`.execute(trx);
+      await held;
+    });
+    await new Promise((r) => setTimeout(r, 100));
+    const remind = call(`/questionnaires/${qid}/invitations/remind`, { method: "POST", body: { invitationIds: [id] } });
+    await new Promise((r) => setTimeout(r, 200));
+    release();
+    await submit;
+    expect(await (await remind).json()).toEqual({ reminded: [], skipped: [{ id, reason: "not_open" }], delivered: 0, notDelivered: 0 });
+  });
+});

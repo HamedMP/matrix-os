@@ -16,6 +16,7 @@ export const DISCOVERY_ID_PREFIXES = {
   nameReveal: "dnr",
   questionnaire: "dqn",
   questionnaireResponse: "dqr",
+  questionnaireInvitation: "dqi",
 } as const;
 
 export type DiscoveryIdKind = keyof typeof DISCOVERY_ID_PREFIXES;

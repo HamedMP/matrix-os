@@ -13,3 +13,5 @@ export * from "./questionnaire.js";
 export * from "./decide.js";
 export * from "./adoption.js";
 export * from "./report.js";
+export * from "./responses.js";
+export * from "./integrations.js";

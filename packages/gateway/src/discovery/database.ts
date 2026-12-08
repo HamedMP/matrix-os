@@ -11,6 +11,7 @@ import { migrateDiscoveryAdoptionV9 } from "./migrations/v9-adoption.js";
 import { migrateDiscoveryReportsV10 } from "./migrations/v10-reports.js";
 import { migrateDiscoveryInterviewPublishedCheckV11 } from "./migrations/v11-interview-published-check.js";
 import { migrateDiscoveryEventsTxV12 } from "./migrations/v12-events-tx.js";
+import { migrateDiscoveryQuestionnairePeopleV13 } from "./migrations/v13-questionnaire-people.js";
 
 type Timestamp = ColumnType<Date, Date | string, Date | string>;
 type Json<T> = ColumnType<T, string, string>;
@@ -227,7 +228,20 @@ export interface DiscoveryQuestionnaireResponsesTable {
   programme_id: string;
   participant_id: string;
   submitted_at: Timestamp | null;
+  show_name: ColumnType<boolean, boolean | undefined, boolean>;
   created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface DiscoveryQuestionnaireInvitationsTable {
+  id: string;
+  programme_id: string;
+  questionnaire_id: string;
+  participant_id: string;
+  message: string;
+  remind_count: ColumnType<number, number | undefined, number>;
+  last_reminded_at: Timestamp | null;
+  invited_at: Timestamp;
   updated_at: Timestamp;
 }
 
@@ -319,6 +333,7 @@ export interface DiscoveryDatabase {
   discovery_questionnaires: DiscoveryQuestionnairesTable;
   discovery_questionnaire_responses: DiscoveryQuestionnaireResponsesTable;
   discovery_questionnaire_answers: DiscoveryQuestionnaireAnswersTable;
+  discovery_questionnaire_invitations: DiscoveryQuestionnaireInvitationsTable;
   discovery_ideas: DiscoveryIdeasTable;
   discovery_projects: DiscoveryProjectsTable;
   discovery_assessments: DiscoveryAssessmentsTable;
@@ -349,6 +364,7 @@ export const DISCOVERY_MIGRATIONS: readonly DiscoveryMigration[] = [
   { version: 10, up: migrateDiscoveryReportsV10 },
   { version: 11, up: migrateDiscoveryInterviewPublishedCheckV11 },
   { version: 12, up: migrateDiscoveryEventsTxV12 },
+  { version: 13, up: migrateDiscoveryQuestionnairePeopleV13 },
 ];
 
 /**

@@ -1,6 +1,16 @@
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { z } from "zod/v4";
-import { ProgrammeIdSchema, QuestionnaireDraftSchema, QuestionnaireIdSchema, SaveAnswerRequestSchema } from "@matrix-os/contracts/discovery";
+import {
+  ProgrammeIdSchema,
+  QuestionnaireBreakdownQuerySchema,
+  QuestionnaireDraftSchema,
+  QuestionnaireIdSchema,
+  QuestionnaireInviteBatchSchema,
+  QuestionnaireRemindRequestSchema,
+  SaveAnswerRequestSchema,
+  SubmitQuestionnaireRequestSchema,
+} from "@matrix-os/contracts/discovery";
+import type { ResponsesService } from "../responses-service.js";
 import { DiscoveryError } from "../errors.js";
 import { requireAdmin, type DiscoveryPrincipalResolver } from "../principal.js";
 import type { ProgrammeService } from "../programme-service.js";
@@ -25,7 +35,7 @@ const CreateSchema = z.union([z.strictObject({ templateId: z.string().regex(/^[a
 const UpdateSchema = z.strictObject({ baseRevision: z.number().int().positive(), draft: QuestionnaireDraftSchema, status: z.enum(["published", "closed"]).optional() });
 
 /** Questionnaires (spec 2790 R14–R16). Members answer their own; admins see aggregates. */
-export function registerQuestionnaireRoutes(app: Hono, deps: { questionnaires: QuestionnaireService; programmes: ProgrammeService; resolveActor: DiscoveryPrincipalResolver; jsonLimit: MiddlewareHandler }): void {
+export function registerQuestionnaireRoutes(app: Hono, deps: { questionnaires: QuestionnaireService; responses?: ResponsesService; programmes: ProgrammeService; resolveActor: DiscoveryPrincipalResolver; jsonLimit: MiddlewareHandler }): void {
   const ids = async (c: Context, withQuestionnaire: boolean) => {
     const pid = parse(ProgrammeIdSchema, c.req.param("pid"));
     await deps.programmes.getRow(pid);
@@ -93,7 +103,38 @@ export function registerQuestionnaireRoutes(app: Hono, deps: { questionnaires: Q
   app.post("/programmes/:pid/questionnaires/:qid/submit", deps.jsonLimit, async (c) => {
     const actor = member(c);
     const { pid, qid } = await ids(c, true);
-    await deps.questionnaires.submit(pid, qid, actor.actorId);
+    const request = parse(SubmitQuestionnaireRequestSchema, await body(c));
+    await deps.questionnaires.submit(pid, qid, actor.actorId, request.showName);
     return c.json({ ok: true });
+  });
+
+  const responses = deps.responses;
+  if (!responses) return;
+
+  app.get("/programmes/:pid/questionnaires/:qid/people", async (c) => {
+    requireAdmin(deps.resolveActor(c));
+    const { pid, qid } = await ids(c, true);
+    return c.json(await responses.people(pid, qid));
+  });
+
+  app.get("/programmes/:pid/questionnaires/:qid/responses/breakdown", async (c) => {
+    requireAdmin(deps.resolveActor(c));
+    const { pid, qid } = await ids(c, true);
+    const query = parse(QuestionnaireBreakdownQuerySchema, c.req.query());
+    return c.json(await responses.breakdown(pid, qid, query.by));
+  });
+
+  app.post("/programmes/:pid/questionnaires/:qid/invitations", deps.jsonLimit, async (c) => {
+    requireAdmin(deps.resolveActor(c));
+    const { pid, qid } = await ids(c, true);
+    const batch = parse(QuestionnaireInviteBatchSchema, await body(c));
+    return c.json(await responses.invite(pid, qid, batch), 201);
+  });
+
+  app.post("/programmes/:pid/questionnaires/:qid/invitations/remind", deps.jsonLimit, async (c) => {
+    requireAdmin(deps.resolveActor(c));
+    const { pid, qid } = await ids(c, true);
+    const request = parse(QuestionnaireRemindRequestSchema, await body(c));
+    return c.json(await responses.remind(pid, qid, request.invitationIds));
   });
 }

@@ -16,6 +16,8 @@ import { DiscoveryError } from "../discovery/errors.js";
 import { SessionService } from "../discovery/session-service.js";
 import { PrivacyService } from "../discovery/privacy-service.js";
 import { QuestionnaireService } from "../discovery/questionnaire-service.js";
+import { ResponsesService, type QuestionnaireDeliveryPort } from "../discovery/responses-service.js";
+import { IntegrationsStatus, type DiscoveryIntegrationsPort, type DiscoverySlackAvailablePort, type DiscoverySsoPort } from "../discovery/integrations-status.js";
 import { IdeaService } from "../discovery/idea-service.js";
 import { AnalyticsService } from "../discovery/analytics-service.js";
 import { AdoptionService } from "../discovery/adoption-service.js";
@@ -48,6 +50,12 @@ export interface StartDiscoveryOptions {
   inbox?: DiscoveryInboxPort | null;
   mailer?: DiscoveryMailerPort | null;
   personas?: VoicePersonasPort;
+  /** Questionnaire invites and reminders (R16); absent means they are recorded but reported as not delivered. */
+  questionnaireDelivery?: QuestionnaireDeliveryPort | null;
+  /** R38 status sources; each absent one degrades (connectors "missing", SSO "unknown", no Slack row). */
+  integrations?: DiscoveryIntegrationsPort | null;
+  sso?: DiscoverySsoPort | null;
+  slackAvailable?: DiscoverySlackAvailablePort | null;
   /** Ledger's analysis (WS-6 `rabbits.tasks.run`); absent means jobs wait visibly. */
   analysis?: DiscoveryAnalysisPort | null;
   /** Job worker poll interval; 0 disables the timer (tests call `analysis.tick()`). */
@@ -132,6 +140,8 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
   const sessions = new SessionService({ db, interviews, now });
   const analysis = new AnalysisService({ db, interviews, analysis: options.analysis ?? null, now, warn });
   const questionnaires = new QuestionnaireService(db, now);
+  const responses = new ResponsesService({ db, hostKey: loadHostKey, delivery: options.questionnaireDelivery ?? null, now, warn });
+  const integrations = new IntegrationsStatus({ integrations: options.integrations ?? null, sso: options.sso ?? null, slackAvailable: options.slackAvailable ?? null, warn });
   const ideas = new IdeaService(db, now);
   const analytics = new AnalyticsService(db, options.ownerId, now);
   const adoption = new AdoptionService(db, interviews, undefined, now);
@@ -165,6 +175,8 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
     analysis,
     privacy,
     questionnaires,
+    responses,
+    integrations,
     ideas,
     analytics,
     adoption,

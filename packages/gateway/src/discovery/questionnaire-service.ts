@@ -174,7 +174,7 @@ export class QuestionnaireService {
   }
 
   /** Submitting is sharing (R16). Every required question must have an answer. */
-  async submit(programmeId: string, id: string, key: string): Promise<void> {
+  async submit(programmeId: string, id: string, key: string, showName = false): Promise<void> {
     const row = await this.row(programmeId, id);
     if (row.status !== "published") throw new DiscoveryError("invalid_request");
     const participantId = await this.participantFor(this.db, programmeId, key, null);
@@ -186,7 +186,7 @@ export class QuestionnaireService {
       if (response.submitted_at) return;
       const answered = new Set((await trx.selectFrom("discovery_questionnaire_answers").select("question_id").where("response_id", "=", response.id).execute()).map((a) => a.question_id));
       if (draftOf(row).questions.some((q) => q.required && !answered.has(q.id))) throw new DiscoveryError("invalid_request");
-      await trx.updateTable("discovery_questionnaire_responses").set({ submitted_at: at, updated_at: at }).where("id", "=", response.id).where("submitted_at", "is", null).execute();
+      await trx.updateTable("discovery_questionnaire_responses").set({ submitted_at: at, show_name: showName, updated_at: at }).where("id", "=", response.id).where("submitted_at", "is", null).execute();
       await appendDiscoveryEvent(trx, programmeId, "programme.updated", { questionnaireId: id, submitted: 1 }, at);
     });
   }
@@ -194,12 +194,12 @@ export class QuestionnaireService {
   private async labelled(programmeId: string, id: string) {
     const people = await this.db.selectFrom("discovery_questionnaire_responses as r")
       .innerJoin("discovery_participants as p", "p.id", "r.participant_id")
-      .select(["r.id", "r.submitted_at", "p.role_label", "p.team_label", "p.display_name"])
+      .select(["r.id", "r.submitted_at", "r.show_name", "p.role_label", "p.team_label", "p.display_name"])
       .where("r.questionnaire_id", "=", id).where("r.programme_id", "=", programmeId).limit(5_000).execute();
     const submitted = people.filter((p) => p.submitted_at);
     return people.map((p) => ({
       ...p,
-      label: attributionFor({ roleLabel: p.role_label, teamLabel: p.team_label, displayName: p.display_name, showName: false }, {
+      label: attributionFor({ roleLabel: p.role_label, teamLabel: p.team_label, displayName: p.display_name, showName: Boolean(p.submitted_at) && p.show_name }, {
         sameRoleInTeam: submitted.filter((o) => o.role_label === p.role_label && o.team_label === p.team_label).length,
         inTeam: submitted.filter((o) => o.team_label === p.team_label).length,
       }).label,

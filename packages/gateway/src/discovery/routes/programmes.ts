@@ -34,6 +34,9 @@ import type { ReportService } from "../report-service.js";
 import { registerReportRoutes } from "./reports.js";
 import type { AnalyticsService } from "../analytics-service.js";
 import type { QuestionnaireService } from "../questionnaire-service.js";
+import type { ResponsesService } from "../responses-service.js";
+import type { IntegrationsStatus } from "../integrations-status.js";
+import { registerIntegrationRoutes } from "./integrations.js";
 
 export const DISCOVERY_JSON_BODY_LIMIT = 64 * 1024;
 
@@ -52,6 +55,8 @@ export interface DiscoveryRouteDeps {
   links?: DiscoveryPublicLinksPort | null;
   privacy?: PrivacyService;
   questionnaires?: QuestionnaireService;
+  responses?: ResponsesService;
+  integrations?: IntegrationsStatus;
   ideas?: IdeaService;
   analytics?: AnalyticsService;
   adoption?: AdoptionService;
@@ -183,14 +188,17 @@ export function createDiscoveryRoutes(deps: DiscoveryRouteDeps): Hono {
     return c.json(await listDiscoveryEvents(deps.db, pid, query.after, query.limit));
   });
 
+  const privacy = deps.privacy;
+  if (privacy && deps.integrations) registerIntegrationRoutes(app, { status: deps.integrations, privacy, resolveActor: deps.resolveActor, jsonLimit, ...(deps.personas ? { personas: deps.personas } : {}) });
+
   if (deps.interviews) {
-    registerInterviewRoutes(app, { interviews: deps.interviews, programmes: deps.programmes, resolveActor: deps.resolveActor, jsonLimit, links: deps.links ?? null, ...(deps.personas ? { personas: deps.personas } : {}) });
+    registerInterviewRoutes(app, { interviews: deps.interviews, programmes: deps.programmes, resolveActor: deps.resolveActor, jsonLimit, links: deps.links ?? null, ...(deps.personas ? { personas: deps.personas } : {}), ...(privacy ? { emailCodes: async () => (await privacy.settings()).emailCodesForOutsiders } : {}) });
   }
 
   if (deps.reports) registerReportRoutes(app, { reports: deps.reports, programmes: deps.programmes, resolveActor: deps.resolveActor, jsonLimit });
   if (deps.adoption) registerAdoptionRoutes(app, { adoption: deps.adoption, programmes: deps.programmes, resolveActor: deps.resolveActor, jsonLimit });
   if (deps.ideas) registerIdeaRoutes(app, { ideas: deps.ideas, patterns: new PatternLibrary(deps.db), programmes: deps.programmes, resolveActor: deps.resolveActor, jsonLimit });
-  if (deps.questionnaires) registerQuestionnaireRoutes(app, { questionnaires: deps.questionnaires, programmes: deps.programmes, resolveActor: deps.resolveActor, jsonLimit });
+  if (deps.questionnaires) registerQuestionnaireRoutes(app, { questionnaires: deps.questionnaires, ...(deps.responses ? { responses: deps.responses } : {}), programmes: deps.programmes, resolveActor: deps.resolveActor, jsonLimit });
   if (deps.privacy) registerPrivacyRoutes(app, { privacy: deps.privacy, programmes: deps.programmes, resolveActor: deps.resolveActor, jsonLimit });
   if (deps.sessions) registerSessionRoutes(app, { sessions: deps.sessions, programmes: deps.programmes, resolveActor: deps.resolveActor, jsonLimit, ...(deps.analysis ? { analysis: deps.analysis } : {}), ...(deps.voice ? { voice: deps.voice } : {}) });
 

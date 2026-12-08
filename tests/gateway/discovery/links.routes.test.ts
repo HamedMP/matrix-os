@@ -39,7 +39,7 @@ describe("public link management from the host (A3)", () => {
     expect((await app.request(req(`/api/discovery/programmes/${pid}/interviews/${open}/links`, { method: "POST", body: { expiresInDays: 31 } }))).status).toBe(400);
     const res = await app.request(req(`/api/discovery/programmes/${pid}/interviews/${open}/links`, { method: "POST", body: {} }));
     expect(res.status).toBe(201);
-    expect(created).toEqual([{ programmeId: pid, interviewId: open, expiresInDays: 14 }]);
+    expect(created).toEqual([{ programmeId: pid, interviewId: open, expiresInDays: 14, verification: "email_code" }]);
     expect((await app.request(req(`/api/discovery/programmes/${pid}/interviews/${open}/links`, { method: "POST", actor: "member", body: {} }))).status).toBe(403);
   });
 
@@ -53,7 +53,7 @@ describe("public link management from the host (A3)", () => {
   it("calls the platform with the runtime token, a timeout and no redirects", async () => {
     let seen: { url: string; init: RequestInit } | null = null;
     const port = createPlatformPublicLinks({ platformUrl: "https://platform.test", token: "tok", handle: "acme", runtimeSlot: "primary", fetch: (async (url: URL, init: RequestInit) => { seen = { url: String(url), init }; return new Response(JSON.stringify({ slug: "abcdefghijklmnopqrstuvwxyz", expiresAt: "2026-12-22T09:00:00.000Z" }), { status: 201 }); }) as never });
-    await port.create({ programmeId: "dpg_aaaaaaaaaaaaaaaaaaaaaaaaaa", interviewId: "div_aaaaaaaaaaaaaaaaaaaaaaaaaa", expiresInDays: 14 });
+    await port.create({ programmeId: "dpg_aaaaaaaaaaaaaaaaaaaaaaaaaa", interviewId: "div_aaaaaaaaaaaaaaaaaaaaaaaaaa", expiresInDays: 14, verification: "email_code" });
     expect(seen!.url).toBe("https://platform.test/internal/containers/acme/discovery/links?runtimeSlot=primary");
     expect((seen!.init.headers as Record<string, string>).authorization).toBe("Bearer tok");
     expect(seen!.init.redirect).toBe("error");

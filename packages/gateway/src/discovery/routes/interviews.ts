@@ -25,6 +25,8 @@ export interface InterviewRouteDeps {
   jsonLimit: MiddlewareHandler;
   personas?: VoicePersonasPort;
   links?: DiscoveryPublicLinksPort | null;
+  /** The "Email codes for outside respondents" setting (R38), read when a link is created. */
+  emailCodes?: () => Promise<boolean>;
 }
 
 function parse<T>(schema: z.ZodType<T>, value: unknown): T {
@@ -113,7 +115,9 @@ export function registerInterviewRoutes(app: Hono, deps: InterviewRouteDeps): vo
     // A public link only makes sense for a published interview that allows one (R4 Audience).
     if (interview.status !== "published" || !interview.draft.audience.publicLink) throw new DiscoveryError("invalid_request");
     if (!deps.links) throw new DiscoveryError("unavailable");
-    return c.json(await deps.links.create({ programmeId: pid, interviewId: iid, expiresInDays: request.expiresInDays }), 201);
+    // Email codes are the default and the fallback: only an explicit "off" asks for none.
+    const emailCodes = deps.emailCodes ? await deps.emailCodes() : true;
+    return c.json(await deps.links.create({ programmeId: pid, interviewId: iid, expiresInDays: request.expiresInDays, verification: emailCodes ? "email_code" : "none" }), 201);
   });
 
   app.post("/programmes/:pid/interviews/:iid/links/:slug/status", deps.jsonLimit, async (c) => {

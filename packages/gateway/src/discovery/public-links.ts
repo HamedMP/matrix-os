@@ -1,4 +1,5 @@
 import { z } from "zod/v4";
+import type { LinkVerification } from "@matrix-os/contracts/discovery";
 import { DiscoveryError } from "./errors.js";
 
 export const PublicLinkSchema = z.strictObject({
@@ -10,7 +11,8 @@ export type PublicLink = z.infer<typeof PublicLinkSchema>;
 
 /** The platform's link index for this computer (spec 2790 A3). */
 export interface DiscoveryPublicLinksPort {
-  create(input: { programmeId: string; interviewId: string; expiresInDays: number }): Promise<{ slug: string; expiresAt: string }>;
+  /** `verification` is the admin's "Email codes for outside respondents" setting (R38). */
+  create(input: { programmeId: string; interviewId: string; expiresInDays: number; verification: LinkVerification }): Promise<{ slug: string; expiresAt: string }>;
   list(interviewId: string): Promise<PublicLink[]>;
   setStatus(slug: string, status: "active" | "paused" | "revoked"): Promise<void>;
 }
@@ -49,7 +51,10 @@ export function createPlatformPublicLinks(options: { platformUrl: string; token:
   }
   return {
     async create(input) {
-      const parsed = z.object({ slug: z.string().regex(/^[a-z2-7]{26}$/), expiresAt: z.iso.datetime() }).safeParse(await call("POST", "/links", input));
+      // The platform's link schema is strict and has no verification field: it always asks for an
+      // email code. Send only what it accepts until it can honour "none".
+      const payload = { programmeId: input.programmeId, interviewId: input.interviewId, expiresInDays: input.expiresInDays };
+      const parsed = z.object({ slug: z.string().regex(/^[a-z2-7]{26}$/), expiresAt: z.iso.datetime() }).safeParse(await call("POST", "/links", payload));
       if (!parsed.success) throw new DiscoveryError("unavailable");
       return parsed.data;
     },
