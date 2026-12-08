@@ -165,19 +165,31 @@ describe("terminal spawn primitives", () => {
       .toEqual({ kind: "target", target: ref(3), result: { reason: "stopped", status: "done" } });
   });
 
-  it("a children wait passes `until` to the child wait", async () => {
-    let accepted: boolean[] = [];
-    const waitChildren = vi.fn(async (_parent, input: { accept?: (change: never) => boolean }) => {
-      accepted = [
-        input.accept!({ reason: "changed", child: ref(2), status: "idle" } as never),
-        input.accept!({ reason: "changed", child: ref(2), reported: true } as never),
-        input.accept!({ reason: "changed", child: ref(2), exited: true } as never),
-      ];
-      return { reason: "changed" as const, child: ref(2), exited: true };
-    });
+  it("a children wait skips child changes the caller did not ask for and starts a new baseline", async () => {
+    const results = [
+      { reason: "changed" as const, child: ref(2), status: "idle" as const },
+      { reason: "changed" as const, child: ref(2), reported: true },
+      { reason: "changed" as const, child: ref(2), exited: true },
+    ];
+    const waitChildren = vi.fn(async () => results.shift()!);
     const { post } = setup({ agents: { run: vi.fn(), waitChildren } });
-    expect((await post("wait", { waiter: ref(1), children: true, until: ["exit"], timeoutMs: 1_000 })).status).toBe(200);
-    expect(accepted).toEqual([false, false, true]);
+    const res = await post("wait", { waiter: ref(1), children: true, until: ["exit"], timeoutMs: 1_000 });
+    expect(await res.json()).toEqual({ kind: "children", result: { reason: "changed", child: ref(2), exited: true } });
+    expect(waitChildren).toHaveBeenCalledTimes(3);
+    expect(waitChildren.mock.calls.every(([, input]) => !("cursor" in (input as object)))).toBe(true);
+  });
+
+  it("a children wait checks in with its cursor so no change between check-ins is lost", async () => {
+    let clock = 0;
+    const waitChildren = vi.fn(async (_parent, input: { timeoutMs: number; cursor?: string }) => {
+      clock += input.timeoutMs;
+      return input.cursor === "wc_1" ? { reason: "changed" as const, child: ref(2), exited: true } : { reason: "timeout" as const, cursor: "wc_1" };
+    });
+    const { post } = setup({ agents: { run: vi.fn(), waitChildren }, now: () => clock });
+    const res = await post("wait", { waiter: ref(1), children: true, until: ["exit"], timeoutMs: 60_000 });
+    expect((await res.json()).result).toEqual({ reason: "changed", child: ref(2), exited: true });
+    expect(waitChildren.mock.calls.map(([, input]) => (input as { cursor?: string }).cursor)).toEqual([undefined, "wc_1"]);
+    expect(Math.max(...waitChildren.mock.calls.map(([, input]) => (input as { timeoutMs: number }).timeoutMs))).toBeLessThanOrEqual(5_000);
   });
 
   // Fault detected (review of #4093): the waiter refuses check-ins over 90 s, so every
@@ -210,16 +222,16 @@ describe("terminal spawn primitives", () => {
   // watched a child added later, so that child could wait on its parent with no wait_cycle.
   it("a child added during a children wait that waits on the parent ends the parent's wait with wait_cycle", async () => {
     let graphRef: WaitGraph | undefined;
-    const waitChildren = vi.fn(async (_parent, input: { watch?: (children: readonly unknown[]) => void }) => {
-      input.watch!([ref(2), ref(3)]);
-      // Child 4 appears and, before the next poll, waits on its parent.
-      graphRef!.begin(key(4), [key(1)]);
-      input.watch!([ref(2), ref(3), ref(4)]);
-      return { reason: "idle" as const };
+    const children = [[ref(2), ref(3)], [ref(2), ref(3)], [ref(2), ref(3), ref(4)]];
+    const registry = { list: vi.fn(async () => []), children: vi.fn(async () => (children.shift() ?? []).map((r) => ({ ref: r }) as never)) };
+    const waitChildren = vi.fn(async () => {
+      // Child 4 appears and, before the next check-in, waits on its parent.
+      if (waitChildren.mock.calls.length === 1) graphRef!.begin(key(4), [key(1)]);
+      return { reason: "timeout" as const, cursor: "wc_1" };
     });
-    const { post, graph } = setup({ agents: { run: vi.fn(), waitChildren } });
+    const { post, graph } = setup({ agents: { run: vi.fn(), waitChildren }, registry });
     graphRef = graph;
-    const res = await post("wait", { waiter: ref(1), children: true, timeoutMs: 1_000 });
+    const res = await post("wait", { waiter: ref(1), children: true, timeoutMs: 60_000 });
     expect(res.status).toBe(409);
     expect(await res.json()).toEqual({ error: "wait_cycle", cycle: [ref(1), ref(4), ref(1)] });
     expect(graph.size.waits).toBe(1);
