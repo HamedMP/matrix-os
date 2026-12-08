@@ -13,9 +13,22 @@ const CACHE_LIMIT = 64;
 
 /** Last good listing per computer and folder, for offline rows (F-13). Bounded LRU. */
 const listingCache = new Map<string, FileEntry[]>();
+/** The signed-in account the cache belongs to; computer ids such as `computer:primary` repeat across accounts. */
+let cacheScope: string | null = null;
+
+/**
+ * Hosts call this with the signed-in account (and its auth generation) before
+ * rendering Files. A different scope empties the cache, so one account never
+ * sees another account's cached filenames.
+ */
+export function setFilesListingScope(scope: string): void {
+  if (scope === cacheScope) return;
+  cacheScope = scope;
+  listingCache.clear();
+}
 
 function cacheKey(computerId: string, path: string): string {
-  return `${computerId}\u0000${path}`;
+  return `${cacheScope ?? ""}\u0000${computerId}\u0000${path}`;
 }
 
 function remember(key: string, entries: FileEntry[]): void {
@@ -34,6 +47,7 @@ export function cachedFilesListing(computerId: string, path: string): FileEntry[
 
 export function clearFilesListingCacheForTests(): void {
   listingCache.clear();
+  cacheScope = null;
 }
 
 export type FilesListingState =

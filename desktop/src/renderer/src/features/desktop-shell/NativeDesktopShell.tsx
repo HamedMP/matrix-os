@@ -334,12 +334,13 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
   const folders = useDesktopFolders(extras);
   const arrivals = useNewAppArrivals(extras);
   const [dragOverFolderId, setDragOverFolderId] = useState<string | null>(null);
-  // An app in a folder is drawn once, in the folder (D-5).
+  // An app in a folder is drawn once, in the folder (D-5). Canvas draws no folders yet, so there every app keeps its icon.
+  const foldersShown = desktopMode === "desktop";
   const effectiveDesktopIcons = useMemo(() => {
     const paths = new Set(destinations.map((destination) => destination.path));
-    const outside = desktopIconsOutsideFolders(canonicalDesktopIcons, folders.folders);
+    const outside = foldersShown ? desktopIconsOutsideFolders(canonicalDesktopIcons, folders.folders) : canonicalDesktopIcons;
     return fitOsViewDesktopIconsToViewport(outside.filter((icon) => paths.has(icon.path)), viewport);
-  }, [canonicalDesktopIcons, destinations, folders.folders, viewport]);
+  }, [canonicalDesktopIcons, destinations, folders.folders, foldersShown, viewport]);
 
   useNativeChatStartup({
     entryKey, loadSettled, surfacesRestored, modeHydrated: desktopModeHydrated, catalogSettled: !appsLoading,
@@ -510,7 +511,7 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
         bounds={viewport}
         onOpenInFiles={() => openFilesApp()}
         onDisplaySettings={() => openSettingsSection("appearance")}
-        onNewFolder={folders.available ? () => folders.createFolderInFreeSlot(viewport) : undefined}
+        onNewFolder={folders.available && foldersShown ? () => folders.createFolderInFreeSlot(viewport) : undefined}
         onNewApp={createApp}
         onMenuOpenChange={setMenuOpen}
       >
