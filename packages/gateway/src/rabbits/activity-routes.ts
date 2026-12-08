@@ -1,7 +1,8 @@
 import type { Context, Hono } from "hono";
 import { sql, type Kysely } from "kysely";
 import {
-  RABBIT_ACTIVITY_PAGE, RabbitActivityQuerySchema, RabbitIdSchema, RabbitNeedsYouItemSchema, RabbitRunSchema, blockedTaskItem, skillLevel,
+  RABBIT_ACTIVITY_PAGE, RABBIT_RUN_STEPS_MAX, RabbitActivityQuerySchema, RabbitIdSchema, RabbitNeedsYouItemSchema, RabbitRunDetailSchema,
+  RabbitRunSchema, RabbitRunStepSchema, RabbitTaskIdSchema, blockedTaskItem, skillLevel,
   type RabbitNeedsYouItem, type RabbitRun, type RabbitSkill,
 } from "@matrix-os/contracts/rabbits";
 import { BotBlockedReasonSchema } from "@matrix-os/contracts/bots";
@@ -15,6 +16,16 @@ type Principal = { userId: string; scopes?: readonly string[] };
 interface RunRow {
   task_id: string; created_at: Date | string; active_ms: number | string; status: string; blocked_reason: string | null;
   parent_task_id: string | null; fired: boolean; approval: boolean;
+}
+
+function toRun(row: RunRow): RabbitRun | null {
+  const parsed = RabbitRunSchema.safeParse({
+    taskId: row.task_id, startedAt: new Date(row.created_at).toISOString(),
+    tookMs: Number(row.active_ms) > 0 ? Number(row.active_ms) : null,
+    trigger: row.fired ? "schedule" : row.parent_task_id ? "hand_off" : "chat",
+    status: row.status, ...(row.blocked_reason ? { blockedReason: row.blocked_reason } : {}), pendingApproval: row.approval,
+  });
+  return parsed.success ? parsed.data : null;
 }
 
 /** 3d.3 run history (FR-19, 50 per page) and measured skill bars (A6). */
@@ -73,18 +84,47 @@ export function registerRabbitActivityRoutes(routes: Hono, options: {
       LIMIT ${RABBIT_ACTIVITY_PAGE + 1}`.execute(options.db);
     const page = rows.rows.slice(0, RABBIT_ACTIVITY_PAGE);
     const runs: RabbitRun[] = page.flatMap((row) => {
-      const parsed = RabbitRunSchema.safeParse({
-        taskId: row.task_id, startedAt: new Date(row.created_at).toISOString(),
-        tookMs: Number(row.active_ms) > 0 ? Number(row.active_ms) : null,
-        trigger: row.fired ? "schedule" : row.parent_task_id ? "hand_off" : "chat",
-        status: row.status, ...(row.blocked_reason ? { blockedReason: row.blocked_reason } : {}), pendingApproval: row.approval,
-      });
-      return parsed.success ? [parsed.data] : [];
+      const run = toRun(row);
+      return run ? [run] : [];
     });
     const last = page.at(-1);
     const nextCursor = rows.rows.length > RABBIT_ACTIVITY_PAGE && last
       ? Buffer.from(JSON.stringify({ at: new Date(last.created_at).toISOString(), id: last.task_id })).toString("base64url") : null;
     return json(context, { runs, nextCursor });
+  });
+
+  /** FR-19 selected run: its tool steps (capability and effect, never arguments) and any pending approval. */
+  routes.get("/api/rabbits/:rabbitId/activity/:taskId", async (context) => {
+    const { userId, rabbitId } = read(context);
+    const taskId = RabbitTaskIdSchema.safeParse(context.req.param("taskId"));
+    if (!taskId.success) throw new RabbitError("invalid_request");
+    await options.rabbits.get(userId, rabbitId);
+    const at = new Date().toISOString();
+    const row = (await sql<RunRow>`
+      SELECT t.task_id, t.created_at, t.active_ms, t.status, t.blocked_reason, t.parent_task_id,
+        EXISTS (SELECT 1 FROM bot_routine_fires f WHERE f.owner_id = t.owner_id AND f.task_id = t.task_id) AS fired,
+        EXISTS (SELECT 1 FROM bot_interactions i WHERE i.owner_id = t.owner_id AND i.task_id = t.task_id AND i.kind = 'approval' AND i.status = 'pending') AS approval
+      FROM bot_tasks t WHERE t.owner_id = ${userId} AND t.bot_id = ${rabbitId} AND t.task_id = ${taskId.data}`.execute(options.db)).rows[0];
+    const run = row ? toRun(row) : null;
+    if (!run) throw new RabbitError("not_found");
+    const checkpoints = await sql<{ capability: string | null; effect_class: string; phase: string; created_at: Date | string }>`
+      SELECT action->>'capability' AS capability, effect_class, phase, created_at FROM bot_tool_checkpoints
+      WHERE owner_id = ${userId} AND task_id = ${taskId.data}
+      ORDER BY created_at, checkpoint_id LIMIT ${RABBIT_RUN_STEPS_MAX + 1}`.execute(options.db);
+    const steps = checkpoints.rows.slice(0, RABBIT_RUN_STEPS_MAX).flatMap((step) => {
+      const parsed = RabbitRunStepSchema.safeParse({ capability: step.capability, effect: step.effect_class, phase: step.phase, at: new Date(step.created_at).toISOString() });
+      return parsed.success ? [parsed.data] : [];
+    });
+    const pending = (await sql<{ interaction_id: string; chat_id: string; revision: number | string; preview: string | null }>`
+      SELECT interaction_id, chat_id, revision, payload->>'preview' AS preview FROM bot_interactions
+      WHERE owner_id = ${userId} AND bot_id = ${rabbitId} AND task_id = ${taskId.data} AND kind = 'approval' AND status = 'pending' AND expires_at > ${at}
+      ORDER BY created_at LIMIT 1`.execute(options.db)).rows[0];
+    const detail = RabbitRunDetailSchema.parse({
+      run, steps, truncated: checkpoints.rows.length > RABBIT_RUN_STEPS_MAX,
+      approval: pending ? { interactionId: pending.interaction_id, chatId: pending.chat_id, baseRevision: Number(pending.revision),
+        preview: pending.preview?.replace(/\s+/g, " ").trim().slice(0, 200) ?? "" } : null,
+    });
+    return json(context, detail);
   });
 
   /** R.10 Needs you: one item per blocking condition, each with one primary fix (FR-15). */

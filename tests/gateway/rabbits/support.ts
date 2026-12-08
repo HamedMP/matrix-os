@@ -2,9 +2,12 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
+import { createBotInstantiation, ensureBotWorkspace } from "../../../packages/gateway/src/bots/instantiation.js";
+import { createBotRecipeCatalog } from "../../../packages/gateway/src/bots/recipe-catalog.js";
 import { ChatAgentStore } from "../../../packages/gateway/src/chat/agent-store.js";
+import { ChatRepository } from "../../../packages/gateway/src/chat/repository.js";
 import { MissingRequestPrincipalError } from "../../../packages/gateway/src/request-principal.js";
-import { startRabbits } from "../../../packages/gateway/src/startup/rabbits.js";
+import { createRabbitHatcher, startRabbits } from "../../../packages/gateway/src/startup/rabbits.js";
 import type { RabbitFeatureGate } from "../../../packages/gateway/src/rabbits/feature-gate.js";
 import type { RabbitHatcher } from "../../../packages/gateway/src/rabbits/hatch-service.js";
 import { createBotStateDatabase } from "../bots/bot-state-support.js";
@@ -18,27 +21,26 @@ export async function createRabbitHarness(options: {
   featureGate?: RabbitFeatureGate;
   /** Wraps the hatcher, e.g. to inject a crash after the bot is created. */
   wrapHatcher?: (hatcher: RabbitHatcher) => RabbitHatcher;
+  beforeBotWorkspace?: (botId: string) => Promise<void>;
   migrate?: (db: import("kysely").Kysely<unknown>) => Promise<unknown>;
 } = {}) {
   const database = await createBotStateDatabase();
   const home = await mkdtemp(join(tmpdir(), "matrix-rabbits-"));
   const agents = new ChatAgentStore({ homePath: home, db: database.db as never });
   await agents.bootstrap();
-  // The real file-backed agent store stands in for bot instantiation (idempotent on clientRequestId).
-  const storeHatcher: RabbitHatcher = {
-    async create(ownerId, input) {
-      const owner = { type: "personal" as const, ownerId };
-      const request = { clientRequestId: input.clientRequestId, name: input.name, description: input.description,
-        instructions: input.instructions, selection: { instanceId: "hermes_default", model: "openai:gpt-5.6-sol" } };
-      const existing = await agents.findCreated(owner, request);
-      if (existing) return { agentId: existing.id, operation: "replayed" };
-      return { agentId: (await agents.create(owner, request)).id, operation: "created" };
+  const instantiation = createBotInstantiation({
+    db: database.db, chats: new ChatRepository(database.db as never), agents, recipes: createBotRecipeCatalog(),
+    validateSelection: async () => undefined,
+    ensureWorkspace: async (botId) => {
+      await options.beforeBotWorkspace?.(botId);
+      await ensureBotWorkspace(home, botId);
     },
-  };
+  });
+  const hatcher = createRabbitHatcher(instantiation);
   const rabbits = await startRabbits({
     ownerDb: database.db as never,
     agents,
-    hatcher: options.wrapHatcher ? options.wrapHatcher(storeHatcher) : storeHatcher,
+    hatcher: options.wrapHatcher ? options.wrapHatcher(hatcher) : hatcher,
     env: options.env ?? FLAGS_ON,
     ...(options.featureGate ? { featureGate: options.featureGate } : {}),
     ...(options.migrate ? { migrate: options.migrate } : {}),

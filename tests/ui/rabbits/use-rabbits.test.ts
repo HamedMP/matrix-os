@@ -12,12 +12,88 @@ afterEach(async () => { await harness?.close(); harness = undefined; });
 function gatewayFetch(h: Harness): typeof fetch {
   return (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), "http://computer.local");
-    return h.request(`${url.pathname}${url.search}`, { signal: init?.signal ?? null, user: OWNER });
+    return h.request(`${url.pathname}${url.search}`, {
+      ...(init?.method ? { method: init.method } : {}), ...(init?.body ? { body: init.body } : {}), ...(init?.headers ? { headers: init.headers } : {}),
+      signal: init?.signal ?? null, user: OWNER,
+    });
   }) as typeof fetch;
 }
 const hangingFetch: typeof fetch = ((_input: RequestInfo | URL, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
   init?.signal?.addEventListener("abort", () => reject(init.signal!.reason));
 })) as typeof fetch;
+
+describe("work fields through the client", () => {
+  it("round-trips draft and profile work fields and sends both employee filters", async () => {
+    harness = await createRabbitHarness();
+    const client = createRabbitsClient({ fetch: gatewayFetch(harness) });
+    const draft = await client.drafts.create({
+      clientRequestId: "req_client_work_draft",
+      payload: { name: "Pixel", purpose: "Watch CI", role: "Release lead" },
+    });
+    const workIdentity = { email: "pixel@example.com", slack: "@pixel" };
+    const saved = await client.drafts.update(draft.draftId, {
+      baseRevision: draft.revision, payload: { workIdentity, homeDedicated: true },
+    });
+    expect(saved.payload).toMatchObject({ role: "Release lead", workIdentity, homeDedicated: true });
+    const { rabbitId } = await client.drafts.hatch(saved.draftId, {
+      baseRevision: saved.revision, clientRequestId: "req_client_work_hatch", confirmSettings: true,
+    });
+    const profile = await client.profile(rabbitId);
+    expect(profile).toMatchObject({ role: "Release lead", workIdentity, employee: true, home: { computerId: null, dedicated: false } });
+    expect((await client.list({ employee: true })).rabbits.map((rabbit) => rabbit.rabbitId)).toEqual([rabbitId]);
+    expect((await client.list({ employee: false })).rabbits.map((rabbit) => rabbit.rabbitId)).toEqual([MATRIX_RABBIT_ID]);
+    await expect(client.update(rabbitId, { baseRevision: profile.revision, role: "Support lead", workIdentity: null }))
+      .resolves.toMatchObject({ ok: true, profile: { role: "Support lead", workIdentity: null, employee: false } });
+  });
+});
+
+describe("revision-checked deletes through the client", () => {
+  it("keeps a draft and a card that changed since the caller's revision, and removes them at the current one", async () => {
+    harness = await createRabbitHarness();
+    const client = createRabbitsClient({ fetch: gatewayFetch(harness) });
+    const draft = await client.drafts.create({ clientRequestId: "req_client_discard" });
+    const saved = await client.drafts.update(draft.draftId, { baseRevision: draft.revision, payload: { purpose: "Watch CI" } });
+    await expect(client.drafts.discard(draft.draftId, draft.revision)).rejects.toMatchObject({ code: "conflict" });
+    expect((await client.drafts.get(draft.draftId)).revision).toBe(saved.revision);
+    await client.drafts.discard(draft.draftId, saved.revision);
+    await expect(client.drafts.get(draft.draftId)).rejects.toMatchObject({ code: "not_found" });
+
+    const warren = await client.warrens.create({ clientRequestId: "req_client_warren", name: "Release crew" });
+    const card = await client.warrens.addCard(warren.warrenId, { title: "Draft notes", column: "up_next" });
+    const moved = await client.warrens.moveCard(warren.warrenId, card.cardId, { baseRevision: card.revision, column: "doing" });
+    await expect(client.warrens.removeCard(warren.warrenId, card.cardId, card.revision)).rejects.toMatchObject({ code: "conflict" });
+    expect((await client.warrens.get(warren.warrenId)).cards.map((entry) => entry.cardId)).toEqual([card.cardId]);
+    await client.warrens.removeCard(warren.warrenId, card.cardId, moved.revision);
+    expect((await client.warrens.get(warren.warrenId)).cards).toEqual([]);
+  });
+
+  it("keeps a warren whose board changed since the caller's revision, and removes it at the current one", async () => {
+    harness = await createRabbitHarness();
+    const client = createRabbitsClient({ fetch: gatewayFetch(harness) });
+    const warren = await client.warrens.create({ clientRequestId: "req_client_warren_gone", name: "Release crew" });
+    const seen = await client.warrens.get(warren.warrenId);
+    await client.warrens.addMemory(warren.warrenId, "Ship on Friday");
+    await expect(client.warrens.remove(warren.warrenId, seen.revision)).rejects.toMatchObject({ code: "conflict" });
+    const latest = await client.warrens.get(warren.warrenId);
+    expect(latest.memory.map((entry) => entry.text)).toEqual(["Ship on Friday"]);
+    await client.warrens.remove(warren.warrenId, latest.revision);
+    await expect(client.warrens.get(warren.warrenId)).rejects.toMatchObject({ code: "not_found" });
+    expect(await client.warrens.list()).toEqual([]);
+  });
+});
+
+describe("template drafts through the client", () => {
+  it("finds the unfinished draft for a template, and none for another", async () => {
+    harness = await createRabbitHarness();
+    const client = createRabbitsClient({ fetch: gatewayFetch(harness) });
+    const draft = await client.drafts.create({ clientRequestId: "req_client_template", source: "template", templateId: "pr-reviewer" });
+    expect(draft.templateId).toBe("pr-reviewer");
+    await client.drafts.create({ clientRequestId: "req_client_blank" });
+    expect((await client.drafts.list()).map((entry) => entry.templateId ?? null).sort()).toEqual([null, "pr-reviewer"].sort());
+    expect((await client.drafts.list(undefined, { templateId: "pr-reviewer" })).map((entry) => entry.draftId)).toEqual([draft.draftId]);
+    expect(await client.drafts.list(undefined, { templateId: "daily-brief" })).toEqual([]);
+  });
+});
 
 describe("rabbit gallery fan-out across computers", () => {
   it("follows the cursor so a computer's later rabbits appear", async () => {

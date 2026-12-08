@@ -8,6 +8,8 @@ import { RabbitFlatAvatar } from "../RabbitFlatAvatar.js";
 import { DEFAULT_HATCH_LOOK, RABBIT_CAREERS } from "./careers.js";
 import { PhotoLookPanel } from "./PhotoLookPanel.js";
 import { RabbitSelect } from "../RabbitSelect.js";
+import { RabbitWorkSection } from "../RabbitWorkSection.js";
+import type { RabbitWorkEditor } from "../use-rabbit-work-fields.js";
 
 export interface StepProps { payload: HatchDraftPayload; update: (fields: HatchDraftPayload) => void }
 const label = (value: string) => value.replace(/_/g, " ").replace(/^./, (first) => first.toUpperCase());
@@ -128,13 +130,13 @@ export function SkillsStep({ payload, update }: StepProps) {
   );
 }
 
-const AUTONOMY_STEPS = [
+export const HATCH_AUTONOMY_STEPS = [
   { value: "ask_all", label: "Ask me first" }, { value: "ask_risky", label: "Ask before risky steps" },
   { value: "act_report", label: "Act and report" }, { value: "full", label: "Full autonomy" },
 ] as const;
 
 /** R.5b Environment: home computer, autonomy (4 steps) and daily budget ($0.50 steps, default $5). */
-export function EnvironmentStep({ payload, update }: StepProps) {
+export function EnvironmentStep({ payload, update, work }: StepProps & { work: RabbitWorkEditor }) {
   const budget = payload.dailyBudgetMicroUsd === undefined ? RABBIT_DEFAULT_BUDGET_MICRO_USD : payload.dailyBudgetMicroUsd;
   return (
     <div className="matrix-hatch-step">
@@ -142,7 +144,7 @@ export function EnvironmentStep({ payload, update }: StepProps) {
       <div className="matrix-hatch-field"><span>Home computer</span><p className="matrix-rabbit-caption">Runs on your Matrix computer · 24/7</p></div>
       <div className="matrix-hatch-options" role="radiogroup" aria-label="Autonomy">
         <span>Autonomy</span>
-        {AUTONOMY_STEPS.map((step) => (
+        {HATCH_AUTONOMY_STEPS.map((step) => (
           <button key={step.value} type="button" role="radio" aria-checked={(payload.autonomy ?? "ask_risky") === step.value}
             onClick={() => update({ autonomy: step.value })}>{step.label}</button>
         ))}
@@ -157,6 +159,7 @@ export function EnvironmentStep({ payload, update }: StepProps) {
             if (Number.isFinite(micro) && micro >= 0) update({ dailyBudgetMicroUsd: micro });
           }} />
       </label>
+      <RabbitWorkSection work={work} />
     </div>
   );
 }

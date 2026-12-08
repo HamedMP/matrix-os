@@ -8,6 +8,7 @@ import { Kysely, sql } from "kysely";
 import { createTestPGlite } from "../../helpers/pglite-test-helper.js";
 import { bootstrapBotDatabase, type OwnerBotDatabase } from "../../../packages/gateway/src/bots/database.js";
 import { createBotRoutinesRepository } from "../../../packages/gateway/src/bots/repositories/routines.js";
+import { createRabbitPauseHold } from "../../../packages/gateway/src/rabbits/action-policy.js";
 import { BotRoutineProposalSchema, type BotRoutineProposal } from "../../../packages/contracts/src/bots/routines.js";
 const OWNER = "routine_owner",
   BOT = "bot_0123456789abcdef",
@@ -550,4 +551,18 @@ it("archiving releases working capacity and retained history cannot hide current
   expect(listed.filter(r => r.status !== "archived").map(r => r.routineId)).toEqual([current.routineId]);
   expect((await repo.get(owner, old[0].routineId))?.status).toBe("archived");
   expect(await repo.list("other_capacity_owner", BOT)).toEqual([]);
+});
+
+it("reads no pause, and fails no statement, on an owner database where rabbits never migrated", async () => {
+  expect((await sql<{ ledger: string | null }>`SELECT to_regclass('rabbit_profiles')::text AS ledger`.execute(db)).rows[0]?.ledger).toBeNull();
+  const owner = "routine_no_rabbits_owner", chat = "chat_routine_no_rabbits";
+  await insertChat(db, chat, owner);
+  await db.insertInto("bot_chat_bindings").values({ owner_id: owner, bot_id: BOT, chat_id: chat, kind: "direct", created_at: NOW, removed_at: null }).execute();
+  const holding = createBotRoutinesRepository(db, { pause: createRabbitPauseHold({ enabled: async () => true }) });
+  const r = await holding.create({ ownerId: owner, botId: BOT, chatId: chat, proposal, nextFireAt: NEXT, now: NOW });
+  expect((await holding.due(NEXT)).map(due => due.routineId)).toContain(r.routineId);
+  const f = (await holding.claim({ ownerId: owner, routineId: r.routineId, scheduledFor: NEXT, nextFireAt: "2026-10-18T12:02:00.000Z", now: NEXT }))!;
+  expect((await holding.pending(NEXT)).map(pending => pending.fireId)).toContain(f.fireId);
+  // The pause read runs inside the dispatch transaction: a missing table must not abort it.
+  expect(await holding.dispatch({ ownerId: owner, fireId: f.fireId, now: NEXT })).toMatchObject({ status: "dispatched", attempts: 1 });
 });

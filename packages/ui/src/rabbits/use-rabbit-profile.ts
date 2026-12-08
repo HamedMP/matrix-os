@@ -4,6 +4,7 @@ import { RabbitsClientError, type RabbitMutation, type RabbitsClient } from "./r
 import { initialProfileEdit, pendingPatch, profileEditReducer, visibleProfile, type RabbitProfileFields } from "./profile-edit.js";
 import type { RabbitAutonomyChange } from "./AutonomyControl.js";
 import type { RabbitPatchRequest, RabbitProfile } from "@matrix-os/contracts/rabbits";
+import { useRabbitWorkFields } from "./use-rabbit-work-fields.js";
 
 export const PROFILE_SAVE_DEBOUNCE_MS = 400;
 
@@ -122,6 +123,8 @@ export function useRabbitProfile(client: RabbitsClient, rabbitId: string) {
   }, [client]);
 
   const edit = useCallback((fields: RabbitProfileFields) => dispatch({ type: "edit", fields }), []);
+  const profile = visibleProfile(state);
+  const work = useRabbitWorkFields(profile ?? {}, edit);
   /** Pause, resume and autonomy: queued after any save, retried once on a fresher revision, never silently dropped. */
   const apply = useCallback((run: (revision: number) => Promise<RabbitMutation>) => {
     const step = (queue.current ?? Promise.resolve()).then(async () => {
@@ -161,7 +164,8 @@ export function useRabbitProfile(client: RabbitsClient, rabbitId: string) {
   }, [reload]);
 
   return {
-    profile: visibleProfile(state),
+    profile,
+    work,
     saving: state.inFlight !== null,
     held: state.held,
     conflict: state.conflict,
@@ -171,7 +175,10 @@ export function useRabbitProfile(client: RabbitsClient, rabbitId: string) {
     events,
     edit,
     useMine: () => dispatch({ type: "use_mine" }),
-    useTheirs: () => dispatch({ type: "use_theirs" }),
+    useTheirs: () => {
+      work.reset();
+      dispatch({ type: "use_theirs" });
+    },
     pause: () => apply((revision) => client.pause(rabbitId, revision)),
     resume: () => apply((revision) => client.resume(rabbitId, revision)),
     setAutonomy: (change: RabbitAutonomyChange) => apply((revision) => {

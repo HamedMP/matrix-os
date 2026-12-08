@@ -1,0 +1,103 @@
+// @vitest-environment jsdom
+import React from "react";
+import { cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { MATRIX_RABBIT_ID, MATRIX_RABBIT_LOOK, RabbitProfileSchema, RabbitSummarySchema, type RabbitSummary } from "../../../packages/contracts/src/rabbits/index.js";
+import { RabbitsHome } from "../../../packages/ui/src/rabbits/RabbitsHome.js";
+import { RabbitsClientError, type RabbitsClient } from "../../../packages/ui/src/rabbits/rabbits-client.js";
+import { rabbitInventoryCount, useRabbitsInventorySource, type RabbitSlice } from "../../../packages/ui/src/rabbits/use-rabbits.js";
+
+// User outcome (3c.1): the Agents tab shows one Rabbits gallery and a truthful count from ONE inventory subscription.
+// Faults caught: a second fetch per mount, a duplicate Rabbits navigation inside Agents, a count that hides failures.
+
+const now = new Date().toISOString();
+const rabbit = (overrides: Partial<RabbitSummary>): RabbitSummary => RabbitSummarySchema.parse({
+  rabbitId: "bot_0123456789abcdef", handle: "pixel", name: "Pixel", career: "Assistant", isMatrixRabbit: false, scope: "personal",
+  look: { colour: "sky", ears: "up", eyes: "pill", accessory: "headphones" }, status: { state: "idle", asOf: now },
+  home: { computerId: null, label: "Main", kind: "matrix" }, today: { kind: "unknown" }, revision: 2, createdAt: now, updatedAt: now, ...overrides,
+});
+const theRabbit = rabbit({ rabbitId: MATRIX_RABBIT_ID, handle: "the-rabbit", name: "The rabbit", isMatrixRabbit: true, look: MATRIX_RABBIT_LOOK });
+const pixel = rabbit({});
+
+function client(list: RabbitsClient["list"] = async () => ({ rabbits: [theRabbit, pixel], nextCursor: null, asOf: now })) {
+  return { list: vi.fn(list), warrens: { list: vi.fn(async () => []) } } as unknown as RabbitsClient & { list: ReturnType<typeof vi.fn> };
+}
+
+afterEach(() => { cleanup(); });
+
+const slice = (overrides: Partial<RabbitSlice>): RabbitSlice => ({
+  computerId: "main", label: "Main", state: "ready", rabbits: [], asOf: now, stale: false, ...overrides,
+});
+const inventory = (slices: RabbitSlice[]) => ({ slices, rabbits: slices.flatMap((entry) => entry.rabbits.map((row) => ({ ...row, computerId: entry.computerId }))), refresh: () => undefined });
+
+describe("rabbitInventoryCount (Agents badge)", () => {
+  it("is loading before any computer answers", () => {
+    expect(rabbitInventoryCount(inventory([slice({ state: "loading", asOf: null })]))).toEqual({ state: "loading", count: 0 });
+  });
+
+  it("counts every visible row when all computers answered", () => {
+    expect(rabbitInventoryCount(inventory([slice({ rabbits: [theRabbit, pixel] })]))).toEqual({ state: "ready", count: 2 });
+  });
+
+  it("is partial when one computer failed or is stale, counting the rows it has", () => {
+    const failed = slice({ computerId: "build", state: "error", error: "unavailable", asOf: null });
+    expect(rabbitInventoryCount(inventory([slice({ rabbits: [pixel] }), failed]))).toEqual({ state: "partial", count: 1 });
+    expect(rabbitInventoryCount(inventory([slice({ rabbits: [pixel], stale: true, error: "unavailable" })]))).toEqual({ state: "partial", count: 1 });
+  });
+
+  it("is unavailable when no computer answered and nothing is known, never a confident zero", () => {
+    expect(rabbitInventoryCount(inventory([slice({ state: "error", error: "unavailable", asOf: null })]))).toEqual({ state: "unavailable", count: 0 });
+    expect(rabbitInventoryCount(inventory([]))).toEqual({ state: "unavailable", count: 0 });
+  });
+});
+
+describe("embedded gallery inside Agents (3c.1)", () => {
+  it("renders from the host's inventory without a second subscription and without the Rabbits navigation", async () => {
+    const main = client();
+    const computers = [{ id: "main", label: "Main", client: main }];
+    const hook = renderHook(() => useRabbitsInventorySource(computers));
+    await waitFor(() => expect(hook.result.current.inventory.rabbits).toHaveLength(2));
+    const fetchesBefore = main.list.mock.calls.length;
+
+    render(<RabbitsHome computers={computers} source={hook.result.current} navigation="none" />);
+
+    expect(await screen.findByRole("button", { name: /^Pixel, Assistant, Idle$/ })).toBeTruthy();
+    expect(main.list.mock.calls.length).toBe(fetchesBefore);
+    expect(screen.queryByRole("searchbox", { name: "Search rabbits" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: /Warrens/i })).toBeNull();
+    hook.unmount();
+  });
+
+  it("opens a profile in place and returns to the embedded gallery with its own Back", async () => {
+    const main = Object.assign(client(), {
+      profile: vi.fn(async () => RabbitProfileSchema.parse({
+        ...pixel, pronouns: null, purpose: null, aspirations: [], traitChips: [], autonomy: "ask_risky", actionOverrides: {}, pausedUntil: null,
+        sliders: { careful_bold: 50, concise_thorough: 50, asks_does: 50, formal_casual: 50 },
+      })),
+      memory: { list: vi.fn(async () => []) },
+      lifeEvents: vi.fn(async () => []),
+      skills: vi.fn(async () => []),
+      needsYou: vi.fn(async () => []),
+    });
+    const computers = [{ id: "main", label: "Main", client: main }];
+    const hook = renderHook(() => useRabbitsInventorySource(computers));
+    await waitFor(() => expect(hook.result.current.inventory.rabbits).toHaveLength(2));
+    render(<RabbitsHome computers={computers} source={hook.result.current} navigation="none" />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Pixel, Assistant, Idle$/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Back/ }));
+    expect(await screen.findByRole("button", { name: /^Pixel, Assistant, Idle$/ })).toBeTruthy();
+    expect(screen.queryByRole("searchbox", { name: "Search rabbits" })).toBeNull();
+    hook.unmount();
+  });
+
+  it("keeps a failed computer's error visible in the embedded gallery", async () => {
+    const down = client(async () => { throw new RabbitsClientError("unavailable"); });
+    const computers = [{ id: "main", label: "Main", client: down }];
+    const hook = renderHook(() => useRabbitsInventorySource(computers));
+    await waitFor(() => expect(hook.result.current.inventory.slices[0]?.state).toBe("error"));
+    render(<RabbitsHome computers={computers} source={hook.result.current} navigation="none" />);
+    expect(await screen.findByRole("button", { name: /Try again|Retry/ })).toBeTruthy();
+    expect(rabbitInventoryCount(hook.result.current.inventory).state).toBe("unavailable");
+    hook.unmount();
+  });
+});

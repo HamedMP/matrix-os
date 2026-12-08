@@ -290,6 +290,8 @@ export function createGithubDeveloperService(deps: {
         await guard?.assertCurrent();
         const remoteHead = (await git(repo.cwd, ["ls-remote", "--heads", url, `refs/heads/${repo.branch}`], signal)).stdout.trim();
         if (remoteHead !== `${repo.head}\trefs/heads/${repo.branch}`) refuse();
+        // The remote read above can take a while: look at the live rules once more right before the effect.
+        await guard?.assertCurrent();
         created = true;
         effectStarted = true;
         await run(repo.cwd, "gh", ["pr", "create", "--draft", "--repo", repo.remote, "--head", repo.branch,

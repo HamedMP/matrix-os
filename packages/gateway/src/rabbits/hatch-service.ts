@@ -1,8 +1,12 @@
+import { createHash } from "node:crypto";
 import { sql } from "kysely";
 import {
   DEFAULT_RABBIT_SLIDERS, RABBIT_DEFAULT_BUDGET_MICRO_USD, MATRIX_RABBIT_ID, compileRabbitInstructions, lookFromSeed,
-  type HatchCommitResponse, type HatchDraftPayload,
+  type HatchCommitRequest, type HatchCommitResponse, type HatchDraftPayload,
 } from "@matrix-os/contracts/rabbits";
+import type { ChatAgent } from "@matrix-os/contracts";
+import type { Kysely, Transaction } from "kysely";
+import { BotInstantiationError, type BotActivationInitializer } from "../bots/instantiation.js";
 import { RabbitError } from "./errors.js";
 import type { HatchDraftRepository } from "./drafts.js";
 import { pickRabbitName } from "./name-picker.js";
@@ -17,7 +21,8 @@ import type { RabbitService } from "./service.js";
 export class RabbitHatchRefusedError extends RabbitError {}
 
 export interface RabbitHatcher {
-  create(ownerId: string, input: { clientRequestId: string; name: string; description: string; instructions: string }):
+  create(ownerId: string, input: { draftId: string; clientRequestId: string; name: string; description: string; instructions: string; resumeLegacy: boolean },
+    initialize: BotActivationInitializer):
     Promise<{ agentId: string; operation: "created" | "replayed" }>;
 }
 
@@ -27,13 +32,15 @@ export class RabbitHatchService {
     drafts: HatchDraftRepository;
     rabbits: RabbitService;
     hatcher: RabbitHatcher;
-    db: import("kysely").Kysely<unknown>;
-    lockOwner: (trx: import("kysely").Transaction<unknown>, ownerId: string) => Promise<void>;
+    db: Kysely<unknown>;
+    lockOwner: (trx: Transaction<unknown>, ownerId: string) => Promise<void>;
+    getAgent: (ownerId: string, rabbitId: string) => Promise<ChatAgent | null>;
     now?: () => Date;
   }) {}
 
-  async hatch(ownerId: string, draftId: string, request: { baseRevision: number; clientRequestId: string },
+  async hatch(ownerId: string, draftId: string, request: HatchCommitRequest,
     caller: { ownerSession: boolean } = { ownerSession: false }): Promise<HatchCommitResponse> {
+    if (request.confirmSettings && !caller.ownerSession) throw new RabbitError("forbidden");
     const draft = await this.options.drafts.get(ownerId, draftId);
     if (!draft) throw new RabbitError("not_found");
     if (draft.hatchedRabbitId) {
@@ -51,8 +58,9 @@ export class RabbitHatchService {
       const taken = new Set([...live.values()].map((agent) => agent.name));
       for (const name of await this.options.drafts.claimedNames(trx, ownerId, draftId)) taken.add(name);
       const picked = draft.hatchRequestId === request.clientRequestId && payload.name ? payload.name : pickRabbitName(payload.name ?? undefined, taken);
-      return this.options.drafts.claim(ownerId, draftId, request.baseRevision, request.clientRequestId, picked, trx);
+      return this.options.drafts.claim(ownerId, draftId, request.baseRevision, request.clientRequestId, picked, Boolean(request.confirmSettings), trx);
     });
+    if (claim.kind === "replayed") return { rabbitId: claim.rabbitId, draftId, operation: "replayed" };
     if (claim.kind !== "claimed") throw new RabbitError("conflict");
     const name = claim.name;
     const career = payload.career?.trim() || "Assistant";
@@ -60,45 +68,66 @@ export class RabbitHatchService {
       name, career, purpose: payload.purpose, aspirations: payload.aspirations ?? [], traitChips: payload.traitChips ?? [],
       sliders: payload.sliders ?? DEFAULT_RABBIT_SLIDERS,
     });
-    // Network/file work stays outside every transaction (lock order rule).
-    let created: Awaited<ReturnType<RabbitHatcher["create"]>>;
+    const confirmedSettings = claim.confirmedSettings === true;
+    const initialize: BotActivationInitializer = (db, agent) => this.initializeProfile(db as unknown as Transaction<unknown>, ownerId, draftId,
+      request, agent, { payload, name, career, instructions, confirmedSettings, source: draft.source });
     try {
-      created = await this.options.hatcher.create(ownerId, {
-        clientRequestId: request.clientRequestId, name, description: payload.purpose.slice(0, 400), instructions,
-      });
+      const created = await this.options.hatcher.create(ownerId, {
+        draftId, clientRequestId: request.clientRequestId, name, description: payload.purpose.slice(0, 400), instructions,
+        resumeLegacy: claim.confirmedSettings === null,
+      }, initialize);
+      return { rabbitId: created.agentId, draftId, operation: created.operation };
     } catch (error: unknown) {
       // Only a refusal confirmed before any agent was created frees the draft; otherwise the claim (and its saved name)
       // stays, so a retry with the same request finishes the same rabbit instead of making a second one.
       if (error instanceof RabbitHatchRefusedError) await this.options.drafts.release(ownerId, draftId, request.clientRequestId);
       throw error;
     }
-    if (created.agentId === MATRIX_RABBIT_ID) throw new RabbitError("unavailable");
-    await this.options.rabbits.reconcile(ownerId, true);
+  }
 
-    // Only the owner's own session chooses how far the rabbit may act and spend; any other caller gets the defaults.
-    const autonomy = caller.ownerSession ? payload.autonomy ?? "ask_risky" : "ask_risky";
-    const dailyBudgetMicroUsd = caller.ownerSession && payload.dailyBudgetMicroUsd !== undefined ? payload.dailyBudgetMicroUsd : RABBIT_DEFAULT_BUDGET_MICRO_USD;
-    const won = await this.options.db.transaction().execute(async (trx) => {
-      await this.options.lockOwner(trx, ownerId);
-      if (!await this.options.drafts.markHatched(trx, ownerId, draftId, request.baseRevision, created.agentId, request.clientRequestId)) return false;
-      await sql`
+  /** Called inside bot activation, before the direct Chat, binding or active operation can commit. */
+  private async initializeProfile(trx: Transaction<unknown>, ownerId: string, draftId: string,
+    request: HatchCommitRequest, agent: ChatAgent, setup: {
+      payload: HatchDraftPayload; name: string; career: string; instructions: string; confirmedSettings: boolean; source: string;
+    }): Promise<void> {
+    const { payload, career, instructions, confirmedSettings } = setup;
+    if (agent.id === MATRIX_RABBIT_ID) throw new BotInstantiationError("conflict");
+    await this.options.lockOwner(trx, ownerId);
+    if (!await this.options.drafts.markHatched(trx, ownerId, draftId, request.baseRevision, agent.id, request.clientRequestId)) {
+      const existing = await this.options.drafts.get(ownerId, draftId, trx);
+      if (existing?.hatchedRabbitId === agent.id && existing.hatchRequestId === request.clientRequestId) return;
+      throw new BotInstantiationError("conflict");
+    }
+    // Agent definition edits use the same owner lock. Do not bind a file that has changed during Hatch.
+    const currentAgent = await this.options.getAgent(ownerId, agent.id);
+    if (!currentAgent || currentAgent.archived || currentAgent.revision !== agent.revision
+      || currentAgent.name !== setup.name || currentAgent.instructions !== instructions) throw new BotInstantiationError("conflict");
+
+    const autonomy = confirmedSettings ? payload.autonomy ?? "ask_risky" : "ask_risky";
+    const dailyBudgetMicroUsd = confirmedSettings && payload.dailyBudgetMicroUsd !== undefined
+      ? payload.dailyBudgetMicroUsd : RABBIT_DEFAULT_BUDGET_MICRO_USD;
+    const workIdentity = confirmedSettings ? payload.workIdentity ?? null : null;
+    const computerId = payload.homeComputerId ?? null;
+    const homeDedicated = computerId !== null && payload.homeDedicated === true;
+    const at = (this.options.now?.() ?? new Date()).toISOString();
+    const look = payload.look ?? lookFromSeed(agent.id);
+    await this.options.rabbits.prepareHatchProfile(trx, ownerId, setup.name, { rabbitId: agent.id, career, look, at });
+    const saved = await sql`
         UPDATE rabbit_profiles SET career = ${career}, purpose = ${payload.purpose!.trim()},
+          role = ${payload.role ?? null}, work_identity = ${workIdentity === null ? null : JSON.stringify(workIdentity)}::jsonb,
           aspirations = ${JSON.stringify(payload.aspirations ?? [])}::jsonb, trait_chips = ${payload.traitChips ?? []}::text[],
           sliders = ${JSON.stringify(payload.sliders ?? DEFAULT_RABBIT_SLIDERS)}::jsonb,
-          look = ${JSON.stringify(payload.look ?? lookFromSeed(created.agentId))}::jsonb,
+          look = ${JSON.stringify(look)}::jsonb,
           autonomy = ${autonomy}, daily_budget_micro_usd = ${dailyBudgetMicroUsd},
-          home_computer_id = ${payload.homeComputerId ?? null}, voice_id = ${payload.voiceId ?? null},
+          home_computer_id = ${computerId}, home_dedicated = ${homeDedicated},
+          voice_id = ${payload.voiceId ?? null},
           skill_areas = ${payload.skillAreas ?? []}::text[],
-          template_ref = ${JSON.stringify({ draftId, source: draft.source })}::jsonb,
-          revision = revision + 1, updated_at = ${(this.options.now?.() ?? new Date()).toISOString()}
-        WHERE owner_id = ${ownerId} AND rabbit_id = ${created.agentId} AND archived_at IS NULL`.execute(trx);
-      return true;
-    });
-    if (!won) {
-      const after = await this.options.drafts.get(ownerId, draftId);
-      if (after?.hatchedRabbitId === created.agentId) return { rabbitId: created.agentId, draftId, operation: "replayed" };
-      throw new RabbitError("conflict");
-    }
-    return { rabbitId: created.agentId, draftId, operation: created.operation };
+          template_ref = ${JSON.stringify({ draftId, source: setup.source })}::jsonb,
+          -- The hatched instructions are exactly this character block: record it as the system's own (P0 identity).
+          character_block_hashes = ARRAY[${createHash("sha256").update(instructions).digest("hex")}]::text[],
+          revision = revision + 1, updated_at = ${at}
+        WHERE owner_id = ${ownerId} AND rabbit_id = ${agent.id} AND archived_at IS NULL
+        RETURNING rabbit_id`.execute(trx);
+    if (saved.rows.length !== 1) throw new BotInstantiationError("conflict");
   }
 }

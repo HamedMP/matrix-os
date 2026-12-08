@@ -39,10 +39,16 @@ function same(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-/** Drops local fields the server now holds; keeps edits made while a request was in flight. */
-function settle(local: RabbitProfileFields, profile: RabbitProfile): RabbitProfileFields {
+/**
+ * Drops local fields the server now holds, and fields the saved request carried unchanged: the server acknowledged
+ * them, so a different value in its readback is a newer edit from elsewhere and must not be overwritten by a replay.
+ * Edits made while the request was in flight stay.
+ */
+function settle(local: RabbitProfileFields, profile: RabbitProfile, acknowledged: RabbitProfileFields | null = null): RabbitProfileFields {
   const next: Record<string, unknown> = {};
+  const sent = (acknowledged ?? {}) as Record<string, unknown>;
   for (const [key, value] of Object.entries(local)) {
+    if (key in sent && same(value, sent[key])) continue;
     if (!same(value, (profile as Record<string, unknown>)[key])) next[key] = value;
   }
   return next as RabbitProfileFields;
@@ -60,7 +66,7 @@ export function profileEditReducer(state: ProfileEditState, action: ProfileEditA
     case "saved":
       // An answer with nothing in flight is stale; it must not overwrite newer local edits.
       if (!state.inFlight) return state;
-      return { ...state, server: action.profile, local: settle(state.local, action.profile), inFlight: null, conflict: null };
+      return { ...state, server: action.profile, local: settle(state.local, action.profile, state.inFlight), inFlight: null, conflict: null };
     case "conflict":
       if (!state.inFlight) return state;
       // Never drop the user's edit: it stays in `local` and stays visible.
