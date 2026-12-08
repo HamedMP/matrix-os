@@ -15,12 +15,6 @@ export const VOICE_INTERVIEW_PORT = defineStudioV2Port<VoiceInterviewPorts>("ws1
 /** WS-2's feature gate (D25); the token is defined by WS-2, mirrored here by id and shape. */
 const FEATURE_GATE_PORT = defineStudioV2Port<{ isEnabled(flag: string): Promise<boolean> }>("public-api.featureGate");
 
-/**
- * WS-14 gateway mounts (spec 2791): `/api/voice/*` and `/ws/voice/session`. Owner
- * only; every route answers 503 while `studio_v2_voice` is off. Listed last in
- * STUDIO_V2_MODULES so it closes first: live sessions get `ended{server_shutdown}`
- * while the rest of the gateway is still up.
- */
 const MAX_OWNER_IDS = 8;
 
 /**
@@ -44,6 +38,7 @@ export function voiceOwnerFence(ctx: Pick<StudioV2ModuleContext, "ownerId" | "ow
   };
 }
 
+/** The gateway awaits Studio shutdown so active Talk sessions drain before Chat services close. */
 export async function startVoiceStudio(ctx: StudioV2ModuleContext): Promise<StudioV2ModuleHandle> {
   const runtime = createVoiceRuntime({
     env: ctx.env as NodeJS.ProcessEnv,
