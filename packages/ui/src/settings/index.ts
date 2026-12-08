@@ -8,3 +8,4 @@ export * from "./SettingsRow.js";
 export * from "./SettingsEmptyCard.js";
 export * from "./SettingsPageView.js";
 export * from "./settings-flags.js";
+export * from "./ai-usage/AiUsagePage.js";
