@@ -165,7 +165,8 @@ export interface OfficeHomeItem {
 }
 /** A count the server could not establish is null: render no number, never 0. */
 export interface OfficeHomeCounts { pinned: number | null; shared: number | null; org: number | null; trash: number | null }
-export interface OfficeHomeListReply { items: OfficeHomeItem[]; nextCursor: string | null; counts: OfficeHomeCounts; asOf: string }
+/** `pinsVersion`: changes exactly when the set of pinned rows (or a pin time) changes; compare for equality only. */
+export interface OfficeHomeListReply { items: OfficeHomeItem[]; nextCursor: string | null; counts: OfficeHomeCounts; asOf: string; pinsVersion?: string }
 /** A card skeleton: shape only, never text. */
 export type OfficeHomeThumbnail =
   | { kind: "document"; lines: Array<{ role: "title" | "heading" | "body"; width: number }>; revisionCount: number | null; trackChanges: boolean | null }

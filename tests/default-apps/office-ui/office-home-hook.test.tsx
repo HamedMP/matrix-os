@@ -81,6 +81,30 @@ describe("useOfficeHome reconciliation", () => {
     expect(result.current.counts?.pinned).toBe(1);
   });
 
+  // Fault (Codex r9 P1 5): with 25 pins, A was swapped for B ahead of the cursor; appending the unchanged
+  // last pin certified a list that still showed A and not B, at the same count.
+  it("restarts Pinned when the pin set changed between pages", async () => {
+    const pin = (name: string, at: string) => row(`Documents/${name}.docx`, { pinnedAt: at });
+    const firstPins = Array.from({ length: 24 }, (_, index) => pin(`p${index}`, `2026-12-01T00:${String(59 - index).padStart(2, "0")}:00.000Z`));
+    const a = firstPins[5]!;
+    const b = pin("b", "2026-12-02T00:00:00.000Z");
+    const last = pin("last", "2026-11-30T00:00:00.000Z");
+    let swapped = false;
+    const versioned = <T extends object>(reply: T) => ({ ...reply, pinsVersion: swapped ? "v2" : "v1" });
+    const list = vi.fn(async ({ view, cursor }: { view: string; cursor?: string }) => {
+      if (view === "recent") return versioned(page([]));
+      if (cursor === "pins-two") { swapped = true; return versioned(page([last], 25)); }
+      const pins = swapped ? [b, ...firstPins.filter((item) => item.id !== a.id)] : firstPins;
+      return versioned({ ...page(pins.slice(0, 24), 25), nextCursor: "pins-two" });
+    });
+    const bridge = { list } as unknown as MatrixOSOfficeHome;
+    const { result } = renderHook(() => useOfficeHome(bridge, "pin-version"));
+    await waitFor(() => expect(result.current.pinned).toHaveLength(24));
+    await act(async () => result.current.loadMore("pinned"));
+    await waitFor(() => expect(result.current.pinned.map((item) => item.id)).toContain(b.id));
+    expect(result.current.pinned.map((item) => item.id)).not.toContain(a.id);
+  });
+
   it("keeps a restored file on the second Recent page after reconciliation", async () => {
     const first = Array.from({ length: 24 }, (_, index) => row(`Documents/${index}.docx`));
     const later = row("Documents/later.docx", { lastOpenedAt: "2026-11-30T00:00:00.000Z" });

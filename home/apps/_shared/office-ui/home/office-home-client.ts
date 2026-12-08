@@ -154,7 +154,7 @@ async function readHomePages(officeHome: MatrixOSOfficeHome, view: HomeListView,
   let reply = await officeHome.list({ view, limit: HOME_PAGE_SIZE });
   for (let page = 1; page < pages && reply.nextCursor && active(); page++) {
     const next = await officeHome.list({ view, limit: HOME_PAGE_SIZE, cursor: reply.nextCursor });
-    if (view === "pinned" && next.counts.pinned !== reply.counts.pinned) return null;
+    if (next.pinsVersion !== reply.pinsVersion || (view === "pinned" && next.counts.pinned !== reply.counts.pinned)) return null;
     reply = { ...reply, items: mergeById(next.items, reply.items), nextCursor: next.nextCursor };
   }
   return pages === HOME_PAGE_CAP ? { ...reply, nextCursor: null } : reply;
