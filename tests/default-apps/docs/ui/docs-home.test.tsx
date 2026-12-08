@@ -567,4 +567,28 @@ describe("Docs home sources (H.1)", () => {
     expect(openApp).toHaveBeenCalledWith("Settings", "settings://integrations?connect=google_drive");
     expect(within(sources).getByRole("button", { name: /This computer/ })).toBeTruthy();
   });
+
+  // Fault (Codex r8 P1 12): an owner with Drive connected was still asked to connect Drive.
+  it("does not offer Connect Drive once Drive is connected, and offers it again after a disconnect", async () => {
+    installOfficeHome(true, { rows: [row("Documents/a.docx")] });
+    let services = [{ service: "google_drive", account_label: "Work", status: "active" }];
+    Object.assign((window as unknown as { MatrixOS: Record<string, unknown> }).MatrixOS, { integrations: async () => services });
+    renderApp();
+    const sources = await screen.findByRole("group", { name: "Sources" });
+    await waitFor(() => expect(within(sources).queryByRole("button", { name: /Connect Drive/ })).toBeNull());
+    expect(within(sources).getByText("Matrix home")).toBeTruthy();
+    services = [];
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    expect(await within(sources).findByRole("button", { name: /Connect Drive/ })).toBeTruthy();
+  });
+
+  // Fault: a failed integrations read claimed Drive was disconnected (or connected).
+  it("shows no Drive chip while the connection cannot be read", async () => {
+    installOfficeHome(true, { rows: [row("Documents/a.docx")] });
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    Object.assign((window as unknown as { MatrixOS: Record<string, unknown> }).MatrixOS, { integrations: async () => { throw new Error("offline"); } });
+    renderApp();
+    const sources = await screen.findByRole("group", { name: "Sources" });
+    await waitFor(() => expect(within(sources).queryByRole("button", { name: /Connect Drive/ })).toBeNull());
+  });
 });

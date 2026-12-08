@@ -6,7 +6,7 @@
 import { Grid2x2, Plus, Table } from "lucide-react";
 import { useEffect, useMemo } from "react";
 import type { MatrixOSOfficeHome } from "../../../_shared/matrix-os";
-import { OfficeHome, openIntegrationsSettings, type ConnectBridge, importSlotOnce, useOfficeHome, type SlotImportBridge, type StartTemplate } from "../../../_shared/office-ui";
+import { OfficeHome, openIntegrationsSettings, type ConnectBridge, importSlotOnce, useOfficeHome, useServiceConnection, type SlotImportBridge, type StartTemplate } from "../../../_shared/office-ui";
 import type { RecentFiles } from "../session";
 import { templateArt } from "./template-art";
 import { SHEETS_TEMPLATES, type SheetsTemplateId } from "./templates";
@@ -37,6 +37,8 @@ const RABBIT_SUGGESTIONS = ["Build a monthly budget", "Track a project's tasks a
 export function SheetsHomeScreen({ officeHome, bridge, recents, opening, onOpenPath, onOpenPicker, onTemplate, onImport, onAskRabbit, aiHint = null, onOpenLocal }: SheetsHomeScreenProps) {
   const home = useOfficeHome(officeHome, "sheets");
   const { reload } = home;
+  // swarm-plan: the Drive source lists Drive workbooks once built; until then a connected Drive shows no chip.
+  const drive = useServiceConnection(bridge as ConnectBridge, "google_drive");
   const slotImport = useMemo(() => ({ ...bridge, officeHome }), [bridge, officeHome]);
   useEffect(() => {
     let live = true;
@@ -57,7 +59,7 @@ export function SheetsHomeScreen({ officeHome, bridge, recents, opening, onOpenP
       busy={opening}
       sources={{
         ...(onOpenLocal ? { onThisComputer: onOpenLocal } : {}),
-        onConnectDrive: () => void openIntegrationsSettings(bridge as ConnectBridge, "google_drive"),
+        ...(drive === "disconnected" ? { onConnectDrive: () => void openIntegrationsSettings(bridge as ConnectBridge, "google_drive") } : {}),
       }}
       {...(onAskRabbit ? {
         askRabbit: {
