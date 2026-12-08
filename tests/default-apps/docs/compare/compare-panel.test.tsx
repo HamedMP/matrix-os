@@ -150,3 +150,47 @@ describe("<ComparePanel>", () => {
     warn.mockRestore();
   });
 });
+
+describe("Compare with siblings (spec 2788 OFF-2)", () => {
+  // Fault: the stem rule offers unrelated files, or misses a renamed version.
+  it("matches files that share the document's stem", async () => {
+    const { documentStem, siblingCandidates } = await import("../../../../home/apps/docs/src/ui/compare/version-sources");
+    expect(["contract-v2.docx", "Contract (3).docx", "contract_final.docx", "contract copy.docx"].map(documentStem)).toEqual(["contract", "contract", "contract", "contract"]);
+    const entry = (name: string, modifiedAt: string) => ({ name, path: `Documents/${name}`, kind: "file" as const, size: 1, modifiedAt });
+    const found = siblingCandidates("Documents/contract.docx", [
+      entry("contract.docx", "2026-12-01T00:00:00Z"), entry("contract-v2.docx", "2026-12-03T00:00:00Z"),
+      entry("contract-v1.docx", "2026-12-02T00:00:00Z"), entry("pricing.docx", "2026-12-04T00:00:00Z"), entry("contract-v2.xlsx", "2026-12-05T00:00:00Z"),
+    ]);
+    expect(found.map((item) => item.name)).toEqual(["contract-v2.docx", "contract-v1.docx"]);
+  });
+
+  // Fault: a sibling comparison writes to a source file or saves the result without a click.
+  it("compares with a listed sibling into a new unsaved document and leaves both files unchanged", async () => {
+    const { session, files } = await contractSession({ "Documents/contract-v2.docx": fixture("contract-v2.docx") });
+    const before = { a: files.bytes("Documents/contract.docx"), b: files.bytes("Documents/contract-v2.docx") };
+    const list = async (dir: string) => ({
+      truncated: false,
+      entries: [{ name: "contract.docx", path: `${dir}/contract.docx` }, { name: "contract-v2.docx", path: `${dir}/contract-v2.docx` }]
+        .map((entry) => ({ ...entry, kind: "file" as const, size: 1, modifiedAt: "2026-12-01T00:00:00Z" })),
+    });
+    render(<ComparePanel session={session} editor={fakeEditor() as unknown as DocumentEditorController} files={{ ...files, list }} suggestVersions onClose={() => undefined} />);
+    await until(() => screen.queryByRole("button", { name: /contract-v2\.docx/ }) !== null);
+    fireEvent.click(screen.getByRole("button", { name: /contract-v2\.docx/ }));
+    await until(() => screen.queryByRole("article") !== null);
+    expect(session.getState()).toMatchObject({ path: null, dirty: true });
+    expect(session.document?.listRevisions().some((revision) => revision.author === "Matrix Compare")).toBe(true);
+    expect(files.writes).toHaveLength(0);
+    expect(files.bytes("Documents/contract.docx")).toEqual(before.a);
+    expect(files.bytes("Documents/contract-v2.docx")).toEqual(before.b);
+  });
+
+  // Fault: the flag off still offers suggestions (shipped behaviour must not change).
+  it("offers no suggestions when the office flag is off", async () => {
+    const { session, files } = await contractSession({ "Documents/contract-v2.docx": fixture("contract-v2.docx") });
+    const list = vi.fn(async () => ({ truncated: false, entries: [] }));
+    render(<ComparePanel session={session} editor={fakeEditor() as unknown as DocumentEditorController} files={{ ...files, list }} suggestVersions={false} onClose={() => undefined} />);
+    await settle();
+    expect(list).not.toHaveBeenCalled();
+    expect(screen.queryByText("Compare with")).toBeNull();
+  });
+});

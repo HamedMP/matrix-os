@@ -84,3 +84,4 @@
 .sheets-agent__finding-text {
   overflow-wrap: anywhere;
 }
+.sheets-agent__context { padding: 8px 12px 0; }

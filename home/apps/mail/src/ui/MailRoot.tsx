@@ -3,7 +3,7 @@
  * connected (onboarding), integrations unavailable, or a failure with retry.
  */
 import { AlertCircle, Mail, Plug } from "lucide-react";
-import { AppFrame, EmptyState, Skeleton } from "../../../_shared/office-ui";
+import { AppFrame, EmptyHome, EmptyState, Skeleton, openIntegrationsSettings, type ConnectBridge } from "../../../_shared/office-ui";
 import type { MailAccountEntry } from "../model";
 import type { MailBridge } from "./context";
 import { MailWorkspace } from "./MailWorkspace";
@@ -41,6 +41,10 @@ function Connected({ entries, ...props }: MailRootProps & { entries: MailAccount
   return <MailWorkspace store={store} entries={entries} bridge={props.bridge} now={props.now} timeZone={props.timeZone} />;
 }
 
+function hostConnectBridge(): ConnectBridge | undefined {
+  return typeof window === "undefined" ? undefined : (window.MatrixOS as ConnectBridge | undefined);
+}
+
 export function MailRoot(props: MailRootProps) {
   const { status, reload } = useMailAccounts(props.loadAccounts);
   switch (status.kind) {
@@ -49,14 +53,16 @@ export function MailRoot(props: MailRootProps) {
     case "ready":
       return <Connected {...props} entries={status.entries} />;
     case "empty":
+      // H.5 mail card and REF.6: Settings → Integrations connects the account; Mail never sees credentials.
       return (
         <AppFrame className="mail-app" title="Mail" titleIcon={<Mail size={18} />}>
           <div className="mail-onboarding">
-            <EmptyState
-              icon={<img className="oui-empty__artwork" src={appArtwork} alt="" width={80} height={80} draggable={false} />}
+            <EmptyHome
+              icon={<img className="oui-empty__artwork" src={appArtwork} alt="" width={40} height={40} draggable={false} />}
               headline="Connect your mail"
-              description="Open Settings > Integrations and connect Gmail or Outlook. Your mail stays in your account; Mail reads it through that connection, and nothing is sent without your click."
-              action={{ label: "I have connected an account", onClick: reload }}
+              description="Connect Gmail or Outlook in Settings > Integrations. Mail stays in your account; nothing is sent without your click."
+              primary={{ label: "Connect an account", icon: <Plug size={14} aria-hidden="true" />, onClick: () => void openIntegrationsSettings(hostConnectBridge(), "gmail") }}
+              secondary={{ label: "I have connected an account", onClick: reload }}
             />
           </div>
         </AppFrame>

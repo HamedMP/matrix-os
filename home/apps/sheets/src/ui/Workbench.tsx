@@ -4,9 +4,11 @@
  * replace and the right panel.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { type AiAccess, AppFrame, aiAccessMessage, useToast, watchLeave } from "../../../_shared/office-ui";
+import { Sparkles } from "lucide-react";
+import { type AiAccess, AppFrame, aiAccessMessage, isAskAboutShortcut, useToast, watchLeave } from "../../../_shared/office-ui";
 import { SheetGrid, createSheetGridController } from "../grid";
-import type { SheetsAi } from "../agent";
+import type { SheetSelection, SheetsAi } from "../agent";
+import { formatA1 } from "../agent/engine";
 import type { SheetSession } from "../session/session";
 import { useAssistantState } from "./agent";
 import { logFailure } from "./bridge";
@@ -50,11 +52,13 @@ export interface WorkbenchProps {
   aiAccess?: AiAccess;
   files: WorkbenchFiles;
   download: Download;
+  /** "Ask about this" on a cell (spec 2788 ASK-1), on with `studio_v2_office`. */
+  askAbout?: boolean;
 }
 
 const DEFAULT_VIEW: ViewOptions = { formulaBar: true, gridlines: true };
 
-export function Workbench({ session, tabLooks, ai, aiAccess = "available", files, download }: WorkbenchProps) {
+export function Workbench({ session, tabLooks, ai, aiAccess = "available", files, download, askAbout = false }: WorkbenchProps) {
   const toast = useToast();
   const state = useSessionState(session);
   const controller = useMemo(() => createSheetGridController(session), [session]);
@@ -129,6 +133,24 @@ export function Workbench({ session, tabLooks, ai, aiAccess = "available", files
 
   const togglePanel = useCallback((id: PanelId): void => setPanel((current) => (current === id ? null : id)), []);
   const closePanel = useCallback(() => setPanel(null), []);
+  const [askContext, setAskContext] = useState<{ label: string; selection: SheetSelection } | null>(null);
+  const askAboutCell = useCallback(() => {
+    if (!controller.commitEdit()) return;
+    const current = controller.getSelection();
+    const cell = { sheet: current.sheet, range: { start: current.active, end: current.active } };
+    setAskContext({ label: `Ask about ${formatA1(current.active)}`, selection: cell });
+    setPanel("assistant");
+  }, [controller]);
+  useEffect(() => {
+    if (!askAbout) return undefined;
+    const onKey = (event: KeyboardEvent) => {
+      if (!isAskAboutShortcut(event)) return;
+      event.preventDefault();
+      askAboutCell();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [askAbout, askAboutCell]);
   const openReview = useCallback(() => setPanel("review"), []);
   const { review, assistant } = useSheetPanels(session, controller, ai, openReview);
   const reviewState = useReviewState(review);
@@ -193,6 +215,8 @@ export function Workbench({ session, tabLooks, ai, aiAccess = "available", files
             aiAvailable={aiAvailable}
             unavailableMessage={aiAccessMessage(ai === null ? "unavailable" : aiAccess, "Sheets", "sheets")}
             onClose={closePanel}
+            askContext={askContext}
+            onClearAskContext={() => setAskContext(null)}
           />
         )
       }
@@ -215,6 +239,11 @@ export function Workbench({ session, tabLooks, ai, aiAccess = "available", files
         <div className={`sheets-grid-host${view.gridlines ? "" : " is-gridless"}${view.formulaBar ? "" : " is-barless"}`}>
           <SheetGrid session={session} controller={controller} showFormulaBar={view.formulaBar} label={`${state.name}, ${session.sheet(state.activeSheetId).name}`} />
           {view.formulaBar && <NameBox controller={controller} selection={selection} revision={revision} onFailure={(message) => notify(message, "warning")} />}
+          {askAbout && (
+            <button type="button" className="oui-ask-chip sheets-ask-chip" onClick={askAboutCell}>
+              <Sparkles size={13} aria-hidden="true" /> Ask about {formatA1(selection.active)}
+            </button>
+          )}
         </div>
         <SheetTabs session={session} activeSheetId={state.activeSheetId} revision={revision} look={look} onLookChange={setLook} onFailure={(message) => notify(message, "warning")} afterEdit={afterEdit} />
       </div>

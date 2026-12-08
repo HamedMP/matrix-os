@@ -5,9 +5,9 @@
  * comes next. Approve and Move open the composer; nothing is created or sent
  * until the owner saves there. Decline waits 5 s with Undo before it applies.
  */
-import { CalendarDays, CalendarRange, Grid2x2, House, List, Plus, Users } from "lucide-react";
+import { CalendarClock, CalendarDays, CalendarRange, Grid2x2, House, List, Plug, Plus, Users } from "lucide-react";
 import { useEffect, useEffectEvent, useMemo, useState, type ReactNode } from "react";
-import { AppFrame, AskRabbitBox } from "../../../../_shared/office-ui";
+import { AppFrame, AskRabbitBox, EmptyHome } from "../../../../_shared/office-ui";
 import { instantToMs } from "../../../../_shared/office-accounts/types/calendar";
 import type { CalendarState } from "../../model";
 import { dayKeyAt } from "../../model/dates";
@@ -30,6 +30,8 @@ export interface CalendarHomeProps {
   /** Opens the composer from a proposal (Approve and Move); the owner confirms there. */
   onProposal: (proposalId: string) => void;
   onDecline: (proposalId: string) => void;
+  /** H.5: opens Settings → Integrations to connect a calendar. */
+  onConnect?: () => void;
   /** Ask a rabbit: opens the Agent with the request. Proposals come back drawn dashed for approval. */
   onAskRabbit?: (text: string) => void;
 }
@@ -45,7 +47,7 @@ const NAV: Array<{ id: "today" | CalendarView; label: string; icon: ReactNode }>
   { id: "agenda", label: "Agenda", icon: <List size={16} /> },
 ];
 
-export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal, onDecline, onAskRabbit }: CalendarHomeProps) {
+export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal, onDecline, onAskRabbit, onConnect }: CalendarHomeProps) {
   const [declining, setDeclining] = useState<string | null>(null);
   const decline = useEffectEvent((proposalId: string) => onDecline(proposalId));
   useEffect(() => {
@@ -110,6 +112,17 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
 
   return (
     <AppFrame className="cal-app" title="Calendar" titleIcon={<CalendarDays size={18} />} titleActions={actions} leftRail={nav} leftRailLabel="Calendar home">
+      {state.accountsStatus === "ready" && state.accounts.length === 0 ? (
+        <div className="cal-home cal-home--empty">
+          <EmptyHome
+            icon={<CalendarClock size={24} />}
+            headline="Connect a calendar"
+            description="See today, free-busy and proposals across your accounts."
+            primary={{ label: "Connect a calendar", icon: <Plug size={14} aria-hidden="true" />, onClick: () => onConnect?.() }}
+            {...(onAskRabbit ? { onAskRabbit: () => onAskRabbit(RABBIT_SUGGESTIONS[2]) } : {})}
+          />
+        </div>
+      ) : (
       <div className="cal-home">
         {onAskRabbit && (
           <div className="cal-home__rabbit">
@@ -177,6 +190,7 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
           )}
         </div>
       </div>
+      )}
     </AppFrame>
   );
 }

@@ -150,7 +150,7 @@ export function SheetsApp({ bridge, sessionDeps, host: givenHost, download = dow
   if (session !== null) {
     return (
       <>
-        <Workbench key={sessionKey(session)} session={session} tabLooks={tabLooks} ai={ai} aiAccess={aiAccess} files={files} download={download} />
+        <Workbench key={sessionKey(session)} session={session} tabLooks={tabLooks} ai={ai} aiAccess={aiAccess} files={files} download={download} askAbout={officeHomeOn} />
         {dialogs}
       </>
     );

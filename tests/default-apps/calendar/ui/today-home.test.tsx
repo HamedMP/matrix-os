@@ -83,3 +83,16 @@ describe("Calendar Ask a rabbit", () => {
     delete (window as unknown as { MatrixOS?: unknown }).MatrixOS;
   });
 });
+
+describe("Calendar H.5 empty state", () => {
+  // Fault: a fresh owner sees an empty timeline that reads as a free day.
+  it("shows Connect a calendar, opening Settings, when no account is connected", async () => {
+    const openApp = vi.fn();
+    await setup({ accounts: false, officeBridge: { ...on, openApp } as never });
+    const card = screen.getByRole("region", { name: "Connect a calendar" });
+    expect(within(card).getByText(/free-busy and proposals/)).toBeTruthy();
+    expect(screen.queryByText("Now")).toBeNull();
+    fireEvent.click(within(card).getByRole("button", { name: "Connect a calendar" }));
+    expect(openApp).toHaveBeenCalledWith("Settings", "settings://integrations?connect=google_calendar");
+  });
+});
