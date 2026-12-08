@@ -38,7 +38,8 @@ describe("interview analytics (R13, 78.8)", () => {
     await complete(a.pid, a.iid, "x");
     await complete(b.pid, b.iid, "y");
     await runtime.interviews!.invite(b.pid, b.iid, { people: [{ kind: "member", actorId: "z", displayName: "Z", roleLabel: "", teamLabel: "" }], message: "", dueAt: null });
-    await app.request(req(`/api/discovery/programmes/${b.pid}/interviews/${b.iid}/decline`, { method: "POST", actor: "member:z", body: { policyVersion: "2026-12-08" } }));
+    const card = (await (await app.request(req(`/api/discovery/programmes/${b.pid}/interviews/${b.iid}/mine`, { actor: "member:z" }))).json()).consentCard;
+    await app.request(req(`/api/discovery/programmes/${b.pid}/interviews/${b.iid}/decline`, { method: "POST", actor: "member:z", body: { policyVersion: card.policyVersion, cardHash: card.cardHash } }));
     const all = InterviewAnalyticsSchema.parse(await (await app.request(req("/api/discovery/analytics/interviews"))).json());
     expect(all).toMatchObject({ programmeId: null, started: 2, completed: 2, declined: 1, averageMinutes: 12, targetMinutes: 15 });
     expect(all.perWeek).toHaveLength(6);
