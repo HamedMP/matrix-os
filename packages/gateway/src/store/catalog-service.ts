@@ -15,6 +15,7 @@ import {
 } from "@matrix-os/contracts/store";
 import type { AppGalleryService } from "../app-gallery/service.js";
 import { StoreCatalogCache } from "./catalog-cache.js";
+import { listCommunityInstalls } from "./community-installs.js";
 import type { StorePlatformClient } from "./platform-client.js";
 
 /** Fixed publish date for bundled starters: they ship with the OS, so they are never "new this week". */
@@ -34,6 +35,8 @@ interface CommunityResult { page: StoreCatalogPage | null; failed: boolean }
 export function createStoreCatalogService(options: {
   gallery: AppGalleryService;
   platform: StorePlatformClient | null;
+  /** When set, community installs are read from manifests so Get becomes Open. */
+  homePath?: string;
   cache?: StoreCatalogCache<StoreCatalogPage>;
   now?: () => number;
 }): StoreCatalogService {
@@ -41,6 +44,7 @@ export function createStoreCatalogService(options: {
   const cache = options.cache ?? new StoreCatalogCache<StoreCatalogPage>(200, 60_000, now);
 
   async function firstParty(): Promise<StoreListingView[]> {
+    await refreshCommunity();
     const apps = await options.gallery.list();
     return apps.map(app => ({
       ...firstPartyListingFromGalleryApp(app, FIRST_PARTY_PUBLISHED_AT),
@@ -67,10 +71,16 @@ export function createStoreCatalogService(options: {
   }
 
   /** Platform copies of first-party listings carry counts; local install state always wins. */
+  let installedCommunity = new Map<string, string>();
+  async function refreshCommunity(): Promise<void> {
+    if (!options.homePath) return;
+    installedCommunity = new Map((await listCommunityInstalls(options.homePath)).map(i => [i.listingId, i.path]));
+  }
   function view(listing: StoreListing, local: Map<string, StoreListingView>): StoreListingView {
     const mine = local.get(listing.id);
     if (mine) return { ...mine, rating: listing.rating, installCount: listing.installCount };
-    return { ...listing, installed: false };
+    const path = installedCommunity.get(listing.id);
+    return path ? { ...listing, installed: true, launchPath: path } : { ...listing, installed: false };
   }
 
   function section(items: StoreListingView[] | null): StoreHomeSection {
@@ -169,9 +179,11 @@ export function createStoreCatalogService(options: {
         return mine;
       }
       if (!options.platform) throw new StoreError("not_found");
+      await refreshCommunity();
       const listing = await options.platform.listing(id);
       if (!listing) throw new StoreError("not_found");
-      return { ...listing, installed: false };
+      const path = installedCommunity.get(listing.id);
+      return path ? { ...listing, installed: true, launchPath: path } : { ...listing, installed: false };
     },
   };
 }

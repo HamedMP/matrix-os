@@ -44,6 +44,7 @@ import { createSocialApi } from './social.js';
 import { createStoreApi } from './store-api.js';
 import { createStoreAdminRoutes, createStoreMachineRoutes, createStoreRoutes } from './store/routes.js';
 import { resolveStoreArtifacts } from './store/artifact-store.js';
+import { resolveStoreSigner } from './store/signing.js';
 import { createStoreChecksWorker } from './store/checks-worker.js';
 import { seedStoreFromBundledGallery } from './store/startup.js';
 import { createSocialFeedApi } from './social-api.js';
@@ -881,9 +882,10 @@ export function createApp(deps: {
   }));
 
   // --- Matrix Store v2 public catalog (spec 2786); legacy /api/store keeps its GETs until S-R2 ---
-  app.route('/api/store/v2', createStoreRoutes({ db, edgeSecret: appEnv.EDGE_ROUTER_SECRET }));
+  const storeSigner = resolveStoreSigner(process.env);
+  app.route('/api/store/v2', createStoreRoutes({ db, edgeSecret: appEnv.EDGE_ROUTER_SECRET, keyring: storeSigner ? [{ id: storeSigner.keyId, publicKeyPem: storeSigner.publicKeyPem }] : [] }));
   const storeArtifacts = resolveStoreArtifacts(deps.sitesObjectStore, process.env);
-  app.route('/internal/containers/:handle/store', createStoreMachineRoutes({ db, platformSecret, artifacts: storeArtifacts }));
+  app.route('/internal/containers/:handle/store', createStoreMachineRoutes({ db, platformSecret, artifacts: storeArtifacts, signer: storeSigner }));
   if (storeArtifacts) { const storeChecks = createStoreChecksWorker({ db, artifacts: storeArtifacts }); app.shutdownStore = () => storeChecks.stop(); }
   void db.ready.then(() => seedStoreFromBundledGallery(db)).catch((error: unknown) => console.warn('[store] first-party seed failed', error instanceof Error ? error.name : 'UnknownError'));
 

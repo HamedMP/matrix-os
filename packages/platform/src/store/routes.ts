@@ -5,7 +5,8 @@ import { StoreCatalogQuerySchema, StoreError, StoreInstallRecordSchema, StoreRev
 import { authenticateStoreMachine } from './machine-auth.js';
 import { listStoreReviews, recordStoreInstall, setStoreRating } from './ratings-repository.js';
 import type { StoreArtifactStore } from './artifact-store.js';
-import { decideStoreReview, listPublisherListings, reviewQueue, submitStoreVersion } from './submissions.js';
+import { decideStoreReview, listPublisherListings, reviewQueue, signedArtifactFor, submitStoreVersion } from './submissions.js';
+import type { StoreSigner } from './signing.js';
 import { searchPublicCatalog } from './search-repository.js';
 import type { PlatformDB } from '../db.js';
 import { createBoundedRateLimiter, runtimeSelectionSourceKey } from '../request-admission.js';
@@ -13,6 +14,8 @@ import { getPublicListing, listPublicCatalog } from './catalog-repository.js';
 
 export interface StoreRoutesOptions {
   db: PlatformDB | null;
+  /** Public keys of the artifact keyring (`GET /keys`); computers pin them. */
+  keyring?: { id: string; publicKeyPem: string }[];
   edgeSecret?: string;
   /** Test seam; production keys by the trusted client address. */
   sourceKey?: (c: Context) => string;
@@ -58,6 +61,8 @@ export function createStoreRoutes(options: StoreRoutesOptions): Hono {
     } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
   });
 
+  app.get('/keys', c => c.json({ keys: options.keyring ?? [] }));
+
   app.get('/listings/:id/reviews', async c => {
     try {
       const id = StoreListingIdSchema.safeParse(c.req.param('id'));
@@ -96,7 +101,7 @@ async function readJson(c: Context): Promise<unknown> {
  * Machine routes, mounted at `/internal/containers/:handle/store` (spec 2786 auth matrix): the
  * computer's machine-bound bearer names the owner; bodies are capped at 32 KB.
  */
-export function createStoreMachineRoutes(options: { db: PlatformDB | null; platformSecret: string | undefined; artifacts?: StoreArtifactStore | null }): Hono {
+export function createStoreMachineRoutes(options: { db: PlatformDB | null; platformSecret: string | undefined; artifacts?: StoreArtifactStore | null; signer?: StoreSigner | null }): Hono {
   const app = new Hono();
   const small = bodyLimit({ maxSize: 32 * 1024, onError: c => c.json({ error: 'too_large' }, 413) });
   const submission = bodyLimit({ maxSize: 12 * 1024 * 1024, onError: c => c.json({ error: 'too_large' }, 413) });
@@ -121,6 +126,16 @@ export function createStoreMachineRoutes(options: { db: PlatformDB | null; platf
       const body = StoreSubmissionSchema.safeParse(await readJson(c));
       if (!body.success) throw new StoreError('invalid_request');
       return c.json(await submitStoreVersion(options.db!, options.artifacts, { ownerId: machine.ownerId, handle: machine.handle, submission: body.data }), 201);
+    } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
+  });
+
+  app.get('/listings/:id/artifact', async c => {
+    try {
+      const machine = await authenticateStoreMachine(c, options.db, options.platformSecret);
+      const id = StoreListingIdSchema.safeParse(c.req.param('id'));
+      if (!id.success) throw new StoreError('invalid_request');
+      if (!options.artifacts || !options.signer) throw new StoreError('unavailable');
+      return c.json(await signedArtifactFor(options.db!, options.artifacts, options.signer, id.data, machine.ownerId));
     } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
   });
 

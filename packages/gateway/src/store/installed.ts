@@ -2,6 +2,7 @@ import { firstPartyListingFromGalleryApp, StoreError, STORE_UNDO_MS, type StoreI
 import type { AppGalleryService } from "../app-gallery/service.js";
 import { fileDelete, trashRestore } from "../trash.js";
 import { FIRST_PARTY_PUBLISHED_AT } from "./catalog-service.js";
+import { listCommunityInstalls } from "./community-installs.js";
 
 /**
  * My apps (R-MY-1..4). The computer's manifests are the source of truth (R-MY-3): the list is the
@@ -12,13 +13,17 @@ export function createStoreInstalled(options: { homePath: string; gallery: AppGa
   const now = options.now ?? Date.now;
   async function list(): Promise<StoreInstalledApp[]> {
     const apps = await options.gallery.list();
-    return apps.filter(app => app.installed && app.launchPath).map(app => {
+    const community: StoreInstalledApp[] = (await listCommunityInstalls(options.homePath)).map(app => ({
+      slug: app.slug, listingId: app.listingId, name: app.name, version: app.version, creator: { kind: "person", name: "Community" },
+      icon: { type: "system", slug: "app" }, worksWith: [], launchPath: app.path, firstParty: false,
+    }));
+    return [...community, ...apps.filter(app => app.installed && app.launchPath).map(app => {
       const listing = firstPartyListingFromGalleryApp(app, FIRST_PARTY_PUBLISHED_AT);
       return {
         slug: app.id, listingId: listing.id, name: app.installedName ?? app.name, version: listing.version, creator: listing.creator,
         icon: listing.icon, worksWith: listing.worksWith, launchPath: app.launchPath!, firstParty: true,
       };
-    });
+    })];
   }
   return {
     list,

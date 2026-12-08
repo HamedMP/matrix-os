@@ -6,7 +6,10 @@ import type { PlatformDB } from '../../../packages/platform/src/db.js';
 import { memoryArtifacts } from '../../../packages/platform/src/store/artifact-store.js';
 import { runChecksOnce } from '../../../packages/platform/src/store/checks-worker.js';
 import { createStoreAdminRoutes, createStoreRoutes } from '../../../packages/platform/src/store/routes.js';
-import { decideStoreReview, listPublisherListings, submitStoreVersion } from '../../../packages/platform/src/store/submissions.js';
+import { decideStoreReview, listPublisherListings, signedArtifactFor, submitStoreVersion } from '../../../packages/platform/src/store/submissions.js';
+import { resolveStoreSigner } from '../../../packages/platform/src/store/signing.js';
+import { verifySignedArtifact } from '../../../packages/gateway/src/store/artifact-verify.js';
+import { StoreSignedArtifactSchema } from '../../../packages/contracts/src/store/index.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from '../platform-db-test-helper.js';
 
 /** A fake key in the Anthropic key shape, assembled at runtime so no key-shaped literal is committed. */
@@ -100,5 +103,20 @@ describe('platform store review pipeline (S-B4, R-RV-1..3)', () => {
     hono.route('/admin/store', createStoreAdminRoutes({ db }));
     expect((await hono.request('/admin/store/reviews')).status).toBe(200);
     expect((await hono.request('/admin/store/reviews/not-a-uuid/decision', { method: 'POST', body: '{}' })).status).toBe(400);
+  });
+
+  it('a live listing is served signed; the gateway verifier accepts it with the platform key and rejects other keys', async () => {
+    const signer = resolveStoreSigner({ NODE_ENV: 'test' })!;
+    const { versionId, listingId } = await submitStoreVersion(db, artifacts, { ownerId: 'user_kim', handle: 'kim', submission: submission('signed-app', goodFiles, { visibility: 'link' }) });
+    await expect(signedArtifactFor(db, artifacts, signer, listingId, 'user_maya')).rejects.toMatchObject({ code: 'not_found' });
+    // Earlier tests leave other versions queued; drain until this one is checked.
+    for (let i = 0; i < 10 && (await runChecksOnce(db, artifacts)) !== versionId; i += 1) { /* next queued version */ }
+    const served = StoreSignedArtifactSchema.parse(await signedArtifactFor(db, artifacts, signer, listingId, 'user_maya'));
+    expect(served).toMatchObject({ versionId, reviewState: 'live', signingKeyId: 'dev-ephemeral' });
+    const verified = verifySignedArtifact(served, new Map([[signer.keyId, signer.publicKeyPem]]));
+    expect(verified.files.map(f => f.path).sort()).toEqual(['index.html', 'src/app.ts']);
+    const other = resolveStoreSigner({ NODE_ENV: 'test' })!;
+    expect(() => verifySignedArtifact(served, new Map([[signer.keyId, other.publicKeyPem]]))).toThrow();
+    expect(resolveStoreSigner({ NODE_ENV: 'production' })).toBeNull();
   });
 });

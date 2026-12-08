@@ -120,3 +120,25 @@ export async function goLive(trx: PlatformDB, listingId: string, versionId: stri
   await trx.executor.updateTable('store_listings').set({ status: 'live', live_version_id: versionId, published_at: sql`coalesce(published_at, ${now})`, updated_at: now, revision: sql`revision + 1` })
     .where('id', '=', listingId).execute();
 }
+
+/**
+ * A live version's artifact for a computer to install (R-IN-9b), signed over its live review state.
+ * Only `live` public, link or the owner's own listings are served; anything else is not_found.
+ */
+export async function signedArtifactFor(db: PlatformDB, artifacts: StoreArtifactStore, signer: { keyId: string; sign(input: { listingId: string; versionId: string; artifactSha256: string; reviewState: string }): string }, listingId: string, ownerId: string) {
+  const row = await db.executor.selectFrom('store_listings as l').innerJoin('store_listing_versions as v', 'v.id', 'l.live_version_id').innerJoin('store_publishers as p', 'p.id', 'l.publisher_id')
+    .select(['l.id', 'l.slug', 'l.name', 'l.visibility', 'p.owner_clerk_id', 'v.id as versionId', 'v.version', 'v.state', 'v.artifact_sha256', 'v.capabilities', 'l.first_party'])
+    .where('l.id', '=', listingId).where('l.status', '=', 'live').executeTakeFirst();
+  if (!row || row.state !== 'live' || !row.artifact_sha256 || row.first_party) throw new StoreError('not_found');
+  if (row.visibility === 'org' && row.owner_clerk_id !== ownerId) throw new StoreError('not_found');
+  const bytes = await artifacts.get(row.artifact_sha256);
+  if (!bytes) throw new StoreError('unavailable');
+  return {
+    listingId: row.id, versionId: row.versionId, version: row.version, slug: row.slug, name: row.name, reviewState: 'live' as const,
+    artifactSha256: row.artifact_sha256,
+    signature: signer.sign({ listingId: row.id, versionId: row.versionId, artifactSha256: row.artifact_sha256, reviewState: 'live' }),
+    signingKeyId: signer.keyId,
+    capabilities: (typeof row.capabilities === 'string' ? JSON.parse(row.capabilities) : row.capabilities) as { id: string; name: string; optional: boolean; actions: string[] }[],
+    artifactBase64: Buffer.from(bytes).toString('base64'),
+  };
+}

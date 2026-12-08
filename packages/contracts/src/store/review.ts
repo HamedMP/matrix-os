@@ -68,3 +68,25 @@ export function detectRemoteCode(text: string): boolean {
     || /new\s+Function\s*\(\s*(?:await\s+)?(?:fetch|atob)\b/.test(text)
     || /coinhive|cryptonight|stratum\+tcp:\/\//i.test(text);
 }
+
+/** What the platform signs (R-IN-9b): the version's identity, its artifact and its review state. */
+export function storeSignaturePayload(input: { listingId: string; versionId: string; artifactSha256: string; reviewState: string }): string {
+  return ["matrix-store-sig/1", input.listingId, input.versionId, input.artifactSha256, input.reviewState].join("\n");
+}
+
+export const StoreSignedArtifactSchema = z.strictObject({
+  listingId: StoreListingIdSchema,
+  versionId: z.string().max(120),
+  version: z.string().max(16),
+  slug: StoreSlugSchema,
+  name: z.string().max(40),
+  reviewState: z.literal("live"),
+  artifactSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  signature: z.string().regex(/^[A-Za-z0-9_-]{40,200}$/),
+  signingKeyId: z.string().regex(/^[a-z0-9-]{1,40}$/),
+  capabilities: z.array(z.strictObject({ id: StoreServiceIdSchema, name: z.string().max(60), optional: z.boolean(), actions: z.array(z.string().regex(/^[a-z][a-z0-9_]{0,63}$/)).max(16) })).max(8),
+  artifactBase64: z.string().min(1).max(Math.ceil(STORE_ARTIFACT_MAX_BYTES / 3) * 4),
+});
+export type StoreSignedArtifact = z.infer<typeof StoreSignedArtifactSchema>;
+
+export const StoreKeyringSchema = z.strictObject({ keys: z.array(z.strictObject({ id: z.string().regex(/^[a-z0-9-]{1,40}$/), publicKeyPem: z.string().max(2000) })).max(8) });
