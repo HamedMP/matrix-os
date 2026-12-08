@@ -1,4 +1,5 @@
-import { copyFile, mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
+import * as fs from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,6 +7,8 @@ import { runEngineOperation } from "../../../../packages/gateway/src/office/engi
 import type { OfficeEngine } from "../../../../packages/gateway/src/office/engine-pool";
 import { OFFICE_THUMBNAIL_MAX_FILE_BYTES, OfficeThumbnailCache, createOfficeThumbnailer } from "../../../../packages/gateway/src/office/home/thumbnail";
 import { FIXTURES } from "../helpers";
+
+vi.mock("node:fs/promises", async (original) => ({ ...await original<typeof import("node:fs/promises")>() }));
 
 let home: string;
 const runs: string[] = [];
@@ -21,7 +24,11 @@ beforeEach(async () => {
   await copyFile(join(FIXTURES, "contract.docx"), join(home, "docs", "contract.docx"));
   await copyFile(join(FIXTURES, "model.xlsx"), join(home, "docs", "model.xlsx"));
 });
-afterEach(async () => { await rm(home, { recursive: true, force: true }); });
+afterEach(async () => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  await rm(home, { recursive: true, force: true });
+});
 
 describe("OfficeThumbnailCache", () => {
   // Fault: the cache grows without bound.
@@ -88,6 +95,102 @@ describe("createOfficeThumbnailer", () => {
     const thumbnail = createOfficeThumbnailer({ homePath: home, engine: stuck, timeoutMs: 30 });
     await expect(thumbnail("docs/contract.docx")).rejects.toMatchObject({ code: "unavailable" });
     warn.mockRestore();
+  });
+
+  it("releases a thumbnail request while its path lookup is still blocked", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const pathLookup = Promise.withResolvers<never>();
+    const lookupStarted = Promise.withResolvers<void>();
+    vi.spyOn(fs, "lstat").mockImplementationOnce(() => {
+      lookupStarted.resolve();
+      return pathLookup.promise;
+    });
+    const thumbnail = createOfficeThumbnailer({ homePath: home, engine });
+    let outcome: unknown;
+    const request = thumbnail("docs/contract.docx").then(
+      (value) => { outcome = value; },
+      (error: unknown) => { outcome = error; },
+    );
+    try {
+      await lookupStarted.promise;
+      await vi.advanceTimersByTimeAsync(5_001);
+      expect(outcome).toMatchObject({ code: "unavailable" });
+    } finally {
+      pathLookup.reject(Object.assign(new Error("path removed during lookup"), { code: "ENOENT" }));
+      await request;
+    }
+    expect(runs).toEqual([]);
+  });
+
+  it("charges path lookup time against the descriptor read budget", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const pathLookup = Promise.withResolvers<void>();
+    const lookupStarted = Promise.withResolvers<void>();
+    const descriptorRead = Promise.withResolvers<void>();
+    const readStarted = Promise.withResolvers<void>();
+    const closed = Promise.withResolvers<void>();
+    const lstat = fs.lstat;
+    const open = fs.open;
+    vi.spyOn(fs, "lstat").mockImplementationOnce(async (...args) => {
+      lookupStarted.resolve();
+      await pathLookup.promise;
+      return lstat(...args);
+    });
+    vi.spyOn(fs, "open").mockImplementationOnce(async (...args) => {
+      const handle = await open(...args);
+      const close = handle.close.bind(handle);
+      vi.spyOn(handle, "close").mockImplementationOnce(async () => {
+        await close();
+        closed.resolve();
+      });
+      const read = handle.read.bind(handle);
+      vi.spyOn(handle, "read").mockImplementationOnce(async (...readArgs) => {
+        readStarted.resolve();
+        await descriptorRead.promise;
+        return read(...readArgs);
+      });
+      return handle;
+    });
+    const thumbnail = createOfficeThumbnailer({ homePath: home, engine });
+    let outcome: unknown;
+    const request = thumbnail("docs/contract.docx").then(
+      (value) => { outcome = value; },
+      (error: unknown) => { outcome = error; },
+    );
+    try {
+      await lookupStarted.promise;
+      await vi.advanceTimersByTimeAsync(3_000);
+      pathLookup.resolve();
+      await readStarted.promise;
+      await vi.advanceTimersByTimeAsync(2_001);
+      expect(outcome).toMatchObject({ code: "unavailable" });
+    } finally {
+      descriptorRead.resolve();
+      await Promise.all([request, closed.promise]);
+    }
+    expect(runs).toEqual([]);
+  });
+
+  it("refuses a same-length rewrite during the descriptor read", async () => {
+    const path = join(home, "docs", "contract.docx");
+    const content = await readFile(path);
+    const open = fs.open;
+    vi.spyOn(fs, "open").mockImplementationOnce(async (...args) => {
+      const handle = await open(...args);
+      const read = handle.read.bind(handle);
+      vi.spyOn(handle, "read").mockImplementationOnce(async (...readArgs) => {
+        const result = await read(...readArgs);
+        const changed = Buffer.from(content);
+        changed[0] ^= 1;
+        await writeFile(path, changed);
+        await utimes(path, new Date(), new Date(Date.now() + 5_000));
+        return result;
+      });
+      return handle;
+    });
+    const thumbnail = createOfficeThumbnailer({ homePath: home, engine });
+    await expect(thumbnail("docs/contract.docx")).rejects.toMatchObject({ code: "unavailable" });
+    expect(runs).toEqual([]);
   });
 
   // Fault: the cached path misses its budget (spec §10: cached < 20 ms).

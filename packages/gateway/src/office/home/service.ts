@@ -57,7 +57,7 @@ export interface OfficeHomeTouchInput {
   anchor?: OfficeAnchor | undefined;
   intent?: OfficeHomeTouchIntent | undefined;
   edited?: boolean | undefined;
-  /** When the edit was written (ISO, from the client); the repository clamps it to now. */
+  /** When the edit was written (ISO), from the file write metadata. The repository clamps it to now. */
   editedAt?: string | undefined;
   /** Who edited (a `save`, or an edited `open`); the owner when omitted. Never taken from a request. */
   by?: OfficeActor | undefined;

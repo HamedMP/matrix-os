@@ -4,12 +4,11 @@
  * carries no text. No lock is taken: a thumbnail reads one version of a file
  * and a later change only changes the cache key.
  */
-import { constants } from "node:fs";
-import { open } from "node:fs/promises";
 import { extname } from "node:path";
 import { OfficeThumbnailSchema, type OfficeThumbnail } from "@matrix-os/contracts/office-home";
-import { AppFileError } from "../../app-files/errors.js";
+import { AppFileError, errnoCode } from "../../app-files/errors.js";
 import { resolveExistingAppFilePath } from "../../app-files/paths.js";
+import { readBoundedAppFile } from "../../app-files/read-ops.js";
 import { OfficeDeadline } from "../deadline.js";
 import { sharedOfficeEngine, type OfficeEngine } from "../engine-pool.js";
 import { OfficeHomeError } from "./errors.js";
@@ -62,48 +61,6 @@ export interface OfficeThumbnailerOptions {
 
 export type OfficeThumbnailer = (path: string) => Promise<OfficeThumbnail>;
 
-/**
- * Reads a regular file through one no-follow descriptor, at most `maxBytes`, within
- * `timeoutMs` (the clock starts before any filesystem work). A file over the cap, or
- * one that changes size while it is read, is refused instead of read in full.
- */
-async function readBounded(absolute: string, maxBytes: number, timeoutMs: number): Promise<{ bytes: Uint8Array; size: bigint; mtimeNs: bigint }> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const expired = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new OfficeHomeError("unavailable")), timeoutMs); });
-  const work = (async () => {
-    const handle = await open(absolute, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    try {
-      const before = await handle.stat({ bigint: true });
-      if (!before.isFile()) throw new OfficeHomeError("not_found");
-      if (before.size > BigInt(maxBytes)) throw new OfficeHomeError("too_large");
-      const buffer = Buffer.alloc(Number(before.size) + 1);
-      let total = 0;
-      while (total < buffer.length) {
-        const { bytesRead } = await handle.read(buffer, total, buffer.length - total, total);
-        if (bytesRead === 0) break;
-        total += bytesRead;
-      }
-      if (total > maxBytes) throw new OfficeHomeError("too_large");
-      if (BigInt(total) !== before.size) throw new OfficeHomeError("unavailable");
-      return { bytes: new Uint8Array(buffer.subarray(0, total)), size: before.size, mtimeNs: before.mtimeNs };
-    } finally {
-      await handle.close();
-    }
-  })();
-  // A read that loses the race still closes its descriptor when it settles.
-  work.catch((error: unknown) => { if (!(error instanceof OfficeHomeError)) console.warn("[office-home] thumbnail read failed", error instanceof Error ? error.name : "UnknownError"); });
-  try {
-    return await Promise.race([work, expired]);
-  } catch (error: unknown) {
-    if (error instanceof OfficeHomeError) throw error;
-    // A symlink (ELOOP from O_NOFOLLOW) or a missing file reads as not found; nothing else leaks.
-    const code = (error as { code?: string } | null)?.code;
-    throw new OfficeHomeError(code === "ENOENT" || code === "ELOOP" ? "not_found" : "unavailable");
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 export function createOfficeThumbnailer(options: OfficeThumbnailerOptions): OfficeThumbnailer & { cache: OfficeThumbnailCache } {
   const cache = options.cache ?? new OfficeThumbnailCache();
   const engine = () => options.engine ?? sharedOfficeEngine();
@@ -112,40 +69,48 @@ export function createOfficeThumbnailer(options: OfficeThumbnailerOptions): Offi
     const extension = extname(path).toLowerCase();
     const kind = DOCUMENT_EXTENSIONS.has(extension) ? "document" : SHEET_EXTENSIONS.has(extension) ? "sheet" : null;
     if (!kind) throw new OfficeHomeError("invalid_request");
-    let absolute: string;
-    try { absolute = await resolveExistingAppFilePath(options.homePath, path); }
-    catch (error: unknown) {
-      if (error instanceof AppFileError) throw new OfficeHomeError(error.code === "forbidden" ? "forbidden" : "not_found");
-      throw error;
-    }
-    // One descriptor for the check and the read (no-follow, bounded to the cap): a file replaced or
-    // grown between a stat and a second open can never be read past the limit (Codex P1).
-    const read = await readBounded(absolute, OFFICE_THUMBNAIL_MAX_FILE_BYTES, timeoutMs);
-    const key = `${path}\u0000${read.mtimeNs}\u0000${read.size}`;
-    const cached = cache.get(key);
-    if (cached) return cached;
-    const bytes = read.bytes;
     const deadline = OfficeDeadline.after(timeoutMs);
-    let raw: unknown;
+    const checkDeadline = () => {
+      if (deadline.remainingMs() <= 0) throw new OfficeHomeError("unavailable");
+    };
+    const build = async (): Promise<OfficeThumbnail> => {
+      const absolute = await resolveExistingAppFilePath(options.homePath, path);
+      const { bytes, metadata } = await readBoundedAppFile(absolute, OFFICE_THUMBNAIL_MAX_FILE_BYTES, checkDeadline);
+      checkDeadline();
+      const key = `${path}\u0000${metadata.mtimeNs}\u0000${metadata.size}`;
+      const cached = cache.get(key);
+      if (cached) return cached;
+      const raw = kind === "document"
+        ? await engine().run("documentThumbnail", { bytes }, { deadline })
+        : await engine().run("sheetThumbnail", { path, bytes }, { deadline });
+      checkDeadline();
+      const parsed = OfficeThumbnailSchema.safeParse(raw);
+      if (!parsed.success) throw new OfficeHomeError("internal");
+      cache.set(key, parsed.data);
+      return parsed.data;
+    };
+
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const run = kind === "document"
-        ? engine().run("documentThumbnail", { bytes }, { deadline })
-        : engine().run("sheetThumbnail", { path, bytes }, { deadline });
-      // The caller waits at most `timeoutMs`; a run that outlives it finishes on its thread and is dropped.
-      const expired = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("thumbnail deadline")), timeoutMs); });
-      run.catch((error: unknown) => { if (deadline.remainingMs() <= 0) console.warn("[office-home] late thumbnail failed", error instanceof Error ? error.name : "UnknownError"); });
-      raw = await Promise.race([run, expired]);
+      // Filesystem calls already in progress may settle later. They still close their descriptor,
+      // and the deadline checks prevent a late read from reaching the engine or cache.
+      const expired = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new OfficeHomeError("unavailable")), Math.ceil(deadline.remainingMs()));
+      });
+      return await Promise.race([build(), expired]);
     } catch (error: unknown) {
+      if (error instanceof OfficeHomeError) throw error;
+      if (error instanceof AppFileError) {
+        const { code } = error;
+        throw new OfficeHomeError(code === "invalid_request" || code === "version_conflict" ? "not_found" : code);
+      }
+      const code = errnoCode(error);
+      if (code === "ENOENT" || code === "ELOOP") throw new OfficeHomeError("not_found");
       console.warn("[office-home] thumbnail failed", error instanceof Error ? error.name : "UnknownError");
       throw new OfficeHomeError("unavailable");
     } finally {
       clearTimeout(timer);
     }
-    const parsed = OfficeThumbnailSchema.safeParse(raw);
-    if (!parsed.success) throw new OfficeHomeError("internal");
-    cache.set(key, parsed.data);
-    return parsed.data;
   };
   return Object.assign(thumbnailer, { cache });
 }
