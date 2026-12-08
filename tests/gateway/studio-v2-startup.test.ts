@@ -98,3 +98,57 @@ describe("Studio v2 module ports", () => {
     expect(value).toBeNull();
   });
 });
+
+describe("Studio v2 composer lifetimes", () => {
+  // Detects: a module whose start resolves after its timeout leaking an unclosed handle,
+  // and one stuck close() blocking every later module's close and gateway shutdown.
+  it("closes a handle that arrives after the start timeout", async () => {
+    vi.useFakeTimers();
+    try {
+      const lateClose = vi.fn();
+      let resolveStart: (value: { close: () => void }) => void = () => undefined;
+      const log = vi.fn();
+      const pending = runStudioV2Modules(ctx, [
+        { id: "late", start: () => new Promise((resolve) => { resolveStart = resolve; }) },
+      ], { log, startTimeoutMs: 1000 });
+      await vi.advanceTimersByTimeAsync(1001);
+      const started = await pending;
+      expect(started.failed).toEqual(["late"]);
+      resolveStart({ close: lateClose });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(lateClose).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops waiting for a close that never settles and closes the rest", async () => {
+    vi.useFakeTimers();
+    try {
+      const log = vi.fn();
+      const closed: string[] = [];
+      const started = await runStudioV2Modules(ctx, [
+        { id: "a", start: async () => ({ close: () => { closed.push("a"); } }) },
+        { id: "stuck", start: async () => ({ close: () => new Promise<void>(() => undefined) }) },
+      ], { log, closeTimeoutMs: 500 });
+      const closing = started.close();
+      await vi.advanceTimersByTimeAsync(501);
+      await closing;
+      expect(closed).toEqual(["a"]);
+      expect(log).toHaveBeenCalledWith("Studio v2 module failed to close", "stuck", expect.any(Error));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("drops every provided port on close", async () => {
+    const PORT = defineStudioV2Port<number>("y.port");
+    let read: (() => number | null) | undefined;
+    const started = await runStudioV2Modules(ctx, [
+      { id: "p", start: async (m) => { m.ports.provide(PORT, 7); read = () => m.ports.get(PORT); } },
+    ], { log: vi.fn() });
+    expect(read?.()).toBe(7);
+    await started.close();
+    expect(read?.()).toBeNull();
+  });
+});

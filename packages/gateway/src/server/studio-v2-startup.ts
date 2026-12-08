@@ -22,8 +22,11 @@ import { startGrowthStudio } from "../growth/register.js";
  * Each workstream mounts its gateway routes and services from a module in its own files
  * and adds exactly ONE line to {@link STUDIO_V2_MODULES}. Modules start in list order and
  * close in reverse order. A module that throws or hangs is logged and skipped, so one
- * workstream cannot take the gateway down; its routes stay unmounted and its feature reads
- * as unavailable. Every module must still gate its routes behind its Studio v2 flag.
+ * workstream cannot take the gateway down. Hono cannot unmount routes, so a module must do
+ * every fallible step (stores, migrations, subscriptions) BEFORE it mounts routes, and mount
+ * last; a start that throws after mounting would leave live routes. Every module still gates
+ * its routes behind its Studio v2 flag, so a half-started feature reads as unavailable.
+ * A start that resolves after its timeout has its handle closed when it arrives.
  */
 export interface StudioV2StartupContext {
   app: Hono;
@@ -71,6 +74,8 @@ export function defineStudioV2Port<T>(id: string): StudioV2Port<T> {
 }
 
 export interface StudioV2Ports {
+  /** Drops every provided port (gateway shutdown). Later get() calls return null. */
+  clear(): void;
   /** Throws if another module already provides this port. */
   provide<T>(port: StudioV2Port<T>, value: T): void;
   /** The provided value, or null. Read lazily (at request time), not during start. */
@@ -89,6 +94,9 @@ function createStudioV2Ports(): StudioV2Ports {
     },
     get<T>(port: StudioV2Port<T>): T | null {
       return values.has(port.id) ? (values.get(port.id) as T) : null;
+    },
+    clear() {
+      values.clear();
     },
   };
 }
@@ -123,26 +131,50 @@ export interface StudioV2Started {
 interface RunOptions {
   log: (message: string, moduleId: string, error: unknown) => void;
   startTimeoutMs?: number;
+  closeTimeoutMs?: number;
 }
 
 export const STUDIO_V2_MODULE_START_TIMEOUT_MS = 30_000;
+export const STUDIO_V2_MODULE_CLOSE_TIMEOUT_MS = 10_000;
 
 class StudioV2ModuleTimeoutError extends Error {
-  constructor(id: string, ms: number) {
-    super(`Studio v2 module ${id} did not start within ${ms} ms`);
+  constructor(id: string, ms: number, phase: "start" | "close" = "start") {
+    super(`Studio v2 module ${id} did not ${phase} within ${ms} ms`);
     this.name = "StudioV2ModuleTimeoutError";
   }
 }
 
-async function startWithTimeout(module: StudioV2Module, ctx: StudioV2ModuleContext, ms: number) {
+async function withTimeout<T>(work: Promise<T>, ms: number, onTimeout: () => Error): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new StudioV2ModuleTimeoutError(module.id, ms)), ms);
+    timer = setTimeout(() => reject(onTimeout()), ms);
   });
   try {
-    return await Promise.race([module.start(ctx), timeout]);
+    return await Promise.race([work, timeout]);
   } finally {
     clearTimeout(timer);
+  }
+}
+
+async function startWithTimeout(module: StudioV2Module, ctx: StudioV2ModuleContext, ms: number, log: RunOptions["log"]) {
+  const work = Promise.resolve().then(() => module.start(ctx));
+  try {
+    return await withTimeout(work, ms, () => new StudioV2ModuleTimeoutError(module.id, ms));
+  } catch (error: unknown) {
+    if (error instanceof StudioV2ModuleTimeoutError) {
+      // The start keeps running; close whatever it returns once it settles.
+      work.then(
+        async (late) => {
+          try {
+            await late?.close?.();
+          } catch (closeError: unknown) {
+            log("Studio v2 module failed to close", module.id, closeError);
+          }
+        },
+        (lateError: unknown) => log("Studio v2 module failed to start", module.id, lateError),
+      );
+    }
+    throw error;
   }
 }
 
@@ -163,7 +195,7 @@ export async function runStudioV2Modules(
   const handles: Array<{ id: string; handle: StudioV2ModuleHandle }> = [];
   for (const module of modules) {
     try {
-      const handle = await startWithTimeout(module, moduleCtx, timeoutMs);
+      const handle = await startWithTimeout(module, moduleCtx, timeoutMs, options.log);
       started.push(module.id);
       if (handle) handles.push({ id: module.id, handle });
     } catch (error: unknown) {
@@ -175,13 +207,17 @@ export async function runStudioV2Modules(
     started,
     failed,
     async close() {
+      const closeMs = options.closeTimeoutMs ?? STUDIO_V2_MODULE_CLOSE_TIMEOUT_MS;
       for (const { id, handle } of [...handles].reverse()) {
         try {
-          await handle.close?.();
+          await withTimeout(Promise.resolve().then(() => handle.close?.()), closeMs,
+            () => new StudioV2ModuleTimeoutError(id, closeMs, "close"));
         } catch (error: unknown) {
           options.log("Studio v2 module failed to close", id, error);
         }
       }
+      handles.length = 0;
+      moduleCtx.ports.clear();
     },
   };
 }
