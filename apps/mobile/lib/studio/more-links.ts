@@ -25,6 +25,7 @@ export const MORE_GROUPS: readonly MoreGroup[] = [
   {
     title: "Apps",
     links: [
+      { id: "store", label: "Store", detail: "Free apps for your computer", href: "/store" },
       { id: "chats", label: "Chats", detail: "Your conversations with Matrix", href: "/(drawer)" },
       { id: "apps", label: "Apps", detail: "Apps on your computer", href: "/apps" },
       { id: "files", label: "Files", detail: "Files on your computer", href: "/files" },

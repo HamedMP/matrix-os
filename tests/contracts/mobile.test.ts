@@ -208,3 +208,42 @@ describe("rabbits on the phone (WS-6 wire)", () => {
     expect(sortRabbits(rows).map((r) => r.name)).toEqual(["A", "B"]);
   });
 });
+
+import { askOutcome, captureFiledLabel, localStamp, Ws7AskResultSchema } from "../../packages/contracts/src/mobile.js";
+
+describe("brain on the phone (WS-7 wire)", () => {
+  const result = (over: Record<string, unknown>) => Ws7AskResultSchema.parse({ status: "answered", answer: "Tuesday", cited: [1], sources: [{ n: 1, itemId: "x", type: "note", title: "Ana", path: "People/Ana.md", excerpt: "…", occurredAt: "x" }], scope: {}, route: null, durationMs: 1, ...over });
+  it("answers only with sources, and says why otherwise", () => {
+    expect(askOutcome(result({}))).toEqual({ kind: "answer", text: "Tuesday" });
+    expect(askOutcome(result({ sources: [] }))).toEqual({ kind: "notice", text: "Nothing in your brain answers that yet." });
+    expect(askOutcome(result({ status: "no_sources", answer: null, sources: [] })).kind).toBe("notice");
+    expect(askOutcome(result({ status: "no_route", answer: null })).text).toBe("No AI is set up to answer on this computer.");
+  });
+  it("names where a capture went and stamps local time", () => {
+    expect(captureFiledLabel("Daily/2026-12-08.md")).toBe("Saved to today's note");
+    expect(captureFiledLabel("People/Ana.md")).toBe("Saved to People/Ana");
+    expect(localStamp(new Date(2026, 11, 8, 3, 5))).toEqual({ localDate: "2026-12-08", localTime: "03:05" });
+  });
+});
+
+import { parseListings, storeHomeView } from "../../packages/contracts/src/mobile.js";
+
+describe("store on the phone (WS-8 wire)", () => {
+  const listing = (over: Record<string, unknown> = {}) => ({
+    id: "matrix:notes", slug: "notes", kind: "app", name: "Notes", tagline: "Write things down", description: "A notes app", category: "work",
+    icon: "x", creator: { name: "Matrix" }, firstParty: true, version: "1.0.0", rating: { average: 4.5, count: 2 }, installCount: 10,
+    worksWith: [{ name: "Gmail" }, { name: "Calendar", optional: true }], highlights: ["Fast"], publishedAt: "x", updatedAt: "x", installed: false, ...over,
+  });
+  it("shows maker, rating and needed vs optional connections, with no price anywhere", () => {
+    const [card] = parseListings([listing(), { junk: true }]);
+    expect(card).toMatchObject({ maker: "Made by Matrix", rating: "4.5 · 2 ratings", needs: ["Gmail"], optional: ["Calendar"] });
+    expect(JSON.stringify(card)).not.toMatch(/price|\$/i);
+    expect(parseListings([listing({ rating: { average: 0, count: 0 }, firstParty: false, creator: { name: "Ana" } })])[0]).toMatchObject({ rating: "No ratings yet", maker: "Ana" });
+  });
+  it("keeps failing sections visible as errors and leaves hidden ones out", () => {
+    const view = storeHomeView({ featured: listing(), sections: { topApps: { status: "ok", items: [listing()] }, newThisWeek: { status: "error" }, madeByMatrix: { status: "hidden" } }, forYouCandidates: [], asOf: "x", stale: true });
+    expect(view.sections.map((s) => [s.id, s.state, s.items.length])).toEqual([["topApps", "ok", 1], ["newThisWeek", "error", 0]]);
+    expect(view.featured?.name).toBe("Notes");
+    expect(view.stale).toBe(true);
+  });
+});

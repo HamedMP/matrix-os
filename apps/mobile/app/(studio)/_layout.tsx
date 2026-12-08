@@ -15,6 +15,8 @@ export default function StudioLayout() {
       <Stack.Screen name="session/[computer]/[ref]" />
       <Stack.Screen name="inbox-item/[computer]/[item]" />
       <Stack.Screen name="rabbit/[computer]/[id]" />
+      <Stack.Screen name="store/index" />
+      <Stack.Screen name="store/[computer]/[id]" />
     </Stack>
     </InboxProvider>
     </MobileClientProvider>

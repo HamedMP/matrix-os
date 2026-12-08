@@ -29,6 +29,21 @@ import {
   SpawnResultSchema,
   Ws4NodesListSchema,
   Ws6RabbitListSchema,
+  Ws8JobSchema,
+  Ws8ListingSchema,
+  Ws8PageSchema,
+  Ws8PlanSchema,
+  parseListings,
+  storeCard,
+  storeHomeView,
+  type StoreCard,
+  type StoreHomeView,
+  Ws7AskResultSchema,
+  Ws7CaptureSchema,
+  Ws7DailySchema,
+  type Ws7AskResult,
+  type Ws7Capture,
+  type Ws7Daily,
   Ws6RabbitSchema,
   rabbitRowFromWs6,
   sessionNodes,
@@ -82,7 +97,7 @@ export interface MobileClientDeps {
   terminalConnector: (baseUrl: string, token: () => Promise<string | null>) => TerminalConnector;
   inboxList: (baseUrl: string, token: () => Promise<string | null>) => Promise<InboxListResponse>;
   decideApproval: (baseUrl: string, token: () => Promise<string | null>, approvalId: string, request: ApprovalDecisionRequest) => Promise<ApprovalDecisionResult>;
-  agentsJson: <T>(baseUrl: string, token: () => Promise<string | null>, path: string, init: { method: "GET" | "POST"; body?: unknown }, parse: (value: unknown) => T) => Promise<T>;
+  agentsJson: <T>(baseUrl: string, token: () => Promise<string | null>, path: string, init: { method: "GET" | "POST"; body?: unknown; query?: Record<string, string> }, parse: (value: unknown) => T) => Promise<T>;
   revokeApproval: (baseUrl: string, token: () => Promise<string | null>, approvalId: string, request: ApprovalRevokeRequest) => Promise<ApprovalRevokeResult>;
   now: () => number;
 }
@@ -96,6 +111,21 @@ export class FeatureUnsupportedError extends Error {
 }
 
 export interface ComputerClient {
+  // swarm-stub: WS-8 client.store.{catalog,search,listing,install} (REST /api/store/* on hamed/ws8-store)
+  store: {
+    home(): Promise<StoreHomeView>;
+    search(query: string): Promise<StoreCard[]>;
+    listing(listingId: string): Promise<StoreCard>;
+    /** Plans and starts the install, skipping optional connections; returns the job id. */
+    install(listingId: string): Promise<{ jobId: string; skippedOptional: string[] }>;
+  };
+  // swarm-stub: WS-7 brain.{ask,captures,daily} REST under /api/brain (hamed/ws7-brain)
+  brain: {
+    ask(question: string): Promise<Ws7AskResult>;
+    capture(input: { clientCaptureId: string; text: string; channel: "app" | "share_sheet" | "voice"; localDate: string; localTime: string }): Promise<Ws7Capture>;
+    undoCapture(captureId: string): Promise<void>;
+    daily(date: string): Promise<Ws7Daily>;
+  };
   // swarm-stub: WS-6 client.computer(slot).rabbits.{list,pause,resume,archive} (REST on hamed/ws6-rabbits)
   rabbits: {
     list(): Promise<RabbitRow[]>;
@@ -234,7 +264,35 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
       const entry = entryOf();
       await deps.agentsJson(entry.computer.baseUrl, entry.token, `/api/rabbits/${encodeURIComponent(rabbitId)}/${verb}`, { method: "POST", body: { baseRevision } }, () => undefined);
     };
+    const brainCall = async <T,>(path: string, init: { method: "GET" | "POST"; body?: unknown }, parse: (value: unknown) => T) => {
+      const entry = entryOf();
+      return deps.agentsJson(entry.computer.baseUrl, entry.token, `/api/brain${path}`, init, parse);
+    };
+    const storeCall = async <T,>(path: string, init: { method: "GET" | "POST"; body?: unknown; query?: Record<string, string> }, parse: (value: unknown) => T) => {
+      const entry = entryOf();
+      return deps.agentsJson(entry.computer.baseUrl, entry.token, `/api/store${path}`, init, parse);
+    };
     return {
+      store: {
+        home: () => storeCall("/catalog/home", { method: "GET" }, storeHomeView),
+        search: (query) => storeCall("/search", { method: "GET", query: { q: query.slice(0, 120) } }, (value) => parseListings(Ws8PageSchema.parse(value).items)),
+        listing: (listingId) => storeCall(`/listings/${encodeURIComponent(listingId)}`, { method: "GET" }, (value) => storeCard(Ws8ListingSchema.parse(value))),
+        install: async (listingId) => {
+          const plan = await storeCall("/installs/plan", { method: "POST", body: { listingId } }, (value) => Ws8PlanSchema.parse(value));
+          // Optional connections are skipped up front; the app runs in limited mode until they are connected (MB-T2).
+          const skipped = plan.integrations.filter((item) => item.optional).map((item) => item.service);
+          const job = await storeCall("/installs", { method: "POST", body: { type: "start", planId: plan.planId, planRevision: plan.planRevision, skipped, shareWithOrg: false } }, (value) => Ws8JobSchema.parse(value));
+          return { jobId: job.id, skippedOptional: plan.integrations.filter((item) => item.optional).map((item) => item.name) };
+        },
+      },
+      brain: {
+        ask: (question) => brainCall("/ask", { method: "POST", body: { question } }, (value) => Ws7AskResultSchema.parse(value)),
+        capture: (input) => brainCall("/captures", { method: "POST", body: input }, (value) => Ws7CaptureSchema.parse(value)),
+        undoCapture: async (captureId) => {
+          await brainCall(`/captures/${encodeURIComponent(captureId)}/undo`, { method: "POST", body: {} }, () => undefined);
+        },
+        daily: (date) => brainCall(`/daily/${encodeURIComponent(date)}`, { method: "GET" }, (value) => Ws7DailySchema.parse(value)),
+      },
       rabbits: {
         list: () => limit(async () => {
           const entry = entryOf();
@@ -380,7 +438,7 @@ export function defaultMobileClientDeps(getToken: () => Promise<string | null>):
     agentsJson: async (baseUrl, token, path, init, parse) => {
       const result = await fetchAuthenticatedResponse(
         {
-          url: buildGatewayRequestUrl(baseUrl, path),
+          url: buildGatewayRequestUrl(baseUrl, path, init.query),
           token,
           errorMessage: AGENTS_UNAVAILABLE,
           timeoutMs: 10_000,
