@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { mergeFleetUsage, type FleetUsage } from "@matrix-os/contracts/ai-usage";
+import { mergeFleetUsage, type FleetComputerUsage, type FleetUsage } from "@matrix-os/contracts/ai-usage";
 import { agentName, money, number } from "../../ai-usage/format.js";
 import { USAGE_RANGES, usageNotes, type FleetComputer, type UsageRange, type UsageSnapshot } from "../../ai-usage/fleet-usage.js";
 import { SettingsEmptyCard } from "../SettingsEmptyCard.js";
@@ -103,15 +103,7 @@ export function AiUsagePage({ computers, load, onRefresh, timeZone = Intl.DateTi
   const [view, setView] = useState<View>("cost");
   const [computer, setComputer] = useState<string>(ALL);
   const { parts, loading, refresh } = useFleetUsage({ computers, load, range, timeZone });
-  const usage = useMemo(
-    () => (parts ? mergeFleetUsage(computer === ALL ? parts : parts.filter((part) => part.computerId === computer)) : null),
-    [parts, computer],
-  );
 
-  if (!usage) return loading ? <div className="mx-settings-skeleton" aria-busy="true" aria-label="Loading AI usage" /> : null;
-  const { sessionsUnknown, modelsUnknown, dayZoneNote, rangeNote } = usageNotes(parts ?? [], computer === ALL ? null : computer, timeZone);
-  const stale = usage.computers.filter((row) => row.stale);
-  const noneAnswered = usage.computers.length > 0 && usage.computers.every((row) => !row.answered);
   return (
     <div className="mx-usage">
       <div className="mx-usage-filters">
@@ -133,6 +125,31 @@ export function AiUsagePage({ computers, load, onRefresh, timeZone = Intl.DateTi
           refresh();
         }} disabled={loading} aria-label="Refresh usage">↻</Button>
       </div>
+      {parts ? (
+        <UsageResults parts={parts} computer={computer} view={view} timeZone={timeZone} showComputers={computers.length > 1} />
+      ) : loading ? (
+        <div className="mx-settings-skeleton" aria-busy="true" aria-label="Loading AI usage" />
+      ) : null}
+    </div>
+  );
+}
+
+function UsageResults({ parts, computer, view, timeZone, showComputers }: {
+  parts: readonly FleetComputerUsage[];
+  computer: string;
+  view: View;
+  timeZone: string;
+  showComputers: boolean;
+}) {
+  const usage = useMemo(
+    () => mergeFleetUsage(computer === ALL ? parts : parts.filter((part) => part.computerId === computer)),
+    [parts, computer],
+  );
+  const { sessionsUnknown, modelsUnknown, dayZoneNote, rangeNote } = usageNotes(parts, computer === ALL ? null : computer, timeZone);
+  const stale = usage.computers.filter((row) => row.stale);
+  const noneAnswered = usage.computers.length > 0 && usage.computers.every((row) => !row.answered);
+  return (
+    <>
       {noneAnswered ? null : stale.map((row) => (
         <p key={row.computerId} className="mx-usage-stale" role="status">
           {staleNote(row)}
@@ -158,7 +175,7 @@ export function AiUsagePage({ computers, load, onRefresh, timeZone = Intl.DateTi
           {rangeNote ? <p className="mx-usage-stale" role="status">{rangeNote}</p> : null}
           <h3 className="mx-settings-card__title">Totals</h3>
           <Totals usage={usage} />
-          {computers.length > 1 ? (
+          {showComputers ? (
             <>
               <h3 className="mx-settings-card__title">By computer</h3>
               <ul className="mx-usage-agents">
@@ -182,6 +199,6 @@ export function AiUsagePage({ computers, load, onRefresh, timeZone = Intl.DateTi
           ) : null}
         </>
       )}
-    </div>
+    </>
   );
 }
