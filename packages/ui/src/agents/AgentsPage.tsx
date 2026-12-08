@@ -41,41 +41,41 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, wind
   const needsCount = computers.reduce((total, computer) => total + Object.values(computer.items).filter((item) => isNeedsYou(item.kind)).length, 0);
   const { count: runningCount } = runningInventory(computers);
   const machineCount = computerCount ?? computers.length;
-  const subtitle = `${machineCount} ${machineCount === 1 ? "computer" : "computers"}`;
+  const subtitle = `across ${machineCount} ${machineCount === 1 ? "computer" : "computers"}`;
   const allRead = computers.every((computer) => Object.values(computer.items).every((item) => item.readAt));
-  const spawnComputer = (tab === "running" ? scope?.computerId : null) ?? computers[0]?.computerId ?? null;
+  const activeTab = tab === "races" ? "running" : tab;
+  const launchComputer = (activeTab === "running" ? scope : null) ?? computers[0];
+  const spawnComputer = launchComputer?.computerId ?? null;
   const spawnClient = spawnComputer ? store.clientFor(spawnComputer) : null;
   const tabs: ReadonlyArray<{ id: AgentsTab; label: string; count?: number | null; color?: string }> = [
     { id: "running", label: "Running", count: runningCount },
     ...(rabbits ? [{ id: "rabbits" as const, label: "Rabbits", count: rabbits.count }] : []),
     { id: "activity", label: "Activity", count: needsCount, color: "var(--studio-status-needs-you, currentColor)" },
-    { id: "races", label: "Races" },
   ];
 
   return <section aria-label="Agents" className="relative flex h-full min-h-0 flex-col" data-testid="agents-page"
     style={{ background: "var(--studio-surface-base, var(--card))", color: "var(--studio-text-primary, var(--foreground))" }}>
     <header className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-1 px-5 py-2">
       {windowTitled ? null : <h1 className="text-lg font-semibold">Agents</h1>}
-      <p className="text-xs" style={muted}>{subtitle}</p>
+      <p className="text-[13px] leading-[18px]" style={{ color: "var(--studio-text-faint, var(--muted-foreground))" }}>{subtitle}</p>
       {tab === "running" ? <RunningControls computers={computers} computerId={scope?.computerId ?? null}
         grouping={grouping} onGrouping={(next) => { setGrouping(next); setRunningView("cards"); }} onComputer={setScopeId} /> : null}
+      {tab === "running" && spawnClient ? <Button tone="studio" variant="ghost" size="sm" onClick={() => setTab("races")}>Races</Button> : null}
+      {tab === "races" ? <AgentsInfoTip text="One task, several agents. Compare results." /> : null}
       <AgentsPageAction tab={tab} canLaunch={Boolean(spawnClient)} allRead={allRead}
         onMarkAllRead={() => { void store.markAllRead(device); }}
         onNewAgent={() => setSpawning(true)} onNewRace={() => setRacing(true)} />
     </header>
-    <div className="flex items-center gap-1 border-b px-5" style={border}>
-    <nav role="tablist" aria-label="Agents views" className="flex gap-4">
-      {tabs.map((entry) => <button key={entry.id} type="button" role="tab" aria-selected={tab === entry.id} onClick={() => setTab(entry.id)}
+    <nav role="tablist" aria-label="Agents views" className="flex gap-4 border-b px-5" style={border}>
+      {tabs.map((entry) => <button key={entry.id} type="button" role="tab" aria-selected={activeTab === entry.id} onClick={() => setTab(entry.id)}
         className="border-b-2 py-2 text-xs font-medium"
-        style={{ borderColor: tab === entry.id ? "var(--studio-action-primary, var(--foreground))" : "transparent", ...(tab === entry.id ? {} : muted) }}>
+        style={{ borderColor: activeTab === entry.id ? "var(--studio-action-primary, var(--foreground))" : "transparent", ...(activeTab === entry.id ? {} : muted) }}>
         {entry.label} {entry.count != null ? <span style={entry.color ? { color: entry.color } : muted}>{entry.count}</span> : null}
       </button>)}
     </nav>
-    <AgentsInfoTip text="One task, several agents. Compare results." />
-    </div>
     {tab === "rabbits" ? <div className="min-h-0 flex-1 overflow-y-auto">{rabbits?.content}</div> :
       <AgentsTabBody tab={tab} view={runningView} onView={setRunningView} grouping={grouping} scope={scope?.computerId ?? null} store={store} onOpen={onOpen} device={device} computerId={spawnComputer} client={spawnClient}
-        version={computers[0]?.cursor ?? 0} onNewAgent={spawnClient ? () => setSpawning(true) : undefined} onNewRace={() => setRacing(true)} />}
+        version={launchComputer?.cursor ?? 0} onNewAgent={spawnClient ? () => setSpawning(true) : undefined} onNewRace={() => setRacing(true)} />}
     {spawnClient ? <RaceLauncher open={racing} onClose={() => setRacing(false)} client={spawnClient} onStarted={() => setTab("races")} /> : null}
     {spawnClient && spawnComputer ? <SpawnPicker open={spawning} onClose={() => setSpawning(false)} client={spawnClient} initialTarget="tab"
       onSpawned={(node) => {

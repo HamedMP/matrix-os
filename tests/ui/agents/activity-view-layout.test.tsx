@@ -19,6 +19,7 @@ it("keeps the connected Rabbits view selected as its inventory count changes", (
   const props = { store, onOpen: vi.fn(), device: "test" };
   const content = <section aria-label="Connected rabbits">Research rabbit</section>;
   const { rerender } = render(<AgentsPage {...props} rabbits={{ count: null, content }} />);
+  expect(screen.getAllByRole("tab").map((entry) => entry.textContent?.trim().split(" ")[0])).toEqual(["Running", "Rabbits", "Activity"]);
   expect(screen.queryByRole("region", { name: "Connected rabbits" })).toBeNull();
   fireEvent.click(screen.getByRole("tab", { name: "Rabbits" }));
   expect(screen.getByRole("region", { name: "Connected rabbits" })).toBeVisible();
@@ -45,12 +46,11 @@ it("gives empty Activity the full Studio surface and shows the preview split onl
   const { rerender } = render(page);
   const empty = screen.getByText("You're all caught up");
   expect(screen.getByRole("tab", { name: "Activity 0" })).toHaveAttribute("aria-selected", "true");
-  expect(screen.getByText("1 computer")).toBeVisible();
+  expect(screen.getByText("across 1 computer")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Mark all read" })).toBeNull();
   expect(empty.closest("[class*='grid-cols-']")).toBeNull();
-  expect(screen.getByText("Needs-you and finished work land here.")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Running agents stay on the Running tab." })).toBeVisible();
-  expect(screen.getByRole("button", { name: "One task, several agents. Compare results." })).toBeVisible();
+  expect(screen.getByText("Approvals, finished runs, and rabbit updates appear here.")).toBeVisible();
+  expect(within(screen.getByTestId("agents-inbox-caught-up")).queryByRole("button")).toBeNull();
   rerender(<AgentsPage store={store} onOpen={vi.fn()} device="test" windowTitled />);
   expect(screen.queryByRole("heading", { name: "Agents" })).toBeNull();
   expect(screen.getByRole("region", { name: "Agents" }).style.background).toBe("var(--studio-surface-base, var(--card))");
@@ -98,7 +98,7 @@ it("groups Running cards by the attention their agents need across computers", (
   const open = vi.fn();
   render(<AgentsPage store={store} onOpen={open} device="test" computerCount={2} />);
   fireEvent.click(screen.getByRole("tab", { name: "Running 2" }));
-  expect(screen.getByText("2 computers")).toBeVisible();
+  expect(screen.getByText("across 2 computers")).toBeVisible();
   const sections = screen.getAllByRole("list", { name: /Needs you|Working/ });
   expect(sections.map((section) => section.getAttribute("aria-label"))).toEqual(["Needs you", "Working"]);
   expect(within(sections[0]!).getByText("ux-pass")).toBeVisible();

@@ -1,7 +1,6 @@
 import { CheckCheck } from "lucide-react";
 import type { InboxSummary } from "./inbox-model.js";
 import { inboxErrorCopy } from "./inbox-model.js";
-import { AgentsInfoTip } from "./AgentsInfoTip.js";
 import { border, muted } from "./agent-styles.js";
 
 /**
@@ -29,12 +28,9 @@ export function InboxEmpty({ summary, onRetry }: { summary: InboxSummary; onRetr
       <button type="button" className="rounded-md border px-3 py-1 text-xs" style={border} onClick={onRetry}>Retry</button>
     </div>;
   }
-  return <div role="status" className="flex flex-col items-center gap-2 p-10 text-center" data-testid="agents-inbox-caught-up">
-    <CheckCheck aria-hidden="true" size={16} />
-    <p className="text-sm font-medium">You're all caught up</p>
-    <div className="flex items-center gap-1 text-xs" style={muted}>
-      <p>Needs-you and finished work land here.</p>
-      <AgentsInfoTip text="Running agents stay on the Running tab." />
-    </div>
+  return <div role="status" className="flex flex-col items-center gap-2 px-4 py-10 text-center" data-testid="agents-inbox-caught-up">
+    <CheckCheck aria-hidden="true" size={20} />
+    <p className="text-[13px] font-medium leading-[18px]">You're all caught up</p>
+    <p className="w-[210px] max-w-full text-xs leading-4" style={muted}>Approvals, finished runs, and rabbit updates appear here.</p>
   </div>;
 }

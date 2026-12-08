@@ -51,7 +51,8 @@ export function ActivityView({ store, onOpen, device }: { store: AgentsInboxStor
 
   return <div className={selected
     ? "relative grid min-h-0 flex-1 grid-cols-[minmax(240px,320px)_minmax(0,1fr)]"
-    : "relative flex min-h-0 flex-1 items-center justify-center overflow-y-auto"}>
+    : "relative flex min-h-0 flex-1 items-center justify-center overflow-y-auto"}
+    style={summary.kind === "caught_up" ? { paddingBottom: "min(120px, 15vh)" } : undefined}>
     {selected ? <>
       <div className="min-h-0 overflow-y-auto border-r p-2" style={border}>
         {grouped.map((group) => <div key={group.id} className="mb-2">
