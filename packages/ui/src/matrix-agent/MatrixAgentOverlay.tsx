@@ -161,12 +161,27 @@ export function MatrixAgentOverlay({ zIndex, ...props }: MatrixAgentBodyProps & 
     opener.current = null;
     if (target instanceof HTMLElement && target.isConnected) target.focus();
   }, [visible]);
+  // Light dismiss (UX guide): a press outside closes it with the draft kept, and the pressed
+  // window keeps focus. Its own triggers (the rabbit mark) toggle it instead.
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (!visible) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node) || dialog.current?.contains(target)) return;
+      if (target instanceof Element && target.closest("[data-matrix-agent-trigger]")) return;
+      opener.current = null;
+      store.close();
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => document.removeEventListener("pointerdown", onPointerDown, true);
+  }, [visible, store]);
   if (!visible) return null;
   const onKeyDown = (event: KeyboardEvent<HTMLDialogElement>) => {
     if (event.key === "Escape") { event.stopPropagation(); store.close(); }
   };
   // A non-modal <dialog>: the page behind stays usable, as in 18.4.
-  return <dialog open aria-labelledby="matrix-agent-title" className="matrix-agent-overlay ph-no-capture" style={{ zIndex }}
+  return <dialog ref={dialog} open aria-labelledby="matrix-agent-title" className="matrix-agent-overlay ph-no-capture" style={{ zIndex }}
     onKeyDown={onKeyDown} onPointerDown={(event) => event.stopPropagation()} onWheel={(event) => event.stopPropagation()}>
     <Header onOpenTab={openChatTab} onClose={() => store.close()} />
     <MatrixAgentBody {...props} />

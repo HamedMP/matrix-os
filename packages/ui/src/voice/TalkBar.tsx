@@ -116,7 +116,9 @@ export function TalkButton({ controller, onPrefetch }: { controller: TalkControl
     onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); if (!event.repeat) void controller.press(); } }}
     onKeyUp={(event) => { if (event.key === "Enter" || event.key === " ") controller.release(); }}
     // A hold must end even when its key-up lands elsewhere (Tab away mid-hold, a cancelled touch).
-    onBlur={() => controller.release()} onPointerCancel={() => controller.release()}>
+    onBlur={() => controller.release()} onPointerCancel={() => controller.release()}
+    // Screen readers activate with a bare click (detail 0): a tap. Pointer and key paths handled theirs already.
+    onClick={(event) => { if (event.detail === 0) { void controller.press(); controller.release(); } }}>
     <Mic size={14} aria-hidden="true" />
   </button>;
 }
