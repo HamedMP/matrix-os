@@ -8,6 +8,7 @@ import { loadGrowthPlatformClient, type GrowthPlatformClient } from './platform-
 import { attachActivationDetector, createActivationDetector } from './activation-detector.js';
 import type { TerminalAgentServices } from '../terminal-agent/services.js';
 import { bodyLimit } from 'hono/body-limit';
+import type { StudioV2ModuleHandle, StudioV2StartupContext } from '../server/studio-v2-startup.js';
 
 /**
  * WS-16 gateway composition (spec 2793 §9): one call from `server.ts`, one
@@ -110,4 +111,12 @@ export async function registerGrowth(options: RegisterGrowthOptions): Promise<Ga
       await milestones.close();
     },
   };
+}
+
+/** Studio v2 composer entry (D18): mounts growth from `STUDIO_V2_MODULES`, closed in reverse order. */
+export async function startGrowthStudio(ctx: StudioV2StartupContext): Promise<StudioV2ModuleHandle> {
+  const growth = await registerGrowth({
+    app: ctx.app, db: ctx.chatKysely, env: ctx.env as NodeJS.ProcessEnv, terminals: ctx.terminalAgents,
+  });
+  return { close: () => growth.close() };
 }
