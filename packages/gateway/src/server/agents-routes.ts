@@ -13,6 +13,9 @@ import { createAgentsApprovalRoutes } from "../agents/routes/approvals.js";
 import { createAgentsSpawnRoutes } from "../agents/routes/spawn.js";
 import { createAgentsNodeRoutes } from "../agents/routes/nodes.js";
 import { createAgentsWaitGraphRoutes } from "../agents/routes/wait-graph.js";
+import { createAgentsRaceRoutes } from "../agents/routes/races.js";
+import type { RaceWorktrees } from "../agents/race/service.js";
+import { createWorktreeManager } from "../worktree-manager.js";
 import type { SpawnRunner, TabRef } from "../agents/spawn-service.js";
 import type { StudioV2StartupContext, StudioV2ModuleHandle } from "./studio-v2-startup.js";
 import { isInteractiveOwnerPrincipal, hasVerifiedRuntimeBearer } from "../request-principal.js";
@@ -58,6 +61,14 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
   const runner = options.runner ?? terminalAgents?.agents;
   const sendText = options.sendText ?? (terminalAgents ? async (ref: TabRef, text: string) => { await terminalAgents.verbs.send(ref, { text }); } : undefined);
   const terminate = options.terminate ?? (terminalAgents ? (ref: TabRef) => terminalAgents.agents.stop(ref) : undefined);
+  // Race worktrees only ever come from the worktree manager (managedWorktreePath), never from input.
+  const worktreeManager = options.homePath ? createWorktreeManager({ homePath: options.homePath }) : null;
+  const worktrees: RaceWorktrees | undefined = worktreeManager ? {
+    async create(input) {
+      const result = await worktreeManager.createWorktree({ projectSlug: input.projectSlug, branch: input.branch, createBranch: true, ...(input.baseRef ? { baseRef: input.baseRef } : {}) });
+      return result.ok ? { ok: true, id: result.worktree.id, path: result.worktree.path } : { ok: false };
+    },
+  } : undefined;
   const interrupt = terminalAgents ? async (ref: TabRef) => { await terminalAgents.verbs.interrupt(ref); } : undefined;
   const flags = readAgentsFlags(env);
   const owners = [...new Set(options.ownerIds.map((id) => id.trim()).filter(Boolean))];
@@ -71,6 +82,7 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
       ...(sendText ? { sendText } : {}),
       ...(terminate ? { terminate } : {}),
       ...(interrupt ? { interrupt } : {}),
+      ...(worktrees ? { worktrees } : {}),
     }).catch((error: unknown) => {
       console.error("[agents] startup failed:", error instanceof Error ? error.name : "unknown_error", error instanceof Error ? error.message : "");
       return null;
@@ -86,6 +98,7 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
   options.app.route("/api/agents", createAgentsSpawnRoutes(context));
   options.app.route("/api/agents", createAgentsNodeRoutes(context));
   options.app.route("/api/agents", createAgentsWaitGraphRoutes(context));
+  options.app.route("/api/agents", createAgentsRaceRoutes(context));
   registerAgentsStreamWebSocket({ app: options.app, upgradeWebSocket: options.upgradeWebSocket, context });
   return {
     services: () => ready,

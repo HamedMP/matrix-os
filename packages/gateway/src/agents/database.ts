@@ -155,6 +155,60 @@ export interface AgentWaitEdgesTable {
   created_at: Timestamp;
 }
 
+export interface AgentRacesTable {
+  id: string;
+  owner_id: string;
+  client_request_id: string;
+  project_id: string;
+  task: string;
+  base_ref: string;
+  base_commit: string | null;
+  test_command: string | null;
+  state: string;
+  winner_entry_id: string | null;
+  revision: number;
+  created_at: Timestamp;
+  finished_at: Timestamp | null;
+}
+
+export interface AgentRaceEntriesTable {
+  id: string;
+  race_id: string;
+  position: number;
+  harness: string;
+  model: string | null;
+  computer_id: string | null;
+  branch: string;
+  worktree_id: string | null;
+  worktree_path: string | null;
+  node_id: string | null;
+  workspace_id: string | null;
+  tab_id: string | null;
+  state: string;
+  failure: string | null;
+  started_at: Timestamp | null;
+  finished_at: Timestamp | null;
+  cost_usd: number | null;
+  tokens: number | null;
+  tests_passed: number | null;
+  tests_total: number | null;
+  files_changed: number | null;
+  additions: number | null;
+  deletions: number | null;
+}
+
+export interface AgentRaceBenchmarksTable {
+  id: string;
+  owner_id: string;
+  race_id: string;
+  project_id: string;
+  task: string;
+  base_commit: string | null;
+  test_command: string | null;
+  entries: ColumnType<unknown, string, string>;
+  created_at: Timestamp;
+}
+
 interface AgentsSchemaMigrationsTable {
   version: number;
   name: string;
@@ -172,6 +226,9 @@ export interface AgentsDatabase {
   agent_space_notes: AgentSpaceNotesTable;
   agent_note_scopes: AgentNoteScopesTable;
   agent_wait_edges: AgentWaitEdgesTable;
+  agent_races: AgentRacesTable;
+  agent_race_entries: AgentRaceEntriesTable;
+  agent_race_benchmarks: AgentRaceBenchmarksTable;
   agents_schema_migrations: AgentsSchemaMigrationsTable;
 }
 
@@ -354,6 +411,56 @@ async function createWaitEdges(trx: Transaction<AgentsDatabase>): Promise<void> 
   await sql`CREATE INDEX agent_wait_edges_lease ON agent_wait_edges(owner_id, lease_expires_at)`.execute(trx);
 }
 
+async function createRaces(trx: Transaction<AgentsDatabase>): Promise<void> {
+  await sql`CREATE TABLE agent_races (
+    id uuid PRIMARY KEY,
+    owner_id text NOT NULL CHECK (char_length(owner_id) BETWEEN 1 AND 128),
+    client_request_id text NOT NULL CHECK (char_length(client_request_id) <= 64),
+    project_id text NOT NULL CHECK (char_length(project_id) <= 64),
+    task text NOT NULL CHECK (octet_length(task) BETWEEN 1 AND 8192),
+    base_ref text NOT NULL CHECK (char_length(base_ref) <= 200),
+    base_commit char(40),
+    test_command text CHECK (char_length(test_command) <= 512),
+    state text NOT NULL CHECK (state IN ('running','finished','picked','cancelled')),
+    winner_entry_id uuid,
+    revision integer NOT NULL CHECK (revision >= 1),
+    created_at timestamptz NOT NULL,
+    finished_at timestamptz,
+    UNIQUE (owner_id, client_request_id)
+  )`.execute(trx);
+  await sql`CREATE INDEX agent_races_owner ON agent_races(owner_id, created_at DESC)`.execute(trx);
+  await sql`CREATE TABLE agent_race_entries (
+    id uuid PRIMARY KEY,
+    race_id uuid NOT NULL REFERENCES agent_races(id) ON DELETE CASCADE,
+    position smallint NOT NULL CHECK (position BETWEEN 0 AND 3),
+    harness text NOT NULL CHECK (char_length(harness) <= 32),
+    model text CHECK (char_length(model) <= 64),
+    computer_id text CHECK (char_length(computer_id) <= 64),
+    branch text NOT NULL CHECK (char_length(branch) <= 200),
+    worktree_id text CHECK (char_length(worktree_id) <= 64),
+    worktree_path text CHECK (char_length(worktree_path) <= 1024),
+    node_id text CHECK (char_length(node_id) <= 400),
+    workspace_id text, tab_id text,
+    state text NOT NULL CHECK (state IN ('pending','running','done','failed')),
+    failure text CHECK (failure IN ('worktree','spawn','crash')),
+    started_at timestamptz, finished_at timestamptz,
+    cost_usd numeric, tokens integer, tests_passed integer, tests_total integer,
+    files_changed integer, additions integer, deletions integer,
+    UNIQUE (race_id, position)
+  )`.execute(trx);
+  await sql`CREATE TABLE agent_race_benchmarks (
+    id uuid PRIMARY KEY,
+    owner_id text NOT NULL CHECK (char_length(owner_id) BETWEEN 1 AND 128),
+    race_id uuid NOT NULL,
+    project_id text NOT NULL,
+    task text NOT NULL CHECK (octet_length(task) <= 8192),
+    base_commit char(40),
+    test_command text,
+    entries jsonb NOT NULL,
+    created_at timestamptz NOT NULL
+  )`.execute(trx);
+}
+
 /** Each version belongs to exactly one layer (A1 v1, A2 v2, A3 v3, A4 v4, A6 v5, B1 v6, C5 v7). */
 export const AGENTS_MIGRATIONS: readonly AgentsMigration[] = [
   { version: 1, name: "events_and_inbox", up: createEventsAndInbox },
@@ -361,6 +468,7 @@ export const AGENTS_MIGRATIONS: readonly AgentsMigration[] = [
   { version: 3, name: "nodes_and_spaces", up: createNodes },
   { version: 4, name: "notes_and_node_status", up: createNotes },
   { version: 5, name: "wait_edges", up: createWaitEdges },
+  { version: 6, name: "races", up: createRaces },
 ];
 
 const SCHEMA_LOCK = "matrix-agents-schema";

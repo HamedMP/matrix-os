@@ -8,6 +8,7 @@ import { createSpawnService, type SpawnRunner, type SpawnService, type TabRef } 
 import { createNodesService, type NodesService } from "./nodes-service.js";
 import { createWaitGraphService, type WaitGraphService } from "./wait-graph.js";
 import { startWatchdog, type Watchdog } from "./watchdog.js";
+import { createRaceService, type RaceGit, type RaceService, type RaceWorktrees } from "./race/service.js";
 import { terminalAgentEnvelope } from "../terminal-agent/envelope.js";
 import { createAgentsStreamHub, type AgentsStreamHub } from "./stream-hub.js";
 import { createTerminalStatusInboxSource } from "./sources/terminal-status.js";
@@ -27,6 +28,7 @@ export interface AgentOrchestrationServices {
   nodes: NodesService;
   waitGraph: WaitGraphService;
   watchdog: Watchdog;
+  races: RaceService;
   stream: AgentsStreamHub;
   close(): Promise<void>;
 }
@@ -49,6 +51,9 @@ export async function createAgentOrchestrationServices(options: {
   sendText?: (ref: TabRef, text: string) => Promise<void>;
   terminate?: (ref: TabRef) => Promise<void>;
   interrupt?: (ref: TabRef) => Promise<void>;
+  /** Race worktrees (worktree-manager) and git; racing is unavailable without worktrees. */
+  worktrees?: RaceWorktrees;
+  git?: RaceGit;
   /** Tests drive the watchdog by hand. */
   watchdogAutostart?: boolean;
   /** Extra sources injected at startup (never imported). */
@@ -78,6 +83,11 @@ export async function createAgentOrchestrationServices(options: {
     db, inbox, waitGraph, ownerId, computerId: options.computerId, ...(options.now ? { now: options.now } : {}),
     ...(options.watchdogAutostart === false ? { autostart: false } : {}),
   });
+  const races = createRaceService({
+    db, spawn, nodes, worktrees: options.worktrees ?? { create: async () => ({ ok: false }) },
+    ...(options.git ? { git: options.git } : {}), ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner),
+  });
+  await races.reconcile(ownerId);
   const sources: GatewayInboxSource[] = [];
   if (options.terminalEvents) {
     sources.push(createTerminalStatusInboxSource({ hub: options.terminalEvents, inbox, ownerId, computerId: options.computerId, nodes }));
@@ -110,6 +120,7 @@ export async function createAgentOrchestrationServices(options: {
     nodes,
     waitGraph,
     watchdog,
+    races,
     stream,
     async close() {
       if (closed) return;
@@ -118,6 +129,7 @@ export async function createAgentOrchestrationServices(options: {
       clearInterval(maintenance);
       clearInterval(holdSweep);
       await watchdog.close();
+      await races.close();
       approvals.close();
       await spawn.close();
       await Promise.all(sources.map((source) => source.close()));
