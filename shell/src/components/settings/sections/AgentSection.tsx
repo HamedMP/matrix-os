@@ -1,7 +1,7 @@
 "use client";
 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef } from "react";
-import { webProviderSettingsIdentityKey } from "@/lib/provider-settings-identity";
+import { providerTerminalTarget, webProviderSettingsIdentityKey, type OpenSettingsTerminal } from "@/lib/provider-settings-identity";
 import { AgentsProvidersView, sessionProviderSettingsSnapshotCache, useProviderSettingsController, type AgentsProvidersViewProps } from "@matrix-os/ui";
 import { WebChatUsageSettings } from "./ChatUsageSettings";
 import { getGatewayUrl } from "@/lib/gateway";
@@ -23,7 +23,7 @@ export function AgentSection({
 }: {
   studioRoutes?: boolean;
   automaticCreditRefreshEnabled?: boolean;
-  onOpenTerminal?: (terminalSessionId: string) => void;
+  onOpenTerminal?: OpenSettingsTerminal;
 }) {
   const chat = useChatContext();
   const computer = useSettingsComputer();
@@ -35,6 +35,12 @@ export function AgentSection({
     : getGatewayUrl() === identityKey && currentAiCreditRuntimeSlot() === runtimeSlot, [identityKey, mountedAuthority, runtimeSlot]);
   const fetcher = computer?.fetch;
   const transport = useMemo(() => createProviderSettingsTransport({ gatewayUrl: identityKey, fetcher }), [identityKey, fetcher]);
+  const openTerminal = (sessionId: string) => {
+    if (!onOpenTerminal || !isCurrent()) return;
+    const target = mountedGateway && providerTerminalTarget(mountedGateway);
+    if (target) onOpenTerminal(sessionId, target);
+    else onOpenTerminal(sessionId);
+  };
   const onCatalogChanged = useCallback(() => {
     if (isCurrent()) {
       window.dispatchEvent(new Event(PROVIDER_SETTINGS_CHANGED_EVENT));
@@ -128,7 +134,7 @@ export function AgentSection({
             if (!isCurrent()) return;
             if (action.kind === "open_terminal") {
               if (!onOpenTerminal) throw new Error("Terminal unavailable");
-              onOpenTerminal(action.terminalSessionId);
+              openTerminal(action.terminalSessionId);
             } else if (action.kind === "open_browser") {
               if (!openProviderAuthorizationPath(action.authorizationPath, identityKey)) throw new Error("Browser unavailable");
             }
@@ -136,9 +142,9 @@ export function AgentSection({
         }) : Promise.resolve(false)}
         onSetupHarness={onOpenTerminal ? async (harness) => {
           if (computer) await computer.verify();
-          return openWebProviderAgentSetup(harness, onOpenTerminal, identityKey, isCurrent);
+          return openWebProviderAgentSetup(harness, openTerminal, identityKey, isCurrent);
         } : undefined}
-        onOpenTerminal={(sessionId) => { onOpenTerminal?.(sessionId); }}
+        onOpenTerminal={openTerminal}
         onOpenBrowser={(path) => isCurrent() && openProviderAuthorizationPath(path, identityKey)}
         workflowClient={workflowClient}
         matrixAnthropicClient={matrixAnthropicClient}

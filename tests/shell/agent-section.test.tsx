@@ -132,12 +132,15 @@ describe("Canvas settings sections", () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 503 }));
     vi.stubGlobal("fetch", fetcher);
     const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const openTerminal = vi.fn();
     try {
-      render(<AgentSection studioRoutes />);
+      render(<AgentSection studioRoutes onOpenTerminal={openTerminal} />);
       await expect(providerControllerState.transport!.getSnapshot()).rejects.toThrow();
       expect(String(fetcher.mock.calls[0]?.[0])).toMatch(base + "/api/");
       fireEvent.click(screen.getByRole("button", { name: "Continue in browser" }));
       expect(open.mock.calls[0]?.[0]).toBe(base + "/api/ai/providers/login-attempts/attempt-1/authorize");
+      fireEvent.click(screen.getByRole("button", { name: "Continue in Terminal" }));
+      expect(openTerminal).toHaveBeenCalledWith("provider-login", { gateway: "/vm/design?runtime=review" });
     } finally { open.mockRestore(); }
   });
   it("keeps provider recovery in Agents & providers", () => {

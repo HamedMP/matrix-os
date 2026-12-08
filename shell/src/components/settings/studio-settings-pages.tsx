@@ -15,6 +15,7 @@ import {
   UsersIcon,
 } from "@/lib/hugeicons";
 import type { ComputerSetupSelection } from "./sections/BillingPanel";
+import type { OpenSettingsTerminal } from "@/lib/provider-settings-identity";
 
 /**
  * Web Settings pages for the Studio v2 frame (spec 2792 LC-11, D1). Today's
@@ -31,7 +32,7 @@ export interface ShellSettingsContext {
   onBillingCheckoutNavigate?: (url: string) => void;
   billingCheckoutReturnPath?: string;
   billingCheckoutRuntimeSlot?: string;
-  onOpenProviderTerminalSession?: (sessionId: string) => void;
+  onOpenProviderTerminalSession?: OpenSettingsTerminal;
   onOpenGithubDisconnectTerminal?: (sessionId: string) => void;
   onOpenImportedChat?: (chatId: string) => void;
 }
