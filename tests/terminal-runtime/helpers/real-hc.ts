@@ -81,12 +81,19 @@ export async function createScratchCore(hc: string, session = "mxtest"): Promise
       const child = spawn(hc, ["serve"], { env, stdio: "ignore" });
       children.push(child);
       const deadline = Date.now() + 10_000;
-      while (!existsSync(socketPath)) {
-        if (Date.now() > deadline) throw new Error("scratch core did not open its socket");
+      // A killed core leaves its socket file behind, so wait for an answer, not the file.
+      for (;;) {
+        if (Date.now() > deadline) throw new Error("scratch core did not answer");
         if (child.exitCode !== null) throw new Error("scratch core exited");
+        if (existsSync(socketPath)) {
+          const answered = await run(hc, ["server", "status", "--json"], { env, timeout: 2_000 }).then(
+            ({ stdout }) => (JSON.parse(stdout) as { pid?: number }).pid === child.pid,
+            () => false,
+          );
+          if (answered) return child;
+        }
         await new Promise((done) => setTimeout(done, 50));
       }
-      return child;
     },
     async hcJson(args) {
       const { stdout } = await run(hc, [...args, "--json"], { env, timeout: 10_000 });
