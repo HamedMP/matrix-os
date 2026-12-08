@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import { MessageSquare, Plus, Terminal } from "lucide-react";
 import { Button } from "@matrix-os/ui";
 import {
-  buildCurrentComputer, buildSessionTree, EmptyState, fleetHealth, FleetStatus, isTypingTarget, Rail, ShellLayout,
+  buildCurrentComputer, buildSessionTree, EmptyState, fleetHealth, FleetStatus, isTypingTarget, MatrixAgentButton, Rail, RightPanelHost, setActiveContext, ShellLayout,
   ShortcutSheet, StatusBar, StudioSidebar, TabBar, Titlebar, ViewSwitcher, useStudioRootAttributes,
   type SidebarRow,
 } from "@matrix-os/ui/studio";
@@ -84,6 +84,8 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
   const rows = useMemo(() => buildSessionTree({ computers, selection: selection === "all" ? "all" : selection, collapsed, filter: search }), [computers, selection, collapsed, search]);
   const visibleTabs = useMemo(() => visibleStudioTabs(tabs, hidden), [tabs, hidden]);
   const tabViews = useMemo(() => desktopTabViews(visibleTabs, { name: data.label, kind: data.kind, connection }), [visibleTabs, data.label, data.kind, connection]);
+  const activeProject = tabs.find((t) => t.id === activeTabId)?.projectSlug ?? null;
+  useEffect(() => { setActiveContext({ computerId, projectId: activeProject, tabId: activeTabId }); }, [computerId, activeProject, activeTabId]);
   const health = fleetHealth([{ id: computerId, label: data.label, connection }], status === "signed-in");
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
@@ -92,6 +94,12 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
       if (event.ctrlKey && event.metaKey && /^Digit[1-3]$/.test(event.code)) {
         event.preventDefault();
         onViewChange((["desktop", "canvas", "studio"] as const)[Number(event.code.slice(5)) - 1]!);
+        return;
+      }
+      if (mod && event.altKey && !event.shiftKey && event.code === "KeyB") {
+        event.preventDefault();
+        const rp = useStudioShell.getState().layout.rightPanel;
+        setLayout({ rightPanel: { ...rp, open: !rp.open } });
         return;
       }
       if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "b") {
@@ -174,6 +182,7 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
           <Titlebar
             trafficLights={desktopStudioMaterial() === "vibrancy" ? "native" : "none"}
             signedIn={status === "signed-in"}
+            agentSlot={<MatrixAgentButton context={{ computerId, projectId: activeProject, tabId: activeTabId }} isFlagOn={isFlagOn} />}
             actions={<ViewSwitcher value="studio" onChange={onViewChange} />}
             sidebarCollapsed={layout.sidebarCollapsed}
             onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })}
@@ -203,6 +212,15 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
           />
         )}
         main={main}
+        rightPanel={layout.rightPanel.open ? (
+          <RightPanelHost
+            tabId={layout.rightPanel.tab}
+            width={layout.rightPanel.width}
+            isFlagOn={isFlagOn}
+            onTabChange={(tab) => setLayout({ rightPanel: { ...layout.rightPanel, tab } })}
+            onWidthChange={(width) => setLayout({ rightPanel: { ...layout.rightPanel, width } })}
+          />
+        ) : undefined}
         statusBar={<StatusBar isFlagOn={isFlagOn} left={<FleetStatus health={health} />} onOpenPalette={() => useUi.getState().setPaletteOpen(true)} />}
       />
       {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={isFlagOn} onOpenSettings={() => { setSheetOpen(false); useTabs.getState().openTab({ kind: "settings", title: "Settings" }); }} /> : null}
