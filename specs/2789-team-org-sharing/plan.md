@@ -1,6 +1,6 @@
 # 2789 plan: Team, org, invites, sharing, org-owned apps, FDE fleets
 
-Ticket: ENG-767 (parent ENG-756) · Spec: `spec.md` · Flags: `studio-v2` AND `studio-v2-team-org`, plus kill switches `team-invite-links`, `org-apps`, `org-app-roles`, `org-connectors`, `task-sources`, `fde-fleets`
+Ticket: ENG-767 (parent ENG-756) · Spec: `spec.md` · Flags: `studio_v2` AND `studio_v2_team_org`, plus kill switches `team-invite-links`, `org-apps`, `org-app-roles`, `org-connectors`, `task-sources`, `fde-fleets`
 Worktree: `../matrix-os-ws11-team-org` (manual `git worktree add`). Six GitHub native stacks (5 + 5 + 4 + 6 + 3 + 3 = 26 layers). Each stack has at most 6 layers, and each PR stays within 50 files and 3,000 additions (lockfile excluded). A layer that grows past either limit splits before review, never after.
 
 Why six stacks: the earlier four-stack draft had A6 (task sources) depending on C2 (vault) in a later stack, C3 (connectors) depending on B3 (org host) without saying so, and A6 and B3 each too large for one PR. Task sources and the vault now form Stack E, the gated role layers form Stack F, and the org host splits into backend (B3) and UI (B4).
