@@ -198,7 +198,13 @@ pub fn install(ctx: &Context<'_, '_>, out: &mut dyn Write) -> Result<()> {
     let node = NodeRecord::load(&ctx.paths)?.ok_or_else(|| {
         Error::local("Pair this machine first with `matrix-node pair`, then run `matrix-node install`.")
     })?;
-    let record = InstallRecord::load(&ctx.paths)?;
+    // Settle the record against what is really installed first: an update
+    // whose final record write was lost left a pending entry, and carrying
+    // the unsettled fields forward would disown the real rollback copy.
+    let record = match (InstallRecord::load(&ctx.paths)?, sha_if_present(&ctx.paths.binary())?) {
+        (Some(record), Some(installed)) => Some(record.clone().settled(&installed).unwrap_or(record)),
+        (record, _) => record,
+    };
     let mut runner = SystemRunner;
     let manager = match &record {
         Some(record) => record.manager,
@@ -320,15 +326,8 @@ pub fn stop_before_disconnect(ctx: &Context<'_, '_>) -> Result<daemon::RunLock> 
 
 /// The files the running node creates under the state directory. Uninstall
 /// removes exactly these, never the directory's other contents.
-const STATE_FILES: [&str; 7] = [
-    "state.json",
-    "run.lock",
-    "supervisor.lock",
-    "node.log",
-    "node.log.1",
-    "stop.request",
-    "restart.request",
-];
+const STATE_FILES: [&str; 6] =
+    ["state.json", "supervisor.lock", "node.log", "node.log.1", "stop.request", "restart.request"];
 /// Scratch files an update or install leaves beside the binary. The
 /// `.matrix-node.` prefix is matrix-node's own.
 const SCRATCH_BINARY_FILES: [&str; 4] =
@@ -390,11 +389,15 @@ pub fn uninstall(ctx: &Context<'_, '_>, keep_pairing: bool, out: &mut dyn Write)
     for name in STATE_FILES {
         fsutil::remove_file_if_exists(&ctx.paths.state_dir.join(name))?;
     }
-    for scratch in [ctx.paths.download_file(), ctx.paths.unpacked_binary()] {
-        fsutil::remove_file_if_exists(&scratch)?;
+    // Only inside our own real staging directory: a symlink at that path
+    // (to some other directory of the owner's) is never followed.
+    if fsutil::is_real_dir(&ctx.paths.staging_dir()) {
+        for scratch in [ctx.paths.download_file(), ctx.paths.unpacked_binary()] {
+            fsutil::remove_file_if_exists(&scratch)?;
+        }
+        let _ = std::fs::remove_dir(ctx.paths.staging_dir());
     }
-    // Only removes the directories if nothing else lives there.
-    let _ = std::fs::remove_dir(ctx.paths.staging_dir());
+    // Only removes the directory if nothing else lives there.
     let _ = std::fs::remove_dir(&ctx.paths.state_dir);
     // Last, so a failure above leaves the record for the next attempt.
     fsutil::remove_file_if_exists(&ctx.paths.install_record_file())?;

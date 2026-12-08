@@ -402,7 +402,11 @@ pub fn uninstall(service: &mut ServiceEnv<'_>, manager: Manager, service_file: O
                 let target = format!("{domain}/{}/{LAUNCHD_LABEL}", service.uid);
                 matches!(
                     service.runner.run("launchctl", &["print", &target]),
-                    Ok(output) if !output.success && output.stderr.to_lowercase().contains("could not find service")
+                    // A machine reached only over SSH has no `gui` domain at all.
+                    Ok(output) if !output.success && {
+                        let said = output.stderr.to_lowercase();
+                        said.contains("could not find service") || said.contains("could not find domain")
+                    }
                 )
             });
             if !confirmed_gone {

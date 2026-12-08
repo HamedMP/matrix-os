@@ -219,6 +219,11 @@ pub fn copy_exclusive(source: &Path, dest: &Path, mode: u32) -> Result<()> {
     Ok(())
 }
 
+/// True when `path` is a real directory (a symlink to one does not count).
+pub fn is_real_dir(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir())
+}
+
 /// Lowercase hex SHA-256 of a regular file, read without following a
 /// symlink at `path`.
 pub fn sha256_file(path: &Path) -> Result<String> {
