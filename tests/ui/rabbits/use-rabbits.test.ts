@@ -36,10 +36,10 @@ describe("work fields through the client", () => {
     });
     expect(saved.payload).toMatchObject({ role: "Release lead", workIdentity, homeDedicated: true });
     const { rabbitId } = await client.drafts.hatch(saved.draftId, {
-      baseRevision: saved.revision, clientRequestId: "req_client_work_hatch",
+      baseRevision: saved.revision, clientRequestId: "req_client_work_hatch", confirmSettings: true,
     });
     const profile = await client.profile(rabbitId);
-    expect(profile).toMatchObject({ role: "Release lead", workIdentity, employee: true, home: { dedicated: true } });
+    expect(profile).toMatchObject({ role: "Release lead", workIdentity, employee: true, home: { computerId: null, dedicated: false } });
     expect((await client.list({ employee: true })).rabbits.map((rabbit) => rabbit.rabbitId)).toEqual([rabbitId]);
     expect((await client.list({ employee: false })).rabbits.map((rabbit) => rabbit.rabbitId)).toEqual([MATRIX_RABBIT_ID]);
     await expect(client.update(rabbitId, { baseRevision: profile.revision, role: "Support lead", workIdentity: null }))
