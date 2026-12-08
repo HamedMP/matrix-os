@@ -9,9 +9,11 @@ import { BrainError, brainErrorResponse } from "../errors.js";
 import type { BrainFeatureGate } from "../flags.js";
 import type { BrainOnboardingService } from "./session-repository.js";
 import type { BrainSuggestionService } from "./suggestions.js";
+import { HER_BRIEF_ID, type HerVoiceBridge } from "./her-voice.js";
 import type { VaultService } from "../vault-service.js";
 
 export interface BrainOnboardingRuntime {
+  voice: HerVoiceBridge | null;
   sessions: BrainOnboardingService;
   suggestions: BrainSuggestionService;
   vault: VaultService;
@@ -33,6 +35,11 @@ export function createBrainOnboardingRoutes(runtime: () => BrainOnboardingRuntim
     await next();
   });
   app.get("/onboarding", async (c) => c.json({ session: await service().get(owner(c)) }));
+  // Whether Her can be talked to: voice is up and Her's interview brief is registered.
+  app.get("/onboarding/voice", (c) => {
+    const available = runtime().voice?.ensure() ?? false;
+    return c.json({ available, briefId: available ? HER_BRIEF_ID : null });
+  });
   app.post("/onboarding/start", bodyLimit({ maxSize: 1024, onError: tooLarge }), async (c) => {
     await c.req.arrayBuffer();
     return c.json({ session: await service().start(owner(c)) });

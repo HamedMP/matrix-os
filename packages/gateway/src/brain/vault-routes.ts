@@ -22,6 +22,7 @@ import type { BrainAnswerPort } from "./ask/service.js";
 import { createBrainOnboardingRoutes } from "./onboarding/routes.js";
 import { BrainOnboardingConflict, type BrainOnboardingService } from "./onboarding/session-repository.js";
 import { BrainSuggestionConflict, type BrainSuggestionService } from "./onboarding/suggestions.js";
+import type { HerVoiceBridge } from "./onboarding/her-voice.js";
 
 /** The started Brain services. Null when startup failed: every route then answers 503 `unavailable`. */
 export interface BrainRuntime {
@@ -33,7 +34,7 @@ export interface BrainRuntime {
   /** Null when there is no owner id (misconfigured computer); pause and privacy then answer 503. */
   settings: BrainSettingsService | null;
   answer: BrainAnswerPort | null;
-  onboarding: { sessions: BrainOnboardingService; suggestions: BrainSuggestionService } | null;
+  onboarding: { sessions: BrainOnboardingService; suggestions: BrainSuggestionService; voice: HerVoiceBridge | null } | null;
 }
 
 export interface BrainRouteOptions {
