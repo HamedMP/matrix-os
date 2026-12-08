@@ -25,7 +25,7 @@ describe('growth account deletion', () => {
 
   it('exports only the owner’s growth data before erasing milestones and receipts', async () => {
     const at = new Date('2026-12-08T09:00:00.000Z');
-    await recordMilestone(db, { clerkUserId: 'user_gone', milestone: 'agent_started', at, runRef: 'run_1' });
+    await recordMilestone(db, { clerkUserId: 'user_gone', milestone: 'agent_started', at, runRef: 'run_1', durationSeconds: 42 });
     await recordMilestone(db, { clerkUserId: 'user_stays', milestone: 'chats_imported', at, runRef: 'run_2' });
     const joined = await joinWaitlist(db, { regionId: REGION.id, clerkUserId: 'user_gone', emailHmac: 'a'.repeat(64), useCase: 'coding', now: at });
     if (joined.kind !== 'joined') throw new Error('test owner could not join');
@@ -38,7 +38,7 @@ describe('growth account deletion', () => {
 
     const snapshot = await exportOwnerPlatformData(db, 'user_gone');
     expect(snapshot.growth).toMatchObject({
-      milestones: [{ milestone: 'agent_started', firstAt: at.toISOString(), lastAt: at.toISOString(), count: 1 }],
+      milestones: [{ milestone: 'agent_started', firstAt: at.toISOString(), lastAt: at.toISOString(), count: 1, firstDurationSeconds: 42 }],
       waitlist: [{ region_id: REGION.id, use_case: 'coding', seq: joined.entry.seq, status: 'waiting' }],
       referrals: { code, invited: 1, joined: 1, earnedMicrousd: 0 },
     });

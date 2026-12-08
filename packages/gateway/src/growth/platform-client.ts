@@ -7,8 +7,10 @@ import {
   RuntimeGrowthStateSchema,
   type RuntimeGrowthState,
   MilestoneReportResponseSchema,
+  OwnerMilestonesSchema,
   type MilestoneReport,
   type MilestoneReportResponse,
+  type OwnerMilestone,
 } from '@matrix-os/contracts/growth';
 
 /**
@@ -18,6 +20,7 @@ import {
  */
 export interface GrowthPlatformClient {
   reportMilestone(report: MilestoneReport): Promise<MilestoneReportResponse>;
+  listOwnerMilestones?(): Promise<OwnerMilestone[]>;
   /** The owner's plan and activation (81.4 eligibility). Optional for older fakes. */
   runtimeState?(): Promise<RuntimeGrowthState>;
   /** 81.8 credit state. Optional for older fakes. */
@@ -176,31 +179,19 @@ export function createGrowthPlatformClient(input: { base: string; token: string;
       return parsed.data;
     },
     async reportMilestone(report) {
-      let response: Response;
-      try {
-        response = await doFetch(url('milestones'), {
-          method: 'POST',
-          headers: { authorization: `Bearer ${input.token}`, 'content-type': 'application/json', accept: 'application/json' },
-          body: JSON.stringify(report),
-          signal: AbortSignal.timeout(GROWTH_PLATFORM_TIMEOUT_MS),
-        });
-      } catch (error: unknown) {
-        void error;
-        throw new GrowthPlatformError('unavailable');
-      }
+      const response = await send('POST', 'milestones', report);
       if (!response.ok) {
         await response.body?.cancel();
         throw new GrowthPlatformError(response.status >= 500 || response.status === 429 ? 'unavailable' : 'refused', response.status);
       }
-      const text = await readBoundedText(response);
-      let json: unknown;
-      try { json = JSON.parse(text); } catch (error: unknown) {
-        void error;
-        throw new GrowthPlatformError('invalid_response');
-      }
-      const parsed = MilestoneReportResponseSchema.safeParse(json);
+      const parsed = MilestoneReportResponseSchema.safeParse(await readJson(response));
       if (!parsed.success) throw new GrowthPlatformError('invalid_response');
       return parsed.data;
+    },
+    async listOwnerMilestones() {
+      const parsed = OwnerMilestonesSchema.safeParse(await getJson('milestones'));
+      if (!parsed.success) throw new GrowthPlatformError('invalid_response');
+      return parsed.data.milestones;
     },
   };
 }

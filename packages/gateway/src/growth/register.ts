@@ -248,9 +248,12 @@ export async function registerGrowth(options: RegisterGrowthOptions): Promise<Ga
   });
 
   options.app.get('/api/growth/milestones', async (c) => {
+    c.header('Cache-Control', 'no-store');
     if (!owner(c)) return c.json({ error: GROWTH_ERROR_MESSAGES.unauthorized, code: 'unauthorized' }, 401);
     try {
-      const body: MilestoneList = await milestones.list();
+      if (!platform?.listOwnerMilestones) return c.json(unavailable(), 503);
+      const [durable, local] = await Promise.all([platform.listOwnerMilestones(), milestones.list()]);
+      const body: MilestoneList = { milestones: durable, recentConfirmations: local.milestones, pending: local.pending };
       return c.json(body);
     } catch (error: unknown) {
       log(`[growth] milestone list failed: ${error instanceof Error ? error.name : 'unknown'}`);

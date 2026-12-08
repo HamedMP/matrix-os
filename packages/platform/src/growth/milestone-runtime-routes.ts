@@ -5,8 +5,9 @@ import { RuntimeSlotSchema } from '../customer-vps-schema.js';
 import { MilestoneReportSchema, type MilestoneReportResponse } from '@matrix-os/contracts/growth';
 import { getRunningUserMachineByHandle, type PlatformDB } from '../db.js';
 import { buildPlatformRuntimeVerificationToken, timingSafeTokenEquals } from '../platform-token.js';
+import { getAccountDeletionAdmission } from '../account-deletion/admission.js';
 import type { GrowthGates } from './flags.js';
-import { MilestoneOwnerDeletedError, recordMilestone, recordWeek2ReturnIfDue } from './milestone-repository.js';
+import { listOwnerMilestones, MilestoneOwnerDeletedError, recordMilestone, recordWeek2ReturnIfDue } from './milestone-repository.js';
 import { growthError } from './waitlist-routes.js';
 
 /**
@@ -53,6 +54,20 @@ export async function authenticateRuntime(c: Context, db: PlatformDB, platformSe
 export function createMilestoneRuntimeRoutes(deps: MilestoneRouteDeps): Hono {
   const app = new Hono();
   const now = deps.now ?? (() => new Date());
+  app.get('/internal/growth/runtimes/:handle/milestones', async (c) => {
+    c.header('Cache-Control', 'no-store');
+    try {
+      const machine = await authenticateRuntime(c, deps.db, deps.platformSecret);
+      if (!machine || !(await getAccountDeletionAdmission(deps.db, machine.clerkUserId)).newWorkAllowed) {
+        return growthError(c, 401, 'unauthorized');
+      }
+      if (!await deps.gates.enabled('activation', machine.clerkUserId)) return growthError(c, 503, 'unavailable');
+      return c.json({ milestones: await listOwnerMilestones(deps.db, machine.clerkUserId) });
+    } catch (error: unknown) {
+      console.error('[growth] milestone read failed', error instanceof Error ? error.name : 'unknown');
+      return growthError(c, 503, 'unavailable');
+    }
+  });
   app.post('/internal/growth/runtimes/:handle/milestones',
     bodyLimit({ maxSize: BODY_LIMIT, onError: (c) => growthError(c, 400, 'invalid_request') }), async (c) => {
       try {
@@ -70,7 +85,7 @@ export function createMilestoneRuntimeRoutes(deps: MilestoneRouteDeps): Hono {
         const reported = Date.parse(report.data.occurredAt);
         const at = Math.abs(reported - platformNow.getTime()) > MAX_CLOCK_SKEW_MS ? platformNow : new Date(reported);
         const result = await recordMilestone(deps.db, {
-          clerkUserId: machine.clerkUserId, milestone: report.data.milestone, at, runRef: report.data.runRef,
+          clerkUserId: machine.clerkUserId, milestone: report.data.milestone, at, runRef: report.data.runRef, reportedAt: new Date(reported),
           ...(report.data.harness ? { harness: report.data.harness } : {}),
           ...(report.data.durationSeconds === undefined ? {} : { durationSeconds: report.data.durationSeconds }),
         });

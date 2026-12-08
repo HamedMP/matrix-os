@@ -18,6 +18,7 @@ describe('gateway growth routes', () => {
   let growth: GatewayGrowth;
   let confirmed = false;
   const platform: GrowthPlatformClient = {
+    async listOwnerMilestones() { return []; },
     async reportMilestone(report) {
       if (!confirmed) throw new Error('platform down');
       return { milestone: report.milestone, firstTime: true, activated: report.milestone === 'agent_task_completed', count: 1 };

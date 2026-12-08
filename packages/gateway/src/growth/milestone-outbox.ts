@@ -20,6 +20,7 @@ export const MILESTONE_RETRY_WINDOW_MS = 24 * 3_600_000;
 const BACKOFF_BASE_MS = 5_000;
 const BACKOFF_MAX_MS = 3_600_000;
 const BATCH = 10;
+const ROW_LEASE_MS = 30_000;
 const MAX_LISTENERS = 64;
 export const MILESTONE_POLL_MS = 10_000;
 
@@ -46,6 +47,8 @@ export async function bootstrapGrowthMilestones(db: Db): Promise<void> {
   await sql`ALTER TABLE growth_milestone_outbox ADD COLUMN IF NOT EXISTS celebrated_at TIMESTAMPTZ`.execute(db);
   await sql`ALTER TABLE growth_milestone_outbox ADD COLUMN IF NOT EXISTS workspace_id TEXT`.execute(db);
   await sql`ALTER TABLE growth_milestone_outbox ADD COLUMN IF NOT EXISTS tab_id TEXT`.execute(db);
+  await sql`ALTER TABLE growth_milestone_outbox ADD COLUMN IF NOT EXISTS lease_token UUID,
+    ADD COLUMN IF NOT EXISTS lease_until TIMESTAMPTZ`.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS growth_milestone_outbox_due ON growth_milestone_outbox (next_at)
     WHERE confirmed_at IS NULL AND failed_at IS NULL`.execute(db);
 }
@@ -54,6 +57,7 @@ type Row = {
   milestone: string; run_ref: string; harness: string | null; occurred_at: string | Date; duration_seconds: number | null;
   attempts: number; created_at: string | Date; confirmed_at: string | Date | null; first_time: boolean | null; activated: boolean | null;
 };
+type LeasedRow = Row & { lease_token: string };
 
 const iso = (value: string | Date) => new Date(value).toISOString();
 
@@ -92,7 +96,7 @@ export interface MilestoneOutbox {
 
 export function createMilestoneOutbox(input: {
   db: Db;
-  platform: GrowthPlatformClient | undefined;
+  platform: Pick<GrowthPlatformClient, 'reportMilestone'> | undefined;
   now?: () => Date;
   log?: (message: string) => void;
   pollMs?: number;
@@ -109,9 +113,11 @@ export function createMilestoneOutbox(input: {
     // ahead of other pending rows, and evict confirmed activations last.
     await sql`DELETE FROM growth_milestone_outbox WHERE (milestone, run_ref) IN (
       SELECT milestone, run_ref FROM growth_milestone_outbox
+      WHERE lease_token IS NULL
       ORDER BY (confirmed_at IS NOT NULL AND activated IS TRUE),
         (confirmed_at IS NULL AND milestone = 'agent_task_completed'), (confirmed_at IS NULL), created_at, milestone, run_ref
       LIMIT GREATEST(0, (SELECT count(*) FROM growth_milestone_outbox) - ${MILESTONE_OUTBOX_MAX_ROWS})
+      FOR UPDATE SKIP LOCKED
     )`.execute(db);
   }
 
@@ -126,8 +132,10 @@ export function createMilestoneOutbox(input: {
   /** Pending reports past the 24 h window are abandoned before any delivery, client or not. */
   async function expireStale(at: Date): Promise<void> {
     const cutoff = new Date(at.getTime() - MILESTONE_RETRY_WINDOW_MS).toISOString();
-    const expired = await sql<{ run_ref: string }>`UPDATE growth_milestone_outbox SET failed_at = ${at.toISOString()}::timestamptz
-      WHERE confirmed_at IS NULL AND failed_at IS NULL AND created_at < ${cutoff}::timestamptz RETURNING run_ref`.execute(input.db);
+    const expired = await sql<{ run_ref: string }>`UPDATE growth_milestone_outbox
+      SET failed_at = ${at.toISOString()}::timestamptz, lease_token = NULL, lease_until = NULL
+      WHERE confirmed_at IS NULL AND failed_at IS NULL AND created_at < ${cutoff}::timestamptz
+        AND (lease_until IS NULL OR lease_until <= ${at.toISOString()}::timestamptz) RETURNING run_ref`.execute(input.db);
     if (expired.rows.length > 0) log(`[growth] ${expired.rows.length} milestone report(s) abandoned after 24 h`);
   }
 
@@ -135,15 +143,22 @@ export function createMilestoneOutbox(input: {
     const at = now();
     await expireStale(at);
     if (!input.platform) return 0;
-    const due = (await sql<Row>`
-      SELECT milestone, run_ref, harness, occurred_at, duration_seconds, attempts, created_at, confirmed_at, first_time, activated
-      FROM growth_milestone_outbox
-      WHERE confirmed_at IS NULL AND failed_at IS NULL AND next_at <= ${at.toISOString()}::timestamptz
-      ORDER BY next_at LIMIT ${BATCH}
-    `.execute(input.db)).rows;
     let confirmed = 0;
-    for (const row of due) {
-      if (closed) break;
+    for (let index = 0; index < BATCH && !closed; index += 1) {
+      const leaseAt = now();
+      const row = (await sql<LeasedRow>`
+        UPDATE growth_milestone_outbox SET lease_token = gen_random_uuid(),
+          lease_until = ${new Date(leaseAt.getTime() + ROW_LEASE_MS).toISOString()}::timestamptz,
+          attempts = attempts + 1
+        WHERE (milestone, run_ref) IN (
+          SELECT milestone, run_ref FROM growth_milestone_outbox
+          WHERE confirmed_at IS NULL AND failed_at IS NULL AND next_at <= ${leaseAt.toISOString()}::timestamptz
+            AND (lease_until IS NULL OR lease_until <= ${leaseAt.toISOString()}::timestamptz)
+          ORDER BY next_at, milestone, run_ref LIMIT 1 FOR UPDATE SKIP LOCKED
+        )
+        RETURNING *
+      `.execute(input.db)).rows[0];
+      if (!row) break;
       const report: MilestoneReport = {
         milestone: row.milestone as MilestoneReport['milestone'], runRef: row.run_ref,
         ...(row.harness ? { harness: row.harness as HarnessId } : {}), occurredAt: iso(row.occurred_at),
@@ -153,8 +168,8 @@ export function createMilestoneOutbox(input: {
         const result = await input.platform.reportMilestone(report);
         const done = (await sql<Row>`
           UPDATE growth_milestone_outbox SET confirmed_at = ${now().toISOString()}::timestamptz,
-            first_time = ${result.firstTime}, activated = ${result.activated}, attempts = attempts + 1
-          WHERE milestone = ${row.milestone} AND run_ref = ${row.run_ref} AND confirmed_at IS NULL
+            first_time = ${result.firstTime}, activated = ${result.activated}, lease_token = NULL, lease_until = NULL
+          WHERE milestone = ${row.milestone} AND run_ref = ${row.run_ref} AND lease_token = ${row.lease_token}
           RETURNING milestone, run_ref, harness, occurred_at, duration_seconds, attempts, created_at, confirmed_at, first_time, activated
         `.execute(input.db)).rows[0];
         if (done) {
@@ -164,15 +179,15 @@ export function createMilestoneOutbox(input: {
         }
       } catch (error: unknown) {
         const kind = error instanceof GrowthPlatformError ? error.kind : 'unavailable';
-        const attempts = row.attempts + 1;
-        const expired = now().getTime() - new Date(row.created_at).getTime() > MILESTONE_RETRY_WINDOW_MS;
+        const done = now();
+        const expired = done.getTime() - new Date(row.created_at).getTime() > MILESTONE_RETRY_WINDOW_MS;
         // A refused report (gate off, bad request) is not retried forever either.
-        const giveUp = expired || kind === 'invalid_response' || (kind === 'refused' && attempts >= 5);
-        const backoff = Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** Math.min(attempts, 20));
-        await sql`UPDATE growth_milestone_outbox SET attempts = ${attempts},
-            next_at = ${new Date(now().getTime() + backoff).toISOString()}::timestamptz,
-            failed_at = ${giveUp ? now().toISOString() : null}::timestamptz
-          WHERE milestone = ${row.milestone} AND run_ref = ${row.run_ref}`.execute(input.db);
+        const giveUp = expired || kind === 'invalid_response' || (kind === 'refused' && row.attempts >= 5);
+        const backoff = Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** Math.min(row.attempts, 20));
+        await sql`UPDATE growth_milestone_outbox SET lease_token = NULL, lease_until = NULL,
+            next_at = ${new Date(done.getTime() + backoff).toISOString()}::timestamptz,
+            failed_at = ${giveUp ? done.toISOString() : null}::timestamptz
+          WHERE milestone = ${row.milestone} AND run_ref = ${row.run_ref} AND lease_token = ${row.lease_token}`.execute(input.db);
         if (giveUp) log(`[growth] milestone report abandoned (${kind})`);
       }
     }
