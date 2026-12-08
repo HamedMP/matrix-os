@@ -136,3 +136,16 @@ export {
   type StartFolderMemory,
   type StartSort,
 } from "./start-model";
+export { OfficeHome, type OfficeHomeProps } from "./home/OfficeHome";
+export { useOfficeHome, useOfficeHomeFlag, type OfficeHomeBridge, type OfficeHomeFlag, type OfficeHomeState } from "./home/office-home-client";
+export { OFFICE_HOME_MIGRATED_KEY, importSlotOnce, type SlotImportBridge } from "./home/slot-import";
+export { EmptyHome, type EmptyHomeAction, type EmptyHomeProps } from "./home/EmptyHome";
+export { AskAboutCard, AskAboutChip, AskContextChip, type AskAboutCardProps, type AskAboutChipProps, type AskCardStatus, type AskContextChipProps } from "./ask/AskAbout";
+export {
+  ASK_ABOUT_DEADLINE_MS, ASK_ABOUT_HISTORY_MAX, ASK_ABOUT_MAX_SURROUNDING, ASK_ABOUT_MAX_TEXT, askCardTitle, askContextLabel, boundAskContext,
+  isAskAboutShortcut, placeAskCard, wrapAskContext, type AskAboutContext, type AskAboutKind,
+} from "./ask/ask-context";
+export { ASK_RABBIT_MAX_CHARS, AskRabbitBox, type AskRabbitBoxProps } from "./home/AskRabbitBox";
+export { SETTINGS_INTEGRATIONS_LINK, connectAppsHint, openIntegrationsSettings, type ConnectBridge } from "./home/connect";
+export { MOD_KEY, ShortcutSheet, useShortcutSheet, type ShortcutRow } from "./ShortcutSheet";
+export { HITSTOP_CLASS, HITSTOP_SETTLE_MS, withHitstop } from "./hitstop";

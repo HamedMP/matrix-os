@@ -389,3 +389,19 @@ textarea.oui-input { resize: vertical; line-height: 1.45; }
   .oui-spinner, .oui-skeleton, .oui-agent__line.is-running .oui-agent__dot { animation: none; }
   .oui-ribbon__chevron { transition: none; }
 }
+
+/* The shared keyboard shortcut sheet (spec 2788 X-4). */
+.oui-shortcuts { width: 100%; border-collapse: collapse; font-size: 13px; }
+.oui-shortcuts th { padding: 5px 12px 5px 0; font-weight: 500; text-align: left; }
+.oui-shortcuts td { padding: 5px 0; text-align: right; }
+.oui-shortcuts__combo { display: inline-flex; align-items: center; gap: 6px; }
+.oui-shortcuts__or { margin: 0 6px; font-size: 12px; color: var(--app-muted-fg); }
+
+/* Hitstop accent pulse (spec 2788 §4); interruptible, and never applied under reduced motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .oui-hitstop { animation: oui-hitstop-pulse 420ms ease-out; }
+}
+@keyframes oui-hitstop-pulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--oui-accent-ink) 45%, transparent); }
+  100% { box-shadow: 0 0 0 10px color-mix(in srgb, var(--oui-accent-ink) 0%, transparent); }
+}
