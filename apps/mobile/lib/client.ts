@@ -146,7 +146,8 @@ export function defaultMobileClientDeps(getToken: () => Promise<string | null>, 
     getConnection: async () => getLive() ?? getSelectedGatewayConnection(),
     isHosted: isHostedGatewayUrl,
     hostedUrl: HOSTED_GATEWAY_URL,
-    listInventory: fetchComputers,
+    // fetchComputers asks for paired computers too (include=owned), so Studio lists every computer.
+    listInventory: (token) => fetchComputers(token),
     listTerminals: (baseUrl, token) => fetchTerminalSessions(token, baseUrl),
     now: Date.now,
   };
