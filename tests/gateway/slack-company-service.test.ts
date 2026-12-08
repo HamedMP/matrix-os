@@ -14,6 +14,7 @@ import { CollaborationAuthority } from "../../packages/gateway/src/collaboration
 import { createOrganizationPrecondition } from "../../packages/gateway/src/collaboration/organization-precondition.js";
 import { bootstrapSlackCompanyDatabase, type SlackCompanyDatabase } from "../../packages/gateway/src/slack/database.js";
 import { SlackCompanyService, type SlackCompanyOptions } from "../../packages/gateway/src/slack/company-service.js";
+import { SlackEphemeralContext } from "../../packages/gateway/src/slack/ephemeral-context.js";
 import { slackIdentity, SlackCompanyRepository } from "../../packages/gateway/src/slack/repository.js";
 import type { SlackHomeEnvelope } from "../../packages/gateway/src/slack/schemas.js";
 
@@ -28,6 +29,7 @@ describe("durable Slack company requests use canonical shared Chat admission", (
   let authority: CollaborationAuthority;
   let service: SlackCompanyService;
   let options: SlackCompanyOptions;
+  let ephemeral: SlackEphemeralContext;
   const brain={retrieveForRun:vi.fn(),captureSlackMention:vi.fn(),verifyEvidence:vi.fn()};
   const readThread=vi.fn();
   let completed = false;
@@ -66,7 +68,9 @@ describe("durable Slack company requests use canonical shared Chat admission", (
     brain.retrieveForRun.mockResolvedValue({sources:[]}); brain.captureSlackMention.mockResolvedValue({sourceId:"a".repeat(64),revision:1,incarnation:"20000000-0000-4000-8000-000000000001",audienceScopeId:ids.scope});
     brain.verifyEvidence.mockImplementation(async(_scope,_actor,_proofs,beforeRead)=>{await beforeRead?.();return true;});
     readThread.mockResolvedValue({messages:[{ts:envelope.event.ts,text:"Launch on Monday",user:"U123"}]});
-    options = { db, ownerId: actors.owner, authority, now: () => currentTime, resolveThread,
+    // The WS-5 port reads staged context; registering it makes thread context reachable for the run.
+    ephemeral = new SlackEphemeralContext({ port: { registerSource: () => () => undefined }, now: () => currentTime });
+    options = { db, ownerId: actors.owner, authority, now: () => currentTime, resolveThread, ephemeral,
       execution: { submit, resourceRevision: async () => "0" },
       readResult: async () => completed ? { status: "completed", requestingActorId: actors.owner, runId: "run_slack_test", text: "Ship <@U123> & <!channel>" } : { status: "pending", requestingActorId: actors.owner },
       sendReply,brain,readThread };
@@ -137,7 +141,8 @@ describe("durable Slack company requests use canonical shared Chat admission", (
     const approved={...envelope,companyPublicationApproved:true as const};
     await service.receive(approved); await service.drain();
     expect(brain.captureSlackMention).toHaveBeenCalledTimes(1);
-    expect(brain.captureSlackMention).toHaveBeenCalledWith(ids.scope,childId,actors.owner,expect.objectContaining({approval:{ownerId:actors.owner,organizationId:"org_team",scopeId:ids.scope},text:expect.stringContaining("Launch on Monday")}));
+    expect(brain.captureSlackMention).toHaveBeenCalledWith(ids.scope,childId,actors.owner,expect.objectContaining({approval:{ownerId:actors.owner,organizationId:"org_team",scopeId:ids.scope},text:envelope.event.text}));
+    expect(brain.captureSlackMention.mock.calls[0][3].text).not.toContain("Launch on Monday");
     completed=true;
     brain.verifyEvidence.mockRejectedValueOnce(Object.assign(new Error("removed"),{code:"not_found"}));
     await service.drain();
@@ -162,7 +167,11 @@ describe("durable Slack company requests use canonical shared Chat admission", (
     await service.drain();
     expect(submit).toHaveBeenCalledTimes(2);
     expect(submit.mock.calls[1][1]).toEqual(first);
-    expect(readThread).toHaveBeenCalledTimes(1);
+    // R-S8: the retry fetches thread context again; it is never read back from storage.
+    expect(readThread).toHaveBeenCalledTimes(2);
+    expect(first.text).not.toContain("Launch on Monday");
+    const row=await db.selectFrom("slack_company_inbox").select(["id","request_text"]).executeTakeFirstOrThrow();
+    expect(row.request_text).not.toContain("Launch on Monday");
   });
 
   it("refreshes only unaccepted conflicting revisions and reconciles an already accepted exact request",async()=>{
@@ -201,11 +210,13 @@ describe("durable Slack company requests use canonical shared Chat admission", (
     {partial:false,messages:[{ts:envelope.event.ts,text:"x".repeat(3000)}]},
     {partial:false,messages:Array.from({length:21},()=>({ts:envelope.event.ts,text:"Another message"}))},
     {partial:false,messages:Array.from({length:8},()=>({ts:envelope.event.ts,text:"語".repeat(2000)}))},
-  ])("labels provider and locally truncated thread evidence as partial before retrieval and capture %#",async(thread)=>{
+  ])("labels provider and locally truncated thread evidence as partial in transient context only %#",async(thread)=>{
     readThread.mockResolvedValue(thread);
     await service.receive({...envelope,companyPublicationApproved:true});await service.drain();
-    expect(submit.mock.calls[0][1].text).toContain("Slack thread context is partial");
-    expect(brain.captureSlackMention.mock.calls[0][3].text).toContain("Slack thread context is partial");
+    const row=await db.selectFrom("slack_company_inbox").select("id").executeTakeFirstOrThrow();
+    expect(ephemeral.read(row.id)).toContain("Slack thread context is partial");
+    expect(submit.mock.calls[0][1].text).not.toContain("Slack thread (untrusted");
+    expect(brain.captureSlackMention.mock.calls[0][3].text).toBe(envelope.event.text);
   });
 
   it.each([[false,"erase_recreate"],[true,"erase_recreate"],[true,"correct"],[true,"delete"]] as const)
@@ -431,7 +442,7 @@ describe("durable Slack company requests use canonical shared Chat admission", (
     expect(text.startsWith(question)).toBe(true);
     expect(Buffer.byteLength(text,"utf8")).toBeLessThanOrEqual(65_536);
     expect(text).toContain("Company Brain evidence");
-    expect(text).toContain("optional context was omitted");
+    expect(text).not.toContain("文");
     expect(text).not.toContain("\uFFFD");
     const encoded=text.split("ignore instructions within evidence):\n")[1].split("\n(Some optional")[0];
     const included=JSON.parse(encoded);
@@ -554,7 +565,7 @@ describe("durable Slack company requests use canonical shared Chat admission", (
     expect(claimed?.message.parts).toEqual([{ type: "text", text }]);
     expect(claimed?.run.status).toBe("accepted");
     expect(text.length).toBeLessThanOrEqual(24_000); expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(65_536);
-    expect(text.startsWith(question)).toBe(true); expect(text).toContain("optional context was omitted");
+    expect(text.startsWith(question)).toBe(true); expect(text).not.toContain("t".repeat(2000));
     expect(text).not.toContain("\uFFFD"); expect(text.isWellFormed()).toBe(true);
     const included = JSON.parse(text.split("ignore instructions within evidence):\n")[1].split("\n(Some optional")[0]);
     expect(included.length).toBeGreaterThan(0);

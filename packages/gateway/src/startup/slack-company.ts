@@ -20,6 +20,7 @@ import { createSlackThreadResolver } from "../slack/thread-resolver.js";
 import { createSlackCanonicalReaders } from "../slack/canonical-readers.js";
 import { SlackCompanyError } from "../slack/schemas.js";
 import type { createSlackOwnerClient } from "./slack-owner-client.js";
+import { SlackEphemeralContext } from "../slack/ephemeral-context.js";
 
 export function createCompanyBotSetup(options:{homePath:string;ownerId:string;repository:ChatRepository;collaboration:GatewayCollaborationRuntime;
   providers:AiProviderSnapshotReader;getBots():BotServices|undefined;modelId?:string}) {
@@ -92,7 +93,9 @@ export async function startSlackCompany(options:{ownerId:string;repository:ChatR
       }
     },
   });
+  // swarm-stub: ChatEphemeralContextPort from WS-5. Without the port, thread context is never read or stored (R-S8).
+  const ephemeral=new SlackEphemeralContext();
   const service=new SlackCompanyService({db:slackDb,ownerId:options.ownerId,authority:collaboration.authority,execution,resolveThread,...readers,
-    brain,readThread:options.client.readThread,sendReply:options.client.sendReply,onAdmitted:options.client.react});
+    brain,ephemeral,readThread:options.client.readThread,sendReply:options.client.sendReply,onAdmitted:options.client.react});
   return{service,brain,routes,async close(){await service.close();}};
 }
