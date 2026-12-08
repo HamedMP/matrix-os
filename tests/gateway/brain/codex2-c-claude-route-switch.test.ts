@@ -68,7 +68,6 @@ const signal = () => AbortSignal.timeout(5_000);
 beforeEach(async () => {
   home = await mkdtemp(join(tmpdir(), "brain-claude-switch-"));
   await mkdir(join(home, "system"));
-  await writeFile(join(home, "system/app-ai.json"), JSON.stringify({ apps: ["brain"] }));
   active = "claude";
   onAcquire = () => {};
   vi.clearAllMocks();
@@ -103,7 +102,7 @@ it("sends nothing when the owner switches routes after the first check under the
 });
 
 it("keeps sending to a Claude route the owner fixed for app AI, whatever the active route is", async () => {
-  await writeFile(join(home, "system/app-ai.json"), JSON.stringify({ apps: ["brain"], route: CLAUDE_ROUTE }));
+  await writeFile(join(home, "system/app-ai.json"), JSON.stringify({ apps: [], route: CLAUDE_ROUTE }));
   const ask = port();
   const route = await ask.describe(signal());
   expect(route.available).toBe(true);

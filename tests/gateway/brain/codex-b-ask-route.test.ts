@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AiProviderSnapshotV3 } from "@matrix-os/contracts";
 import { BrainAskResultSchema, BrainPrivacyFactsSchema } from "@matrix-os/contracts/brain";
 import { createAppAiRouteRuntime } from "../../../packages/gateway/src/app-ai/runtime.js";
-import { BRAIN_APP_AI_ID, createKernelBrainAnswer } from "../../../packages/gateway/src/brain/ask/kernel-answer.js";
+import { createKernelBrainAnswer } from "../../../packages/gateway/src/brain/ask/kernel-answer.js";
 import type { BrainAnswerPort } from "../../../packages/gateway/src/brain/ask/service.js";
 import { createBrainHarness, type BrainHarness } from "./brain-test-support.js";
 
@@ -66,7 +66,7 @@ describe("Codex review: Ask runs on the owner's selected app-AI route (P0-2)", (
   });
 
   it("sends the snippets to the selected route's access source and model", async () => {
-    await grant({ apps: [BRAIN_APP_AI_ID] });
+    await grant({ apps: [] });
     const result = await ask(await seeded(port()));
     expect(result.status).toBe("answered");
     expect(fetchImpl).toHaveBeenCalledOnce();
@@ -77,20 +77,20 @@ describe("Codex review: Ask runs on the owner's selected app-AI route (P0-2)", (
   });
 
   it("follows the owner's selection instead of a fixed model", async () => {
-    await grant({ apps: [BRAIN_APP_AI_ID] });
+    await grant({ apps: [] });
     activeModel = OTHER;
     expect((await ask(await seeded(port()))).status).toBe("answered");
     expect(sentBody().model).toBe(OTHER);
   });
 
   it("uses the route the owner fixed for app AI over the active one", async () => {
-    await grant({ apps: [BRAIN_APP_AI_ID], route: { harnessId: "matrix_ai", accountId: null, accessSourceId: SOURCE, modelId: OTHER } });
+    await grant({ apps: [], route: { harnessId: "matrix_ai", accountId: null, accessSourceId: SOURCE, modelId: OTHER } });
     expect((await ask(await seeded(port()))).status).toBe("answered");
     expect(sentBody().model).toBe(OTHER);
   });
 
   it("shows on the privacy page the route Ask completes on", async () => {
-    await grant({ apps: [BRAIN_APP_AI_ID] });
+    await grant({ apps: [] });
     const harness = await seeded(port());
     const facts = BrainPrivacyFactsSchema.parse(await (await harness.request("/privacy")).json());
     const result = await ask(harness);
@@ -100,7 +100,7 @@ describe("Codex review: Ask runs on the owner's selected app-AI route (P0-2)", (
   });
 
   it("sends nothing when the selected route changes between describe and complete", async () => {
-    await grant({ apps: [BRAIN_APP_AI_ID] });
+    await grant({ apps: [] });
     const real = port();
     const route = await real.describe(signal());
     expect(route.available).toBe(true);
@@ -111,7 +111,7 @@ describe("Codex review: Ask runs on the owner's selected app-AI route (P0-2)", (
   });
 
   it("answers failed, with the shown label, when the route changes during an ask", async () => {
-    await grant({ apps: [BRAIN_APP_AI_ID] });
+    await grant({ apps: [] });
     const real = port();
     const switching: BrainAnswerPort = {
       describe: async (s) => { const route = await real.describe(s); activeModel = OTHER; return route; },
@@ -123,16 +123,16 @@ describe("Codex review: Ask runs on the owner's selected app-AI route (P0-2)", (
   });
 
   it("sends nothing when the grant is revoked between describe and complete", async () => {
-    await grant({ apps: [BRAIN_APP_AI_ID] });
+    await grant({ apps: [] });
     const real = port();
     const route = await real.describe(signal());
-    await grant({ apps: [] });
+    await grant({ apps: ["brain"], builtIn: { brain: false } });
     await expect(real.complete("prompt with snippets", signal(), route)).rejects.toThrow("BrainAskRouteUnavailable");
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it("sends nothing without a route this adapter described", async () => {
-    await grant({ apps: [BRAIN_APP_AI_ID] });
+    await grant({ apps: [] });
     const real = port();
     await expect(real.complete("prompt with snippets", signal())).rejects.toThrow("BrainAskRouteUnavailable");
     await expect(real.complete("prompt with snippets", signal(), { available: true, label: "Matrix AI", allowsGoogleData: false })).rejects.toThrow("BrainAskRouteUnavailable");
@@ -141,11 +141,11 @@ describe("Codex review: Ask runs on the owner's selected app-AI route (P0-2)", (
   });
 
   it.each([
-    ["there is no app-AI policy", null],
-    ["Brain is not granted app AI", { apps: ["notes"] }],
-    ["the grant is a legacy fixed-model policy with no route", { apps: [BRAIN_APP_AI_ID], model: "claude-sonnet-5" }],
+    ["the owner turned Brain Ask off", { apps: [], builtIn: { brain: false } }],
+    ["Ask is off and only an installed app named brain is granted", { apps: ["brain"], builtIn: { brain: false } }],
+    ["the policy is a legacy fixed-model one with no route", { apps: [], model: "claude-sonnet-5" }],
   ])("answers no_route when %s", async (_name, policy) => {
-    if (policy) await grant(policy);
+    await grant(policy);
     const real = port();
     expect(await real.describe(signal())).toMatchObject({ available: false });
     const harness = await seeded(real);
@@ -154,8 +154,8 @@ describe("Codex review: Ask runs on the owner's selected app-AI route (P0-2)", (
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
-  it("answers no_route when Brain is granted but the owner has no selected route", async () => {
-    await grant({ apps: [BRAIN_APP_AI_ID] });
+  it("answers no_route when Brain Ask is on but the owner has no selected route", async () => {
+    await grant({ apps: [] });
     activeModel = null;
     expect(await ask(await seeded(port()))).toMatchObject({ status: "no_route", route: null });
     expect(fetchImpl).not.toHaveBeenCalled();
