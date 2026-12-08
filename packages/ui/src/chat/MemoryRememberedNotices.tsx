@@ -75,7 +75,8 @@ export function MemoryRememberedNotices({ client, chatId, refreshKey, onOpenMemo
   const visible = items.filter((item) => !dismissed.includes(item.id));
   if (visible.length === 0) return null;
   return (
-    <div className="flex flex-col gap-1.5 px-4 py-2" data-testid="memory-remembered-notices">
+    // ph-no-capture: remembered facts never enter session replay.
+    <div className="ph-no-capture flex flex-col gap-1.5 px-4 py-2" data-testid="memory-remembered-notices">
       {visible.map((item) => (
         <div key={item.id} role="status" className="flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-sm"
           style={{ borderColor: "var(--border-default)" }}>
