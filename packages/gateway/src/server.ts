@@ -278,7 +278,6 @@ import { createManagedFeatureRestartCoordinator } from "./managed-feature-restar
 import { registerTerminalSockets } from "./server/terminal-sockets.js";
 import { createLocalTerminalAgentToken, type LocalTerminalAgentToken } from "./terminal-agent/local-token.js";
 import { createTerminalAgentServices, type TerminalAgentServices } from "./terminal-agent/services.js";
-import { registerGrowth, type GatewayGrowth } from "./growth/register.js";
 import { createHerdrSessionsFromEnv } from "./herdr/register.js";
 import { createTerminalWorkspaceProjectAdmission } from "./shell/workspace-routes.js";
 import type { GatewayConfig, ServerMessage } from "./server/types.js";
@@ -337,7 +336,6 @@ export async function createGateway(config: GatewayConfig) {
   // Assigned once collaboration is known (project fences); a startup failure before
   // then must still be able to run shutdown.
   let terminalAgentServices: TerminalAgentServices | null = null;
-  let growthRuntime: GatewayGrowth | null = null;
   const herdrSessions = createHerdrSessionsFromEnv(process.env); // Owner's herdr-core (spec 2701); null unless MATRIX_HERDR=on.
   let herdrViewers: ReturnType<typeof registerTerminalSockets> | null = null;
   // Lets `matrix shell …` inside this machine's terminals call the gateway (spec 2692).
@@ -850,7 +848,6 @@ export async function createGateway(config: GatewayConfig) {
     ...(herdrSessions ? { herdr: herdrSessions } : {}),
   });
   terminalAgentServices = terminalAgents;
-  growthRuntime = await registerGrowth({ app, db: chatRepository?.kysely ?? null });
   herdrSessions?.start();
   try {
     localTerminalAgentToken = await createLocalTerminalAgentToken({ homePath });
@@ -1790,7 +1787,7 @@ export async function createGateway(config: GatewayConfig) {
     } : null,
   });
   // Studio v2 workstreams mount here, one line each in server/studio-v2-startup.ts (spec 2780).
-  const studioV2 = await startStudioV2({ app, upgradeWebSocket, env: process.env, homePath, kysely: kyselyInstance, chatKysely: chatRepository?.kysely ?? null, ownerKysely: ownerDatabaseServices?.kyselyInstance ?? null, ownerId: terminalRuntimeOwnerId, ownerIds: terminalRuntimeOwnerIds, handle: internalHandle, requirePrincipal: requireRequestPrincipal, optionalPrincipal: getOptionalRequestPrincipal, broadcastToOwner, watcher, osViewState: osViewStateRepository, botServices, pushAdapter, fundedCredentialProvider, terminalAgents, officeDocuments, homeMirrorReadiness, usageHistory, aiProviders: aiProviderService, captureProductEvent: captureGatewayProductEvent },
+  const studioV2 = await startStudioV2({ app, upgradeWebSocket, env: process.env, homePath, kysely: kyselyInstance, chatKysely: chatRepository?.kysely ?? null, ownerKysely: ownerDatabaseServices?.kyselyInstance ?? null, ownerId: terminalRuntimeOwnerId, ownerIds: terminalRuntimeOwnerIds, handle: internalHandle, requirePrincipal: requireRequestPrincipal, optionalPrincipal: getOptionalRequestPrincipal, broadcastToOwner, watcher, osViewState: osViewStateRepository, botServices, pushAdapter, fundedCredentialProvider, terminalAgents, officeDocuments, homeMirrorReadiness, usageHistory },
     (message, moduleId, error) => logBestEffortFailure(`${message}: ${moduleId}`, error));
   app.route("/api/hermes", createHermesRoutes({ client: hermesClient }));
 
@@ -1850,9 +1847,9 @@ export async function createGateway(config: GatewayConfig) {
     async close() {
       nativeClaudeRecovery = undefined;
       nativeClaudeChatRuntime?.beginShutdown();
+      await studioV2.close();
       await managedFeatureRestart.close();
       await githubDeveloperSetup.close();
-      await studioV2.close();
       privateNetwork.close();
       await jevInboxRuntime?.close();
       chatDriveContext.close();
@@ -1924,7 +1921,6 @@ export async function createGateway(config: GatewayConfig) {
       workspaceSessionRuntimeBridge.close();
       // Herdr viewers, terminal event subscribers and waiters, then herdr-core, before the runtime client goes.
       herdrViewers?.drain();
-      await growthRuntime?.close();
       await terminalAgentServices?.close();
       await herdrSessions?.close();
       await localTerminalAgentToken?.close();
