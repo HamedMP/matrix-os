@@ -52,28 +52,40 @@ function FileBrowserGate(props: FileBrowserProps & { identity: string; gatewayUr
     return response.json() as Promise<unknown>;
   }, [props.gatewayUrl]);
   const flags = useWs9Flags(props.gatewayUrl, loadFlags);
-  const showingDrives = useOrganizationDriveFallback(props.identity);
-  // Today's explorer stays until the (cached, fail-closed) flag answer says otherwise, and for drive links.
+  const drives = useOrganizationDriveFallback(props.identity);
+  const { status: organizationStatus } = useCollaborationOrganization();
+  // Today's explorer stays until the (cached, fail-closed) flag answer says otherwise, and for Organization Drives.
   // Web Mobile keeps it too: the shared explorer has no phone layout yet (spec 2787 records this).
-  if (flags?.studio_v2_ws9 && !props.mobile && !showingDrives) {
-    return <Ws9FilesExplorer gatewayUrl={props.gatewayUrl} identity={props.identity} mobile={false} windowId={props.windowId} active={props.active} transfersDisabled={flags.ws9_file_transfer_kill === true} />;
+  if (flags?.studio_v2_ws9 && !props.mobile && !drives.showingDrives) {
+    return (
+      <Ws9FilesExplorer
+        gatewayUrl={props.gatewayUrl} identity={props.identity} mobile={false} windowId={props.windowId} active={props.active}
+        transfersDisabled={flags.ws9_file_transfer_kill === true}
+        onOpenOrganizationDrives={organizationStatus !== "none" ? drives.openDrives : undefined}
+      />
+    );
   }
-  return <FileBrowserForAuthority {...props} />;
+  return <FileBrowserForAuthority {...props} openDrives={drives.fromSidebar} />;
 }
 
 // react-doctor-disable-next-line react-doctor/no-high-complexity-react-function -- The browser coordinates keyboard shortcuts, trash, search and organization drives.
-function FileBrowserForAuthority({ windowId, mobile = false, active, onOpenApp, identity, gatewayUrl }: FileBrowserProps & { identity: string; gatewayUrl: string }) {
+function FileBrowserForAuthority({ windowId, mobile = false, active, onOpenApp, identity, gatewayUrl, openDrives = false }: FileBrowserProps & { identity: string; gatewayUrl: string; openDrives?: boolean }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const initialized = useRef(false);
   const [showingTrash, setShowingTrash] = useState(false);
-  const [showingOrganizationDrives, setShowingOrganizationDrives] = useState(false);
+  // Opened from WS-9's "Organization drives" entry: start on the drives.
+  const [showingOrganizationDrives, setShowingOrganizationDrives] = useState(openDrives);
   const { status: organizationStatus } = useCollaborationOrganization();
   const organizationDrivesAvailable = organizationStatus !== "none";
   const organizationDrivesVisible = showingOrganizationDrives && organizationDrivesAvailable;
   const driveRequest = useOrganizationDriveNavigation(state => state.request);
   const [openedDriveRequest, setOpenedDriveRequest] = useState<typeof driveRequest>(null);
   const activeDriveRequest = openedDriveRequest?.identity === identity ? openedDriveRequest : null;
+  // On an identity switch only: on mount the view is already fresh (and may open on the drives).
+  const driveIdentity = useRef(identity);
   useEffect(() => {
+    if (driveIdentity.current === identity) return;
+    driveIdentity.current = identity;
     // The drive view belongs to the previous account, session or gateway.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setOpenedDriveRequest(null); setShowingOrganizationDrives(false);

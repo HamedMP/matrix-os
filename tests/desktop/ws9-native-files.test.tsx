@@ -121,6 +121,20 @@ describe("WS-9 Files on Electron Desktop", () => {
     await waitFor(() => expect(useFilesNavigation.getState().request).toBeNull());
   });
 
+  it("offers Organization drives in the sidebar to members, opening today's drive view (Codex r3 P1)", async () => {
+    const gateways = { primary: gateway("all", ["main.md"]) };
+    useConnection.setState({ api: apiFor(gateways) as never, runtimeSlot: "primary", status: "signed-in", organizationStatus: "none" } as never);
+    const { unmount } = render(<Tooltip.Provider><FilesWorkspace /></Tooltip.Provider>);
+    await waitFor(() => expect(document.querySelector("[data-ws9-files] [data-file-row='main.md']")).toBeTruthy());
+    expect(screen.queryByRole("button", { name: "Organization drives" })).toBeNull();
+    unmount();
+    useConnection.setState({ organizationStatus: "member" } as never);
+    render(<Tooltip.Provider><FilesWorkspace /></Tooltip.Provider>);
+    fireEvent.click(await screen.findByRole("button", { name: "Organization drives" }));
+    await waitFor(() => expect(document.querySelector("[data-ws9-files]")).toBeNull());
+    expect((await screen.findByRole("tab", { name: "Organization drives" })).getAttribute("aria-selected")).toBe("true");
+  });
+
   it("opens the folder that Open in Files asked for", async () => {
     const gateways = { primary: gateway("all", ["main.md"]) };
     writeFileSync(join(homes[0]!, "docs", "plan.md"), "x");

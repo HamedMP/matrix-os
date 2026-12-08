@@ -80,6 +80,15 @@ describe("WS-9 B1 FilesExplorer on a real gateway", () => {
     await waitFor(async () => expect(await rows()).toEqual(["docs", "readme.md"]));
   });
 
+  it("lists Organization drives in the sidebar when the host offers them (Codex r3 P1)", async () => {
+    const opened: string[] = [];
+    const { rerender } = render(<FilesExplorer computers={[main(gatewayProvider(homePath))]} />);
+    expect(screen.queryByRole("button", { name: "Organization drives" })).toBeNull();
+    rerender(<FilesExplorer computers={[main(gatewayProvider(homePath))]} onOpenOrganizationDrives={() => opened.push("drives")} />);
+    fireEvent.click(screen.getByRole("button", { name: "Organization drives" }));
+    expect(opened).toEqual(["drives"]);
+  });
+
   it("says files aren't available on an SSH-only computer instead of showing an empty listing", async () => {
     render(<FilesExplorer computers={[{ id: "ssh:build", name: "build-server", kind: "ssh", status: "online", provider: null }]} />);
     expect(await screen.findByText("Files aren't available on this computer yet")).toBeTruthy();

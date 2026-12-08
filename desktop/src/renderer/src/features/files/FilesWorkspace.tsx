@@ -62,13 +62,17 @@ export default function FilesWorkspace() {
   // Organization Drives aren't in the shared explorer yet: a drive link turns this window
   // back into today's Files (which opens the drive) for as long as the window lives.
   const driveRequested = useFilesNavigation((state) => Boolean(state.request?.driveScopeId));
-  const [showingDrives, setShowingDrives] = useState(false);
-  if (driveRequested && !showingDrives) setShowingDrives(true);
-  if (flags?.studio_v2_ws9 && !showingDrives) return <Ws9NativeFiles transfersDisabled={flags.ws9_file_transfer_kill === true} />;
-  return <LegacyFilesWorkspace />;
+  const organizationDrivesAvailable = useConnection((state) => state.organizationStatus !== "none");
+  const [showingDrives, setShowingDrives] = useState<false | "link" | "sidebar">(false);
+  if (driveRequested && !showingDrives) setShowingDrives("link");
+  if (flags?.studio_v2_ws9 && !showingDrives) {
+    return <Ws9NativeFiles transfersDisabled={flags.ws9_file_transfer_kill === true} onOpenOrganizationDrives={organizationDrivesAvailable ? () => setShowingDrives("sidebar") : undefined} />;
+  }
+  return <LegacyFilesWorkspace openDrives={showingDrives === "sidebar"} />;
 }
 
-function LegacyFilesWorkspace() {
+/** `openDrives`: opened from WS-9's "Organization drives", so it starts on that tab. */
+function LegacyFilesWorkspace({ openDrives = false }: { openDrives?: boolean } = {}) {
   const navigation = useFilesNavigation(state => state.request);
   const download = useDesktopFileDownload();
   const runtimeSlot = useConnection((state) => state.runtimeSlot);
@@ -76,8 +80,8 @@ function LegacyFilesWorkspace() {
   const organizationStatus = useConnection((state) => state.organizationStatus);
   const organizationDrivesAvailable = organizationStatus !== "none";
   const [tabs, setTabs] = useState<FileTab[]>([HOME_TAB]);
-  const [activeTabId, setActiveTabId] = useState(HOME_TAB.id);
-  const [driveOpened, setDriveOpened] = useState(false);
+  const [activeTabId, setActiveTabId] = useState(openDrives ? ORGANIZATION_DRIVES_TAB : HOME_TAB.id);
+  const [driveOpened, setDriveOpened] = useState(openDrives);
   const [requestedDrive, setRequestedDrive] = useState<{scopeId: string; id: string | undefined}>();
   const [selections, setSelections] = useState<Record<string, FileSelection | null>>({});
   const [refreshes, setRefreshes] = useState<Record<string, number>>({});
@@ -135,7 +139,12 @@ function LegacyFilesWorkspace() {
     ? { path: activePath, entry: activeSelection.entry }
     : null;
 
+  // Runs on a computer or sign-in switch only: on mount the state is already fresh (and may open on drives).
+  const resetScope = useRef(`${runtimeSlot}:${authGeneration}`);
   useEffect(() => {
+    const scope = `${runtimeSlot}:${authGeneration}`;
+    if (resetScope.current === scope) return;
+    resetScope.current = scope;
     setSelections({});
     setTabs([HOME_TAB]);
     setActiveTabId(HOME_TAB.id);
