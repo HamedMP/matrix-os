@@ -1,5 +1,6 @@
 import { z } from "zod/v4";
 import { CanonicalProviderDriverKindSchema } from "@matrix-os/contracts";
+import { SafeVoiceErrorCodeSchema, VoiceEndReasonSchema } from "@matrix-os/contracts/voice-session";
 
 const PropertyFreeDesktopEventSchema = z.object({
   name: z.enum([
@@ -88,7 +89,34 @@ const ChatResponseCompletedEventSchema = z.object({
   responseCharacterCount: z.number().int().min(0).max(1_000_000),
 }).strict();
 
+// WS-14 voice (spec 2791): the same names and snake_case properties Web sends, so one
+// PostHog insight covers both. Enums, booleans and bounded numbers only: no ids, audio or words.
+const VoiceDesktopEventSchema = z.discriminatedUnion("name", [
+  z.object({ name: z.literal("voice_session_started"), surface: z.enum(["electron_desktop", "electron_studio"]), mode: z.enum(["hands_free", "push_to_talk"]), interview: z.boolean() }).strict(),
+  z.object({ name: z.literal("voice_session_ended"), reason: VoiceEndReasonSchema, duration_bucket: z.enum(["under_30s", "under_2m", "under_10m", "10m_plus"]) }).strict(),
+  z.object({ name: z.literal("voice_barge_in"), stop_latency_ms: z.number().int().min(0).max(10_000) }).strict(),
+  z.object({ name: z.literal("voice_error"), code: z.union([SafeVoiceErrorCodeSchema, z.enum(["update_required", "offline"])]) }).strict(),
+]);
+type VoiceDesktopEvent = z.infer<typeof VoiceDesktopEventSchema>;
+
+/** A talk controller `track(event, properties)` call as a Desktop detail, or null when it is not an allowed voice event. */
+export function desktopVoiceEvent(event: string, properties: Record<string, unknown>): VoiceDesktopEvent | null {
+  const parsed = VoiceDesktopEventSchema.safeParse({ ...properties, name: event });
+  return parsed.success ? parsed.data : null;
+}
+
+/** PostHog properties for a voice detail: already snake_case and allowlisted. */
+export function voiceAnalyticsProperties(detail: VoiceDesktopEvent): Record<string, string | number | boolean> {
+  const { name: _name, ...properties } = detail;
+  return properties;
+}
+
+export function isVoiceDesktopEvent(detail: { name: string }): detail is VoiceDesktopEvent {
+  return detail.name.startsWith("voice_");
+}
+
 export const DesktopAnalyticsDetailSchema = z.union([
+  VoiceDesktopEventSchema,
   PropertyFreeDesktopEventSchema,
   AppLifecycleDesktopEventSchema,
   LauncherDesktopEventSchema,
