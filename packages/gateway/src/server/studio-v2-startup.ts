@@ -124,6 +124,7 @@ export interface StudioV2Module {
  * edits only its own line.
  */
 export const STUDIO_V2_MODULES: readonly StudioV2Module[] = [
+  { id: "ws4-agents", start: (ctx) => import("./agents-routes.js").then((module) => module.startAgentsStudio(ctx)) },
   // ws<N>: { id: "ws<N>-<area>", start: start<Area>Studio },
 ];
 

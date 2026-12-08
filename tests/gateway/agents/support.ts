@@ -1,0 +1,30 @@
+import { Kysely } from "kysely";
+import { createTestPGlite } from "../../helpers/pglite-test-helper.js";
+import type { AgentsDatabase } from "../../../packages/gateway/src/agents/database.js";
+
+/** A fresh, real (PGlite) owner database for one test. */
+export async function createAgentsTestDb(): Promise<{ db: Kysely<AgentsDatabase>; close(): Promise<void> }> {
+  const instance = await createTestPGlite();
+  const db = new Kysely<AgentsDatabase>({ dialect: instance.dialect });
+  return {
+    db,
+    async close() {
+      await db.destroy();
+    },
+  };
+}
+
+export const OWNER = "owner_agents";
+
+export function terminalItem(ref: string, overrides: Record<string, unknown> = {}) {
+  const [workspaceId, tabId] = ref.split(":");
+  return {
+    source: "terminal",
+    sourceRef: ref,
+    kind: "question" as const,
+    title: `agent ${ref}`,
+    preview: "wants to push",
+    target: { kind: "terminal" as const, workspaceId: workspaceId!, tabId: tabId! },
+    ...overrides,
+  };
+}
