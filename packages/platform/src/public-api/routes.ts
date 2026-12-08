@@ -47,6 +47,11 @@ export interface PlatformPublicApiDeps {
   gate: PlatformFeatureGate;
   logRouteError: (route: string, err: unknown) => void;
   resolveIdentity?: typeof resolveAppDomainIdentity;
+  /** tokens.list / tokens.revoke (the same repository and revocation push as /api/tokens). Absent: unavailable. */
+  apiTokens?: {
+    list(owner: string): Promise<unknown[]>;
+    revoke(owner: string, tokenId: string): Promise<"revoked" | "not_found">;
+  };
 }
 
 /**
@@ -67,6 +72,17 @@ export function createPlatformPublicApiRoutes(deps: PlatformPublicApiDeps): Hono
       const { computer } = APP_OS_OPERATIONS['computers.get'].input.parse(input);
       const found = await getOwnerComputer(deps.db, userId, computer, computers);
       return found ? { ok: true, result: found } : appOsFailure('not_found');
+    },
+    // Admin tokens can list and revoke (spec 2773 22.2); none can create a token.
+    'tokens.list': async (userId) => {
+      if (!deps.apiTokens) return appOsFailure('unavailable');
+      return { ok: true, result: { items: await deps.apiTokens.list(userId) } };
+    },
+    'tokens.revoke': async (userId, input) => {
+      if (!deps.apiTokens) return appOsFailure('unavailable');
+      const { tokenId } = APP_OS_OPERATIONS['tokens.revoke'].input.parse(input);
+      const result = await deps.apiTokens.revoke(userId, tokenId);
+      return result === 'not_found' ? appOsFailure('not_found') : { ok: true, result: { id: tokenId, revoked: true } };
     },
   };
 

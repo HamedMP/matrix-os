@@ -16,7 +16,7 @@ import { isHerdrTerminalRef } from "#herdr-terminals";
 import { SystemDescriptionSchema } from "#public-api/system";
 import { DOMAIN_OPERATIONS } from "#public-api/domains/index";
 import { HexColorSchema, ThemeActiveSchema, ThemeIdSchema, ThemeListSchema } from "#theme-file";
-import { ExternalActionSchema } from "#public-api/tokens";
+import { ApiTokenListSchema, ExternalActionSchema } from "#public-api/tokens";
 import { StreamSubscribeInputSchema } from "#public-api/stream";
 import {
   ViewIdSchema, ViewInstallPreviewSchema, ViewInstallResultSchema, ViewInstallSourceSchema, ViewListSchema, ViewStateDocumentSchema, ViewStateSchema,
@@ -310,6 +310,17 @@ const coreOperations = {
     output: ThemeActiveSchema,
   },
   /** External agent activity on this computer (22.3, spec 2773 K5), newest first, 50 a page. Owner only. */
+  /** The owner's access tokens, for an Admin token (Codex P1); creating one stays an owner-session action. */
+  "tokens.list": {
+    since: 1, kind: "call", target: "platform", surfaces: "all", scope: "tokens.manage",
+    input: z.strictObject({}),
+    output: ApiTokenListSchema,
+  },
+  "tokens.revoke": {
+    since: 1, kind: "call", target: "platform", surfaces: "all", scope: "tokens.manage",
+    input: z.strictObject({ tokenId: z.string().regex(/^tok_[a-z0-9]{20}$/) }),
+    output: z.object({ id: z.string().regex(/^tok_[a-z0-9]{20}$/), revoked: z.literal(true) }),
+  },
   "tokens.activity": {
     since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "tokens.manage",
     input: z.strictObject({

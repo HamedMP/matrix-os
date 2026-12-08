@@ -106,6 +106,7 @@ import { createComputerRoutes } from './computer-routes.js';
 import { createPlatformPublicApiRoutes } from './public-api/routes.js';
 import { createApiTokenRoutes, devTokenOwner } from './api-tokens/routes.js';
 import { createRevocationPush } from './api-tokens/revocation-push.js';
+import { createApiTokenRepository } from './api-tokens/repository.js';
 import { listUserRuntimeComputersByClerkId } from './computer-repository.js';
 import { createPlatformFeatureGate } from './public-api/feature-gate.js';
 import type { ServerFeatureFlags } from './feature-flags/server-flags.js';
@@ -554,13 +555,25 @@ export function createApp(deps: {
     getGatewayUrlForHandle,
   }));
   const studioGate = createPlatformFeatureGate({ ...(deps.studioFlags ? { flags: deps.studioFlags } : {}), env: appEnv });
+  const pushRevocation = createRevocationPush({ platformSecret, computersOf: async (owner) => (await listUserRuntimeComputersByClerkId(db, owner, 21))
+    .map((computer) => ({ handle: computer.handle, gatewayUrl: getGatewayUrlForHandle(computer.handle) })) });
+  const apiTokenRepository = createApiTokenRepository(db);
   app.route('/', createPlatformPublicApiRoutes({ db, clerkAuth, platformJwtSecret, platformSecret, legacyContainerRoutingEnabled,
-    gate: studioGate, logRouteError: logPlatformRouteError }));
+    gate: studioGate, logRouteError: logPlatformRouteError,
+    apiTokens: {
+      list: (owner) => apiTokenRepository.list(owner),
+      revoke: async (owner, tokenId) => {
+        const result = await apiTokenRepository.revoke(owner, tokenId, 'token');
+        if (result !== 'not_found') {
+          void pushRevocation(owner, tokenId).catch((err: unknown) => logPlatformRouteError('/api/v1/tokens.revoke push', err));
+        }
+        return result === 'not_found' ? 'not_found' : 'revoked';
+      },
+    } }));
   app.route('/', createApiTokenRoutes({ db, clerkAuth, platformJwtSecret, legacyContainerRoutingEnabled, gate: studioGate, logRouteError: logPlatformRouteError,
     edgeSecret: appEnv.EDGE_ROUTER_SECRET,
     ...(devTokenOwner(appEnv) ? { devOwner: devTokenOwner(appEnv)! } : {}),
-    pushRevocation: createRevocationPush({ platformSecret, computersOf: async (owner) => (await listUserRuntimeComputersByClerkId(db, owner, 21))
-      .map((computer) => ({ handle: computer.handle, gatewayUrl: getGatewayUrlForHandle(computer.handle) })) }) }));
+    pushRevocation }));
   if (deps.ownedMachineRoutes) app.route('/', deps.ownedMachineRoutes);
 
   const prebilling = deps.customerVpsService

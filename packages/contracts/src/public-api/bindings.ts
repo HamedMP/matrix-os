@@ -69,6 +69,8 @@ const coreBindings = {
   "tokens.activity": {
     title: "Show what outside agents did", stability: "beta", grantableTo: [], http: true,
   },
+  "tokens.list": { title: "List access tokens", stability: "beta", grantableTo: ["token"], http: true },
+  "tokens.revoke": { title: "Revoke an access token", stability: "beta", grantableTo: ["token"], http: true },
   "terminal.tabs.list": {
     title: "List terminal tabs", stability: "stable", grantableTo: ["app", "view", "token"], http: true,
     cliExempt: "served by the existing `matrix shell list`",
