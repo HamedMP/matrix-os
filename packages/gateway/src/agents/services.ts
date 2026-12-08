@@ -7,7 +7,7 @@ import { createApprovalDecisionPort, type ApprovalDecisionPort } from "./approva
 import { createSpawnService, type SpawnRunner, type SpawnService, type TabRef } from "./spawn-service.js";
 import { createNodesService, type NodesService } from "./nodes-service.js";
 import { createWaitGraphService, type WaitGraphService } from "./wait-graph.js";
-import { startWatchdog, type Watchdog } from "./watchdog.js";
+import { startWatchdog, type ProgressProbe, type Watchdog } from "./watchdog.js";
 import { createSessionsService, type SessionsService } from "./sessions-service.js";
 import type { AgentsAnalytics } from "./analytics.js";
 import { createDecisionsService, type DecisionsService } from "./decisions-service.js";
@@ -70,6 +70,8 @@ export async function createAgentOrchestrationServices(options: {
   testRunner?: Parameters<typeof createRaceService>[0]["testRunner"];
   /** Spec 2782 product events (enums and counts only); none when absent. */
   analytics?: AgentsAnalytics;
+  /** LIV-1: a tab's screen and latest hook report, so the watchdog sees a busy agent move. */
+  progressProbe?: ProgressProbe;
   /** Tests drive the watchdog by hand. */
   watchdogAutostart?: boolean;
   /** Extra sources injected at startup (never imported). */
@@ -98,6 +100,7 @@ export async function createAgentOrchestrationServices(options: {
   const watchdog = startWatchdog({ ...(options.analytics ? { analytics: options.analytics } : {}),
     db, inbox, waitGraph, ownerId, computerId: options.computerId, ...(options.now ? { now: options.now } : {}),
     ...(options.watchdogAutostart === false ? { autostart: false } : {}),
+    ...(options.progressProbe ? { progressProbe: options.progressProbe } : {}), onChange: (owner) => stream.notify(owner),
   });
   const races = createRaceService({ ...(options.analytics ? { analytics: options.analytics } : {}),
     db, spawn, nodes, worktrees: options.worktrees ?? { create: async () => ({ ok: false }) },
@@ -108,6 +111,7 @@ export async function createAgentOrchestrationServices(options: {
   await races.reconcile(ownerId);
   const decisions = createDecisionsService({
     db, inbox, computerId: options.computerId, envelope: terminalAgentEnvelope, ...(options.sendText ? { sendText: options.sendText } : {}),
+    waitGraph, waitParty: (owner, tab) => spawn.forTab(owner, tab),
     ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner),
   });
   const broadcasts = createBroadcastService({ db, nodes, ...(options.now ? { now: options.now } : {}) });

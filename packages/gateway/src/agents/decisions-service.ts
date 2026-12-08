@@ -8,11 +8,16 @@ import type { AgentDecisionsTable, AgentsDatabase } from "./database.js";
 import { AgentsError } from "./errors.js";
 import { appendAgentEvent } from "./events.js";
 import type { InboxService } from "./inbox-service.js";
+import type { WaitGraphService } from "./wait-graph.js";
 
 type Row = Selectable<AgentDecisionsTable>;
 const SOURCE = "decision";
 /** Waiters across all gates; past this, a new wait answers at once with the current state. */
 const MAX_WAITERS = 256;
+const SWEEP_PAGE = 200;
+const SWEEP_MAX_PAGES = 50;
+/** Matrix AI (kernel tools) or an owner API caller as a wait-graph party. */
+export const MATRIX_PARTY = { kind: "node" as const, id: "matrix", name: "Matrix" };
 
 export interface DecisionsService {
   /** ORC-3: idempotent on clientRequestId; one Activity item per gate. */
@@ -42,13 +47,19 @@ export function createDecisionsService(options: {
   /** Types the pick into the asking pane (terminal verbs). */
   sendText?: (ref: { workspaceId: string; tabId: string }, text: string) => Promise<void>;
   envelope: (from: { tabId: string; name: string }, text: string) => string;
+  /** LIV-3: a running wait on a gate is a wait-graph edge. */
+  waitGraph?: Pick<WaitGraphService, "register" | "release">;
+  /** The node behind an asking pane, so its edge joins the node's other waits. */
+  waitParty?: (ownerId: string, tab: { workspaceId: string; tabId: string }) => Promise<{ id: string; name: string } | null>;
   now?: () => Date;
   onChange?: (ownerId: string) => void;
 }): DecisionsService {
   const { db, inbox } = options;
   const now = options.now ?? (() => new Date());
+  // Bounded by MAX_WAITERS; every waiter leaves on pick, expiry, timeout, abort or close.
   const waiters = new Map<string, Set<() => void>>();
   let waiterCount = 0;
+  let closed = false;
 
   function wake(id: string): void {
     const set = waiters.get(id);
@@ -72,6 +83,59 @@ export function createDecisionsService(options: {
     } catch (error: unknown) {
       // The pick stands; a waiting asker still reads it through await.
       console.warn("[agents] decision delivery failed:", error instanceof Error ? error.name : "unknown_error");
+    }
+  }
+
+  /**
+   * open → expired with its inbox item and event, in one transaction of its own. The
+   * UPDATE's WHERE decides, so concurrent observers expire a gate once. True when this call did it.
+   */
+  async function expire(ownerId: string, id: string): Promise<boolean> {
+    const at = now();
+    const expired = await db.transaction().execute(async (trx) => {
+      const row = await trx.updateTable("agent_decisions").set({ state: "expired", revision: sql<number>`revision + 1` })
+        .where("owner_id", "=", ownerId).where("id", "=", id).where("state", "=", "open").where("expires_at", "<=", at).returningAll().executeTakeFirst();
+      if (!row) return false;
+      await inbox.upsertIn(trx, ownerId, {
+        source: SOURCE, sourceRef: row.id, kind: "decision", title: row.question.slice(0, 80), preview: "Expired: nobody picked in time",
+        computerId: options.computerId, target: { kind: "decision", decisionId: row.id }, actions: [{ type: "dismiss", label: "Dismiss" }],
+      });
+      await appendAgentEvent(trx, { ownerId, type: "decision.expired", subjectKind: "decision", subjectId: row.id, revision: row.revision, payload: { decisionId: row.id }, at });
+      return true;
+    });
+    if (expired) {
+      wake(id);
+      options.onChange?.(ownerId);
+    }
+    return expired;
+  }
+
+  /** A gate seen past its deadline expires now, not at the next sweep. */
+  async function observed(ownerId: string, row: Row): Promise<Row> {
+    if (row.state !== "open" || (row.expires_at as Date) > now()) return row;
+    await expire(ownerId, row.id);
+    return load(db, ownerId, row.id);
+  }
+
+  /**
+   * LIV-3: the asker waits on its gate, as a wait-graph edge held while this poll runs
+   * (each poll takes a fresh 180 s lease and lasts at most 60 s). A cycle refuses the
+   * wait; any other graph failure lets it run.
+   */
+  async function holdEdge(ownerId: string, row: Row): Promise<string | undefined> {
+    if (!options.waitGraph) return undefined;
+    try {
+      const tab = row.asker_kind === "pane" ? { workspaceId: row.workspace_id!, tabId: row.tab_id! } : null;
+      const waiter = tab ? (await options.waitParty?.(ownerId, tab)) ?? { id: `tab:${tab.workspaceId}:${tab.tabId}`, name: "agent" } : MATRIX_PARTY;
+      const edge = await options.waitGraph.register(ownerId, {
+        waiter: { kind: "node", id: waiter.id, name: waiter.name.slice(0, 64) },
+        target: { kind: "decision", id: row.id, name: row.question.slice(0, 64) }, reason: "decision",
+      });
+      return edge.id;
+    } catch (error: unknown) {
+      if (error instanceof AgentsError && error.code === "wait_cycle") throw error;
+      console.warn("[agents] decision wait edge unavailable:", error instanceof Error ? error.name : "unknown_error");
+      return undefined;
     }
   }
 
@@ -102,7 +166,7 @@ export function createDecisionsService(options: {
     },
 
     async get(ownerId, decisionId) {
-      return gateFromRow(await load(db, ownerId, decisionId));
+      return gateFromRow(await observed(ownerId, await load(db, ownerId, decisionId)));
     },
 
     async choose(ownerId, decisionId, request) {
@@ -115,11 +179,23 @@ export function createDecisionsService(options: {
           state: "chosen", choice: request.optionIndex, choice_request_id: request.clientRequestId, chosen_at: at, revision: sql<number>`revision + 1`,
         }).where("owner_id", "=", ownerId).where("id", "=", decisionId).where("state", "=", "open")
           .where("revision", "=", request.revision).where("expires_at", ">", at).returningAll().executeTakeFirst();
-        if (!row) throw new AgentsError(current.state === "open" && current.revision !== request.revision ? "stale_revision" : "conflict");
+        if (!row) {
+          // The first read may predate another request's commit: judge by what is stored now.
+          const fresh = await load(trx, ownerId, decisionId);
+          // An overlapping retry of this same pick saved it: a replay, not a failure.
+          if (fresh.state === "chosen" && fresh.choice_request_id === request.clientRequestId) return { row: fresh, replayed: true };
+          if (fresh.state === "open" && (fresh.expires_at as Date) <= at) return { row: fresh, replayed: false, due: true };
+          throw new AgentsError(fresh.state === "open" && fresh.revision !== request.revision ? "stale_revision" : "conflict");
+        }
         await inbox.resolveIn(trx, ownerId, SOURCE, decisionId);
         await appendAgentEvent(trx, { ownerId, type: "decision.chosen", subjectKind: "decision", subjectId: decisionId, revision: row.revision, payload: { decisionId, choice: request.optionIndex }, at });
         return { row, replayed: false };
       });
+      if ("due" in result) {
+        // Too late: the gate expires now (its own transaction), and the pick is refused.
+        await expire(ownerId, decisionId);
+        throw new AgentsError("conflict");
+      }
       if (!result.replayed) {
         // Exactly once: only the transaction that moved open → chosen types into the pane.
         wake(decisionId);
@@ -130,14 +206,17 @@ export function createDecisionsService(options: {
     },
 
     async await(ownerId, decisionId, timeoutMs, signal) {
-      const first = await load(db, ownerId, decisionId);
+      const first = await observed(ownerId, await load(db, ownerId, decisionId));
       const wait = Math.min(Math.max(0, timeoutMs), DECISION_AWAIT_MAX_MS, Math.max(0, (first.expires_at as Date).getTime() - now().getTime()));
-      if (first.state !== "open" || wait === 0 || waiterCount >= MAX_WAITERS) return gateFromRow(first);
-      await new Promise<void>((resolve) => {
+      if (first.state !== "open" || wait === 0 || closed || signal?.aborted) return gateFromRow(first);
+      // At capacity the caller is told so (429): an instant "open" would only make it ask again at once.
+      if (waiterCount >= MAX_WAITERS) throw new AgentsError("rate_limited");
+      let done: () => void = () => undefined;
+      const settled = new Promise<void>((resolve) => {
         let set = waiters.get(decisionId);
         if (!set) waiters.set(decisionId, (set = new Set()));
         waiterCount += 1;
-        const done = () => {
+        done = () => {
           clearTimeout(timer);
           signal?.removeEventListener("abort", done);
           if (set!.delete(done)) waiterCount -= 1;
@@ -148,29 +227,48 @@ export function createDecisionsService(options: {
         signal?.addEventListener("abort", done, { once: true });
         set.add(done);
       });
-      return gateFromRow(await load(db, ownerId, decisionId));
+      let edgeId: string | undefined;
+      try {
+        edgeId = await holdEdge(ownerId, first);
+        // Registered first, read again after: a pick, abort or close that landed in between is not missed.
+        const current = await load(db, ownerId, decisionId);
+        if (current.state !== "open" || closed || signal?.aborted) done();
+        await settled;
+      } finally {
+        done();
+        if (edgeId) {
+          await options.waitGraph!.release(ownerId, edgeId).catch((error: unknown) => {
+            console.warn("[agents] decision wait edge not released:", error instanceof Error ? error.name : "unknown_error");
+          });
+        }
+      }
+      return gateFromRow(await observed(ownerId, await load(db, ownerId, decisionId)));
     },
 
     async sweep(ownerId) {
       const at = now();
-      const rows = await db.transaction().execute(async (trx) => {
-        const expired = await trx.updateTable("agent_decisions").set({ state: "expired", revision: sql<number>`revision + 1` })
-          .where("owner_id", "=", ownerId).where("state", "=", "open").where("expires_at", "<=", at).returningAll().execute();
-        for (const row of expired) {
-          await inbox.upsertIn(trx, ownerId, {
-            source: SOURCE, sourceRef: row.id, kind: "decision", title: row.question.slice(0, 80), preview: "Expired: nobody picked in time",
-            computerId: options.computerId, target: { kind: "decision", decisionId: row.id }, actions: [{ type: "dismiss", label: "Dismiss" }],
-          });
-          await appendAgentEvent(trx, { ownerId, type: "decision.expired", subjectKind: "decision", subjectId: row.id, revision: row.revision, payload: { decisionId: row.id }, at });
+      let count = 0;
+      // One gate per transaction: each takes its inbox row, then the event-sequence lock, and
+      // commits, so it cannot hold the event lock while waiting on another gate's inbox row.
+      for (let after = "00000000-0000-0000-0000-000000000000", page = 0; page < SWEEP_MAX_PAGES; page += 1) {
+        const due = await db.selectFrom("agent_decisions").select("id").where("owner_id", "=", ownerId).where("state", "=", "open")
+          .where("expires_at", "<=", at).where("id", ">", after).orderBy("id").limit(SWEEP_PAGE).execute();
+        for (const row of due) {
+          try {
+            if (await expire(ownerId, row.id)) count += 1;
+          } catch (error: unknown) {
+            // The next sweep (or the next read of this gate) tries it again.
+            console.warn("[agents] decision expiry failed:", error instanceof Error ? error.name : "unknown_error");
+          }
         }
-        return expired;
-      });
-      for (const row of rows) wake(row.id);
-      if (rows.length > 0) options.onChange?.(ownerId);
-      return rows.length;
+        if (due.length < SWEEP_PAGE) break;
+        after = due.at(-1)!.id;
+      }
+      return count;
     },
 
     close() {
+      closed = true;
       for (const id of [...waiters.keys()]) wake(id);
     },
   };
