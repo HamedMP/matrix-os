@@ -289,6 +289,21 @@ describe("Calendar Today home Upcoming", () => {
     expect(screen.getByText(/one account couldn't be fully checked/)).toBeTruthy();
   });
 
+  // Fault (Codex r8 P2): Calendars (n) took the owner to Week instead of showing the calendars on Today.
+  it("shows the calendars on Today when Calendars is pressed, and hides one there", async () => {
+    const { store } = await setup({ officeBridge: on });
+    await settle();
+    const toggle = screen.getByRole("button", { name: /^Calendars/ });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("heading", { name: /^Today/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("checkbox", { name: /Family/ }));
+    await settle();
+    expect(store.getSnapshot().calendars.find((calendar) => calendar.id === "family")?.visible).toBe(false);
+    expect(screen.getByRole("heading", { name: /^Today/ })).toBeTruthy();
+  });
+
   // Fault: a failed read of the next days reads as an empty week.
   it("says it couldn't check the next days when that read fails", async () => {
     const { store } = await setup({ officeBridge: on, preferences: { view: "day" } });

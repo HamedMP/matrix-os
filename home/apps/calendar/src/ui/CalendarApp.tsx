@@ -205,6 +205,7 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
           now={currentTime}
           canCreate={defaultCalendar(state.calendars) !== null}
           readEvents={store.readEventRange}
+          onToggleCalendar={store.setCalendarVisible}
           onView={(view) => {
             setHomeOpen(false);
             store.goToToday();

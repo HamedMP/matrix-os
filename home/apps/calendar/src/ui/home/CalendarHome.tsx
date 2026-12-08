@@ -13,6 +13,7 @@ import { MAX_REQUEST_CHARS } from "../../agent/prompt";
 import { eventReadKey, type CalendarEventRead, type CalendarState, type CalendarStore } from "../../model";
 import { addDays, dayKeyAt, dayStartMs, instantAtWall } from "../../model/dates";
 import type { CalendarView } from "../../model/ranges";
+import { CalendarVisibilityList } from "../CalendarRail";
 import { formatTime, formatWeekdayShort } from "../format";
 import { freeBusyRows, todayTimeline, toApprove, uncheckedAccounts, upcoming, type TimelineEntry } from "./home-model";
 import { DeclineFeedback } from "./DeclineFeedback";
@@ -43,6 +44,8 @@ export interface CalendarHomeProps {
    * Upcoming covers the next days whatever view the grid was left in.
    */
   readEvents?: CalendarStore["readEventRange"];
+  /** Shows or hides a calendar from Today's Calendars list; without it, Calendars opens the Week view. */
+  onToggleCalendar?: CalendarStore["setCalendarVisible"];
   /** Ask a rabbit: opens the Agent with the request. Proposals come back drawn dashed for approval. */
   onAskRabbit?: (text: string) => void;
   /** Why the rabbit cannot help (AI not allowed for Calendar), shown instead of the request box; null when it can. */
@@ -116,8 +119,9 @@ function useHomeEvents(read: CalendarHomeProps["readEvents"], state: CalendarSta
   return { events: loaded.events, uncovered: "uncovered" in loaded ? loaded.uncovered ?? [] : [] };
 }
 
-export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal, onDecline, onAskRabbit, onConnect, onRecheckAccounts, readEvents, declines: pending, aiUnavailable = null, aiChecking = false }: CalendarHomeProps) {
+export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal, onDecline, onAskRabbit, onConnect, onRecheckAccounts, readEvents, onToggleCalendar, declines: pending, aiUnavailable = null, aiChecking = false }: CalendarHomeProps) {
   const { declining, start: startDecline } = pending;
+  const [calendarsOpen, setCalendarsOpen] = useState(false);
 
   // Grid events can still display while the home's read catches up, without vouching for free time.
   const homeRead = useHomeEvents(readEvents, state, now);
@@ -160,12 +164,19 @@ export function CalendarHome({ state, now, canCreate, onView, onNew, onProposal,
           </li>
         ))}
         <li>
-          <button type="button" className="oui-home__nav-item" onClick={() => onView("week")}>
+          <button type="button" className="oui-home__nav-item"
+            {...(onToggleCalendar ? { "aria-expanded": calendarsOpen, "aria-controls": "cal-home-calendars" } : {})}
+            onClick={() => (onToggleCalendar ? setCalendarsOpen((open) => !open) : onView("week"))}>
             <span aria-hidden="true"><Users size={16} /></span><span className="oui-home__nav-label">Calendars</span>
             {state.accountsStatus === "ready" && <span className="oui-home__nav-count">{visibleCalendars}</span>}
           </button>
         </li>
       </ul>
+      {onToggleCalendar && calendarsOpen && (
+        <div id="cal-home-calendars" className="cal-home__calendars">
+          <CalendarVisibilityList state={state} onToggle={onToggleCalendar} />
+        </div>
+      )}
     </div>
   );
 
