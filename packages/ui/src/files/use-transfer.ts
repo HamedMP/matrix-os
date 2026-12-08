@@ -14,6 +14,8 @@ interface TransferState {
   question: ConflictQuestion | null;
   /** "Put originals back" after a move: its trashed source files restored (the copies stay). */
   putBack?: "running" | "done" | "failed";
+  /** Trash paths already put back, so a retry continues with the rest instead of reusing a spent receipt. */
+  putBackDone?: string[];
 }
 
 /** One running copy/move between computers at a time, with its conflict prompts. */
@@ -63,13 +65,21 @@ export function useTransfer(onFinished: (result: TransferResult) => void) {
     const restore = current?.from.provider?.mutate?.restore;
     if (!current || !restore || receipts.length === 0 || current.putBack === "running" || current.putBack === "done") return;
     setState((latest) => latest === current ? { ...latest, putBack: "running" } : latest);
+    const done = new Set(current.putBackDone ?? []);
+    const record = (putBack: "done" | "failed") => setState((latest) => latest && latest.result === current.result
+      ? { ...latest, putBack, putBackDone: [...done] }
+      : latest);
     void (async () => {
       try {
-        for (const item of receipts) await restore(item.receipt);
-        setState((latest) => latest && latest.result === current.result ? { ...latest, putBack: "done" } : latest);
+        for (const item of receipts) {
+          if (done.has(item.receipt.trashPath)) continue;
+          await restore(item.receipt);
+          done.add(item.receipt.trashPath);
+        }
+        record("done");
       } catch (error: unknown) {
         console.warn("[files] Originals not put back:", error instanceof Error ? error.name : "UnknownError");
-        setState((latest) => latest && latest.result === current.result ? { ...latest, putBack: "failed" } : latest);
+        record("failed");
       }
     })();
   }, [state]);
