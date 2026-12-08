@@ -45,7 +45,7 @@ export const MilestoneReportResponseSchema = z.strictObject({
 });
 export type MilestoneReportResponse = z.infer<typeof MilestoneReportResponseSchema>;
 
-/** A confirmed milestone as surfaces see it (`growth.milestone` frames and `listMilestones`). */
+/** A confirmed report as surfaces see it in `growth.milestone` frames. */
 export const MilestoneEventSchema = z.strictObject({
   milestone: MilestoneSchema,
   runRef: RunRefSchema,
@@ -58,8 +58,20 @@ export const MilestoneEventSchema = z.strictObject({
 });
 export type MilestoneEvent = z.infer<typeof MilestoneEventSchema>;
 
+export const OwnerMilestoneSchema = z.strictObject({
+  milestone: MilestoneSchema,
+  firstAt: z.iso.datetime(),
+  lastAt: z.iso.datetime(),
+  count: z.number().int().min(1),
+  harness: HarnessIdSchema.nullable(),
+  firstDurationSeconds: z.number().int().min(0).max(86_400 * 7).nullable(),
+});
+export type OwnerMilestone = z.infer<typeof OwnerMilestoneSchema>;
+export const OwnerMilestonesSchema = z.strictObject({ milestones: z.array(OwnerMilestoneSchema).max(32) });
+
 export const MilestoneListSchema = z.strictObject({
-  milestones: z.array(MilestoneEventSchema).max(64),
+  milestones: z.array(OwnerMilestoneSchema).max(32),
+  recentConfirmations: z.array(MilestoneEventSchema).max(64).optional(),
   /** Reports still waiting for the platform (platform unreachable: the celebration waits). */
   pending: z.number().int().min(0).max(256),
 });
