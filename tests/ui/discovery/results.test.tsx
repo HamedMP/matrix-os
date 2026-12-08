@@ -61,11 +61,12 @@ describe("Results and Responses tabs (78.7, 78.3)", () => {
     expect(screen.getByText("waiting for analysis")).toBeTruthy();
   });
 
-  it("lists shared transcripts under their attribution label", async () => {
+  it("holds shared transcripts back until 3 people have shared, so nobody can be singled out", async () => {
     await setup(null);
     await openTab("Responses");
-    expect((await screen.findAllByText("a participant")).length).toBeGreaterThan(0);
-    expect(screen.getByText(/It lands in the AP inbox/)).toBeTruthy();
+    expect(await screen.findByText("Transcripts appear once 3 people have shared")).toBeTruthy();
+    expect(screen.getByText("2 more people need to share, so nobody can be singled out.")).toBeTruthy();
+    expect(screen.queryByText(/It lands in the AP inbox/)).toBeNull();
     expect(screen.queryByText(/Member/)).toBeNull();
   });
 });
