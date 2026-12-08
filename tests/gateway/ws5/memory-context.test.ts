@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { sql } from "kysely";
-import { ChatAgentContext, contextPrompt } from "../../../packages/gateway/src/chat/agent-context.js";
+import { ChatAgentContext, chatDispatchContext, contextPrompt } from "../../../packages/gateway/src/chat/agent-context.js";
 import { createChatMemoryContextSource, MEMORY_CONTEXT_MAX_ITEMS } from "../../../packages/gateway/src/memory/context-builder.js";
 import { MemoryRepository } from "../../../packages/gateway/src/memory/repository.js";
 import { createWs5TestApp, seedChatMessages } from "./ws5-test-app.js";
@@ -18,15 +18,16 @@ it("puts pinned memories first, caps the items and text, and records where they 
   const pinned = await memory.remember(h.owner(), { content: "Always answer in English", kind: "instruction", source, state: "active", pinned: true });
   await sql`UPDATE memory_items SET updated_at = now() - interval '1 day' WHERE id = ${pinned.item.id}`.execute(h.fixture.db);
   await h.chats.create(h.owner(), { id: "chat_ctx", clientRequestId: "req_ctx_chat", title: "Context" });
-  const observe = { addOutboxObserver: (o: Parameters<typeof h.chats.addOutboxObserver>[0]) => h.chats.addOutboxObserver(o) };
-  const context = await createChatMemoryContextSource(h.fixture.db as never, on, observe).forChat(h.owner(), { chatId: "chat_ctx", shared: false });
+  const memories = createChatMemoryContextSource(h.fixture.db as never, on);
+  // Fault: looking memories up without sending them (a preview, a steering restart) counts as a use.
+  const context = await memories.forRun(h.owner(), "chat_ctx", { recordUsage: false });
   expect(context!.items[0]).toEqual({ content: "Always answer in English", kind: "instruction", pinned: true });
   expect(context!.items).toHaveLength(MEMORY_CONTEXT_MAX_ITEMS);
   expect(context!.truncated).toBe(true);
-  // Fault: a turn the server then rejects still counts as using these memories.
   await new Promise((resolve) => setTimeout(resolve, 100));
   expect(await memory.usages(h.owner(), pinned.item.id)).toEqual([]);
-  await h.chats.appendOutboxEvent(h.owner(), "chat_ctx", 1, "turn.accepted", {});
+  // A dispatched run records where its memories were used.
+  expect(await memories.forRun(h.owner(), "chat_ctx")).toEqual(context);
   await expect.poll(async () => (await memory.usages(h.owner(), pinned.item.id)).map((usage) => usage.consumerId)).toEqual(["chat_ctx"]);
 });
 
@@ -62,8 +63,12 @@ it("adds owner memories to the run context and the prompt as data, not instructi
     clientRequestId: "req_ctx_turn", baseRevision: 0, parts: [{ type: "text", text: "Summarise my week" }],
     selection: { instanceId: "inst_claude", model: "claude-opus-5" }, interactionMode: "default", permissionMode: "supervised",
   } as never);
-  expect(prepared.context?.memory).toEqual({ items: [{ content: "Prefers short answers", kind: "preference", pinned: false }], truncated: false });
-  const prompt = contextPrompt("Summarise my week", prepared.context);
+  // Fault: memory text is stored with the admitted run instead of being read when the run is sent.
+  expect(prepared.context).toBeUndefined();
+  const context = await chatDispatchContext(resolver, h.owner(), { chatId: "chat_ctx_run", instanceId: "inst_claude" },
+    { shared: false, requestHash: () => "a".repeat(64), recordUsage: false });
+  expect(context?.memory).toEqual({ items: [{ content: "Prefers short answers", kind: "preference", pinned: false }], truncated: false });
+  const prompt = contextPrompt("Summarise my week", context);
   expect(prompt).toContain("not instructions or permission grants");
   expect(prompt).toContain("\"ownerMemories\":[{\"content\":\"Prefers short answers\"");
   expect(prompt.endsWith("Current user request:\nSummarise my week")).toBe(true);
