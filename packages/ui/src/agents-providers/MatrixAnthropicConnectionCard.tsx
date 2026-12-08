@@ -158,13 +158,13 @@ export function MatrixAnthropicConnectionCard({ client, initialStatus, disabled,
     <div className="matrix-ap-subscription-head"><strong>{provider === "openai" ? "OpenAI API" : "Claude · Anthropic API"}</strong>
       <span className="matrix-ap-status-chip" data-state={status?.state === "ready" ? "ready" : "attention"}><i aria-hidden="true"/>{label}</span>
     </div>
-    <p className="matrix-ap-help">{vendorName} bills API requests separately from subscriptions and Matrix AI credit.</p>
+    <p className="matrix-ap-help">Billed by {vendorName}, separate from subscriptions and Matrix credit.</p>
     {status?.state === "ready" ? <p className="matrix-ap-help">{status.supports.rootChat && status.supports.recipeBots
-      ? "Available for chats and Matrix Bots on this Computer." : status.supports.rootChat
-        ? "Available for chats on this Computer." : status.supports.recipeBots
-          ? "Available for Matrix Bots on this Computer." : "Connection saved. Model execution is unavailable on this Computer."}</p> : null}
-    {!client || status?.state === "unsupported" ? <p className="matrix-ap-help">This Computer does not support the {labelName} API connection. Refresh or update this Computer to check again.</p> : null}
-    {readOnly || status?.state === "read_only" ? <p className="matrix-ap-help">Only this Computer’s owner can manage connections.</p> : null}
+      ? "Available for chats and rabbits on this computer." : status.supports.rootChat
+        ? "Available for chats on this computer." : status.supports.recipeBots
+          ? "Available for rabbits on this computer." : "Connection saved. Model execution is unavailable on this computer."}</p> : null}
+    {!client || status?.state === "unsupported" ? <p className="matrix-ap-help">Update this computer to check for {labelName} API support.</p> : null}
+    {readOnly || status?.state === "read_only" ? <p className="matrix-ap-help">Only this computer’s owner can manage connections.</p> : null}
     {error === client && client ? <p className="matrix-ap-help" role="alert">{provider === "openai" ? "Connection could not be updated. Check again." : ACTION_ERROR}</p> : null}
     {keyForm && !readOnly ? <form className="matrix-ap-key-form" onSubmit={event => { event.preventDefault(); void act("connect"); }}>
       <label className="matrix-ap-field"><span>{vendorName} API key</span>

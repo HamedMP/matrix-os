@@ -100,3 +100,18 @@ it("keeps an unavailable saved route visible without borrowing another funding s
   expect(row.queryByText("Matrix AI")).toBeNull();
   expect(screen.queryByRole("button", { name: /Add account/ })).toBeNull();
 });
+
+it("lets a read-only viewer retry unavailable chat credit without opening checkout", () => {
+  const data = snapshot();
+  data.access = { mode: "read_only", reason: "insufficient_permission" };
+  data.accessSources = [];
+  const refresh = vi.fn();
+  const buy = vi.fn();
+  render(<AgentsProvidersView studioRoutes snapshot={data} selectedHarnessId={null} onSelectHarness={vi.fn()}
+    onRefresh={refresh} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={buy} />);
+  const region = within(screen.getByRole("region", {name: "Matrix AI"}));
+  expect(region.getByText("Credit unavailable")).toBeTruthy();
+  fireEvent.click(region.getByRole("button", {name: "Retry credit check"}));
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(buy).not.toHaveBeenCalled();
+});

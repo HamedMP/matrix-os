@@ -189,7 +189,7 @@ export function AgentsProvidersView({
       modelInventory={snapshot.matrixModelInventory}
       speechPreviewQuota={speechClient ? speechPreviewQuota : undefined}
       onUsageHistory={onLoadUsageHistory ? () => setHistoryLoader(() => onLoadUsageHistory) : undefined}
-      disabled={mutationsDisabled} canSetBudget={supports("set_gateway_budget")}
+      disabled={mutationsDisabled} refreshDisabled={busy || gatewayPending || enablement.pending} canSetBudget={supports("set_gateway_budget")}
       canSetAllowlist={supports("set_gateway_allowlist")} canAddCredit={supports("add_credit")}
       canSetUpstream={supports("set_gateway_upstream")} upstreamPreference={snapshot.upstreamPreference}
       onMutate={onMutate} onAddCredit={onAddCredit} onRefresh={refreshSettings}
@@ -227,7 +227,7 @@ export function AgentsProvidersView({
           {supports("add_harness") && configurationHarnessKinds.length > 0 ? (
             <button type="button" className="matrix-ap-icon-button" aria-label="Add agent" title="Add agent" onClick={() => setAddOpen(true)} disabled={mutationsDisabled}>+</button>
           ) : null}
-          <button type="button" className="matrix-ap-icon-button" aria-label="Refresh provider status" onClick={refreshSettings} disabled={busy}>↻</button>
+          <button type="button" className="matrix-ap-icon-button" aria-label="Refresh provider status" title="Check again" onClick={refreshSettings} disabled={busy}>↻</button>
         </div>
       </header>}
 

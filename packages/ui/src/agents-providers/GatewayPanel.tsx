@@ -90,6 +90,7 @@ export function GatewayPanel({
   policy,
   provider,
   disabled,
+  refreshDisabled = false,
   canSetBudget,
   modelInventory,
   speechPreviewQuota,
@@ -119,6 +120,7 @@ export function GatewayPanel({
   modelInventory?: ProviderSettingsSnapshot["matrixModelInventory"];
   speechPreviewQuota?: SpeechCapabilitiesResponse["previewQuota"];
   disabled: boolean;
+  refreshDisabled?: boolean;
   canSetBudget: boolean;
   canSetAllowlist: boolean;
   canAddCredit: boolean;
@@ -178,11 +180,8 @@ export function GatewayPanel({
       : draft);
   }, [budget]);
   const now = useLocalObservationExpiry([gatewayCreditStaleAfter(source)]) ?? Number.NaN;
-  const credit = source
-    // Display samples the real clock during deadline synchronization; actions
-    // retain the conservative NaN clock until the expiry effect is synchronized.
-    ? gatewayCreditLines(source, Number.isNaN(now) ? Date.now() : now)
-    : { primary: "Chat credit unavailable", secondary: null, stale: false };
+  // Display the observed balance while the expiry effect synchronizes.
+  const credit = gatewayCreditLines(source, Number.isNaN(now) ? Date.now() : now);
   const usageAsOf = source?.usage.asOf ?? null;
   const ready = isMatrixGatewaySourceReady(source, policy, provider, now);
   const creditRequired = source?.readiness.safeReason === "credit_required";
@@ -266,7 +265,7 @@ export function GatewayPanel({
             </span>
           </h2>
           <p className="matrix-ap-help">
-            Matrix Agent runs chats and tasks with models from Matrix AI Gateway or your connected accounts.
+            Models from Matrix AI or your accounts.
           </p>
         </div>
         <span
@@ -286,8 +285,10 @@ export function GatewayPanel({
 
       <div className="matrix-ap-credit-row">
         <div>
-          <span>Chat credit</span>
+          {credit.available && <span>Chat credit</span>}
           <strong>{credit.primary}</strong>
+          {!credit.available && <Button size="sm" variant="ghost" aria-label="Retry credit check"
+            disabled={refreshDisabled} onClick={onRefresh}>Retry</Button>}
           {credit.secondary ? <span>{credit.secondary}</span> : null}
           {reservedCredit ? <span>{reservedCredit}</span> : null}
           {credit.stale ? (

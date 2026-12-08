@@ -86,7 +86,7 @@ it("expires the existing usage freshness boundary without needing an unrelated i
   const view = show(snapshotWithCredit());
   expect(screen.getByText("$4.98")).toBeVisible();
   await act(async () => { await vi.advanceTimersByTimeAsync(301_000); });
-  expect(screen.getByText("Chat credit unavailable")).toBeVisible();
+  expect(screen.getByText("Credit unavailable")).toBeVisible();
   expect(screen.queryByText("$4.98")).not.toBeInTheDocument();
   expect(screen.getByText(/Credit last confirmed/)).toBeVisible();
   expect(view.onRefresh).not.toHaveBeenCalled();
@@ -102,7 +102,7 @@ it.each([false, true])("expires the parent-derived Matrix connection affordance 
   expect(choice).toBeEnabled();
   expect(choice).toHaveAttribute("aria-pressed", String(saved));
   await act(async () => { await vi.advanceTimersByTimeAsync(300_001); });
-  expect(screen.getByText("Chat credit unavailable")).toBeVisible();
+  expect(screen.getByText("Credit unavailable")).toBeVisible();
   expect(choice).toBeDisabled();
   expect(choice).toHaveAttribute("aria-pressed", "false");
   expect(within(connection).getByText("Not available for this connection")).toBeVisible();
@@ -117,7 +117,7 @@ it("already applies the five-minute gate when an unrelated disclosure rerenders 
   expect(screen.getByText("$4.98")).toBeVisible();
   await act(async () => { await vi.advanceTimersByTimeAsync(301_000); });
   fireEvent.click(screen.getByRole("button", { name: /^Claude Code/ }));
-  expect(screen.getByText("Chat credit unavailable")).toBeVisible();
+  expect(screen.getByText("Credit unavailable")).toBeVisible();
   expect(screen.getByText("Checked 5 minutes ago")).toBeVisible();
 });
 
@@ -126,7 +126,7 @@ it("preserves the existing inclusive five-minute boundary and expires immediatel
   await act(async () => { await vi.advanceTimersByTimeAsync(300_000); });
   expect(screen.getByText("$4.98")).toBeVisible();
   await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-  expect(screen.getByText("Chat credit unavailable")).toBeVisible();
+  expect(screen.getByText("Credit unavailable")).toBeVisible();
 });
 
 it("catches up from wall-clock time after a delayed display tick", async () => {
@@ -159,7 +159,7 @@ it("replaces the displayed check age and credit deadline without applying the ol
   expect(screen.getByText("$4.98")).toBeVisible();
   expect(vi.getTimerCount()).toBe(3);
   await act(async () => { await vi.advanceTimersByTimeAsync(240_000); });
-  expect(screen.getByText("Chat credit unavailable")).toBeVisible();
+  expect(screen.getByText("Credit unavailable")).toBeVisible();
   expect(vi.getTimerCount()).toBe(1);
   expect(view.onRefresh).not.toHaveBeenCalled();
 });
@@ -197,7 +197,7 @@ it.each(["future", "invalid", "mismatched"])("retains conservative credit deriva
   if (condition === "invalid") source.usage.asOf = "not-a-date";
   if (condition === "mismatched") source.usage.chatAvailability.asOf = new Date(Date.now() - 60_000).toISOString();
   expect(gatewayChatAvailableMicrousd(source)).toBeNull();
-  expect(gatewayCreditLines(source).primary).toBe("Chat credit unavailable");
+  expect(gatewayCreditLines(source).primary).toBe("Credit unavailable");
   if (condition === "invalid") expect(gatewayCreditStaleAfter(source)).toBeNull();
 });
 
@@ -234,10 +234,10 @@ it("never promotes expired replacement credit using the retained clock before sy
   usage.asOf = new Date(Date.parse(observedAt) - 60_000).toISOString();
   usage.chatAvailability.asOf = usage.asOf;
   view.replaceSnapshot(next);
-  expect(screen.getByText("Chat credit unavailable")).toBeVisible();
+  expect(screen.getByText("Credit unavailable")).toBeVisible();
   expect(choice).toBeDisabled();
   await act(async () => {});
-  expect(screen.getByText("Chat credit unavailable")).toBeVisible();
+  expect(screen.getByText("Credit unavailable")).toBeVisible();
   expect(choice).toBeDisabled();
   expect(screen.queryByText("$4.98")).not.toBeInTheDocument();
   expect(view.onRefresh).not.toHaveBeenCalled();
@@ -247,7 +247,7 @@ it("uses wall-clock time when a delayed credit deadline wakes after a clock jump
   const view = show(snapshotWithCredit());
   vi.setSystemTime(Date.parse(observedAt) + 3_600_000);
   await act(async () => { await vi.advanceTimersByTimeAsync(300_001); });
-  expect(screen.getByText("Chat credit unavailable")).toBeVisible();
+  expect(screen.getByText("Credit unavailable")).toBeVisible();
   expect(screen.queryByText("$4.98")).not.toBeInTheDocument();
   expect(vi.getTimerCount()).toBe(1);
   expect(view.onRefresh).not.toHaveBeenCalled();
@@ -261,7 +261,7 @@ it("rearms a credit deadline after a backward wall-clock jump without spinning",
   expect(screen.getByText("$4.98")).toBeVisible();
   expect(vi.getTimerCount()).toBe(3);
   await act(async () => { await vi.advanceTimersByTimeAsync(240_000); });
-  expect(screen.getByText("Chat credit unavailable")).toBeVisible();
+  expect(screen.getByText("Credit unavailable")).toBeVisible();
   expect(vi.getTimerCount()).toBe(1);
   expect(view.onRefresh).not.toHaveBeenCalled();
 });
@@ -295,14 +295,14 @@ it.each([300_000, 300_001])("expires credit and connection eligibility when effe
     expect(screen.getByText("$4.98")).toBeVisible();
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
   }
-  expect(screen.getByText("Chat credit unavailable")).toBeVisible();
+  expect(screen.getByText("Credit unavailable")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: /^Pi/ }));
   const connection = screen.getByRole("group", { name: "Pi connection" });
   const choice = within(connection).getByRole("button", { name: /Use Matrix AI/ });
   expect(choice).toBeDisabled();
   expect(vi.getTimerCount()).toBe(1);
   await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
-  expect(screen.getByText("Chat credit unavailable")).toBeVisible();
+  expect(screen.getByText("Credit unavailable")).toBeVisible();
   expect(choice).toBeDisabled();
   expect(onRefresh).not.toHaveBeenCalled();
   expect(onMutate).not.toHaveBeenCalled();
