@@ -72,5 +72,5 @@ it("explains a too-large fork with the allowlisted sentence", async () => {
   expect(result.current.errorFor(ids[1]!)).toBe(FORK_TOO_LARGE);
   render(<MessageActionBar onFork={() => {}} error={result.current.errorFor(ids[1]!)} />);
   fireEvent.click(screen.getByLabelText("Fork"));
-  expect(screen.getByRole("alert").textContent).toContain("Fork from a later reply");
+  expect(screen.getByRole("alert").textContent).toContain("Fork from an earlier reply");
 });
