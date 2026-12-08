@@ -13,7 +13,8 @@ import { createMemoryRoutes } from "../memory/routes.js";
 export interface Ws5ChatRouteOptions {
   app: Hono;
   chatRepository: ChatRepository | null;
-  orchestrator: CanonicalChatOrchestrator | null;
+  /** Only its run cancel is used here (R2 "Stop and rewind"). */
+  orchestrator: Pick<CanonicalChatOrchestrator, "cancelRun"> | null;
   getPrincipal(context: Context): RequestPrincipal;
   /** Flag source for the WS-5 gates; the process environment by default. */
   env?: Readonly<Record<string, string | undefined>>;
@@ -24,7 +25,7 @@ export interface Ws5ChatRouteOptions {
  * routes so their literal segments (`master`, `fork`, `rewind`) are never parsed as Chat ids.
  */
 export function registerWs5ChatRoutes(options: Ws5ChatRouteOptions): void {
-  const { app, chatRepository, getPrincipal, env } = options;
+  const { app, chatRepository, orchestrator, getPrincipal, env } = options;
   app.route("/", createMasterChatRoutes({
     repository: chatRepository ? new MasterChatRepository(chatRepository) : null,
     getPrincipal, env,
@@ -32,6 +33,7 @@ export function registerWs5ChatRoutes(options: Ws5ChatRouteOptions): void {
   app.route("/", createChatBranchingRoutes({
     fork: chatRepository ? new ChatForkRepository(chatRepository) : null,
     rewind: chatRepository ? new ChatRewindRepository(chatRepository) : null,
+    ...(orchestrator ? { cancelRun: (owner, chatId, runId) => orchestrator.cancelRun(owner, chatId, runId) } : {}),
     getPrincipal, env,
   }));
   app.route("/", createMemoryRoutes({

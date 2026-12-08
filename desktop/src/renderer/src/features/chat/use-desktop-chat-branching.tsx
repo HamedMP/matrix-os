@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ChatForkProvenance, createWs5ChatClient, MessageActionBar, RewindMarker, useChatBranching, useStudioV2Chat, type Ws5ChatRequest } from "@matrix-os/ui";
+import { ChatForkProvenance, createWs5ChatClient, MessageActionBar, RewindConfirm, RewindMarker, useChatBranching, useStudioV2Chat, type Ws5ChatRequest } from "@matrix-os/ui";
 import type { ApiClient } from "../../lib/api";
 import type { ConversationMessagePresentation, ConversationPresentationCallbacks } from "../../components/conversation/presentation";
 import { createDesktopFeatureFlagSource } from "../support/desktop-feature-flags";
@@ -29,8 +29,14 @@ export function useDesktopChatBranching(api: ApiClient | null | undefined, chatI
   return (openChat: (chatId: string, title?: string) => void): Pick<ConversationPresentationCallbacks, "renderMessageActions" | "renderMessageAfter"> => {
     if (!client) return {};
     return {
-      renderMessageAfter: (message: ConversationMessagePresentation) => branching.rewind?.throughMessageId === message.id
-        ? <RewindMarker hiddenMessages={branching.rewind.hiddenMessages} onUndo={() => { void branching.undoRewind(); }} /> : null,
+      renderMessageAfter: (message: ConversationMessagePresentation) => (
+        <>
+          {branching.pendingRewindConfirm?.messageId === message.id
+            ? <RewindConfirm busy={branching.rewindBusy !== null} onConfirm={() => { void branching.confirmRewind(); }} onCancel={branching.cancelRewindConfirm} /> : null}
+          {branching.rewind?.throughMessageId === message.id
+            ? <RewindMarker hiddenMessages={branching.rewind.hiddenMessages} onUndo={() => { void branching.undoRewind(); }} /> : null}
+        </>
+      ),
       renderMessageActions: (message: ConversationMessagePresentation) => message.id.startsWith("msg_") ? (
         <MessageActionBar
           onRewind={() => { void branching.rewindTo(message.id); }}
