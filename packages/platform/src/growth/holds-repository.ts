@@ -146,12 +146,15 @@ export type ClaimResult =
 
 /**
  * Claims the owner's hold. One guarded UPDATE decides the race: exactly one of
- * any number of concurrent claims sets `claimed_at`. A claim in flight at
- * expiry still wins within the 2 min grace. Owner mismatch reads as not found.
+ * any number of concurrent claims sets `claimed_at`. `at` is the server time
+ * the claim reached the route: a claim received before expiry still commits
+ * within the 2 min grace; one received after `expires_at` is refused even
+ * inside the grace (spec §10). `committedAt` defaults to the database clock.
+ * Owner mismatch reads as not found.
  */
 export async function claimHold(
   db: PlatformDB,
-  input: { clerkUserId: string; at: Date } & ({ holdId: string } | { regionId: string }),
+  input: { clerkUserId: string; at: Date; committedAt?: Date } & ({ holdId: string } | { regionId: string }),
 ): Promise<ClaimResult> {
   return db.transaction(async (trx) => {
     let holdQuery = trx.executor.selectFrom('growth_waitlist_holds')
@@ -164,12 +167,13 @@ export async function claimHold(
     if (!hold) return { kind: 'not_found' };
     if (hold.claimed_at) return { kind: 'already_claimed', holdId: hold.id, regionId: hold.region_id };
     const atIso = input.at.toISOString();
-    const graceCutoff = new Date(input.at.getTime() - HOLD_CLAIM_GRACE_MS).toISOString();
+    const committed = input.committedAt ? sql`${input.committedAt.toISOString()}::timestamptz` : sql`now()`;
     const claimed = await trx.executor.updateTable('growth_waitlist_holds')
       .set({ claimed_at: atIso, revision: sql<number>`LEAST(revision + 1, ${MAX_HOLD_REVISION})` })
       .where('id', '=', hold.id)
       .where('claimed_at', 'is', null).where('released_at', 'is', null)
-      .where(sql<boolean>`expires_at::timestamptz > ${graceCutoff}::timestamptz`)
+      .where(sql<boolean>`expires_at::timestamptz > ${atIso}::timestamptz`)
+      .where(sql<boolean>`${committed} < expires_at::timestamptz + make_interval(secs => ${HOLD_CLAIM_GRACE_MS / 1000})`)
       .returning('id')
       .executeTakeFirst();
     if (!claimed) {

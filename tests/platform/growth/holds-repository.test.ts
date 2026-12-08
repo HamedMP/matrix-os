@@ -64,19 +64,21 @@ describe('waitlist holds', () => {
     await join(db, 'user_a');
     await inviteNext(db, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'ops' });
     const results = await Promise.all(Array.from({ length: 20 }, () =>
-      claimHold(db, { clerkUserId: 'user_a', regionId: REGION.id, at: T0 })));
+      claimHold(db, { clerkUserId: 'user_a', regionId: REGION.id, at: T0, committedAt: T0 })));
     expect(results.filter((result) => result.kind === 'claimed')).toHaveLength(1);
     expect(results.filter((result) => result.kind === 'already_claimed')).toHaveLength(19);
   });
 
-  it('accepts a claim within the 2 min grace and refuses one after it', async () => {
-    await join(db, 'user_a');
-    await join(db, 'user_b');
-    await inviteNext(db, { regionId: REGION.id, count: 2, at: T0, invitedBy: 'ops' });
-    const late = at(HOLD_DURATION_MS + 60_000);
-    expect((await claimHold(db, { clerkUserId: 'user_a', regionId: REGION.id, at: late })).kind).toBe('claimed');
-    const tooLate = at(HOLD_DURATION_MS + 3 * 60_000);
-    expect((await claimHold(db, { clerkUserId: 'user_b', regionId: REGION.id, at: tooLate })).kind).toBe('expired');
+  it('gives the 2 min grace only to a claim received before expiry', async () => {
+    for (const owner of ['user_a', 'user_b', 'user_c']) await join(db, owner);
+    await inviteNext(db, { regionId: REGION.id, count: 3, at: T0, invitedBy: 'ops' });
+    const expiry = HOLD_DURATION_MS;
+    // Received a second before expiry, committed a minute after: wins.
+    expect((await claimHold(db, { clerkUserId: 'user_a', regionId: REGION.id, at: at(expiry - 1_000), committedAt: at(expiry + 60_000) })).kind).toBe('claimed');
+    // Received after the countdown ended, even inside the grace: refused.
+    expect((await claimHold(db, { clerkUserId: 'user_b', regionId: REGION.id, at: at(expiry + 1_000), committedAt: at(expiry + 1_000) })).kind).toBe('expired');
+    // Received before expiry but committed after the grace: refused.
+    expect((await claimHold(db, { clerkUserId: 'user_c', regionId: REGION.id, at: at(expiry - 1_000), committedAt: at(expiry + 3 * 60_000) })).kind).toBe('expired');
   });
 
   it('does not let another owner claim a hold', async () => {
