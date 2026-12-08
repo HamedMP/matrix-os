@@ -41,6 +41,15 @@ import { useUi } from "../../stores/ui";
 import OrganizationSection from "../organization/OrganizationSection";
 import NotificationsSection from "./sections/NotificationsSection";
 import DesktopVoiceSettings, { VoiceSettingsIcon, useVoiceSettingsVisible } from "../voice/DesktopVoiceSettings";
+import { SettingsFrame as StudioSettingsFrame, resolveSettingsSectionId as resolveStudioSectionId } from "@matrix-os/ui/settings";
+import { lifecycleFlagsOn } from "@matrix-os/ui/billing";
+import "@matrix-os/ui/settings.css";
+import { ensureDesktopSettingsPages, INSTALLED_APPS_FLAG } from "./studio-settings-pages";
+import { ensureDesktopUsageSegment } from "./studio-status-usage";
+
+// Studio v2 (spec 2792 LC-11): pages for the shared frame; shown only when the flags are on.
+ensureDesktopSettingsPages();
+ensureDesktopUsageSegment();
 
 export type SettingsSectionId =
   | "account"
@@ -97,6 +106,11 @@ export function isSettingsSectionId(value: string): value is SettingsSectionId {
   return SECTIONS.some((candidate) => candidate.id === value);
 }
 
+/** Studio v2 lifecycle flags (swarm-stub for WS-2 client.flags; the dev build sets VITE_MATRIX_FLAGS). */
+function studioSettingsEnabled(): boolean {
+  return lifecycleFlagsOn(import.meta.env.VITE_MATRIX_FLAGS);
+}
+
 export function resolveSettingsSectionId(value: string): SettingsSectionId | null {
   if (value === "agent" || value === "providers") return "agents-providers";
   return isSettingsSectionId(value) ? value : null;
@@ -145,6 +159,31 @@ export function SettingsSidebar({
   );
 }
 
+function resolveRequestedSection(requested: string): SettingsSectionId | null {
+  if (studioSettingsEnabled()) return resolveStudioSectionId(requested) as SettingsSectionId;
+  return resolveSettingsSectionId(requested);
+}
+
+/** The Studio v2 shared Settings frame (spec 2792 LC-11), the same one Web renders. */
+function StudioSettingsView({ section, onNavigate, automaticCreditRefreshEnabled, active }: {
+  section: string;
+  onNavigate: (id: string) => void;
+  automaticCreditRefreshEnabled: boolean;
+  active: boolean;
+}) {
+  const installsAvailable = useInstalledApps()?.available === true;
+  return (
+    <div className="flex min-h-0 flex-1">
+      <StudioSettingsFrame
+        activeId={section}
+        onNavigate={onNavigate}
+        flagOn={(flag) => flag !== INSTALLED_APPS_FLAG || installsAvailable}
+        context={{ automaticCreditRefreshEnabled, active }}
+      />
+    </div>
+  );
+}
+
 export default function SettingsView({
   section: controlledSection,
   onSectionChange,
@@ -166,10 +205,21 @@ export default function SettingsView({
   useEffect(() => {
     if (!requestedSection) return;
     if (controlledSection !== undefined) return;
-    const resolvedSection = resolveSettingsSectionId(requestedSection);
+    const resolvedSection = resolveRequestedSection(requestedSection);
     if (resolvedSection) setLocalSection(resolvedSection);
     useUi.getState().clearRequestedSettingsSection();
   }, [controlledSection, requestedSection]);
+
+  if (studioSettingsEnabled() && controlledSection === undefined) {
+    return (
+      <StudioSettingsView
+        section={section}
+        onNavigate={(id) => setLocalSection(id as SettingsSectionId)}
+        automaticCreditRefreshEnabled={automaticCreditRefreshEnabled}
+        active={active}
+      />
+    );
+  }
 
   return (
     <div className="flex min-h-0 flex-1">

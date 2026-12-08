@@ -1,4 +1,5 @@
 import type { useAuth } from "@clerk/nextjs";
+import { lifecycleFlagsOn } from "@matrix-os/ui/billing";
 import {
   MATRIX_HOSTED_BILLING_PLANS,
   MATRIX_HOSTED_BILLING_REGIONS,
@@ -111,4 +112,9 @@ export function getMatrixBillingSuccessRedirectUrl(): string {
       : fallbackOrigin;
 
   return new URL(MATRIX_BILLING_SUCCESS_RETURN_PATH, appOrigin).toString();
+}
+
+/** Studio v2 lifecycle UI is on only with studio_v2 + studio_v2_lifecycle (swarm-stub for WS-2 client.flags). */
+export function studioLifecycleEnabled(): boolean {
+  return lifecycleFlagsOn(process.env.NEXT_PUBLIC_MATRIX_FLAGS);
 }

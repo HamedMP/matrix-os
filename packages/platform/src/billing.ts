@@ -4,6 +4,7 @@ import {
   MATRIX_HOSTED_BILLING_REGIONS,
   MATRIX_HOSTED_BILLING_REGION_SLUGS,
   MATRIX_HOSTED_MACHINE_PROFILES,
+  retiredMatrixServerTypes,
   type MatrixBillingPublicEntitlement,
   type MatrixFreePlanSlug,
   type MatrixHostedBillingRegionSlug,
@@ -165,7 +166,11 @@ export function projectPublicBillingEntitlement(
   const allowedSelections = candidatePlans.flatMap((plan) =>
     MATRIX_HOSTED_BILLING_REGIONS.flatMap((region) => {
       const serverType = resolveServerType(runtimeCatalog, plan.defaultCatalogSku, region.slug);
-      if (!serverType || (!entitledPlan && !allowedServerTypes.has(serverType.toLowerCase()))) return [];
+      if (!serverType) return [];
+      // An override granted on a retired Builder/Max shape still allows that plan in its zone.
+      const allowed = allowedServerTypes.has(serverType.toLowerCase())
+        || retiredMatrixServerTypes(plan.slug, region.slug).some((retired) => allowedServerTypes.has(retired));
+      if (!entitledPlan && !allowed) return [];
       return [{ planSlug: plan.slug, regionSlug: region.slug }];
     }),
   );
@@ -381,9 +386,11 @@ export function deriveStripeEntitlement(
     selectedPlan.defaultCatalogSku,
     'region_fsn1',
   );
-  const allowedServerTypes = Array.from(new Set(
-    selectedPlan.allowedCatalogSkus.flatMap((sku) => resolveServerTypes(options.runtimeCatalog, sku)),
-  ));
+  // Current shapes, then the retired Builder/Max shapes an existing machine may still run on (spec 2792 LC-3).
+  const allowedServerTypes = Array.from(new Set([
+    ...selectedPlan.allowedCatalogSkus.flatMap((sku) => resolveServerTypes(options.runtimeCatalog, sku)),
+    ...selectedPlan.allowedCatalogSkus.flatMap((sku) => retiredMatrixServerTypes(`matrix_${sku}` as MatrixBillingPlanSlug)),
+  ]));
   const gracePeriodEndsAt = getGracePeriodEnd(
     subscription.status,
     subscription.currentPeriodEnd,

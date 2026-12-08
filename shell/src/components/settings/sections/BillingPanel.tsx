@@ -29,6 +29,7 @@ import {
   MATRIX_BILLING_REGIONS,
   MATRIX_BILLING_SERVER_PROFILES,
   resolveMatrixServerProfile,
+  studioLifecycleEnabled,
 } from "@/lib/billing";
 import type {
   BillingAccessIssue,
@@ -45,6 +46,7 @@ import {
 } from "@/components/onboarding/developer-tools";
 import { DeveloperToolsSelector } from "@/components/onboarding/DefaultInstallsStep";
 import { BillingCheckoutPanel } from "./BillingCheckoutPanel";
+import { BillingStudioPlanPicker } from "./BillingStudioPlanPicker";
 import {
   captureBillingTelemetry,
   type BillingInterval,
@@ -805,7 +807,21 @@ function BillingPanelInner({
           disabled={Boolean(activeCheckout)}
           className="min-w-0 rounded-2xl border border-[#E0E1CA] bg-[#FCFCF8] p-4 shadow-[0_2px_8px_rgba(31,45,29,0.07)] disabled:opacity-75 sm:p-5"
         >
-          <SelectionTriggerCards
+          {studioLifecycleEnabled() ? (
+            <BillingStudioPlanPicker
+              profiles={allowedProfiles}
+              regions={allowedRegions}
+              selectedProfile={selectedProfile}
+              selectedRegion={selectedRegion}
+              developerTools={effectiveDeveloperTools}
+              onSelectProfile={handleProfileSelect}
+              onSelectRegion={handleRegionSelect}
+              onToggleDeveloperTool={(tool) => setDeveloperTools(
+                (current) => nextDeveloperToolsSelection(current, tool, developerToolLimit === 1),
+              )}
+              onClearDeveloperTools={() => setDeveloperTools([])}
+            />
+          ) : <SelectionTriggerCards
             profiles={allowedProfiles}
             regions={allowedRegions}
             selectedProfile={selectedProfile}
@@ -823,7 +839,7 @@ function BillingPanelInner({
               (current) => nextDeveloperToolsSelection(current, tool, developerToolLimit === 1),
             )}
             onClearDeveloperTools={() => setDeveloperTools([])}
-          />
+          />}
         </fieldset>
       </div>
       <BillingCheckoutPanel

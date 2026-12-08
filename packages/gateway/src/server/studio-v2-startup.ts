@@ -16,6 +16,7 @@ import type { ServerMessage } from "./types.js";
 import { startBrainStudio } from "../startup/brain.js";
 
 import { startVoiceStudio } from "../voice/live/studio.js";
+import { startLifecycleStudio } from "../lifecycle/register.js";
 
 /**
  * Studio v2 startup composer (program spec 2780, ownership: gateway `server.ts` line budget).
@@ -123,6 +124,7 @@ export const STUDIO_V2_MODULES: readonly StudioV2Module[] = [
   // ws<N>: { id: "ws<N>-<area>", start: start<Area>Studio },
   { id: "ws7-brain", start: startBrainStudio },
   { id: "ws14-voice", start: startVoiceStudio },
+  { id: "ws15-lifecycle", start: startLifecycleStudio },
 ];
 
 export interface StudioV2Started {

@@ -24,6 +24,8 @@
 @import "@matrix-os/ui/onboarding-support-dock.css";
 @import "@matrix-os/ui/chat-import.css";
 @import "@matrix-os/ui/ai-usage.css";
+@import "@matrix-os/ui/billing.css";
+@import "@matrix-os/ui/settings.css";
 @import "@matrix-os/ui/studio.css";
 
 /* Opt-in command-list motion: immediate entry, delayed fade on exit. */
