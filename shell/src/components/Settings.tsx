@@ -54,6 +54,12 @@ import type { DeveloperToolId } from "./onboarding/developer-tools";
 import type { TerminalLaunchAction } from "@/lib/terminal-launch";
 import OrganizationSection from "./settings/sections/OrganizationSection";
 import { NotificationsSection } from "./settings/sections/NotificationsSection";
+import { SettingsFrame as StudioSettingsFrame } from "@matrix-os/ui/settings";
+import { ensureShellSettingsPages, HOSTED_ONLY_FLAG } from "./settings/studio-settings-pages";
+import { studioLifecycleEnabled } from "@/lib/billing";
+
+// Studio v2 (spec 2792 LC-11): pages for the shared frame; listed only when the flags are on.
+ensureShellSettingsPages();
 
 
 const sections = [
@@ -264,6 +270,9 @@ function SettingsFrame({
       }, [])
     : standardFrameSections;
   const [activeSection, setActiveSection] = useState<SectionId>(openingSection);
+  // Studio v2 frame: registered pages only. Onboarding and locked billing keep today's frame.
+  const studioFrame = studioLifecycleEnabled() && !onboardingMode && !resolvedLockedSection;
+  const [studioSection, setStudioSection] = useState<string>(openingSection);
   // Tracks prior open/link state so section adjustment below can detect an
   // explicit navigation request. Uses the React-documented "store previous
   // prop in state" pattern (state, not a ref): reading/writing a ref during
@@ -321,6 +330,7 @@ function SettingsFrame({
   } else if (open && (justOpened || sectionRequested)) {
     setMobileDetail(openingSection !== "appearance");
     if (activeSection !== openingSection) setActiveSection(openingSection);
+    if (studioSection !== openingSection) setStudioSection(openingSection);
   } else if (!open) {
     if (activeSection !== resolvedDefaultSection) setActiveSection(resolvedDefaultSection);
   }
@@ -398,6 +408,20 @@ function SettingsFrame({
             )}
           </header>
 
+          {studioFrame ? (
+            <div className="min-h-0 flex-1">
+              <StudioSettingsFrame
+                activeId={studioSection}
+                onNavigate={setStudioSection}
+                flagOn={(flag) => flag !== HOSTED_ONLY_FLAG || showBillingSection}
+                context={{
+                  open, mobile, billingActive, billingMode,
+                  onBillingCheckoutIntent, onBillingCheckoutNavigate, billingCheckoutReturnPath, billingCheckoutRuntimeSlot,
+                  onOpenProviderTerminalSession, onOpenGithubDisconnectTerminal, onOpenImportedChat,
+                }}
+              />
+            </div>
+          ) : (
           <div className={`flex min-h-0 flex-1 ${mobile ? "flex-col" : "flex-row"}`}>
             <aside hidden={mobile && mobileDetail} className={mobile ? 'min-h-0 flex-1 overflow-y-auto bg-card' : 'flex w-full shrink-0 flex-col border-b border-sidebar-border bg-sidebar text-sidebar-foreground p-2 sm:w-52 sm:border-b-0 sm:border-r'}>
               <SettingsNavigation sections={frameVisibleSections} activeSection={activeSection} mobile={mobile} onboarding={onboardingMode} freePlan={onboardingDefaultInstalls?.freePlan === true} lockedSection={resolvedLockedSection}
@@ -441,6 +465,7 @@ function SettingsFrame({
             </main>
             {showMobileAccountFooter && <SettingsAccountFooter />}
           </div>
+          )}
         </div>
       </div>
     </div>
