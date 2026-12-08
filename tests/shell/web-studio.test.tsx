@@ -6,7 +6,7 @@
 // launcher entry visible with the flags off.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor } from "@testing-library/react";
+import { act, within, cleanup, fireEvent, render as rtlRender, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 function render(ui: React.ReactElement) {
@@ -146,6 +146,20 @@ describe("Web Studio", () => {
     expect(useDesktopMode.getState().mode).toBe(modeBefore);
     expect(warn).toHaveBeenCalledWith("[studio] view launch refused:", "missing");
     warn.mockRestore();
+  });
+
+  // Fault: the Web sheet advertising keys the browser keeps (Cmd+W, Cmd+T, Cmd+Shift+T), so users close the browser tab.
+  it("the Web shortcut sheet leaves out browser-reserved keys", () => {
+    HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); };
+    HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) { this.removeAttribute("open"); };
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    fireEvent.keyDown(window, { key: "?" });
+    const sheet = screen.getByRole("dialog", { name: "Keyboard shortcuts" });
+    expect(within(sheet).getByText("Command palette")).toBeInTheDocument();
+    expect(within(sheet).queryByText("Close tab")).toBeNull();
+    expect(within(sheet).queryByText("Reopen closed tab")).toBeNull();
+    expect(within(sheet).queryByText("New terminal")).toBeNull();
   });
 
   it("a corrupt stored value falls back to defaults", async () => {
