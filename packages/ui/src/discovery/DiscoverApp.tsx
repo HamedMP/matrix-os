@@ -1,6 +1,8 @@
-import { useMemo, useRef, useState, type ReactNode } from "react";
-import { Plus } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ExternalLink, Plus } from "lucide-react";
 import { DISCOVERY_VIEW_LABELS, programmeWeek, type CreateProgrammeRequest, type DiscoveryLink, type DiscoveryView, type InvitationFilter, InvitationFilterSchema, type Programme } from "@matrix-os/contracts/discovery";
+import { Button } from "../Button.js";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select.js";
 import { createDiscoveryClient, DiscoveryClientError, type DiscoveryClient } from "./client/discovery-client.js";
 import { EmptyTile } from "./empty/EmptyTiles.js";
 import type { EmptyTileKind } from "./empty/empty-tiles-copy.js";
@@ -19,6 +21,7 @@ import { PeopleAndRoles } from "./settings/PeopleAndRoles.js";
 import type { FirstDiscoveryPath } from "./home/FirstDiscovery.js";
 import { useDelayedFlag, useDiscovery } from "./use-discovery.js";
 import { DiscoverScopeContext } from "./use-shortcut.js";
+import { DiscoveryStudioContext } from "./primitives/studio-context.js";
 
 const VIEW_EMPTY: Partial<Record<DiscoveryView, EmptyTileKind>> = {
   interviews: "interviews",
@@ -37,6 +40,8 @@ export interface DiscoverAppProps {
   captureAvailable?: boolean;
   /** Hide the in-window Discovery nav when the Team rail renders it. */
   hideNav?: boolean;
+  /** Use the Appearance-driven styles of a tab hosted inside Studio. */
+  studio?: boolean;
   now?: () => number;
   pollMs?: number;
   /** The view to open on (a Studio tab's `params.view`). */
@@ -44,30 +49,62 @@ export interface DiscoverAppProps {
 }
 
 type DiscoveryState = ReturnType<typeof useDiscovery>;
+type HomeAction = "new-interview" | "share-report";
+const HOME_ACTION_FOCUS: Record<HomeAction, string> = {
+  "new-interview": ".mdisc-wizard input",
+  "share-report": '[role="tab"][aria-selected="true"]',
+};
 
 /** The `__discover__` built-in: Discovery home, first run and the Discovery views (spec 2790). */
-export function DiscoverApp({ baseUrl = "", client: injected, captureAvailable = false, hideNav = false, now = Date.now, pollMs, initialView = "programmes" }: DiscoverAppProps) {
+export function DiscoverApp({ baseUrl = "", client: injected, captureAvailable = false, hideNav = false, studio = false, now = Date.now, pollMs, initialView = "programmes" }: DiscoverAppProps) {
   const client = useMemo(() => injected ?? createDiscoveryClient({ baseUrl }), [injected, baseUrl]);
   const state = useDiscovery(client, pollMs ? { pollMs } : {});
   const showSkeleton = useDelayedFlag(state.load.kind === "loading");
+  const surfaceClass = studio ? "mdisc-root mdisc-studio" : "mdisc-root";
 
   if (state.load.kind === "unavailable") {
-    return <Centered title="Discover is off on this computer" body="Turn on Studio v2 and Discover to find the work worth automating." />;
+    return <Centered className={surfaceClass} title="Discover is off on this computer" body="Turn on Studio v2 and Discover to find the work worth automating." />;
   }
   if (state.load.kind === "error") {
-    return <Centered title="Discover could not load" body={state.load.message} action={<button type="button" className="mdisc-button" onClick={() => void state.reload()}>Try again</button>} />;
+    return <Centered className={surfaceClass} title="Discover could not load" body={state.load.message} action={<button type="button" className="mdisc-button" onClick={() => void state.reload()}>Try again</button>} />;
   }
   if (state.load.kind === "loading" || !state.status) {
-    return <div className="mdisc-root" aria-busy="true">{showSkeleton ? <div className="mdisc-skeleton" aria-label="Loading Discover" /> : null}</div>;
+    return <div className={surfaceClass} aria-busy="true">{showSkeleton ? <div className="mdisc-skeleton" aria-label="Loading Discover" /> : null}</div>;
   }
-  return <DiscoverWorkspace key={initialView} state={state} client={client} captureAvailable={captureAvailable} hideNav={hideNav} now={now} initialView={initialView} />;
+  return (
+    <DiscoveryStudioContext value={studio}>
+      <DiscoverWorkspace key={initialView} state={state} client={client} captureAvailable={captureAvailable} hideNav={hideNav} studio={studio} surfaceClass={surfaceClass} now={now} initialView={initialView} />
+    </DiscoveryStudioContext>
+  );
 }
 
-function DiscoverWorkspace({ state, client, captureAvailable, hideNav, now, initialView }: { state: DiscoveryState; client: DiscoveryClient; captureAvailable: boolean; hideNav: boolean; now: () => number; initialView: DiscoveryView }) {
-  const [view, setViewState] = useState<DiscoveryView>(initialView);
+/**
+ * The view on screen plus a one-shot Home shortcut. The destination reads the shortcut on mount,
+ * so it is consumed after one commit: a later programme switch opens the ordinary list, even if
+ * the previous wizard was closed. The launching header button unmounts, so focus moves into the
+ * destination.
+ */
+function useDestination(initialView: DiscoveryView) {
+  const [destination, setDestination] = useState<{ view: DiscoveryView; homeAction?: HomeAction }>({ view: initialView });
+  const { view, homeAction = null } = destination;
+  const scrollRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!homeAction) return;
+    scrollRef.current?.querySelector<HTMLElement>(HOME_ACTION_FOCUS[homeAction])?.focus();
+    setDestination(current => current === destination ? { view } : current);
+  }, [destination, homeAction, view]);
+  const go = useCallback((next: DiscoveryView) => setDestination({ view: next }), []);
+  const openHomeAction = useCallback((action: HomeAction) => {
+    setDestination({ view: action === "new-interview" ? "interviews" : "adoption", homeAction: action });
+  }, []);
+  return { view, homeAction, go, openHomeAction, scrollRef };
+}
+
+function DiscoverWorkspace({ state, client, captureAvailable, hideNav, studio, surfaceClass, now, initialView }: { state: DiscoveryState; client: DiscoveryClient; captureAvailable: boolean; hideNav: boolean; studio: boolean; surfaceClass: string; now: () => number; initialView: DiscoveryView }) {
+  const { view, homeAction, go, openHomeAction: goHomeAction, scrollRef } = useDestination(initialView);
   /** A home count's filter (#4210); any other navigation clears it. */
   const [filter, setFilter] = useState<InvitationFilter | null>(null);
-  const setView = (next: DiscoveryView) => { setFilter(null); setViewState(next); };
+  const setView = (next: DiscoveryView) => { setFilter(null); go(next); };
   const [creating, setCreating] = useState(false);
   const afterCreate = useRef<DiscoveryView>("programmes");
   const rootRef = useRef<HTMLDivElement>(null);
@@ -76,39 +113,45 @@ function DiscoverWorkspace({ state, client, captureAvailable, hideNav, now, init
   const programme = state.programmes.find((p) => p.id === state.selectedId) ?? null;
   const open = (link: DiscoveryLink) => {
     if (link.programmeId && link.programmeId !== state.selectedId) state.setSelectedId(link.programmeId);
-    setViewState(link.view);
+    setView(link.view);
     const parsed = InvitationFilterSchema.safeParse(link.filter ?? {});
     setFilter(link.view === "interviews" && parsed.success && (parsed.data.status || parsed.data.team) ? parsed.data : null);
   };
+  const openHomeAction = (action: HomeAction) => { setFilter(null); goHomeAction(action); };
 
   return (
     <DiscoverScopeContext value={rootRef}>
-    <div className="mdisc-root" ref={rootRef} tabIndex={-1}>
+    <div className="mdisc-frame">
+    <div className={surfaceClass} ref={rootRef} tabIndex={-1}>
       {hideNav ? null : (
         <DiscoverNavigationLocation>
           <DiscoverySidebarGroup title="Discovery" counts={status.counts} active={view} onSelect={setView} />
-          <ProgrammePicker state={state} />
+          {studio ? null : <ProgrammePicker state={state} />}
         </DiscoverNavigationLocation>
       )}
       <main className="mdisc-main">
-        {programme ? <ProgrammeHeader programme={programme} now={now} stale={state.stale} onNew={isAdmin ? () => setCreating(true) : null} /> : null}
-        <div className="mdisc-scroll">
-          <ViewContent view={view} filter={filter} onClearFilter={() => setFilter(null)} state={state} client={client} programme={programme} isAdmin={isAdmin} captureAvailable={captureAvailable} now={now} onOpen={open} onCreate={(path) => { afterCreate.current = path === "interviews" ? "interviews" : "programmes"; setCreating(true); }} />
+        {programme ? <ProgrammeHeader programme={programme} now={now} stale={state.stale}
+          programmeSelector={studio && state.programmes.length > 1 ? <ProgrammePicker state={state} studio /> : null}
+          actions={isAdmin && <ProgrammeActions studio={studio} view={view} onHomeAction={openHomeAction} onCreate={() => setCreating(true)} />}
+        /> : null}
+        <div className="mdisc-scroll" ref={scrollRef}>
+          <ViewContent view={view} homeAction={homeAction} filter={filter} onClearFilter={() => setFilter(null)} state={state} client={client} programme={programme} isAdmin={isAdmin} captureAvailable={captureAvailable} now={now} onOpen={open} onCreate={(path) => { afterCreate.current = path === "interviews" ? "interviews" : "programmes"; setCreating(true); }} />
         </div>
       </main>
       {creating ? <CreateProgramme state={state} hostLabel={status.host.label} onDone={() => { setCreating(false); setView(afterCreate.current); afterCreate.current = "programmes"; }} onCancel={() => setCreating(false)} /> : null}
+    </div>
     </div>
     </DiscoverScopeContext>
   );
 }
 
-interface ProgrammeViewProps { client: DiscoveryClient; programme: Programme; isAdmin: boolean; captureAvailable: boolean; now: () => number; changeSeq: number; filter: InvitationFilter | null; onClearFilter: () => void }
+interface ProgrammeViewProps { client: DiscoveryClient; programme: Programme; isAdmin: boolean; captureAvailable: boolean; now: () => number; changeSeq: number; filter: InvitationFilter | null; onClearFilter: () => void; homeAction: HomeAction | null }
 
 const PROGRAMME_VIEWS: Partial<Record<DiscoveryView, (props: ProgrammeViewProps) => ReactNode>> = {
-  interviews: ({ client, programme, isAdmin, now, changeSeq, filter, onClearFilter }) => (filter && isAdmin
+  interviews: ({ client, programme, isAdmin, now, changeSeq, filter, onClearFilter, homeAction }) => (filter && isAdmin
     ? <FilteredInvitations client={client} programmeId={programme.id} filter={filter} onClear={onClearFilter} />
-    : <InterviewsView key={programme.id} client={client} programme={programme} isAdmin={isAdmin} now={now} changeSeq={changeSeq} />),
-  adoption: ({ client, programme, isAdmin }) => <AdoptionView key={programme.id} client={client} programme={programme} isAdmin={isAdmin} />,
+    : <InterviewsView key={programme.id} client={client} programme={programme} isAdmin={isAdmin} now={now} changeSeq={changeSeq} startNewInterview={homeAction === "new-interview"} />),
+  adoption: ({ client, programme, isAdmin, homeAction }) => <AdoptionView key={programme.id} client={client} programme={programme} isAdmin={isAdmin} initialTab={homeAction === "share-report" ? "report" : "projects"} />,
   opportunities: ({ client, programme, isAdmin }) => <OpportunitiesView key={programme.id} client={client} programme={programme} isAdmin={isAdmin} />,
   questionnaires: ({ client, programme, isAdmin, captureAvailable }) => <QuestionnairesView key={programme.id} client={client} programme={programme} isAdmin={isAdmin} desktopCapable={captureAvailable} />,
   settings: ({ client, programme, isAdmin }) => (isAdmin
@@ -116,7 +159,7 @@ const PROGRAMME_VIEWS: Partial<Record<DiscoveryView, (props: ProgrammeViewProps)
     : <EmptyState title="Discovery settings" body="Only programme admins change these." />),
 };
 
-function ViewContent({ view, state, client, programme, isAdmin, captureAvailable, now, onOpen, onCreate, filter, onClearFilter }: {
+function ViewContent({ view, state, client, programme, isAdmin, captureAvailable, now, onOpen, onCreate, filter, onClearFilter, homeAction }: {
   view: DiscoveryView;
   filter: InvitationFilter | null;
   onClearFilter: () => void;
@@ -128,6 +171,7 @@ function ViewContent({ view, state, client, programme, isAdmin, captureAvailable
   now: () => number;
   onOpen: (link: DiscoveryLink) => void;
   onCreate: (path: FirstDiscoveryPath) => void;
+  homeAction: HomeAction | null;
 }) {
   if (!programme) {
     return isAdmin
@@ -141,26 +185,60 @@ function ViewContent({ view, state, client, programme, isAdmin, captureAvailable
     return state.overviewError ? <EmptyState title="Home could not load" body={state.overviewError} /> : null;
   }
   const render = PROGRAMME_VIEWS[view];
-  if (render) return render({ client, programme, isAdmin, captureAvailable, now, changeSeq: state.changeSeq, filter, onClearFilter });
+  if (render) return render({ client, programme, isAdmin, captureAvailable, now, changeSeq: state.changeSeq, filter, onClearFilter, homeAction });
   const empty = VIEW_EMPTY[view];
   if (empty) return <div className="mdisc-tile-wrap"><EmptyTile kind={empty} /></div>;
   return <EmptyState title={DISCOVERY_VIEW_LABELS[view]} body="Nothing here yet for this programme." />;
 }
 
-function ProgrammeHeader({ programme, now, stale, onNew }: { programme: Programme; now: () => number; stale: boolean; onNew: (() => void) | null }) {
+function ProgrammeActions({ studio, view, onHomeAction, onCreate }: {
+  studio: boolean;
+  view: DiscoveryView;
+  onHomeAction: (action: HomeAction) => void;
+  onCreate: () => void;
+}) {
+  // One shared Button set for every surface; the Studio tone only applies inside Studio hosts.
+  const tone = studio ? "studio" : undefined;
+  const icon = studio ? 12 : 14;
+  const home = view === "programmes";
+  // Studio keeps programme creation in Settings (Figma 78.1); the Web window also offers it in the header.
+  const create = !studio || view === "settings";
+  if (!home && !create) return null;
+  return (
+    <div className="mdisc-header-actions mdisc-push">
+      {home ? <>
+        <Button tone={tone} size="sm" variant="outline" onClick={() => onHomeAction("share-report")}><ExternalLink size={icon} aria-hidden="true" /> Share report</Button>
+        <Button tone={tone} size="sm" onClick={() => onHomeAction("new-interview")}><Plus size={icon} aria-hidden="true" /> New interview</Button>
+      </> : null}
+      {create ? <Button tone={tone} size="sm" variant="outline" onClick={onCreate}><Plus size={icon} aria-hidden="true" /> New programme</Button> : null}
+    </div>
+  );
+}
+
+function ProgrammeHeader({ programme, now, stale, programmeSelector, actions }: { programme: Programme; now: () => number; stale: boolean; programmeSelector: ReactNode; actions: ReactNode }) {
   const teams = `${programme.teams.length} ${programme.teams.length === 1 ? "team" : "teams"}`;
   return (
     <header className="mdisc-header">
-      <h2>{programme.title}</h2>
+      {programmeSelector ?? <h2>{programme.title}</h2>}
       <span className="mdisc-muted">Week {programmeWeek(programme.startedAt, programme.weeks, new Date(now()))} of {programme.weeks} · {teams} · Runs on {programme.host.label}</span>
       {stale ? <span className="mdisc-muted mdisc-stale" role="status">Offline · showing the last saved view</span> : null}
-      {onNew ? <button type="button" className="mdisc-button mdisc-push" onClick={onNew}><Plus size={14} aria-hidden="true" /> New programme</button> : null}
+      {actions}
     </header>
   );
 }
 
-function ProgrammePicker({ state }: { state: DiscoveryState }) {
+function ProgrammePicker({ state, studio = false }: { state: DiscoveryState; studio?: boolean }) {
   if (state.programmes.length < 2) return null;
+  if (studio) {
+    return (
+      <Select value={state.selectedId ?? ""} onValueChange={state.setSelectedId}>
+        <SelectTrigger tone="studio" size="sm" className="mdisc-studio-picker" aria-label="Programme"><SelectValue /></SelectTrigger>
+        <SelectContent position="popper" className="mdisc-studio-picker-menu">
+          {state.programmes.map((p) => <SelectItem key={p.id} value={p.id}>{p.title}{p.status === "archived" ? " (archived)" : ""}</SelectItem>)}
+        </SelectContent>
+      </Select>
+    );
+  }
   return (
     <label className="mdisc-field mdisc-programme-pick">
       <span>Programme</span>
@@ -189,8 +267,8 @@ function CreateProgramme({ state, hostLabel, onDone, onCancel }: { state: Discov
   return <CreateProgrammeDialog open hostLabel={hostLabel} busy={busy} error={error} onClose={onCancel} onCreate={(body) => void create(body)} />;
 }
 
-function Centered({ title, body, action }: { title: string; body: string; action?: ReactNode }) {
-  return <div className="mdisc-root"><div className="mdisc-center"><EmptyState title={title} body={body} />{action}</div></div>;
+function Centered({ className, title, body, action }: { className: string; title: string; body: string; action?: ReactNode }) {
+  return <div className={className}><div className="mdisc-center"><EmptyState title={title} body={body} />{action}</div></div>;
 }
 
 function EmptyState({ title, body }: { title: string; body: string }) {

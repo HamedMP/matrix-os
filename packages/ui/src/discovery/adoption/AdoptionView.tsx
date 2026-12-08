@@ -19,8 +19,8 @@ const TABS = [
 type Tab = (typeof TABS)[number]["id"];
 
 /** Adoption (R27–R32): projects board, automations library, readiness, playbooks, maturity and the report. */
-export function AdoptionView({ client, programme, isAdmin }: { client: DiscoveryClient; programme: Programme; isAdmin: boolean }) {
-  const [tab, setTab] = useState<Tab>("projects");
+export function AdoptionView({ client, programme, isAdmin, initialTab = "projects" }: { client: DiscoveryClient; programme: Programme; isAdmin: boolean; initialTab?: "projects" | "report" }) {
+  const [tab, setTab] = useState<Tab>(initialTab);
   const tabs = TABS.filter((t) => !("adminOnly" in t) || isAdmin);
   return (
     <div className="mdisc-results">

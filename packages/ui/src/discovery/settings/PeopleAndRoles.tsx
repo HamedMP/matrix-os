@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { DELETE_CONFIRMATION, type ParticipantRow } from "@matrix-os/contracts/discovery";
-import { Dialog } from "../../Dialog.js";
+import { DiscoverDialog as Dialog } from "../primitives/DiscoverDialog.js";
 import { DialogFooter } from "../../DialogFooter.js";
 import { DialogTitle } from "../../DialogTitle.js";
 import { DiscoveryClientError, type DiscoveryClient } from "../client/discovery-client.js";

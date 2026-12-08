@@ -17,8 +17,8 @@ export function useDesktopDiscoveryClient(): DiscoveryClient | null {
 }
 
 /** Discover on Electron Desktop (the reference surface). Capture is available here (C1). */
-export default function DiscoveryRoute({ initialView }: { initialView?: DiscoveryView }) {
+export default function DiscoveryRoute({ initialView, studio = false }: { initialView?: DiscoveryView; studio?: boolean }) {
   const client = useDesktopDiscoveryClient();
   if (!client) return <div className="m-auto text-sm text-[var(--text-tertiary)]">Connect to your Matrix computer to open Discover.</div>;
-  return <div className="h-full min-h-0" data-testid="discover-route"><DiscoverApp client={client} captureAvailable {...(initialView ? { initialView } : {})} /></div>;
+  return <div className="h-full min-h-0" data-testid="discover-route"><DiscoverApp client={client} captureAvailable studio={studio} {...(initialView ? { initialView } : {})} /></div>;
 }
