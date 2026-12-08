@@ -20,8 +20,11 @@ export function TagDot({ tag, size = 8 }: { tag: FileTag; size?: number }) {
 }
 
 /** Tags of the entries in the shown folder, keyed by name; reloads with the listing. */
+/** No inherited keys: a file named `constructor` or `__proto__` is just a name. */
+const NO_TAGS: Record<string, FileTag[]> = Object.freeze(Object.create(null)) as Record<string, FileTag[]>;
+
 export function useFolderTags(computer: FilesComputer | undefined, folder: string, reloadKey: number): Record<string, FileTag[]> {
-  const [state, setState] = useState<{ key: string; tags: Record<string, FileTag[]> }>({ key: "", tags: {} });
+  const [state, setState] = useState<{ key: string; tags: Record<string, FileTag[]> }>({ key: "", tags: NO_TAGS });
   const key = `${computer?.id ?? ""}\u0000${folder}\u0000${reloadKey}`;
   useEffect(() => {
     const tags = computer?.provider?.tags;
@@ -29,7 +32,7 @@ export function useFolderTags(computer: FilesComputer | undefined, folder: strin
     let cancelled = false;
     void tags.inDir(folder).then((response) => {
       if (cancelled) return;
-      const byName: Record<string, FileTag[]> = {};
+      const byName = Object.create(null) as Record<string, FileTag[]>;
       for (const { path, tag } of response.tags) {
         const name = path.slice(folder ? folder.length + 1 : 0);
         if (!name || name.includes("/")) continue;
@@ -41,7 +44,7 @@ export function useFolderTags(computer: FilesComputer | undefined, folder: strin
     });
     return () => { cancelled = true; };
   }, [computer, folder, key]);
-  return state.key === key ? state.tags : {};
+  return state.key === key ? state.tags : NO_TAGS;
 }
 
 /** F-1 Recent files and a colour tag's files on the selected computer. */

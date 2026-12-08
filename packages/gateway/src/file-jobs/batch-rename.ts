@@ -21,6 +21,11 @@ const JournalSchema = z.object({
   items: z.array(z.object({ from: FileNameSchema, to: FileNameSchema })).max(FILE_BATCH_RENAME_MAX),
   phase: z.union([z.literal(1), z.literal(2)]),
   done: z.number().int().min(0),
+  /** Rollback progress, so a recovery that is itself interrupted never repeats a step (a swap would swap back). */
+  rollback: z.object({
+    undone: z.array(z.number().int().min(0)).max(FILE_BATCH_RENAME_MAX),
+    restored: z.array(z.number().int().min(0)).max(FILE_BATCH_RENAME_MAX),
+  }).optional(),
 });
 type Journal = z.infer<typeof JournalSchema>;
 
@@ -45,19 +50,38 @@ async function exists(path: string): Promise<boolean> {
   }
 }
 
-/** Undoes an interrupted batch: phase-2 moves back to temporary names, then every temporary name back to its source. */
-async function rollBack(homePath: string, journal: Journal, fs: BatchRenameFs): Promise<void> {
+/** Journal updates go through a temporary file and an atomic rename, so a crash mid-write never leaves a torn journal. */
+async function writeJournal(journalPath: string, journal: Journal): Promise<void> {
+  const temp = `${journalPath}.tmp`;
+  await writeFile(temp, JSON.stringify(journal));
+  await fsRename(temp, journalPath);
+}
+
+/**
+ * Undoes an interrupted batch: phase-2 moves back to temporary names, then every
+ * temporary name back to its source. Each step is recorded before the next, so
+ * running it again after a crash skips what is already done.
+ */
+async function rollBack(homePath: string, journalPath: string, journal: Journal, fs: BatchRenameFs): Promise<void> {
   const folder = batchFolder(homePath, journal.folder).full;
+  const progress = journal.rollback ??= { undone: [], restored: [] };
+  await writeJournal(journalPath, journal);
   if (journal.phase === 2) {
     for (let index = Math.min(journal.done, journal.items.length - 1); index >= 0; index -= 1) {
+      if (progress.undone.includes(index)) continue;
       const item = journal.items[index]!;
       const temp = join(folder, tempName(journal, index));
       if (!(await exists(temp)) && (await exists(join(folder, item.to)))) await fs.rename(join(folder, item.to), temp);
+      progress.undone.push(index);
+      await writeJournal(journalPath, journal);
     }
   }
   for (const [index, item] of journal.items.entries()) {
+    if (progress.restored.includes(index)) continue;
     const temp = join(folder, tempName(journal, index));
     if (await exists(temp)) await fs.rename(temp, join(folder, item.from));
+    progress.restored.push(index);
+    await writeJournal(journalPath, journal);
   }
 }
 
@@ -79,9 +103,11 @@ export async function recoverBatchRenames(homePath: string, fs: BatchRenameFs = 
     parsed = null;
   }
   const journal = JournalSchema.safeParse(parsed);
-  if (journal.success) await rollBack(homePath, journal.data, fs);
+  if (journal.success) await rollBack(homePath, journalPath, journal.data, fs);
+  // Only the first, exclusive write can be torn, and nothing is renamed before it completes.
   else console.warn("[file-jobs] Unreadable rename journal removed");
   await rm(journalPath, { force: true });
+  await rm(`${journalPath}.tmp`, { force: true });
   return true;
 }
 
@@ -114,7 +140,7 @@ export async function batchRename(
     if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new FileJobError("busy");
     throw error;
   }
-  const record = () => writeFile(journalPath, JSON.stringify(journal));
+  const record = () => writeJournal(journalPath, journal);
   try {
     for (const [index, item] of journal.items.entries()) {
       await fs.rename(join(folder.full, item.from), join(folder.full, tempName(journal, index)));
@@ -131,7 +157,7 @@ export async function batchRename(
     }
   } catch (error: unknown) {
     console.warn("[file-jobs] Batch rename failed; rolling back:", error instanceof Error ? error.name : "UnknownError");
-    await rollBack(homePath, journal, fs);
+    await rollBack(homePath, journalPath, journal, fs);
     await rm(journalPath, { force: true });
     throw error instanceof FileJobError ? error : new FileJobError("unavailable");
   }
