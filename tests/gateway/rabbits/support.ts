@@ -2,6 +2,10 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
+import { createAppOsDispatch } from "../../../packages/gateway/src/app-os/dispatch.js";
+import { createGatewayHostFeatureGate } from "../../../packages/gateway/src/public-api/feature-gate.js";
+import { createOperationHandlerLookup } from "../../../packages/gateway/src/public-api/operation-handlers.js";
+import { createPublicApiRoutes } from "../../../packages/gateway/src/public-api/routes.js";
 import { createBotInstantiation, ensureBotWorkspace } from "../../../packages/gateway/src/bots/instantiation.js";
 import { createBotRecipeCatalog } from "../../../packages/gateway/src/bots/recipe-catalog.js";
 import { ChatAgentStore } from "../../../packages/gateway/src/chat/agent-store.js";
@@ -71,6 +75,26 @@ export async function createRabbitHarness(options: {
       await agents.close();
       await database.destroy();
       await rm(home, { recursive: true, force: true });
+    },
+  };
+}
+
+/** The registered SDK surface over the same isolated database and owner session as the native routes. */
+export async function createRabbitPublicApiHarness(options?: Parameters<typeof createRabbitHarness>[0]) {
+  const harness = await createRabbitHarness(options);
+  harness.rabbits.registerOperations();
+  const gate = createGatewayHostFeatureGate({ MATRIX_FLAGS: "studio_v2,studio_v2_api,studio_v2_rabbits" });
+  const dispatch = createAppOsDispatch({ terminal: null, terminalOwnerIds: [], operationHandler: createOperationHandlerLookup(gate) });
+  const api = createPublicApiRoutes({
+    dispatch, gate, runtimeSlot: "build",
+    resolveOwner: () => ({ ok: true, principal: { userId: OWNER, source: "jwt" } }),
+  });
+  harness.app.route("/api/v1", api.routes);
+  return {
+    ...harness,
+    async close() {
+      try { await api.closeStreams(); }
+      finally { await harness.close(); }
     },
   };
 }

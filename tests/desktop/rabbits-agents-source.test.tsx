@@ -1,32 +1,21 @@
-// @vitest-environment jsdom
+// @vitest-environment gateway-renderer
 import React from "react";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MATRIX_RABBIT_ID, MATRIX_RABBIT_LOOK, RabbitSummarySchema } from "../../packages/contracts/src/rabbits/index.js";
 import { rabbitInventoryCount } from "../../packages/ui/src/rabbits/use-rabbits.js";
 import RabbitsTab, { useDesktopRabbitsSource } from "../../desktop/src/renderer/src/features/rabbits/RabbitsTab";
-import type { ApiClient } from "../../desktop/src/renderer/src/lib/api";
+import { createApiClient } from "../../desktop/src/renderer/src/lib/api";
+import { DESKTOP_REQUEST_SESSION_HEADER, desktopRequestSessionKey } from "../../desktop/src/shared/request-session";
 import { useConnection } from "../../desktop/src/renderer/src/stores/connection";
+import { createRabbitPublicApiHarness, OWNER } from "../gateway/rabbits/support.js";
 
 // User outcome (Agents 3c.1, Electron Desktop): the Rabbits badge and the embedded gallery come from ONE session-bound
 // inventory subscription, and the gallery shows no second Rabbits navigation inside Agents.
 
-const now = new Date().toISOString();
-const theRabbit = RabbitSummarySchema.parse({
-  rabbitId: MATRIX_RABBIT_ID, handle: "the-rabbit", name: "The rabbit", career: "Assistant", isMatrixRabbit: true, scope: "personal",
-  look: MATRIX_RABBIT_LOOK, status: { state: "idle", asOf: now }, home: { computerId: null, label: "Main", kind: "matrix" },
-  today: { kind: "unknown" }, revision: 1, createdAt: now, updatedAt: now,
-});
-
-function fakeApi() {
-  const get = vi.fn(async (path: string) => {
-    if (path.startsWith("/api/rabbits/warrens")) return { warrens: [] };
-    if (path.startsWith("/api/rabbits")) return { rabbits: [theRabbit], nextCursor: null, asOf: now };
-    throw new Error(`unexpected ${path}`);
-  });
-  const session = { get, post: vi.fn(), patch: vi.fn(), delete: vi.fn() } as unknown as ApiClient;
-  const api = { forSession: vi.fn(() => session) } as unknown as ApiClient;
-  return { api, get };
+function setupApi(fetch: (url: string, init?: RequestInit) => Promise<Response>) {
+  const fetchFn = vi.fn(fetch);
+  const api = createApiClient({ baseUrl: "https://app.matrix-os.com/vm/alice", getRuntimeSlot: () => "primary", fetchFn });
+  return { api, fetchFn };
 }
 
 function AgentsLike() {
@@ -41,15 +30,50 @@ function AgentsLike() {
 afterEach(() => { cleanup(); useConnection.setState(useConnection.getInitialState(), true); });
 
 describe("Electron Agents Rabbits source (3c.1)", () => {
-  it("shares one gallery subscription between the badge and the embedded tab", async () => {
-    const { api, get } = fakeApi();
-    useConnection.setState({ status: "signed-in", api, userId: "user_1", platformHost: "https://app.matrix-os.com", runtimeSlot: "primary", authGeneration: 1 });
-    render(<AgentsLike />);
-    await waitFor(() => expect(screen.getByTestId("badge").textContent).toBe("1"));
-    expect(await screen.findByRole("button", { name: /^The rabbit/ })).toBeTruthy();
-    const listCalls = get.mock.calls.filter(([path]) => /^\/api\/rabbits(\?|$)/.test(path));
-    expect(listCalls).toHaveLength(1);
-    expect(screen.queryByRole("searchbox", { name: "Search rabbits" })).toBeNull();
+  it("shares the selected build computer’s SDK inventory between the badge and the embedded tab", async () => {
+    const gateway = await createRabbitPublicApiHarness();
+    try {
+      await gateway.createAgent(OWNER, "Build rabbit", 1);
+      const session = { runtimeSlot: "build", authGeneration: 1 };
+      const { api, fetchFn } = setupApi(async (input, init) => {
+        const url = new URL(input);
+        if (url.searchParams.get("runtime") !== "build" || !url.pathname.startsWith("/vm/alice/api/v1/rabbits.")
+          || new Headers(init?.headers).get(DESKTOP_REQUEST_SESSION_HEADER) !== desktopRequestSessionKey(session)) {
+          return new Response(null, { status: 404 });
+        }
+        return gateway.request(url.pathname.slice("/vm/alice".length), init);
+      });
+      useConnection.setState({ status: "signed-in", api, userId: "user_1", platformHost: "https://app.matrix-os.com", ...session });
+      render(<AgentsLike />);
+      await waitFor(() => expect(screen.getByTestId("badge").textContent).toBe("2"));
+      expect(await screen.findByRole("button", { name: /^Build rabbit/ })).toBeTruthy();
+      const listCalls = fetchFn.mock.calls.filter(([url]) => new URL(url).pathname.endsWith("/api/v1/rabbits.list"));
+      expect(listCalls).toHaveLength(1);
+      expect(listCalls[0]?.[0]).toBe("https://app.matrix-os.com/vm/alice/api/v1/rabbits.list?runtime=build");
+      expect(listCalls[0]?.[1]?.method).toBe("POST");
+      expect(screen.queryByRole("searchbox", { name: "Search rabbits" })).toBeNull();
+    } finally {
+      cleanup();
+      await gateway.close();
+    }
+  });
+
+  it("cancels the selected computer’s in-flight inventory request when the host closes", async () => {
+    const { api, fetchFn } = setupApi((url, init) => {
+      if (url.includes("rabbits.warrens.list")) return Promise.resolve(Response.json({ ok: true, result: { warrens: [] } }));
+      if (url.includes("rabbits.templates.list")) return Promise.resolve(Response.json({ ok: true, result: { templates: [] } }));
+      if (!url.includes("rabbits.list")) return Promise.resolve(new Response(null, { status: 404 }));
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+      });
+    });
+    useConnection.setState({ status: "signed-in", api, runtimeSlot: "build", authGeneration: 1 });
+    const host = render(<AgentsLike />);
+    await waitFor(() => expect(fetchFn.mock.calls.some(([url]) => url.endsWith("/api/v1/rabbits.list?runtime=build"))).toBe(true));
+    const pending = fetchFn.mock.calls.find(([url]) => url.endsWith("/api/v1/rabbits.list?runtime=build"))?.[1]?.signal;
+    expect(pending?.aborted).toBe(false);
+    host.unmount();
+    expect(pending?.aborted).toBe(true);
   });
 
   it("has no computers and shows no count before sign-in", () => {

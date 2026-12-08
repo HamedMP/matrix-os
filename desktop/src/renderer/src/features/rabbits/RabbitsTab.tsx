@@ -1,40 +1,12 @@
 import { useMemo } from "react";
-import { RabbitsClientError, RabbitsHome, createRabbitsClient, useRabbitsInventorySource, type RabbitComputerSource, type RabbitsClient,
+import { DEFAULT_CALL_TIMEOUT_MS } from "@matrix-os/client";
+import { RabbitsHome, createRabbitsClient, useRabbitsInventorySource, type RabbitComputerSource,
   type RabbitsInventorySource } from "@matrix-os/ui/rabbits";
-import { RabbitErrorCodeSchema } from "@matrix-os/contracts/rabbits";
 import { studioComputerIdForSlot } from "@matrix-os/contracts/studio";
-import type { ApiClient } from "../../lib/api";
+import { createSessionMatrixClient } from "../../lib/matrix-client";
 import { useConnection } from "../../stores/connection";
 import { useRuntimeComputers } from "../../stores/runtime-computers";
 import { useTabs } from "../../stores/tabs";
-
-/** AppError carries the gateway's safe error code as `detail` and the HTTP status. */
-function rabbitsError(error: unknown): RabbitsClientError {
-  if (error && typeof error === "object" && "httpStatus" in error && error.httpStatus === 409) return new RabbitsClientError("conflict");
-  const code = RabbitErrorCodeSchema.safeParse(error && typeof error === "object" && "detail" in error ? error.detail : undefined);
-  return new RabbitsClientError(code.success ? code.data : "unavailable");
-}
-
-/** Electron's session-bound gateway client as the rabbits transport. */
-function createDesktopRabbitsClient(api: ApiClient): RabbitsClient {
-  return createRabbitsClient({
-    sender: async (method, path, body) => {
-      try {
-        if (method === "DELETE") return await api.delete<unknown>(path, body);
-        return method === "PATCH" ? await api.patch<unknown>(path, body) : await api.post<unknown>(path, body);
-      } catch (error: unknown) {
-        throw rabbitsError(error);
-      }
-    },
-    transport: async (path, signal) => {
-      try {
-        return await api.get<unknown>(path, { signal });
-      } catch (error: unknown) {
-        throw rabbitsError(error);
-      }
-    },
-  });
-}
 
 /** The signed-in session's computer as the Rabbits source; empty until signed in. */
 function useDesktopRabbitComputers(): RabbitComputerSource[] {
@@ -45,8 +17,11 @@ function useDesktopRabbitComputers(): RabbitComputerSource[] {
   const label = useRuntimeComputers((state) => state.computers.find((entry) => entry.runtimeSlot === runtimeSlot)?.label) ?? "This computer";
   const id = studioComputerIdForSlot(runtimeSlot);
   // The trusted core rejects requests from a replaced session. A fleet row alone supplies no credential for its slot.
-  const client = useMemo(() => api && status === "signed-in" ? createDesktopRabbitsClient(api.forSession({ authGeneration, runtimeSlot })) : null,
-    [api, status, authGeneration, runtimeSlot]);
+  const client = useMemo(() => {
+    if (!api || status !== "signed-in") return null;
+    const matrix = createSessionMatrixClient(api, { authGeneration, runtimeSlot });
+    return createRabbitsClient(matrix.computer(runtimeSlot).rabbits, DEFAULT_CALL_TIMEOUT_MS);
+  }, [api, status, authGeneration, runtimeSlot]);
   return useMemo<RabbitComputerSource[]>(() => client ? [{ id, label, client }] : [], [id, label, client]);
 }
 

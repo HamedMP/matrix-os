@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
+import { createMatrixClient } from "@matrix-os/client";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RabbitPatchRequestSchema, RabbitProfileSchema, type RabbitPatchRequest, type RabbitProfile } from "../../../packages/contracts/src/rabbits/index.js";
@@ -157,11 +158,20 @@ describe("RabbitProfileView (R.2)", () => {
 describe("Rabbit profile work fields", () => {
   it("keeps Work edits on a 409 and autosaves them against the newer revision with Use mine", async () => {
     const current = profile(5, { role: "Triage lead", workIdentity: { email: "triage@example.com" } });
-    const transport = createRabbitsClient({ fetch: async (_url, init) => {
-      const { baseRevision, ...fields } = RabbitPatchRequestSchema.parse(JSON.parse(String(init?.body)));
-      if (baseRevision !== current.revision) return Response.json({ code: "conflict", message: "Conflict", current }, { status: 409 });
-      return Response.json({ profile: profile(6, fields) });
-    } });
+    const request = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (String(url).endsWith("/api/v1/rabbits.profile")) return Response.json({ ok: true, result: { profile: current } });
+      expect(String(url)).toBe("https://matrix.test/vm/alice/~runtime/build/api/v1/rabbits.update");
+      const { rabbitId, patch } = JSON.parse(String(init?.body)) as { rabbitId: unknown; patch: unknown };
+      expect(rabbitId).toBe(current.rabbitId);
+      const { baseRevision, ...fields } = RabbitPatchRequestSchema.parse(patch);
+      if (baseRevision !== current.revision) return Response.json({ ok: false, error: { code: "conflict" } }, { status: 409 });
+      return Response.json({ ok: true, result: { profile: profile(6, fields) } });
+    });
+    const matrix = createMatrixClient({
+      platformUrl: "https://matrix.test", gatewayUrl: "https://matrix.test/vm/alice/~runtime/build",
+      localSlot: "build", auth: { kind: "session" }, fetch: request,
+    });
+    const transport = createRabbitsClient(matrix.computer("build").rabbits);
     const view = client((patch) => transport.update("bot_0123456789abcdef", patch));
     render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
 
@@ -173,6 +183,10 @@ describe("Rabbit profile work fields", () => {
     const work = { role: "Support lead", workIdentity: { email: "pixel@example.com", slack: "@pixel" } };
     expect(view.update).toHaveBeenNthCalledWith(1, "bot_0123456789abcdef", { baseRevision: 3, ...work });
     const useMine = await screen.findByRole("button", { name: "Use mine" });
+    expect(request.mock.calls.map(([url]) => url)).toEqual([
+      "https://matrix.test/vm/alice/~runtime/build/api/v1/rabbits.update",
+      "https://matrix.test/vm/alice/~runtime/build/api/v1/rabbits.profile",
+    ]);
     expect((screen.getByLabelText("Role") as HTMLInputElement).value).toBe(work.role);
     expect((screen.getByLabelText("Work email") as HTMLInputElement).value).toBe(work.workIdentity.email);
     expect((screen.getByLabelText("Slack") as HTMLInputElement).value).toBe(work.workIdentity.slack);
