@@ -16,14 +16,22 @@ import { OfficeHomeRepository } from "../../../../packages/gateway/src/office/ho
 import { OfficeHomeService } from "../../../../packages/gateway/src/office/home/service.js";
 
 const url = process.env.MATRIX_TEST_POSTGRES_URL;
+/** This suite's own schema, so it never shares tables with the race suite. */
+const SCHEMA = "ws10_office_home_perf";
 const OWNER = "perf_owner";
 let db: Kysely<OfficeHomeDatabase>;
 let home: string;
 let service: OfficeHomeService;
 
 beforeAll(async () => {
+  if (url) {
+    const setup = new pg.Client({ connectionString: url });
+    await setup.connect();
+    await setup.query(`CREATE SCHEMA IF NOT EXISTS ${SCHEMA}`);
+    await setup.end();
+  }
   db = url
-    ? new Kysely<OfficeHomeDatabase>({ dialect: new PostgresDialect({ pool: new pg.Pool({ connectionString: url, max: 4 }) }) })
+    ? new Kysely<OfficeHomeDatabase>({ dialect: new PostgresDialect({ pool: new pg.Pool({ connectionString: url, max: 4, options: `-c search_path=${SCHEMA}` }) }) })
     : new Kysely<OfficeHomeDatabase>({ dialect: (await createTestPGlite()).dialect });
   if (url) {
     await sql`DROP TABLE IF EXISTS office_home_items`.execute(db);

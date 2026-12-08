@@ -93,6 +93,19 @@ describe("OfficeHomeRepository", () => {
     expect((await repo.page(OWNER, "docs", "pinned", { limit: 10 })).records.map((r) => r.id)).toEqual([row.id]);
   });
 
+  // Fault: at the cap, eviction deletes a removed row inside its Undo window.
+  it("keeps a removed row restorable at the 500-row cap", async () => {
+    const entries = Array.from({ length: 500 }, (_, i) => ({ path: `docs/c-${String(i).padStart(3, "0")}.docx`, openedAt: new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString() }));
+    for (let i = 0; i < entries.length; i += 100) await repo.import(OWNER, "docs", entries.slice(i, i + 100));
+    const victim = (await repo.page(OWNER, "docs", "recent", { limit: 1 })).records[0]!;
+    const revision = await repo.remove(OWNER, "docs", victim.id, victim.revision);
+    await touch("docs/new-after-remove.docx");
+    const restored = await repo.restore(OWNER, "docs", victim.id, revision);
+    expect(restored.id).toBe(victim.id);
+    const live = await db.selectFrom("office_home_items").select(sql<string>`count(*)`.as("n")).where("removed_at", "is", null).executeTakeFirstOrThrow();
+    expect(Number(live.n)).toBeLessThanOrEqual(501);
+  });
+
   // Fault: removed rows are kept forever.
   it("deletes a removed row older than 30 s on the next touch", async () => {
     const row = await touch("docs/a.docx");

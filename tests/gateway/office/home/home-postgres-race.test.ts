@@ -12,15 +12,24 @@ import { OfficeHomeRepository } from "../../../../packages/gateway/src/office/ho
 const url = process.env.MATRIX_TEST_POSTGRES_URL;
 const OWNER = "race_owner";
 
+/** Each Postgres suite works in its own schema, so suites sharing the database never drop each other's tables. */
+const SCHEMA = "ws10_office_home_race";
+
 function connect(): Kysely<OfficeHomeDatabase> {
-  return new Kysely<OfficeHomeDatabase>({ dialect: new PostgresDialect({ pool: new pg.Pool({ connectionString: url, max: 4 }) }) });
+  return new Kysely<OfficeHomeDatabase>({ dialect: new PostgresDialect({ pool: new pg.Pool({ connectionString: url, max: 4, options: `-c search_path=${SCHEMA}` }) }) });
 }
 
 describe.runIf(Boolean(url))("office home on real Postgres", () => {
   let a: Kysely<OfficeHomeDatabase>;
   let b: Kysely<OfficeHomeDatabase>;
 
-  beforeAll(() => { a = connect(); b = connect(); });
+  beforeAll(async () => {
+    const setup = new pg.Client({ connectionString: url });
+    await setup.connect();
+    await setup.query(`CREATE SCHEMA IF NOT EXISTS ${SCHEMA}`);
+    await setup.end();
+    a = connect(); b = connect();
+  });
   afterAll(async () => { await a.destroy(); await b.destroy(); });
   beforeEach(async () => {
     await sql`DROP TABLE IF EXISTS office_home_items`.execute(a);
@@ -57,6 +66,17 @@ describe.runIf(Boolean(url))("office home on real Postgres", () => {
     expect(one + two).toBe(40);
     const count = await a.selectFrom("office_home_items").select(sql<string>`count(*)`.as("n")).executeTakeFirstOrThrow();
     expect(Number(count.n)).toBe(40);
+  });
+
+  // Fault: two inserts near the cap both see room and leave the list over 500 live rows.
+  it("never exceeds 500 live rows under concurrent touches at the cap", async () => {
+    await bootstrapOfficeHomeDatabase(a);
+    const entries = Array.from({ length: 499 }, (_, i) => ({ path: `docs/cap-${String(i).padStart(3, "0")}.docx`, openedAt: new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString() }));
+    for (let i = 0; i < entries.length; i += 100) await new OfficeHomeRepository(a).import(OWNER, "docs", entries.slice(i, i + 100));
+    await Promise.all(Array.from({ length: 6 }, (_, i) => new OfficeHomeRepository(i % 2 ? a : b)
+      .touch({ ownerId: OWNER, app: "docs", path: `docs/race-${i}.docx`, source: "matrix_home", edited: false })));
+    const live = await a.selectFrom("office_home_items").select(sql<string>`count(*)`.as("n")).where("removed_at", "is", null).executeTakeFirstOrThrow();
+    expect(Number(live.n)).toBe(500);
   });
 
   // Fault: concurrent touches of a new path create two rows or lose a revision bump.
