@@ -50,8 +50,6 @@ export interface BrainAskOptions {
 /** For indexed passages, the headline locates a match within the winning passage text. */
 interface Row { id: string; title: string; path: string | null; text: string; occurred_at: Date; google_origin: boolean; content_hash: string; headline?: string | null }
 
-const ROW_COLUMNS = ["id", "title", "path", sql<string>`coalesce(search_text, body)`.as("text"), "occurred_at", "google_origin", "content_hash"] as const;
-
 /** Characters of context kept before the first matched word of an excerpt. */
 const EXCERPT_LEAD_CHARS = 300;
 const ASK_HEADLINE = `StartSel=${HL_START},StopSel=${HL_END},MaxWords=56,MinWords=18,MaxFragments=1,HighlightAll=false`;
@@ -112,9 +110,9 @@ export class BrainAskService {
     const sourceId = await this.options.index.sourceId();
     let query = this.options.db.selectFrom("brain_items")
       .where("source_id", "=", sourceId).where("deleted_at", "is", null);
-    let paths: string[] | null = null;
-    if (request.scope.kind === "note") paths = await this.neighbourhood(sourceId, request.scope.path);
-    if (paths) query = query.where("path", "in", paths);
+    const selectedPath = request.scope.kind === "note" ? request.scope.path : null;
+    const paths = selectedPath ? await this.neighbourhood(sourceId, selectedPath) : null;
+    if (paths) query = query.where("path", "in", paths).orderBy(sql`path = ${selectedPath}`, "desc");
     const words = orQuery(request.question);
     const exact = sql`websearch_to_tsquery('english', ${request.question})`;
     const recall = words === null ? exact : sql`(${exact} || to_tsquery('english', ${words}))`;
@@ -124,19 +122,13 @@ export class BrainAskService {
       .select(sql<string>`coalesce(passage.content, search_text, body)`.as("text"))
       .select(sql<string | null>`ts_headline('english', passage.content,
         CASE WHEN passage.exact THEN ${exact} ELSE ${recall} END, ${ASK_HEADLINE})`.as("headline"))
-      .where(noteTextMatches(recall))
+      .where(eb => selectedPath ? eb.or([eb("path", "=", selectedPath), noteTextMatches(recall)]) : noteTextMatches(recall))
       .orderBy(sql`(search @@ ${exact} OR coalesce(passage.exact, false))`, "desc")
       .orderBy(sql`coalesce(passage.rank, ts_rank(search, ${recall}))`, "desc")
       .orderBy("occurred_at", "desc").orderBy("id")
       .limit(BRAIN_ASK_MAX_SNIPPETS).execute();
-    let rows: Row[] = ranked;
-    if (rows.length === 0 && request.scope.kind === "note") {
-      // Asking about a note always includes the note itself.
-      rows = await this.options.db.selectFrom("brain_items").select(ROW_COLUMNS)
-        .where("source_id", "=", sourceId).where("deleted_at", "is", null).where("path", "=", request.scope.path).execute();
-    }
-    const live = await Promise.all(rows.map((row) => this.matchesVault(row)));
-    rows = rows.filter((_, i) => live[i]);
+    const live = await Promise.all(ranked.map((row) => this.matchesVault(row)));
+    const rows = ranked.filter((_, i) => live[i]);
     const searched = paths ? paths.length : await this.options.index.liveCount();
     const sources = rows.map((row, i) => ({
       n: i + 1, itemId: row.id, type: "note" as const, title: row.title, path: row.path,
