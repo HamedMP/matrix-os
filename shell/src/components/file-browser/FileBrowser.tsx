@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useWs9Flags } from "@matrix-os/ui/desktop";
 import { Ws9FilesExplorer } from "./Ws9FilesExplorer";
+import { useOrganizationDriveFallback } from "./use-organization-drive-fallback";
 import { useFileBrowser } from "@/hooks/useFileBrowser";
 import { usePreviewWindow } from "@/hooks/usePreviewWindow";
 import { useWindowManager } from "@/hooks/useWindowManager";
@@ -51,9 +52,10 @@ function FileBrowserGate(props: FileBrowserProps & { identity: string; gatewayUr
     return response.json() as Promise<unknown>;
   }, [props.gatewayUrl]);
   const flags = useWs9Flags(props.gatewayUrl, loadFlags);
-  // Today's explorer stays until the (cached, fail-closed) flag answer says otherwise.
+  const showingDrives = useOrganizationDriveFallback(props.identity);
+  // Today's explorer stays until the (cached, fail-closed) flag answer says otherwise, and for drive links.
   // Web Mobile keeps it too: the shared explorer has no phone layout yet (spec 2787 records this).
-  if (flags?.studio_v2_ws9 && !props.mobile) {
+  if (flags?.studio_v2_ws9 && !props.mobile && !showingDrives) {
     return <Ws9FilesExplorer gatewayUrl={props.gatewayUrl} identity={props.identity} mobile={false} windowId={props.windowId} active={props.active} transfersDisabled={flags.ws9_file_transfer_kill === true} />;
   }
   return <FileBrowserForAuthority {...props} />;

@@ -87,6 +87,17 @@ describe("WS-9 Files on Electron Desktop", () => {
     expect(document.querySelector("[data-files-explorer]")).toBeNull();
   });
 
+  it("keeps Organization Drives links working: today's Files opens the drive (Codex r2 P1)", async () => {
+    const gateways = { primary: gateway("all", ["main.md"]) };
+    useConnection.setState({ api: apiFor(gateways) as never, runtimeSlot: "primary", status: "signed-in", organizationStatus: "member" } as never);
+    render(<Tooltip.Provider><FilesWorkspace /></Tooltip.Provider>);
+    await waitFor(() => expect(document.querySelector("[data-file-row='main.md']")).toBeTruthy());
+    useFilesNavigation.getState().navigateDrive("8b0f6a52-7f1e-4b7e-9a51-2a1f3c4d5e6f");
+    // The shared explorer can't show drives yet, so the drive journey keeps today's Files, which takes the request.
+    await waitFor(() => expect(document.querySelector("[data-ws9-files]")).toBeNull());
+    await waitFor(() => expect(useFilesNavigation.getState().request).toBeNull());
+  });
+
   it("opens the folder that Open in Files asked for", async () => {
     const gateways = { primary: gateway("all", ["main.md"]) };
     writeFileSync(join(homes[0]!, "docs", "plan.md"), "x");
