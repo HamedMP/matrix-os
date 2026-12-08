@@ -110,6 +110,13 @@ export const OfficeHomeListResponseSchema = z.strictObject({
   items: z.array(OfficeHomeItemSchema).max(OFFICE_HOME_PAGE_MAX),
   nextCursor: OfficeHomeCursorSchema.nullable(),
   counts: OfficeHomeCountsSchema,
+  /**
+   * An opaque version of the app's whole pinned list, the same on every view
+   * and page. Two replies carry the same value exactly when the pinned rows
+   * and their order were the same at both reads; compare for equality only.
+   * A client paging a list restarts from the first page when it changes.
+   */
+  pinsVersion: z.string().min(1).max(64),
   asOf: z.iso.datetime(),
 });
 export type OfficeHomeListResponse = z.infer<typeof OfficeHomeListResponseSchema>;

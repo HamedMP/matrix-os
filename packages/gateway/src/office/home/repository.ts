@@ -166,10 +166,25 @@ export class OfficeHomeRepository {
   }
 
   async countPinned(ownerId: string, app: OfficeApp): Promise<number> {
-    const row = await this.db.selectFrom("office_home_items").select(sql<string>`count(*)`.as("n"))
-      .where("owner_id", "=", ownerId).where("app", "=", app)
+    return (await this.pinState(ownerId, app)).count;
+  }
+
+  /**
+   * The live pinned rows of (owner, app): how many, and a version of the list.
+   * The version is the count and a 64-bit hash of every pinned row's id and
+   * pin time, so it changes when a row joins, leaves or moves in Pinned (a
+   * pin, an unpin, a removal, its Undo, a re-pin) and with nothing else: not
+   * with an open, a save or an anchor, and not with the clock. The same list
+   * always has the same version.
+   */
+  async pinState(ownerId: string, app: OfficeApp): Promise<{ count: number; version: string }> {
+    const row = await this.db.selectFrom("office_home_items").select([
+      sql<string>`count(*)`.as("n"),
+      sql<string>`hashtextextended(coalesce(string_agg(id::text || '@' || extract(epoch from pinned_at)::text, ',' ORDER BY id), ''), 0)::text`.as("hash"),
+    ]).where("owner_id", "=", ownerId).where("app", "=", app)
       .where("removed_at", "is", null).where("pinned_at", "is not", null).executeTakeFirst();
-    return Number(row?.n ?? 0);
+    const count = Number(row?.n ?? 0);
+    return { count, version: `${count}:${row?.hash ?? "0"}` };
   }
 
   /**

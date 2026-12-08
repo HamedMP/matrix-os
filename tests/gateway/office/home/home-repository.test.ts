@@ -436,6 +436,47 @@ describe("OfficeHomeRepository", () => {
     await expect(repo.pin("someone_else", "docs", row.id, true, row.revision)).rejects.toMatchObject({ code: "not_found" });
     await expect(repo.pin(OWNER, "sheets", row.id, true, row.revision)).rejects.toMatchObject({ code: "not_found" });
   });
+
+  // Fault (Codex r9 P1 5): pages of Pinned read around a pin swap had the same count, so a client could
+  // not tell that the list it was paging had changed.
+  it("gives the pinned list a version that changes with every change of its rows or order, and with nothing else", async () => {
+    // One instant for every write: the version must not depend on the clock moving.
+    const still = new OfficeHomeRepository(db, () => new Date(Date.UTC(2026, 11, 8, 1)));
+    const version = async (app: "docs" | "sheets" = "docs") => (await still.pinState(OWNER, app)).version;
+    const [a, b] = [await touch("docs/a.docx"), await touch("docs/b.docx")];
+    const empty = await version();
+    expect(await still.pinState(OWNER, "docs")).toEqual({ count: 0, version: empty });
+    expect(empty).toMatch(/^.{1,64}$/);
+    const pinnedA = await still.pin(OWNER, "docs", a.id, true, a.revision);
+    const onlyA = await version();
+    expect(onlyA).not.toBe(empty);
+    expect(await version()).toBe(onlyA);
+    expect(await version("sheets")).toBe(empty);
+    // Opening, saving or moving the anchor of a pinned file, and any change to an unpinned one, leave it alone.
+    await touch("docs/a.docx", { intent: "save" });
+    const reopened = await touch("docs/a.docx");
+    const removedB = await still.remove(OWNER, "docs", b.id, b.revision);
+    const backB = await still.restore(OWNER, "docs", b.id, removedB);
+    expect(await version()).toBe(onlyA);
+    // The swap: A out, B in, same count, same instant.
+    const unpinnedA = await still.pin(OWNER, "docs", a.id, false, reopened.revision);
+    expect(await version()).toBe(empty);
+    await still.pin(OWNER, "docs", b.id, true, backB.revision);
+    const onlyB = await version();
+    expect((await still.pinState(OWNER, "docs")).count).toBe(1);
+    expect(onlyB).not.toBe(onlyA);
+    // Removing a pinned row changes it; its Undo puts the same list, and the same version, back.
+    const removed = await still.remove(OWNER, "docs", b.id, backB.revision + 1);
+    expect(await version()).toBe(empty);
+    await still.restore(OWNER, "docs", b.id, removed);
+    expect(await version()).toBe(onlyB);
+    // A row pinned again at another time sits elsewhere in Pinned: a different version.
+    await repo.pin(OWNER, "docs", a.id, true, unpinnedA.revision);
+    const both = await version();
+    await sql`UPDATE office_home_items SET pinned_at = pinned_at + interval '1 second' WHERE id = ${a.id}`.execute(db);
+    expect(await version()).not.toBe(both);
+    expect(pinnedA.pinnedAt).not.toBeNull();
+  });
 });
 
 describe("bootstrapOfficeHomeDatabase", () => {
