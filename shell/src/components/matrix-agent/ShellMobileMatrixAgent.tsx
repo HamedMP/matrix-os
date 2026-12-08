@@ -5,7 +5,6 @@ import { AgentSheet, MobileRabbitFab } from "@matrix-os/ui/matrix-agent";
 import { useActiveTalkController } from "@matrix-os/ui/voice";
 import type { ChatState } from "@/hooks/useChatState";
 import { SHELL_Z_INDEX } from "@/lib/shell-layering";
-import { ShellTalkLayer } from "../voice/ShellTalkLayer";
 import { createShellMatrixAgentPort, overlayTranscript } from "./shell-matrix-agent-port";
 import { useShellMatrixAgentFeed } from "./shell-matrix-agent-feed";
 import { useShellMatrixAgentEnabled } from "./use-shell-matrix-agent-enabled";
@@ -27,6 +26,5 @@ function EnabledMobileAgent({ chat, openChat, bottomClearancePx }: { chat?: Chat
       onHoldStart={talk ? () => { void talk.hold(); } : undefined}
       onHoldEnd={talk ? () => talk.release() : undefined} />
     {port ? <AgentSheet port={port} zIndex={SHELL_Z_INDEX.matrixAgent} transcript={transcript} working={chat?.busy ?? false} /> : null}
-    <ShellTalkLayer surface="web_mobile" />
   </>;
 }
