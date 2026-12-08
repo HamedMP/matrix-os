@@ -71,9 +71,6 @@ import type { MatrixFundedCredentialProvider } from "../funded-ai-credential-man
 import type { ScopeRuntimeHost } from "../scope-runtime-host/index.js";
 import { createPrivateBotAdmission } from "../bots/admission.js";
 import { BotBrokerActionError, createBotBrokerActions, registerBotBroker, type BotToolDispatcher } from "../bots/broker-actions.js";
-import { createRabbitActionGate } from "../rabbits/action-gate.js";
-import { createRabbitActionPolicy, createRabbitPauseReader } from "../rabbits/action-policy.js";
-import { envRabbitFeatureGate } from "../rabbits/feature-gate.js";
 import { createMatrixBotChatProviderAdapter, type BotChatState } from "../bots/chat-adapter.js";
 import { bootstrapBotDatabase } from "../bots/database.js";
 import { createBotInstantiation, ensureBotWorkspace, ownerBotExecutor, type BotInstantiation } from "../bots/instantiation.js";
@@ -550,12 +547,6 @@ export async function startBots(options: {
     },
     events: { publish: (binding, event) => isManagedPiBinding(binding) ? managed.events.publish(binding, event) : orchestrator.eventSink.publish(binding, event) },
     tools: qualifiedTools,
-    // FR-16 rabbit deny rules, built at registration. TODO(D25): read studio_v2_rabbits through WS-2's
-    // public-api.featureGate port once bots can reach it (bots start before the Studio v2 composer).
-    actionGate: createRabbitActionGate(createRabbitActionPolicy(db), {
-      enabled: () => envRabbitFeatureGate(process.env).isEnabled("studio_v2_rabbits"),
-      paused: createRabbitPauseReader(db),
-    }),
     inference: createBotInferenceComposition({ options, lifetime: lifetime.signal, googleData: googleData.inference,
       isolatedChat, chatgptPlan: chatgptPlanPeers, procedures, revalidateSource, managedAdmission, managed }),
   });
