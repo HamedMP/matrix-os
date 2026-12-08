@@ -33,6 +33,9 @@ vi.mock("../../shell/src/components/UserButton.js", () => ({
   ),
 }));
 
+vi.mock("../../shell/src/components/settings/sections/ComputersSection", () => ({
+  ComputersSection: () => <p>Computers settings</p>,
+}));
 vi.mock("../../shell/src/components/settings/sections/AppearanceSection.js", () => ({
   AppearanceSection: () => <div>Appearance settings</div>,
 }));
@@ -117,6 +120,14 @@ describe("Settings panel with the Studio v2 frame", () => {
     render(<Settings open defaultSection="providers" onOpenChange={() => {}} />);
     expect(await screen.findByText("Agents and providers settings")).toBeTruthy();
     expect(screen.getByText("Settings", { selector: "span" }).closest("header")?.textContent).toContain("Agents & providers");
+  });
+
+  it("keeps Computers reachable, under the same id as Electron, and Web's old id", async () => {
+    const { Settings } = await import("../../shell/src/components/Settings.js");
+    render(<Settings open defaultSection={"computers" as never} onOpenChange={() => {}} />);
+    expect(await screen.findByText("Computers settings")).toBeTruthy();
+    const nav = screen.getByRole("navigation", { name: "Settings" });
+    expect(within(nav).getByRole("button", { name: "Computers" })).toBeTruthy();
   });
 
   it("switches pages from the nav", async () => {
