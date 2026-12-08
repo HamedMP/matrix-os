@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import { sql, type Kysely } from "kysely";
-import { DEFAULT_NOTIFICATION_PREFERENCES } from "@matrix-os/contracts";
+import { DEFAULT_NOTIFICATION_PREFERENCES, NotificationClientFrameSchema, NotificationServerFrameSchema } from "@matrix-os/contracts";
 import { isGuardianTipMessageId } from "@matrix-os/contracts/onboarding-guardian";
 import { authMiddleware } from "../../packages/gateway/src/auth.js";
 import { ChatRepository } from "../../packages/gateway/src/chat/repository.js";
@@ -12,6 +12,7 @@ import { guardianMessageProof } from "../../packages/gateway/src/guardian/proof.
 import { createGuardianRuntime, type GuardianRuntime } from "../../packages/gateway/src/guardian/runtime.js";
 import { bootstrapNotificationDatabase, type NotificationDatabase } from "../../packages/gateway/src/notifications/schema.js";
 import { createNotificationRouter } from "../../packages/gateway/src/notifications/router.js";
+import { NotificationPresenceRegistry } from "../../packages/gateway/src/notifications/presence-registry.js";
 import { createTestPGlite } from "../helpers/pglite-test-helper.js";
 import { createCanonicalChatFixture } from "../contracts/fixtures/canonical-chat.js";
 
@@ -464,6 +465,45 @@ describe("guardian gateway routes", () => {
         expect((await notifications()).map((row) => row.state)).toEqual(["suppressed"]);
       } finally {
         await router.close();
+      }
+    });
+
+    it("shows a tip as a banner on an attended computer instead of failing delivery", async () => {
+      expect((await postMessage(nextMessage())).status).toBe(204);
+      const send = vi.fn().mockResolvedValue(undefined);
+      const clock = now.getTime() + 20_000;
+      const presence = new NotificationPresenceRegistry(OWNER, () => clock, vi.fn());
+      const shown: unknown[] = [];
+      const connection = presence.accept({
+        send(text) {
+          const frame = NotificationServerFrameSchema.parse(JSON.parse(text));
+          if (frame.type !== "show") return;
+          shown.push(frame.notification);
+          receive({ type: "ack", id: frame.notification.id, outcome: "displayed" });
+        },
+        close() {},
+      })!;
+      function receive(input: unknown) {
+        const frame = NotificationClientFrameSchema.parse(input);
+        if (frame.type === "hello") {
+          presence.beginHello(connection, frame.deviceId);
+          presence.activate(connection, { deviceId: frame.deviceId, surface: frame.surface, permission: frame.permission,
+            enabled: true, label: "Desktop", appVersion: frame.appVersion, lastSeenAt: new Date(clock).toISOString() });
+        } else presence.receive(connection, frame);
+      }
+      const router = createNotificationRouter({ db: db(), ownerId: OWNER, transport: { send }, now: () => clock, presence,
+        preferences: async () => DEFAULT_NOTIFICATION_PREFERENCES });
+      try {
+        receive({ type: "hello", surface: "electron", permission: "granted", appVersion: "1", deviceId: "notification_guardian_desktop" });
+        receive({ type: "presence", attended: true, idleMs: 2000, visible: true, focused: false, viewingChatId: null, runActiveInView: false });
+        await router.tick();
+        const [chat] = await guardianChats();
+        expect(shown).toEqual([expect.objectContaining({ kind: "guardian_tip", body: "Matrix has a tip to help with setup",
+          target: { type: "chat", chatId: chat!.id } })]);
+        expect(send).not.toHaveBeenCalled();
+      } finally {
+        await router.close();
+        presence.close();
       }
     });
 
