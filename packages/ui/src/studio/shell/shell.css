@@ -211,3 +211,15 @@
 .st-pane-error { padding: 16px; font: var(--studio-text-small); color: var(--studio-text-muted); display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .st-tab-main { display: inline-flex; align-items: center; gap: 6px; min-width: 0; border: 0; background: transparent; color: inherit; font: inherit; padding: 0; cursor: pointer; height: 100%; }
 .st-tab-main:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 2px; border-radius: 4px; }
+
+/* View switcher `3064:19635` */
+.st-view-switcher { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: var(--studio-radius-md); background: var(--studio-action-secondary); -webkit-app-region: no-drag; }
+.st-view-switcher-item { height: 22px; padding: 0 8px; border: 0; border-radius: var(--studio-radius-sm); background: transparent; color: var(--studio-text-muted); font: var(--studio-text-small-medium); cursor: pointer; }
+.st-view-switcher-item[aria-checked="true"] { background: var(--studio-surface-base); color: var(--studio-text-primary); box-shadow: var(--studio-shadow-card); }
+.st-view-switcher-item:focus-visible { outline: 2px solid var(--studio-ring); outline-offset: 1px; }
+
+/* Studio root on Electron and Web: covers the host's own chrome */
+.st-studio-root { position: absolute; inset: 0; z-index: 40; display: flex; }
+.st-tab-panels { flex: 1; min-height: 0; position: relative; }
+.st-tab-panel { position: absolute; inset: 0; display: flex; flex-direction: column; min-height: 0; }
+.st-tab-panel[hidden] { display: none; }
