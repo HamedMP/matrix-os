@@ -9,6 +9,8 @@ import type { PlatformDB } from './db.js';
 export const USER_CODE_ALPHABET = 'BCDFGHJKLMNPQRSTVWXZ';
 const USER_CODE_LENGTH = 8;
 const DEVICE_CODE_BYTES = 32;
+/** `expires_at` of a denied code: expired for every revision and every clock. */
+const DENIED_EXPIRES_AT = 0;
 
 export interface DeviceCodeIssue {
   deviceCode: string;
@@ -97,7 +99,11 @@ export interface DeviceFlow {
   createDeviceCode(context?: DeviceCodeRequestContext): Promise<DeviceCodeIssue>;
   /** What the approval page shows; null for an unknown, expired, denied or approved code. */
   getApprovalDetails(userCode: string): Promise<DeviceApprovalDetails | null>;
-  /** Marks a pending code denied; the next poll answers `denied`. False when nothing pending matched. */
+  /**
+   * Denies a pending code and expires it in one statement, so a revision that
+   * predates Deny refuses it as well. The next poll here answers `denied`.
+   * False when nothing pending matched (including a repeat Deny).
+   */
   denyDeviceCode(userCode: string): Promise<boolean>;
   pollDeviceCode(deviceCode: string): Promise<DevicePollResult>;
   approveDeviceCode(userCode: string, clerkUserId: string, runtimeSlot?: string): Promise<void>;
@@ -158,11 +164,17 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
       );
     });
 
+  // A denied row is already expired (see denyDeviceCode); it stays until the
+  // poller reads it, or for one code lifetime after the denial.
   async function gcExpired(threshold: number): Promise<void> {
     await config.db.ready;
     await config.db.executor
       .deleteFrom('device_codes')
       .where('expires_at', '<', threshold)
+      .where((eb) => eb.or([
+        eb('denied_at', 'is', null),
+        eb('denied_at', '<', threshold - expiresInSec * 1000),
+      ]))
       .execute();
   }
 
@@ -239,6 +251,15 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
           .where('device_code', '=', deviceCode)
           .executeTakeFirst();
 
+        // Before the expiry check: a denial also expires the row.
+        if (row && row.denied_at != null) {
+          await trx.executor
+            .deleteFrom('device_codes')
+            .where('device_code', '=', deviceCode)
+            .execute();
+          return { status: 'denied' } as const;
+        }
+
         if (!row || row.expires_at < ts) {
           if (row) {
             await trx.executor
@@ -247,14 +268,6 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
               .execute();
           }
           return { status: 'expired' } as const;
-        }
-
-        if (row.denied_at != null) {
-          await trx.executor
-            .deleteFrom('device_codes')
-            .where('device_code', '=', deviceCode)
-            .execute();
-          return { status: 'denied' } as const;
         }
 
         if (row.last_polled_at && ts - row.last_polled_at < intervalSec * 1000) {
@@ -403,10 +416,15 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
       if (normalized.length !== USER_CODE_LENGTH) return false;
       const ts = now();
       await config.db.ready;
-      // One statement: only a pending, unexpired, unapproved code is denied.
+      // One statement: only a pending, unexpired, unapproved code is denied, and
+      // the same write expires it. A platform revision from before Deny does not
+      // read denied_at, but it refuses an expired code on approve and on poll, so
+      // a rollback cannot approve a denied code. Epoch 0, not `ts`, so no clock
+      // difference between instances can make it look live. A repeat Deny
+      // matches nothing and changes nothing.
       const denied = await config.db.executor
         .updateTable('device_codes')
-        .set({ denied_at: ts })
+        .set({ denied_at: ts, expires_at: DENIED_EXPIRES_AT })
         .where('user_code', '=', normalized)
         .where('clerk_user_id', 'is', null)
         .where('denied_at', 'is', null)
@@ -433,6 +451,9 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
         if (!row) {
           throw new Error('Unknown user_code');
         }
+        // A denied code cannot be approved afterwards; the client gets a new code.
+        // Checked before expiry so the denial stays for the poller to read.
+        if (row.denied_at != null) throw new Error('Expired user_code');
         if (row.expires_at < ts) {
           await trx.executor
             .deleteFrom('device_codes')
@@ -440,8 +461,6 @@ export function createDeviceFlow(config: DeviceFlowConfig): DeviceFlow {
             .execute();
           throw new Error('Expired user_code');
         }
-        // A denied code cannot be approved afterwards; the client gets a new code.
-        if (row.denied_at != null) throw new Error('Expired user_code');
         if (row.clerk_user_id) {
           const sameBinding = row.clerk_user_id === clerkUserId
             && row.runtime_slot === (runtimeSlot ?? null)
