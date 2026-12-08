@@ -93,9 +93,13 @@ function draftOf(row: InterviewRow): InterviewDraft {
   return InterviewDraftSchema.parse(typeof row.draft === "string" ? JSON.parse(row.draft) : row.draft);
 }
 
-/** The part of a draft a running session depends on: topic order, requiredness and questions. */
-function questionShape(draft: InterviewDraft): string {
-  return JSON.stringify(draft.topics.map((t) => [t.id, t.title, t.required, t.questions]));
+/**
+ * Everything a respondent sees or a session depends on: the title and interviewer in the
+ * greeting and consent card, the length limit, the privacy choices, and the topic order,
+ * requiredness and questions. Purpose, goals and audience are organiser-side planning.
+ */
+function respondentFacing(draft: InterviewDraft): string {
+  return JSON.stringify([draft.title, draft.interviewer, draft.privacy, draft.topics.map((t) => [t.id, t.title, t.required, t.questions])]);
 }
 
 export class InterviewService {
@@ -226,9 +230,10 @@ export class InterviewService {
       if (row.status === "published" && !PublishableInterviewSchema.safeParse(parsed).success) throw new DiscoveryError("invalid_request");
       return { draft: parsed };
     }, async (trx, row) => {
-      // Sessions walk the question list by index: once anyone has started, topics and questions
-      // are frozen (title, purpose and interviewer settings stay editable).
-      if (row.status !== "published" || questionShape(draftOf(row)) === questionShape(parsed)) return;
+      // Sessions walk the question list by index, and an organiser who could change what one
+      // respondent sees between two starts could tell their transcripts apart. Once anyone has
+      // started, everything respondent-facing is frozen for all of the interview's cohorts.
+      if (row.status !== "published" || respondentFacing(draftOf(row)) === respondentFacing(parsed)) return;
       const started = await trx.selectFrom("discovery_interview_sessions").select("id").where("interview_id", "=", interviewId).where("state", "<>", "deleted").limit(1).executeTakeFirst();
       if (started) throw new DiscoveryError("invalid_request");
     });

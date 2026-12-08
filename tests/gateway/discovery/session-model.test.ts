@@ -75,7 +75,7 @@ describe("session lifecycle model", () => {
               expect(current.state).toBe(before.state);
             }
             const shared = await sessions.sharedTranscripts(programme.id, iv.id);
-            expect(shared).toEqual({ items: [], nextCursor: null, waitingFor: current.state === "shared" ? 2 : 3 });
+            expect(shared).toEqual({ items: [], nextCursor: null, aggregate: { completed: 0, minimumGroup: 3 } });
           }
           if (deleted) expect(await handle.db.selectFrom("discovery_transcript_segments").selectAll().execute()).toEqual([]);
           expect(interviewScript(draft)).toHaveLength(3);

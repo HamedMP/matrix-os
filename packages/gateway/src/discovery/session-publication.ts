@@ -27,30 +27,41 @@ function sharedSessions(db: DiscoveryDb | DiscoveryTrx, programmeId: string, int
     .where("s.state", "=", "shared");
 }
 
-/** The caller holds the programme lock so each completed cohort is published exactly once. */
-export async function publishSharedTranscripts(trx: DiscoveryTrx, programmeId: string, interviewId: string, at: Date): Promise<void> {
-  const shared = sharedSessions(trx, programmeId, interviewId);
-  const firstShares = await shared.select("s.id").limit(ATTRIBUTION_K).execute();
-  if (firstShares.length < ATTRIBUTION_K) return;
+/** Unreleased shares read by one publication. The usual backlog is two hidden-name shares. */
+const PENDING_RELEASE_MAX = 500;
 
-  const pending = shared.where("s.released_at", "is", null)
+/**
+ * Release policy for shared transcripts (spec 2790 R10, R12). The caller holds the programme lock.
+ *
+ * Invariant: a hidden-name transcript becomes readable one by one only inside a cohort of at
+ * least ATTRIBUTION_K hidden-name responses whose authors do not administer the programme.
+ * - A named response is published at its own Share and is never counted: its author is known.
+ * - An organiser's own response is never counted: the organiser knows which transcript it is.
+ *   It is released with the next cohort so it stays one of several.
+ * - Until a cohort exists the programme gets aggregate evidence only (see the listing).
+ * - A release never writes to an invitation. The named roster must not change in step with a
+ *   cohort, or its status changes would list the cohort's authors.
+ */
+export async function publishSharedTranscripts(trx: DiscoveryTrx, programmeId: string, interviewId: string, at: Date): Promise<void> {
+  const pending = await sharedSessions(trx, programmeId, interviewId).where("s.released_at", "is", null)
     .innerJoin("discovery_participants as p", "p.id", "s.participant_id")
-    .select(["s.id as session_id", "s.invitation_id", "s.show_name", "p.id", "p.display_name", "p.role_label", "p.team_label"])
+    .select(["s.id as session_id", "s.show_name", "s.organiser", "p.id", "p.display_name", "p.role_label", "p.team_label"])
     .orderBy("s.id", "asc")
-    .limit(ATTRIBUTION_K);
-  const anonymous = await pending.where("s.show_name", "=", false).execute();
-  const named = await pending.where("s.show_name", "=", true).execute();
-  const release = anonymous.length === ATTRIBUTION_K ? [...anonymous, ...named] : named;
+    .limit(PENDING_RELEASE_MAX)
+    .execute();
+  const named = pending.filter((row) => row.show_name);
+  const hidden = pending.filter((row) => !row.show_name);
+  const cohort = hidden.filter((row) => !row.organiser);
+  const release = cohort.length >= ATTRIBUTION_K ? [...named, ...hidden] : named;
   if (!release.length) return;
 
-  // Everyone in the anonymous batch receives the same release date. Role and team
-  // labels must be supported by this batch alone, since named shares and people in
-  // earlier releases cannot be plausible authors for its transcripts.
+  // Everyone in the cohort receives the same release date. Role and team labels must be
+  // supported by the counted members alone: named shares, organisers and people in earlier
+  // releases cannot be plausible authors for its transcripts.
   for (const row of release) {
-    const population = populationFor(anonymous, row.role_label, row.team_label, null);
     const attribution = attributionFor({
       roleLabel: row.role_label, teamLabel: row.team_label, displayName: row.display_name, showName: row.show_name,
-    }, population);
+    }, populationFor(cohort, row.role_label, row.team_label, null));
     await trx.updateTable("discovery_interview_sessions")
       .set({ released_at: at, released_attribution: attribution.label.slice(0, 160) })
       .where("id", "=", row.session_id)
@@ -58,10 +69,6 @@ export async function publishSharedTranscripts(trx: DiscoveryTrx, programmeId: s
       .where("released_at", "is", null)
       .execute();
   }
-  await trx.updateTable("discovery_invitations")
-    .set({ status: "done", progress: "Done", updated_at: at })
-    .where("id", "in", release.map((row) => row.invitation_id))
-    .execute();
   await appendDiscoveryEvent(trx, programmeId, "session.shared", { interviewId }, at);
 }
 
@@ -70,12 +77,15 @@ export async function listReleasedTranscripts(
 ): Promise<SharedTranscriptList> {
   const limit = Math.min(Math.max(pageSize, 1), SHARED_TRANSCRIPTS_PAGE);
   return db.transaction().setIsolationLevel("repeatable read").execute(async (trx) => {
-    const shared = sharedSessions(trx, programmeId, interviewId);
-    const firstShares = await shared.select("s.id").limit(ATTRIBUTION_K).execute();
-    const waitingFor = ATTRIBUTION_K - firstShares.length;
-    if (waitingFor > 0) return { items: [], nextCursor: null, waitingFor };
+    // Aggregate evidence for everything not readable one by one: completions already shown by
+    // name in the roster. The number of withheld shares is never reported; in a small
+    // interview it would say who pressed Share, and when.
+    const done = await trx.selectFrom("discovery_invitations").select((eb) => eb.fn.countAll<string>().as("n"))
+      .where("interview_id", "=", interviewId).where("programme_id", "=", programmeId).where("status", "=", "done")
+      .executeTakeFirstOrThrow();
+    const aggregate: SharedTranscriptList["aggregate"] = { completed: Number(done.n), minimumGroup: ATTRIBUTION_K };
 
-    const released = shared.where("s.released_at", "is not", null);
+    const released = sharedSessions(trx, programmeId, interviewId).where("s.released_at", "is not", null);
     let query = released.select(["s.id", "s.show_name", "s.released_at", "s.released_attribution"]).$narrowType<{
       released_at: Date; released_attribution: string;
     }>();
@@ -88,7 +98,7 @@ export async function listReleasedTranscripts(
     const page = await query.orderBy("s.id", "asc").limit(limit + 1).execute();
     const rows = page.slice(0, limit);
     const nextCursor = page.length > limit ? rows.at(-1)?.id ?? null : null;
-    if (!rows.length) return { items: [], nextCursor, waitingFor };
+    if (!rows.length) return { items: [], nextCursor, aggregate };
     const segments = await trx.selectFrom("discovery_transcript_segments").selectAll()
       .where("session_id", "in", rows.map((row) => row.id)).orderBy("seq", "asc").execute();
     const bySession = new Map<string, typeof segments>();
@@ -109,7 +119,7 @@ export async function listReleasedTranscripts(
           .map((segment) => ({ seq: segment.seq, speaker: segment.speaker, text: segment.text, topicId: segment.topic_id })),
       })),
       nextCursor,
-      waitingFor,
+      aggregate,
     };
   });
 }

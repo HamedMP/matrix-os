@@ -4,6 +4,7 @@ import { migrateDiscoveryInterviewsV2 } from "./migrations/v2-interviews.js";
 import { migrateDiscoverySessionsV3 } from "./migrations/v3-sessions.js";
 import { migrateDiscoveryReminderClaimsV4 } from "./migrations/v4-reminder-claims.js";
 import { migrateDiscoveryCohortReleaseV5 } from "./migrations/v5-cohort-release.js";
+import { migrateDiscoveryOrganiserResponsesV6 } from "./migrations/v6-organiser-responses.js";
 
 type Timestamp = ColumnType<Date, Date | string, Date | string>;
 type Json<T> = ColumnType<T, string, string>;
@@ -117,6 +118,8 @@ export interface DiscoverySessionsTable {
   revision: ColumnType<string | number, number, number>;
   show_name: boolean;
   keep_audio: boolean;
+  /** The respondent administers the programme: never counted towards an anonymous cohort. */
+  organiser: ColumnType<boolean, boolean | undefined, boolean>;
   started_at: Timestamp | null;
   last_active_at: Timestamp | null;
   ended_at: Timestamp | null;
@@ -187,6 +190,7 @@ export const DISCOVERY_MIGRATIONS: readonly DiscoveryMigration[] = [
   { version: 3, up: migrateDiscoverySessionsV3 },
   { version: 4, up: migrateDiscoveryReminderClaimsV4 },
   { version: 5, up: migrateDiscoveryCohortReleaseV5 },
+  { version: 6, up: migrateDiscoveryOrganiserResponsesV6 },
 ];
 
 /**

@@ -61,6 +61,8 @@ const CLOSING_CONTROL_TIME_UP = "We've reached the time limit, so I've stopped h
 export interface SessionActor {
   actorId: string;
   displayName: string;
+  /** An admin's own response never counts towards an anonymous cohort (see session-publication.ts). */
+  role?: "admin" | "member";
 }
 
 /** States a write may start from to reach `to` (from the one transition table). */
@@ -167,6 +169,7 @@ export class SessionService {
       const inserted = await trx.insertInto("discovery_interview_sessions").values({
         id: newDiscoveryId("session"), programme_id: programmeId, interview_id: interviewId, invitation_id: invitationId, participant_id: participantId,
         state: "active", mode: "text", max_minutes: draft.interviewer.maxMinutes, question_index: 0, revision: 1, show_name: false, keep_audio: false,
+        organiser: await this.organises(trx, programmeId, interviewId, actor.actorId, actor.role),
         started_at: at, last_active_at: at, ended_at: null, shared_at: null, resume_expires_at: null, created_at: at, updated_at: at,
       }).onConflict((oc) => oc.column("invitation_id").where("state", "<>", "deleted").doNothing()).returning("id").executeTakeFirst();
       if (!inserted) {
@@ -184,6 +187,18 @@ export class SessionService {
       return id;
     });
     return this.get(sessionId, actor.actorId);
+  }
+
+  /** An admin principal, the programme's owner or creator, or the interview's author. */
+  private async organises(trx: DiscoveryTrx, programmeId: string, interviewId: string, actorId: string, role?: "admin" | "member"): Promise<boolean> {
+    if (role === "admin") return true;
+    const row = await trx.selectFrom("discovery_programmes as g")
+      .innerJoin("discovery_interviews as i", "i.programme_id", "g.id")
+      .select("g.id")
+      .where("g.id", "=", programmeId).where("i.id", "=", interviewId)
+      .where((eb) => eb.or([eb("g.owner_id", "=", actorId), eb("g.created_by", "=", actorId), eb("i.created_by", "=", actorId)]))
+      .executeTakeFirst();
+    return Boolean(row);
   }
 
   /** Enrol an authorised participant under the programme and interview locks. */
@@ -293,7 +308,7 @@ export class SessionService {
   }
 
   /** Revision-checked single write from the allowed source states; returns the new row or throws 409. */
-  private async write(trx: DiscoveryTrx, row: SessionRow, baseRevision: number, to: SessionState | null, patch: Partial<Pick<SessionRow, "question_index" | "ended_at" | "shared_at" | "show_name" | "keep_audio" | "last_active_at">>): Promise<SessionRow> {
+  private async write(trx: DiscoveryTrx, row: SessionRow, baseRevision: number, to: SessionState | null, patch: Partial<Pick<SessionRow, "question_index" | "ended_at" | "shared_at" | "show_name" | "keep_audio" | "organiser" | "last_active_at">>): Promise<SessionRow> {
     const allowed = to ? sourcesFor(to) : [row.state];
     const at = this.now();
     const updated = await trx
@@ -383,18 +398,27 @@ export class SessionService {
     return this.get(sessionId, actorId);
   }
 
-  /** Share (R10): record consent and publish eligible evidence together. */
-  async share(sessionId: string, actorId: string, baseRevision: number, choices: { showName: boolean; keepAudio: boolean }): Promise<RespondentSession> {
+  /**
+   * Share (R10): record consent and publish eligible evidence together. Whether the respondent
+   * organises the programme is checked again here, since a role can change after the start.
+   */
+  async share(sessionId: string, actorId: string, baseRevision: number, choices: { showName: boolean; keepAudio: boolean }, role?: "admin" | "member"): Promise<RespondentSession> {
     const row = await this.row(sessionId, actorId);
     await this.options.db.transaction().execute(async (trx) => {
       await lockDiscoveryProgramme(trx, row.programme_id);
       const at = this.now();
-      await this.write(trx, row, baseRevision, "shared", { shared_at: at, show_name: choices.showName, keep_audio: choices.keepAudio });
+      const organiser = row.organiser || await this.organises(trx, row.programme_id, row.interview_id, actorId, role);
+      await this.write(trx, row, baseRevision, "shared", { shared_at: at, show_name: choices.showName, keep_audio: choices.keepAudio, organiser });
       await trx.insertInto("discovery_consents").values({
         programme_id: row.programme_id, participant_id: row.participant_id, subject: row.id, decision: "shared",
         policy_version: CONSENT_POLICY_VERSION, text_sha256: sha256(shareConsentText(choices)), channel: "matrix", at,
         show_name: choices.showName, keep_audio: choices.keepAudio,
       }).execute();
+      // Someone who shows their name is published under it now, so the roster can say so.
+      // A hidden-name share leaves the roster as it was: see the release policy.
+      if (choices.showName) {
+        await trx.updateTable("discovery_invitations").set({ status: "done", progress: "Done", updated_at: at }).where("id", "=", row.invitation_id).execute();
+      }
       await publishSharedTranscripts(trx, row.programme_id, row.interview_id, at);
     });
     return this.get(sessionId, actorId);

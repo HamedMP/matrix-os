@@ -128,7 +128,7 @@ export function registerSessionRoutes(app: Hono, deps: SessionRouteDeps): void {
     const actor = await member(c);
     const sid = parse(SessionIdSchema, c.req.param("sid"));
     const request = parse(ShareRequestSchema, await body(c));
-    return c.json(await deps.sessions.share(sid, actor.actorId, request.baseRevision, { showName: request.showName, keepAudio: request.keepAudio }));
+    return c.json(await deps.sessions.share(sid, actor.actorId, request.baseRevision, { showName: request.showName, keepAudio: request.keepAudio }, actor.role));
   });
 
   app.delete("/sessions/:sid", deps.jsonLimit, async (c) => {

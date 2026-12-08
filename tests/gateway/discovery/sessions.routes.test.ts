@@ -52,10 +52,10 @@ describe("member text interviews: consent, answer, review and share", () => {
     return RespondentSessionSchema.parse(await (await postStart(actor)).json());
   };
   const invitationRows = async () => InvitationListSchema.parse(await (await app.request(req(`${interviewPath()}/invitations`))).json()).items;
-  const answer = (sid: string, rev: number, text: string, actor: `member:${string}` = "member:jonas") => app.request(req(`/api/discovery/sessions/${sid}/answers`, { method: "POST", actor, body: { baseRevision: rev, text } }));
-  const control = (session: { id: string; revision: number }, action: "pause" | "resume" | "end", actor: `member:${string}` = "member:jonas") =>
+  const answer = (sid: string, rev: number, text: string, actor: Actor = "member:jonas") => app.request(req(`/api/discovery/sessions/${sid}/answers`, { method: "POST", actor, body: { baseRevision: rev, text } }));
+  const control = (session: { id: string; revision: number }, action: "pause" | "resume" | "end", actor: Actor = "member:jonas") =>
     app.request(req(`/api/discovery/sessions/${session.id}/${action}`, { method: "POST", actor, body: { baseRevision: session.revision } }));
-  const share = (session: { id: string; revision: number }, actor: `member:${string}`, showName = false, keepAudio = false) =>
+  const share = (session: { id: string; revision: number }, actor: Actor, showName = false, keepAudio = false) =>
     app.request(req(`/api/discovery/sessions/${session.id}/share`, { method: "POST", actor, body: { baseRevision: session.revision, showName, keepAudio } }));
 
   it("asks required topics first and ends after the last question", async () => {
@@ -113,39 +113,93 @@ describe("member text interviews: consent, answer, review and share", () => {
     expect(own.state).toBe("shared");
     expect(own.segments.find((segment) => segment.seq === respondentSeq)?.text).toBe("By email to the AP inbox");
     const transcripts = SharedTranscriptListSchema.parse(await (await app.request(req(`${interviewPath()}/transcripts`))).json());
-    expect(transcripts).toEqual({ items: [], nextCursor: null, waitingFor: 2 });
-    const withCursor = await (await app.request(req(`${interviewPath()}/transcripts?cursor=${session.id}`))).json();
-    expect(withCursor).toEqual(transcripts);
+    expect(transcripts).toEqual({ items: [], nextCursor: null, aggregate: { completed: 0, minimumGroup: 3 } });
+    // A withheld session is no cursor: it answers like any ID the programme was never shown.
+    expect((await app.request(req(`${interviewPath()}/transcripts?cursor=${session.id}`))).status).toBe(400);
     const invitations = await (await app.request(req(`/api/discovery/programmes/${pid}/interviews/${iid}/invitations`))).json();
     expect(invitations.items[0]).toMatchObject({ status: "in_progress", progress: "Finished · reviewing" });
     const overview = await (await app.request(req(`/api/discovery/programmes/${pid}/overview`))).json();
     expect(overview.stats[0]).toMatchObject({ value: 0, detail: "of 1 invited · 1 awaiting release" });
   });
 
-  it("releases anonymous transcripts and named done statuses in groups of three excluding named shares", async () => {
+  /** Start (an admin enrols themselves), answer once, end and Share. */
+  const finish = async (actor: Actor, showName = false) => {
+    if (actor !== "admin") await invite(actor);
+    const session = RespondentSessionSchema.parse(await (await postStart(actor)).json());
+    const answered = RespondentSessionSchema.parse(await (await answer(session.id, session.revision, `Private evidence from ${actor}`, actor)).json());
+    const ended = RespondentSessionSchema.parse(await (await control(answered, "end", actor)).json());
+    const own = RespondentSessionSchema.parse(await (await share(ended, actor, showName)).json());
+    expect(own.state).toBe("shared");
+    return own;
+  };
+  const transcriptList = async () => SharedTranscriptListSchema.parse(await (await app.request(req(`${interviewPath()}/transcripts`))).json());
+  const doneNames = async () => (await invitationRows()).filter(({ status }) => status === "done").map(({ participant }) => participant.displayName).sort();
+
+  it("never counts an organiser's own interview towards an anonymous cohort, and a release changes no named status", async () => {
+    // The organiser knows which transcript is theirs. Counting it would leave two plausible
+    // authors for the others, and one more known answer would identify the last person.
+    await finish("admin");
+    await finish("member:a");
+    await finish("member:b");
+    expect((await transcriptList()).items).toEqual([]);
+    expect(await doneNames()).toEqual([]);
+    const reviewing = (await invitationRows()).map(({ status, progress }) => ({ status, progress }));
+
+    await finish("member:c");
+    // Three respondents who are not organisers: the cohort is released, with the organiser's own.
+    expect((await transcriptList()).items).toHaveLength(4);
+    expect(await doneNames()).toEqual([]);
+    expect((await invitationRows()).map(({ status, progress }) => ({ status, progress }))).toEqual([...reviewing, { status: "in_progress", progress: "Finished · reviewing" }]);
+    const rows = await handle.db.selectFrom("discovery_interview_sessions as s").innerJoin("discovery_participants as p", "p.id", "s.participant_id").select(["p.actor_id", "s.organiser"]).execute();
+    expect(rows.filter((row) => row.organiser).map((row) => row.actor_id)).toEqual(["owner_1"]);
+  });
+
+  it("publishes a named transcript at its own Share and anonymous ones only in cohorts of three", async () => {
     const respondents = ["named-a", "named-b", "hidden-a", "hidden-b", "hidden-c", "later-a", "later-b", "later-c"];
-    const transcripts = async () => SharedTranscriptListSchema.parse(await (await app.request(req(`${interviewPath()}/transcripts`))).json()).items;
-    const completed = async () => (await invitationRows()).filter(({ status }) => status === "done").map(({ participant }) => participant.displayName).sort();
     for (const [index, person] of respondents.entries()) {
       clock = new Date(Date.UTC(2026, 11, 8 + index, 9));
-      const actor = `member:${person}` as const;
-      const session = await begin(actor);
-      const answered = RespondentSessionSchema.parse(await (await answer(session.id, session.revision, `Private evidence from entry ${index}`, actor)).json());
-      const ended = RespondentSessionSchema.parse(await (await control(answered, "end", actor)).json());
-      const own = RespondentSessionSchema.parse(await (await share(ended, actor, index < 2)).json());
-      expect(own.state).toBe("shared");
-      const released = await transcripts();
-      expect(released).toHaveLength(index < 2 ? 0 : index < 4 ? 2 : index < 7 ? 5 : 8);
-      expect(await completed()).toEqual(respondents.slice(0, released.length).map((name) => `Person ${name}`).sort());
+      const own = await finish(`member:${person}`, index < 2);
+      const released = (await transcriptList()).items;
+      expect(released).toHaveLength(index < 4 ? Math.min(index + 1, 2) : index < 7 ? 5 : 8);
+      // Only people who chose to show their name appear as done when they share.
+      expect(await doneNames()).toEqual(["Person named-a", "Person named-b"].slice(0, Math.min(index + 1, 2)));
       if (index >= 2 && released.length <= index) {
         expect(released.some(({ sessionId }) => sessionId === own.id)).toBe(false);
-        if (released.length) expect((await app.request(req(`${interviewPath()}/transcripts?cursor=${own.id}`))).status).toBe(400);
+        expect((await app.request(req(`${interviewPath()}/transcripts?cursor=${own.id}`))).status).toBe(400);
       }
     }
-    const hidden = (await transcripts()).filter(({ attribution }) => attribution === "a participant");
-    expect(hidden.map(({ sharedOn }) => sharedOn).sort()).toEqual([
+    const items = (await transcriptList()).items;
+    expect(items.filter(({ attribution }) => attribution !== "a participant").map(({ attribution, sharedOn }) => [attribution, sharedOn]).sort()).toEqual([
+      ["Person named-a", "2026-12-08"], ["Person named-b", "2026-12-09"],
+    ]);
+    expect(items.filter(({ attribution }) => attribution === "a participant").map(({ sharedOn }) => sharedOn).sort()).toEqual([
       "2026-12-12", "2026-12-12", "2026-12-12", "2026-12-15", "2026-12-15", "2026-12-15",
     ]);
+  });
+
+  it("answers with aggregate evidence only while individual transcripts stay withheld", async () => {
+    await finish("member:named", true);
+    await finish("member:a");
+    await finish("member:b");
+    const list = await transcriptList();
+    // Two hidden-name shares are not readable one by one, and their number is not reported.
+    expect(list.items.map(({ attribution }) => attribution)).toEqual(["Person named"]);
+    expect(list.aggregate).toEqual({ completed: 1, minimumGroup: 3 });
+    expect(JSON.stringify(list)).not.toContain("waitingFor");
+  });
+
+  it("freezes everything a respondent sees once someone has started", async () => {
+    await begin();
+    const current = await runtime.interviews!.get(pid, iid);
+    const put = (d: unknown) => app.request(req(`/api/discovery/programmes/${pid}/interviews/${iid}`, { method: "PUT", body: { baseRevision: current.revision, draft: d } }));
+    // Each of these would make one cohort member's session, card or transcript differ from the others'.
+    expect((await put({ ...current.draft, title: "How we really pay suppliers" })).status).toBe(400);
+    expect((await put({ ...current.draft, interviewer: { ...current.draft.interviewer, name: "Marker" } })).status).toBe(400);
+    expect((await put({ ...current.draft, interviewer: { ...current.draft.interviewer, maxMinutes: 30 } })).status).toBe(400);
+    expect((await put({ ...current.draft, privacy: { ...current.draft.privacy, keepAudioOnHost: false } })).status).toBe(400);
+    expect((await runtime.interviews!.get(pid, iid)).revision).toBe(current.revision);
+    // Organiser-side planning stays editable.
+    expect((await put({ ...current.draft, purpose: "Find the slow steps", goals: ["Map every step", "Find rework"] })).status).toBe(200);
   });
 
   it("appends the share consent choices once and leaves the start consent intact", async () => {
@@ -169,7 +223,8 @@ describe("member text interviews: consent, answer, review and share", () => {
     for (const [index, actor] of respondents.entries()) {
       const current = await runtime.interviews!.get(pid, iid);
       const name = `Interviewer ${index + 1}`;
-      await runtime.interviews!.update(pid, iid, current.revision, { ...current.draft, interviewer: { ...current.draft.interviewer, name } });
+      // Sessions recorded before respondent-facing settings were frozen can differ like this.
+      await handle.db.updateTable("discovery_interviews").set({ draft: JSON.stringify({ ...current.draft, interviewer: { ...current.draft.interviewer, name } }) }).where("id", "=", iid).execute();
       const session = await begin(actor);
       expect(session.segments[0]!.text).toContain(name);
       const answered = RespondentSessionSchema.parse(await (await answer(session.id, session.revision, `Evidence ${index + 1}`, actor)).json());
@@ -223,14 +278,13 @@ describe("member text interviews: consent, answer, review and share", () => {
     await expect(handle.db.updateTable("discovery_consents").set({ decision: "withdrawn" }).execute()).rejects.toThrow();
   });
 
-  it("freezes topics and questions once someone started, but keeps the title editable", async () => {
+  it("freezes topics and questions once someone started", async () => {
     await begin();
     const current = await runtime.interviews!.get(pid, iid);
     const put = (d: unknown, baseRevision: number) => app.request(req(`/api/discovery/programmes/${pid}/interviews/${iid}`, { method: "PUT", body: { baseRevision, draft: d } }));
     const reordered = { ...current.draft, topics: [...current.draft.topics].reverse().map((t) => ({ ...t, required: true })) };
     expect((await put(reordered, current.revision)).status).toBe(400);
     expect((await runtime.interviews!.get(pid, iid)).revision).toBe(current.revision);
-    expect((await put({ ...current.draft, title: "How we really pay suppliers" }, current.revision)).status).toBe(200);
   });
 
   it("refuses follow-up choices it cannot deliver yet", async () => {
@@ -260,7 +314,7 @@ describe("member text interviews: consent, answer, review and share", () => {
       clock = new Date(Date.parse("2026-12-08T10:00:00.000Z") + i * 60_000);
       expect((await app.request(req(`/api/discovery/sessions/${session.id}/share`, { method: "POST", actor: session.who, body: { baseRevision: session.revision, showName: false, keepAudio: false } }))).status).toBe(200);
       if (i === 1) {
-        expect(await (await app.request(req(`${interviewPath()}/transcripts`))).json()).toEqual({ items: [], nextCursor: null, waitingFor: 1 });
+        expect(await (await app.request(req(`${interviewPath()}/transcripts`))).json()).toEqual({ items: [], nextCursor: null, aggregate: { completed: 0, minimumGroup: 3 } });
       }
     }
     const sessions = new SessionService({ db: handle.db as never, interviews: runtime.interviews!, now: () => clock });
@@ -272,7 +326,7 @@ describe("member text interviews: consent, answer, review and share", () => {
     expect([...first.items, ...second.items].map((t) => t.sessionId)).toEqual(ended.map((session) => session.id));
     expect(first.nextCursor).toBe(first.items[1]!.sessionId);
     const route = SharedTranscriptListSchema.parse(await (await app.request(req(`/api/discovery/programmes/${pid}/interviews/${iid}/transcripts`))).json());
-    expect(route).toMatchObject({ nextCursor: null, waitingFor: 0 });
+    expect(route).toMatchObject({ nextCursor: null, aggregate: { completed: 0, minimumGroup: 3 } });
     expect(route.items).toHaveLength(3);
     for (const transcript of route.items) {
       expect(transcript).toMatchObject({ sharedOn: "2026-12-08", attribution: "a participant" });
@@ -435,7 +489,10 @@ describe("member text interviews: consent, answer, review and share", () => {
     session = RespondentSessionSchema.parse(await (await answer(session.id, session.revision, "Saved earlier")).json());
     session = RespondentSessionSchema.parse(await (await control(session, "pause")).json());
     expect(session.state).toBe("paused");
-    await runtime.interviews!.update(pid, iid, short.revision, { ...short.draft, interviewer: { ...short.draft.interviewer, maxMinutes: 30 } });
+    const extended = { ...short.draft, interviewer: { ...short.draft.interviewer, maxMinutes: 30 } };
+    await expect(runtime.interviews!.update(pid, iid, short.revision, extended)).rejects.toMatchObject({ code: "invalid_request" });
+    // A draft changed before the freeze existed still cannot move a deadline the respondent accepted.
+    await handle.db.updateTable("discovery_interviews").set({ draft: JSON.stringify(extended) }).where("id", "=", iid).execute();
     clock = new Date(Date.parse(session.startedAt!) + 7 * 60_000);
     const ended = RespondentSessionSchema.parse(await (await control(session, "resume")).json());
     expect(ended).toMatchObject({ state: "ended", maxMinutes: 5 });

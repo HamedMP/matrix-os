@@ -278,7 +278,9 @@ describe.skipIf(!POSTGRES_URL)("Discover on real PostgreSQL: interview and sessi
     const evidence = await (await call(`/interviews/${iid}/transcripts`)).json();
     expect(evidence.items).toHaveLength(3);
     const invitations = await (await call(`/interviews/${iid}/invitations`)).json();
-    expect(invitations.counts).toMatchObject({ done: 3, in_progress: 1 });
+    // The release names nobody: no invitation changes status with the cohort.
+    expect(invitations.counts).toMatchObject({ done: 0, in_progress: 4 });
+    expect(evidence.aggregate).toEqual({ completed: 0, minimumGroup: 3 });
     const events = await (await call("/events")).json();
     expect(events.items.filter(({ type }: { type: string }) => type === "session.shared")).toHaveLength(1);
   });
@@ -330,7 +332,7 @@ describe.skipIf(!POSTGRES_URL)("Discover on real PostgreSQL: interview and sessi
     expect(await db.selectFrom("discovery_interview_sessions").selectAll().execute()).toEqual([]);
   });
 
-  it("enforces the accepted duration when an organiser edit waits behind start", async () => {
+  it("refuses an organiser edit that waits behind start and keeps the accepted duration", async () => {
     const interview = await runtime.interviews!.get(pid, iid);
     const short = await runtime.interviews!.update(pid, iid, interview.revision, { ...interview.draft, interviewer: { ...interview.draft.interviewer, maxMinutes: 5 } });
     const actor = "member:deadline";
@@ -359,7 +361,9 @@ describe.skipIf(!POSTGRES_URL)("Discover on real PostgreSQL: interview and sessi
       } finally {
         release.resolve();
       }
-      const [session] = await Promise.all([started, edited]);
+      // The edit commits after the session exists, so the respondent-facing freeze refuses it.
+      const [session, refused] = await Promise.all([started, edited.then(() => null, (error: unknown) => error)]);
+      expect(refused).toMatchObject({ code: "invalid_request" });
       clock = new Date(Date.parse(session.startedAt!) + 8 * 60_000);
       const late = await sessions.answer(session.id, "deadline", session.revision, "After the agreed deadline");
       expect(late.state).toBe("ended");

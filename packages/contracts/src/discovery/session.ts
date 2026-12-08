@@ -156,9 +156,11 @@ export const MyInterviewSchema = z.strictObject({
 export type MyInterview = z.infer<typeof MyInterviewSchema>;
 
 /**
- * Shared transcripts as the programme sees them after the interview reaches its share threshold.
+ * Shared transcripts as the programme sees them. A named transcript is readable from its own
+ * Share. A hidden-name transcript is readable only inside a cohort of at least ATTRIBUTION_K
+ * hidden-name responses from people who do not administer the programme.
  * The timestamp is reduced to the day the evidence became visible.
- * Anonymous transcripts in a batch share that day and segments carry no per-line times.
+ * Anonymous transcripts in a cohort share that day and segments carry no per-line times.
  */
 export const SharedTranscriptSchema = z.strictObject({
   sessionId: SessionIdSchema,
@@ -172,8 +174,12 @@ export const TranscriptCursorSchema = z.string().regex(/^[A-Za-z0-9_-]{1,200}$/)
 export const SharedTranscriptListSchema = z.strictObject({
   items: z.array(SharedTranscriptSchema).max(SHARED_TRANSCRIPTS_PAGE),
   nextCursor: TranscriptCursorSchema.nullable(),
-  /** Shares still needed before the interview's transcripts can be read. */
-  waitingFor: z.number().int().min(0).max(ATTRIBUTION_K),
+  /**
+   * What the programme may know about responses it cannot read one by one: how many people
+   * the roster already shows as done, and the cohort size a hidden-name transcript needs.
+   * The number of shares still withheld is deliberately absent.
+   */
+  aggregate: z.strictObject({ completed: z.number().int().nonnegative(), minimumGroup: z.literal(ATTRIBUTION_K) }),
 });
 export type SharedTranscript = z.infer<typeof SharedTranscriptSchema>;
 export type SharedTranscriptList = z.infer<typeof SharedTranscriptListSchema>;
