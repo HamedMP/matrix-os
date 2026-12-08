@@ -21,4 +21,20 @@ describe("a save in place reaches the office home", () => {
     expect(await session.save()).toMatchObject({ status: "saved" });
     expect(mirror.mock.calls.filter(([, kind]) => kind === "saved")).toHaveLength(2);
   });
+
+  // Fault (Codex P1): a save inside the minute was dropped for good when the workbook was left.
+  it("reports the last throttled save when the workbook is closed", async () => {
+    const h = harness();
+    h.files.put("Budget.xlsx", await sampleXlsx());
+    const mirror = vi.fn(async () => undefined);
+    const session = await openSheetSession({ ...h.deps, recentsMirror: mirror }, "Budget.xlsx");
+    const sheet = session.getState().activeSheetId;
+    session.setInputs(sheet, { row: 5, col: 0 }, [["7"]]);
+    await session.save();
+    session.setInputs(sheet, { row: 6, col: 0 }, [["8"]]);
+    await session.save();
+    expect(mirror.mock.calls.filter(([, kind]) => kind === "saved")).toHaveLength(1);
+    session.dispose();
+    expect(mirror.mock.calls.filter(([, kind]) => kind === "saved")).toHaveLength(2);
+  });
 });
