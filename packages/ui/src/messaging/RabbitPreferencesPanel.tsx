@@ -33,7 +33,10 @@ export function RabbitPreferencesPanel({ client }: { client: MessagingClient }) 
     setPrefs(next);
     setNotice(null);
     try {
-      const result = await client.rabbit.preferences.update({ ...next, baseRevision: prefs.revision });
+      // The update schema is strict: send the values and the base revision, never `revision` itself.
+      const { revision: _current, ...values } = next;
+      void _current;
+      const result = await client.rabbit.preferences.update({ ...values, baseRevision: prefs.revision });
       if (result.status === "conflict") { setNotice("Changed elsewhere. Showing the latest settings."); await load(); return; }
       setPrefs(result.preferences);
     } catch (error: unknown) {
