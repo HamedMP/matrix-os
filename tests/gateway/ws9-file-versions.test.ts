@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Hono } from "hono";
@@ -116,6 +116,22 @@ describe("WS-9 B2 file versions", () => {
     expect(await read.text()).toBe("first\n");
     expect((await restore("renamed.md", first)).status).toBe(200);
     expect(readFileSync(join(homePath, "renamed.md"), "utf8")).toBe("first\n");
+  });
+
+  it("never follows a dangling symlink out of the home when restoring", async () => {
+    initRepo();
+    const first = git(homePath, "rev-list", "--max-parents=0", "HEAD");
+    const outside = mkdtempSync(join(tmpdir(), "ws9-outside-"));
+    try {
+      unlinkSync(join(homePath, "notes.md"));
+      // notes.md now points at a file outside the home that doesn't exist yet.
+      symlinkSync(join(outside, "planted.md"), join(homePath, "notes.md"));
+      const response = await restore("notes.md", first);
+      expect(response.status).toBe(400);
+      expect(existsSync(join(outside, "planted.md"))).toBe(false);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
   });
 
   it("refuses a restore inside a fenced project, as the write route does", async () => {
