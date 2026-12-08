@@ -6,3 +6,4 @@ export * from "./current-computer.js";
 export * from "./shortcuts.js";
 export * from "./checklist-facts.js";
 export * from "./optimistic.js";
+export * from "./palette-score.js";

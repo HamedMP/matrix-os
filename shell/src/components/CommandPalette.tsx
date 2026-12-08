@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useCommandStore, type Command } from "@/stores/commands";
+import { paletteMatchScore } from "@matrix-os/ui/studio/model";
 import {
   CommandDialog,
   CommandInput,
@@ -70,6 +71,7 @@ export function CommandPalette({
       open={open}
       onOpenChange={onOpenChange}
       showCloseButton={false}
+      filter={paletteMatchScore}
       className="top-[8%] translate-y-0 z-[60] max-w-[760px] rounded-2xl"
     >
       <div className="relative">
