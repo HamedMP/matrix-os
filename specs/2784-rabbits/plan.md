@@ -139,7 +139,7 @@ The 30 family/plush full-body renders land in B5.
 - `packages/ui` RabbitAvatar tests:
   - 16 px renders flat;
   - 24/32/48 px render a head with a status dot, and the face never changes;
-  - 64 px and up render 3D when the exact combination exists, and flat otherwise;
+  - above 48 px (FR-32): 3D when a full-body render exists for the exact look and pose; otherwise the matching plush head scaled up; flat only when neither exists. Three cases are tested at 64 px: an exact render (3D), a matching head with no body render (scaled head), and a look whose ears, eyes or accessory differ from every head (flat);
   - an image `onError` falls back to flat;
   - fixed width and height (no CLS).
 - A `build:shell:production` and Electron build smoke test: the assets resolve in both bundles.
@@ -428,3 +428,12 @@ Needs WS-4's spawn API and wait graph, and WS-9's streamed browser and recording
 | Gmail poll (no WS-16 event; WS-6 poller over `/api/integrations`) | WS-6 | B6 |
 | `voice.capabilities().talk.personas` | WS-14 | A4 (until it exists, voice defaults to `null`) |
 | Mobile switch off `RecipeRabbit` and inspirations | WS-17 | A2 and B5 deletions |
+
+## Public docs deliverable
+
+Required by the constitution (documentation-driven development) and the 2780 quality bar §7.
+
+- **What:** a separate PR in `FinnaAI/matrix-os-site` under `content/docs/` covering rabbits, hatching, routines and schedules, templates, and public webhooks. Copy follows the shipped UI; no provider names or internal paths.
+- **Owner:** the WS-6 builder (ENG-762), reviewed by Hamed. ENG-702 (website) does not cover it.
+- **When:** drafted with the last user-visible layer of each stack, merged before `studio_v2_rabbits` passes internal rollout.
+- **Done when:** the pages are live on matrix-os.com/docs and the site PR is linked from ENG-762 and from that last layer's PR body.
