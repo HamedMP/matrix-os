@@ -90,8 +90,24 @@ describe('milestone outbox', () => {
     expect((await outbox.list()).pending).toBe(0);
     clock = new Date(clock.getTime() + 10 * 3_600_000);
     await outbox.flush();
-    expect(down.calls).toHaveLength(2);
+    // Abandoned before any further attempt.
+    expect(down.calls).toHaveLength(1);
     await outbox.close();
+  });
+
+  it('abandons reports older than 24 h before delivery, even with no platform client', async () => {
+    const outbox = createMilestoneOutbox({ db, platform: undefined, now: () => clock });
+    await outbox.enqueue(report('stale_1'));
+    await outbox.flush();
+    clock = new Date(clock.getTime() + 25 * 3_600_000);
+    await outbox.flush();
+    expect((await outbox.list()).pending).toBe(0);
+    const up = platform(ok);
+    const later = createMilestoneOutbox({ db, platform: up, now: () => clock });
+    await later.flush();
+    expect(up.calls).toHaveLength(0);
+    await outbox.close();
+    await later.close();
   });
 
   it('holds at most 256 rows and drops a pending completed task last', async () => {
