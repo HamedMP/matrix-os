@@ -2,6 +2,7 @@
 import React from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createHistoryReports } from "@matrix-os/contracts/ai-usage";
 import { AiUsagePage } from "../../../packages/ui/src/settings/ai-usage/AiUsagePage.js";
 import { createFleetUsageCache, loadFleetUsage } from "../../../packages/ui/src/ai-usage/fleet-usage.js";
 
@@ -179,6 +180,28 @@ describe("indexed history: today, sessions and partial spend", () => {
     expect(result.summary.requests).toBe(5);
     expect(result.dayTimeZone).toBe("UTC");
     expect(result.sessionsUnknown).toBe(true);
+  });
+
+  it("shows Today’s harness shares from indexed daily rows and marks models unavailable", async () => {
+    const at = new Date("2026-12-08T12:00:00Z");
+    const yesterday = "2026-12-07T12:00:00Z";
+    const index = createHistoryReports(yesterday, "UTC", at);
+    index.push({ ...event("older", "gpt-5.5", 99_000), timestamp: yesterday });
+    index.push({ ...event("claude", "claude-opus-5", 1_000), timestamp: at.toISOString() });
+    index.push({ ...event("codex", "gpt-5.5", 5_000), timestamp: at.toISOString() });
+    const history = { ...indexed([]).history, reports: index.finish() };
+    vi.useFakeTimers({ toFake: ["Date"], now: at });
+    try {
+      render(<AiUsagePage computers={[computers[0]!]} load={async () => ({ ...snapshot([]), history })} timeZone="UTC" />);
+      fireEvent.mouseDown(await screen.findByRole("tab", { name: "Tokens" }), { button: 0 });
+      fireEvent.mouseDown(screen.getByRole("tab", { name: "Today" }), { button: 0 });
+      expect((await screen.findByText("Claude Code")).parentElement?.textContent).toContain("25% · 2,000 tokens");
+      expect(screen.getByText("Codex").parentElement?.textContent).toContain("75% · 6,000 tokens");
+      expect(screen.getByText("Model breakdown is unavailable for some usage in this range.")).toBeTruthy();
+      expect(screen.queryByRole("table", { name: "Breakdown by model" })).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("says the range is not covered instead of 'No AI usage yet' (Codex review P1)", async () => {

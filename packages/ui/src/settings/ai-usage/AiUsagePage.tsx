@@ -108,7 +108,7 @@ export function AiUsagePage({ computers, load, timeZone = Intl.DateTimeFormat().
   );
 
   if (!usage) return loading ? <div className="mx-settings-skeleton" aria-busy="true" aria-label="Loading AI usage" /> : null;
-  const { sessionsUnknown, dayZoneNote, rangeNote } = usageNotes(parts ?? [], computer === ALL ? null : computer, timeZone);
+  const { sessionsUnknown, modelsUnknown, dayZoneNote, rangeNote } = usageNotes(parts ?? [], computer === ALL ? null : computer, timeZone);
   const stale = usage.computers.filter((row) => row.stale);
   const noneAnswered = usage.computers.length > 0 && usage.computers.every((row) => !row.answered);
   return (
@@ -164,6 +164,7 @@ export function AiUsagePage({ computers, load, timeZone = Intl.DateTimeFormat().
               </ul>
             </>
           ) : null}
+          {modelsUnknown ? <p className="mx-usage-sub">Model breakdown is unavailable for some usage in this range.</p> : null}
           {usage.summary.models.length > 0 ? (
             <table className="mx-usage-models">
               <caption>Breakdown by model</caption>
