@@ -30,6 +30,8 @@ export const StoreInstallPlanSchema = z.strictObject({
   permissions: z.array(z.strictObject({ service: StoreServiceIdSchema, serviceName: z.string().max(60), actions: z.array(z.string().max(64)).max(16) })).max(8),
   firstParty: z.boolean(),
   alreadyInstalled: z.boolean(),
+  /** R-OR-5: the org gate for this member, or null outside an org. */
+  org: z.strictObject({ id: z.string().max(128), name: z.string().max(200), decision: z.enum(["instant", "approval_required"]), reasons: z.array(z.string().max(80)).max(16) }).nullable(),
   /** R-ER-4: null when compatible. */
   incompatible: z.strictObject({ minVersion: z.string().max(40), currentVersion: z.string().max(40) }).nullable(),
   expiresAt: z.iso.datetime(),

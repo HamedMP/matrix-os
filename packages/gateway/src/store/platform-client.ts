@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { StoreCatalogPageSchema, StoreError, StoreListingSchema, StoreSearchPageSchema, StoreReviewPageSchema, StorePublisherListingSchema, StoreSignedArtifactSchema, StoreKeyringSchema, type StoreSignedArtifact, type StorePublisherListing, type StoreSubmission, StoreRatingSummarySchema, type StoreReviewPage, type StoreRatingSet, type StoreCatalogPage, type StoreCatalogQuery, type StoreListing, type StoreSearchPage, type StoreSearchQuery } from "@matrix-os/contracts/store";
+import { StoreCatalogPageSchema, StoreError, StoreListingSchema, StoreSearchPageSchema, StoreReviewPageSchema, StorePublisherListingSchema, StoreSignedArtifactSchema, StoreOrgStoreSchema, StoreOrgMembershipSchema, type StoreOrgStore, type StoreOrgAction, StoreKeyringSchema, type StoreSignedArtifact, type StorePublisherListing, type StoreSubmission, StoreRatingSummarySchema, type StoreReviewPage, type StoreRatingSet, type StoreCatalogPage, type StoreCatalogQuery, type StoreListing, type StoreSearchPage, type StoreSearchQuery } from "@matrix-os/contracts/store";
 
 export const STORE_PLATFORM_TIMEOUT_MS = 5_000;
 const MAX_RESPONSE_BYTES = 512 * 1024;
@@ -17,6 +17,10 @@ export interface StorePlatformClient {
   publisherListings?(): Promise<StorePublisherListing[]>;
   artifact?(listingId: string): Promise<StoreSignedArtifact>;
   keys?(): Promise<{ id: string; publicKeyPem: string }[]>;
+  orgs?(): Promise<{ id: string; name: string; role: "admin" | "member" }[]>;
+  orgStore?(orgId: string): Promise<StoreOrgStore>;
+  orgGate?(orgId: string, listingId: string): Promise<{ decision: "instant" | "approval_required"; risk: "low" | "broad"; reasons: string[] }>;
+  orgAction?(orgId: string, action: StoreOrgAction): Promise<unknown>;
 }
 
 export interface StorePlatformClientOptions {
@@ -125,6 +129,35 @@ export function createStorePlatformClient(options: StorePlatformClientOptions): 
       const parsed = StoreKeyringSchema.safeParse(await get("/api/store/v2/keys", {}, false));
       if (!parsed.success) throw new StoreError("unavailable", parsed.error);
       return parsed.data.keys;
+    },
+    async orgs() {
+      const machine = options.machine;
+      if (!machine) throw new StoreError("unavailable");
+      const body = await get(`/internal/containers/${encodeURIComponent(machine.handle)}/store/orgs`, { runtimeSlot: machine.runtimeSlot }, false, { method: "GET" });
+      const parsed = z.object({ items: z.array(StoreOrgMembershipSchema).max(20) }).safeParse(body);
+      if (!parsed.success) throw new StoreError("unavailable", parsed.error);
+      return parsed.data.items;
+    },
+    async orgStore(orgId) {
+      const machine = options.machine;
+      if (!machine) throw new StoreError("unavailable");
+      const body = await get(`/internal/containers/${encodeURIComponent(machine.handle)}/store/orgs/${encodeURIComponent(orgId)}/store`, { runtimeSlot: machine.runtimeSlot }, false, { method: "GET" });
+      const parsed = StoreOrgStoreSchema.safeParse(body);
+      if (!parsed.success) throw new StoreError("unavailable", parsed.error);
+      return parsed.data;
+    },
+    async orgGate(orgId, listingId) {
+      const machine = options.machine;
+      if (!machine) throw new StoreError("unavailable");
+      const body = await get(`/internal/containers/${encodeURIComponent(machine.handle)}/store/orgs/${encodeURIComponent(orgId)}/store/gate`, { runtimeSlot: machine.runtimeSlot, listingId }, false, { method: "GET" });
+      const parsed = z.object({ decision: z.enum(["instant", "approval_required"]), risk: z.enum(["low", "broad"]), reasons: z.array(z.string().max(80)).max(16) }).safeParse(body);
+      if (!parsed.success) throw new StoreError("unavailable", parsed.error);
+      return parsed.data;
+    },
+    async orgAction(orgId, action) {
+      const machine = options.machine;
+      if (!machine) throw new StoreError("unavailable");
+      return get(`/internal/containers/${encodeURIComponent(machine.handle)}/store/orgs/${encodeURIComponent(orgId)}/store/actions`, { runtimeSlot: machine.runtimeSlot }, false, { method: "POST", body: action });
     },
     async publisherListings() {
       const machine = options.machine;

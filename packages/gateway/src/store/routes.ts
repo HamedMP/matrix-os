@@ -1,7 +1,7 @@
 import type { Context, Hono } from "hono";
 import { z } from "zod/v4";
 import { bodyLimit } from "hono/body-limit";
-import { StoreCatalogQuerySchema, StoreError, StoreInstallPlanRequestSchema, StoreInstallStartSchema, StoreListingIdSchema, StoreDraftPatchSchema, StoreDraftIdSchema, StoreRatingSetSchema, StoreRestoreSchema, StoreSlugSchema, StoreUninstallSchema, StoreSearchQuerySchema, storeErrorStatus } from "@matrix-os/contracts/store";
+import { StoreCatalogQuerySchema, StoreError, StoreInstallPlanRequestSchema, StoreInstallStartSchema, StoreListingIdSchema, StoreDraftPatchSchema, StoreDraftIdSchema, StoreOrgActionSchema, StoreOrgIdSchema, StoreRatingSetSchema, StoreRestoreSchema, StoreSlugSchema, StoreUninstallSchema, StoreSearchQuerySchema, storeErrorStatus } from "@matrix-os/contracts/store";
 import { isRequestPrincipalError, mapRequestPrincipalError, requireRequestPrincipal } from "../request-principal.js";
 import type { AppGalleryService } from "../app-gallery/service.js";
 import { GalleryError } from "../app-gallery/filesystem.js";
@@ -168,13 +168,49 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
   });
   const requireInstallSwitch = () => { if (!isStoreFlagEnabled("matrix_store_install", env)) throw new StoreError("paused"); };
 
+  /** The member's first org gates installs (R-OR-2); no org, no platform or an org failure means no gate. */
+  async function orgGateFor(listingId: string) {
+    if (!platform?.orgs || !platform.orgGate) return null;
+    try {
+      const [org] = await platform.orgs();
+      if (!org) return null;
+      const gate = await platform.orgGate(org.id, listingId);
+      return { id: org.id, name: org.name, decision: gate.decision, reasons: gate.reasons };
+    } catch (error) {
+      if (!(error instanceof StoreError)) throw error;
+      return null;
+    }
+  }
+
+  app.get("/api/store/orgs", async c => {
+    try { return c.json({ items: platform?.orgs ? await platform.orgs() : [] }); }
+    catch (error) { return mapStoreError(c, error); }
+  });
+  app.get("/api/store/orgs/:orgId", async c => {
+    try {
+      const orgId = StoreOrgIdSchema.safeParse(c.req.param("orgId"));
+      if (!orgId.success) throw new StoreError("invalid_request");
+      if (!platform?.orgStore) throw new StoreError("unavailable");
+      return c.json(await platform.orgStore(orgId.data));
+    } catch (error) { return mapStoreError(c, error); }
+  });
+  app.post("/api/store/orgs/:orgId/actions", smallBody, async c => {
+    try {
+      const orgId = StoreOrgIdSchema.safeParse(c.req.param("orgId"));
+      const action = StoreOrgActionSchema.safeParse(await readBody(c));
+      if (!orgId.success || !action.success) throw new StoreError("invalid_request");
+      if (!platform?.orgAction) throw new StoreError("unavailable");
+      return c.json(await platform.orgAction(orgId.data, action.data));
+    } catch (error) { return mapStoreError(c, error); }
+  });
+
   app.post("/api/store/installs/plan", smallBody, async c => {
     try {
       requireInstallSwitch();
       const body = StoreInstallPlanRequestSchema.safeParse(await readBody(c));
       if (!body.success) throw new StoreError("invalid_request");
       const listing = await catalog.listing(body.data.listingId);
-      return c.json(plans.create(listing));
+      return c.json(plans.create(listing, null, await orgGateFor(listing.id)));
     } catch (error) { return mapStoreError(c, error); }
   });
 
