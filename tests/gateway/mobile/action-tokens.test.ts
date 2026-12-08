@@ -232,6 +232,18 @@ describe("mobile action tokens (spec 2794 §6)", () => {
       await expect(mintBound()).resolves.not.toBeNull();
     });
 
+    it("only an iOS registration mints or claims (Codex run 2 P0-4)", async () => {
+      const android = "ExponentPushToken[android]";
+      await pushStore().register({ token: android, platform: "android", ownerId: "user_1", seenAt: new Date(clock), maxPerOwner: 8 });
+      await expect(store().mint({ ownerId: "user_1", deviceTokenHash: sha256Hex(android), approval, allowed: ["approve", "deny"], expiresAt: clock + 60_000 })).resolves.toBeNull();
+      // A token minted for an iOS registration stops claiming if that row is Android when it is used.
+      await registerPush(clock);
+      const minted = await mintBound();
+      await pushStore().refresh({ token: PUSH, platform: "android", ownerId: "user_1", seenAt: new Date(clock + 1_000), maxPerOwner: 8 });
+      await expect(store().claim(minted!.tokenHash, "approve")).resolves.toEqual({ kind: "unregistered" });
+      expect(await claimedDecision(minted!.tokenHash)).toBeNull();
+    });
+
     it("a mint refused for want of a registration evicts nobody at the cap", async () => {
       const first = await mint();
       for (let i = 1; i < MAX_OUTSTANDING_ACTION_TOKENS; i += 1) {
