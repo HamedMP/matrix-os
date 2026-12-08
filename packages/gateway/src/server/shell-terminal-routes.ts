@@ -30,6 +30,7 @@ import { createTerminalSearchRoutes } from "../terminal-search/search-routes.js"
 import { TerminalAppearanceRepository } from "../terminal-appearance/repository.js";
 import { createTerminalAppearanceRoutes, legacyTerminalAppearance } from "../terminal-appearance/routes.js";
 import type { Kysely } from "kysely";
+import type { ServerMessage } from "./types.js";
 
 export interface ShellTerminalRouteOptions {
   app: Hono;
@@ -47,6 +48,8 @@ export interface ShellTerminalRouteOptions {
   herdrSessions?: HerdrAdapter | null;
   /** The owner database (spec 2772 B1): the terminal appearance document lives there. */
   ownerKysely?: Kysely<unknown> | null;
+  /** Sends a generic event to the owner's connected clients (main `/ws`). */
+  notifyOwner(ownerId: string, message: ServerMessage): void;
 }
 
 export function registerShellTerminalRoutes(options: ShellTerminalRouteOptions) {
@@ -194,6 +197,7 @@ export function registerShellTerminalRoutes(options: ShellTerminalRouteOptions) 
     legacy: legacyTerminalAppearance(homePath, () => shellPreferencesStore.loadGlobal()),
     getPrincipal: (c) => requireRequestPrincipal(c),
     terminalOwnerIds: terminalRuntimeOwnerIds,
+    notifyOwner: (ownerId, event) => options.notifyOwner(ownerId, event),
   }));
   app.route("/api/terminal/search", createTerminalSearchRoutes({
     runtime: terminalWorkspaceRuntime,
