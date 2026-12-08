@@ -48,6 +48,7 @@ export interface VaultChange {
 export interface VaultIndexHooks {
   afterWrite(path: string, content: string, etag: string, modifiedAt: Date): Promise<void>;
   afterRemove(path: string): Promise<void>;
+  trackMove?(from: string, to: string): Promise<void>;
 }
 
 export interface VaultServiceOptions {
@@ -251,6 +252,13 @@ export class VaultService {
       await this.inside(this.homePath, source);
       await this.inside(this.homePath, target);
       await rename(source, target);
+      try {
+        await this.hooks?.trackMove?.(from, to);
+      } catch (error: unknown) {
+        // Keep the file and capture paths together when the database write fails.
+        await rename(target, source);
+        throw error;
+      }
       return current;
     })));
     await this.runHook(() => this.hooks?.afterRemove(from));

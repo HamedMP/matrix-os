@@ -145,16 +145,21 @@ export class BrainCaptureService implements BrainCapturePort {
     if (row.status === "pending") {
       await this.serialized(row.id, async () => {
         // Re-read under the queue: an undo that ran first must not be followed by a re-append.
-        const fresh = await this.options.db.selectFrom("brain_captures").select("status").where("id", "=", row.id).executeTakeFirst();
+        const fresh = await this.options.db.selectFrom("brain_captures").select(["status", "target_path"]).where("id", "=", row.id).executeTakeFirst();
         if (fresh?.status !== "pending") return;
-        await this.mutateNote(row.target_path, (content) => appendCapture(content, row.id, localTime, todo ? `${TODO_BOX} ${row.text}` : row.text),
-          row.target_path === dailyPath(localDateOf(row.local_date)) ? localDateOf(row.local_date) : null);
+        await this.mutateNote(fresh.target_path, (content) => appendCapture(content, row.id, localTime, todo ? `${TODO_BOX} ${row.text}` : row.text),
+          fresh.target_path === dailyPath(localDateOf(row.local_date)) ? localDateOf(row.local_date) : null);
         await this.options.db.updateTable("brain_captures").set({ status: "saved" }).where("id", "=", row.id).where("status", "=", "pending").execute();
       });
     }
     const current = await this.options.db.selectFrom("brain_captures").selectAll().where("id", "=", row.id).executeTakeFirstOrThrow();
     if (!known) this.options.analytics?.("brain_capture_saved", { channel: input.channel, target: input.target.kind });
     return toCapture(current, known !== undefined);
+  }
+
+  async trackMove(ownerId: string, from: string, to: string): Promise<void> {
+    await this.options.db.updateTable("brain_captures").set({ target_path: to })
+      .where("owner_id", "=", ownerId).where("target_path", "=", from).execute();
   }
 
   async undo(ownerId: string, id: string): Promise<BrainCapture> {
@@ -170,16 +175,12 @@ export class BrainCaptureService implements BrainCapturePort {
     if (!row) throw new BrainError("not_found");
     if (row.status === "undone") return toCapture(row, true);
     if (this.now().getTime() - new Date(row.created_at).getTime() > BRAIN_UNDO_WINDOW_MS + UNDO_GRACE_MS) throw new BrainError("conflict");
-    let modified = true;
     await this.mutateNote(row.target_path, (content) => {
-      if (!content.includes(marker(row.id))) return content;
-      // Checked on the content this etag-checked write replaces: only Brain's exact block is removed.
+      // Only a verified block on the version replaced by the etag-checked write can be undone.
       const result = removeCapture(content, row.id, row.text);
-      modified = result.removed;
+      if (!result.removed) throw new BrainError("conflict");
       return result.content;
     }, null);
-    // The person edited the captured bullet: undo would delete their text, so it is refused.
-    if (!modified) throw new BrainError("conflict");
     const updated = await this.options.db.updateTable("brain_captures").set({ status: "undone" })
       .where("id", "=", id).where("owner_id", "=", ownerId).returningAll().executeTakeFirstOrThrow();
     return toCapture(updated, false);

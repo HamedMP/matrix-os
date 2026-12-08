@@ -259,6 +259,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
         };
         // Writes respect the learning gates. Removals invalidate the mirror regardless of the gates.
         vault.setHooks({
+          trackMove: (from, to) => captures.trackMove(ownerId, from, to),
           afterWrite: async (path) => {
             if (await learningOff()) return;
             await indexPath(path);
