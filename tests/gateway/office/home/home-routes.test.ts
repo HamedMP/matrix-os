@@ -241,6 +241,12 @@ describe("/api/bridge/office", () => {
   it.each([
     [{ kind: "thumbnail", path: "docs/plan.docx" }, 5_000],
     [{ kind: "home.list", view: "recent" }, 10_000],
+    // Codex r8 P1 #2: the mutations had no deadline, so four held pins kept Home unavailable.
+    [{ kind: "home.pin", id: "7f1f0c0e-6f0a-4f43-9d55-0a4f8f8b6c11", pinned: true, baseRevision: 1 }, 10_000],
+    [{ kind: "home.remove", id: "7f1f0c0e-6f0a-4f43-9d55-0a4f8f8b6c11", baseRevision: 1 }, 10_000],
+    [{ kind: "home.restore", id: "7f1f0c0e-6f0a-4f43-9d55-0a4f8f8b6c11", baseRevision: 1 }, 10_000],
+    [{ kind: "home.touch", path: "docs/plan.docx" }, 10_000],
+    [{ kind: "home.import", entries: [{ path: "docs/plan.docx", openedAt: "2026-12-01T00:00:00.000Z" }] }, 10_000],
   ])("releases bridge slots for %j when manifest admission outlives the deadline", async (input, budget) => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     const manifest = Promise.withResolvers<boolean>();
@@ -264,6 +270,40 @@ describe("/api/bridge/office", () => {
       manifest.resolve(true);
       await Promise.all(held);
       vi.useRealTimers();
+    }
+  });
+
+  // Fault (Codex r8 P1 #2): a write stalled in storage holds its slot, or commits after its caller was told it failed.
+  it("charges manifest admission against a write's budget and stops the write at the same deadline", async () => {
+    const item = (await (await post(`${OFFICE_HOME_BASE_PATH}/touch`, { app: "docs", path: "docs/plan.docx", edited: false })).json()).item;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const manifest = Promise.withResolvers<boolean>();
+    const admitted = Promise.withResolvers<void>();
+    const writing = Promise.withResolvers<{ remainingMs(): number } | undefined>();
+    const storage = Promise.withResolvers<never>();
+    const repository = new OfficeHomeRepository(db);
+    vi.spyOn(repository, "pin").mockImplementation((...args) => { writing.resolve(args[5]); return storage.promise; });
+    await build({
+      service: new OfficeHomeService({ homePath: home, repository }),
+      appAllowed: () => { admitted.resolve(); return manifest.promise; },
+    });
+    let status: number | undefined;
+    const response = bridge({ app: "docs", input: { kind: "home.pin", id: item.id, pinned: true, baseRevision: item.revision } })
+      .then((reply) => { status = reply.status; });
+    try {
+      await admitted.promise;
+      await vi.advanceTimersByTimeAsync(8_000);
+      manifest.resolve(true);
+      const budget = await writing.promise;
+      expect(budget?.remainingMs()).toBeGreaterThan(0);
+      await vi.advanceTimersByTimeAsync(2_001);
+      expect(status).toBe(503);
+      expect(budget?.remainingMs()).toBe(0);
+    } finally {
+      manifest.resolve(true);
+      storage.reject(new Error("storage stopped"));
+      vi.useRealTimers();
+      await response;
     }
   });
 

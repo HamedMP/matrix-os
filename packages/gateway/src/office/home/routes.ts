@@ -111,14 +111,14 @@ export function createOfficeHomeRoutes(options: OfficeHomeRouteOptions): Hono {
   return routes;
 }
 
-async function runBridge(service: OfficeHomeService, owner: string, app: OfficeApp, input: OfficeBridgeInput, deadline?: OfficeDeadline): Promise<unknown> {
+async function runBridge(service: OfficeHomeService, owner: string, app: OfficeApp, input: OfficeBridgeInput, deadline: OfficeDeadline): Promise<unknown> {
   switch (input.kind) {
     case "home.list": return service.list(owner, { app, view: input.view, source: input.source, cursor: input.cursor, limit: input.limit ?? 24 }, deadline);
-    case "home.touch": return { item: await service.touch(owner, { app, path: input.path, source: input.source ?? "matrix_home", anchor: input.anchor, intent: input.intent, edited: input.edited, editedAt: input.editedAt }) };
-    case "home.pin": return { item: await service.pin(owner, { app, id: input.id, pinned: input.pinned, baseRevision: input.baseRevision }) };
-    case "home.remove": return service.remove(owner, { app, id: input.id, baseRevision: input.baseRevision });
-    case "home.restore": return { item: await service.restore(owner, { app, id: input.id, baseRevision: input.baseRevision }) };
-    case "home.import": return service.import(owner, { app, entries: input.entries });
+    case "home.touch": return { item: await service.touch(owner, { app, path: input.path, source: input.source ?? "matrix_home", anchor: input.anchor, intent: input.intent, edited: input.edited, editedAt: input.editedAt }, deadline) };
+    case "home.pin": return { item: await service.pin(owner, { app, id: input.id, pinned: input.pinned, baseRevision: input.baseRevision }, deadline) };
+    case "home.remove": return service.remove(owner, { app, id: input.id, baseRevision: input.baseRevision }, deadline);
+    case "home.restore": return { item: await service.restore(owner, { app, id: input.id, baseRevision: input.baseRevision }, deadline) };
+    case "home.import": return service.import(owner, { app, entries: input.entries }, deadline);
     case "thumbnail": return service.thumbnail(input.path, deadline);
     default: {
       const unreachable: never = input;
@@ -160,10 +160,11 @@ export function createOfficeHomeBridgeRoutes(options: OfficeHomeRouteOptions): H
         // Admission already checked the gate and the owner; the flag is all this kind reveals.
         if (input.kind === "home.enabled") return { enabled: true };
         const service = options.service as OfficeHomeService;
+        // Every kind runs under one deadline that starts before the manifest admission and
+        // covers the service call, so a stalled request always gives its slot back.
         const deadline = input.kind === "home.list" ? service.listDeadline()
-          : input.kind === "thumbnail" ? OfficeDeadline.after(OFFICE_THUMBNAIL_TIMEOUT_MS) : undefined;
-        const checkApp = () => appAllowed(options.homePath as string, officeApp);
-        if (!(await (deadline ? withinOfficeHomeDeadline(deadline, checkApp) : checkApp()))) throw new OfficeHomeError("forbidden");
+          : input.kind === "thumbnail" ? OfficeDeadline.after(OFFICE_THUMBNAIL_TIMEOUT_MS) : service.writeDeadline();
+        if (!(await withinOfficeHomeDeadline(deadline, () => appAllowed(options.homePath as string, officeApp)))) throw new OfficeHomeError("forbidden");
         return runBridge(service, ownerOf(context), officeApp as OfficeApp, input, deadline);
       });
     } finally {
