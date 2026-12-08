@@ -24,9 +24,10 @@ describe.skipIf(skip)("idle herdr terminals", () => {
     const bytes = [0, 0, 0, 0, 0];
     const exits: number[] = [];
     for (let i = 0; i < bytes.length; i += 1) {
-      const tab = await adapter.createTab(SESSION, { internalName: `matrix-tab-${String(i).repeat(32)}`, cwd: "", command: ["sh", "-c", "echo ready; exec cat"] });
+      const internalName = `matrix-tab-${String(i).repeat(32)}`;
+      const tab = await adapter.createTab(SESSION, { internalName, cwd: "", command: ["sh", "-c", "echo ready; exec cat"] });
       const attachment = await adapter.openAttachment(SESSION, {
-        paneId: tab.paneId, size: { cols: 80, rows: 24 },
+        paneId: tab.paneId, internalName, size: { cols: 80, rows: 24 },
         onData: (data) => { bytes[i] += data.byteLength; },
         onExit: () => { exits.push(i); },
       });
