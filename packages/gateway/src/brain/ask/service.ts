@@ -9,16 +9,33 @@ import { BrainError } from "../errors.js";
 import { noteNameFromPath } from "../indexer/markdown.js";
 import type { VaultIndex } from "../indexer/vault-index.js";
 import { BrainRateLimiter } from "../rate-limit.js";
-import { resolveCitations } from "./citations.js";
-import { buildAskPrompt } from "./prompt.js";
+import { resolveReturnedAnswer } from "./citations.js";
+import { serializeAskPrompt } from "./prompt.js";
 import type { BrainAppSources } from "../search/app-sources.js";
 
 const MAX_APP_SOURCES = 3;
 
+/** The longest answer the Ask result carries (`BrainAskResultSchema.answer`). */
+const ANSWER_MAX_CHARS = 8_000;
+
+/** One resolved destination for an ask: what the owner is shown, and what completion is bound to. */
+export interface BrainAnswerRoute {
+  available: boolean;
+  label: string;
+  allowsGoogleData: boolean;
+  /** Stable identity of the destination (access source and model); completion refuses another one. */
+  routeId?: string;
+}
+
 /** The model behind Ask: the owner's chosen route. Tool-free text in, text out. */
 export interface BrainAnswerPort {
-  describe(signal: AbortSignal): Promise<{ available: boolean; label: string; allowsGoogleData: boolean }>;
-  complete(prompt: string, signal: AbortSignal): Promise<string>;
+  /** Resolves the route once per ask. */
+  describe(signal: AbortSignal): Promise<BrainAnswerRoute>;
+  /**
+   * Completes on `route`, the object `describe` returned for this ask. An adapter must fail rather
+   * than send the prompt anywhere else when that route no longer resolves to the same destination.
+   */
+  complete(prompt: string, signal: AbortSignal, route?: BrainAnswerRoute): Promise<string>;
 }
 
 export interface BrainAskOptions {
@@ -129,22 +146,25 @@ export class BrainAskService {
     if (!route?.available || !this.options.answer) return finish({ ...base, status: "no_route", sources: retrieved.sources, route: null });
     // S-6: Google-origin snippets reach a model only when the route is authorized for them.
     const allowed = retrieved.sources.filter((_, i) => route.allowsGoogleData || !retrieved.googleOrigin[i]);
-    const sources = allowed.map((source, i) => ({ ...source, n: i + 1 }));
-    const droppedGoogle = retrieved.sources.length - sources.length;
+    const droppedGoogle = retrieved.sources.length - allowed.length;
     const scope = { searched: { note: retrieved.searched }, droppedGoogle };
+    // Only the sources written into the prompt count: a long question can leave no room for the last ones.
+    const { prompt, sources } = serializeAskPrompt(request.question, allowed.map((source, i) => ({ ...source, n: i + 1 })));
     if (sources.length === 0) return finish({ ...base, scope, status: "no_sources", sources: [], route: null });
     let text: string;
     try {
-      text = await this.options.answer.complete(buildAskPrompt(request.question, sources), signal);
+      // Bound to the route described above: the adapter refuses if it is no longer the destination.
+      text = await this.options.answer.complete(prompt, signal, route);
     } catch (error: unknown) {
       const timedOut = signal.aborted;
       console.warn("[brain] ask completion failed:", timedOut ? "timeout" : error instanceof Error ? error.name : typeof error);
       return finish({ ...base, scope, status: timedOut ? "timed_out" : "failed", sources, route: { label: route.label } });
     }
-    const resolved = resolveCitations(text, sources.length);
+    // Citations are read from the text that is returned, so a cut cannot drop the only one unnoticed.
+    const resolved = resolveReturnedAnswer(text, sources.length, ANSWER_MAX_CHARS);
     if (resolved.removed > 0) console.info(`[brain] removed ${resolved.removed} unresolvable citation markers`);
     if (resolved.cited.length === 0) return finish({ ...base, scope, status: "ungrounded", sources, route: { label: route.label } });
-    return finish({ answer: resolved.text.slice(0, 8_000), cited: resolved.cited, scope, status: "answered", sources, route: { label: route.label } });
+    return finish({ answer: resolved.text, cited: resolved.cited, scope, status: "answered", sources, route: { label: route.label } });
   }
 }
 
