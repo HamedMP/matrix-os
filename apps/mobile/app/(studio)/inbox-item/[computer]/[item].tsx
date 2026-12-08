@@ -29,6 +29,7 @@ export default function InboxItemRoute() {
   }, []);
   const item = parsed ? [...inbox.merged.needsYou, ...inbox.merged.earlier].find((candidate) => candidate.computerId === parsed.computerId && candidate.id === parsed.itemId) : undefined;
   const view = item ? viewOf(item) : undefined;
+  const computerState = parsed ? inbox.states[parsed.computerId] : undefined;
   const openSession = () => {
     if (item?.sessionRef) router.push(sessionHref(item.computerId, item.sessionRef) as never);
   };
@@ -40,7 +41,14 @@ export default function InboxItemRoute() {
           <Icon icon={BackIcon} size={22} />
         </PressableScale>
       </View>
-      {!item ? (
+      {!item && computerState?.kind !== "ok" ? (
+        // Not answered yet, or the computer could not be asked: never claim the item is gone.
+        computerState?.kind === "loading" || !computerState ? (
+          <MEmptyState testID="inbox-item-checking" title="Checking…" description="Asking the computer about this item." />
+        ) : (
+          <MEmptyState testID="inbox-item-unreachable" title="Can't check this item right now" description="The computer didn't answer. It may still need you." actionLabel="Try again" onAction={() => void inbox.refresh()} />
+        )
+      ) : !item ? (
         <MEmptyState testID="inbox-item-gone" title="This item is no longer waiting" description="It was answered or cleared on another device." actionLabel="Back to Inbox" onAction={() => router.back()} />
       ) : (
         <ScrollView contentContainerStyle={styles.content}>
