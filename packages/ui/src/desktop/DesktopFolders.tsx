@@ -120,11 +120,14 @@ export function DesktopFolderPopover({
   controller,
   apps,
   zIndex,
+  offsetY = 0,
 }: {
   folder: DesktopFolder;
   controller: DesktopFoldersController;
   apps: DesktopFolderAppRenderer;
   zIndex: number;
+  /** Host chrome above the grid (Web Desktop's top bar): a drop point is converted to grid coordinates. */
+  offsetY?: number;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState(false);
@@ -184,7 +187,7 @@ export function DesktopFolderPopover({
                     const rect = panelRef.current?.getBoundingClientRect();
                     const outside = rect && (upEvent.clientX < rect.left || upEvent.clientX > rect.right
                       || upEvent.clientY < rect.top || upEvent.clientY > rect.bottom);
-                    if (outside) void controller.moveOutOfFolder(path, { x: upEvent.clientX - 32, y: upEvent.clientY - 32 });
+                    if (outside) void controller.moveOutOfFolder(path, { x: upEvent.clientX - 32, y: Math.max(0, upEvent.clientY - 32 - offsetY) });
                   };
                   target.addEventListener("pointerup", up);
                 }}
@@ -309,7 +312,7 @@ export function DesktopFoldersLayer({
           )}
         </div>
       ))}
-      {openFolder ? <DesktopFolderPopover folder={openFolder} controller={controller} apps={apps} zIndex={popoverZIndex} /> : null}
+      {openFolder ? <DesktopFolderPopover folder={openFolder} controller={controller} apps={apps} zIndex={popoverZIndex} offsetY={offsetY} /> : null}
     </>
   );
 }
