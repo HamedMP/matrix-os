@@ -16,6 +16,7 @@ import { TelegramChannelPanel } from "../../../packages/ui/src/messaging/Telegra
 
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 const at = "2026-12-08T02:00:00.000Z";
+const connectionId = "10000000-0000-4000-8000-000000000001";
 const status = (overrides: Partial<RabbitConnectionStatus> = {}): RabbitConnectionStatus =>
   ({ channel: "whatsapp", state: "not_linked", maskedHandle: null, expiresAt: null, region: "eea_only", checkedAt: at, ...overrides });
 function transport(handlers: Partial<Record<"whatsapp" | "workspaces" | "telegram", () => unknown>>, post?: (body: unknown, path: string) => unknown, del?: () => void): MessagingTransport {
@@ -107,7 +108,7 @@ describe("RabbitChannelPanel (41.1)", () => {
   it("unlinks only after the 5 s undo, and Undo cancels it", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const removed = vi.fn();
-    const t = transport({ whatsapp: () => status({ state: "linked", maskedHandle: "+49 •••• 2210" }) }, undefined, removed);
+    const t = transport({ whatsapp: () => status({ state: "linked", maskedHandle: "+49 •••• 2210", connectionId }) }, undefined, removed);
     render(<RabbitChannelPanel client={createMessagingClient(t)} />);
     await flush();
     fireEvent.click(screen.getByRole("button", { name: "Unlink" }));
@@ -119,16 +120,17 @@ describe("RabbitChannelPanel (41.1)", () => {
     expect(removed).not.toHaveBeenCalled();
     await act(async () => { vi.advanceTimersByTime(200); });
     expect(removed).toHaveBeenCalledTimes(1);
+    expect(t.delete).toHaveBeenCalledWith(`/api/messaging/rabbit/whatsapp/connection?connectionId=${connectionId}`);
   });
 
   it("still unlinks when the panel closes during the undo window (Greptile #4145)", async () => {
     const removed = vi.fn();
-    const t = transport({ whatsapp: () => status({ state: "linked", maskedHandle: "+49 •••• 2210" }) }, undefined, removed);
+    const t = transport({ whatsapp: () => status({ state: "linked", maskedHandle: "+49 •••• 2210", connectionId }) }, undefined, removed);
     const view = render(<RabbitChannelPanel client={createMessagingClient(t)} />);
     await flush();
     fireEvent.click(screen.getByRole("button", { name: "Unlink" }));
     view.unmount();
-    await vi.waitFor(() => expect(removed).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(t.delete).toHaveBeenCalledWith(`/api/messaging/rabbit/whatsapp/connection?connectionId=${connectionId}`));
   });
 });
 

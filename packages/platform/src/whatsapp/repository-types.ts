@@ -8,6 +8,7 @@ export interface WhatsAppConnection {
   chatId: string | null;
   machineId: string | null;
   consentVersion: string;
+  createdAt: number;
 }
 export interface WhatsAppJob {
   id: string;

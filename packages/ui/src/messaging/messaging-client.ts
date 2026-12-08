@@ -1,6 +1,6 @@
 import type { z } from "zod/v4";
 import {
-  RabbitConnectionStatusSchema, RabbitLinkStartSchema, RabbitPreferencesSchema, SlackChannelPageSchema, SlackSpendPageSchema, type RabbitChannel, type RabbitPreferences, type SlackSpendPage, SlackRouteSettingsSchema, SlackWorkspaceListSchema,
+  RabbitConnectionStatusSchema, RabbitLinkStartSchema, RabbitPreferencesSchema, RabbitUnlinkQuerySchema, SlackChannelPageSchema, SlackSpendPageSchema, type RabbitChannel, type RabbitPreferences, type SlackSpendPage, SlackRouteSettingsSchema, SlackWorkspaceListSchema,
   type RabbitConnectionStatus, type RabbitLinkStart, type SlackRouteSettings, type SlackRouteSettingsUpdate, type SlackWorkspaceSummary,
 } from "@matrix-os/contracts";
 
@@ -56,7 +56,7 @@ export interface MessagingClient {
     link(channel: RabbitChannel, input?: { phone: string }): Promise<RabbitLinkStart>;
     /** Telegram (R-T2): the owner confirms the account that pressed Start. */
     confirm(channel: "telegram", linkId: string): Promise<void>;
-    unlink(channel: RabbitChannel): Promise<void>;
+    unlink(channel: RabbitChannel, connectionId: string): Promise<void>;
     preferences: {
       get(): Promise<RabbitPreferences>;
       update(input: Omit<RabbitPreferences, "revision"> & { baseRevision: number }): Promise<{ status: "ok"; preferences: RabbitPreferences } | { status: "conflict" }>;
@@ -80,7 +80,10 @@ export function createMessagingClient(transport: MessagingTransport): MessagingC
         if (!/^[0-9a-f-]{36}$/i.test(linkId)) throw new MessagingRequestError(422);
         await transport.post(`/api/messaging/rabbit/${channel}/link/${linkId}/confirm`, {});
       },
-      async unlink(channel) { await transport.delete(`/api/messaging/rabbit/${channel}/connection`); },
+      async unlink(channel, connectionId) {
+        if (!RabbitUnlinkQuerySchema.safeParse({ connectionId }).success) throw new MessagingRequestError(422);
+        await transport.delete(`/api/messaging/rabbit/${channel}/connection?connectionId=${encodeURIComponent(connectionId)}`);
+      },
       preferences: {
         async get() { return RabbitPreferencesSchema.parse(await transport.get("/api/messaging/rabbit/preferences")); },
         async update(input) {

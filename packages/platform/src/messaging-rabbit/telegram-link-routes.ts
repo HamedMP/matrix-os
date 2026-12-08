@@ -1,6 +1,6 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { RabbitConnectionStatusSchema, RabbitLinkStartSchema, TelegramLinkConfirmParamSchema, type MessagingErrorCode } from "@matrix-os/contracts";
+import { RabbitConnectionStatusSchema, RabbitLinkStartSchema, RabbitUnlinkQuerySchema, TelegramLinkConfirmParamSchema, type MessagingErrorCode } from "@matrix-os/contracts";
 import type { MessagingFeatureGate } from "./feature-gate.js";
 import type { MessagingAnalytics } from "./analytics.js";
 import { TelegramRepositoryError, type TelegramRepository } from "../telegram/repository.js";
@@ -49,6 +49,7 @@ export function createTelegramLinkRoutes(options: {
       channel: "telegram",
       state: connection ? "linked" : pending?.state === "bound" ? "confirm" : pending ? "linking" : "not_linked",
       maskedHandle: connection ? (connection.username ? `@${connection.username}` : "your Telegram") : pending?.username ? `@${pending.username}` : null,
+      connectionId: connection?.id ?? null,
       expiresAt: pending ? new Date(pending.expiresAt).toISOString() : null,
       pendingLinkId: pending?.state === "bound" ? pending.linkId : null,
       region: "everywhere",
@@ -78,8 +79,11 @@ export function createTelegramLinkRoutes(options: {
   });
 
   app.delete("/api/messaging/rabbit/telegram/connection", async (c) => {
+    const input = RabbitUnlinkQuerySchema.safeParse(c.req.query());
+    if (!input.success) return fail(c, "invalid", 422);
     try {
-      if (await options.telegram!.repository.disconnect({ owner: c.get("rabbitOwner") })) options.analytics?.capture(c.get("rabbitOwner"), { event: "messaging_rabbit_unlinked", channel: "telegram" });
+      if (!await options.telegram!.repository.disconnect({ owner: c.get("rabbitOwner"), connectionId: input.data.connectionId })) return fail(c, "conflict", 409);
+      options.analytics?.capture(c.get("rabbitOwner"), { event: "messaging_rabbit_unlinked", channel: "telegram" });
       return c.body(null, 204);
     }
     catch (error: unknown) { return failure(c, error); }

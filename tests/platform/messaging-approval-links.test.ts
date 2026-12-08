@@ -78,6 +78,17 @@ describe("Approval links (R-W7)", () => {
     expect(relay).toHaveBeenCalledTimes(1);
   });
 
+  it.each(["cancelled", "expired"] as const)("returns and persists a canonical %s outcome", async (decision) => {
+    relay.mockResolvedValueOnce({ decided: "already_decided", decision });
+    const { links, app } = setup();
+    const { token } = await link(links);
+    expect(await (await decide(app, token)).json()).toEqual({ decided: "already_decided", decision });
+    expect(await (await app.request(`/api/messaging/approvals/${token}`)).json())
+      .toMatchObject({ state: "decided", decision });
+    expect((await decide(app, token)).status).toBe(409);
+    expect(relay).toHaveBeenCalledOnce();
+  });
+
   it("refuses high-risk approval links even with a digest and keeps low- and medium-risk links", async () => {
     const { links } = setup();
     const issue = createApprovalLinkIssuer(links, origin)("whatsapp");

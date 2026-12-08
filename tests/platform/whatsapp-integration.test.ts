@@ -78,6 +78,7 @@ describe('WhatsApp account linking and delivery', () => {
     await repo.confirm(token, owner, code, 'whatsapp-general-agent-v1');
     await service.tick();
     sends = [];
+    now += 1_000;
     expect((await webhook('wamid.before-pause', 'Queued work')).status).toBe(200);
     const queued = await repo.lease();
     expect(queued?.id).toBe('wamid.before-pause');
@@ -113,6 +114,7 @@ describe('WhatsApp account linking and delivery', () => {
     });
     service = compose(production);
     await service.tick(); // Finish connection acknowledgment before the test request.
+    now += 1_000;
     if (!afterRollback) {
       await service.ingest([{ id: 'wamid.rollback', sender: account, phone: sender, type: 'text', text: 'Who are you?', timestamp: now / 1000 }]);
       await service.tick(); // Persist the admitted agent checkpoint with its proven phone.
@@ -163,6 +165,7 @@ describe('WhatsApp account linking and delivery', () => {
       send: async (to, text) => { sends.push({ to, text }); return 'wamid.reply'; }, logError: () => {},
     });
     try {
+      now += 1_000;
       await service.ingest([{ id: 'wamid.unknown-preparation', sender, timestamp: now / 1000, type: 'text', text: 'Hello' }]);
       await service.tick();
       expect(api.admissionCount).toBe(0);
@@ -202,6 +205,7 @@ describe('WhatsApp account linking and delivery', () => {
     service = createWhatsAppService({ react: vi.fn(async () => {}), config, repository: repo, agent, now: () => now,
       send: async (to, text) => { sends.push({ to, text }); return 'wamid.reply'; }, logError: () => {},
     });
+    now += 1_000;
     await service.ingest([{ id: 'wamid.recovery', sender, timestamp: now / 1000, type: 'text', text: 'Hello' }]);
     await service.tick();
     expect(api.admissionCount).toBe(1);
@@ -238,6 +242,7 @@ describe('WhatsApp account linking and delivery', () => {
     routes = createWhatsAppRoutes({ config, repository: repo, service,
       authenticate: async () => owner, publishableKey: 'pk_test_example',
     });
+    now += 1_000;
     await webhook('wamid.stop-race-question', 'Start a task');
     const dispatch = service.tick();
     await reached;
@@ -264,6 +269,7 @@ describe('WhatsApp account linking and delivery', () => {
     routes = createWhatsAppRoutes({ config, repository: repo, service,
       authenticate: async () => owner, publishableKey: 'pk_test_example',
     });
+    now += 1_000;
     await webhook('wamid.unavailable', 'Do something for me');
     for (let attempt = 0; attempt < 5; attempt++) { await service.tick(); now += 31_000; }
     expect(sends).toEqual([{ to: sender, text: `Your Matrix agent is temporarily unavailable. Open Matrix to check your agent and try again: ${origin}` }]);
@@ -302,6 +308,7 @@ describe('WhatsApp account linking and delivery', () => {
     expect(sends[2]).toEqual({ to: sender, text: expect.stringContaining('connected to WhatsApp') });
     expect(agent.start).not.toHaveBeenCalled();
     expect(reactions).toEqual([]);
+    now += 1_000;
     expect((await webhook('wamid.question', 'Who are you?')).status).toBe(200);
     await service.tick();
     expect(reactions).toEqual([{ to: sender, messageId: 'wamid.question', emoji: '👀' }]);

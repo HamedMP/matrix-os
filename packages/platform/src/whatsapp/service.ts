@@ -92,6 +92,8 @@ export function createWhatsAppService(deps: {
         await repo.stop(message.sender, message.id, expiresAt, message.timestamp * 1000, phone, on);
         continue;
       }
+      // Meta timestamps have second precision. The link's confirmation second is ambiguous.
+      if (connection && message.timestamp * 1000 <= connection.createdAt) continue;
       // Snapshot association at admission: linking later must not execute an old greeting.
       await repo.enqueue({ id: message.id, sender: message.sender,
         payload: { kind: 'incoming', text: message.text, type: message.type, timestamp: message.timestamp,

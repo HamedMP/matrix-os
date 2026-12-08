@@ -36,36 +36,51 @@ export const panelDivider: CSSProperties = { ...panelRow, borderTop: "1px solid 
 const alertStyle: CSSProperties = { ...panelMuted, padding: "0 14px 12px", color: "var(--matrix-danger-fg, #b42318)" };
 
 /** Unlink waits 5 s for Undo before the request; the row changes only after the server confirms. */
-export function LinkedRow({ channel, label, maskedHandle, client, onUnlinked }: {
-  channel: RabbitChannel; label: string; maskedHandle: string | null; client: MessagingClient; onUnlinked: () => void;
+export function LinkedRow({ channel, label, maskedHandle, connectionId, client, onConnectionChanged }: {
+  channel: RabbitChannel; label: string; maskedHandle: string | null; connectionId: string | null;
+  client: MessagingClient; onConnectionChanged: () => void;
 }) {
-  const [undoing, setUndoing] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [phase, setPhase] = useState<"idle" | "undo" | "sending">("idle");
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const pending = useRef<{ timer: ReturnType<typeof setTimeout>; connectionId: string } | null>(null);
   const mounted = useRef(true);
   // Closing the panel during the undo window still unlinks: the request was made, only the undo chance ends.
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
-      if (!timer.current) return;
-      clearTimeout(timer.current); timer.current = null;
-      void client.rabbit.unlink(channel).catch((error: unknown) => console.warn("[messaging] unlink failed", error instanceof Error ? error.name : "UnknownError"));
+      if (!pending.current) return;
+      const request = pending.current;
+      clearTimeout(request.timer); pending.current = null;
+      void client.rabbit.unlink(channel, request.connectionId)
+        .catch((error: unknown) => console.warn("[messaging] unlink failed", error instanceof Error ? error.name : "UnknownError"));
     };
   }, [client, channel]);
   const unlink = () => {
-    setUndoing(true); setFailed(false);
-    timer.current = setTimeout(async () => {
-      timer.current = null;
-      setUndoing(false);
-      try { await client.rabbit.unlink(channel); if (mounted.current) onUnlinked(); }
+    if (!connectionId || pending.current || phase !== "idle") return;
+    setPhase("undo"); setErrorMessage(null);
+    const timer = setTimeout(async () => {
+      pending.current = null;
+      setPhase("sending");
+      try { await client.rabbit.unlink(channel, connectionId); if (mounted.current) onConnectionChanged(); }
       catch (error: unknown) {
         console.warn("[messaging] unlink failed", error instanceof Error ? error.name : "UnknownError");
-        if (mounted.current) setFailed(true);
+        if (mounted.current) {
+          if (error instanceof MessagingRequestError && error.status === 409) {
+            setErrorMessage("This connection changed. Review it before unlinking.");
+            onConnectionChanged();
+          } else setErrorMessage("Couldn't unlink. Try again.");
+        }
       }
+      finally { if (mounted.current) setPhase("idle"); }
     }, UNLINK_UNDO_MS);
+    pending.current = { timer, connectionId };
   };
-  const undo = () => { if (timer.current) clearTimeout(timer.current); timer.current = null; setUndoing(false); };
+  const undo = () => {
+    if (pending.current) clearTimeout(pending.current.timer);
+    pending.current = null;
+    setPhase("idle");
+  };
   return (
     <>
       <div style={panelRow}>
@@ -73,13 +88,15 @@ export function LinkedRow({ channel, label, maskedHandle, client, onUnlinked }: 
           <p style={{ margin: 0, fontSize: 13, fontWeight: 500 }}>{label}</p>
           <p style={panelMuted}>{maskedHandle ?? "Linked"}</p>
         </div>
-        {undoing ? (
+        {phase === "undo" ? (
           <span style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12 }}>
             Unlinking… <Button size="sm" variant="secondary" type="button" onClick={undo}>Undo</Button>
           </span>
-        ) : <Button size="sm" variant="secondary" type="button" onClick={unlink}>Unlink</Button>}
+        ) : <Button size="sm" variant="secondary" type="button" onClick={unlink} disabled={!connectionId || phase === "sending"}>
+          {phase === "sending" ? "Unlinking…" : "Unlink"}
+        </Button>}
       </div>
-      {failed ? <p role="alert" style={alertStyle}>Couldn't unlink. Try again.</p> : null}
+      {errorMessage ? <p role="alert" style={alertStyle}>{errorMessage}</p> : null}
     </>
   );
 }
@@ -163,7 +180,8 @@ export function RabbitChannelPanel({ client, onOpen }: { client: MessagingClient
   }
   if (!status) return <div style={{ ...panelBox, height: 96 }} aria-busy="true" aria-label="WhatsApp" />;
   if (status.state === "linked") {
-    return <div style={panelBox} aria-label="WhatsApp"><LinkedRow channel="whatsapp" label="Phone number" maskedHandle={status.maskedHandle} client={client} onUnlinked={() => void refresh()} /></div>;
+    return <div style={panelBox} aria-label="WhatsApp"><LinkedRow channel="whatsapp" label="Phone number" maskedHandle={status.maskedHandle}
+      connectionId={status.connectionId ?? null} client={client} onConnectionChanged={() => void refresh()} /></div>;
   }
   const pendingRemaining = status.expiresAt ? remainingLabel(status.expiresAt, clock) : null;
   return (

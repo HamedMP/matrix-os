@@ -1466,7 +1466,7 @@
     {"table_name":"host_bundle_releases","name":"host_bundle_releases_source_check","type":"c","definition":"CHECK ((((source_pr IS NULL) OR ((source_pr >= 1) AND (source_pr <= 999999999))) AND ((source_author IS NULL) OR (source_author ~ '^[A-Za-z0-9-]{1,39}$'::text)))) NOT VALID"},
     {"table_name":"matrix_users","name":"matrix_users_pkey","type":"p","definition":"PRIMARY KEY (handle)"},
     {"table_name":"messaging_approval_links","name":"messaging_approval_links_channel_check","type":"c","definition":"CHECK ((channel = ANY (ARRAY['whatsapp'::text, 'telegram'::text])))"},
-    {"table_name":"messaging_approval_links","name":"messaging_approval_links_decision_check","type":"c","definition":"CHECK ((decision = ANY (ARRAY['approve'::text, 'decline'::text])))"},
+    {"table_name":"messaging_approval_links","name":"messaging_approval_links_decision_check","type":"c","definition":"CHECK ((decision = ANY (ARRAY['approve'::text, 'decline'::text, 'cancelled'::text, 'expired'::text])))"},
     {"table_name":"messaging_approval_links","name":"messaging_approval_links_pkey","type":"p","definition":"PRIMARY KEY (token_hash)"},
     {"table_name":"messaging_approval_links","name":"messaging_approval_links_risk_check","type":"c","definition":"CHECK ((risk = ANY (ARRAY['low'::text, 'medium'::text, 'high'::text])))"},
     {"table_name":"messaging_approval_links","name":"messaging_approval_links_state_check","type":"c","definition":"CHECK ((state = ANY (ARRAY['pending'::text, 'submitting'::text, 'decided'::text, 'expired'::text])))"},

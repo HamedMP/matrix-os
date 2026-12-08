@@ -2,7 +2,7 @@ import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { createHash, randomBytes } from 'node:crypto';
 import { approvalPage } from './approval-page.js';
-import { MESSAGING_APPROVAL_PATH, MessagingApprovalDecisionRequestSchema, MessagingApprovalTokenSchema, type MessagingApprovalLinkView, type MessagingErrorCode } from '@matrix-os/contracts';
+import { MESSAGING_APPROVAL_PATH, MessagingApprovalDecisionRequestSchema, MessagingApprovalTokenSchema, type MessagingApprovalLinkView, type MessagingApprovalOutcome, type MessagingErrorCode } from '@matrix-os/contracts';
 import type { ApprovalLinks, ApprovalLinkRow } from './approval-links.js';
 import type { MessagingAnalytics } from './analytics.js';
 
@@ -11,7 +11,7 @@ export interface ApprovalRelay {
     clientRequestId: string }): Promise<ApprovalRelayOutcome>;
 }
 /** `already_decided` carries what the canonical Chat recorded, which may differ from this visitor's choice. */
-export type ApprovalRelayOutcome = { decided: 'applied' } | { decided: 'already_decided'; decision: 'approve' | 'decline' };
+export type ApprovalRelayOutcome = { decided: 'applied' } | { decided: 'already_decided'; decision: MessagingApprovalOutcome };
 
 function fail(c: Context, error: MessagingErrorCode, status: 401 | 403 | 404 | 409 | 413 | 422 | 503) {
   c.header('Cache-Control', 'no-store'); c.header('Referrer-Policy', 'no-referrer');

@@ -380,8 +380,8 @@ describe("approval relay (R-W7, R-X3, codex P1-5)", () => {
   it("reconciles an approval conflict through the exact outcome even when Chat detail has no resolution", async () => {
     expect(await relay({ decision: "decline" }).decide("user_1", decision)).toEqual({ decided: "already_decided", decision: "decline" });
     expect(await relay({ decision: "approve_for_session" }).decide("user_1", { ...decision, decision: "decline" })).toEqual({ decided: "already_decided", decision: "approve" });
-    expect(await relay({ decision: "cancel" }).decide("user_1", decision)).toEqual({ decided: "already_decided", decision: "decline" });
-    expect(await relay({ decision: "decline", reason: "expired" }).decide("user_1", decision)).toEqual({ decided: "already_decided", decision: "decline" });
+    expect(await relay({ decision: "cancel" }).decide("user_1", decision)).toEqual({ decided: "already_decided", decision: "cancelled" });
+    expect(await relay({ decision: "decline", reason: "expired" }).decide("user_1", decision)).toEqual({ decided: "already_decided", decision: "expired" });
   });
 
   it("stays a conflict while the approval is unresolved, so the link can be retried", async () => {

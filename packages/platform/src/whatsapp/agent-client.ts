@@ -8,7 +8,7 @@ import {
   CanonicalProviderCatalogSchema, CanonicalChatApprovalSubmissionResponseSchema, CanonicalChatApprovalOutcomeResponseSchema,
   MATRIX_PI_CHAT_INSTANCE_ID,
   type CanonicalChatDetailResponse, type CanonicalChatRecord,
-  type CanonicalProviderCatalog, type CanonicalChatModelSelection,
+  type CanonicalProviderCatalog, type CanonicalChatModelSelection, type MessagingApprovalOutcome,
 } from "@matrix-os/contracts";
 
 export interface WhatsAppAgentTarget { machineId: string; gatewayUrl: string; token: string }
@@ -24,7 +24,7 @@ export interface WhatsAppAgentStart {
 /** A run waiting on one canonical Chat approval (spec 2795 R-W7). Titles are the run's safe labels. */
 export interface WhatsAppAgentApproval { approvalId: string; actionDigest?: string; title: string; risk: "low" | "medium" | "high"; allowedDecisions: string[] }
 /** R-X3: `already_decided` carries the decision the canonical Chat recorded (the activity names no surface). */
-export type WhatsAppAgentDecisionOutcome = { decided: "applied" } | { decided: "already_decided"; decision: "approve" | "decline" };
+export type WhatsAppAgentDecisionOutcome = { decided: "applied" } | { decided: "already_decided"; decision: MessagingApprovalOutcome };
 export type WhatsAppAgentPoll ={ state: "pending" | "attention" } | { state: "approval"; approval: WhatsAppAgentApproval } | { state: "complete"; text: string };
 export class WhatsAppAgentClientError extends Error {
   constructor(readonly code: "unavailable" | "runtime_changed" | "invalid_response" | "request_failed" | "chat_not_found" | "conflict", options?: ErrorOptions) {
@@ -280,8 +280,10 @@ export function createWhatsAppAgentClient(
         if (error instanceof WhatsAppAgentClientError && error.code === "conflict") {
           try {
             const resolved = await request(target, path, CanonicalChatApprovalOutcomeResponseSchema, undefined, true);
-            const approved = !resolved.reason && (resolved.decision === "approve" || resolved.decision === "approve_for_session");
-            return { decided: "already_decided", decision: approved ? "approve" : "decline" };
+            const decision = resolved.reason === "expired" ? "expired"
+              : resolved.decision === "cancel" ? "cancelled"
+              : resolved.decision === "approve_for_session" ? "approve" : resolved.decision;
+            return { decided: "already_decided", decision };
           } catch (lookupError: unknown) {
             if (!(lookupError instanceof WhatsAppAgentClientError && lookupError.code === "chat_not_found")) throw lookupError;
           }

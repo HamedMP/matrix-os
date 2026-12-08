@@ -56,7 +56,8 @@ export function TelegramChannelPanel({ client, onOpen }: { client: MessagingClie
   }
   if (!status) return <div style={{ ...panelBox, height: 72 }} aria-busy="true" aria-label="Telegram" />;
   if (status.state === "linked") {
-    return <div style={panelBox} aria-label="Telegram"><LinkedRow channel="telegram" label="Telegram account" maskedHandle={status.maskedHandle} client={client} onUnlinked={() => { setLink(null); void refresh(); }} /></div>;
+    return <div style={panelBox} aria-label="Telegram"><LinkedRow channel="telegram" label="Telegram account" maskedHandle={status.maskedHandle}
+      connectionId={status.connectionId ?? null} client={client} onConnectionChanged={() => { setLink(null); void refresh(); }} /></div>;
   }
   if (status.state === "confirm" && status.pendingLinkId) {
     const linkId = status.pendingLinkId;

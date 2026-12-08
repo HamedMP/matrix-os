@@ -39,7 +39,7 @@ const DAY_MS = 86_400_000;
 const maskSender = (sender: string): string => /^[1-9]\d+$/.test(sender) ? `••••${sender.slice(-4)}` : 'WhatsApp account';
 const connection = (row: ConnectionRow): WhatsAppConnection => ({
   id: row.id, owner: row.owner, sender: row.sender, chatId: row.chat_id,
-  machineId: row.machine_id, consentVersion: row.consent_version,
+  machineId: row.machine_id, consentVersion: row.consent_version, createdAt: row.created_at,
 });
 function validateSender(sender: string): void {
   if (!/^[1-9]\d{6,14}$/.test(sender) && !/^[A-Z]{2}\.[A-Za-z0-9]{1,128}$/.test(sender)) throw new WhatsAppRepositoryError('invalid_input');
@@ -127,27 +127,32 @@ export function createWhatsAppRepository(platform: PlatformDB, configuredKey: Bu
     const row = await db.selectFrom('whatsapp_connections').selectAll().where('sender', '=', sender).executeTakeFirst();
     return row ? connection(row) : null;
   }
-  async function revoke(trx: DB, owner: string, sender: string, time: number): Promise<void> {
-    await trx.deleteFrom('whatsapp_connections').where('owner', '=', owner).where('sender', '=', sender).execute();
+  async function revoke(trx: DB, owner: string, sender: string, time: number, connectionId: string): Promise<boolean> {
+    const removed = await trx.deleteFrom('whatsapp_connections').where('owner', '=', owner).where('sender', '=', sender)
+      .where('id', '=', connectionId).returning('id').executeTakeFirst();
+    if (!removed) return false;
     await trx.updateTable('whatsapp_jobs').set({ state: 'revoked', payload: null, fence: null, lease_expires_at: null, finished_at: time })
       .where('sender', '=', sender).where('state', 'in', ACTIVE).execute();
     await trx.updateTable('whatsapp_link_challenges').set({ state: 'blocked', code_hash: null, token_cipher: '' })
       .where((eb) => eb.or([eb('owner', '=', owner), eb('sender', '=', sender)])).execute();
+    return true;
   }
-  async function disconnect(owner: string): Promise<void> {
+  async function disconnect(owner: string, expectedConnectionId?: string): Promise<boolean> {
     validateOwner(owner);
-    await transaction(async (trx) => {
+    return transaction(async (trx) => {
       const row = await trx.selectFrom('whatsapp_connections').selectAll().where('owner', '=', owner).executeTakeFirst();
-      if (row) await revoke(trx, owner, row.sender, now());
-      else await trx.updateTable('whatsapp_link_challenges').set({ state: 'blocked', token_cipher: '', code_hash: null })
+      if (row) return revoke(trx, owner, row.sender, now(), expectedConnectionId ?? row.id);
+      if (expectedConnectionId) return false;
+      await trx.updateTable('whatsapp_link_challenges').set({ state: 'blocked', token_cipher: '', code_hash: null })
         .where('owner', '=', owner).execute();
+      return true;
     });
   }
   async function disconnectBySender(sender: string): Promise<void> {
     validateSender(sender);
     await transaction(async (trx) => {
       const row = await trx.selectFrom('whatsapp_connections').selectAll().where('sender', '=', sender).executeTakeFirst();
-      if (row) await revoke(trx, row.owner, sender, now());
+      if (row) await revoke(trx, row.owner, sender, now(), row.id);
       else {
         await trx.updateTable('whatsapp_link_challenges').set({ state: 'blocked', token_cipher: '', code_hash: null })
           .where('sender', '=', sender).execute();
@@ -172,7 +177,7 @@ export function createWhatsAppRepository(platform: PlatformDB, configuredKey: Bu
       // Meta event timestamps have second precision. Admit a one-second skew,
       // but never let a delayed old STOP revoke a newer verified association.
       if (current && current.created_at > messageTimestampMs + 1000) return false;
-      if (current) await revoke(trx, current.owner, sender, time);
+      if (current) await revoke(trx, current.owner, sender, time, current.id);
       else {
         const newerProof = await trx.selectFrom('whatsapp_link_challenges').select('token_hash').where('sender', '=', sender)
           .where('state', 'in', ['open', 'claimed']).where('expires_at', '>', time)

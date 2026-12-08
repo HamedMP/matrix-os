@@ -16,7 +16,8 @@ const config = readWhatsAppConfig({ WHATSAPP_APP_SECRET: 'app-secret', WHATSAPP_
   WHATSAPP_ACCESS_TOKEN: 'private-token', WHATSAPP_PHONE_NUMBER_ID: '123456', WHATSAPP_GRAPH_API_VERSION: 'v25.0',
   WHATSAPP_ENCRYPTION_KEY: 'a'.repeat(64), WHATSAPP_PUBLIC_URL: 'https://app.example.com', WHATSAPP_ALLOWED_SENDERS: sender })!;
 const checkpoint = { machineId: 'machine_1', chatId: 'chat_1', runId: 'run_1' };
-const connection: WhatsAppConnection = { id: 'connection_1', owner, sender, machineId: 'machine_1', chatId: 'chat_1', consentVersion: 'whatsapp-general-agent-v1' };
+const connection: WhatsAppConnection = { id: 'connection_1', owner, sender, machineId: 'machine_1', chatId: 'chat_1',
+  consentVersion: 'whatsapp-general-agent-v1', createdAt: Date.UTC(2026, 9, 2, 11) };
 const repo = { cleanup: vi.fn(), lease: vi.fn(), getConnectionBySender: vi.fn(), getConnection: vi.fn(),
   enqueue: vi.fn(), stop: vi.fn(), isChallengeActive: vi.fn(), markSending: vi.fn(), finish: vi.fn(),
   checkpoint: vi.fn(), retry: vi.fn(), bindChat: vi.fn(), startLink: vi.fn() };
@@ -91,6 +92,18 @@ describe('WhatsApp delivery boundaries', () => {
     expect(repo.enqueue).toHaveBeenCalledOnce();
     expect(repo.enqueue).toHaveBeenCalledWith(expect.objectContaining({ id: 'allowed',
       payload: expect.objectContaining({ owner, connectionId: connection.id }), expiresAt: now - 10_000 + 86_400_000 }));
+  });
+  it('only admits messages sent after the current link confirmation second', async () => {
+    const replacement = { ...connection, id: 'connection_relinked', createdAt: now - 1_500 };
+    repo.getConnectionBySender.mockResolvedValue(replacement);
+    await service.ingest([
+      { id: 'sent-earlier', sender, type: 'text', timestamp: now / 1000 - 3, text: 'Previous message' },
+      { id: 'sent-at-confirmation', sender, type: 'text', timestamp: now / 1000 - 2, text: 'Message during linking' },
+      { id: 'sent-after-confirmation', sender, type: 'text', timestamp: now / 1000 - 1, text: 'New message' },
+    ]);
+    expect(repo.enqueue).toHaveBeenCalledOnce();
+    expect(repo.enqueue).toHaveBeenCalledWith(expect.objectContaining({ id: 'sent-after-confirmation',
+      payload: expect.objectContaining({ connectionId: replacement.id }) }));
   });
   it('admits a previously verified eligible BSUID when its phone disappears', async () => {
     await service.ingest([{ id: 'bsuid', sender: 'SE.opaque', type: 'text', timestamp: now / 1000 }]);

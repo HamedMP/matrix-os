@@ -183,6 +183,9 @@ export async function migrateMessagingV2(db: PlatformMigrationExecutor): Promise
     created_at TIMESTAMPTZ NOT NULL
   )`.execute(db);
   await sql`CREATE UNIQUE INDEX IF NOT EXISTS idx_messaging_approval_live ON messaging_approval_links(owner, approval_id) WHERE state IN ('pending', 'submitting')`.execute(db);
+  await sql`ALTER TABLE messaging_approval_links
+    DROP CONSTRAINT IF EXISTS messaging_approval_links_decision_check,
+    ADD CONSTRAINT messaging_approval_links_decision_check CHECK (decision IN ('approve', 'decline', 'cancelled', 'expired'))`.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS idx_messaging_approval_expiry ON messaging_approval_links(expires_at)`.execute(db);
   // B6 (R-S11): spend per requester. Reserve and settle change an event row and the month row in one transaction.
   await sql`CREATE TABLE IF NOT EXISTS slack_spend_policy (

@@ -125,7 +125,7 @@ export function createConfiguredWhatsAppRuntime(deps: {
     return true;
   };
   // Codes follow the webhook's enrollment policy, so a number the allowlist would drop never gets one.
-  const codes = createWhatsAppMatrixCodeLinks(deps.db, config.encryptionKey, Date.now, (phone) => isWhatsAppSenderAllowed(config, phone));
+  const codes = createWhatsAppMatrixCodeLinks(deps.db, config.encryptionKey, Date.now, (phone) => isWhatsAppSenderAllowed(config, phone), deps.env);
   // "Ask before acting" (default on) keeps WhatsApp turns supervised; full access only when the owner turned it off.
   const allowFullAccess = async (owner: string): Promise<boolean> => {
     try {

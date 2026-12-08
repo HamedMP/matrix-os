@@ -27,6 +27,7 @@ export function approvalPage(publishableKey: string, nonce: string): string {
   <script nonce="${nonce}">
   const el=id=>document.getElementById(id);const parts=location.pathname.split('/');const token=parts[parts.length-1];const valid=/^[A-Za-z0-9_-]{43}$/.test(token);let busy=false;
   const channelName={whatsapp:'WhatsApp',telegram:'Telegram'};
+  const decidedText={approve:'Approved',decline:'Declined',cancelled:'This request was cancelled.',expired:'This request expired.'};
   function status(text){el('status').textContent=text}
   async function request(method,payload){const bearer=await window.Clerk.session.getToken();if(!bearer)throw new Error('auth');
     const path='/api/messaging/approvals/'+token+(method==='POST'?'/decision':'');
@@ -35,13 +36,13 @@ export function approvalPage(publishableKey: string, nonce: string): string {
   function render(view){el('title').textContent=view.title;
     const at=new Date(view.requestedAt);el('meta').textContent='Requested from '+(channelName[view.channel]||'chat')+' at '+at.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
     el('risk').hidden=false;el('risk').textContent=view.risk==='high'?'High risk':view.risk==='medium'?'Medium risk':'Low risk';
-    if(view.state==='decided'){el('actions').hidden=true;status(view.decision==='approve'?'Approved':'Declined')}
+    if(view.state==='decided'){el('actions').hidden=true;status(decidedText[view.decision]||'Already resolved.')}
     else if(view.state==='expired'){el('actions').hidden=true;status('This link expired. Open Matrix to see the request.')}
     else{el('actions').hidden=false;status('Only you can decide. This link works once.')}}
   async function decide(decision){if(busy)return;busy=true;el('approve').disabled=true;el('decline').disabled=true;status('Sending…');
     try{const r=await request('POST',{decision});
-      if(r.status===200){el('actions').hidden=true;if(decision==='approve'){await new Promise(res=>setTimeout(res,70));el('card').classList.add('pulse')}
-        status(r.body.decided==='already_decided'?(r.body.decision==='approve'?'Already approved in another place.':'Already declined in another place.'):decision==='approve'?'Approved':'Declined');return}
+      if(r.status===200){el('actions').hidden=true;if(r.body.decided==='applied'&&r.body.decision==='approve'){await new Promise(res=>setTimeout(res,70));el('card').classList.add('pulse')}
+        status(decidedText[r.body.decision]||'Already resolved.');return}
       if(r.status===409&&r.body.view){render(r.body.view);return}
       status(r.status===503?"Couldn't reach your computer. Try again.":'This link is not available.')}
     catch(error){status("Couldn't reach your computer. Try again.")}

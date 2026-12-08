@@ -10,6 +10,7 @@ import { Hono } from "hono";
 import { sql } from "kysely";
 import { createTestPlatformDb, destroyTestPlatformDb } from "./platform-db-test-helper.js";
 import type { PlatformDB } from "../../packages/platform/src/db.js";
+import { AccountDeletionRepository } from "../../packages/platform/src/account-deletion/repository.js";
 import { isWhatsAppSenderAllowed, readWhatsAppConfig } from "../../packages/platform/src/whatsapp/config.js";
 import { createWhatsAppRepository } from "../../packages/platform/src/whatsapp/repository.js";
 import { createWhatsAppService, WHATSAPP_CODE_REJECTED_TEXT, WHATSAPP_LINKED_TEXT } from "../../packages/platform/src/whatsapp/service.js";
@@ -117,6 +118,19 @@ describe("Matrix-code WhatsApp linking (R-W3)", () => {
     expect(await codes.redeem(declared, second.code)).toEqual({ status: "rejected" });
   });
 
+  it("does not redeem an unexpired code once the owner requests account deletion", async () => {
+    const secret = "test-deletion-secret-of-at-least-32-bytes";
+    const clock = () => now;
+    const codes = createWhatsAppMatrixCodeLinks(db, config.encryptionKey, clock, undefined, { ACCOUNT_DELETION_SECRET: secret });
+    const deletion = new AccountDeletionRepository(db.kysely, { secret, now: () => new Date(now) });
+    const { code } = await codes.start(owner, declared);
+    await deletion.accept({ clerkUserId: owner, appleTokens: [] }, false);
+
+    expect(await codes.redeem(declared, code)).toEqual({ status: "rejected" });
+    expect(await runtime().repository.getConnection(owner)).toBeNull();
+    expect(await codes.pending(owner)).toMatchObject({ expiresAt: now + MATRIX_CODE_TTL_MS });
+  });
+
   it("refuses non-EEA numbers at linking and a number already linked", async () => {
     const { codes } = runtime();
     await expect(codes.start(owner, "14155550100")).rejects.toMatchObject({ code: "not_eligible" });
@@ -183,10 +197,28 @@ describe("Rabbit link routes (Settings 41.1)", () => {
     expect(body.deepLink).toBe(`https://wa.me/4930123456?text=${encodeURIComponent(body.code)}`);
     expect(await (await app.request("/api/messaging/rabbit/whatsapp")).json()).toMatchObject({ state: "linking", maskedHandle: "+49 •••• 2210", region: "eea_only" });
     await runtime().codes.redeem(declared, body.code);
-    expect(await (await app.request("/api/messaging/rabbit/whatsapp")).json()).toMatchObject({ state: "linked", expiresAt: null });
-    const removed = await app.request("/api/messaging/rabbit/whatsapp/connection", { method: "DELETE", headers: { origin: "https://app.matrix-os.com" } });
+    const linked = await (await app.request("/api/messaging/rabbit/whatsapp")).json();
+    expect(linked).toMatchObject({ state: "linked", expiresAt: null });
+    const removed = await app.request(`/api/messaging/rabbit/whatsapp/connection?connectionId=${linked.connectionId}`, { method: "DELETE", headers: { origin: "https://app.matrix-os.com" } });
     expect(removed.status).toBe(204);
     expect(await (await app.request("/api/messaging/rabbit/whatsapp")).json()).toMatchObject({ state: "not_linked" });
+  });
+
+  it("keeps a replacement link when another Settings tab submits an old unlink", async () => {
+    const app = routes();
+    const { codes, repository } = runtime();
+    const first = await codes.start(owner, declared);
+    await codes.redeem(declared, first.code);
+    const previous = await repository.getConnection(owner);
+    await repository.disconnect(owner);
+    const second = await codes.start(owner, declared);
+    await codes.redeem(declared, second.code);
+    const replacement = await repository.getConnection(owner);
+    expect(replacement?.id).not.toBe(previous?.id);
+    const response = await app.request(`/api/messaging/rabbit/whatsapp/connection?connectionId=${previous?.id}`,
+      { method: "DELETE", headers: { origin: "https://app.matrix-os.com" } });
+    expect(response.status).toBe(409);
+    expect(await repository.getConnection(owner)).toEqual(replacement);
   });
 
   it("refuses a foreign Origin, a signed-out caller, non-EEA numbers, and answers 503 while off", async () => {

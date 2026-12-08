@@ -1,5 +1,6 @@
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { sql, type Kysely, type Transaction } from 'kysely';
+import { withAccountDeletionOwnerLock } from '../account-deletion/admission.js';
 import type { PlatformDB } from '../db.js';
 import { isWhatsAppSenderEligible, WhatsAppPhoneSchema } from './config.js';
 import { encryptWhatsAppPayload, hashWhatsAppCode, hashWhatsAppSecret, whatsappEncryptionKey } from './crypto.js';
@@ -47,11 +48,10 @@ export type MatrixCodeRedeem =
 
 export function createWhatsAppMatrixCodeLinks(platform: PlatformDB, configuredKey: Buffer | string, now: () => number = Date.now,
   /** The webhook's enrollment policy (allowlist or eea_selfserve): a code is issued only for a number whose message it will admit. */
-  admitted: (phone: string) => boolean = isWhatsAppSenderEligible) {
+  admitted: (phone: string) => boolean = isWhatsAppSenderEligible, env: NodeJS.ProcessEnv = process.env) {
   const key = whatsappEncryptionKey(configuredKey);
-  async function transaction<T>(work: (trx: DB) => Promise<T>): Promise<T> {
-    await platform.ready;
-    return platform.transaction(async (scoped) => {
+  async function transaction<T>(db: PlatformDB, work: (trx: DB) => Promise<T>): Promise<T> {
+    return db.transaction(async (scoped) => {
       const trx = scoped.executor as unknown as DB;
       // Same lock as the WhatsApp repository: links, connections and jobs change under one fence.
       await sql`SELECT pg_advisory_xact_lock(5460001)`.execute(trx);
@@ -64,7 +64,7 @@ export function createWhatsAppMatrixCodeLinks(platform: PlatformDB, configuredKe
     if (!/^[\w-]{1,128}$/.test(owner) || !WhatsAppPhoneSchema.safeParse(phone).success) throw new MatrixCodeLinkError('invalid');
     // Outside the EEA, or outside the allowlist while enrollment is allowlist-only: the webhook would drop the code.
     if (!isWhatsAppSenderEligible(phone) || !admitted(phone)) throw new MatrixCodeLinkError('not_eligible');
-    return transaction(async (trx) => {
+    return transaction(platform, async (trx) => {
       const time = now();
       const existing = await trx.selectFrom('whatsapp_connections').select(['owner', 'sender'])
         .where((eb) => eb.or([eb('owner', '=', owner), eb('sender', '=', phone)])).execute();
@@ -100,15 +100,20 @@ export function createWhatsAppMatrixCodeLinks(platform: PlatformDB, configuredKe
   async function redeem(sender: string, text: string | undefined, phone?: string): Promise<MatrixCodeRedeem> {
     const code = normalizeMatrixCode(text);
     if (!code) return { status: 'not_code' };
-    return transaction(async (trx) => {
+    const codeHash = hashWhatsAppCode(code, key);
+    const senders = phone && phone !== sender ? [sender, phone] : [sender];
+    const liveCodes = (db: Kysely<LinkDatabase>, time: number) => db.selectFrom('whatsapp_link_challenges')
+      .where('direction', '=', 'matrix_code').where('state', '=', 'claimed').where('expires_at', '>', time);
+    await platform.ready;
+    // Find the owner before locking. Settings acquires the owner fence before the WhatsApp lock.
+    const candidate = await liveCodes(platform.executor as unknown as Kysely<LinkDatabase>, now()).select(['owner', 'token_hash'])
+      .where('declared_sender', 'in', senders).where('code_hash', '=', codeHash).orderBy('token_hash').limit(1).executeTakeFirst();
+    const redeemLocked = (db: PlatformDB): Promise<MatrixCodeRedeem> => transaction(db, async (trx) => {
       const time = now();
-      const codeHash = hashWhatsAppCode(code, key);
-      const senders = phone && phone !== sender ? [sender, phone] : [sender];
       // Start from the verified sender's own live challenges, so a wrong guess from the declared number
       // is counted even though no stored code matches it. A code sent from another number is found by
       // its hash and counts against that challenge.
-      const live = await trx.selectFrom('whatsapp_link_challenges').selectAll().where('direction', '=', 'matrix_code').where('state', '=', 'claimed')
-        .where('expires_at', '>', time).where((eb) => eb.or([eb('declared_sender', 'in', senders), eb('code_hash', '=', codeHash)]))
+      const live = await liveCodes(trx, time).selectAll().where((eb) => eb.or([eb('declared_sender', 'in', senders), eb('code_hash', '=', codeHash)]))
         .orderBy('token_hash').forUpdate().execute();
       const challenge = live.find((row) => row.code_hash === codeHash && row.declared_sender !== null && senders.includes(row.declared_sender));
       if (!challenge || challenge.attempts >= MATRIX_CODE_ATTEMPTS || !challenge.owner) {
@@ -117,16 +122,21 @@ export function createWhatsAppMatrixCodeLinks(platform: PlatformDB, configuredKe
           .where('token_hash', 'in', live.map((row) => row.token_hash)).where('state', '=', 'claimed').execute();
         return { status: 'rejected' };
       }
+      if (!candidate || challenge.token_hash !== candidate.token_hash || challenge.owner !== candidate.owner) return { status: 'rejected' };
+      const owner = challenge.owner;
       const conflicting = await trx.selectFrom('whatsapp_connections').select('owner')
-        .where((eb) => eb.or([eb('owner', '=', challenge.owner!), eb('sender', '=', sender)])).execute();
+        .where((eb) => eb.or([eb('owner', '=', owner), eb('sender', '=', sender)])).execute();
       if (conflicting.length) return { status: 'rejected' };
       const connectionId = randomUUID();
-      await trx.insertInto('whatsapp_connections').values({ id: connectionId, owner: challenge.owner, sender, chat_id: null, machine_id: null,
+      await trx.insertInto('whatsapp_connections').values({ id: connectionId, owner, sender, chat_id: null, machine_id: null,
         consent_version: WHATSAPP_AGENT_CONSENT_VERSION, created_at: time }).execute();
       await trx.updateTable('whatsapp_link_challenges').set({ state: 'consumed', code_hash: null, token_cipher: '' })
         .where('token_hash', '=', challenge.token_hash).execute();
-      return { status: 'linked', owner: challenge.owner, connectionId };
+      return { status: 'linked', owner, connectionId };
     });
+    if (!candidate?.owner) return redeemLocked(platform);
+    return withAccountDeletionOwnerLock(platform, candidate.owner,
+      (db, admission) => admission.newWorkAllowed ? redeemLocked(db) : Promise.resolve({ status: 'rejected' }), env);
   }
 
   /** Settings: the owner's live code, so a reload keeps the countdown. The code itself is never stored in clear. */

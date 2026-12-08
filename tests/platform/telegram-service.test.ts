@@ -40,10 +40,10 @@ beforeEach(async () => {
 });
 afterEach(async () => { await closeDb?.(); closeDb = undefined; });
 
-function runtime() {
+function runtime(approvalLink?: Parameters<typeof createTelegramService>[0]["approvalLink"]) {
   const repository = createTelegramRepository(db, Buffer.alloc(32, 9), () => now);
   const service = createTelegramService({ config, repository, agent: agent as never, api, enabled: async () => on,
-    publicUrl: "https://app.matrix-os.com", now: () => now, logError: () => undefined });
+    publicUrl: "https://app.matrix-os.com", now: () => now, logError: () => undefined, approvalLink });
   const routes = new Hono().route("/", service.webhook()).route("/", createTelegramLinkRoutes({ resolveOwner: async () => owner,
     gate: createMessagingFeatureGate({ env: { MATRIX_FLAGS: "all" } }), publicOrigin: "https://app.matrix-os.com", now: () => new Date(now),
     telegram: { repository, botUsername: config.botUsername } }));
@@ -57,7 +57,27 @@ const hook = (routes: Hono, body: unknown, headers: Record<string, string> = { "
 async function drain(service: ReturnType<typeof runtime>["service"]) { for (let i = 0; i < 8; i++) await service.tick(); }
 const write = (routes: Hono, route: string, method = "POST") => routes.request(route, { method, headers: { origin: "https://app.matrix-os.com" } });
 
+async function link(repository: ReturnType<typeof runtime>["repository"]) {
+  const started = await repository.startLink(owner);
+  await repository.bindStart(started.code, "42", "hamed");
+  return repository.confirm(owner, started.linkId);
+}
+
 describe("Telegram review fixes", () => {
+  it("keeps a replacement link when another Settings tab submits an old unlink", async () => {
+    const { routes, repository } = runtime();
+    const previous = await link(repository);
+    await repository.disconnect({ owner });
+    const replacement = await link(repository);
+    expect(replacement.id).not.toBe(previous.id);
+    const response = await write(routes, `/api/messaging/rabbit/telegram/connection?connectionId=${previous.id}`, "DELETE");
+    expect(response.status).toBe(409);
+    expect(await repository.getConnection(owner)).toEqual(replacement);
+    const removed = await write(routes, `/api/messaging/rabbit/telegram/connection?connectionId=${replacement.id}`, "DELETE");
+    expect(removed.status).toBe(204);
+    expect(await repository.getConnection(owner)).toBeNull();
+  });
+
   it("only runs Telegram text provably sent after the current owner's link was confirmed", async () => {
     const { routes, service, repository } = runtime();
     const first = await repository.startLink(owner);
@@ -165,12 +185,6 @@ describe("Telegram payload key rotation", () => {
 });
 
 describe("Telegram STOP and checkpoints (codex P1-8, P1-9)", () => {
-  async function link(repository: ReturnType<typeof runtime>["repository"]) {
-    const started = await repository.startLink(owner);
-    await repository.bindStart(started.code, "42", "hamed");
-    return repository.confirm(owner, (await repository.pending(owner))!.linkId);
-  }
-
   it("honours STOP while the kill switch is off: unlinks, revokes queued work, runs and sends nothing", async () => {
     const { routes, service, repository } = runtime();
     await link(repository);
@@ -235,6 +249,101 @@ describe("Telegram STOP and checkpoints (codex P1-8, P1-9)", () => {
     expect(agent.start).toHaveBeenCalledTimes(2);
     expect(agent.start.mock.calls[1]![0]).toMatchObject({ text: "Book dinner", preparedAdmission: prepared });
     expect(api.sendMessage).toHaveBeenLastCalledWith("42", "Booked for 7pm.");
+  });
+});
+
+describe("Telegram queue recovery", () => {
+  it("does not restore queued content when erasure wins before enqueue", async () => {
+    const { routes, repository } = runtime();
+    await link(repository);
+    now += 1_000;
+    const enqueue = repository.enqueue;
+    vi.spyOn(repository, "enqueue").mockImplementationOnce(async (input) => {
+      await eraseMessagingV2Owner(db, owner);
+      return enqueue(input);
+    });
+
+    expect((await hook(routes, update(42, "Book dinner"))).status).toBe(200);
+    expect(await repository.getConnection(owner)).toBeNull();
+    const jobs = await sql`SELECT id FROM telegram_jobs WHERE sender = '42'`.execute(db.kysely);
+    expect(jobs.rows).toEqual([]);
+  });
+
+  it("retries the saved reply after temporary failures before sending", async () => {
+    const { routes, service, repository } = runtime();
+    await link(repository);
+    now += 1_000;
+    vi.spyOn(repository, "markSending")
+      .mockRejectedValueOnce(new Error("temporary database failure"))
+      .mockRejectedValueOnce(new Error("temporary database failure"));
+
+    expect((await hook(routes, update(42, "Book dinner"))).status).toBe(200);
+    await drain(service);
+    expect(api.sendMessage).not.toHaveBeenCalled();
+    now += 2_000;
+    await service.tick();
+    expect(api.sendMessage).not.toHaveBeenCalled();
+    now += 4_000;
+    await drain(service);
+
+    expect(agent.start).toHaveBeenCalledTimes(1);
+    expect(agent.poll).toHaveBeenCalledTimes(1);
+    expect(api.sendMessage.mock.calls).toEqual([["42", "Booked for 7pm."]]);
+  });
+
+  it("keeps polling for the final reply even when the approval link goes out at the queue cap", async () => {
+    const approvalUrl = "https://app.matrix-os.com/approve/test-approval";
+    const { routes, service, repository } = runtime(async () => approvalUrl);
+    await link(repository);
+    now += 1_000;
+    agent.poll.mockResolvedValueOnce({ state: "approval", approval: { approvalId: "approval_1", title: "Reserve the table", risk: "medium" } });
+    expect((await hook(routes, update(42, "Book dinner"))).status).toBe(200);
+    await service.tick(); // Admit the request before filling the queue behind it.
+    await sql`INSERT INTO telegram_jobs (id, sender, state, available_at, expires_at, created_at)
+      SELECT 'tg:backlog:' || n, '42', 'ready', ${now + 90_000}, ${now + 120_000}, ${now}
+      FROM generate_series(1, 99) AS n`.execute(db.kysely);
+    await service.tick();
+    expect(api.sendMessage).toHaveBeenCalledExactlyOnceWith("42", expect.stringContaining(approvalUrl));
+
+    now += 5_000;
+    await service.tick();
+    expect(api.sendMessage.mock.calls).toEqual([
+      ["42", expect.stringContaining(approvalUrl)],
+      ["42", "Booked for 7pm."],
+    ]);
+  });
+
+  it("resumes polling after an approval notice was sent but its queue update failed", async () => {
+    const approvalUrl = "https://app.matrix-os.com/approve/test-approval";
+    const approval = { state: "approval", approval: { approvalId: "approval_1", title: "Reserve the table", risk: "medium" } };
+    const { routes, service, repository } = runtime(async () => approvalUrl);
+    await link(repository);
+    now += 1_000;
+    agent.poll.mockResolvedValueOnce(approval).mockResolvedValueOnce(approval);
+    const updateBody = update(42, "Book dinner");
+    expect((await hook(routes, updateBody)).status).toBe(200);
+    await service.tick();
+    await sql`CREATE FUNCTION fail_telegram_send_settlement() RETURNS trigger AS $$
+      BEGIN RAISE EXCEPTION 'injected'; END $$ LANGUAGE plpgsql`.execute(db.kysely);
+    await sql`CREATE TRIGGER fail_telegram_send_settlement BEFORE UPDATE ON telegram_jobs FOR EACH ROW
+      WHEN (OLD.state = 'sending' AND NEW.state = 'ready') EXECUTE FUNCTION fail_telegram_send_settlement()`.execute(db.kysely);
+    await service.tick();
+    expect(api.sendMessage).toHaveBeenCalledExactlyOnceWith("42", expect.stringContaining(approvalUrl));
+    const row = await sql`SELECT state FROM telegram_jobs WHERE id = ${`tg:${updateBody.update_id}`}`.execute(db.kysely);
+    expect(row.rows).toEqual([{ state: "sending" }]);
+    await sql`DROP TRIGGER fail_telegram_send_settlement ON telegram_jobs`.execute(db.kysely);
+    await service.shutdown();
+
+    const restarted = runtime(async () => approvalUrl).service;
+    now += 60_001;
+    await restarted.tick();
+    expect(api.sendMessage).toHaveBeenCalledTimes(1); // The approval is still pending; the notice should not be sent again.
+    now += 5_000;
+    await restarted.tick();
+    expect(api.sendMessage.mock.calls).toEqual([
+      ["42", expect.stringContaining(approvalUrl)],
+      ["42", "Booked for 7pm."],
+    ]);
   });
 });
 

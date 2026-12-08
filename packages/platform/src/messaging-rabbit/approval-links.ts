@@ -1,12 +1,12 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { sql, type Kysely } from 'kysely';
-import { MESSAGING_APPROVAL_PATH } from '@matrix-os/contracts';
+import { MESSAGING_APPROVAL_PATH, type MessagingApprovalOutcome } from '@matrix-os/contracts';
 
 /** Spec 2795 C5 (R-W7, R-X3). */
 export interface ApprovalLinkDatabase {
   messaging_approval_links: { token_hash: string; owner: string; machine_id: string; chat_id: string; run_id: string; approval_id: string; action_digest: string | null;
     title: string; risk: 'low' | 'medium' | 'high'; channel: 'whatsapp' | 'telegram'; state: 'pending' | 'submitting' | 'decided' | 'expired';
-    lease_until: Date | string | null; decided_surface: string | null; decision: 'approve' | 'decline' | null; revision: number;
+    lease_until: Date | string | null; decided_surface: string | null; decision: MessagingApprovalOutcome | null; revision: number;
     expires_at: Date | string; decided_at: Date | string | null; created_at: Date | string };
 }
 export type ApprovalLinkRow = ApprovalLinkDatabase['messaging_approval_links'];
@@ -66,7 +66,7 @@ export function createApprovalLinks(db: Kysely<ApprovalLinkDatabase>, now: () =>
    * Only the claim that owns `revision` may settle: a slower, expired claim cannot clear or complete a newer one.
    * `decision` is the canonical outcome when another surface decided first (R-X3); without it the claim's own stands.
    */
-  async function settle(tokenHash: string, revision: number, outcome: 'decided' | 'retry', surface: string, decision?: 'approve' | 'decline'): Promise<void> {
+  async function settle(tokenHash: string, revision: number, outcome: 'decided' | 'retry', surface: string, decision?: MessagingApprovalOutcome): Promise<void> {
     if (outcome === 'retry') {
       await db.updateTable('messaging_approval_links').set({ state: 'pending', decision: null, lease_until: null }).where('token_hash', '=', tokenHash)
         .where('state', '=', 'submitting').where('revision', '=', revision).execute();

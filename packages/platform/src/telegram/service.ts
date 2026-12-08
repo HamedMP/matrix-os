@@ -35,16 +35,19 @@ const UpdateSchema = z.object({
   }).passthrough().optional(),
 }).passthrough();
 
+const START_COMMAND = /^\/start(?:@\w+)?(?:\s+([A-Za-z0-9_-]{1,64}))?$/;
+const FailuresSchema = z.number().int().min(0).max(10).optional();
 /** `connectionId` pins the current link only when it predates the provider's send time. */
 const IncomingSchema = z.object({ kind: z.literal("incoming"), text: z.string().max(4096).optional(), username: z.string().max(64).nullable(),
-  connectionId: z.string().max(160).nullable().default(null), failures: z.number().int().min(0).max(10).optional(),
+  connectionId: z.string().max(160).nullable().default(null), failures: FailuresSchema,
   /** Saved before submission, so a retry after a lost response re-sends the exact accepted request. */
   preparedAdmission: WhatsAppPreparedAdmissionSchema.optional() }).strict();
 const RunSchema = z.object({ kind: z.literal("run"), owner: z.string().max(160), connectionId: z.string().max(160),
   checkpoint: z.object({ machineId: z.string().max(160), chatId: z.string().max(160), runId: z.string().max(160) }).strict(),
-  failures: z.number().int().min(0).max(10).optional(), notified: z.array(z.string().max(160)).max(20).optional() }).strict();
+  failures: FailuresSchema, notified: z.array(z.string().max(160)).max(20).optional() }).strict();
 /** A reply carries the link it answers, so an unlink before sending cancels it. */
-const ReplySchema = z.object({ kind: z.literal("reply"), text: z.string().min(1).max(4096), connectionId: z.string().max(160).nullable().default(null) }).strict();
+const ReplySchema = z.object({ kind: z.literal("reply"), text: z.string().min(1).max(4096), connectionId: z.string().max(160).nullable().default(null),
+  failures: FailuresSchema }).strict();
 export class TelegramAdmissionError extends Error { constructor() { super("Telegram admission unavailable"); this.name = "TelegramAdmissionError"; } }
 const PayloadSchema = z.discriminatedUnion("kind", [IncomingSchema, RunSchema, ReplySchema]);
 class TelegramCheckpointOutcomeUnknown extends Error {
@@ -100,12 +103,15 @@ export function createTelegramService(deps: {
     const connection = await repo.getConnectionBySender(sender);
     // Telegram dates have second precision. The confirmation second is ambiguous.
     const connectionId = connection && message.date * 1000 > connection.createdAt ? connection.id : null;
-    const queued = await repo.enqueue({ id, sender, expiresAt: now() + 86_400_000,
-      payload: { kind: "incoming", text: message.text, username: message.from.username ?? null, connectionId } });
+    const expectedConnectionId = connection?.id ?? null;
+    // The unlinked notice only needs a receipt. A Start code is the sole unlinked input used by the worker.
+    const retainInput = connectionId !== null || Boolean(START_COMMAND.exec(text)?.[1]);
+    const queued = await repo.enqueue({ id, sender, expectedConnectionId, expiresAt: now() + 86_400_000,
+      payload: { kind: "incoming", text: retainInput ? message.text : undefined, username: retainInput ? message.from.username ?? null : null, connectionId } });
     // Nothing stored: answer non-2xx so Telegram retries instead of losing the message.
     if (queued === "full") throw new TelegramAdmissionError();
     if (queued === "rate_limited") {
-      await repo.enqueue({ id: `tg:slow:${sender}:${Math.floor(now() / 60_000)}`, sender, expiresAt: now() + 60_000, notice: true,
+      await repo.enqueue({ id: `tg:slow:${sender}:${Math.floor(now() / 60_000)}`, sender, expectedConnectionId, expiresAt: now() + 60_000, notice: true,
         payload: { kind: "reply", text: TELEGRAM_TEXT.slowDown, connectionId: null } });
     }
   }
@@ -120,20 +126,25 @@ export function createTelegramService(deps: {
     return saved;
   }
 
-  async function deliver(job: TelegramJob, text: string, connectionId: string | null = null): Promise<void> {
+  async function deliver(job: TelegramJob, text: string, connectionId: string | null, continuation?: z.infer<typeof RunSchema>): Promise<void> {
     if (!await deps.enabled()) { await repo.finish(job.id, job.fence, "failed"); return; }
     // An answer for a link that was removed (or replaced) is never sent to the old account.
     if (connectionId && (await repo.getConnectionBySender(job.sender))?.id !== connectionId) { await repo.finish(job.id, job.fence, "failed"); return; }
-    if (!await saveCheckpoint(job, { kind: "reply", text, connectionId })) return;
-    if (!await repo.markSending(job.id, job.fence)) return;
+    if (!await repo.markSending(job.id, job.fence, continuation)) return;
+    let outcome: "complete" | "failed" | "unknown" = "complete";
     try {
       await api.sendMessage(job.sender, text);
-      await repo.finish(job.id, job.fence, "complete");
     } catch (error: unknown) {
       log(error);
       // An ambiguous send is never repeated (546 rule).
-      await repo.finish(job.id, job.fence, error instanceof TelegramSendError && !error.ambiguous ? "failed" : "unknown");
+      outcome = error instanceof TelegramSendError && !error.ambiguous ? "failed" : "unknown";
     }
+    if (continuation) await repo.retry(job.id, job.fence, 5_000, "sending");
+    else await repo.finish(job.id, job.fence, outcome);
+  }
+
+  async function reply(job: TelegramJob, text: string, connectionId: string | null = null): Promise<void> {
+    if (await saveCheckpoint(job, { kind: "reply", text, connectionId })) await deliver(job, text, connectionId);
   }
 
   async function process(job: TelegramJob): Promise<void> {
@@ -155,31 +166,31 @@ export function createTelegramService(deps: {
         }
         const url = await deps.approvalLink({ owner: payload.owner, ...payload.checkpoint, approval: result.approval });
         if (url) {
-          await repo.enqueue({ id: `${job.id}:after:${result.approval.approvalId}`.slice(0, 200), sender: job.sender, expiresAt: job.expiresAt, notice: true,
-            payload: { ...payload, notified: [...(payload.notified ?? []), result.approval.approvalId].slice(-20) } });
-          await deliver(job, approvalText(result.approval.title, url), payload.connectionId);
+          // Persist the continuation at the send fence in the same row, even when the queue is full.
+          await deliver(job, approvalText(result.approval.title, url), payload.connectionId,
+            { ...payload, failures: 0, notified: [...(payload.notified ?? []), result.approval.approvalId].slice(-20) });
           return;
         }
       }
       const chatUrl = matrixChatHandoffUrl(deps.publicUrl, payload.checkpoint.chatId);
       const text = result.state === "approval" ? approvalHandoffText(chatUrl)
         : result.state === "complete" ? result.text || TELEGRAM_TEXT.finished : TELEGRAM_TEXT.attention(chatUrl);
-      await deliver(job, text, payload.connectionId);
+      await reply(job, text, payload.connectionId);
       return;
     }
     const text = payload.text?.trim() ?? "";
-    const start = /^\/start(?:@\w+)?(?:\s+([A-Za-z0-9_-]{1,64}))?$/.exec(text);
+    const start = START_COMMAND.exec(text);
     if (start?.[1]) {
       const bound = await repo.bindStart(start[1], job.sender, payload.username);
-      await deliver(job, bound === "bound" ? TELEGRAM_TEXT.bound(payload.username ? `@${payload.username}` : "this chat") : TELEGRAM_TEXT.linkRejected);
+      await reply(job, bound === "bound" ? TELEGRAM_TEXT.bound(payload.username ? `@${payload.username}` : "this chat") : TELEGRAM_TEXT.linkRejected);
       return;
     }
     const connection = await repo.getConnectionBySender(job.sender);
     // Text sent before linking, or under an earlier link, never becomes an AI request.
-    if (!payload.connectionId || !connection) { await deliver(job, TELEGRAM_TEXT.unlinked); return; }
+    if (!payload.connectionId || !connection) { await reply(job, TELEGRAM_TEXT.unlinked); return; }
     if (connection.id !== payload.connectionId) { await repo.finish(job.id, job.fence, "failed"); return; }
-    if (!text) { await deliver(job, TELEGRAM_TEXT.textOnly); return; }
-    if (start) { await deliver(job, TELEGRAM_TEXT.linked); return; }
+    if (!text) { await reply(job, TELEGRAM_TEXT.textOnly); return; }
+    if (start) { await reply(job, TELEGRAM_TEXT.linked); return; }
     const stillAllowed = async () => await deps.enabled() && (await repo.getConnectionBySender(job.sender))?.id === connection.id;
     const checkpoint = await agent.start({ owner: connection.owner, sender: `tg:${job.sender}`, messageId: job.id, text,
       ...(payload.preparedAdmission ? { preparedAdmission: payload.preparedAdmission } : {}),
@@ -207,8 +218,10 @@ export function createTelegramService(deps: {
       // Count consecutive failures only; successful polls reset the count.
       const failures = (typeof job.payload.failures === "number" ? job.payload.failures : 0) + 1;
       const connectionId = typeof job.payload.connectionId === "string" ? job.payload.connectionId : null;
-      if (failures >= 5) await deliver(job, TELEGRAM_TEXT.unavailable, connectionId);
-      else if (await saveCheckpoint(job, { ...job.payload, failures })) await repo.retry(job.id, job.fence, Math.min(30_000, 1_000 * 2 ** failures));
+      if (failures >= 5) {
+        if (job.payload.kind === "reply") await repo.finish(job.id, job.fence, "failed");
+        else await reply(job, TELEGRAM_TEXT.unavailable, connectionId);
+      } else if (await saveCheckpoint(job, { ...job.payload, failures })) await repo.retry(job.id, job.fence, Math.min(30_000, 1_000 * 2 ** failures));
     }
   }
   async function tick(): Promise<void> {

@@ -100,6 +100,7 @@ export const RabbitConnectionStatusSchema = z.object({
   /** `confirm`: Telegram only. Someone pressed Start with this owner's link; the owner must confirm (R-T2). */
   state: z.enum(["unavailable", "not_linked", "linking", "confirm", "linked"]),
   maskedHandle: z.string().max(80).nullable(),
+  connectionId: z.uuid().nullable().optional(),
   /** Set with `confirm`: the link the owner confirms. */
   pendingLinkId: z.string().uuid().nullable().default(null),
   expiresAt: z.string().datetime().nullable(),
@@ -108,6 +109,7 @@ export const RabbitConnectionStatusSchema = z.object({
   checkedAt: z.string().datetime(),
 }).strict();
 export type RabbitConnectionStatus = z.infer<typeof RabbitConnectionStatusSchema>;
+export const RabbitUnlinkQuerySchema = z.object({ connectionId: z.uuid() }).strict();
 export const RabbitLinkStartRequestSchema = z.object({
   phone: z.string().max(24).transform((value) => value.replace(/[\s().-]/g, "").replace(/^\+/, "")).pipe(z.string().regex(/^[1-9]\d{6,14}$/)),
 }).strict();
@@ -208,6 +210,8 @@ export const SLACK_CHANNELS_EMPTY = "Matrix isn't in any channel yet. Invite @Ma
 
 /** R-W7 (Figma 41.3): what the approval page shows. Purchase details stay on this page, never in the chat. */
 export const MessagingApprovalTokenSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+const MessagingApprovalOutcomeSchema = z.enum(["approve", "decline", "cancelled", "expired"]);
+export type MessagingApprovalOutcome = z.infer<typeof MessagingApprovalOutcomeSchema>;
 export const MessagingApprovalLinkViewSchema = z.object({
   title: z.string().min(1).max(640),
   risk: z.enum(["low", "medium", "high"]),
@@ -215,12 +219,12 @@ export const MessagingApprovalLinkViewSchema = z.object({
   requestedAt: z.string().datetime(),
   expiresAt: z.string().datetime(),
   state: z.enum(["pending", "decided", "expired"]),
-  decision: z.enum(["approve", "decline"]).nullable(),
+  decision: MessagingApprovalOutcomeSchema.nullable(),
   decidedSurface: z.string().max(40).nullable(),
 }).strict();
 export type MessagingApprovalLinkView = z.infer<typeof MessagingApprovalLinkViewSchema>;
 export const MessagingApprovalDecisionRequestSchema = z.object({ decision: z.enum(["approve", "decline"]) }).strict();
-export const MessagingApprovalDecisionResultSchema = z.object({ decided: z.enum(["applied", "already_decided"]), decision: z.enum(["approve", "decline"]) }).strict();
+export const MessagingApprovalDecisionResultSchema = z.object({ decided: z.enum(["applied", "already_decided"]), decision: MessagingApprovalOutcomeSchema }).strict();
 export const MESSAGING_APPROVAL_PATH = "/approve";
 
 /** R-S11 (Figma 42.4): spend per requester, in micro-USD. Monthly totals keep 13 months; events 90 days. */

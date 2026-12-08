@@ -24,6 +24,7 @@ export const TELEGRAM_PER_MINUTE = 30;
 const ACTIVE = ["ready", "leased", "sending"] as const;
 const LEASE_MS = 60_000;
 const MAX_QUARANTINES_PER_LEASE = 50;
+const MAX_EXPIRED_SENDS_PER_LEASE = 50;
 const ALPHABET = "abcdefghijkmnpqrstuvwxyz23456789";
 const hash = (code: string) => createHash("sha256").update(`telegram-link-v1\0${code}`).digest("hex");
 
@@ -123,11 +124,14 @@ export function createTelegramRepository(platform: PlatformDB, keys: MessagingPa
   }
 
   /** R-W4: unlink and revoke the sender's queued work in one transaction. */
-  async function disconnect(where: { owner: string } | { telegramUserId: string }): Promise<boolean> {
+  async function disconnect(where: { owner: string; connectionId?: string } | { telegramUserId: string }): Promise<boolean> {
     return transaction(async (trx) => {
       const time = now();
-      const removed = await trx.deleteFrom("telegram_connections")
-        .where("owner" in where ? "owner" : "telegram_user_id", "=", "owner" in where ? where.owner : where.telegramUserId).returning("telegram_user_id").executeTakeFirst();
+      let removal = "owner" in where
+        ? trx.deleteFrom("telegram_connections").where("owner", "=", where.owner)
+        : trx.deleteFrom("telegram_connections").where("telegram_user_id", "=", where.telegramUserId);
+      if ("connectionId" in where && where.connectionId) removal = removal.where("id", "=", where.connectionId);
+      const removed = await removal.returning("telegram_user_id").executeTakeFirst();
       if (!removed) return false;
       // In-flight work is revoked too: its fence stops matching, so a pending poll can never deliver to an unlinked account.
       await trx.updateTable("telegram_jobs").set({ state: "revoked", payload: null, fence: null, lease_expires_at: null, finished_at: time })
@@ -172,16 +176,21 @@ export function createTelegramRepository(platform: PlatformDB, keys: MessagingPa
   }
 
   /** Telegram `update_id` is the job id, so a redelivered update is a no-op. */
-  /** `notice`: a fixed system reply (STOP confirmation, slow-down) that the per-minute limit does not apply to. */
-  async function enqueue(input: { id: string; sender: string; payload: Record<string, unknown>; expiresAt: number; notice?: boolean }): Promise<"queued" | "duplicate" | "rate_limited" | "full"> {
+  async function enqueue(input: { id: string; sender: string; payload: Record<string, unknown>; expiresAt: number;
+    notice?: boolean; expectedConnectionId?: string | null }): Promise<"queued" | "duplicate" | "rate_limited" | "full" | "connection_changed"> {
     return transaction(async (trx) => {
       const time = now();
+      if (await trx.selectFrom("telegram_jobs").select("id").where("id", "=", input.id).executeTakeFirst()) return "duplicate";
+      if (input.expectedConnectionId !== undefined) {
+        // Erasure and unlink share this lock. An ingress snapshot cannot recreate a deleted sender's queue.
+        const current = await trx.selectFrom("telegram_connections").select("id").where("telegram_user_id", "=", input.sender).executeTakeFirst();
+        if ((current?.id ?? null) !== input.expectedConnectionId) return "connection_changed";
+      }
       const counts = await trx.selectFrom("telegram_jobs").select([
         sql<string>`count(*) FILTER (WHERE state IN ('ready','leased','sending'))::text`.as("active"),
         sql<string>`count(*) FILTER (WHERE sender = ${input.sender} AND state IN ('ready','leased','sending'))::text`.as("sender_active"),
         sql<string>`count(*) FILTER (WHERE sender = ${input.sender} AND created_at > ${time - 60_000})::text`.as("sender_minute"),
       ]).executeTakeFirstOrThrow();
-      if (await trx.selectFrom("telegram_jobs").select("id").where("id", "=", input.id).executeTakeFirst()) return "duplicate";
       if (!input.notice && Number(counts.sender_minute) >= TELEGRAM_PER_MINUTE) return "rate_limited";
       if (Number(counts.active) >= 10_000 || Number(counts.sender_active) >= 100) return "full";
       const row = await trx.insertInto("telegram_jobs").values({ id: input.id, sender: input.sender, payload: encryptWhatsAppPayload(input.payload, key),
@@ -206,8 +215,22 @@ export function createTelegramRepository(platform: PlatformDB, keys: MessagingPa
     return transaction(async (trx) => {
       const time = now();
       await trx.updateTable("telegram_jobs").set({ state: "expired", payload: null, fence: null, finished_at: time }).where("state", "in", [...ACTIVE]).where("expires_at", "<=", time).execute();
-      // A lost response after a send began is ambiguous; never deliver it again.
-      await trx.updateTable("telegram_jobs").set({ state: "unknown", payload: null, fence: null, finished_at: time }).where("state", "=", "sending").where("lease_expires_at", "<=", time).execute();
+      const expiredSends = await trx.selectFrom("telegram_jobs").select(["id", "payload", "key_id"])
+        .where("state", "=", "sending").where("lease_expires_at", "<=", time).orderBy("lease_expires_at").limit(MAX_EXPIRED_SENDS_PER_LEASE).execute();
+      const continuations: string[] = [];
+      const unknownSends: string[] = [];
+      for (const job of expiredSends) {
+        const payload = job.payload && open(job.payload, job.key_id);
+        // An approval notice may have gone out. The checkpoint resumes the run without sending the notice again.
+        if (payload && payload.kind === "run") continuations.push(job.id);
+        else unknownSends.push(job.id);
+      }
+      if (continuations.length) await trx.updateTable("telegram_jobs")
+        .set({ state: "ready", fence: null, lease_expires_at: null, available_at: time })
+        .where("id", "in", continuations).where("state", "=", "sending").where("lease_expires_at", "<=", time).execute();
+      if (unknownSends.length) await trx.updateTable("telegram_jobs")
+        .set({ state: "unknown", payload: null, fence: null, lease_expires_at: null, finished_at: time })
+        .where("id", "in", unknownSends).where("state", "=", "sending").where("lease_expires_at", "<=", time).execute();
       await trx.updateTable("telegram_jobs").set({ state: "ready", fence: null, lease_expires_at: null }).where("state", "=", "leased").where("lease_expires_at", "<=", time).execute();
       const job = await trx.selectFrom("telegram_jobs as j").selectAll("j").where("j.state", "=", "ready").where("j.available_at", "<=", time)
         .where(({ not, exists, selectFrom }) => not(exists(selectFrom("telegram_jobs as busy").select("busy.id")
@@ -234,8 +257,9 @@ export function createTelegramRepository(platform: PlatformDB, keys: MessagingPa
       .where("state", "=", "leased").returning("id").executeTakeFirst();
     return Boolean(row);
   }
-  async function markSending(id: string, fence: string): Promise<boolean> {
-    const row = await db.updateTable("telegram_jobs").set({ state: "sending", lease_expires_at: now() + LEASE_MS }).where("id", "=", id).where("fence", "=", fence)
+  async function markSending(id: string, fence: string, continuation?: { kind: "run" } & Record<string, unknown>): Promise<boolean> {
+    const row = await db.updateTable("telegram_jobs").set({ state: "sending", lease_expires_at: now() + LEASE_MS,
+      ...(continuation ? { payload: encryptWhatsAppPayload(continuation, key), key_id: keyId } : {}) }).where("id", "=", id).where("fence", "=", fence)
       .where("state", "=", "leased").returning("id").executeTakeFirst();
     return Boolean(row);
   }
@@ -244,9 +268,9 @@ export function createTelegramRepository(platform: PlatformDB, keys: MessagingPa
       .where("id", "=", id).where("fence", "=", fence).where("state", "in", ["leased", "sending"]).returning("id").executeTakeFirst();
     return Boolean(row);
   }
-  async function retry(id: string, fence: string, delayMs: number): Promise<boolean> {
+  async function retry(id: string, fence: string, delayMs: number, state: "leased" | "sending" = "leased"): Promise<boolean> {
     const row = await db.updateTable("telegram_jobs").set({ state: "ready", fence: null, lease_expires_at: null, available_at: now() + delayMs })
-      .where("id", "=", id).where("fence", "=", fence).where("state", "=", "leased").returning("id").executeTakeFirst();
+      .where("id", "=", id).where("fence", "=", fence).where("state", "=", state).returning("id").executeTakeFirst();
     return Boolean(row);
   }
   async function cleanup(): Promise<void> {

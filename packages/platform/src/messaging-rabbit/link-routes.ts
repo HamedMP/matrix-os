@@ -1,6 +1,6 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { RabbitConnectionStatusSchema, RabbitLinkStartRequestSchema, RabbitLinkStartSchema, type MessagingErrorCode, type RabbitConnectionStatus } from "@matrix-os/contracts";
+import { RabbitConnectionStatusSchema, RabbitLinkStartRequestSchema, RabbitLinkStartSchema, RabbitUnlinkQuerySchema, type MessagingErrorCode, type RabbitConnectionStatus } from "@matrix-os/contracts";
 import type { MessagingFeatureGate } from "./feature-gate.js";
 import type { MessagingAnalytics } from "./analytics.js";
 import { MatrixCodeLinkError, maskNumber, type WhatsAppMatrixCodeLinks } from "../whatsapp/matrix-code-link.js";
@@ -12,8 +12,8 @@ export interface RabbitLinkRouteOptions {
   publicOrigin: string;
   whatsapp?: {
     codes: WhatsAppMatrixCodeLinks;
-    getConnection(owner: string): Promise<{ sender: string } | null>;
-    disconnect(owner: string): Promise<void>;
+    getConnection(owner: string): Promise<{ id: string; sender: string } | null>;
+    disconnect(owner: string, connectionId: string): Promise<boolean>;
     /** The Matrix WhatsApp business number, digits only; null hides the wa.me link. */
     businessNumber: string | null;
   };
@@ -59,6 +59,7 @@ export function createRabbitLinkRoutes(options: RabbitLinkRouteOptions): Hono<{ 
       channel: "whatsapp",
       state: connection ? "linked" : pending ? "linking" : "not_linked",
       maskedHandle: connection ? maskNumber(connection.sender) : pending?.maskedNumber ?? null,
+      connectionId: connection?.id ?? null,
       expiresAt: pending ? new Date(pending.expiresAt).toISOString() : null,
       region: "eea_only",
       pendingLinkId: null,
@@ -96,8 +97,10 @@ export function createRabbitLinkRoutes(options: RabbitLinkRouteOptions): Hono<{ 
   });
 
   app.delete("/api/messaging/rabbit/whatsapp/connection", async (c) => {
+    const input = RabbitUnlinkQuerySchema.safeParse(c.req.query());
+    if (!input.success) return fail(c, "invalid", 422);
     try {
-      await options.whatsapp!.disconnect(c.get("rabbitOwner"));
+      if (!await options.whatsapp!.disconnect(c.get("rabbitOwner"), input.data.connectionId)) return fail(c, "conflict", 409);
       options.analytics?.capture(c.get("rabbitOwner"), { event: "messaging_rabbit_unlinked", channel: "whatsapp" });
       return c.body(null, 204);
     } catch (error: unknown) {
