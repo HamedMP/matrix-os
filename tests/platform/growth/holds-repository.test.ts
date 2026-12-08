@@ -8,7 +8,7 @@ import {
 import { createFreeCapacityPort, readRegionOccupancy } from '../../../packages/platform/src/growth/capacity-port.js';
 import { ensureFreeRegion, updateFreeRegion } from '../../../packages/platform/src/growth/regions-repository.js';
 import { joinWaitlist, leaveWaitlist, listActiveEntries, waitingPosition } from '../../../packages/platform/src/growth/waitlist-repository.js';
-import { addFreeTierInvite, FREE_ADMISSION_ABANDONED_AFTER_MS, getFreeTierInvite, hasRedeemableFreeTierInvite, redeemFreeTierInvite, removeFreeTierInvite } from '../../../packages/platform/src/free-tier/invites.js';
+import { addFreeTierInvite, FREE_ADMISSION_ABANDONED_AFTER_MS, getFreeTierInvite, hasRedeemableFreeTierInvite, redeemFreeTierInvite } from '../../../packages/platform/src/free-tier/invites.js';
 import { withAccountDeletionOwnerLock } from '../../../packages/platform/src/account-deletion/admission.js';
 import { buildFreeEntitlement } from '../../../packages/platform/src/free-tier/free-entitlement.js';
 import { writeFreeEntitlement } from '../../../packages/platform/src/free-tier/former-paid-owner.js';
@@ -104,7 +104,9 @@ describe('waitlist holds', () => {
     await inviteNext(db, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'ops' });
     const port = createFreeCapacityPort({ regionId: REGION.id });
     expect(await db.transaction((trx) => port.admit(trx, { clerkUserId: 'user_stranger', at: T0 }))).toBe('busy');
-    expect(await db.transaction((trx) => port.admit(trx, { clerkUserId: 'user_held', at: T0 }))).toBe('ok');
+    expect(await port.reservation(db, { clerkUserId: 'user_held', at: T0 })).toBe('live');
+    expect(await port.peek(db, { clerkUserId: 'user_held', at: T0 })).toBe('ok');
+    expect(await db.transaction((trx) => port.admit(trx, { clerkUserId: 'user_held', at: T0 }))).toBe('busy');
   });
 
   it('gives exactly one success to 20 concurrent claims of one hold', async () => {
@@ -322,6 +324,29 @@ describe.skipIf(!freeTierPostgresUrl)('holds against real Postgres', () => {
     await ensureFreeRegion(scoped.pools[0]!, { ...REGION, cap: 100 });
   });
   afterAll(async () => { await scoped?.close(); });
+
+  it('reserves the last global place once across regional operator and pacer issuance', async () => {
+    const fresh = await createScopedPlatformDbs('growth_global_invites', 2);
+    try {
+      const [a, b] = fresh.pools as [PlatformDB, PlatformDB];
+      const now = new Date();
+      await admitFreeOwners(a, 1, now);
+      const regions = ['eu-global', 'us-global'];
+      for (const id of regions) {
+        await ensureFreeRegion(a, { id, label: id, cap: 10 });
+        for (const suffix of ['a', 'b']) await joinWaitlist(a, {
+          regionId: id, clerkUserId: 'user_' + id.replace('-', '') + suffix, now, emailHmac: 'c'.repeat(64), useCase: 'coding',
+        });
+      }
+      const input = { count: 10, at: now, maxRuntimes: 2 };
+      const issued = await Promise.all([
+        inviteNext(a, { ...input, regionId: regions[0]!, invitedBy: 'growth-operator' }),
+        inviteNext(b, { ...input, regionId: regions[1]!, invitedBy: 'growth-pacer', paced: true }),
+      ]);
+      expect(issued.flatMap(result => result.kind === 'invited' ? result.holds : [])).toHaveLength(1);
+      expect(await a.executor.selectFrom('growth_outbox').select('id').execute()).toHaveLength(1);
+    } finally { await fresh.close(); }
+  });
 
   it('orders a claim behind the pacer capacity lock and checks grace after waiting', async () => {
     const [a, b] = scoped.pools as [PlatformDB, PlatformDB];
@@ -551,7 +576,7 @@ describe.skipIf(!freeTierPostgresUrl)('holds against real Postgres', () => {
     expect((await getFreeTierInvite(a, owner))?.consumedAt).toBeNull();
   });
 
-  it('sweeping a hold leaves a replacement staff invite redeemable', async () => {
+  it('sweeping a pre-D49 orphaned hold leaves a replacement staff invite redeemable', async () => {
     const [a, b] = scoped.pools as [PlatformDB, PlatformDB];
     const owner = 'user_replacement';
     const regionId = 'eu-replacement';
@@ -559,7 +584,11 @@ describe.skipIf(!freeTierPostgresUrl)('holds against real Postgres', () => {
     await joinWaitlist(a, { regionId, clerkUserId: owner, emailHmac: 'c'.repeat(64), useCase: 'coding', now: T0 });
     const invited = await inviteNext(a, { regionId, count: 1, at: T0, invitedBy: 'growth-pacer' });
     if (invited.kind !== 'invited' || !invited.holds[0]) throw new Error('test hold not issued');
-    expect(await removeFreeTierInvite(b, owner)).toBe('removed');
+    // Historical removal deleted only the invite, leaving this exact hold for the sweeper.
+    await b.executor.deleteFrom('free_tier_invites').where('clerk_user_id', '=', owner)
+      .where('growth_invite_id', '=', invited.holds[0].holdId).returning('clerk_user_id').executeTakeFirstOrThrow();
+    expect(await b.executor.selectFrom('growth_waitlist_holds').select('released_at')
+      .where('id', '=', invited.holds[0].holdId).executeTakeFirstOrThrow()).toEqual({ released_at: null });
     expect(await addFreeTierInvite(b, { clerkUserId: owner, invitedBy: 'ops' })).toBe('created');
     expect(await releaseExpiredHolds(a, { at: at(HOLD_DURATION_MS + HOLD_CLAIM_GRACE_MS) }))
       .toContainEqual({ holdId: invited.holds[0].holdId, clerkUserId: owner, regionId });

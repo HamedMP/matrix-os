@@ -1400,7 +1400,7 @@ async function startPlatformServerWithCleanup(
   // The metal build attempt ceiling decides when a failed free build stops holding a free place (ENG-735).
   const freeTierRuntimeConfig = freeTierConfig && customerVpsDependencies
     ? { ...freeTierConfig, maxProvisionAttempts: customerVpsDependencies.config.maxProvisionAttempts } : freeTierConfig;
-  const freeTier = createFreeTierRuntime({ db, config: freeTierRuntimeConfig, metal: metalRuntime?.provisioner, flags: serverFlags,
+  const freeTier = createFreeTierRuntime({ db, env: appEnv, config: freeTierRuntimeConfig, metal: metalRuntime?.provisioner, flags: serverFlags,
     telemetry: ownerTelemetry.telemetry, planSync: ownerTelemetry.planSync,
     ...(freeOwnerBilling.afterAdmitted ? { afterAdmitted: freeOwnerBilling.afterAdmitted } : {}) });
   ownedMachines = createOwnedMachinesRuntime({
