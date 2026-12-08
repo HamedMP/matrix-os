@@ -63,7 +63,7 @@ async function shutdownFixture(appAiRuntime: { close(): Promise<void> }) {
     usageHistory: service("usage history"),
     heartbeat: service("heartbeat"), watchdog: service("watchdog"), proactiveHeartbeat: service("proactive"), cronService: service("cron"),
     localChatImportLifecycle: service("imports"), matrixAnthropicRuntime: service("anthropic"), matrixOpenAiRuntime: service("openai"), providerWorkflowLifecycle: service("provider workflows"),
-    backgroundChatProjection: service("projection"), slackRuntime: service("Slack"), companyBotSetup: service("company bots"), canonicalChatOrchestrator: service("chats"), botServices: service("bots"),
+    backgroundChatProjection: service("projection"), slackRuntime: service("Slack"), companyBotSetup: service("company bots"), canonicalChatOrchestrator: service("chats"), chatSeams: service("chat seams"), botServices: service("bots"),
     canonicalChatRuntime: { agents: service("agents") }, gatewayCollaboration: service("collaboration"), scopeRuntimeHost: service("scope"),
     backgroundAgentRuntime: service("background agents"), codingAgentWorkspaceRuntime: service("workspaces"),
     workspaceSessionRuntimeBridge: service("workspace bridge"), terminalLiveOwnership: service("terminal"),
