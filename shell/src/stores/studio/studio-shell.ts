@@ -7,6 +7,15 @@ import {
   type ClientViewMode, type StudioLayoutPrefsV1, type StudioShellPrefsV1,
 } from "@matrix-os/contracts/studio";
 import { useDesktopMode } from "@/stores/desktop-mode";
+import { useWindowManager } from "@/hooks/useWindowManager";
+
+/**
+ * A view switch unmounts every surface, and a setup Terminal (ephemeral) ends its server tabs on unmount.
+ * So a switch while one is open waits for the user to confirm (Greptile #4105).
+ */
+export function hasRunningSetupTerminal(): boolean {
+  return useWindowManager.getState().windows.some((w) => w.path.startsWith("__terminal__") && w.terminalPersistence === "ephemeral");
+}
 
 export const STUDIO_SHELL_STORAGE_KEY = "matrix.studio.shell.v1";
 
@@ -17,7 +26,10 @@ interface WebStudioShellState {
   /** Studio flags resolved on (not persisted): the launcher lists Studio only then. */
   available: boolean;
   setAvailable(available: boolean): void;
-  setView(mode: ClientViewMode): void;
+  /** A switch waiting for the user to confirm closing a running setup Terminal (not persisted). */
+  pendingView: ClientViewMode | null;
+  setView(mode: ClientViewMode, options?: { force?: boolean }): void;
+  cancelPendingView(): void;
   setLayout(patch: Partial<StudioLayoutPrefsV1>): void;
 }
 
@@ -33,8 +45,15 @@ export const useWebStudioShell = create<WebStudioShellState>()(
       lastNonStudioView: DEFAULT_STUDIO_SHELL_PREFS.lastNonStudioView,
       layout: DEFAULT_STUDIO_LAYOUT_PREFS,
       available: false,
+      pendingView: null,
       setAvailable: (available) => { if (get().available !== available) set({ available }); },
-      setView: (mode) => {
+      setView: (mode, options) => {
+        const switchesPresentation = (mode === "studio") !== get().active;
+        if (switchesPresentation && !options?.force && hasRunningSetupTerminal()) {
+          set({ pendingView: mode });
+          return;
+        }
+        if (get().pendingView !== null) set({ pendingView: null });
         if (mode === "studio") {
           if (!get().active) set({ active: true });
           return;
@@ -42,6 +61,7 @@ export const useWebStudioShell = create<WebStudioShellState>()(
         set({ active: false, lastNonStudioView: mode });
         useDesktopMode.getState().setMode(mode);
       },
+      cancelPendingView: () => set({ pendingView: null }),
       setLayout: (patch) => set((state) => ({ layout: { ...state.layout, ...patch } })),
     }),
     {
