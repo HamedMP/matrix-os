@@ -51,6 +51,7 @@ export function InterviewsView({ client, programme, isAdmin, now, changeSeq = 0 
         initial={{ interview: mode.interview, draft: mode.interview?.draft ?? defaultInterviewDraft(programme.teams) }}
         onSaved={(interview) => { upsert(interview); setMode({ kind: "edit", interview }); }}
         onPublished={(interview) => { upsert(interview); setMode({ kind: "detail", interviewId: interview.id }); }}
+        onDetached={upsert}
         onClose={() => setMode({ kind: "list" })}
       />
     );
