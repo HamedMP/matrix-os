@@ -1,4 +1,5 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { sql } from 'kysely';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PlatformDB } from '../../../packages/platform/src/db.js';
 import { backfillCampaignFromLedger, campaignLedgerEntryId, claimCampaign } from '../../../packages/platform/src/growth/campaign-claim.js';
 import { createCampaign, getCampaign, patchCampaign } from '../../../packages/platform/src/growth/campaign-repository.js';
@@ -185,5 +186,46 @@ describe.skipIf(!freeTierPostgresUrl)('campaign claims against real Postgres', (
       claimCampaign(index % 2 ? a : b, { campaignId: 'race-one', identity, at: T0, grant: index % 2 ? grantA : grantB })));
     expect(results.filter((result) => result.kind === 'claimed')).toHaveLength(1);
     expect(await getCampaign(a, 'race-one')).toMatchObject({ claimedCount: 1 });
+  });
+
+  it('retries backfill when a ledger grant disappears and cascades later claim erasure', async () => {
+    const [a, b] = scoped.pools as [PlatformDB, PlatformDB];
+    await enableGlobalPolicy(a);
+    const campaignId = 'erasure-race';
+    await createCampaign(a, { campaignId, audience: 'free', amountMicrousd: 5 * USD,
+      budgetMicrousd: 100 * USD, maxClaims: 10, updatedBy: 'test', at: T0 });
+    const grant = fundedHarness(a, { now: T0 }).repo.grantCreditInTransaction;
+    const gone = campaignLedgerEntryId(campaignId, 'user_gone');
+    const retained = campaignLedgerEntryId(campaignId, 'user_retained');
+    for (const [ownerId, entryId] of [['user_gone', gone], ['user_retained', retained]] as const) {
+      const identity = await addRuntime(a, ownerId, 'customer', T0);
+      await grant(a, { entryId, identity, kind: 'promotional_grant', amountMicrousd: 5 * USD,
+        sourceReference: campaignId, expiresAt: null }, T0.toISOString());
+    }
+    let backfill: Promise<number> | undefined;
+    let completed = false;
+    await a.transaction(async (trx) => {
+      await trx.executor.deleteFrom('ai_funded_credit_ledger').where('entry_id', '=', gone).execute();
+      backfill = backfillCampaignFromLedger(b, campaignId);
+      void backfill.then(() => { completed = true; }, () => { completed = true; });
+      // The old implementation inserts both claims immediately. With the FK,
+      // backfill waits for this delete before retrying against the surviving rows.
+      await vi.waitFor(async () => {
+        await sql`SELECT pg_stat_clear_snapshot()`.execute(trx.executor);
+        const blocked = await sql<{ blocked: boolean }>`
+          SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+            WHERE application_name = 'growth_campaigns-1' AND wait_event_type = 'Lock'
+              AND query LIKE '%INSERT INTO ai_funded_promotion_claims%') AS blocked
+        `.execute(trx.executor);
+        expect(completed || blocked.rows[0]?.blocked).toBe(true);
+      });
+    });
+    expect(await backfill).toBe(1);
+    const claims = a.executor.selectFrom('ai_funded_promotion_claims').select('ledger_entry_id')
+      .where('campaign_id', '=', campaignId);
+    expect(await claims.execute()).toEqual([{ ledger_entry_id: retained }]);
+    await a.executor.deleteFrom('ai_funded_credit_ledger').where('entry_id', '=', retained).execute();
+    expect(await claims.execute()).toEqual([]);
+    expect(await getCampaign(a, campaignId)).toMatchObject({ claimedCount: 1, claimedMicrousd: 5 * USD });
   });
 });
