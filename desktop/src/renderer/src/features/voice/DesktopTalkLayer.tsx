@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
-import { TalkBar, talkStore, useTalkHost, useTalkPreferences, type VoiceTransport } from "@matrix-os/ui/voice";
+import { getActiveTalkController, TalkBar, talkStore, useTalkHost, useTalkPreferences, type VoiceTransport } from "@matrix-os/ui/voice";
 import type { VoicePreferencesClient } from "@matrix-os/ui/voice-settings";
 import { createDesktopVoicePreferencesClient } from "./desktop-voice-preferences-client";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
@@ -39,6 +39,8 @@ function TalkLayer({ transport, preferencesClient }: { transport: VoiceTransport
     const onShortcut = (event: Event) => {
       const detail = (event as CustomEvent<{ id?: unknown; phase?: unknown }>).detail;
       if (detail?.id !== "voice.talk") return;
+      // Only while this computer offers talk (the active controller), like the mic buttons.
+      if (getActiveTalkController() !== controller) return;
       const action = announcedTalkAction(talkStore.getState(), holdingTurn.current, detail.phase === "up" ? "up" : "down");
       if (action === "ignore") return;
       if (action === "release") { release(); return; }
