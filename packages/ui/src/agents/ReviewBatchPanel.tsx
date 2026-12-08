@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import type { ReviewBatch, ReviewComment } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentsClient } from "./agents-client.js";
 import { commentLocation, reviewFooter } from "./review-model.js";
@@ -68,6 +68,7 @@ export function ReviewBatchPanel({ client, batchId, agents, onClose }: {
   }
 
   const toggle = (nodeId: string) => setChosen((current) => (current.includes(nodeId) ? current.filter((id) => id !== nodeId) : [...current, nodeId]));
+  const chosenSet = useMemo(() => new Set(chosen), [chosen]);
   const delivered = batch?.recipients.filter((r) => r.state === "delivered").map((r) => r.name) ?? [];
   return <section aria-label="Review batch" className="flex w-full max-w-md flex-col gap-2 rounded-xl border p-3 text-xs" style={border}>
     <div className="flex items-center gap-2">
@@ -80,8 +81,8 @@ export function ReviewBatchPanel({ client, batchId, agents, onClose }: {
       <ul className="flex flex-col">{batch.comments.map((comment) => <CommentRow key={comment.id} comment={comment} />)}</ul>
       <div className="flex flex-wrap items-center gap-1.5 border-t pt-2" style={border}>
         <span style={muted}>Send to</span>
-        {agents.map((agent) => <button key={agent.nodeId} type="button" aria-pressed={chosen.includes(agent.nodeId)} onClick={() => toggle(agent.nodeId)}
-          className="rounded-full border px-2 py-0.5" style={{ ...border, ...(chosen.includes(agent.nodeId) ? { background: "var(--bg-sunken, var(--muted))" } : {}) }}>{agent.name}</button>)}
+        {agents.map((agent) => <button key={agent.nodeId} type="button" aria-pressed={chosenSet.has(agent.nodeId)} onClick={() => toggle(agent.nodeId)}
+          className="rounded-full border px-2 py-0.5" style={{ ...border, ...(chosenSet.has(agent.nodeId) ? { background: "var(--bg-sunken, var(--muted))" } : {}) }}>{agent.name}</button>)}
         <button type="button" disabled={sending || chosen.length === 0} className="ml-auto rounded-md px-2.5 py-1 font-medium disabled:opacity-50"
           style={{ background: "var(--text-primary, var(--foreground))", color: "var(--bg-surface, var(--background))" }} onClick={() => { void send(); }}>Send batch</button>
       </div>
