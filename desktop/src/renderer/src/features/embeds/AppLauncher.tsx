@@ -15,7 +15,7 @@ import { useConnection } from "../../stores/connection";
 import { useTabs } from "../../stores/tabs";
 import { trackDesktopEvent } from "../../lib/desktop-analytics";
 import { FIXED_DESKTOP_APPS, type DesktopAppConfig } from "../desktop-shell/desktop-apps";
-import { withMatrixStoreApp } from "../store/store-desktop-app";
+import { MATRIX_STORE_DESKTOP_APP, openMatrixStoreFromLauncher, withMatrixStoreApp } from "../store/store-desktop-app";
 import { useElectronStoreEnabled } from "../store/use-electron-store-enabled";
 import { useInstallAppFlow } from "../installed-apps/use-install-app-flow";
 import { countGridColumns, isLauncherGridKey, launcherGridKeyNavigates, nextLauncherGridIndex } from "./launcher-grid-navigation";
@@ -176,7 +176,8 @@ export default function AppLauncher({
 
   const entries = useMemo<LauncherEntry[]>(() => {
     if (presentation !== "launchpad") {
-      return apps.map((app) => ({ type: "installed", key: `installed:${app.slug}`, name: app.name, app }));
+      const installed = apps.map((app) => ({ type: "installed" as const, key: `installed:${app.slug}`, name: app.name, app }));
+      return storeEnabled ? [{ type: "fixed", key: MATRIX_STORE_DESKTOP_APP.path, name: MATRIX_STORE_DESKTOP_APP.name, app: MATRIX_STORE_DESKTOP_APP }, ...installed] : installed;
     }
     const fixedNames = new Set(FIXED_DESKTOP_APPS.map((app) => app.name.toLowerCase()));
     const destinationMode = osViewMode ? otherOsViewMode(osViewMode) : null;
@@ -260,6 +261,7 @@ export default function AppLauncher({
       return;
     }
     if (entry.type === "fixed") {
+      if (presentation === "surface" && entry.app === MATRIX_STORE_DESKTOP_APP) return openMatrixStoreFromLauncher();
       onOpenDesktopApp?.(entry.app);
       return;
     }
