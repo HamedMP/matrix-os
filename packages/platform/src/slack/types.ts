@@ -40,12 +40,12 @@ export interface SlackApi {
   listBotChannels?(input: { token: string; cursor?: string; signal?: AbortSignal }): Promise<{ channels: Array<{ id: string; name: string; isPrivate: boolean; isExtShared: boolean }>; nextCursor: string | null }>;
   /** R-S5: "Only <name> can approve this." to the person who clicked. */
   postEphemeral?(input: { token: string; channelId: string; userId: string; text: string; threadTs?: string; signal?: AbortSignal }): Promise<void>;
-  replies(input: { token: string; channelId: string; ts: string; cursor?: string; signal?: AbortSignal }): Promise<SlackMessagePage>;
+  replies(input: { token: string; channelId: string; ts: string; cursor?: string; includeActionIds?: boolean; signal?: AbortSignal }): Promise<SlackMessagePage>;
   history(input: { token: string; channelId: string; cursor?: string; signal?: AbortSignal }): Promise<SlackMessagePage>;
   conversationInfo(input: { token: string; channelId: string; signal?: AbortSignal }): Promise<{ isExternalShared: boolean; canAccess: boolean }>;
   addReaction(input: { token: string; channelId: string; ts: string; name: string; signal?: AbortSignal }): Promise<void>;
 }
-export interface SlackMessagePage { messages: Array<{ user?: string; text?: string; ts: string; thread_ts?: string }>; nextCursor?: string; hasMore: boolean }
+export interface SlackMessagePage { messages: Array<{ user?: string; text?: string; ts: string; thread_ts?: string; actionIds?: string[] }>; nextCursor?: string; hasMore: boolean }
 export interface SlackAuthorityDependencies {
   resolveActor(c: Context): Promise<string | null>;
   /** Must independently fetch/validate fresh membership AND administrator authority. */
