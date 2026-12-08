@@ -151,6 +151,9 @@ describe("terminal-bound gateway credentials", () => {
     expect(TERMINAL_TAB_TOKEN_ROUTES).toEqual([
       { methods: ["POST"], path: /^\/api\/terminal\/(?:spawn|wait|send)$/ },
       { methods: ["POST"], path: /^\/api\/terminal\/workspaces\/[A-Za-z0-9_]{1,64}\/tabs\/[A-Za-z0-9_]{1,64}\/(?:send|keys|interrupt)$/ },
+      { methods: ["POST"], path: /^\/api\/agents\/approvals(?:\/pane-resolved)?$/ },
+      { methods: ["GET"], path: /^\/api\/agents\/approvals\/[0-9a-f-]{36}\/await$/ },
+      { methods: ["POST"], path: /^\/api\/agents\/approvals\/[0-9a-f-]{36}\/applied$/ },
     ]);
     expect(Object.isFrozen(TERMINAL_TAB_TOKEN_ROUTES)).toBe(true);
     for (const route of TERMINAL_TAB_TOKEN_ROUTES) {

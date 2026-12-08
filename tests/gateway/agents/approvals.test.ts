@@ -5,7 +5,7 @@ import { AgentsError } from "../../../packages/gateway/src/agents/errors.js";
 import { createAgentOrchestrationServices, type AgentOrchestrationServices } from "../../../packages/gateway/src/agents/services.js";
 import { createAgentsRouteContext } from "../../../packages/gateway/src/agents/routes/context.js";
 import { createAgentsApprovalRoutes } from "../../../packages/gateway/src/agents/routes/approvals.js";
-import { createAgentsTestDb, OWNER } from "./support.js";
+import { createAgentsTestDb, OWNER, withVerifiedApprovalHooks } from "./support.js";
 import { createAgentApprovalsPort } from "../../../packages/gateway/src/agents/approvals/push-port.js";
 
 const DIGEST = "a".repeat(64);
@@ -26,6 +26,7 @@ describe("agent approvals", () => {
 
   function app() {
     const hono = new Hono();
+    hono.use("/api/agents/approvals/*", withVerifiedApprovalHooks);
     hono.route("/api/agents", createAgentsApprovalRoutes(createAgentsRouteContext({
       enabled: true, services: async () => services, getPrincipal: () => ({ userId: OWNER, source: "jwt" }), ownerIds: [OWNER],
       resolveCaller: async (caller) => (caller.paneId === "1" ? TAB_A : caller.paneId === "2" ? TAB_B : undefined),

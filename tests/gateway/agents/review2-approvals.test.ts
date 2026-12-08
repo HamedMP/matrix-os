@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
+import { authMiddleware } from "../../../packages/gateway/src/auth.js";
 import type { Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_NOTIFICATION_PREFERENCES } from "@matrix-os/contracts";
@@ -51,6 +52,7 @@ const TOKEN = "c".repeat(64);
 
 function approvalRoutes(services: () => AgentOrchestrationServices): Hono {
   const app = new Hono();
+  app.use("*", authMiddleware("owner-runtime-token-that-is-long", { localTerminalAgentToken: () => TOKEN }));
   app.route("/api/agents", createAgentsApprovalRoutes(createAgentsRouteContext({
     enabled: true, services: async () => services(), getPrincipal: () => ({ userId: OWNER, source: "configured-container" }), ownerIds: [OWNER],
     resolveCaller, isHuman: () => false,
@@ -71,7 +73,9 @@ describe("round 2: approval hooks and the pane that raised them (Codex R2 P0-2)"
   let services: AgentOrchestrationServices;
   let home: string;
   const closers: Array<() => Promise<void>> = [];
-  const post = (path: string, body: unknown) => approvalRoutes(() => services).request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const post = (path: string, body: unknown) => approvalRoutes(() => services).request(path, {
+    method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${TOKEN}` }, body: JSON.stringify(body),
+  }, { incoming: { socket: { remoteAddress: "127.0.0.1" } } });
   const stateOf = async (id: string) => (await services.approvals.get(OWNER, id)).state;
 
   beforeEach(async () => {
