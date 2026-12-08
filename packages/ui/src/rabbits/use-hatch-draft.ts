@@ -7,6 +7,27 @@ import { DEFAULT_HATCH_LOOK } from "./hatch/careers.js";
 export const HATCH_AUTOSAVE_MS = 400;
 
 /**
+ * Hatch input that failed to save after its flow closed (a save in flight at close, or the close-time flush).
+ * Reopening that draft puts it back and saves it again. In memory only, per client (one per computer), capped.
+ */
+const UNSAVED_DRAFT_CAP = 10;
+const unsavedDraftsByClient = new WeakMap<RabbitsClient, Map<string, HatchDraftPayload>>();
+function keepUnsavedDraft(client: RabbitsClient, draftId: string, changes: HatchDraftPayload): void {
+  const unsaved = unsavedDraftsByClient.get(client) ?? new Map<string, HatchDraftPayload>();
+  unsavedDraftsByClient.set(client, unsaved);
+  const merged = { ...unsaved.get(draftId), ...changes };
+  unsaved.delete(draftId);
+  unsaved.set(draftId, merged);
+  while (unsaved.size > UNSAVED_DRAFT_CAP) unsaved.delete(unsaved.keys().next().value!);
+}
+function takeUnsavedDraft(client: RabbitsClient, draftId: string): HatchDraftPayload | undefined {
+  const unsaved = unsavedDraftsByClient.get(client);
+  const changes = unsaved?.get(draftId);
+  unsaved?.delete(draftId);
+  return changes;
+}
+
+/**
  * One server draft per hatch (FR-6). Input lives locally first (the preview
  * updates in the same render), then autosaves after 400 ms against the
  * draft's revision. Saves run one at a time; back and forward never lose input.
@@ -22,6 +43,8 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
   const latest = useRef<HatchDraft | null>(null);
   const chain = useRef<Promise<unknown> | null>(null);
   const hatchingRef = useRef(false);
+  // Once the flow has closed, a failed save keeps its input for the next open instead of losing it.
+  const closed = useRef(false);
   // Lazy: one id per mounted hatch, never regenerated on re-render.
   const [createRequestId] = useState(() => `req_${randomUUID()}`);
   const [hatchRequestId] = useState(() => `req_${randomUUID()}`);
@@ -41,17 +64,21 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
       setResumed(wasResumed);
       // A resumed draft opens where it was left.
       if (wasResumed) setStep(created.step);
+      // Input that failed to save after the last close comes back and is saved again (not for a claimed draft).
+      const kept = created.hatchRequestId ? undefined : takeUnsavedDraft(client, created.draftId);
+      if (kept) dirty.current = { ...kept, ...dirty.current };
       // A template (or a resumed draft) starts with the server's content; local edits made meanwhile win.
-      setPayload((current) => ({ ...created.payload, ...current }));
+      setPayload((current) => ({ ...created.payload, ...kept, ...current }));
     };
     const create = () => client.drafts.create(templateId
       ? { clientRequestId: `${createRequestId}_${attempt}`, source: "template", templateId }
       : { clientRequestId: `${createRequestId}_${attempt}`, source: "blank" });
-    // Without a template, pick up the newest unfinished draft instead of using up another slot.
-    const start = templateId || attempt > 0
+    // Pick up the newest unfinished draft (for a template: of that same template, including one an interrupted
+    // hatch holds) instead of using up another slot. Start over (attempt > 0) always starts fresh.
+    const start = attempt > 0
       ? create().then((created) => adopt(created, false))
-      : client.drafts.list().then((drafts) => {
-        const unfinished = drafts.find((entry) => entry.hatchedRabbitId === null);
+      : client.drafts.list(undefined, templateId ? { templateId } : undefined).then((drafts) => {
+        const unfinished = drafts.find((entry) => entry.hatchedRabbitId === null && (!templateId || entry.templateId === templateId));
         return unfinished ? adopt(unfinished, true) : create().then((created) => adopt(created, false));
       });
     start.catch(async (failure: unknown) => {
@@ -132,6 +159,12 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
         }
       }
       console.warn("[rabbits] draft save failed", failure instanceof RabbitsClientError ? failure.code : "UnknownError");
+      // The flow already closed (a save in flight at close, or the close-time flush): keep the input for the next open.
+      if (closed.current) {
+        keepUnsavedDraft(client, current.draftId, dirty.current);
+        dirty.current = {};
+        return null;
+      }
       setError("Your input is kept here, but it didn't save yet.");
       return null;
     }
@@ -146,6 +179,7 @@ export function useHatchDraft(client: RabbitsClient, options: { templateId?: str
 
   // Closing inside the autosave debounce still saves what was typed (queued after any save in flight).
   useEffect(() => () => {
+    closed.current = true;
     if (Object.keys(dirty.current).length === 0 || hatchingRef.current) return;
     chain.current = (chain.current ?? Promise.resolve()).then(() => saveNow());
   }, [saveNow]);

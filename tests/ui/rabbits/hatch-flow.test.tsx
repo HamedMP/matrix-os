@@ -170,6 +170,26 @@ describe("HatchFlow (R.3–R.5c)", () => {
     expect(server.current().payload.purpose).toBe("Watch the deploys");
   });
 
+  it("keeps input whose save fails after Hatch closed, and saves it when the draft opens again (Codex P1)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const server = draftServer({ existing: true });
+    let fail: (error: Error) => void = () => undefined;
+    server.client.drafts.update.mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
+    const first = render(<HatchFlow client={server.client} onHatched={vi.fn()} onCancel={() => undefined} />);
+    await screen.findByText(/Picked up your unfinished rabbit/);
+    fireEvent.change(screen.getByLabelText("What is your rabbit for?"), { target: { value: "Watch the deploys" } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(HATCH_AUTOSAVE_MS + 10); });
+    expect(server.client.drafts.update).toHaveBeenCalledTimes(1);
+    first.unmount();
+    await act(async () => { fail(new RabbitsClientError("network")); await vi.runOnlyPendingTimersAsync(); });
+    expect(server.current().payload.purpose).toBeUndefined();
+    render(<HatchFlow client={server.client} onHatched={vi.fn()} onCancel={() => undefined} />);
+    await screen.findByText(/Picked up your unfinished rabbit/);
+    expect((screen.getByLabelText("What is your rabbit for?") as HTMLTextAreaElement).value).toBe("Watch the deploys");
+    await act(async () => { await vi.advanceTimersByTimeAsync(HATCH_AUTOSAVE_MS + 10); });
+    expect(server.current().payload.purpose).toBe("Watch the deploys");
+  });
+
   it("hatches the look the preview showed when none was chosen", async () => {
     const { server } = await open();
     fireEvent.change(screen.getByLabelText("What is your rabbit for?"), { target: { value: "Keep CI green" } });

@@ -37,6 +37,18 @@ describe("New rabbit from a template (34.1 → R.3)", () => {
     expect(screen.getByLabelText("Preview").textContent).toContain("PR Reviewer");
   });
 
+  it("resumes an unfinished draft of the same template instead of making another (Codex P1)", async () => {
+    const client = fakeClient();
+    const saved = HatchDraftSchema.parse({ draftId: "hdr_fedcba9876543210", step: "personality", source: "template", templateId: "pr-reviewer", revision: 3,
+      createdAt: at, updatedAt: at, expiresAt: at, hatchedRabbitId: null, payload: { name: "PR Reviewer", purpose: "My edited purpose" } });
+    (client.drafts as unknown as { list: ReturnType<typeof vi.fn> }).list = vi.fn(async (_signal?: AbortSignal, query?: { templateId?: string }) =>
+      query?.templateId === "pr-reviewer" ? [saved] : []);
+    render(<RabbitsHome computers={[{ id: "main", label: "Main", client }]} initialView="hatch" />);
+    fireEvent.click(await screen.findByRole("button", { name: "PR Reviewer: Reviews every PR, posts findings" }));
+    expect(await screen.findByText(/Picked up your unfinished rabbit/)).toBeTruthy();
+    expect(client.drafts.create).not.toHaveBeenCalled();
+  });
+
   it("starts from scratch with an empty draft", async () => {
     const client = fakeClient();
     render(<RabbitsHome computers={[{ id: "main", label: "Main", client }]} initialView="hatch" />);

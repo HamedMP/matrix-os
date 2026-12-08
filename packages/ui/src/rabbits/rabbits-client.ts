@@ -51,6 +51,11 @@ export interface RabbitsClient {
     list(signal?: AbortSignal): Promise<WarrenSummary[]>;
     create(input: { clientRequestId: string; name: string }): Promise<Warren>;
     get(warrenId: string, signal?: AbortSignal): Promise<Warren>;
+    /**
+     * Revision-checked on the warren: a 409 `conflict` means its members, cards or notes changed since `baseRevision`
+     * (the `revision` of the warren as last loaded) and the warren was kept.
+     */
+    remove(warrenId: string, baseRevision: number): Promise<void>;
     addMember(warrenId: string, baseRevision: number, member: WarrenMember): Promise<Warren>;
     addCard(warrenId: string, input: { title: string; column: WarrenColumn }): Promise<WarrenCard>;
     moveCard(warrenId: string, cardId: string, input: { baseRevision: number; column: WarrenColumn }): Promise<WarrenCard>;
@@ -65,8 +70,11 @@ export interface RabbitsClient {
     create(input: { clientRequestId: string; source?: HatchDraft["source"]; payload?: HatchDraftPayload; templateId?: string }): Promise<HatchDraft>;
     update(draftId: string, input: { baseRevision: number; step?: HatchStep; payload?: HatchDraftPayload }): Promise<HatchDraft>;
     hatch(draftId: string, input: { baseRevision: number; clientRequestId: string }): Promise<HatchCommitResponse>;
-    /** Unfinished drafts, newest first (at most 10). */
-    list(signal?: AbortSignal): Promise<HatchDraft[]>;
+    /**
+     * Unfinished drafts, newest first (at most 10), each with the `templateId` it started from (null for none).
+     * `query.templateId` asks only for that template's drafts, including one an interrupted hatch still holds.
+     */
+    list(signal?: AbortSignal, query?: { templateId?: string }): Promise<HatchDraft[]>;
     get(draftId: string, signal?: AbortSignal): Promise<HatchDraft>;
     /** Revision-checked: a 409 `conflict` means the draft changed since `baseRevision` (or is hatching) and was kept. */
     discard(draftId: string, baseRevision: number): Promise<void>;
@@ -216,6 +224,9 @@ export function createRabbitsClient(options: {
       async get(warrenId, signal) {
         return parse(WarrenResponseSchema, await request(`/api/rabbits/warrens/${id(warrenId)}`, signal)).warren;
       },
+      async remove(warrenId, baseRevision) {
+        await send("DELETE", `/api/rabbits/warrens/${id(warrenId)}`, { baseRevision });
+      },
       async addMember(warrenId, baseRevision, member) {
         return parse(WarrenResponseSchema, await send("POST", `/api/rabbits/warrens/${id(warrenId)}/members`, { baseRevision, member })).warren;
       },
@@ -265,8 +276,9 @@ export function createRabbitsClient(options: {
       async hatch(draftId, input) {
         return parse(HatchCommitResponseSchema, await send("POST", `/api/rabbits/drafts/${id(draftId)}/hatch`, input));
       },
-      async list(signal) {
-        return parse(HatchDraftListResponseSchema, await request("/api/rabbits/drafts", signal)).drafts;
+      async list(signal, query) {
+        const suffix = query?.templateId ? `?templateId=${encodeURIComponent(query.templateId)}` : "";
+        return parse(HatchDraftListResponseSchema, await request(`/api/rabbits/drafts${suffix}`, signal)).drafts;
       },
       async get(draftId, signal) {
         return parse(HatchDraftResponseSchema, await request(`/api/rabbits/drafts/${id(draftId)}`, signal)).draft;

@@ -41,6 +41,33 @@ describe("revision-checked deletes through the client", () => {
     await client.warrens.removeCard(warren.warrenId, card.cardId, moved.revision);
     expect((await client.warrens.get(warren.warrenId)).cards).toEqual([]);
   });
+
+  it("keeps a warren whose board changed since the caller's revision, and removes it at the current one", async () => {
+    harness = await createRabbitHarness();
+    const client = createRabbitsClient({ fetch: gatewayFetch(harness) });
+    const warren = await client.warrens.create({ clientRequestId: "req_client_warren_gone", name: "Release crew" });
+    const seen = await client.warrens.get(warren.warrenId);
+    await client.warrens.addMemory(warren.warrenId, "Ship on Friday");
+    await expect(client.warrens.remove(warren.warrenId, seen.revision)).rejects.toMatchObject({ code: "conflict" });
+    const latest = await client.warrens.get(warren.warrenId);
+    expect(latest.memory.map((entry) => entry.text)).toEqual(["Ship on Friday"]);
+    await client.warrens.remove(warren.warrenId, latest.revision);
+    await expect(client.warrens.get(warren.warrenId)).rejects.toMatchObject({ code: "not_found" });
+    expect(await client.warrens.list()).toEqual([]);
+  });
+});
+
+describe("template drafts through the client", () => {
+  it("finds the unfinished draft for a template, and none for another", async () => {
+    harness = await createRabbitHarness();
+    const client = createRabbitsClient({ fetch: gatewayFetch(harness) });
+    const draft = await client.drafts.create({ clientRequestId: "req_client_template", source: "template", templateId: "pr-reviewer" });
+    expect(draft.templateId).toBe("pr-reviewer");
+    await client.drafts.create({ clientRequestId: "req_client_blank" });
+    expect((await client.drafts.list()).map((entry) => entry.templateId ?? null).sort()).toEqual([null, "pr-reviewer"].sort());
+    expect((await client.drafts.list(undefined, { templateId: "pr-reviewer" })).map((entry) => entry.draftId)).toEqual([draft.draftId]);
+    expect(await client.drafts.list(undefined, { templateId: "daily-brief" })).toEqual([]);
+  });
 });
 
 describe("rabbit gallery fan-out across computers", () => {

@@ -46,6 +46,26 @@ function AdvancedPanel({ payload }: { payload: HatchDraftPayload }) {
   );
 }
 
+/** The resumed-draft notices: a claimed draft can only be finished; an unfinished one can be started over. */
+function DraftNotice({ claimed, resumed, hatching, onFinish, onStartOver }: {
+  claimed: boolean; resumed: boolean; hatching: boolean; onFinish: () => void; onStartOver: () => void;
+}) {
+  if (claimed) {
+    return (
+      <p className="matrix-hatch-resumed" role="status">
+        This rabbit was already hatching when Hatch closed. Finish hatching to get the same rabbit.{" "}
+        <button type="button" className="matrix-rabbits-primary" onClick={onFinish} disabled={hatching}>{hatching ? "Hatching…" : "Finish hatching"}</button>
+      </p>
+    );
+  }
+  if (!resumed) return null;
+  return (
+    <p className="matrix-hatch-resumed" role="status">
+      Picked up your unfinished rabbit. <button type="button" className="matrix-rabbit-back" onClick={onStartOver} disabled={hatching}>Start over</button>
+    </p>
+  );
+}
+
 /** R.3–R.5c Hatch: five steps, a live preview, Advanced collapsed, then the hatch moment. */
 export function HatchFlow({ client, onHatched, onCancel, templateId }: {
   client: RabbitsClient;
@@ -87,16 +107,8 @@ export function HatchFlow({ client, onHatched, onCancel, templateId }: {
       </nav>
       <div className="matrix-hatch-body">
         <div className="matrix-hatch-main">
-          {hatch.claimed ? (
-            <p className="matrix-hatch-resumed" role="status">
-              This rabbit was already hatching when Hatch closed. Finish hatching to get the same rabbit.{" "}
-              <button type="button" className="matrix-rabbits-primary" onClick={() => void commit()} disabled={hatch.hatching}>{hatch.hatching ? "Hatching…" : "Finish hatching"}</button>
-            </p>
-          ) : hatch.resumed ? (
-            <p className="matrix-hatch-resumed" role="status">
-              Picked up your unfinished rabbit. <button type="button" className="matrix-rabbit-back" onClick={() => void hatch.startOver()} disabled={hatch.hatching}>Start over</button>
-            </p>
-          ) : null}
+          <DraftNotice claimed={hatch.claimed} resumed={hatch.resumed} hatching={hatch.hatching}
+            onFinish={() => void commit()} onStartOver={() => void hatch.startOver()} />
           <fieldset className="matrix-hatch-fields" disabled={hatch.hatching || hatch.claimed}>
             <StepBody step={hatch.step} payload={hatch.payload} update={hatch.update} />
           </fieldset>

@@ -199,6 +199,18 @@ describe("memory edits (round 4)", () => {
   });
 });
 
+describe("The rabbit (Codex P1)", () => {
+  it("offers no Pause, personality or autonomy controls it could not honour", async () => {
+    const view = client(async () => ({ ok: true, profile: profile(4) }));
+    (view as unknown as { profile: () => Promise<RabbitProfile> }).profile = vi.fn(async () => profile(3, { isMatrixRabbit: true, rabbitId: "bot_matrixrabbit", name: "The rabbit" }));
+    render(<RabbitProfileView client={view} rabbitId="bot_matrixrabbit" onBack={() => undefined} />);
+    expect(await screen.findByText(/Its personality and autonomy are built in/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
+    expect(screen.queryByRole("slider", { name: "Careful to Bold" })).toBeNull();
+    expect(screen.queryByRole("radiogroup", { name: "Autonomy level" })).toBeNull();
+  });
+});
+
 describe("Simple mode and Activity (R.12, 3d.3)", () => {
   it("shows two behaviour sliders, the needs and, behind Advanced, the compiled instructions", async () => {
     render(<RabbitProfileView client={client(async () => ({ ok: true, profile: profile(4) }))} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
