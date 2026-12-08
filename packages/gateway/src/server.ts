@@ -1580,7 +1580,6 @@ export async function createGateway(config: GatewayConfig) {
       await chatUsageRuntime.classifier.close();
       chatUsageRuntime = undefined;
     }
-    app.route("/", (await startRabbits({ ownerDb: chatRepository.kysely, agents: chatAgents, ...(botServices ? { bots: botServices } : {}), getPrincipal: (c) => requireRequestPrincipal(c) })).routes);
     canonicalChatProviderCatalog = composePhaseCatalog(baseCanonicalChatProviderCatalog, canonicalPhaseDiscovery.canonical, base => {
       const sourceCatalog = matrixAnthropicRuntime?.service
         ? withMatrixAnthropicProviderInstances(base, aiProviderService,

@@ -10,7 +10,9 @@ import { ShellRabbitsTab } from "./RabbitsTab";
 export const RABBITS_BUILTIN_PATH = "__rabbits__";
 
 /** The Rabbits gallery window on Web Desktop and Web Canvas (WS-9 built-in registry). */
-registerBuiltinSurface(RABBITS_BUILTIN_PATH, ShellRabbitsTab);
+registerBuiltinSurface(RABBITS_BUILTIN_PATH, (props) => (
+  <ShellRabbitsTab windowId={props.windowId} initialView={props.path === `${RABBITS_BUILTIN_PATH}:hatch` ? "hatch" : "gallery"} />
+));
 
 /**
  * Adds "Open Rabbits" to the shell command palette once the gateway confirms
@@ -27,6 +29,12 @@ export function registerRabbitsShellCommand(): Promise<void> {
       group: "Actions",
       keywords: ["rabbits", "agents", "hatch"],
       execute: () => { useWindowManager.getState().openWindow("Rabbits", RABBITS_BUILTIN_PATH, 0); },
+    }, {
+      id: "action:new-rabbit",
+      label: "New rabbit",
+      group: "Actions",
+      keywords: ["rabbit", "hatch", "create", "agent"],
+      execute: () => { useWindowManager.getState().openWindow("New rabbit", `${RABBITS_BUILTIN_PATH}:hatch`, 0); },
     }]);
   }, (error: unknown) => {
     // Flag off or gateway unreachable: Rabbits stays hidden (never shown disabled).

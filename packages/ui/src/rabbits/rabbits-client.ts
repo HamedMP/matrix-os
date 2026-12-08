@@ -4,6 +4,8 @@ import { z } from "zod/v4";
 import {
   RabbitConflictBodySchema, RabbitErrorBodySchema, RabbitGetResponseSchema, RabbitLifeEventSchema, RabbitListResponseSchema,
   RabbitMemoryItemResponseSchema, RabbitMemoryListResponseSchema, RabbitProfileResponseSchema,
+  HatchCommitResponseSchema, HatchDraftResponseSchema,
+  type HatchCommitResponse, type HatchDraft, type HatchDraftPayload, type HatchStep,
   type RabbitErrorCode, type RabbitLifeEvent, type RabbitListResponse, type RabbitMemoryItem, type RabbitPatchRequest,
   type RabbitProfile, type RabbitSummary,
 } from "@matrix-os/contracts/rabbits";
@@ -30,6 +32,11 @@ export interface RabbitsClient {
   archive(rabbitId: string, baseRevision: number): Promise<void>;
   unarchive(rabbitId: string): Promise<RabbitProfile>;
   lifeEvents(rabbitId: string, signal?: AbortSignal): Promise<RabbitLifeEvent[]>;
+  drafts: {
+    create(input: { clientRequestId: string; source?: HatchDraft["source"]; payload?: HatchDraftPayload }): Promise<HatchDraft>;
+    update(draftId: string, input: { baseRevision: number; step?: HatchStep; payload?: HatchDraftPayload }): Promise<HatchDraft>;
+    hatch(draftId: string, input: { baseRevision: number; clientRequestId: string }): Promise<HatchCommitResponse>;
+  };
   memory: {
     list(rabbitId: string, signal?: AbortSignal): Promise<RabbitMemoryItem[]>;
     pin(rabbitId: string, itemId: string, baseRevision: number, pinned: boolean): Promise<RabbitMemoryItem>;
@@ -151,6 +158,17 @@ export function createRabbitsClient(options: {
     },
     async lifeEvents(rabbitId, signal) {
       return parse(LifeEventsSchema, await request(`/api/rabbits/${id(rabbitId)}/life-events`, signal)).events;
+    },
+    drafts: {
+      async create(input) {
+        return parse(HatchDraftResponseSchema, await send("POST", "/api/rabbits/drafts", { source: "blank", ...input })).draft;
+      },
+      async update(draftId, input) {
+        return parse(HatchDraftResponseSchema, await send("PATCH", `/api/rabbits/drafts/${id(draftId)}`, input)).draft;
+      },
+      async hatch(draftId, input) {
+        return parse(HatchCommitResponseSchema, await send("POST", `/api/rabbits/drafts/${id(draftId)}/hatch`, input));
+      },
     },
     memory: {
       async list(rabbitId, signal) {

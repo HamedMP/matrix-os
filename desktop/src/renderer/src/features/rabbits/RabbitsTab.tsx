@@ -35,8 +35,8 @@ function useDesktopRabbitsClient(): RabbitsClient {
 }
 
 // swarm-stub: useStudioComputers()/clientFor(id) from WS-3; one computer until the store lands.
-export default function RabbitsTab() {
+export default function RabbitsTab({ initialView = "gallery" }: { initialView?: "gallery" | "hatch" }) {
   const client = useDesktopRabbitsClient();
   const computers = useMemo<RabbitComputerSource[]>(() => [{ id: "current", label: "This computer", client }], [client]);
-  return <RabbitsHome computers={computers} />;
+  return <RabbitsHome computers={computers} initialView={initialView} />;
 }

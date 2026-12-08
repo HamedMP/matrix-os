@@ -1,0 +1,106 @@
+// @vitest-environment jsdom
+import React from "react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { HatchDraftSchema, type HatchDraft, type HatchDraftPayload } from "../../../packages/contracts/src/rabbits/index.js";
+import { HatchFlow } from "../../../packages/ui/src/rabbits/hatch/HatchFlow.js";
+import { EGG_DURATION_MS } from "../../../packages/ui/src/rabbits/hatch/EggAnimation.js";
+import type { RabbitsClient } from "../../../packages/ui/src/rabbits/rabbits-client.js";
+import { HATCH_AUTOSAVE_MS } from "../../../packages/ui/src/rabbits/use-hatch-draft.js";
+
+/** An in-memory draft server that validates with the real contracts. */
+function draftServer() {
+  const at = new Date().toISOString();
+  let draft: HatchDraft = HatchDraftSchema.parse({ draftId: "hdr_0123456789abcdef", step: "purpose", source: "blank", payload: {}, revision: 1,
+    createdAt: at, updatedAt: at, expiresAt: at, hatchedRabbitId: null });
+  const updates: Array<{ baseRevision: number; payload?: HatchDraftPayload; step?: string }> = [];
+  const client = {
+    drafts: {
+      create: vi.fn(async () => draft),
+      update: vi.fn(async (_id: string, input: { baseRevision: number; payload?: HatchDraftPayload; step?: HatchDraft["step"] }) => {
+        updates.push(input);
+        if (input.baseRevision !== draft.revision) throw new Error("conflict");
+        draft = HatchDraftSchema.parse({ ...draft, revision: draft.revision + 1, step: input.step ?? draft.step, payload: { ...draft.payload, ...input.payload } });
+        return draft;
+      }),
+      hatch: vi.fn(async () => ({ rabbitId: "bot_0123456789abcdef", draftId: draft.draftId, operation: "created" as const })),
+    },
+  } as unknown as RabbitsClient & { drafts: { hatch: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn> } };
+  return { client, updates, current: () => draft };
+}
+
+let reducedMotion = false;
+beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  reducedMotion = false;
+  window.matchMedia = ((query: string) => ({ matches: reducedMotion && query.includes("reduce"), media: query, addEventListener() {}, removeEventListener() {} })) as never;
+});
+afterEach(() => { cleanup(); vi.useRealTimers(); });
+
+async function open(server = draftServer(), onHatched = vi.fn()) {
+  render(<HatchFlow client={server.client} onHatched={onHatched} onCancel={() => undefined} />);
+  await screen.findByRole("button", { name: "Next" });
+  await act(async () => { await Promise.resolve(); });
+  return { server, onHatched };
+}
+
+describe("HatchFlow (R.3–R.5c)", () => {
+  it("updates the preview in the same render and keeps input across Back and Next", async () => {
+    await open();
+    fireEvent.change(screen.getByLabelText("What is your rabbit for?"), { target: { value: "Keep CI green" } });
+    expect(screen.getByLabelText("Preview").textContent).toContain("Keep CI green");
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(screen.getByRole("heading", { name: "Personality" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect((screen.getByLabelText("What is your rabbit for?") as HTMLTextAreaElement).value).toBe("Keep CI green");
+  });
+
+  it("keeps Advanced collapsed by default", async () => {
+    await open();
+    expect(screen.getByText("Advanced").closest("details")?.hasAttribute("open")).toBe(false);
+    expect(screen.queryByLabelText("Compiled instructions")).toBeNull();
+  });
+
+  it("autosaves once after the debounce against the draft revision", async () => {
+    const { server } = await open();
+    fireEvent.change(screen.getByLabelText("What is your rabbit for?"), { target: { value: "K" } });
+    fireEvent.change(screen.getByLabelText("What is your rabbit for?"), { target: { value: "Keep" } });
+    expect(server.client.drafts.update).not.toHaveBeenCalled();
+    await act(async () => { vi.advanceTimersByTime(HATCH_AUTOSAVE_MS + 10); });
+    expect(server.updates).toEqual([{ baseRevision: 1, payload: { purpose: "Keep" } }]);
+  });
+
+  it("moves forward with Cmd+Enter and back with Cmd+[", async () => {
+    await open();
+    const root = screen.getByLabelText("What is your rabbit for?");
+    fireEvent.keyDown(root, { key: "Enter", metaKey: true });
+    expect(screen.getByRole("heading", { name: "Personality" })).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole("slider", { name: "Careful to Bold" }), { key: "[", metaKey: true });
+    expect(screen.getByLabelText("What is your rabbit for?")).toBeTruthy();
+  });
+
+  it("hatches, plays the egg, and Esc skips it", async () => {
+    const { server, onHatched } = await open();
+    fireEvent.change(screen.getByLabelText("What is your rabbit for?"), { target: { value: "Keep CI green" } });
+    for (let step = 0; step < 4; step += 1) fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Hatch" })); });
+    expect(server.client.drafts.hatch).toHaveBeenCalledTimes(1);
+    expect(server.current().payload.purpose).toBe("Keep CI green");
+    expect(screen.getByRole("button", { name: /Hatching\. Click to skip\./ })).toBeTruthy();
+    expect(onHatched).not.toHaveBeenCalled();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onHatched).toHaveBeenCalledWith({ rabbitId: "bot_0123456789abcdef", draftId: "hdr_0123456789abcdef", operation: "created" });
+  });
+
+  it("skips the egg entirely under reduced motion", async () => {
+    reducedMotion = true;
+    const { onHatched } = await open();
+    fireEvent.change(screen.getByLabelText("What is your rabbit for?"), { target: { value: "Keep CI green" } });
+    for (let step = 0; step < 4; step += 1) fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Hatch" })); });
+    expect(screen.queryByRole("button", { name: /Hatching\. Click to skip\./ })).toBeNull();
+    expect(onHatched).toHaveBeenCalledTimes(1);
+    act(() => { vi.advanceTimersByTime(EGG_DURATION_MS + 10); });
+    expect(onHatched).toHaveBeenCalledTimes(1);
+  });
+});

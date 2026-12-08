@@ -15,6 +15,7 @@ import type { ServerMessage } from "./types.js";
 import { startOfficeStudio } from "../office/gateway-wiring.js";
 import { startDiscoveryStudio } from "../startup/discovery.js";
 import { startGrowthStudio } from "../growth/register.js";
+import { startRabbitsStudio } from "../startup/rabbits-studio.js";
 
 /**
  * Studio v2 startup composer (program spec 2780, ownership: gateway `server.ts` line budget).
@@ -73,6 +74,7 @@ export const STUDIO_V2_MODULES: readonly StudioV2Module[] = [
   { id: "ws10-office", start: startOfficeStudio },
   { id: "ws12-discover", start: startDiscoveryStudio },
   { id: "ws16-growth", start: startGrowthStudio },
+  { id: "ws6-rabbits", start: startRabbitsStudio },
 ];
 
 export interface StudioV2Started {
