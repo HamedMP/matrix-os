@@ -53,6 +53,7 @@ export interface BrainItemsTable {
   acl_principals: Generated<string[]>;
   space_id: Nullable<string>;
   google_origin: Generated<boolean>;
+  source_doc: Nullable<unknown>;
   deleted_at: Nullable<Date>;
   updated_at: Generated<Date>;
 }
@@ -138,7 +139,18 @@ export interface BrainAppLinksTable {
   created_at: Generated<Date>;
 }
 
+export interface BrainSourceJobsTable {
+  source_id: string;
+  checkpoint: Generated<unknown>;
+  started_at: Timestamp;
+  progressed_at: Timestamp;
+  lease_until: Nullable<Date>;
+  discovered: Generated<number>;
+  revision: Generated<number>;
+}
+
 export interface BrainDatabase {
+  brain_source_jobs: BrainSourceJobsTable;
   brain_app_links: BrainAppLinksTable;
   brain_entities: BrainEntitiesTable;
   brain_suggestions: BrainSuggestionsTable;
