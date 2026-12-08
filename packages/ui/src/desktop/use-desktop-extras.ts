@@ -105,7 +105,11 @@ export function useDesktopExtras(client: DesktopExtrasClient | null, reloadKey: 
         return false;
       }
     });
-    queue.current = run.catch(() => false);
+    // Keep the queue moving even if a write throws past its own handling.
+    queue.current = run.catch((error: unknown) => {
+      console.warn("[desktop] Desktop change queue failed:", error instanceof Error ? error.name : "UnknownError");
+      return false;
+    });
     return run;
   }, [client, confirm, show]);
 
