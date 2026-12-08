@@ -39,6 +39,7 @@ import {
   terminalPasteFiles,
 } from "./terminal-rich-paste";
 import { getDesktopTerminalXtermTheme } from "./terminal-appearance";
+import { terminalFontStack } from "@matrix-os/terminal-themes";
 import { terminalDisplayFacts } from "./terminal-display-facts";
 import { installMouseTrackingSelection } from "./terminal-mouse-selection";
 import { decodeOsc52Clipboard } from "./terminal-osc52";
@@ -208,6 +209,10 @@ export default function TerminalView({
   const pasteApi = sessionName.startsWith("local:") ? null : api;
   const terminalThemeId = useTerminalAppearance((state) => state.themeId);
   const accountXtermTheme = useTerminalAppearance((state) => state.account?.xtermTheme ?? null);
+  const accountFont = useTerminalAppearance((state) => state.account?.font ?? null);
+  const accountCursor = useTerminalAppearance((state) => state.account?.cursor ?? null);
+  const accountScrollback = useTerminalAppearance((state) => state.account?.scrollback ?? null);
+  const accountOptionAsMeta = useTerminalAppearance((state) => state.account?.optionAsMeta ?? null);
   const terminalTheme = getDesktopTerminalXtermTheme(terminalThemeId, accountXtermTheme);
   const latestTerminalThemeIdRef = useRef(terminalThemeId);
   latestTerminalThemeIdRef.current = terminalThemeId;
@@ -627,6 +632,25 @@ export default function TerminalView({
     gridPresentationRef.current?.schedule();
     sendDisplayFacts();
   }, [accountXtermTheme, sendDisplayFacts, terminalThemeId]);
+
+  // The account font, cursor and behavior (spec 2772 T5), applied live; absent keeps the desktop defaults.
+  useEffect(() => {
+    const terminal = termRef.current;
+    if (!terminal) return;
+    if (accountFont) {
+      terminal.options.fontFamily = terminalFontStack(accountFont.family);
+      terminal.options.fontSize = accountFont.size;
+      terminal.options.lineHeight = accountFont.lineHeight;
+      if (terminal.element) terminal.element.style.fontVariantLigatures = accountFont.ligatures ? "normal" : "none";
+    }
+    if (accountCursor) {
+      terminal.options.cursorStyle = accountCursor.style;
+      terminal.options.cursorBlink = accountCursor.blink;
+    }
+    if (accountScrollback !== null) terminal.options.scrollback = accountScrollback;
+    if (accountOptionAsMeta !== null) terminal.options.macOptionIsMeta = accountOptionAsMeta;
+    gridPresentationRef.current?.schedule();
+  }, [accountFont, accountCursor, accountScrollback, accountOptionAsMeta]);
 
   // Attach lifecycle — only the active tab holds the live socket (L4).
   useEffect(() => {

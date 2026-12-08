@@ -26,6 +26,9 @@ describe("Electron terminal looks picker", () => {
     render(<Harness api={api} />);
     await waitFor(() => expect(screen.getByRole("button", { name: "Terminal theme" })).toBeTruthy());
     await waitFor(() => expect(useTerminalAppearance.getState().account?.themeId).toMatch(/^matrix-(night|light)$/));
+    expect(useTerminalAppearance.getState().account).toMatchObject({
+      font: { family: "Geist Mono", size: 13, lineHeight: 1.35 }, cursor: { style: "bar", blink: true }, scrollback: 10_000, optionAsMeta: true,
+    });
     fireEvent.click(screen.getByRole("button", { name: "Terminal theme" }));
     expect(await screen.findByRole("listbox", { name: "Themes" })).toBeTruthy();
     expect(screen.getByRole("group", { name: "Font, cursor and behavior" })).toBeTruthy();
