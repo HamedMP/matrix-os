@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
 import {
-  BrainOnboardingAdvanceSchema, BrainOnboardingAnswerSchema, BrainOnboardingNotedUpdateSchema, BrainPauseRequestSchema,
+  BrainOnboardingAdvanceSchema, BrainOnboardingAnswerSchema, BrainOnboardingCompleteSchema, BrainOnboardingNotedUpdateSchema,
   BrainSuggestionDecisionSchema,
 } from "@matrix-os/contracts/brain";
 import { BrainError, brainErrorResponse } from "../errors.js";
@@ -47,19 +47,19 @@ export function createBrainOnboardingRoutes(runtime: () => BrainOnboardingRuntim
   });
   app.post("/onboarding/answers", bodyLimit({ maxSize: LIMIT, onError: tooLarge }), async (c) => {
     const input = BrainOnboardingAnswerSchema.parse(await c.req.json());
-    return c.json({ session: await service().answerTurn(owner(c), input.baseRevision, input.text) });
+    return c.json({ session: await service().answerTurn(owner(c), input.sessionId, input.baseRevision, input.text) });
   });
   app.post("/onboarding/noted", bodyLimit({ maxSize: 32 * 1024, onError: tooLarge }), async (c) => {
     const input = BrainOnboardingNotedUpdateSchema.parse(await c.req.json());
-    return c.json({ session: await service().updateNoted(owner(c), input.baseRevision, input.noted) });
+    return c.json({ session: await service().updateNoted(owner(c), input.sessionId, input.baseRevision, input.noted) });
   });
   app.post("/onboarding/stage", bodyLimit({ maxSize: 1024, onError: tooLarge }), async (c) => {
     const input = BrainOnboardingAdvanceSchema.parse(await c.req.json());
-    return c.json({ session: await service().advance(owner(c), input.baseRevision, input.stage) });
+    return c.json({ session: await service().advance(owner(c), input.sessionId, input.baseRevision, input.stage) });
   });
   app.post("/onboarding/complete", bodyLimit({ maxSize: 1024, onError: tooLarge }), async (c) => {
-    const input = BrainPauseRequestSchema.parse(await c.req.json());
-    const session = await service().complete(owner(c), input.baseRevision);
+    const input = BrainOnboardingCompleteSchema.parse(await c.req.json());
+    const session = await service().complete(owner(c), input.sessionId, input.baseRevision);
     // After the session is final: person notes are created only when missing, so a retry is harmless.
     await writePersonNotes(runtime().vault, session.noted);
     return c.json({ session });

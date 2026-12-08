@@ -60,11 +60,11 @@ export function useHerOnboarding(client: OnboardingClient) {
 
   return {
     phase, busy, notice,
-    begin: () => run((s) => client.advance(s.revision, "life")),
-    answer: (text: string) => run((s) => client.answer(s.revision, text)),
-    updateNoted: (noted: BrainNotedChip[]) => run((s) => client.updateNoted(s.revision, noted)),
-    toSuggestions: () => run((s) => client.advance(s.revision, "suggestions")),
-    backToLife: () => run((s) => client.advance(s.revision, "life")),
+    begin: () => run((s) => client.advance(s.id, s.revision, "life")),
+    answer: (text: string) => run((s) => client.answer(s.id, s.revision, text)),
+    updateNoted: (noted: BrainNotedChip[]) => run((s) => client.updateNoted(s.id, s.revision, noted)),
+    toSuggestions: () => run((s) => client.advance(s.id, s.revision, "suggestions")),
+    backToLife: () => run((s) => client.advance(s.id, s.revision, "life")),
     /** Picks up turns made by voice on the gateway; adopts only a newer revision. */
     refresh: async () => {
       const current = sessionRef.current;
@@ -77,7 +77,7 @@ export function useHerOnboarding(client: OnboardingClient) {
       }
     },
     finish: () => run(async (s) => {
-      await client.complete(s.revision);
+      await client.complete(s.id, s.revision);
       sessionRef.current = null;
       setPhase({ kind: "done", summary: await client.summary() });
     }),

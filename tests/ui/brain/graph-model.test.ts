@@ -42,8 +42,9 @@ describe("graph model", () => {
     expect(ticks).toBe(60);
     expect(last).toHaveLength(count * 2);
     expect([...last!].every(Number.isFinite)).toBe(true);
-    // A slice stops after its 12 ms budget plus one tick; generous headroom for a loaded machine.
-    expect(slowest).toBeLessThan(150);
+    // A slice stops after its 12 ms budget plus one tick. This lane only catches a lost time budget
+    // (an unbounded slice takes seconds); the 50 ms long-task budget is measured in the perf lane.
+    expect(slowest).toBeLessThan(400);
   });
 
   it("formats relative edit times", () => {

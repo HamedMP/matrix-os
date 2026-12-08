@@ -17,10 +17,10 @@ export class OnboardingRequestError extends Error {
 export interface OnboardingClient {
   get(): Promise<BrainOnboardingState | null>;
   start(): Promise<BrainOnboardingState>;
-  answer(baseRevision: number, text: string): Promise<BrainOnboardingState>;
-  updateNoted(baseRevision: number, noted: BrainNotedChip[]): Promise<BrainOnboardingState>;
-  advance(baseRevision: number, stage: Exclude<BrainOnboardingStage, "done">): Promise<BrainOnboardingState>;
-  complete(baseRevision: number): Promise<BrainOnboardingState>;
+  answer(sessionId: string, baseRevision: number, text: string): Promise<BrainOnboardingState>;
+  updateNoted(sessionId: string, baseRevision: number, noted: BrainNotedChip[]): Promise<BrainOnboardingState>;
+  advance(sessionId: string, baseRevision: number, stage: Exclude<BrainOnboardingStage, "done">): Promise<BrainOnboardingState>;
+  complete(sessionId: string, baseRevision: number): Promise<BrainOnboardingState>;
   suggestions(): Promise<BrainSuggestionsResponse>;
   decide(id: string, decision: "accept" | "not_now" | "undo", baseRevision: number): Promise<BrainSuggestion>;
   summary(): Promise<BrainOnboardingSummary>;
@@ -59,10 +59,10 @@ export function createOnboardingClient(fetch: BrainFetch): OnboardingClient {
     get: () => call("GET", base, (value) => SessionEnvelope.parse(value).session),
     start: () => call("POST", `${base}/start`, session),
     // A model route may take a few seconds to note chips.
-    answer: (baseRevision, text) => call("POST", `${base}/answers`, session, { baseRevision, text }, 30_000),
-    updateNoted: (baseRevision, noted) => call("POST", `${base}/noted`, session, { baseRevision, noted }),
-    advance: (baseRevision, stage) => call("POST", `${base}/stage`, session, { baseRevision, stage }),
-    complete: (baseRevision) => call("POST", `${base}/complete`, session, { baseRevision }),
+    answer: (sessionId, baseRevision, text) => call("POST", `${base}/answers`, session, { sessionId, baseRevision, text }, 30_000),
+    updateNoted: (sessionId, baseRevision, noted) => call("POST", `${base}/noted`, session, { sessionId, baseRevision, noted }),
+    advance: (sessionId, baseRevision, stage) => call("POST", `${base}/stage`, session, { sessionId, baseRevision, stage }),
+    complete: (sessionId, baseRevision) => call("POST", `${base}/complete`, session, { sessionId, baseRevision }),
     suggestions: () => call("GET", `${base}/suggestions`, (value) => BrainSuggestionsResponseSchema.parse(value)),
     decide: (id, decision, baseRevision) => call("POST", `${base}/suggestions/${encodeURIComponent(id)}/decision`, (value) => BrainSuggestionSchema.parse(value), { decision, baseRevision }),
     summary: () => call("GET", `${base}/summary`, (value) => BrainOnboardingSummarySchema.parse(value)),

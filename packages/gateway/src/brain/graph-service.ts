@@ -40,7 +40,10 @@ export class BrainGraphService {
     const links = await this.db.selectFrom("brain_links as l").innerJoin("brain_items as i", "i.id", "l.from_item_id")
       .select(["l.from_item_id", "l.to_target"])
       .where("i.source_id", "=", sourceId).where("i.deleted_at", "is", null).where("l.kind", "=", "wikilink")
-      .limit(MAX_LINK_ROWS).execute();
+      .limit(MAX_LINK_ROWS + 1).execute();
+    // Bounded read; a vault past the bound is reported (linksTruncated) instead of silently looking orphaned.
+    const linksTruncated = links.length > MAX_LINK_ROWS;
+    if (linksTruncated) links.length = MAX_LINK_ROWS;
 
     const byName = new Map<string, string>();
     for (const item of items) {
@@ -97,6 +100,6 @@ export class BrainGraphService {
     const nodes = candidates.slice(0, BRAIN_GRAPH_MAX_NODES);
     const included = new Set(nodes.map((node) => node.id));
     const edges = allEdges.filter((edge) => included.has(edge.source) && included.has(edge.target)).slice(0, BRAIN_GRAPH_MAX_EDGES);
-    return { nodes, edges, hiddenCount: candidates.length - nodes.length, typeCounts, focus: query.focus ?? null };
+    return { nodes, edges, hiddenCount: candidates.length - nodes.length, typeCounts, focus: query.focus ?? null, linksTruncated };
   }
 }

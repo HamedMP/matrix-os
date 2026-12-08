@@ -26,6 +26,7 @@ describe("Brain graph", () => {
     expect(byPath.get("Projects/Launch.md")?.type).toBe("project");
     expect(result.typeCounts).toEqual({ note: 3, person: 1, project: 1, daily: 1 }); // + two templates
     expect(result.hiddenCount).toBe(0);
+    expect(result.linksTruncated).toBe(false);
     const noOrphans = await graph("?orphans=false");
     expect(noOrphans.nodes.map((node) => node.path).sort()).toEqual(["Areas/Pricing.md", "People/Sara Kim.md", "Projects/Launch.md"]);
     const people = await graph("?types=person");
