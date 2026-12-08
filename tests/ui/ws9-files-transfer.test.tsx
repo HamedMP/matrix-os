@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -15,6 +15,7 @@ import {
   relayTransfer,
   type FilesComputer,
 } from "../../packages/ui/src/files";
+import { useTransfer } from "../../packages/ui/src/files/use-transfer";
 
 // jsdom has no <dialog> modal API; the shared Dialog needs it.
 HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.open = true; };
@@ -239,6 +240,31 @@ describe("WS-9 B5 relay copy and move between computers", () => {
     expect(again).toMatchObject({ status: "done", sourceRemoved: true, sourceFilesRemoved: 1 });
     expect(existsSync(join(source.home, "s.md"))).toBe(false);
     expect(readFileSync(join(dest.home, "s.md"), "utf8")).toBe("second");
+  });
+
+  it("puts a move's originals back from Trash, keeping the copies (Codex r2 P0)", async () => {
+    const source = makeComputer("computer:a", "Main", { "m/a.txt": "a", "m/b.txt": "b" });
+    const dest = makeComputer("computer:b", "Build");
+    const hook = renderHook(() => useTransfer(() => {}));
+    act(() => hook.result.current.start(source.computer, dest.computer, [{ path: "m", entry: entry("m", "directory") }], "", true));
+    await waitFor(() => expect(hook.result.current.state?.result?.status).toBe("done"));
+    expect(readdirSync(join(source.home, "m"))).toEqual([]);
+    act(() => hook.result.current.putOriginalsBack());
+    await waitFor(() => expect(hook.result.current.state?.putBack).toBe("done"));
+    expect(readdirSync(join(source.home, "m")).sort()).toEqual(["a.txt", "b.txt"]);
+    expect(readFileSync(join(dest.home, "m", "a.txt"), "utf8")).toBe("a");
+  });
+
+  it("offers Put originals back after a move that trashed files", () => {
+    const result = { status: "done" as const, copied: 1, skipped: 0, failed: [], sourceRemoved: true, sourceFilesRemoved: 1, sourceFilesKept: 0, sourceFoldersKept: 0,
+      sourceTrashReceipts: [{ path: "a.txt", receipt: { trashPath: ".trash/a.txt" } }] };
+    const putBack: string[] = [];
+    const { rerender } = render(<TransferPanel from="Main" to="Build" move progress={null} result={result} onCancel={() => {}} onDismiss={() => {}} onPutOriginalsBack={() => putBack.push("go")} />);
+    fireEvent.click(screen.getByRole("button", { name: "Put originals back" }));
+    expect(putBack).toEqual(["go"]);
+    rerender(<TransferPanel from="Main" to="Build" move progress={null} result={result} putBack="done" onCancel={() => {}} onDismiss={() => {}} onPutOriginalsBack={() => {}} />);
+    expect(screen.queryByRole("button", { name: "Put originals back" })).toBeNull();
+    expect(screen.getByRole("status", { name: "Transfer" }).textContent).toContain("Originals are back on Main; the copies on Build stay");
   });
 
   it("says what a move left behind", () => {

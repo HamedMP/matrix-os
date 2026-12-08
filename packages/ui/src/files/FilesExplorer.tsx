@@ -732,8 +732,10 @@ export function FilesExplorer({ computers, initialLocation, request, transfersDi
             move={transfer.state.move}
             progress={transfer.state.progress}
             result={transfer.state.result}
+            putBack={transfer.state.putBack}
             onCancel={transfer.cancel}
             onDismiss={transfer.dismiss}
+            onPutOriginalsBack={transfer.putOriginalsBack}
           />
         ) : null}
         <BatchRenameDialog names={actions.batchRenaming} onApply={actions.applyBatchRename} onClose={actions.closeBatchRename} />
