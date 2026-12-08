@@ -13,6 +13,7 @@ import {
   SafeSetupActionSchema,
   type AgentAttachment,
   type AgentThreadEvent,
+  type CreateAgentThreadRequest,
   type SafeSetupAction,
   type UserInputAnswerRequest,
 } from "@matrix-os/contracts";
@@ -91,7 +92,8 @@ export interface OpenCodeCodingAgentProviderOptions {
    * Spec 2691: issues a run-scoped Matrix Core MCP capability for one OpenCode
    * process. Null means the run starts without Core tools (never a machine bearer).
    */
-  issueMatrixCoreMcp?: (input: { runId: string }) => { token: string; scope: "call" | "discovery"; revoke(): void; renew?(): boolean } | null;
+  issueMatrixCoreMcp?: (input: { runId: string; sandboxMode: NonNullable<CreateAgentThreadRequest["sandboxMode"]> }) =>
+    { token: string; scope: "call" | "discovery"; revoke(): void; renew?(): boolean } | null;
 }
 
 const execFileAsync = promisify(execFile);
@@ -418,6 +420,7 @@ export function createOpenCodeCodingAgentProvider(
   async function execute(input: {
     threadId: string;
     scope: string;
+    sandboxMode: "read_only";
     prompt: string;
     cwd: string;
     model?: string;
@@ -452,7 +455,7 @@ export function createOpenCodeCodingAgentProvider(
     let coreMcp: ReturnType<NonNullable<typeof options.issueMatrixCoreMcp>> = null;
     let env: Record<string, string>;
     try {
-      coreMcp = options.issueMatrixCoreMcp?.({ runId: input.scope }) ?? null;
+      coreMcp = options.issueMatrixCoreMcp?.({ runId: input.scope, sandboxMode: input.sandboxMode }) ?? null;
       env = childEnvironment(options.env, launch.env, options.homePath, coreMcp ?? undefined);
     } catch (error: unknown) {
       coreMcp?.revoke();
@@ -738,7 +741,7 @@ export function createOpenCodeCodingAgentProvider(
     async healthCheck({ now, principal, signal }) { return { ok: (await this.getSummary!({ now, principal, signal })).installStatus === "installed" }; },
     buildSetupAction: setupActions,
     async startThread({ thread, request, signal, now, nextEventId, publishEvents }) {
-      if ((request.sandboxMode ?? "workspace_write") !== "read_only") {
+      if (request.sandboxMode !== "read_only") {
         return { events: [failureEvent(thread.id, "sandbox_unavailable", "This agent can only run in read-only mode on this computer.", now, nextEventId), completedEvent(thread.id, "failed", now, nextEventId)] };
       }
       let cwd: string | null = null;
@@ -753,6 +756,7 @@ export function createOpenCodeCodingAgentProvider(
       const run = await execute({
         threadId: thread.id,
         scope: thread.id,
+        sandboxMode: request.sandboxMode,
         prompt,
         cwd,
         model: request.model,
@@ -770,12 +774,13 @@ export function createOpenCodeCodingAgentProvider(
       };
     },
     async resumeTurn({ thread, turn, resumeState, signal, now, nextEventId, publishEvents }) {
-      if ((turn.sandboxMode ?? "workspace_write") !== "read_only") return { events: [], outcome: "failed", resumeState };
+      if (turn.sandboxMode !== "read_only") return { events: [], outcome: "failed", resumeState };
       const resume = parseResume(resumeState.conversationId);
       if (!resume) return { events: [], outcome: "failed", resumeState };
       const run = await execute({
         threadId: thread.id,
         scope: turn.turnId,
+        sandboxMode: turn.sandboxMode,
         prompt: promptWithReferences(turn.message, turn.attachments, {
           homePath: options.homePath,
           executionRoot: resume.c,

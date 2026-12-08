@@ -324,7 +324,8 @@ export async function createGateway(config: GatewayConfig) {
   const allowedOriginController = createGatewayAllowedOriginController(process.env);
 
   const app = new Hono();
-  const { registry: matrixMcpCapabilities, issueCoreMcpRunCapability } = createGatewayMatrixMcpCapabilities(process.env);
+  const { registry: matrixMcpCapabilities, issueCoreMcpRunCapability, issueOpenCodeCoreMcpRunCapability } =
+    createGatewayMatrixMcpCapabilities(process.env);
   const posthogErrorTracker = installPostHogHonoErrorTracking(app, {
     service: "matrix-gateway",
   });
@@ -565,9 +566,7 @@ export async function createGateway(config: GatewayConfig) {
         }),
       },
       opencode: {
-        // OpenCode runs for the configured owner only; the registry refuses any other owner.
-        issueMatrixCoreMcp: ({ runId }) => process.env.MATRIX_CLERK_USER_ID
-          ? issueCoreMcpRunCapability(process.env.MATRIX_CLERK_USER_ID, runId, "call") : null,
+        issueMatrixCoreMcp: issueOpenCodeCoreMcpRunCapability,
         resolveCredentialLaunch: createCodingHarnessCredentialResolver({
           harness: "opencode",
           homePath,
