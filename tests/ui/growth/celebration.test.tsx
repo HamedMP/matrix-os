@@ -51,7 +51,8 @@ describe("ActivationCelebration (81.5)", () => {
     const c = client(ACTIVATION);
     render(<ActivationCelebration client={c} onBiggerTask={vi.fn()} />);
     expect(await screen.findByText("Your agent finished its first task")).toBeInTheDocument();
-    expect(screen.getAllByRole("status")).toHaveLength(1);
+    // The dialog opens in an effect; its contents are only in the accessibility tree once it is open.
+    expect(await screen.findAllByRole("status")).toHaveLength(1);
     expect(screen.getByRole("status")).toHaveTextContent("OpenCode finished a task in 4 minutes.");
     fireEvent.click(screen.getByRole("button", { name: /Give it a bigger task/ }));
     expect(c.acknowledgeCelebration).toHaveBeenCalledTimes(1);
