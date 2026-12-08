@@ -28,7 +28,13 @@ export async function patchTerminalAppearance(
   input: { baseRevision: number; mutationId: string; patch: TerminalAppearancePatch },
 ): Promise<AppearanceWriteResult> {
   const response = await request("/api/terminal/appearance", { method: "PATCH", body: JSON.stringify(input) });
-  const body: unknown = await response.json().catch(() => null);
+  let body: unknown = null;
+  try {
+    body = await response.json();
+  } catch (error: unknown) {
+    // A body that is not JSON reads as an unusable answer, never as success.
+    if (!(error instanceof SyntaxError)) throw error;
+  }
   if (response.status === 409) {
     const conflict = ConflictSchema.safeParse(body);
     return conflict.success ? { kind: "conflict", latestRevision: conflict.data.latestRevision } : { kind: "unavailable" };
