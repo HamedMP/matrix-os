@@ -13,3 +13,7 @@ export * from "./TeamSidebar.js";
 export * from "./JoinCard.js";
 export * from "./join-model.js";
 export * from "./ViewerCard.js";
+export * from "./org-switcher-model.js";
+export * from "./OrgSwitcherMenuContent.js";
+export * from "./team-sidebar-model.js";
+export * from "./team-sidebar-groups.js";
