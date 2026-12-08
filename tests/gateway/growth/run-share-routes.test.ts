@@ -57,7 +57,7 @@ describe('run share gateway routes', () => {
     });
     const verbs = { read: vi.fn(async () => ({ screen: '', history, lines: 5 })) };
     growth = await registerGrowth({
-      app: hono, db, env: { MATRIX_FLAGS: 'all' }, platform, homePath: home, log: () => {}, analytics: () => analytics,
+      app: hono, db, env: { MATRIX_FLAGS: 'all' }, platform, ownerIds: ['user_ava'], homePath: home, log: () => {}, analytics: () => analytics,
       terminals: { events: { subscribe: () => ({ touch() {}, close() {}, markSeen: () => false }) }, status: {}, inputActivity: { lastInputAt: () => undefined }, verbs } as never,
     });
     await growth.milestones!.enqueue({ milestone: 'agent_task_completed', runRef: 'main_tab-1-t1', harness: 'opencode',
