@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import React from "react";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import MissionControl from "../../desktop/src/renderer/src/features/mission-control/MissionControl";
 import { codingAgentRuntimeScope } from "../../desktop/src/shared/coding-agent-project-workspace";
@@ -12,6 +12,8 @@ import { useShellSessions } from "../../desktop/src/renderer/src/stores/shell-se
 import { useUi } from "../../desktop/src/renderer/src/stores/ui";
 import { useTabs } from "../../desktop/src/renderer/src/stores/tabs";
 import { clearDesktopApps } from "./apps-query-test-utils";
+import { useDesktopStudioGate } from "../../desktop/src/renderer/src/features/studio/use-desktop-studio-flags";
+import { useStudioShell } from "../../desktop/src/renderer/src/stores/studio/studio-shell";
 vi.mock("../../desktop/src/renderer/src/features/desktop-shell/NativeDesktopShell", () => ({
   default: () => <div data-testid="native-desktop-shell" />,
 }));
@@ -39,6 +41,9 @@ vi.mock("../../desktop/src/renderer/src/features/mission-control/shortcuts", () 
 vi.mock("../../desktop/src/renderer/src/lib/kernel-wiring", () => ({
   wireKernel: () => () => undefined,
 }));
+vi.mock("../../desktop/src/renderer/src/features/studio/DesktopStudioRoot", () => ({
+  DesktopStudioRoot: () => <div data-testid="studio-root" />,
+}));
 
 describe("MissionControl", () => {
   beforeEach(() => {
@@ -49,6 +54,28 @@ describe("MissionControl", () => {
       ...useShellSessions.getInitialState(),
       load: vi.fn().mockResolvedValue([]),
     });
+  });
+
+  // Fault (Hamed P0, 215a05d947): DesktopViewHost provided the Studio entry only around the Desktop shell, but
+  // the visible view menu lives in NavigationHeader's tab strip, a sibling. It fell back to the legacy
+  // Desktop/Canvas menu, so after switching to Desktop there was no visible way back to Studio.
+  it("the Desktop header's view menu offers Studio when it's available, and it opens Studio", async () => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    window.HTMLElement.prototype.scrollIntoView = vi.fn();
+    window.HTMLElement.prototype.hasPointerCapture = vi.fn(() => false);
+    window.HTMLElement.prototype.releasePointerCapture = vi.fn();
+    useDesktopStudioGate.setState({ shell: true });
+    useStudioShell.setState({ hydrated: true, active: false });
+    try {
+      render(<MissionControl />);
+      const trigger = screen.getByTitle("Desktop and Canvas views");
+      act(() => { fireEvent.keyDown(trigger, { key: "Enter" }); });
+      fireEvent.click(await screen.findByRole("menuitem", { name: /Studio view/ }));
+      await waitFor(() => expect(useStudioShell.getState().active).toBe(true));
+    } finally {
+      useDesktopStudioGate.setState({ shell: null });
+      useStudioShell.setState({ active: false });
+    }
   });
 
   it("uses the native desktop shell instead of permanent sidebar chrome", () => {
