@@ -373,7 +373,9 @@ export class TerminalRuntime {
       // Checked before anything is staged or started, so a refusal leaves nothing behind.
       const retryAfterMs = !existing && !countsTowardCaps ? this.herdrTabCreates.acquire(this.store.currentTime().getTime()) : 0;
       if (retryAfterMs > 0) throw new TerminalRateLimitedError(retryAfterMs);
-      const releaseObserverReservation = this.reserveObserverSlot(workspaceId);
+      const existingTab = existing && workspace.tabs[existing.id];
+      const creationSession = existingTab ? tabSessionName(workspace, existingTab) : newTabSessionName(workspace);
+      const releaseObserverReservation = this.reserveObserverSlot(`${workspaceId}:${creationSession}`);
       let stagedTab: TerminalTab | undefined = existing;
       let runtimeIds: { tabId: number; paneId: string; launchedAt?: Date; exitRecorded?: boolean } | undefined;
       let createdRuntimeTab = false;
@@ -386,7 +388,7 @@ export class TerminalRuntime {
         sessionName = restarting ? tabSessionName(runtimeWorkspace, restarting) : newTabSessionName(runtimeWorkspace);
         await this.zellij.ensureSession(sessionName, runtimeWorkspace.canonicalSize);
         // Establish the observer before dispatch as part of actual canonical admission.
-        if (phase?.kind === "prepare") await this.restartObserver(workspaceId);
+        if (phase?.kind === "prepare") await this.restartObserver(workspaceId, DISCARD_OBSERVER_SNAPSHOTS, sessionName);
         stagedTab ??= await this.store.createTab(workspaceId, {
           ...input,
           ...(phase?.kind === "prepare" ? { nativeHost: { ...input.nativeHost!, dispatchPending: true as const } } : {}),
@@ -420,7 +422,7 @@ export class TerminalRuntime {
           createdRuntimeTab = true;
         }
         const tab = await this.store.activateTab({ workspaceId, tabId: stagedTab.id }, runtimeIds);
-        await this.restartObserver(workspaceId);
+        await this.restartObserver(workspaceId, DISCARD_OBSERVER_SNAPSHOTS, sessionName);
         return tab;
       } catch (error) {
         if (stagedTab?.nativeHost) {
@@ -485,53 +487,58 @@ export class TerminalRuntime {
     });
   }
 
-  private reconcileWorkspace(workspaceId: string, { missingObserverOnly = false } = {}): Promise<void> {
+  private reconcileWorkspace(workspaceId: string, onlySession?: string, missingObserverOnly = false): Promise<void> {
     return this.runWorkspaceMutation(async () => {
-      if (missingObserverOnly && (this.shuttingDown || this.observers.get(workspaceId)?.size !== 0)) return;
-      await this.reconcileWorkspaceNow(workspaceId, Date.now() + this.restoreBudgetMs);
+      if (this.shuttingDown || missingObserverOnly && this.observers.get(`${workspaceId}:${onlySession}`)?.size !== 0) return;
+      const workspace = await this.requireRuntimeWorkspace(workspaceId);
+      const sessions = onlySession ? [onlySession] : [...new Set([newTabSessionName(workspace),
+        ...Object.values(workspace.tabs).map((tab) => tabSessionName(workspace, tab))])];
+      let failures = 0;
+      let failed: unknown;
+      for (const session of sessions) {
+        const key = `${workspaceId}:${session}`;
+        try {
+          await this.reconcileSession(workspace, session, Date.now() + this.restoreBudgetMs);
+          this.restoreRetries.clear(key);
+        } catch (error) {
+          if (!isSessionScopedRestoreFailure(error) || sessions.length === 1) throw error;
+          this.restoreRetries.fail(key, error);
+          failures++;
+          failed = error;
+        }
+      }
+      if (failures === sessions.length) throw failed;
     });
   }
 
-  /**
-   * Pass the restore deadline down to session commands and check it between
-   * tabs so an unresponsive session does not monopolize the workspace queue.
-   */
-  private async reconcileWorkspaceNow(workspaceId: string, deadline: number): Promise<void> {
+  private async reconcileSession(workspace: TerminalRuntimeWorkspaceState, session: string, deadline: number): Promise<void> {
+    const workspaceId = workspace.id;
     const options = { deadline };
     const checkDeadline = () => {
       if (Date.now() >= deadline) {
         throw new WorkspaceRestoreTimeoutError();
       }
     };
-    const workspace = await this.requireRuntimeWorkspace(workspaceId);
-    const needsObserver = Object.values(workspace.tabs)
+    const sessionTabs = Object.values(workspace.tabs).filter((tab) => tabSessionName(workspace, tab) === session);
+    const needsObserver = sessionTabs
       .some((tab) => (
         tab.status === "starting"
           ? tab.startupCommand !== undefined
           : tab.status !== "exited" && tab.status !== "failed"
       ));
     const releaseObserverReservation = needsObserver
-      ? this.reserveObserverSlot(workspaceId)
+      ? this.reserveObserverSlot(`${workspaceId}:${session}`)
       : () => undefined;
     try {
-      const restorableTabs = Object.values(workspace.tabs)
+      const restorableTabs = sessionTabs
         .filter((tab) => tab.status !== "exited" && tab.status !== "failed")
         .sort((left, right) => left.order - right.order);
-      const names = new Set([newTabSessionName(workspace), ...restorableTabs.map((tab) => tabSessionName(workspace, tab))]);
-      const recoveries = new Map<string, Record<string, { tabId: number; paneId: string }>>();
-      for (const session of names) {
-        await sessionScoped(() => this.zellij.ensureSession(session, workspace.canonicalSize, options));
-        const tabs = restorableTabs.filter((tab) => tabSessionName(workspace, tab) === session);
-        if (tabs.length && this.zellij.findTabsByInternalName) {
-          recoveries.set(session, await sessionScoped(() => this.zellij.findTabsByInternalName!(
-            session, tabs.map((tab) => tab.zellijTabName), options,
-          )));
-        }
-      }
+      await sessionScoped(() => this.zellij.ensureSession(session, workspace.canonicalSize, options));
+      const recoveredTabs = restorableTabs.length && this.zellij.findTabsByInternalName
+        ? await sessionScoped(() => this.zellij.findTabsByInternalName!(session, restorableTabs.map((tab) => tab.zellijTabName), options))
+        : undefined;
       for (const tab of restorableTabs) {
         checkDeadline();
-        const session = tabSessionName(workspace, tab);
-        const recoveredTabs = recoveries.get(session);
         // Stop fences survive restart. Restore must never rerun a native launch or recover proof.
         if (tab.previousEngine || tab.nativeHost?.stopRequested) continue;
         const nativeHost = tab.nativeHost;
@@ -596,8 +603,7 @@ export class TerminalRuntime {
         await this.store.activateTab({ workspaceId, tabId: tab.id }, ids);
       }
       checkDeadline();
-      await this.restartObserver(workspaceId);
-      this.restoreRetries.clear(workspaceId);
+      await this.restartObserver(workspaceId, DISCARD_OBSERVER_SNAPSHOTS, session);
     } finally {
       releaseObserverReservation();
     }
@@ -710,7 +716,7 @@ export class TerminalRuntime {
         }
         if (removeCanonicalRecord) await this.store.removeTab(ref);
         else await this.store.markTabExited(ref);
-        await this.restartObserver(ref.workspaceId);
+        await this.restartObserver(ref.workspaceId, DISCARD_OBSERVER_SNAPSHOTS, tabSessionName(workspace, tab));
       });
     } finally {
       this.terminatingTabKeys.delete(key);
@@ -817,10 +823,10 @@ export class TerminalRuntime {
           if (key.startsWith(`${workspaceId}:`)) await this.closeAttachment(key, true);
         }
         const operation = this.observerChain.then(async () => {
-          const observer = this.observers.get(workspaceId);
-          if (observer) {
+          for (const [key, observer] of this.observers) {
+            if (!key.startsWith(`${workspaceId}:`)) continue;
             await observer.close(DISCARD_OBSERVER_SNAPSHOTS);
-            if (this.observers.get(workspaceId) === observer) this.observers.delete(workspaceId);
+            this.observers.delete(key);
           }
           const sessions = new Set([newTabSessionName(workspace), ...tabs.map((tab) => tabSessionName(workspace, tab))]);
           for (const session of sessions) await this.zellij.deleteSession!(session);
@@ -1155,7 +1161,7 @@ export class TerminalRuntime {
       if (this.attachments.has(key)) await this.handleAttachmentExit(key, exitCode);
       else await this.store.markTabExited(ref, exitCode);
       // As on pane close: a workspace with no live tab left releases its observer slot.
-      await this.restartObserver(ref.workspaceId, { discardPendingSnapshots: true, finalPaneId: expected.paneId });
+      await this.restartObserver(ref.workspaceId, { discardPendingSnapshots: true, finalPaneId: expected.paneId }, tabSessionName(workspace, tab));
       return true;
     });
   }
@@ -1233,8 +1239,9 @@ export class TerminalRuntime {
   private async restartObserver(
     workspaceId: string,
     closeOptions: ZellijObserverCloseOptions = DISCARD_OBSERVER_SNAPSHOTS,
+    onlySession?: string,
   ): Promise<void> {
-    const operation = this.observerChain.then(async () => { await this.replaceObserver(workspaceId, closeOptions); });
+    const operation = this.observerChain.then(async () => { await this.replaceObserver(workspaceId, closeOptions, onlySession); });
     this.observerChain = operation.catch((error: unknown) => {
       console.error(
         "[terminal-runtime] failed to restart workspace observer",
@@ -1244,8 +1251,7 @@ export class TerminalRuntime {
     await operation;
   }
 
-  private async replaceObserver(workspaceId: string, closeOptions: ZellijObserverCloseOptions): Promise<void> {
-    let existing = this.observers.get(workspaceId);
+  private async replaceObserver(workspaceId: string, closeOptions: ZellijObserverCloseOptions, onlySession?: string): Promise<void> {
     const workspace = await this.requireRuntimeWorkspace(workspaceId);
     const bySession = new Map<string, Map<string, TerminalRef>>();
     for (const tab of Object.values(workspace.tabs)) {
@@ -1256,24 +1262,43 @@ export class TerminalRuntime {
         bySession.set(session, paneRefs);
       }
     }
-    if (bySession.size === 0) {
+    const sessions = onlySession ? [onlySession] : [...new Set([...bySession.keys(),
+      ...[...this.observers.keys()].filter((key) => key.startsWith(`${workspaceId}:`)).map((key) => key.split(":")[1]!)])];
+    let failure: unknown;
+    for (const session of sessions) {
+      const key = `${workspaceId}:${session}`;
+      try {
+        await this.replaceSessionObserver(key, session, bySession.get(session), closeOptions);
+      } catch (error) {
+        if (sessions.length === 1) throw error;
+        this.restoreRetries.fail(key, error);
+        failure ??= error;
+      }
+    }
+    if (failure) throw failure;
+  }
+
+  private async replaceSessionObserver(key: string, session: string, paneRefs: Map<string, TerminalRef> | undefined,
+    closeOptions: ZellijObserverCloseOptions): Promise<void> {
+    let existing = this.observers.get(key);
+    if (!paneRefs?.size) {
       if (existing) {
         await existing.close(closeOptions);
-        if (this.observers.get(workspaceId) === existing) this.observers.delete(workspaceId);
+        if (this.observers.get(key) === existing) this.observers.delete(key);
       }
       return;
     }
     let closedForCapacity: ObserverState | undefined;
     if (existing && this.observerCount() >= this.maxObservers) {
       await existing.close(closeOptions);
-      if (this.observers.get(workspaceId) === existing) this.observers.delete(workspaceId);
+      if (this.observers.get(key) === existing) this.observers.delete(key);
       closedForCapacity = existing;
       existing = undefined;
     }
-    if (!existing && !this.observerReservations.has(workspaceId) && this.observerCount() >= this.maxObservers) {
+    if (!existing && !this.observerReservations.has(key) && this.observerCount() >= this.maxObservers) {
       throw new TerminalRuntimeError("capacity");
     }
-    const observerInput = (session: string, paneRefs: Map<string, TerminalRef>) => ({
+    const observerInput = {
       paneIds: [...paneRefs.keys()],
       onEvent: (event: ZellijObserverEvent) => {
         if (!this.acceptingObserverEvents) return;
@@ -1300,23 +1325,11 @@ export class TerminalRuntime {
             console.error("[terminal-runtime] failed to checkpoint terminal tab", error);
           });
       },
-    });
+    };
     if (this.shuttingDown) return;
     const subscribeObserver = async (): Promise<ZellijObserver> => {
       if (this.shuttingDown) throw new TerminalRuntimeError("unavailable");
-      const observers: ZellijObserver[] = [];
-      try {
-        for (const [session, refs] of bySession) {
-          observers.push(await sessionScoped(() => this.zellij.subscribeWorkspace(session, observerInput(session, refs))));
-        }
-      } catch (error) {
-        await closeAllObservers(observers, DISCARD_OBSERVER_SNAPSHOTS);
-        throw error;
-      }
-      return {
-        get closed() { return observers.some((observer) => observer.closed); },
-        close: (options) => closeAllObservers(observers, options),
-      };
+      return sessionScoped(() => this.zellij.subscribeWorkspace(session, observerInput));
     };
     let replacement: ZellijObserver;
     try {
@@ -1324,9 +1337,9 @@ export class TerminalRuntime {
     } catch (error) {
       if (closedForCapacity) {
         try {
-          this.observers.set(workspaceId, await closedForCapacity.restore());
+          this.observers.set(key, await closedForCapacity.restore());
         } catch (restoreError) {
-          this.observers.set(workspaceId, closedForCapacity);
+          this.observers.set(key, closedForCapacity);
           this.queueMissingObserverRetry();
           throw new AggregateError([error, restoreError], "Terminal observer restoration failed");
         }
@@ -1346,7 +1359,7 @@ export class TerminalRuntime {
         throw error;
       }
     }
-    this.observers.set(workspaceId, createObserverState(replacement, subscribeObserver));
+    this.observers.set(key, createObserverState(replacement, subscribeObserver));
   }
 
   private observerCount(): number {
@@ -1365,10 +1378,13 @@ export class TerminalRuntime {
       // and cannot hold attach/create/resize for everyone else.
       await this.restoreRetries.retryDue({
         isActive: async (id) => {
-          const status = (await this.store.getRuntimeWorkspace(id))?.status;
+          const status = (await this.store.getRuntimeWorkspace(id.split(":")[0]!))?.status;
           return status !== undefined && status !== "stopped";
         },
-        reconcile: (id) => this.reconcileWorkspace(id),
+        reconcile: (key) => {
+          const [id, session] = key.split(":");
+          return this.reconcileWorkspace(id!, session);
+        },
         shuttingDown: () => this.shuttingDown,
       });
       if (this.shuttingDown) return;
@@ -1384,11 +1400,12 @@ export class TerminalRuntime {
   }
 
   private async restoreMissingObservers(): Promise<void> {
-    for (const [workspaceId, observer] of [...this.observers]) {
+    for (const [key, observer] of [...this.observers]) {
       if (this.shuttingDown) return;
       if (observer.size > 0) continue;
       try {
-        await this.reconcileWorkspace(workspaceId, { missingObserverOnly: true });
+        const [id, session] = key.split(":");
+        await this.reconcileWorkspace(id!, session, true);
       } catch (error) {
         console.error(
           "[terminal-runtime] failed to restore workspace observer",
@@ -1415,7 +1432,7 @@ export class TerminalRuntime {
         if (this.attachments.has(key)) await this.handleAttachmentExit(key, exitCode);
         else await this.store.markTabExited(ref, exitCode);
       }
-      await this.restartObserver(ref.workspaceId);
+      await this.restartObserver(ref.workspaceId, DISCARD_OBSERVER_SNAPSHOTS, session);
     });
   }
 
@@ -1695,10 +1712,4 @@ function createObserverState(
 
 function refKey(ref: TerminalRef): string {
   return `${ref.workspaceId}:${ref.tabId}`;
-}
-
-async function closeAllObservers(observers: ZellijObserver[], options?: ZellijObserverCloseOptions): Promise<void> {
-  const results = await Promise.allSettled(observers.map((observer) => observer.close(options)));
-  const failure = results.find((result) => result.status === "rejected");
-  if (failure?.status === "rejected") throw failure.reason;
 }

@@ -240,6 +240,37 @@ describe.skipIf(skip)("terminal engine migration with real herdr-core", () => {
     expect((await h.runtime.captureScreen({ ...h.ref, lines: 100 }))?.viewport.join("\n")).toContain("Moved to the new terminal engine");
   });
 
+  it("creates and observes a Herdr tab while the mixed workspace's Zellij subscription fails", async () => {
+    const h = await setup();
+    const kept = await h.store.createTab(h.ref.workspaceId, { name: "Keep", cwd: "" });
+    await h.store.activateTab({ workspaceId: h.ref.workspaceId, tabId: kept.id }, { tabId: 8, paneId: "terminal_8" });
+    h.zellij.migrationPane.mockImplementation(async (_session, id) => ({ cwd: h.cwd, command: id === 8 ? "sleep 999" : "bash" }));
+    expect(await h.migration.run()).toMatchObject({ moved: 1, waiting: 1 });
+    h.zellij.subscribeWorkspace.mockRejectedValue(new Error("offline"));
+    const fresh = await h.runtime.createTab(h.ref.workspaceId, { name: "healthy", cwd: "" });
+    const saved = (await h.store.getRuntimeWorkspace(h.ref.workspaceId))!.tabs[fresh.id]!;
+    expect(await h.herdr.findTabByInternalName(h.session, saved.zellijTabName)).toMatchObject({ paneId: saved.zellijPaneId });
+    await h.herdr.writeToPane(h.session, saved.zellijPaneId!, Buffer.from("exit 37\r"), saved.zellijTabName);
+    await expect.poll(() => h.store.getTab({ workspaceId: h.ref.workspaceId, tabId: fresh.id })).toMatchObject({
+      status: "exited", exitCode: 37,
+    });
+  });
+
+  it("restores Zellij bindings even when the workspace default Herdr engine is offline", async () => {
+    const h = await setup();
+    const kept = await h.store.createTab(h.ref.workspaceId, { name: "Keep", cwd: "" });
+    const ref = { workspaceId: h.ref.workspaceId, tabId: kept.id };
+    await h.store.activateTab(ref, { tabId: 8, paneId: "terminal_8" });
+    h.zellij.migrationPane.mockImplementation(async (_session, id) => ({ cwd: h.cwd, command: id === 8 ? "sleep 999" : "bash" }));
+    expect(await h.migration.run()).toMatchObject({ moved: 1, waiting: 1 });
+    vi.spyOn(h.herdr, "ensureSession").mockRejectedValue(new Error("offline"));
+    const name = (await h.store.getRuntimeWorkspace(ref.workspaceId))!.tabs[kept.id]!.zellijTabName;
+    Object.assign(h.zellij, { findTabsByInternalName: async () => ({ [name]: { tabId: 9, paneId: "terminal_9" } }) });
+    await h.runtime.restoreAll();
+    expect((await h.store.getRuntimeWorkspace(ref.workspaceId))!.tabs[kept.id]?.zellijPaneId).toBe("terminal_9");
+    expect((await h.current()).status).toBe("running");
+  });
+
   it("holds input after the passing re-check and reattaches clients to the same ref", async () => {
     const h = await setup();
     const disconnected = vi.fn();
