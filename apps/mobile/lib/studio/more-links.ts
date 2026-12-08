@@ -34,6 +34,6 @@ export const MORE_GROUPS: readonly MoreGroup[] = [
   },
   {
     title: "Settings",
-    links: [{ id: "settings", label: "Settings", detail: "Account, computers and notifications", href: "/settings" }],
+    links: [{ id: "settings", label: "Settings", detail: "Account, computers and notifications", href: "/(studio)/(tabs)/more/settings" }],
   },
 ];
