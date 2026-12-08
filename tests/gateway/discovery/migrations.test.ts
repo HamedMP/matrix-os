@@ -1,5 +1,6 @@
 import { sql } from "kysely";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { defaultInterviewDraft } from "../../../packages/contracts/src/discovery/index.js";
 import { DISCOVERY_MIGRATIONS, runDiscoveryMigrations } from "../../../packages/gateway/src/discovery/database.js";
 import { createTestDb } from "./helpers.js";
 
@@ -15,12 +16,114 @@ describe("discovery migrations (owner Postgres)", () => {
     expect(rows.map((row) => row.version)).toEqual(DISCOVERY_MIGRATIONS.map((m) => m.version));
   });
 
-  it("adds release fields to a database which already recorded the session migration", async () => {
-    await runDiscoveryMigrations(handle.db, DISCOVERY_MIGRATIONS.filter(({ version }) => version <= 3));
-    await expect(sql`SELECT released_at FROM discovery_interview_sessions`.execute(handle.db)).rejects.toThrow();
-    expect(await runDiscoveryMigrations(handle.db)).toContain(5);
-    await expect(sql`SELECT released_at, released_attribution FROM discovery_interview_sessions`.execute(handle.db)).resolves.toMatchObject({ rows: [] });
-    await expect(sql`SELECT show_name, keep_audio FROM discovery_consents`.execute(handle.db)).resolves.toMatchObject({ rows: [] });
+  describe("forward upgrade from the session schemas the draft has shipped", () => {
+    type Era = "original" | "stripped" | "round_four";
+    const version = (n: number) => DISCOVERY_MIGRATIONS.find((m) => m.version === n)!;
+    const key = (prefix: string, n: number) => `${prefix}_${"a".repeat(25)}${"abcdefgh"[n]}`;
+    const pid = key("dpg", 0);
+    const iid = key("div", 0);
+    const at = (minute: number) => new Date(Date.UTC(2026, 11, 1, 9, minute));
+    const draft = { ...defaultInterviewDraft(["Finance"]), title: "Paying suppliers", goals: ["Map it"], topics: [{ id: "receiving", title: "Receiving", required: true, questions: ["Where does an invoice arrive?"] }] };
+    draft.interviewer = { ...draft.interviewer, maxMinutes: 20 };
+
+    /** Version 3 as each earlier head created it. */
+    const sessionsV3 = (era: Era) => ({
+      version: 3,
+      up: async (trx: any) => {
+        await version(3).up(trx);
+        if (era === "original") await sql`ALTER TABLE discovery_interview_sessions DROP COLUMN max_minutes`.execute(trx);
+        if (era !== "round_four") return;
+        await sql`
+          ALTER TABLE discovery_interview_sessions
+            ADD COLUMN released_at TIMESTAMPTZ,
+            ADD COLUMN released_attribution TEXT CHECK (char_length(released_attribution) BETWEEN 1 AND 160),
+            ADD CHECK ((released_at IS NULL) = (released_attribution IS NULL)),
+            ADD CHECK (released_at IS NULL OR state = 'shared')
+        `.execute(trx);
+        await sql`CREATE INDEX idx_discovery_sessions_pending_release ON discovery_interview_sessions(interview_id, show_name, id) WHERE state = 'shared' AND released_at IS NULL`.execute(trx);
+        await sql`
+          ALTER TABLE discovery_consents
+            DROP CONSTRAINT discovery_consents_decision_check,
+            ADD CHECK (decision IN ('agreed', 'declined', 'withdrawn', 'shared')),
+            ADD COLUMN show_name BOOLEAN,
+            ADD COLUMN keep_audio BOOLEAN,
+            ADD CHECK ((decision = 'shared') = (show_name IS NOT NULL)),
+            ADD CHECK ((decision = 'shared') = (keep_audio IS NOT NULL))
+        `.execute(trx);
+      },
+    });
+
+    /** One active interview and four shared ones, as that head would have stored them. */
+    async function install(era: Era) {
+      // The round-four head ended at version 3. The other two also recorded the reminder repair.
+      await runDiscoveryMigrations(handle.db, [version(1), version(2), sessionsV3(era), ...(era === "round_four" ? [] : [version(4)])]);
+      const db = handle.db;
+      await db.insertInto("discovery_programmes").values({ id: pid, owner_id: "owner_1", title: "Finance", purpose: "", teams: JSON.stringify(["Finance"]), weeks: 6, status: "active", host_kind: "creator_computer", host_label: "this computer", created_by: "owner_1", started_at: at(0), created_at: at(0), updated_at: at(0) }).execute();
+      await db.insertInto("discovery_interviews").values({ id: iid, programme_id: pid, status: "published", revision: 2, draft: JSON.stringify(draft), created_by: "owner_1", created_at: at(0), updated_at: at(0), published_at: at(0) }).execute();
+      for (let n = 0; n < 5; n += 1) {
+        const shared = n > 0;
+        const released = era === "round_four" && n > 0 && n < 4;
+        await db.insertInto("discovery_participants").values({ id: key("dpt", n), programme_id: pid, kind: "member", actor_id: `member_${n}`, email_hmac: null, email_enc: null, display_name: `Person ${n}`, role_label: "Clerk", team_label: "Finance", created_at: at(0) }).execute();
+        await db.insertInto("discovery_invitations").values({
+          id: key("dinv", n), programme_id: pid, interview_id: iid, participant_id: key("dpt", n), invited_at: at(0), updated_at: at(n),
+          ...(released || (shared && era !== "round_four") ? { status: "done", progress: "Done" } : { status: "in_progress", progress: shared ? "Finished · reviewing" : "Answering" }),
+        }).execute();
+        await db.insertInto("discovery_interview_sessions").values({
+          id: key("dss", n), programme_id: pid, interview_id: iid, invitation_id: key("dinv", n), participant_id: key("dpt", n),
+          state: shared ? "shared" : "active", mode: "text", question_index: shared ? 1 : 0, revision: 3, show_name: false, keep_audio: false,
+          started_at: at(1), last_active_at: at(n + 1), ended_at: shared ? at(n + 1) : null, shared_at: shared ? at(n + 10) : null, created_at: at(1), updated_at: at(n + 10),
+          ...(era === "original" ? {} : { max_minutes: 20 }),
+          ...(released ? { released_at: at(13), released_attribution: "Clerk, Finance" } : {}),
+        }).execute();
+        await db.insertInto("discovery_consents").values({ programme_id: pid, participant_id: key("dpt", n), subject: iid, decision: "agreed", policy_version: "2026-12-01", text_sha256: "a".repeat(64), channel: "matrix", at: at(1) }).execute();
+        if (shared && era === "round_four") {
+          await db.insertInto("discovery_consents").values({ programme_id: pid, participant_id: key("dpt", n), subject: key("dss", n), decision: "shared", policy_version: "2026-12-01", text_sha256: "b".repeat(64), channel: "matrix", at: at(n + 10), show_name: false, keep_audio: n === 2 }).execute();
+        }
+      }
+      const snapshot = async (table: string, order: string) => db.selectFrom(table).selectAll().orderBy(order).execute();
+      return {
+        consents: await snapshot("discovery_consents", "id"),
+        invitations: (await snapshot("discovery_invitations", "id")).map(({ id, status, progress }) => ({ id, status, progress })),
+      };
+    }
+    const sessions = () => handle.db.selectFrom("discovery_interview_sessions").select(["id", "state", "max_minutes", "released_at", "released_attribution"]).orderBy("id").execute();
+    const invitations = async () => (await handle.db.selectFrom("discovery_invitations").select(["id", "status", "progress"]).orderBy("id").execute());
+
+    it("upgrades the stripped schema and keeps shares without a release record private", async () => {
+      const before = await install("stripped");
+      await expect(sql`SELECT released_at FROM discovery_interview_sessions`.execute(handle.db)).rejects.toThrow();
+      expect(await runDiscoveryMigrations(handle.db)).toEqual(DISCOVERY_MIGRATIONS.map((m) => m.version).filter((v) => v > 4));
+      // Nothing recorded how these were shown to the organiser, so nothing is published for them.
+      expect((await sessions()).map(({ released_at, released_attribution }) => [released_at, released_attribution])).toEqual(Array(5).fill([null, null]));
+      // What the roster already showed by name and what people agreed to are left as they were.
+      expect(await invitations()).toEqual(before.invitations);
+      expect(await handle.db.selectFrom("discovery_consents").selectAll().orderBy("id").execute()).toEqual(before.consents.map((row) => ({ ...row, show_name: null, keep_audio: null })));
+      expect((await sessions())[0]).toMatchObject({ state: "active", max_minutes: 20 });
+      // The share decision and its choices are accepted afterwards, and only together.
+      const consent = { programme_id: pid, participant_id: key("dpt", 1), subject: key("dss", 1), decision: "shared", policy_version: "2026-12-08", text_sha256: "c".repeat(64), channel: "matrix", at: at(30) };
+      await expect(handle.db.insertInto("discovery_consents").values(consent).execute()).rejects.toThrow();
+      await handle.db.insertInto("discovery_consents").values({ ...consent, show_name: false, keep_audio: false }).execute();
+    });
+
+    it("upgrades the round-four schema and preserves its release assignments and consent choices", async () => {
+      const before = await install("round_four");
+      const released = await sessions();
+      expect(await runDiscoveryMigrations(handle.db)).toEqual(DISCOVERY_MIGRATIONS.map((m) => m.version).filter((v) => v > 3));
+      expect(await sessions()).toEqual(released);
+      expect(released.map(({ released_attribution }) => released_attribution)).toEqual([null, "Clerk, Finance", "Clerk, Finance", "Clerk, Finance", null]);
+      expect(await handle.db.selectFrom("discovery_consents").selectAll().orderBy("id").execute()).toEqual(before.consents);
+      expect(await invitations()).toEqual(before.invitations);
+      const index = await sql<{ n: string }>`SELECT count(*)::text AS n FROM pg_indexes WHERE indexname = 'idx_discovery_sessions_pending_release'`.execute(handle.db);
+      expect(index.rows[0]!.n).toBe("1");
+    });
+
+    it("gives a running interview from the original schema the length its interview states, not five minutes", async () => {
+      await install("original");
+      await runDiscoveryMigrations(handle.db);
+      expect((await sessions()).map(({ max_minutes }) => max_minutes)).toEqual([20, 20, 20, 20, 20]);
+      await expect(handle.db.updateTable("discovery_interview_sessions").set({ max_minutes: 31 }).execute()).rejects.toThrow();
+      await expect(sql`INSERT INTO discovery_interview_sessions (id, programme_id, interview_id, invitation_id, participant_id, state, mode, created_at, updated_at) SELECT ${key("dss", 7)}, programme_id, interview_id, invitation_id, participant_id, 'deleted', mode, created_at, updated_at FROM discovery_interview_sessions LIMIT 1`.execute(handle.db)).rejects.toThrow();
+    });
   });
 
   it("rolls a failing version back without recording it", async () => {
