@@ -1,9 +1,15 @@
 import { useCallback, useEffect, useMemo } from "react";
 import { toast } from "sonner";
-import { FilesListPageSchema, type MatrixComputer } from "@matrix-os/contracts";
+import {
+  FileVersionsResponseSchema,
+  FilesListPageSchema,
+  FilesVersionRestoreResponseSchema,
+  type MatrixComputer,
+} from "@matrix-os/contracts";
 import {
   FilesExplorer,
   FilesProviderError,
+  createFilesViewPreferences,
   filesErrorForStatus,
   type FilesComputer,
   type FilesProvider,
@@ -17,8 +23,57 @@ import { openFileWithDefaultApp, openWithFailureMessage } from "./office-open-wi
 
 const MAX_COMPUTERS = 32;
 
+function asFilesError(error: unknown): unknown {
+  if (error instanceof AppError && typeof error.httpStatus === "number") return new FilesProviderError(filesErrorForStatus(error.httpStatus));
+  if (error instanceof AppError) return new FilesProviderError("offline");
+  return error;
+}
+
+const VIEW_PREFERENCES_KEY = "matrix.ws9.files.views.v1";
+const viewPreferences = createFilesViewPreferences({
+  load() {
+    try {
+      const raw = window.localStorage.getItem(VIEW_PREFERENCES_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch (error: unknown) {
+      console.warn("[files] Saved views unreadable:", error instanceof Error ? error.name : "UnknownError");
+      return null;
+    }
+  },
+  save(entries) {
+    try {
+      window.localStorage.setItem(VIEW_PREFERENCES_KEY, JSON.stringify(entries));
+    } catch (error: unknown) {
+      console.warn("[files] Views not saved:", error instanceof Error ? error.name : "UnknownError");
+    }
+  },
+});
+
 function nativeFilesProvider(api: ApiClient): FilesProvider {
   return {
+    async read(path, maxBytes, signal) {
+      try {
+        return await api.getBlob(`/api/files/blob?${new URLSearchParams({ path })}`, { maxBytes, signal });
+      } catch (error: unknown) {
+        throw asFilesError(error);
+      }
+    },
+    versions: {
+      async list(path) {
+        try {
+          return FileVersionsResponseSchema.parse(await api.get<unknown>(`/api/files/versions?${new URLSearchParams({ path })}`));
+        } catch (error: unknown) {
+          throw asFilesError(error);
+        }
+      },
+      async restore(path, commit) {
+        try {
+          return FilesVersionRestoreResponseSchema.parse(await api.post<unknown>("/api/files/versions/restore", { path, commit }));
+        } catch (error: unknown) {
+          throw asFilesError(error);
+        }
+      },
+    },
     async list(path, options = {}) {
       const query = new URLSearchParams({ path, limit: String(options.limit ?? 500) });
       if (options.cursor) query.set("cursor", options.cursor);
@@ -90,7 +145,7 @@ export function Ws9NativeFiles() {
   const initial = computers.find((computer) => computer.id === `computer:${activeSlot}`);
   return (
     <div className="h-full w-full" data-ws9-files>
-      <FilesExplorer computers={computers} initialLocation={initial ? { computerId: initial.id, path: "" } : undefined} onOpenFile={openFile} />
+      <FilesExplorer computers={computers} initialLocation={initial ? { computerId: initial.id, path: "" } : undefined} onOpenFile={openFile} viewPreferences={viewPreferences} />
     </div>
   );
 }

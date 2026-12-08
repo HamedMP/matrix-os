@@ -1303,6 +1303,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
               onMoveDesktopIcon={moveDesktopIcon}
               onRemoveDesktopIcon={removeDesktopIcon}
               onRenameDesktopApp={(app, name) => renameAppOnServer(nameToSlug(app.name), name)}
+              onCreateApp={() => { focusOrOpen("Chat", "__chat__"); chat?.requestComposerDraft("/matrix-app-builder "); }}
             />
           ) : null}
           {/* XP desktop icons: above the wallpaper, below app windows. The

@@ -57,7 +57,9 @@ import {
   buildAppMenuItems,
   DesktopFoldersLayer,
   GetInfoDialog,
+  NewAppToast,
   moveToFolderMenuItems,
+  useNewAppArrivals,
   RenameDialog,
   useDesktopFolders,
   type DesktopFolderAppRenderer,
@@ -327,6 +329,7 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
   // An icon whose app is missing is not drawn, so it takes no slot from a visible one.
   const extras = useNativeDesktopExtras(api);
   const folders = useDesktopFolders(extras);
+  const arrivals = useNewAppArrivals(extras);
   const [dragOverFolderId, setDragOverFolderId] = useState<string | null>(null);
   // An app in a folder is drawn once, in the folder (D-5).
   const effectiveDesktopIcons = useMemo(() => {
@@ -470,7 +473,8 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
       {desktopModeHydrated ? (
         <>
       {desktopMode === "desktop" && !tabWorkspaceActive && desktopPreferences?.showIcons !== false ? (
-        <DesktopIconGrid destinations={destinations} placements={effectiveDesktopIcons} onMove={moveIcon} onRemove={removeIcon} menuItemsFor={appMenuItemsFor} iconSize={desktopPreferences?.iconSize} onDragAt={folders.available ? trackIconDrag : undefined}>
+        <DesktopIconGrid destinations={destinations} placements={effectiveDesktopIcons} onMove={moveIcon} onRemove={removeIcon} menuItemsFor={appMenuItemsFor} iconSize={desktopPreferences?.iconSize} onDragAt={folders.available ? trackIconDrag : undefined}
+          badgeFor={arrivals.hasBadge} onOpened={(path) => { if (arrivals.hasBadge(path)) arrivals.markOpened(path); }}>
           <DesktopFoldersLayer
             controller={folders}
             apps={folderApps}
@@ -481,6 +485,7 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
         </DesktopIconGrid>
       ) : null}
       <GetInfoDialog info={info} onClose={() => setInfo(null)} />
+      <NewAppToast arrival={arrivals.arrival} onUndo={arrivals.undo} onDismiss={arrivals.dismiss} zIndex={DESKTOP_Z_INDEX.nativeDesktopLaunchpad} />
       <RenameDialog
         open={renaming !== null}
         currentName={renaming?.name ?? ""}
@@ -495,6 +500,7 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
         onOpenInFiles={() => openFilesApp()}
         onDisplaySettings={() => openSettingsSection("appearance")}
         onNewFolder={folders.available ? () => folders.createFolderInFreeSlot(viewport) : undefined}
+        onNewApp={createApp}
       >
         <DesktopWorkspacePlane mode={desktopMode} onBackgroundClick={toggleShowDesktop}>
           {desktopMode === "canvas" ? <DesktopIconGrid destinations={destinations} placements={effectiveDesktopIcons} onMove={moveIcon} onRemove={removeIcon} menuItemsFor={appMenuItemsFor} /> : null}
