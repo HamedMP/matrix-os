@@ -14,7 +14,7 @@ import { registerHerdrTerminalWebSocket } from "./ws.js";
 
 const CORE_USER_ENV = [
   "HOME", "PATH", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TMPDIR",
-  "XDG_RUNTIME_DIR", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "SSH_AUTH_SOCK", "HC_SESSION",
+  "XDG_RUNTIME_DIR", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "SSH_AUTH_SOCK", "HC_SESSION", "HC_SOCKET",
 ] as const;
 
 export function herdrTransportOptions(env: NodeJS.ProcessEnv, uid = process.getuid?.()) {

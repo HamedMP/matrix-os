@@ -11,11 +11,11 @@ describe("Herdr sessions gateway switch", () => {
   it("opens the configured user Core without passing Gateway secrets to its shells", () => {
     expect(herdrTransportOptions({
       MATRIX_HERDR: "on", MATRIX_HERDR_CORE_BIN: "/home/matrix/bin/hc",
-      HOME: "/home/matrix", PATH: "/usr/bin:/bin", HC_SESSION: "eng495", XDG_RUNTIME_DIR: "/run/user/1000",
+      HOME: "/home/matrix", PATH: "/usr/bin:/bin", HC_SESSION: "eng495", HC_SOCKET: "/run/user/1000/custom-hc.sock", XDG_RUNTIME_DIR: "/run/user/1000",
       SSH_AUTH_SOCK: "/run/user/1000/ssh.sock", DATABASE_URL: "fixture secret", MATRIX_AUTH_TOKEN: "fixture token",
     })).toEqual({
       bin: "/home/matrix/bin/hc",
-      env: { HOME: "/home/matrix", PATH: "/usr/bin:/bin", HC_SESSION: "eng495", XDG_RUNTIME_DIR: "/run/user/1000",
+      env: { HOME: "/home/matrix", PATH: "/usr/bin:/bin", HC_SESSION: "eng495", HC_SOCKET: "/run/user/1000/custom-hc.sock", XDG_RUNTIME_DIR: "/run/user/1000",
         SSH_AUTH_SOCK: "/run/user/1000/ssh.sock" },
     });
   });
