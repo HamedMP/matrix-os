@@ -109,6 +109,7 @@ function settledResult(row: Row, decision: MobileActionDecision): MobileActionRe
   const claimed = row.claimed_decision as MobileActionDecision | null;
   if (row.outcome === "applied" && claimed) return decision === claimed ? { result: "applied" } : { result: "already_decided", decision: claimed };
   if (row.outcome === "expired") return { result: "expired" };
+  if (row.outcome === "changed") return { result: "changed" };
   const won = row.outcome_decision as MobileActionDecision | null;
   return won ? { result: "already_decided", decision: won } : { result: "already_decided" };
 }

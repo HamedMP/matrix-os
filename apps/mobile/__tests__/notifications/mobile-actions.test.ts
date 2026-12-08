@@ -59,6 +59,8 @@ describe("push actions on the phone (MB-I7)", () => {
     await expect(submitPushAction(data, "deny", { fetchImpl: failing as unknown as typeof fetch })).resolves.toEqual({ result: "failed" });
     expect(outcomeNotice({ result: "failed" })).toBe("Couldn't apply. Open Matrix.");
     expect(outcomeNotice({ result: "applied" })).toBeNull();
+    // A reopened approval is never reported as answered (Codex run 4 P1-4).
+    expect(outcomeNotice({ result: "changed" })).toBe("This request changed. Open the Inbox to look again.");
     expect(outcomeNotice({ result: "already_decided", decision: "deny" })).toBe("Already answered elsewhere · Denied");
     expect(mobileActionUrl("alice", "primary")).toBe("https://app.matrix-os.com/vm/alice/api/mobile/actions");
   });
