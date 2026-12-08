@@ -1,11 +1,12 @@
 import { useSyncExternalStore } from "react";
 import { AgentsPage, type InboxOpenHandler } from "@matrix-os/ui/agents";
 import { useConnection } from "../../stores/connection";
-import { openTerminalSession } from "../mission-control/navigation-roots";
+import { openAgentTerminal } from "./open-agent-terminal";
 import { desktopAgentsInbox } from "./shared";
 
-const open: InboxOpenHandler = (target) => {
-  if (target.kind === "terminal" || target.kind === "approval") openTerminalSession(`${target.workspaceId}:${target.tabId}`);
+// D63: open on the row's computer (`context.computerId` is its inventory runtime slot), switching first if needed.
+const open: InboxOpenHandler = (target, context) => {
+  if (target.kind === "terminal" || target.kind === "approval") void openAgentTerminal(target, context.computerId);
 };
 
 /** The Agents tab in Electron Desktop (spec 2782; Electron is the visual reference). */
