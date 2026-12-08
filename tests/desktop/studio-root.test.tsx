@@ -109,6 +109,19 @@ describe("Electron Studio root", () => {
     expect(useTabs.getState().tabs.filter((t) => t.kind === "terminal")).toHaveLength(0);
   });
 
+  it("a local terminal identifies this computer in its pane header", async () => {
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const previous = useConnection.getState().handle;
+    useConnection.setState({ handle: "studio-dev" });
+    try {
+      useTabs.getState().openTab({ kind: "terminal", title: "Local shell", sessionName: "local:t1" });
+      render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      const header = screen.getByRole("group", { name: "Local shell pane" });
+      expect(header).toHaveTextContent("This Computer");
+      expect(header).not.toHaveTextContent("Main computer");
+    } finally { useConnection.setState({ handle: previous }); }
+  });
+
   // Fault (D37): Team's registered sidebar pane was never rendered, so its navigation sat inside the tab
   // while the stale Computers pane kept the sidebar.
   it("the Team rail puts Team's registered pane in the sidebar; Studio brings Computers back", async () => {
@@ -160,6 +173,33 @@ describe("Electron Studio root", () => {
     act(() => { runStudioShortcut("app.switch-1"); });
     expect(document.activeElement).toBe(outside);
     outside.remove();
+  });
+
+  it("tab selection hands keyboard focus from the tab button to its content", () => {
+    useTabs.getState().openTab({ kind: "terminal", title: "a", sessionName: "a" });
+    useTabs.getState().openTab({ kind: "terminal", title: "b", sessionName: "b" });
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    const first = screen.getByRole("tab", { name: /a/ });
+    first.focus();
+    fireEvent.click(first);
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "a input" }));
+  });
+
+  it("new chat takes focus from Studio chrome, preserving text entry outside the pane", () => {
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    const button = screen.getByRole("button", { name: "New chat" });
+    button.focus();
+    act(() => { runStudioShortcut("tabs.new-context"); });
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Chat input" }));
+  });
+
+  it("Terminal focus returns from Search to an already active terminal", async () => {
+    const { runShortcutAction } = await import("@desktop/renderer/src/features/mission-control/shortcuts");
+    useTabs.getState().openTab({ kind: "terminal", title: "shell", sessionName: "main:t1" });
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    screen.getByRole("searchbox", { name: "Search", exact: true }).focus();
+    act(() => { runShortcutAction("terminal.focus"); });
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "shell input" }));
   });
 
   it("renders the shared workspace tabs and keeps background tabs mounted", () => {
@@ -393,6 +433,19 @@ describe("Electron Studio root", () => {
         await act(async () => { runStudioShortcut("tabs.new"); });
         expect(localCalls()).toHaveLength(1);
         expect(vpsCreate).not.toHaveBeenCalled();
+      } finally { restore(); }
+    });
+
+    it("All computers keeps the active SSH terminal's machine for the next terminal", async () => {
+      const { vpsCreate, restore } = await setup({ status: "ready", id: "build-server/t4" });
+      vi.mocked(invoke).mockClear();
+      try {
+        useTabs.getState().openTab({ kind: "terminal", title: "remote shell", sessionName: "local:build-server/t1" });
+        render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+        await act(async () => { runStudioShortcut("tabs.new"); });
+        expect(localCalls().map(([, payload]) => payload)).toEqual([{ cols: 100, rows: 30, machine: "build-server" }]);
+        expect(vpsCreate).not.toHaveBeenCalled();
+        expect(useTabs.getState().tabs.find((tab) => tab.id === useTabs.getState().activeTabId)?.sessionName).toBe("local:build-server/t4");
       } finally { restore(); }
     });
 

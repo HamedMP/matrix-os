@@ -80,6 +80,21 @@ describe("shared terminal grid presentation", () => {
     } finally { presentation.dispose(); history.dispose(); vi.useRealTimers(); }
   });
 
+  it.each(["terminal", "other control"])("keeps focus on the %s through the first grid layout", (target) => {
+    const { host, root, layout } = setup();
+    const input = document.createElement("textarea");
+    const other = document.createElement("button");
+    root.append(input);
+    document.body.append(other);
+    const focused = target === "terminal" ? input : other;
+    focused.focus();
+
+    layout(1600, 900);
+
+    expect(root.parentElement).toBe(host.querySelector("[data-terminal-grid-stage]"));
+    expect(document.activeElement).toBe(focused);
+  });
+
   it("focuses on blank viewport clicks without intercepting text selection or context clicks", () => {
     const { host, root, terminal, presentation, layout } = setup();
     const focus = vi.fn();
