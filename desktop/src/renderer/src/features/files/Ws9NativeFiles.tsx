@@ -14,6 +14,7 @@ import {
 } from "@matrix-os/contracts";
 import {
   FilesExplorer,
+  FilesListingChangedError,
   FilesProviderError,
   FilesJobError,
   filesJobErrorForStatus,
@@ -166,6 +167,8 @@ export function nativeFilesProvider(api: ApiClient): FilesProvider {
         return FilesListPageSchema.parse(await api.get<unknown>(`/api/files/list?${query}`, { signal: options.signal }));
       } catch (error: unknown) {
         if (options.signal?.aborted) throw error;
+        // The listing this cursor paged through is gone: paging starts over (as the Web provider does).
+        if (error instanceof AppError && error.httpStatus === 409 && options.cursor) throw new FilesListingChangedError();
         if (error instanceof AppError && typeof error.httpStatus === "number") throw new FilesProviderError(filesErrorForStatus(error.httpStatus));
         if (error instanceof AppError) throw new FilesProviderError("offline");
         throw error;
@@ -208,7 +211,9 @@ export function Ws9NativeFiles({ transfersDisabled = false }: { transfersDisable
       name: computer.label,
       kind: "cloud" as const,
       status: computer.availability === "available" ? "online" as const : computer.availability === "starting" ? "connecting" as const : "offline" as const,
-      provider: nativeFilesProvider(api.forRuntime(computer.runtimeSlot)),
+      // The platform routes by the sign-in's computer before the requested one, so only the active
+      // computer is read: a request "for" another would be answered by this one. WS-3 #4193.
+      provider: computer.runtimeSlot === activeSlot ? nativeFilesProvider(api.forRuntime(computer.runtimeSlot)) : null,
     }));
   }, [activeSlot, api, runtimeComputers]);
 

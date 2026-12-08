@@ -41,7 +41,7 @@ import {
   createNativeAppGatewayRequester,
 } from "./embeds/native-app-bridge";
 import { createNativeAppOwnerRequesters } from "./embeds/native-app-owner-requesters";
-import { registerWs9Main, resetRoutedBrowser, routedBrowserTools } from "./ws9-main";
+import { activeComputerOnly, registerWs9Main, resetRoutedBrowser, routedBrowserTools } from "./ws9-main";
 import {
   abortCodingAgentThread,
   createCodingAgentSourcePullRequest,
@@ -605,7 +605,7 @@ if (!gotLock) {
           getToken: () => auth.getToken(),
           getAuthGeneration: () => auth.getStatus().authGeneration,
         },
-        routedBrowser: (ws9Router = registerWs9Main({ getGatewayOrigin: () => auth.getGatewayOrigin(), getToken: () => auth.getToken(), getAccount: () => { const status = auth.getStatus(); return status.signedIn ? status.handle : null; } })),
+        routedBrowser: activeComputerOnly((ws9Router = registerWs9Main({ getGatewayOrigin: () => auth.getGatewayOrigin(), getToken: () => auth.getToken(), getAccount: () => { const status = auth.getStatus(); return status.signedIn ? status.handle : null; } })), () => { const status = auth.getStatus(); return status.signedIn ? status.runtimeSlot : null; }),
         renewBrowserProductSession: () => createNativeAppGatewayRequester({
           getGatewayOrigin: () => auth.getGatewayOrigin(), getToken: () => auth.getToken(),
           getAuthGeneration: () => auth.getStatus().authGeneration,

@@ -31,7 +31,8 @@ export interface DesktopFoldersController {
   createFolder: (at: { x: number; y: number }) => void;
   /** New folder from the Desktop menu: the first free grid slot, already in rename (D-20). */
   createFolderInFreeSlot: (bounds: OsViewDesktopBounds) => void;
-  commitFolderName: (folderId: string, name: string) => void;
+  /** `editedFrom`: the name the rename field opened with. */
+  commitFolderName: (folderId: string, name: string, editedFrom?: string) => void;
   /** Esc on a new, still-empty folder removes it; on a named one it only stops editing. */
   cancelFolderName: (folderId: string) => void;
   moveIntoFolder: (folderId: string, path: string) => Promise<boolean>;
@@ -82,12 +83,13 @@ export function useDesktopFolders(extras: DesktopExtrasHandle): DesktopFoldersCo
     createFolder(slot);
   }, [createFolder, state]);
 
-  const commitFolderName = useCallback((folderId: string, name: string) => {
+  const commitFolderName = useCallback((folderId: string, name: string, editedFromName?: string) => {
     setEditingFolderId((current) => current === folderId ? null : current);
     const trimmed = name.trim().slice(0, DESKTOP_EXTRAS_LIMITS.nameLength);
     if (!trimmed) return;
-    // The name the user was editing: if another surface renamed the folder meanwhile, theirs stays.
-    const editedFrom = folders.find((folder) => folder.folderId === folderId)?.name;
+    // The name the field opened with (the shown name when the caller has none): if another
+    // surface renamed the folder since, even while the field was open, theirs stays.
+    const editedFrom = editedFromName ?? folders.find((folder) => folder.folderId === folderId)?.name;
     void withFolders((latest) => {
       const current = latest.find((folder) => folder.folderId === folderId);
       if (!current || current.name === trimmed) return null;

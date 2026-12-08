@@ -80,7 +80,9 @@ export function DesktopFolderTile({
   );
 }
 
-function FolderNameInput({ initial, onCommit, onCancel, label }: { initial: string; onCommit: (name: string) => void; onCancel: () => void; label: string }) {
+/** `onCommit` also gets the name the field opened with, so a rename made elsewhere meanwhile is never overwritten. */
+function FolderNameInput({ initial, onCommit, onCancel, label }: { initial: string; onCommit: (name: string, editedFrom: string) => void; onCancel: () => void; label: string }) {
+  const [editedFrom] = useState(initial);
   const [value, setValue] = useState(initial);
   const ref = useRef<HTMLInputElement>(null);
   const done = useRef(false);
@@ -102,14 +104,14 @@ function FolderNameInput({ initial, onCommit, onCancel, label }: { initial: stri
         event.stopPropagation();
         if (event.key === "Enter") {
           done.current = true;
-          onCommit(value);
+          onCommit(value, editedFrom);
         } else if (event.key === "Escape") {
           done.current = true;
           onCancel();
         }
       }}
       onBlur={() => {
-        if (!done.current) onCommit(value);
+        if (!done.current) onCommit(value, editedFrom);
       }}
     />
   );
@@ -156,7 +158,7 @@ export function DesktopFolderPopover({
             <FolderNameInput
               initial={folder.name}
               label="Folder name"
-              onCommit={(name) => { setEditing(false); controller.commitFolderName(folder.folderId, name); }}
+              onCommit={(name, editedFrom) => { setEditing(false); controller.commitFolderName(folder.folderId, name, editedFrom); }}
               onCancel={() => setEditing(false)}
             />
           ) : (
@@ -259,7 +261,7 @@ export function DesktopFoldersLayer({
               <FolderNameInput
                 initial={folder.name}
                 label="New folder name"
-                onCommit={(name) => controller.commitFolderName(folder.folderId, name)}
+                onCommit={(name, editedFrom) => controller.commitFolderName(folder.folderId, name, editedFrom)}
                 onCancel={() => controller.cancelFolderName(folder.folderId)}
               />
             </span>

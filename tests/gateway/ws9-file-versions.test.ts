@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Hono } from "hono";
@@ -132,6 +132,72 @@ describe("WS-9 B2 file versions", () => {
     } finally {
       rmSync(outside, { recursive: true, force: true });
     }
+  });
+
+  // Detects: the parent folder swapped for a link out of the home between the path check and the write.
+  it("refuses a restore whose parent folder was replaced by a symlink while it ran", async () => {
+    git(homePath, "init", "-q");
+    mkdirSync(join(homePath, "docs"));
+    writeFileSync(join(homePath, "docs/notes.md"), "first\n");
+    git(homePath, "add", "docs/notes.md");
+    git(homePath, "commit", "-q", "-m", "first");
+    const first = git(homePath, "rev-parse", "HEAD");
+    const outside = mkdtempSync(join(tmpdir(), "ws9-outside-"));
+    try {
+      // The swap happens inside the restore: its "save the current version" commit runs this hook.
+      writeFileSync(join(homePath, ".git/hooks/pre-commit"), `#!/bin/sh\nmv "${homePath}/docs" "${homePath}/docs.real" && ln -s "${outside}" "${homePath}/docs"\n`, { mode: 0o755 });
+      writeFileSync(join(homePath, "docs/notes.md"), "unsaved draft\n");
+      const response = await restore("docs/notes.md", first);
+      expect(response.status).toBe(400);
+      expect(lstatSync(join(homePath, "docs")).isSymbolicLink()).toBe(true);
+      expect(readdirSync(outside)).toEqual([]);
+      expect(readdirSync(join(homePath, "docs.real"))).toEqual(["notes.md"]);
+      expect(readFileSync(join(homePath, "docs.real/notes.md"), "utf8")).toBe("unsaved draft\n");
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("restores a file in a subfolder and leaves no temp file behind", async () => {
+    git(homePath, "init", "-q");
+    mkdirSync(join(homePath, "docs"));
+    writeFileSync(join(homePath, "docs/notes.md"), "first\n");
+    git(homePath, "add", "docs/notes.md");
+    git(homePath, "commit", "-q", "-m", "first");
+    const first = git(homePath, "rev-parse", "HEAD");
+    writeFileSync(join(homePath, "docs/notes.md"), "second\n");
+    git(homePath, "commit", "-q", "-am", "second");
+    expect((await restore("docs/notes.md", first)).status).toBe(200);
+    expect(readFileSync(join(homePath, "docs/notes.md"), "utf8")).toBe("first\n");
+    expect(readdirSync(join(homePath, "docs"))).toEqual(["notes.md"]);
+  });
+
+  // Detects: a filename with git pathspec syntax matching other files' history, or staging them on restore.
+  it.each(["*.md", ":(glob)**", ":!notes.md", ":(top)"])("treats the filename %s literally in history and restore", async (name) => {
+    initRepo();
+    writeFileSync(join(homePath, name), "odd one\n");
+    git(homePath, "--literal-pathspecs", "add", "--", name);
+    git(homePath, "--literal-pathspecs", "commit", "-q", "-m", "odd file", "--", name);
+    const odd = git(homePath, "rev-parse", "HEAD");
+    writeFileSync(join(homePath, "secret.md"), "s\n");
+    git(homePath, "add", "secret.md");
+    git(homePath, "commit", "-q", "-m", "protected subject");
+    const query = new URLSearchParams({ path: name });
+    const listed = FileVersionsResponseSchema.parse(await (await app.request(`/api/files/versions?${query}`)).json());
+    expect(listed.status === "ok" ? listed.versions.map((version) => version.message) : null).toEqual(["odd file"]);
+
+    // The app bridge lists through the same service, without rename following.
+    const { listAppFileVersions } = await import("../../packages/gateway/src/app-files/version-ops.js");
+    const bridged = await listAppFileVersions(homePath, name);
+    expect(bridged.status === "ok" ? bridged.versions.map((version) => version.message) : null).toEqual(["odd file"]);
+
+    // A restore stages and commits that one file: other files' unsaved edits stay unsaved.
+    writeFileSync(join(homePath, "notes.md"), "unsaved in another file\n");
+    writeFileSync(join(homePath, name), "newer\n");
+    expect((await restore(name, odd)).status).toBe(200);
+    expect(readFileSync(join(homePath, name), "utf8")).toBe("odd one\n");
+    expect(git(homePath, "status", "--porcelain", "--", "notes.md")).toBe("M notes.md");
+    expect(git(homePath, "show", "--name-only", "--format=", "HEAD")).toBe(name);
   });
 
   it("refuses a restore inside a fenced project, as the write route does", async () => {

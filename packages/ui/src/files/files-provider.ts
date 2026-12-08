@@ -117,6 +117,39 @@ export interface FilesTrashReceipt {
   entryId?: string;
 }
 
+/** A file's content revision: its byte length and the lowercase hex SHA-256 of its bytes. */
+export interface FileRevision {
+  size: number;
+  sha256: string;
+}
+
+/**
+ * `trashIfUnchanged` against a gateway's `POST /api/files/delete-if-unchanged`,
+ * for any provider that has an authenticated `fetch` to that gateway.
+ */
+export async function gatewayTrashIfUnchanged(
+  fetchFn: typeof fetch, gatewayUrl: string, path: string, expect: FileRevision, signal?: AbortSignal,
+): Promise<FilesTrashReceipt | "changed"> {
+  const timeout = AbortSignal.timeout(30_000);
+  let response: Response;
+  try {
+    response = await fetchFn(`${gatewayUrl}/api/files/delete-if-unchanged`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ path, expect }),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    });
+  } catch (error: unknown) {
+    if (signal?.aborted) throw error;
+    throw new FilesProviderError("offline");
+  }
+  if (response.status === 409) return "changed";
+  if (!response.ok) throw new FilesProviderError(filesErrorForStatus(response.status));
+  const body = await response.json() as { trashPath?: unknown; entryId?: unknown };
+  if (typeof body.trashPath !== "string") throw new FilesProviderError("unavailable");
+  return { trashPath: body.trashPath, ...(typeof body.entryId === "string" ? { entryId: body.entryId } : {}) };
+}
+
 /** Why a file job (Compress, Extract, batch Rename) was refused; the UI says it in plain words. */
 export type FilesJobErrorCode = "conflict" | "too_large" | "unsafe_archive" | "busy" | "not_found" | "no_access" | "offline" | "unavailable";
 
@@ -155,6 +188,12 @@ export interface FilesMutations {
   duplicate(path: string): Promise<void>;
   /** Moves to the computer's Trash and returns what Undo needs. */
   trash(path: string): Promise<FilesTrashReceipt>;
+  /**
+   * Moves a file to Trash only if it still holds exactly these bytes, compared and
+   * trashed in one step on the computer; "changed" when it holds anything else.
+   * A move between computers removes its source files with this and nothing else.
+   */
+  trashIfUnchanged?(path: string, expect: FileRevision, signal?: AbortSignal): Promise<FilesTrashReceipt | "changed">;
   restore(receipt: FilesTrashReceipt): Promise<void>;
 }
 
@@ -311,6 +350,7 @@ export function createGatewayFilesProvider(
         if (typeof body.trashPath !== "string") throw new FilesProviderError("unavailable");
         return { trashPath: body.trashPath, ...(typeof body.entryId === "string" ? { entryId: body.entryId } : {}) };
       },
+      trashIfUnchanged: (path, expect, signal) => gatewayTrashIfUnchanged(fetchFn, gatewayUrl, path, expect, signal),
       restore: (receipt) => postJson(fetchFn, `${gatewayUrl}/api/files/trash/restore`, receipt).then(() => undefined),
     },
     versions: {

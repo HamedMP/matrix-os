@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { EmbedService } from "@desktop/main/embeds/embed-service";
 import type { Bounds } from "@desktop/main/embeds/embed-manager";
 import { createBrowserRouter, routedPartitionFor } from "@desktop/main/browser-router/router";
-import { migrateLegacyBrowserSession } from "../../desktop/src/renderer/src/features/browser/Ws9NativeBrowser";
 
 vi.mock("electron", () => ({
   net: { request: vi.fn() },
@@ -142,20 +141,6 @@ describe("WS-9 C2 routed browser embeds", () => {
     expect((await embeds.open({ kind: "browser", url: "https://example.com", route: "build", bounds: BOUNDS })).state).toBe("failed");
     expect((await embeds.open({ kind: "browser", url: "file:///etc/passwd", route: "build", bounds: BOUNDS })).state).toBe("failed");
     expect(open).not.toHaveBeenCalled();
-  });
-});
-
-describe("WS-9 C1 Electron tab migration", () => {
-  it("moves the old session's tabs to This Mac once and removes the old key", () => {
-    const store = new Map<string, string>([["matrix.desktop.browser.session.v1", JSON.stringify({
-      tabs: [{ id: "a", url: "https://example.com/" }, { id: "b", url: "javascript:alert(1)" }, { id: "c", url: null }],
-      activeId: "a",
-    })]]);
-    const storage = { getItem: (key: string) => store.get(key) ?? null, removeItem: (key: string) => { store.delete(key); } };
-    const migrated = migrateLegacyBrowserSession(storage);
-    expect(migrated?.tabs.map((tab) => [tab.mode, tab.computerId, tab.url])).toEqual([["this_mac", "local", "https://example.com/"]]);
-    expect(store.has("matrix.desktop.browser.session.v1")).toBe(false);
-    expect(migrateLegacyBrowserSession(storage)).toBeNull();
   });
 });
 

@@ -39,10 +39,13 @@ describe("WS-9 Electron Browser tabs per account", () => {
     expect(store.size).toBe(0);
   });
 
-  it("moves the old installation-wide tabs into the first signed-in account only", () => {
+  it("never hands the old installation-wide tabs to an account (they have no owner)", () => {
+    // Codex r2 P0: on a shared Mac the first account to open Browser would see the previous user's URLs.
     const { storage, store } = memoryStorage();
     store.set("matrix.desktop.browser.session.v1", JSON.stringify({ tabs: [{ url: "https://old.example/" }] }));
-    expect(JSON.stringify(browserTabsPersistence("user_alice", storage)!.load())).toContain("old.example");
+    expect(browserTabsPersistence("user_alice", storage)!.load()).toBeNull();
     expect(browserTabsPersistence("user_bob", storage)!.load()).toBeNull();
+    // Today's Browser (WS-9 off) keeps its own tabs.
+    expect(store.has("matrix.desktop.browser.session.v1")).toBe(true);
   });
 });
