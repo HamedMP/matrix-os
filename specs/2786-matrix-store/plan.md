@@ -61,7 +61,7 @@ The plan has three GitHub native stacks (6 + 6 + 2 layers) and two standalone PR
 | Matrix-absorbed spend policy | WS-15 | S-B2 | spec caps, enforced locally on the platform |
 | Get Started moved off `/api/app-gallery` | WS-15 | S-R2 | `/api/app-gallery` stays; S-R2 keeps `app-gallery/routes.ts` |
 | Native Mobile screens on `client.store` | WS-17 | after S-A6 | Web Mobile only |
-| A platform-to-computer push channel (optional, spec Q15) | WS-2 | S-B4, S-C2 | the gateway platform-change poller (30 s while pending) |
+| Platform `client.subscribe(name, { after })` with S5 replay (spec Q15) | WS-2 A4 | S-B4, S-C2 | event-dependent slices wait for the producer |
 
 Cross-workstream changes go through a contract PR in WS-2 owned by the coordinator; WS-8 never edits another workstream's owned paths.
 
@@ -254,7 +254,7 @@ Cross-workstream changes go through a contract PR in WS-2 owned by the coordinat
   - a verified static listing with no `dist/` installs and opens through the existing static app route;
   - a failure at each step leaves no visible `apps/<slug>`, and `matrix.json` is published last;
   - a crash after publish finishes as `installed` on boot;
-  - the staging sweeper skips symlinks (`lstat`) and removes staging older than 24 h;
+  - the staging sweeper skips symlinks (`lstat`) and removes abandoned staging older than 24 h after rechecking live job and draft references;
   - the watchdog marks `stalled` after 90 s;
   - shutdown aborts the in-flight download and leaves the job resumable; nothing is written after `close()`.
 - `tests/platform/store/signing.test.ts`: the signature covers `{listingId, versionId, artifactSha256, reviewState}`, and going `live` re-signs.
@@ -273,9 +273,9 @@ Cross-workstream changes go through a contract PR in WS-2 owned by the coordinat
 **Files:**
 
 - Gateway:
-  - `packages/gateway/src/store/{installed,updates-poller,uninstall,pending-drops,kill-list,limited-mode,platform-changes}.ts`
+  - `packages/gateway/src/store/{installed,updates-poller,uninstall,pending-drops,kill-list,limited-mode}.ts`
   - `packages/gateway/src/app-capabilities/policy.ts`, an additive export `readLimitedServices(homePath, app)` and an owner-session grant mutation over the same store as R-IN-7 (coordinate with the owner of 2732). Load the installed manifest and accept only explicitly approved declared actions for the requested service on that installation
-- Platform: `packages/platform/src/store/{updates-routes,kill-routes,changes-routes}.ts`
+- Platform: `packages/platform/src/store/{updates-routes,kill-routes}.ts`
 - Client: `packages/client/src/store/installed.ts`
 - UI: `packages/ui/src/store/{MyApps,UpdatesPanel,InstalledTable,LimitedModeBanner,UninstallDialog}.tsx`
 - Hosts: the title-bar `Limited` badge adapter in `shell/src/components/store/` and `desktop/src/renderer/src/features/store/`
@@ -295,7 +295,6 @@ Cross-workstream changes go through a contract PR in WS-2 owned by the coordinat
   - tables are dropped only after the window and only when "delete data" was chosen;
   - a restart inside the window neither loses nor hastens the drop (`store_pending_drops`).
 - `tests/gateway/store/kill-list.test.ts`: a quarantined app's document is refused and its data kept; a kill list with a bad signature or an older sequence is ignored.
-- `tests/gateway/store/platform-changes.test.ts`: the poller resumes from its stored cursor, emits each change once, and backs off on failure.
 - `tests/e2e/store/perf.e2e.test.ts`, My apps case: 10k rows scroll with no long task over 50 ms (Playwright long-task observer; jsdom cannot measure this).
 - `tests/e2e/store/{limited-mode,my-apps}.e2e.test.ts`
 
@@ -415,6 +414,7 @@ Ships one host-bundle release after S-R1, so the previous bundle never reads a d
   - resumes from the last committed chunk after a restart;
   - the heartbeat watchdog works;
   - a relay outage pauses at the AI step and keeps the deterministic findings;
+  - when the daily budget pauses a draft, advance the clock past 24 h and the budget reset and run the real staging sweep. The draft keeps its exact clean copy and findings and resumes at its committed chunk. Discard releases the slot, and unreferenced staging is removed by the sweep;
   - relay output that fails `StoreScrubFindingSchema`, or that tries to add instructions, is dropped and logged, never applied.
 - `tests/platform/store/scrub-relay.test.ts`:
   - machine auth is required;
@@ -483,9 +483,10 @@ Ships one host-bundle release after S-R1, so the previous bundle never reads a d
   - a decision is a single transition under a revision check, and the version state, the live pointer and the re-signature commit together;
   - public first publish requires human review, and an org or link listing with unchanged scopes does not.
 - `tests/platform/store/r2-orphans.test.ts`: the daily sweep deletes unreferenced objects older than 24 h.
+- Test review delivery through the WS-2 A4 platform stream, including bounded replay after a disconnect, revision deduplication and a snapshot reload on `resync_required`.
 - `tests/e2e/store/publish-journey.e2e.test.ts` (through 79.18)
 
-**Acceptance:** a fixture public submission reaches `in_review`, a reviewer approves it, it reaches the creator's computer through the platform-change poller, and it is listed and installable through S-A5.
+**Acceptance:** a fixture public submission reaches `in_review`, a reviewer approves it, the creator receives the committed decision through the WS-2 platform stream, and it is listed and installable through S-A5.
 
 ### S-B5. feat(store): publisher listings, rejection with appeal, analytics
 
@@ -575,6 +576,7 @@ Ships one host-bundle release after S-R1, so the previous bundle never reads a d
   - a non-admin gets 403;
   - a decision is applied exactly once (`ON CONFLICT`), together with the request status in one transaction;
   - toggles are revision-checked.
+- Test authorized org request and decision delivery through the WS-2 A4 platform stream. Reconnect updates the existing Inbox item once. A revoked admin cannot receive queue events.
 - `tests/e2e/store/org-store.e2e.test.ts`
 
 **Acceptance:** Rosa approves in one click, and the member is notified and the install resumes.

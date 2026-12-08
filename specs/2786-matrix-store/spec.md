@@ -411,7 +411,6 @@ Checked against `get_metadata` on 3187:148388 on 2026-12-07: the section has 74 
 - `store_scrub_chunks(draft_id, chunk_index, status, findings jsonb)`, with `PK(draft_id, chunk_index)`
 - `store_scrub_decisions(draft_id, finding_id, decision removed|kept, revision)`
 - `store_pending_drops(app_slug PK, tables jsonb, drop_after, revision)` (R-MY-4)
-- `store_sync_cursor(kind PK, cursor, updated_at)` for the platform-change poller (see Integration wiring)
 
 The gateway repository receives the owner Postgres handle by injection and never closes it; the gateway's shutdown path owns the pool.
 
@@ -514,9 +513,9 @@ Installed-state truth stays in the manifest's `installed_from` field.
 - **Gateway.**
   - `registerAppManagementRoutes(app, { homePath, store: { platformUrl, machineToken, db } })` registers the store routes beside the gallery routes (`server/app-management-routes.ts:24-26`). Its only caller is `server/home-utility-routes.ts:199`, not `server.ts`, so the single-line options change lands there. When `platformUrl` or the machine token is missing, the routes still mount and answer `unavailable`.
   - `createStoreJobRunner` resumes jobs left non-terminal on boot, and runs due `store_pending_drops`.
-  - The update poller, the kill-list poller and the platform-change poller are timers, cleared on shutdown.
-  - **Platform-to-computer delivery.** The platform cannot push to a computer, so review decisions, reviewer replies, org requests and org decisions reach the WS-2 event stream through the gateway's platform-change poller: `GET /internal/containers/:handle/store/changes?cursor=` every 30 s while this owner has a non-terminal version or pending org request (or is an org admin with a queue), and every 6 h otherwise. The cursor is stored in `store_sync_cursor`, and each change is emitted locally as its `store.*` event.
-  - The staging sweeper runs every hour with `lstat` and skips symlinks, removing staging older than 24 h.
+  - Clear the update and kill-list pollers on shutdown.
+  - **Platform delivery.** WS-2 A4 publishes committed review decisions, reviewer replies, org requests and org decisions on the authorized platform stream. Store consumers use `client.subscribe(name, { after })` with the S5 cursor. Reconnect uses bounded replay, and `resync_required` reloads the authorized snapshot. Deduplicate deliveries by event sequence and entity revision. Recheck current org membership and role for admin events. S-B4 and S-C2 depend on A4.
+  - The hourly staging sweep uses `lstat` and skips symlinks. It deletes abandoned, unreferenced staging after 24 h. Keep a clean copy referenced by a live, paused or resumable draft until the draft is submitted or discarded. Recheck the draft reference and revision under its mutation guard immediately before removing a copy.
   - **Shutdown drain**, in this order: stop accepting new Store mutations (`busy`); stop the pollers and the sweeper; abort in-flight downloads and relay calls through their `AbortController`s; leave jobs and scrubs non-terminal at their last committed step, so the boot resume picks them up; then drop the reference to the repository handle (the gateway closes the pool it owns). The job runner never writes after `close()`.
 - **Platform shutdown.** The stops of `createStoreChecksWorker` and the R2 orphan sweeper are added to the platform close list. An in-flight check releases its lease on stop, or the 2 min lease reclaims it after a crash.
 - **Flags.**
@@ -528,7 +527,7 @@ Installed-state truth stays in the manifest's `installed_from` field.
 
 | From | Interfaces |
 |---|---|
-| WS-2 | `createMatrixClient`, `client.computer(slot)`, `APP_OS_OPERATIONS` + `PUBLIC_API_BINDINGS` entries and `defineApiRoute`, `client.computer(slot).subscribe` (S5 cursor convention), `featureGate` (server) and `client.flags.get` (client) |
+| WS-2 | `createMatrixClient`, `client.computer(slot)`, `APP_OS_OPERATIONS` + `PUBLIC_API_BINDINGS` entries and `defineApiRoute`, `client.computer(slot).subscribe` and platform `client.subscribe` (S5 cursor convention), `featureGate` (server) and `client.flags.get` (client) |
 | WS-3 | `registerTabSurface('__matrix-store__')`, the Apps rail sidebar entry API, `useStudioComputers()` for the install target, the ⌘K command registry (R-UI-3), the status-bar progress item for R-IN-8 (fallback until it lands: a persistent toast) |
 | WS-9 | `desktop.icons.placeNew({ path, badge: 'new', undoMs: 5000 })`, the dock pin API for "Pin to dock", the Web Canvas launcher badge; the app icon menu calls our `store.installed.uninstall` |
 | WS-11 | `resolveOrgRole(clerkUserId, orgId)`, `sharing.shareAppWithOrg(slug, orgId)` |
@@ -603,7 +602,7 @@ Installed-state truth stays in the manifest's `installed_from` field.
   - OAuth pending map of 16 entries with a 10 min TTL.
 
   The subscriber caps come from WS-2.
-- Staging: 4 install slots plus 3 draft workspaces, a 24 h TTL, and an hourly symlink-safe sweep.
+- Staging: 4 install slots and 3 draft workspaces per owner, including paused drafts. Submission or discard releases the draft slot and makes its workspace eligible for cleanup. The 24 h cleanup TTL applies to abandoned staging without a live reference. The hourly symlink-safe sweep rechecks the reference before deletion.
 - Scrub budgets:
   - at most 400k tokens per draft version;
   - at most 2M tokens per owner per day;
@@ -698,7 +697,7 @@ Kept on purpose:
 12. **Web screenshot capture.** Browsers cannot screenshot a sandboxed `srcdoc` iframe. Proposal: inject a DOM rasterizer into the preview frame only and treat its output as "captured" (no human review). The alternative is upload-only on Web, which sends every Web creator to human review. Which one?
 13. **Privacy-check copy and AI retention.** The draft copy "Your code never leaves this computer" is false, because the AI pass sends code chunks. Is "Your app and its data stay on this computer. Only the text being checked goes to Matrix AI, which doesn't keep it." acceptable, and do the managed route's terms allow "doesn't keep it"?
 14. **Reporting a listing.** Figma has "Report a problem" only on 79.28. Should the detail page (79.4) also get "Report this app" for a public store, and is "5 distinct reporters in 7 days flags the listing" the right threshold?
-15. **Platform-to-computer delivery.** Review decisions and org requests reach computers by polling (30 s while something is pending, 6 h otherwise). Is a 30 s delay acceptable for "Rosa approves in one click", or should WS-2 provide a platform push channel?
+15. **Platform delivery, resolved.** Review and org events use the WS-2 A4 platform stream and S5 replay.
 
 
 ## Program reconciliation (2780, 2026-12-07)
