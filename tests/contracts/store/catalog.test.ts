@@ -98,6 +98,23 @@ describe("store contracts: one artifact validation for the platform and the comp
     expect(validateStoreArtifact([file("index.html"), manifest("name")]).ok).toBe(true);
   });
 
+  it.each(["ctid", "xmin", "xmax", "cmin", "cmax", "tableoid", "oid"])("refuses the PostgreSQL system column %s, which the app database cannot create", column => {
+    const manifest = (name: string) => file("matrix.json", JSON.stringify({ storage: { tables: { plants: { columns: { [name]: "text" } } } } }));
+    expect(validateStoreArtifact([file("index.html"), manifest(column)])).toEqual({ ok: false, check: "manifest", detail: "invalid_storage" });
+    // Only the exact reserved names: a longer name that contains one is an ordinary column.
+    expect(validateStoreArtifact([file("index.html"), manifest(`${column}_at`)]).ok).toBe(true);
+  });
+
+  it("refuses a path component the host filesystem cannot hold (over 255 UTF-8 bytes)", () => {
+    const accepts = (path: string) => validateStoreArtifact([file("index.html"), file(path)]);
+    expect(accepts(`assets/${"a".repeat(255)}`).ok).toBe(true);
+    expect(accepts(`assets/${"a".repeat(256)}`)).toEqual({ ok: false, check: "manifest", detail: "unsafe_path" });
+    expect(accepts(`${"a".repeat(256)}/logo.png`)).toEqual({ ok: false, check: "manifest", detail: "unsafe_path" });
+    // 85 three-byte characters are 255 bytes; 86 are 258 bytes in 86 characters.
+    expect(accepts(`${"日".repeat(85)}`).ok).toBe(true);
+    expect(accepts(`${"日".repeat(86)}`)).toEqual({ ok: false, check: "manifest", detail: "unsafe_path" });
+  });
+
   it.each([
     [["assets", "assets/images/logo.png"]],
     [["assets/images/logo.png", "assets"]],
