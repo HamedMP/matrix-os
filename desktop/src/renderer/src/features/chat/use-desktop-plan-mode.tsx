@@ -15,7 +15,7 @@ export function useDesktopPlanMode(input: {
   catalog: CanonicalProviderCatalog | null | undefined;
   selection: CanonicalComposerSelection | null;
   onSelectionChange(selection: CanonicalComposerSelection): void;
-  onSubmit(submission: SharedChatComposerSubmission): void;
+  onSubmit(submission: SharedChatComposerSubmission): void | Promise<unknown>;
   canApprove: boolean;
   draftEmpty: boolean;
 }): ReactNode {
@@ -32,8 +32,11 @@ export function useDesktopPlanMode(input: {
       canApprove={canApprove}
       draftEmpty={draftEmpty}
       onApprove={() => {
-        onSelectionChange({ ...selection, interactionMode: ACT_INTERACTION_MODE });
-        onSubmit({ ...buildSharedChatComposerSubmission(APPROVE_PLAN_TEXT, []), interactionMode: ACT_INTERACTION_MODE });
+        // Submit first, then switch to Act: changing the selection mid-submission would cancel the approval turn.
+        const approved = onSubmit({ ...buildSharedChatComposerSubmission(APPROVE_PLAN_TEXT, []), interactionMode: ACT_INTERACTION_MODE });
+        void Promise.resolve(approved).catch((error: unknown) => {
+          console.warn("[chat] Plan approval send failed:", error instanceof Error ? error.name : "UnknownError");
+        }).finally(() => onSelectionChange({ ...selection, interactionMode: ACT_INTERACTION_MODE }));
       }}
     />
   );

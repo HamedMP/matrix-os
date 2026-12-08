@@ -74,7 +74,7 @@ export function WorkRail({
   onNewProjectChat: newProjectChat,
   onSelectProject: selectProject,
   onSelectChat: selectChat,
-  onOpenAgents,
+  onOpenAgents, rowFork,
   onStartAgentChat,
   onOpenBotChat,
   onChatDeleted,
@@ -96,6 +96,8 @@ export function WorkRail({
   activeProjectSlug?: string;
   onNewGlobalChat: () => void;
   onOpenAgents?: () => void;
+  /** WS-5 row Fork for this computer's own rail, with its failure copy. */
+  rowFork?: { fork: ((record: { chat: { id: string } }) => void) | null; error: string | null };
   onStartAgentChat?: StartAgentChat;
   onOpenBotChat?: (chatId: string) => void;
   onCreateProject: () => void;
@@ -632,6 +634,7 @@ export function WorkRail({
         onSelectChat={onSelectChat}
         onPinChat={updatePinned}
         onArchiveChat={(record) => { void archiveChat(record); }}
+        {...(rowFork?.fork ? { onForkChat: rowFork.fork } : {})}
         onArchiveProject={project => setArchiveProjectTarget({ project, actionId: canonicalChatRequestId() })}
         onDeleteChat={(record) => {
           setDeleteChatError(null);
@@ -657,7 +660,7 @@ export function WorkRail({
     onRenameStart={() => { if (renamePending) return; setRenameError(null); setRenamingPlacement(placement); setRenamingChatId(record.chat.id); }}
     onRenameCommit={(title) => { void renameChat(record, title); }} onRenameCancel={() => setRenamingChatId(null)}
     onSelect={() => onSelectChat(record)}
-    onPin={() => updatePinned(record)} onArchive={() => { void archiveChat(record); }} onDelete={() => { setDeleteChatError(null); setDeleteChatTarget(record); }} /></WorkRailOrderItem>;
+    onPin={() => updatePinned(record)} onArchive={() => { void archiveChat(record); }} onDelete={() => { setDeleteChatError(null); setDeleteChatTarget(record); }} {...(rowFork?.fork ? { onFork: () => rowFork.fork!(record) } : {})} /></WorkRailOrderItem>;
 
   return (
     <WorkRailOrderContext.Provider value={{manual:true,move:order.move,scopeKey:order.scopeKey}}><nav
@@ -713,6 +716,7 @@ export function WorkRail({
           <p role="alert" className="px-2 py-3 text-xs" style={{ color: "var(--danger-text)" }}>{renameError}</p>
         ) : null}
         {archiveError ? <p role="alert" className="px-2 py-3 text-xs" style={{ color: "var(--danger-text)" }}>{archiveError}</p> : null}
+        {rowFork?.error ? <p role="alert" className="px-2 py-3 text-xs" style={{ color: "var(--danger-text)" }}>{rowFork.error}</p> : null}
       </WorkRailScrollArea>
       <ChatArchiveFeedback notice={archiveUndo} enabled={searchShortcutActive && authorityReady && !searchOpen}
         busy={archiveUndoPending} error={archiveError} onUndo={() => { void undoArchive(); }} onViewArchived={openArchivedList}/>

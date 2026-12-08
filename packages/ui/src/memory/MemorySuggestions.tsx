@@ -14,15 +14,22 @@ export function MemorySuggestions({ client, count, onChanged }: { client: Memory
   const [items, setItems] = useState<MemoryItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [reload, setReload] = useState(0);
   useEffect(() => {
     if (count === 0) { setItems([]); return; }
     let current = true;
-    client.list({ state: "suggested", limit: 50 }).then((page) => { if (current) setItems(page.items); }).catch((cause: unknown) => {
+    client.list({ state: "suggested", limit: 50 }).then((page) => {
+      if (!current) return;
+      setItems(page.items);
+      setLoadFailed(false);
+      setError(null);
+    }).catch((cause: unknown) => {
       console.warn("[memory] Suggestions failed:", cause instanceof Error ? cause.name : "UnknownError");
-      if (current) setError(MEMORY_COPY.loadFailed);
+      if (current) { setLoadFailed(true); setError(MEMORY_COPY.loadFailed); }
     });
     return () => { current = false; };
-  }, [client, count]);
+  }, [client, count, reload]);
   const act = useCallback(async (item: MemoryItem, keep: boolean) => {
     setPending(item.id);
     setError(null);
@@ -46,7 +53,12 @@ export function MemorySuggestions({ client, count, onChanged }: { client: Memory
         Matrix wants to remember · {items?.length ?? count}
       </h2>
       <p className="mt-0.5 text-xs" style={{ color: "var(--text-secondary)" }}>Nothing here is used until you keep it.</p>
-      {error ? <p role="alert" className="mt-2 text-xs" style={{ color: "var(--danger)" }}>{error}</p> : null}
+      {error ? (
+        <p role="alert" className="mt-2 flex items-center gap-2 text-xs" style={{ color: "var(--danger)" }}>
+          {error}
+          {loadFailed ? <button type="button" className="underline" onClick={() => setReload((value) => value + 1)}>Retry</button> : null}
+        </p>
+      ) : null}
       <ul className="mt-2 flex flex-col gap-2">
         {(items ?? []).map((item) => (
           <li key={item.id} className="flex flex-wrap items-center gap-2">

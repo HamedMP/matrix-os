@@ -43,6 +43,7 @@ export function WorkRailChatRow({
   moveItems,
   moving = false,
   nowMs,
+  onFork,
 }: {
   record: ChatNavigationRecord;
   active: boolean;
@@ -66,6 +67,8 @@ export function WorkRailChatRow({
   moving?: boolean;
   /** When set, the row shows when the Chat started. */
   nowMs?: number;
+  /** WS-5 row Fork; absent when the flags are off or the rail belongs to another computer. */
+  onFork?: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
@@ -89,7 +92,7 @@ export function WorkRailChatRow({
     pinned, busy: Boolean(record.activeRun), onRename: () => scheduleRename(20), onPin,
     ...(moveItems ? { moveItems } : {}),
     ...(onToggleRead ? { onToggleRead, readLabel: isChatUnread(record) ? "Mark as read" as const : "Mark as unread" as const } : {}),
-    ...(onArchive ? { onArchive } : {}), onDelete,
+    ...(onFork ? { onFork } : {}), ...(onArchive ? { onArchive } : {}), onDelete,
   }).map((item) => item.label === "Rename" ? { ...item, disabled: renameDisabled }
     : item.label === "Pin" || item.label === "Unpin" ? { ...item, disabled: pinning }
     : item.label === "Move to project" ? { ...item, disabled: moving || Boolean(record.activeRun) }
