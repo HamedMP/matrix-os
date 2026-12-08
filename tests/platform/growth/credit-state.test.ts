@@ -4,6 +4,7 @@ import { CreditStateSchema } from '../../../packages/contracts/src/growth/index.
 import { seedFigmaFreeAiPolicy } from '../../../packages/platform/src/growth/campaign-seed.js';
 import { readCreditState } from '../../../packages/platform/src/growth/credit-state.js';
 import { createTestPlatformDb, destroyTestPlatformDb } from '../platform-db-test-helper.js';
+import { setFreeAiPolicyGate } from '../../../packages/platform/src/growth/free-ai-policy.js';
 import { addRuntime, enableGlobalPolicy, fundedHarness, USD } from './funded-fixture.js';
 
 /**
@@ -19,9 +20,10 @@ describe('credit state', () => {
   beforeEach(async () => {
     ({ db } = await createTestPlatformDb());
     await enableGlobalPolicy(db);
+    setFreeAiPolicyGate(async () => true);
     await seedFigmaFreeAiPolicy(db, DAY);
   });
-  afterEach(async () => { await destroyTestPlatformDb(db); });
+  afterEach(async () => { setFreeAiPolicyGate(null); await destroyTestPlatformDb(db); });
 
   it('matches what admission spent and caps a free owner without add-on credit', async () => {
     const h = fundedHarness(db, { now: DAY });

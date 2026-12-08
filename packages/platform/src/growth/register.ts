@@ -10,6 +10,7 @@ import { createWaitlistRoutes, type GrowthTelemetry } from './waitlist-routes.js
 import { createClaimRoutes } from './claim-routes.js';
 import { createCampaignOperatorRoutes } from './campaign-operator-routes.js';
 import { seedFigmaFreeAiPolicy } from './campaign-seed.js';
+import { setFreeAiPolicyGate } from './free-ai-policy.js';
 import { createMilestoneRuntimeRoutes } from './milestone-runtime-routes.js';
 import { createRuntimeStateRoutes } from './runtime-state-routes.js';
 import { createCreditStateRoutes } from './credit-state.js';
@@ -94,6 +95,8 @@ export function registerGrowthRoutes(app: Hono<any>, deps: RegisterGrowthDeps): 
     }));
     app.route('/internal/ai-funded', createCampaignOperatorRoutes({ db: deps.db, operatorSecret: deps.env.PLATFORM_SECRET, gates }));
   }
+  // The saved free AI policy applies only while its switch is on (checked live on every use).
+  setFreeAiPolicyGate(() => gates.enabled('starterCampaigns', 'matrix-platform'));
   void gates.enabled('starterCampaigns', 'matrix-platform').then(async (on) => {
     if (on) await seedFigmaFreeAiPolicy(deps.db, new Date());
   }).catch((error: unknown) => {
