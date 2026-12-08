@@ -1127,3 +1127,158 @@ export const NEED_COPY: Record<RabbitNeedKind, { title: string; fix: string }> =
   access: { title: "Can't reach a tool or computer", fix: "Check access" },
   information: { title: "Has a question", fix: "Answer" },
 };
+
+// ---------------------------------------------------------------------------
+// Brain on the phone (MB-B1, MB-B2, M7.1/M7.5/M7.6). swarm-stub: lenient
+// replicas of WS-7 BrainAskResult / BrainCapture / BrainDailyResponse
+// (hamed/ws7-brain, routes under /api/brain) until they reach main.
+// ---------------------------------------------------------------------------
+
+export const Ws7AskResultSchema = z.object({
+  status: z.enum(["answered", "ungrounded", "no_sources", "no_route", "timed_out", "failed"]),
+  answer: z.string().max(8_000).nullable(),
+  sources: z.array(z.object({ n: z.number().int(), title: z.string().max(300), path: z.string().max(512).nullable(), excerpt: z.string().max(1_200) }).passthrough()).max(8),
+}).passthrough();
+export type Ws7AskResult = z.infer<typeof Ws7AskResultSchema>;
+
+export const Ws7CaptureSchema = z.object({
+  id: z.string().min(1).max(64),
+  clientCaptureId: z.string().max(64),
+  status: z.enum(["saved", "undone"]),
+  targetPath: z.string().max(512),
+  undoUntil: z.string().max(64),
+  replayed: z.boolean(),
+}).passthrough();
+export type Ws7Capture = z.infer<typeof Ws7CaptureSchema>;
+
+export const Ws7DailySchema = z.object({
+  date: z.string().max(10),
+  path: z.string().max(512),
+  note: z.object({ content: z.string() }).passthrough().nullable(),
+  captured: z.array(z.object({ id: z.string(), text: z.string(), createdAt: z.string() }).passthrough()).max(200),
+}).passthrough();
+export type Ws7Daily = z.infer<typeof Ws7DailySchema>;
+
+/** What the Ask screen says. It never answers without a source (MB-B1). */
+export function askOutcome(result: Ws7AskResult): { kind: "answer"; text: string } | { kind: "notice"; text: string } {
+  if (result.status === "answered" && result.answer && result.sources.length > 0) return { kind: "answer", text: result.answer };
+  switch (result.status) {
+    case "answered":
+    case "no_sources":
+    case "ungrounded":
+      return { kind: "notice", text: "Nothing in your brain answers that yet." };
+    case "no_route":
+      return { kind: "notice", text: "No AI is set up to answer on this computer." };
+    case "timed_out":
+      return { kind: "notice", text: "That took too long. Try a shorter question." };
+    default:
+      return { kind: "notice", text: "Couldn't ask your brain. Try again." };
+  }
+}
+
+/** Where a capture landed, in words ("Saved to today's note" / "Saved to People/Ana"). */
+export function captureFiledLabel(targetPath: string): string {
+  if (/^Daily\//.test(targetPath) || /\d{4}-\d{2}-\d{2}\.md$/.test(targetPath)) return "Saved to today's note";
+  return `Saved to ${targetPath.replace(/\.md$/, "")}`;
+}
+
+/** The device-local date and time a capture carries (YYYY-MM-DD, HH:MM). */
+export function localStamp(at: Date): { localDate: string; localTime: string } {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return {
+    localDate: `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`,
+    localTime: `${pad(at.getHours())}:${pad(at.getMinutes())}`,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Matrix Store on the phone (MB-T1, M9.1-M9.4). swarm-stub: lenient replicas of
+// WS-8 StoreListingView / StoreHome / search (hamed/ws8-store, /api/store/*).
+// Apps are free only: there is no purchase element anywhere (MB-T1).
+// ---------------------------------------------------------------------------
+
+export const Ws8ListingSchema = z.object({
+  id: z.string().min(1).max(200),
+  slug: z.string().min(1).max(100),
+  kind: z.string().max(20),
+  name: z.string().min(1).max(80),
+  tagline: z.string().max(200),
+  description: z.string().max(4_000),
+  category: z.string().max(40),
+  creator: z.object({ name: z.string().max(120) }).passthrough(),
+  firstParty: z.boolean(),
+  rating: z.object({ average: z.number(), count: z.number().int() }).passthrough(),
+  installCount: z.number().int(),
+  worksWith: z.array(z.object({ name: z.string().max(80), optional: z.boolean().optional() }).passthrough()).max(8),
+  highlights: z.array(z.string().max(200)).max(4),
+  installed: z.boolean().optional(),
+}).passthrough();
+export type Ws8Listing = z.infer<typeof Ws8ListingSchema>;
+
+const Ws8SectionSchema = z.object({ status: z.string().max(10), items: z.array(z.unknown()).max(12).optional() }).passthrough();
+export const Ws8HomeSchema = z.object({
+  featured: z.unknown().nullable(),
+  sections: z.object({ topApps: Ws8SectionSchema, newThisWeek: Ws8SectionSchema, madeByMatrix: Ws8SectionSchema }).passthrough(),
+  stale: z.boolean(),
+}).passthrough();
+export const Ws8PageSchema = z.object({ items: z.array(z.unknown()).max(50), nextCursor: z.string().max(256).nullable() }).passthrough();
+
+export interface StoreCard {
+  id: string;
+  name: string;
+  tagline: string;
+  maker: string;
+  rating: string;
+  installed: boolean;
+  needs: string[];
+  optional: string[];
+  description: string;
+  highlights: string[];
+}
+
+export function storeCard(wire: Ws8Listing): StoreCard {
+  return {
+    id: wire.id,
+    name: wire.name,
+    tagline: wire.tagline,
+    maker: wire.firstParty ? "Made by Matrix" : wire.creator.name,
+    rating: wire.rating.count > 0 ? `${wire.rating.average.toFixed(1)} · ${wire.rating.count} ${wire.rating.count === 1 ? "rating" : "ratings"}` : "No ratings yet",
+    installed: wire.installed === true,
+    needs: wire.worksWith.filter((item) => !item.optional).map((item) => item.name),
+    optional: wire.worksWith.filter((item) => item.optional).map((item) => item.name),
+    description: wire.description,
+    highlights: wire.highlights,
+  };
+}
+
+export function parseListings(items: readonly unknown[]): StoreCard[] {
+  return items.map((item) => Ws8ListingSchema.safeParse(item)).flatMap((parsed) => (parsed.success ? [storeCard(parsed.data)] : []));
+}
+
+export interface StoreHomeView {
+  featured: StoreCard | null;
+  sections: { id: "topApps" | "newThisWeek" | "madeByMatrix"; title: string; state: "ok" | "error"; items: StoreCard[] }[];
+  stale: boolean;
+}
+
+/** Home sections in one column; a failed section says so, a hidden one is left out (M9.1). */
+export function storeHomeView(body: unknown): StoreHomeView {
+  const home = Ws8HomeSchema.parse(body);
+  const featured = Ws8ListingSchema.safeParse(home.featured);
+  const titles = { topApps: "Top apps", newThisWeek: "New this week", madeByMatrix: "Made by Matrix" } as const;
+  const sections = (Object.keys(titles) as (keyof typeof titles)[]).flatMap((id) => {
+    const section = home.sections[id];
+    if (section.status === "hidden") return [];
+    return [{ id, title: titles[id], state: section.status === "ok" ? "ok" as const : "error" as const, items: parseListings(section.items ?? []) }];
+  });
+  return { featured: featured.success ? storeCard(featured.data) : null, sections, stale: home.stale };
+}
+
+/** WS-8 install plan and job, read leniently. */
+export const Ws8PlanSchema = z.object({
+  planId: z.string().uuid(),
+  planRevision: z.number().int().min(1),
+  integrations: z.array(z.object({ service: z.string().max(64), name: z.string().max(80), optional: z.boolean().optional() }).passthrough()).max(8),
+  alreadyInstalled: z.boolean(),
+}).passthrough();
+export const Ws8JobSchema = z.object({ id: z.string().uuid(), state: z.string().max(32) }).passthrough();
