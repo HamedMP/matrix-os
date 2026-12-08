@@ -1,3 +1,4 @@
+import { sanitizeClaimedSlackParts } from "../slack/stored-request.js";
 import { assertPrivateRoutineRequest, hasNonPrivateChatScope, cancelNonPrivateRoutineQueue } from "./private-routine-authority.js";
 import { listQueuedChatCandidates } from "./queued-chat-candidates.js";
 import {associateAdmittedDriveChat} from "./drive-project-database.js";
@@ -1123,8 +1124,9 @@ export class ChatQueueRepository {
         .returningAll()
         .executeTakeFirst();
       if (!row) return null;
-      const queuedTurn = toQueuedTurn(row);
-      const parts = CanonicalChatQueuedTurnSchema.shape.parts.parse(parseJson(row.parts));
+      const storedTurn = toQueuedTurn(row);
+      const parts = await sanitizeClaimedSlackParts(trx, row, chat.owner_id, storedTurn.parts);
+      const queuedTurn = { ...storedTurn, parts };
       const selection = CanonicalChatModelSelectionSchema.parse(parseJson(row.selection));
       const capabilitySnapshot = CanonicalChatRunSchema.shape.capabilitySnapshot.parse(parseJson(row.capability_snapshot));
       const message = CanonicalChatMessageSchema.parse({
@@ -1234,6 +1236,7 @@ export class ChatQueueRepository {
       await trx.updateTable("chat_queued_turns").set({
         claimed_turn_id: turn.id,
         claimed_run_id: run.id,
+        ...(parts === storedTurn.parts ? {} : { parts: jsonb(parts) }),
       }).where("id", "=", row.id).where("status", "=", "claimed").executeTakeFirstOrThrow();
       await trx.updateTable("chat_queued_turns").set({
         position: sql<number>`position - 1`,

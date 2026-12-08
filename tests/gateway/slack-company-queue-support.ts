@@ -4,9 +4,10 @@ import { slackIdentity } from "../../packages/gateway/src/slack/repository.js";
 import { ChatRepository } from "../../packages/gateway/src/chat/repository.js";
 import { collaborationActors as actors, collaborationExecutionEligibility, type CollaborationTestDatabase } from "./collaboration-test-support.js";
 
-/** Exercise the durable queue's committed-message schema, beyond enqueue's wider parts schema. */
-export async function claimSlackCompanyPrompt(fixture: CollaborationTestDatabase, text: string, legacySlackMention?: string) {
-  const chatId = "chat_slack_prompt_claim", scopeId = "60000000-0000-4000-8000-000000000001";
+/** Seed the production queue and, for upgrade tests, the matching prior-writer receipt. */
+export async function enqueueSlackCompanyPrompt(fixture: CollaborationTestDatabase, text: string, legacySlackMention?: string) {
+  const chatId = legacySlackMention === undefined ? "chat_shared_prompt_claim" : "chat_slack_" + "bea1".repeat(10);
+  const scopeId = "60000000-0000-4000-8000-000000000001";
   const now = "2026-09-30T11:00:00.000Z";
   const repository = new ChatRepository(fixture.db);
   const clientRequestId = "60000000-0000-5000-a000-000000000002";
@@ -35,6 +36,11 @@ export async function claimSlackCompanyPrompt(fixture: CollaborationTestDatabase
     parts: [{ type: "text", text }], interactionMode: "default", permissionMode: "supervised", acceptedAt: now,
     capabilitySnapshot: { revision: "shared-catalog-1", rootChat: true, attachments: [], resources: [], tools: [], approvals: true,
       userInput: false, resume: true, cancellation: true, steering: "none", worktrees: "none", interactionModes: ["default"], permissionModes: ["supervised"] } });
+  return { queued, chatId, scopeId, repository, now };
+}
+
+export async function claimSlackCompanyPrompt(fixture: CollaborationTestDatabase, text: string, legacySlackMention?: string) {
+  const { queued, chatId, scopeId, repository, now } = await enqueueSlackCompanyPrompt(fixture, text, legacySlackMention);
   const claimed = await repository.claimNextQueuedTurn({ type: "personal", ownerId: actors.owner }, {
     chatId, collaborationScopeId: scopeId, turnId: "cturn_slack_prompt_claim", runId: "run_slack_prompt_claim", messageId: "msg_slack_prompt_claim", claimedAt: now });
   return { queued, claimed, chatId };
