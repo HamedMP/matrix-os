@@ -2,14 +2,15 @@ import { useEffect } from "react";
 import NativeDesktopShell from "../desktop-shell/NativeDesktopShell";
 import { useStudioShell } from "../../stores/studio/studio-shell";
 import { DesktopStudioRoot } from "./DesktopStudioRoot";
-import { useDesktopStudioFlags } from "./use-desktop-studio-flags";
+import { useDesktopStudioGate } from "./use-desktop-studio-flags";
 
 /**
  * Chooses Desktop/Canvas or Studio (R14). Studio shows only while studio_v2 AND studio_v2_shell are
  * on; turning a flag off mid-session falls back to Desktop and keeps the prefs for re-enable.
  */
 export default function DesktopViewHost({ overlayOpen }: { overlayOpen: boolean }) {
-  const flags = useDesktopStudioFlags();
+  // The shared gate (one subscription for the renderer, published by DesktopStudioFlagsBridge).
+  const flags = { shell: useDesktopStudioGate((s) => s.shell) };
   const active = useStudioShell((s) => s.active);
   const hydrated = useStudioShell((s) => s.hydrated);
   const setView = useStudioShell((s) => s.setView);
@@ -37,6 +38,6 @@ export default function DesktopViewHost({ overlayOpen }: { overlayOpen: boolean 
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [flags.shell, active, setView]);
 
-  if (flags.shell === true && hydrated && active) return <DesktopStudioRoot onViewChange={setView} />;
+  if (flags.shell === true && hydrated && active) return <DesktopStudioRoot onViewChange={setView} overlayOpen={overlayOpen} />;
   return <NativeDesktopShell overlayOpen={overlayOpen} />;
 }

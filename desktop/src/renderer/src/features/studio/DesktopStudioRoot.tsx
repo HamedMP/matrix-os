@@ -25,7 +25,7 @@ import type { LocalMachine, LocalTerminalFact } from "../../../../shared/local-t
 import { TabErrorBoundary, TabPane } from "../mission-control/TabContent";
 import { desktopTabViews } from "./desktop-tab-views";
 import { useChecklistObservation, useOverlayLease, useShowReopenedHiddenTab, useStudioKeys } from "./desktop-studio-hooks";
-import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, openStudioRow, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
+import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, isNativeEmbedTab, openStudioRow, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
 import { desktopStudioMaterial, useDesktopFlagLookup } from "./use-desktop-studio-flags";
 
 const REFRESH_MS = 30_000;
@@ -87,6 +87,8 @@ function useCurrentComputerData() {
 
 export interface DesktopStudioRootProps {
   onViewChange: (mode: ClientViewMode) => void;
+  /** A renderer overlay (palette, dialog) is open: native app views step back so they cannot cover it. */
+  overlayOpen?: boolean;
 }
 
 /**
@@ -94,7 +96,7 @@ export interface DesktopStudioRootProps {
  * so Desktop ↔ Canvas ↔ Studio keeps every open chat, terminal and app (R26).
  */
 // react-doctor-disable-next-line react-doctor/no-high-complexity-react-function -- composition root for the Electron Studio shell: keys, overlay lease, checklist and row opening already live in desktop-studio-hooks.ts / studio-actions.ts; what remains is slot wiring
-export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
+export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: DesktopStudioRootProps) {
   const isFlagOn = useDesktopFlagLookup();
   const layout = useStudioShell((s) => s.layout);
   const setLayout = useStudioShell((s) => s.setLayout);
@@ -201,7 +203,7 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
         ) : visibleTabs.map((tab) => (
           <div key={tab.id} className="st-tab-panel" role="tabpanel" aria-labelledby={`st-tab-${tab.id}`} hidden={tab.id !== activeTabId}>
             <TabErrorBoundary tabTitle={tab.title} onClose={() => closeStudioTab(tab.id)}>
-              <TabPane tab={tab} active={tab.id === activeTabId} visible={tab.id === activeTabId} />
+              <TabPane tab={tab} active={tab.id === activeTabId && !(overlayOpen && isNativeEmbedTab(tab))} visible={tab.id === activeTabId} />
             </TabErrorBoundary>
           </div>
         ))}
@@ -246,7 +248,7 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
             onToggle={(key) => setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))}
             onNew={newTerminal}
             onAddComputer={openComputersPage}
-            selectedKey={null}
+            selectedKey={sidebarKeyForTab(tabs.find((t) => t.id === activeTabId), computerId)}
             wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={isFlagOn}>{element}</RegistryRowMenu>}
           />
         )}

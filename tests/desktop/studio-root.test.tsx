@@ -92,6 +92,49 @@ describe("Electron Studio root", () => {
     expect(useTabs.getState().tabs.map((t) => t.kind)).toEqual(["terminals", "apps"]);
   });
 
+  // Fault: ⌘T reaching Desktop's handler (another Chat, or nothing) instead of Studio. Goes through the real
+  // main-process shortcut dispatch, not runStudioShortcut directly.
+  it("⌘T from the native shortcut path opens a terminal tab while Studio is mounted", async () => {
+    const { runShortcutAction } = await import("@desktop/renderer/src/features/mission-control/shortcuts");
+    useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false });
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    act(() => { runShortcutAction("tabs.new"); });
+    const active = useTabs.getState().tabs.find((t) => t.id === useTabs.getState().activeTabId);
+    expect(active?.kind).toBe("terminals");
+    expect(useTabs.getState().tabs.filter((t) => t.kind === "work" || t.kind === "chat")).toHaveLength(1);
+  });
+
+  // Fault: with the palette open over Studio, an app's native view stayed attached above it and took clicks.
+  it("an open overlay deactivates the active native app pane, and closing it reactivates the pane", () => {
+    useTabs.getState().openTab({ kind: "app", title: "Notes", appPath: "apps/notes/index.html" } as never);
+    const view = render(<DesktopStudioRoot onViewChange={vi.fn()} overlayOpen />);
+    expect(screen.getByTestId("pane")).toHaveTextContent("Notes:bg");
+    view.rerender(<DesktopStudioRoot onViewChange={vi.fn()} overlayOpen={false} />);
+    expect(screen.getByTestId("pane")).toHaveTextContent("Notes:active");
+  });
+
+  // Fault: the view host, launcher and gallery each opened their own PostHog subscriptions (cap 8, oldest
+  // evicted), so a kill switch could be missed. They read the one shared gate.
+  it("the view host follows the shared Studio gate", async () => {
+    const { default: DesktopViewHost } = await import("@desktop/renderer/src/features/studio/DesktopViewHost");
+    const { useDesktopStudioGate } = await import("@desktop/renderer/src/features/studio/use-desktop-studio-flags");
+    useStudioShell.setState({ active: true, hydrated: true });
+    useDesktopStudioGate.setState({ shell: true });
+    render(<DesktopViewHost overlayOpen={false} />);
+    expect(screen.getByRole("region", { name: /Nothing open on/ })).toBeInTheDocument();
+    act(() => { useDesktopStudioGate.setState({ shell: false }); });
+    expect(screen.queryByRole("region", { name: /Nothing open on/ })).toBeNull();
+  });
+
+  // Fault: the sidebar never marked the row for what is on screen (selectedKey was always null).
+  it("the sidebar marks the active terminal's row as selected", async () => {
+    const { useShellSessions } = await import("@desktop/renderer/src/stores/shell-sessions");
+    useShellSessions.setState({ sessions: [{ name: "main:t1", subtitle: "api", workspaceId: "main", tabId: "t1", revision: 1, workspaceRevision: 1 }] as never });
+    useTabs.getState().openTab({ kind: "terminal", title: "api", sessionName: "main:t1" });
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    expect(screen.getByRole("treeitem", { name: /api/ })).toHaveAttribute("aria-selected", "true");
+  });
+
   it("a closed Chat tab that is reopened shows in the strip again", () => {
     useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false });
     useTabs.getState().openTab({ kind: "notes", title: "Notes" });
