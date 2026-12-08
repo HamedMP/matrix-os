@@ -52,7 +52,9 @@ function ComputerNotices({ slices, onRetry }: { slices: readonly RabbitSlice[]; 
   ))}</>;
 }
 
-function GalleryHeader({ personal, org, ready, onNewRabbit, onRelationships }: { personal: number; org: number; ready: boolean; onNewRabbit?: () => void; onRelationships?: () => void }) {
+function GalleryHeader({ personal, org, ready, onNewRabbit, onRelationships, onRoutine }: {
+  personal: number; org: number; ready: boolean; onNewRabbit?: () => void; onRelationships?: () => void; onRoutine?: () => void;
+}) {
   return (
     <header className="matrix-rabbits-header">
       <h1>Your rabbits</h1>
@@ -60,6 +62,7 @@ function GalleryHeader({ personal, org, ready, onNewRabbit, onRelationships }: {
         {personal} {personal === 1 ? "rabbit" : "rabbits"}{org ? ` · ${org} org rabbits` : ""}
       </span> : null}
       <span className="matrix-rabbits-header-spacer" />
+      {onRoutine ? <button type="button" className="matrix-rabbit-back" onClick={onRoutine}>Daily routine</button> : null}
       {onRelationships ? <button type="button" className="matrix-rabbit-back" onClick={onRelationships}>Relationships</button> : null}
       {onNewRabbit ? <button type="button" className="matrix-rabbits-primary" onClick={onNewRabbit}>New rabbit</button> : null}
     </header>
@@ -67,12 +70,13 @@ function GalleryHeader({ personal, org, ready, onNewRabbit, onRelationships }: {
 }
 
 /** R.1 gallery. Also rendered by the Agents page Rabbits tab (3d.1). */
-export function RabbitGallery({ slices, rabbits, onRetry, onOpen, onIntent, onNewRabbit, menu, onRelationships }: {
+export function RabbitGallery({ slices, rabbits, onRetry, onOpen, onIntent, onNewRabbit, menu, onRelationships, onRoutine }: {
   slices: readonly RabbitSlice[];
   rabbits: readonly GalleryRabbit[];
   onRetry: () => void;
   onNewRabbit?: () => void;
   onRelationships?: () => void;
+  onRoutine?: () => void;
 } & CardActions) {
   const now = useNow();
   const loading = slices.length > 0 && slices.every((slice) => slice.state === "loading");
@@ -100,7 +104,7 @@ export function RabbitGallery({ slices, rabbits, onRetry, onOpen, onIntent, onNe
   }
   return (
     <div className="matrix-rabbits-gallery">
-      <GalleryHeader personal={personal.length} org={org.length} ready={!loading && !failed} onNewRabbit={onNewRabbit} onRelationships={onRelationships} />
+      <GalleryHeader personal={personal.length} org={org.length} ready={!loading && !failed} onNewRabbit={onNewRabbit} onRelationships={onRelationships} onRoutine={onRoutine} />
       {body}
     </div>
   );

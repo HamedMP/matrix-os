@@ -5,7 +5,7 @@ import {
   RabbitConflictBodySchema, RabbitErrorBodySchema, RabbitGetResponseSchema, RabbitLifeEventSchema, RabbitListResponseSchema,
   RabbitMemoryItemResponseSchema, RabbitMemoryListResponseSchema, RabbitProfileResponseSchema,
   HatchCommitResponseSchema, HatchDraftResponseSchema, RabbitActivityResponseSchema, RabbitNeedsYouResponseSchema, RabbitSkillsResponseSchema,
-  RabbitTemplateListResponseSchema, RabbitRelationshipListResponseSchema, RabbitRelationshipSchema, WarrenCardSchema,
+  RabbitTemplateListResponseSchema, RabbitRelationshipListResponseSchema, RabbitRoutineDayResponseSchema, type RabbitRoutineBlock, RabbitRelationshipSchema, WarrenCardSchema,
   type RabbitRelationship, type RabbitRelationshipKind, WarrenListResponseSchema, WarrenResponseSchema,
   type Warren, type WarrenCard, type WarrenColumn, type WarrenMember, type WarrenSummary,
   type RabbitNeedsYouItem, type RabbitRun, type RabbitSkill, type RabbitTemplateSummary,
@@ -41,6 +41,7 @@ export interface RabbitsClient {
   skills(rabbitId: string, signal?: AbortSignal): Promise<RabbitSkill[]>;
   needsYou(rabbitId: string, signal?: AbortSignal): Promise<RabbitNeedsYouItem[]>;
   templates(signal?: AbortSignal): Promise<RabbitTemplateSummary[]>;
+  routineDay(date: string, tz: string, signal?: AbortSignal): Promise<RabbitRoutineBlock[]>;
   relationships: {
     list(signal?: AbortSignal): Promise<RabbitRelationship[]>;
     add(input: { fromRabbitId: string; toRabbitId: string; kind: RabbitRelationshipKind }): Promise<RabbitRelationship>;
@@ -220,6 +221,9 @@ export function createRabbitsClient(options: {
       async addMemory(warrenId, text) {
         return parse(WarrenResponseSchema, await send("POST", `/api/rabbits/warrens/${id(warrenId)}/memory`, { text })).warren;
       },
+    },
+    async routineDay(date, tz, signal) {
+      return parse(RabbitRoutineDayResponseSchema, await request(`/api/rabbits/routine?date=${encodeURIComponent(date)}&tz=${encodeURIComponent(tz)}`, signal)).blocks;
     },
     async templates(signal) {
       return parse(RabbitTemplateListResponseSchema, await request("/api/rabbits/templates", signal)).templates;

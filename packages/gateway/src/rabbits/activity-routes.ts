@@ -5,6 +5,8 @@ import {
   type RabbitNeedsYouItem, type RabbitRun, type RabbitSkill,
 } from "@matrix-os/contracts/rabbits";
 import { BotBlockedReasonSchema } from "@matrix-os/contracts/bots";
+import { MATRIX_RABBIT_ID, RabbitRoutineDayQuerySchema } from "@matrix-os/contracts/rabbits";
+import { projectRoutineDay } from "./routine-projection.js";
 import { RabbitError } from "./errors.js";
 import type { RabbitService } from "./service.js";
 
@@ -32,6 +34,17 @@ export function registerRabbitActivityRoutes(routes: Hono, options: {
     context.header("Cache-Control", "private, no-store");
     return context.json(payload);
   };
+
+  /** R.7 daily routine for all the owner's rabbits (FR-21). Mounted before `/:rabbitId` routes by path shape. */
+  routes.get("/api/rabbits/routine", async (context) => {
+    const value = options.getPrincipal(context);
+    if (value.scopes && !value.scopes.includes("rabbits.read")) throw new RabbitError("forbidden");
+    const query = RabbitRoutineDayQuerySchema.safeParse(context.req.query());
+    if (!query.success) throw new RabbitError("invalid_request");
+    const live = await options.rabbits.reconcile(value.userId);
+    const blocks = await projectRoutineDay(options.db, { ownerId: value.userId, rabbitIds: new Set([...live.keys(), MATRIX_RABBIT_ID]), ...query.data });
+    return json(context, { date: query.data.date, tz: query.data.tz, blocks });
+  });
 
   routes.get("/api/rabbits/:rabbitId/activity", async (context) => {
     const { userId, rabbitId } = read(context);
