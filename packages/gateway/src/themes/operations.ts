@@ -12,13 +12,12 @@ export function registerThemeOperations(deps: { homePath: string | null }): void
   });
   registerOperationHandler("themes.active", async (_principal, _input, ctx) => {
     if (!store || !await ctx.isEnabled("studio_v2_api")) return appOsFailure("unavailable");
-    const { dataTheme: _dataTheme, ...active } = await store.active();
-    return { ok: true, result: active };
+    return { ok: true, result: await store.active() };
   });
   registerOperationHandler("themes.apply", async (_principal, input, ctx) => {
     if (!store || !await ctx.isEnabled("studio_v2_api")) return appOsFailure("unavailable");
     try {
-      const { dataTheme: _dataTheme, ...active } = await store.apply({
+      const active = await store.apply({
         baseRevision: input.baseRevision,
         ...(input.themeId !== undefined ? { themeId: input.themeId } : {}),
         ...(input.mode !== undefined ? { mode: input.mode } : {}),
