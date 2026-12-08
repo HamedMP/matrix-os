@@ -95,11 +95,13 @@
 .st-sidebar-bottom { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 
 /* Section header `3031:101` */
-.st-section-header { display: flex; align-items: center; gap: 6px; height: var(--studio-size-row); padding: 0 4px 0 8px; }
-.st-section-header-label { font: var(--studio-text-small-medium); letter-spacing: var(--studio-text-small-medium-tracking); color: var(--studio-text-muted); }
-.st-section-header-count { font: var(--studio-text-caption); color: var(--studio-text-faint); }
-.st-section-header-note { font: var(--studio-text-caption); color: var(--studio-text-faint); }
-.st-section-header-spacer { flex: 1; }
+/* One line always (integration row 16): the label keeps its width, the note truncates first, actions never wrap. */
+.st-section-header { display: flex; align-items: center; gap: 6px; height: var(--studio-size-row); padding: 0 4px 0 8px; min-width: 0; white-space: nowrap; }
+.st-section-header-label { font: var(--studio-text-small-medium); letter-spacing: var(--studio-text-small-medium-tracking); color: var(--studio-text-muted); flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.st-section-header-count { font: var(--studio-text-caption); color: var(--studio-text-faint); flex: none; }
+.st-section-header-note { font: var(--studio-text-caption); color: var(--studio-text-faint); flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.st-section-header-spacer { flex: 1; min-width: 4px; }
+.st-section-header > button, .st-section-header > .st-icon-btn { flex: none; }
 
 /* Rows: project `3031:122`, session `3031:150`, sidebar item `3179:121530` */
 .st-row {

@@ -82,6 +82,20 @@ describe("keyboard review fixes", () => {
     expect(onSelect).toHaveBeenLastCalledWith("ssh:build-server");
   });
 
+  // Integration row 16 (Figma 3b.2): the Computers header lacked its filter action, and the existing Filter
+  // button did nothing. Both filter the sidebar through its search field.
+  it("both section headers offer Filter, and Filter focuses the sidebar search", async () => {
+    const { StudioSidebar, FIXTURE_COMPUTERS } = await import("@matrix-os/ui/studio");
+    render(<StudioSidebar computers={FIXTURE_COMPUTERS.slice(0, 3)} rows={[]} selection="all" onSelect={vi.fn()} signedIn search="" onSearch={vi.fn()} split={0.35} onOpen={vi.fn()} onToggle={vi.fn()} onAddComputer={vi.fn()} />);
+    const filters = screen.getAllByRole("button", { name: /^Filter/ });
+    expect(filters).toHaveLength(2);
+    for (const filter of filters) {
+      (document.activeElement as HTMLElement | null)?.blur();
+      fireEvent.click(filter);
+      expect(document.activeElement).toBe(screen.getByRole("searchbox", { name: "Search" }));
+    }
+  });
+
   // Fault: ids differing only in punctuation shared a DOM id, so focus (and Enter) went to the wrong computer.
   it("computers whose ids differ only in punctuation get distinct DOM ids, and focus follows the selection", async () => {
     const { StudioSidebar, FIXTURE_COMPUTERS } = await import("@matrix-os/ui/studio");
