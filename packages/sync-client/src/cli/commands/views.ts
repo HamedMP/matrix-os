@@ -45,7 +45,8 @@ const install = defineCommand({
     const json = args.json === true;
     try {
       const client = await gatewayClient(args);
-      const preview = await client.views.install.preview({ source: { git: String(args.git), ...(args.ref ? { ref: String(args.ref) } : {}) } });
+      // A Git check can take up to the server's 55 s preview deadline.
+      const preview = await client.views.install.preview({ source: { git: String(args.git), ...(args.ref ? { ref: String(args.ref) } : {}) } }, { timeoutMs: 58_000 });
       const asked = preview.permissions.map((permission) => permission.scope);
       // Without flags: none for a fresh install; for an update, exactly what the installed version had (new ones stay off).
       const kept = preview.update ? preview.permissions.filter((permission) => permission.granted === true).map((permission) => permission.scope) : [];

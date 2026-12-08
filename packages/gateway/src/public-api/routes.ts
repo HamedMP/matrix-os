@@ -19,9 +19,14 @@ import type { FeatureGate } from "./feature-gate.js";
 import { buildOpenApiDocument, OPENAPI_PATH, PUBLIC_API_PREFIX, type ExtraApiRoute } from "./openapi.js";
 import { capturePublicApiEvent, transportOf } from "./analytics.js";
 import { OWNER_APP_BINDING } from "./operation-handlers.js";
+import { VIEW_PREVIEW_DEADLINE_MS } from "../views/install.js";
 
 export const PUBLIC_API_BODY_LIMIT_BYTES = 16 * 1024;
 export const PUBLIC_API_DEFAULT_TIMEOUT_MS = 10_000;
+/** Operations whose work legitimately takes longer (Codex P1: a Git clone ran on after the 10 s deadline answered). */
+export const PUBLIC_API_OPERATION_TIMEOUTS: Readonly<Partial<Record<AppOsCallName, number>>> = Object.freeze({
+  "views.install.preview": VIEW_PREVIEW_DEADLINE_MS,
+});
 
 /**
  * Who called. Owner sessions hold every scope. Token callers (spec 2773 K3)
@@ -117,7 +122,8 @@ export function createPublicCallRunner(deps: Pick<PublicApiDeps, "dispatch" | "t
   const dispatch = async (caller: PublicApiCaller, operation: AppOsCallName, input: unknown, scope: AppOsScope) => {
     const authorization: AppOsAuthorization = { ok: true, app: OWNER_APP, scope, input };
     try {
-      return await withDeadline(deps.dispatch(operation, caller.principal, authorization), deps.timeoutMs ?? PUBLIC_API_DEFAULT_TIMEOUT_MS);
+      return await withDeadline(deps.dispatch(operation, caller.principal, authorization),
+        deps.timeoutMs ?? PUBLIC_API_OPERATION_TIMEOUTS[operation] ?? PUBLIC_API_DEFAULT_TIMEOUT_MS);
     } catch (error: unknown) {
       console.warn("[public-api] call failed", { operation, name: error instanceof Error ? error.name : "UnknownError" });
       return appOsFailure("unavailable");

@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { cp, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { APP_OS_SCOPES, type AppOsScope } from "@matrix-os/contracts/app-os";
 import {
@@ -11,11 +12,17 @@ import { AppManifestSchema, SAFE_SLUG } from "../app-runtime/manifest-schema.js"
 import { invalidateAppIndexCache } from "../app-runtime/app-index.js";
 import { resolveWithinHome } from "../path-security.js";
 import { fetchGitViewSource, GitFetchError, type GitFetchResult } from "./git-fetch.js";
+import {
+  createKeyedLock, hasLocalChanges, listUndo, readUndoRecord, recoverAppsDir, removeUndo, sweepStaging, writeInstalledRecord, writeUndoRecord,
+  type UndoRecord,
+} from "./install-store.js";
 
+/** views.install.preview's own API deadline (Codex P1): longer than the clone's 45 s, within the SDK's 60 s maximum. */
+export const VIEW_PREVIEW_DEADLINE_MS = 55_000;
+const STAGING_MAX_AGE_MS = 15 * 60 * 1000;
 const MAX_PREVIEWS = 16;
 const MAX_UNDO = 32;
 const UNDO_DIR = "system/view-trash";
-const UNDO_NAME = /^vun_[a-z0-9]{24}-[a-z0-9][a-z0-9-]{0,63}$/;
 const MAX_MANIFEST_BYTES = 64 * 1024;
 const MAX_PREBUILT_FILES = 5_000;
 const SWEEP_MS = 60_000;
@@ -124,12 +131,20 @@ function installedSource(manifest: Record<string, unknown>): { git: string; comm
  */
 export function createViewInstaller(options: {
   homePath: string;
-  fetch?: typeof fetchGitViewSource;
+  fetch?: (source: { git: string; ref?: string }) => Promise<GitFetchResult>;
   now?: () => number;
+  maxPreviews?: number;
+  /** Where clones go; swept after a crash. Default: <tmp>/matrix-view-staging. */
+  stagingRoot?: string;
 }) {
-  const fetchSource = options.fetch ?? fetchGitViewSource;
+  const stagingRoot = options.stagingRoot ?? join(tmpdir(), "matrix-view-staging");
+  const fetchSource = options.fetch ?? ((source) => fetchGitViewSource(source, { tempRoot: stagingRoot }));
   const now = options.now ?? Date.now;
+  const maxPreviews = Math.min(options.maxPreviews ?? MAX_PREVIEWS, MAX_PREVIEWS);
   const previews = new Map<string, Preview>();
+  /** Previews whose clone is still running: counted against the cap before any I/O. */
+  let reserved = 0;
+  const withAppLock = createKeyedLock();
   const appsDir = resolveWithinHome(options.homePath, "apps");
 
   /** An installed app at `slug`: a view installed from Git can be updated; anything else is a conflict. */
@@ -161,44 +176,60 @@ export function createViewInstaller(options: {
     if (preview) await preview.fetched.cleanup();
   };
   const undoRoot = resolveWithinHome(options.homePath, UNDO_DIR);
-  const undos = new Map<string, { app: string; path: string; expiresAt: number }>();
-  /** Expired uninstalls, including ones from before a restart (by mtime). Symlinks and stray names are left alone. */
+  /**
+   * Expired uninstalls, by their persisted record (Codex P1: a restart lost the
+   * in-memory token, and the moved folder's old mtime made it look expired at
+   * once). A moved folder with no record (from before records) is judged by its
+   * mtime. Symlinks and stray names are left alone.
+   */
   const sweepUndo = async () => {
-    for (const [token, entry] of [...undos]) {
-      if (entry.expiresAt > now()) continue;
-      undos.delete(token);
-      await rm(entry.path, { recursive: true, force: true });
-    }
     if (!undoRoot) return;
-    let names: string[];
-    try { names = await readdir(undoRoot); }
-    catch (error: unknown) { if (isMissing(error)) return; throw error; }
-    for (const name of names) {
-      if (!UNDO_NAME.test(name) || undos.has(name.slice(0, 28))) continue;
-      const path = join(undoRoot, name);
+    const { records, orphans } = await listUndo(undoRoot);
+    for (const record of records) if (record.expiresAt <= now()) await removeUndo(undoRoot, record);
+    for (const path of orphans) {
       const stat = await lstat(path).catch((error: unknown) => { if (isMissing(error)) return null; throw error; });
-      if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) continue;
-      if (stat.mtimeMs + VIEW_UNDO_TTL_MS <= now()) await rm(path, { recursive: true, force: true });
+      if (stat && stat.isDirectory() && !stat.isSymbolicLink() && stat.mtimeMs + VIEW_UNDO_TTL_MS <= now()) await rm(path, { recursive: true, force: true });
     }
   };
   const sweep = async () => {
     for (const [id, preview] of [...previews]) if (preview.expiresAt <= now()) await drop(id);
     await sweepUndo();
   };
+  /** Startup: finish or undo a swap a crash interrupted, remove leftover clones and expired uninstalls. */
+  const ready = (async () => {
+    if (appsDir) await recoverAppsDir(appsDir);
+    await mkdir(stagingRoot, { recursive: true, mode: 0o700 });
+    await sweepStaging(stagingRoot, now(), STAGING_MAX_AGE_MS);
+    await sweepUndo();
+  })().catch((error: unknown) => {
+    console.warn("[views] install recovery failed", error instanceof Error ? error.name : "UnknownError");
+  });
   const timer = setInterval(() => {
     sweep().catch((error: unknown) => console.warn("[views] preview sweep failed", error instanceof Error ? error.name : "UnknownError"));
   }, SWEEP_MS);
   timer.unref?.();
 
   async function preview(source: { git: string; ref?: string }): Promise<ViewInstallPreview> {
+    await ready;
     await sweep();
-    if (previews.size >= MAX_PREVIEWS) throw new ViewInstallError("busy");
+    // Reserve the slot before any I/O, so concurrent previews can't all pass the check (Codex P1).
+    if (previews.size + reserved >= maxPreviews) throw new ViewInstallError("busy");
+    reserved += 1;
     let fetched: GitFetchResult;
     try { fetched = await fetchSource(source); }
     catch (error: unknown) {
+      reserved -= 1;
       if (error instanceof GitFetchError) throw new ViewInstallError(error.code === "refused" ? "refused" : error.code === "too_large" ? "too_large" : "unavailable");
       throw error;
     }
+    try {
+      return await describePreview(source, fetched);
+    } finally {
+      reserved -= 1;
+    }
+  }
+
+  async function describePreview(source: { git: string; ref?: string }, fetched: GitFetchResult): Promise<ViewInstallPreview> {
     try {
       const manifestPath = join(fetched.dir, "matrix.json");
       const stat = await lstat(manifestPath).catch((error: unknown) => { if (isMissing(error)) return null; throw error; });
@@ -256,6 +287,10 @@ export function createViewInstaller(options: {
     // Only scopes the view declared; anything else is a bad request, never a silent grant.
     if (scopes.some((scope) => !preview.declared.includes(scope as AppOsScope))) throw new ViewInstallError("invalid");
     previews.delete(previewId);
+    return withAppLock(preview.public.app, () => commitLocked(preview, scopes));
+  }
+
+  async function commitLocked(preview: Preview, scopes: readonly string[]): Promise<ViewInstallResult> {
     try {
       if (!appsDir || !SAFE_SLUG.test(preview.public.app)) throw new ViewInstallError("invalid");
       const files = await listPrebuilt(preview.outputDir);
@@ -267,6 +302,8 @@ export function createViewInstaller(options: {
       if (exists) {
         const current = await readInstalled(preview.public.app);
         if (!current || current.commit !== preview.public.update!.fromCommit) throw new ViewInstallError("conflict");
+        // Codex P0: never delete files the owner added since install; they move them, then update.
+        if (await hasLocalChanges(target)) throw new ViewInstallError("conflict");
       }
       const staging = join(appsDir, `.${preview.public.app}.installing-${randomUUID()}`);
       await mkdir(appsDir, { recursive: true });
@@ -286,8 +323,10 @@ export function createViewInstaller(options: {
           views, scopes, git: preview.git, commit: preview.public.sha, digest: preview.public.digest,
         });
         await writeFile(join(staging, "matrix.json"), `${JSON.stringify(installed, null, 2)}\n`, { flag: "wx" });
+        await writeInstalledRecord(staging, files.filter((file) => file !== "matrix.json"), preview.public.digest);
         if (exists) {
-          // Swap in the new version; on any failure the old one goes back.
+          // Swap in the new version; on any failure the old one goes back. A crash between the
+          // renames is finished at the next start (recoverAppsDir puts `.previous-*` back).
           const previous = join(appsDir, `.${preview.public.app}.previous-${randomUUID()}`);
           await rename(target, previous);
           try { await rename(staging, target); }
@@ -314,8 +353,9 @@ export function createViewInstaller(options: {
   /** Moves a view's app (one this installer put there) aside for 10 minutes. */
   async function uninstall(viewId: string): Promise<ViewUninstallResult> {
     if (!appsDir || !undoRoot) throw new ViewInstallError("unavailable");
+    await ready;
     await sweepUndo();
-    if (undos.size >= MAX_UNDO) throw new ViewInstallError("busy");
+    if ((await listUndo(undoRoot)).records.length >= MAX_UNDO) throw new ViewInstallError("busy");
     const match = /^view:([a-z0-9-]{1,32})\.([a-z0-9-]{1,48})$/.exec(viewId);
     if (!match) throw new ViewInstallError("invalid");
     const apps = await listUniqueAppManifests(appsDir);
@@ -330,24 +370,35 @@ export function createViewInstaller(options: {
       throw error;
     }
     const token = `vun_${randomBytes(18).toString("base64url").toLowerCase().replace(/[^a-z0-9]/g, "").padEnd(24, "0").slice(0, 24)}`;
-    await mkdir(undoRoot, { recursive: true });
-    const path = join(undoRoot, `${token}-${app.slug}`);
-    await rename(join(appsDir, app.slug), path);
-    const expiresAt = now() + VIEW_UNDO_TTL_MS;
-    undos.set(token, { app: app.slug, path, expiresAt });
-    invalidateAppIndexCache();
-    return { view: viewId as ViewUninstallResult["view"], app: app.slug, undo: { token, expiresAt: new Date(expiresAt).toISOString() } };
+    const root = undoRoot;
+    return withAppLock(app.slug, async () => {
+      await mkdir(root, { recursive: true });
+      const record: UndoRecord = { token, app: app.slug, path: join(root, `${token}-${app.slug}`), expiresAt: now() + VIEW_UNDO_TTL_MS };
+      // The record first: a crash after it but before the move leaves a record the sweep removes, never a lost view.
+      await writeUndoRecord(root, record);
+      await rename(join(appsDir, app.slug), record.path);
+      invalidateAppIndexCache();
+      return { view: viewId as ViewUninstallResult["view"], app: app.slug, undo: { token, expiresAt: new Date(record.expiresAt).toISOString() } };
+    });
   }
 
   async function undo(token: string): Promise<{ app: string }> {
-    const entry = undos.get(token);
-    if (!entry || entry.expiresAt <= now() || !appsDir) throw new ViewInstallError("expired");
-    const target = join(appsDir, entry.app);
-    if (await lstat(target).then(() => true, (error: unknown) => { if (isMissing(error)) return false; throw error; })) throw new ViewInstallError("conflict");
-    await rename(entry.path, target);
-    undos.delete(token);
-    invalidateAppIndexCache();
-    return { app: entry.app };
+    await ready;
+    const record = undoRoot ? await readUndoRecord(undoRoot, token) : null;
+    if (!record || record.expiresAt <= now() || !appsDir || !undoRoot) throw new ViewInstallError("expired");
+    const root = undoRoot;
+    return withAppLock(record.app, async () => {
+      const target = join(appsDir, record.app);
+      if (await lstat(target).then(() => true, (error: unknown) => { if (isMissing(error)) return false; throw error; })) throw new ViewInstallError("conflict");
+      try { await rename(record.path, target); }
+      catch (error: unknown) {
+        if (isMissing(error)) throw new ViewInstallError("expired");
+        throw error;
+      }
+      await rm(join(root, `${token}.json`), { force: true });
+      invalidateAppIndexCache();
+      return { app: record.app };
+    });
   }
 
   return {
@@ -355,6 +406,8 @@ export function createViewInstaller(options: {
     commit,
     uninstall,
     undo,
+    /** Resolves when startup recovery has run (tests, and the first call of each operation). */
+    ready: () => ready,
     async close() {
       clearInterval(timer);
       await Promise.all([...previews.keys()].map(drop));

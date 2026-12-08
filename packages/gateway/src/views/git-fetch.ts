@@ -7,7 +7,8 @@ import { resolveWithinHome } from "../path-security.js";
 
 /** Spec 2773 security: the only Git hosts a view installs from (exact match, https, no userinfo or port). */
 export const GIT_HOST_ALLOWLIST: ReadonlySet<string> = new Set(["github.com", "gitlab.com", "codeberg.org", "bitbucket.org"]);
-export const GIT_FETCH_TIMEOUT_MS = 60_000;
+/** 45 s, so a preview finishes inside its 55 s API deadline (VIEW_PREVIEW_DEADLINE_MS) instead of outliving the request. */
+export const GIT_FETCH_TIMEOUT_MS = 45_000;
 export const GIT_FETCH_MAX_BYTES = 50 * 1024 * 1024;
 const SIZE_POLL_MS = 250;
 const MAX_WALKED_ENTRIES = 100_000;
@@ -169,7 +170,7 @@ export interface GitFetchResult { dir: string; sha: string; cleanup(): Promise<v
 
 /**
  * Clones an allowlisted Git source into a fresh temp directory and pins its
- * commit. Killed at 60 s or 50 MB; the directory is removed on any failure,
+ * commit. Killed at 45 s or 50 MB; the directory is removed on any failure,
  * and by `cleanup()` after the install copies what it needs.
  */
 export async function fetchGitViewSource(

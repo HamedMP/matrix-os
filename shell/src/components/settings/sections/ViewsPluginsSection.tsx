@@ -6,6 +6,8 @@ import type { ViewList } from "@matrix-os/contracts/view-registry";
 import { InstallViewFromGit, InstalledViews } from "@matrix-os/ui/views-plugins";
 import { getShellMatrixClient } from "@/lib/matrix-client";
 
+/** A Git check can take up to the server's 55 s preview deadline. */
+const PREVIEW_TIMEOUT_MS = 58_000;
 const fail = (err: unknown): Promise<never> => Promise.reject(new Error(clientErrorMessage(isMatrixClientError(err) ? err.code : "unknown")));
 
 /** Settings → Views & plugins (frame 21.2, spec 2773 V3), behind `studio_v2_api`. */
@@ -43,7 +45,7 @@ export function ViewsPluginsSection() {
     );
   }, [load]);
 
-  const onPreview = useCallback((git: string) => getShellMatrixClient().views.install.preview({ source: { git } }).catch(fail), []);
+  const onPreview = useCallback((git: string) => getShellMatrixClient().views.install.preview({ source: { git } }, { timeoutMs: PREVIEW_TIMEOUT_MS }).catch(fail), []);
   const onUninstall = useCallback((view: string) => {
     const client = getShellMatrixClient();
     return client.views.uninstall({ view }).then(

@@ -63,7 +63,7 @@ describe("installing a prebuilt view (B5)", () => {
     expect(manifest).toMatchObject({ runtime: "static", permissions: ["terminal.list", "agents.read"], installed_from: { kind: "git", git: SOURCE.git, commit: SHA, digest: preview.digest } });
     expect(manifest.build).toBeUndefined();
     expect(manifest.contributes.views[0].entry).toBe("index.html");
-    expect((await readdir(appDir)).sort()).toEqual(["assets", "index.html", "matrix.json"]);
+    expect((await readdir(appDir)).sort()).toEqual([".matrix-installed.json", "assets", "index.html", "matrix.json"]);
     invalidateAppIndexCache();
     const { items } = await listInstalledViews(home);
     expect(items[0]!.permissions.map((p) => p.scope)).toEqual(["terminal.list", "agents.read"]);
@@ -134,7 +134,7 @@ describe("installing a prebuilt view (B5)", () => {
     const preview = await installer.preview({ git: "https://github.com/acme/agents-first" });
     expect(preview).toMatchObject({ app: "agents-first", views: [{ id: "view:agents-first.main" }], permissions: [{ scope: "terminal.list", risky: false }] });
     await installer.commit(preview.previewId, ["terminal.list"]);
-    expect((await readdir(join(home, "apps", "agents-first"))).sort()).toEqual(["README.md", "app.js", "index.html", "matrix.json"]);
+    expect((await readdir(join(home, "apps", "agents-first"))).sort()).toEqual([".matrix-installed.json", "README.md", "app.js", "index.html", "matrix.json"]);
     await installer.close();
   });
 
