@@ -106,9 +106,12 @@ export function MemoryPage({ client }: { client: MemoryClient }) {
       <MemoryHeader view={view} />
       {view.page?.paused ? <p role="status" className="mx-4 mt-2 text-sm" style={{ color: "var(--text-secondary)" }}>{MEMORY_COPY.pausedBanner}</p> : null}
       <MemoryFilters view={view} />
-      {view.page ? <MemorySuggestions client={client} count={view.page.suggestedCount} onChanged={view.retry} /> : null}
       {view.actionError ? <p role="alert" className="mx-4 text-sm" style={{ color: "var(--danger)" }}>{view.actionError}</p> : null}
-      <div className="min-h-0 flex-1 overflow-y-auto"><MemoryList view={view} onForget={setForgetting} /></div>
+      {/* Suggestions scroll with the list, so many of them never squeeze saved memories out of view. */}
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {view.page ? <MemorySuggestions client={client} count={view.page.suggestedCount} onChanged={view.retry} /> : null}
+        <MemoryList view={view} onForget={setForgetting} />
+      </div>
       {view.pendingForget ? (
         <div role="status" className="m-3 flex items-center gap-3 rounded-lg border px-3 py-2 text-sm" style={{ borderColor: "var(--border-default)" }}>
           <span>Forgot “{view.pendingForget.item.content.slice(0, 40)}”</span>
