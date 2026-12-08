@@ -101,6 +101,21 @@ function SearchBody({ q, state, retry, filters, inventory, iconUrl, onBuild, act
   return <SearchResults q={q} page={state.page} retry={retry} filters={filters} inventory={inventory} iconUrl={iconUrl} onBuild={onBuild} actions={actions} prompt={prompt} fetchMore={fetchMore} />;
 }
 
+/** An unfinished search never claims "no exact matches": it only counts what was found so far. */
+function SearchHeading({ q, count, hasMore, match, incomplete, filters }: {
+  q: string; count: number; hasMore: boolean; match: StoreSearchPage["match"]; incomplete: boolean; filters: StoreSearchFilters;
+}) {
+  const apps = `${count}${hasMore && !incomplete ? "+" : ""} app${count === 1 ? "" : "s"}`;
+  return (
+    <h2 id="mxs-search-title" className="mxs-page-title">
+      {incomplete ? <>{apps} found so far for “{q}”</>
+        : match === "any" ? <>No exact matches for “{q}” · Close matches</>
+        : <>{apps} for “{q}” · sorted by {filters.readyFirst ? "ready to use first" : "best match"}</>}
+      {filters.category ? <span className="mxs-muted"> · {storeCategoryLabel(filters.category)}</span> : null}
+    </h2>
+  );
+}
+
 function SearchResults({ q, page, retry, filters, inventory, iconUrl, onBuild, actions, prompt, fetchMore }: {
   q: string; page: StoreSearchPage; retry(): void; filters: StoreSearchFilters; inventory: readonly StoreConnection[] | null | undefined; fetchMore: SearchPageFetcher;
   iconUrl(l: StoreListingView): string; onBuild(prompt: string): void; prompt: string | null;
@@ -111,12 +126,7 @@ function SearchResults({ q, page, retry, filters, inventory, iconUrl, onBuild, a
   const state = { page: { ...page, items: more.items, nextCursor: more.hasMore ? "more" : null } };
   return (
     <>
-      <h2 id="mxs-search-title" className="mxs-page-title">
-        {page.incomplete ? <>{count} app{count === 1 ? "" : "s"} found so far for “{q}”</>
-          : state.page.match === "any" ? <>No exact matches for “{q}” · Close matches</>
-          : <>{count}{state.page.nextCursor ? "+" : ""} app{count === 1 ? "" : "s"} for “{q}” · sorted by {filters.readyFirst ? "ready to use first" : "best match"}</>}
-        {filters.category ? <span className="mxs-muted"> · {storeCategoryLabel(filters.category)}</span> : null}
-      </h2>
+      <SearchHeading q={q} count={count} hasMore={more.hasMore} match={page.match} incomplete={page.incomplete === true} filters={filters} />
       {page.incomplete ? (
         <div className="mxs-banner" role="alert">
           <p>The Matrix Store didn't answer, so this search is incomplete.</p>
