@@ -130,15 +130,15 @@ describe("terminal appearance repository", () => {
 
 function app(options: { userId?: string; repo?: TerminalAppearanceRepository | null } = {}) {
   const hono = new Hono();
-  const onChanged = vi.fn();
+  const notifyOwner = vi.fn();
   hono.route("/api/terminal/appearance", createTerminalAppearanceRoutes({
     repository: options.repo === undefined ? repository : options.repo,
     getPrincipal: () => ({ userId: options.userId ?? "owner", source: "jwt" }),
     terminalOwnerIds: ["owner"],
     enabled: () => true,
-    onChanged,
+    notifyOwner,
   }));
-  return { hono, onChanged };
+  return { hono, notifyOwner };
 }
 const patch = (hono: Hono, body: unknown) => hono.request("/api/terminal/appearance", {
   method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
@@ -146,14 +146,28 @@ const patch = (hono: Hono, body: unknown) => hono.request("/api/terminal/appeara
 
 describe("terminal appearance routes", () => {
   it("GET then PATCH; a stale write → 409 with latestRevision", async () => {
-    const { hono, onChanged } = app();
+    const { hono, notifyOwner } = app();
     expect((await (await hono.request("/api/terminal/appearance")).json() as { revision: number }).revision).toBe(1);
     const ok = await patch(hono, { baseRevision: 1, mutationId: mutation(1), patch: { themeSource: "pinned", pinnedThemeId: "paper" } });
     expect(ok.status).toBe(200);
-    expect(onChanged).toHaveBeenCalledWith(2);
+    expect(notifyOwner).toHaveBeenCalledTimes(1);
+    expect(notifyOwner).toHaveBeenCalledWith("owner", { type: "terminal-appearance:changed", revision: 2, updatedAt: expect.any(String) });
     const stale = await patch(hono, { baseRevision: 1, mutationId: mutation(2), patch: { padding: 1 } });
     expect(stale.status).toBe(409);
     expect(await stale.json()).toEqual({ error: "terminal_appearance_conflict", latestRevision: 2 });
+    expect(notifyOwner).toHaveBeenCalledTimes(1);
+  });
+
+  it("a failing owner notification does not turn a saved write into an error", async () => {
+    const hono = new Hono();
+    const notifyOwner = vi.fn(() => { throw new Error("socket gone"); });
+    hono.route("/api/terminal/appearance", createTerminalAppearanceRoutes({
+      repository, getPrincipal: () => ({ userId: "owner", source: "jwt" }), terminalOwnerIds: ["owner"],
+      enabled: () => true, notifyOwner,
+    }));
+    const ok = await patch(hono, { baseRevision: 1, mutationId: mutation(1), patch: { padding: 2 } });
+    expect(ok.status).toBe(200);
+    expect(notifyOwner).toHaveBeenCalledTimes(1);
   });
 
   it("bodyLimit 16KB and generic validation errors", async () => {
