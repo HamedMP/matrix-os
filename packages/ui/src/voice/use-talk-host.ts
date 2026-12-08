@@ -111,32 +111,44 @@ function isTalkRelease(event: KeyboardEvent): boolean {
  * push-to-talk, hold to talk and release to send (TK-1). Returns `press` for hosts
  * whose key-down arrives another way.
  */
-export function useTalkShortcut(controller: TalkController | null, enabled = true): () => void {
+export function useTalkShortcut(
+  controller: TalkController | null,
+  enabled = true,
+  subscribeToKeys?: (listener: (phase: "down" | "up", source: object) => void) => () => void,
+): () => void {
   useEffect(() => {
     if (!enabled || !controller) return;
-    let down = false;
+    let heldBy: object | null = null;
+    const onPhase = (phase: "down" | "up", source: object) => {
+      if (phase === "down" && !heldBy) {
+        heldBy = source;
+        void controller.press();
+      } else if (phase === "up" && heldBy === source) {
+        heldBy = null;
+        controller.release();
+      }
+    };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || !isTalkKey(event)) return;
       event.preventDefault();
-      if (event.repeat || down) return;
-      down = true;
-      void controller.press();
+      if (!event.repeat) onPhase("down", window);
     };
     const onKeyUp = (event: KeyboardEvent) => {
-      if (!down || !isTalkRelease(event)) return;
-      down = false;
-      controller.release();
+      if (heldBy === window && isTalkRelease(event)) onPhase("up", window);
     };
-    const onBlur = () => { if (down) { down = false; controller.release(); } };
+    const onBlur = () => { if (heldBy) onPhase("up", heldBy); };
+    const unsubscribe = subscribeToKeys?.(onPhase);
     window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("keyup", onKeyUp, true);
     window.addEventListener("blur", onBlur);
     return () => {
+      unsubscribe?.();
+      onBlur();
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("keyup", onKeyUp, true);
       window.removeEventListener("blur", onBlur);
     };
-  }, [controller, enabled]);
+  }, [controller, enabled, subscribeToKeys]);
   return useCallback(() => {
     if (!controller) return;
     void controller.press();
