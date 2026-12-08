@@ -46,7 +46,8 @@ export function PurposeStep({ payload, update }: StepProps) {
       </label>
       <label className="matrix-hatch-field">
         <span>Name</span>
-        <input maxLength={80} value={payload.name ?? ""} placeholder="Pixel" onChange={(event) => update({ name: event.target.value })} />
+        <input maxLength={80} value={payload.name ?? ""} placeholder="Pixel"
+          onChange={(event) => update({ name: event.target.value.trim() ? event.target.value : null })} />
       </label>
       <div className="matrix-hatch-field">
         <span>Aspirations</span>
