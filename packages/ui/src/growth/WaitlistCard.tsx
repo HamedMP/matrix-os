@@ -9,6 +9,7 @@ import {
   type WaitlistUseCase,
 } from "@matrix-os/contracts/growth";
 import { Button } from "../Button.js";
+import { Input } from "../Input.js";
 import { RecipeRabbit } from "../chat-agents/RecipeRabbit.js";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select.js";
 import { GrowthClientError, type GrowthClient } from "./growth-client.js";
@@ -46,11 +47,8 @@ const styles = {
   positionTitle: { margin: 0, fontSize: "1rem", fontWeight: 600 },
   positionSub: { margin: "4px 0 0", fontSize: "0.8125rem", opacity: 0.7 },
   label: { display: "block", fontSize: "0.8125rem", fontWeight: 500, marginBottom: 6 },
-  email: {
-    width: "100%", boxSizing: "border-box", padding: "7px 10px", fontSize: "0.875rem",
-    border: "1px solid var(--matrix-input, var(--matrix-border))", borderRadius: "var(--matrix-radius-md)",
-    background: "var(--matrix-muted, transparent)", color: "var(--matrix-fg)", fontFamily: "inherit",
-  },
+  /** Read-only look on top of the shared Input. */
+  email: { background: "var(--matrix-muted)" },
   divider: { display: "flex", alignItems: "center", gap: 12, fontSize: "0.75rem", opacity: 0.6 },
   rule: { flex: 1, height: 1, background: "var(--matrix-border)" },
   footer: { margin: 0, fontSize: "0.8125rem" },
@@ -240,17 +238,15 @@ function JoinForm({ titleId, view, showSkeleton, pending, joinError, onJoin }: {
           </div>
         ) : showSkeleton ? <span style={styles.skeleton} data-testid="growth-waitlist-skeleton" aria-hidden /> : null}
       </div>
-      <div>
-        <label htmlFor={emailId} style={styles.label}>Email</label>
-        <input
-          id={emailId}
-          style={styles.email}
-          readOnly
-          aria-readonly="true"
-          value={view.kind === "join" ? view.email ?? "" : ""}
-          placeholder={view.kind === "join" && !view.email ? "Verify your email to join" : ""}
-        />
-      </div>
+      <Input
+        id={emailId}
+        label="Email"
+        style={styles.email}
+        readOnly
+        aria-readonly="true"
+        value={view.kind === "join" ? view.email ?? "" : ""}
+        placeholder={view.kind === "join" && !view.email ? "Verify your email to join" : ""}
+      />
       <div>
         <span id={useCaseId} style={styles.label}>What will you use it first for?</span>
         <Select value={useCase} onValueChange={(value) => setUseCase(value as WaitlistUseCase)}>
