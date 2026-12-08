@@ -13,7 +13,7 @@ import { createDetectionCache, credentialFileFingerprint, executableFingerprint 
 import { homedir } from "node:os";
 import { nativeCodexLaunchPolicy, type NativeCodexSubscriptionLaunch } from "./coding-agents/native-codex-launch-policy.js";
 import { CODEX_APP_SERVER_CONTRACT, verifiedCodexWorkspaceVersion } from "./coding-agents/codex-app-server-version.js";
-import { MATRIX_COMPANY_DRIVE_TOOLS, MATRIX_CORE_MCP_CALL_TOOLS, MATRIX_CORE_MCP_DISCOVERY_TOOLS, MATRIX_INTEGRATION_READ_TOOLS, MATRIX_CUSTOM_MCP_DISCOVERY_TOOLS, MATRIX_CUSTOM_MCP_TOOLS, MATRIX_MCP_RUN_TOKEN_ENV, codexMatrixMcpConfigArgs, matrixMcpConfig } from "./chat/matrix-mcp-launch.js";
+import { MATRIX_COMPANY_DRIVE_TOOLS, MATRIX_CORE_MCP_CALL_TOOLS, MATRIX_CORE_MCP_DISCOVERY_TOOLS, MATRIX_MEMORY_REMEMBER_TOOLS, MATRIX_INTEGRATION_READ_TOOLS, MATRIX_CUSTOM_MCP_DISCOVERY_TOOLS, MATRIX_CUSTOM_MCP_TOOLS, MATRIX_MCP_RUN_TOKEN_ENV, codexMatrixMcpConfigArgs, matrixMcpConfig } from "./chat/matrix-mcp-launch.js";
 import { MATRIX_INTEGRATION_DISCOVERY_TOOLS, MATRIX_INTEGRATION_ACTION_TOOLS } from "./chat/integration-tool-authority.js";
 import { INTEGRATION_READ_GUIDANCE } from "./chat/integration-read-guidance.js";
 import { buildClaudeChatOrientation, buildMatrixAgentOrientation } from "../../contracts/matrix-agent-orientation.mjs";
@@ -232,6 +232,7 @@ const ClaudeAllowRuleSchema = z.union([
   z.enum(MATRIX_CUSTOM_MCP_TOOLS),
   z.enum(MATRIX_CORE_MCP_DISCOVERY_TOOLS),
   z.enum(MATRIX_CORE_MCP_CALL_TOOLS),
+  z.enum(MATRIX_MEMORY_REMEMBER_TOOLS),
   z.enum(MATRIX_INTEGRATION_DISCOVERY_TOOLS),
   z.enum(MATRIX_COMPANY_DRIVE_TOOLS),
   z.enum(MATRIX_INTEGRATION_READ_TOOLS),
@@ -313,7 +314,10 @@ function claudeLaunchSettings(input: AgentLaunchInput): z.infer<typeof ClaudeLau
     ? [...(input.matrixIntegrationRead && !chatIntegrations ? MATRIX_INTEGRATION_READ_TOOLS : []), ...(!previewDrive && input.matrixDriveContext ? MATRIX_COMPANY_DRIVE_TOOLS : []), ...(previewDrive ? [MATRIX_INTEGRATION_DISCOVERY_TOOLS[0], MATRIX_INTEGRATION_DISCOVERY_TOOLS[2]]
       : chatIntegrations ? MATRIX_INTEGRATION_DISCOVERY_TOOLS : []), ...(previewDrive ? [] : mode === "read-only" || claudePermissionMode(input) === "default"
       ? [...MATRIX_CUSTOM_MCP_DISCOVERY_TOOLS, ...MATRIX_CORE_MCP_DISCOVERY_TOOLS]
-      : [...MATRIX_CUSTOM_MCP_TOOLS, ...MATRIX_CORE_MCP_DISCOVERY_TOOLS, ...MATRIX_CORE_MCP_CALL_TOOLS])]
+      : [...MATRIX_CUSTOM_MCP_TOOLS, ...MATRIX_CORE_MCP_DISCOVERY_TOOLS, ...MATRIX_CORE_MCP_CALL_TOOLS]),
+      // memory_remember only where the run's grant is an action grant; Plan, review and read-only runs never get it.
+      ...(previewDrive || mode === "read-only" || input.matrixCustomMcpScope === "discovery" || input.matrixCustomMcpScope === "chat_discovery"
+        ? [] : MATRIX_MEMORY_REMEMBER_TOOLS)]
     : [];
   if (mode === "read-only") {
     return ClaudeLaunchSettingsSchema.parse({

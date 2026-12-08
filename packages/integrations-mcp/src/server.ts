@@ -237,6 +237,6 @@ export function createIntegrationsMcpServer(
     registerChatAgentTools(server, fetcher);
   }
   // WS-5 memory tools last, so every existing surface keeps its order (spec 2783 C2).
-  if (!previewDrive) registerMemoryTools(server, fetcher);
+  if (!previewDrive) registerMemoryTools(server, fetcher, { remember: customCall || (chat && !discovery) });
   return server;
 }

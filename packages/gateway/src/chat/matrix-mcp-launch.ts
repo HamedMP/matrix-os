@@ -57,10 +57,15 @@ export const MATRIX_CORE_MCP_DISCOVERY_TOOLS = [
   "mcp__matrix-integrations__list_services",
   "mcp__matrix-integrations__search_tools",
   "mcp__matrix-integrations__describe_tool",
-  // WS-5 memory (spec 2783 C2): offering a fact never changes files; the gateway applies Pause and the chat switch.
-  "mcp__matrix-integrations__memory_remember",
+  // WS-5 memory (spec 2783 C2): reading memories is safe in every mode.
   "mcp__matrix-integrations__memory_recall",
 ] as const;
+
+/**
+ * WS-5 `memory_remember` writes a durable memory, so only action runs (call, chat_call) are offered it; Plan and
+ * read-only runs hold discovery grants, which the gateway refuses on `/api/memory/remember`.
+ */
+export const MATRIX_MEMORY_REMEMBER_TOOLS = ["mcp__matrix-integrations__memory_remember"] as const;
 
 /** Broker calls plus status-only approval polling; added only where calls are auto-approved. */
 export const MATRIX_CORE_MCP_CALL_TOOLS = [
@@ -117,8 +122,8 @@ export function codexMatrixMcpConfigArgs(scope: "call" | "discovery"): string[] 
   ];
 }
 
-const OPENCODE_CORE_DISCOVERY = ["list_services", "search_tools", "describe_tool", "memory_remember", "memory_recall"] as const;
-const OPENCODE_CORE_CALL = ["call_tool", "get_approval"] as const;
+const OPENCODE_CORE_DISCOVERY = ["list_services", "search_tools", "describe_tool", "memory_recall"] as const;
+const OPENCODE_CORE_CALL = ["call_tool", "get_approval", "memory_remember"] as const;
 
 /**
  * OpenCode `mcp` block plus exact permission grants. OpenCode names MCP tools
@@ -169,8 +174,10 @@ function digest(token: string): string {
 }
 
 function permitted(method: string, path: string, scope: MatrixMcpRunScope, integrationRead = false): boolean {
-  // WS-5 memory_remember / memory_recall: every run that can call Core tools may offer and read memories.
-  if (method === "POST" && (path === "/api/memory/remember" || path === "/api/memory/recall")
+  // WS-5 memory: writing a memory needs an explicit action grant (Plan and read-only runs hold discovery grants);
+  // every run that can discover Core tools may read memories.
+  if (method === "POST" && path === "/api/memory/remember") return scope === "call" || scope === "chat_call";
+  if (method === "POST" && path === "/api/memory/recall"
     && scope !== "preview_drive_call" && scope !== "integration_read") return true;
   if (integrationRead && ((method === "GET" && (path === "/api/integrations" || path === "/api/integrations/agent-catalog"))
     || (method === "POST" && path === "/api/integrations/read-call"))) return true;
