@@ -5,12 +5,13 @@ import { ChatForkProvenance, MessageActionBar, RewindConfirm, RewindMarker, useS
 import { getShellFeatureFlagSource } from "@/lib/posthog-client";
 import { webWs5Request } from "./web-ws5-chat-client";
 import { useWebChatBranching } from "./web-chat-branching-context";
+import { setWebReplyTarget } from "./web-reply-target";
 
 /**
  * Web Desktop / Web Canvas message actions (34.12): Fork · Rewind on hover or focus, revealed with opacity in reserved
  * space, plus the always-visible "Rewound N messages · Undo" marker at the cut.
  */
-export function WebMessageActions({ messageId, onOpenChat }: { messageId: string; onOpenChat(chatId: string): void }) {
+export function WebMessageActions({ messageId, messageText = "", onOpenChat }: { messageId: string; messageText?: string; onOpenChat(chatId: string): void }) {
   const branching = useWebChatBranching();
   if (!branching || !messageId.startsWith("msg_")) return null;
   const marker = branching.rewind?.throughMessageId === messageId ? branching.rewind : null;
@@ -23,6 +24,7 @@ export function WebMessageActions({ messageId, onOpenChat }: { messageId: string
           onFork={() => { void branching.fork(messageId).then((result) => { if (result) onOpenChat(result.record.chat.id); }); }}
           onRewind={() => { void branching.rewindTo(messageId); }}
           onAskSide={() => branching.askSide(messageId)}
+          onReply={() => setWebReplyTarget(branching.chatId, { messageId, label: messageText || "this message" })}
         />
       </div>
       {branching.pendingRewindConfirm?.messageId === messageId

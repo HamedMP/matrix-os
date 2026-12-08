@@ -32,8 +32,12 @@ export function useDesktopChatBranching(api: ApiClient | null | undefined, chatI
   const dismissedIds = dismissed.chatId === chatId ? dismissed.ids : [];
   const onDismiss = (id: string) => setDismissed({ chatId, ids: [...dismissedIds.slice(-49), id] });
   const btw = useBtwSideChat(client, chatId);
+  /** A3: the message the next send replies to (cleared when sent or cancelled). */
+  const [reply, setReply] = useState<{ chatId: string; messageId: string; label: string } | null>(null);
+  const activeReply = reply && reply.chatId === chatId ? reply : null;
   /** A5: the composer's /btw handler and the side sheet shown above the composer. */
   const side = client && chatId ? {
+    reply: activeReply ? { messageId: activeReply.messageId, label: activeReply.label, clear: () => setReply(null) } : null,
     onBtw: (question: string) => { void btw.ask(question); },
     sheet: (onSendToMain: (text: string) => void) => <BtwSheet placement="composer" open={btw.open} asking={btw.asking} error={btw.error} onRetry={btw.retry}
       revision={btw.revision} chatId={chatId} client={btw.panelClient} onClose={btw.close} onSendToMain={onSendToMain} />,
@@ -55,6 +59,7 @@ export function useDesktopChatBranching(api: ApiClient | null | undefined, chatI
         <MessageActionBar
           onRewind={() => { void branching.rewindTo(message.id); }}
           onAskSide={() => { void btw.ask("", message.id); }}
+          onReply={() => { if (chatId) setReply({ chatId, messageId: message.id, label: message.copyText || "this message" }); }}
           busy={branching.busyMessageId === message.id ? "fork" : branching.rewindBusy === message.id ? "rewind" : null}
           error={branching.errorFor(message.id)}
           onFork={() => {

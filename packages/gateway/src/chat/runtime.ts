@@ -1,4 +1,5 @@
 import { createChatMemoryContextSource } from "../memory/context-builder.js";
+import { createReplyResolver } from "./reply-reference.js";
 import { CanonicalChatOrchestrator } from "./orchestrator.js";
 import { ChatAgentStore } from "./agent-store.js";
 import { ChatAgentContext, ChatAgentContextError } from "./agent-context.js";

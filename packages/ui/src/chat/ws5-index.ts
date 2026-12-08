@@ -21,3 +21,4 @@ export { BtwSheet } from "./BtwSheet.js";
 export { useBtwSideChat, parseBtwCommand, BTW_FAILED } from "./use-btw-side-chat.js";
 export { ComposerContextRow } from "./composer/ComposerContextRow.js";
 export { STUDIO_NEW_CHAT_STARTERS, type ChatNewChatStudio } from "./new-chat/studio-starters.js";
+export { ReplyChip } from "./composer/ReplyChip.js";
