@@ -1,0 +1,34 @@
+import { sql, type Kysely } from "kysely";
+
+/**
+ * Stack A expand (spec 2783 data model), additive and idempotent. `rewound_by` is created right after
+ * `chat_messages`, because the shared visibility predicate reads it on every transcript query.
+ */
+export async function bootstrapChatRewoundColumn<Database>(db: Kysely<Database>): Promise<void> {
+  await sql`ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS rewound_by TEXT`.execute(db);
+}
+
+export async function bootstrapChatBranching<Database>(db: Kysely<Database>): Promise<void> {
+  await sql`
+    CREATE TABLE IF NOT EXISTS chat_rewinds (
+      id TEXT PRIMARY KEY CHECK (id ~ '^rwd_[A-Za-z0-9]{8,64}$'),
+      chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+      owner_type TEXT NOT NULL,
+      owner_id TEXT NOT NULL,
+      client_request_id TEXT NOT NULL,
+      through_message_id TEXT NOT NULL,
+      through_seq BIGINT NOT NULL,
+      hidden_messages INTEGER NOT NULL CHECK (hidden_messages >= 0),
+      revision_after BIGINT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('applied', 'undone')),
+      files_restored BOOLEAN NOT NULL DEFAULT FALSE,
+      checkpoint_id TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      undone_at TIMESTAMPTZ,
+      UNIQUE (chat_id, client_request_id)
+    )
+  `.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS idx_chat_rewinds_chat ON chat_rewinds(chat_id, created_at DESC)`.execute(db);
+  await sql`ALTER TABLE chat_run_adapter_state ADD COLUMN IF NOT EXISTS invalidated_at TIMESTAMPTZ`.execute(db);
+  await sql`ALTER TABLE chat_side_threads ADD COLUMN IF NOT EXISTS forked_from_seq BIGINT`.execute(db);
+}

@@ -151,6 +151,7 @@ export class ChatRunLifecycleRepository {
         "chat_runs.selection", "chat_runs.interaction_mode", "chat_runs.permission_mode",
       ])
       .where("chat_runs.chat_id", "=", input.chatId)
+      .where(sql<boolean>`chat_run_adapter_state.invalidated_at IS NULL`)
       .where("chat_runs.driver_kind", "=", input.driverKind)
       .where("chat_runs.instance_id", "=", input.instanceId)
       .where(sql<boolean>`chat_runs.context_snapshot -> 'agent' IS NULL`)
