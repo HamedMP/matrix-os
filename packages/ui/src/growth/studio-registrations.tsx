@@ -1,10 +1,11 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { registerShellBanner, registerStudioCommand } from "../studio/registry/index.js";
 import { ActivationCelebration } from "./ActivationCelebration.js";
 import { FirstAgentCard } from "./FirstAgentCard.js";
 import { CreditNotices } from "./CreditNotices.js";
+import { RunShareDialog } from "./RunShareDialog.js";
 import { createGatewayGrowthClient } from "./growth-client.js";
 
 /**
@@ -32,7 +33,13 @@ function bumpRefresh() {
 }
 
 function GrowthCelebrationBanner() {
-  return <ActivationCelebration client={gatewayGrowth} />;
+  const [sharing, setSharing] = useState<string | null>(null);
+  return (
+    <>
+      <ActivationCelebration client={gatewayGrowth} onShare={setSharing} />
+      {sharing ? <RunShareDialog client={gatewayGrowth} runRef={sharing} onClose={() => setSharing(null)} /> : null}
+    </>
+  );
 }
 
 function GrowthCreditBanner() {

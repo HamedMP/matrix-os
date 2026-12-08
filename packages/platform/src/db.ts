@@ -957,6 +957,7 @@ export interface PlatformDatabase extends StoreTables {
   ai_funded_promotion_claims: import('./database/migrations/growth.js').AiFundedPromotionClaimsTable;
   growth_free_ai_policy: import('./database/migrations/growth.js').GrowthFreeAiPolicyTable;
   growth_owner_milestones: import('./database/migrations/growth.js').GrowthOwnerMilestonesTable;
+  growth_run_shares: import('./database/migrations/growth.js').GrowthRunSharesTable;
   host_bundle_releases: HostBundleReleasesTable;
   host_bundle_channels: HostBundleChannelsTable;
   host_bundle_release_channels: HostBundleReleaseChannelsTable;

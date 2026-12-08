@@ -42,8 +42,10 @@ export async function bootstrapGrowthMilestones(db: Db): Promise<void> {
     celebrated_at TIMESTAMPTZ,
     PRIMARY KEY (milestone, run_ref)
   )`.execute(db);
-  // Expand for outboxes created before the celebration flag (B1 → B2).
+  // Expand for outboxes created before the celebration flag (B1 → B2) and run shares (C1).
   await sql`ALTER TABLE growth_milestone_outbox ADD COLUMN IF NOT EXISTS celebrated_at TIMESTAMPTZ`.execute(db);
+  await sql`ALTER TABLE growth_milestone_outbox ADD COLUMN IF NOT EXISTS workspace_id TEXT`.execute(db);
+  await sql`ALTER TABLE growth_milestone_outbox ADD COLUMN IF NOT EXISTS tab_id TEXT`.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS growth_milestone_outbox_due ON growth_milestone_outbox (next_at)
     WHERE confirmed_at IS NULL AND failed_at IS NULL`.execute(db);
 }
@@ -64,8 +66,17 @@ function toEvent(row: Row): MilestoneEvent | null {
   return parsed.success ? parsed.data : null;
 }
 
+export interface RunLocation {
+  workspaceId: string;
+  tabId: string;
+  harness: HarnessId | null;
+  durationSeconds: number | null;
+}
+
 export interface MilestoneOutbox {
-  enqueue(report: MilestoneReport): Promise<void>;
+  enqueue(report: MilestoneReport, tab?: { workspaceId: string; tabId: string }): Promise<void>;
+  /** Where a completed run happened, for "Share what it did" (C1). */
+  findRun(runRef: string): Promise<RunLocation | null>;
   /** One delivery pass; returns how many were confirmed. */
   flush(): Promise<number>;
   list(): Promise<{ milestones: MilestoneEvent[]; pending: number }>;
@@ -165,11 +176,12 @@ export function createMilestoneOutbox(input: {
   }
 
   return {
-    async enqueue(report) {
+    async enqueue(report, tab) {
       if (closed) return;
-      await sql`INSERT INTO growth_milestone_outbox (milestone, run_ref, harness, occurred_at, duration_seconds, created_at, next_at)
+      await sql`INSERT INTO growth_milestone_outbox (milestone, run_ref, harness, occurred_at, duration_seconds, created_at, next_at, workspace_id, tab_id)
         VALUES (${report.milestone}, ${report.runRef}, ${report.harness ?? null}, ${report.occurredAt}::timestamptz,
-          ${report.durationSeconds ?? null}, ${now().toISOString()}::timestamptz, ${now().toISOString()}::timestamptz)
+          ${report.durationSeconds ?? null}, ${now().toISOString()}::timestamptz, ${now().toISOString()}::timestamptz,
+          ${tab?.workspaceId.slice(0, 128) ?? null}, ${tab?.tabId.slice(0, 128) ?? null})
         ON CONFLICT (milestone, run_ref) DO NOTHING`.execute(input.db);
       await trim();
       void flush().catch((error: unknown) => {
@@ -189,6 +201,14 @@ export function createMilestoneOutbox(input: {
         milestones: rows.map(toEvent).filter((event): event is MilestoneEvent => event !== null),
         pending: Math.min(MILESTONE_OUTBOX_MAX_ROWS, Number(pending?.count ?? 0)),
       };
+    },
+    async findRun(runRef) {
+      const row = (await sql<{ workspace_id: string | null; tab_id: string | null; harness: string | null; duration_seconds: number | null }>`
+        SELECT workspace_id, tab_id, harness, duration_seconds FROM growth_milestone_outbox
+        WHERE milestone = 'agent_task_completed' AND run_ref = ${runRef}
+      `.execute(input.db)).rows[0];
+      if (!row?.workspace_id || !row.tab_id) return null;
+      return { workspaceId: row.workspace_id, tabId: row.tab_id, harness: row.harness as HarnessId | null, durationSeconds: row.duration_seconds };
     },
     async pendingCelebration() {
       const row = (await sql<Row>`

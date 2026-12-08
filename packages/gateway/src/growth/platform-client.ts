@@ -1,4 +1,7 @@
 import {
+  RunSharePublishedSchema,
+  type RunSharePublished,
+  type RunShareSnapshot,
   CreditStateSchema,
   type CreditState,
   RuntimeGrowthStateSchema,
@@ -19,6 +22,9 @@ export interface GrowthPlatformClient {
   runtimeState?(): Promise<RuntimeGrowthState>;
   /** 81.8 credit state. Optional for older fakes. */
   creditState?(): Promise<CreditState>;
+  /** C1: store a reviewed snapshot on the platform; optional for older fakes. */
+  storeRunShare?(input: { snapshot: RunShareSnapshot; showName: boolean }): Promise<RunSharePublished>;
+  revokeRunShare?(id: string): Promise<boolean>;
 }
 
 export class GrowthPlatformError extends Error {
@@ -76,7 +82,37 @@ export function createGrowthPlatformClient(input: { base: string; token: string;
     }
     return readJson(response);
   }
+  async function send(method: 'POST' | 'DELETE', path: string, body?: unknown): Promise<Response> {
+    try {
+      return await doFetch(new URL(path, input.base), {
+        method,
+        headers: { authorization: `Bearer ${input.token}`, accept: 'application/json', ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        signal: AbortSignal.timeout(GROWTH_PLATFORM_TIMEOUT_MS),
+      });
+    } catch (error: unknown) {
+      void error;
+      throw new GrowthPlatformError('unavailable');
+    }
+  }
   return {
+    async storeRunShare(share) {
+      const response = await send('POST', 'run-shares', share);
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new GrowthPlatformError(response.status >= 500 || response.status === 429 ? 'unavailable' : 'refused', response.status);
+      }
+      const parsed = RunSharePublishedSchema.safeParse(await readJson(response));
+      if (!parsed.success) throw new GrowthPlatformError('invalid_response');
+      return parsed.data;
+    },
+    async revokeRunShare(id) {
+      const response = await send('DELETE', `run-shares/${encodeURIComponent(id)}`);
+      await response.body?.cancel();
+      if (response.status === 404) return false;
+      if (!response.ok) throw new GrowthPlatformError(response.status >= 500 ? 'unavailable' : 'refused', response.status);
+      return true;
+    },
     async creditState() {
       const parsed = CreditStateSchema.safeParse(await getJson('credit'));
       if (!parsed.success) throw new GrowthPlatformError('invalid_response');

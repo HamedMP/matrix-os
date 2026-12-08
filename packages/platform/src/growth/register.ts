@@ -13,6 +13,7 @@ import { seedFigmaFreeAiPolicy } from './campaign-seed.js';
 import { createMilestoneRuntimeRoutes } from './milestone-runtime-routes.js';
 import { createRuntimeStateRoutes } from './runtime-state-routes.js';
 import { createCreditStateRoutes } from './credit-state.js';
+import { createRunShareRoutes } from './run-shares.js';
 import { releaseExpiredHolds } from './holds-repository.js';
 import { paceInvites } from './invite-pacer.js';
 import { sendDueInvites } from './outbox-sender.js';
@@ -63,6 +64,17 @@ export function registerGrowthRoutes(app: Hono<any>, deps: RegisterGrowthDeps): 
     }));
     app.route('/', createRuntimeStateRoutes({ db: deps.db, platformSecret: deps.env.PLATFORM_SECRET, gates }));
     app.route('/', createCreditStateRoutes({ db: deps.db, platformSecret: deps.env.PLATFORM_SECRET, gates }));
+    app.route('/', createRunShareRoutes({
+      db: deps.db, platformSecret: deps.env.PLATFORM_SECRET, gates,
+      ...(deps.env.SITES_EDGE_SECRET ? { edgeSecret: deps.env.SITES_EDGE_SECRET } : {}),
+      ...(deps.env.GROWTH_SHARE_ORIGIN ? { shareOrigin: deps.env.GROWTH_SHARE_ORIGIN } : {}),
+      bylineFor: async (clerkUserId) => {
+        const user = await deps.db.executor.selectFrom('users').select('display_name')
+          .where('clerk_id', '=', clerkUserId).executeTakeFirst();
+        // First name only (R-SHR-4 "Ava · with OpenCode on Matrix").
+        return user?.display_name.trim().split(/\s+/)[0]?.slice(0, 32) || null;
+      },
+    }));
     app.route('/internal/ai-funded', createCampaignOperatorRoutes({ db: deps.db, operatorSecret: deps.env.PLATFORM_SECRET, gates }));
   }
   void gates.enabled('starterCampaigns', 'matrix-platform').then(async (on) => {
