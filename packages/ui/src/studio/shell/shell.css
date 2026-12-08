@@ -293,3 +293,16 @@
 /* Full pages over the tab panels: tabs stay mounted (and keep unsaved state) underneath */
 .st-page-overlay { position: absolute; inset: 0; z-index: 7; display: flex; background: var(--studio-surface-base); }
 .st-page-overlay > .st-full-page { border: 0; border-radius: 0; }
+
+/* Setup checklist `3096:51410` */
+.st-checklist { width: min(440px, 100%); border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-xl); background: var(--studio-surface-raised); padding: 16px; display: flex; flex-direction: column; gap: 10px; box-shadow: var(--studio-shadow-card); }
+.st-checklist-head { display: flex; align-items: center; justify-content: space-between; }
+.st-checklist-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.st-checklist-item { display: flex; gap: 10px; align-items: flex-start; }
+.st-checklist-item svg { width: 16px; height: 16px; flex: none; color: var(--studio-text-faint); margin-top: 1px; }
+.st-checklist-item[data-checked="true"] svg { color: var(--studio-status-done); }
+.st-checklist-text { display: flex; flex-direction: column; gap: 2px; }
+.st-checklist-title { font: var(--studio-text-body-medium); color: var(--studio-text-primary); }
+.st-checklist-body { font: var(--studio-text-small); color: var(--studio-text-muted); }
+.st-checklist-keys { margin: 0; display: flex; align-items: center; gap: 6px; font: var(--studio-text-small); color: var(--studio-text-faint); }
+.st-empty-with-checklist { display: flex; flex-direction: column; align-items: center; gap: 20px; margin: auto; padding: 24px; }

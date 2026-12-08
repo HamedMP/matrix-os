@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Plus, Terminal } from "lucide-react";
 import { Button } from "@matrix-os/ui";
 import {
-  buildSessionTree, EmptyState, fleetHealth, FleetStatus, Rail, ShellLayout, StatusBar, StudioSidebar, TabBar, Titlebar,
+  buildSessionTree, EmptyState, SetupChecklist, fleetHealth, FleetStatus, Rail, ShellLayout, StatusBar, StudioSidebar, TabBar, Titlebar,
   useStudioRootAttributes, type SidebarRow, type TabView,
 } from "@matrix-os/ui/studio";
 import TerminalView from "../terminal/TerminalView";
@@ -45,6 +45,7 @@ export function SignedOutStudio({ onSignIn, onAddSsh }: SignedOutStudioProps) {
   const local = useLocalTerminals();
   const ssh = useSshMachines();
   const observe = useFirstRun((s) => s.observe);
+  const checklistFacts = useFirstRun((s) => s.state.facts);
   const [openIds, setOpenIds] = useState<string[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [selection, setSelection] = useState<"all" | string>("all");
@@ -109,6 +110,7 @@ export function SignedOutStudio({ onSignIn, onAddSsh }: SignedOutStudioProps) {
             <TabBar tabs={tabs} activeId={activeId} onActivate={setActiveId} onClose={closeTab} onNew={() => void newTerminal()} />
             <div className="st-tab-panels">
               {tabs.length === 0 ? (
+                <div className="st-empty-with-checklist">
                 <EmptyState
                   icon={Terminal}
                   title={`Matrix is ready on ${computers[0]!.label}`}
@@ -118,6 +120,8 @@ export function SignedOutStudio({ onSignIn, onAddSsh }: SignedOutStudioProps) {
                     <Button tone="studio" variant="outline" size="md" onClick={onAddSsh}>Add an SSH server</Button>
                   </>}
                 />
+                  <SetupChecklist facts={checklistFacts} />
+                </div>
               ) : tabs.map((tab) => (
                 <div key={tab.id} className="st-tab-panel" role="tabpanel" aria-labelledby={`st-tab-${tab.id}`} hidden={tab.id !== activeId}>
                   <LocalPane id={tab.id} active={tab.id === activeId} />

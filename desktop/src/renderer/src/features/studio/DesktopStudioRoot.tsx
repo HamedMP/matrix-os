@@ -2,7 +2,7 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useState } from "react
 import { MessageSquare, Plus, Terminal } from "lucide-react";
 import { Button } from "@matrix-os/ui";
 import {
-  buildCurrentComputer, buildSessionTree, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, EmptyState, fleetHealth, FleetStatus, isTypingTarget, MatrixAgentButton, Rail, RightPanelHost, setActiveContext, ShellLayout,
+  buildCurrentComputer, buildSessionTree, SetupChecklist, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, EmptyState, fleetHealth, FleetStatus, isTypingTarget, MatrixAgentButton, Rail, RightPanelHost, setActiveContext, ShellLayout,
   ShortcutSheet, StatusBar, StudioSidebar, TabBar, Titlebar, ViewSwitcher, useStudioRootAttributes,
   type SidebarRow,
 } from "@matrix-os/ui/studio";
@@ -15,6 +15,7 @@ import { useShellSessions } from "../../stores/shell-sessions";
 import { useUi } from "../../stores/ui";
 import { useStudioShell } from "../../stores/studio/studio-shell";
 import { desktopComputersStore } from "../../stores/studio/computers";
+import { useFirstRun } from "../first-run/first-run-store";
 import { TabErrorBoundary, TabPane } from "../mission-control/TabContent";
 import { desktopTabViews } from "./desktop-tab-views";
 import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
@@ -87,6 +88,8 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
   const status = useConnection((s) => s.status);
   const data = useCurrentComputerData();
   const fleet = useFleetRefresh();
+  const firstRunHydrated = useFirstRun((s) => s.hydrated);
+  const facts = useFirstRun((s) => s.state.facts);
   const refreshFleet = useCallback(() => { void desktopComputersStore.refresh(); }, []);
   const [selection, setSelection] = useState<"all" | string>("all");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
@@ -99,6 +102,18 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
   useEffect(() => {
     if (activeTabId && hidden.includes(activeTabId)) useStudioTabsView.getState().show(activeTabId);
   }, [activeTabId, hidden]);
+
+  // Checklist facts come only from what really happened (R38); the store loads before anything is recorded.
+  useEffect(() => { if (!useFirstRun.getState().hydrated) void useFirstRun.getState().load(); }, []);
+  useEffect(() => {
+    if (!firstRunHydrated) return;
+    const observe = useFirstRun.getState().observe;
+    if (status === "signed-in") observe("signed-in");
+    if (data.connected) observe("computer-connected");
+    if (tabs.some((t) => t.kind === "terminal" || t.kind === "terminals")) observe("terminal-opened");
+    if (tabs.some((t) => t.kind === "project" || (t.kind === "work" && t.workRoute === "project"))) observe("project-opened");
+    if (data.namedSessions.some((s) => s.agent && s.agentVisualStatus)) observe("agent-started");
+  }, [firstRunHydrated, status, data.connected, data.namedSessions, tabs]);
 
   useEffect(() => {
     useStudioTabsView.getState().setMounted(true);
@@ -194,6 +209,7 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
           <OfflineCard computer={data.label} retry={currentEntry?.retry} stopped={currentEntry?.retryStopped} onReconnect={() => desktopComputersStore.reconnect(computerId)} />
         ) : null}
         {visibleTabs.length === 0 ? (
+          <div className="st-empty-with-checklist">
           <EmptyState
             icon={MessageSquare}
             title={`Nothing open on ${data.label}`}
@@ -204,6 +220,8 @@ export function DesktopStudioRoot({ onViewChange }: DesktopStudioRootProps) {
               <Button tone="studio" variant="ghost" size="md" onClick={() => useUi.getState().setCreateProjectOpen(true)}>Add project</Button>
             </>}
           />
+            {firstRunHydrated ? <SetupChecklist facts={facts} /> : null}
+          </div>
         ) : visibleTabs.map((tab) => (
           <div key={tab.id} className="st-tab-panel" role="tabpanel" aria-labelledby={`st-tab-${tab.id}`} hidden={tab.id !== activeTabId}>
             <TabErrorBoundary tabTitle={tab.title} onClose={() => closeStudioTab(tab.id)}>
