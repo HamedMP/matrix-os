@@ -11,6 +11,14 @@ export interface ConnectBridge {
 
 export const SETTINGS_INTEGRATIONS_LINK = (service: string) => `settings://integrations?connect=${encodeURIComponent(service)}`;
 
+/**
+ * The manual way to connect, always shown beside a Connect button: no host routes
+ * the Settings link from an app yet (requested from WS-15), so the button may do nothing.
+ */
+export function connectAppsHint(service: string): string {
+  return `Or open Settings › Connect Apps and connect ${service}.`;
+}
+
 export function openIntegrationsSettings(bridge: ConnectBridge | undefined, service: string): boolean {
   if (!bridge?.openApp) return false;
   try {

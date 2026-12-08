@@ -13,6 +13,7 @@ import type { StartTemplate } from "../OfficeStartScreen";
 import { cardLine, continueItem, continueLine, homeNavEntries, relativeTime, revisionChip, type HomeSection } from "./home-model";
 import { useThumbnails, type OfficeHomeState } from "./office-home-client";
 import { SkeletonThumb } from "./SkeletonThumb";
+import { connectAppsHint } from "./connect";
 import { EmptyHome, type EmptyHomeProps } from "./EmptyHome";
 import { AskRabbitBox, type AskRabbitBoxProps } from "./AskRabbitBox";
 import "./home.css";
@@ -138,7 +139,7 @@ export function OfficeHome({ appName, titleIcon, kind, newLabel, noun, home, tem
           )}
           <span className="oui-home__source is-active" aria-current="true"><House size={13} aria-hidden="true" /> Matrix home</span>
           {sources?.onConnectDrive && (
-            <button type="button" className="oui-home__source" onClick={sources.onConnectDrive}><HardDrive size={13} aria-hidden="true" /> Connect Drive</button>
+            <button type="button" className="oui-home__source" onClick={sources.onConnectDrive} title={connectAppsHint("Google Drive")}><HardDrive size={13} aria-hidden="true" /> Connect Drive</button>
           )}
         </div>
       </div>

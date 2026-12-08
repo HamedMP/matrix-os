@@ -3,7 +3,7 @@
  * connected (onboarding), integrations unavailable, or a failure with retry.
  */
 import { AlertCircle, Mail, Plug } from "lucide-react";
-import { AppFrame, EmptyHome, EmptyState, Skeleton, openIntegrationsSettings, type ConnectBridge } from "../../../_shared/office-ui";
+import { AppFrame, EmptyHome, EmptyState, Skeleton, connectAppsHint, openIntegrationsSettings, type ConnectBridge } from "../../../_shared/office-ui";
 import type { MailAccountEntry } from "../model";
 import type { MailBridge } from "./context";
 import { MailWorkspace } from "./MailWorkspace";
@@ -73,8 +73,9 @@ export function MailRoot(props: MailRootProps) {
             <EmptyHome
               icon={<img className="oui-empty__artwork" src={appArtwork} alt="" width={40} height={40} draggable={false} />}
               headline="Connect your mail"
-              description="Connect Gmail or Outlook in Settings > Integrations. Mail stays in your account; nothing is sent without your click."
+              description="Connect Gmail or Outlook. Mail stays in your account; nothing is sent without your click."
               primary={{ label: "Connect an account", icon: <Plug size={14} aria-hidden="true" />, onClick: () => void openIntegrationsSettings(hostConnectBridge(), "gmail") }}
+              hint={connectAppsHint("Gmail")}
               secondary={{ label: "I have connected an account", onClick: reload }}
             />
           </div>
