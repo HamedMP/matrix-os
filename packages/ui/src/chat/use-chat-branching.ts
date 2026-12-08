@@ -48,6 +48,8 @@ export function useChatBranching(options: {
   const openChat = useRef(chatId);
   openChat.current = chatId;
   const [rewind, setRewind] = useState<CanonicalChatRewind | null>(null);
+  /** Bumped by every local rewind or Undo result, so a state read that started earlier never overwrites it. */
+  const rewindVersion = useRef(0);
   const [rewindBusy, setRewindBusy] = useState<string | null>(null);
   useEffect(() => {
     setRewind(null);
@@ -55,7 +57,8 @@ export function useChatBranching(options: {
   useEffect(() => {
     if (!client || !chatId) return;
     let current = true;
-    client.latestRewind(chatId).then((latest) => { if (current) setRewind(latest); }).catch((cause: unknown) => {
+    const version = rewindVersion.current;
+    client.latestRewind(chatId).then((latest) => { if (current && version === rewindVersion.current) setRewind(latest); }).catch((cause: unknown) => {
       console.warn("[chat] Rewind state unavailable:", cause instanceof Error ? cause.name : "UnknownError");
     });
     return () => { current = false; };
@@ -97,6 +100,7 @@ export function useChatBranching(options: {
         clientRequestId: `req_rwd_${globalThis.crypto.randomUUID().replaceAll("-", "")}`, baseRevision, throughMessageId: messageId,
       });
       if (openChat.current !== chatId) return result.rewind;
+      rewindVersion.current += 1;
       setRewind(result.rewind);
       onTranscriptChanged?.();
       return result.rewind;
@@ -117,6 +121,7 @@ export function useChatBranching(options: {
     try {
       await client.undoRewind(chatId, target.id, target.revisionAfter);
       if (openChat.current !== chatId) return;
+      rewindVersion.current += 1;
       setRewind(null);
       onTranscriptChanged?.();
     } catch (cause: unknown) {
@@ -124,7 +129,7 @@ export function useChatBranching(options: {
       if (openChat.current !== chatId) return;
       // Only an expired Undo (409) removes the marker; a timeout or server error keeps it so Undo can be retried.
       const expired = ws5HttpStatus(cause) === 409;
-      if (expired) setRewind(null);
+      if (expired) { rewindVersion.current += 1; setRewind(null); }
       setFailure({ messageId: target.throughMessageId, text: expired ? UNDO_EXPIRED : REWIND_FAILED });
     }
   }, [chatId, client, onTranscriptChanged, rewind]);
