@@ -16,6 +16,8 @@ import { Settings } from "@/components/Settings";
 import { useSettingsNavigation } from "@/hooks/useSettingsNavigation";
 import { useWebStudioStartup, type WebStudioStartupProps } from "./use-web-studio-startup";
 import { useWebStudioIntegration } from "./use-web-studio-integration";
+import { openWebStudioApp } from "./use-web-studio-apps";
+import { WebProjectAgentContextNavigation } from "@/components/chat/WebProjectAgentContext";
 import { useShellFlagLookup } from "./use-shell-studio-flags";
 import { webChats, webCurrentComputer, webTabViews } from "./web-studio-model";
 
@@ -49,7 +51,12 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const rows = useMemo(() => buildSessionTree({ computers, selection, collapsed, filter: search, chats }), [computers, selection, collapsed, search, chats]);
   const chip = { name: "Main", kind: "matrix" as const, connection: connected ? "connected" as const : "offline" as const };
   const tabs = useMemo(() => webTabViews(windows, chip), [windows, chip.connection]); // eslint-disable-line react-hooks/exhaustive-deps
-  const activeId = focusedWindowId ?? windows.find((w) => !w.minimized)?.id ?? null;
+  // Every window minimized (e.g. after Web Desktop's "show desktop") still shows a tab: the first one.
+  const activeId = focusedWindowId ?? windows.find((w) => !w.minimized)?.id ?? windows[0]?.id ?? null;
+  useEffect(() => {
+    if (focusedWindowId || !activeId || windows.some((w) => !w.minimized)) return;
+    useWindowManager.getState().restoreAndFocusWindow(activeId);
+  }, [activeId, focusedWindowId, windows]);
   const health = fleetHealth([{ id: COMPUTER_ID, label: COMPUTER_LABEL, connection: chip.connection }], true);
 
   const open = useCallback((name: string, path: string) => useWindowManager.getState().openWindow(name, path, 0), []);
@@ -57,6 +64,13 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const integration = useWebStudioIntegration({ openSettings, openApp: open });
   useWebStudioStartup({ ...startup, openSettings, open });
   const close = (id: string) => useWindowManager.getState().closeWindow(id);
+  // Project Chat's file, preview and MCP-settings handoffs (Web Desktop supplies the same from Desktop.tsx).
+  const projectNavigation = useMemo(() => ({
+    openFiles: () => openWebStudioApp("__file-browser__", "Files", { openSettings, open }),
+    openPreview: () => openWebStudioApp("__preview-window__", "Preview", { openSettings, open }),
+    openMcpSettings: () => openSettings("integrations"),
+    mcpSettingsOpen: settingsOpen,
+  }), [open, openSettings, settingsOpen]);
 
   useEffect(() => studioHost.bind({
     openTab(ref, options) {
@@ -102,6 +116,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const newTerminal = () => open("Terminal", "__terminal__");
 
   return (
+    <WebProjectAgentContextNavigation.Provider value={projectNavigation}>
     <div className="st-studio-root" data-testid="web-studio">
       <ShellLayout
         sidebarWidth={layout.sidebarWidth}
@@ -113,12 +128,15 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
           if (id === "settings") openSettings();
         }} />}
         sidebar={(
+          // Chat titles and session names can carry prompt text: keep them out of session replay.
+          <div className="ph-no-capture" style={{ display: "contents" }}>
           <StudioSidebar
             computers={computers} rows={rows} selection={selection} onSelect={setSelection} signedIn search={search} onSearch={setSearch}
             split={layout.paneSplit} onSplitChange={(paneSplit) => setLayout({ paneSplit })}
             onOpen={openRow} onToggle={(key) => setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))} onNew={newTerminal}
             selectedKey={activeId ? `s:${COMPUTER_ID}:${activeId}` : null}
           />
+          </div>
         )}
         main={(
           <>
@@ -156,5 +174,6 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       />
       {sheetOpen ? <ShortcutSheet open onClose={() => setSheetOpen(false)} isFlagOn={shellFlagLookup} omitShortcuts={BROWSER_RESERVED_SHORTCUTS} /> : null}
     </div>
+    </WebProjectAgentContextNavigation.Provider>
   );
 }

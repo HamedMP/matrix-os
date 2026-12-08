@@ -47,4 +47,22 @@ describe("registry flag lookup", () => {
     expect(ph.listeners.size).toBe(0);
   });
 
+  // Fault: the lookup's own listener set grew without bound (only flag subscriptions were capped).
+  it("caps lookup listeners and refuses extra subscribers without throwing", async () => {
+    const { MAX_FLAG_LOOKUP_LISTENERS } = await import("@matrix-os/ui/studio");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const ph = posthog({});
+    const lookup = createRegistryFlagLookup(ph.source, new Map());
+    const unsubs = Array.from({ length: MAX_FLAG_LOOKUP_LISTENERS }, () => lookup.subscribe(() => undefined));
+    const late = vi.fn();
+    lookup.subscribe(late);
+    expect(warn).toHaveBeenCalled();
+    unsubs[0]!();
+    const now = vi.fn();
+    const stop = lookup.subscribe(now);
+    expect(typeof stop).toBe("function");
+    lookup.dispose();
+    warn.mockRestore();
+  });
+
 });
