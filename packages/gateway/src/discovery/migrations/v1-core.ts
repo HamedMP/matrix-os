@@ -70,7 +70,9 @@ export async function migrateDiscoveryCoreV1(trx: DiscoveryTrx): Promise<void> {
       programme_id TEXT NOT NULL REFERENCES discovery_programmes(id) ON DELETE CASCADE,
       type TEXT NOT NULL CHECK (type ~ '^[a-z_]{1,32}\\.[a-z_]{1,32}$'),
       payload JSONB NOT NULL CHECK (${jsonObject("payload", 4096)}),
-      at TIMESTAMPTZ NOT NULL
+      at TIMESTAMPTZ NOT NULL,
+      -- The writing transaction: readers skip events from transactions that may still be running.
+      tx XID8 NOT NULL DEFAULT pg_current_xact_id()
     )
   `).execute(trx);
   await sql`CREATE INDEX idx_discovery_events_programme ON discovery_events(programme_id, seq)`.execute(trx);
