@@ -284,3 +284,14 @@ Decisions made while the swarm runs. Each names the request, the contract, and w
   - Consumers that mount into Studio merge exactly `d6df0ca7b0` (`git merge --no-edit d6df0ca7b0`) and register from their own files, replacing their D7 one-liners in WS-3 files.
   - Their PRs then depend on WS-3's first PR and stay draft until it is on `main` (waves.md rule).
   - The same rule applies to WS-9's `registerBuiltinSurface` once WS-9 posts its commit.
+- **D9 · Shortcut contract PR #2 (request `ws14-shortcut-contract`, per Q41).** The bindings:
+  - `agent.toggle` is ⌘J / Ctrl+J, and opens the overlay everywhere.
+  - `chat.new-thread` moves to ⌘⇧J.
+  - `agent.side-panel` is ⌘⌥J / Ctrl+Alt+J, not ⌘⇧K, which is "Ask about this" on Web.
+  - `voice.talk` is ⌘⇧Space with `keyUp: true`. `voice.dictate` is ⌘E on Mac and Ctrl+Alt+E elsewhere, with `keyUp: true`. Both are in the group `voice`.
+  - Brain quick capture is ⌘⇧C.
+  - Action definitions get `keyUp?: true`, and `desktop/src/main/shortcuts/input-matcher.ts` passes key-up only for those actions.
+
+  Conflicts this resolves: WS-3 R41's right-panel toggle moves off ⌘J to ⌘⌥B / Ctrl+Alt+B. WS-4 INB-8/INB-10 "⌘J jumps to the session" becomes ↩ on a focused inbox item or ping, plus click.
+
+  WS-14 writes this one contract commit on its own branch `hamed/sv2-shortcuts-contract` from `origin/main`. It touches only `packages/contracts/src/keyboard-shortcuts.ts`, `input-matcher.ts` and their tests, TDD. WS-3, WS-4, WS-7 and WS-14 merge that exact commit, which goes up as its own PR with ENG-756.
