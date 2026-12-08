@@ -11,6 +11,7 @@ import { ActivityTab } from "./ActivityTab.js";
 import { SimpleProfileView } from "./SimpleProfileView.js";
 import { NeedsYouCard } from "./NeedsYouCard.js";
 import { RabbitStatePill } from "./RabbitStatePill.js";
+import { RabbitWorkSection } from "./RabbitWorkSection.js";
 import { formatRabbitToday } from "./rabbit-format.js";
 import { avatarStatusFor } from "./rabbit-presentation.js";
 import type { RabbitsClient } from "./rabbits-client.js";
@@ -179,6 +180,11 @@ function FullProfile({ profile, state, client, rabbitId }: { profile: RabbitProf
         {profile.isMatrixRabbit ? null : <AutonomyControl profile={profile} onChange={state.setAutonomy} />}
       </div>
       <div>
+        {profile.isMatrixRabbit ? null : (
+          <RabbitWorkSection work={state.work}>
+            <p className="matrix-rabbit-caption">{profile.home.dedicated ? "Own computer" : "Shared computer"}</p>
+          </RabbitWorkSection>
+        )}
         <section className="matrix-rabbit-section" aria-labelledby="rabbit-skills">
           <h2 id="rabbit-skills">Skills</h2>
           <p className="matrix-rabbit-caption">Bars fill only from measured results</p>

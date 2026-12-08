@@ -2,9 +2,9 @@
 import React from "react";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { RabbitProfileSchema, type RabbitPatchRequest, type RabbitProfile } from "../../../packages/contracts/src/rabbits/index.js";
+import { RabbitPatchRequestSchema, RabbitProfileSchema, type RabbitPatchRequest, type RabbitProfile } from "../../../packages/contracts/src/rabbits/index.js";
 import { RabbitProfileView } from "../../../packages/ui/src/rabbits/RabbitProfileView.js";
-import type { RabbitMutation, RabbitsClient } from "../../../packages/ui/src/rabbits/rabbits-client.js";
+import { createRabbitsClient, type RabbitMutation, type RabbitsClient } from "../../../packages/ui/src/rabbits/rabbits-client.js";
 import { PROFILE_SAVE_DEBOUNCE_MS } from "../../../packages/ui/src/rabbits/use-rabbit-profile.js";
 import { chooseOption } from "./select-support.js";
 
@@ -140,6 +140,56 @@ describe("RabbitProfileView (R.2)", () => {
   });
 });
 
+describe("Rabbit profile work fields", () => {
+  it("keeps Work edits on a 409 and autosaves them against the newer revision with Use mine", async () => {
+    const current = profile(5, { role: "Triage lead", workIdentity: { email: "triage@example.com" } });
+    const transport = createRabbitsClient({ fetch: async (_url, init) => {
+      const { baseRevision, ...fields } = RabbitPatchRequestSchema.parse(JSON.parse(String(init?.body)));
+      if (baseRevision !== current.revision) return Response.json({ code: "conflict", message: "Conflict", current }, { status: 409 });
+      return Response.json({ profile: profile(6, fields) });
+    } });
+    const view = client((patch) => transport.update("bot_0123456789abcdef", patch));
+    render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+
+    fireEvent.change(await screen.findByLabelText("Role"), { target: { value: "Support lead" } });
+    fireEvent.change(screen.getByLabelText("Work email"), { target: { value: "pixel@example.com" } });
+    fireEvent.change(screen.getByLabelText("Slack"), { target: { value: "@pixel" } });
+    expect(view.update).not.toHaveBeenCalled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(PROFILE_SAVE_DEBOUNCE_MS + 10); });
+    const work = { role: "Support lead", workIdentity: { email: "pixel@example.com", slack: "@pixel" } };
+    expect(view.update).toHaveBeenNthCalledWith(1, "bot_0123456789abcdef", { baseRevision: 3, ...work });
+    const useMine = await screen.findByRole("button", { name: "Use mine" });
+    expect((screen.getByLabelText("Role") as HTMLInputElement).value).toBe(work.role);
+    expect((screen.getByLabelText("Work email") as HTMLInputElement).value).toBe(work.workIdentity.email);
+    expect((screen.getByLabelText("Slack") as HTMLInputElement).value).toBe(work.workIdentity.slack);
+    fireEvent.click(useMine);
+    await act(async () => { await vi.advanceTimersByTimeAsync(PROFILE_SAVE_DEBOUNCE_MS + 10); });
+    expect(view.update).toHaveBeenNthCalledWith(2, "bot_0123456789abcdef", { baseRevision: 5, ...work });
+    expect(screen.queryByRole("button", { name: "Use mine" })).toBeNull();
+    expect(screen.getByText("Shared computer")).toBeTruthy();
+  });
+
+  it("keeps invalid edits local and clears a role and the last identity with null", async () => {
+    const starting = profile(3, { role: "Support lead", workIdentity: { slack: "@pixel" }, employee: true,
+      home: { computerId: "matrix-pixel", label: "Pixel’s computer", kind: "matrix", dedicated: true } });
+    const view = client(async ({ baseRevision, ...fields }) => ({ ok: true, profile: profile(baseRevision + 1, { home: starting.home, ...fields }) }));
+    vi.mocked(view.profile).mockResolvedValue(starting);
+    render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    const slack = await screen.findByLabelText("Slack");
+    expect(screen.getByText("Own computer")).toBeTruthy();
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.queryByText("Employee")).toBeNull();
+    fireEvent.change(slack, { target: { value: "pixel" } });
+    expect(slack.getAttribute("aria-invalid")).toBe("true");
+    await act(async () => { await vi.advanceTimersByTimeAsync(PROFILE_SAVE_DEBOUNCE_MS + 10); });
+    expect(view.update).not.toHaveBeenCalled();
+    fireEvent.change(slack, { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Role"), { target: { value: "" } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(PROFILE_SAVE_DEBOUNCE_MS + 10); });
+    expect(view.update).toHaveBeenCalledExactlyOnceWith("bot_0123456789abcdef", { baseRevision: 3, role: null, workIdentity: null });
+  });
+});
+
 describe("AutonomyControl (R.11)", () => {
   it("sets the level and a merge override through the human-only route", async () => {
     const view = client(async () => ({ ok: true, profile: profile(4) }));
@@ -208,6 +258,17 @@ describe("The rabbit (Codex P1)", () => {
     expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
     expect(screen.queryByRole("slider", { name: "Careful to Bold" })).toBeNull();
     expect(screen.queryByRole("radiogroup", { name: "Autonomy level" })).toBeNull();
+  });
+
+  it("hides Work for The rabbit while other rabbits show the section", async () => {
+    const view = client(async () => ({ ok: true, profile: profile(4) }));
+    vi.mocked(view.profile).mockResolvedValueOnce(profile(3, { isMatrixRabbit: true, rabbitId: "bot_matrixrabbit", name: "The rabbit" }));
+    const builtIn = render(<RabbitProfileView client={view} rabbitId="bot_matrixrabbit" onBack={() => undefined} />);
+    await screen.findByRole("heading", { name: "The rabbit they/them" });
+    expect(screen.queryByRole("region", { name: "Work" })).toBeNull();
+    builtIn.unmount();
+    render(<RabbitProfileView client={view} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    expect(await screen.findByRole("region", { name: "Work" })).toBeTruthy();
   });
 });
 
