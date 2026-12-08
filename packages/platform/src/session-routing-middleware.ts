@@ -114,6 +114,7 @@ import {
   buildShellRouteCookie,
   buildShellRuntimeSlotCookie,
   hasExplicitVmNativeAppStreamCapability,
+  isInternalRuntimeApiPath,
   isNativeAppStreamPath,
   readAppDomainRouteCookie,
   readExplicitVmRoute,
@@ -488,12 +489,16 @@ export function createSessionRoutingMiddleware(opts: CreateSessionRoutingMiddlew
     const isCodeDomain = isCodeDomainHost(host);
     if (!isAppDomain && !isCodeDomain) return next();
     const previewHostHandle = previewHandleFromHost(host);
+    const reqPath = c.req.path;
+    if (isInternalRuntimeApiPath(reqPath)) {
+      applyNoStoreHeaders(c);
+      return c.text('Not Found', 404);
+    }
 
     // Device-flow paths are served directly by the platform's auth-routes.ts
     // (registered above). In normal dispatch they never reach this middleware,
     // but we short-circuit explicitly so a misconfigured PLATFORM_JWT_SECRET or
     // a future refactor can't accidentally proxy them into a user container.
-    const reqPath = c.req.path;
     if (isAppDomain && parseChatShareRoute(reqPath)) {
       return proxyChatShare(c, db, customerVpsProxyDispatcher, appEnv.EDGE_ROUTER_SECRET, host,
         platformSecret ? { substrates, platformSecret } : undefined);

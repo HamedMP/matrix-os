@@ -162,6 +162,34 @@ export function readExplicitVmRoute(path: string): ExplicitVmRoute | null {
   };
 }
 
+const INTERNAL_RUNTIME_API = /^\/api\/internal(?:\/|$)/;
+
+function targetsInternalRuntimeApi(path: string): boolean {
+  if (INTERNAL_RUNTIME_API.test(path)) return true;
+  const upstream = readExplicitVmRoute(path)?.upstreamPath;
+  return upstream !== undefined && (
+    INTERNAL_RUNTIME_API.test(upstream)
+    || INTERNAL_RUNTIME_API.test(new URL(upstream, 'https://app.matrix-os.com').pathname)
+  );
+}
+
+/** Reserve the namespace before adding runtime credentials, including paths an upstream may normalize. */
+export function isInternalRuntimeApiPath(path: string): boolean {
+  for (let pass = 0; pass < 4; pass += 1) {
+    const collapsed = ('/' + path).replace(/[/\\]+/g, '/');
+    const normalized = new URL(collapsed, 'https://app.matrix-os.com').pathname;
+    if (targetsInternalRuntimeApi(collapsed) || (normalized !== collapsed && targetsInternalRuntimeApi(normalized))) {
+      return true;
+    }
+    // Decode ASCII escapes on their own so an unrelated malformed escape cannot hide the prefix.
+    const decoded = path.replace(/%([0-7][a-f0-9])/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+    if (decoded === path) return false;
+    path = decoded;
+  }
+  // Refuse ambiguous paths that need more decoding passes.
+  return true;
+}
+
 export function readExplicitVmWebSocketRoute(path: string): ExplicitVmRoute | null {
   try {
     const url = new URL(path, 'https://app.matrix-os.com');
