@@ -53,7 +53,7 @@ describe("canonicalChatFailurePresentation", () => {
     }).actions).toEqual([]);
   });
 
-  it("orders, deduplicates, folds Fork into New chat, hides Return to project and caps at three", () => {
+  it("orders, deduplicates, offers a real Fork before New chat, hides Return to project and caps at three", () => {
     expect(canonicalChatFailurePresentation({
       code: "provider_instance_locked", safeMessage: "Locked.", retryable: true,
       recoveryActions: ["return_to_project", "fork_chat", "start_new_chat", "select_provider", "retry", "open_setup_terminal"],
@@ -61,7 +61,11 @@ describe("canonicalChatFailurePresentation", () => {
     expect(canonicalChatFailurePresentation({
       code: "provider_instance_locked", safeMessage: "Locked.", retryable: false,
       recoveryActions: ["fork_chat", "start_new_chat", "return_to_project"],
-    }).actions).toEqual([{ kind: "start_new_chat", label: "New chat" }]);
+    }).actions).toEqual([{ kind: "fork_chat", label: "Fork with another model" }, { kind: "start_new_chat", label: "New chat" }]);
+    // Fault (Codex P1-10, spec 2783 R1): a provider lock offering only "New chat" lost the conversation; Fork keeps it.
+    expect(canonicalChatFailurePresentation({
+      code: "provider_instance_locked", safeMessage: "Locked.", retryable: false, recoveryActions: ["fork_chat"],
+    }).actions).toEqual([{ kind: "fork_chat", label: "Fork with another model" }, { kind: "start_new_chat", label: "New chat" }]);
   });
 
   it("unions wire actions with the reviewed catalog actions", () => {

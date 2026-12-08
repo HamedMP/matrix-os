@@ -62,6 +62,13 @@ describe("Web Chat failure recovery", () => {
     expect(await screen.findByRole("listbox", { name: "Models and connections" })).toBeTruthy();
   });
 
+  // Without the Studio flags there is no fork: a provider lock keeps offering New chat only.
+  it("keeps New chat, and no Fork, for a provider lock while the flags are off", () => {
+    renderFailure({ code: "provider_instance_locked", safeMessage: "Locked.", retryable: false, recoveryActions: ["fork_chat", "start_new_chat"] });
+    expect(screen.getByRole("button", { name: /^New chat .*could not finish/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Fork with another model/ })).toBeNull();
+  });
+
   it("starts a new Chat for a run that cannot be resumed", () => {
     const { onNewChat } = renderFailure({ code: "run_not_resumable", safeMessage: "Conversation is too long. Start a new chat.", retryable: false, recoveryActions: ["start_new_chat"] });
     fireEvent.click(screen.getByRole("button", { name: "New chat Codex could not finish" }));
