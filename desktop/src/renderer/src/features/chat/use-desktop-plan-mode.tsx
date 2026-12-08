@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   ACT_INTERACTION_MODE, APPROVE_PLAN_TEXT, nextPlanInteractionMode, PLAN_INTERACTION_MODE, PlanModeControl, planModeSupported,
   useStudioV2Chat, type CanonicalComposerSelection,
@@ -8,8 +8,8 @@ import { buildSharedChatComposerSubmission, type SharedChatComposerSubmission } 
 import { createDesktopFeatureFlagSource } from "../support/desktop-feature-flags";
 
 /**
- * Electron Desktop Plan mode (WS-5 A4). Approve switches the selection to Act mode, then submits
- * "Go ahead with the plan." once the composer has re-rendered with that selection, so the turn is admitted in Act mode.
+ * Electron Desktop Plan mode (WS-5 A4). Approve switches the selection to Act mode and submits
+ * "Go ahead with the plan." with an explicit Act-mode override, so the turn never runs in Plan mode.
  */
 export function useDesktopPlanMode(input: {
   catalog: CanonicalProviderCatalog | null | undefined;
@@ -22,12 +22,6 @@ export function useDesktopPlanMode(input: {
   const { catalog, selection, onSelectionChange, onSubmit, canApprove, draftEmpty } = input;
   const [flagSource] = useState(createDesktopFeatureFlagSource);
   const enabled = useStudioV2Chat(flagSource) === true;
-  const [pendingApprove, setPendingApprove] = useState(false);
-  useEffect(() => {
-    if (!pendingApprove || selection?.interactionMode !== ACT_INTERACTION_MODE) return;
-    setPendingApprove(false);
-    onSubmit(buildSharedChatComposerSubmission(APPROVE_PLAN_TEXT, []));
-  }, [onSubmit, pendingApprove, selection?.interactionMode]);
   if (!enabled || !selection) return null;
   const instance = catalog?.instances.find((candidate) => candidate.id === selection.instanceId);
   return (
@@ -35,9 +29,12 @@ export function useDesktopPlanMode(input: {
       supported={planModeSupported(instance?.supports.interactionModes, instance?.driverKind)}
       on={selection.interactionMode === PLAN_INTERACTION_MODE}
       onToggle={() => onSelectionChange({ ...selection, interactionMode: nextPlanInteractionMode(selection.interactionMode) })}
-      canApprove={canApprove && !pendingApprove}
+      canApprove={canApprove}
       draftEmpty={draftEmpty}
-      onApprove={() => { setPendingApprove(true); onSelectionChange({ ...selection, interactionMode: ACT_INTERACTION_MODE }); }}
+      onApprove={() => {
+        onSelectionChange({ ...selection, interactionMode: ACT_INTERACTION_MODE });
+        onSubmit({ ...buildSharedChatComposerSubmission(APPROVE_PLAN_TEXT, []), interactionMode: ACT_INTERACTION_MODE });
+      }}
     />
   );
 }
