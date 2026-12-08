@@ -57,6 +57,9 @@ export const AgentNodeSchema = z.object({
   createdBy: z.enum(["user", "agent"]),
   depth: z.number().int().min(0).max(MAX_SPAWN_DEPTH),
   exitCode: z.number().int().nullable(),
+  /** Live agent status (LIV-1): idle, working, done, blocked or error; null when unknown. */
+  agentStatus: z.string().max(16).nullable(),
+  statusMessage: z.string().max(180).nullable(),
   revision: z.number().int().min(1),
   createdAt: z.string(),
   lastProgressAt: z.string(),
@@ -75,3 +78,40 @@ export const NodeChildrenResponseSchema = z.object({
   node: AgentNodeSchema,
   children: z.array(AgentNodeSchema).max(1_000),
 }).strict();
+
+export const NodesListResponseSchema = z.object({ nodes: z.array(AgentNodeSchema).max(1_000) }).strict();
+
+/** MSG-1: text into a node's pane, wrapped in the sender envelope. An agent sends as itself. */
+export const NodeSendRequestSchema = z.object({
+  text: z.string().min(1).max(4_000),
+  caller: TerminalCallerInputSchema.optional(),
+}).strict();
+
+/** MSG-1 `matrix send --label k=v`: every child of the caller with those labels, at most 20. */
+export const LabelSendRequestSchema = z.object({
+  caller: TerminalCallerInputSchema,
+  labels: LabelsSchema,
+  text: z.string().min(1).max(4_000),
+}).strict();
+export const LabelSendOutcomeSchema = z.object({
+  nodeId: NodeIdSchema,
+  name: z.string().max(64),
+  outcome: z.enum(["delivered", "blocked", "failed"]),
+}).strict();
+export type LabelSendOutcome = z.infer<typeof LabelSendOutcomeSchema>;
+export const LabelSendResponseSchema = z.object({ outcomes: z.array(LabelSendOutcomeSchema).max(20) }).strict();
+
+/** MSG-2/3: append-only shared notes per space (or root), 500 × 2 KiB, oldest evicted with a marker. */
+export const SpaceNoteSchema = z.object({
+  id: z.string().uuid(),
+  author: z.string().min(1).max(80),
+  text: z.string().min(1).max(2_048),
+  createdAt: z.string(),
+}).strict();
+export type SpaceNote = z.infer<typeof SpaceNoteSchema>;
+export const NotesResponseSchema = z.object({ notes: z.array(SpaceNoteSchema).max(500), olderEvicted: z.number().int().min(0) }).strict();
+export const NoteAppendRequestSchema = z.object({
+  text: z.string().min(1).max(2_048),
+  caller: TerminalCallerInputSchema.optional(),
+}).strict();
+export const NodeStopRequestSchema = z.object({}).strict();

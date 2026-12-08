@@ -284,7 +284,6 @@ import { createPlatformFundedAiHostConfigRoutes } from "./funded-host-activation
 import { createExecutionAdmissionFence } from "./execution-admission-fence.js";
 import { createManagedFeatureRestartCoordinator } from "./managed-feature-restart.js";
 import { registerTerminalSockets } from "./server/terminal-sockets.js";
-import { mountAgentOrchestration, type AgentOrchestrationMount } from "./server/agents-routes.js";
 import { createLocalTerminalAgentToken, type LocalTerminalAgentToken } from "./terminal-agent/local-token.js";
 import { createTerminalAgentServices, type TerminalAgentServices } from "./terminal-agent/services.js";
 import { createHerdrSessionsFromEnv } from "./herdr/register.js";
@@ -1701,7 +1700,6 @@ export async function createGateway(config: GatewayConfig) {
     captureTerminalEvent, getPrincipal: requireRequestPrincipal,
     logBestEffortFailure, logUnexpectedJsonParseFailure, logUnexpectedWsSendFailure,
   });
-  agentOrchestration = mountAgentOrchestration({ app, upgradeWebSocket, db: kyselyInstance, ownerIds: terminalRuntimeOwnerIds, getPrincipal: requireRequestPrincipal, terminalEvents: terminalAgents.events, resolveCaller: (caller) => terminalAgents.agents.resolveCaller(caller), runner: terminalAgents.agents, homePath });
 
   slackRuntime = await startOwnerSlack({
     app, ownerId: process.env.MATRIX_USER_ID?.trim(), token: internalPlatformToken,

@@ -89,6 +89,8 @@ export interface AgentNodesTable {
   exit_code: number | null;
   created_by: string;
   depth: number;
+  agent_status: ColumnType<string | null, string | null | undefined, string | null>;
+  status_message: ColumnType<string | null, string | null | undefined, string | null>;
   display_name: string | null;
   pinned: boolean;
   archived_at: Timestamp | null;
@@ -124,6 +126,21 @@ export interface AgentRemoteChildrenTable {
   created_at: Timestamp;
 }
 
+export interface AgentSpaceNotesTable {
+  id: string;
+  owner_id: string;
+  scope: string;
+  author: string;
+  text: string;
+  created_at: Timestamp;
+}
+
+export interface AgentNoteScopesTable {
+  owner_id: string;
+  scope: string;
+  evicted: number;
+}
+
 interface AgentsSchemaMigrationsTable {
   version: number;
   name: string;
@@ -138,6 +155,8 @@ export interface AgentsDatabase {
   agent_spaces: AgentSpacesTable;
   agent_spawn_requests: AgentSpawnRequestsTable;
   agent_remote_children: AgentRemoteChildrenTable;
+  agent_space_notes: AgentSpaceNotesTable;
+  agent_note_scopes: AgentNoteScopesTable;
   agents_schema_migrations: AgentsSchemaMigrationsTable;
 }
 
@@ -283,11 +302,31 @@ async function createNodes(trx: Transaction<AgentsDatabase>): Promise<void> {
   )`.execute(trx);
 }
 
+async function createNotes(trx: Transaction<AgentsDatabase>): Promise<void> {
+  await sql`CREATE TABLE agent_space_notes (
+    id uuid PRIMARY KEY,
+    owner_id text NOT NULL CHECK (char_length(owner_id) BETWEEN 1 AND 128),
+    scope text NOT NULL CHECK (char_length(scope) <= 420),
+    author text NOT NULL CHECK (char_length(author) BETWEEN 1 AND 80),
+    text text NOT NULL CHECK (octet_length(text) BETWEEN 1 AND 2048),
+    created_at timestamptz NOT NULL
+  )`.execute(trx);
+  await sql`CREATE INDEX agent_space_notes_scope ON agent_space_notes(owner_id, scope, created_at, id)`.execute(trx);
+  await sql`CREATE TABLE agent_note_scopes (
+    owner_id text NOT NULL, scope text NOT NULL CHECK (char_length(scope) <= 420),
+    evicted integer NOT NULL CHECK (evicted >= 0), PRIMARY KEY (owner_id, scope)
+  )`.execute(trx);
+  // Live status on each node (LIV-1): what the child card and the watchdog read.
+  await sql`ALTER TABLE agent_nodes ADD COLUMN agent_status text CHECK (char_length(agent_status) <= 16),
+    ADD COLUMN status_message text CHECK (char_length(status_message) <= 180)`.execute(trx);
+}
+
 /** Each version belongs to exactly one layer (A1 v1, A2 v2, A3 v3, A4 v4, A6 v5, B1 v6, C5 v7). */
 export const AGENTS_MIGRATIONS: readonly AgentsMigration[] = [
   { version: 1, name: "events_and_inbox", up: createEventsAndInbox },
   { version: 2, name: "approvals", up: createApprovals },
   { version: 3, name: "nodes_and_spaces", up: createNodes },
+  { version: 4, name: "notes_and_node_status", up: createNotes },
 ];
 
 const SCHEMA_LOCK = "matrix-agents-schema";
