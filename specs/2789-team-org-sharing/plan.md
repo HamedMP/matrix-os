@@ -201,16 +201,16 @@ Before F1, test that current members can run the published release and only curr
 - **Acceptance:** an app promoted through the API opens for members from the org host, and still opens after the creator's membership is removed.
 - **Dependencies:** WS-15 `billing.organizationAccount` (the org host payer; spec Q2, Q7).
 
-### B4 · Catalog, launcher tab, Apps sidebar groups, leaver reassignment (Wave 3)
+### B4 · Catalog, launcher tab and Apps sidebar groups (Wave 3)
 
 - **Frames:** A.1 (3145:91937), A.3 (3145:92895), Studio/Sidebar `Variant=apps` (3145:90339), 40.3 (3139:86134) catalog and banner
 - **Files:**
-  - `packages/platform/src/org-apps/catalog-routes.ts`, `org-apps/reassign-on-leave.ts` (hooked to the revocation outbox)
+  - `packages/platform/src/org-apps/catalog-routes.ts`. The F1 layer adds `org-apps/reassign-on-leave.ts` to the revocation outbox
   - `packages/ui/src/org-apps/OrgAppsCatalog.tsx`, `OrgAppsLauncherTab.tsx`, `OrgAppsSidebarGroup.tsx`, `PromoteDialog.tsx`, `catalog-model.ts`
   - `packages/client/src/org-apps/index.ts` (`orgApps.catalog`)
 - **Failing tests first:**
-  - `tests/platform/org-apps/reassign-postgres.test.ts`: when the sole `own` holder leaves, ownership moves to the group's admins, or org admins when the group is empty, in one transaction with one audit row.
-  - `tests/ui/org-apps/catalog.test.tsx`: locked apps show "No access" and open Request access; an offline org host keeps rows with "Org computer offline · Reconnect"; an empty catalog shows Promote an app.
+  - `tests/platform/org-apps/catalog-postgres.test.ts`: current members retain published-app access after the creator leaves. In F1, `reassign-postgres.test.ts` verifies the sole `own` holder's grants move to the group's admins or the org-admin fallback in one transaction with one audit row.
+  - `tests/ui/org-apps/catalog.test.tsx`: current members can open published apps. In F1, locked apps show "No access" and open Request access; an offline org host keeps rows with "Org computer offline · Reconnect"; an empty catalog shows Promote an app.
   - `tests/e2e/sharing/org-apps.spec.ts`: E2E-07.
 - **Acceptance:** catalog, launcher tab and Apps sidebar show the same apps from one model on Web Desktop, Web Canvas and Electron.
 - **Dependencies:** B3; A2 (groups); WS-9 D-17 launcher mount; WS-8/WS-9 Apps pane for `OrgAppsSidebarGroup`.
