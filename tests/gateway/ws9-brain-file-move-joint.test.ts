@@ -184,8 +184,8 @@ describe("D55 joint: Files moves tracked by Brain across a restart", () => {
     await expectForgotten([["Inbox/Moved A.md", "Inbox/A.md"], ["Inbox/Moved B.md", "Inbox/B.md"], ["Inbox/Moved C.md", "Inbox/C.md"]]);
     expect(await readFile(join(home, "brain/Inbox/Replacement.md"), "utf8")).toBe("A different owner's note at the reused path.");
 
-    // The abandoned job is from the "previous process"; let it unwind without asserting on it.
+    // The interrupted caller cannot publish its old staging name after startup recovery.
     hang.resolve();
-    await job.catch(() => undefined);
+    await expect(job).rejects.toMatchObject({ code: "conflict" });
   });
 });
