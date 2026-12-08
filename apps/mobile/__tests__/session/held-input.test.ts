@@ -54,3 +54,26 @@ describe("held terminal input while reconnecting (MB-V7)", () => {
     ));
   });
 });
+
+import { HELD_INPUT_WINDOW_MS, droppedNotice, expireHeldInput } from "../../lib/session/held-input";
+
+describe("held input outage window", () => {
+  it("drops keys held through an outage longer than 5 s and never sends them late", () => {
+    let held = holdInput(EMPTY_HELD_INPUT, "l", 0).held;
+    held = holdInput(held, "s", 1_000).held;
+    const sent: string[] = [];
+    const after = replayHeldInput(held, (d) => { sent.push(d); return true; }, HELD_INPUT_WINDOW_MS + 1);
+    expect(sent).toEqual([]);
+    expect(after.dropped).toBe(2);
+    expect(droppedNotice(after)).toBe("2 keystrokes were not sent");
+  });
+
+  it("sends keys from a short reconnect once", () => {
+    const held = holdInput(EMPTY_HELD_INPUT, "x", 0).held;
+    const sent: string[] = [];
+    const after = replayHeldInput(held, (d) => { sent.push(d); return true; }, HELD_INPUT_WINDOW_MS - 1);
+    expect(sent).toEqual(["x"]);
+    expect(after).toMatchObject({ frames: [], dropped: 0, since: null });
+    expect(expireHeldInput(after, 1e9).dropped).toBe(0);
+  });
+});
