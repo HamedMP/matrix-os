@@ -1,6 +1,6 @@
-import type { ComponentType } from "react";
 import { registerSettingsPage, settingsPages, type SettingsHostContext, type SettingsPage } from "@matrix-os/ui/settings";
 import {
+  type LucideIcon,
   AppWindow,
   Bell,
   Blocks,
@@ -31,8 +31,7 @@ export interface DesktopSettingsContext {
 /** Listed only where this computer can install apps (same rule as the old sidebar). */
 export const INSTALLED_APPS_FLAG = "installed_apps_available";
 
-type SizedIcon = ComponentType<{ size?: number; className?: string }>;
-const icon = (Icon: SizedIcon) => function NavIcon({ className }: { className?: string }) {
+const icon = (Icon: LucideIcon) => function NavIcon({ className }: { className?: string }) {
   return <Icon size={15} className={className} />;
 };
 const ctx = (context: SettingsHostContext) => context as unknown as DesktopSettingsContext;
