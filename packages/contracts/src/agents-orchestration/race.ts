@@ -64,6 +64,8 @@ export const RaceSchema = z.object({
   testCommand: z.string().nullable(),
   state: RaceStateSchema,
   winnerEntryId: z.string().uuid().nullable(),
+  /** RAC-7: the branch built from picked hunks, once merged. */
+  mergedBranch: z.string().max(200).nullable().optional(),
   entries: z.array(RaceEntrySchema).max(RACE_MAX_ENTRIES),
   revision: z.number().int().min(1),
   createdAt: z.string(),
@@ -103,3 +105,37 @@ export function bestEntryIds(entries: readonly RaceEntry[], metric: keyof RaceMe
   const best = prefer === "min" ? Math.min(...values) : Math.max(...values);
   return known.filter((entry) => entry.metrics[metric] === best).map((entry) => entry.id);
 }
+
+/** RAC-5 compare diffs: per file, each racer's hunks (ids are stable for a given diff). */
+export const RaceDiffHunkSchema = z.object({
+  id: z.string().regex(/^[0-9a-f]{16}$/),
+  oldStart: z.number().int().min(0), oldLines: z.number().int().min(0),
+  newStart: z.number().int().min(0), newLines: z.number().int().min(0),
+  additions: z.number().int().min(0), deletions: z.number().int().min(0),
+  lines: z.array(z.string().max(2_000)).max(400),
+  truncated: z.boolean(),
+}).strict();
+export type RaceDiffHunk = z.infer<typeof RaceDiffHunkSchema>;
+export const RaceDiffSchema = z.object({
+  files: z.array(z.object({
+    path: z.string().max(1_024),
+    entries: z.array(z.object({ entryId: z.string().uuid(), hunks: z.array(RaceDiffHunkSchema).max(50) }).strict()).max(RACE_MAX_ENTRIES),
+  }).strict()).max(200),
+  /** Racers whose diff could not be read (no worktree yet, git failed): never shown as "no changes". */
+  unavailableEntryIds: z.array(z.string().uuid()).max(RACE_MAX_ENTRIES),
+}).strict();
+export type RaceDiff = z.infer<typeof RaceDiffSchema>;
+
+/** RAC-7: merge the picked hunks into race/<id6>/merged; overlaps block and are listed. */
+export const MergeRaceRequestSchema = z.object({
+  hunks: z.array(z.object({ entryId: z.string().uuid(), hunkId: z.string().regex(/^[0-9a-f]{16}$/) }).strict()).min(1).max(500),
+}).strict();
+export type MergeRaceRequest = z.infer<typeof MergeRaceRequestSchema>;
+export const MergeRaceResultSchema = z.discriminatedUnion("state", [
+  z.object({ state: z.literal("merged"), branch: z.string().max(200), commit: z.string().regex(/^[0-9a-f]{40}$/) }).strict(),
+  z.object({
+    state: z.literal("conflict"),
+    conflicts: z.array(z.object({ path: z.string().max(1_024), hunks: z.array(z.object({ entryId: z.string().uuid(), hunkId: z.string() }).strict()).max(500) }).strict()).max(200),
+  }).strict(),
+]);
+export type MergeRaceResult = z.infer<typeof MergeRaceResultSchema>;

@@ -12,13 +12,13 @@ const POSTS = [
   `/api/agents/review-comments/${UUID}/addressed`, "/api/agents/handoffs", "/api/agents/project-tests/run",
   "/api/agents/nodes/main:w1:t1:1/send", "/api/agents/children/send", "/api/agents/nodes/main:w1:t1:1/notes",
   "/api/agents/sessions/main:w1:t1:1/rename", "/api/agents/sessions/main:w1:t1:1/pin",
-  `/api/agents/races/${UUID}/unpick`, `/api/agents/benchmarks/${UUID}/rerun`,
+  `/api/agents/races/${UUID}/unpick`, `/api/agents/benchmarks/${UUID}/rerun`, `/api/agents/races/${UUID}/merge`,
 ];
 const BAD_IDS = [
   ["GET", "/api/agents/races/not-a-uuid"], ["POST", "/api/agents/races/not-a-uuid/cancel"], ["GET", "/api/agents/decisions/not-a-uuid"],
   ["GET", "/api/agents/broadcasts/not-a-uuid"], ["GET", "/api/agents/review-batches/not-a-uuid"], ["DELETE", "/api/agents/wait-graph/edges/not-a-uuid"],
   ["GET", "/api/agents/nodes/bad%21id/notes"], ["POST", "/api/agents/nodes/bad%21id/stop"], ["POST", "/api/agents/sessions/bad%21id/archive"],
-  ["POST", "/api/agents/sessions/bad%21id/restore"], ["DELETE", "/api/agents/sessions/bad%21id"], ["GET", `/api/agents/decisions/${UUID}/await?timeoutMs=-1`],
+  ["POST", "/api/agents/sessions/bad%21id/restore"], ["DELETE", "/api/agents/sessions/bad%21id"], ["GET", `/api/agents/decisions/${UUID}/await?timeoutMs=-1`], ["GET", "/api/agents/races/not-a-uuid/diff"],
 ] as const;
 
 // Fault detected: a WS-4 route that buffers bad JSON into a 500, takes unvalidated path ids,

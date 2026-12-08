@@ -1,11 +1,13 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn as spawnProcess } from "node:child_process";
 import { safeAnalytics, type AgentsAnalytics } from "../analytics.js";
 import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import { sql, type Kysely, type Selectable } from "kysely";
 import {
-  RACE_MAX_CONCURRENT, RACE_PICK_UNDO_MS, RaceBenchmarkSchema, RaceSchema, type CreateRaceRequest, type Race, type RaceBenchmark, type SpawnHarness,
+  RACE_MAX_CONCURRENT, RACE_PICK_UNDO_MS, RaceBenchmarkSchema, RaceSchema, type CreateRaceRequest, type MergeRaceRequest, type MergeRaceResult,
+  type Race, type RaceBenchmark, type RaceDiff, type SpawnHarness,
 } from "@matrix-os/contracts/agents-orchestration";
+import { buildPatch, findOverlaps, parseUnifiedDiff, type DiffFile, type PickedHunk } from "./merge-hunks.js";
 import type { AgentRaceEntriesTable, AgentRacesTable, AgentsDatabase } from "../database.js";
 import { appendAgentEvent } from "../events.js";
 import { AgentsError } from "../errors.js";
@@ -32,9 +34,56 @@ export interface RaceWorktrees {
 export interface RaceGit {
   headCommit(cwd: string): Promise<string | null>;
   numstat(cwd: string, baseCommit: string): Promise<{ files: number; additions: number; deletions: number } | null>;
+  /** RAC-5: the unified diff of the worktree against the base (2 MiB cap), or null. */
+  diff?(cwd: string, baseCommit: string): Promise<string | null>;
+  /** RAC-7: apply a patch to the index and commit; leaves the worktree untouched when it does not apply. */
+  applyAndCommit?(cwd: string, patch: string, message: string): Promise<{ ok: true; commit: string } | { ok: false }>;
+}
+
+/** git with stdin, a timeout and an output cap (no shell). */
+function gitWithInput(cwd: string, args: readonly string[], input: string): Promise<number | null> {
+  return new Promise((resolve) => {
+    const child = spawnProcess("git", [...args], { cwd, stdio: ["pipe", "ignore", "ignore"] });
+    const timer = setTimeout(() => child.kill("SIGKILL"), GIT_TIMEOUT_MS);
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      console.warn("[agents] git failed to start:", (error as NodeJS.ErrnoException).code ?? error.name);
+      resolve(null);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve(code);
+    });
+    child.stdin.on("error", (error) => console.warn("[agents] git stdin failed:", (error as NodeJS.ErrnoException).code ?? error.name));
+    child.stdin.end(input);
+  });
 }
 
 export const defaultRaceGit: RaceGit = {
+  async diff(cwd, baseCommit) {
+    if (!/^[0-9a-f]{40}$/.test(baseCommit)) return null;
+    try {
+      const { stdout } = await execFileAsync("git", ["diff", "--no-color", "--no-ext-diff", "--unified=3", baseCommit, "--"], { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: MAX_DIFF_BYTES });
+      return stdout;
+    } catch (error: unknown) {
+      console.warn("[agents] race diff failed:", error instanceof Error ? error.name : "unknown_error");
+      return null;
+    }
+  },
+  async applyAndCommit(cwd, patch, message) {
+    if (patch.length > MAX_DIFF_BYTES) return { ok: false };
+    // Check first so a patch that does not apply leaves nothing half-applied.
+    if (await gitWithInput(cwd, ["apply", "--check", "--index", "-"], patch) !== 0) return { ok: false };
+    if (await gitWithInput(cwd, ["apply", "--index", "-"], patch) !== 0) return { ok: false };
+    try {
+      await execFileAsync("git", ["-c", "user.name=Matrix race", "-c", "user.email=race@matrix.invalid", "commit", "--no-verify", "-q", "-m", message], { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: 64 * 1024 });
+      const commit = await this.headCommit(cwd);
+      return commit ? { ok: true, commit } : { ok: false };
+    } catch (error: unknown) {
+      console.warn("[agents] race merge commit failed:", error instanceof Error ? error.name : "unknown_error");
+      return { ok: false };
+    }
+  },
   async headCommit(cwd) {
     try {
       const { stdout } = await execFileAsync("git", ["rev-parse", "HEAD"], { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: 4_096 });
@@ -84,6 +133,10 @@ export interface RaceService {
   saveBenchmark(ownerId: string, raceId: string): Promise<RaceBenchmark>;
   /** RAC-8: a new race from the benchmark (same task, entries and test command). */
   rerunBenchmark(ownerId: string, benchmarkId: string, clientRequestId: string): Promise<Race>;
+  /** RAC-5: each racer's hunks per file against the base commit. */
+  diff(ownerId: string, raceId: string): Promise<RaceDiff>;
+  /** RAC-7: the picked hunks onto the base as race/<id6>/merged; overlaps are a conflict, never resolved. */
+  merge(ownerId: string, raceId: string, input: MergeRaceRequest): Promise<MergeRaceResult>;
   /** Startup: an entry left pending by a crash between the race commit and its worktree fails with Retry. */
   reconcile(ownerId: string): Promise<number>;
   close(): Promise<void>;
@@ -143,7 +196,7 @@ export function createRaceService(options: {
     const at = now().getTime();
     return RaceSchema.parse({
       id: race.id, projectId: race.project_id, task: race.task, baseRef: race.base_ref, baseCommit: race.base_commit,
-      testCommand: race.test_command, state: race.state, winnerEntryId: race.winner_entry_id, revision: race.revision,
+      testCommand: race.test_command, state: race.state, winnerEntryId: race.winner_entry_id, mergedBranch: race.merged_branch ?? null, revision: race.revision,
       createdAt: iso(race.created_at as Date)!,
       entries: entries.sort((a, b) => a.position - b.position).map((entry) => ({
         id: entry.id, harness: entry.harness, model: entry.model, branch: entry.branch, nodeId: entry.node_id,
@@ -156,6 +209,18 @@ export function createRaceService(options: {
         },
       })),
     });
+  }
+
+  /** Each racer's parsed diff against the base; racers without a worktree or a readable diff are listed apart. */
+  async function entryDiffs(race: RaceRow, entries: readonly EntryRow[]): Promise<{ diffs: Map<string, DiffFile[]>; unavailable: string[] }> {
+    const diffs = new Map<string, DiffFile[]>();
+    const unavailable: string[] = [];
+    for (const entry of [...entries].sort((a, b) => a.position - b.position)) {
+      const text = entry.worktree_path && race.base_commit && git.diff ? await git.diff(entry.worktree_path, race.base_commit) : null;
+      if (text === null) unavailable.push(entry.id);
+      else diffs.set(entry.id, parseUnifiedDiff(text));
+    }
+    return { diffs, unavailable };
   }
 
   async function loadRace(ownerId: string, raceId: string) {
@@ -389,6 +454,53 @@ export function createRaceService(options: {
         ...(bench.base_commit ? { baseRef: bench.base_commit } : {}), ...(bench.test_command ? { testCommand: bench.test_command } : {}),
       });
       return race;
+    },
+
+    async diff(ownerId, raceId) {
+      const { race, entries } = await loadRace(ownerId, raceId);
+      const parsed = await entryDiffs(race, entries);
+      const byPath = new Map<string, RaceDiff["files"][number]["entries"]>();
+      for (const [entryId, files] of parsed.diffs) {
+        for (const file of files) byPath.set(file.path, [...(byPath.get(file.path) ?? []), { entryId, hunks: file.hunks }]);
+      }
+      return {
+        files: [...byPath].sort(([a], [b]) => a.localeCompare(b)).slice(0, 200).map(([path, list]) => ({ path, entries: list })),
+        unavailableEntryIds: parsed.unavailable,
+      };
+    },
+
+    async merge(ownerId, raceId, input) {
+      const { race, entries } = await loadRace(ownerId, raceId);
+      if (race.merged_branch || !race.base_commit) throw new AgentsError("conflict");
+      const involved = entries.filter((entry) => input.hunks.some((pick) => pick.entryId === entry.id));
+      const { diffs } = await entryDiffs(race, involved);
+      const picks: PickedHunk[] = [];
+      for (const pick of input.hunks) {
+        const files = diffs.get(pick.entryId) ?? [];
+        const file = files.find((candidate) => candidate.hunks.some((hunk) => hunk.id === pick.hunkId));
+        // The racer moved on since the person looked: their pick no longer exists.
+        if (!file) throw new AgentsError("conflict");
+        picks.push({ entryId: pick.entryId, path: file.path, header: file.header, hunk: file.hunks.find((hunk) => hunk.id === pick.hunkId)! });
+      }
+      const conflicts = findOverlaps(picks);
+      if (conflicts.length) return { state: "conflict", conflicts };
+      const branch = `race/${race.id.slice(0, 6)}/merged`;
+      const worktree = await options.worktrees.create({ projectSlug: race.project_id, branch, baseRef: race.base_commit });
+      if (!worktree.ok) throw new AgentsError("unavailable");
+      const applied = git.applyAndCommit ? await git.applyAndCommit(worktree.path, buildPatch(picks), `Merge the best parts of race ${race.id.slice(0, 6)}`) : { ok: false as const };
+      await options.worktrees.remove?.({ projectSlug: race.project_id, worktreeId: worktree.id }).catch((error: unknown) => {
+        console.warn("[agents] merged worktree cleanup failed:", error instanceof Error ? error.name : "unknown_error");
+      });
+      // git could not apply them together even without overlapping ranges: show every picked file as the conflict.
+      if (!applied.ok) return { state: "conflict", conflicts: [...new Set(picks.map((pick) => pick.path))].map((path) => ({ path, hunks: picks.filter((pick) => pick.path === path).map((pick) => ({ entryId: pick.entryId, hunkId: pick.hunk.id })) })) };
+      await db.transaction().execute(async (trx) => {
+        const row = await trx.updateTable("agent_races").set({ merged_branch: branch, merged_commit: applied.commit, revision: sql<number>`revision + 1` })
+          .where("owner_id", "=", ownerId).where("id", "=", raceId).where("merged_branch", "is", null).returning(["revision"]).executeTakeFirst();
+        if (!row) throw new AgentsError("conflict");
+        await appendAgentEvent(trx, { ownerId, type: "race.state", subjectKind: "race", subjectId: raceId, revision: row.revision, payload: { raceId, state: race.state, mergedBranch: branch }, at: now() });
+      });
+      changed(ownerId);
+      return { state: "merged", branch, commit: applied.commit };
     },
 
     async reconcile(ownerId) {
