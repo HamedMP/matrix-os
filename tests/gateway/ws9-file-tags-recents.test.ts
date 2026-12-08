@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Hono } from "hono";
@@ -9,6 +10,7 @@ import { FilesRecentsResponseSchema, FilesTagsResponseSchema } from "@matrix-os/
 import { createFileTagsRecentsRepository, FileTagsLimitError } from "../../packages/gateway/src/files/tags-recents-repository.js";
 import { registerFileTagsRecentsRoutes } from "../../packages/gateway/src/files/tags-recents-routes.js";
 import { notifyFilesMoved, setFilesMovedListener } from "../../packages/gateway/src/files/files-moved.js";
+import { createMovesFollower, PENDING_MOVES_MAX } from "../../packages/gateway/src/files/moves-follower.js";
 import { registerFileRoutes } from "../../packages/gateway/src/server/file-routes.js";
 
 describe("WS-9 B3 file tags and recents", () => {
@@ -131,6 +133,88 @@ describe("WS-9 B3 file tags and recents", () => {
     } finally {
       releaseFailing();
     }
+  });
+
+  // Detects: tags and Recent files stranded at the old path when their database fails right after a rename.
+  describe("following a rename while the database fails", () => {
+    const pendingFile = () => join(homePath, "system/file-jobs/moves-pending.json");
+    const redPaths = async () => (await repository.filesWithTag("owner-1", "red")).tags.map((entry) => entry.path);
+    /** The repository behind a database that fails the next `failures` calls. */
+    function flaky(failures: number) {
+      const state = { failures, calls: 0 };
+      const apply = async (ownerId: string, moves: ReadonlyArray<{ from: string; to: string }>, moveId: string) => {
+        state.calls += 1;
+        if (state.failures > 0) {
+          state.failures -= 1;
+          throw new Error("database down");
+        }
+        await repository.movePaths(ownerId, moves, moveId);
+      };
+      return { state, apply };
+    }
+
+    it("retries a failed update, and the tags arrive without anything left waiting", async () => {
+      await repository.setTag("owner-1", "a.md", "red", true);
+      const { state, apply } = flaky(2);
+      const follower = createMovesFollower({ homePath, apply, retryDelaysMs: [0, 0] });
+      await follower.follow("owner-1", [{ from: "a.md", to: "b.md" }]);
+      expect(state.calls).toBe(3);
+      expect(await redPaths()).toEqual(["b.md"]);
+      expect(existsSync(pendingFile())).toBe(false);
+    });
+
+    it("records a move that failed three times and replays the waiting moves in order on the next start", async () => {
+      await repository.setTag("owner-1", "a.md", "red", true);
+      const down = flaky(Number.POSITIVE_INFINITY);
+      const follower = createMovesFollower({ homePath, apply: down.apply, retryDelaysMs: [0, 0] });
+      await follower.follow("owner-1", [{ from: "a.md", to: "b.md" }]);
+      expect(down.state.calls).toBe(3);
+      // A second rename while the first still waits goes behind it, never ahead.
+      await follower.follow("owner-1", [{ from: "b.md", to: "c.md" }]);
+      expect(await redPaths()).toEqual(["a.md"]);
+      expect(JSON.parse(readFileSync(pendingFile(), "utf8")).map((record: { moves: unknown }) => record.moves)).toEqual([[{ from: "a.md", to: "b.md" }], [{ from: "b.md", to: "c.md" }]]);
+
+      // The gateway restarts with the database back.
+      const restarted = createMovesFollower({ homePath, apply: flaky(0).apply, retryDelaysMs: [0, 0] });
+      expect(await restarted.replay()).toBe(2);
+      expect(await redPaths()).toEqual(["c.md"]);
+      expect(existsSync(pendingFile())).toBe(false);
+      expect(await restarted.replay()).toBe(0);
+    });
+
+    it("a rename after the database returns first applies what was waiting", async () => {
+      await repository.setTag("owner-1", "a.md", "red", true);
+      const outage = flaky(3);
+      const follower = createMovesFollower({ homePath, apply: outage.apply, retryDelaysMs: [0, 0] });
+      await follower.follow("owner-1", [{ from: "a.md", to: "b.md" }]);
+      expect(existsSync(pendingFile())).toBe(true);
+      await follower.follow("owner-1", [{ from: "b.md", to: "c.md" }]);
+      expect(await redPaths()).toEqual(["c.md"]);
+      expect(existsSync(pendingFile())).toBe(false);
+    });
+
+    it("applies a move once even when it is delivered twice (a swap must not swap back)", async () => {
+      await repository.setTag("owner-1", "a.md", "red", true);
+      await repository.setTag("owner-1", "b.md", "blue", true);
+      const swap = [{ from: "a.md", to: "b.md" }, { from: "b.md", to: "a.md" }];
+      await repository.movePaths("owner-1", swap, "0b0e6f0e-6a55-4c1c-9d57-0c9f4a8f1a11");
+      await repository.movePaths("owner-1", swap, "0b0e6f0e-6a55-4c1c-9d57-0c9f4a8f1a11");
+      expect(await redPaths()).toEqual(["b.md"]);
+      // A different move of the same paths is a new move.
+      await repository.movePaths("owner-1", swap, "7a1f1c56-1d0b-4d0e-8a43-3d7f5d0f2b22");
+      expect(await redPaths()).toEqual(["a.md"]);
+    });
+
+    it("stops recording at its cap instead of growing without bound", async () => {
+      const down = flaky(Number.POSITIVE_INFINITY);
+      const follower = createMovesFollower({ homePath, apply: down.apply, retryDelaysMs: [0, 0] });
+      mkdirSync(join(homePath, "system/file-jobs"), { recursive: true });
+      writeFileSync(pendingFile(), JSON.stringify(Array.from({ length: PENDING_MOVES_MAX - 1 }, (_, index) => ({ id: randomUUID(), ownerId: "owner-1", moves: [{ from: `f${index}`, to: `g${index}` }] }))));
+      for (const name of ["x", "y", "z"]) await follower.follow("owner-1", [{ from: name, to: `${name}2` }]);
+      const waiting = JSON.parse(readFileSync(pendingFile(), "utf8")) as Array<{ moves: Array<{ from: string }> }>;
+      expect(waiting).toHaveLength(PENDING_MOVES_MAX);
+      expect(waiting.at(-1)?.moves[0]?.from).toBe("x");
+    });
   });
 
   it("keeps the 200 most recent opens, newest first, even with concurrent writers", async () => {
