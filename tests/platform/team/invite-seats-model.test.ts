@@ -5,7 +5,8 @@ import { bootstrapPlatformOrganizationDatabase } from "../../../packages/platfor
 import { bootstrapTeamOrgDatabase, type TeamOrgDatabase } from "../../../packages/platform/src/team/database.js";
 import { TeamGroups } from "../../../packages/platform/src/team/groups.js";
 import { TeamInvites } from "../../../packages/platform/src/team/invites.js";
-import { TeamJoin } from "../../../packages/platform/src/team/join.js";
+import { ClerkCleanups } from "../../../packages/platform/src/team/clerk-cleanups.js";
+import { TeamJoin, type JoinUpstream } from "../../../packages/platform/src/team/join.js";
 import { createTestPlatformDb, destroyTestPlatformDb, type TestPlatformDb } from "../platform-db-test-helper.js";
 
 /**
@@ -17,6 +18,8 @@ const org = "org_2model0000000000000000001";
 const admin = "user_admin00000000000000000";
 /** Unique actors per run: the shared database keeps earlier runs' redemptions, which the sweep may retry. */
 let run = 0;
+/** The fake Clerk's memberships (actor -> created at), kept across runs like the database. */
+const clerkMembers = new Map<string, Date>();
 
 type Op =
   | { kind: "accept"; who: number }
@@ -57,26 +60,32 @@ describe("invite seats: model-based test against TeamJoin (quality bar §9)", ()
         const people = ["a", "b", "c"].map((letter) => `user_${letter}${String(run).padStart(10, "0")}`);
         const mine = new Set(people);
         let clerkUp = true;
-        const members = new Set<string>();
-        const invites = new TeamInvites({ db, groups: new TeamGroups(db), appOrigin: "https://app.matrix-os.com" });
-        const join = new TeamJoin({
-          db,
-          upstream: {
-            createMembership: async (_org, actorId) => {
-              if (!clerkUp) throw new Error("Clerk upstream responded 503");
-              if (mine.has(actorId)) members.add(actorId);
-            },
-            listVerifiedEmails: async () => [],
-            revokeInvitation: async () => undefined,
+        const upstream: JoinUpstream = {
+          createMembership: async (_org, actorId) => {
+            if (!clerkUp) throw new Error("Clerk upstream responded 503");
+            const created = !clerkMembers.has(actorId);
+            if (created) clerkMembers.set(actorId, new Date());
+            return { created };
           },
-        });
+          removeMembership: async (_org, actorId) => { clerkMembers.delete(actorId); },
+          getMembership: async (_org, actorId) => {
+            const createdAt = clerkMembers.get(actorId);
+            return createdAt ? { createdAt } : null;
+          },
+          listVerifiedEmails: async () => [],
+        };
+        const invites = new TeamInvites({ db, groups: new TeamGroups(db), appOrigin: "https://app.matrix-os.com" });
+        const join = new TeamJoin({ db, upstream, cleanups: new ClerkCleanups({ db, upstream }) });
+        const waitingRevision = async (inviteId: string, actorId: string) => Number((await db.selectFrom("organization_invite_redemptions").select("revision")
+          .where("invite_id", "=", inviteId).where("actor_id", "=", actorId).executeTakeFirst())?.revision ?? 1);
         const { url, invite } = await invites.createLink({ organizationId: org, organizationSlug: "model", actorId: admin, role: "org:member", groupIds: [], expiresInDays: 7, maxUses, requireApproval });
         const code = url.split("/").pop()!;
         for (const op of ops) {
           if (op.kind === "accept") await join.accept(code, people[op.who]!);
           else if (op.kind === "clerk") clerkUp = op.up;
           else if (op.kind === "sweep") await join.retryAwaitingUpstream();
-          else await join.decide({ organizationId: org, inviteId: invite.inviteId, actorId: people[op.who]!, decision: op.approve ? "approve" : "deny", decidedBy: admin })
+          // The decision carries the revision the admin read, as the join-request queue gives it.
+          else await join.decide({ organizationId: org, inviteId: invite.inviteId, actorId: people[op.who]!, revision: await waitingRevision(invite.inviteId, people[op.who]!), decision: op.approve ? "approve" : "deny", decidedBy: admin })
             .catch((error: unknown) => {
               // Deciding someone who is not waiting is a conflict, never a state change.
               if (!(error instanceof Error) || error.message !== "conflict") throw error;
@@ -90,8 +99,15 @@ describe("invite seats: model-based test against TeamJoin (quality bar §9)", ()
         expect(holding.length).toBeLessThanOrEqual(row.max_uses);
         // ExhaustedMeansFull
         if (row.state === "exhausted") expect(row.use_count).toBe(row.max_uses);
-        // MembersHoldSeats
-        for (const actorId of members) expect(redemptions.find((entry) => entry.actor_id === actorId)?.state).toBe("joined");
+        // NoStrayMembership: with no call open and no removal owed, a membership this run made belongs to a joined person.
+        for (const actorId of mine) {
+          if (clerkMembers.has(actorId)) expect(redemptions.find((entry) => entry.actor_id === actorId)?.state).toBe("joined");
+        }
+        // JoinedAreMembers
+        for (const entry of redemptions) {
+          if (entry.state === "joined") expect(clerkMembers.has(entry.actor_id)).toBe(true);
+        }
+        expect(await db.selectFrom("organization_clerk_cleanups").select("kind").where("organization_id", "=", org).execute()).toEqual([]);
       },
     ), { numRuns: 40 });
   }, 120_000);
