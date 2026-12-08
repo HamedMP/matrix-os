@@ -19,7 +19,8 @@ export const DESKTOP_UNDO_MS = 5_000;
 export interface DesktopUndo {
   id: number;
   message: string;
-  undo: () => void;
+  /** Absent for a plain notice (no Undo button). */
+  undo?: () => void;
 }
 
 /**

@@ -92,7 +92,7 @@ describe("Desktop folders on the real gateway", () => {
       <div data-status={extras.status}>
         <button type="button" onClick={() => folders.createFolder({ x: 200, y: 20 })}>New folder</button>
         <button type="button" onClick={() => folders.folders[0] && void folders.moveIntoFolder(folders.folders[0].folderId, "apps/a")}>Add A</button>
-        <DesktopFoldersLayer controller={folders} apps={apps} popoverZIndex={10} />
+        <button type="button" onClick={() => folders.folders[0] && folders.commitFolderName(folders.folders[0].folderId, "Mine")}>Rename to Mine</button>        <DesktopFoldersLayer controller={folders} apps={apps} popoverZIndex={10} />
       </div>
     );
   }
@@ -110,6 +110,21 @@ describe("Desktop folders on the real gateway", () => {
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(async () => expect((await saved()).desktopExtras.folders.map((entry) => entry.name)).toEqual(["Work apps"]));
     expect(await screen.findByRole("button", { name: "Work apps folder, 0 apps" })).toBeTruthy();
+  });
+
+  it("never overwrites a rename another client made meanwhile, and says so", async () => {
+    await ready();
+    fireEvent.click(screen.getByRole("button", { name: "New folder" }));
+    fireEvent.keyDown(await screen.findByRole("textbox", { name: "New folder name" }), { key: "Enter" });
+    await waitFor(async () => expect((await saved()).desktopExtras.folders).toHaveLength(1));
+    // Another surface renames the folder; this one hasn't reloaded yet.
+    const other = await client.load();
+    await client.update(other!, (latest) => ({
+      desktopExtras: { folders: latest.desktopExtras.folders.map((folder) => ({ ...folder, name: "Theirs" })) },
+    }));
+    fireEvent.click(screen.getByRole("button", { name: "Rename to Mine" }));
+    expect(await screen.findByText("This folder was renamed elsewhere to “Theirs”.")).toBeTruthy();
+    expect((await saved()).desktopExtras.folders[0]?.name).toBe("Theirs");
   });
 
   it("removes a new, unnamed folder on Esc (D-20)", async () => {

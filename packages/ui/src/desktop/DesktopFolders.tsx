@@ -6,6 +6,7 @@ import { desktopFolderPreview, type DesktopFolder } from "@matrix-os/contracts";
 import { buildAppMenuItems, type DesktopMenuItem } from "./desktop-menu-model";
 import { DesktopContextMenu, openContextMenuFromKeyboard } from "./DesktopContextMenu";
 import type { DesktopFoldersController } from "./use-desktop-folders";
+import { DesktopUndoToast } from "./DesktopDialogs";
 
 export const DESKTOP_FOLDER_HINT = "Drag apps in or out · click outside or press Esc to close";
 
@@ -313,6 +314,9 @@ export function DesktopFoldersLayer({
         </div>
       ))}
       {openFolder ? <DesktopFolderPopover folder={openFolder} controller={controller} apps={apps} zIndex={popoverZIndex} offsetY={offsetY} /> : null}
+      {controller.notice ? (
+        <DesktopUndoToast pending={{ id: 0, message: controller.notice }} onDismiss={controller.dismissNotice} zIndex={popoverZIndex} slot={2} />
+      ) : null}
     </>
   );
 }
