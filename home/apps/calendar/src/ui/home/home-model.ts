@@ -111,3 +111,44 @@ export function upcoming(events: readonly CalendarEvent[], proposals: readonly P
   ];
   return items.filter((item) => item.day > today).sort((a, b) => a.start - b.start).slice(0, UPCOMING_MAX);
 }
+
+export interface FreeBusyRow {
+  accountId: string;
+  label: string;
+  /** Busy spans today inside the workday, as fractions of it; null when the account could not be checked. */
+  busy: Array<{ from: number; to: number }> | null;
+}
+
+/**
+ * Today's busy time per connected account, between 8:00 and 18:00 (CAL-4).
+ * An account whose calendars could not be read shows `busy: null` ("couldn't
+ * check"), never an empty (free) row. The team row needs WS-11 `team.freeBusy`,
+ * which is not produced in v1, so it is not drawn.
+ */
+export function freeBusyRows(input: {
+  accounts: ReadonlyArray<{ id: string; displayName?: string; address: string }>;
+  calendars: ReadonlyArray<{ id: string; accountId: string }>;
+  events: readonly CalendarEvent[];
+  unreadAccounts: readonly string[];
+  timeZone: string;
+  now: number;
+}): FreeBusyRow[] {
+  const today = dayKeyAt(input.now, input.timeZone);
+  const span = WORKDAY_END_MINUTE - WORKDAY_START_MINUTE;
+  const accountOf = new Map(input.calendars.map((calendar) => [calendar.id, calendar.accountId]));
+  return input.accounts.map((account) => {
+    const label = account.displayName || account.address || "Account";
+    if (input.unreadAccounts.includes(account.id)) return { accountId: account.id, label, busy: null };
+    const busy = input.events
+      .filter((event) => accountOf.get(event.calendarId) === account.id && !event.allDay && event.showAs !== "free"
+        && event.myResponse !== "declined" && startsToday(event.start, today, input.timeZone))
+      .map((event) => {
+        const from = (wallMinutesAt(instantToMs(event.start), input.timeZone) - WORKDAY_START_MINUTE) / span;
+        const to = (endMinute(event, today, input.timeZone) - WORKDAY_START_MINUTE) / span;
+        return { from: Math.max(0, Math.min(1, from)), to: Math.max(0, Math.min(1, to)) };
+      })
+      .filter((bar) => bar.to > bar.from)
+      .sort((a, b) => a.from - b.from);
+    return { accountId: account.id, label, busy };
+  });
+}
