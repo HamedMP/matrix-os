@@ -212,6 +212,8 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
 
 /** The platform proxy sets this (and strips it from callers) when a request came in on a bearer or native-app session. */
 const NATIVE_APP_SESSION_PROXY_HEADER = "x-matrix-native-app-session";
+/** The platform proxy sets this (and strips it from callers) on any auth session that is not a verified browser. */
+const HUMAN_UNVERIFIED_PROXY_HEADER = "x-matrix-human-unverified";
 
 /** Native clients a person signs in to through the Clerk browser approval page. Never the CLI. */
 const TRUSTED_NATIVE_CLIENTS: ReadonlySet<unknown> = new Set(["matrix-os-desktop", "matrix-os-macos"]);
@@ -252,6 +254,9 @@ export function isHumanCaller(c: Context, getPrincipal: (c: Context) => RequestP
       && TRUSTED_NATIVE_CLIENTS.has(claims.client)
       && typeof claims.exp === "number" && claims.exp * 1000 > Date.now();
   }
+  // The platform marks every auth session that is not a verified browser (a device JWT in the
+  // app-session cookie loses the native-app marker; Codex round 3 P0). Present at all: refused.
+  if (c.req.header(HUMAN_UNVERIFIED_PROXY_HEADER) !== undefined) return false;
   // A proxied native-app session stays refused until the platform signs the device proof (an HMAC
   // like x-platform-verified, requests/ws15-to-ws4-desktop-device-claim.md): a plain header would let
   // a CLI token pass as human through any platform that does not strip it yet.

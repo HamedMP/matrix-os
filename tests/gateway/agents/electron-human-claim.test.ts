@@ -92,6 +92,15 @@ describe("trusted desktop device claim (APR-6)", () => {
       }
     });
 
+    // Fault detected (Codex round 3 P0): a CLI device JWT carried in the app-session cookie reaches
+    // the gateway without the native-app marker. The platform marks every auth session that is not
+    // a verified browser with x-matrix-human-unverified (stripped inbound); that alone refuses it.
+    it("refuses a proxied session the platform marked as not a verified human", () => {
+      expect(proxied({ "x-matrix-human-unverified": "1" })).toBe(false);
+      expect(proxied({ "x-matrix-human-unverified": "" })).toBe(false);
+      expect(proxied({ "x-matrix-human-unverified": "1", [DEVICE]: "matrix-os-desktop" })).toBe(false);
+    });
+
     it("a browser session behaves as before, whatever the device header says", () => {
       expect(proxied({})).toBe(true);
       expect(proxied({ [DEVICE]: "matrix-os-desktop" })).toBe(true);
