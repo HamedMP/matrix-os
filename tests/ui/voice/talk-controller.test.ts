@@ -406,6 +406,21 @@ describe("talk liveness (TK-9)", () => {
     expect(socket.sent.some((frame) => frame.type === "pause")).toBe(true);
   });
 
+  it("keeps a second push-to-talk hold before ready from merging into the first turn", async () => {
+    const { controller, socket, say } = setup();
+    await controller.start("push_to_talk");
+    controller.capture("started");
+    say(new Uint8Array([1, 1]));
+    controller.capture("stopped");
+    controller.capture("started");
+    say(new Uint8Array([2, 2]));
+    controller.capture("stopped");
+    socket.open();
+    socket.receive({ type: "ready", epoch: 4, seq: 1, sessionId: "vs_one", persona: "juniper", audioLocality: "cloud", output: { codec: "pcm_s16le", sampleRateHz: 16000 }, maxSessionMs: 1000 });
+    const turn = socket.sent.filter((frame) => frame.type === "capture" || frame.type === "audio");
+    expect(turn.map((frame) => frame.type === "audio" ? atob(frame.data as string).charCodeAt(0) : frame.state)).toEqual(["started", 1, "stopped"]);
+  });
+
   it("does not start talk while offline", async () => {
     const original = Object.getOwnPropertyDescriptor(Navigator.prototype, "onLine") ?? Object.getOwnPropertyDescriptor(globalThis.navigator ?? {}, "onLine");
     const nav = (globalThis.navigator ?? ((globalThis as { navigator?: object }).navigator = {})) as object;

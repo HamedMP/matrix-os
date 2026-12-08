@@ -367,6 +367,9 @@ export function createTalkController({ transport, audio, store, surface, onLevel
     },
     /** Push-to-talk boundaries: held is "started", released is "stopped" (release to send). */
     capture(state: "started" | "stopped"): void {
+      // One queued turn before ready: a second hold waits until the first has been sent, so the
+      // two utterances never merge into a single provider turn.
+      if (!ready && releasedBeforeReady && !holding) return;
       if (state === "stopped" && holding && !ready) releasedBeforeReady = true;
       holding = state === "started";
       if (ready) sendFrame({ type: "capture", state });
