@@ -90,7 +90,7 @@ export function useTeamInvites(options: { client: TeamClient; organizationId: st
     const tempIds = new Set(optimistic.map((entry) => entry.invite.inviteId));
     setEntries((current) => [...optimistic, ...current]);
     try {
-      const created = await client.invites.create(organizationId, { emailAddresses: draft.emails, role: draft.role, groupIds: draft.groupIds });
+      const created = await client.invites.create(organizationId, { emailAddresses: draft.emails, role: draft.role, groupIds: draft.groupIds, ...(draft.kind ? { kind: draft.kind } : {}) });
       setEntries((current) => [...created.map((invite) => ({ invite })), ...current.filter((entry) => !tempIds.has(entry.invite.inviteId))]);
       return true;
     } catch (failure: unknown) {

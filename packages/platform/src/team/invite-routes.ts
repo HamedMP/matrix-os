@@ -157,6 +157,7 @@ export function createTeamInviteRoutes(options: OrgAccessDeps & {
     if (context instanceof Response) return context;
     const input = await parseTeamJson(c, CreateEmailInvitesInputSchema);
     if (!input) return teamJson(c, "Invalid request", 422);
+    if (input.kind === "fde" && !(await options.gate.isEnabled("fde_fleets", context.actorId))) return teamJson(c, "unavailable", 503);
     try {
       const access = await requireOrgAdmin(options, context);
       const invites = await options.invites.createEmailInvites({ ...input, ...context, organizationSlug: access.organizationSlug });

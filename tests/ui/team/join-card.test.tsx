@@ -68,3 +68,16 @@ describe("join code redaction for analytics", () => {
     expect(JSON.stringify({ ...event, properties: { ...event.properties, other: "" } })).not.toContain(code);
   });
 });
+
+describe("FDE join card (spec 2789 D1, frame 23.2)", () => {
+  it("lists what an FDE can and cannot do and joins as FDE", () => {
+    const onAccept = vi.fn();
+    render(<JoinCard view={deriveJoinView({ landing: { ...valid, kind: "fde", organizationName: "Acme Studio" }, signedIn: true, account: { name: "Hamed" } })}
+      onSignUp={vi.fn()} onSignIn={vi.fn()} onAccept={onAccept} onDecline={vi.fn()} onRetry={vi.fn()} onRequestNew={vi.fn(async () => undefined)} />);
+    expect(screen.getByText("Acme Studio invited you as a forward-deployed engineer")).toBeTruthy();
+    expect(screen.getByText("Read members' private chats or files")).toBeTruthy();
+    expect(screen.getByText(/You stay signed in to your main account/)).toBeTruthy();
+    fireEvent.click(screen.getByText("Join as FDE"));
+    expect(onAccept).toHaveBeenCalledOnce();
+  });
+});

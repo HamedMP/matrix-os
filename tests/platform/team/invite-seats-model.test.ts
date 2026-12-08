@@ -15,7 +15,8 @@ import { createTestPlatformDb, destroyTestPlatformDb, type TestPlatformDb } from
  */
 const org = "org_2model0000000000000000001";
 const admin = "user_admin00000000000000000";
-const people = ["user_pa000000000000000000000", "user_pb000000000000000000000", "user_pc000000000000000000000"];
+/** Unique actors per run: the shared database keeps earlier runs' redemptions, which the sweep may retry. */
+let run = 0;
 
 type Op =
   | { kind: "accept"; who: number }
@@ -52,6 +53,9 @@ describe("invite seats: model-based test against TeamJoin (quality bar §9)", ()
     await fc.assert(fc.asyncProperty(
       fc.integer({ min: 1, max: 2 }), fc.boolean(), fc.array(opArb, { minLength: 1, maxLength: 14 }),
       async (maxUses, requireApproval, ops) => {
+        run += 1;
+        const people = ["a", "b", "c"].map((letter) => `user_${letter}${String(run).padStart(10, "0")}`);
+        const mine = new Set(people);
         let clerkUp = true;
         const members = new Set<string>();
         const invites = new TeamInvites({ db, groups: new TeamGroups(db), appOrigin: "https://app.matrix-os.com" });
@@ -60,7 +64,7 @@ describe("invite seats: model-based test against TeamJoin (quality bar §9)", ()
           upstream: {
             createMembership: async (_org, actorId) => {
               if (!clerkUp) throw new Error("Clerk upstream responded 503");
-              members.add(actorId);
+              if (mine.has(actorId)) members.add(actorId);
             },
             listVerifiedEmails: async () => [],
             revokeInvitation: async () => undefined,

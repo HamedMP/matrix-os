@@ -15,6 +15,7 @@ import {
   CollaborativeAppDirectoryResponseSchema,
   SharedWithMePageSchema,
   CreateInviteLinkResultSchema,
+  FdeCustomerListSchema,
   InviteLandingSchema,
   JoinRequestNewResultSchema,
   OrganizationGroupListSchema,
@@ -31,6 +32,7 @@ import {
   type SharedWithMeInput,
   type SharedWithMePage,
   type CreateInviteLinkResult,
+  type FdeEngagement,
   type OrganizationGroup,
   type OrganizationInvite,
   type OrganizationManagementRole,
@@ -144,7 +146,7 @@ export interface TeamClient {
   };
   invites: {
     list(organizationId: string): Promise<OrganizationInvite[]>;
-    create(organizationId: string, input: { emailAddresses: string[]; role: OrganizationManagementRole; groupIds: string[] }): Promise<OrganizationInvite[]>;
+    create(organizationId: string, input: { emailAddresses: string[]; role: OrganizationManagementRole; groupIds: string[]; kind?: "email" | "fde" }): Promise<OrganizationInvite[]>;
     createLink(organizationId: string, input: Partial<CreateInviteLinkInput>): Promise<CreateInviteLinkResult>;
     revoke(organizationId: string, inviteId: string): Promise<{ revision: number }>;
     undoRevoke(organizationId: string, inviteId: string, revision: number): Promise<OrganizationInvite>;
@@ -164,6 +166,10 @@ export interface TeamClient {
   sharing: {
     /** Items others shared with the caller (creator-hosted apps today; documents when WS-10 sources land). */
     sharedWithMe(input?: SharedWithMeInput): Promise<SharedWithMePage>;
+  };
+  fde: {
+    /** Customer orgs the caller serves as an FDE (switcher "Customers · as FDE"). */
+    customers(): Promise<FdeEngagement[]>;
   };
   join: {
     landing(code: string): Promise<InviteLanding>;
@@ -246,6 +252,9 @@ export function createTeamClient(transport: TeamTransport): TeamClient {
           ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
         });
       },
+    },
+    fde: {
+      customers: async () => parsed(FdeCustomerListSchema, await call(transport, "GET", "/api/fde/customers")).customers,
     },
     join: {
       // The code travels in the body only, never in an API path (spec 2789 §9).

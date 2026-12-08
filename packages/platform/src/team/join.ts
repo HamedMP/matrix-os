@@ -16,6 +16,8 @@ import { sql, type Kysely, type Selectable } from "kysely";
 import type { OrganizationInvitesTable, TeamOrgDatabase, TeamRedemptionState } from "./database.js";
 import { TeamOrgError } from "./http.js";
 import { hashInviteCode } from "./invite-codes.js";
+import { FdeEngagements } from "../fde-fleet/engagements.js";
+import type { FdeFleetDatabase } from "../fde-fleet/database.js";
 
 export const UPSTREAM_MAX_ATTEMPTS = 5;
 export const NEW_INVITE_REQUESTS_PER_HOUR = 3;
@@ -182,6 +184,10 @@ export class TeamJoin {
         .where("invite_id", "=", invite.invite_id).where("actor_id", "=", actorId)
         .where("state", "in", ["awaiting_upstream", "awaiting_approval"])
         .execute();
+      // An FDE invite starts the engagement in the same transaction as the join (spec 2789 D1).
+      if (invite.kind === "fde") {
+        await FdeEngagements.recordJoin(trx as unknown as Kysely<FdeFleetDatabase>, { organizationId: invite.organization_id, fdeActorId: actorId });
+      }
       if (invite.group_ids.length === 0) return;
       const live = await trx.selectFrom("organization_groups").select("group_id")
         .where("organization_id", "=", invite.organization_id).where("deleted_at", "is", null).where("group_id", "in", invite.group_ids)

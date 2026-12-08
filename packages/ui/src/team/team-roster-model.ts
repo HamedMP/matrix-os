@@ -102,3 +102,9 @@ export function memberInitials(displayName: string): string {
 export function roleLabel(role: TeamMember["role"]): string {
   return role === "org:admin" ? "Admin" : "Member";
 }
+
+/** "Hamed (FDE, finna.ai)" for a forward-deployed engineer (spec 2789 R-41). */
+export function memberDisplayName(member: TeamMember): string {
+  if (!member.fde) return member.displayName;
+  return member.fde.homeOrganizationName ? `${member.displayName} (FDE, ${member.fde.homeOrganizationName})` : `${member.displayName} (FDE)`;
+}

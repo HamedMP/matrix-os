@@ -4,7 +4,7 @@ import { useAuth, useOrganization, useOrganizationList } from "@clerk/nextjs";
 import type { OrganizationManagementSummary } from "@matrix-os/contracts";
 import { useCallback, useState } from "react";
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
-import { OrgSwitcherMenuContent } from "@matrix-os/ui/team";
+import { createFetchTeamTransport, createTeamClient, OrgSwitcherMenuContent, useFdeCustomers, type FdeCustomerSummary } from "@matrix-os/ui/team";
 import { SHELL_Z_INDEX } from "@/lib/shell-layering";
 import { clearOrganizationSelection, readOrganizationSelection, writeOrganizationSelection } from "@/lib/organization-selection";
 import { InviteMembersDialog } from "./OrganizationDialogs";
@@ -14,8 +14,10 @@ import { useShellOrganizationActions } from "./useShellOrganizationActions";
 import { isSelfHostedRuntime } from "@/lib/self-host-mode";
 
 /** Web Desktop / Web Canvas adapter over the shared org switcher (spec 2789 A4, frame 23.1). */
-export function OrganizationSwitcherView({ organizations, organizationId, onSelect, onOpenSettings, onOpenInvite, showSettingsAction = true }: {
+export function OrganizationSwitcherView({ organizations, organizationId, onSelect, onOpenSettings, onOpenInvite, showSettingsAction = true, customers }: {
   organizations: readonly OrganizationManagementSummary[];
+  /** Customer orgs served as an FDE (spec 2789 D1). */
+  customers?: readonly FdeCustomerSummary[];
   organizationId: string | null;
   onSelect: (organizationId: string | null) => void;
   onOpenSettings?: (organizationId: string) => void;
@@ -29,6 +31,7 @@ export function OrganizationSwitcherView({ organizations, organizationId, onSele
       zIndex={SHELL_Z_INDEX.popover}
       organizations={organizations}
       organizationId={organizationId}
+      {...(customers ? { customers } : {})}
       renderMark={(name, size) => <OrganizationMark name={name} className={size >= 36 ? "size-9" : "size-5"} />}
       onSelect={onSelect}
       onOpenInvite={onOpenInvite}
@@ -69,6 +72,7 @@ export function OrganizationSwitcherMenu({ organizations, onChanged, onOpenSetti
   const [inviteOrganization, setInviteOrganization] = useState<OrganizationManagementSummary | null>(null);
   const [failedName, setFailedName] = useState<string | null>(null);
   const actions = useShellOrganizationActions(inviteOrganization?.organizationId ?? null, onChanged);
+  const customers = useFdeCustomers(fdeClient());
   if (!isLoaded || !setActive || organizations.length === 0) return null;
 
   const select = (organizationId: string | null) => {
@@ -87,7 +91,7 @@ export function OrganizationSwitcherMenu({ organizations, onChanged, onOpenSetti
   return (
     <>
       <DropdownMenuPrimitive.Root>
-        <OrganizationSwitcherView organizations={organizations} organizationId={organization?.id ?? null} onSelect={select} onOpenSettings={onOpenSettings} showSettingsAction={showSettingsAction} onOpenInvite={setInviteOrganization} />
+        <OrganizationSwitcherView organizations={organizations} customers={customers} organizationId={organization?.id ?? null} onSelect={select} onOpenSettings={onOpenSettings} showSettingsAction={showSettingsAction} onOpenInvite={setInviteOrganization} />
       </DropdownMenuPrimitive.Root>
       {failedName ? <span role="alert" className="sr-only">Couldn&apos;t switch to {failedName}. Try again.</span> : null}
       {actions.error ? <span role="alert" className="sr-only">{actions.error}</span> : null}
@@ -96,4 +100,12 @@ export function OrganizationSwitcherMenu({ organizations, onChanged, onOpenSetti
       }} /> : null}
     </>
   );
+}
+
+let sharedFdeClient: ReturnType<typeof createTeamClient> | null = null;
+/** One team client per page for the switcher's FDE read; null during server render. */
+function fdeClient() {
+  if (typeof window === "undefined") return null;
+  sharedFdeClient ??= createTeamClient(createFetchTeamTransport({ baseUrl: () => window.location.origin }));
+  return sharedFdeClient;
 }

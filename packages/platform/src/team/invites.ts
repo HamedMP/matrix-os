@@ -82,11 +82,12 @@ export class TeamInvites {
           row: {
             invite_id: randomUUID(),
             organization_id: input.organizationId,
-            kind: "email" as const,
+            kind: input.kind === "fde" ? "fde" as const : "email" as const,
             email_lower: email,
             code_hash: hashInviteCode(code),
             code_preview: code.slice(0, 4),
-            role: input.role,
+            // An FDE always joins as a member; the engagement, not the role, grants fleet rights.
+            role: input.kind === "fde" ? "org:member" as const : input.role,
             group_ids: [...input.groupIds],
             max_uses: 1,
             state: "pending" as const,
@@ -105,7 +106,7 @@ export class TeamInvites {
       return rows;
     });
     // Clerk calls run outside the transaction; each one is independent.
-    for (const entry of created) await this.deliver(entry.row.invite_id, input.organizationId, entry.row.email_lower, input.role, entry.code);
+    for (const entry of created) await this.deliver(entry.row.invite_id, input.organizationId, entry.row.email_lower, entry.row.role, entry.code);
     const ids = new Set<string>(created.map((entry) => entry.row.invite_id));
     return (await this.list(input.organizationId, input.organizationSlug)).filter((invite) => ids.has(invite.inviteId));
   }

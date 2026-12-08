@@ -31,6 +31,8 @@ export const TeamMemberSchema = z.object({
   emailAddress: z.email().max(320).optional(),
   role: OrganizationManagementRoleSchema,
   joinedAt: z.iso.datetime(),
+  /** Set for a forward-deployed engineer: shown as "Name (FDE, <home org>)" (spec 2789 R-41). */
+  fde: z.object({ homeOrganizationName: z.string().min(1).max(200).optional() }).strict().optional(),
 }).strict();
 
 export const TeamOrganizationSummarySchema = z.object({
@@ -137,6 +139,8 @@ export const CreateEmailInvitesInputSchema = z.object({
     .refine((emails) => new Set(emails.map((email) => email.trim().toLowerCase())).size === emails.length, "Duplicate email"),
   role: OrganizationManagementRoleSchema,
   groupIds: z.array(TeamGroupIdSchema).max(TEAM_INVITE_GROUPS_MAX).default([]),
+  /** "fde" invites a forward-deployed engineer (D1, behind fde_fleets); always joins as org:member. */
+  kind: z.enum(["email", "fde"]).default("email"),
 }).strict();
 
 export const CreateEmailInvitesResultSchema = z.object({

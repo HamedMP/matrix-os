@@ -1,6 +1,6 @@
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import type { OrganizationManagementSummary } from "@matrix-os/contracts";
-import { OrgSwitcherMenuContent } from "@matrix-os/ui/team";
+import { createFetchTeamTransport, createTeamClient, OrgSwitcherMenuContent, useFdeCustomers, type FdeCustomerSummary } from "@matrix-os/ui/team";
 import { useCallback, useEffect, useState } from "react";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
 import { useConnection } from "../../stores/connection";
@@ -19,8 +19,11 @@ export function OrganizationSwitcherView({
   onOpenSettings,
   onOpenInvite,
   showSettingsAction = true,
+  customers,
 }: {
   organizations: readonly OrganizationManagementSummary[];
+  /** Customer orgs served as an FDE (spec 2789 D1). */
+  customers?: readonly FdeCustomerSummary[];
   organizationId: string | null;
   onSelect: (organizationId: string | null) => void;
   onOpenSettings?: (organizationId: string) => void;
@@ -35,6 +38,7 @@ export function OrganizationSwitcherView({
       zIndex={DESKTOP_Z_INDEX.popover}
       organizations={organizations}
       organizationId={organizationId}
+      {...(customers ? { customers } : {})}
       renderMark={(name, size) => <OrganizationMark name={name} size={size} />}
       onSelect={onSelect}
       onOpenInvite={onOpenInvite}
@@ -83,6 +87,7 @@ export function OrganizationSwitcherMenu({
   const acquireRendererOverlay = useUi((state) => state.acquireRendererOverlay);
   const releaseRendererOverlay = useUi((state) => state.releaseRendererOverlay);
   const actions = useDesktopOrganizationActions(inviteOrganization?.organizationId ?? null, onChanged);
+  const customers = useFdeCustomers(fdeClient);
 
   useEffect(() => {
     if (!open && !inviteOrganization) return;
@@ -97,6 +102,7 @@ export function OrganizationSwitcherMenu({
       <DropdownMenu.Root open={open} onOpenChange={setOpen}>
         <OrganizationSwitcherView
           organizations={organizations}
+          customers={customers}
           organizationId={organizationId}
           onSelect={selectOrganization}
           onOpenSettings={onOpenSettings}
@@ -118,3 +124,5 @@ export function OrganizationSwitcherMenu({
     </>
   );
 }
+
+const fdeClient = createTeamClient(createFetchTeamTransport({ baseUrl: () => useConnection.getState().platformHost }));

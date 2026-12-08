@@ -20,6 +20,8 @@ export interface TeamRosterDeps {
   projection: Pick<OrganizationMembershipProjection, "isCurrentMember">;
   /** Platform account profiles used when the projection has no Clerk profile yet. */
   resolveMemberProfiles?(actorIds: readonly string[]): Promise<Map<string, TeamMemberProfile>>;
+  /** FDE labels (D1): actor -> home org name, or null for plain "FDE". */
+  fdeLabels?(organizationId: string, actorIds: readonly string[]): Promise<Map<string, string | null>>;
 }
 
 export type TeamRosterResult =
@@ -65,6 +67,7 @@ export async function readTeamRoster(deps: TeamRosterDeps, input: {
   const profiles = missingProfiles.length > 0 && deps.resolveMemberProfiles
     ? await deps.resolveMemberProfiles(missingProfiles)
     : new Map<string, TeamMemberProfile>();
+  const fdeLabels = deps.fdeLabels ? await deps.fdeLabels(input.organizationId, page.members.map((member) => member.actorId)) : new Map<string, string | null>();
   const observedAt = organization.verifiedAt ?? organization.sourceUpdatedAt;
   return {
     kind: "ok",
@@ -85,6 +88,7 @@ export async function readTeamRoster(deps: TeamRosterDeps, input: {
           ...(emailAddress ? { emailAddress } : {}),
           role: viewerRole(member.role),
           joinedAt: member.sourceUpdatedAt.toISOString(),
+          ...(fdeLabels.has(member.actorId) ? { fde: fdeLabels.get(member.actorId) ? { homeOrganizationName: fdeLabels.get(member.actorId)! } : {} } : {}),
         };
       }),
       ...(page.nextActorId ? { nextCursor: encodeRosterCursor(page.nextActorId) } : {}),

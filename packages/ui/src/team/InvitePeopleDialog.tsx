@@ -19,8 +19,10 @@ export interface InvitePeopleDialogProps {
   groups: readonly OrganizationGroup[];
   /** False while the team_invite_links flag is off: the link section is hidden. */
   linksEnabled: boolean;
+  /** True while `fde_fleets` is on: offers "Invite as a forward-deployed engineer". */
+  fdeEnabled?: boolean;
   onClose(): void;
-  onSend(draft: { emails: string[]; role: OrganizationManagementRole; groupIds: string[] }): Promise<boolean>;
+  onSend(draft: { emails: string[]; role: OrganizationManagementRole; groupIds: string[]; kind?: "email" | "fde" }): Promise<boolean>;
   onCreateLink(input: { role: OrganizationManagementRole; groupIds: string[]; requireApproval: boolean }): Promise<string | null>;
   onCopy?(text: string): void;
 }
@@ -34,6 +36,7 @@ export function InvitePeopleDialog(props: InvitePeopleDialogProps) {
   const [role, setRole] = useState<OrganizationManagementRole>("org:member");
   const [groupId, setGroupId] = useState<string>(NO_TEAM);
   const [requireApproval, setRequireApproval] = useState(true);
+  const [asFde, setAsFde] = useState(false);
   const [link, setLink] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [showError, setShowError] = useState(false);
@@ -75,7 +78,7 @@ export function InvitePeopleDialog(props: InvitePeopleDialogProps) {
     setBusy(true);
     let sent = false;
     try {
-      sent = await props.onSend({ emails: all, role, groupIds });
+      sent = await props.onSend({ emails: all, role: asFde ? "org:member" : role, groupIds, ...(asFde ? { kind: "fde" as const } : {}) });
     } finally {
       setBusy(false);
     }
@@ -141,7 +144,17 @@ export function InvitePeopleDialog(props: InvitePeopleDialogProps) {
         </div>
       </div>
 
-      {props.linksEnabled ? (
+      {props.fdeEnabled ? (
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, marginTop: 12 }}>
+          <div>
+            <div style={{ fontSize: 13 }}>Invite as a forward-deployed engineer</div>
+            <div style={muted}>They manage computers and apps for you, never read members' chats or files, and appear as "(FDE)".</div>
+          </div>
+          <Switch checked={asFde} onCheckedChange={setAsFde} label="Invite as a forward-deployed engineer" />
+        </div>
+      ) : null}
+
+      {props.linksEnabled && !asFde ? (
         <section aria-label="Invite link" style={{ marginTop: 14, padding: 10, borderRadius: "var(--matrix-radius-md)", background: "var(--matrix-muted, transparent)" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 13 }}>
             <span style={{ fontWeight: 500 }}>Or share an invite link</span>

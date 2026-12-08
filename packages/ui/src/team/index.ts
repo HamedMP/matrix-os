@@ -17,3 +17,4 @@ export * from "./org-switcher-model.js";
 export * from "./OrgSwitcherMenuContent.js";
 export * from "./team-sidebar-model.js";
 export * from "./team-sidebar-groups.js";
+export * from "./useFdeCustomers.js";

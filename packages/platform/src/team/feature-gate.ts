@@ -48,7 +48,8 @@ export function parseTeamOrgDevFlags(value: string | undefined): Partial<Record<
     const off = item.startsWith("-");
     const name = off ? item.slice(1) : item;
     if (name === "all") {
-      for (const flag of TEAM_ORG_FLAG_NAMES) values[flag] = !off;
+      // `all` never turns on a kill switch (program D19): those only by explicit name.
+      for (const flag of TEAM_ORG_FLAG_NAMES) if (!flag.endsWith("_kill")) values[flag] = !off;
     } else if (Object.hasOwn(TEAM_ORG_FLAGS, name)) values[name as TeamOrgFlag] = !off;
   }
   return values;

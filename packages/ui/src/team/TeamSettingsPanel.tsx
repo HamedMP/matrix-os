@@ -13,12 +13,13 @@ import type { OrgMembershipEventSource } from "./useTeamRoster.js";
  * Invites list for admins (L8.2) and the Invite people dialog (L8.1).
  * The same component mounts in Web Desktop, Web Canvas and Electron Desktop.
  */
-export function TeamSettingsPanel({ client, organizationId, organizationName, events, linksEnabled, onCopy }: {
+export function TeamSettingsPanel({ client, organizationId, organizationName, events, linksEnabled, fdeEnabled = false, onCopy }: {
   client: TeamClient;
   organizationId: string;
   organizationName: string;
   events?: OrgMembershipEventSource;
   linksEnabled: boolean;
+  fdeEnabled?: boolean;
   onCopy?(text: string): void;
 }) {
   const invites = useTeamInvites({ client, organizationId });
@@ -64,6 +65,7 @@ export function TeamSettingsPanel({ client, organizationId, organizationName, ev
           organizationName={organizationName}
           groups={invites.groups}
           linksEnabled={linksEnabled}
+          fdeEnabled={fdeEnabled}
           onClose={() => setDialogOpen(false)}
           onSend={invites.send}
           onCreateLink={invites.createLink}

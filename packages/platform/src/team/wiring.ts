@@ -24,6 +24,9 @@ import { createTeamJoinRoutes } from "./join-routes.js";
 import { TeamJoin, type JoinUpstream } from "./join.js";
 import { createTeamRosterRoutes } from "./roster-routes.js";
 import { runtimeSelectionSourceKey } from "../request-admission.js";
+import { bootstrapFdeFleetDatabase, type FdeFleetDatabase } from "../fde-fleet/database.js";
+import { FdeEngagements } from "../fde-fleet/engagements.js";
+import { createFdeRoutes } from "../fde-fleet/routes.js";
 import type { TeamMemberProfile } from "./roster-read.js";
 
 export const INVITE_SWEEP_INTERVAL_MS = 10 * 60_000;
@@ -71,12 +74,14 @@ export async function createTeamOrg(options: {
     repository: organizations?.repository ?? unavailableRepository,
     projection: organizations?.projection ?? { isCurrentMember: async () => false, reconcile: unavailable },
   };
+  let engagements: FdeEngagements | null = null;
   routes.route("/", createTeamRosterRoutes({
     gate,
     resolveActor: options.resolveActor,
     available: Boolean(organizations),
     ...access,
     ...(options.resolveMemberProfiles ? { resolveMemberProfiles: options.resolveMemberProfiles } : {}),
+    fdeLabels: async (organizationId, actorIds) => engagements ? engagements.labels(organizationId, actorIds) : new Map(),
   }));
 
   let groups: TeamGroups | null = null;
@@ -85,6 +90,9 @@ export async function createTeamOrg(options: {
   let appAccess: TeamAppAccess | null = null;
   if (options.db) {
     await bootstrapTeamOrgDatabase(options.db);
+    await bootstrapFdeFleetDatabase(options.db as unknown as Kysely<FdeFleetDatabase>);
+    engagements = new FdeEngagements(options.db as unknown as Kysely<FdeFleetDatabase>);
+    routes.route("/", createFdeRoutes({ gate, resolveActor: options.resolveActor, engagements }));
     const now = options.now ?? (() => new Date());
     groups = new TeamGroups(options.db, now);
     const clerk = options.env.CLERK_SECRET_KEY ? new ClerkOrganizationUpstreamClient({ secretKey: options.env.CLERK_SECRET_KEY, now }) : undefined;
