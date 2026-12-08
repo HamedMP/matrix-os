@@ -1,6 +1,7 @@
 import { z } from "zod/v4";
 import { CanonicalProviderDriverKindSchema } from "@matrix-os/contracts";
 import { SafeVoiceErrorCodeSchema, VoiceEndReasonSchema } from "@matrix-os/contracts/voice-session";
+import { InboxKindSchema } from "@matrix-os/contracts/agents-orchestration";
 
 const PropertyFreeDesktopEventSchema = z.object({
   name: z.enum([
@@ -114,6 +115,18 @@ export function voiceAnalyticsProperties(detail: VoiceDesktopEvent): Record<stri
 export function isVoiceDesktopEvent(detail: { name: string }): detail is VoiceDesktopEvent {
   return detail.name.startsWith("voice_");
 }
+// WS-4 Agents inbox (spec 2782): enums and numbers only, never titles, previews or ids.
+const AgentsInboxOpenedEventSchema = z.object({
+  name: z.literal("agents_inbox_opened"),
+  surface: z.literal("electron_desktop"),
+}).strict();
+const AgentsInboxActionEventSchema = z.object({
+  name: z.literal("agents_inbox_action"),
+  surface: z.literal("electron_desktop"),
+  kind: InboxKindSchema,
+  action: z.enum(["dismiss", "snooze", "reopen", "resolve", "nudge", "interrupt"]),
+  latency_ms: z.number().int().min(0).max(60_000),
+}).strict();
 
 export const DesktopAnalyticsDetailSchema = z.union([
   VoiceDesktopEventSchema,
@@ -125,6 +138,8 @@ export const DesktopAnalyticsDetailSchema = z.union([
   ChatSendSucceededEventSchema,
   ChatSendFailureEventSchema,
   ChatResponseCompletedEventSchema,
+  AgentsInboxOpenedEventSchema,
+  AgentsInboxActionEventSchema,
 ]);
 
 export type DesktopAnalyticsDetail = z.infer<typeof DesktopAnalyticsDetailSchema>;
