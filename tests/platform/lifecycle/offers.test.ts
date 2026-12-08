@@ -27,7 +27,9 @@ describe('GET /billing/offers', () => {
     for (const state of ['open', 'full', 'closed'] as const) {
       const res = await app({ freeOfferState: async () => state }).request('/billing/offers');
       expect(res.status).toBe(200);
-      expect(await res.json()).toMatchObject({ free: { state, region: 'eu' }, catalog: 'current', observedAt: AT.toISOString() });
+      expect(await res.json()).toMatchObject({
+        free: { state, region: 'eu' }, builder: { availability: 'available' }, catalog: 'current', observedAt: AT.toISOString(),
+      });
     }
   });
 

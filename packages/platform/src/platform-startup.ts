@@ -63,6 +63,7 @@ import { shutdownPlatformApp } from './shutdown-platform-app.js';
 import { createPlatformSubstrateRegistry } from './substrates/platform-substrates.js';
 import type { SubstrateRegistry } from './substrates/registry.js';
 import { createConfiguredMetalRuntime } from './substrates/metal-runtime.js';
+import { builderRetryThroughService } from './substrates/metal-paid-builder.js';
 import { loadConfiguredFreeTier } from './free-tier/config.js';
 import { createServerFeatureFlags } from './feature-flags/server-flags.js';
 import { createFreeTierRuntime, type FreeTierRuntime } from './free-tier/provision-free-runtime.js';
@@ -328,6 +329,7 @@ type CreatePlatformApp = (deps: {
   assertSitesStorageReady?: (options?: { force?: boolean }) => Promise<void>;
   substrateRegistry?: SubstrateRegistry;
   freeTier?: FreeTierRuntime;
+  builderAvailability?: import('./lifecycle/builder-availability.js').BuilderAvailabilityReader;
   ownerPlanSync?: Pick<import('./owner-plan-identity.js').OwnerPlanSync, 'schedule'>;
   ownedMachineRoutes?: Hono;
   env?: NodeJS.ProcessEnv;
@@ -1355,10 +1357,14 @@ async function startPlatformServerWithCleanup(
     customerVps: customerVpsDependencies
       ? { config: customerVpsDependencies.config, cloudInitTemplate: customerVpsDependencies.cloudInitTemplate }
       : undefined,
+    // Waiting Builders are built through the paid path, which checks the owner's entitlement again.
+    ...(customerVpsDependencies && customerVpsService ? { buildWaitingBuilder: builderRetryThroughService(customerVpsService) } : {}),
   });
   registerCustomMcpStartupCleanup(async () => { await metalRuntime?.shutdown(); });
   // `preview-vps` previews on metal (spec 2712); without metal they answer metal_unavailable.
   customerVpsService?.setMetalPreviewProvisioner?.(metalRuntime?.provisioner);
+  // A Studio v2 Builder is a VM on metal (spec 2792 LC-3); without metal it answers unavailable, never Hetzner.
+  customerVpsService?.setPaidMetalBuilder?.(metalRuntime?.paidBuilder);
   // ENG-520 launch guard: expire free owners' open paid Checkout sessions; cancel and refund late subscriptions.
   const freeOwnerBilling = createFreeOwnerBillingRuntime({ db, env: appEnv, backgroundWorkersEnabled });
   registerCustomMcpStartupCleanup(freeOwnerBilling.stop);
@@ -1420,6 +1426,7 @@ async function startPlatformServerWithCleanup(
     assertSitesStorageReady: sitesStorageGate?.assertReady,
     substrateRegistry,
     freeTier,
+    builderAvailability: metalRuntime?.paidBuilder.availability,
     ownerPlanSync: ownerTelemetry.planSync,
     ownedMachineRoutes: ownedMachines?.routes,
     env: appEnv,

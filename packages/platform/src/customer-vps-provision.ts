@@ -4,6 +4,7 @@ import { withAccountDeletionAdmission } from './account-deletion/admission.js';
 import type { PlatformDB, UserMachineProvisioningClass, UserMachineRecord } from './db.js';
 import {
   getActiveUserMachineByClerkId,
+  getUserMachine,
   insertUserMachine,
   listActiveUserMachinesByClerkId,
   listNonDeletedUserMachinesByClerkId,
@@ -47,13 +48,55 @@ import type { CustomerVpsContext } from './customer-vps-context.js';
 import { enqueueMetalVmDeletion } from './substrates/metal-vm-deletions.js';
 import { neverRegistered } from './substrates/metal-registration-window.js';
 import type { CustomerVpsProvisioningDispatcher } from './customer-vps-provisioning-dispatch.js';
+import type { PaidMetalBuilder } from './customer-vps-types.js';
+import { METAL_SERVER_TYPE } from './substrates/metal-paid-builder.js';
 
 /** Validates a provisioning request and records its machine and durable job. */
 export function createCustomerVpsProvisioner(
   context: CustomerVpsContext,
   dispatcher: CustomerVpsProvisioningDispatcher,
+  /** Late-bound: startup builds the metal runtime after this service. */
+  paidBuilder: () => PaidMetalBuilder | undefined = () => undefined,
 ) {
   const { deps, machineIdFactory, provisioningJobIdFactory, enqueueProvisioningJob, tokenFactory, postgresPasswordFactory, now, enqueueProviderDeletionTx } = context;
+
+  const unavailable = () => new CustomerVpsError(503, 'provider_unavailable', 'Provisioning unavailable');
+
+  /**
+   * A plan whose server type is `metal` (a Studio v2 Builder, spec 2792 LC-3)
+   * is a VM on Matrix bare metal. With no room it waits in line; it is never
+   * built on Hetzner, and no Hetzner job or row is written for it.
+   */
+  async function provisionOnMetal(
+    request: { clerkUserId: string; handle: string; runtimeSlot: string },
+    planSlug: string | undefined,
+    developerTools: ProvisionRequest['developerTools'],
+  ): Promise<ProvisionResponse> {
+    const builder = paidBuilder();
+    // Only Builder has a metal shape; any other metal plan cannot be built yet.
+    if (!builder || planSlug !== 'matrix_builder') throw unavailable();
+    const result = await builder.provision({
+      clerkUserId: request.clerkUserId, handle: request.handle, runtimeSlot: request.runtimeSlot,
+      ...(developerTools ? { developerTools } : {}),
+    });
+    const etaSeconds = deps.config.provisionEtaSeconds;
+    switch (result.kind) {
+      case 'waiting':
+        return { machineId: result.machineId, status: 'provisioning', etaSeconds, substrate: 'metal', waiting: 'capacity' };
+      case 'machine': {
+        const machine = await getUserMachine(deps.db, result.machineId);
+        return {
+          machineId: result.machineId, status: machine?.status === 'running' ? 'running' : 'provisioning',
+          etaSeconds, substrate: 'metal',
+        };
+      }
+      default:
+        if (result.error === 'throttled') throw new CustomerVpsError(429, 'retry_throttled', 'Retry later');
+        if (result.error === 'retry_exhausted') throw new CustomerVpsError(409, 'retry_exhausted', 'Provisioning retry limit reached');
+        if (result.error === 'support_required') throw new CustomerVpsError(409, 'support_required', 'Contact support');
+        throw unavailable();
+    }
+  }
 
   async function provision(
     input: ProvisionRequest | PreviewProvisionRequest,
@@ -141,6 +184,16 @@ export function createCustomerVpsProvisioner(
       && !developerToolsAllowedForServerType(resolvedServerType, request.developerTools)
     ) {
       throw new CustomerVpsError(400, 'invalid_state', 'Invalid request');
+    }
+
+    if (provisioningClass === 'customer' && resolvedServerType === METAL_SERVER_TYPE) {
+      // Prebilling prepares Hetzner servers only; a metal plan is built after payment.
+      if (prebillingIntent) throw unavailable();
+      const inSlot = await findExistingProvisioningMachine(deps.db, request, provisioningClass);
+      // A live Hetzner computer already in the slot is returned below as before.
+      if (!inSlot || inSlot.substrate === 'metal' || inSlot.status === 'failed') {
+        return provisionOnMetal(request, billingContext?.entitlement.planSlug, hasExplicitDeveloperTools ? request.developerTools : undefined);
+      }
     }
 
     // Validate operator-selected preview bundles before the idempotent existing
@@ -310,6 +363,9 @@ export function createCustomerVpsProvisioner(
         : transactionPrebillingIntent?.serverType
           ?? transactionBillingContext?.serverType
           ?? deps.config.serverType;
+      // `metal` is a substrate, not a Hetzner type: the slot changed since the
+      // routing above, so refuse instead of asking Hetzner for it.
+      if (serverType === METAL_SERVER_TYPE) throw unavailable();
       const developerTools = provisioningClass === 'customer' && !hasExplicitDeveloperTools
         ? defaultDeveloperToolsForServerType(serverType)
         : request.developerTools;

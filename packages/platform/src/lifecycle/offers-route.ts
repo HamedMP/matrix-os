@@ -4,11 +4,13 @@ import { LIFECYCLE_UNAVAILABLE, lifecycleSwitchOpen } from './feature-gate.js';
 import type { ServerFeatureFlags } from '../feature-flags/server-flags.js';
 import { loadRuntimeCatalog, offeredMachines, selectedMachineCatalog } from '../billing.js';
 import { loadFreeTierIdleSleepMinutes } from '../free-tier/config.js';
+import { resolveBuilderAvailability, type BuilderAvailabilityReader } from './builder-availability.js';
 
 /**
- * `GET /billing/offers` (spec 2792 LC-5): which Free card this owner sees.
- * Paid plan cards render from the bundled catalog first, then take the memory
- * this reports, which is what checkout sells here.
+ * `GET /billing/offers` (spec 2792 LC-5): which Free card this owner sees, and
+ * whether a Builder can be built now (LC-3). Paid plan cards render from the
+ * bundled catalog first, then take the memory this reports, which is what
+ * checkout sells here.
  */
 export interface BillingOffersRouteDeps {
   env: NodeJS.ProcessEnv;
@@ -17,6 +19,8 @@ export interface BillingOffersRouteDeps {
   resolveClerkUserId(c: Context): Promise<string | null>;
   /** Absent when this deployment has no free provisioner: the offer is `unavailable`. */
   freeOfferState?: (clerkUserId: string) => Promise<FreeOfferState>;
+  /** Read-only metal capacity for one Builder; absent means this deployment has no metal. */
+  builderAvailability?: BuilderAvailabilityReader;
   now?: () => Date;
   logError?: (message: string, error: unknown) => void;
 }
@@ -44,8 +48,10 @@ export function createBillingOffersRoutes(deps: BillingOffersRouteDeps): Hono {
         state = 'unavailable';
       }
     }
+    const availability = await resolveBuilderAvailability({ env: deps.env, read: deps.builderAvailability, logError });
     const body = BillingOffersSchema.parse({
       free: { state, region: 'eu', idleSleepMinutes },
+      builder: { availability },
       catalog: selectedMachineCatalog(deps.env),
       // From the catalog checkout reads, so a custom catalog's memory is the one shown.
       machines: offeredMachines(loadRuntimeCatalog(deps.env)),

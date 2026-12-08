@@ -23,6 +23,13 @@ export interface ProvisionResponse {
   machineId: string;
   status: 'provisioning' | 'running';
   etaSeconds: number;
+  /** Set when the computer is a VM on Matrix bare metal (a Studio v2 Builder); absent on Hetzner. */
+  substrate?: 'metal' | 'hetzner';
+  /**
+   * `capacity`: paid for, and in line until a metal host has room (spec 2792
+   * LC-3). `machineId` is then the owner's place in line, not a VM.
+   */
+  waiting?: 'capacity';
 }
 
 /** Spec 2712: a preview also reports the substrate it runs on. */
@@ -140,6 +147,8 @@ export interface CustomerVpsService {
   setPrebillingFallbackReconciler?(reconcile: (() => Promise<unknown>) | undefined): void;
   /** Spec 2712: binds the metal runtime's provisioner for `substrate: "metal"` previews. */
   setMetalPreviewProvisioner?(provisioner: MetalPreviewProvisioner | undefined): void;
+  /** Spec 2792 LC-3: binds the metal runtime's Builder provisioner for plans whose server type is `metal`. */
+  setPaidMetalBuilder?(builder: PaidMetalBuilder | undefined): void;
   reconcileProvisioning(): Promise<{ checked: number; failed: number; running: number }>;
 }
 
@@ -169,6 +178,10 @@ export interface CustomerVpsServiceDeps {
   onRegistered?: (machine: UserMachineRecord, at: Date) => void;
   /** Places `substrate: "metal"` previews (spec 2712); absent answers metal_unavailable. */
   metalPreviews?: MetalPreviewProvisioner;
+  /** Builds plans whose server type is `metal` (spec 2792 LC-3); absent answers provider_unavailable, never Hetzner. */
+  paidBuilder?: PaidMetalBuilder;
 }
+
+export type PaidMetalBuilder = Pick<import('./substrates/metal-paid-builder.js').PaidBuilder, 'provision'>;
 
 export type MetalPreviewProvisioner = Pick<import('./substrates/metal-provisioner.js').MetalProvisioner, 'provisionPreview'>;

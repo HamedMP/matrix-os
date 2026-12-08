@@ -34,8 +34,24 @@ export const OfferedMachineSchema = z.object({
 }).strict();
 export type OfferedMachine = z.infer<typeof OfferedMachineSchema>;
 
+/**
+ * Whether a Builder bought now can be built now. Studio v2 Builder is a VM on
+ * Matrix bare metal and never runs anywhere else: with no room it is a
+ * waitlist in every region ("Available soon, you're in line"), and checkout
+ * answers 409 `builder_waitlist`.
+ */
+export const BUILDER_AVAILABILITIES = ["available", "waitlist"] as const;
+export type BuilderAvailability = (typeof BUILDER_AVAILABILITIES)[number];
+
+export const BuilderOfferSchema = z.object({
+  availability: z.enum(BUILDER_AVAILABILITIES),
+}).strict();
+export type BuilderOffer = z.infer<typeof BuilderOfferSchema>;
+
 export const BillingOffersSchema = z.object({
   free: FreeOfferSchema,
+  /** Absent from a platform older than the Builder waitlist: read as available. */
+  builder: BuilderOfferSchema.optional(),
   catalog: z.enum(MACHINE_CATALOGS),
   /** Plan cards render this memory when present; `catalog` alone cannot describe a custom catalog. */
   machines: z.array(OfferedMachineSchema).max(64).optional(),
