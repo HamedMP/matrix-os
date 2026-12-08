@@ -77,6 +77,8 @@ export function createTerminalDirectory(options: TerminalDirectoryOptions) {
         for (const tab of tabs) {
           if (entries.length >= TERMINAL_DIRECTORY_MAX_ENTRIES) return entries;
           if (tab.addressNumber === undefined) continue;
+          // Links attach without Chat context, and Chat-scoped tabs refuse that (spec 2772 S3).
+          if (tab.accessScope === "chat") continue;
           const reported = statuses.get(`${workspace.id}:${tab.id}`);
           const ended = tab.status === "exited" || tab.status === "failed";
           const entry = TerminalDirectoryEntrySchema.safeParse({
