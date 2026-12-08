@@ -61,6 +61,13 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+/** Figma 21.6: the view switch is the picker under Studio's Matrix mark. */
+async function pickView(title: string) {
+  fireEvent.click(screen.getByRole("button", { name: /Matrix.*switch view/i }));
+  const option = await screen.findByRole("option", { name: new RegExp(`^${title}, `) });
+  act(() => { fireEvent.click(option); });
+}
+
 describe("Web Studio", () => {
   it("renders Desktop until Studio is chosen, then only Studio", () => {
     render(<WebViewHost />);
@@ -72,7 +79,7 @@ describe("Web Studio", () => {
 
   // Fault: the feature marker stays on in Web Desktop/Canvas, so hosted apps could not tell
   // Studio was showing (D41).
-  it("marks the root active only while Studio itself shows, with the applied Appearance theme", () => {
+  it("marks the root active only while Studio itself shows, with the applied Appearance theme", async () => {
     const root = document.documentElement;
     root.setAttribute("data-theme", "dark");
     try {
@@ -82,7 +89,7 @@ describe("Web Studio", () => {
       fireEvent.keyDown(window, { code: "Digit3", ctrlKey: true, metaKey: true });
       expect(root.hasAttribute("data-studio-active")).toBe(true);
       expect(root.getAttribute("data-studio-theme")).toBe("dark");
-      act(() => { fireEvent.click(screen.getByRole("radio", { name: "Desktop" })); });
+      await pickView("Desktop");
       expect(root.hasAttribute("data-studio-active")).toBe(false);
     } finally {
       root.removeAttribute("data-theme");
@@ -103,13 +110,32 @@ describe("Web Studio", () => {
     expect(screen.getAllByTestId("surface").map((s) => s.textContent)).toEqual(["__terminal__:active", "apps/notes/index.html:bg"]);
   });
 
-  it("leaving Studio for Canvas sets Desktop's mode and keeps Studio out of desktop-mode", () => {
+  it("leaving Studio for Canvas sets Desktop's mode and keeps Studio out of desktop-mode", async () => {
     useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);
-    act(() => { fireEvent.click(screen.getByRole("radio", { name: "Canvas" })); });
+    expect(screen.queryByRole("radiogroup", { name: "View" })).toBeNull();
+    await pickView("Canvas");
     expect(useDesktopMode.getState().mode).toBe("canvas");
     expect(screen.getByTestId("web-desktop")).toBeInTheDocument();
     expect(JSON.parse(localStorage.getItem("matrix.studio.shell.v1") ?? "{}").state).toMatchObject({ active: false, lastNonStudioView: "canvas" });
+  });
+
+  // Fault (integration lead, item 20): Desktop.tsx registers the one notification host, but Web Studio replaces
+  // Desktop, so every ShellNotificationPortal (Chat, Files, agents, terminal attention) rendered its own
+  // fallback stack at the same fixed anchor and concurrent toasts piled on each other.
+  it("is the single notification host while it shows, anchored above the status bar", async () => {
+    const { ShellNotificationPortal } = await import("../../shell/src/components/ShellNotificationPortal");
+    useWebStudioShell.setState({ active: true });
+    render(<>
+      <WebViewHost />
+      <ShellNotificationPortal><div>first toast</div></ShellNotificationPortal>
+      <ShellNotificationPortal><div>second toast</div></ShellNotificationPortal>
+    </>);
+    const stacks = screen.getAllByTestId("shell-notification-stack");
+    expect(stacks).toHaveLength(1);
+    expect(stacks[0]).toHaveClass("st-toast-stack");
+    expect(within(stacks[0]!).getByText("first toast")).toBeInTheDocument();
+    expect(within(stacks[0]!).getByText("second toast")).toBeInTheDocument();
   });
 
   it("the launcher lists Studio only when available, and launching it never opens a window", () => {
