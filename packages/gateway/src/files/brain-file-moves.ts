@@ -1,4 +1,5 @@
 import { lstat } from "node:fs/promises";
+import type { BigIntStats } from "node:fs";
 import { join } from "node:path";
 import type { Hono } from "hono";
 import { withOwnerFilePublishLock } from "../owner-file-mutations.js";
@@ -6,14 +7,64 @@ import { renameWithinHomeWithoutReplacing } from "../rename-no-replace.js";
 import type { StudioV2Port } from "../server/studio-v2-startup.js";
 import type { FileMove } from "./files-moved.js";
 
+/** D55: which disk entry moves, from a bigint lstat, so a replaced entry is never taken for it. */
+export type BrainMoveIdentity = { dev: string; ino: string; birthtimeNs: string; kind: "file" | "directory" };
+export type BrainFileMove = FileMove & { identity?: BrainMoveIdentity };
+export type BrainMoveSettlement = { from: string; to: string; outcome: "published" | "rolled_back" };
+
 type BrainMovePlan =
   | { kind: "untracked" }
   | { kind: "blocked" }
-  | { kind: "tracked"; commit(): Promise<void> };
+  | {
+    kind: "tracked";
+    /** Legacy (D34): verifies the whole batch published on disk. */
+    commit(): Promise<void>;
+    /** D55: one confirmed outcome per final entry; Brain keeps unsettled entries pending. */
+    settle?(entry: BrainMoveSettlement): Promise<void>;
+  };
+export type TrackedBrainMovePlan = Extract<BrainMovePlan, { kind: "tracked" }>;
 
 export interface BrainFileMovesPort {
   /** Called with validated home-relative paths under the owner-file mutation guard. */
-  prepare(ownerId: string, moves: readonly FileMove[]): Promise<BrainMovePlan>;
+  prepare(ownerId: string, moves: readonly BrainFileMove[]): Promise<BrainMovePlan>;
+  /** D55: reconciles recorded intents with the disk; the caller holds the owner-file guard. */
+  recover?(ownerId: string): Promise<{ pending: number }>;
+}
+
+/** The identity Brain records for an entry, or null for anything but a file or directory. */
+export function brainMoveIdentity(stat: BigIntStats): BrainMoveIdentity | null {
+  if (!stat.isFile() && !stat.isDirectory()) return null;
+  return { dev: String(stat.dev), ino: String(stat.ino), birthtimeNs: String(stat.birthtimeNs), kind: stat.isFile() ? "file" : "directory" };
+}
+
+const sameIdentity = (a: BrainMoveIdentity | null, b: BrainMoveIdentity | null) =>
+  a !== null && b !== null && a.dev === b.dev && a.ino === b.ino && a.birthtimeNs === b.birthtimeNs && a.kind === b.kind;
+
+/** The identity at `path` now, or null when nothing (or no file/directory) is there. */
+export async function identityAt(path: string): Promise<BrainMoveIdentity | null> {
+  try {
+    return brainMoveIdentity(await lstat(path, { bigint: true }));
+  } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+/**
+ * Reports one confirmed outcome. A producer without `settle` (D34) only learns of a publication,
+ * through `commit()`. A failed settlement leaves Brain's intent pending; it is never retried here.
+ */
+export async function settleBrainMove(plan: TrackedBrainMovePlan, entry: BrainMoveSettlement): Promise<void> {
+  if (plan.settle) return plan.settle(entry);
+  if (entry.outcome === "published") return plan.commit();
+}
+
+async function settleQuietly(plan: TrackedBrainMovePlan, entry: BrainMoveSettlement): Promise<void> {
+  try {
+    await settleBrainMove(plan, entry);
+  } catch (error: unknown) {
+    console.warn("[files] Brain kept a file move pending:", entry.outcome, error instanceof Error ? error.name : "UnknownError");
+  }
 }
 
 // swarm-stub: WS-7 provides this port from its Brain startup module.
@@ -32,7 +83,7 @@ export function attachBrainFileMoves(app: Hono, source: BrainFileMovesSource): (
 export const brainFileMovesFor = (app: Hono) => sources.get(app)?.() ?? null;
 export const inBrainVault = (path: string) => path === "brain" || path.startsWith("brain/");
 
-export type PrepareBrainFileMoves = (moves: readonly FileMove[]) => Promise<BrainMovePlan>;
+export type PrepareBrainFileMoves = (moves: readonly BrainFileMove[]) => Promise<BrainMovePlan>;
 
 export function prepareBrainFileMoves(source: BrainFileMovesSource, ownerId: string | undefined): PrepareBrainFileMoves {
   return async (moves) => {
@@ -60,34 +111,50 @@ export async function renameBrainFile(
   prepare: PrepareBrainFileMoves,
 ): Promise<FileRenameResult> {
   const [first, second] = [join(home, move.from), join(home, move.to)].sort();
+  const fromPath = join(home, move.from);
+  const toPath = join(home, move.to);
   return withOwnerFilePublishLock(home, first!, (firstLock) =>
     withOwnerFilePublishLock(home, second!, async (secondLock) => {
-      const identity = await lstat(join(home, move.from), { bigint: true });
-      if (identity.isSymbolicLink()) return { ok: false, error: "Invalid path", status: 400 };
-      const plan = await prepare([move]);
+      const stat = await lstat(fromPath, { bigint: true });
+      const identity = brainMoveIdentity(stat);
+      if (!identity) return { ok: false, error: "Invalid path", status: 400 };
+      const plan = await prepare([{ ...move, identity }]);
       if (plan.kind === "blocked" || (plan.kind === "tracked" && !inBrainVault(move.to))) {
         return { ok: false, error: "Brain content cannot be moved here", status: 409 };
       }
+      const tracked = plan.kind === "tracked" ? plan : null;
+      const settle = (outcome: BrainMoveSettlement["outcome"]) => tracked ? settleQuietly(tracked, { ...move, outcome }) : undefined;
 
       const assertHeld = async () => {
         await firstLock.assertHeld();
         await secondLock.assertHeld();
       };
       await assertHeld();
-      const outcome = await renameWithinHomeWithoutReplacing(home, move.from, move.to, identity, true);
-      if (outcome === "occupied") return { ok: false, error: "Destination already exists", status: 409 };
+      // dev:ino alone can name a replacement (inodes are reused); the creation time cannot.
+      if (!sameIdentity(await identityAt(fromPath), identity)) return { ok: false, error: "Source changed", status: 409 };
+      const outcome = await renameWithinHomeWithoutReplacing(home, move.from, move.to, stat, true);
+      if (outcome === "occupied" || outcome === "unsupported") {
+        // Nothing moved: the source is still at its name.
+        await settle("rolled_back");
+        return outcome === "occupied"
+          ? { ok: false, error: "Destination already exists", status: 409 }
+          : { ok: false, error: "File service unavailable", status: 503 };
+      }
+      // The source changed under us: no outcome is confirmed, so Brain keeps the move pending.
       if (outcome === "missing" || outcome === "changed") return { ok: false, error: "Source changed", status: 409 };
-      if (outcome === "unsupported") return { ok: false, error: "File service unavailable", status: 503 };
 
-      if (plan.kind === "tracked") {
+      if (tracked) {
         try {
-          await plan.commit();
+          if (!sameIdentity(await identityAt(toPath), identity)) throw new Error("Published entry is not the prepared one");
+          await settleBrainMove(tracked, { ...move, outcome: "published" });
         } catch (error: unknown) {
           await assertHeld();
-          const restored = await renameWithinHomeWithoutReplacing(home, move.to, move.from, identity);
-          if (restored !== "renamed") {
+          const restored = await renameWithinHomeWithoutReplacing(home, move.to, move.from, stat);
+          if (restored === "renamed" && sameIdentity(await identityAt(fromPath), identity)) {
+            await settle("rolled_back");
+          } else {
             // A writer outside the owner-file guard can occupy the old path.
-            // Keep both entries and fail the request; never overwrite either.
+            // Keep both entries and fail the request; never overwrite either. Brain keeps it pending.
             console.error("[files] Brain rename rollback could not restore the original location", restored);
           }
           throw error;

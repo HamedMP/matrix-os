@@ -4,7 +4,11 @@ import { basename, dirname, extname, join, relative, sep } from "node:path";
 import { z } from "zod/v4";
 import { FILE_BATCH_RENAME_MAX, FileNameSchema } from "@matrix-os/contracts";
 import { withOwnerFilePublishLock } from "../owner-file-mutations.js";
-import { inBrainVault, type PrepareBrainFileMoves } from "../files/brain-file-moves.js";
+import {
+  identityAt, inBrainVault, settleBrainMove,
+  type BrainMoveIdentity, type PrepareBrainFileMoves, type TrackedBrainMovePlan,
+} from "../files/brain-file-moves.js";
+import type { FileMove } from "../files/files-moved.js";
 import { renameWithoutReplacing } from "../rename-no-replace.js";
 import { checkedJobPath, FileJobError, freeName } from "./archive.js";
 
@@ -255,18 +259,46 @@ export async function batchRename(
     items.push({ from: item.from, to: item.to, node });
   }
 
+  // D55: Brain records tracked moves before anything is published, then learns each entry's
+  // confirmed outcome. A crash in between is reconciled from the disk on the next start.
+  let tracked: { plan: TrackedBrainMovePlan; moves: Array<FileMove & { identity: BrainMoveIdentity | null }> } | null = null;
   if (prepareTrackedMove) {
     const [root, canonicalFolder] = await Promise.all([realpath(homePath), realpath(folder.full)]);
     const prefix = relative(root, canonicalFolder).split(sep).join("/");
     if (prefix === ".." || prefix.startsWith("../")) throw new FileJobError("invalid_path");
     const fromFolder = (name: string) => prefix ? `${prefix}/${name}` : name;
-    const moves = items.map(({ from, to }) => ({ from: fromFolder(from), to: fromFolder(to) }));
+    const moves = await Promise.all(items.map(async ({ from, to }) => ({
+      from: fromFolder(from),
+      to: fromFolder(to),
+      identity: await identityAt(join(folder.full, from)),
+    })));
     if (moves.some(({ from, to }) => inBrainVault(from) || inBrainVault(to))) {
-      // The batch journal can replay disk changes only. Use the single-item
-      // Files rename until batch recovery can reconcile Brain's metadata too.
-      if ((await prepareTrackedMove(moves)).kind !== "untracked") throw new FileJobError("brain_tracked");
+      const plan = await prepareTrackedMove(moves.map(({ identity, ...move }) => identity ? { ...move, identity } : move));
+      if (plan.kind === "blocked") throw new FileJobError("brain_tracked");
+      if (plan.kind === "tracked") tracked = { plan, moves };
     }
   }
+  /** Settles every entry the disk now shows at `at` with its prepared identity; others stay pending in Brain. */
+  const settleConfirmed = async (outcome: "published" | "rolled_back") => {
+    if (!tracked) return;
+    for (const [index, move] of tracked.moves.entries()) {
+      const item = items[index]!;
+      const at = join(folder.full, outcome === "published" ? item.to : item.from);
+      try {
+        const current = await identityAt(at);
+        if (!move.identity || !current || current.dev !== move.identity.dev || current.ino !== move.identity.ino
+          || current.birthtimeNs !== move.identity.birthtimeNs) continue;
+      } catch (error: unknown) {
+        console.warn("[file-jobs] Could not confirm a tracked entry:", error instanceof Error ? error.name : "UnknownError");
+        continue;
+      }
+      try {
+        await settleBrainMove(tracked.plan, { from: move.from, to: move.to, outcome });
+      } catch (error: unknown) {
+        console.warn("[file-jobs] Brain kept a batch entry pending:", outcome, error instanceof Error ? error.name : "UnknownError");
+      }
+    }
+  };
 
   const journalPath = join(homePath, ...JOURNAL);
   const journal: Journal = { folder: rel, id: randomBytes(6).toString("hex"), items, phase: 1, done: 0 };
@@ -298,8 +330,10 @@ export async function batchRename(
     console.warn("[file-jobs] Batch rename failed; rolling back:", error instanceof Error ? error.name : "UnknownError");
     await rollBack(homePath, journalPath, journal, fs);
     await rm(journalPath, { force: true });
+    await settleConfirmed("rolled_back");
     throw error instanceof FileJobError ? error : new FileJobError("unavailable");
   }
   await rm(journalPath, { force: true });
+  await settleConfirmed("published");
   return journal.items.length;
 }
