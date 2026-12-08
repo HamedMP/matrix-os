@@ -179,3 +179,28 @@ describe("owner corrections to a candidate (C5 editable groups)", () => {
     }
   });
 });
+
+describe("Looks right confirms what Brain learned (O-4)", () => {
+  it("confirms every remaining candidate in one step, skipping dismissed ones, and reports counts", async () => {
+    const h = await createBrainHarness();
+    try {
+      await h.request("/notes", { method: "PUT", body: json({ path: "Inbox/Seed.md", content: "seed", baseEtag: null }) });
+      const repo = new BrainEntityRepository(h.db, null);
+      await repo.upsertCandidates(OWNER, [
+        ...extractSubscriptions([receipt("netflix.com", "2026-10-03", "€13.99"), receipt("netflix.com", "2026-11-03", "€13.99"), receipt("spotify.com", "2026-10-14", "$11.99"), receipt("spotify.com", "2026-11-14", "$11.99")]),
+        ...extractPeople([1, 2, 3].map((m) => sent("sam@friends.org", "Sam Lee", `2026-0${m}-02`))),
+      ]);
+      const spotify = (await repo.list(OWNER)).find((e) => e.kind === "subscription" && e.data.name === "Spotify")!;
+      await h.request(`/entities/${spotify.id}/dismiss`, { method: "POST", body: json({ baseRevision: spotify.revision }) });
+      const started = (await (await h.request("/onboarding/start", { method: "POST" })).json()).session;
+      const learned = (await (await h.request("/onboarding/stage", { method: "POST", body: json({ sessionId: started.id, baseRevision: started.revision, stage: "learned" }) })).json()).session;
+      const confirmed = await (await h.request("/onboarding/learned/confirm", { method: "POST", body: json({ sessionId: learned.id, baseRevision: learned.revision }) })).json();
+      expect(confirmed.entities).toEqual({ person: 1, subscription: 1, important_date: 0, recurring: 0 });
+      const statuses = Object.fromEntries((await repo.list(OWNER)).map((e) => [e.kind === "person" ? e.data.name : (e.data as { name: string }).name, e.status]));
+      expect(statuses).toEqual({ Netflix: "confirmed", Spotify: "dismissed", "Sam Lee": "confirmed" });
+      expect(await readFile(join(h.home, "brain/People/Sam Lee.md"), "utf8")).toContain("matrix:derived source=brain");
+    } finally {
+      await h.close();
+    }
+  });
+});

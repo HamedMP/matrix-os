@@ -12,12 +12,14 @@ import type { BrainSuggestionService } from "./suggestions.js";
 import { HER_BRIEF_ID, type HerVoiceBridge } from "./her-voice.js";
 import type { VaultService } from "../vault-service.js";
 import { writePersonNotes } from "./person-notes.js";
+import type { BrainEntityRepository } from "../entities/repository.js";
 
 export interface BrainOnboardingRuntime {
   voice: HerVoiceBridge | null;
   sessions: BrainOnboardingService;
   suggestions: BrainSuggestionService;
   vault: VaultService;
+  entities: BrainEntityRepository | null;
 }
 
 const LIMIT = 16 * 1024;
@@ -62,7 +64,9 @@ export function createBrainOnboardingRoutes(runtime: () => BrainOnboardingRuntim
     const input = BrainOnboardingCompleteSchema.parse(await c.req.json());
     const session = await service().advance(owner(c), input.sessionId, input.baseRevision, "suggestions");
     const people = await writePersonNotes(runtime().vault, session.noted);
-    return c.json({ session, people });
+    // What Brain learned from sources is confirmed with it (O-4); without the entity store, nothing to confirm.
+    const entities = await runtime().entities?.confirmCandidates(owner(c)) ?? null;
+    return c.json({ session, people, entities });
   });
   app.post("/onboarding/complete", bodyLimit({ maxSize: 1024, onError: tooLarge }), async (c) => {
     const input = BrainOnboardingCompleteSchema.parse(await c.req.json());
