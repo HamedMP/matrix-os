@@ -10,7 +10,7 @@ import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Socket } from "node:net";
-import type { Kysely } from "kysely";
+import { sql, type Kysely } from "kysely";
 import { fauxAssistantMessage, fauxProvider, fauxText } from "@earendil-works/pi-ai";
 import type { AiProviderSnapshotV3, BotModelRoute } from "@matrix-os/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -20,6 +20,7 @@ import { ChatAgentStore } from "../../packages/gateway/src/chat/agent-store.js";
 import { createChatExecutionRootResolver } from "../../packages/gateway/src/chat/execution-root.js";
 import type { ChatDatabase } from "../../packages/gateway/src/chat/database.js";
 import { ChatRepository } from "../../packages/gateway/src/chat/repository.js";
+import { migrateChatAnalytics } from "../../packages/gateway/src/chat-analytics/migration.js";
 import { CanonicalChatOrchestrator } from "../../packages/gateway/src/chat/orchestrator.js";
 import { CanonicalChatProviderRegistry } from "../../packages/gateway/src/chat/provider-adapter.js";
 import { SandboxRuntimeRegistry, CollaborationRevocationEnforcer } from "../../packages/gateway/src/collaboration/revocation-enforcer.js";
@@ -267,6 +268,7 @@ async function setupSlack(s: Awaited<ReturnType<typeof setup>>, beforeMetadata?:
   cleanup.push(() => platform.close());
   const client = createSlackOwnerClient({ platformUrl: config.publicBaseUrl, handle: "company-owner", token: TOKEN,
     fetchImpl: (async (url, init) => platform.routes.request(new Request(String(url), init))) as typeof fetch });
+  const settleSpend = vi.spyOn(client, "settleSpend");
   const company = await startSlackCompany({ ownerId: actors.owner, repository: s.chats, collaboration: s.collaboration, executionRoots: s.roots, bots: s.bots, client });
   cleanup.push(() => company.close()); expect(company.service).toBeDefined();
   bridge = createSlackBridgeRoutes({ ownerId: actors.owner, token: TOKEN, authority: s.authority, receive: input => company.service!.receive(input), authorizePublication: input => company.service!.authorizePublication(input) });
@@ -285,7 +287,7 @@ async function setupSlack(s: Awaited<ReturnType<typeof setup>>, beforeMetadata?:
     return { method: "POST", body, headers: { "content-type": "application/json", "x-slack-request-timestamp": timestamp,
     "x-slack-signature": `v0=${createHmac("sha256", config.signingSecret).update(`v0:${timestamp}:${body}`).digest("hex")}` } };
   };
-  return { company, platform, posts, payload, signed, authorizePublication: (input: unknown) => homeRpc(home, "authorize", input), platformDb: platformFixture.db as unknown as Kysely<SlackDatabase>, restart: async () => {
+  return { company, platform, posts, payload, signed, settleSpend, authorizePublication: (input: unknown) => homeRpc(home, "authorize", input), platformDb: platformFixture.db as unknown as Kysely<SlackDatabase>, restart: async () => {
     const next = await startSlackCompany({ ownerId: actors.owner, repository: s.chats, collaboration: s.collaboration, executionRoots: s.roots, bots: s.bots, client });
     bridge = createSlackBridgeRoutes({ ownerId: actors.owner, token: TOKEN, authority: s.authority, receive: input => next.service!.receive(input), authorizePublication: input => next.service!.authorizePublication(input) });
     return next;
@@ -311,6 +313,31 @@ async function completeCompanyRuns(s: Awaited<ReturnType<typeof setup>>, service
 }
 
 describe("Slack company Pi composition", () => {
+  it("keeps a company run's spend unresolved when only sampled analytics exist", async () => {
+    const s = await setup();
+    const { company, platform, posts, signed, settleSpend } = await setupSlack(s);
+    settleSpend.mockResolvedValue({ status: "not_billed", microusd: null, capMicrousd: null });
+    expect((await platform.routes.request("/webhooks/slack/events", signed())).status).toBe(200);
+    await completeCompanyRuns(s, company.service!);
+    const queued = await s.db.selectFrom("chat_queued_turns").select(["chat_id", "claimed_run_id"]).where("requesting_actor_id", "=", actors.editor).executeTakeFirstOrThrow();
+    const epoch = randomUUID();
+    await migrateChatAnalytics(s.db);
+    await s.db.transaction().execute(async (trx) => {
+      await sql`INSERT INTO chat_analytics_owner_policy (owner_id, enabled, sample_rate_bp, policy_epoch)
+        VALUES (${actors.owner}, true, 2500, ${epoch}::uuid)`.execute(trx);
+      await sql`INSERT INTO chat_analytics_scopes (owner_id, chat_id, scope_epoch)
+        VALUES (${actors.owner}, ${queued.chat_id}, ${epoch}::uuid)`.execute(trx);
+      await sql`INSERT INTO chat_analytics_generations (generation_id, owner_id, chat_id, run_id, runtime_handle,
+          execution_generation, request_id, owner_epoch, chat_epoch, captured_at, completed_at, expires_at, sample_rate_bp, sampled, facts)
+        VALUES (${randomUUID()}::uuid, ${actors.owner}, ${queued.chat_id}, ${queued.claimed_run_id}, 'fixture_runtime',
+          '1', 'fixture_request', ${epoch}::uuid, ${epoch}::uuid, now(), now(), now() + interval '1 day', 2500, true, '{"costUsd":0.04}'::jsonb)`.execute(trx);
+    });
+
+    await company.service!.drain();
+    expect(settleSpend).toHaveBeenCalledWith(expect.objectContaining({ actorId: actors.editor }), null);
+    expect(posts).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringContaining(ANSWER) }));
+  }, 20_000);
+
   it.each([false, true])("initializes an unbound company Chat as its owner, runs an employee through Pi, and publishes the exact committed output (revision race: %s)", async revisionRace => {
     const s = await setup(revisionRace);
     const { company, platform, posts, payload, signed, restart, platformDb } = await setupSlack(s);
