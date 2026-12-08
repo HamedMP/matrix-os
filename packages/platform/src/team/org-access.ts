@@ -21,7 +21,7 @@ export interface OrgAccess {
 }
 
 export async function requireOrgMember(deps: OrgAccessDeps, input: { organizationId: string; actorId: string; reconcile?: boolean }): Promise<OrgAccess> {
-  if (input.reconcile) await deps.projection.reconcile(input.organizationId);
+  if (input.reconcile) await reconcileOrFail(deps.projection, input.organizationId);
   if (!(await deps.projection.isCurrentMember({ organizationId: input.organizationId, actorId: input.actorId }))) {
     throw new TeamOrgError("not_found", "Organization not found");
   }
@@ -45,4 +45,13 @@ export async function requireOrgAdmin(deps: OrgAccessDeps, input: { organization
   const access = await requireOrgMember(deps, { ...input, reconcile: true });
   if (access.role !== "org:admin") throw new TeamOrgError("forbidden", "Forbidden");
   return access;
+}
+
+/**
+ * Refreshes an org's roles from Clerk and fails closed (503) when the refresh is not verified, so an
+ * admin-only check never runs on a stored role that may be up to 60 s old.
+ */
+export async function reconcileOrFail(projection: Pick<OrganizationMembershipProjection, "reconcile">, organizationId: string): Promise<void> {
+  const result = await projection.reconcile(organizationId);
+  if (!result.verified) throw new TeamOrgError("unavailable", "Organizations unavailable");
 }
