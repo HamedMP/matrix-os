@@ -99,13 +99,16 @@ async function lookUpAddress(bridge: ServiceBridge, provider: MailProviderId, ac
  * be learnt is still listed, under its label; one that disappeared while
  * listing (`not_connected`) is left out.
  */
-export async function listMailAccounts(bridge: ServiceBridge = defaultBridge()): Promise<ConnectedMailAccount[]> {
+export async function listMailAccounts(
+  bridge: ServiceBridge = defaultBridge(),
+  options: { resolveOutlookAddress?: boolean } = {},
+): Promise<ConnectedMailAccount[]> {
   const connected = await listConnected(Object.values(MAIL_SERVICE_IDS), bridge);
   const resolved = await mapLimit(connected, PROFILE_PARALLEL, async (account): Promise<ConnectedMailAccount | null> => {
     const provider = providerOf(account.service);
     if (!provider) return null;
     let address = account.email;
-    if (!address) {
+    if (!address && (provider === "gmail" || options.resolveOutlookAddress !== false)) {
       try {
         address = await lookUpAddress(bridge, provider, account);
       } catch (error: unknown) {
