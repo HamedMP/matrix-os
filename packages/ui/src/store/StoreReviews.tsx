@@ -1,0 +1,69 @@
+import { useState } from "react";
+import { storeErrorCopy, type StoreListingView, type StoreReviewPage } from "@matrix-os/contracts/store";
+import { StoreRequestError, type StoreClient } from "./store-port.js";
+import { useStoreLoad, type Loadable } from "./use-store-data.js";
+
+function Stars({ value }: { value: number }) {
+  return <span className="mxs-stars" aria-label={`${value} out of 5`}>{"★".repeat(value)}<span aria-hidden="true" className="mxs-stars__off">{"★".repeat(5 - value)}</span></span>;
+}
+
+function ReviewsBody({ state }: { state: Loadable<StoreReviewPage> }) {
+  const [showAll, setShowAll] = useState(false);
+  if (state.status === "loading") return <p className="mxs-muted" aria-busy="true">Loading reviews…</p>;
+  if (state.status === "error") return <p className="mxs-inline-error">Reviews are unavailable right now.</p>;
+  const page = state.value;
+  if (page.rating.count === 0) return <p className="mxs-muted">No ratings yet.</p>;
+  return (
+    <>
+      <p><strong>★ {page.rating.average.toFixed(1)}</strong> <span className="mxs-muted">· {page.rating.count} rating{page.rating.count === 1 ? "" : "s"}</span></p>
+      <ul className="mxs-review-list">
+        {(showAll ? page.items : page.items.slice(0, 2)).map(item => (
+          <li key={`${item.updatedAt}:${item.review.slice(0, 16)}`}><Stars value={item.rating} /> <span>{item.review}</span></li>
+        ))}
+      </ul>
+      {!showAll && page.items.length > 2 ? <button type="button" className="mxs-btn mxs-btn--ghost" onClick={() => setShowAll(true)}>See all</button> : null}
+    </>
+  );
+}
+
+/** R-DT-4/R-DT-5: rating, the latest reviews with See all, and (for installers) a rating control. */
+export function StoreReviews({ client, listing }: { client: StoreClient; listing: StoreListingView }) {
+  const [state, reload] = useStoreLoad(`reviews:${listing.id}`, signal => client.reviews(listing.id, undefined, signal));
+  return (
+    <section aria-labelledby="mxs-reviews">
+      <h3 id="mxs-reviews" className="mxs-section-title">Reviews</h3>
+      <ReviewsBody state={state} />
+      {listing.installed ? <RatingControl client={client} listing={listing} onSaved={reload} /> : null}
+    </section>
+  );
+}
+
+function RatingControl({ client, listing, onSaved }: { client: StoreClient; listing: StoreListingView; onSaved(): void }) {
+  const [rating, setRating] = useState(0);
+  const [review, setReview] = useState("");
+  const [status, setStatus] = useState<{ kind: "idle" | "saving" | "saved" } | { kind: "error"; code: string }>({ kind: "idle" });
+  const save = () => {
+    if (rating < 1) return;
+    setStatus({ kind: "saving" });
+    client.setRating(listing.id, { type: "rate", rating, review: review.trim() || null }).then(
+      () => { setStatus({ kind: "saved" }); onSaved(); },
+      (error: unknown) => setStatus({ kind: "error", code: error instanceof StoreRequestError ? error.code : "unknown" }),
+    );
+  };
+  return (
+    <form className="mxs-rate" onSubmit={event => { event.preventDefault(); save(); }} aria-label={`Rate ${listing.name}`}>
+      <div className="mxs-rate__stars" role="radiogroup" aria-label="Your rating">
+        {[1, 2, 3, 4, 5].map(value => (
+          <button key={value} type="button" role="radio" aria-checked={rating === value} aria-label={`${value} star${value === 1 ? "" : "s"}`} data-on={value <= rating ? "" : undefined} onClick={() => setRating(value)}>★</button>
+        ))}
+      </div>
+      <textarea value={review} maxLength={500} placeholder="Write a review (optional)" aria-label="Your review" onChange={event => setReview(event.target.value)} />
+      <div className="mxs-rate__foot">
+        <span className="mxs-muted">{review.length} of 500</span>
+        {status.kind === "saved" ? <span role="status">Thanks, your rating is saved.</span> : null}
+        {status.kind === "error" ? <span role="alert" className="mxs-inline-error">{status.code === "forbidden" ? "Only people who installed this app can rate it." : storeErrorCopy(status.code)}</span> : null}
+        <button type="submit" className="mxs-btn mxs-btn--soft" disabled={rating < 1 || status.kind === "saving"}>Save rating</button>
+      </div>
+    </form>
+  );
+}

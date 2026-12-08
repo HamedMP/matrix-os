@@ -1,0 +1,41 @@
+import { firstPartyListingFromGalleryApp, StoreError, STORE_UNDO_MS, type StoreInstalledApp, type StoreUninstallResult } from "@matrix-os/contracts/store";
+import type { AppGalleryService } from "../app-gallery/service.js";
+import { fileDelete, trashRestore } from "../trash.js";
+import { FIRST_PARTY_PUBLISHED_AT } from "./catalog-service.js";
+
+/**
+ * My apps (R-MY-1..4). The computer's manifests are the source of truth (R-MY-3): the list is the
+ * gallery's live install state, never a stored copy. Uninstall moves only a Store-installed app's
+ * folder to Trash (its data stays); Undo restores it with the Trash entry's id.
+ */
+export function createStoreInstalled(options: { homePath: string; gallery: AppGalleryService; now?: () => number }) {
+  const now = options.now ?? Date.now;
+  async function list(): Promise<StoreInstalledApp[]> {
+    const apps = await options.gallery.list();
+    return apps.filter(app => app.installed && app.launchPath).map(app => {
+      const listing = firstPartyListingFromGalleryApp(app, FIRST_PARTY_PUBLISHED_AT);
+      return {
+        slug: app.id, listingId: listing.id, name: app.installedName ?? app.name, version: listing.version, creator: listing.creator,
+        icon: listing.icon, worksWith: listing.worksWith, launchPath: app.launchPath!, firstParty: true,
+      };
+    });
+  }
+  return {
+    list,
+    async uninstall(slug: string): Promise<StoreUninstallResult> {
+      const app = (await list()).find(item => item.slug === slug);
+      // Only apps the Store installed: an owner-built app with the same folder name is never touched here.
+      if (!app) throw new StoreError("not_found");
+      const moved = await fileDelete(options.homePath, `apps/${slug}`, { withUndo: true });
+      if (!moved.ok || !moved.trashPath || !moved.entryId) {
+        throw new StoreError(moved.status === 404 ? "not_found" : moved.status === 409 ? "conflict" : "unavailable");
+      }
+      return { slug, undo: { trashPath: moved.trashPath, entryId: moved.entryId, expiresAt: new Date(now() + STORE_UNDO_MS).toISOString() } };
+    },
+    async restore(slug: string, trashPath: string, entryId: string): Promise<void> {
+      const restored = await trashRestore(options.homePath, trashPath, entryId);
+      if (!restored.ok) throw new StoreError(restored.status === 404 ? "not_found" : restored.status === 409 ? "conflict" : restored.status === 403 ? "forbidden" : "unavailable");
+      if (restored.restoredTo !== `apps/${slug}`) throw new StoreError("conflict");
+    },
+  };
+}

@@ -2,6 +2,14 @@ import { z } from "zod/v4";
 import {
   StoreInstallJobSchema,
   StoreSearchPageSchema,
+  StoreInstalledPageSchema,
+  StoreUninstallResultSchema,
+  type StoreInstalledPage,
+  type StoreUninstallResult,
+  StoreReviewPageSchema,
+  StoreRatingSummarySchema,
+  type StoreReviewPage,
+  type StoreRatingSet,
   type StoreSearchPage,
   type StoreSearchQuery,
   StoreInstallPlanSchema,
@@ -31,6 +39,11 @@ export interface StorePort {
   home(signal: AbortSignal): Promise<unknown>;
   catalog(query: StoreCatalogQuery, signal: AbortSignal): Promise<unknown>;
   search(query: StoreSearchQuery, signal: AbortSignal): Promise<unknown>;
+  reviews(listingId: string, cursor: string | undefined, signal: AbortSignal): Promise<unknown>;
+  installed(signal: AbortSignal): Promise<unknown>;
+  uninstall(slug: string): Promise<unknown>;
+  restore(slug: string, undo: { trashPath: string; entryId: string }): Promise<unknown>;
+  setRating(listingId: string, body: StoreRatingSet): Promise<unknown>;
   /** R-BR-9: hands `appGalleryBuildPrompt(q)` to New app (Chat) on this computer. */
   buildWithMatrix(prompt: string): void;
   listing(id: string, signal: AbortSignal): Promise<unknown>;
@@ -68,10 +81,15 @@ const FlagsSchema = z.object({ enabled: z.boolean() });
 
 export interface StoreClient {
   enabled(signal: AbortSignal): Promise<boolean>;
-  home(signal: AbortSignal): Promise<StoreHome>;
+  home(signal: AbortSignal): Promise<StoreHome & { offline?: boolean }>;
   catalog(query: StoreCatalogQuery, signal: AbortSignal): Promise<{ items: StoreListingView[]; nextCursor: string | null; asOf: string; stale: boolean }>;
   listing(id: string, signal: AbortSignal): Promise<StoreListingView>;
   search(query: StoreSearchQuery, signal: AbortSignal): Promise<StoreSearchPage>;
+  reviews(listingId: string, cursor: string | undefined, signal: AbortSignal): Promise<StoreReviewPage>;
+  installed(signal: AbortSignal): Promise<StoreInstalledPage>;
+  uninstall(slug: string): Promise<StoreUninstallResult>;
+  restore(slug: string, undo: { trashPath: string; entryId: string }): Promise<void>;
+  setRating(listingId: string, body: StoreRatingSet): Promise<{ average: number; count: number }>;
   /** null when the inventory could not be read: callers hide Made for you instead of showing it empty. */
   connections(signal: AbortSignal): Promise<StoreConnection[] | null>;
   installPlan(listingId: string, signal: AbortSignal): Promise<StoreInstallPlan>;
@@ -88,6 +106,8 @@ function parse<T>(schema: z.ZodType<T>, value: unknown): T {
 const CatalogViewPageSchema = StoreCatalogPageSchema.extend({ items: z.array(StoreListingViewSchema).max(24) });
 
 export function createStoreClient(port: StorePort): StoreClient {
+  // Per client (one per computer), so an offline home never shows another computer's state.
+  let lastHome: StoreHome | null = null;
   return {
     async enabled(signal) {
       try { return parse(FlagsSchema, await port.flags(signal)).enabled; }
@@ -96,8 +116,23 @@ export function createStoreClient(port: StorePort): StoreClient {
         return false;
       }
     },
-    home: async signal => parse(StoreHomeSchema, await port.home(signal)),
+    async home(signal) {
+      try {
+        const home = parse(StoreHomeSchema, await port.home(signal));
+        lastHome = home;
+        return home;
+      } catch (error) {
+        // R-ER-1: offline serves the last home from this session, marked stale with its time.
+        if (error instanceof StoreRequestError && error.code === "offline" && lastHome) return { ...lastHome, stale: true, offline: true };
+        throw error;
+      }
+    },
     catalog: async (query, signal) => parse(CatalogViewPageSchema, await port.catalog(query, signal)),
+    installed: async signal => parse(StoreInstalledPageSchema, await port.installed(signal)),
+    uninstall: async slug => parse(StoreUninstallResultSchema, await port.uninstall(slug)),
+    restore: async (slug, undo) => { await port.restore(slug, undo); },
+    reviews: async (id, cursor, signal) => parse(StoreReviewPageSchema, await port.reviews(id, cursor, signal)),
+    setRating: async (id, body) => parse(StoreRatingSummarySchema, await port.setRating(id, body)),
     search: async (query, signal) => parse(StoreSearchPageSchema, await port.search(query, signal)),
     listing: async (id, signal) => parse(StoreListingViewSchema, await port.listing(id, signal)),
     installPlan: async (listingId, signal) => parse(StoreInstallPlanSchema, await port.installPlan(listingId, signal)),

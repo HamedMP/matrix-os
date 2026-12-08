@@ -25,7 +25,8 @@ const CATEGORY_ICONS: Record<StoreCategoryId, ReactNode> = {
 };
 
 export interface StoreDiscoverProps {
-  home: StoreHome;
+  home: StoreHome & { offline?: boolean };
+  onRetry?(): void;
   inventory: StoreInventory | undefined;
   iconUrl(listing: StoreListingView): string;
   onSelect(listing: StoreListingView): void;
@@ -39,7 +40,7 @@ function joinNames(names: readonly string[]): string {
   return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 
-function Featured({ listing, inventory, iconUrl, onSelect, onGet, onOpen }: Omit<StoreDiscoverProps, "home" | "onCategory"> & { listing: StoreListingView }) {
+function Featured({ listing, inventory, iconUrl, onSelect, onGet, onOpen }: Omit<StoreDiscoverProps, "home" | "onCategory" | "onRetry"> & { listing: StoreListingView }) {
   const states = deriveStoreIntegrationStates(listing.worksWith, inventory ?? null);
   return (
     <section className="mxs-hero" aria-labelledby="mxs-hero-title" data-accent={listing.accent}>
@@ -99,7 +100,12 @@ export function StoreDiscover(props: StoreDiscoverProps) {
 
   return (
     <div className="mxs-discover">
-      {home.stale ? <p className="mxs-stale" role="status">Showing the Store from {new Date(home.asOf).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. Some sections may be out of date.</p> : null}
+      {home.offline ? (
+        <div className="mxs-banner" role="status">
+          You're offline · Showing the store from {new Date(home.asOf).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. Your installed apps still work. Installing needs a connection.
+          {props.onRetry ? <button type="button" className="mxs-btn mxs-btn--soft" onClick={props.onRetry}>Try again</button> : null}
+        </div>
+      ) : home.stale ? <p className="mxs-stale" role="status">Showing the Store from {new Date(home.asOf).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. Some sections may be out of date.</p> : null}
       {home.featured ? <Featured listing={home.featured} {...props} /> : null}
 
       <section aria-labelledby="mxs-categories">

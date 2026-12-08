@@ -42,6 +42,11 @@ function gatewayPort(options: { connections?: unknown; connectionsStatus?: numbe
     catalog: q => get(`/api/store/catalog?${new URLSearchParams(q as Record<string, string>)}`),
     listing: id => get(`/api/store/listings/${encodeURIComponent(id)}`),
     search: q => get(`/api/store/search?${new URLSearchParams(Object.fromEntries(Object.entries({ ...q, worksWith: q.worksWith?.join(",") }).filter(([, v]) => v)) as Record<string, string>)}`),
+    reviews: id => get(`/api/store/listings/${encodeURIComponent(id)}/reviews`),
+    setRating: async () => ({ average: 5, count: 1 }),
+    installed: () => get("/api/store/installed"),
+    uninstall: async () => { throw new Error("unused"); },
+    restore: async () => { throw new Error("unused"); },
     buildWithMatrix: prompt => { built.push(prompt); },
     connections: async () => {
       if (options.connectionsStatus) throw storeRequestErrorFromBody(options.connectionsStatus, {});

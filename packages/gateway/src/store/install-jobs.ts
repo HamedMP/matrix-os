@@ -17,7 +17,7 @@ const MAX_RETAINED_JOBS = 64;
  * `store_install_jobs` table lands with community installs (S-A5); a gateway restart
  * forgets finished jobs, and the installed app itself stays the source of truth.
  */
-export function createStoreInstallJobs(options: { gallery: AppGalleryService; now?: () => number; onChange?: (job: StoreInstallJob) => void }) {
+export function createStoreInstallJobs(options: { gallery: AppGalleryService; now?: () => number; onChange?: (job: StoreInstallJob) => void; onInstalled?: (job: StoreInstallJob) => void }) {
   const now = options.now ?? Date.now;
   const jobs = new Map<string, StoreInstallJob>();
   const queue: { id: string; stored: StoredPlan }[] = [];
@@ -57,6 +57,7 @@ export function createStoreInstallJobs(options: { gallery: AppGalleryService; no
       if (closed) return;
       job = transition(id, jobs.get(id)!.revision, { state: "grants", stepsDone: 3 });
       job = transition(id, job.revision, { state: "installed", stepsDone: 4, launchPath: result.path });
+      options.onInstalled?.(job);
     } catch (error) {
       if (closed) return;
       console.warn("[store] first-party install failed", error instanceof Error ? error.name : "UnknownError");

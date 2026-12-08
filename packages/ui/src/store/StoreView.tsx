@@ -4,10 +4,13 @@ import {
   storeCategoryLabel,
   storeErrorCopy,
   type StoreCategoryId,
+  type StoreHome,
   type StoreListingView,
 } from "@matrix-os/contracts/store";
 import { StoreDiscover } from "./StoreDiscover.js";
 import { InstallDialog } from "./InstallDialog.js";
+import { StoreReviews } from "./StoreReviews.js";
+import { MyApps } from "./MyApps.js";
 import { StoreSearchPageView } from "./StoreSearch.js";
 import { useStoreSearch, type StoreSearchFilters } from "./use-store-search.js";
 import { StoreAppIcon, StoreAppRow, StoreGetButton, StoreIntegrationChip, StoreMeta, StoreCreatorAvatar } from "./StoreParts.js";
@@ -18,6 +21,7 @@ type Route =
   | { kind: "discover" }
   | { kind: "category"; category: StoreCategoryId }
   | { kind: "search"; q: string }
+  | { kind: "my-apps" }
   | { kind: "listing"; id: string; from: Route };
 
 export interface StoreViewProps {
@@ -68,6 +72,19 @@ function CategoryPage({ client, category, iconUrl, actions }: {
   );
 }
 
+/** R-DT-6: copies the public listing URL; the state message is the only feedback. */
+function ShareButton({ listing }: { listing: StoreListingView }) {
+  const [copied, setCopied] = useState<"idle" | "copied" | "failed">("idle");
+  const publisher = listing.creator.kind === "matrix" ? "matrix" : listing.creator.handle ?? "apps";
+  const url = `https://app.matrix-os.com/store/${encodeURIComponent(publisher)}/${encodeURIComponent(listing.slug)}`;
+  return (
+    <button type="button" className="mxs-btn mxs-btn--ghost" aria-label={`Share ${listing.name}`} onClick={async () => {
+      try { await navigator.clipboard.writeText(url); setCopied("copied"); }
+      catch (error) { console.warn("[store] copy failed", error instanceof Error ? error.name : "UnknownError"); setCopied("failed"); }
+    }}>{copied === "copied" ? "Link copied" : copied === "failed" ? "Couldn't copy" : "Share"}</button>
+  );
+}
+
 function ListingPage({ client, id, inventory, iconUrl, actions }: {
   client: StoreClient; id: string; inventory: StoreInventory | undefined; iconUrl(l: StoreListingView): string;
   actions: { onGet(l: StoreListingView): void; onOpen(l: StoreListingView): void };
@@ -85,7 +102,10 @@ function ListingPage({ client, id, inventory, iconUrl, actions }: {
             <p className="mxs-muted">{listing.tagline}</p>
             <p className="mxs-detail__by"><StoreCreatorAvatar creator={listing.creator} /> <StoreMeta listing={listing} withCategory /> <span className="mxs-muted">· v{listing.version}</span></p>
           </div>
-          <StoreGetButton listing={listing} {...actions} />
+          <div className="mxs-detail__actions">
+            <ShareButton listing={listing} />
+            <StoreGetButton listing={listing} {...actions} />
+          </div>
         </header>
         {/* R-DT-3: "N of M connected" only when M > 0 and the inventory is known. */}
         {listing.worksWith.length > 0 ? (
@@ -99,10 +119,15 @@ function ListingPage({ client, id, inventory, iconUrl, actions }: {
             <p className="mxs-muted">Missing one? You can still install. The app works in limited mode until you connect it.</p>
           </section>
         ) : null}
+        <StoreReviews client={client} listing={listing} />
         <section aria-labelledby="mxs-about">
           <h3 id="mxs-about" className="mxs-section-title">About</h3>
           <p>{listing.description}</p>
           {listing.highlights.length > 0 ? <ul className="mxs-highlights">{listing.highlights.map(h => <li key={h}>{h}</li>)}</ul> : null}
+        </section>
+        <section aria-labelledby="mxs-versions">
+          <h3 id="mxs-versions" className="mxs-section-title">Version</h3>
+          <p className="mxs-muted">Version {listing.version} · updated {new Date(listing.updatedAt).toLocaleDateString()}</p>
         </section>
         <section aria-labelledby="mxs-where">
           <h3 id="mxs-where" className="mxs-section-title">Where it runs</h3>
@@ -120,6 +145,32 @@ function SearchRoute({ client, q, inventory, iconUrl, onBuild, actions }: {
   const [filters, setFilters] = useState<StoreSearchFilters>({ category: null, worksWith: [], readyFirst: false });
   const [state, retry] = useStoreSearch(client, q, filters);
   return <StoreSearchPageView q={q} state={state} retry={retry} filters={filters} setFilters={setFilters} inventory={inventory} iconUrl={iconUrl} onBuild={onBuild} actions={actions} />;
+}
+
+type Actions = { onSelect(l: StoreListingView): void; onGet(l: StoreListingView): void; onOpen(l: StoreListingView): void };
+
+function RouteBody({ route, setRoute, client, port, home, retryHome, inventory, iconUrl, actions, listingRevision }: {
+  route: Route; setRoute(route: Route): void; client: StoreClient; port: StorePort; home: Loadable<StoreHome & { offline?: boolean }>;
+  retryHome(): void; inventory: StoreInventory | undefined; iconUrl(l: StoreListingView): string; actions: Actions; listingRevision: number;
+}) {
+  switch (route.kind) {
+    case "discover":
+      return render(home, retryHome, value => (
+        <StoreDiscover home={value} onRetry={retryHome} inventory={inventory} iconUrl={iconUrl} onCategory={category => setRoute({ kind: "category", category })} {...actions} />
+      ));
+    case "my-apps":
+      return <MyApps client={client} port={port} inventory={inventory} onBrowse={() => setRoute({ kind: "discover" })} onChanged={retryHome} />;
+    case "search":
+      return <SearchRoute client={client} q={route.q} inventory={inventory} iconUrl={iconUrl} onBuild={prompt => port.buildWithMatrix(prompt)} actions={actions} />;
+    case "category":
+      return <CategoryPage client={client} category={route.category} iconUrl={iconUrl} actions={actions} />;
+    case "listing":
+      return <ListingPage key={listingRevision} client={client} id={route.id} inventory={inventory} iconUrl={iconUrl} actions={actions} />;
+    default: {
+      const exhaustive: never = route;
+      return exhaustive;
+    }
+  }
 }
 
 export function StoreView({ port }: StoreViewProps) {
@@ -164,7 +215,8 @@ export function StoreView({ port }: StoreViewProps) {
       <header className="mxs-header">
         <h1 className="mxs-header__title">Matrix Store</h1>
         <nav className="mxs-tabs" aria-label="Matrix Store">
-          <button type="button" className="mxs-tab" aria-current={route.kind !== "listing" || route.from.kind === "discover" ? "page" : undefined} onClick={() => setRoute({ kind: "discover" })}>Discover</button>
+          <button type="button" className="mxs-tab" aria-current={route.kind !== "my-apps" && (route.kind !== "listing" || route.from.kind !== "my-apps") ? "page" : undefined} onClick={() => setRoute({ kind: "discover" })}>Discover</button>
+          <button type="button" className="mxs-tab" aria-current={route.kind === "my-apps" ? "page" : undefined} onClick={() => setRoute({ kind: "my-apps" })}>My apps</button>
         </nav>
       </header>
       <div className="mxs-toolbar">
@@ -179,15 +231,8 @@ export function StoreView({ port }: StoreViewProps) {
         <span className="mxs-muted mxs-toolbar__note">Apps run on your Matrix computer</span>
       </div>
       <main className="mxs-body">
-        {route.kind === "discover" ? render(home, retryHome, value => (
-          <StoreDiscover home={value} inventory={inventoryValue} iconUrl={iconUrl} onCategory={category => setRoute({ kind: "category", category })} {...actions} />
-        )) : route.kind === "search" ? (
-          <SearchRoute client={client} q={route.q} inventory={inventoryValue} iconUrl={iconUrl} onBuild={prompt => port.buildWithMatrix(prompt)} actions={actions} />
-        ) : route.kind === "category" ? (
-          <CategoryPage client={client} category={route.category} iconUrl={iconUrl} actions={actions} />
-        ) : (
-          <ListingPage key={listingRevision} client={client} id={route.id} inventory={inventoryValue} iconUrl={iconUrl} actions={actions} />
-        )}
+        <RouteBody route={route} setRoute={setRoute} client={client} port={port} home={home} retryHome={retryHome} inventory={inventoryValue}
+          iconUrl={iconUrl} actions={actions} listingRevision={listingRevision} />
       </main>
       {installing ? (
         <InstallDialog

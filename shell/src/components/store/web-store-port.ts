@@ -1,4 +1,4 @@
-import type { StoreCatalogQuery, StoreConnectFailure, StoreIcon, StoreInstallStart, StoreSearchQuery } from "@matrix-os/contracts/store";
+import type { StoreCatalogQuery, StoreConnectFailure, StoreIcon, StoreInstallStart, StoreRatingSet, StoreSearchQuery } from "@matrix-os/contracts/store";
 import { activeConnectionIds, hasNewActiveConnection, startConnectPoll, type ConnectPollConnection } from "@matrix-os/ui";
 import { storeRequestErrorFromBody, StoreRequestError, type StorePort } from "@matrix-os/ui/store";
 import { gatewayAssetUrl, getGatewayUrl } from "@/lib/gateway";
@@ -40,6 +40,11 @@ export function createWebStorePort(openApp: (path: string, name: string) => void
     catalog: (params, signal) => getJson(`/api/store/catalog${query(params)}`, signal),
     search: (params: StoreSearchQuery, signal) => getJson(`/api/store/search${query({ ...params, worksWith: params.worksWith?.join(",") })}`, signal),
     buildWithMatrix,
+    installed: signal => getJson("/api/store/installed", signal),
+    uninstall: slug => getJson(`/api/store/installed/${encodeURIComponent(slug)}`, new AbortController().signal, { method: "DELETE", body: JSON.stringify({ type: "uninstall", data: "keep" }) }),
+    restore: (slug, undo) => getJson(`/api/store/installed/${encodeURIComponent(slug)}/restore`, new AbortController().signal, { method: "POST", body: JSON.stringify({ type: "restore", ...undo }) }),
+    reviews: (id, cursor, signal) => getJson(`/api/store/listings/${encodeURIComponent(id)}/reviews${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`, signal),
+    setRating: (id, body: StoreRatingSet) => getJson(`/api/store/listings/${encodeURIComponent(id)}/rating`, new AbortController().signal, { method: "PUT", body: JSON.stringify(body) }),
     listing: (id, signal) => getJson(`/api/store/listings/${encodeURIComponent(id)}`, signal),
     connections: signal => getJson("/api/integrations", signal),
     installPlan: (listingId, signal) => getJson("/api/store/installs/plan", signal, { method: "POST", body: JSON.stringify({ listingId }) }),

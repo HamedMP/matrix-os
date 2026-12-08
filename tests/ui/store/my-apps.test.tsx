@@ -1,0 +1,81 @@
+// @vitest-environment jsdom
+import React from "react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { StoreInstalledApp } from "../../../packages/contracts/src/store/index.js";
+import { MyApps } from "../../../packages/ui/src/store/MyApps.js";
+import { createStoreClient, StoreRequestError, type StorePort } from "../../../packages/ui/src/store/store-port.js";
+
+afterEach(() => { cleanup(); vi.useRealTimers(); });
+
+const folio: StoreInstalledApp = { slug: "folio", listingId: "matrix:folio", name: "Folio", version: "1.0.0", creator: { kind: "matrix", name: "Matrix" }, icon: { type: "system", slug: "folio" }, worksWith: [{ id: "gmail", name: "Gmail", optional: false, actions: [] }], launchPath: "apps/folio", firstParty: true };
+
+function setup(options: { uninstallFails?: boolean } = {}) {
+  let apps = [folio];
+  let release: (() => void) | null = null;
+  const calls: string[] = [];
+  const port = {
+    installed: async () => ({ items: apps, nextCursor: null, computer: { name: "Maya's Matrix" } }),
+    uninstall: (slug: string) => new Promise((resolve, reject) => {
+      calls.push(`uninstall:${slug}`);
+      release = () => {
+        if (options.uninstallFails) { reject(new StoreRequestError("conflict")); return; }
+        apps = [];
+        resolve({ slug, undo: { trashPath: ".trash/0b9b1c8e-2f7a-4a59-9e8e-3d1c7a5f6b21", entryId: "8d2a0f1e-4c3b-4e5d-9f6a-7b8c9d0e1f2a", expiresAt: "2026-12-08T02:00:05.000Z" } });
+      };
+    }),
+    restore: async (slug: string) => { calls.push(`restore:${slug}`); apps = [folio]; return { slug, restored: true }; },
+    iconUrl: () => "",
+    openApp: vi.fn(),
+  } as unknown as StorePort;
+  const client = createStoreClient(port);
+  return { port, client, calls, release: () => act(async () => { release?.(); }) };
+}
+
+describe("My apps (79.11)", () => {
+  it("lists the app with its computer, integration chips and a Limited badge when a required integration is missing", async () => {
+    const { client, port } = setup();
+    render(<MyApps client={client} port={port} inventory={[]} onBrowse={() => undefined} onChanged={() => undefined} />);
+    expect(await screen.findByText("1 app installed on Maya's Matrix")).toBeTruthy();
+    expect(screen.getByLabelText("Gmail, needs connecting")).toBeTruthy();
+    expect(screen.getByText("Limited")).toBeTruthy();
+  });
+
+  it("keeps the row as Removing… until the server confirms, then offers Undo that restores it", async () => {
+    const { client, port, calls, release } = setup();
+    render(<MyApps client={client} port={port} inventory={[{ service: "gmail", status: "active" }]} onBrowse={() => undefined} onChanged={() => undefined} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Uninstall Folio" }));
+    fireEvent.click(screen.getByRole("button", { name: "Move to Trash" }));
+    expect(screen.getByText("Removing…")).toBeTruthy();
+    expect(screen.getByText("Folio")).toBeTruthy();
+    await release();
+    const toast = await screen.findByText("Folio moved to Trash.");
+    await screen.findByRole("button", { name: "Browse the Store" });
+    fireEvent.click(within(toast.parentElement!).getByRole("button", { name: "Undo" }));
+    expect(await screen.findByText("1 app installed on Maya's Matrix")).toBeTruthy();
+    expect(calls).toEqual(["uninstall:folio", "restore:folio"]);
+  });
+
+  it("a failed uninstall keeps the app listed and shows only fixed copy", async () => {
+    const { client, port, release } = setup({ uninstallFails: true });
+    render(<MyApps client={client} port={port} inventory={[]} onBrowse={() => undefined} onChanged={() => undefined} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Uninstall Folio" }));
+    fireEvent.click(screen.getByRole("button", { name: "Move to Trash" }));
+    await release();
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.getByText("Changed elsewhere. Review and try again.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Open Folio" })).toBeTruthy();
+  });
+
+  it("the Undo offer disappears after 5 seconds", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { client, port, release } = setup();
+    render(<MyApps client={client} port={port} inventory={[]} onBrowse={() => undefined} onChanged={() => undefined} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Uninstall Folio" }));
+    fireEvent.click(screen.getByRole("button", { name: "Move to Trash" }));
+    await release();
+    await screen.findByText("Folio moved to Trash.");
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_100); });
+    expect(screen.queryByText("Folio moved to Trash.")).toBeNull();
+  });
+});
