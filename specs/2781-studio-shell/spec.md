@@ -275,7 +275,7 @@ Everything else ships on Web Desktop and Electron Desktop with identical states 
 | `dark-mode` | 4.1, 4.6, 4.7 | Web, Electron |
 | `computers-settings` | 3f.2, 3g.8, 17.10 | Web, Electron |
 | `rabbit-button-states` (after WS-14) | 18.7 | Web, Electron |
-| `new-project` (GitHub fixture repo served locally to the clone job through a git `insteadOf` rewrite) | L7.1, L5.1–L5.3 | Web, Electron |
+| `new-project` (GitHub repo mapped to a loopback SSH fixture in the test harness) | L7.1, L5.1–L5.3 | Web, Electron |
 | `project-tab-and-menu` | 14.1, 14.2, L10.3 | Web, Electron |
 | `right-panel` | 3b.6, 3b.14, 3b.15 (with WS-9 stubs until WS-9 lands) | Web, Electron |
 
