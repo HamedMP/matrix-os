@@ -2,7 +2,6 @@ import type { createNodeWebSocket } from "@hono/node-ws";
 import type { Hono } from "hono";
 import type { Kysely } from "kysely";
 import type { startUsageHistory } from "../ai-usage/history-service.js";
-import type { AiProviderService } from "../ai-providers/service.js";
 import type { PushAdapter } from "../channels/push.js";
 import type { createGatewayOfficeDocuments } from "../office/gateway-wiring.js";
 import type { OsViewStateRepository } from "../os-view-state/repository.js";
@@ -21,11 +20,8 @@ import type { ServerMessage } from "./types.js";
  * Each workstream mounts its gateway routes and services from a module in its own files
  * and adds exactly ONE line to {@link STUDIO_V2_MODULES}. Modules start in list order and
  * close in reverse order. A module that throws or hangs is logged and skipped, so one
- * workstream cannot take the gateway down. Hono cannot unmount routes, so a module must do
- * every fallible step (stores, migrations, subscriptions) BEFORE it mounts routes, and mount
- * last; a start that throws after mounting would leave live routes. Every module still gates
- * its routes behind its Studio v2 flag, so a half-started feature reads as unavailable.
- * A start that resolves after its timeout has its handle closed when it arrives.
+ * workstream cannot take the gateway down; its routes stay unmounted and its feature reads
+ * as unavailable. Every module must still gate its routes behind its Studio v2 flag.
  */
 export interface StudioV2StartupContext {
   app: Hono;
@@ -53,61 +49,7 @@ export interface StudioV2StartupContext {
   officeDocuments: ReturnType<typeof createGatewayOfficeDocuments>;
   homeMirrorReadiness: ReturnType<typeof createGatewayHomeMirrorLifecycle>["readiness"];
   usageHistory: ReturnType<typeof startUsageHistory> | undefined;
-  /** Product analytics (PostHog `gateway_product`). Enums, counts and booleans only: no ids, content or paths. */
-  captureProductEvent: (event: string, properties?: Record<string, string | number | boolean | undefined>) => void;
-  /** Read-only provider V3 snapshot (accounts, access sources). Never mutate providers from a module. */
-  aiProviders: Pick<AiProviderService, "getSnapshot">;
 }
-
-/**
- * A typed service one module provides to others, e.g. WS-4 agent approvals for WS-17
- * mobile push actions. The producer defines the token in its own files; a consumer
- * that cannot import it yet may define a token with the same id and shape.
- */
-export interface StudioV2Port<T> {
-  readonly id: string;
-  /** Type-only marker; never set. */
-  readonly __type?: T;
-}
-
-export function defineStudioV2Port<T>(id: string): StudioV2Port<T> {
-  return { id };
-}
-
-export interface StudioV2Ports {
-  /** Drops every provided port (gateway shutdown). Later get() calls return null. */
-  clear(): void;
-  /** Throws if another module already provides this port. */
-  provide<T>(port: StudioV2Port<T>, value: T): void;
-  /** The provided value, or null. Read lazily (at request time), not during start. */
-  get<T>(port: StudioV2Port<T>): T | null;
-}
-
-export const STUDIO_V2_MAX_PORTS = 64;
-
-function createStudioV2Ports(): StudioV2Ports {
-  const values = new Map<string, unknown>();
-  return {
-    provide(port, value) {
-      if (values.has(port.id)) throw new Error(`Studio v2 port already provided: ${port.id}`);
-      if (values.size >= STUDIO_V2_MAX_PORTS) throw new Error("Too many Studio v2 ports");
-      values.set(port.id, value);
-    },
-    get<T>(port: StudioV2Port<T>): T | null {
-      return values.has(port.id) ? (values.get(port.id) as T) : null;
-    },
-    clear() {
-      values.clear();
-    },
-  };
-}
-
-export type StudioV2ModuleContext = StudioV2StartupContext & { ports: StudioV2Ports };
-
-/** Provided by the composer itself, before any module starts. */
-export const PRODUCT_ANALYTICS_PORT = defineStudioV2Port<{
-  capture(event: string, properties: Record<string, string | number | boolean>): void;
-}>("gateway.productAnalytics");
 
 export interface StudioV2ModuleHandle {
   close?: () => void | Promise<void>;
@@ -116,7 +58,7 @@ export interface StudioV2ModuleHandle {
 export interface StudioV2Module {
   /** `ws<N>-<area>`, unique. */
   id: string;
-  start: (ctx: StudioV2ModuleContext) => Promise<StudioV2ModuleHandle | void>;
+  start: (ctx: StudioV2StartupContext) => Promise<StudioV2ModuleHandle | void>;
 }
 
 /**
@@ -136,72 +78,27 @@ export interface StudioV2Started {
 interface RunOptions {
   log: (message: string, moduleId: string, error: unknown) => void;
   startTimeoutMs?: number;
-  closeTimeoutMs?: number;
 }
 
 export const STUDIO_V2_MODULE_START_TIMEOUT_MS = 30_000;
-export const STUDIO_V2_MODULE_CLOSE_TIMEOUT_MS = 10_000;
 
 class StudioV2ModuleTimeoutError extends Error {
-  constructor(id: string, ms: number, phase: "start" | "close" = "start") {
-    super(`Studio v2 module ${id} did not ${phase} within ${ms} ms`);
+  constructor(id: string, ms: number) {
+    super(`Studio v2 module ${id} did not start within ${ms} ms`);
     this.name = "StudioV2ModuleTimeoutError";
   }
 }
 
-async function withTimeout<T>(work: Promise<T>, ms: number, onTimeout: () => Error): Promise<T> {
+async function startWithTimeout(module: StudioV2Module, ctx: StudioV2StartupContext, ms: number) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(onTimeout()), ms);
+    timer = setTimeout(() => reject(new StudioV2ModuleTimeoutError(module.id, ms)), ms);
   });
   try {
-    return await Promise.race([work, timeout]);
+    return await Promise.race([module.start(ctx), timeout]);
   } finally {
     clearTimeout(timer);
   }
-}
-
-async function startWithTimeout(module: StudioV2Module, ctx: StudioV2ModuleContext, ms: number, log: RunOptions["log"]) {
-  const work = Promise.resolve().then(() => module.start(ctx));
-  try {
-    return await withTimeout(work, ms, () => new StudioV2ModuleTimeoutError(module.id, ms));
-  } catch (error: unknown) {
-    if (error instanceof StudioV2ModuleTimeoutError) {
-      // The start keeps running; close whatever it returns once it settles.
-      work.then(
-        async (late) => {
-          try {
-            await late?.close?.();
-          } catch (closeError: unknown) {
-            log("Studio v2 module failed to close", module.id, closeError);
-          }
-        },
-        (lateError: unknown) => log("Studio v2 module failed to start", module.id, lateError),
-      );
-    }
-    throw error;
-  }
-}
-
-const ROUTE_METHODS = new Set(["route", "get", "post", "put", "patch", "delete", "all", "use", "on", "options", "mount", "basePath"]);
-
-/**
- * The app a module sees. Route registration works only while that module's start is
- * running; after it times out, fails, or startup ends, registering throws, so no route
- * appears after the gateway starts serving.
- */
-function sealableApp(app: StudioV2StartupContext["app"], moduleId: string, state: { open: boolean }) {
-  if (typeof app !== "object" || app === null) return app;
-  return new Proxy(app, {
-    get(target, prop, receiver) {
-      const value = Reflect.get(target, prop, receiver);
-      if (typeof prop !== "string" || !ROUTE_METHODS.has(prop) || typeof value !== "function") return value;
-      return (...args: unknown[]) => {
-        if (!state.open) throw new Error(`Studio v2 module ${moduleId} registered a route after startup ended`);
-        return Reflect.apply(value, target, args);
-      };
-    },
-  });
 }
 
 export async function runStudioV2Modules(
@@ -215,45 +112,30 @@ export async function runStudioV2Modules(
     ids.add(module.id);
   }
   const timeoutMs = options.startTimeoutMs ?? STUDIO_V2_MODULE_START_TIMEOUT_MS;
-  const moduleCtx: StudioV2ModuleContext = { ...ctx, ports: createStudioV2Ports() };
-  if (typeof ctx.captureProductEvent === "function") {
-    const capture = ctx.captureProductEvent;
-    moduleCtx.ports.provide(PRODUCT_ANALYTICS_PORT, { capture: (event, properties) => capture(event, properties) });
-  }
   const started: string[] = [];
   const failed: string[] = [];
   const handles: Array<{ id: string; handle: StudioV2ModuleHandle }> = [];
-  const routeStates: Array<{ open: boolean }> = [];
   for (const module of modules) {
-    const routeState = { open: true };
-    routeStates.push(routeState);
-    const perModuleCtx: StudioV2ModuleContext = { ...moduleCtx, app: sealableApp(ctx.app, module.id, routeState) };
     try {
-      const handle = await startWithTimeout(module, perModuleCtx, timeoutMs, options.log);
+      const handle = await startWithTimeout(module, ctx, timeoutMs);
       started.push(module.id);
       if (handle) handles.push({ id: module.id, handle });
     } catch (error: unknown) {
-      routeState.open = false;
       failed.push(module.id);
       options.log("Studio v2 module failed to start", module.id, error);
     }
   }
-  for (const state of routeStates) state.open = false;
   return {
     started,
     failed,
     async close() {
-      const closeMs = options.closeTimeoutMs ?? STUDIO_V2_MODULE_CLOSE_TIMEOUT_MS;
       for (const { id, handle } of [...handles].reverse()) {
         try {
-          await withTimeout(Promise.resolve().then(() => handle.close?.()), closeMs,
-            () => new StudioV2ModuleTimeoutError(id, closeMs, "close"));
+          await handle.close?.();
         } catch (error: unknown) {
           options.log("Studio v2 module failed to close", id, error);
         }
       }
-      handles.length = 0;
-      moduleCtx.ports.clear();
     },
   };
 }
