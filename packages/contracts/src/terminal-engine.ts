@@ -53,3 +53,83 @@ export const TerminalEngineErrorCodeSchema = z.enum([
   "unavailable",
 ]);
 export type TerminalEngineErrorCode = z.infer<typeof TerminalEngineErrorCodeSchema>;
+
+// ---------------------------------------------------------------------------
+// Spawn primitives for other workstreams (spec 2772 X1–X3; WS-4 builds on them).
+// ---------------------------------------------------------------------------
+
+export const TerminalSpawnRefSchema = z.object({
+  workspaceId: z.string().regex(/^tws_[a-f0-9]{32}$/),
+  tabId: z.string().regex(/^tt_[a-f0-9]{32}$/),
+}).strict();
+export type TerminalSpawnRef = z.infer<typeof TerminalSpawnRefSchema>;
+
+export const TERMINAL_SPAWN_MAX_LABELS = 16;
+export const TerminalSpawnLabelKeySchema = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/);
+export const TerminalSpawnLabelsSchema = z.record(TerminalSpawnLabelKeySchema, z.string().max(128))
+  .refine((labels) => Object.keys(labels).length <= TERMINAL_SPAWN_MAX_LABELS, { message: "Too many labels" });
+
+export const TerminalSpawnLifetimeSchema = z.enum(["outlives-parent", "dies-with-parent"]);
+export const TerminalSpawnPlacementSchema = z.enum(["split-right", "split-below", "tab", "space"]);
+
+/** `POST /api/terminal/spawn` (X1). Cross-computer spawns call the target computer's gateway. */
+export const TerminalSpawnRequestSchema = z.object({
+  name: z.string().min(1).max(80),
+  cwd: z.string().max(4_096).default(""),
+  argv: z.array(z.string().min(1).max(4_096)).min(1).max(64).optional(),
+  template: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/).optional(),
+  task: z.string().min(1).max(16_000).optional(),
+  parent: TerminalSpawnRefSchema.optional(),
+  lifetime: TerminalSpawnLifetimeSchema.default("outlives-parent"),
+  /** Spawns never take focus or selection unless asked (80.2). */
+  focus: z.boolean().default(false),
+  placement: TerminalSpawnPlacementSchema.optional(),
+  labels: TerminalSpawnLabelsSchema.default({}),
+  projectId: z.string().min(1).max(160).optional(),
+}).strict();
+export type TerminalSpawnRequest = z.infer<typeof TerminalSpawnRequestSchema>;
+
+export const TerminalWaitUntilSchema = z.enum(["done", "blocked", "exit", "needs-you"]);
+export const TERMINAL_WAIT_MAX_MS = 24 * 60 * 60 * 1_000;
+
+/** `POST /api/terminal/wait` (X2): one terminal's children, or named targets. */
+export const TerminalWaitRequestSchema = z.object({
+  waiter: TerminalSpawnRefSchema,
+  targets: z.array(TerminalSpawnRefSchema).min(1).max(16).optional(),
+  children: z.boolean().optional(),
+  until: z.array(TerminalWaitUntilSchema).min(1).max(4).default(["done", "blocked", "exit"]),
+  timeoutMs: z.number().int().min(1).max(TERMINAL_WAIT_MAX_MS),
+}).strict().refine((value) => (value.targets === undefined) !== (value.children !== true), {
+  message: "Give either targets or children",
+});
+export type TerminalWaitRequest = z.infer<typeof TerminalWaitRequestSchema>;
+
+/** `POST /api/terminal/send` (X3): one terminal, or up to 16 selected by label. */
+export const TerminalSendRequestSchema = z.object({
+  text: z.string().min(1).max(64 * 1024),
+  to: z.union([
+    z.object({ ref: TerminalSpawnRefSchema }).strict(),
+    z.object({ labels: TerminalSpawnLabelsSchema }).strict(),
+  ]),
+  /** Who typed it; shown by the receiving pane as the `matrix.sender` fact. */
+  sender: TerminalSpawnRefSchema.optional(),
+}).strict();
+export type TerminalSendRequest = z.infer<typeof TerminalSendRequestSchema>;
+
+/** One frame of the `terminal.children` stream (X2). */
+export const TerminalChildrenEventSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("child"),
+    parent: TerminalSpawnRefSchema,
+    child: TerminalSpawnRefSchema,
+    state: z.enum(["spawned", "working", "blocked", "done", "exited"]),
+    at: z.string().datetime(),
+  }).strict(),
+  z.object({
+    kind: z.literal("wait_cycle"),
+    /** The waits that would form the cycle, in order, ending where they start. */
+    cycle: z.array(TerminalSpawnRefSchema).min(2).max(64),
+    at: z.string().datetime(),
+  }).strict(),
+]);
+export type TerminalChildrenEvent = z.infer<typeof TerminalChildrenEventSchema>;
