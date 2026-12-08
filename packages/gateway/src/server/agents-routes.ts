@@ -213,11 +213,6 @@ export function mountAgentOrchestration(options: Partial<AgentTerminalDeps> & {
 /** The platform proxy sets this (and strips it from callers) when a request came in on a bearer or native-app session. */
 const NATIVE_APP_SESSION_PROXY_HEADER = "x-matrix-native-app-session";
 
-/**
- * The platform proxy sets this (and strips it from callers) to the client id when the native-app
- * session is a trusted desktop client's unexpired device-flow token (WS-15, ENG-771).
- */
-const VERIFIED_HUMAN_DEVICE_PROXY_HEADER = "x-matrix-verified-human-device";
 /** Native clients a person signs in to through the Clerk browser approval page. Never the CLI. */
 const TRUSTED_NATIVE_CLIENTS: ReadonlySet<unknown> = new Set(["matrix-os-desktop", "matrix-os-macos"]);
 
@@ -232,10 +227,8 @@ const TRUSTED_NATIVE_CLIENTS: ReadonlySet<unknown> = new Set(["matrix-os-desktop
  *    `client` and an expiry still ahead (the verifier tolerates 30s of skew; this does not).
  *    A plain `clerk-device` token (the CLI) and unlabelled tokens do not count;
  *  - a request the platform proxied counts unless the platform marked it as a bearer or
- *    native-app session, which is how a device-flow token arrives there. A marked one counts
- *    only when the platform also named a trusted native client in the device header.
- * The device header is read on the proxied path alone: the platform strips it from callers, and
- * no other principal (direct JWT, dev, configured owner, loopback bearer, delegated run) gets there.
+ *    native-app session, which is how a device-flow token arrives there. A marked one stays
+ *    refused until the platform signs a device proof (pending WS-15); an unsigned header never counts.
  * Local dev with auth off has no session, so the dev principal counts there only.
  */
 export function isHumanCaller(c: Context, getPrincipal: (c: Context) => RequestPrincipal, env: Record<string, string | undefined>): boolean {
@@ -259,8 +252,10 @@ export function isHumanCaller(c: Context, getPrincipal: (c: Context) => RequestP
       && TRUSTED_NATIVE_CLIENTS.has(claims.client)
       && typeof claims.exp === "number" && claims.exp * 1000 > Date.now();
   }
-  if (c.req.header(NATIVE_APP_SESSION_PROXY_HEADER) === undefined) return true;
-  return TRUSTED_NATIVE_CLIENTS.has(c.req.header(VERIFIED_HUMAN_DEVICE_PROXY_HEADER));
+  // A proxied native-app session stays refused until the platform signs the device proof (an HMAC
+  // like x-platform-verified, requests/ws15-to-ws4-desktop-device-claim.md): a plain header would let
+  // a CLI token pass as human through any platform that does not strip it yet.
+  return c.req.header(NATIVE_APP_SESSION_PROXY_HEADER) === undefined;
 }
 
 /** WS-4's Studio v2 startup module (program D18): one line in STUDIO_V2_MODULES. */

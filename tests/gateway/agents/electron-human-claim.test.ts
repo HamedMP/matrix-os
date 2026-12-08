@@ -77,9 +77,12 @@ describe("trusted desktop device claim (APR-6)", () => {
   });
 
   describe("proxied by the platform", () => {
-    it("counts a native-app session the platform marked as a trusted desktop", () => {
-      expect(proxied({ [NATIVE]: "1", [DEVICE]: "matrix-os-desktop" })).toBe(true);
-      expect(proxied({ [NATIVE]: "1", [DEVICE]: "matrix-os-macos" })).toBe(true);
+    // Fault detected (review of 73a0a1ff48): today's platform does not strip this header, so an
+    // unsigned value would let a CLI token pass as human through the proxy. It never counts; the
+    // proxied Electron path waits for a platform-signed device proof.
+    it("never counts an unsigned device header on a native-app session", () => {
+      expect(proxied({ [NATIVE]: "1", [DEVICE]: "matrix-os-desktop" })).toBe(false);
+      expect(proxied({ [NATIVE]: "1", [DEVICE]: "matrix-os-macos" })).toBe(false);
     });
 
     it("refuses a native-app session without the header or with any other value", () => {
@@ -149,9 +152,9 @@ describe("trusted desktop device claim (APR-6)", () => {
     }
     const all = (status: number) => Object.fromEntries(ROUTES.map(([name]) => [name, status]));
 
-    it("Electron Desktop through the platform proxy reaches every human-only route", async () => {
+    it("a native-app session through the proxy stays refused, unsigned device header or not", async () => {
       const hono = app("platform-verified");
-      expect(await statuses(hono, { [NATIVE]: "1", [DEVICE]: "matrix-os-desktop" })).toEqual(all(400));
+      expect(await statuses(hono, { [NATIVE]: "1", [DEVICE]: "matrix-os-desktop" }), "unsigned device header").toEqual(all(403));
       expect(await statuses(hono, { [NATIVE]: "1" }), "CLI through the proxy").toEqual(all(403));
       expect(await statuses(hono, { [NATIVE]: "1", [DEVICE]: "matrixos-cli" }), "wrong header value").toEqual(all(403));
     });
