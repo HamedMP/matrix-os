@@ -5,9 +5,9 @@ import { GMAIL_API_BASE } from "./gmail-url.js";
 import type { PipedreamConnectClient } from "./pipedream.js";
 import { GMAIL_DRAFT_VERSION_FIELDS, NativeGmailRequestError } from "./native-gmail/request.js";
 
-const DraftVersion = z.object({ id: z.string(), message: z.object({ id: z.string().min(1) }) });
-/** The database lease outlives the two provider calls it covers, each bounded at 10 s by its transport. */
-const LEASE_MS = 30_000;
+const DraftVersion = z.object({ id: z.string(), message: z.object({ id: z.string().min(1), labelIds: z.array(z.string()).max(100).optional() }) });
+/** The database lease outlives the four provider calls it can cover, each bounded at 10 s by its transport. */
+const LEASE_MS = 60_000;
 const WAIT_MS = 10_000;
 /** A mutation that starts this long after the lease was requested could outlive it, so it is refused. */
 const MUTATE_WITHIN_MS = 15_000;
@@ -24,10 +24,15 @@ export class GmailDraftConflictError extends Error {
 }
 
 /** Serializes Matrix mutations of one draft across processes and checks the version the owner saw. The lease
- * holds no database connection, so the provider calls inside it cannot exhaust the pool. */
-export async function withGmailDraftVersion<T>(client: PipedreamConnectClient,
-  identity: { externalUserId: string; accountId: string }, params: Record<string, unknown>,
-  control: [BeforeGmailSend?, AbortSignal?], mutate: () => Promise<T>, locks?: GmailDraftLocks): Promise<T> {
+ * holds no database connection, so the provider calls inside it cannot exhaust the pool.
+ *
+ * Gmail has no conditional write and can replace a draft's message under the same draft id at any moment, so
+ * no request here consumes or overwrites the stored draft. `mutate` sends the owner's content as a new message
+ * (send) or saves it as a new draft (update). The stored draft then goes to Trash only while it still is the
+ * version that was checked; `messages.trash` names that version, so a newer edit is never touched. */
+export async function withGmailDraftVersion(client: PipedreamConnectClient,
+  identity: { externalUserId: string; accountId: string }, action: string, params: Record<string, unknown>,
+  control: [BeforeGmailSend?, AbortSignal?], mutate: () => Promise<unknown>, locks?: GmailDraftLocks): Promise<unknown> {
   // A process-local mutex cannot serialize the platform's instances, so there is no fallback.
   if (!locks) throw new NativeGmailRequestError();
   const { draftId, expectedMessageId } = params;
@@ -42,19 +47,40 @@ export async function withGmailDraftVersion<T>(client: PipedreamConnectClient,
     await new Promise(resolve => setTimeout(resolve, 100));
     requested = performance.now();
   }
+  /** The stored draft's message id, or undefined once the draft is gone or its message is in Trash. */
+  const storedVersion = async () => {
+    try {
+      const result = DraftVersion.safeParse(await client.proxyGet({ ...identity, url: `${GMAIL_API_BASE}/drafts/${encodeURIComponent(String(draftId))}`,
+        params: { fields: GMAIL_DRAFT_VERSION_FIELDS } }, ...control));
+      if (!result.success || result.data.id !== draftId) throw new NativeGmailRequestError();
+      return result.data.message.labelIds?.includes("TRASH") ? undefined : result.data.message.id;
+    } catch (error: unknown) {
+      if (error instanceof NativeGmailRequestError && error.statusCode === 404) return undefined;
+      throw error;
+    }
+  };
   try {
     control[1]?.throwIfAborted();
-    const url = `${GMAIL_API_BASE}/drafts/${encodeURIComponent(String(draftId))}`;
-    const result = DraftVersion.safeParse(await client.proxyGet({ ...identity, url,
-      params: { fields: GMAIL_DRAFT_VERSION_FIELDS } }, ...control));
-    if (!result.success || result.data.id !== draftId) throw new NativeGmailRequestError();
-    if (result.data.message.id !== expectedMessageId) throw new GmailDraftConflictError();
+    if (await storedVersion() !== expectedMessageId) throw new GmailDraftConflictError();
     if (performance.now() - requested > MUTATE_WITHIN_MS) throw new NativeGmailRequestError();
-    return await mutate();
-  } catch (error: unknown) {
-    // The draft or its checked version went away after the check, so the provider changed nothing.
-    if (error instanceof NativeGmailRequestError && error.statusCode === 404) throw new GmailDraftConflictError();
-    throw error;
+    const result = await mutate().catch((error: unknown) => {
+      // Discard names the checked version; if it went away after the check, the provider changed nothing.
+      throw error instanceof NativeGmailRequestError && error.statusCode === 404 ? new GmailDraftConflictError() : error;
+    });
+    if (action === "delete_draft") return result;
+    // The owner's content is safe at Gmail now, so nothing below may fail the call. `kept` says the stored
+    // draft is still there: it was edited in Gmail meanwhile, or it could not be checked or trashed.
+    let kept = true;
+    try {
+      const current = await storedVersion();
+      if (current === expectedMessageId) {
+        await client.proxyPost({ ...identity, url: `${GMAIL_API_BASE}/messages/${encodeURIComponent(String(expectedMessageId))}/trash`, body: {} }, ...control);
+      }
+      kept = current !== undefined && current !== expectedMessageId;
+    } catch (error: unknown) {
+      console.warn(`[gmail] Stored draft kept after ${action}:`, error instanceof Error ? error.name : "UnknownError");
+    }
+    return { ...(typeof result === "object" ? result : {}), ...(action === "send_draft" ? { sent: true, draftKept: kept } : { competingDraft: kept }) };
   } finally {
     await locks.releaseDraftLock(key, holder).catch((error: unknown) =>
       console.warn("[gmail] Draft lease release failed; it expires on its own:", error instanceof Error ? error.name : "UnknownError"));

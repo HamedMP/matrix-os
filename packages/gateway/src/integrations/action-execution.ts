@@ -137,7 +137,7 @@ export async function executeIntegrationAction(opts: {
       }
     };
     if (serviceId === "gmail" && (actionId === "update_draft" || actionId === "send_draft" || actionId === "delete_draft")) {
-      return { data: await withGmailDraftVersion(pipedream, { externalUserId, accountId }, params ?? {}, control, dispatch, opts.draftLocks) };
+      return { data: await withGmailDraftVersion(pipedream, { externalUserId, accountId }, actionId, params ?? {}, control, dispatch, opts.draftLocks) };
     }
     return { data: await dispatch() };
   }

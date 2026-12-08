@@ -25,11 +25,11 @@ export interface NativeGmailRequest {
 }
 const identity = z.string().min(1).max(160).regex(/^[A-Za-z0-9_.:@-]+$/);
 const readPath = /^\/gmail\/v1\/users\/me\/(?:profile|labels|labels\/Label_[A-Za-z0-9_-]{1,122}|labels\/[A-Z][A-Z0-9_]{1,63}|drafts|history|messages|threads|messages\/[A-Za-z0-9_-]{1,128}|threads\/[A-Za-z0-9_-]{1,128}|messages\/[A-Za-z0-9_-]{1,128}\/attachments\/[A-Za-z0-9_-]{1,2048})$/;
-const writePath = /^\/gmail\/v1\/users\/me\/(?:labels|drafts|drafts\/send|messages\/send|messages\/batchModify|messages\/[A-Za-z0-9_-]{1,128}\/(?:modify|trash))$/;
-/** One stored draft: read for its version and replaced with PUT. It is never deleted for good; discard moves
- * its message to Trash. `send` is the send endpoint, not a draft. */
+const writePath = /^\/gmail\/v1\/users\/me\/(?:labels|drafts|messages\/send|messages\/batchModify|messages\/[A-Za-z0-9_-]{1,128}\/(?:modify|trash))$/;
+/** One stored draft, read only for its version. Gmail cannot write one conditionally, so it is never replaced
+ * (PUT), consumed (`drafts/send`) or deleted for good: its checked message is moved to Trash instead. */
 export const draftPath = /^\/gmail\/v1\/users\/me\/drafts\/(?!send$)[A-Za-z0-9_-]{1,128}$/;
-export const GMAIL_DRAFT_VERSION_FIELDS = 'id,message(id)';
+export const GMAIL_DRAFT_VERSION_FIELDS = 'id,message(id,labelIds)';
 const threadListPath = '/gmail/v1/users/me/threads';
 const batchModifyPath = '/gmail/v1/users/me/messages/batchModify';
 const deleteLabelPath = /^\/gmail\/v1\/users\/me\/labels\/Label_[A-Za-z0-9_-]{1,122}$/;
@@ -39,7 +39,6 @@ const Attachment = z.object({ size: z.number().int().min(0).max(1024 * 1024), da
 function allowedPath(method: string, pathname: string, nativeLabelCleanup: boolean): boolean {
   if (method === 'GET') return readPath.test(pathname) || draftPath.test(pathname);
   if (method === 'POST') return writePath.test(pathname);
-  if (method === 'PUT') return draftPath.test(pathname);
   if (method === 'DELETE') return nativeLabelCleanup && deleteLabelPath.test(pathname);
   return false;
 }
@@ -60,7 +59,6 @@ export function gmailApiTarget(input: Omit<NativeGmailRequest, 'accountId'>, met
     || !allowedPath(method, target.pathname, nativeLabelCleanup)) {
     throw new NativeGmailRequestError();
   }
-  if (method === 'PUT' && input.body === undefined) throw new NativeGmailRequestError();
   if (method === 'DELETE' && (input.body !== undefined || Object.keys(input.params ?? {}).length || target.search)) throw new NativeGmailRequestError();
   // Only the metadata projection for the edit-version check may read one draft.
   if (method === 'GET' && draftPath.test(target.pathname) &&

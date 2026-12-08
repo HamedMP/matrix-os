@@ -13,15 +13,14 @@ const inputSchema = z.strictObject({
   headers: z.record(z.string(), z.string()).optional(), body: z.record(z.string(), z.unknown()).optional(),
 });
 const mailRead = /^\/gmail\/v1\/users\/me\/(?:threads(?:\/[^/]+)?|labels\/[^/]+|drafts)$/;
-const mailWrite = /^\/gmail\/v1\/users\/me\/(?:drafts(?:\/send)?|messages\/batchModify|messages\/[^/]+\/trash)$/;
+const mailWrite = /^\/gmail\/v1\/users\/me\/(?:drafts|messages\/batchModify|messages\/[^/]+\/trash)$/;
 
 /** The Mail API routes use bounded transport even under legacy connection consent. */
 export function isGuardedLegacyGmailRequest(url: string, method: string): boolean {
   const target = URL.parse(url);
   if (target?.origin !== "https://gmail.googleapis.com") return false;
   if (method === "GET") return mailRead.test(target.pathname) || draftPath.test(target.pathname);
-  if (method === "POST") return mailWrite.test(target.pathname);
-  return method === "PUT" && draftPath.test(target.pathname);
+  return method === "POST" && mailWrite.test(target.pathname);
 }
 
 /** Only guarded, reviewed Gmail API paths use this raw transport. No retries, SDK proxy or shared read admission.

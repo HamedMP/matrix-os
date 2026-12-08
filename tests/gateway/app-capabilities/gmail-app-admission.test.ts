@@ -477,8 +477,9 @@ describe("native Gmail through the app capability route", () => {
   it.each([false, true])("protects the editor's draft version end to end (legacy=%s)", async legacy => {
     const f = await fixture({ legacy });
     const provider = legacy ? f.fetchLegacyGmail : f.fetchGmail;
-    provider.mockImplementation(async (_input, init) => init?.method === "PUT"
-      ? Response.json({ id: "draft1", message: { id: "message3" } }) : Response.json(draftWithAttachment));
+    const gmailPath = (url: unknown) => (legacy ? Buffer.from(new URL(String(url)).pathname.split("/proxy/")[1]!, "base64url").toString() : String(url)).split("/me/")[1]!.split("?")[0];
+    provider.mockImplementation(async (url, init) => gmailPath(url) === "drafts"
+      ? Response.json({ id: "draft2", message: { id: "message3" } }) : Response.json(draftWithAttachment));
     const versionless = await f.call("update_draft", { ...draftParams, draftId: "draft1" });
     expect.soft(versionless.status).toBe(400);
     expect.soft(provider).not.toHaveBeenCalled();
@@ -489,12 +490,32 @@ describe("native Gmail through the app capability route", () => {
     expect(provider.mock.calls.map(([, init]) => init?.method)).toEqual(["GET"]);
     const [url] = provider.mock.calls[0]!;
     const target = legacy ? Buffer.from(new URL(String(url)).pathname.split("/proxy/")[1]!, "base64url").toString() : String(url);
-    expect(new URL(target).searchParams.toString()).toBe("fields=id%2Cmessage%28id%29");
+    expect(new URL(target).searchParams.toString()).toBe("fields=id%2Cmessage%28id%2ClabelIds%29");
     provider.mockClear();
     const fresh = await f.call("update_draft", { ...draftParams, draftId: "draft1", expectedMessageId: "message2" });
     expect(fresh.status).toBe(200);
-    expect(await fresh.json()).toMatchObject({ data: { message: { id: "message3" } } });
-    expect(provider.mock.calls.map(([, init]) => init?.method)).toEqual(["GET", "PUT"]);
+    // The save is a new draft; the unchanged version it replaces goes to Trash.
+    expect(await fresh.json()).toMatchObject({ data: { id: "draft2", message: { id: "message3" }, competingDraft: false } });
+    expect(provider.mock.calls.map(([url, init]) => `${init?.method} ${gmailPath(url)}`))
+      .toEqual(["GET drafts/draft1", "POST drafts", "GET drafts/draft1", "POST messages/message2/trash"]);
+  });
+
+  it.each(["send_draft", "update_draft"])("leaves a draft edited in Gmail after the version check untouched by %s", async action => {
+    const f = await fixture();
+    let version = "message2";
+    f.fetchGmail.mockImplementation(async (url, init) => {
+      if (init?.method === "GET") return Response.json({ id: "draft1", message: { id: version } });
+      // The owner edits the draft in Gmail while the mutation is on its way: same draft id, new message id.
+      version = "message9";
+      return Response.json(String(url).endsWith("/drafts") ? { id: "draft2", message: { id: "message3" } } : { id: "sent1", threadId: "thread1" });
+    });
+    const response = await f.call(action, reviewedDraft);
+    expect.soft(response.status).toBe(200);
+    expect.soft(await response.json()).toMatchObject({ data: action === "send_draft" ? { id: "sent1", sent: true, draftKept: true }
+      : { id: "draft2", message: { id: "message3" }, competingDraft: true } });
+    // No request consumed, replaced or trashed the edited draft.
+    expect(f.fetchGmail.mock.calls.map(([url, init]) => `${init?.method} ${String(url).split("/me/")[1]!.split("?")[0]}`))
+      .toEqual(["GET drafts/draft1", action === "send_draft" ? "POST messages/send" : "POST drafts", "GET drafts/draft1"]);
   });
 
   it.each(["send_draft", "delete_draft"])("requires and checks the observed message version for %s", async action => {
@@ -508,37 +529,40 @@ describe("native Gmail through the app capability route", () => {
     expect.soft(stale.status).toBe(412);
     expect.soft(await stale.json()).toMatchObject({ code: "conflict" });
     expect(f.fetchGmail.mock.calls.map(([, init]) => init?.method)).toEqual(["GET"]);
-    // A version replaced in Gmail after the check is gone when the mutation arrives: nothing is sent or trashed.
+    // A version replaced in Gmail after the check no longer exists when the trash request arrives: nothing is trashed.
     f.fetchGmail.mockImplementation(async (_url, init) => init?.method === "GET" ? Response.json(draftWithAttachment) : new Response(null, { status: 404 }));
-    const raced = await f.call(action, draft);
-    expect.soft(raced.status).toBe(412);
+    if (action === "delete_draft") expect.soft((await f.call(action, draft)).status).toBe(412);
   });
 
-  it("sends the exact content the owner reviewed, never the stored draft as Gmail last had it", async () => {
+  it("sends the exact content the owner reviewed as a new message, then trashes the unchanged draft", async () => {
     const f = await fixture();
-    expect((await f.call("send_draft", reviewedDraft)).status).toBe(200);
-    const [url, init] = f.fetchGmail.mock.calls.at(-1)!;
-    expect(String(url)).toMatch(/\/drafts\/send$/);
-    const body = JSON.parse(String(init?.body));
-    expect(body.id).toBe("draft1");
-    expect(Buffer.from(body.message.raw, "base64url").toString()).toContain("Subject: Re: Mail\r\n");
+    const response = await f.call("send_draft", { ...reviewedDraft, threadId: "thread1" });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ data: { sent: true, draftKept: false } });
+    expect(f.fetchGmail.mock.calls.map(([url, init]) => `${init?.method} ${String(url).split("/me/")[1]!.split("?")[0]}`))
+      .toEqual(["GET drafts/draft1", "POST messages/send", "GET drafts/draft1", "POST messages/message2/trash"]);
+    const body = JSON.parse(String(f.fetchGmail.mock.calls[1]![1]?.body));
+    expect(Object.keys(body).sort()).toEqual(["raw", "threadId"]);
+    expect(Buffer.from(body.raw, "base64url").toString()).toContain("Subject: Re: Mail\r\n");
   });
 
   it("serializes two saves of the same draft through preflight and replacement", async () => {
     const f = await fixture();
     const firstWrite = Promise.withResolvers<void>();
     const finishWrite = Promise.withResolvers<void>();
-    let version = observedDraft.expectedMessageId;
-    f.fetchGmail.mockImplementation(async (_url, init) => {
-      if (init?.method === "PUT") {
+    let trashed = false;
+    f.fetchGmail.mockImplementation(async (url, init) => {
+      if (String(url).endsWith("/drafts")) {
         firstWrite.resolve();
         await finishWrite.promise;
-        version = "message3";
+        return Response.json({ id: "draft2", message: { id: "message3" } });
       }
-      return Response.json({ id: observedDraft.draftId, message: { id: version } });
+      if (init?.method === "POST") trashed = true;
+      return trashed && init?.method === "GET" ? new Response(null, { status: 404 })
+        : Response.json({ id: observedDraft.draftId, message: { id: observedDraft.expectedMessageId } });
     });
     const first = f.call("update_draft", { ...draftParams, ...observedDraft });
-    await Promise.race([firstWrite.promise, first.then(response => { throw new Error(`First save returned ${response.status} before PUT`); })]);
+    await Promise.race([firstWrite.promise, first.then(response => { throw new Error(`First save returned ${response.status} before its write`); })]);
     const preflight = vi.spyOn(f.pipedream, "proxyGet");
     const secondAdmitted = Promise.withResolvers<void>();
     f.admit.mockImplementationOnce(async (...args) => {
@@ -555,7 +579,7 @@ describe("native Gmail through the app capability route", () => {
     const [saved, stale] = await Promise.all([first, second]);
     expect.soft(saved.status).toBe(200);
     expect.soft(stale.status).toBe(412);
-    expect(f.fetchGmail.mock.calls.map(([, init]) => init?.method)).toEqual(["GET", "PUT", "GET"]);
+    expect(f.fetchGmail.mock.calls.map(([, init]) => init?.method)).toEqual(["GET", "POST", "GET", "POST", "GET"]);
   });
 
   it("serializes draft mutations across platform instances that share only the database", async () => {
@@ -563,7 +587,7 @@ describe("native Gmail through the app capability route", () => {
     const other = await import("../../../packages/gateway/src/integrations/gmail-draft-version.js");
     let version = observedDraft.expectedMessageId, writes = 0;
     const client = { proxyGet: async () => ({ id: observedDraft.draftId, message: { id: version } }) } as unknown as PipedreamConnectClient;
-    const save = (run: typeof withGmailDraftVersion) => run(client, { externalUserId: handle, accountId: "apn_fixture" }, observedDraft, [], async () => {
+    const save = (run: typeof withGmailDraftVersion) => run(client, { externalUserId: handle, accountId: "apn_fixture" }, "delete_draft", observedDraft, [], async () => {
       await new Promise(resolve => setTimeout(resolve, 50));
       version = `message${3 + writes++}`;
     }, db.googleData!.requestLedger);
@@ -637,7 +661,7 @@ describe("native Gmail through the app capability route", () => {
     const response = await f.call("send_draft", reviewedDraft);
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ service: "gmail", action: "send_draft", data: { status: "completed", resultWithheld: true } });
-    expect(f.fetchGmail).toHaveBeenLastCalledWith(expect.stringMatching(/\/drafts\/send$/), expect.objectContaining({ method: "POST" }));
+    expect(f.fetchGmail).toHaveBeenCalledWith(expect.stringMatching(/\/messages\/send$/), expect.objectContaining({ method: "POST" }));
   });
 
   it("refuses an old reviewed profile on the same connection under a different active OAuth client", async () => {

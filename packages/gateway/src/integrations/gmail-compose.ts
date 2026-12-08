@@ -202,10 +202,11 @@ function mimeInput(p: Record<string, unknown>): MimeMessageInput {
   };
 }
 
-function draftResource(p: Record<string, unknown>): Record<string, unknown> {
+function draftMessage(p: Record<string, unknown>): Record<string, unknown> {
   const threadId = p.threadId === undefined ? undefined : gmailId.parse(p.threadId);
-  return { message: { raw: buildGmailRaw(mimeInput(p)), ...(threadId ? { threadId } : {}) } };
+  return { raw: buildGmailRaw(mimeInput(p)), ...(threadId ? { threadId } : {}) };
 }
+const draftResource = (p: Record<string, unknown>): Record<string, unknown> => ({ message: draftMessage(p) });
 
 function listThreadsUrl(p: z.infer<typeof listThreadsQuerySchema>): string {
   const query = [
@@ -299,11 +300,13 @@ const GMAIL_WRITES: Record<string, ServiceAction> = {
     directApi: { method: "POST", url: `${BASE}/drafts`, mapBody: draftResource },
   },
   update_draft: {
-    description: "Replace the whole content of an unsent draft, attachments included. Requires the message id captured when editing began. Nothing is sent",
+    // Gmail cannot replace a draft conditionally, so a save never overwrites: it is a new draft, and the version
+    // last observed goes to Trash only if Gmail still holds it (see withGmailDraftVersion).
+    description: "Save the whole content of an unsent draft, attachments included, as a new draft that replaces the version last observed. Returns the new draft id and message id; use them from then on. competingDraft is true when the old draft was edited in Gmail meanwhile, or could not be removed, and both are kept. Nothing is sent",
     risk: "write",
     params: storedDraftParams,
     paramsSchema: updateDraftSchema,
-    directApi: { method: "PUT", url: (p) => `${BASE}/drafts/${pathId(p.draftId)}`, mapBody: draftResource },
+    directApi: { method: "POST", url: `${BASE}/drafts`, mapBody: draftResource },
   },
   delete_draft: {
     // Trashing the observed message is conditional at the provider: once the draft is edited in Gmail that
@@ -315,12 +318,13 @@ const GMAIL_WRITES: Record<string, ServiceAction> = {
     directApi: { method: "POST", url: (p) => `${BASE}/messages/${pathId(p.expectedMessageId)}/trash`, mapBody: () => ({}) },
   },
   send_draft: {
-    // The message sent is built from these parameters, so an edit made in Gmail is never sent unseen.
-    description: "Send a stored draft as exactly the content given here. Requires the draft id and its last observed message id",
+    // The message sent is built from these parameters, so an edit made in Gmail is never sent unseen. It goes
+    // out through messages.send, never drafts.send, which would consume whatever the draft holds by then.
+    description: "Send exactly the content given here as a new message, in the draft's thread when threadId is given. The stored draft then goes to Trash; draftKept is true when it was edited in Gmail meanwhile, or could not be removed, and is still in Drafts. Requires the draft id and its last observed message id",
     risk: "write",
     params: storedDraftParams,
     paramsSchema: updateDraftSchema,
-    directApi: { method: "POST", url: `${BASE}/drafts/send`, mapBody: (p) => ({ id: gmailId.parse(p.draftId), ...draftResource(p) }) },
+    directApi: { method: "POST", url: `${BASE}/messages/send`, mapBody: draftMessage },
   },
   batch_modify: {
     description: "Add or remove labels on up to 100 messages (archive, read state, star, move to trash or spam). DRAFT and SENT cannot change",

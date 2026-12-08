@@ -10,9 +10,8 @@ const modify = z.strictObject({ addLabelIds: labels, removeLabelIds: labels })
   .refine(body => !body.addLabelIds?.some(id => body.removeLabelIds?.includes(id)));
 const gmailId = z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/);
 const draft = z.strictObject({ message: z.strictObject({ raw, threadId: gmailId.optional() }) });
-const sendMessage = z.strictObject({ raw });
-// A stored draft is sent only with the content its owner reviewed, never as Gmail last stored it.
-const sendDraft = draft.extend({ id: gmailId });
+// A stored draft is sent as this message, built from the content its owner reviewed, never through drafts.send.
+const sendMessage = draft.shape.message;
 const labelName = z.string().min(1).max(100).regex(/^[^\x00-\x1f\x7f]+$/).refine(name => name.trim().length > 0);
 const createLabel = z.strictObject({ name: labelName });
 const createVisibleLabel = createLabel.extend({
@@ -35,11 +34,10 @@ export function encodeGmailRequestBody(target: URL, method: string, body: unknow
   const path = target.pathname;
   // messages.trash takes no body: the action's empty object is checked and nothing is sent.
   if (path.endsWith("/trash")) return void z.strictObject({}).parse(body);
-  const schema = method === "PUT" || path.endsWith("/drafts") ? draft
+  const schema = path.endsWith("/drafts") ? draft
     : path.endsWith("/messages/send") ? sendMessage
-      : path.endsWith("/drafts/send") ? sendDraft
-        : path.endsWith("/messages/batchModify") ? batchModify
-          : path.endsWith("/modify") ? modify
-            : native ? nativeCreateLabel : createLabel;
+      : path.endsWith("/messages/batchModify") ? batchModify
+        : path.endsWith("/modify") ? modify
+          : native ? nativeCreateLabel : createLabel;
   return requestBytes.parse(JSON.stringify(schema.parse(body)));
 }

@@ -19,16 +19,17 @@ const PIPEDREAM = "apn_legacy1";
 const BASE = "https://gmail.googleapis.com/gmail/v1/users/me";
 const draft = { to: [{ address: "ana@example.com" }], subject: "Hello", bodyText: "Hi Ana", bodyHtml: "<p>Hi Ana</p>" };
 
-const CASES: Array<{ action: string; params: Record<string, unknown>; method: string; path: string }> = [
+// `at` picks the request that carries the content when the action also checks and tidies the stored draft.
+const CASES: Array<{ action: string; params: Record<string, unknown>; method: string; path: string; at?: number }> = [
   { action: "list_threads_query", params: { query: "from:ana", labelIds: ["TRASH"] }, method: "GET", path: "/threads" },
   { action: "get_thread", params: { threadId: "t1" }, method: "GET", path: "/threads/t1" },
   { action: "get_label", params: { labelId: "INBOX" }, method: "GET", path: "/labels/INBOX" },
   { action: "list_drafts", params: { query: "is:draft" }, method: "GET", path: "/drafts" },
   { action: "create_html_draft", params: draft, method: "POST", path: "/drafts" },
   { action: "create_reply_draft", params: { ...draft, threadId: "t1", inReplyTo: "<m1@example.com>" }, method: "POST", path: "/drafts" },
-  { action: "update_draft", params: { ...draft, draftId: "r1", expectedMessageId: "m1" }, method: "PUT", path: "/drafts/r1" },
+  { action: "update_draft", params: { ...draft, draftId: "r1", expectedMessageId: "m1" }, method: "POST", path: "/drafts", at: 1 },
   { action: "delete_draft", params: { draftId: "r1", expectedMessageId: "m1" }, method: "POST", path: "/messages/m1/trash" },
-  { action: "send_draft", params: { ...draft, draftId: "r1", expectedMessageId: "m1" }, method: "POST", path: "/drafts/send" },
+  { action: "send_draft", params: { ...draft, draftId: "r1", expectedMessageId: "m1" }, method: "POST", path: "/messages/send", at: 1 },
   { action: "batch_modify", params: { messageIds: ["m1", "m2"], addLabelIds: ["TRASH"] }, method: "POST", path: "/messages/batchModify" },
 ];
 
@@ -47,7 +48,7 @@ function reply(url: string, method: string): Response {
 
 function withDraftVersion(respond: typeof reply, url: string, method: string) {
   const requested = new URL(url).origin === "https://api.pipedream.com" ? proxiedTarget(url) : new URL(url);
-  if (method === "GET" && requested.pathname.endsWith("/drafts/r1") && requested.searchParams.get("fields") === "id,message(id)") {
+  if (method === "GET" && requested.pathname.endsWith("/drafts/r1") && requested.searchParams.get("fields") === "id,message(id,labelIds)") {
     return Response.json({ id: "r1", message: { id: "m1" } });
   }
   return respond(url, method);
@@ -83,10 +84,10 @@ function proxiedTarget(url: string): URL {
 }
 
 describe("Mail actions through the native Gmail transport", () => {
-  it.each(CASES)("$action reaches Gmail as $method $path", async ({ action, params, method, path }) => {
+  it.each(CASES)("$action reaches Gmail as $method $path", async ({ action, params, method, path, at = -1 }) => {
     const { client, fetcher } = nativeClient();
     await run(client, NATIVE, action, params);
-    const [url, init] = fetcher.mock.calls.at(-1)!;
+    const [url, init] = fetcher.mock.calls.at(at)!;
     expect(init.method).toBe(method);
     expect(new URL(url).pathname).toBe(`/gmail/v1/users/me${path}`);
   });
@@ -131,10 +132,10 @@ describe.each([
 });
 
 describe("Mail actions through the guarded Pipedream transport", () => {
-  it.each(CASES)("$action reaches Gmail as $method $path", async ({ action, params, method, path }) => {
+  it.each(CASES)("$action reaches Gmail as $method $path", async ({ action, params, method, path, at = -1 }) => {
     const { client, fetcher } = guardedClient();
     await run(client, PIPEDREAM, action, params);
-    const [url, init] = fetcher.mock.calls.at(-1)!;
+    const [url, init] = fetcher.mock.calls.at(at)!;
     expect(init.method).toBe(method);
     expect(proxiedTarget(url).pathname).toBe(`/gmail/v1/users/me${path}`);
   });
@@ -158,7 +159,9 @@ describe("Gmail transports still refuse what Mail does not need", () => {
     ["DELETE", `${BASE}/drafts/r1`, undefined],
     ["POST", `${BASE}/messages/m1/trash`, { ids: ["m2"] }],
     ["POST", `${BASE}/drafts/send/extra`, { id: "r1" }],
-    // "send" is the send endpoint, never a draft id: no PUT or DELETE may address it.
+    // Gmail cannot write a draft conditionally, so none is consumed (drafts.send) or replaced (drafts.update).
+    ["POST", `${BASE}/drafts/send`, { id: "r1", message: { raw: "YQ" } }],
+    ["PUT", `${BASE}/drafts/r1`, { message: { raw: "YQ" } }],
     ["PUT", `${BASE}/drafts/send`, { message: { raw: "YQ" } }],
     ["PUT", `${BASE}/drafts/send`, { id: "r1" }],
     ["DELETE", `${BASE}/drafts/send`, undefined],

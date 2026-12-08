@@ -98,20 +98,21 @@ describe("gmail draft writes build MIME from validated parameters", () => {
     ["create_html_draft", draft, "proxyPost", `${BASE}/drafts`, undefined, { to: draft.to, cc: draft.cc, bcc: draft.bcc, subject: draft.subject, bodyHtml: draft.bodyHtml, bodyText: draft.bodyText, attachments: draft.attachments }],
     ["create_html_draft", { subject: "", bodyHtml: "", bodyText: "" }, "proxyPost", `${BASE}/drafts`, undefined, { subject: "", bodyHtml: "", bodyText: "" }],
     ["create_reply_draft", reply, "proxyPost", `${BASE}/drafts`, "thread_9", { ...draft, inReplyTo: reply.inReplyTo, references: reply.references }],
-    ["update_draft", { ...reply, draftId: "r-55", expectedMessageId: "m-55" }, "proxyPut", `${BASE}/drafts/r-55`, "thread_9", { ...draft, inReplyTo: reply.inReplyTo, references: reply.references }],
-    ["update_draft", { draftId: "r-55", expectedMessageId: "m-55", subject: "New", bodyHtml: "<b>x</b>", bodyText: "x" }, "proxyPut", `${BASE}/drafts/r-55`, undefined, { subject: "New", bodyHtml: "<b>x</b>", bodyText: "x" }],
-    ["send_draft", { ...reply, draftId: "r-55", expectedMessageId: "m-55" }, "proxyPost", `${BASE}/drafts/send`, "thread_9", { ...draft, inReplyTo: reply.inReplyTo, references: reply.references }],
+    ["update_draft", { ...reply, draftId: "r-55", expectedMessageId: "m-55" }, "proxyPost", `${BASE}/drafts`, "thread_9", { ...draft, inReplyTo: reply.inReplyTo, references: reply.references }],
+    ["update_draft", { draftId: "r-55", expectedMessageId: "m-55", subject: "New", bodyHtml: "<b>x</b>", bodyText: "x" }, "proxyPost", `${BASE}/drafts`, undefined, { subject: "New", bodyHtml: "<b>x</b>", bodyText: "x" }],
+    ["send_draft", { ...reply, draftId: "r-55", expectedMessageId: "m-55" }, "proxyPost", `${BASE}/messages/send`, "thread_9", { ...draft, inReplyTo: reply.inReplyTo, references: reply.references }],
   ] as [string, Record<string, unknown>, "proxyPost" | "proxyPut", string, string | undefined, MimeMessageInput][])(
     "%s sends the exact draft resource", async (actionId, params, method, url, threadId, mime) => {
       const { client, calls, pipedream } = fakeClient();
       const stored = "draftId" in params;
-      if (stored) client.proxyGet.mockResolvedValueOnce({ id: "r-55", message: { id: "m-55" } });
+      if (stored) client.proxyGet.mockResolvedValue({ id: "r-55", message: { id: "m-55" } });
       await run(actionId, params, pipedream);
-      expect(calls()).toBe(stored ? 2 : 1);
-      expect(client[method]).toHaveBeenCalledWith({ ...identity, url, body: { ...(actionId === "send_draft" ? { id: "r-55" } : {}),
-        message: { raw: expect.stringMatching(/^[A-Za-z0-9_-]+$/), ...(threadId ? { threadId } : {}) } } });
-      const call = client[method].mock.calls[0]![0] as { body: { message: { raw: string } } };
-      const decoded = Buffer.from(call.body.message.raw, "base64url").toString("utf8");
+      expect(calls()).toBe(stored ? 4 : 1);
+      // A stored draft is sent as a plain message, never through drafts.send, and saved as a new draft.
+      const message = { raw: expect.stringMatching(/^[A-Za-z0-9_-]+$/), ...(threadId ? { threadId } : {}) };
+      expect(client[method]).toHaveBeenCalledWith({ ...identity, url, body: actionId === "send_draft" ? message : { message } });
+      const { body } = client[method].mock.calls[0]![0] as { body: { raw?: string; message?: { raw: string } } };
+      const decoded = Buffer.from(body.raw ?? body.message!.raw, "base64url").toString("utf8");
       expect(normalise(decoded)).toBe(expectedMime(mime));
       expect(decoded).not.toMatch(/^(From|Date):/m);
       expect(validateActionParams(actions[actionId]!, params)).toEqual({ valid: true });

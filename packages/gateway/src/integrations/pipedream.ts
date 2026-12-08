@@ -321,7 +321,7 @@ export async function createPipedreamClient(
 
     async proxyPut(opts, beforeSend, parentSignal) {
       assertLegacyAccountId(opts.accountId);
-      if (beforeSend || isGuardedLegacyGmailRequest(opts.url, "PUT")) return guardedGmail(opts, "PUT", beforeSend, parentSignal);
+      if (beforeSend) return guardedGmail(opts, "PUT", beforeSend, parentSignal);
       const result = await (sdk.proxy as any).put(
         {
           url: opts.url,
