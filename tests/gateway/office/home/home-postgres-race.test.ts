@@ -140,6 +140,17 @@ describe.runIf(Boolean(url))("office home on real Postgres", () => {
     expect((await window.page(OWNER, "docs", "recent", { limit: 5 })).records.map((record) => record.id)).toEqual([row.id]);
   });
 
+  // Fault (Codex r8 P1 #2): a write waits on storage with no database timeout, so its request never ends.
+  it("gives up a write that cannot get the owner/app lock, as unavailable", async () => {
+    await bootstrapOfficeHomeDatabase(a);
+    const row = await new OfficeHomeRepository(a).touch({ ownerId: OWNER, app: "docs", path: "docs/held.docx", source: "matrix_home", edited: false });
+    await b.transaction().execute(async (holder) => {
+      await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`matrix-office-home:${OWNER}:docs`}, 0))`.execute(holder);
+      await expect(new OfficeHomeRepository(a).pin(OWNER, "docs", row.id, true, row.revision)).rejects.toMatchObject({ code: "unavailable" });
+    });
+    expect((await new OfficeHomeRepository(a).pin(OWNER, "docs", row.id, true, row.revision)).pinnedAt).not.toBeNull();
+  }, 15_000);
+
   // Fault: concurrent touches of a new path create two rows or lose a revision bump.
   it("concurrent touches of one path keep one row and count every touch", async () => {
     await bootstrapOfficeHomeDatabase(a);
