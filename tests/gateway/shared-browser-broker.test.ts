@@ -362,7 +362,7 @@ describe("shared Chrome broker ownership and takeover",()=>{
     const entered=deferred<void>();const release=deferred<void>();let delayed=false;
     const driver={execute:vi.fn(async()=>({success:true,observationId:"obs",content:"Invoices"})),invalidateObservation:vi.fn(),detach:vi.fn(async()=>{})};
     const broker=createSharedBrowserBroker({ownerId:"owner",driver,setHumanControl:async(value)=>{if(!value&&delayed){entered.resolve();await release.promise;}}});
-    const controller=new AbortController();broker.openRun(binding,controller.signal);await broker.execute(binding,{action:"snapshot"},controller.signal);await broker.control("owner",{action:"takeover"});
+    const controller=new AbortController();broker.openRun(binding,controller.signal);await broker.execute(binding,{action:"snapshot"},controller.signal);await broker.control("owner",{action:"pause"});
     const waiting=broker.execute(binding,{action:"snapshot"},controller.signal).catch(error=>error);delayed=true;
     const resume=broker.control("owner",{action:"resume"}).catch(error=>error);await entered.promise;const takeover=broker.control("owner",{action:"takeover"});
     release.resolve();expect((await resume).code).toBe("browser_changed");await takeover;

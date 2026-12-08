@@ -12,6 +12,7 @@ import { registerCustomMcpGatewayRoutes, type CustomMcpGatewayRegistration } fro
 import { resolveCustomMcpRuntimeRouting } from "../integrations/custom-mcp/preview-routing.js";
 import { httpRequestDuration, httpRequestsTotal, metricsRegistry, normalizePath } from "../metrics.js";
 import { createBrowserSetupClient, isBrowserRuntimeEnabled, registerBrowserSetupRoutes, resolveBrowserSetupOwner } from "../browser-lab/setup.js";
+import type { BrowserLabHandle } from "../browser-lab/routes.js";
 import { registerAppRuntimeRoutes } from "./app-runtime-routes.js";
 import { authorizeChatIntegrationRequest } from "../integrations/chat-action-guard.js";
 import { denyNonInteractiveGmailConsentMutation } from "../google-data/consent-route-guard.js";
@@ -46,7 +47,7 @@ export interface DeferredRuntimeRouteOptions {
 export interface DeferredRuntimeRoutes {
   processManager: ReturnType<typeof registerAppRuntimeRoutes>;
   customMcp: CustomMcpGatewayRegistration;
-  browserLab: { close(): void };
+  browserLab: BrowserLabHandle;
 }
 
 export async function registerDeferredRuntimeRoutes(options: DeferredRuntimeRouteOptions): Promise<DeferredRuntimeRoutes> {
@@ -135,7 +136,7 @@ export async function registerDeferredRuntimeRoutes(options: DeferredRuntimeRout
   const setupOwnerId = resolveBrowserSetupOwner(process.env);
   if (setupOwnerId) registerBrowserSetupRoutes(app, { ownerId: setupOwnerId, client: createBrowserSetupClient(),
     isAllowedOrigin: options.isAllowedBrowserLabOrigin ?? (() => false) });
-  let browserLab: { close(): void } = { close() {} };
+  let browserLab: BrowserLabHandle = { close() {} };
   const processManager = registerAppRuntimeRoutes(app, {
     homePath,
     appSessionMasterSecret,
@@ -143,6 +144,7 @@ export async function registerDeferredRuntimeRoutes(options: DeferredRuntimeRout
     browserLab: {
       enabled: isBrowserRuntimeEnabled(process.env),
       setupOwnerId,
+      computerId: process.env.MATRIX_MACHINE_ID,
       viewerAuthorization: process.env.MATRIX_BROWSER_LAB_VIEWER_AUTH,
       upgradeWebSocket: options.upgradeWebSocket,
       isAllowedOrigin: options.isAllowedBrowserLabOrigin ?? (() => false),
