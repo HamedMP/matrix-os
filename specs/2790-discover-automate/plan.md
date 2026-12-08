@@ -67,7 +67,7 @@ Every layer: failing tests (red proof recorded in the PR) → implementation →
   - E1 part 1.
 - Acceptance:
   - Programme host = WS-11 `OrgComputerRef`, else the creator's computer.
-  - With the flag off, `/api/discovery/*` returns 404 and the sidebar group is absent.
+  - With the flag off, `/api/discovery/*` returns 503 `unavailable` through the shared `featureGate` (never 404) and the sidebar group is absent.
   - The perf test `overview.perf.ts` passes.
 - Depends on WS-2 (client, registry, event stream), WS-3 (ui primitives, sidebar registry), WS-11 (`resolveOrgPrincipal`; stubbed to owner-only when absent).
 
@@ -306,3 +306,12 @@ Each layer is estimated at 25–45 files and 1,500–2,800 additions (lockfile e
 - If D5 splits, D6 moves to a follow-on stack.
 
 No stack ever exceeds 6 layers, and a follow-on stack is based on `main` after its parent merges. Spec-only or test-only layers are not allowed: each half is a working slice behind the flag.
+
+## Public docs deliverable
+
+Required by the constitution (documentation-driven development) and the 2780 quality bar §7.
+
+- **What:** a separate PR in `FinnaAI/matrix-os-site` under `content/docs/` covering Discover programmes, interviews and public interview links, automation patterns and playbooks, and the privacy notes for admins. Copy follows the shipped UI; no provider names or internal paths.
+- **Owner:** the WS-12 builder (ENG-768), reviewed by Hamed. ENG-702 (website) does not cover it.
+- **When:** drafted with the last user-visible layer of each stack, merged before `studio_v2_discover` passes internal rollout.
+- **Done when:** the pages are live on matrix-os.com/docs and the site PR is linked from ENG-768 and from that last layer's PR body.
