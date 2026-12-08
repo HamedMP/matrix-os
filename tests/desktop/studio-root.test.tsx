@@ -183,6 +183,45 @@ describe("Electron Studio root", () => {
     expect(screen.queryByRole("region", { name: /Nothing open on/ })).toBeNull();
   });
 
+  // Fault (D42, bugs/visual-terminal-pane-theme-and-chrome.md item 4): New terminal opened the multi-session
+  // Terminals tab, whose own session list duplicated Studio's sidebar, instead of one terminal pane.
+  it("New terminal creates a session and opens it as one terminal pane; ⌘T does the same", async () => {
+    const { useShellSessions } = await import("@desktop/renderer/src/stores/shell-sessions");
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const realCreate = useShellSessions.getState().create;
+    let n = 0;
+    const create = vi.fn(async () => ({ name: `main:t${++n}`, workspaceId: "main", tabId: `t${n}`, revision: 1, workspaceRevision: 1, cwd: "~" }));
+    useShellSessions.setState({ create: create as never });
+    useConnection.setState({ api: {} as never });
+    try {
+      render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: /New terminal/ })); });
+      await act(async () => { runStudioShortcut("tabs.new"); });
+      expect(create).toHaveBeenCalledTimes(2);
+      expect(useTabs.getState().tabs.map((t) => [t.kind, t.sessionName])).toEqual([["terminal", "main:t1"], ["terminal", "main:t2"]]);
+      expect(useTabs.getState().tabs.find((t) => t.id === useTabs.getState().activeTabId)?.sessionName).toBe("main:t2");
+    } finally {
+      useShellSessions.setState({ create: realCreate });
+      useConnection.setState({ api: null });
+    }
+  });
+
+  it("New terminal falls back to the Terminals tab, with its error states, when no session can be created", async () => {
+    const { useShellSessions } = await import("@desktop/renderer/src/stores/shell-sessions");
+    const { useConnection } = await import("@desktop/renderer/src/stores/connection");
+    const realCreate = useShellSessions.getState().create;
+    useShellSessions.setState({ create: vi.fn(async () => null) as never });
+    useConnection.setState({ api: {} as never });
+    try {
+      render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: /New terminal/ })); });
+      expect(useTabs.getState().tabs.map((t) => t.kind)).toEqual(["terminals"]);
+    } finally {
+      useShellSessions.setState({ create: realCreate });
+      useConnection.setState({ api: null });
+    }
+  });
+
   // Fault: the sidebar never marked the row for what is on screen (selectedKey was always null).
   it("the sidebar marks the active terminal's row as selected", async () => {
     const { useShellSessions } = await import("@desktop/renderer/src/stores/shell-sessions");
