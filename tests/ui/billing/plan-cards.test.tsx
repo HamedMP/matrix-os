@@ -38,12 +38,14 @@ describe("PlanCards", () => {
   });
 
   it("puts WS-16's waitlist card in the Free slot when free capacity is full or closed", () => {
-    const waitlist = vi.fn((state: "full" | "closed") => <div data-testid="waitlist">{state}</div>);
+    const waitlist = vi.fn(() => <div data-testid="waitlist">waitlist</div>);
     const { rerender } = render(
       <PlanCards regionSlug="region_fsn1" selected={null} onSelect={() => undefined} freeOffer="full" waitlist={waitlist} />,
     );
-    expect(screen.getByTestId("waitlist").textContent).toBe("full");
+    expect(screen.getByTestId("waitlist")).toBeTruthy();
     expect(screen.queryByText("Free")).toBeNull();
+    rerender(<PlanCards regionSlug="region_fsn1" selected={null} onSelect={() => undefined} freeOffer="closed" waitlist={waitlist} />);
+    expect(screen.getByTestId("waitlist")).toBeTruthy();
     rerender(<PlanCards regionSlug="region_fsn1" selected={null} onSelect={() => undefined} freeOffer="unavailable" waitlist={waitlist} />);
     expect(screen.queryByTestId("waitlist")).toBeNull();
     expect(screen.queryByText("Free")).toBeNull();

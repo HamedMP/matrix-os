@@ -89,6 +89,17 @@ export interface FreeRuntimeProvisionerDeps {
   telemetry?: FreeTierTelemetry;
   /** Writes the owner's plan to Clerk metadata after a new admission commits (ENG-520). */
   planSync?: Pick<OwnerPlanSync, 'schedule'>;
+  /**
+   * WS-16's capacity gate (2793 R-WL, decision D6), structural so this file
+   * imports no WS-16 code. Asked right after the capacity lock is taken, in
+   * the same transaction; `busy` refuses as the global ceiling does. Absent
+   * keeps today's behaviour.
+   */
+  capacity?: FreeCapacityPort;
+}
+
+export interface FreeCapacityPort {
+  admit(trx: PlatformDB, input: { clerkUserId: string; at: Date }): Promise<'ok' | 'busy'>;
 }
 
 const CAPACITY_LOCK_KEY = 'matrix:free-tier:runtime-capacity';
@@ -192,6 +203,7 @@ export function createFreeRuntimeProvisioner(deps: FreeRuntimeProvisionerDeps) {
         if (!invite || invite.consumedAt) return { kind: 'waitlisted' };
       }
       await takeCapacityLock(trx);
+      if (deps.capacity && await deps.capacity.admit(trx, { clerkUserId, at }) === 'busy') return { kind: 'busy' };
       if (await countFreeOwners(trx, at, config.maxProvisionAttempts) >= config.maxRuntimes) return { kind: 'busy' };
       // Redemption is the last check: every return above leaves the invite unconsumed.
       if (inviteRequired && await redeemFreeTierInvite(trx, clerkUserId) !== 'redeemed') {
@@ -214,6 +226,7 @@ export function createFreeRuntimeProvisioner(deps: FreeRuntimeProvisionerDeps) {
   async function claimFreeSlot(trx: PlatformDB, clerkUserId: string): Promise<'busy' | null> {
     const at = now();
     await takeCapacityLock(trx);
+    if (deps.capacity && await deps.capacity.admit(trx, { clerkUserId, at }) === 'busy') return 'busy';
     if (await countsAsFreeOwner(trx, clerkUserId, at, config.maxProvisionAttempts)) return null;
     return await countFreeOwners(trx, at, config.maxProvisionAttempts) >= config.maxRuntimes ? 'busy' : null;
   }
@@ -403,6 +416,7 @@ export function createFreeTierRuntime(input: {
   afterAdmitted?: FreeRuntimeProvisionerDeps['afterAdmitted'];
   telemetry?: FreeTierTelemetry;
   planSync?: FreeRuntimeProvisionerDeps['planSync'];
+  capacity?: FreeCapacityPort;
 }): FreeTierRuntime | undefined {
   if (!input.config) return undefined;
   if (!input.metal) {
@@ -419,6 +433,7 @@ export function createFreeTierRuntime(input: {
       ...(input.afterAdmitted ? { afterAdmitted: input.afterAdmitted } : {}),
       ...(input.telemetry ? { telemetry: input.telemetry } : {}),
       ...(input.planSync ? { planSync: input.planSync } : {}),
+      ...(input.capacity ? { capacity: input.capacity } : {}),
     }),
   };
 }

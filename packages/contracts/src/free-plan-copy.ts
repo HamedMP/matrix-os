@@ -33,3 +33,14 @@ export const FREE_PLAN_COPY = {
 
 /** The provisioning response code for "free capacity is full" (`POST /api/auth/provision-runtime`, `POST /api/journey/retry-provision`). */
 export const FREE_CAPACITY_FULL_CODE = "busy" as const;
+
+/**
+ * The sleep sentence for a configured idle threshold (spec 2792 LC-4). The
+ * platform derives it from `MATRIX_FREE_TIER_IDLE_SLEEP_MINUTES`, the same
+ * value the sleeper uses; `FREE_PLAN_COPY.sleep` stays for older clients.
+ */
+export function freePlanSleepSentence(idleMinutes: number): string {
+  const minutes = Math.max(1, Math.round(idleMinutes));
+  const span = minutes % 60 === 0 && minutes >= 120 ? `${minutes / 60} hours` : `${minutes} minutes`;
+  return `Your free computer sleeps after ${span} without use and wakes in a few seconds when you open it. Scheduled jobs wake it on time.`;
+}

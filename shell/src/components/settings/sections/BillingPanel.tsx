@@ -29,6 +29,7 @@ import {
   MATRIX_BILLING_REGIONS,
   MATRIX_BILLING_SERVER_PROFILES,
   resolveMatrixServerProfile,
+  studioLifecycleEnabled,
 } from "@/lib/billing";
 import type {
   BillingAccessIssue,
@@ -45,7 +46,7 @@ import {
 } from "@/components/onboarding/developer-tools";
 import { DeveloperToolsSelector } from "@/components/onboarding/DefaultInstallsStep";
 import { BillingCheckoutPanel } from "./BillingCheckoutPanel";
-import { BillingStudioPlanPicker, studioLifecycleEnabled } from "./BillingStudioPlanPicker";
+import { BillingStudioPlanPicker } from "./BillingStudioPlanPicker";
 import {
   captureBillingTelemetry,
   type BillingInterval,

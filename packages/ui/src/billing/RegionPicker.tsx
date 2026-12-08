@@ -12,7 +12,8 @@ export interface RegionPickerProps {
 
 /** L4.1 region choice (Figma 3183:123715). */
 export function RegionPicker({ selected, onSelect, latencies, allowed }: RegionPickerProps) {
-  const options = regionOptionModels(latencies).filter((option) => !allowed || allowed.includes(option.slug));
+  const allowedSet = allowed ? new Set(allowed) : null;
+  const options = regionOptionModels(latencies).filter((option) => !allowedSet || allowedSet.has(option.slug));
   return (
     <div className="mx-region-picker" role="radiogroup" aria-label="Region">
       {options.map((option) => (

@@ -1,15 +1,10 @@
 "use client";
 
 import { getMatrixDeveloperToolPreinstallLimit, type MatrixHostedBillingRegionSlug } from "@matrix-os/contracts";
-import { PlanCards, RegionPicker, lifecycleFlagsOn, type PlanChoice } from "@matrix-os/ui/billing";
+import { PlanCards, RegionPicker, type PlanChoice } from "@matrix-os/ui/billing";
 import { DeveloperToolsSelector } from "@/components/onboarding/DefaultInstallsStep";
 import type { DeveloperToolId } from "@/components/onboarding/developer-tools";
 import type { MATRIX_BILLING_REGIONS, MATRIX_BILLING_SERVER_PROFILES } from "@/lib/billing";
-
-/** Studio v2 lifecycle UI is on only with both flags (swarm-stub for WS-2 client.flags). */
-export function studioLifecycleEnabled(): boolean {
-  return lifecycleFlagsOn(process.env.NEXT_PUBLIC_MATRIX_FLAGS);
-}
 
 /**
  * Studio v2 plan and region choice (spec 2792 LC-3/LC-4, Figma L4.1
