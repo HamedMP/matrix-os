@@ -56,6 +56,19 @@ export interface DeviceRecord {
 type Row = MobileDatabase["mobile_action_tokens"];
 
 /**
+ * True while the owner has this push token registered for delivery. The
+ * notification table keeps the raw token and the mobile tables its SHA-256,
+ * so the comparison hashes in the statement that reads the registration.
+ */
+function deliveryRegistered(ownerId: string, deviceTokenHash: string) {
+  return sql<boolean>`EXISTS (
+    SELECT 1 FROM notification_push_tokens AS delivery
+    WHERE delivery.owner_id = ${ownerId}
+      AND encode(sha256(convert_to(delivery.token, 'UTF8')), 'hex') = ${deviceTokenHash}
+  )`;
+}
+
+/**
  * What a used token reports. "applied" belongs to the decision that claimed it;
  * the other decision reads that it was already decided that way.
  */
@@ -214,6 +227,22 @@ export function createActionTokenStore(options: ActionTokenStoreOptions) {
       return updated.length === 1;
     },
 
+    /**
+     * Deletes the unused tokens of a device whose push token the owner no longer
+     * has registered, so registering it again cannot bring them back. One
+     * statement: a device that is registered loses nothing.
+     */
+    async revokeUnregisteredDevice(input: { ownerId: string; deviceTokenHash: string }): Promise<number> {
+      const deleted = await db.deleteFrom("mobile_action_tokens")
+        .where("owner_id", "=", input.ownerId)
+        .where("device_token_hash", "=", input.deviceTokenHash)
+        .where("consumed_at", "is", null)
+        .where(sql<boolean>`NOT ${deliveryRegistered(input.ownerId, input.deviceTokenHash)}`)
+        .returning("token_hash")
+        .execute();
+      return deleted.length;
+    },
+
     /** Deletes rows 24 h after use or expiry. */
     async sweep(): Promise<number> {
       const cutoff = new Date(now() - ACTION_TOKEN_RETENTION_MS);
@@ -258,6 +287,12 @@ export function createDeviceStore(options: { db: Kysely<MobileDatabase>; now?: (
       const row = await db.selectFrom("mobile_device_capabilities").selectAll().where("token_hash", "=", tokenHash).executeTakeFirst();
       if (!row) return null;
       return { ownerId: row.owner_id, capabilities: row.capabilities as MobileCapability[], deviceSecret: Buffer.from(row.device_secret) };
+    },
+
+    /** The capability row outlives its registration until the hourly sweep; this reads the registration itself. */
+    async isRegistered(input: { ownerId: string; tokenHash: string }): Promise<boolean> {
+      const result = await sql<{ live: boolean }>`SELECT ${deliveryRegistered(input.ownerId, input.tokenHash)} AS live`.execute(db);
+      return result.rows[0]?.live === true;
     },
 
     /** Removes rows whose push token is no longer registered. */
