@@ -1,0 +1,17 @@
+[data-studio-v2] .team-page {
+  --matrix-fg: var(--studio-text-primary);
+  --matrix-card: var(--studio-surface-raised);
+  --matrix-muted: var(--studio-surface-hover);
+  --matrix-muted-fg: var(--studio-text-muted);
+  --matrix-border: var(--studio-border-default);
+  --matrix-primary: var(--studio-action-primary);
+  --matrix-primary-fg: var(--studio-action-primary-fg);
+  --matrix-accent: var(--studio-brand-accent);
+  --matrix-accent-fg: var(--studio-brand-on-accent);
+  --matrix-radius-md: var(--studio-radius-lg);
+}
+
+.team-page .st-vlist:focus-visible {
+  outline: 2px solid var(--studio-ring, var(--matrix-ring));
+  outline-offset: 2px;
+}
