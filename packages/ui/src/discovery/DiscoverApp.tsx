@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Plus } from "lucide-react";
 import { DISCOVERY_VIEW_LABELS, programmeWeek, type CreateProgrammeRequest, type DiscoveryLink, type DiscoveryView, type InvitationFilter, InvitationFilterSchema, type Programme } from "@matrix-os/contracts/discovery";
+import { Button } from "../Button.js";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select.js";
 import { createDiscoveryClient, DiscoveryClientError, type DiscoveryClient } from "./client/discovery-client.js";
 import { EmptyTile } from "./empty/EmptyTiles.js";
 import type { EmptyTileKind } from "./empty/empty-tiles-copy.js";
@@ -19,6 +21,7 @@ import { PeopleAndRoles } from "./settings/PeopleAndRoles.js";
 import type { FirstDiscoveryPath } from "./home/FirstDiscovery.js";
 import { useDelayedFlag, useDiscovery } from "./use-discovery.js";
 import { DiscoverScopeContext } from "./use-shortcut.js";
+import { DiscoveryStudioContext } from "./primitives/DiscoverDialog.js";
 
 const VIEW_EMPTY: Partial<Record<DiscoveryView, EmptyTileKind>> = {
   interviews: "interviews",
@@ -37,6 +40,8 @@ export interface DiscoverAppProps {
   captureAvailable?: boolean;
   /** Hide the in-window Discovery nav when the Team rail renders it. */
   hideNav?: boolean;
+  /** Use the Appearance-driven styles of a tab hosted inside Studio. */
+  studio?: boolean;
   now?: () => number;
   pollMs?: number;
   /** The view to open on (a Studio tab's `params.view`). */
@@ -46,24 +51,29 @@ export interface DiscoverAppProps {
 type DiscoveryState = ReturnType<typeof useDiscovery>;
 
 /** The `__discover__` built-in: Discovery home, first run and the Discovery views (spec 2790). */
-export function DiscoverApp({ baseUrl = "", client: injected, captureAvailable = false, hideNav = false, now = Date.now, pollMs, initialView = "programmes" }: DiscoverAppProps) {
+export function DiscoverApp({ baseUrl = "", client: injected, captureAvailable = false, hideNav = false, studio = false, now = Date.now, pollMs, initialView = "programmes" }: DiscoverAppProps) {
   const client = useMemo(() => injected ?? createDiscoveryClient({ baseUrl }), [injected, baseUrl]);
   const state = useDiscovery(client, pollMs ? { pollMs } : {});
   const showSkeleton = useDelayedFlag(state.load.kind === "loading");
+  const surfaceClass = studio ? "mdisc-root mdisc-studio" : "mdisc-root";
 
   if (state.load.kind === "unavailable") {
-    return <Centered title="Discover is off on this computer" body="Turn on Studio v2 and Discover to find the work worth automating." />;
+    return <Centered className={surfaceClass} title="Discover is off on this computer" body="Turn on Studio v2 and Discover to find the work worth automating." />;
   }
   if (state.load.kind === "error") {
-    return <Centered title="Discover could not load" body={state.load.message} action={<button type="button" className="mdisc-button" onClick={() => void state.reload()}>Try again</button>} />;
+    return <Centered className={surfaceClass} title="Discover could not load" body={state.load.message} action={<button type="button" className="mdisc-button" onClick={() => void state.reload()}>Try again</button>} />;
   }
   if (state.load.kind === "loading" || !state.status) {
-    return <div className="mdisc-root" aria-busy="true">{showSkeleton ? <div className="mdisc-skeleton" aria-label="Loading Discover" /> : null}</div>;
+    return <div className={surfaceClass} aria-busy="true">{showSkeleton ? <div className="mdisc-skeleton" aria-label="Loading Discover" /> : null}</div>;
   }
-  return <DiscoverWorkspace key={initialView} state={state} client={client} captureAvailable={captureAvailable} hideNav={hideNav} now={now} initialView={initialView} />;
+  return (
+    <DiscoveryStudioContext value={studio}>
+      <DiscoverWorkspace key={initialView} state={state} client={client} captureAvailable={captureAvailable} hideNav={hideNav} studio={studio} surfaceClass={surfaceClass} now={now} initialView={initialView} />
+    </DiscoveryStudioContext>
+  );
 }
 
-function DiscoverWorkspace({ state, client, captureAvailable, hideNav, now, initialView }: { state: DiscoveryState; client: DiscoveryClient; captureAvailable: boolean; hideNav: boolean; now: () => number; initialView: DiscoveryView }) {
+function DiscoverWorkspace({ state, client, captureAvailable, hideNav, studio, surfaceClass, now, initialView }: { state: DiscoveryState; client: DiscoveryClient; captureAvailable: boolean; hideNav: boolean; studio: boolean; surfaceClass: string; now: () => number; initialView: DiscoveryView }) {
   const [view, setViewState] = useState<DiscoveryView>(initialView);
   /** A home count's filter (#4210); any other navigation clears it. */
   const [filter, setFilter] = useState<InvitationFilter | null>(null);
@@ -83,15 +93,15 @@ function DiscoverWorkspace({ state, client, captureAvailable, hideNav, now, init
 
   return (
     <DiscoverScopeContext value={rootRef}>
-    <div className="mdisc-root" ref={rootRef} tabIndex={-1}>
+    <div className={surfaceClass} ref={rootRef} tabIndex={-1}>
       {hideNav ? null : (
         <aside className="mdisc-aside">
           <DiscoverySidebarGroup title="Discovery" counts={status.counts} active={view} onSelect={setView} />
-          <ProgrammePicker state={state} />
+          {studio ? null : <ProgrammePicker state={state} />}
         </aside>
       )}
       <main className="mdisc-main">
-        {programme ? <ProgrammeHeader programme={programme} now={now} stale={state.stale} onNew={isAdmin ? () => setCreating(true) : null} /> : null}
+        {programme ? <ProgrammeHeader programme={programme} now={now} stale={state.stale} studio={studio} programmeSelector={studio && state.programmes.length > 1 ? <ProgrammePicker state={state} studio /> : null} onNew={isAdmin ? () => setCreating(true) : null} /> : null}
         <div className="mdisc-scroll">
           <ViewContent view={view} filter={filter} onClearFilter={() => setFilter(null)} state={state} client={client} programme={programme} isAdmin={isAdmin} captureAvailable={captureAvailable} now={now} onOpen={open} onCreate={(path) => { afterCreate.current = path === "interviews" ? "interviews" : "programmes"; setCreating(true); }} />
         </div>
@@ -147,20 +157,31 @@ function ViewContent({ view, state, client, programme, isAdmin, captureAvailable
   return <EmptyState title={DISCOVERY_VIEW_LABELS[view]} body="Nothing here yet for this programme." />;
 }
 
-function ProgrammeHeader({ programme, now, stale, onNew }: { programme: Programme; now: () => number; stale: boolean; onNew: (() => void) | null }) {
+function ProgrammeHeader({ programme, now, stale, studio, programmeSelector, onNew }: { programme: Programme; now: () => number; stale: boolean; studio: boolean; programmeSelector: ReactNode; onNew: (() => void) | null }) {
   const teams = `${programme.teams.length} ${programme.teams.length === 1 ? "team" : "teams"}`;
   return (
     <header className="mdisc-header">
-      <h2>{programme.title}</h2>
+      {programmeSelector ?? <h2>{programme.title}</h2>}
       <span className="mdisc-muted">Week {programmeWeek(programme.startedAt, programme.weeks, new Date(now()))} of {programme.weeks} · {teams} · Runs on {programme.host.label}</span>
       {stale ? <span className="mdisc-muted mdisc-stale" role="status">Offline · showing the last saved view</span> : null}
-      {onNew ? <button type="button" className="mdisc-button mdisc-push" onClick={onNew}><Plus size={14} aria-hidden="true" /> New programme</button> : null}
+      {onNew && studio ? <Button tone="studio" size="sm" variant="outline" className="mdisc-push" onClick={onNew}><Plus size={12} aria-hidden="true" /> New programme</Button> : null}
+      {onNew && !studio ? <button type="button" className="mdisc-button mdisc-push" onClick={onNew}><Plus size={14} aria-hidden="true" /> New programme</button> : null}
     </header>
   );
 }
 
-function ProgrammePicker({ state }: { state: DiscoveryState }) {
+function ProgrammePicker({ state, studio = false }: { state: DiscoveryState; studio?: boolean }) {
   if (state.programmes.length < 2) return null;
+  if (studio) {
+    return (
+      <Select value={state.selectedId ?? ""} onValueChange={state.setSelectedId}>
+        <SelectTrigger tone="studio" size="sm" className="mdisc-studio-picker" aria-label="Programme"><SelectValue /></SelectTrigger>
+        <SelectContent position="popper" className="mdisc-studio-picker-menu">
+          {state.programmes.map((p) => <SelectItem key={p.id} value={p.id}>{p.title}{p.status === "archived" ? " (archived)" : ""}</SelectItem>)}
+        </SelectContent>
+      </Select>
+    );
+  }
   return (
     <label className="mdisc-field mdisc-programme-pick">
       <span>Programme</span>
@@ -197,8 +218,8 @@ function CreateProgramme({ state, hostLabel, onDone, onCancel }: { state: Discov
   return <CreateProgrammeDialog open hostLabel={hostLabel} busy={busy} error={error} onClose={() => { if (!busy) onCancel(); }} onCreate={(body) => void create(body)} />;
 }
 
-function Centered({ title, body, action }: { title: string; body: string; action?: ReactNode }) {
-  return <div className="mdisc-root"><div className="mdisc-center"><EmptyState title={title} body={body} />{action}</div></div>;
+function Centered({ className, title, body, action }: { className: string; title: string; body: string; action?: ReactNode }) {
+  return <div className={className}><div className="mdisc-center"><EmptyState title={title} body={body} />{action}</div></div>;
 }
 
 function EmptyState({ title, body }: { title: string; body: string }) {

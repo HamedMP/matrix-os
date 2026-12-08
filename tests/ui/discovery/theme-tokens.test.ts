@@ -31,4 +31,10 @@ describe("Discover theme tokens", () => {
     const direct = [...rest.matchAll(/var\(--matrix-([a-z-]+)/g)].map((m) => m[1]).filter((name) => !name.startsWith("font-"));
     expect(direct).toEqual([]);
   });
+
+  it("maps the hosted tab and Team navigation to the live Studio palette", () => {
+    expect(css).toMatch(/\[data-studio-v2\] \.mdisc-studio,\s*\[data-studio-v2\] \.mdisc-rail-nav \{[^}]*--mdisc-card: var\(--studio-surface-base\);[^}]*--mdisc-fg: var\(--studio-text-primary\);[^}]*--mdisc-border: var\(--studio-border-default\);/);
+    expect(css).toMatch(/\.st-shell\[data-sidebar="open"\]:has\(> \.st-shell-sidebar \.mdisc-rail-nav\)[^{]+\.mdisc-studio > \.mdisc-aside \{ display: none; \}/);
+    expect(css).toContain("--mdisc-ring: var(--studio-ring)");
+  });
 });

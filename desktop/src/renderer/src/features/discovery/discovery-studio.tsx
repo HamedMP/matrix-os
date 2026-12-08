@@ -3,7 +3,7 @@ import type { StudioHost, TabSurfaceProps } from "@matrix-os/ui/studio";
 import DiscoveryRoute, { useDesktopDiscoveryClient } from "./DiscoveryRoute";
 
 function DiscoverTab({ tabRef }: TabSurfaceProps) {
-  return <DiscoveryRoute initialView={discoverViewFromRef(tabRef)} />;
+  return <DiscoveryRoute studio initialView={discoverViewFromRef(tabRef)} />;
 }
 
 /** Registers Discover with Electron Desktop's Studio host (spec 2790; program D12/D13). */

@@ -84,6 +84,19 @@ describe("DiscoverApp against the real gateway routes", () => {
     expect(screen.getByText("Plan one and Tully will run it with each person.")).toBeTruthy();
   });
 
+  it("keeps programme controls in the Studio pane when the Team rail owns navigation", async () => {
+    await runtime.programmes!.create("owner_1", { title: "Ops", teams: ["Ops"], weeks: 4 });
+    await runtime.programmes!.create("owner_1", { title: "Finance", teams: ["Finance"], weeks: 4 });
+    const { container } = render(<DiscoverApp client={client()} studio hideNav pollMs={60_000} />);
+
+    const picker = await screen.findByRole("combobox", { name: "Programme" });
+    expect(picker.textContent).toMatch(/Ops|Finance/);
+    expect(container.querySelector(".mdisc-root.mdisc-studio")).toBeTruthy();
+    expect(screen.queryByRole("navigation", { name: "Discovery" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "New programme" }));
+    expect((await screen.findByRole("dialog")).classList.contains("st-dialog-host")).toBe(true);
+  });
+
   it("does not offer programme creation to a member", async () => {
     actor = "member";
     render(<DiscoverApp client={client()} pollMs={60_000} />);

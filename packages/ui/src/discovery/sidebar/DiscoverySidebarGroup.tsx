@@ -6,14 +6,15 @@ const ICONS: Record<DiscoveryView, typeof Mic> = {
 };
 
 /** The Team sidebar's Discovery group (R41). Counts are live; settings has none. */
-export function DiscoverySidebarGroup({ title, counts, active, onSelect }: {
+export function DiscoverySidebarGroup({ title, counts, active, onSelect, rail = false }: {
   title: string;
   counts: DiscoveryCounts | null;
   active: DiscoveryView;
   onSelect: (view: DiscoveryView) => void;
+  rail?: boolean;
 }) {
   return (
-    <nav className="mdisc-nav" aria-label="Discovery">
+    <nav className={rail ? "mdisc-nav mdisc-rail-nav" : "mdisc-nav"} aria-label="Discovery">
       <div className="mdisc-nav-title">{title}</div>
       <ul>
         {DISCOVERY_VIEWS.map((view) => {

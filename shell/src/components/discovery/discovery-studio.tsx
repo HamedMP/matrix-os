@@ -7,7 +7,7 @@ import type { StudioHost, TabSurfaceProps } from "@matrix-os/ui/studio";
 import { getGatewayUrl } from "@/lib/gateway";
 
 function DiscoverTab({ tabRef }: TabSurfaceProps) {
-  return <div className="h-full overflow-hidden"><DiscoverApp baseUrl={getGatewayUrl()} captureAvailable={false} initialView={discoverViewFromRef(tabRef)} /></div>;
+  return <div className="h-full overflow-hidden"><DiscoverApp studio baseUrl={getGatewayUrl()} captureAvailable={false} initialView={discoverViewFromRef(tabRef)} /></div>;
 }
 
 /** Registers Discover with the Web Studio host (Web Desktop and Web Canvas; spec 2790). */

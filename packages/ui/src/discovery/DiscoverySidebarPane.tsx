@@ -19,5 +19,5 @@ export function DiscoverySidebarPane({ client, onOpen }: { client: DiscoveryClie
     const timer = setInterval(() => void load(), SIDEBAR_COUNTS_POLL_MS);
     return () => { controller.abort(); clearInterval(timer); };
   }, [stable]);
-  return <DiscoverySidebarGroup title="Discovery" counts={counts} active={active} onSelect={(view) => { setActive(view); onOpen(view); }} />;
+  return <DiscoverySidebarGroup rail title="Discovery" counts={counts} active={active} onSelect={(view) => { setActive(view); onOpen(view); }} />;
 }

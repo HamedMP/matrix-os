@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { NAME_REVEAL_REASON_MAX } from "@matrix-os/contracts/discovery";
-import { Dialog } from "../../Dialog.js";
+import { DiscoverDialog as Dialog } from "../primitives/DiscoverDialog.js";
 import { DialogFooter } from "../../DialogFooter.js";
 import { DialogTitle } from "../../DialogTitle.js";
 
