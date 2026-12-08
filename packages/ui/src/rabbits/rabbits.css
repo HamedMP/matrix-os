@@ -173,6 +173,14 @@
 .matrix-rabbit-caption, .matrix-rabbit-empty-line { margin: 0; font-size: 12px; color: var(--muted-foreground); }
 .matrix-rabbit-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .matrix-rabbit-chips li { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border-radius: 4px; background: var(--secondary); font-size: 12px; }
+/* R.3: the add control is an outlined "+ Add" pill wide enough for its placeholder; chips keep their own icon. */
+.matrix-rabbit-chips li.matrix-rabbit-chip-add { padding: 0; background: transparent; }
+.matrix-rabbit-chip-add form { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted-foreground); }
+.matrix-rabbit-chip-add input { min-width: 150px; border: 0; background: transparent; color: var(--foreground); font: inherit; outline: none; }
+.matrix-rabbit-chips li svg { flex: none; color: var(--muted-foreground); }
+/* R.3: chevrons between Hatch steps, and Advanced pinned above the footer. */
+.matrix-hatch-stepper ol li + li::before { content: "›"; margin-right: 12px; color: var(--muted-foreground); }
+.matrix-hatch-main .matrix-hatch-advanced { margin-top: auto; }
 .matrix-rabbit-chips li button { height: 18px; padding: 0 4px; border: 0; }
 .matrix-rabbit-chips input { width: 90px; border: 0; background: transparent; color: inherit; font-size: 12px; }
 .matrix-rabbit-slider { display: grid; grid-template-columns: 80px 1fr 80px; align-items: center; gap: 8px; font-size: 12px; color: var(--muted-foreground); }
