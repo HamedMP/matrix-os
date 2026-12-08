@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Plus } from "lucide-react";
 import { DISCOVERY_VIEW_LABELS, programmeWeek, type CreateProgrammeRequest, type DiscoveryLink, type DiscoveryView, type Programme } from "@matrix-os/contracts/discovery";
 import { createDiscoveryClient, DiscoveryClientError, type DiscoveryClient } from "./client/discovery-client.js";
@@ -143,19 +143,27 @@ function ProgrammePicker({ state }: { state: DiscoveryState }) {
 function CreateProgramme({ state, hostLabel, onDone, onCancel }: { state: DiscoveryState; hostLabel: string; onDone: () => void; onCancel: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A create that settles after this dialog closed only updates the programme list; it never
+  // closes or navigates away from whatever the person opened since (Codex P1-5).
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const create = async (body: CreateProgrammeRequest) => {
     setBusy(true);
     try {
       await state.createProgramme(body);
+      if (!mounted.current) return;
       setError(null);
       onDone();
     } catch (cause: unknown) {
-      setError(cause instanceof DiscoveryClientError ? cause.message : "Something went wrong. Try again.");
+      if (mounted.current) setError(cause instanceof DiscoveryClientError ? cause.message : "Something went wrong. Try again.");
     } finally {
-      setBusy(false);
+      if (mounted.current) setBusy(false);
     }
   };
-  return <CreateProgrammeDialog open hostLabel={hostLabel} busy={busy} error={error} onClose={onCancel} onCreate={(body) => void create(body)} />;
+  return <CreateProgrammeDialog open hostLabel={hostLabel} busy={busy} error={error} onClose={() => { if (!busy) onCancel(); }} onCreate={(body) => void create(body)} />;
 }
 
 function Centered({ title, body, action }: { title: string; body: string; action?: ReactNode }) {

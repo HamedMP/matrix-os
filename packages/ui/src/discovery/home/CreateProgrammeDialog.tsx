@@ -56,7 +56,7 @@ export function CreateProgrammeDialog({ open, hostLabel, busy, error, onClose, o
         {touched && problems.length ? <p className="mdisc-error" role="alert">Add a title and at least one team, each listed once.</p> : null}
         {error ? <p className="mdisc-error" role="alert">{error}</p> : null}
         <DialogFooter>
-          <button type="button" className="mdisc-button" onClick={onClose}>Cancel</button>
+          <button type="button" className="mdisc-button" disabled={busy} onClick={onClose}>Cancel</button>
           <button type="submit" className="mdisc-button mdisc-button-dark" disabled={busy}>{busy ? "Creating…" : "Create programme"}</button>
         </DialogFooter>
       </form>
