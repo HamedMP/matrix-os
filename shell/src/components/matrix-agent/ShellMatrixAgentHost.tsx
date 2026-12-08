@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { MatrixAgentOverlay, MinimizedRabbit, matrixAgentStore, overlayTalkAction, useMatrixAgentShortcut, type MatrixAgentView } from "@matrix-os/ui/matrix-agent";
 import { openTarget, useShellMatrixAgentFeed } from "./shell-matrix-agent-feed";
 import { useActiveTalkController, useTalkNotice } from "@matrix-os/ui/voice";
@@ -16,6 +16,7 @@ import { useShellMatrixAgentEnabled } from "./use-shell-matrix-agent-enabled";
 interface HostProps {
   view: MatrixAgentView;
   showMinimizedRabbit?: boolean;
+  onboardingContent?: ReactNode;
   chat?: ChatState;
   /** Opens or focuses the Chat window (`__chat__`). */
   openChat: () => void;
@@ -28,7 +29,7 @@ export function ShellMatrixAgentHost(props: HostProps) {
   return enabled ? <EnabledHost {...props} /> : null;
 }
 
-function EnabledHost({ view, showMinimizedRabbit = true, chat, openChat, openModelSettings }: HostProps) {
+function EnabledHost({ view, showMinimizedRabbit = true, onboardingContent, chat, openChat, openModelSettings }: HostProps) {
   useShellMatrixAgentFeed();
   useMatrixAgentShortcut();
   // No reset on unmount: Web Desktop and Web Mobile swap hosts on a resize or rotation, and the
@@ -41,6 +42,6 @@ function EnabledHost({ view, showMinimizedRabbit = true, chat, openChat, openMod
   const startTalk = useMemo(() => overlayTalkAction(talk, () => matrixAgentStore.close()), [talk]);
   return <>
     {showMinimizedRabbit && view !== "studio" ? <MinimizedRabbit view={view} zIndex={SHELL_Z_INDEX.matrixAgent} onOpenTarget={openTarget} /> : null}
-    {port ? <MatrixAgentOverlay port={port} zIndex={SHELL_Z_INDEX.matrixAgent} transcript={transcript} working={chat?.busy ?? false} onChangeModel={openModelSettings} onTalk={startTalk} talkNotice={talkNotice} /> : null}
+    {port ? <MatrixAgentOverlay port={port} onboardingContent={onboardingContent} zIndex={SHELL_Z_INDEX.matrixAgent} transcript={transcript} working={chat?.busy ?? false} onChangeModel={openModelSettings} onTalk={startTalk} talkNotice={talkNotice} /> : null}
   </>;
 }

@@ -2,6 +2,8 @@
 
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
+import { OnboardingChatTargetProvider } from "./onboarding-widget/OnboardingChatSlot.js";
+
 interface Visibility {
   scope: string;
   requestedOpen: boolean;
@@ -74,7 +76,9 @@ export function GettingStartedVisibilityProvider({ scope, children }: { scope: s
     <BlockerContext value={blockers.acquire}>
       <AutoOpenSuppressionContext value={suppressions.acquire}>
         <VisibilityContext value={value}>
-          <ProgressContext value={progressSlot}>{children}</ProgressContext>
+          <ProgressContext value={progressSlot}>
+            <OnboardingChatTargetProvider>{children}</OnboardingChatTargetProvider>
+          </ProgressContext>
         </VisibilityContext>
       </AutoOpenSuppressionContext>
     </BlockerContext>

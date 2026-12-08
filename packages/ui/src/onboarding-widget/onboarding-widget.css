@@ -1,4 +1,5 @@
-.mxo-root {
+.mxo-root,
+.mxo-chat-content {
   --mxo-bg: #fffefc;
   --mxo-surface: #ffffff;
   --mxo-border: #eceae8;
@@ -14,6 +15,9 @@
   --mxo-amber-soft: #fcf2e5;
   --mxo-red: #d6453d;
   --mxo-ease: cubic-bezier(0.19, 1, 0.22, 1);
+}
+
+.mxo-root {
   /* The card grows away from the corner it is anchored to, and enters from that corner. */
   --mxo-origin-x: right;
   --mxo-origin-y: bottom;
@@ -31,6 +35,27 @@
   /* Electron: stay clickable and draggable when moved over the window's title bar drag region. */
   -webkit-app-region: no-drag;
 }
+
+.mxo-chat-slot:empty { display: none; }
+
+.mxo-chat-content {
+  --mxo-bg: var(--bg-surface, var(--background));
+  --mxo-surface: var(--bg-raised, var(--card, var(--bg-surface)));
+  --mxo-border: var(--border-subtle, var(--border));
+  --mxo-ink: var(--text-primary, var(--foreground));
+  --mxo-text: var(--text-primary, var(--foreground));
+  --mxo-muted: var(--text-secondary, var(--muted-foreground));
+  --mxo-placeholder: var(--text-tertiary, var(--muted-foreground));
+  --mxo-soft: var(--bg-hover, var(--muted));
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  color: var(--mxo-text);
+}
+
+.mxo-chat-content > .mxo-link { justify-self: start; }
+.mxo-chat-content > .mxo-body { padding: 8px 0; }
+.mxo-chat-content > .mxo-ai-menu { position: static; }
 
 .mxo-root--left {
   --mxo-origin-x: left;
@@ -896,7 +921,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .mxo-root,
-  .mxo-root * {
+  .mxo-root *,
+  .mxo-chat-content * {
     animation-duration: 0.01ms !important;
     animation-delay: 0ms !important;
     animation-iteration-count: 1 !important;
