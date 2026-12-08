@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { SETTINGS_GROUPS, matchesSettingsSearch, type SettingsGroupId, type SettingsPage } from "./registry.js";
 import { SettingsNavItem } from "./SettingsNavItem.js";
 
@@ -7,19 +7,30 @@ import { SettingsNavItem } from "./SettingsNavItem.js";
  * group with its count. The active page's group starts open; the others
  * collapse to a header the owner can open.
  */
-export function SettingsNav({ pages, activeId, onSelect }: {
+export function SettingsNav({ pages, activeId, onSelect, footer }: {
   pages: readonly SettingsPage[];
   activeId: string | null;
   onSelect(id: string): void;
+  footer?: ReactNode;
 }) {
   const [query, setQuery] = useState("");
   const activeGroup = pages.find((page) => page.id === activeId)?.group ?? null;
-  const [openGroups, setOpenGroups] = useState<readonly SettingsGroupId[]>([]);
+  // The active page's group starts open; any group, including that one, can be closed.
+  const [opened, setOpened] = useState<readonly SettingsGroupId[]>([]);
+  const [closed, setClosed] = useState<readonly SettingsGroupId[]>([]);
   const searching = query.trim().length > 0;
   const matches = pages.filter((page) => matchesSettingsSearch(page, query));
-  const toggle = (group: SettingsGroupId) => setOpenGroups((current) => (
-    current.includes(group) ? current.filter((id) => id !== group) : [...current, group]
-  ));
+  const isOpen = (group: SettingsGroupId) => searching
+    || opened.includes(group) || (group === activeGroup && !closed.includes(group));
+  const toggle = (group: SettingsGroupId) => {
+    if (isOpen(group)) {
+      setOpened((current) => current.filter((id) => id !== group));
+      setClosed((current) => (current.includes(group) ? current : [...current, group]));
+    } else {
+      setClosed((current) => current.filter((id) => id !== group));
+      setOpened((current) => [...current, group]);
+    }
+  };
   return (
     <nav className="mx-settings-nav" aria-label="Settings">
       <input
@@ -34,7 +45,7 @@ export function SettingsNav({ pages, activeId, onSelect }: {
       {SETTINGS_GROUPS.map((group) => {
         const inGroup = matches.filter((page) => page.group === group.id);
         if (inGroup.length === 0) return null;
-        const open = searching || group.id === activeGroup || openGroups.includes(group.id);
+        const open = isOpen(group.id);
         return (
           <section key={group.id} className="mx-settings-nav__group">
             <button
@@ -52,6 +63,7 @@ export function SettingsNav({ pages, activeId, onSelect }: {
           </section>
         );
       })}
+      {footer ? <div className="mx-settings-nav__footer">{footer}</div> : null}
     </nav>
   );
 }
