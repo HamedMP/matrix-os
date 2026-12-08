@@ -157,7 +157,7 @@ export function MatrixAgentOverlay({ zIndex, ...props }: MatrixAgentBodyProps & 
     if (target instanceof HTMLElement && target.isConnected) target.focus();
   }, [visible]);
   if (!visible) return null;
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+  const onKeyDown = (event: KeyboardEvent<HTMLDialogElement>) => {
     if (event.key === "Escape") { event.stopPropagation(); store.close(); }
   };
   // A non-modal <dialog>: the page behind stays usable, as in 18.4.
