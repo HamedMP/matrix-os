@@ -14,6 +14,7 @@ export interface GrowthConfig {
   defaultRegion: { id: string; label: string };
   /** Seed cap for the default region: the existing global free ceiling. */
   defaultRegionCap: number;
+  sleepAfterMinutes?: number;
   /** Clerk Backend API secret, for the verified email (R-WL-2). */
   clerkSecretKey?: string;
 }
@@ -46,6 +47,7 @@ export function loadGrowthConfig(env: NodeJS.ProcessEnv): GrowthConfigResult {
   const material = data.GROWTH_EMAIL_HMAC_SECRET ?? data.PLATFORM_SECRET;
   if (!material) return { ok: false, invalid: ['GROWTH_EMAIL_HMAC_SECRET'] };
   const emailHmacKey = Buffer.from(hkdfSync('sha256', material, 'matrix-growth', 'email-hmac-v1', 32));
+  const sleepAfterMinutes = Number(env.MATRIX_FREE_SLEEP_AFTER_MINUTES);
   return {
     ok: true,
     config: {
@@ -53,6 +55,7 @@ export function loadGrowthConfig(env: NodeJS.ProcessEnv): GrowthConfigResult {
       claimTokenKey: Buffer.from(hkdfSync('sha256', material, 'matrix-growth', 'claim-token-v1', 32)),
       defaultRegion: { id: data.GROWTH_DEFAULT_REGION, label: data.GROWTH_DEFAULT_REGION_LABEL },
       defaultRegionCap: data.MATRIX_FREE_TIER_MAX_RUNTIMES,
+      ...(Number.isInteger(sleepAfterMinutes) && sleepAfterMinutes > 0 && sleepAfterMinutes <= 10_080 ? { sleepAfterMinutes } : {}),
       ...(data.CLERK_SECRET_KEY ? { clerkSecretKey: data.CLERK_SECRET_KEY } : {}),
     },
   };

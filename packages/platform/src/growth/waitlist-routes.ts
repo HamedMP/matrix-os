@@ -18,6 +18,7 @@ import { readRegionOccupancy } from './capacity-port.js';
 import type { GrowthGates } from './flags.js';
 import { getFreeRegion } from './regions-repository.js';
 import { getOwnerHold } from './holds-repository.js';
+import { projectHoldView } from './hold-view.js';
 import {
   countWaiting, joinWaitlist, leaveWaitlist, listActiveEntries, regionEta, waitingPosition, type WaitlistEntryRecord,
 } from './waitlist-repository.js';
@@ -77,13 +78,18 @@ export function createWaitlistRoutes(deps: WaitlistRouteDeps): Hono {
     if (!region) return null;
     const eta = await regionEta(deps.db, entry.regionId, at);
     const position = entry.status === 'waiting' ? await waitingPosition(deps.db, entry.regionId, entry.seq) : undefined;
-    const hold = entry.status === 'invited' || entry.status === 'expired' || entry.status === 'claimed'
+    const storedHold = entry.status === 'invited' || entry.status === 'expired' || entry.status === 'claimed'
       ? await getOwnerHold(deps.db, { clerkUserId: entry.clerkUserId, regionId: entry.regionId, at })
       : null;
+    const viewRegion = { id: region.id, label: region.label };
+    const hold = storedHold ? await projectHoldView({
+      db: deps.db, gates: deps.gates, clerkUserId: entry.clerkUserId, hold: storedHold, region: viewRegion, at,
+      sleepAfterMinutes: deps.config.sleepAfterMinutes,
+    }) : null;
     return {
-      id: entry.id, region: { id: region.id, label: region.label }, useCase: entry.useCase, status: entry.status,
+      id: entry.id, region: viewRegion, useCase: entry.useCase, status: entry.status,
       ...(position ? { position } : {}), eta, joinedAt: entry.createdAt,
-      ...(hold ? { hold: { region: { id: region.id, label: region.label }, state: hold.state, expiresAt: hold.expiresAt } } : {}),
+      ...(hold ? { hold } : {}),
     };
   }
 

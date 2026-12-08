@@ -111,7 +111,7 @@ export function registerGrowthRoutes(app: Hono<any>, deps: RegisterGrowthDeps): 
   seedIfOn();
   deps.flags?.onFlagChange(PLATFORM_FEATURE_FLAGS.growthStarterCampaigns, seedIfOn);
   app.route('/', createClaimRoutes({
-    db: deps.db, gates, resolveUserId: deps.resolveUserId,
+    db: deps.db, gates, resolveUserId: deps.resolveUserId, sleepAfterMinutes: config.sleepAfterMinutes,
     ...(telemetry ? { telemetry } : {}),
     ...(deps.env.PLATFORM_SECRET ? { operatorSecret: deps.env.PLATFORM_SECRET } : {}),
     ...(maxProvisionAttempts ? { maxProvisionAttempts } : {}),

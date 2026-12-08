@@ -2,11 +2,12 @@ import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { createMiddleware } from 'hono/factory';
 import { z } from 'zod/v4';
-import { ClaimTokenSchema, HoldClaimRequestSchema, type HoldClaimResponse, type HoldView } from '@matrix-os/contracts/growth';
+import { ClaimTokenSchema, HoldClaimRequestSchema, type HoldClaimResponse } from '@matrix-os/contracts/growth';
 import type { PlatformDB } from '../db.js';
 import { createBoundedRateLimiter } from '../request-admission.js';
 import { timingSafeTokenEquals } from '../platform-token.js';
 import type { GrowthGates } from './flags.js';
+import { projectHoldView } from './hold-view.js';
 import { claimHold, getHoldByToken, inviteNext, MAX_INVITES_PER_ACTION } from './holds-repository.js';
 import { getFreeRegion } from './regions-repository.js';
 import { growthError, type GrowthTelemetry } from './waitlist-routes.js';
@@ -24,6 +25,7 @@ export interface ClaimRouteDeps {
   telemetry?: GrowthTelemetry;
   operatorSecret?: string;
   maxProvisionAttempts?: number;
+  sleepAfterMinutes?: number;
   now?: () => Date;
 }
 
@@ -60,13 +62,15 @@ export function createClaimRoutes(deps: ClaimRouteDeps): Hono {
     const token = ClaimTokenSchema.safeParse(c.req.param('token'));
     if (!token.success) return growthError(c, 404, 'not_found');
     try {
-      const hold = await getHoldByToken(deps.db, token.data, now());
+      const at = now();
+      const hold = await getHoldByToken(deps.db, token.data, at);
       if (!hold) return growthError(c, 404, 'not_found');
       if (hold.clerkUserId !== userId) return growthError(c, 403, 'forbidden');
       const region = await getFreeRegion(deps.db, hold.regionId);
-      const view: HoldView = {
-        region: { id: hold.regionId, label: region?.label ?? hold.regionId }, state: hold.state, expiresAt: hold.expiresAt,
-      };
+      const view = await projectHoldView({
+        db: deps.db, gates: deps.gates, clerkUserId: userId, hold, at, sleepAfterMinutes: deps.sleepAfterMinutes,
+        region: { id: hold.regionId, label: region?.label ?? hold.regionId },
+      });
       return c.json(view);
     } catch (error: unknown) {
       console.error('[growth] hold read failed', error instanceof Error ? error.name : 'unknown');
