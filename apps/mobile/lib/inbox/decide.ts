@@ -5,7 +5,7 @@ export const HITSTOP_MS = 70;
 
 export type DecisionView =
   | { phase: "sending"; option: ApprovalOption }
-  | { phase: "applied"; option: ApprovalOption }
+  | { phase: "applied"; option: ApprovalOption; decisionId: string | null; undo: "available" | "undoing" | "gone" }
   /** Another surface answered first (M4.9): calm notice with the real outcome. */
   | { phase: "elsewhere"; option: ApprovalOption | null; via: string | null }
   | { phase: "expired" }
@@ -26,7 +26,7 @@ export function decisionRequest(item: InboxItem, option: ApprovalOption, clientR
 export function viewForResult(option: ApprovalOption, result: ApprovalDecisionResult): DecisionView {
   switch (result.outcome) {
     case "applied":
-      return { phase: "applied", option };
+      return { phase: "applied", option, decisionId: result.decisionId ?? null, undo: result.decisionId ? "available" : "gone" };
     case "expired":
       return { phase: "expired" };
     case "stale":

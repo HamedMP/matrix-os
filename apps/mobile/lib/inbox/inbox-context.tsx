@@ -13,6 +13,7 @@ export interface InboxContextValue {
   /** Whether a computer's connection is down past the grace window (approve is disabled, MB-I4). */
   isOffline: (computerId: string) => boolean;
   decide: (item: MergedInboxItem, option: ApprovalOption) => Promise<void>;
+  undo: (item: MergedInboxItem) => Promise<"revoked" | "conflict" | "failed">;
   viewOf: (item: MergedInboxItem) => DecisionView | undefined;
 }
 
@@ -27,7 +28,7 @@ export function InboxProvider({ children }: { children: ReactNode }) {
     return () => clearInterval(timer);
   }, []);
   const inbox = useInbox(studio, now);
-  const { decide, viewOf } = useDecide(() => void inbox.refresh());
+  const { decide, undo, viewOf } = useDecide(() => void inbox.refresh());
   const value: InboxContextValue = {
     inbox,
     computerCount: studio.computers.length,
@@ -36,6 +37,7 @@ export function InboxProvider({ children }: { children: ReactNode }) {
       return view === "offline" || view === "reconnecting";
     },
     decide,
+    undo,
     viewOf,
   };
   return <InboxContext.Provider value={value}>{children}</InboxContext.Provider>;

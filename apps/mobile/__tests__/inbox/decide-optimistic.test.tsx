@@ -6,7 +6,9 @@ import { useDecide } from "../../lib/inbox/use-decide";
 
 let mockResult: () => Promise<ApprovalDecisionResult> = async () => ({ outcome: "applied" });
 const mockDecide = jest.fn((_id: string, _request: ApprovalDecisionRequest) => mockResult());
-const mockClient = { computer: () => ({ agents: { approvals: { decide: mockDecide } } }) };
+let mockRevokeOutcome: "revoked" | "conflict" = "revoked";
+const mockRevoke = jest.fn(async (_id: string, _request: { decisionId: string }) => ({ outcome: mockRevokeOutcome }));
+const mockClient = { computer: () => ({ agents: { approvals: { decide: mockDecide, revoke: mockRevoke } } }) };
 jest.mock("../../lib/client", () => ({ useMobileClient: () => mockClient }));
 const mockHaptic = jest.fn();
 jest.mock("../../lib/haptics", () => ({ successHaptic: () => mockHaptic() }));
@@ -39,7 +41,7 @@ describe("deciding an approval (MB-I4, APR-8)", () => {
     expect(body).toMatchObject({ revision: 7, decision: "allow_once", actionDigest: "c".repeat(64), sessionGeneration: 3 });
     expect(body.clientRequestId).toMatch(/^[0-9a-f-]{36}$/);
     await act(async () => { release({ outcome: "applied" }); await pending; });
-    expect(result.current.viewOf(item)).toEqual({ phase: "applied", option: "allow_once" });
+    expect(result.current.viewOf(item)).toMatchObject({ phase: "applied", option: "allow_once" });
   });
 
   it("reuses the clientRequestId on a retry so the decision applies once", async () => {
@@ -50,7 +52,7 @@ describe("deciding an approval (MB-I4, APR-8)", () => {
     mockResult = async () => ({ outcome: "applied", replayed: true });
     await act(async () => { await result.current.decide(item, "allow_once"); });
     expect(mockDecide.mock.calls[0]![1].clientRequestId).toBe(mockDecide.mock.calls[1]![1].clientRequestId);
-    expect(result.current.viewOf(item)).toEqual({ phase: "applied", option: "allow_once" });
+    expect(result.current.viewOf(item)).toMatchObject({ phase: "applied", option: "allow_once" });
   });
 
   it("shows the real outcome when another device answered first, never an error", async () => {
@@ -70,6 +72,28 @@ describe("deciding an approval (MB-I4, APR-8)", () => {
     const reduced = renderHook(() => useDecide());
     await act(async () => { await reduced.result.current.decide({ ...item, id: "inb_3" }, "allow_once"); });
     expect(mockHaptic).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers Undo after an applied decision and revokes it (D16)", async () => {
+    mockResult = async () => ({ outcome: "applied", decisionId: "dec_1" });
+    mockRevokeOutcome = "revoked";
+    const { result } = renderHook(() => useDecide());
+    await act(async () => { await result.current.decide({ ...item, id: "u1" }, "allow_once"); });
+    expect(result.current.viewOf({ ...item, id: "u1" })).toMatchObject({ phase: "applied", undo: "available", decisionId: "dec_1" });
+    let outcome = "";
+    await act(async () => { outcome = await result.current.undo({ ...item, id: "u1" }); });
+    expect(outcome).toBe("revoked");
+    expect(mockRevoke).toHaveBeenCalledWith("apr_1", { decisionId: "dec_1" });
+    expect(result.current.viewOf({ ...item, id: "u1" })).toBeUndefined();
+  });
+
+  it("says Already applied when the agent acted before Undo", async () => {
+    mockResult = async () => ({ outcome: "applied", decisionId: "dec_2" });
+    mockRevokeOutcome = "conflict";
+    const { result } = renderHook(() => useDecide());
+    await act(async () => { await result.current.decide({ ...item, id: "u2" }, "allow_once"); });
+    await act(async () => { await result.current.undo({ ...item, id: "u2" }); });
+    expect(result.current.viewOf({ ...item, id: "u2" })).toMatchObject({ phase: "applied", undo: "gone" });
   });
 });
 
