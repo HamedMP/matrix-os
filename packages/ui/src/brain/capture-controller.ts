@@ -34,6 +34,7 @@ export interface CaptureControllerOptions {
 
 export function captureTargetLabel(target: BrainCaptureTarget): string {
   if (target.kind === "daily") return "Today";
+  if (target.kind === "todo") return "Todo";
   return (target.path.split("/").pop() ?? target.path).replace(/\.md$/i, "");
 }
 

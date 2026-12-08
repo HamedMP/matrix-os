@@ -17,7 +17,8 @@ export interface CaptureOverlayProps {
 }
 
 function sameTarget(a: BrainCaptureTarget, b: BrainCaptureTarget): boolean {
-  return a.kind === b.kind && (a.kind === "daily" || (b.kind === "note" && a.path === b.path));
+  if (a.kind === "note" || b.kind === "note") return a.kind === "note" && b.kind === "note" && a.path === b.path;
+  return a.kind === b.kind;
 }
 
 /** Live, model-free detection of people, tags and dates while typing. */
@@ -68,6 +69,7 @@ export function CaptureOverlay({ client, onSubmit, onClose, onAsk, stamp = local
     const list: BrainCaptureTarget[] = [{ kind: "daily" }];
     const suggested = detection?.suggestedTarget;
     if (suggested && !list.some((target) => sameTarget(target, suggested))) list.push(suggested);
+    list.push({ kind: "todo" });
     return list;
   }, [detection]);
   const target = targets[targetIndex % targets.length]!;
@@ -101,7 +103,7 @@ export function CaptureOverlay({ client, onSubmit, onClose, onAsk, stamp = local
         <footer className="mxb-capture__keys">
           <span><kbd>⏎</kbd> Save</span>
           {onAsk && <span><kbd>⌘⏎</kbd> Save and ask</span>}
-          {targets.length > 1 && <span><kbd>Tab</kbd> Change note</span>}
+          {targets.length > 1 && <span><kbd>Tab</kbd> Today, a note or Todo</span>}
           <span className="mxb-capture__spacer" />
           <span><kbd>Esc</kbd> Close</span>
         </footer>
