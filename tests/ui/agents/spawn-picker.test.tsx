@@ -35,6 +35,7 @@ describe("spawn picker (80.1)", () => {
   });
   afterEach(async () => {
     cleanup();
+    vi.restoreAllMocks();
     await services.close();
     await fixture.close();
   });
@@ -45,6 +46,19 @@ describe("spawn picker (80.1)", () => {
     expect(spawnRequestFrom({ ...defaultSpawnForm(), name: "" })).toEqual({ ok: false, field: "name" });
     expect(spawnRequestFrom({ ...defaultSpawnForm(), name: "x", labels: ["Bad Label"] })).toEqual({ ok: false, field: "labels" });
     expect(spawnRequestFrom({ ...defaultSpawnForm("computer"), name: "x" })).toEqual({ ok: false, field: "target" });
+  });
+
+  it.each([
+    ["Linux x86_64", "Ctrl+D", "Ctrl+Shift+D", "Ctrl+T", "Ctrl+K", "Ctrl+Enter"],
+    ["MacIntel", "⌘D", "⌘⇧D", "⌘T", "⌘K", "⌘↵"],
+  ])("labels the picker shortcuts for %s", (platform, right, below, tab, palette, submit) => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+    render(<SpawnPicker open onClose={vi.fn()} client={createAgentsClient(gatewayTransport(services))} onSpawned={vi.fn()} />);
+    expect(screen.getByRole("button", { name: /Split right/ })).toHaveTextContent(right);
+    expect(screen.getByRole("button", { name: /Split below/ })).toHaveTextContent(below);
+    expect(screen.getByRole("button", { name: /New tab/ })).toHaveTextContent(tab);
+    expect(screen.getByText(/Also in /)).toHaveTextContent(palette);
+    expect(screen.getByTestId("spawn-submit")).toHaveTextContent(submit);
   });
 
   it("spawns through the gateway and keeps inputs when the server refuses", async () => {

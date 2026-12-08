@@ -21,9 +21,9 @@ export const SPAWN_HARNESSES: ReadonlyArray<{ id: SpawnHarness; label: string }>
 ];
 
 export const SPAWN_TARGETS: ReadonlyArray<{ id: SpawnTarget; label: string; shortcut?: string }> = [
-  { id: "split_right", label: "Split right", shortcut: "⌘D" },
-  { id: "split_below", label: "Split below", shortcut: "⇧⌘D" },
-  { id: "tab", label: "New tab", shortcut: "⌘T" },
+  { id: "split_right", label: "Split right", shortcut: "Mod+D" },
+  { id: "split_below", label: "Split below", shortcut: "Mod+Shift+D" },
+  { id: "tab", label: "New tab", shortcut: "Mod+T" },
   { id: "space", label: "New space" },
   { id: "computer", label: "Computer…" },
 ];

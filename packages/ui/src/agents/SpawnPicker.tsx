@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import type { AgentNode, SpawnTarget } from "@matrix-os/contracts/agents-orchestration";
 import { StudioDialog } from "../studio/shell/StudioDialog.js";
+import { formatShortcut } from "../studio/primitives/primitive-model.js";
 import { Switch } from "../studio/primitives/Switch.js";
 import { AgentsClientError, type AgentsClient } from "./agents-client.js";
 import { randomRequestId } from "./request-id.js";
@@ -60,11 +61,11 @@ export function SpawnPicker({ open, onClose, client, parent, initialTarget, onSp
 
   return <StudioDialog open={open} onClose={onClose} title="Open new…"
     footer={<div className="flex w-full items-center gap-2 text-xs">
-      <span style={muted}>Also in ⌘K · and for agents: matrix spawn / matrix.spawn</span>
+      <span style={muted}>Also in {formatShortcut("Mod+K")} · and for agents: matrix spawn / matrix.spawn</span>
       <button type="button" className="ml-auto rounded-md px-2.5 py-1" onClick={onClose}>Cancel</button>
       <button type="button" disabled={busy} data-testid="spawn-submit" className="rounded-md px-2.5 py-1 font-medium disabled:opacity-60"
         style={{ background: "var(--studio-action-primary, var(--text-primary, var(--foreground)))", color: "var(--studio-action-primary-fg, var(--bg-surface, var(--background)))" }}
-        onClick={() => { void submit(); }}>{busy ? "Spawning…" : "Spawn"} <span aria-hidden="true">⌘↵</span></button>
+        onClick={() => { void submit(); }}>{busy ? "Spawning…" : "Spawn"} <span aria-hidden="true">{formatShortcut("Mod+Enter")}</span></button>
     </div>}>
     <form className="flex flex-col gap-3 text-xs" onSubmit={(event) => { event.preventDefault(); void submit(); }}
       onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && event.key === "Enter") { event.preventDefault(); void submit(); } }}>
@@ -78,7 +79,7 @@ export function SpawnPicker({ open, onClose, client, parent, initialTarget, onSp
             className="flex flex-col items-center gap-1 rounded-lg border px-2 py-2 disabled:opacity-50"
             style={{ ...border, ...(form.target === target.id ? { borderColor: "var(--studio-ring, var(--accent, #2563eb))", background: "var(--studio-surface-sunken, var(--bg-sunken, var(--muted)))" } : {}) }}>
             <span className="font-medium">{target.label}</span>
-            {target.shortcut ? <span style={muted}>{target.shortcut}</span> : null}
+            {target.shortcut ? <span style={muted}>{formatShortcut(target.shortcut)}</span> : null}
           </button>;
         })}
       </fieldset>
