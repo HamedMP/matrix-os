@@ -143,6 +143,7 @@ export function SharedChatComposer({
   layout = "default",
   speech,
   planApprovable = false,
+  memorySwitch,
 }: {
   permissionModeRequest?: number;
   /** Bumping this opens the model and provider picker. */
@@ -195,6 +196,8 @@ export function SharedChatComposer({
   speech?: { scopeKey: string; onDraft: (text: string) => void };
   /** WS-5 Plan mode: a plan reply is waiting for approval (last message is the agent's, no run active). */
   planApprovable?: boolean;
+  /** WS-5 "Remember this chat" switch, built by the host that knows the chat. */
+  memorySwitch?: ReactNode;
 }) {
   const [dismissedSuggestionKey, setDismissedSuggestionKey] = useState<string | null>(null);
   const anchorRef = useRef<HTMLDivElement>(null);
@@ -587,6 +590,7 @@ export function SharedChatComposer({
             />}
             <ChatComposerOptionControls controls={optionControls} openRequest={permissionModeRequest} menuSide={menuSide} />
             {planControl}
+            {memorySwitch}
           </>
         )}
       />
