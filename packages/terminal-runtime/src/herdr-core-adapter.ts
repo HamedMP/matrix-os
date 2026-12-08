@@ -120,7 +120,12 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
   private connecting: Promise<HcConnection> | null = null;
   private current: HcConnection | null = null;
   /** Open attachments by address, so input without a viewer reuses one. Bounded by the pool's MAX_OPEN_STREAMS. */
-  private readonly streams = new Map<string, { stream: HcStream; binding: string; invalidate(): void }>();
+  private readonly streams = new Map<string, {
+    stream: HcStream; binding: string;
+    /** The core connection that checked the terminal's labels; a later connection may be another core. */
+    verifiedOn: HcConnection | null;
+    invalidate(): void;
+  }>();
   /** Attachments spread over connections, since one connection carries only 32 streams. */
   private readonly attachPool: HcStreamPool;
   private readonly timeoutMs: number;
@@ -274,16 +279,29 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
   }
 
   /**
+   * The exit of a tab whose program finished while nobody observed it, from
+   * the finished terminal carrying the tab's labels. Undefined when the core
+   * holds no finished terminal for the tab: it is still running, or it is gone.
+   */
+  async endedTabExit(sessionName: string, internalName: string): Promise<{ exitCode: number | null } | undefined> {
+    const listed = await this.listWorkspace(sessionName, { [HERDR_LABEL.tab]: internalName }, true);
+    if (listed.some((terminal) => !isFinished(terminal))) return undefined;
+    const ended = listed.at(-1);
+    return ended ? { exitCode: ended.exit_code ?? null } : undefined;
+  }
+
+  /**
    * Ends the program and, with `remove`, drops the finished terminal. It
-   * returns only once the core shows the terminal finished or gone, so the
-   * runtime never forgets a tab whose program is still running.
+   * returns only once the core confirms the outcome: gone for `remove`
+   * (Delete), finished or gone otherwise (Close). A terminal the core kept is
+   * a failure, so the runtime keeps the tab's record and the owner can retry.
    */
   private async end(address: string, remove = true): Promise<void> {
     for (const method of remove ? ["terminal.kill", "terminal.rm"] : ["terminal.kill"]) {
       try {
         await this.call(method, { terminal: address });
       } catch (error: unknown) {
-        // Already ended or removed is the outcome we want; anything else is a failure.
+        // Already ended or removed is the outcome we want; the check below decides.
         if (!(error instanceof HcCallError)) throw error;
         if (!notFound(error) && error.kind !== "finished" && error.kind !== "not_finished") {
           console.warn("[terminal-runtime] herdr-core", method, "refused:", error.kind);
@@ -294,26 +312,37 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
       if (notFound(error)) return null;
       throw error;
     });
-    if (left && !(left.success && isFinished(left.data))) throw new TerminalRuntimeError("failed");
+    if (left && (remove || !(left.success && isFinished(left.data)))) throw new TerminalRuntimeError("failed");
   }
 
-  async closeTab(sessionName: string, tabId: number, remove = true): Promise<void> {
+  /**
+   * Ends a tab's terminal only while the address still carries this
+   * workspace's and this tab's labels (E6). A saved address that now names
+   * another tab, or the owner's own terminal, is left alone: this tab's
+   * terminal is already gone. One `terminal.get`, never the workspace's list,
+   * so a failed launch is rolled back at any workspace size.
+   */
+  private async endOwn(sessionName: string, tabId: number, internalName: string | undefined, remove: boolean): Promise<void> {
+    if (!internalName) throw new TerminalRuntimeError("failed");
     const address = herdrTabIdToAddress(tabId);
-    // One terminal, not the workspace's list: a failed launch is rolled back at any workspace size.
-    const got = TerminalSchema.safeParse(await this.call("terminal.get", { terminal: address }).catch((error: unknown) => {
-      if (notFound(error)) return null;
+    try {
+      await this.ownTerminal(sessionName, `terminal_${tabId}`, internalName);
+    } catch (error: unknown) {
+      if (error instanceof TerminalRuntimeError && error.code === "not_found") return;
       throw error;
-    }));
-    // E6: never end a terminal that is not this workspace's.
-    if (!got.success || !isMatrixTerminal(got.data.labels) || got.data.labels?.[HERDR_LABEL.workspace] !== sessionName) return;
+    }
     if (remove) this.dropStream(address);
     await this.end(address, remove);
   }
 
+  async closeTab(sessionName: string, tabId: number, internalName?: string): Promise<void> {
+    await this.endOwn(sessionName, tabId, internalName, true);
+  }
+
   /** Close ends the tab's program; the core's `finished` event then runs the canonical exit. Other pane actions are Zellij's. */
-  async paneAction(sessionName: string, tabId: number, _paneId: string, action: { type: string }): Promise<void> {
+  async paneAction(sessionName: string, tabId: number, _paneId: string, action: { type: string }, internalName?: string): Promise<void> {
     if (action.type !== "close") throw new TerminalRuntimeError("unavailable");
-    await this.closeTab(sessionName, tabId, false);
+    await this.endOwn(sessionName, tabId, internalName, false);
   }
 
   async deleteSession(sessionName: string): Promise<void> {
@@ -358,6 +387,7 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
     onExit: (exitCode: number | null) => void;
   }): Promise<ZellijAttachment> {
     const { address } = await this.ownTerminal(sessionName, input.paneId, input.internalName);
+    const verifiedOn = this.current;
     const lease = await this.leaseStream();
     let closedByUs = false;
     let stream: HcStream;
@@ -406,6 +436,7 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
     this.streams.set(address, {
       stream,
       binding: `${sessionName} ${input.internalName}`,
+      verifiedOn,
       invalidate: () => { if (!closedByUs) { close(); input.onExit(null); } },
     });
     return {
@@ -423,8 +454,12 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
   async writeToPane(sessionName: string, paneId: string, data: Uint8Array, internalName?: string): Promise<void> {
     const address = requireAddress(paneId);
     const open = this.streams.get(address);
-    // A stream is reused only for the tab it was opened for; otherwise it is closed and the labels are checked again.
-    if (open?.binding === `${sessionName} ${internalName}`) { open.stream.write(Buffer.from(data)); return; }
+    // A stream is reused only for the tab it was opened for, and only while the core connection that
+    // checked its labels is still the current one; otherwise it is closed and the labels are checked again.
+    if (open?.binding === `${sessionName} ${internalName}` && open.verifiedOn !== null && open.verifiedOn === this.current) {
+      open.stream.write(Buffer.from(data));
+      return;
+    }
     if (open) this.dropStream(address);
     // No viewer: attach at the terminal's own size so input never resizes it.
     const terminal = await this.ownTerminal(sessionName, paneId, internalName);

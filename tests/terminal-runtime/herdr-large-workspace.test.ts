@@ -50,14 +50,14 @@ describe("herdr workspace past 2,048 terminals", () => {
   it("closes a tab, so a failed launch can always be rolled back", async () => {
     const list = terminalsFor(WS, COUNT);
     const { adapter, ended } = adapterOver(list);
-    await adapter.closeTab(WS, COUNT);
+    await adapter.closeTab(WS, COUNT, `tab-${COUNT}`);
     expect(ended).toEqual([herdrTabIdToAddress(COUNT)]);
     expect(list).toHaveLength(COUNT - 1);
   });
 
   it("still never ends another workspace's terminal (E6)", async () => {
     const { adapter, ended } = adapterOver(terminalsFor(OTHER, 3));
-    await adapter.closeTab(WS, 2);
+    await adapter.closeTab(WS, 2, "tab-2");
     expect(ended).toEqual([]);
   });
 
