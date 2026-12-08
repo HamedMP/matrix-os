@@ -77,11 +77,17 @@ function RuntimeUsage({ api, owner, runtimeSlot, authGeneration, computers }: {
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     })).snapshot;
   }, [api, owner, runtimeSlot, syncedAt]);
+  const loadLocal = useCallback(async (_computer: { id: string }, signal: AbortSignal) => {
+    signal.throwIfAborted();
+    const snapshot = await invoke("runtime:ai-usage", { runtimeSlot, authGeneration });
+    signal.throwIfAborted();
+    return snapshot;
+  }, [runtimeSlot, authGeneration]);
   const status = result?.attempt === attempt ? result.status : "syncing";
   return (
     <>
       {api && owner ? <p className="mx-usage-sub" role="status">{syncLabels[status]}</p> : null}
-      <AiUsagePage computers={computers} load={load} onRefresh={() => setAttempt((value) => value + 1)} />
+      <AiUsagePage computers={computers} load={load} loadLocal={owner ? loadLocal : undefined} onRefresh={() => setAttempt((value) => value + 1)} />
     </>
   );
 }

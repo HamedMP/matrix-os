@@ -18,25 +18,26 @@ export function useFleetUsage(input: {
   load(computer: FleetComputer, signal: AbortSignal): Promise<UsageSnapshot>;
   range: UsageRange;
   timeZone: string;
+  timeoutMs?: number;
 }) {
   const [cache] = useState(() => ({ current: createFleetUsageCache() }));
-  const [loaded, setLoaded] = useState<{ range: UsageRange; parts: FleetComputerUsage[] } | null>(null);
+  const [loaded, setLoaded] = useState<{ computers: readonly FleetComputer[]; range: UsageRange; parts: FleetComputerUsage[] } | null>(null);
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
-  const { computers, load, range, timeZone } = input;
-  const parts = loaded?.range === range ? loaded.parts : null;
+  const { computers, load, range, timeZone, timeoutMs } = input;
+  const parts = loaded?.range === range && loaded.computers === computers ? loaded.parts : null;
 
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
-    loadFleetUsage({ computers, load, cache: cache.current, range, timeZone, signal: controller.signal })
-      .then((next) => { if (!controller.signal.aborted) setLoaded({ range, parts: next }); })
+    loadFleetUsage({ computers, load, cache: cache.current, range, timeZone, timeoutMs, signal: controller.signal })
+      .then((next) => { if (!controller.signal.aborted) setLoaded({ computers, range, parts: next }); })
       .catch((error: unknown) => {
         if (!controller.signal.aborted) console.warn("[ai-usage] fleet load failed", error instanceof Error ? error.name : typeof error);
       })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [cache, computers, load, range, timeZone, revision]);
+  }, [cache, computers, load, range, timeZone, timeoutMs, revision]);
 
   useEffect(() => {
     const current = cache.current;

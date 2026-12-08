@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHistoryReports } from "@matrix-os/contracts/ai-usage";
 
 const { invoke, get, identity } = vi.hoisted(() => ({
-  invoke: vi.fn<(channel: string, payload: unknown) => Promise<{ status: "synced"; syncedAt: string }>>(),
+  invoke: vi.fn<(channel: string, payload: unknown) => Promise<unknown>>(),
   identity: { owner: "user_a" as string | null, authGeneration: 3 },
   get: vi.fn<(path: string) => Promise<unknown>>(),
 }));
@@ -38,6 +38,8 @@ function indexedUsage(hasMacRun: boolean) {
   } };
 }
 
+beforeAll(() => { Element.prototype.scrollIntoView = vi.fn(); });
+
 beforeEach(() => {
   identity.owner = "user_a";
   identity.authGeneration = 3;
@@ -46,7 +48,10 @@ beforeEach(() => {
   const backup = { version: 1, ownerId: "user_a", report: indexedUsage(true) };
   get.mockReset().mockImplementation(async (path) => path.startsWith("/api/ai-usage") ? live : backup);
 });
-afterEach(cleanup);
+afterEach(async () => {
+  cleanup();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+});
 
 describe("Electron Studio AI usage", () => {
   it("shows the shared cache-write total from a Claude history report", async () => {
@@ -95,6 +100,33 @@ describe("Electron Studio AI usage", () => {
     transfer.resolve(synced);
     expect(await screen.findByText("Codex")).toBeTruthy();
     expect(screen.getByText("Usage synced from this Mac.")).toBeTruthy();
+  });
+
+  it("opens a partial local scan on an unpaired Mac and can return to Matrix history", async () => {
+    invoke.mockImplementation(async (channel) => {
+      if (channel === "runtime:ai-usage-sync") return { status: "unpaired" };
+      return { version: 1, issues: 0, events: [{
+        id: "local-run", session: "mac", agent: "claude", model: "claude-opus-5", timestamp: now.toISOString(),
+        input: 24_000, cachedInput: 0, cacheWrite: 0, output: 1_000,
+      }] };
+    });
+    const { default: AiUsageStudioPage } = await import("../../desktop/src/renderer/src/features/settings/sections/AiUsageStudioPage");
+    render(<AiUsageStudioPage />);
+    expect(await screen.findByText("No AI usage yet")).toBeTruthy();
+    expect(screen.getByText("Mac usage sync is not set up.")).toBeTruthy();
+    expect(invoke).not.toHaveBeenCalledWith("runtime:ai-usage", expect.anything());
+
+    const source = screen.getByRole("combobox", { name: "Usage source" });
+    fireEvent.keyDown(source, { key: "ArrowDown" });
+    fireEvent.keyDown(await screen.findByRole("option", { name: "Recent local scan (partial)" }), { key: "Enter" });
+    expect(await screen.findByText("claude-opus-5")).toBeTruthy();
+    expect(source.textContent).toContain("Recent local scan (partial)");
+    expect(invoke).toHaveBeenCalledWith("runtime:ai-usage", { runtimeSlot: "studio", authGeneration: 3 });
+
+    fireEvent.keyDown(source, { key: "ArrowDown" });
+    fireEvent.keyDown(await screen.findByRole("option", { name: /Matrix history/ }), { key: "Enter" });
+    expect(await screen.findByText("No AI usage yet")).toBeTruthy();
+    expect(screen.queryByText("claude-opus-5")).toBeNull();
   });
 
   it("keeps computer usage on a failed sync and forces a retry on Refresh", async () => {
