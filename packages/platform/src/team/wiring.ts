@@ -25,7 +25,7 @@ import { createTeamAppAccessRoutes } from "./app-access-routes.js";
 import { createTeamJoinRoutes } from "./join-routes.js";
 import { createShareLinkRoutes } from "./share-link-routes.js";
 import { TeamJoin, type JoinUpstream } from "./join.js";
-import { createTeamMembershipHook } from "./membership-hook.js";
+import { createTeamMembershipHook, sweepUnresolvedRevokes } from "./membership-hook.js";
 import type { MembershipProjectionHook } from "../organizations/commands.js";
 import { createTeamRosterRoutes } from "./roster-routes.js";
 import { createOrgUsageRoutes } from "./org-usage-routes.js";
@@ -128,6 +128,7 @@ export async function createTeamOrg(options: {
   let join: TeamJoin | null = null;
   let cleanups: ClerkCleanups | null = null;
   let membershipHook: MembershipProjectionHook | null = null;
+  let sweepRevokes: (() => Promise<number>) | undefined;
   let appAccess: TeamAppAccess | null = null;
   if (options.db) {
     await bootstrapTeamOrgDatabase(options.db);
@@ -206,8 +207,10 @@ export async function createTeamOrg(options: {
         } : {}),
       },
     });
-    membershipHook = createTeamMembershipHook({ db: options.db, cleanups, now, ...(joinUpstream ? { upstream: joinUpstream } : {}) });
+    const reconciliation = { db: options.db, cleanups, now, ...(joinUpstream ? { upstream: joinUpstream } : {}) };
+    membershipHook = createTeamMembershipHook(reconciliation);
     organizations?.setMembershipHook?.(membershipHook);
+    sweepRevokes = () => sweepUnresolvedRevokes({ ...reconciliation, ...(organizations ? { reconcile: (id: string) => organizations.projection.reconcile(id) } : {}) });
     invites = new TeamInvites({ db: options.db, groups, cleanups, appOrigin: resolveAppOrigin(options.env), now, ...(upstream ? { upstream } : {}) });
     join = new TeamJoin({
       db: options.db,
@@ -256,7 +259,7 @@ export async function createTeamOrg(options: {
     sweepTimer = setInterval(() => {
       if (sweeping) return;
       sweeping = Promise.all([
-        sweeper.expireDue(), joiner.retryAwaitingUpstream(), joiner.settleProjectedEmailInvites(), cleaner.run(),
+        sweeper.expireDue(), joiner.retryAwaitingUpstream(), joiner.settleProjectedEmailInvites(), cleaner.run(), sweepRevokes?.(),
         requests.sweep(), orders?.expireQuotes() ?? Promise.resolve(0),
         handovers?.resumeStalled() ?? Promise.resolve(0), handovers?.endExpiredReadonly() ?? Promise.resolve(0),
       ])
