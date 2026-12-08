@@ -20,7 +20,7 @@ describe('credit state', () => {
   beforeEach(async () => {
     ({ db } = await createTestPlatformDb());
     await enableGlobalPolicy(db);
-    setFreeAiPolicyGate(async () => true);
+    setFreeAiPolicyGate({ enabled: async (_flag, owner) => owner === 'user_free' });
     await seedFigmaFreeAiPolicy(db, DAY);
   });
   afterEach(async () => { setFreeAiPolicyGate(null); await destroyTestPlatformDb(db); });
@@ -34,6 +34,8 @@ describe('credit state', () => {
       promotionalGrantedMicrousd: 5 * USD, promotionalRemainingMicrousd: 4_400_000, addonRemainingMicrousd: 0,
       addonNeverExpires: false, dailyCapMicrousd: USD, spentTodayMicrousd: 600_000, resetAt: '2026-12-09T00:00:00.000Z',
     });
+    const outsideCohort = await readCreditState(db, { ownerId: 'user_outside', free: true, at: DAY });
+    expect(outsideCohort.dailyCapMicrousd).toBeNull();
   });
 
   it('lifts the cap with add-on credit and reports that it never expires', async () => {
