@@ -11,6 +11,8 @@ import { MAX_OVERLAY_TRANSCRIPT, type MatrixAgentChatPort, type MatrixAgentTrans
 
 export interface MatrixAgentBodyProps {
   port: MatrixAgentChatPort;
+  /** The shell's inline setup actions, rendered only in the open rabbit. */
+  onboardingContent?: ReactNode;
   /** The owner's first name for "Hey Hamed"; the greeting drops it when unknown. */
   greetingName?: string;
   /** The agent's recent turns in its Chat; shown in place of the greeting once there are any. */
@@ -96,7 +98,7 @@ function Transcript({ items, working }: { items: readonly MatrixAgentTranscriptI
 }
 
 /** The agent's body, shared by the overlay (18.4) and the Studio side panel (16.1). */
-export function MatrixAgentBody({ port, greetingName, transcript = [], working = false, onChangeModel, onConnectApps, onTalk, talkNotice, modelLabel = "Matrix AI" }: MatrixAgentBodyProps) {
+export function MatrixAgentBody({ port, onboardingContent, greetingName, transcript = [], working = false, onChangeModel, onConnectApps, onTalk, talkNotice, modelLabel = "Matrix AI" }: MatrixAgentBodyProps) {
   const store = useMatrixAgentStore();
   const context = useMatrixAgent((snapshot) => snapshot.context);
   const dismissed = useMatrixAgent((snapshot) => snapshot.dismissedContext);
@@ -118,6 +120,7 @@ export function MatrixAgentBody({ port, greetingName, transcript = [], working =
       <ContextChips context={context} dismissed={dismissed} onDismiss={(key) => store.dismissContext(key)} />
       {hasTranscript ? null : <QuickStarts onPick={pick} />}
       {onConnectApps && !hasTranscript ? <button type="button" className="matrix-agent-link" onClick={onConnectApps}>Connect apps first</button> : null}
+      {onboardingContent}
       <Composer port={port} onTalk={onTalk} focusKey={openGeneration + focusKey} />
       {!onTalk && talkNotice ? <p className="matrix-agent-talk-notice" role="note">{talkNotice}</p> : null}
     </div>

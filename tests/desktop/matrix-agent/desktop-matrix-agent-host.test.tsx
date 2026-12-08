@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import DesktopMatrixAgentHost from "../../../desktop/src/renderer/src/features/matrix-agent/DesktopMatrixAgentHost";
 
 vi.mock("@matrix-os/ui/matrix-agent", () => ({
-  MatrixAgentOverlay: () => <div data-testid="agent-overlay" />,
+  MatrixAgentOverlay: ({ onboardingContent }: { onboardingContent?: React.ReactNode }) => <div data-testid="agent-overlay">{onboardingContent}</div>,
   MinimizedRabbit: () => <div data-testid="minimized-rabbit" />,
   matrixAgentStore: { reset: vi.fn() },
   overlayTalkAction: () => undefined,
@@ -40,9 +40,10 @@ it("keeps the overlay and Talk mounted while Studio hides the floating rabbit", 
   const overlay = screen.getByTestId("agent-overlay");
   const talk = screen.getByTestId("talk-layer");
 
-  rerender(<DesktopMatrixAgentHost showMinimizedRabbit={false} />);
+  rerender(<DesktopMatrixAgentHost showMinimizedRabbit={false} onboardingContent={<button>Continue setup</button>} />);
   expect(screen.queryByTestId("minimized-rabbit")).toBeNull();
   expect(screen.getByTestId("agent-overlay")).toBe(overlay);
+  expect(overlay).toContainElement(screen.getByRole("button", { name: "Continue setup" }));
   expect(screen.getByTestId("talk-layer")).toBe(talk);
 
   rerender(<DesktopMatrixAgentHost />);
