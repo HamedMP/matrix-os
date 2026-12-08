@@ -62,9 +62,19 @@ export async function startSlackCompany(options:{ownerId:string;repository:ChatR
   const routes=createCompanyBrainRoutes({service:brain});
   // Spec 2795 A2: remove Slack thread context stored by earlier releases, in the background.
   const scrubStop=new AbortController();
-  const scrub=runSlackStorageScrub({db:repository.kysely as unknown as Kysely<unknown>,ownerId:options.ownerId,brain,signal:scrubStop.signal})
-    .then((result)=>{ if(!result.skipped) console.info("[slack-storage-scrub] finished",{inbox:result.inbox,brain:result.brain,chatMessages:result.chatMessages,queuedTurns:result.queuedTurns,failures:result.failures}); })
-    .catch((error:unknown)=>{ console.warn("[slack-storage-scrub] unavailable",error instanceof Error ? error.name : "UnknownError"); });
+  // Passes repeat every 10 minutes until one completes (unsettled receipts and Brain conflicts defer completion).
+  const scrub=(async()=>{
+    for(let pass=0;pass<144 && !scrubStop.signal.aborted;pass++){
+      try{
+        const result=await runSlackStorageScrub({db:repository.kysely as unknown as Kysely<unknown>,ownerId:options.ownerId,brain,signal:scrubStop.signal});
+        if(result.skipped)return;
+        console.info("[slack-storage-scrub] pass",{inbox:result.inbox,brain:result.brain,chatMessages:result.chatMessages,queuedTurns:result.queuedTurns,
+          previews:result.previews,deferred:result.deferred,failures:result.failures});
+        if(!result.failures && !result.deferred)return;
+      }catch(error:unknown){ console.warn("[slack-storage-scrub] unavailable",error instanceof Error ? error.name : "UnknownError"); }
+      await new Promise<void>((resolve)=>{ const timer=setTimeout(resolve,600_000); scrubStop.signal.addEventListener("abort",()=>{clearTimeout(timer);resolve();},{once:true}); });
+    }
+  })();
   const stopScrub=async()=>{ scrubStop.abort(); await scrub; };
   if(!collaboration.chatExecutionAdapter || !collaboration.sharedAiCapability?.eligibility.matrixBot || !options.bots.adapter) {
     return {brain,routes,service:undefined,async close(){await stopScrub();}};
