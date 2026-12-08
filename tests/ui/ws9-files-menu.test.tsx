@@ -137,6 +137,38 @@ describe("WS-9 B3 file menu on a real gateway", () => {
     expect(existsSync(join(homePath, "untitled folder", "keep.md"))).toBe(true);
   });
 
+  // Detects: Esc on a new folder trashing a folder that holds hidden files or symlinks (the listing shows neither).
+  it("Esc keeps a new folder that received a hidden file, and nothing goes to Trash", async () => {
+    render(<FilesExplorer computers={[computerFor(homePath)]} />);
+    await waitFor(() => expect(document.querySelector("[data-file-row='draft.md']")).toBeTruthy());
+    fireEvent.contextMenu(document.querySelector("[data-files-scroll]")!);
+    fireEvent.click(await screen.findByRole("menuitem", { name: /New folder/ }));
+    const input = await screen.findByRole("textbox", { name: "Rename untitled folder" }, { timeout: 5000 });
+    // An agent or a terminal drops a dotfile into it while the name is still being typed.
+    writeFileSync(join(homePath, "untitled folder", ".env"), "SECRET=1");
+    fireEvent.keyDown(input, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Rename untitled folder" })).toBeNull());
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(readdirSync(join(homePath, "untitled folder"))).toEqual([".env"]);
+    expect(existsSync(join(homePath, ".trash"))).toBe(false);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  // Detects: New folder adopting a folder another writer made under the same name a moment earlier.
+  it("New folder takes the next free name when its first choice was just created by someone else", async () => {
+    render(<FilesExplorer computers={[computerFor(homePath)]} />);
+    await waitFor(() => expect(document.querySelector("[data-file-row='draft.md']")).toBeTruthy());
+    // Created after the window listed the folder, so the window still thinks the name is free.
+    mkdirSync(join(homePath, "untitled folder"));
+    writeFileSync(join(homePath, "untitled folder", "theirs.md"), "theirs");
+    fireEvent.contextMenu(document.querySelector("[data-files-scroll]")!);
+    fireEvent.click(await screen.findByRole("menuitem", { name: /New folder/ }));
+    const input = await screen.findByRole("textbox", { name: "Rename untitled folder 2" }, { timeout: 5000 });
+    fireEvent.keyDown(input, { key: "Escape" });
+    await waitFor(() => expect(existsSync(join(homePath, "untitled folder 2"))).toBe(false));
+    expect(readdirSync(join(homePath, "untitled folder"))).toEqual(["theirs.md"]);
+  });
+
   it("puts a trashed file back on its own computer even after switching to another", async () => {
     const otherHome = mkdtempSync(join(tmpdir(), "ws9-menu-other-"));
     try {

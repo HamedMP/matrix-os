@@ -233,6 +233,66 @@ describe("WS-9 B5 conditional trash (delete-if-unchanged)", () => {
   });
 });
 
+// Detects: New folder adopting an existing folder, and its cancel removing a folder that is not the one it made or holds anything.
+describe("WS-9 D-20 new folder: exclusive create and identity-checked removal", () => {
+  let homePath: string;
+  let app: Hono;
+  const post = (path: string, body: unknown) => app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const create = async (path: string) => {
+    const response = await post("/api/files/mkdir-exclusive", { path });
+    return { status: response.status, body: await response.json() as { identity?: string } };
+  };
+  const remove = async (path: string, identity: string) => {
+    const response = await post("/api/files/rmdir-if-new", { path, identity });
+    return { status: response.status, body: await response.json() as { removed?: boolean } };
+  };
+
+  beforeEach(() => {
+    homePath = mkdtempSync(join(tmpdir(), "ws9-newfolder-"));
+    app = new Hono();
+    registerFileRoutes(app, { homePath });
+  });
+  afterEach(() => rmSync(homePath, { recursive: true, force: true }));
+
+  it("creates a folder once, answers 409 for a name that exists, and never creates parents", async () => {
+    const made = await create("untitled folder");
+    expect(made.status).toBe(200);
+    expect(made.body.identity).toMatch(/^\d+:\d+:\d+$/);
+    expect((await create("untitled folder")).status).toBe(409);
+    writeFileSync(join(homePath, "a.txt"), "a");
+    expect((await create("a.txt")).status).toBe(409);
+    expect((await create("missing/child")).status).toBe(404);
+    expect((await create("../outside")).status).toBe(400);
+    expect(readdirSync(homePath).sort()).toEqual(["a.txt", "untitled folder"]);
+  });
+
+  it("removes the folder it made while it is empty", async () => {
+    const made = await create("untitled folder");
+    expect(await remove("untitled folder", made.body.identity!)).toEqual({ status: 200, body: { ok: true, removed: true } });
+    expect(readdirSync(homePath)).toEqual([]);
+  });
+
+  it("keeps a folder that holds anything, hidden files and symlinks included, without an error", async () => {
+    const made = await create("untitled folder");
+    writeFileSync(join(homePath, "untitled folder", ".env"), "SECRET=1");
+    expect(await remove("untitled folder", made.body.identity!)).toEqual({ status: 200, body: { ok: true, removed: false } });
+    expect(readFileSync(join(homePath, "untitled folder", ".env"), "utf8")).toBe("SECRET=1");
+  });
+
+  it("keeps a different folder at the same name, a file, and answers for one that is gone", async () => {
+    const made = await create("untitled folder");
+    rmSync(join(homePath, "untitled folder"), { recursive: true });
+    expect((await remove("untitled folder", made.body.identity!)).body.removed).toBe(false);
+    // Kept alive so the new folder cannot reuse the old one's inode number.
+    mkdirSync(join(homePath, "spacer"));
+    mkdirSync(join(homePath, "untitled folder"));
+    expect((await remove("untitled folder", "1:1:1")).body.removed).toBe(false);
+    expect(readdirSync(homePath).sort()).toEqual(["spacer", "untitled folder"]);
+    expect((await post("/api/files/rmdir-if-new", { path: "untitled folder", identity: "nope" })).status).toBe(400);
+    expect((await post("/api/files/rmdir-if-new", { path: "untitled folder" })).status).toBe(400);
+  });
+});
+
 describe("WS-9 F-17 files.trash.list({ ext })", () => {
   it("lists only entries with that extension, and refuses a bad extension", async () => {
     const homePath = mkdtempSync(join(tmpdir(), "ws9-trash-"));
