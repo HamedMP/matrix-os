@@ -4,6 +4,7 @@
  * package; the host transport keeps authentication, timeouts and response negotiation, as the other UI clients do.
  */
 import {
+  CanonicalChatMemoryRememberedPayloadSchema, type CanonicalChatMemoryRememberedPayload,
   CanonicalChatIdSchema, CanonicalChatRunIdSchema, CanonicalChatRecordSchema, CanonicalChatRequestIdSchema, CanonicalForkChatRequestSchema,
   CanonicalForkChatResponseSchema, type CanonicalForkChatRequest, type CanonicalForkChatResponse,
   CanonicalChatRewindStateSchema, CanonicalRewindChatRequestSchema, CanonicalRewindChatResponseSchema, CanonicalUndoRewindRequestSchema,
@@ -11,6 +12,22 @@ import {
   MasterChatListResponseSchema, MasterChatResponseSchema, chatCreatePrefill, chatCreateTarget, chatCreateTitle,
   type CanonicalChatRecord, type ChatCreateRequest, type ChatMasterScope, type MasterChatResponse,
 } from "@matrix-os/contracts";
+
+import type { CanonicalChatEventConsumer } from "../canonical-chat-event-source.js";
+
+/** Listen on the owner chat stream negotiated with eventVersion=2. Dispose on chat change or unmount. */
+export function subscribeToChatMemoryRemembered(
+  source: CanonicalChatEventConsumer,
+  chatId: string,
+  listener: (event: CanonicalChatMemoryRememberedPayload) => void,
+): { dispose(): void } {
+  const id = CanonicalChatIdSchema.parse(chatId);
+  return source.subscribe((event) => {
+    if (event.type !== "chat.changed" || event.eventType !== "chat.memory.remembered" || event.chatId !== id) return;
+    const notice = CanonicalChatMemoryRememberedPayloadSchema.safeParse({ chatId: id, memoryId: event.memoryId });
+    if (notice.success) listener(notice.data);
+  });
+}
 
 /** Reads the validated confirmation identity from Web, Electron, or a JSON-body transport. */
 export function ws5BusyRunId(error: unknown): string | undefined {

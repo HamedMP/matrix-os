@@ -67,7 +67,7 @@ const finishRun = () => sql`UPDATE chat_runs SET status = 'completed' WHERE id =
 function runTools() {
   const app = new Hono();
   app.use("*", async (c, next) => { c.set(MATRIX_MCP_RUN_CONTEXT_KEY as never, { actorId: ownerId, runId, scope: "chat_call" } as never); await next(); });
-  app.route("/", createMemoryLearningRoutes({ learning: new MemoryLearningService(h.fixture.db as never, memory, env),
+  app.route("/", createMemoryLearningRoutes({ learning: new MemoryLearningService(h.chats, memory, env),
     port: createMemoryPort(memory), getPrincipal: () => ({ source: "jwt", userId: ownerId }), env }));
   return async (path: string, body: unknown) => (await app.request(path, {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),

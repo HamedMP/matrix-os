@@ -24,7 +24,7 @@ let registry: MatrixMcpCapabilityRegistry;
 beforeEach(async () => {
   h = await createWs5TestApp();
   memory = new MemoryRepository(h.fixture.db as never);
-  learning = new MemoryLearningService(h.fixture.db as never, memory, { MATRIX_FLAGS: "all" });
+  learning = new MemoryLearningService(h.chats, memory, { MATRIX_FLAGS: "all" });
   registry = createMatrixMcpCapabilityRegistry({ configuredOwnerId: ownerId });
   await h.chats.create(h.owner(), { id: chatId, clientRequestId: "req_bound_codex", title: "Refactor the parser" });
   await seedChatMessages(h.fixture.db, chatId, 2);

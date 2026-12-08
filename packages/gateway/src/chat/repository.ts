@@ -1,4 +1,4 @@
-import { CanonicalDeleteArchivedChatRequestSchema } from "@matrix-os/contracts";
+import { CanonicalChatMemoryRememberedPayloadSchema, CanonicalDeleteArchivedChatRequestSchema } from "@matrix-os/contracts";
 import { appendProjectSetupTranscript, type SetupTranscriptMessage } from "./project-setup-transcript.js";
 import { lockRunCollaborationScope } from "./run-scope-lock.js";
 import { projectChatChanged, projectChatSnapshot, type ProjectChatHook } from "./project-chat-hook.js";
@@ -696,6 +696,13 @@ export class ChatRepository {
     committedContent?: Pick<CanonicalChatContent, "messages" | "turns">,
   ): Promise<void> {
     const metadataOnly = this.repositoryOptions.contentProjectionMode === "metadata-only";
+    if (eventType === "chat.memory.remembered") {
+      const notice = CanonicalChatMemoryRememberedPayloadSchema.parse(payload);
+      if (notice.chatId !== chatId) throw new Error("Chat memory notice identity mismatch");
+      const event = await insertOutbox(executor, owner, chatId, revision, eventType, notice);
+      this.outboxDelivery.capture(executor, { owner, event });
+      return;
+    }
     if (typeof payload.runId === "string") {
       const queuedRun = await executor.selectFrom("chat_queued_turns")
         .select("collaboration_scope_id")
@@ -1716,7 +1723,8 @@ export class ChatRepository {
     // The explicit owner inspection replayOutbox API retains its separate full-payload behavior.
     const rows = await this.kysely.selectFrom("chat_outbox")
       .select(["cursor", "owner_type", "owner_id", "chat_id", "revision", "event_type", "created_at",
-        sql<Record<string, never>>`'{}'::jsonb`.as("payload")])
+        sql<Record<string, unknown>>`CASE WHEN event_type = 'chat.memory.remembered'
+          THEN jsonb_build_object('chatId', chat_id, 'memoryId', payload->>'memoryId') ELSE '{}'::jsonb END`.as("payload")])
       .where("owner_type", "=", owner.type).where("owner_id", "=", owner.ownerId)
       .where(publicChatIdPredicate(sql.ref("chat_id")))
       .where("cursor", ">", afterCursor ?? 0).orderBy("cursor")
