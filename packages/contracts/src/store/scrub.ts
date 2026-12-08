@@ -72,8 +72,8 @@ const RULES: readonly Rule[] = [
   { id: "secret.google", kind: "secret", confidence: "high", pattern: /AIza[0-9A-Za-z_-]{35}/g, after: "installer's own key", why: "A Google API key." },
   { id: "secret.private-key", kind: "secret", confidence: "high", pattern: /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g, after: "removed", why: "A private key." },
   { id: "secret.database-url", kind: "secret", confidence: "high", pattern: /postgres(?:ql)?:\/\/[^\s"'`]{4,300}/g, after: "removed", why: "A database connection string with credentials." },
-  { id: "secret.assignment", kind: "secret", confidence: "medium", pattern: /(?:api[_-]?key|secret|token|password)["']?\s*[:=]\s*["'][A-Za-z0-9_\-./+]{20,200}["']/gi, after: "installer's own key", why: "A value assigned to a key, secret or password." },
   { id: "credential.oauth", kind: "credential", confidence: "high", pattern: /"(?:refresh_token|access_token)"\s*:\s*"[^"]{12,}"/g, after: "removed", why: "A saved sign-in token." },
+  { id: "secret.assignment", kind: "secret", confidence: "medium", pattern: /(?:api[_-]?key|secret|token|password)["']?\s*[:=]\s*["'][A-Za-z0-9_\-./+]{20,200}["']/gi, after: "installer's own key", why: "A value assigned to a key, secret or password." },
   {
     id: "secret.high-entropy", kind: "secret", confidence: "medium",
     pattern: /\b([A-Za-z_][A-Za-z0-9_-]{0,63})["']?[ \t]{0,16}[:=][ \t]{0,16}(["'])([A-Za-z0-9_+/-]{32,200})={0,2}\2/g,
@@ -84,6 +84,9 @@ const RULES: readonly Rule[] = [
   { id: "personal.email", kind: "personal", confidence: "medium", pattern: /[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}/g, after: "someone@example.com", why: "An email address." },
   { id: "personal.phone", kind: "personal", confidence: "medium", pattern: /\+\d{1,3}[\s-]?\(?\d{1,4}\)?[\s-]?\d{3,4}[\s-]?\d{3,4}/g, after: "+1 555 0100", why: "A phone number." },
 ];
+
+// Strong hits claim their spans first, even when a new rule is added out of order.
+const RULES_BY_CONFIDENCE = [...RULES].sort((a, b) => Number(b.confidence === "high") - Number(a.confidence === "high"));
 
 const EXAMPLE_EMAIL = /@(?:example\.(?:com|org|net)|test\.com|localhost)$/i;
 
@@ -104,7 +107,7 @@ export function scanDeterministicSecrets(text: string, lineOffset = 0): (StoreSc
     return lo + 1 + lineOffset;
   };
   const covered: [number, number][] = [];
-  for (const rule of RULES) {
+  for (const rule of RULES_BY_CONFIDENCE) {
     rule.pattern.lastIndex = 0;
     for (const match of text.matchAll(rule.pattern)) {
       const start = match.index ?? 0;

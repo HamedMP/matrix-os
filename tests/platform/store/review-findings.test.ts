@@ -184,6 +184,14 @@ describe('server rescan and binary files (Codex P0)', () => {
     expect(rows.find(r => r.checkId === 'secret_rescan')).toEqual({ checkId: 'secret_rescan', status: 'passed', detail: '1_text_files_1_binary_not_scanned' });
   });
 
+  it('blocks a saved OAuth token that overlaps a generic token assignment', () => {
+    const savedToken = JSON.stringify({ access_token: 'abcdefghijklmnopqrstuvwxyz'.slice(0, 24) });
+    const files = [text('index.html', '<html>Garden</html>'), text('session.json', savedToken)];
+    const rows = runStoreChecks(files, [], Buffer.byteLength(savedToken));
+    expect(rows.find(r => r.checkId === 'secret_rescan')).toMatchObject({ status: 'failed', detail: 'high_confidence_secret' });
+    expect(scanDeterministicSecrets(savedToken)).toMatchObject([{ ruleId: 'credential.oauth', confidence: 'high' }]);
+  });
+
   it('still fails on a secret in a text file next to a binary one', () => {
     const rows = runStoreChecks([text('index.html', '<html>Garden</html>'), text('src/key.ts', `const k = '${FAKE_KEY}';`), sqlite], [], 100);
     expect(rows.find(r => r.checkId === 'secret_rescan')).toMatchObject({ status: 'failed', detail: 'high_confidence_secret' });
