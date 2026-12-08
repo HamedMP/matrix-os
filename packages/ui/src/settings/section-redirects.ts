@@ -10,6 +10,7 @@ const REDIRECTS: Readonly<Record<string, string>> = {
   "3g.2": "usage",
   "11.1": "usage",
   services: "integrations",
+  computers: "runtime",
   mcps: "mcp",
   "12.1": "mcp",
   "3g.5": "mcp",
