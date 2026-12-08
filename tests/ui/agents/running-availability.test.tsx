@@ -1,7 +1,7 @@
 // @vitest-environment gateway-renderer
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AgentsPage } from "../../../packages/ui/src/agents/AgentsPage";
 import { createAgentsClient } from "../../../packages/ui/src/agents/agents-client";
@@ -38,7 +38,10 @@ it("shows zero running agents only after every computer confirms its inventory, 
     offline = false;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByRole("tab", { name: "Running 0" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByText("Nothing running")).toBeVisible();
+    const emptyState = screen.getByTestId("running-empty");
+    expect(emptyState).toHaveTextContent("Nothing running");
+    expect(emptyState).toHaveTextContent("Start an agent to see it here.");
+    expect(within(emptyState).getByRole("button", { name: "New agent" })).toBeVisible();
     expect(lists.mock.calls.map(([id]) => id)).toEqual(["main", "remote", "remote"]);
   } finally { store.stop(); }
 });

@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { Network } from "lucide-react";
 import type { AgentNode } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentsInboxStore } from "./inbox-store.js";
 import type { RunningGrouping } from "./RunningControls.js";
@@ -103,8 +104,9 @@ export function RunningTab({ store, onOpenNode, onNewAgent, display, grouping = 
   if (sections.length === 0) {
     if (count === null) return availability;
     return <div role="status" className="flex flex-col items-center gap-2 p-10 text-center text-xs" data-testid="running-empty">
+      <Network size={16} aria-hidden="true" style={muted} />
       <p className="text-sm font-medium">Nothing running</p>
-      <p style={muted}>Agents you or your agents spawn show here with their children.</p>
+      <p style={muted}>Start an agent to see it here.</p>
       {onNewAgent ? <Button tone="studio" variant="outline" size="sm" onClick={onNewAgent}>New agent</Button> : null}
     </div>;
   }
