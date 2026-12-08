@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, open as openFile, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open as openFile, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   STORE_ARTIFACT_MAX_BYTES,
@@ -23,11 +23,14 @@ import { applyFileHashes, applyScan, decide, emptyScrubState, leaveOut, markSeen
 
 export const MAX_OPEN_DRAFTS = 3;
 const DRAFT_ID = /^[0-9a-f-]{36}$/;
+const CLEAN_GENERATION = /^clean\.[0-9a-f-]{36}$/;
+const DRAFT_TEMP = /^draft\.json\.[0-9a-f-]{36}\.tmp$/;
 
 interface StoredDraft {
   id: string; appSlug: string; revision: number; step: StorePublishDraft["step"];
   listing: StorePublishDraft["listing"]; analysis: StorePublishDraft["analysis"];
   scrub: StoreScrubStatus; state: ScrubState; files: CleanFile[];
+  cleanGeneration?: string;
   visibility: StorePublishDraft["visibility"]; autoUpdate: boolean; updatedAt: string; tables: number;
   submission?: StorePublishDraft["submission"];
   /** Set while an upload is in flight: other changes wait until the platform answered. */
@@ -89,6 +92,33 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
   let closed = false;
   let loading: Promise<void> | null = null;
 
+  function cleanName(draft: StoredDraft): string {
+    if (draft.cleanGeneration === undefined) return "clean";
+    if (!CLEAN_GENERATION.test(draft.cleanGeneration)) throw new StoreError("conflict");
+    return draft.cleanGeneration;
+  }
+
+  function cleanDir(draft: StoredDraft): string {
+    return join(root, draft.id, cleanName(draft));
+  }
+
+  async function sweepDraftFiles(dir: string, keep: string): Promise<void> {
+    for (const name of await readdir(dir)) {
+      if (name === keep) continue;
+      if (!DRAFT_TEMP.test(name) && !CLEAN_GENERATION.test(name) && name !== "clean" && name !== "clean.next" && name !== "clean.old") continue;
+      const path = join(dir, name);
+      if (!(await lstat(path)).isSymbolicLink()) await rm(path, { force: true, recursive: true });
+    }
+  }
+
+  async function removeCopy(path: string): Promise<void> {
+    try { await rm(path, { recursive: true, force: true }); }
+    catch (error) {
+      // The next load or rebuild retries cleanup using the committed generation pointer.
+      console.warn("[store] clean copy cleanup failed", error instanceof Error ? error.name : "UnknownError");
+    }
+  }
+
   async function persist(draft: StoredDraft): Promise<void> {
     const dir = join(root, draft.id);
     await mkdir(dir, { recursive: true, mode: 0o700 });
@@ -107,30 +137,33 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
   /** One shared load; a failed load is retried by the next caller instead of hiding drafts. */
   function loadAll(): Promise<void> {
     loading ??= (async () => {
-      let ids: string[] = [];
-      try { ids = await readdir(root); }
+      let entries: string[] = [];
+      try { entries = (await readdir(root, { withFileTypes: true })).filter(entry => entry.isDirectory()).map(entry => entry.name); }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-      for (const id of ids.filter(i => DRAFT_ID.test(i)).slice(0, 50)) {
+      for (const id of entries.filter(i => DRAFT_ID.test(i)).slice(0, 50)) {
+        const dir = join(root, id);
+        let draft: StoredDraft;
         try {
-          // Temporary files a crash left behind are swept on load (persist removes its own on failure).
-          const names = await readdir(join(root, id));
-          for (const name of names) {
-            if (/^draft\.json\.[0-9a-f-]{36}\.tmp$/.test(name)) await rm(join(root, id, name), { force: true });
-          }
-          // A crash during a clean-copy swap: put the checked copy back, drop the half-made one.
-          if (!names.includes("clean") && names.includes("clean.old")) await rename(join(root, id, "clean.old"), join(root, id, "clean"));
-          await rm(join(root, id, "clean.next"), { recursive: true, force: true });
-          await rm(join(root, id, "clean.old"), { recursive: true, force: true });
-          const draft = JSON.parse(await readFile(join(root, id, "draft.json"), "utf8")) as StoredDraft;
-          // A scrub or upload that was running when the gateway stopped resumes or can be retried.
-          if (draft.scrub.status === "running") draft.scrub = { ...draft.scrub, status: "paused" };
-          draft.submitting = false;
-          cache.set(id, draft);
+          draft = JSON.parse(await readFile(join(dir, "draft.json"), "utf8")) as StoredDraft;
         } catch (error) {
           // A folder without a readable draft is a creation that failed part way: remove it.
-          if ((error as NodeJS.ErrnoException).code === "ENOENT" || (error as NodeJS.ErrnoException).code === "ENOTDIR" || error instanceof SyntaxError) { await rm(join(root, id), { recursive: true, force: true }); continue; }
+          if ((error as NodeJS.ErrnoException).code === "ENOENT" || (error as NodeJS.ErrnoException).code === "ENOTDIR" || error instanceof SyntaxError) { await rm(dir, { recursive: true, force: true }); continue; }
           throw error;
         }
+        const keep = cleanName(draft);
+        if (keep === "clean") {
+          // A legacy backup, if present, predates any metadata save for the replacement.
+          const names = await readdir(dir, { withFileTypes: true });
+          if (names.some(entry => entry.name === "clean.old" && entry.isDirectory())) {
+            if (names.some(entry => entry.name === "clean" && entry.isDirectory())) await rm(join(dir, "clean"), { recursive: true, force: true });
+            await rename(join(dir, "clean.old"), join(dir, "clean"));
+          }
+        }
+        await sweepDraftFiles(dir, keep);
+        // A scrub or upload that was running when the gateway stopped resumes or can be retried.
+        if (draft.scrub.status === "running") draft.scrub = { ...draft.scrub, status: "paused" };
+        draft.submitting = false;
+        cache.set(id, draft);
       }
     })().catch((error: unknown) => { loading = null; throw error; });
     return loading;
@@ -149,25 +182,36 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
     if (draft.pendingRequestId) throw new StoreError("busy");
   }
 
-  /**
-   * Re-copies the app into a fresh folder and swaps it in only once the copy succeeded, so a failed
-   * refresh (a new symlink, an oversized file) keeps the checked copy the draft still describes.
-   */
-  async function replaceCleanCopy(id: string, appSlug: string): Promise<CleanFile[]> {
-    const dir = join(root, id);
-    const next = join(dir, "clean.next");
-    let files: CleanFile[];
-    try { files = await makeCleanCopy(join(options.homePath, "apps", appSlug), next); }
-    catch (error) { await rm(next, { recursive: true, force: true }); throw error; }
-    await rm(join(dir, "clean.old"), { recursive: true, force: true });
-    await rename(join(dir, "clean"), join(dir, "clean.old"));
-    await rename(next, join(dir, "clean"));
-    await rm(join(dir, "clean.old"), { recursive: true, force: true });
-    return files;
+  async function rebuild(draft: StoredDraft, step: "privacy" | "details"): Promise<StorePublishDraft> {
+    const dir = join(root, draft.id);
+    await sweepDraftFiles(dir, cleanName(draft));
+    const cleanGeneration = `clean.${randomUUID()}`;
+    const target = join(dir, cleanGeneration);
+    let next: StoredDraft;
+    try {
+      const files = await makeCleanCopy(join(options.homePath, "apps", draft.appSlug), target);
+      const state = applyFileHashes(draft.state, Object.fromEntries(files.map(f => [f.path, f.sha256])));
+      const analysis = await analyze(target, files);
+      const scrub = idleScrub(files.length);
+      if (step === "details") scrub.filesChecked = files.filter(f => state.files[f.path]?.scannedSha === f.sha256).length;
+      next = {
+        ...draft, cleanGeneration, files, state, scrub, step, analysis: analysisSummary(analysis),
+        listing: { ...draft.listing, integrations: mergeIntegrations(draft.listing.integrations, analysis) },
+        revision: draft.revision + 1, updatedAt: new Date(now()).toISOString(),
+        ...(step === "details" ? { submission: null } : {}),
+      };
+      // Only a committed pointer makes the replacement visible to readers.
+      await persist(next);
+    } catch (error) {
+      await removeCopy(target);
+      throw error;
+    }
+    await removeCopy(cleanDir(draft));
+    return view(next);
   }
 
   /** Reads the clean copy's text files and finds the integrations the code calls. */
-  async function analyze(id: string, files: readonly CleanFile[]): Promise<ReturnType<typeof analyzeAppCapabilities>> {
+  async function analyze(dir: string, files: readonly CleanFile[]): Promise<ReturnType<typeof analyzeAppCapabilities>> {
     // Every text file the platform will check, up to the upload's own size cap (a larger app cannot
     // be submitted anyway), so no integration call goes undeclared.
     const texts: { path: string; text: string }[] = [];
@@ -175,7 +219,7 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
     for (const file of files.filter(f => f.text)) {
       total += file.bytes;
       if (total > STORE_ARTIFACT_MAX_BYTES) break;
-      texts.push({ path: file.path, text: (await readFile(join(root, id, "clean", file.path))).toString("utf8") });
+      texts.push({ path: file.path, text: (await readFile(join(dir, file.path))).toString("utf8") });
     }
     return analyzeAppCapabilities(texts);
   }
@@ -221,7 +265,7 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
   }
 
   async function readText(draft: StoredDraft, file: CleanFile): Promise<string> {
-    const handle = await openFile(join(root, draft.id, "clean", file.path), "r");
+    const handle = await openFile(join(cleanDir(draft), file.path), "r");
     try {
       const bytes = await handle.readFile();
       if (createHash("sha256").update(bytes).digest("hex") !== file.sha256) throw new StoreError("conflict");
@@ -294,11 +338,13 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
       if (!app) throw new StoreError("not_found");
       if (app.blockedReason) throw new StoreError("incompatible");
       const id = randomUUID();
+      const cleanGeneration = `clean.${randomUUID()}`;
+      const target = join(root, id, cleanGeneration);
       let files: CleanFile[];
       let analysis: ReturnType<typeof analyzeAppCapabilities>;
       try {
-        files = await makeCleanCopy(join(options.homePath, "apps", appSlug), join(root, id, "clean"));
-        analysis = await analyze(id, files);
+        files = await makeCleanCopy(join(options.homePath, "apps", appSlug), target);
+        analysis = await analyze(target, files);
       } catch (error) {
         // A failed creation leaves nothing behind (the load-time sweep covers a crash here).
         await rm(join(root, id), { recursive: true, force: true });
@@ -310,7 +356,7 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
         analysis: { ok: analysis.ok, filesAnalyzed: analysis.filesAnalyzed, notes: analysis.notes.map(n => n.slice(0, 300)) },
         scrub: idleScrub(files.length),
         state: applyFileHashes(emptyScrubState(), Object.fromEntries(files.map(f => [f.path, f.sha256]))),
-        files, visibility: "public", autoUpdate: true, updatedAt: new Date(now()).toISOString(), tables: app.tables,
+        files, cleanGeneration, visibility: "public", autoUpdate: true, updatedAt: new Date(now()).toISOString(), tables: app.tables,
       };
       try { await persist(draft); }
       catch (error) { await rm(join(root, id), { recursive: true, force: true }); throw error; }
@@ -380,12 +426,7 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
         const draft = await get(id);
         assertEditable(draft);
         if (activeScrub === id) throw new StoreError("busy");
-        const files = await replaceCleanCopy(id, draft.appSlug);
-        const state = applyFileHashes(draft.state, Object.fromEntries(files.map(f => [f.path, f.sha256])));
-        const analysis = await analyze(id, files);
-        const next = { ...draft, files, state, analysis: analysisSummary(analysis), listing: { ...draft.listing, integrations: mergeIntegrations(draft.listing.integrations, analysis) }, revision: draft.revision + 1, scrub: { ...idleScrub(files.length), status: "idle" as const }, step: "privacy" as const, updatedAt: new Date(now()).toISOString() };
-        await persist(next);
-        return view(next);
+        return rebuild(draft, "privacy");
       });
     },
     async discard(id: string): Promise<void> {
@@ -415,7 +456,7 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
         let total = 0;
         for (const file of draft.files) {
           if (excluded.has(file.path)) continue;
-          const bytes = await readFile(join(root, draft.id, "clean", file.path));
+          const bytes = await readFile(join(cleanDir(draft), file.path));
           // The bytes sent must be the bytes the scrub checked.
           const checked = draft.state.files[file.path];
           if (createHash("sha256").update(bytes).digest("hex") !== checked?.scannedSha) throw new StoreError("conflict");
@@ -471,16 +512,8 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
         const draft = await get(id);
         if (!draft.submission) throw new StoreError("conflict");
         if (activeScrub === id) throw new StoreError("busy");
-        const files = await replaceCleanCopy(id, draft.appSlug);
-        const state = applyFileHashes(draft.state, Object.fromEntries(files.map(f => [f.path, f.sha256])));
         assertEditable(draft);
-        // New code may call new integrations: they are declared here, so the platform accepts the upload.
-        const analysis = await analyze(id, files);
-        const next: StoredDraft = { ...draft, files, state, submission: null, analysis: analysisSummary(analysis), listing: { ...draft.listing, integrations: mergeIntegrations(draft.listing.integrations, analysis) }, revision: draft.revision + 1, step: "details",
-          // Only current files whose checked hash still matches count as checked.
-          scrub: { ...idleScrub(files.length), filesChecked: files.filter(f => state.files[f.path]?.scannedSha === f.sha256).length }, updatedAt: new Date(now()).toISOString() };
-        await persist(next);
-        return view(next);
+        return rebuild(draft, "details");
       });
     },
     close(): void { closed = true; },

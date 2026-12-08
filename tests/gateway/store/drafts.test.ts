@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile, re
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StorePublishDraftSchema, type StorePublishDraft } from "../../../packages/contracts/src/store/index.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
 import { registerStoreRoutes } from "../../../packages/gateway/src/store/routes.js";
@@ -12,6 +12,21 @@ import { StoreSubmissionSchema, type StoreSubmission } from "../../../packages/c
 
 /** A fake key in the Stripe live-key shape, assembled at runtime so no key-shaped literal is committed. */
 const FAKE_STRIPE = ["sk", "live", "51HxyzABCDEFGHIJKLMNOPQRS"].join("_");
+
+vi.mock("node:fs/promises", async importOriginal => {
+  const fs = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...fs, rename: vi.fn(fs.rename) };
+});
+
+function failNextDraftSave() {
+  const mock = vi.mocked(rename);
+  const original = mock.getMockImplementation()!;
+  mock.mockImplementation(async (source, target) => {
+    if (!String(target).endsWith("/draft.json")) return original(source, target);
+    mock.mockImplementation(original);
+    throw Object.assign(new Error("draft save failed"), { code: "EIO" });
+  });
+}
 
 let root: string, homePath: string;
 const appDir = (slug: string) => join(homePath, "apps", slug);
@@ -32,7 +47,10 @@ beforeEach(async () => {
     ".env": "SECRET=1",
   });
 });
-afterEach(async () => { await rm(root, { recursive: true, force: true }); });
+afterEach(async () => {
+  vi.mocked(rename).mockReset();
+  await rm(root, { recursive: true, force: true });
+});
 
 const submitted: { auth: string | null; body: StoreSubmission }[] = [];
 function build(flags = "all", withPlatform = false, options: { loseReplies?: number; rejectFirst?: number } = {}) {
@@ -297,12 +315,47 @@ describe.skipIf(process.platform !== "linux")("gateway store publish drafts and 
     const created = StorePublishDraftSchema.parse(await (await send(app, "POST", "/api/store/drafts", { type: "create", appSlug: "garden" })).json());
     await send(app, "POST", `/api/store/drafts/${created.id}/scrub`, { type: "start" });
     await waitScrub(app, created.id);
-    const clean = join(homePath, "data/store-staging/drafts", created.id, "clean");
+    const dir = join(homePath, "data/store-staging/drafts", created.id);
+    const { cleanGeneration } = JSON.parse(await readFile(join(dir, "draft.json"), "utf8")) as { cleanGeneration: string };
+    const clean = join(dir, cleanGeneration);
     const before = await hashTree(clean);
     await symlink("/etc/hostname", join(appDir("garden"), "linked.txt"));
     expect((await send(app, "POST", `/api/store/drafts/${created.id}/refresh`, { type: "refresh" })).ok).toBe(false);
     expect(await hashTree(clean)).toBe(before);
-    expect(await readdir(join(homePath, "data/store-staging/drafts", created.id))).not.toContain("clean.next");
+    expect((await readdir(dir)).sort()).toEqual([cleanGeneration, "draft.json"]);
+  });
+
+  it("after a refresh save fails, a restarted gateway submits the previous checked bytes", async () => {
+    await makeApp("clock", {}, { "index.html": "<p>Checked version</p>" });
+    const app = build();
+    const created = StorePublishDraftSchema.parse(await (await send(app, "POST", "/api/store/drafts", { type: "create", appSlug: "clock" })).json());
+    const path = `/api/store/drafts/${created.id}`;
+    await send(app, "POST", `${path}/scrub`, { type: "start" });
+    expect((await waitScrub(app, created.id)).canSubmit.ok).toBe(true);
+
+    await writeFile(join(appDir("clock"), "index.html"), "<p>Changed version</p>");
+    failNextDraftSave();
+    expect((await send(app, "POST", `${path}/refresh`, { type: "refresh" })).ok).toBe(false);
+    const dir = join(homePath, "data/store-staging/drafts", created.id);
+    const abandoned = `clean.${crypto.randomUUID()}`;
+    await mkdir(join(dir, abandoned));
+
+    submitted.length = 0;
+    const restarted = build("all", true);
+    const response = await send(restarted, "POST", `${path}/submit`, { type: "submit" });
+    expect(response.status).toBe(200);
+    expect(submitted).toHaveLength(1);
+    const artifact = JSON.parse(Buffer.from(submitted[0]!.body.artifact.base64, "base64").toString("utf8")) as { files: { path: string; base64: string }[] };
+    expect(Buffer.from(artifact.files.find(f => f.path === "index.html")!.base64, "base64").toString("utf8")).toBe("<p>Checked version</p>");
+    expect(await readdir(dir)).not.toContain(abandoned);
+
+    const pointer = async () => (JSON.parse(await readFile(join(dir, "draft.json"), "utf8")) as { cleanGeneration: string }).cleanGeneration;
+    const previous = await pointer();
+    expect((await send(restarted, "POST", `${path}/new-version`, { type: "new_version" })).status).toBe(200);
+    const current = await pointer();
+    expect(current).not.toBe(previous);
+    expect((await readdir(dir)).sort()).toEqual([current, "draft.json"]);
+    expect(await readFile(join(dir, current, "index.html"), "utf8")).toBe("<p>Changed version</p>");
   });
 
   it("finds an assignment split across what used to be a scan chunk edge (Greptile #4174)", async () => {
@@ -391,11 +444,15 @@ describe.skipIf(process.platform !== "linux")("gateway store publish drafts and 
     expect(sentFiles().map(f => f.path)).not.toContain("data.sqlite");
   });
 
-  it("leftover temporary files and a half-swapped clean copy are cleaned up on load (Greptile #4174)", async () => {
+  it("recovers a legacy half-swapped clean copy and sweeps temporary files on load", async () => {
     const created = StorePublishDraftSchema.parse(await (await send(build(), "POST", "/api/store/drafts", { type: "create", appSlug: "garden" })).json());
     const dir = join(homePath, "data/store-staging/drafts", created.id);
     await writeFile(join(dir, `draft.json.${crypto.randomUUID()}.tmp`), "{");
-    await rename(join(dir, "clean"), join(dir, "clean.old"));
+    const stored = JSON.parse(await readFile(join(dir, "draft.json"), "utf8")) as Record<string, unknown> & { cleanGeneration?: string };
+    await rename(join(dir, stored.cleanGeneration!), join(dir, "clean.old"));
+    delete stored.cleanGeneration;
+    await writeFile(join(dir, "draft.json"), JSON.stringify(stored));
+    await mkdir(join(dir, "clean"));
     await mkdir(join(dir, "clean.next"));
     const fresh = build();
     expect((await fresh.request(`/api/store/drafts/${created.id}`)).status).toBe(200);
