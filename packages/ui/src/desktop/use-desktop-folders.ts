@@ -40,6 +40,9 @@ export interface DesktopFoldersController {
   moveFolder: (folderId: string, at: { x: number; y: number }) => void;
   deleteFolder: (folderId: string) => void;
   folderAt: (point: { x: number; y: number }) => DesktopFolder | null;
+  /** Says when an edit gave way to another surface's change (e.g. a rename made elsewhere). */
+  notice: string | null;
+  dismissNotice: () => void;
 }
 
 /**
@@ -53,6 +56,7 @@ export function useDesktopFolders(extras: DesktopExtrasHandle): DesktopFoldersCo
   const folders = useMemo(() => (available ? state!.desktopExtras.folders : []), [available, state]);
   const [editingFolderId, setEditingFolderId] = useState<string | null>(null);
   const [openFolderId, setOpenFolderId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const withFolders = useCallback((change: (latest: DesktopFolder[]) => DesktopFolder[] | null) => update((latest) => {
     const next = change(latest.desktopExtras.folders);
@@ -82,10 +86,18 @@ export function useDesktopFolders(extras: DesktopExtrasHandle): DesktopFoldersCo
     setEditingFolderId((current) => current === folderId ? null : current);
     const trimmed = name.trim().slice(0, DESKTOP_EXTRAS_LIMITS.nameLength);
     if (!trimmed) return;
-    void withFolders((latest) => latest.some((folder) => folder.folderId === folderId && folder.name !== trimmed)
-      ? latest.map((folder) => folder.folderId === folderId ? { ...folder, name: trimmed } : folder)
-      : null);
-  }, [withFolders]);
+    // The name the user was editing: if another surface renamed the folder meanwhile, theirs stays.
+    const editedFrom = folders.find((folder) => folder.folderId === folderId)?.name;
+    void withFolders((latest) => {
+      const current = latest.find((folder) => folder.folderId === folderId);
+      if (!current || current.name === trimmed) return null;
+      if (editedFrom !== undefined && current.name !== editedFrom) {
+        setNotice(`This folder was renamed elsewhere to “${current.name}”.`);
+        return null;
+      }
+      return latest.map((folder) => folder.folderId === folderId ? { ...folder, name: trimmed } : folder);
+    });
+  }, [folders, withFolders]);
 
   /** Deleting a folder never deletes apps: its apps go back onto the Desktop next to where it was. */
   const deleteFolder = useCallback((folderId: string) => {
@@ -147,5 +159,7 @@ export function useDesktopFolders(extras: DesktopExtrasHandle): DesktopFoldersCo
     moveFolder,
     deleteFolder,
     folderAt,
+    notice,
+    dismissNotice: () => setNotice(null),
   };
 }
