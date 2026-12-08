@@ -61,3 +61,11 @@
 .matrix-terminal-palette-editor__contrast[data-passes="false"] { color: var(--matrix-warning); }
 .matrix-terminal-palette-editor__actions { display: flex; justify-content: flex-end; gap: 8px; }
 .matrix-terminal-palette-editor__actions button { padding: 4px 12px; border: 1px solid var(--matrix-border); border-radius: 8px; background: var(--matrix-card); color: var(--matrix-fg); font: inherit; font-size: 12px; cursor: pointer; }
+
+/* Import a terminal theme (Figma 19.3) */
+.matrix-terminal-import { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--matrix-border); border-radius: 12px; font-size: 12px; }
+.matrix-terminal-import__title { font-weight: 600; font-size: 13px; }
+.matrix-terminal-import__source { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid var(--matrix-border); border-radius: 8px; }
+.matrix-terminal-import__files { margin: 0; padding-left: 18px; color: var(--matrix-muted-fg); }
+.matrix-terminal-import__files [data-ok="false"] { color: var(--matrix-warning); }
+.matrix-terminal-import__outcome { color: var(--matrix-success); }
