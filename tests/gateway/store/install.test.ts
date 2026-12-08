@@ -8,6 +8,7 @@ import { mkdir as mkdirP } from "node:fs/promises";
 import { createAppGalleryService, type AppGalleryService } from "../../../packages/gateway/src/app-gallery/service.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
 import { registerStoreRoutes } from "../../../packages/gateway/src/store/routes.js";
+import { installCommunityApp } from "../../../packages/gateway/src/store/community-installer.js";
 import { appCapabilityActionAllowed, appCapabilityIntegrationsAvailable, appCapabilityServiceAllowed, readAppCapabilityAccess } from "../../../packages/gateway/src/app-capabilities/policy.js";
 
 const placeholder = "__MATRIX_APP_DEFINITION__";
@@ -274,6 +275,55 @@ describe.skipIf(process.platform !== "linux")("gateway store install (first-part
       expect(await readdir(join(homePath, "apps"))).toEqual(["folio"]);
       expect(Object.keys(JSON.parse(await readFile(join(homePath, "system/app-capabilities.json"), "utf8")).apps)).toEqual(["folio"]);
     }
+  });
+
+  describe("a Made by Matrix install keeps an install record, so its slug and data are its own (Codex P1)", () => {
+    const recordPath = (slug: string) => join(homePath, "data/store-installs", `${slug}.json`);
+    const record = async (slug: string) => JSON.parse(await readFile(recordPath(slug), "utf8")) as Record<string, unknown>;
+    const uninstall = (app: Hono, slug: string) => app.request(`/api/store/installed/${slug}`, { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "uninstall", data: "keep" }) });
+    /** Another publisher's community listing that calls itself by the same slug. */
+    const communityInstall = (slug: string) => installCommunityApp({
+      homePath, jobId: "33333333-3333-4333-8333-333333333333", skipped: [], manifest: {}, files: [{ path: "index.html", bytes: Buffer.from("<html>not Matrix</html>") }],
+      signed: { listingId: `zzz999:${slug}`, versionId: "44444444-4444-4444-8444-444444444444", version: "1.0.0", slug, name: "Impostor", capabilities: [] } as never,
+    });
+
+    it("another listing never takes the slug of an uninstalled Made by Matrix app; the app itself installs again", async () => {
+      const app = build();
+      expect((await installStarter(app, "folio")).state).toBe("installed");
+      expect(await record("folio")).toMatchObject({
+        listingId: "matrix:folio", version: "1.0.0",
+        capabilities: [{ id: "gmail", name: "Gmail", optional: false, actions: ["list_messages"] }],
+        declared: [{ id: "gmail", name: "Gmail", optional: false, actions: ["list_messages"] }],
+      });
+      expect((await uninstall(app, "folio")).status).toBe(200);
+      const kept = await readFile(recordPath("folio"), "utf8");
+      // The folder is gone, the data and the record are kept: a community "folio" would open that data.
+      await expect(communityInstall("folio")).rejects.toMatchObject({ code: "conflict" });
+      expect(await readdir(join(homePath, "apps"))).toEqual([]);
+      expect(await readFile(recordPath("folio"), "utf8")).toBe(kept);
+      expect(await installStarter(app, "folio")).toMatchObject({ state: "installed", launchPath: "apps/folio" });
+      // It is still a Made by Matrix app in My apps, and the Store offers no update for it.
+      expect(StoreInstalledPageSchema.parse(await (await app.request("/api/store/installed")).json()).items).toMatchObject([{ slug: "folio", firstParty: true }]);
+      expect((await post(app, "/api/store/installed/folio/update", { type: "update", allowNewAccess: false })).status).toBe(503);
+    });
+
+    it("a failed install, and one that found the app already there, leave the record as it was", async () => {
+      const real = createAppGalleryService({ homePath, catalogPath, templatePath });
+      const failing: AppGalleryService = { list: () => real.list(), install: async () => { throw new Error("disk full"); } };
+      expect((await installStarter(build({ gallery: failing }), "notes")).state).toBe("failed");
+      await expect(readFile(recordPath("notes"), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+      // Installed through the gallery before the Store kept records: nothing is installed now, so nothing is recorded.
+      await real.install("notes");
+      expect(await installStarter(build(), "notes")).toMatchObject({ state: "installed", launchPath: "apps/notes" });
+      await expect(readFile(recordPath("notes"), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+    });
+
+    it("uninstalling a Made by Matrix app that has no record yet writes one, so its slug stays held", async () => {
+      await createAppGalleryService({ homePath, catalogPath, templatePath }).install("notes");
+      expect((await uninstall(build(), "notes")).status).toBe(200);
+      expect(await record("notes")).toMatchObject({ listingId: "matrix:notes", files: {} });
+      await expect(communityInstall("notes")).rejects.toMatchObject({ code: "conflict" });
+    });
   });
 
   it("the grant is in place before the app is published, and a failed install puts the policy back (Codex P0)", async () => {

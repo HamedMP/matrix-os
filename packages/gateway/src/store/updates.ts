@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { StoreError } from "@matrix-os/contracts/store";
+import { isFirstPartyListingId, StoreError } from "@matrix-os/contracts/store";
 import { verifySignedArtifact, type StoreKeyring } from "./artifact-verify.js";
 import { installCommunityApp, readCapabilityGrant, readInstallRecord as readRecord, replaceWithTrash, type CapabilityGrant, type InstallRecord, type StoreAppRegistry } from "./community-installer.js";
 import { listCommunityInstalls } from "./community-installs.js";
@@ -84,7 +84,8 @@ export function createStoreUpdates(options: { homePath: string; platform: StoreP
     async update(slug: string, allowNewAccess: boolean, expectedVersion?: string, approvedAccess: readonly string[] = []): Promise<{ version: string }> {
       if (!options.platform?.artifact) throw new StoreError("unavailable");
       const record = await readRecord(options.homePath, slug);
-      if (!record) throw new StoreError("not_found");
+      // A Made by Matrix app has a record too, and no Store update: it ships with Matrix.
+      if (!record || isFirstPartyListingId(record.listingId)) throw new StoreError("not_found");
       if (await isEdited(options.homePath, slug, record)) throw new StoreError("conflict");
       const signed = await options.platform.artifact(record.listingId);
       if (signed.versionId === record.versionId) return { version: record.version };

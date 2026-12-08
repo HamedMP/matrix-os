@@ -181,6 +181,25 @@ async function writeInstallRecord(homePath: string, slug: string, record: Instal
   await writeAtomic(path, JSON.stringify(record));
 }
 
+/**
+ * A Made by Matrix install keeps an install record too. Its data (database namespace, grant) is
+ * keyed by its slug and kept after an uninstall exactly like a community app's, so the slug must
+ * stay held: with the record, assertSlugNotHeldByAnotherListing refuses a community listing that
+ * uses the same slug. `files` is empty (the gallery owns the app's files; the Store offers no
+ * update for it). Returns how to put the previous record back. Callers hold
+ * withOwnerFileMutation(homePath).
+ */
+export async function writeFirstPartyInstallRecord(homePath: string, slug: string, listing: { id: string; version: string; worksWith: InstallRecord["capabilities"] }, granted: InstallRecord["capabilities"]): Promise<() => Promise<void>> {
+  const previous = await readRecordFile(installRecordPath(homePath, slug));
+  await writeInstallRecord(homePath, slug, { listingId: listing.id, versionId: `${listing.id}@${listing.version}`, version: listing.version, capabilities: granted, declared: listing.worksWith, files: {} });
+  return () => writeRecordText(homePath, slug, previous);
+}
+
+/** Whether any install record holds this slug (readable or not). */
+export async function hasInstallRecord(homePath: string, slug: string): Promise<boolean> {
+  return (await readRecordFile(installRecordPath(homePath, slug))) !== null;
+}
+
 /** Each step is reported after it happened: "tables" means the app's tables exist (or it has none). */
 export type InstallProgress = (step: "verified" | "staged" | "tables" | "grants" | "published") => void;
 

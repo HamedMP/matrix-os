@@ -5,7 +5,7 @@ import { GalleryError } from "../app-gallery/filesystem.js";
 import type { StoredPlan } from "./install-plan.js";
 import type { StoreSignedArtifact } from "@matrix-os/contracts/store";
 import { verifySignedArtifact, type StoreKeyring } from "./artifact-verify.js";
-import { assertSlugNotHeldByAnotherListing, installCommunityApp, pathExists, provisionStoreAppTables, readCapabilityGrant, restoreCapabilityGrant, writeCapabilityGrants, type StoreAppRegistry } from "./community-installer.js";
+import { assertSlugNotHeldByAnotherListing, installCommunityApp, pathExists, provisionStoreAppTables, readCapabilityGrant, restoreCapabilityGrant, writeCapabilityGrants, writeFirstPartyInstallRecord, type StoreAppRegistry } from "./community-installer.js";
 import { withOwnerFileMutation } from "../owner-file-mutations.js";
 import { GALLERY_APP_TABLES } from "../app-gallery/service.js";
 import { join } from "node:path";
@@ -108,19 +108,29 @@ export function createStoreInstallJobs(options: { gallery: AppGalleryService; ho
       }
       job = transition(id, jobs.get(id)!.revision, { state: "grants", stepsDone: 2 });
       // The same owner-file lock as community installs and the File API: no lost policy writes.
-      const previous = await withOwnerFileMutation(homePath, async () => {
+      const undo = await withOwnerFileMutation(homePath, async () => {
         // A community app that was uninstalled with its data kept still holds this slug.
         await assertSlugNotHeldByAnotherListing(homePath, slug, stored.listing.id);
         const before = await readCapabilityGrant(homePath, slug);
         await writeCapabilityGrants(homePath, slug, stored.listing.worksWith, skipped);
-        return before;
+        // The install record, like a community install's: from now on this slug (and the data
+        // kept under it after an uninstall) is this listing's, and no other listing installs here.
+        const skip = new Set(skipped);
+        let restoreRecord: () => Promise<void>;
+        try { restoreRecord = await writeFirstPartyInstallRecord(homePath, slug, stored.listing, stored.listing.worksWith.filter(service => !skip.has(service.id))); }
+        catch (error) {
+          await restoreCapabilityGrant(homePath, slug, before).catch((restoreError: unknown) => console.warn("[store] grant rollback failed", restoreError instanceof Error ? restoreError.name : "UnknownError"));
+          throw error;
+        }
+        return async () => { try { await restoreCapabilityGrant(homePath, slug, before); } finally { await restoreRecord(); } };
       });
-      restoreGrant = () => withOwnerFileMutation(homePath, () => restoreCapabilityGrant(homePath, slug, previous));
+      // Named for the grant; it puts the install record back as well.
+      restoreGrant = () => withOwnerFileMutation(homePath, undo);
       // R-IN-9a: bundled listings keep the existing gallery installer (atomic: staged privately, published last).
       job = transition(id, jobs.get(id)!.revision, { state: "publishing", stepsDone: 3 });
       const result = await options.gallery.install(slug);
       // The app was already there, so nothing was installed: what the owner set for it (a
-      // revocation included) stays exactly as it was.
+      // revocation included) and its install record stay exactly as they were.
       if (result.status === "already_installed") await restoreGrant();
       restoreGrant = null;
       if (closed) return;

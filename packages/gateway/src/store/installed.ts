@@ -1,6 +1,7 @@
 import { z } from "zod/v4";
 import { firstPartyListingFromGalleryApp, StoreError, StoreWorksWithSchema, STORE_UNDO_MS, type StoreInstalledApp, type StoreUninstallResult, type StoreWorksWith } from "@matrix-os/contracts/store";
-import { readInstallRecord } from "./community-installer.js";
+import { hasInstallRecord, readInstallRecord, writeFirstPartyInstallRecord } from "./community-installer.js";
+import { withOwnerFileMutation } from "../owner-file-mutations.js";
 import type { AppGalleryService } from "../app-gallery/service.js";
 import { fileDelete, trashList, trashRestore } from "../trash.js";
 import { FIRST_PARTY_PUBLISHED_AT } from "./catalog-service.js";
@@ -81,6 +82,13 @@ export function createStoreInstalled(options: {
       // Only the folder moves. The app's data stays, and so does its install record
       // (data/store-installs/<slug>.json): it says whose data that is, so no other listing can
       // install under this slug and open it (assertSlugNotHeldByAnotherListing).
+      // A Made by Matrix app installed before the Store kept records for them gets its record
+      // now, before its folder goes, so its slug is held from here on too.
+      if (app.firstParty) {
+        await withOwnerFileMutation(options.homePath, async () => {
+          if (!await hasInstallRecord(options.homePath, slug)) await writeFirstPartyInstallRecord(options.homePath, slug, { id: app.listingId, version: app.version, worksWith: app.worksWith }, []);
+        });
+      }
       const moved = await fileDelete(options.homePath, `apps/${slug}`, { withUndo: true });
       if (!moved.ok || !moved.trashPath || !moved.entryId) {
         throw new StoreError(moved.status === 404 ? "not_found" : moved.status === 409 ? "conflict" : "unavailable");
