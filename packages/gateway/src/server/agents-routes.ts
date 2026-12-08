@@ -17,7 +17,8 @@ import { createAgentsRaceRoutes } from "../agents/routes/races.js";
 import type { RaceWorktrees } from "../agents/race/service.js";
 import { createWorktreeManager } from "../worktree-manager.js";
 import type { SpawnRunner, TabRef } from "../agents/spawn-service.js";
-import type { StudioV2StartupContext, StudioV2ModuleHandle } from "./studio-v2-startup.js";
+import type { StudioV2ModuleContext, StudioV2ModuleHandle } from "./studio-v2-startup.js";
+import { AGENT_APPROVALS_PORT, createAgentApprovalsPort } from "../agents/approvals/push-port.js";
 import { isInteractiveOwnerPrincipal, hasVerifiedRuntimeBearer } from "../request-principal.js";
 import { isDirectLoopbackCaller } from "../terminal-agent/local-token.js";
 import { registerAgentsStreamWebSocket } from "../agents/routes/stream-ws.js";
@@ -128,10 +129,24 @@ export function isHumanCaller(c: Context, getPrincipal: (c: Context) => RequestP
 }
 
 /** WS-4's Studio v2 startup module (program D18): one line in STUDIO_V2_MODULES. */
-export async function startAgentsStudio(ctx: StudioV2StartupContext): Promise<StudioV2ModuleHandle> {
+export async function startAgentsStudio(ctx: StudioV2ModuleContext): Promise<StudioV2ModuleHandle> {
   const mount = mountAgentOrchestration({
     app: ctx.app, upgradeWebSocket: ctx.upgradeWebSocket, db: ctx.kysely, ownerIds: ctx.ownerIds,
     getPrincipal: ctx.requirePrincipal, homePath: ctx.homePath, terminalAgents: ctx.terminalAgents, env: ctx.env,
   });
+  // D20: WS-17 (push actions) and other surfaces decide through this port only.
+  const services = await mount.services();
+  if (services) {
+    ctx.ports.provide(AGENT_APPROVALS_PORT, createAgentApprovalsPort({
+      approvals: services.approvals, decisions: services.approvalDecisions, ownerId: services.ownerId,
+      approvalIdForItem: async (itemId) => {
+        const item = await services.inbox.get(services.ownerId, itemId).catch((error: unknown) => {
+          if ((error as { code?: unknown }).code === "not_found") return null;
+          throw error;
+        });
+        return item && item.target.kind === "approval" ? item.target.approvalId : null;
+      },
+    }));
+  }
   return { close: () => mount.close() };
 }

@@ -6,6 +6,7 @@ import { createAgentOrchestrationServices, type AgentOrchestrationServices } fro
 import { createAgentsRouteContext } from "../../../packages/gateway/src/agents/routes/context.js";
 import { createAgentsApprovalRoutes } from "../../../packages/gateway/src/agents/routes/approvals.js";
 import { createAgentsTestDb, OWNER } from "./support.js";
+import { createAgentApprovalsPort } from "../../../packages/gateway/src/agents/approvals/push-port.js";
 
 const DIGEST = "a".repeat(64);
 const CALLER_A = { sessionName: `matrix-w-${"1".repeat(32)}`, paneId: "1" };
@@ -161,6 +162,22 @@ describe("agent approvals", () => {
     expect(await services.approvalDecisions.decide(input)).toMatchObject({ outcome: "deny", revision: 2, replayed: true });
     expect((await services.approvals.get(OWNER, approval.id)).decidedVia).toBe("voice");
     await expect(services.approvalDecisions.decide({ ...input, clientRequestId: "port-req-2" })).rejects.toMatchObject({ code: "stale_approval" });
+  });
+
+  it("the agents.approvals port (D20) gives push facts for a pending approval and decides through the one writer", async () => {
+    const { approval } = await (await post("/api/agents/approvals", registration())).json();
+    const item = (await services.inbox.list(OWNER, { filter: "all", limit: 10 })).items[0]!;
+    const port = createAgentApprovalsPort({
+      approvals: services.approvals, decisions: services.approvalDecisions, ownerId: OWNER, now: () => clock,
+      approvalIdForItem: async (itemId) => { const found = await services.inbox.get(OWNER, itemId); return found.target.kind === "approval" ? found.target.approvalId : null; },
+    });
+    const facts = await port.approvalForPush!({ agentItemId: item.id });
+    expect(facts).toEqual({ binding: { approvalId: approval.id, revision: 1, actionDigest: DIGEST, sessionGeneration: "gen-1" }, diffLines: 1, humanDecidable: true, expiresAt: Date.parse(approval.holdUntil) });
+    expect(await port.approvalForPush!({ approvalId: "00000000-0000-4000-8000-000000000009" })).toBeNull();
+    expect(await port.approvalForPush!("garbage")).toBeNull();
+    const decided = await port.decide({ approvalId: approval.id, revision: 1, decision: "allow_once", actionDigest: DIGEST, sessionGeneration: "gen-1", clientRequestId: "push-req-1", actor: { kind: "human", via: "mobile_action", device: "iPhone" } });
+    expect(decided).toMatchObject({ outcome: "allow_once", replayed: false });
+    expect((await port.approvalForPush!({ approvalId: approval.id }))?.humanDecidable).toBe(false);
   });
 
   it("the sweep expires holds nobody polls, and close resolves held awaits", async () => {
