@@ -38,7 +38,7 @@ export function createConfiguredWhatsAppRuntime(deps: {
       phoneNumber: deps.env.WHATSAPP_BUSINESS_PHONE_NUMBER, admissionMode: config?.admissionMode }))
       .route('/', createRabbitLinkRoutes({ resolveOwner, gate, publicOrigin, ...(rabbit ? { whatsapp: rabbit } : {}) }));
   // Spec 2795 C2: the rabbit channels share this runtime, so platform startup keeps one mount.
-  const telegram = createConfiguredTelegramRuntime({ db: deps.db, env: deps.env, gate, publicOrigin, resolveOwner });
+  const telegram = createConfiguredTelegramRuntime({ db: deps.db, env: deps.env, gate, publicOrigin, resolveOwner, isDeletionPending });
   const withTelegram = <T extends { routes: Hono; start: () => void; shutdown: () => Promise<void> }>(runtime: T) => ({
     routes: runtime.routes.route('/', telegram.routes),
     start: () => { runtime.start(); telegram.start(); },
