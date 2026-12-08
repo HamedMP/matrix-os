@@ -66,9 +66,23 @@ describe("talk controller", () => {
     socket.receive({ type: "ready", epoch: 4, seq: 1, sessionId: "vs_one", persona: "juniper", audioLocality: "cloud", output: { codec: "pcm_s16le", sampleRateHz: 16000 }, maxSessionMs: 1000 });
     say(new Uint8Array([4, 4]));
     const audio = socket.sent.filter((frame) => frame.type === "audio");
-    expect(audio.map((frame) => atob(frame.data as string).charCodeAt(0))).toEqual([1, 2, 3, 4]);
-    expect(audio.map((frame) => frame.seq)).toEqual([1, 2, 3, 4]);
+    // The pre-roll goes as one coalesced frame (bytes in order), then live audio frame by frame.
+    const bytes = (frame: Record<string, unknown>) => Array.from(atob(frame.data as string), (char) => char.charCodeAt(0));
+    expect(audio.map(bytes)).toEqual([[1, 1, 2, 2, 3, 3], [4, 4]]);
+    expect(audio.map((frame) => frame.seq)).toEqual([1, 2]);
     expect(store.getState()).toMatchObject({ phase: "listening", bufferingBeforeReady: false });
+  });
+
+  it("sends a full pre-roll in a few frames, so the gateway's frame rate limit is never hit", async () => {
+    const { controller, socket, say } = setup();
+    await controller.start("hands_free");
+    for (let index = 0; index < 75; index += 1) say(new Uint8Array(1_280).fill(index % 250));
+    socket.open();
+    socket.receive({ type: "ready", epoch: 4, seq: 1, sessionId: "vs_one", persona: "juniper", audioLocality: "cloud", output: { codec: "pcm_s16le", sampleRateHz: 16000 }, maxSessionMs: 1000 });
+    const audio = socket.sent.filter((frame) => frame.type === "audio");
+    expect(audio.length).toBeLessThanOrEqual(6);
+    for (const frame of audio) expect(atob(frame.data as string).length).toBeLessThanOrEqual(19_200);
+    expect(audio.reduce((total, frame) => total + atob(frame.data as string).length, 0)).toBe(75 * 1_280);
   });
 
   it("stops playback locally on barge-in, then sends interrupt", async () => {
@@ -426,6 +440,65 @@ describe("talk liveness (TK-9)", () => {
     socket.receive({ type: "ready", epoch: 4, seq: 1, sessionId: "vs_one", persona: "juniper", audioLocality: "cloud", output: { codec: "pcm_s16le", sampleRateHz: 16000 }, maxSessionMs: 1000 });
     const turn = socket.sent.filter((frame) => frame.type === "capture" || frame.type === "audio");
     expect(turn.map((frame) => frame.type === "audio" ? atob(frame.data as string).charCodeAt(0) : frame.state)).toEqual(["started", 1, "stopped"]);
+  });
+
+  it("closes reply playback on Pause and opens it again on Resume", async () => {
+    const { controller, socket, audio, playback } = setup();
+    await controller.start("hands_free");
+    socket.open();
+    socket.receive({ type: "ready", epoch: 4, seq: 1, sessionId: "vs_one", persona: "juniper", audioLocality: "cloud", output: { codec: "pcm_s16le", sampleRateHz: 16000 }, maxSessionMs: 1000 });
+    await controller.pause();
+    expect(playback.close).toHaveBeenCalled();
+    vi.mocked(audio.createPlayback).mockClear();
+    await controller.resume();
+    expect(audio.createPlayback).toHaveBeenCalledTimes(1);
+  });
+
+  it("a start that Stop cancelled while a paused mic was closing never opens playback", async () => {
+    const { controller, audio, mic } = setup();
+    let grantMic: () => void = () => undefined;
+    vi.mocked(audio.startMic).mockImplementationOnce(() => new Promise((resolve) => { grantMic = () => resolve(mic); }));
+    let finishMicStop: () => void = () => undefined;
+    mic.stop.mockImplementationOnce(() => new Promise<undefined>((resolve) => { finishMicStop = () => resolve(undefined); }));
+    const starting = controller.start("hands_free");
+    await vi.waitFor(() => expect(audio.startMic).toHaveBeenCalled());
+    // Paused while the permission prompt is open: the granted mic is closed at once.
+    void controller.pause();
+    grantMic();
+    await vi.waitFor(() => expect(mic.stop).toHaveBeenCalled());
+    // Stop arrives while that mic is still closing.
+    const stopping = controller.stop();
+    finishMicStop();
+    await starting; await stopping;
+    expect(audio.createPlayback).not.toHaveBeenCalled();
+  });
+
+  it("gives the whole connect one deadline from the gesture, a slow permission prompt included", async () => {
+    vi.useFakeTimers();
+    const { controller, store, audio, mic } = setup();
+    let grantMic: () => void = () => undefined;
+    vi.mocked(audio.startMic).mockImplementationOnce(() => new Promise((resolve) => { grantMic = () => resolve(mic); }));
+    void controller.start("hands_free");
+    await vi.advanceTimersByTimeAsync(8_100);
+    expect(store.getState()).toMatchObject({ phase: "error", error: { code: "timeout" } });
+    // A mic granted after the deadline is released at once, never left live.
+    grantMic();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(mic.stop).toHaveBeenCalled();
+  });
+
+  it("does not restart the deadline after the ticket: socket time counts against the same 8 s", async () => {
+    vi.useFakeTimers();
+    const { controller, store, transport } = setup();
+    vi.mocked(transport.createSession).mockImplementationOnce(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 6_000));
+      return { sessionId: "vs_one", ticket: "t".repeat(43), wsPath: "/ws/voice/session" as const, epoch: 4, limits: { maxSessionMs: 1, idleTimeoutMs: 1, maxFrameBytes: 1, preRollMs: 3000 } };
+    });
+    void controller.start("hands_free");
+    await vi.advanceTimersByTimeAsync(6_100);
+    expect(store.getState().phase).toBe("connecting");
+    await vi.advanceTimersByTimeAsync(2_100);
+    expect(store.getState()).toMatchObject({ phase: "error", error: { code: "timeout" } });
   });
 
   it("does not start talk while offline", async () => {
