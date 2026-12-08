@@ -35,7 +35,7 @@ describe("WS-9 shared Desktop menu model", () => {
     ]);
     expect(items.find((item) => item.kind === "action" && item.id === "uninstall")).toMatchObject({ danger: true });
     // Program decision 41: ⌘⇧N belongs to New folder.
-    expect(items.find((item) => item.kind === "action" && item.id === "open-new-window")).toMatchObject({ shortcut: "⌘⌥N" });
+    expect(items.find((item) => item.kind === "action" && item.id === "open-new-window")).toMatchObject({ shortcut: "Mod+Alt+N" });
   });
 
   it("hides Install to Mac, Share and Uninstall without their interfaces and never leaves a dangling separator", () => {

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import type { FileEntry } from "@matrix-os/contracts";
-import type { DesktopMenuItem } from "../desktop/desktop-menu-model";
+import { DESKTOP_MENU_SHORTCUTS, type DesktopMenuItem } from "../desktop/desktop-menu-model";
 import { buildFileMenuItems } from "./file-menu-model";
 import { joinFilePath } from "./file-presentation";
 import { FilesJobError, FilesProviderError, type FilesComputer, type FilesTrashReceipt } from "./files-provider";
@@ -234,7 +234,7 @@ export function useFileActions({ computer, folder, existingNames = [], host, ref
   }, [batchRenaming, here, jobs, refresh]);
 
   const backgroundItems: DesktopMenuItem[] = mutate
-    ? [{ kind: "action", id: "new-folder", label: "New folder", shortcut: "⌘⇧N", onSelect: newFolder }]
+    ? [{ kind: "action", id: "new-folder", label: "New folder", shortcut: DESKTOP_MENU_SHORTCUTS.newFolder, onSelect: newFolder }]
     : [];
 
   return {

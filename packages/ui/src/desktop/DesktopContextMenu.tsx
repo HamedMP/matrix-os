@@ -4,6 +4,7 @@ import * as ContextMenu from "@radix-ui/react-context-menu";
 import { Check, ChevronRight } from "lucide-react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactElement } from "react";
 import type { DesktopMenuItem } from "./desktop-menu-model";
+import { formatShortcut } from "../studio/primitives/primitive-model";
 
 // swarm-stub: Menu/ContextMenu primitive from WS-3 (packages/ui/src/studio). Until it lands this
 // renders the shared model on Radix directly, which is what WS-3's primitive wraps.
@@ -31,7 +32,7 @@ function MenuItems({ items, zIndex }: { items: DesktopMenuItem[]; zIndex: number
             style={item.danger ? { color: "var(--danger-text, var(--destructive, #c2410c))" } : undefined}
           >
             <span className="flex-1 truncate">{item.label}</span>
-            {item.shortcut ? <span className="ml-6 text-[12px] opacity-60" aria-hidden="true">{item.shortcut}</span> : null}
+            {item.shortcut ? <span className="ml-6 text-[12px] opacity-60" aria-hidden="true">{formatShortcut(item.shortcut)}</span> : null}
           </ContextMenu.Item>
         );
       case "radio":

@@ -50,7 +50,7 @@ export function buildFileMenuItems(handlers: FileMenuHandlers): DesktopMenuItem[
       ...act("version-history", "Version history", handlers.versionHistory),
       ...act("copy-path", "Copy path", handlers.copyPath),
     ],
-    act("trash", "Move to Trash", handlers.trash, { danger: true, shortcut: "⌘⌫" }),
+    act("trash", "Move to Trash", handlers.trash, { danger: true, shortcut: "Mod+Backspace" }),
   ];
   return groups.filter((group) => group.length > 0)
     .flatMap((group, index) => index === 0 ? group : [{ kind: "separator", id: `file-separator-${index}` } as const, ...group]);
