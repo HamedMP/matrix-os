@@ -20,6 +20,7 @@ import { getOwnerComputer, listOwnerComputersPage } from './computers.js';
 import { platformOperationHandlerFor } from './operation-handlers.js';
 import type { PlatformFeatureGate } from './feature-gate.js';
 import { buildPlatformOpenApi } from './openapi.js';
+import { VIEW_KILL_LIST } from '../views/kill-list.js';
 
 export const PLATFORM_PUBLIC_API_BODY_LIMIT = 16 * 1024;
 const HANDLE = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -207,6 +208,20 @@ export function createPlatformPublicApiRoutes(deps: PlatformPublicApiDeps): Hono
       deps.logRouteError('/internal/containers/:handle/feature-flags', err);
       return c.json({ error: 'Unavailable' }, 503);
     }
+  });
+
+  // Views Matrix refuses to launch (spec 2773 B6); the same machine proof as feature-flags.
+  routes.get('/internal/containers/:handle/view-kill-list', (c) => {
+    c.header('Cache-Control', 'no-store');
+    const handle = c.req.param('handle');
+    if (!HANDLE.test(handle)) return c.json({ error: 'Invalid handle' }, 400);
+    if (!deps.platformSecret) return c.json({ error: 'Unavailable' }, 503);
+    const auth = c.req.header('authorization');
+    const token = auth?.startsWith('Bearer ') ? auth.slice(7) : undefined;
+    if (!timingSafeTokenEquals(token, buildPlatformVerificationToken(handle, deps.platformSecret))) {
+      return c.json({ error: 'Unauthorized' }, 401);
+    }
+    return c.json(VIEW_KILL_LIST);
   });
 
   return routes;

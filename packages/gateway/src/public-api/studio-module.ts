@@ -1,5 +1,6 @@
 import { isStudioV2Flag } from "@matrix-os/contracts/public-api";
-import { defineStudioV2Port, type StudioV2Module } from "../server/studio-v2-startup.js";
+import { defineStudioV2Port, PRODUCT_ANALYTICS_PORT, type StudioV2Module } from "../server/studio-v2-startup.js";
+import { bindPublicApiAnalytics } from "./analytics.js";
 import { createFeatureGate } from "./feature-gate.js";
 
 /** What other modules read flags through (D25): env kill switch → MATRIX_FLAGS → the owner's PostHog snapshot → off. */
@@ -15,6 +16,12 @@ export const publicApiStudioModule: StudioV2Module = {
       platformInternalUrl: ctx.env.PLATFORM_INTERNAL_URL,
       upgradeToken: ctx.env.UPGRADE_TOKEN,
       handle: ctx.handle ?? ctx.env.MATRIX_HANDLE,
+    });
+    const ports = ctx.ports;
+    // Read at capture time: the port can be provided or cleared after start.
+    bindPublicApiAnalytics(() => {
+      const analytics = ports.get(PRODUCT_ANALYTICS_PORT);
+      return analytics ? (event, properties) => analytics.capture(event, properties) : null;
     });
     ctx.ports.provide(PUBLIC_API_FEATURE_GATE_PORT, {
       // An unknown flag is off, never an error.

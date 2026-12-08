@@ -62,11 +62,21 @@ export const ViewSummarySchema = z.object({
   state: ViewStatusSchema,
   /** A skin restyles windows (XP Classic, Win11); others are layouts. */
   skin: z.boolean(),
+  /** Why Matrix stopped this view (B6 kill list); set only with state "killed". */
+  killReason: z.enum(["security", "abuse", "broken", "policy"]).optional(),
   shortcut: z.string().max(32).optional(),
 });
 export type ViewSummary = z.infer<typeof ViewSummarySchema>;
 
 export const MAX_LISTED_VIEWS = 200;
+
+/** Views Matrix refuses to launch (spec 2773 B6): a platform-hosted list until the Store serves one. */
+export const MAX_KILLED_VIEWS = 1_000;
+export const ViewKillListSchema = z.object({
+  version: z.literal(1),
+  views: z.array(z.object({ id: ViewIdSchema, reason: z.enum(["security", "abuse", "broken", "policy"]) })).max(MAX_KILLED_VIEWS),
+});
+export type ViewKillList = z.infer<typeof ViewKillListSchema>;
 export const ViewListSchema = z.object({
   items: z.array(ViewSummarySchema).max(MAX_LISTED_VIEWS),
   /** Views whose manifest was refused, with a fixed reason, so a broken view is visible rather than silently missing. */
@@ -111,3 +121,21 @@ export const BUILTIN_VIEW_SUMMARIES: readonly Omit<ViewSummary, "enabled" | "isD
   { id: XP_CLASSIC_VIEW_ID, title: "XP Classic", description: "A classic desktop skin", icon: "xp-classic", tier: "first_party", publisher: "Matrix", publisherVerified: true, version: "1.0.0", permissions: [], skin: true },
   { id: WIN11_VIEW_ID, title: "Win11", description: "A modern desktop skin", icon: "win11", tier: "first_party", publisher: "Matrix", publisherVerified: true, version: "1.0.0", permissions: [], skin: true },
 ]);
+
+export type ViewLaunchRefusal = "killed" | "crashed" | "disabled" | "missing";
+
+/**
+ * Which view a host opens for a requested id (spec 2773 B6, V7): the request
+ * when it is listed, enabled and not killed or crashed; otherwise the default
+ * view, with why. Built-ins launch before the list arrives.
+ */
+export function resolveLaunchView(list: ViewList | null, requested: unknown): { id: ViewId; refused: ViewLaunchRefusal | null; killReason?: ViewSummary["killReason"] } {
+  const id = normalizeViewId(requested);
+  if (list === null) return isBuiltinViewId(id) ? { id, refused: null } : { id: DEFAULT_VIEW_ID, refused: "missing" };
+  const view = list.items.find((item) => item.id === id);
+  if (!view) return { id: DEFAULT_VIEW_ID, refused: id === DEFAULT_VIEW_ID ? null : "missing" };
+  if (view.state === "killed") return { id: DEFAULT_VIEW_ID, refused: "killed", ...(view.killReason ? { killReason: view.killReason } : {}) };
+  if (view.state === "crashed") return { id: DEFAULT_VIEW_ID, refused: "crashed" };
+  if (!view.enabled) return { id: DEFAULT_VIEW_ID, refused: "disabled" };
+  return { id, refused: null };
+}

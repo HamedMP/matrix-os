@@ -17,6 +17,7 @@ import type { RequestPrincipal } from "../request-principal.js";
 import { publicApiError, publicApiFailureResponse } from "./errors.js";
 import type { FeatureGate } from "./feature-gate.js";
 import { buildOpenApiDocument, OPENAPI_PATH, PUBLIC_API_PREFIX, type ExtraApiRoute } from "./openapi.js";
+import { capturePublicApiEvent, transportOf } from "./analytics.js";
 
 export const PUBLIC_API_BODY_LIMIT_BYTES = 16 * 1024;
 export const PUBLIC_API_DEFAULT_TIMEOUT_MS = 10_000;
@@ -157,7 +158,14 @@ export function createPublicCallRunner(deps: Pick<PublicApiDeps, "dispatch" | "t
   };
 }
 
-function reply(context: Context, result: AppOsCallReply): Response {
+function reply(context: Context, result: AppOsCallReply, operation?: string): Response {
+  if (operation) {
+    const transport = transportOf(context.req.header("x-matrix-transport"));
+    const caller = callerOf(context).kind;
+    capturePublicApiEvent(!result.ok && result.error.code === "denied"
+      ? { event: "public_api_denied", properties: { operation, transport, caller } }
+      : { event: "public_api_call", properties: { operation, result: result.ok ? "ok" : result.error.code, transport, caller } });
+  }
   if (!result.ok) return publicApiFailureResponse(context, result);
   return context.json(result, 200);
 }
@@ -204,7 +212,7 @@ export function createPublicApiRoutes(deps: PublicApiDeps): PublicApiHandle {
     if (!isGatewayCall(name)) return publicApiError(context, "not_found");
     const body = await readJson(context);
     if (!body.ok) return body.response;
-    return reply(context, await run(callerOf(context), name, body.value));
+    return reply(context, await run(callerOf(context), name, body.value), name);
   });
 
   return {
@@ -228,7 +236,7 @@ export function createPublicApiRoutes(deps: PublicApiDeps): PublicApiHandle {
           input = body.value !== null && typeof body.value === "object" && !Array.isArray(body.value) && Object.keys(params).length > 0
             ? { ...body.value, ...params } : body.value;
         }
-        return reply(context, await run(callerOf(context), operation, input));
+        return reply(context, await run(callerOf(context), operation, input), operation);
       });
     },
   };

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { BUILTIN_THEMES, themeSourceOf, type ThemeActive, type ThemeFile } from "@matrix-os/contracts/theme-file";
 import { readAppTheme, readThemeFile, summarizeThemeFile } from "./catalog.js";
+import { capturePublicApiEvent } from "../public-api/analytics.js";
 
 export class ThemeConflictError extends Error {
   constructor(readonly latestRevision: number) {
@@ -104,6 +105,13 @@ export function createThemeStore(homePath: string) {
       await writeFile(temp, `${JSON.stringify(next, null, 2)}\n`, { flag: "wx" });
       await rename(temp, path);
     });
+    const source = patch.themeId === undefined ? null : themeSourceOf(patch.themeId) === "app" ? "app" as const : themeSourceOf(patch.themeId) === "file" ? "file" as const : "builtin" as const;
+    if (source) {
+      run.then(
+        () => capturePublicApiEvent({ event: "theme_applied", properties: { source } }),
+        (error: unknown) => { if (error instanceof ThemeRejectedError) capturePublicApiEvent({ event: "theme_rejected", properties: { source } }); },
+      );
+    }
     // The queue only orders writes; each caller sees its own failure through `run`.
     queue = run.catch((error: unknown) => {
       if (!(error instanceof ThemeConflictError || error instanceof ThemeRejectedError)) {

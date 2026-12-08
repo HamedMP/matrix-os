@@ -1,0 +1,180 @@
+import { spawn } from "node:child_process";
+import { lstat, mkdir, mkdtemp, readdir, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, sep } from "node:path";
+import { SAFE_SLUG } from "../app-runtime/manifest-schema.js";
+import { resolveWithinHome } from "../path-security.js";
+
+/** Spec 2773 security: the only Git hosts a view installs from (exact match, https, no userinfo or port). */
+export const GIT_HOST_ALLOWLIST: ReadonlySet<string> = new Set(["github.com", "gitlab.com", "codeberg.org", "bitbucket.org"]);
+export const GIT_FETCH_TIMEOUT_MS = 60_000;
+export const GIT_FETCH_MAX_BYTES = 50 * 1024 * 1024;
+const SIZE_POLL_MS = 250;
+const MAX_WALKED_ENTRIES = 100_000;
+const REPO_PATH = /^\/[A-Za-z0-9_.-]{1,100}(?:\/[A-Za-z0-9_.-]{1,100}){1,3}$/;
+const GIT_REF = /^(?!-)(?!.*\.\.)[A-Za-z0-9._/-]{1,100}$/;
+
+export type GitFetchErrorCode = "refused" | "timeout" | "too_large" | "failed";
+export class GitFetchError extends Error {
+  constructor(readonly code: GitFetchErrorCode) {
+    super(`Git fetch ${code}`);
+    this.name = "GitFetchError";
+  }
+}
+
+/** A Git URL a view may come from, or null. Never a redirect target, a local path or another protocol. */
+export function parseGitSource(input: { git: string; ref?: string }): { url: string; ref: string | null } | null {
+  // URL parsing folds `/../`, so dot segments and backslashes are refused in the raw text.
+  if (input.git.length > 300 || /(?:^|[\/])\.{1,2}(?:[\/?#]|$)|\\|%2e|%2f/i.test(input.git)) return null;
+  const url = URL.parse(input.git);
+  if (!url || url.protocol !== "https:" || url.username || url.password || url.port || url.search || url.hash) return null;
+  if (!GIT_HOST_ALLOWLIST.has(url.hostname)) return null;
+  if (!REPO_PATH.test(url.pathname)) return null;
+  if (input.ref !== undefined && !GIT_REF.test(input.ref)) return null;
+  return { url: `https://${url.hostname}${url.pathname}`, ref: input.ref ?? null };
+}
+
+/**
+ * A local source: `~/apps/<appSlug>`, a real directory (not a symlink) whose
+ * real path stays inside `~/apps`.
+ */
+export async function resolveLocalViewSource(homePath: string, appSlug: string): Promise<string> {
+  if (!SAFE_SLUG.test(appSlug)) throw new GitFetchError("refused");
+  const appsRoot = resolveWithinHome(homePath, "apps");
+  const dir = appsRoot ? resolveWithinHome(appsRoot, appSlug) : null;
+  if (!appsRoot || !dir) throw new GitFetchError("refused");
+  try {
+    const stat = await lstat(dir);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) throw new GitFetchError("refused");
+    const [realRoot, realDir] = await Promise.all([realpath(appsRoot), realpath(dir)]);
+    if (!realDir.startsWith(realRoot + sep)) throw new GitFetchError("refused");
+    return realDir;
+  } catch (error: unknown) {
+    if (error instanceof GitFetchError) throw error;
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new GitFetchError("refused");
+    throw error;
+  }
+}
+
+/** The clone command: shallow, no submodules, no hooks, no redirects, https only. */
+export function gitCloneArgs(url: string, ref: string | null, dest: string): string[] {
+  return [
+    "-c", "core.hooksPath=/dev/null",
+    "-c", "http.followRedirects=false",
+    "-c", "protocol.allow=never",
+    "-c", "protocol.https.allow=always",
+    "-c", "submodule.recurse=false",
+    "-c", "filter.lfs.smudge=",
+    "-c", "filter.lfs.process=",
+    "-c", "filter.lfs.required=false",
+    "clone", "--depth", "1", "--no-tags", "--single-branch", "--no-recurse-submodules",
+    ...(ref ? ["--branch", ref] : []),
+    "--", url, dest,
+  ];
+}
+
+/** No owner tokens, provider keys or git config reach git. */
+function gitEnv(home: string): NodeJS.ProcessEnv {
+  return {
+    PATH: process.env.PATH ?? "/usr/bin:/bin",
+    HOME: home,
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_ASKPASS: "/bin/false",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_LFS_SKIP_SMUDGE: "1",
+    LANG: "C",
+  };
+}
+
+async function treeBytes(dir: string, limit: number): Promise<number> {
+  let total = 0;
+  let walked = 0;
+  const stack = [dir];
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    let entries;
+    try { entries = await readdir(current, { withFileTypes: true }); }
+    catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+      throw error;
+    }
+    for (const entry of entries) {
+      if (++walked > MAX_WALKED_ENTRIES) return Number.POSITIVE_INFINITY;
+      const path = join(current, entry.name);
+      if (entry.isDirectory()) stack.push(path);
+      else if (entry.isFile()) {
+        try { total += (await lstat(path)).size; }
+        catch (error: unknown) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+        if (total > limit) return total;
+      }
+    }
+  }
+  return total;
+}
+
+function run(gitPath: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number, watch?: { dir: string; maxBytes: number }): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(gitPath, args, { env, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let failure: GitFetchErrorCode | null = null;
+    const stop = (code: GitFetchErrorCode) => { failure ??= code; child.kill("SIGKILL"); };
+    const timer = setTimeout(() => stop("timeout"), timeoutMs);
+    let polling = false;
+    const poll = watch ? setInterval(() => {
+      if (polling) return;
+      polling = true;
+      treeBytes(watch.dir, watch.maxBytes).then(
+        (bytes) => { if (bytes > watch.maxBytes) stop("too_large"); },
+        (error: unknown) => console.warn("[views] git size check failed", error instanceof Error ? error.name : "UnknownError"),
+      ).finally(() => { polling = false; });
+    }, SIZE_POLL_MS) : null;
+    child.stdout.on("data", (chunk: Buffer) => { if (stdout.length < 4096) stdout += chunk.toString("utf8"); });
+    // stderr is drained and dropped: it can echo remote text, which never reaches a client.
+    child.stderr.resume();
+    child.on("error", (error) => {
+      console.warn("[views] git did not start", error.name);
+      failure ??= "failed";
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (poll) clearInterval(poll);
+      if (failure) reject(new GitFetchError(failure));
+      else if (code !== 0) reject(new GitFetchError("failed"));
+      else resolve(stdout);
+    });
+  });
+}
+
+export interface GitFetchResult { dir: string; sha: string; cleanup(): Promise<void> }
+
+/**
+ * Clones an allowlisted Git source into a fresh temp directory and pins its
+ * commit. Killed at 60 s or 50 MB; the directory is removed on any failure,
+ * and by `cleanup()` after the install copies what it needs.
+ */
+export async function fetchGitViewSource(
+  input: { git: string; ref?: string },
+  options: { gitPath?: string; timeoutMs?: number; maxBytes?: number; tempRoot?: string } = {},
+): Promise<GitFetchResult> {
+  const source = parseGitSource(input);
+  if (!source) throw new GitFetchError("refused");
+  const root = await mkdtemp(join(options.tempRoot ?? tmpdir(), "matrix-view-src-"));
+  const cleanup = () => rm(root, { recursive: true, force: true });
+  const dest = join(root, "src");
+  const home = join(root, "home");
+  try {
+    await mkdir(home, { mode: 0o700 });
+    const gitPath = options.gitPath ?? "git";
+    const timeoutMs = Math.min(options.timeoutMs ?? GIT_FETCH_TIMEOUT_MS, GIT_FETCH_TIMEOUT_MS);
+    const maxBytes = Math.min(options.maxBytes ?? GIT_FETCH_MAX_BYTES, GIT_FETCH_MAX_BYTES);
+    await run(gitPath, gitCloneArgs(source.url, source.ref, dest), gitEnv(home), timeoutMs, { dir: dest, maxBytes });
+    if ((await treeBytes(dest, maxBytes)) > maxBytes) throw new GitFetchError("too_large");
+    const sha = (await run(gitPath, ["-C", dest, "rev-parse", "HEAD"], gitEnv(home), 10_000)).trim();
+    if (!/^[0-9a-f]{40}$/.test(sha)) throw new GitFetchError("failed");
+    return { dir: dest, sha, cleanup };
+  } catch (error: unknown) {
+    await cleanup();
+    throw error;
+  }
+}

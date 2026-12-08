@@ -4,6 +4,7 @@ import { DEFAULT_VIEW_ID } from "@matrix-os/contracts/view-registry";
 import { registerOperationHandler } from "../public-api/operation-handlers.js";
 import { listViews } from "./registry.js";
 import { listInstalledViews } from "./installed.js";
+import type { ViewKillListClient } from "./kill-list.js";
 import { ViewSlotConflictError, ViewSlotLimitError, ViewSlotRepository, ViewSlotTooLargeError } from "./slot-repository.js";
 
 /**
@@ -11,7 +12,7 @@ import { ViewSlotConflictError, ViewSlotLimitError, ViewSlotRepository, ViewSlot
  * created on first use, because the owner database may start after the
  * public API; without it every view operation answers `unavailable`.
  */
-export function registerViewOperations(deps: { kysely: () => Kysely<any> | null; homePath?: string | null }): void {
+export function registerViewOperations(deps: { kysely: () => Kysely<any> | null; homePath?: string | null; killList?: ViewKillListClient }): void {
   let ready: Promise<ViewSlotRepository> | null = null;
   async function slots(): Promise<ViewSlotRepository | null> {
     const kysely = deps.kysely();
@@ -37,6 +38,7 @@ export function registerViewOperations(deps: { kysely: () => Kysely<any> | null;
       disabled: async () => repository ? repository.disabled(principal.userId) : new Set(),
       // MATRIX_THIRD_PARTY_VIEWS=off (or the flag off) hides sandboxed views; built-in and first-party ones stay.
       ...(deps.homePath && third ? { installed: () => listInstalledViews(deps.homePath!) } : {}),
+      ...(deps.killList ? { killed: () => deps.killList!.killed() } : {}),
     }) };
   });
 

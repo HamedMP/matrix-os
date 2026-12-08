@@ -5,6 +5,8 @@ import {
 export interface ViewRegistrySources {
   /** View ids the owner disabled. */
   disabled(): Promise<Set<string>>;
+  /** Installed views Matrix refuses to launch, with why (B6). Built-ins are never killed. */
+  killed?(): Promise<ReadonlyMap<string, "security" | "abuse" | "broken" | "policy">>;
   /**
    * Sandboxed views from installed apps' `contributes.views` (B5). Each entry
    * is already validated; refused manifests come back in `excluded`.
@@ -21,6 +23,7 @@ export async function listViews(sources: ViewRegistrySources): Promise<ViewList>
     return { ...view, enabled, isDefault: view.id === DEFAULT_VIEW_ID, state: enabled ? "ready" : "disabled" };
   });
   const installed = sources.installed ? await sources.installed() : { items: [], excluded: [] };
+  const killed = sources.killed ? await sources.killed() : new Map<string, never>();
   const seen = new Set(builtins.map((view) => view.id));
   const excluded = [...installed.excluded];
   const items = [...builtins];
@@ -34,6 +37,12 @@ export async function listViews(sources: ViewRegistrySources): Promise<ViewList>
       continue;
     }
     seen.add(view.id);
+    const killReason = killed.get(view.id);
+    if (killReason) {
+      // B6: a killed view stays listed with its reason, so the owner sees why it's gone; it never launches.
+      items.push({ ...view, enabled: false, state: "killed", killReason });
+      continue;
+    }
     const enabled = !disabled.has(view.id);
     items.push({ ...view, enabled, state: enabled ? view.state : "disabled" });
   }
