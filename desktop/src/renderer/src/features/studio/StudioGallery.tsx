@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { StudioGallery, useStudioRootAttributes } from "@matrix-os/ui/studio";
+import { DESKTOP_Z_INDEX } from "../../design/layering";
 import { desktopStudioMaterial, useDesktopStudioFlags } from "./use-desktop-studio-flags";
 
 const GALLERY_HASH = "#studio-gallery";
@@ -14,7 +15,7 @@ function DesktopStudioGalleryOverlay() {
   const enabled = flags.shell === true;
   useStudioRootAttributes(enabled, "system", desktopStudioMaterial());
   if (!enabled) return null;
-  return <div style={{ position: "fixed", inset: 0, zIndex: 2147483000 }}><StudioGallery /></div>;
+  return <div style={{ position: "fixed", inset: 0, zIndex: DESKTOP_Z_INDEX.dialog }}><StudioGallery /></div>;
 }
 
 /** Electron host for the Figma comparison gallery: open with `#studio-gallery` while both flags are on. */

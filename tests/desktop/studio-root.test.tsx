@@ -146,6 +146,17 @@ describe("Electron Studio root", () => {
     expect(useTabs.getState().tabs.filter((t) => t.kind === "terminal").map((t) => t.title)).toEqual(["B", "A"]);
   });
 
+  // Fault: the sidebar read shell sessions without the live agent facts, so an agent that needs help looked idle.
+  it("the sidebar shows live agent status from terminal agent events", async () => {
+    const { useShellSessions } = await import("@desktop/renderer/src/stores/shell-sessions");
+    const { useTerminalAgentEvents } = await import("@desktop/renderer/src/stores/terminal-agent-events");
+    useShellSessions.setState({ sessions: [{ name: "main:t1", subtitle: "api", workspaceId: "main", tabId: "t1", revision: 1, workspaceRevision: 1 }] as never });
+    useTerminalAgentEvents.setState({ tabs: { "main:t1": { state: "live", agentStatus: "blocked" } } as never });
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    const row = screen.getByRole("treeitem", { name: /api/ });
+    expect(row).toHaveAccessibleName("api, Needs you");
+  });
+
   it("? opens the shortcut sheet outside inputs only", () => {
     render(<><input aria-label="field" /><DesktopStudioRoot onViewChange={vi.fn()} /></>);
     fireEvent.keyDown(screen.getByLabelText("field"), { key: "?" });

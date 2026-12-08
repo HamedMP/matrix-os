@@ -26,6 +26,7 @@ import { SharedAppDeepLinkOpener, wireSharedAppDeepLinks } from "./features/coll
 import { DesktopStudioGalleryGate } from "./features/studio/StudioGallery";
 import AgentNotificationHost from "./features/agents/AgentNotificationHost";
 import { DesktopAccountEventsGate } from "./features/settings/DesktopAccountEvents";
+import { DesktopStudioFlagsBridge } from "./features/studio/use-desktop-studio-flags";
 
 export default function App() {
   const scope = useConnection((s) => JSON.stringify([s.platformHost, s.handle, s.runtimeSlot, s.authGeneration, s.status === "signed-out"]));
@@ -79,6 +80,7 @@ export default function App() {
       <DesktopStudioGalleryGate />
       <AgentNotificationHost />
       <DesktopAccountEventsGate />
+      <DesktopStudioFlagsBridge />
       <Toaster
         position="bottom-right"
         toastOptions={{

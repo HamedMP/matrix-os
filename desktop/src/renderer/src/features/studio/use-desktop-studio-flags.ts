@@ -1,15 +1,31 @@
-import { useState } from "react";
-import { parseMatrixFlagsList } from "@matrix-os/contracts/studio";
+import { useEffect, useState } from "react";
+import { create } from "zustand";
+import { parseMatrixFlagsList, productionSafeFlagOverrides } from "@matrix-os/contracts/studio";
 import { createRegistryFlagLookup, useRegistryFlagLookup, useStudioFlags, type RegistryFlagLookup, type StudioFlags } from "@matrix-os/ui/studio";
 import { createDesktopFeatureFlagSource } from "../support/desktop-feature-flags";
 
 // swarm-stub: client.flags.get from WS-2 replaces PostHog + the local MATRIX_FLAGS list.
-const LOCAL_FLAG_OVERRIDES = parseMatrixFlagsList((import.meta.env as Record<string, string | undefined>).VITE_MATRIX_FLAGS);
+// Forced-on entries apply in dev builds only; in production PostHog decides (a listed `-name` still turns a flag off).
+const env = import.meta.env as Record<string, string | boolean | undefined>;
+const LOCAL_FLAG_OVERRIDES = productionSafeFlagOverrides(parseMatrixFlagsList(env.VITE_MATRIX_FLAGS as string | undefined), env.DEV === true);
 
 /** The Studio gates for Electron Desktop. */
 export function useDesktopStudioFlags(): StudioFlags {
   const [source] = useState(createDesktopFeatureFlagSource);
   return useStudioFlags(source, { overrides: LOCAL_FLAG_OVERRIDES });
+}
+
+/**
+ * The shell gate, subscribed once for the whole renderer: `DesktopStudioFlagsBridge` (mounted in App)
+ * publishes it here and every Studio tab pane reads it, so mounted tabs never exhaust the PostHog
+ * subscription limit and all follow a flag turned off.
+ */
+export const useDesktopStudioGate = create<{ shell: boolean | null }>(() => ({ shell: null }));
+
+export function DesktopStudioFlagsBridge(): null {
+  const { shell } = useDesktopStudioFlags();
+  useEffect(() => { useDesktopStudioGate.setState({ shell }); }, [shell]);
+  return null;
 }
 
 export function desktopStudioMaterial(): "vibrancy" | "flat" {

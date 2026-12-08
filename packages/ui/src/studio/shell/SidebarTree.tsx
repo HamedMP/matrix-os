@@ -145,6 +145,7 @@ export function SidebarTree({ rows, selectedKey, label = "Computers and chats", 
       label={label}
       onKeyDown={onKeyDown}
       scrollToIndex={focus}
+      focusIndex={focus}
       initialHeight={initialHeight}
     />
   );
