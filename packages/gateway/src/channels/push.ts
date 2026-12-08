@@ -219,6 +219,7 @@ export function createPushAdapter(options: PushAdapterOptions): PushAdapter {
         priority: "high", ttl: Math.max(0, Math.floor((Date.parse(attention.expiresAt) - now()) / 1000)) } : {}),
       ...(badge === undefined ? {} : { badge: NotificationBadgeSchema.parse(badge) }),
       ...(decorations[index]?.categoryId ? { categoryId: decorations[index]!.categoryId } : {}),
+      ...(decorations[index]?.threadId ? { threadId: decorations[index]!.threadId } : {}),
       ...(decorations[index]?.mobileAction ? { data: { ...data, mobileAction: decorations[index]!.mobileAction } } : {}),
     }));
 

@@ -143,3 +143,12 @@ export function registerMobileRoutes(app: Hono, deps: MobileRouteDeps): void {
     }
   });
 }
+
+/**
+ * Without the owner database the mobile routes still exist and answer 503
+ * `unavailable`: a missing dependency must never look like a missing route.
+ */
+export function registerUnavailableMobileRoutes(app: Hono): void {
+  app.put(MOBILE_CAPABILITIES_PATH, bodyLimit({ maxSize: 2 * 1024, onError: (c) => fail(c, 400, "invalid_request") }), (c) => fail(c, 503, "unavailable"));
+  app.post(MOBILE_ACTIONS_PATH, bodyLimit({ maxSize: 1024, onError: (c) => fail(c, 400, "invalid_request") }), (c) => fail(c, 503, "unavailable"));
+}

@@ -48,6 +48,9 @@ describe("push adapter decorator hook (spec 2794 mobile.decoratePush)", () => {
     expect(byToken.new_app_device!.data.notificationId).toBe(notification.id);
     expect(byToken.old_app_device!.categoryId).toBeUndefined();
     expect(byToken.old_app_device!.data.mobileAction).toBeUndefined();
+    // Expo's threadId (aps.thread-id) groups each computer's alerts on the Lock Screen (Greptile #4133).
+    expect((byToken.new_app_device as { threadId?: string }).threadId).toBe("alice:primary");
+    expect((byToken.old_app_device as { threadId?: string }).threadId).toBe("alice:primary");
   });
 
   it("sends plain pushes with no decorator", async () => {
