@@ -1,5 +1,5 @@
 import { BRAIN_ENTITY_EVIDENCE_MAX, type BrainCadence, type BrainEvidenceKind } from "@matrix-os/contracts/brain";
-import type { ExtractedEntity, SourceDoc } from "./types.js";
+import { newest, pushNewest, type ExtractedEntity, type SourceDoc } from "./types.js";
 
 export interface ImportantDateData {
   label: string;
@@ -34,6 +34,8 @@ function personName(raw: string): string | null {
     else if (!(PARTICLE.test(word) && i > 0 && start === i + 1)) break;
   }
   while (start < words.length && PARTICLE.test(words[start]!)) start++;
+  // Written in lower case ("mia's birthday"): the word right before 's is the name.
+  if (start >= words.length) start = words.length - 1;
   const name = words.slice(start).join(" ");
   return name.length > 0 && name.length <= 120 ? name : null;
 }
@@ -108,14 +110,14 @@ export function extractRecurring(docs: readonly SourceDoc[]): ExtractedRecurring
     const key = title.toLowerCase();
     const list = byTitle.get(key);
     if (list) {
-      if (list.length < 500) list.push(doc);
+      pushNewest(list, doc, 500);
     } else if (byTitle.size < MAX_RECURRING_TITLES) {
       byTitle.set(key, [doc]);
     }
   }
   const found: ExtractedRecurring[] = [];
   for (const [key, list] of [...byTitle].sort(([a], [b]) => a.localeCompare(b))) {
-    const sorted = [...list].sort((a, b) => a.date.localeCompare(b.date));
+    const sorted = newest(list, 500);
     if (sorted.length < RECURRING_MIN_OCCURRENCES) continue;
     const weekly = sorted.slice(1).every((doc, i) => Math.abs(Date.parse(doc.date) - Date.parse(sorted[i]!.date) - WEEK) <= 86_400_000);
     if (!weekly) continue;

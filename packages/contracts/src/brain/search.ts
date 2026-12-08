@@ -40,6 +40,8 @@ export const BrainSearchGroupSchema = z.object({
   results: z.array(BrainSearchResultSchema).max(BRAIN_SEARCH_LIMIT_MAX),
 });
 
+export type BrainSearchGroup = z.infer<typeof BrainSearchGroupSchema>;
+
 export const BrainSearchResponseSchema = z.object({
   query: z.string(),
   groups: z.array(BrainSearchGroupSchema),

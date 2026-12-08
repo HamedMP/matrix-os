@@ -1,6 +1,6 @@
 import { sql, type Kysely } from "kysely";
 import {
-  BrainEntitySchema, BRAIN_ENTITY_EVIDENCE_MAX, type BrainEntity, type BrainEntityKind, type BrainEntityStatus,
+  BrainEntitySchema, BRAIN_ENTITY_EVIDENCE_MAX, BRAIN_ENTITY_KINDS, type BrainEntity, type BrainEntityKind, type BrainEntityStatus,
   type BrainSubscriptionTotals,
 } from "@matrix-os/contracts/brain";
 import type { BrainDatabase } from "../database.js";
@@ -20,6 +20,13 @@ export class BrainEntityConflict extends BrainError {
 const LIST_MAX = 500;
 /** Candidates one "Looks right" confirms; the rest stay candidates for the next call. */
 export const CONFIRM_BATCH = 1_000;
+/** Batches one "Looks right" may confirm (50,000 entities) before it answers capacity. */
+export const CONFIRM_MAX_BATCHES = 50;
+
+export interface BrainConfirmResult {
+  counts: Record<BrainEntityKind, number>;
+  confirmed: BrainEntity[];
+}
 const UPSERT_BATCH = 200;
 
 type Row = { id: string; kind: string; status: string; data: unknown; evidence: unknown; revision: number };
@@ -129,29 +136,56 @@ export class BrainEntityRepository {
    * note and app row; dismissed entities stay dismissed. Returns how many of each kind.
    */
   async confirmCandidates(ownerId: string): Promise<Record<BrainEntityKind, number>> {
-    const confirmed: BrainEntity[] = [];
-    const counts = await this.db.transaction().execute(async (trx) => {
-      // One bounded batch per call, locked, so every confirmed row also gets its note and app row.
-      const batch = await trx.selectFrom("brain_entities").select("id")
-        .where("owner_id", "=", ownerId).where("status", "=", "candidate").where("deleted_at", "is", null)
-        .orderBy("created_at").limit(CONFIRM_BATCH).forUpdate().execute();
-      const counts: Record<BrainEntityKind, number> = { person: 0, subscription: 0, important_date: 0, recurring: 0 };
-      if (batch.length === 0) return counts;
-      const rows = await trx.updateTable("brain_entities")
-        .set({ status: "confirmed", revision: sql`revision + 1`, updated_at: sql`now()` })
-        .where("id", "in", batch.map((row) => row.id)).where("status", "=", "candidate")
-        .returning(["id", "kind", "status", "data", "evidence", "revision"]).execute();
-      for (const row of rows) {
-        const entity = toEntity(row);
-        counts[entity.kind] += 1;
-        confirmed.push(entity);
-        await this.addToApps(trx, entity);
-      }
-      return counts;
-    });
-    await this.writeNotes(confirmed);
-    await this.publish(ownerId, (Object.entries(counts) as Array<[BrainEntityKind, number]>).map(([kind, count]) => ({ kind, change: "confirmed" as const, count })));
-    return counts;
+    const result = await this.db.transaction().execute((trx) => this.confirmBatch(trx, ownerId));
+    await this.afterConfirmed(ownerId, result);
+    return result.counts;
+  }
+
+  /**
+   * Every remaining candidate, in bounded batches, inside the caller's transaction (so "Looks right"
+   * commits the confirmations and the session move together). Past the bound nothing is committed:
+   * it throws `capacity`. Call `afterConfirmed` once the transaction commits.
+   */
+  async confirmAllIn(trx: Kysely<BrainDatabase>, ownerId: string): Promise<BrainConfirmResult> {
+    const total: BrainConfirmResult = { counts: { person: 0, subscription: 0, important_date: 0, recurring: 0 }, confirmed: [] };
+    for (let batch = 0; batch < CONFIRM_MAX_BATCHES; batch++) {
+      const result = await this.confirmBatch(trx, ownerId);
+      if (result.confirmed.length === 0) return total;
+      for (const kind of BRAIN_ENTITY_KINDS) total.counts[kind] += result.counts[kind];
+      total.confirmed.push(...result.confirmed);
+    }
+    throw new BrainError("capacity");
+  }
+
+  /** After the commit: person notes (outside any transaction) and the change events. */
+  async afterConfirmed(ownerId: string, result: BrainConfirmResult): Promise<void> {
+    await this.writeNotes(result.confirmed);
+    await this.publish(ownerId, BRAIN_ENTITY_KINDS.map((kind) => ({ kind, change: "confirmed" as const, count: result.counts[kind] })));
+  }
+
+  /** Runs `work` in one transaction on Brain's database. */
+  transaction<T>(work: (trx: Kysely<BrainDatabase>) => Promise<T>): Promise<T> {
+    return this.db.transaction().execute(work);
+  }
+
+  /** One bounded batch, locked, so every confirmed row also gets its app row. */
+  private async confirmBatch(trx: Kysely<BrainDatabase>, ownerId: string): Promise<BrainConfirmResult> {
+    const result: BrainConfirmResult = { counts: { person: 0, subscription: 0, important_date: 0, recurring: 0 }, confirmed: [] };
+    const batch = await trx.selectFrom("brain_entities").select("id")
+      .where("owner_id", "=", ownerId).where("status", "=", "candidate").where("deleted_at", "is", null)
+      .orderBy("created_at").limit(CONFIRM_BATCH).forUpdate().execute();
+    if (batch.length === 0) return result;
+    const rows = await trx.updateTable("brain_entities")
+      .set({ status: "confirmed", revision: sql`revision + 1`, updated_at: sql`now()` })
+      .where("id", "in", batch.map((row) => row.id)).where("status", "=", "candidate")
+      .returning(["id", "kind", "status", "data", "evidence", "revision"]).execute();
+    for (const row of rows) {
+      const entity = toEntity(row);
+      result.counts[entity.kind] += 1;
+      result.confirmed.push(entity);
+      await this.addToApps(trx, entity);
+    }
+    return result;
   }
 
   /** What confirming adds outside the row: the person's note (created only when missing) and the app rows. */
@@ -186,12 +220,15 @@ export class BrainEntityRepository {
     const current = await this.db.selectFrom("brain_entities").select(["id", "kind", "status", "data", "evidence", "revision"])
       .where("id", "=", id).where("owner_id", "=", ownerId).where("deleted_at", "is", null).executeTakeFirst();
     if (!current) throw new BrainError("not_found");
-    // Only candidates are corrected here; once confirmed, the copy in the personal app is the one to edit.
-    if (current.status !== "candidate") throw new BrainError("invalid");
+    // People and subscriptions are corrected while they are candidates; once confirmed, the copy in the
+    // personal app is the one to edit. Dates and recurring events have no app copy and stay correctable.
+    if (current.status === "dismissed") throw new BrainError("invalid");
+    const appCopied = current.kind === "person" || current.kind === "subscription";
+    if (appCopied && current.status !== "candidate") throw new BrainError("invalid");
     const next = toEntity({ ...current, data });
     const row = await this.db.updateTable("brain_entities")
       .set({ data: JSON.stringify(next.data), owner_edited: true, revision: sql`revision + 1`, updated_at: sql`now()` })
-      .where("id", "=", id).where("owner_id", "=", ownerId).where("revision", "=", baseRevision).where("deleted_at", "is", null).where("status", "=", "candidate")
+      .where("id", "=", id).where("owner_id", "=", ownerId).where("revision", "=", baseRevision).where("deleted_at", "is", null).where("status", "=", current.status)
       .returning(["id", "kind", "status", "data", "evidence", "revision"]).executeTakeFirst();
     if (!row) throw new BrainEntityConflict(toEntity(current));
     const entity = toEntity(row);

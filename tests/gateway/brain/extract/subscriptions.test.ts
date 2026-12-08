@@ -115,3 +115,13 @@ describe("Greptile #4207 extractor fixes", () => {
     expect(sub!.data.amountMinor).toBe(1200);
   });
 });
+
+describe("Greptile #4207 second review: newest history wins", () => {
+  it("keeps a newer renewal after hundreds of older emails", () => {
+    const old = Array.from({ length: 600 }, (_, i) => mail("billing@stream.example", "Your receipt", new Date(Date.UTC(2020, 0, 1) + i * 86_400_000).toISOString().slice(0, 10), "Total: $9.00"));
+    const renewal = mail("billing@stream.example", "Your plan renews on 9 January", "2026-12-20", "You will be charged $12.00");
+    const [sub] = extractSubscriptions([...old, renewal]);
+    expect(sub!.data.nextRenewal).toBe("2027-01-09");
+    expect(sub!.evidence.at(-1)!.kind).toBe("renewal");
+  });
+});

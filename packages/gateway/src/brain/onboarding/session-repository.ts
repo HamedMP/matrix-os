@@ -78,8 +78,8 @@ export class BrainOnboardingService {
     return started;
   }
 
-  private async write(ownerId: string, sessionId: string, baseRevision: number, patch: { stage?: BrainOnboardingStage; noted?: BrainNotedChip[]; transcript?: unknown[]; status?: "completed" }): Promise<BrainOnboardingState> {
-    const row = await this.db.updateTable("brain_onboarding_sessions")
+  private async write(ownerId: string, sessionId: string, baseRevision: number, patch: { stage?: BrainOnboardingStage; noted?: BrainNotedChip[]; transcript?: unknown[]; status?: "completed" }, db: Kysely<BrainDatabase> = this.db): Promise<BrainOnboardingState> {
+    const row = await db.updateTable("brain_onboarding_sessions")
       .set({
         ...(patch.stage ? { stage: patch.stage } : {}),
         ...(patch.noted ? { noted: JSON.stringify(patch.noted) } : {}),
@@ -117,10 +117,10 @@ export class BrainOnboardingService {
     return this.write(ownerId, sessionId, baseRevision, { noted });
   }
 
-  /** Moves to a stage. Done is final and goes through `complete`. */
-  async advance(ownerId: string, sessionId: string, baseRevision: number, stage: BrainOnboardingStage): Promise<BrainOnboardingState> {
+  /** Moves to a stage (done is final and goes through `complete`); `db` lets a caller include the move in its own transaction. */
+  async advance(ownerId: string, sessionId: string, baseRevision: number, stage: BrainOnboardingStage, db: Kysely<BrainDatabase> = this.db): Promise<BrainOnboardingState> {
     if (stage === "done" || !BRAIN_ONBOARDING_STAGES.includes(stage)) throw new BrainError("invalid");
-    const session = await this.write(ownerId, sessionId, baseRevision, { stage });
+    const session = await this.write(ownerId, sessionId, baseRevision, { stage }, db);
     this.analytics("brain_onboarding_stage", { stage, noted: session.noted.length });
     return session;
   }

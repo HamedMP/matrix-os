@@ -121,7 +121,14 @@ export interface BrainEntitiesTable {
   deleted_at: Nullable<Date>;
 }
 
+export interface BrainAppLinksTable {
+  app: "brain-people" | "brain-subscriptions";
+  name_key: string;
+  created_at: Generated<Date>;
+}
+
 export interface BrainDatabase {
+  brain_app_links: BrainAppLinksTable;
   brain_entities: BrainEntitiesTable;
   brain_suggestions: BrainSuggestionsTable;
   brain_onboarding_sessions: BrainOnboardingSessionsTable;
