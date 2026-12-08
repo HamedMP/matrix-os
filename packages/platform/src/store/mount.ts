@@ -27,6 +27,8 @@ export function createStoreSwitch(flags: ServerFeatureFlags | undefined): () => 
 
 function pausedWhenClosed<E extends Env>(open: () => Promise<boolean>): MiddlewareHandler<E> {
   return async (c, next) => {
+    // The kill list is a safety channel: it keeps serving while the Store is paused.
+    if (c.req.method === 'GET' && c.req.path.endsWith('/kill-list')) return next();
     if (!await open()) return c.json({ error: 'paused' }, 503);
     await next();
   };
@@ -47,7 +49,7 @@ export function mountMatrixStore<E extends Env>(app: Hono<E>, deps: {
   const artifacts = resolveStoreArtifacts(deps.sitesObjectStore, deps.env);
   app.use('/api/store/v2/*', pausedWhenClosed<E>(open));
   app.use('/internal/containers/:handle/store/*', pausedWhenClosed<E>(open));
-  app.route('/api/store/v2', createStoreRoutes({ db: deps.db, edgeSecret: deps.edgeSecret, cursorSecret: deps.platformSecret || undefined, keyring }));
+  app.route('/api/store/v2', createStoreRoutes({ db: deps.db, edgeSecret: deps.edgeSecret, cursorSecret: deps.platformSecret || undefined, keyring, killSigner: signer }));
   app.route('/internal/containers/:handle/store', createStoreMachineRoutes({ db: deps.db, platformSecret: deps.platformSecret, artifacts, signer }));
   void deps.db.ready.then(() => seedStoreFromBundledGallery(deps.db))
     .catch((error: unknown) => console.warn('[store] first-party seed failed', error instanceof Error ? error.name : 'UnknownError'));

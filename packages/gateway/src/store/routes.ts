@@ -13,6 +13,7 @@ import { createStoreInstalled } from "./installed.js";
 import type { StoreDrafts } from "./drafts.js";
 import { registerStorePublishRoutes } from "./publish-routes.js";
 import { keyringFromEnv } from "./artifact-verify.js";
+import { createStoreKillListPoller } from "./kill-list.js";
 import { createStoreUpdates } from "./updates.js";
 import { createStoreInstallJobs, type StoreInstallJobs } from "./install-jobs.js";
 
@@ -28,7 +29,7 @@ export interface StoreRouteOptions {
   computer?: () => { name: string; version: string };
 }
 
-export interface StoreRuntime { catalog: StoreCatalogService; gallery: AppGalleryService; jobs: StoreInstallJobs; drafts: StoreDrafts }
+export interface StoreRuntime { catalog: StoreCatalogService; gallery: AppGalleryService; jobs: StoreInstallJobs; drafts: StoreDrafts; close(): void }
 
 function platformFromEnv(env: NodeJS.ProcessEnv): StorePlatformClient | null {
   const url = env.PLATFORM_INTERNAL_URL;
@@ -286,7 +287,11 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
   // Publishing (S-B1..S-B6): drafts, privacy check, findings, submit; see publish-routes.ts.
   const drafts = registerStorePublishRoutes(app, { homePath: options.homePath, env, platform, readBody, smallBody, mapStoreError });
 
-  return { catalog, gallery, jobs, drafts };
+  // Kill list (spec 2786): verified against the same pinned keyring as artifacts.
+  const killList = platform?.killList ? createStoreKillListPoller({ homePath: options.homePath, fetchList: () => platform.killList!(), keyring }) : null;
+  killList?.start();
+
+  return { catalog, gallery, jobs, drafts, close: () => { killList?.stop(); jobs.close(); drafts.close(); } };
 }
 
 export const StoreFlagsResponseSchema = z.strictObject({ enabled: z.boolean() });

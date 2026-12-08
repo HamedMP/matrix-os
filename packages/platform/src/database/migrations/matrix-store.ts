@@ -178,6 +178,20 @@ export async function migrateMatrixStore(db: PlatformMigrationExecutor): Promise
     )
   `.execute(db);
 
+  // Kill list (spec 2786): quarantined listings, separate from `removed` (account deletion must not
+  // stop installed copies). `seq` comes from one sequence, so the published list only moves forward.
+  await sql`CREATE SEQUENCE IF NOT EXISTS store_kill_list_seq`.execute(db);
+  await sql`
+    CREATE TABLE IF NOT EXISTS store_kill_list (
+      listing_id TEXT PRIMARY KEY REFERENCES store_listings(id),
+      quarantined BOOLEAN NOT NULL,
+      reason TEXT NOT NULL DEFAULT '' CONSTRAINT store_kill_list_reason_check CHECK (length(reason) <= 300),
+      seq BIGINT NOT NULL,
+      actor TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )
+  `.execute(db);
+
   // Migrate: legacy registry rows are hidden, never surfaced unverified.
   await sql`
     INSERT INTO store_publishers (id, owner_clerk_id, display_name, kind, created_at)

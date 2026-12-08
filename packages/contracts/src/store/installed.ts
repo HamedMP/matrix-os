@@ -14,6 +14,8 @@ export const StoreInstalledAppSchema = z.strictObject({
   worksWith: z.array(StoreWorksWithSchema).max(8),
   launchPath: z.string().max(512),
   firstParty: z.boolean(),
+  /** On the kill list: the app does not open (its data is kept) until the listing is released. */
+  quarantined: z.boolean().optional(),
 });
 export type StoreInstalledApp = z.infer<typeof StoreInstalledAppSchema>;
 
