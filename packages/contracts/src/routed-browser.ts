@@ -123,3 +123,30 @@ export function routeFrameJson(frame: RouteFrame): unknown {
     throw error;
   }
 }
+
+/**
+ * C3 `file://` on the routing computer (spec 2787 B-14): the path the Files API
+ * reads for a `file://` address, never a URL the page view loads. `file://~/x`
+ * means the home's `x`; an absolute path goes to the gateway as written, and
+ * the gateway refuses anything outside the home (`file:///etc/shadow`).
+ */
+export function fileBrowserPath(input: string): string | null {
+  const trimmed = input.trim();
+  if (!/^file:\/\//i.test(trimmed) || trimmed.length > BROWSER_URL_MAX) return null;
+  let rest = trimmed.slice("file://".length);
+  try {
+    rest = decodeURIComponent(rest);
+  } catch (error: unknown) {
+    if (error instanceof URIError) return null;
+    throw error;
+  }
+  if (rest.includes("\0")) return null;
+  if (rest === "~" || rest.startsWith("~/")) return rest.slice(2).replace(/\/+$/, "");
+  if (!rest.startsWith("/")) return null;
+  return rest.length > 1 ? rest.replace(/\/+$/, "") : "/";
+}
+
+/** The `file://` address for a path `fileBrowserPath` produced (home-relative paths use `~/`). */
+export function fileBrowserUrl(path: string): string {
+  return path.startsWith("/") ? `file://${path}` : `file://~/${path}`;
+}

@@ -497,6 +497,18 @@ export const INVOKE_CHANNELS = {
     request: Empty,
     response: Ok,
   },
+  // WS-9 C3: routed browser network log and DevTools, per computer slot.
+  "browser:network-log": {
+    request: z.object({ slot: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/) }).strict(),
+    response: z.object({ entries: z.array(z.object({
+      at: z.number(), method: z.string().max(16), url: z.string().max(2048), status: z.number().int().nullable(),
+      error: z.string().max(120).optional(), resourceType: z.string().max(40).optional(), via: z.string().max(63),
+    })).max(500) }),
+  },
+  "browser:open-devtools": {
+    request: z.object({ slot: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/), url: z.string().max(2048) }).strict(),
+    response: Ok,
+  },
   "embed:reload": {
     request: z.object({ embedId: z.string().min(1).max(64) }).strict(),
     response: Ok,

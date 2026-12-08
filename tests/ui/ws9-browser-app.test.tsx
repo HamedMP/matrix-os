@@ -1,8 +1,14 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { BROWSER_TABS_MAX, normalizeBrowserUrl, type BrowserTabsState } from "@matrix-os/contracts";
+import { BROWSER_TABS_MAX, fileBrowserPath, normalizeBrowserUrl, type BrowserTabsState } from "@matrix-os/contracts";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { Hono } from "hono";
+import { registerFileRoutes } from "../../packages/gateway/src/server/file-routes.js";
+import { createGatewayFilesProvider } from "../../packages/ui/src/files";
 import {
   BrowserApp,
   EMPTY_BROWSER_TABS,
@@ -87,6 +93,33 @@ describe("WS-9 Browser app on the web (streamed only)", () => {
     expect(screen.getAllByRole("tab")).toHaveLength(1);
   });
 
+  it("opens each link another surface asks for once, in a new tab, and tells the host", async () => {
+    const mac: BrowserComputer = { id: "local", name: "This Mac", kind: "this_mac", status: "online", streamed: false };
+    const handled: number[] = [];
+    const pages: string[] = [];
+    const view = (request: { id: number; url: string } | null) => (
+      <BrowserApp platform="electron" computers={[mac]} navigationRequest={request} onNavigationHandled={(requestId) => handled.push(requestId)}
+        renderStreamed={() => null} renderPage={(tab) => { pages.push(tab.url); return <p>page {tab.url}</p>; }} />
+    );
+    const { rerender } = render(view({ id: 1, url: "https://matrix-os.com/help" }));
+    expect(await screen.findByText("page https://matrix-os.com/help")).toBeTruthy();
+    expect(screen.getAllByRole("tab")).toHaveLength(1);
+    rerender(view({ id: 1, url: "https://matrix-os.com/help" }));
+    rerender(view({ id: 2, url: "localhost:5173" }));
+    expect(await screen.findByText("page https://localhost:5173/")).toBeTruthy();
+    expect(screen.getAllByRole("tab")).toHaveLength(2);
+    expect(handled).toEqual([1, 2]);
+  });
+
+  it("lets a web user move a healthy streamed tab to another computer", async () => {
+    const build: BrowserComputer = { id: "computer:build", name: "Build", kind: "cloud", status: "online", streamed: true };
+    render(<BrowserApp platform="web" computers={[main, build]} renderStreamed={(computer, active) => active ? <p>stream of {computer.name}</p> : null} />);
+    expect(await screen.findByText("stream of Main computer")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Change computer" }));
+    fireEvent.click(screen.getAllByRole("option").find((option) => option.textContent?.includes("Build"))!.querySelector("button")!);
+    expect(await screen.findByText("stream of Build")).toBeTruthy();
+  });
+
   it("restores saved tabs and saves changes", async () => {
     const saved: BrowserTabsState[] = [];
     const persisted: BrowserTabsState = { version: 1, tabs: [{ tabId: id(5), computerId: "computer:main", mode: "streamed", url: "https://example.com/", title: "Example" }], activeTabId: id(5), lastComputerId: "computer:main" };
@@ -137,5 +170,79 @@ describe("WS-9 Browser app on Electron (routed)", () => {
     expect(pages).toEqual([]);
     fireEvent.click(screen.getAllByRole("tab")[1]!);
     await waitFor(() => expect(pages).toEqual(["https://example.org/"]));
+  });
+});
+
+describe("WS-9 C3 file:// on the routing computer", () => {
+  let home: string;
+  afterEach(() => { cleanup(); rmSync(home, { recursive: true, force: true }); });
+
+  it("reads only file:// addresses, home-relative with ~", () => {
+    home = mkdtempSync(join(tmpdir(), "ws9-fileurl-"));
+    expect(fileBrowserPath("file://~/docs/")).toBe("docs");
+    expect(fileBrowserPath("file:///etc/shadow")).toBe("/etc/shadow");
+    expect(fileBrowserPath("file://~")).toBe("");
+    expect(fileBrowserPath("https://example.com")).toBeNull();
+    expect(fileBrowserPath("file://host/share")).toBeNull();
+  });
+
+  it("lists a folder and previews a file from the computer's Files API, and refuses paths outside the home", async () => {
+    home = mkdtempSync(join(tmpdir(), "ws9-fileview-"));
+    mkdirSync(join(home, "docs"));
+    writeFileSync(join(home, "docs", "notes.md"), "# Routed notes");
+    const app = new Hono();
+    registerFileRoutes(app, { homePath: home });
+    const provider = createGatewayFilesProvider("http://gateway.test", (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      return app.request(`${url.pathname}${url.search}`, { method: init?.method, headers: init?.headers });
+    }) as typeof fetch);
+    const build: BrowserComputer = { id: "computer:build", name: "Build", kind: "cloud", status: "online", streamed: false };
+    const pages: string[] = [];
+    render(<BrowserApp platform="electron" computers={[build]} filesFor={() => provider}
+      renderStreamed={() => null} renderPage={(tab) => { pages.push(tab.url); return <p>page</p>; }} />);
+    const address = await screen.findByRole("textbox", { name: "Search or enter address" });
+    fireEvent.change(address, { target: { value: "file://~/docs" } });
+    fireEvent.submit(address.closest("form")!);
+    const listed = await screen.findByRole("list", { name: "Files in docs" });
+    fireEvent.click(listed.querySelector("[data-file-address='docs/notes.md']")!);
+    expect(await screen.findByText("# Routed notes")).toBeTruthy();
+    const bar = screen.getByRole("textbox", { name: "Address" });
+    fireEvent.change(bar, { target: { value: "file:///etc/shadow" } });
+    fireEvent.submit(bar.closest("form")!);
+    expect(await screen.findByText("Can't open this path on Build")).toBeTruthy();
+    // file:// never reaches the page view (which would read the Mac's disk).
+    expect(pages.some((url) => url.startsWith("file:"))).toBe(false);
+  });
+
+  it("explains that file:// on This Mac isn't shown here", async () => {
+    home = mkdtempSync(join(tmpdir(), "ws9-filemac-"));
+    const mac: BrowserComputer = { id: "local", name: "This Mac", kind: "this_mac", status: "online", streamed: false };
+    render(<BrowserApp platform="electron" computers={[mac]} renderStreamed={() => null} renderPage={() => <p>page</p>} />);
+    const address = await screen.findByRole("textbox", { name: "Search or enter address" });
+    fireEvent.change(address, { target: { value: "file:///Users/me" } });
+    fireEvent.submit(address.closest("form")!);
+    expect(await screen.findByText("file:// works on your Matrix computers")).toBeTruthy();
+  });
+});
+
+describe("WS-9 C3 network panel", () => {
+  afterEach(cleanup);
+  it("shows a routed tab's requests via its computer and opens DevTools for that page", async () => {
+    const build: BrowserComputer = { id: "computer:build", name: "Build", kind: "cloud", status: "online", streamed: false };
+    const opened: string[] = [];
+    const tools = {
+      networkLog: async () => [{ at: 1, method: "GET", url: "http://localhost:5173/app.js", status: 200, via: "build" }],
+      openDevTools: (_computer: BrowserComputer, url: string) => { opened.push(url); },
+    };
+    render(<BrowserApp platform="electron" computers={[build]} routedTools={tools} renderStreamed={() => null} renderPage={() => <p>page</p>} />);
+    const address = await screen.findByRole("textbox", { name: "Search or enter address" });
+    fireEvent.change(address, { target: { value: "localhost:5173" } });
+    fireEvent.submit(address.closest("form")!);
+    fireEvent.click(await screen.findByRole("button", { name: "Network" }));
+    const panel = await screen.findByRole("region", { name: "Network" });
+    expect(await within(panel).findByText("http://localhost:5173/app.js")).toBeTruthy();
+    expect(within(panel).getAllByText("via Build").length).toBeGreaterThan(0);
+    fireEvent.click(within(panel).getByRole("button", { name: "Open full DevTools" }));
+    expect(opened).toEqual(["https://localhost:5173/"]);
   });
 });
