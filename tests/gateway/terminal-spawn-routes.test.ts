@@ -1,6 +1,7 @@
 import { Hono, type MiddlewareHandler } from "hono";
 import { describe, expect, it, vi } from "vitest";
-import type { RequestPrincipal } from "../../packages/gateway/src/request-principal.js";
+import { authMiddleware } from "../../packages/gateway/src/auth.js";
+import { markDelegatedRunPrincipal, requireRequestPrincipal, type RequestPrincipal } from "../../packages/gateway/src/request-principal.js";
 import { createTerminalSpawnRoutes, type TerminalSpawnDeps } from "../../packages/gateway/src/terminal/spawn-routes.js";
 import { WaitGraph } from "../../packages/gateway/src/terminal/wait-graph.js";
 import { ProjectFenceError } from "../../packages/gateway/src/collaboration/project-fence.js";
@@ -371,5 +372,147 @@ describe("terminal spawn primitives", () => {
   it("collaborators are refused; the flag off answers 503", async () => {
     expect((await setup({}, "guest").post("spawn", { name: "x" })).status).toBe(403);
     expect((await setup({ enabled: () => false }).post("spawn", { name: "x" })).status).toBe(503);
+  });
+});
+
+// Fault detected (Codex review of #4094, P1-7): the routes checked the owner id only, so
+// any credential that resolves to the owner (an agent's local token, a run bearer) could
+// spawn, wait on and type into every space. Spec 2772: "owner; delegated agent
+// principals only for their own space".
+describe("terminal spawn primitives: an agent caller stays in its own space", () => {
+  const agent = (overrides: Partial<TerminalSpawnDeps> = {}) => setup(overrides, "owner", { source: "configured-container" });
+  const forbidden = async (res: Response) => {
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: "forbidden" });
+  };
+
+  it("an agent spawn needs a running parent and starts the child in the parent's space", async () => {
+    const { deps, post, world } = agent();
+    await forbidden(await post("spawn", { name: "w" }));
+    await forbidden(await post("spawn", { name: "w", parent: ref(99) }));
+    await forbidden(await post("spawn", { name: "w", parent: ref(1), projectId: "proj-b" }));
+    await forbidden(await post("spawn", { name: "w", parent: otherRef(50), projectId: "proj-a" }));
+    expect(deps.agents.run).not.toHaveBeenCalled();
+
+    expect((await post("spawn", { name: "w", parent: otherRef(50) })).status).toBe(201);
+    expect(deps.projectAdmission.withProject).toHaveBeenLastCalledWith("owner", "proj-b", "run", expect.any(Function));
+    expect(deps.agents.run).toHaveBeenLastCalledWith(expect.objectContaining({ parent: otherRef(50), projectId: "proj-b" }));
+    expect((await post("spawn", { name: "w", parent: ref(1) })).status).toBe(201);
+    expect(deps.agents.run).toHaveBeenLastCalledWith(expect.not.objectContaining({ projectId: expect.anything() }));
+
+    world.tabs.set(key(1), "exited");
+    await forbidden(await post("spawn", { name: "w", parent: ref(1) }));
+    expect(deps.agents.run).toHaveBeenCalledTimes(2);
+  });
+
+  it("an agent wait is refused for a waiter that is not running or a target in another space", async () => {
+    const { deps, post, graph } = agent();
+    await forbidden(await post("wait", { waiter: ref(99), children: true, timeoutMs: 1_000 }));
+    await forbidden(await post("wait", { waiter: ref(1), targets: [ref(2), otherRef(50)], timeoutMs: 1_000 }));
+    expect(deps.waiter.wait).not.toHaveBeenCalled();
+    expect(deps.agents.waitChildren).not.toHaveBeenCalled();
+    expect(graph.size.waits).toBe(0);
+    const wait = vi.fn(async () => ({ reason: "stopped", status: "done" }) as never);
+    expect((await agent({ waiter: { wait } }).post("wait", { waiter: ref(1), targets: [ref(2)], timeoutMs: 1_000 })).status).toBe(200);
+  });
+
+  it("an agent's children wait watches only the children in its space", async () => {
+    let edges = -1;
+    let clock = 0;
+    const waitChildren = vi.fn(async (_parent: unknown, input: { timeoutMs: number }) => {
+      edges = ctx.graph.size.edges;
+      // A child in another space reports and blocks: neither is this agent's news.
+      ctx.world.statuses.set(otherKey(51), "blocked");
+      if (waitChildren.mock.calls.length === 1) return { reason: "changed" as const, child: otherRef(51), reported: true };
+      clock += input.timeoutMs;
+      return { reason: "timeout" as const };
+    });
+    const registry = {
+      list: vi.fn(async () => []),
+      children: vi.fn(async () => [record(2, {}, 1), { ...record(51, {}, 1), ref: otherRef(51) }] as never),
+    };
+    const ctx = agent({ agents: { run: vi.fn(), waitChildren }, registry, now: () => clock });
+    const res = await ctx.post("wait", { waiter: ref(1), children: true, timeoutMs: 1_000 });
+    expect(await res.json()).toMatchObject({ kind: "children", result: { reason: "timeout" } });
+    expect(edges).toBe(1);
+  });
+
+  it("an agent send names its sender, refuses a terminal in another space and selects by label within its space", async () => {
+    const registry = {
+      list: vi.fn(async () => [record(1, { name: "lead" }), record(2, { role: "worker" }, 1), { ...record(51, { role: "worker" }), ref: otherRef(51) }] as never),
+      children: vi.fn(async () => []),
+    };
+    const { deps, post } = agent({ registry });
+    await forbidden(await post("send", { text: "hi", to: { ref: ref(2) } }));
+    await forbidden(await post("send", { text: "hi", to: { ref: ref(2) }, sender: ref(99) }));
+    await forbidden(await post("send", { text: "hi", to: { ref: otherRef(51) }, sender: ref(1) }));
+    expect(deps.verbs.send).not.toHaveBeenCalled();
+
+    const res = await post("send", { text: "hi", to: { labels: { role: "worker" } }, sender: ref(1) });
+    expect(await res.json()).toEqual({ sent: [ref(2)] });
+    expect(deps.verbs.send).toHaveBeenCalledTimes(1);
+    // Only its own space holds a match: nothing in another space is reached or revealed.
+    expect((await agent({ registry }).post("send", { text: "hi", to: { labels: { role: "worker" } }, sender: otherRef(50) })).status).toBe(200);
+    expect((await agent({ registry: { ...registry, list: vi.fn(async () => [record(2, { role: "worker" }, 1)] as never) } })
+      .post("send", { text: "hi", to: { labels: { role: "worker" } }, sender: otherRef(50) })).status).toBe(404);
+  });
+
+  it("an owner session is not confined to one space", async () => {
+    const { deps, post } = setup();
+    expect((await post("send", { text: "hi", to: { ref: otherRef(51) } })).status).toBe(200);
+    expect((await post("wait", { waiter: ref(1), targets: [otherRef(50)], timeoutMs: 1 })).status).toBe(200);
+    expect(deps.verbs.send).toHaveBeenCalledWith(otherRef(51), expect.anything());
+    // Local development without auth has one caller, the developer.
+    expect((await setup({}, "owner", { source: "dev-default" }).post("spawn", { name: "w" })).status).toBe(201);
+  });
+
+  it("a run bearer that projects the owner (Matrix MCP, Hermes) is an agent caller", async () => {
+    const delegated = setup({}, "owner", { source: "platform-verified", use: async (c, next) => { markDelegatedRunPrincipal(c); await next(); } });
+    await forbidden(await delegated.post("spawn", { name: "w" }));
+    expect((await setup({}, "owner", { source: "platform-verified" }).post("spawn", { name: "w" })).status).toBe(201);
+  });
+
+  describe("behind the gateway's auth middleware", () => {
+    const RUNTIME = "owner-runtime-token-that-is-long";
+    const LOCAL = "c".repeat(64);
+    const real = () => setup({}, "owner", {
+      use: authMiddleware(RUNTIME, { localTerminalAgentToken: () => LOCAL }),
+      getPrincipal: (c) => requireRequestPrincipal(c, { configuredUserId: "owner", isTrustedSingleUserGateway: true, authEnabled: true }),
+      env: { incoming: { socket: { remoteAddress: "127.0.0.1" } } },
+    });
+    const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
+
+    it("no credential is refused before the routes run", async () => {
+      const { deps, post } = real();
+      expect((await post("spawn", { name: "w" })).status).toBe(401);
+      expect(deps.agents.run).not.toHaveBeenCalled();
+    });
+
+    it("a bearer without an owner session is confined to its space", async () => {
+      const { deps, post } = real();
+      await forbidden(await post("spawn", { name: "w" }, bearer(RUNTIME)));
+      await forbidden(await post("send", { text: "hi", to: { ref: otherRef(51) }, sender: ref(1) }, bearer(RUNTIME)));
+      await forbidden(await post("wait", { waiter: ref(1), targets: [otherRef(50)], timeoutMs: 1_000 }, bearer(RUNTIME)));
+      expect((await post("spawn", { name: "w", parent: ref(1) }, bearer(RUNTIME))).status).toBe(201);
+      expect((await post("send", { text: "hi", to: { ref: ref(2) }, sender: ref(1) }, bearer(RUNTIME))).status).toBe(200);
+      expect(deps.verbs.send).toHaveBeenCalledTimes(1);
+    });
+
+    // Holds before and after the terminal-agent token is admitted on these routes
+    // (the allowlist is in terminal-agent/local-token.ts): it never acts outside a space.
+    it("the local terminal-agent token never spawns without a parent or reaches another space", async () => {
+      const { deps, post } = real();
+      const attempts = [
+        await post("spawn", { name: "w" }, bearer(LOCAL)),
+        await post("spawn", { name: "w", parent: ref(1), projectId: "proj-b" }, bearer(LOCAL)),
+        await post("send", { text: "hi", to: { ref: otherRef(51) }, sender: ref(1) }, bearer(LOCAL)),
+        await post("send", { text: "hi", to: { ref: ref(2) } }, bearer(LOCAL)),
+        await post("wait", { waiter: ref(1), targets: [otherRef(50)], timeoutMs: 1_000 }, bearer(LOCAL)),
+      ];
+      for (const res of attempts) expect([401, 403]).toContain(res.status);
+      expect(deps.agents.run).not.toHaveBeenCalled();
+      expect(deps.verbs.send).not.toHaveBeenCalled();
+      expect(deps.waiter.wait).not.toHaveBeenCalled();
+    });
   });
 });
