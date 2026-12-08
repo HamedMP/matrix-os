@@ -1,4 +1,4 @@
-import { MyInterviewSchema, MyNameRequestListSchema, RespondentSessionSchema, type MyNameRequest, discoveryErrorMessage, isDiscoveryErrorCode, type MyInterview, type RespondentSession } from "@matrix-os/contracts/discovery";
+import { MyInterviewSchema, MyNameRequestListSchema, RespondentSessionSchema, type MyNameRequest, discoveryErrorMessage, isDiscoveryErrorCode, type MyInterview, type RespondentSession, type VoiceOpen } from "@matrix-os/contracts/discovery";
 import type { z } from "zod/v4";
 import { DiscoveryClientError, type DiscoveryClient } from "../client/discovery-client.js";
 
@@ -16,6 +16,8 @@ export interface RespondentTransport {
   nameRequests(signal?: AbortSignal): Promise<MyNameRequest[]>;
   decideName(requestId: string, decision: "revealed" | "declined"): Promise<void>;
   withdraw(confirm: string): Promise<void>;
+  /** A4: members only. Public-link respondents type (their browser has no route to the voice socket yet). */
+  voice?: { open(sessionId: string): Promise<VoiceOpen>; ready(sessionId: string, voiceSessionId: string): Promise<void> };
 }
 
 /** A member answering inside Matrix (R5). */
@@ -27,6 +29,10 @@ export function memberTransport(client: DiscoveryClient, programmeId: string, in
     get: (id) => client.sessions.get(id),
     answer: (id, rev, text) => client.sessions.answer(id, rev, text),
     control: (id, rev, action) => client.sessions.control(id, rev, action),
+    voice: {
+      open: (id) => client.sessions.openVoice(id),
+      ready: async (id, voiceSessionId) => { await client.sessions.voiceReady(id, voiceSessionId); },
+    },
     editSegment: (id, seq, rev, text) => client.sessions.editSegment(id, seq, rev, text),
     share: (id, rev, choices) => client.sessions.share(id, rev, choices),
     deleteEverything: async (id, confirm) => { await client.sessions.deleteEverything(id, confirm); },

@@ -9,6 +9,7 @@ import { InterviewWizard } from "./InterviewWizard.js";
 import { InterviewAnalyticsView } from "./InterviewAnalyticsView.js";
 import { InviteManager } from "./InviteManager.js";
 import { RespondentFlow } from "../respond/RespondentFlow.js";
+import { useDiscoveryVoiceSurface } from "../respond/voice-surface.js";
 import { memberTransport } from "../respond/transport.js";
 import { ResultsView } from "../results/ResultsView.js";
 import { SharedTranscripts } from "../results/SharedTranscripts.js";
@@ -126,9 +127,10 @@ function InterviewDetail({ client, programme, interview, isAdmin, now, onBack, o
 
 function DetailTabBody({ tab, client, programme, interview, isAdmin, now }: { tab: DetailTab; client: DiscoveryClient; programme: Programme; interview: Interview; isAdmin: boolean; now: () => number }) {
   const transport = useMemo(() => memberTransport(client, programme.id, interview.id), [client, programme.id, interview.id]);
+  const voiceSurface = useDiscoveryVoiceSurface();
   if (tab === "mine") {
     if (interview.status !== "published") return <p className="mdisc-muted">Publish the interview to take it yourself.</p>;
-    return <RespondentFlow transport={transport} interviewer={interview.draft.interviewer.name} title={interview.draft.title} voiceAvailable={false} now={now} />;
+    return <RespondentFlow transport={transport} interviewer={interview.draft.interviewer.name} title={interview.draft.title} voiceAvailable={voiceSurface !== null} now={now} />;
   }
   if (tab === "results") return isAdmin ? <ResultsView client={client} programmeId={programme.id} interviewId={interview.id} /> : null;
   if (tab === "responses") return isAdmin ? <SharedTranscripts client={client} programmeId={programme.id} interviewId={interview.id} /> : null;

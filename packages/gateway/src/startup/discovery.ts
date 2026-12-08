@@ -24,7 +24,8 @@ import { createPlatformPublicLinks, type DiscoveryPublicLinksPort } from "../dis
 import { discoveryEnabled as relayGateOpen } from "../discovery/feature-gate.js";
 import { AnalysisService, type DiscoveryAnalysisPort } from "../discovery/analysis-service.js";
 import type { RequestPrincipal } from "../request-principal.js";
-import type { StudioV2ModuleHandle, StudioV2StartupContext } from "../server/studio-v2-startup.js";
+import type { StudioV2ModuleContext, StudioV2ModuleHandle } from "../server/studio-v2-startup.js";
+import { DiscoveryVoiceBridge, VOICE_INTERVIEW_PORT, type DiscoveryVoicePort } from "../discovery/voice-bridge.js";
 
 export const DISCOVERY_SWEEP_INTERVAL_MS = 60 * 60 * 1000;
 
@@ -52,6 +53,8 @@ export interface StartDiscoveryOptions {
   workerIntervalMs?: number;
   /** This machine's runtime token (`MATRIX_SYNC_RUNTIME_TOKEN`), which the platform relay signs with. */
   relaySecret?: string;
+  /** A4: the voice module's interview port, read at request time. Absent or null: voice_unavailable. */
+  voicePort?: () => DiscoveryVoicePort | null;
   /** Public interview links (A3); defaults to the platform index when its URL, handle and token are known. */
   links?: DiscoveryPublicLinksPort | null;
   platform?: { url?: string; handle?: string; runtimeSlot?: string };
@@ -131,6 +134,7 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
   const ideas = new IdeaService(db, now);
   const analytics = new AnalyticsService(db, options.ownerId, now);
   const adoption = new AdoptionService(db, interviews, undefined, now);
+  const voice = options.voicePort ? new DiscoveryVoiceBridge(options.voicePort, sessions, warn) : null;
   const privacy = new PrivacyService({ db, ownerId: options.ownerId, analysis, dataLocation: `On ${options.hostLabel}, in its Matrix database`, now });
   analysis.setRevealedNames((interviewId) => privacy.revealed(interviewId));
   if (options.workerIntervalMs !== 0) await analysis.start(options.workerIntervalMs ?? 5_000);
@@ -162,6 +166,7 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
     ideas,
     analytics,
     adoption,
+    ...(voice ? { voice } : {}),
     links: options.links !== undefined ? options.links : options.platform?.url && options.platform.handle && options.relaySecret
       ? createPlatformPublicLinks({ platformUrl: options.platform.url, token: options.relaySecret, handle: options.platform.handle, ...(options.platform.runtimeSlot ? { runtimeSlot: options.platform.runtimeSlot } : {}) })
       : null,
@@ -198,6 +203,7 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
       if (closed) return;
       closed = true;
       clearInterval(timer);
+      voice?.close();
       await analysis.close();
       if (sweeping) await sweeping;
     },
@@ -209,7 +215,7 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
  * and the signed relay path, and closes the worker and sweeper on shutdown, before
  * the owner pool closes (modules close in reverse start order).
  */
-export async function startDiscoveryStudio(ctx: StudioV2StartupContext): Promise<StudioV2ModuleHandle> {
+export async function startDiscoveryStudio(ctx: StudioV2ModuleContext): Promise<StudioV2ModuleHandle> {
   const discovery = await startDiscovery({
     kysely: ctx.kysely,
     ownerId: ctx.ownerId ?? "default",
@@ -218,6 +224,7 @@ export async function startDiscoveryStudio(ctx: StudioV2StartupContext): Promise
     homePath: ctx.homePath,
     gate: createEnvDiscoveryFeatureGate(ctx.env),
     getPrincipal: (c) => ctx.optionalPrincipal(c),
+    voicePort: () => ctx.ports.get(VOICE_INTERVIEW_PORT),
     ...(ctx.env.MATRIX_SYNC_RUNTIME_TOKEN ? { relaySecret: ctx.env.MATRIX_SYNC_RUNTIME_TOKEN } : {}),
     platform: {
       ...(ctx.env.PLATFORM_INTERNAL_URL ? { url: ctx.env.PLATFORM_INTERNAL_URL } : {}),

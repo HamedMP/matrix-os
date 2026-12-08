@@ -16,7 +16,7 @@ export function ConsentCard({ title, interviewer, text, voiceAvailable, busy, on
       <h2 id="mdisc-consent-title">{title}</h2>
       <p className="mdisc-muted">{interviewer} · Discovery interview</p>
       <div className="mdisc-consent-text"><ShieldCheck size={16} aria-hidden="true" /><p>{text}</p></div>
-      {!voiceAvailable ? <p className="mdisc-muted">Voice is not available right now. You can answer in writing.</p> : null}
+      <p className="mdisc-muted">{voiceAvailable ? "Start in writing; you can switch to Answer by voice at any question." : "Voice is not available right now. You can answer in writing."}</p>
       <div className="mdisc-consent-actions">
         <button type="button" className="mdisc-button" disabled={busy} onClick={onDecline}>Not now</button>
         <button type="button" className="mdisc-button mdisc-button-dark" disabled={busy} onClick={onStart}><Keyboard size={14} aria-hidden="true" /> Answer in writing</button>

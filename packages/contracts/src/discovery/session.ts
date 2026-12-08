@@ -145,3 +145,16 @@ export const SharedTranscriptSchema = z.strictObject({
 });
 export const SharedTranscriptListSchema = z.strictObject({ items: z.array(SharedTranscriptSchema).max(500) });
 export type SharedTranscript = z.infer<typeof SharedTranscriptSchema>;
+
+/** A voice turn for a member's own interview session (A4). The ticket is single-use and short-lived; the socket path belongs to the voice module. */
+export const VoiceOpenSchema = z.strictObject({
+  voiceSessionId: z.string().min(1).max(80),
+  ticket: z.string().min(1).max(2_048),
+  wsPath: z.string().regex(/^\/[a-z0-9/_-]{1,80}$/),
+  epoch: z.number().int().positive(),
+  question: z.string().max(SESSION_LIMITS.segmentTextMax),
+});
+export type VoiceOpen = z.infer<typeof VoiceOpenSchema>;
+export const VoiceReadyRequestSchema = z.strictObject({ voiceSessionId: z.string().min(1).max(80) });
+/** The voice module speaks at most this many characters per say() call. */
+export const VOICE_SAY_MAX = 500;
