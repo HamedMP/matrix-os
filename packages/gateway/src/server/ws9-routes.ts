@@ -83,6 +83,18 @@ export function routedBrowserEnabled(env: Readonly<Record<string, string | undef
 }
 
 export async function startDesktopFilesStudio(ctx: StudioV2ModuleContext): Promise<StudioV2ModuleHandle> {
+  // Composer contract: every fallible step first, routes last (Hono cannot unmount routes).
+  // Tags/recents storage failing only leaves those two features off.
+  let tagsRecents: ReturnType<typeof createFileTagsRecentsRepository> | null = null;
+  if (ctx.kysely) {
+    const repository = createFileTagsRecentsRepository(ctx.kysely);
+    try {
+      await repository.bootstrap();
+      tagsRecents = repository;
+    } catch (error: unknown) {
+      console.error("[ws9] File tags and recents unavailable:", error instanceof Error ? error.message : String(error));
+    }
+  }
   const browserRoute = registerBrowserRouteRoutes({
     app: ctx.app,
     upgradeWebSocket: ctx.upgradeWebSocket,
@@ -99,9 +111,7 @@ export async function startDesktopFilesStudio(ctx: StudioV2ModuleContext): Promi
     onOsViewChanged: (ownerId, state) => ctx.broadcastToOwner(ownerId, { type: "os-view:changed", revision: state.revision, updatedAt: state.updatedAt }),
   });
   if (routes.placer) ctx.ports.provide(DESKTOP_ICONS_PLACE_NEW_PORT, routes.placer);
-  if (ctx.kysely) {
-    const tagsRecents = createFileTagsRecentsRepository(ctx.kysely);
-    await tagsRecents.bootstrap();
+  if (tagsRecents) {
     registerFileTagsRecentsRoutes(ctx.app, {
       homePath: ctx.homePath,
       repository: tagsRecents,
