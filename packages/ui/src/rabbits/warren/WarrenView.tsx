@@ -2,9 +2,12 @@ import { useEffect, useState, type DragEvent, type FormEvent } from "react";
 import { WARREN_COLUMNS, type RabbitSummary, type Warren, type WarrenCard, type WarrenColumn } from "@matrix-os/contracts/rabbits";
 import { RabbitAvatar } from "../RabbitAvatar.js";
 import { RabbitsClientError, type RabbitsClient } from "../rabbits-client.js";
+import { RabbitSelect } from "../RabbitSelect.js";
 
 const COLUMN_LABEL: Record<WarrenColumn, string> = { up_next: "Up next", doing: "Doing", waiting_on_people: "Waiting on people", done_today: "Done today" };
 const EMPTY_COLUMN: Record<WarrenColumn, string> = { up_next: "Nothing queued", doing: "Nobody is on it", waiting_on_people: "Nothing waiting on people", done_today: "Nothing finished today" };
+
+const COLUMN_OPTIONS = WARREN_COLUMNS.map((column) => ({ value: column, label: COLUMN_LABEL[column] }));
 
 function Card({ card, rabbits, onMove, busy }: { card: WarrenCard; rabbits: readonly RabbitSummary[]; onMove: (column: WarrenColumn) => void; busy: boolean }) {
   const rabbit = card.assignee?.kind === "rabbit" ? rabbits.find((entry) => entry.rabbitId === card.assignee!.ref) : undefined;
@@ -13,9 +16,7 @@ function Card({ card, rabbits, onMove, busy }: { card: WarrenCard; rabbits: read
       <span className="matrix-warren-card-title">{card.title}</span>
       {rabbit ? <span className="matrix-warren-card-owner"><RabbitAvatar look={rabbit.look} size={18} />{rabbit.name}</span>
         : card.assignee ? <span className="matrix-warren-card-owner">{card.assignee.ref}</span> : null}
-      <select aria-label={`Move ${card.title}`} value={card.column} disabled={busy} onChange={(event) => onMove(event.target.value as WarrenColumn)}>
-        {WARREN_COLUMNS.map((column) => <option key={column} value={column}>{COLUMN_LABEL[column]}</option>)}
-      </select>
+      <RabbitSelect label={`Move ${card.title}`} value={card.column} options={COLUMN_OPTIONS} disabled={busy} onChange={onMove} />
     </li>
   );
 }
@@ -106,10 +107,7 @@ export function WarrenView({ client, warrenId, rabbits, onBack }: {
         <span className="matrix-rabbits-count">Warren · {warren.rabbitIds.length} {warren.rabbitIds.length === 1 ? "rabbit" : "rabbits"}{warren.people ? `, ${warren.people} people` : ""}</span>
         <span className="matrix-rabbits-header-spacer" />
         {candidates.length ? (
-          <select aria-label="Add rabbit" value="" onChange={(event) => { if (event.target.value) addRabbit(event.target.value); }}>
-            <option value="">Add rabbit</option>
-            {candidates.map((rabbit) => <option key={rabbit.rabbitId} value={rabbit.rabbitId}>{rabbit.name}</option>)}
-          </select>
+          <RabbitSelect label="Add rabbit" value="" options={candidates.map((rabbit) => ({ value: rabbit.rabbitId, label: rabbit.name }))} onChange={addRabbit} />
         ) : null}
       </header>
       {error ? <div className="matrix-rabbits-stale" role="alert">{error}</div> : null}

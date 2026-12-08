@@ -77,7 +77,9 @@ export function deriveRabbitNeeds(input: RabbitNeedsInput): RabbitNeeds {
 
 /** The card's single Needs bar: the minimum of the non-null meters (blocking first). */
 export function rabbitNeedsBar(needs: RabbitNeeds): { kind: RabbitNeedKind; value: number; blocking: boolean } | null {
-  const meters = RABBIT_NEED_KINDS.flatMap((kind) => needs[kind].value === null ? [] : [{ kind, value: needs[kind].value!, blocking: needs[kind].blocking }]);
+  // A blocking meter stays eligible even when its level is unmeasured (shown empty), so blocked work is never hidden.
+  const meters = RABBIT_NEED_KINDS.flatMap((kind) => needs[kind].value === null && !needs[kind].blocking ? []
+    : [{ kind, value: needs[kind].value ?? 0, blocking: needs[kind].blocking }]);
   if (meters.length === 0) return null;
   return meters.reduce((low, next) => (next.blocking && !low.blocking) || (next.blocking === low.blocking && next.value < low.value) ? next : low);
 }

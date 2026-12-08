@@ -29,7 +29,8 @@ export class RabbitHatchService {
     now?: () => Date;
   }) {}
 
-  async hatch(ownerId: string, draftId: string, request: { baseRevision: number; clientRequestId: string }): Promise<HatchCommitResponse> {
+  async hatch(ownerId: string, draftId: string, request: { baseRevision: number; clientRequestId: string },
+    caller: { ownerSession: boolean } = { ownerSession: false }): Promise<HatchCommitResponse> {
     const draft = await this.options.drafts.get(ownerId, draftId);
     if (!draft) throw new RabbitError("not_found");
     if (draft.hatchedRabbitId) {
@@ -72,7 +73,7 @@ export class RabbitHatchService {
           aspirations = ${JSON.stringify(payload.aspirations ?? [])}::jsonb, trait_chips = ${payload.traitChips ?? []}::text[],
           sliders = ${JSON.stringify(payload.sliders ?? DEFAULT_RABBIT_SLIDERS)}::jsonb,
           look = ${JSON.stringify(payload.look ?? lookFromSeed(created.agentId))}::jsonb,
-          autonomy = ${payload.autonomy ?? "ask_risky"}, daily_budget_micro_usd = ${payload.dailyBudgetMicroUsd === undefined ? RABBIT_DEFAULT_BUDGET_MICRO_USD : payload.dailyBudgetMicroUsd},
+          autonomy = ${caller.ownerSession ? payload.autonomy ?? "ask_risky" : "ask_risky"}, daily_budget_micro_usd = ${payload.dailyBudgetMicroUsd === undefined ? RABBIT_DEFAULT_BUDGET_MICRO_USD : payload.dailyBudgetMicroUsd},
           home_computer_id = ${payload.homeComputerId ?? null}, voice_id = ${payload.voiceId ?? null},
           skill_areas = ${payload.skillAreas ?? []}::text[],
           template_ref = ${JSON.stringify({ draftId, source: draft.source })}::jsonb,

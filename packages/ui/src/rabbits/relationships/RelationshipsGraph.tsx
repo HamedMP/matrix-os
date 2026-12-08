@@ -2,12 +2,15 @@ import { useEffect, useState, type FormEvent } from "react";
 import { RABBIT_RELATIONSHIP_KINDS, type RabbitRelationship, type RabbitRelationshipKind, type RabbitSummary } from "@matrix-os/contracts/rabbits";
 import { RabbitAvatar } from "../RabbitAvatar.js";
 import { RabbitsClientError, type RabbitsClient } from "../rabbits-client.js";
+import { RabbitSelect } from "../RabbitSelect.js";
 
 const KIND_LABEL: Record<RabbitRelationshipKind, string> = { works_with: "Works with", hands_off_to: "Hands off to", reviews: "Reviews", reports_to: "Reports to" };
 const KIND_DASH: Record<RabbitRelationshipKind, string | undefined> = { works_with: undefined, hands_off_to: "6 3", reviews: "2 3", reports_to: "10 3 2 3" };
 const SIZE = 420;
 
 /** R.8 Relationships: rabbits on a ring, edges by kind; hand-off and reports-to cycles are refused by the server. */
+const KIND_OPTIONS = RABBIT_RELATIONSHIP_KINDS.map((kind) => ({ value: kind, label: KIND_LABEL[kind] }));
+
 export function RelationshipsGraph({ client, rabbits, onBack }: { client: RabbitsClient; rabbits: readonly RabbitSummary[]; onBack: () => void }) {
   const [edges, setEdges] = useState<RabbitRelationship[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -52,6 +55,7 @@ export function RelationshipsGraph({ client, rabbits, onBack }: { client: Rabbit
     }
   };
   const rabbitEdges = (edges ?? []).filter((edge) => edge.from.kind === "rabbit" && edge.to.kind === "rabbit");
+  const rabbitOptions = rabbits.map((rabbit) => ({ value: rabbit.rabbitId, label: rabbit.name }));
   return (
     <div className="matrix-rabbit-relationships">
       <header className="matrix-rabbits-header">
@@ -81,15 +85,9 @@ export function RelationshipsGraph({ client, rabbits, onBack }: { client: Rabbit
         {RABBIT_RELATIONSHIP_KINDS.map((kind) => <li key={kind}><svg width="28" height="6" aria-hidden="true"><line x1="0" y1="3" x2="28" y2="3" stroke="currentColor" strokeWidth="1.5" strokeDasharray={KIND_DASH[kind]} /></svg>{KIND_LABEL[kind]}</li>)}
       </ul>
       <form className="matrix-hatch-options" onSubmit={(event) => void submit(event)} aria-label="Add a link">
-        <select aria-label="From" value={form.from} onChange={(event) => setForm({ ...form, from: event.target.value })}>
-          <option value="">From…</option>{rabbits.map((rabbit) => <option key={rabbit.rabbitId} value={rabbit.rabbitId}>{rabbit.name}</option>)}
-        </select>
-        <select aria-label="Kind" value={form.kind} onChange={(event) => setForm({ ...form, kind: event.target.value as RabbitRelationshipKind })}>
-          {RABBIT_RELATIONSHIP_KINDS.map((kind) => <option key={kind} value={kind}>{KIND_LABEL[kind]}</option>)}
-        </select>
-        <select aria-label="To" value={form.to} onChange={(event) => setForm({ ...form, to: event.target.value })}>
-          <option value="">To…</option>{rabbits.map((rabbit) => <option key={rabbit.rabbitId} value={rabbit.rabbitId}>{rabbit.name}</option>)}
-        </select>
+        <RabbitSelect label="From" placeholder="From…" value={form.from} options={rabbitOptions} onChange={(from) => setForm({ ...form, from })} />
+        <RabbitSelect label="Kind" value={form.kind} options={KIND_OPTIONS} onChange={(kind) => setForm({ ...form, kind })} />
+        <RabbitSelect label="To" placeholder="To…" value={form.to} options={rabbitOptions} onChange={(to) => setForm({ ...form, to })} />
         <button type="submit" className="matrix-rabbits-primary">Add link</button>
       </form>
       <ul className="matrix-rabbit-events" aria-label="Links">

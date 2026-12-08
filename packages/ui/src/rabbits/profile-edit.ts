@@ -15,6 +15,8 @@ export interface ProfileEditState {
   inFlight: RabbitProfileFields | null;
   conflict: RabbitProfile | null;
   error: string | null;
+  /** A save failed: no automatic retry until the user edits again or presses Retry. */
+  held: boolean;
 }
 
 export type ProfileEditAction =
@@ -25,10 +27,11 @@ export type ProfileEditAction =
   | { type: "conflict"; current: RabbitProfile }
   | { type: "failed"; message: string }
   | { type: "notice"; message: string }
+  | { type: "retry" }
   | { type: "use_theirs" }
   | { type: "use_mine" };
 
-export const initialProfileEdit: ProfileEditState = { server: null, local: {}, inFlight: null, conflict: null, error: null };
+export const initialProfileEdit: ProfileEditState = { server: null, local: {}, inFlight: null, conflict: null, error: null, held: false };
 
 function same(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
@@ -48,7 +51,7 @@ export function profileEditReducer(state: ProfileEditState, action: ProfileEditA
     case "loaded":
       return { ...state, server: action.profile, local: settle(state.local, action.profile) };
     case "edit":
-      return { ...state, local: { ...state.local, ...action.fields }, error: null };
+      return { ...state, local: { ...state.local, ...action.fields }, error: null, held: false };
     case "sent":
       // One request at a time, and only when there is something to send.
       return pendingPatch(state) ? { ...state, inFlight: { ...state.local } } : state;
@@ -61,7 +64,9 @@ export function profileEditReducer(state: ProfileEditState, action: ProfileEditA
       // Never drop the user's edit: it stays in `local` and stays visible.
       return { ...state, server: action.current, inFlight: null, conflict: action.current };
     case "failed":
-      return { ...state, inFlight: null, error: action.message };
+      return { ...state, inFlight: null, error: action.message, held: true };
+    case "retry":
+      return { ...state, error: null, held: false };
     case "notice":
       return { ...state, error: action.message };
     case "use_theirs":
@@ -82,6 +87,6 @@ export function visibleProfile(state: ProfileEditState): RabbitProfile | null {
 
 /** The request to send now, if any: local edits not yet in flight, against the current server revision. */
 export function pendingPatch(state: ProfileEditState): RabbitPatchRequest | null {
-  if (!state.server || state.inFlight || state.conflict || Object.keys(state.local).length === 0) return null;
+  if (!state.server || state.inFlight || state.conflict || state.held || Object.keys(state.local).length === 0) return null;
   return { baseRevision: state.server.revision, ...state.local } as RabbitPatchRequest;
 }

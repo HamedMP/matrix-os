@@ -6,6 +6,9 @@ import {
 } from "@matrix-os/contracts/rabbits";
 import { RabbitError } from "./errors.js";
 
+/** How long finished cards stay before they are pruned. */
+export const WARREN_DONE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+
 const newId = (prefix: string) => `${prefix}_${randomBytes(10).toString("hex")}`;
 const iso = (value: Date | string) => new Date(value).toISOString();
 
@@ -128,6 +131,9 @@ export class RabbitWarrenService {
   async addCard(ownerId: string, warrenId: string, input: { title: string; column: WarrenColumn; assignee?: WarrenMember | null }): Promise<WarrenCard> {
     return this.db.transaction().execute(async (trx) => {
       await this.lockWarren(trx, ownerId, warrenId);
+      // Done cards are kept 30 days; older ones go before the total cap is checked, so history never blocks new work.
+      const cutoff = new Date(this.now().getTime() - WARREN_DONE_RETENTION_MS).toISOString();
+      await sql`DELETE FROM rabbit_warren_cards WHERE owner_id = ${ownerId} AND warren_id = ${warrenId} AND col = 'done_today' AND done_at < ${cutoff}`.execute(trx);
       const open = await sql<{ count: string | number; total: string | number; top: number | null }>`
         SELECT count(*) FILTER (WHERE col <> 'done_today') AS count, count(*) AS total, max(rank) FILTER (WHERE col = ${input.column}) AS top
         FROM rabbit_warren_cards WHERE owner_id = ${ownerId} AND warren_id = ${warrenId}`.execute(trx);
