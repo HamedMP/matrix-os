@@ -1,0 +1,248 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Hono, type Context } from "hono";
+import { Kysely, sql } from "kysely";
+import {
+  OFFICE_HOME_BASE_PATH, OFFICE_HOME_BRIDGE_PATH, OFFICE_HOME_MAX_PINNED, OfficeHomeListResponseSchema, OFFICE_HOME_ERROR_MESSAGES,
+} from "../../../../packages/contracts/src/office-home";
+import { createTestPGlite } from "../../../helpers/pglite-test-helper.js";
+import { bootstrapOfficeHomeDatabase, type OfficeHomeDatabase } from "../../../../packages/gateway/src/office/home/database.js";
+import { OfficeHomeRepository } from "../../../../packages/gateway/src/office/home/repository.js";
+import { OfficeHomeService } from "../../../../packages/gateway/src/office/home/service.js";
+import { createOfficeHomeBridgeRoutes, createOfficeHomeRoutes, type OfficeHomeRouteOptions } from "../../../../packages/gateway/src/office/home/routes.js";
+import { officeHomeEnabled } from "../../../../packages/gateway/src/office/home/gate.js";
+
+const OWNER = "user_owner";
+let home: string;
+let db: Kysely<OfficeHomeDatabase>;
+let app: Hono;
+let principal: string | null;
+let enabled: boolean;
+let allowed: Set<string>;
+let gate: Promise<void> | null;
+
+async function build(overrides: Partial<OfficeHomeRouteOptions> = {}) {
+  const service = new OfficeHomeService({ homePath: home, repository: new OfficeHomeRepository(db) });
+  const options: OfficeHomeRouteOptions = {
+    service, homePath: home, ownerIds: [OWNER, "user_alias"],
+    resolveOwner: (_c: Context) => principal,
+    enabled: () => enabled,
+    appAllowed: async (_home, slug) => { if (gate) await gate; return allowed.has(slug); },
+    ...overrides,
+  };
+  app = new Hono();
+  app.route(OFFICE_HOME_BASE_PATH, createOfficeHomeRoutes(options));
+  app.route(OFFICE_HOME_BRIDGE_PATH, createOfficeHomeBridgeRoutes(options));
+}
+
+const post = (path: string, body: unknown) => app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: typeof body === "string" ? body : JSON.stringify(body) });
+const bridge = (body: unknown) => post(OFFICE_HOME_BRIDGE_PATH, body);
+
+beforeEach(async () => {
+  home = await mkdtemp(join(tmpdir(), "office-home-"));
+  await mkdir(join(home, "docs"));
+  await writeFile(join(home, "docs", "plan.docx"), "x");
+  db = new Kysely<OfficeHomeDatabase>({ dialect: (await createTestPGlite()).dialect });
+  await bootstrapOfficeHomeDatabase(db);
+  principal = OWNER; enabled = true; allowed = new Set(["docs", "sheets"]); gate = null;
+  await build();
+});
+afterEach(async () => { await db.destroy(); await rm(home, { recursive: true, force: true }); });
+
+describe("/api/office/home", () => {
+  // Fault: the happy path does not persist or list a touched file.
+  it("touch then list returns the row with server counts and unknown counts as null", async () => {
+    const touched = await post(`${OFFICE_HOME_BASE_PATH}/touch`, { app: "docs", path: "docs/plan.docx", edited: false });
+    expect(touched.status).toBe(200);
+    const listed = OfficeHomeListResponseSchema.parse(await (await post(`${OFFICE_HOME_BASE_PATH}/list`, { app: "docs", view: "recent" })).json());
+    expect(listed.items.map((i) => [i.path, i.state])).toEqual([["docs/plan.docx", "ok"]]);
+    expect(listed.counts).toEqual({ pinned: 0, shared: null, org: null, trash: null });
+  });
+
+  // Fault: a deleted file is listed as ok, or list writes the missing state.
+  it("marks a gone file missing per response", async () => {
+    await post(`${OFFICE_HOME_BASE_PATH}/import`, { app: "docs", entries: [{ path: "docs/gone.docx", openedAt: "2026-12-01T00:00:00.000Z" }] });
+    const listed = OfficeHomeListResponseSchema.parse(await (await post(`${OFFICE_HOME_BASE_PATH}/list`, { app: "docs", view: "recent" })).json());
+    expect(listed.items[0]?.state).toBe("missing");
+  });
+
+  // Fault: a home that cannot be reached answers 200 with every card missing, and 404 to a touch.
+  it("answers 503 unavailable, not missing files, when the home cannot be reached", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    expect((await post(`${OFFICE_HOME_BASE_PATH}/touch`, { app: "docs", path: "docs/plan.docx", edited: false })).status).toBe(200);
+    await rm(home, { recursive: true, force: true });
+    const listed = await post(`${OFFICE_HOME_BASE_PATH}/list`, { app: "docs", view: "recent" });
+    expect(listed.status).toBe(503);
+    expect(await listed.json()).toEqual({ error: { code: "unavailable", message: OFFICE_HOME_ERROR_MESSAGES.unavailable } });
+    expect((await post(`${OFFICE_HOME_BASE_PATH}/touch`, { app: "docs", path: "docs/plan.docx", edited: false })).status).toBe(503);
+    expect((await bridge({ app: "docs", input: { kind: "home.touch", path: "docs/plan.docx", intent: "save" } })).status).toBe(503);
+    warn.mockRestore();
+  });
+
+  // Fault: touch accepts a path outside the home or a file that does not exist.
+  it("refuses touch on a missing or escaping path", async () => {
+    expect((await post(`${OFFICE_HOME_BASE_PATH}/touch`, { app: "docs", path: "docs/nope.docx", edited: false })).status).toBe(404);
+    expect((await post(`${OFFICE_HOME_BASE_PATH}/touch`, { app: "docs", path: "../x.docx", edited: false })).status).toBe(400);
+  });
+
+  // Fault: a route drops the touch intent, so a save or an anchor update is stored as an open (reorders Recent, credits nobody, adds a row).
+  it("passes the touch intent through the REST and bridge routes", async () => {
+    type Item = { path: string; lastOpenedAt: string; lastEditedBy: unknown };
+    const anchor = { kind: "paragraph", index: 2, label: "Intro, paragraph 2" };
+    await writeFile(join(home, "docs", "other.docx"), "x");
+    await writeFile(join(home, "docs", "third.docx"), "x");
+    const { item: opened } = await (await post(`${OFFICE_HOME_BASE_PATH}/touch`, { app: "docs", path: "docs/plan.docx", edited: false })).json() as { item: Item };
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await post(`${OFFICE_HOME_BASE_PATH}/touch`, { app: "docs", path: "docs/other.docx", edited: false });
+    const saved = await bridge({ app: "docs", input: { kind: "home.touch", path: "docs/plan.docx", intent: "save" } });
+    expect(saved.status).toBe(200);
+    expect(((await saved.json()) as { item: Item }).item).toMatchObject({ lastOpenedAt: opened.lastOpenedAt, lastEditedBy: { kind: "owner", label: "You" } });
+    const left = await post(`${OFFICE_HOME_BASE_PATH}/touch`, { app: "docs", path: "docs/plan.docx", intent: "anchor", anchor });
+    expect(((await left.json()) as { item: Item & { anchor: unknown } }).item).toMatchObject({ anchor, lastOpenedAt: opened.lastOpenedAt });
+    expect((await post(`${OFFICE_HOME_BASE_PATH}/touch`, { app: "docs", path: "docs/third.docx", intent: "anchor", anchor })).status).toBe(404);
+    expect((await bridge({ app: "docs", input: { kind: "home.touch", path: "docs/plan.docx", intent: "anchor" } })).status).toBe(400);
+    const listed = OfficeHomeListResponseSchema.parse(await (await post(`${OFFICE_HOME_BASE_PATH}/list`, { app: "docs", view: "recent" })).json());
+    expect(listed.items.map((i) => i.path)).toEqual(["docs/other.docx", "docs/plan.docx"]);
+  });
+
+  // Fault: a member or peer reads the owner's rows.
+  it("answers 403 to a non-owner and to a missing principal", async () => {
+    principal = "intruder";
+    expect((await post(`${OFFICE_HOME_BASE_PATH}/list`, { app: "docs", view: "recent" })).status).toBe(403);
+    await build({ resolveOwner: () => { throw new Error("no principal"); } });
+    expect((await post(`${OFFICE_HOME_BASE_PATH}/list`, { app: "docs", view: "recent" })).status).toBe(403);
+  });
+
+  // Fault: an owner alias sees a different set of rows than the primary identity.
+  it("keeps rows under the first owner identity for every alias", async () => {
+    await post(`${OFFICE_HOME_BASE_PATH}/touch`, { app: "docs", path: "docs/plan.docx", edited: false });
+    principal = "user_alias";
+    const listed = OfficeHomeListResponseSchema.parse(await (await post(`${OFFICE_HOME_BASE_PATH}/list`, { app: "docs", view: "recent" })).json());
+    expect(listed.items).toHaveLength(1);
+  });
+
+  // Fault: oversized bodies are buffered and parsed.
+  it("answers 413 to an oversized body", async () => {
+    const response = await post(`${OFFICE_HOME_BASE_PATH}/touch`, { app: "docs", path: "docs/plan.docx", edited: false, pad: "x".repeat(70_000) });
+    expect(response.status).toBe(413);
+    expect(await response.json()).toEqual({ error: { code: "too_large", message: OFFICE_HOME_ERROR_MESSAGES.too_large } });
+  });
+
+  // Fault: the kill switch leaves the routes serving.
+  it("answers unavailable when the gate is off or no database is configured", async () => {
+    enabled = false;
+    expect((await post(`${OFFICE_HOME_BASE_PATH}/list`, { app: "docs", view: "recent" })).status).toBe(503);
+    enabled = true;
+    await build({ service: null });
+    expect((await post(`${OFFICE_HOME_BASE_PATH}/list`, { app: "docs", view: "recent" })).status).toBe(503);
+  });
+
+  // Fault: a forged cursor silently returns the first page.
+  it("answers invalid_request to a cursor that decodes to a bad keyset", async () => {
+    const forged = Buffer.from(JSON.stringify(["yesterday", "not-a-uuid"])).toString("base64url");
+    const response = await post(`${OFFICE_HOME_BASE_PATH}/list`, { app: "docs", view: "recent", cursor: forged });
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as { error: { code: string } }).error.code).toBe("invalid_request");
+  });
+
+  // Fault: Shared/Org/Trash claim an empty success before their sources exist.
+  it("answers unavailable for views whose source does not exist yet", async () => {
+    expect((await post(`${OFFICE_HOME_BASE_PATH}/list`, { app: "docs", view: "shared" })).status).toBe(503);
+  });
+
+  // Fault: a pin past the pin cap is reported as "changed elsewhere" (409) or as a server fault, so the home offers a retry that can never work.
+  it("maps a pin past the pin cap to 422 limit with a generic body", async () => {
+    const repository = new OfficeHomeRepository(db);
+    const entries = Array.from({ length: OFFICE_HOME_MAX_PINNED + 1 }, (_, i) => ({ path: `docs/pin-${i}.docx`, openedAt: new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString() }));
+    for (let i = 0; i < entries.length; i += 100) await repository.import(OWNER, "docs", entries.slice(i, i + 100));
+    await sql`UPDATE office_home_items SET pinned_at = last_opened_at WHERE path <> 'docs/pin-0.docx'`.execute(db);
+    const row = await db.selectFrom("office_home_items").select(["id", "revision"]).where("path", "=", "docs/pin-0.docx").executeTakeFirstOrThrow();
+    const refused = await post(`${OFFICE_HOME_BASE_PATH}/pin`, { app: "docs", id: row.id, pinned: true, baseRevision: Number(row.revision) });
+    expect(refused.status).toBe(422);
+    expect(await refused.json()).toEqual({ error: { code: "limit", message: OFFICE_HOME_ERROR_MESSAGES.limit } });
+    const viaBridge = await bridge({ app: "docs", input: { kind: "home.pin", id: row.id, pinned: true, baseRevision: Number(row.revision) } });
+    expect(viaBridge.status).toBe(422);
+  });
+
+  // Fault: a stale pin is accepted over the REST route.
+  it("maps a stale pin to 409 with a generic body", async () => {
+    const { item } = await (await post(`${OFFICE_HOME_BASE_PATH}/touch`, { app: "docs", path: "docs/plan.docx", edited: false })).json() as { item: { id: string; revision: number } };
+    expect((await post(`${OFFICE_HOME_BASE_PATH}/pin`, { app: "docs", id: item.id, pinned: true, baseRevision: item.revision })).status).toBe(200);
+    const stale = await post(`${OFFICE_HOME_BASE_PATH}/pin`, { app: "docs", id: item.id, pinned: false, baseRevision: item.revision });
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toEqual({ error: { code: "conflict", message: OFFICE_HOME_ERROR_MESSAGES.conflict } });
+  });
+});
+
+describe("/api/bridge/office", () => {
+  // Fault: the bridge does not reach the same rows the REST route serves.
+  it("lists through the bridge with the bound app", async () => {
+    expect((await bridge({ app: "docs", input: { kind: "home.touch", path: "docs/plan.docx", edited: true } })).status).toBe(200);
+    const listed = OfficeHomeListResponseSchema.parse(await (await bridge({ app: "docs", input: { kind: "home.list", view: "recent" } })).json());
+    expect(listed.items[0]?.lastEditedBy).toEqual({ kind: "owner", label: "You" });
+    const sheets = OfficeHomeListResponseSchema.parse(await (await bridge({ app: "sheets", input: { kind: "home.list", view: "recent" } })).json());
+    expect(sheets.items).toHaveLength(0);
+  });
+
+  // Fault: an app other than Docs/Sheets, or one without the files permission, gets in.
+  it("forbids other apps and apps without file access", async () => {
+    expect((await bridge({ app: "mail", input: { kind: "home.list", view: "recent" } })).status).toBe(403);
+    allowed = new Set(["sheets"]);
+    expect((await bridge({ app: "docs", input: { kind: "home.list", view: "recent" } })).status).toBe(403);
+  });
+
+  // Fault: Calendar cannot learn the flag, or uses the flag kind to reach home rows.
+  it("answers home.enabled to Calendar and Mail, and nothing else to them", async () => {
+    allowed = new Set();
+    expect(await (await bridge({ app: "calendar", input: { kind: "home.enabled" } })).json()).toEqual({ enabled: true });
+    expect((await bridge({ app: "mail", input: { kind: "home.enabled" } })).status).toBe(200);
+    expect((await bridge({ app: "calendar", input: { kind: "home.list", view: "recent" } })).status).toBe(403);
+    enabled = false;
+    expect((await bridge({ app: "calendar", input: { kind: "home.enabled" } })).status).toBe(503);
+  });
+
+  // Fault: an app names another app inside its input.
+  it("refuses an input that names an app", async () => {
+    expect((await bridge({ app: "docs", input: { kind: "home.list", view: "recent", app: "sheets" } })).status).toBe(400);
+  });
+
+  // Fault: one app can hold unbounded concurrent bridge requests.
+  it("answers unavailable to a fifth in-flight request for one app", async () => {
+    let release!: () => void;
+    gate = new Promise<void>((resolve) => { release = resolve; });
+    const held = Array.from({ length: 4 }, () => bridge({ app: "docs", input: { kind: "home.list", view: "recent" } }));
+    await new Promise((r) => setTimeout(r, 20));
+    const fifth = await bridge({ app: "docs", input: { kind: "home.list", view: "recent" } });
+    expect(fifth.status).toBe(503);
+    const other = bridge({ app: "sheets", input: { kind: "home.list", view: "recent" } });
+    release();
+    expect((await Promise.all(held)).map((r) => r.status)).toEqual([200, 200, 200, 200]);
+    expect((await other).status).toBe(200);
+    expect((await bridge({ app: "docs", input: { kind: "home.list", view: "recent" } })).status).toBe(200);
+  });
+
+  // Fault: malformed JSON leaks a parser message.
+  it("answers a generic invalid_request to malformed JSON", async () => {
+    const response = await bridge("{nope");
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: { code: "invalid_request", message: OFFICE_HOME_ERROR_MESSAGES.invalid_request } });
+  });
+});
+
+describe("officeHomeEnabled (swarm-stub of WS-2 featureGate)", () => {
+  // Fault: the flag defaults on, a child turns on without its parent, or the kill switch does not win.
+  it("is off by default, on only with its parent chain, and the kill switch wins", () => {
+    expect(officeHomeEnabled({})).toBe(false);
+    expect(officeHomeEnabled({ MATRIX_FLAGS: "studio_v2" })).toBe(false);
+    expect(officeHomeEnabled({ MATRIX_FLAGS: "studio_v2_office" })).toBe(false);
+    expect(officeHomeEnabled({ MATRIX_FLAGS: "studio_v2, studio_v2_office" })).toBe(true);
+    expect(officeHomeEnabled({ MATRIX_FLAGS: "all" })).toBe(true);
+    expect(officeHomeEnabled({ MATRIX_FLAGS: "all,-studio_v2_office" })).toBe(false);
+    expect(officeHomeEnabled({ MATRIX_FLAGS: "all", MATRIX_OFFICE_HOME: "off" })).toBe(false);
+    expect(officeHomeEnabled({ MATRIX_FLAGS: "all", MATRIX_OFFICE_HOME: "0" })).toBe(false);
+    expect(officeHomeEnabled({ MATRIX_FLAGS: "all", MATRIX_OFFICE_HOME: " False " })).toBe(false);
+    expect(officeHomeEnabled({ MATRIX_FLAGS: "all", MATRIX_OFFICE_HOME: "1" })).toBe(true);
+  });
+});
