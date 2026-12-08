@@ -2,8 +2,9 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Reac
 import type { SlackRoute, SlackRouteSettings, SlackWorkspaceSummary } from "@matrix-os/contracts";
 import { MessagingRequestError, type MessagingClient } from "../messaging-client.js";
 import { Switch } from "./MessagingSwitch.js";
-import { Button } from "../../Button.js";
 import { SlackChannelsTable } from "./SlackChannelsTable.js";
+import { SlackSpendTable } from "./SlackSpendTable.js";
+import { Button } from "../../Button.js";
 
 /**
  * Spec 2795 B1, Figma 42.2 (3141:87813): Slack status pill, Workspace group (3141:87783)
@@ -62,7 +63,7 @@ export function SlackWorkspacePanel({ client }: { client: MessagingClient }) {
   const [conflict, setConflict] = useState<SlackRouteSettings | null>(null);
   const [saveError, setSaveError] = useState(false);
   const pending = useRef<SlackRouteSettings | null>(null);
-  const [tab, setTab] = useState<"workspace" | "channels">("workspace");
+  const [tab, setTab] = useState<"workspace" | "channels" | "spend">("workspace");
 
   // The selected workspace survives refreshes; a removed one falls back to the first.
   const selected = useRef<string | null>(null);
@@ -115,30 +116,10 @@ export function SlackWorkspacePanel({ client }: { client: MessagingClient }) {
     void save(next, conflict?.revision ?? base.revision);
   };
 
-  if (load.state === "unavailable") return null;
-  if (load.state === "loading") {
-    return showSkeleton ? <section aria-label="Slack" aria-busy="true" style={{ ...group, height: 120 }} /> : null;
-  }
-  if (load.state === "error") {
-    return (
-      <section aria-label="Slack" style={{ ...group, padding: 16 }}>
-        <p style={{ margin: 0, fontSize: 13 }} role="alert">Slack settings are unavailable right now.</p>
-        <button type="button" onClick={() => void refresh()} style={{ marginTop: 8 }}>Try again</button>
-      </section>
-    );
-  }
-  if (load.state === "empty") {
-    return (
-      <section aria-label="Slack" style={{ ...group, padding: 16 }}>
-        <p style={{ margin: 0, fontSize: 13, fontWeight: 500 }}>Slack</p>
-        <p style={muted}>Slack isn't installed for your organization yet. An org admin can install it to let people @mention Matrix.</p>
-      </section>
-    );
-  }
-
+  if (load.state !== "ready") return <PanelStatus state={load.state} showSkeleton={showSkeleton} onRetry={() => void refresh()} />;
   const { workspace, workspaces, settings } = load;
-  const readOnly = !settings.canEdit;
   const choose = (teamId: string) => { if (teamId === workspace.teamId) return; selected.current = teamId; pending.current = null; setConflict(null); setSaveError(false); void refresh(); };
+  const readOnly = !settings.canEdit;
   return (
     <section aria-label="Slack">
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
@@ -158,54 +139,85 @@ export function SlackWorkspacePanel({ client }: { client: MessagingClient }) {
         </div>
       ) : null}
       <div role="tablist" aria-label="Slack settings" style={{ display: "flex", gap: 12, marginBottom: 16 }}>
-        {(["workspace", "channels"] as const).map((id) => (
-          <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}
+        {(["workspace", "channels", "spend"] as const).map((id) => (
+          <Button size="sm" variant="secondary" key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}
             style={{ fontSize: 13, fontWeight: tab === id ? 600 : 400, borderBottom: tab === id ? "2px solid currentColor" : "2px solid transparent", background: "none" }}>
-            {id === "workspace" ? "Workspace" : "Channels"}
-          </button>
+            {id === "workspace" ? "Workspace" : id === "channels" ? "Channels" : "Spend"}
+          </Button>
         ))}
       </div>
-      {tab === "channels" ? <SlackChannelsTable client={client} teamId={workspace.teamId} /> : <>
+      {tab === "spend" ? <SlackSpendTable client={client} teamId={workspace.teamId} /> : tab === "channels" ? <SlackChannelsTable client={client} teamId={workspace.teamId} /> : <>
       {readOnly ? <p style={{ ...muted, marginBottom: 12 }}>Only org admins can change these settings.</p> : null}
       {conflict ? (
         <div role="alert" style={{ ...group, padding: 12, display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
           <span style={{ fontSize: 13 }}>Changed elsewhere.</span>
-          <button type="button" onClick={() => void save(settings, conflict.revision)}>Keep mine</button>
-          <button type="button" onClick={() => { pending.current = null; setLoad({ ...load, settings: conflict }); setConflict(null); }}>Use theirs</button>
+          <Button size="sm" variant="secondary" type="button" onClick={() => void save(settings, conflict.revision)}>Keep mine</Button>
+          <Button size="sm" variant="secondary" type="button" onClick={() => { pending.current = null; setLoad({ ...load, settings: conflict }); setConflict(null); }}>Use theirs</Button>
         </div>
       ) : null}
       {saveError ? (
         <div role="alert" style={{ ...group, padding: 12, display: "flex", gap: 12, alignItems: "center" }}>
           <span style={{ fontSize: 13 }}>Couldn't save. Your change is still shown.</span>
-          <button type="button" onClick={() => void save(settings, settings.revision)}>Try again</button>
+          <Button size="sm" variant="secondary" type="button" onClick={() => void save(settings, settings.revision)}>Try again</Button>
         </div>
       ) : null}
-      <h4 style={{ fontSize: 14, fontWeight: 600, margin: "0 0 8px" }}>Workspace</h4>
-      <div style={group}>
-        <Row title="Workspace" detail={installedLine(workspace)} divider={false} />
-        <Row title="Linked people" detail={linkedPeopleLine(workspace.linkedPeople)} divider />
-        <Row title="Connect DM for unlinked people" detail="One DM with a link; the original message is replayed after linking." divider>
-          <Switch label="Connect DM for unlinked people" checked={settings.connectDm} disabled={readOnly}
-            onCheckedChange={(checked) => change({ connectDm: checked })} />
-        </Row>
-        <Row title="Slack Connect guests" detail="External guests cannot use Matrix." divider>
-          <span style={{ fontSize: 13 }}>Denied</span>
-        </Row>
-      </div>
-      <h4 style={{ fontSize: 14, fontWeight: 600, margin: "0 0 8px" }}>Routes</h4>
-      <div style={group}>
-        {(Object.keys(SLACK_ROUTE_COPY) as SlackRoute[]).map((route, index) => {
-          const available = AVAILABLE_ROUTES.includes(route);
-          const copy = SLACK_ROUTE_COPY[route];
-          return (
-            <Row key={route} title={copy.title} detail={available ? copy.detail : copy.unavailable ?? copy.detail} divider={index > 0}>
-              <Switch label={copy.title} checked={available && settings.routes[route]} disabled={readOnly || !available}
-                onCheckedChange={(checked) => change({ route: [route, checked] })} />
-            </Row>
-          );
-        })}
-      </div>
+      <WorkspaceGroups workspace={workspace} settings={settings} readOnly={readOnly} change={change} />
       </>}
+    </section>
+  );
+}
+
+type Change = (patch: Partial<Pick<SlackRouteSettings, "connectDm">> & { route?: [SlackRoute, boolean] }) => void;
+
+/** Workspace group (3141:87783) and Routes group (3141:87812). */
+function WorkspaceGroups({ workspace, settings, readOnly, change }: { workspace: SlackWorkspaceSummary; settings: SlackRouteSettings; readOnly: boolean; change: Change }) {
+  return (
+    <>
+        <h4 style={{ fontSize: 14, fontWeight: 600, margin: "0 0 8px" }}>Workspace</h4>
+        <div style={group}>
+          <Row title="Workspace" detail={installedLine(workspace)} divider={false} />
+          <Row title="Linked people" detail={linkedPeopleLine(workspace.linkedPeople)} divider />
+          <Row title="Connect DM for unlinked people" detail="One DM with a link; the original message is replayed after linking." divider>
+            <Switch label="Connect DM for unlinked people" checked={settings.connectDm} disabled={readOnly}
+              onCheckedChange={(checked) => change({ connectDm: checked })} />
+          </Row>
+          <Row title="Slack Connect guests" detail="External guests cannot use Matrix." divider>
+            <span style={{ fontSize: 13 }}>Denied</span>
+          </Row>
+        </div>
+        <h4 style={{ fontSize: 14, fontWeight: 600, margin: "0 0 8px" }}>Routes</h4>
+        <div style={group}>
+          {(Object.keys(SLACK_ROUTE_COPY) as SlackRoute[]).map((route, index) => {
+            const available = AVAILABLE_ROUTES.includes(route);
+            const copy = SLACK_ROUTE_COPY[route];
+            return (
+              <Row key={route} title={copy.title} detail={available ? copy.detail : copy.unavailable ?? copy.detail} divider={index > 0}>
+                <Switch label={copy.title} checked={available && settings.routes[route]} disabled={readOnly || !available}
+                  onCheckedChange={(checked) => change({ route: [route, checked] })} />
+              </Row>
+            );
+          })}
+        </div>
+    </>
+  );
+}
+
+/** Unavailable (hidden), loading (skeleton after 150 ms), error and empty are designed states. */
+function PanelStatus({ state, showSkeleton, onRetry }: { state: "loading" | "unavailable" | "error" | "empty"; showSkeleton: boolean; onRetry: () => void }) {
+  if (state === "unavailable") return null;
+  if (state === "loading") return showSkeleton ? <section aria-label="Slack" aria-busy="true" style={{ ...group, height: 120 }} /> : null;
+  if (state === "error") {
+    return (
+      <section aria-label="Slack" style={{ ...group, padding: 16 }}>
+        <p style={{ margin: 0, fontSize: 13 }} role="alert">Slack settings are unavailable right now.</p>
+        <Button size="sm" variant="secondary" type="button" onClick={onRetry} style={{ marginTop: 8 }}>Try again</Button>
+      </section>
+    );
+  }
+  return (
+    <section aria-label="Slack" style={{ ...group, padding: 16 }}>
+      <p style={{ margin: 0, fontSize: 13, fontWeight: 500 }}>Slack</p>
+      <p style={muted}>Slack isn't installed for your organization yet. An org admin can install it to let people @mention Matrix.</p>
     </section>
   );
 }

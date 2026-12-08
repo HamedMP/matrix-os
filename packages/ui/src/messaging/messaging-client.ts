@@ -1,6 +1,6 @@
 import type { z } from "zod/v4";
 import {
-  RabbitConnectionStatusSchema, RabbitLinkStartSchema, SlackChannelPageSchema, type RabbitChannel, SlackRouteSettingsSchema, SlackWorkspaceListSchema,
+  RabbitConnectionStatusSchema, RabbitLinkStartSchema, RabbitPreferencesSchema, SlackChannelPageSchema, SlackSpendPageSchema, type RabbitChannel, type RabbitPreferences, type SlackSpendPage, SlackRouteSettingsSchema, SlackWorkspaceListSchema,
   type RabbitConnectionStatus, type RabbitLinkStart, type SlackRouteSettings, type SlackRouteSettingsUpdate, type SlackWorkspaceSummary,
 } from "@matrix-os/contracts";
 
@@ -42,6 +42,12 @@ export interface MessagingClient {
       set(teamId: string, channelId: string, grantId: string, access: "read" | "write"): Promise<void>;
       remove(teamId: string, channelId: string, grantId: string): Promise<void>;
     };
+    spend: {
+      list(teamId: string, month?: string, cursor?: string | null): Promise<SlackSpendPage>;
+      /** `null` returns the person to the org default. */
+      setCap(teamId: string, actorId: string, capMicrousd: number | null, baseRevision: number): Promise<"ok" | "conflict">;
+      setDefaultCap(teamId: string, defaultCapMicrousd: number, baseRevision: number): Promise<"ok" | "conflict">;
+    };
   };
   rabbit: {
     status(channel: RabbitChannel): Promise<RabbitConnectionStatus>;
@@ -50,6 +56,10 @@ export interface MessagingClient {
     /** Telegram (R-T2): the owner confirms the account that pressed Start. */
     confirm(channel: "telegram", linkId: string): Promise<void>;
     unlink(channel: RabbitChannel): Promise<void>;
+    preferences: {
+      get(): Promise<RabbitPreferences>;
+      update(input: Omit<RabbitPreferences, "revision"> & { baseRevision: number }): Promise<{ status: "ok"; preferences: RabbitPreferences } | { status: "conflict" }>;
+    };
   };
 }
 
@@ -70,6 +80,16 @@ export function createMessagingClient(transport: MessagingTransport): MessagingC
         await transport.post(`/api/messaging/rabbit/${channel}/link/${linkId}/confirm`, {});
       },
       async unlink(channel) { await transport.delete(`/api/messaging/rabbit/${channel}/connection`); },
+      preferences: {
+        async get() { return RabbitPreferencesSchema.parse(await transport.get("/api/messaging/rabbit/preferences")); },
+        async update(input) {
+          try { return { status: "ok", preferences: RabbitPreferencesSchema.parse(await transport.put("/api/messaging/rabbit/preferences", input)) }; }
+          catch (error: unknown) {
+            if (error instanceof MessagingRequestError && error.status === 409) return { status: "conflict" };
+            throw error;
+          }
+        },
+      },
     },
     slack: {
       async workspaces() { return SlackWorkspaceListSchema.parse(await transport.get("/api/slack/workspaces")).workspaces; },
@@ -96,6 +116,21 @@ export function createMessagingClient(transport: MessagingTransport): MessagingC
             if (error instanceof MessagingRequestError && error.status === 409) return "conflict";
             throw error;
           }
+        },
+      },
+      spend: {
+        async list(teamId, month, cursor) {
+          if (month !== undefined && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new MessagingRequestError(422);
+          if (cursor && !/^[A-Za-z0-9_-]{1,160}$/.test(cursor)) throw new MessagingRequestError(422);
+          const query = new URLSearchParams({ ...(month ? { month } : {}), ...(cursor ? { cursor } : {}) }).toString();
+          return SlackSpendPageSchema.parse(await transport.get(teamPath(teamId, `/spend${query ? `?${query}` : ""}`)));
+        },
+        async setCap(teamId, actorId, capMicrousd, baseRevision) {
+          if (!/^user_[A-Za-z0-9_-]{1,120}$/.test(actorId)) throw new MessagingRequestError(422);
+          return conflictAware(() => transport.put(teamPath(teamId, `/spend/caps/${actorId}`), { capMicrousd, baseRevision }));
+        },
+        async setDefaultCap(teamId, defaultCapMicrousd, baseRevision) {
+          return conflictAware(() => transport.put(teamPath(teamId, "/spend/policy"), { defaultCapMicrousd, baseRevision }));
         },
       },
       grants: {
@@ -129,4 +164,12 @@ export function createFetchMessagingTransport(getToken: () => Promise<string | n
   }
   return { get: (path) => send("GET", path), put: (path, body) => send("PUT", path, body), post: (path, body) => send("POST", path, body),
     delete: async (path) => { await send("DELETE", path); } };
+}
+
+async function conflictAware(run: () => Promise<unknown>): Promise<"ok" | "conflict"> {
+  try { await run(); return "ok"; }
+  catch (error: unknown) {
+    if (error instanceof MessagingRequestError && error.status === 409) return "conflict";
+    throw error;
+  }
 }

@@ -80,12 +80,6 @@ export class SlackRouteSettingsRepository {
       .orderBy("team_id").limit(Math.min(Math.max(limit, 1), 200)).execute();
   }
 
-  /** One workspace, looked up directly (never cut off by a global page). */
-  async activeInstallation(appId: string, teamId: string) {
-    return await this.db.selectFrom("slack_installations").select(["team_id", "organization_id", "installed_by", "state", "updated_at"])
-      .where("app_id", "=", appId).where("team_id", "=", teamId).where("state", "=", "active").executeTakeFirst() ?? null;
-  }
-
   async linkedPeople(appId: string, teamId: string): Promise<number> {
     const row = await this.db.selectFrom("slack_employee_links").select(sql<string>`count(*)::text`.as("count"))
       .where("app_id", "=", appId).where("team_id", "=", teamId).executeTakeFirstOrThrow();
@@ -161,5 +155,11 @@ export class SlackRouteSettingsRepository {
     const cutoff = new Date(at.getTime() - 7 * 86_400_000);
     await sql`DELETE FROM slack_progress_messages WHERE created_at < ${cutoff}`.execute(this.db);
     await sql`DELETE FROM slack_interaction_prompts WHERE created_at < ${cutoff}`.execute(this.db);
+  }
+
+  /** One workspace, looked up directly (never cut off by a global page). */
+  async activeInstallation(appId: string, teamId: string) {
+    return await this.db.selectFrom("slack_installations").select(["team_id", "organization_id", "installed_by", "state", "updated_at"])
+      .where("app_id", "=", appId).where("team_id", "=", teamId).where("state", "=", "active").executeTakeFirst() ?? null;
   }
 }

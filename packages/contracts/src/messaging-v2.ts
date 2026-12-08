@@ -218,3 +218,77 @@ export type MessagingApprovalLinkView = z.infer<typeof MessagingApprovalLinkView
 export const MessagingApprovalDecisionRequestSchema = z.object({ decision: z.enum(["approve", "decline"]) }).strict();
 export const MessagingApprovalDecisionResultSchema = z.object({ decided: z.enum(["applied", "already_decided"]), decision: z.enum(["approve", "decline"]) }).strict();
 export const MESSAGING_APPROVAL_PATH = "/approve";
+
+/** R-S11 (Figma 42.4): spend per requester, in micro-USD. Monthly totals keep 13 months; events 90 days. */
+export const SLACK_DEFAULT_CAP_MICROUSD = 20_000_000;
+export const SLACK_REQUEST_CEILING_MICROUSD = 2_000_000;
+export const SlackSpendMonthSchema = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
+export const SlackSpendQuerySchema = z.object({ month: SlackSpendMonthSchema.optional(), cursor: z.string().regex(/^[A-Za-z0-9_-]{1,160}$/).optional() }).strict();
+export const SlackSpendRowSchema = z.object({
+  actorId: z.string().max(160),
+  name: z.string().max(120).nullable(),
+  requests: z.number().int().min(0),
+  spendMicrousd: z.number().int().min(0),
+  /** Reserved for requests still running; shown as "billing…" until settled. */
+  reservedMicrousd: z.number().int().min(0),
+  capMicrousd: z.number().int().min(0),
+  /** Whether this person has their own cap instead of the org default. */
+  customCap: z.boolean(),
+  revision: z.number().int().min(0),
+}).strict();
+export type SlackSpendRow = z.infer<typeof SlackSpendRowSchema>;
+export const SlackSpendPolicySchema = z.object({
+  defaultCapMicrousd: z.number().int().min(0).max(10_000_000_000),
+  requestCeilingMicrousd: z.number().int().min(0).max(1_000_000_000),
+  /** Q12/Q13 (2026-12-08): refuse with a fixed "ask an admin" message; the ask-admin hold ships post-launch. */
+  atCapAction: z.literal("refuse"),
+  revision: z.number().int().min(0),
+}).strict();
+export const SlackSpendPageSchema = z.object({
+  month: SlackSpendMonthSchema,
+  /** The current month and the 12 before it. */
+  months: z.array(SlackSpendMonthSchema).max(13),
+  rows: z.array(SlackSpendRowSchema).max(50),
+  nextCursor: z.string().max(160).nullable(),
+  policy: SlackSpendPolicySchema,
+  canEdit: z.boolean(),
+  checkedAt: z.string().datetime(),
+}).strict();
+export type SlackSpendPage = z.infer<typeof SlackSpendPageSchema>;
+export const SlackSpendCapUpdateSchema = z.object({ capMicrousd: z.number().int().min(0).max(10_000_000_000).nullable(), baseRevision: z.number().int().min(0) }).strict();
+export const SlackSpendPolicyUpdateSchema = z.object({ defaultCapMicrousd: z.number().int().min(0).max(10_000_000_000), baseRevision: z.number().int().min(0) }).strict();
+/** Owner computer → platform when a request finishes; null when the run's cost is unknown. */
+export const SlackSpendSettleSchema = z.object({ teamId: z.string().regex(/^T[A-Z0-9]{2,63}$/), eventId: z.string().regex(/^Ev[A-Za-z0-9]{1,126}$/),
+  microusd: z.number().int().min(0).max(1_000_000_000).nullable() }).strict();
+export const SlackSpendSettleResultSchema = z.object({ status: z.enum(["settled", "not_billed"]), microusd: z.number().int().min(0).nullable(), capMicrousd: z.number().int().min(0).nullable() }).strict();
+export const SLACK_AT_CAP_NOTICE = "You've reached your monthly Matrix cap in this workspace. Ask an admin to raise it in Matrix Settings > Messaging.";
+export function formatMicrousd(value: number): string { return `$${(value / 1_000_000).toFixed(2)}`; }
+/** "$0.04 · cap $20/month" (42.1 3141:87718); "billing…" until the run's cost is known. */
+export function slackSpendLine(microusd: number | null, capMicrousd: number | null): string {
+  const cap = capMicrousd === null ? "" : ` · cap ${formatMicrousd(capMicrousd).replace(/\.00$/, "")}/month`;
+  return `${microusd === null ? "billing…" : formatMicrousd(microusd)} · billed to you${cap}`;
+}
+export const SLACK_SPEND_LINE = /^(\$\d+\.\d{2}|billing…) · billed to you( · cap \$\d+(\.\d{2})?\/month)?$/;
+
+/** R-W6 (Figma 41.2): reminders, "done" and "needs you" pings the rabbit sends first. Ids and text only, never secrets. */
+export const MessagingNotifyRequestSchema = z.object({
+  kind: z.enum(["reminder", "done", "needs_you"]),
+  text: z.string().min(1).max(600),
+  chatId: z.string().regex(/^[A-Za-z0-9_.:-]{1,160}$/).optional(),
+  dedupeKey: z.string().regex(/^[A-Za-z0-9_.:-]{1,128}$/),
+}).strict();
+export type MessagingNotifyRequest = z.infer<typeof MessagingNotifyRequestSchema>;
+export const MessagingNotifyResultSchema = z.object({ status: z.enum(["queued", "duplicate", "disabled", "full"]) }).strict();
+const ClockSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+export const RabbitPreferencesSchema = z.object({
+  voiceReplies: z.boolean(),
+  messageFirst: z.boolean(),
+  askBeforeActing: z.boolean(),
+  quietStart: ClockSchema,
+  quietEnd: ClockSchema,
+  timezone: z.string().min(1).max(64).regex(/^[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+){0,2}$|^UTC$/),
+  revision: z.number().int().min(0),
+}).strict();
+export type RabbitPreferences = z.infer<typeof RabbitPreferencesSchema>;
+export const RabbitPreferencesUpdateSchema = RabbitPreferencesSchema.omit({ revision: true }).extend({ baseRevision: z.number().int().min(0) }).strict();
+export const DEFAULT_RABBIT_PREFERENCES: RabbitPreferences = { voiceReplies: true, messageFirst: true, askBeforeActing: true, quietStart: "22:00", quietEnd: "08:00", timezone: "UTC", revision: 0 };

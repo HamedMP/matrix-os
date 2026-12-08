@@ -184,7 +184,71 @@ export async function migrateMessagingV2(db: PlatformMigrationExecutor): Promise
   )`.execute(db);
   await sql`CREATE UNIQUE INDEX IF NOT EXISTS idx_messaging_approval_live ON messaging_approval_links(owner, approval_id) WHERE state IN ('pending', 'submitting')`.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS idx_messaging_approval_expiry ON messaging_approval_links(expires_at)`.execute(db);
+  // B6 (R-S11): spend per requester. Reserve and settle change an event row and the month row in one transaction.
+  await sql`CREATE TABLE IF NOT EXISTS slack_spend_policy (
+    org_id TEXT PRIMARY KEY,
+    default_cap_microusd BIGINT NOT NULL CHECK (default_cap_microusd >= 0),
+    request_ceiling_microusd BIGINT NOT NULL CHECK (request_ceiling_microusd >= 0),
+    at_cap_action TEXT NOT NULL DEFAULT 'refuse' CHECK (at_cap_action IN ('refuse', 'ask_admin')),
+    revision INTEGER NOT NULL CHECK (revision > 0),
+    updated_by TEXT NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL
+  )`.execute(db);
+  await sql`CREATE TABLE IF NOT EXISTS slack_requester_spend (
+    org_id TEXT NOT NULL,
+    actor_id TEXT NOT NULL,
+    month TEXT NOT NULL,
+    requests INTEGER NOT NULL DEFAULT 0 CHECK (requests >= 0),
+    spend_microusd BIGINT NOT NULL DEFAULT 0 CHECK (spend_microusd >= 0),
+    reserved_microusd BIGINT NOT NULL DEFAULT 0 CHECK (reserved_microusd >= 0),
+    revision INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (org_id, actor_id, month)
+  )`.execute(db);
+  await sql`CREATE TABLE IF NOT EXISTS slack_spend_caps (
+    org_id TEXT NOT NULL,
+    actor_id TEXT NOT NULL,
+    cap_microusd BIGINT NOT NULL CHECK (cap_microusd >= 0),
+    revision INTEGER NOT NULL CHECK (revision > 0),
+    updated_by TEXT NOT NULL,
+    PRIMARY KEY (org_id, actor_id)
+  )`.execute(db);
+  await sql`CREATE TABLE IF NOT EXISTS slack_spend_events (
+    app_id TEXT NOT NULL,
+    team_id TEXT NOT NULL,
+    event_id TEXT NOT NULL,
+    org_id TEXT NOT NULL,
+    actor_id TEXT NOT NULL,
+    month TEXT NOT NULL,
+    reserved_microusd BIGINT NOT NULL,
+    microusd BIGINT,
+    state TEXT NOT NULL CHECK (state IN ('reserved', 'settled', 'released', 'refused')),
+    created_at TIMESTAMPTZ NOT NULL,
+    settled_at TIMESTAMPTZ,
+    PRIMARY KEY (app_id, team_id, event_id)
+  )`.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS idx_slack_spend_events_sweep ON slack_spend_events(state, created_at)`.execute(db);
+  // C4 (R-W6): pings the rabbit sends first. Encrypted text; (owner, dedupe_key) unique for 7 days.
+  await sql`CREATE TABLE IF NOT EXISTS messaging_rabbit_outbox (
+    id TEXT PRIMARY KEY,
+    owner TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('reminder', 'done', 'needs_you')),
+    payload_cipher TEXT NOT NULL,
+    dedupe_key TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('pending', 'sending', 'sent', 'dropped', 'unknown')),
+    channel TEXT CHECK (channel IN ('whatsapp', 'telegram')),
+    reason TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    available_at TIMESTAMPTZ NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL,
+    sent_at TIMESTAMPTZ,
+    UNIQUE (owner, dedupe_key)
+  )`.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS idx_messaging_outbox_due ON messaging_rabbit_outbox(state, available_at)`.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS idx_messaging_outbox_owner_sent ON messaging_rabbit_outbox(owner, sent_at)`.execute(db);
   // Review fix: "unbound" is a stored row too, so every write is revision-checked (no history reset on delete).
   await sql`ALTER TABLE slack_channel_routes DROP CONSTRAINT IF EXISTS slack_channel_routes_route_check`.execute(db);
   await sql`ALTER TABLE slack_channel_routes ADD CONSTRAINT slack_channel_routes_route_check CHECK (route IN ('org_agent', 'disabled', 'unbound'))`.execute(db);
+  // Review fix: a cap returned to the org default keeps its row (cap NULL) and its revision history.
+  await sql`ALTER TABLE slack_spend_caps ALTER COLUMN cap_microusd DROP NOT NULL`.execute(db);
 }
