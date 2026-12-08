@@ -9,3 +9,5 @@ export * from "./ColorField";
 export * from "./PaletteEditor";
 export * from "./themes-client";
 export * from "./ImportThemesDialog";
+export * from "./TerminalLooksPanel";
+export * from "./use-terminal-looks";

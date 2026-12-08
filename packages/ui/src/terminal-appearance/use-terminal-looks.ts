@@ -1,0 +1,90 @@
+// Everything a surface needs for the account terminal look (spec 2772 B1–B5):
+// the appearance document, the owner's themes, the resolved look for the app's
+// mode, and save/import. Shared by the Web Terminal and Electron Desktop so the
+// two never derive the look differently.
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { TerminalAppearancePatch } from "@matrix-os/contracts/terminal-appearance";
+import type { TerminalTheme } from "@matrix-os/contracts/terminal-themes";
+import { BUILTIN_TERMINAL_THEMES, resolveTerminalTheme, type AppColorMode, type ImportedTheme } from "@matrix-os/terminal-themes";
+import type { AppearanceRequest } from "./appearance-client";
+import type { ImportOutcome } from "./ImportThemesDialog";
+import type { PaletteSave } from "./PaletteEditor";
+import { createTerminalThemes, listTerminalThemes, updateTerminalTheme } from "./themes-client";
+import { useTerminalAppearance, type TerminalAppearanceState } from "./use-terminal-appearance";
+
+export interface TerminalLooks {
+  state: TerminalAppearanceState;
+  /** Built-ins first, then the owner's user and imported themes. */
+  themes: readonly TerminalTheme[];
+  /** The look every terminal following the account uses now; null while unavailable (flag off). */
+  look: TerminalTheme | null;
+  update(patch: TerminalAppearancePatch): void;
+  keepMine(): Promise<void>;
+  acceptTheirs(): Promise<void>;
+  saveTheme(save: PaletteSave): Promise<TerminalTheme | null>;
+  importThemes(themes: ImportedTheme[]): Promise<ImportOutcome>;
+}
+
+const IMPORT_BATCH = 50;
+
+export function useTerminalLooks(request: AppearanceRequest, mode: AppColorMode): TerminalLooks {
+  const appearance = useTerminalAppearance(request, { refreshOnFocus: true });
+  const { state } = appearance;
+  const [userThemes, setUserThemes] = useState<readonly TerminalTheme[]>([]);
+  const ready = state.status === "ready";
+
+  const reloadThemes = useCallback(async (signal?: AbortSignal) => {
+    let themes: TerminalTheme[] | null = null;
+    try {
+      themes = await listTerminalThemes(request, signal);
+    } catch (error: unknown) {
+      if (!signal?.aborted) console.warn("[terminal-appearance] themes unavailable", error instanceof Error ? error.name : "unknown_error");
+    }
+    if (themes && !signal?.aborted) setUserThemes(themes);
+  }, [request]);
+
+  useEffect(() => {
+    if (!ready) return;
+    const controller = new AbortController();
+    void reloadThemes(controller.signal);
+    return () => controller.abort();
+  }, [ready, reloadThemes]);
+
+  const themes = useMemo(() => [...BUILTIN_TERMINAL_THEMES, ...userThemes], [userThemes]);
+  const look = useMemo(
+    () => (state.status === "ready" ? resolveTerminalTheme({ appearance: state.appearance, mode, themes: userThemes }) : null),
+    [state, mode, userThemes],
+  );
+
+  const saveTheme = useCallback(async (save: PaletteSave): Promise<TerminalTheme | null> => {
+    if (save.kind === "update") {
+      const updated = await updateTerminalTheme(request, save.id, save.draft);
+      await reloadThemes();
+      return updated;
+    }
+    const result = await createTerminalThemes(request, [save.draft]);
+    await reloadThemes();
+    return "imported" in result ? result.imported[0] ?? null : null;
+  }, [request, reloadThemes]);
+
+  const importThemes = useCallback(async (drafts: ImportedTheme[]): Promise<ImportOutcome> => {
+    const outcome: ImportOutcome = { imported: 0, skipped: [] };
+    // The route takes 50 per request; bigger imports go in order and stop on a full store.
+    for (let start = 0; start < drafts.length; start += IMPORT_BATCH) {
+      const result = await createTerminalThemes(request, drafts.slice(start, start + IMPORT_BATCH));
+      if ("error" in result) {
+        outcome.skipped.push(...drafts.slice(start).map((draft) => ({ name: draft.name, reason: result.error })));
+        break;
+      }
+      outcome.imported += result.imported.length;
+      outcome.skipped.push(...result.skipped);
+    }
+    await reloadThemes();
+    return outcome;
+  }, [request, reloadThemes]);
+
+  return {
+    state, themes, look, saveTheme, importThemes,
+    update: appearance.update, keepMine: appearance.keepMine, acceptTheirs: appearance.acceptTheirs,
+  };
+}
