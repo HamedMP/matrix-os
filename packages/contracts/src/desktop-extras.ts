@@ -62,17 +62,47 @@ export const DesktopFolderSchema = z.object({
   y: CoordinateSchema,
 }).strict();
 
+export const DesktopAliasIdSchema = z.string().regex(/^osva_[0-9a-f]{32}$/);
+
+/** WS-3 `StudioComputerIdSchema` forms: `local`, `ssh:<name>`, `computer:<slot>`. */
+// swarm-stub: StudioComputerIdSchema from WS-3 (@matrix-os/contracts/studio).
+export const DesktopComputerIdSchema = z.string().regex(/^(local|ssh:[A-Za-z0-9][A-Za-z0-9._-]{0,62}|computer:[a-z0-9][a-z0-9-]{0,62})$/);
+
+/** A home-relative folder path: no absolute paths, no `.`/`..` segments, no NUL. */
+export const DesktopAliasPathSchema = z.string().min(1).max(1024).refine((value) => {
+  if (value.startsWith("/") || value.includes("\\") || value.includes("\0")) return false;
+  return value.split("/").every((segment) => segment.length > 0 && segment !== "." && segment !== "..");
+}, "Invalid folder path");
+
+export const DesktopAliasTargetSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("files-folder"), computerId: DesktopComputerIdSchema, path: DesktopAliasPathSchema }).strict(),
+  z.object({ kind: z.literal("project"), computerId: DesktopComputerIdSchema, projectId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/) }).strict(),
+]);
+
+export const DesktopAliasSchema = z.object({
+  aliasId: DesktopAliasIdSchema,
+  name: z.string().min(1).max(DESKTOP_EXTRAS_LIMITS.nameLength),
+  target: DesktopAliasTargetSchema,
+  x: CoordinateSchema,
+  y: CoordinateSchema,
+  inDock: z.boolean(),
+}).strict();
+
 export const DesktopExtrasSchema = z.object({
   schemaVersion: z.literal(1),
-  folders: z.array(DesktopFolderSchema).max(DESKTOP_EXTRAS_LIMITS.folders),
-  // Aliases arrive in A2; the slot exists so the column shape is stable.
-  aliases: z.array(z.never()).max(0),
+  folders: z.array(DesktopFolderSchema).max(DESKTOP_EXTRAS_LIMITS.folders)
+    .refine((folders) => new Set(folders.map((folder) => folder.folderId)).size === folders.length, "Duplicate folder"),
+  aliases: z.array(DesktopAliasSchema).max(DESKTOP_EXTRAS_LIMITS.aliases)
+    .refine((aliases) => new Set(aliases.map((alias) => alias.aliasId)).size === aliases.length, "Duplicate alias"),
   preferences: DesktopPreferencesSchema,
   iconMeta: z.record(PathSchema, DesktopIconMetaSchema)
     .refine((value) => Object.keys(value).length <= DESKTOP_EXTRAS_LIMITS.iconMeta, "Too many icon records"),
 }).strict();
 
 export const DesktopExtrasPatchSchema = z.object({
+  /** The whole folder list (≤ 64). Writers rebuild it from the latest revision on a 409. */
+  folders: DesktopExtrasSchema.shape.folders.optional(),
+  aliases: DesktopExtrasSchema.shape.aliases.optional(),
   preferences: DesktopPreferencesSchema.partial().strict()
     .refine((value) => Object.keys(value).length > 0, "Preferences patch cannot be empty").optional(),
   /** `null` removes a record; any other value replaces it. */
@@ -104,6 +134,8 @@ export const OsViewStateWithExtrasResponseSchema = z.object({
 export type DesktopPreferences = z.infer<typeof DesktopPreferencesSchema>;
 export type DesktopIconMeta = z.infer<typeof DesktopIconMetaSchema>;
 export type DesktopFolder = z.infer<typeof DesktopFolderSchema>;
+export type DesktopAlias = z.infer<typeof DesktopAliasSchema>;
+export type DesktopAliasTarget = z.infer<typeof DesktopAliasTargetSchema>;
 export type DesktopExtras = z.infer<typeof DesktopExtrasSchema>;
 export type DesktopExtrasPatch = z.infer<typeof DesktopExtrasPatchSchema>;
 export type PatchOsViewStateWithExtrasRequest = z.infer<typeof PatchOsViewStateWithExtrasRequestSchema>;
@@ -141,9 +173,66 @@ export function mergeDesktopExtrasPatch(extras: DesktopExtras, patch: DesktopExt
   }
   return DesktopExtrasSchema.parse({
     ...extras,
+    ...(patch.folders ? { folders: patch.folders } : {}),
+    ...(patch.aliases ? { aliases: patch.aliases } : {}),
     preferences: { ...extras.preferences, ...(patch.preferences ?? {}) },
     iconMeta,
   });
+}
+
+/** Folder membership wins over a Desktop icon: an app in a folder is drawn once, in the folder. */
+export function desktopIconsOutsideFolders<T extends { path: string }>(
+  icons: readonly T[],
+  folders: readonly DesktopFolder[],
+): T[] {
+  const inFolders = new Set(folders.flatMap((folder) => folder.items));
+  return icons.filter((icon) => !inFolders.has(icon.path));
+}
+
+/**
+ * The folder whose tile is under a drop point. The tile accepts a drop up to
+ * `tolerance` px outside its edge (quality bar §8, coyote time).
+ */
+export function desktopFolderAtPoint(
+  folders: readonly DesktopFolder[],
+  point: { x: number; y: number },
+  tolerance = 10,
+): DesktopFolder | null {
+  const size = OS_VIEW_DESKTOP_GRID.iconWidth;
+  let best: { folder: DesktopFolder; distance: number } | null = null;
+  for (const folder of folders) {
+    const inside = point.x >= folder.x - tolerance && point.x <= folder.x + size + tolerance
+      && point.y >= folder.y - tolerance && point.y <= folder.y + size + tolerance;
+    if (!inside) continue;
+    const distance = (point.x - folder.x) ** 2 + (point.y - folder.y) ** 2;
+    if (!best || distance < best.distance) best = { folder, distance };
+  }
+  return best?.folder ?? null;
+}
+
+/** Puts `path` into `folderId` (and out of every other folder). Returns null when nothing changes or the folder is full. */
+export function moveAppIntoDesktopFolder(
+  folders: readonly DesktopFolder[],
+  folderId: string,
+  path: string,
+): DesktopFolder[] | null {
+  const target = folders.find((folder) => folder.folderId === folderId);
+  if (!target || target.items.includes(path)) return null;
+  if (target.items.length >= DESKTOP_EXTRAS_LIMITS.folderItems) return null;
+  return folders.map((folder) => folder.folderId === folderId
+    ? { ...folder, items: [...folder.items, path] }
+    : { ...folder, items: folder.items.filter((item) => item !== path) });
+}
+
+export function removeAppFromDesktopFolders(folders: readonly DesktopFolder[], path: string): DesktopFolder[] {
+  return folders.map((folder) => ({ ...folder, items: folder.items.filter((item) => item !== path) }));
+}
+
+/** The 52 px folder tile shows 2×2 minis for up to 4 apps and 3×3 for 5 or more (D-5). */
+export function desktopFolderPreview(items: readonly string[]): { columns: 0 | 2 | 3; shown: string[] } {
+  if (items.length === 0) return { columns: 0, shown: [] };
+  if (items.length <= 4) return { columns: 2, shown: items.slice(0, 4) };
+  return { columns: 3, shown: items.slice(0, 9) };
 }
 
 export interface DesktopSortEntry {
@@ -207,4 +296,23 @@ export function arrangeDesktopIconsInOrder(
     y: Math.min(16_384, OS_VIEW_DESKTOP_GRID.startY + index),
   }));
   return tidyOsViewDesktopIcons(stacked, bounds);
+}
+
+/** One favorites record set for the Desktop and WS-3's Studio sidebar (D-8). */
+export type DesktopFavorite =
+  | { kind: "folder"; id: string; name: string; items: string[] }
+  | { kind: "alias"; id: string; name: string; target: DesktopAliasTarget };
+
+export function desktopFavorites(extras: DesktopExtras): DesktopFavorite[] {
+  return [
+    ...extras.folders.map((folder) => ({ kind: "folder" as const, id: folder.folderId, name: folder.name, items: [...folder.items] })),
+    ...extras.aliases.map((alias) => ({ kind: "alias" as const, id: alias.aliasId, name: alias.name, target: alias.target })),
+  ];
+}
+
+/** `desktop.dock.pin|unpin` (D-22): the one writer over `document.pinnedApps`. Null when nothing changes. */
+export function dockPinnedAppsAfter(pinnedApps: readonly string[], path: string, pinned: boolean): string[] | null {
+  const has = pinnedApps.includes(path);
+  if (pinned === has) return null;
+  return pinned ? [...pinnedApps, path] : pinnedApps.filter((entry) => entry !== path);
 }

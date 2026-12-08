@@ -11,6 +11,7 @@ import { buildWebDesktopIconApps, webGalleryLauncherIconUrl } from "@/lib/web-de
 import {
   DEFAULT_OS_VIEW_DESKTOP_APP_PATHS,
   createDefaultOsViewDesktopIcons,
+  desktopIconsOutsideFolders,
   fitOsViewDesktopIconsToViewport,
   snapOsViewDesktopIcon,
   normalizeOsViewDesktopAppPath,
@@ -38,7 +39,11 @@ import {
   DESKTOP_ICON_TILE_PX,
   DesktopBackgroundContextMenu,
   DesktopContextMenu,
+  DesktopFoldersLayer,
   GetInfoDialog,
+  moveToFolderMenuItems,
+  useDesktopFolders,
+  type DesktopFolderAppRenderer,
   RenameDialog,
   buildAppMenuItems,
   openContextMenuFromKeyboard,
@@ -160,6 +165,7 @@ function DesktopDestination({
   onMove,
   menuItems,
   tilePx,
+  onDragAt,
 }: {
   app: AppEntry;
   selected: boolean;
@@ -169,6 +175,8 @@ function DesktopDestination({
   onMove?: (path: string, x: number, y: number) => void;
   menuItems: DesktopMenuItem[];
   tilePx: number;
+  /** Where the dragged icon is now (grid coordinates), or null when the drag ends. */
+  onDragAt?: (point: { x: number; y: number } | null) => void;
 }) {
   return (
     <DesktopContextMenu items={menuItems} zIndex={SHELL_Z_INDEX.launchpad} label={app.name}>
@@ -190,6 +198,7 @@ function DesktopDestination({
           const move = (moveEvent: PointerEvent) => {
             target.style.left = `${Math.max(0, placement.x + moveEvent.clientX - startX)}px`;
             target.style.top = `${38 + Math.max(0, placement.y + moveEvent.clientY - startY)}px`;
+            onDragAt?.({ x: placement.x + moveEvent.clientX - startX, y: placement.y + moveEvent.clientY - startY });
           };
           const end = () => {
             target.removeEventListener("pointermove", move);
@@ -198,6 +207,7 @@ function DesktopDestination({
             // React writes the new position; a drop that changes nothing must not leave the dragged one.
             target.style.left = `${placement.x}px`;
             target.style.top = `${placement.y + 38}px`;
+            onDragAt?.(null);
           };
           const up = (upEvent: PointerEvent) => {
             end();
@@ -319,22 +329,28 @@ export function WebDesktopSurface({
     return () => window.removeEventListener("resize", updateViewport);
   }, []);
   const canonicalPlacements = desktopIcons ?? defaultPlacements;
-  const placedApps = useMemo(() => {
+  const folders = useDesktopFolders(extras);
+  const [dragOverFolderId, setDragOverFolderId] = useState<string | null>(null);
+  const appForPath = useMemo(() => {
     const resolvePath = createCatalogAppPathResolver(apps);
-    const appFor = (placement: DesktopIconPlacement) => {
-      const path = normalizeOsViewDesktopAppPath(resolvePath(placement.path));
+    return (storedPath: string): AppEntry | null => {
+      const path = normalizeOsViewDesktopAppPath(resolvePath(storedPath));
       const app = desktopApps.find((candidate) => (
         normalizeOsViewDesktopAppPath(candidate.path) === path
       )) ?? apps.find((candidate) => normalizeOsViewDesktopAppPath(candidate.path) === path);
       return app ? { ...app, path } : null;
     };
-    // An icon whose app is missing is not drawn, so it takes no slot from a visible one.
-    const known = canonicalPlacements.filter((placement) => appFor(placement) !== null);
+  }, [apps, desktopApps]);
+  const placedApps = useMemo(() => {
+    // An icon whose app is missing is not drawn, so it takes no slot from a visible one;
+    // an app inside a folder is drawn once, in the folder.
+    const known = desktopIconsOutsideFolders(canonicalPlacements, folders.folders)
+      .filter((placement) => appForPath(placement.path) !== null);
     return fitOsViewDesktopIconsToViewport(known, viewport).flatMap((placement) => {
-      const app = appFor(placement);
+      const app = appForPath(placement.path);
       return app ? [{ app, placement }] : [];
     });
-  }, [apps, canonicalPlacements, desktopApps, viewport]);
+  }, [appForPath, canonicalPlacements, folders.folders, viewport]);
   const placements = useMemo(() => placedApps.map(({ placement }) => placement), [placedApps]);
   const sortEntries = useMemo(
     () => placedApps.map(({ app, placement }) => ({ path: placement.path, name: app.name, kind: appKind(app) })),
@@ -356,12 +372,34 @@ export function WebDesktopSurface({
         setInfo({ name: app.name, kind: appKind(app), computer: "This computer", path: app.path, addedAt: meta?.addedAt, openedAt: meta?.openedAt });
       },
     } : {}),
+    ...(folders.available ? { moveToFolder: moveToFolderMenuItems(folders, placement.path) } : {}),
     ...(onRemoveDesktopIcon ? { remove: () => onRemoveDesktopIcon(placement.path) } : {}),
   });
+  const folderApps: DesktopFolderAppRenderer = {
+    name: (path) => appForPath(path)?.name ?? null,
+    icon: (path, size) => {
+      const app = appForPath(path);
+      return app ? <DesktopAppIcon app={app} className="rounded-[22%]" style={{ width: size, height: size }} /> : null;
+    },
+    open: (path) => {
+      const app = appForPath(path);
+      if (app) openDestination(app);
+    },
+  };
+  const iconCenter = (point: { x: number; y: number }) => ({ x: point.x + 32, y: point.y + 32 });
+  const trackIconDrag = (point: { x: number; y: number } | null) => {
+    setDragOverFolderId(point ? folders.folderAt(iconCenter(point))?.folderId ?? null : null);
+  };
   const { tidy, notice: tidyNotice } = useWebDesktopTidy(viewport, placements);
   // A full desktop has no free slot: the icon stays where it was dropped.
   const dropIcon = (path: string, x: number, y: number) => {
-    const slot = snapOsViewDesktopIcon(placements, path, { x, y }, viewport) ?? { x, y };
+    const folder = folders.folderAt(iconCenter({ x, y }));
+    if (folder) {
+      void folders.moveIntoFolder(folder.folderId, path);
+      return;
+    }
+    const folderSlots = folders.folders.map((entry) => ({ path: entry.folderId, x: entry.x, y: entry.y }));
+    const slot = snapOsViewDesktopIcon([...placements, ...folderSlots], path, { x, y }, viewport) ?? { x, y };
     const now = placements.find((icon) => icon.path === path);
     if (now && now.x === slot.x && now.y === slot.y) return;
     onMoveDesktopIcon?.(path, slot.x, slot.y);
@@ -415,6 +453,7 @@ export function WebDesktopSurface({
         bounds={viewport}
         zIndex={SHELL_Z_INDEX.launchpad}
         handlers={{
+          ...(folders.available ? { newFolder: () => folders.createFolderInFreeSlot(viewport) } : {}),
           tidy: () => void tidy(),
           changeBackground: () => onOpenSettings("appearance"),
           ...(preferencesOn ? {
@@ -436,11 +475,23 @@ export function WebDesktopSurface({
               onMove={onMoveDesktopIcon ? dropIcon : undefined}
               menuItems={appMenuItems(app, placement)}
               tilePx={tilePx}
+              onDragAt={folders.available ? trackIconDrag : undefined}
               selected={selectedPath === app.path}
               onSelect={() => setSelectedPath(app.path)}
               onOpen={() => openDestination(app)}
             />
           )) : null}
+          {showIcons ? (
+            <DesktopFoldersLayer
+              controller={folders}
+              apps={folderApps}
+              offsetY={38}
+              dragOverFolderId={dragOverFolderId}
+              tilePx={tilePx + 4}
+              labelStyle={{ color: "#fff", textShadow: "0 1px 2px rgba(0,0,0,.95), 0 0 3px rgba(0,0,0,.8)" }}
+              popoverZIndex={SHELL_Z_INDEX.launchpad}
+            />
+          ) : null}
         </nav>
       </DesktopBackgroundContextMenu>}
       <GetInfoDialog info={info} onClose={() => setInfo(null)} />

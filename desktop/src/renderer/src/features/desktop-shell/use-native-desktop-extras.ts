@@ -27,7 +27,7 @@ function nativeTransport(api: ApiClient): DesktopExtrasTransport {
     },
     async patch(body) {
       try {
-        return await api.patch<unknown>("/api/os-view-state", body);
+        return await api.patch<unknown>("/api/os-view-state?include=desktopExtras", body);
       } catch (error: unknown) {
         throw asHttpError(error);
       }

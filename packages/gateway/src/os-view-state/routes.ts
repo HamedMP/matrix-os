@@ -109,7 +109,7 @@ export function createOsViewStateRoutes(deps: {
   app.patch("/", writeBodyLimit, async (context) => {
     try {
       const body: unknown = await context.req.json();
-      if (hasDesktopExtras(body)) {
+      if (hasDesktopExtras(body) || context.req.query("include") === "desktopExtras") {
         if (!(await extrasEnabled()) || !deps.repository.patchWithExtras) {
           return context.json({ error: "unavailable" }, 503);
         }
