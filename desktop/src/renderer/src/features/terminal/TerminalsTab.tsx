@@ -21,7 +21,6 @@ import { TerminalSessionSidebar } from "./TerminalSessionSidebar";
 import { DesktopTerminalSharing } from "./DesktopTerminalSharing";
 import { TerminalSidebarLayout } from "./TerminalSidebarLayout";
 import { useTerminalAppearance } from "../../stores/terminal-appearance";
-import { useDesktopAccountTerminalAppearance } from "./desktop-account-appearance";
 import { useTerminalAgentEvents } from "../../stores/terminal-agent-events";
 import { mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
 import { DesktopHerdrSessions } from "./DesktopHerdrSessions";
@@ -119,7 +118,6 @@ export default function TerminalsTab({
   const renameTab = useTabs((s) => s.renameTab);
   const loadTerminalAppearance = useTerminalAppearance((s) => s.load);
   // The account terminal look (spec 2772 B1/B2); a no-op while studio_v2_terminals is off.
-  useDesktopAccountTerminalAppearance(api);
   const [controlsHost, setControlsHost] = useState<HTMLDivElement | null>(null);
   const [selectedName, setSelectedName] = useState<string | null>(() => mostRecentShell(shells)?.name ?? null);
   const [liveSessionName, setLiveSessionName] = useState<string | null>(null);

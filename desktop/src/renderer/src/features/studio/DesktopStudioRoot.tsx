@@ -24,6 +24,7 @@ import { useSshMachines } from "../terminal-window/use-ssh-machines";
 import type { LocalMachine, LocalTerminalFact } from "../../../../shared/local-terminals";
 import { TabErrorBoundary, TabPane } from "../mission-control/TabContent";
 import { StudioSurfaceChrome } from "./StudioSurfaceChrome";
+import { InStudioPaneContext } from "./studio-pane-context";
 import { desktopTabViews } from "./desktop-tab-views";
 import { useChecklistObservation, useOverlayLease, useShowReopenedHiddenTab, useStudioKeys } from "./desktop-studio-hooks";
 import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, isNativeEmbedTab, openNewStudioTerminal, openStudioRow, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
@@ -187,6 +188,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         })}
       />
       {connection === "reconnecting" ? <ReconnectBanner computer={data.label} /> : null}
+      <InStudioPaneContext.Provider value>
       <div className="st-tab-panels">
         {connection === "offline" && visibleTabs.length > 0 ? (
           <OfflineCard computer={data.label} retry={currentEntry?.retry} stopped={currentEntry?.retryStopped} onReconnect={() => desktopComputersStore.reconnect(computerId)} />
@@ -219,6 +221,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
           </div>
         ))}
       </div>
+      </InStudioPaneContext.Provider>
     </>
   );
 

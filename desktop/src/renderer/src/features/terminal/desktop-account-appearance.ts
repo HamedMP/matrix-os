@@ -107,7 +107,7 @@ function useKernelConnectionEpoch(): number {
   return epoch;
 }
 
-/** Mounted once in the Terminals tab: applies the account look to every Electron terminal. */
+/** Mounted once in MissionControl (signed-in window): applies the account look to every Electron terminal. */
 export function useDesktopAccountTerminalAppearance(api: AccountApi | null): void {
   // One transport per client, so the appearance hook does not reload every render.
   const request = useMemo(() => (api ? desktopAppearanceRequest(api) : unavailable), [api]);

@@ -11,10 +11,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@desktop/renderer/src/lib/operator", () => ({ invoke: vi.fn(async () => ({ value: null })), onEvent: vi.fn(() => () => {}) }));
 vi.mock("@desktop/renderer/src/features/mission-control/TabContent", async () => {
   const { useSurfaceChromeHost } = await import("@desktop/renderer/src/features/desktop-shell/SurfaceChrome");
+  const { InStudioPaneContext } = await import("@desktop/renderer/src/features/studio/studio-pane-context");
+  const { useContext } = await import("react");
   function TabPane({ tab, active }: { tab: { title: string }; active: boolean }) {
     // WorkTab drops its standalone Chat navigation only when a chrome host exists (D38).
     const hosted = useSurfaceChromeHost() !== null;
-    return <div data-testid="pane" data-hosted={hosted || undefined}>{`${tab.title}:${active ? "active" : "bg"}`}</div>;
+    const inStudio = useContext(InStudioPaneContext);
+    return <div data-testid="pane" data-hosted={hosted || undefined} data-in-studio={inStudio || undefined}>{`${tab.title}:${active ? "active" : "bg"}`}</div>;
   }
   return { TabPane, TabErrorBoundary: ({ children }: { children: React.ReactNode }) => children };
 });
@@ -56,6 +59,13 @@ describe("Electron Studio root", () => {
     expect(terminal).not.toHaveAttribute("data-hosted");
     expect(chat).toHaveAttribute("data-hosted");
     expect(screen.getByRole("group", { name: "Chat" })).toHaveTextContent("New chat");
+  });
+
+  // D42: Studio-hosted panes know they are in Studio, so its terminal follows the app Light/Dark mode.
+  it("marks every Studio tab pane as hosted in Studio", () => {
+    useTabs.getState().openTab({ kind: "terminal", title: "fix-ci", sessionName: "fix-ci" });
+    render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+    expect(screen.getByTestId("pane")).toHaveAttribute("data-in-studio", "true");
   });
 
   // Fault (D37): Team's registered sidebar pane was never rendered, so its navigation sat inside the tab
