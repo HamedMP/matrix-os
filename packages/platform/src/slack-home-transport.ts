@@ -1,15 +1,18 @@
 import { signSlackBridgeRequest } from "@matrix-os/contracts/slack-bridge";
+import { SlackDecisionAuthorityRevoked } from "./slack/interaction-routes.js";
 
 export interface SlackHome { ownerId:string;origin:string;token:string }
 export function createSlackHomeTransport(options:{fetchImpl?:typeof fetch}={}) {
   const fetchImpl=options.fetchImpl??fetch;
-  return async(home:SlackHome,operation:"events"|"authorize"|"approvals",payload:unknown,signal?:AbortSignal):Promise<{accepted?:boolean;allowed?:boolean;decided?:"applied"|"already_decided"}>=>{
+  return async(home:SlackHome,operation:"events"|"authorize"|"approvals",payload:unknown,signal?:AbortSignal,verifyAuthority?:()=>Promise<boolean>):Promise<{accepted?:boolean;allowed?:boolean;decided?:"applied"|"already_decided"}>=>{
     // The origin is resolved exclusively from the platform's reviewed machine registry.
     const origin=new URL(home.origin);
     if(origin.protocol!=="https:" || origin.pathname!=="/" || origin.username || origin.password || origin.search || origin.hash) throw new Error("Slack home unavailable");
     const path=`/api/internal/slack/${operation}`;
     const body=JSON.stringify(payload);
     const signature=await signSlackBridgeRequest({token:home.token,path,body});
+    if(verifyAuthority && !await verifyAuthority()) throw new SlackDecisionAuthorityRevoked();
+    signal?.throwIfAborted();
     const response=await fetchImpl(`${origin.origin}${path}`,{method:"POST",headers:{"content-type":"application/json",...signature},
       body,redirect:"error",signal:signal?AbortSignal.any([signal,AbortSignal.timeout(2000)]):AbortSignal.timeout(2000)});
     if(!response.ok) {await response.body?.cancel();throw new Error("Slack home unavailable");}

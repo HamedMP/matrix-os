@@ -195,6 +195,18 @@ describe("Requester-only approvals (R-S5, R-X3)", () => {
     expect(relay).toHaveBeenCalledTimes(1);
   });
 
+  it("denies an approval when the requester unlinks during the cosmetic Slack edit", async () => {
+    const actionId = await postPrompt();
+    relay.mockResolvedValue("applied");
+    api.updateMessage.mockImplementationOnce(async () => {
+      await repo.removeLink("A123", "T123", "user_employee");
+    });
+    expect((await click("U123", actionId)).status).toBe(200);
+    await app.shutdownSlack();
+    expect(relay).not.toHaveBeenCalled();
+    expect(await prompts()).toEqual([{ approval_id: "approval_1", state: "pending", decision: null }]);
+  });
+
   it("does not relay when the Slack user is now linked to a different Matrix account", async () => {
     const actionId = await postPrompt();
     await repo.removeLink("A123", "T123", "user_employee");
