@@ -15,15 +15,18 @@ export async function enqueueMilestoneAnalytics(trx: PlatformDB, input: {
   distinctId: string; occurredAt: string; queuedAt: Date; events: PendingEvent[];
 }): Promise<void> {
   if (!input.events.length) return;
-  // The receipt acknowledges durable queue admission. Serialize producers so
-  // two owners cannot take the last place; backpressure rolls the whole report back.
+  // The receipt acknowledges the owner's milestone. Serialize queue admission
+  // so concurrent reports cannot overfill it, even when delivery has stopped.
   await sql`SELECT pg_advisory_xact_lock(hashtextextended('growth:milestone-analytics-capacity', 0))`.execute(trx.executor);
   const { rows: [size] } = await sql<{ count: number }>`
     SELECT count(*)::int AS count FROM (
       SELECT 1 FROM growth_milestone_analytics_outbox LIMIT ${MAX_QUEUE_ROWS}
     ) AS queued
   `.execute(trx.executor);
-  if (size!.count + input.events.length > MAX_QUEUE_ROWS) throw new Error('Milestone analytics queue full');
+  if (size!.count + input.events.length > MAX_QUEUE_ROWS) {
+    console.warn('[growth] milestone analytics discarded', 'queue_full', input.events.length);
+    return;
+  }
   await trx.executor.insertInto('growth_milestone_analytics_outbox').values(input.events.map(({ event, properties }) => ({
     clerk_user_id: input.distinctId, event, properties, occurred_at: input.occurredAt, next_at: input.queuedAt.toISOString(),
   }))).execute();

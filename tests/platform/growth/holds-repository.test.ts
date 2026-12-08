@@ -188,16 +188,15 @@ describe('waitlist holds', () => {
     expect(await releaseExpiredHolds(db, { at: at(HOLD_DURATION_MS + HOLD_CLAIM_GRACE_MS + 1) })).toHaveLength(0);
   });
 
-  it('keeps a claimed hold visible until the owner is admitted (reload continues setup)', async () => {
+  it('keeps a claimed hold visible while an entitled owner is waiting for their machine', async () => {
     await join(db, 'user_a');
     await inviteNext(db, { regionId: REGION.id, count: 1, at: T0, invitedBy: 'ops' });
     await claimHold(db, { clerkUserId: 'user_a', regionId: REGION.id, at: T0, committedAt: T0 });
     expect((await listActiveEntries(db, 'user_a', T0)).map((entry) => entry.status)).toEqual(['claimed']);
-    await admitFreeOwners(db, 0, T0);
     const { writeFreeEntitlement } = await import('../../../packages/platform/src/free-tier/former-paid-owner.js');
     const { buildFreeEntitlement } = await import('../../../packages/platform/src/free-tier/free-entitlement.js');
     await writeFreeEntitlement(db, buildFreeEntitlement('user_a', T0));
-    expect(await listActiveEntries(db, 'user_a', T0)).toHaveLength(0);
+    expect((await listActiveEntries(db, 'user_a', T0)).map((entry) => entry.status)).toEqual(['claimed']);
   });
 
   it('keeps a claimed reservation on rejoin and skips a duplicate queued entry', async () => {

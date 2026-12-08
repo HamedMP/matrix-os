@@ -192,7 +192,7 @@ export function createWaitlistRoutes(deps: WaitlistRouteDeps): Hono {
     if (userId instanceof Response) return userId;
     try {
       const at = now();
-      const records = await listActiveEntries(deps.db, userId, at, deps.maxProvisionAttempts);
+      const records = await listActiveEntries(deps.db, userId, at);
       const entries = (await Promise.all(records.map((record) => toEntry(record, at))))
         .filter((entry): entry is WaitlistEntry => entry !== null);
       return c.json({ entries });

@@ -183,7 +183,7 @@ export function getLiveOwnerHold(db: PlatformDB, input: HoldTime & { clerkUserId
 
 // A redeemed invite can still be provisioning. Only a ready computer for this
 // owner and invite generation ends the setup handoff, including legacy ordinary admissions.
-const usedHold = sql<boolean>`growth_waitlist_holds.released_at IS NULL AND EXISTS (
+export const usedHold = sql<boolean>`growth_waitlist_holds.released_at IS NULL AND EXISTS (
   SELECT 1 FROM free_tier_invites i JOIN billing_entitlements e USING (clerk_user_id)
   JOIN user_machines m USING (clerk_user_id)
   WHERE i.clerk_user_id = growth_waitlist_holds.clerk_user_id AND e.source = 'free'

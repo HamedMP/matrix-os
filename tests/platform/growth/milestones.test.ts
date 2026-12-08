@@ -95,6 +95,37 @@ describe('milestone runtime route', () => {
       send: async () => true })).toBe(2);
   });
 
+  it('confirms owner activation through an analytics outage longer than the gateway retry window', async () => {
+    await sql`INSERT INTO growth_milestone_analytics_outbox (clerk_user_id, event, properties, occurred_at, next_at)
+      SELECT 'user_filler', 'matrix_agent_started', '{}'::jsonb, now(), now() FROM generate_series(1, 10000)`.execute(db.executor);
+    const warn = vi.spyOn(console, 'warn');
+    let now = T0;
+    const runtime = createMilestoneRuntimeRoutes({
+      db, platformSecret: SECRET, gates: { umbrellaOn: true, enabled: async () => true }, now: () => now,
+    });
+    const bearer = token('ava', 'm-ava');
+    const receipt = { milestone: 'agent_task_completed', firstTime: true, activated: true, count: 1 };
+    try {
+      const first = await post('ava', bearer, report, runtime);
+      expect(first.status).toBe(200);
+      expect(await first.json()).toEqual(receipt);
+      now = new Date(+T0 + 25 * 3_600_000);
+      const read = await runtime.request('/internal/growth/runtimes/ava/milestones', {
+        headers: { authorization: `Bearer ${bearer}` },
+      });
+      const { milestones } = await read.json();
+      expect(milestones).toHaveLength(2);
+      expect(milestones).toEqual(expect.arrayContaining(['agent_task_completed', 'activated'].map(milestone =>
+        expect.objectContaining({ milestone, firstAt: T0.toISOString(), count: 1 }))));
+      expect(await (await post('ava', bearer, report, runtime)).json()).toEqual(receipt);
+      expect(await db.executor.selectFrom('growth_milestone_analytics_outbox')
+        .select(sql<number>`count(*)::int`.as('size')).executeTakeFirstOrThrow()).toEqual({ size: 10000 });
+      expect(warn).toHaveBeenCalledWith('[growth] milestone analytics discarded', 'queue_full', 2);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it.each(['cancel', 'erase'])('retains the leased event through scheduled deletion until %s', async (outcome) => {
     await post('ava', token('ava', 'm-ava'));
     const env = { ACCOUNT_DELETION_SECRET: 'd'.repeat(48) };
@@ -328,20 +359,24 @@ describe.skipIf(!freeTierPostgresUrl)('milestones against real Postgres', () => 
   beforeAll(async () => { scoped = await createScopedPlatformDbs('growth_milestones', 2); });
   afterAll(async () => { await scoped?.close(); });
 
-  it('reserves the final analytics queue place across two owners and rolls back the losing receipt', async () => {
+  it('bounds the analytics queue across two owners and confirms both activations', async () => {
     const [a, b] = scoped.pools as [PlatformDB, PlatformDB];
     await sql`INSERT INTO growth_milestone_analytics_outbox (clerk_user_id, event, properties, occurred_at, next_at)
-      SELECT 'user_filler', 'matrix_agent_started', '{}'::jsonb, now(), now() FROM generate_series(1, 9999)`.execute(a.executor);
+      SELECT 'user_filler', 'matrix_agent_started', '{}'::jsonb, now(), now() FROM generate_series(1, 9998)`.execute(a.executor);
     try {
       const record = (db: PlatformDB, owner: string) => recordMilestone(db, {
-        clerkUserId: owner, milestone: 'agent_started', at: T0, runRef: 'queue-cap', analyticsQueuedAt: T0,
+        clerkUserId: owner, milestone: 'agent_task_completed', at: T0, runRef: 'queue-cap', analyticsQueuedAt: T0,
       });
-      const results = await Promise.allSettled([record(a, 'user_one'), record(b, 'user_two')]);
-      expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
-      const loser = results[0]!.status === 'rejected' ? 'user_one' : 'user_two';
-      expect(await listOwnerMilestones(b, loser)).toEqual([]);
-      await a.executor.deleteFrom('growth_milestone_analytics_outbox').where('clerk_user_id', '=', 'user_filler').execute();
-      expect(await record(b, loser)).toMatchObject({ firstTime: true, count: 1 });
+      const receipt = { firstTime: true, activated: true, count: 1 };
+      expect(await Promise.all([record(a, 'user_one'), record(b, 'user_two')])).toEqual([receipt, receipt]);
+      const batches = await a.executor.selectFrom('growth_milestone_analytics_outbox').select('clerk_user_id')
+        .select(sql<number>`count(*)::int`.as('size')).where('clerk_user_id', '!=', 'user_filler')
+        .groupBy('clerk_user_id').execute();
+      expect(batches).toEqual([{ clerk_user_id: expect.stringMatching(/^user_(one|two)$/), size: 2 }]);
+      for (const owner of ['user_one', 'user_two']) {
+        expect(await listOwnerMilestones(b, owner)).toHaveLength(2);
+        expect(await record(b, owner)).toEqual({ ...receipt, replayed: true });
+      }
     } finally {
       await a.executor.deleteFrom('growth_milestone_analytics_outbox').where('clerk_user_id', 'in', ['user_filler', 'user_one', 'user_two']).execute();
     }
