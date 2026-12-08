@@ -15,7 +15,10 @@ const PSI_FULL_CRITICAL: f64 = 10.0;
 const SWAP_GROWTH_PRESSURED_BYTES_PER_MIN: u64 = 256 * 1024 * 1024;
 /// Available memory below this percentage of total means pressured.
 const AVAILABLE_PRESSURED_PERCENT: u128 = 10;
-const SWAP_USED_CRITICAL_PERCENT: u128 = 80;
+const SWAP_NEARLY_FULL_PERCENT: u128 = 80;
+/// With swap nearly full, less available memory than this (or than
+/// [`AVAILABLE_PRESSURED_PERCENT`] of total) makes the machine critical.
+const SWAP_CRITICAL_AVAILABLE_BYTES: u64 = 1024 * 1024 * 1024;
 const SUSTAIN_MS: u64 = 2 * 60 * 1000;
 const RECOVER_MS: u64 = 3 * 60 * 1000;
 
@@ -95,11 +98,18 @@ impl PressureTracker {
         {
             pressured.push(PressureReason::LowAvailable);
         }
-        if memory.swap_total_bytes > 0
+        // A nearly full swap is critical only when memory is short as well.
+        // On its own it is a warning: a small swap can fill up and stay
+        // full on a machine with plenty of free memory.
+        let swap_nearly_full = memory.swap_total_bytes > 0
             && u128::from(memory.swap_used_bytes) * 100
-                >= u128::from(memory.swap_total_bytes) * SWAP_USED_CRITICAL_PERCENT
-        {
+                >= u128::from(memory.swap_total_bytes) * SWAP_NEARLY_FULL_PERCENT;
+        let memory_short = pressured.contains(&PressureReason::LowAvailable)
+            || memory.available_bytes < SWAP_CRITICAL_AVAILABLE_BYTES;
+        if swap_nearly_full && memory_short {
             critical.push(PressureReason::SwapNearlyFull);
+        } else if swap_nearly_full {
+            pressured.push(PressureReason::SwapNearlyFull);
         }
         match macos {
             Some(MacosLevel::Critical) => critical.push(PressureReason::MacosCritical),
@@ -228,16 +238,44 @@ mod tests {
     }
 
     #[test]
-    fn swap_at_eighty_percent_is_critical_and_no_swap_is_not() {
-        let mut tracker = PressureTracker::new();
-        let mut full = sample();
-        full.memory.swap_total_bytes = 10 * GIB;
-        full.memory.swap_used_bytes = 8 * GIB;
-        let state = tracker.observe(&full, 0);
+    fn a_full_swap_is_a_warning_and_critical_only_when_memory_is_also_low() {
+        let swap_full = |total: u64, available: u64| {
+            let mut s = sample();
+            s.memory.total_bytes = total;
+            s.memory.available_bytes = available;
+            s.memory.swap_total_bytes = 10 * GIB;
+            s.memory.swap_used_bytes = 8 * GIB;
+            PressureTracker::new().observe(&s, 0)
+        };
+        // A small swap that filled up long ago on a machine with plenty of
+        // free memory (a big server) is worth a warning, nothing more.
+        let roomy = swap_full(128 * GIB, 18 * GIB);
         assert_eq!(
-            (state.level, state.reasons),
+            (roomy.level, roomy.reasons),
+            (PressureLevel::Pressured, vec![PressureReason::SwapNearlyFull])
+        );
+        // Under 10% available as well: critical.
+        let tight = swap_full(16 * GIB, GIB + GIB / 2);
+        assert_eq!(
+            (tight.level, tight.reasons),
+            (PressureLevel::Critical, vec![PressureReason::SwapNearlyFull, PressureReason::LowAvailable])
+        );
+        // 20% available, but that is under 1 GiB on a small machine: critical.
+        let small = swap_full(4 * GIB, 800 * 1024 * 1024);
+        assert_eq!(
+            (small.level, small.reasons),
             (PressureLevel::Critical, vec![PressureReason::SwapNearlyFull])
         );
+        // Exactly 1 GiB and 25% available: still only a warning.
+        assert_eq!(swap_full(4 * GIB, GIB).level, PressureLevel::Pressured);
+    }
+
+    #[test]
+    fn swap_below_eighty_percent_or_no_swap_at_all_is_not_a_reason() {
+        let mut most = sample();
+        most.memory.swap_total_bytes = 10 * GIB;
+        most.memory.swap_used_bytes = 8 * GIB - 1;
+        assert_eq!(PressureTracker::new().observe(&most, 0).level, PressureLevel::Ok);
         let mut none = sample();
         none.memory.swap_total_bytes = 0;
         none.memory.swap_used_bytes = 0;
