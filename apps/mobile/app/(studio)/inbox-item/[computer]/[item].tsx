@@ -21,13 +21,15 @@ export default function InboxItemRoute() {
   const parsed = parseInboxItemParams(params);
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { inbox, decide, undo, viewOf, isOffline } = useInboxContext();
+  const { inbox, decide, undo, viewOf, decidedItem, isOffline } = useInboxContext();
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1_000);
     return () => clearInterval(timer);
   }, []);
-  const item = parsed ? [...inbox.merged.needsYou, ...inbox.merged.earlier].find((candidate) => candidate.computerId === parsed.computerId && candidate.id === parsed.itemId) : undefined;
+  const live = parsed ? [...inbox.merged.needsYou, ...inbox.merged.earlier].find((candidate) => candidate.computerId === parsed.computerId && candidate.id === parsed.itemId) : undefined;
+  // After a decision the refresh may drop the row; keep showing it while Undo is possible.
+  const item = live ?? (parsed ? decidedItem(parsed.computerId, parsed.itemId) : undefined);
   const view = item ? viewOf(item) : undefined;
   const computerState = parsed ? inbox.states[parsed.computerId] : undefined;
   const openSession = () => {
