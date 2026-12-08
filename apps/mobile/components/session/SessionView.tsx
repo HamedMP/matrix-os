@@ -99,6 +99,9 @@ export function SessionView({ computerId, computerLabel, session, sessionId, sib
       {mode.leaseRevoked && mode.phase === "observing" ? (
         <View style={styles.inset}><MBanner testID="session-lease-revoked" tone="info" message="Another device took control. You're watching." /></View>
       ) : null}
+      {connection.notSentNotice ? (
+        <View style={styles.inset}><MBanner testID="session-not-sent" tone="error" message={connection.notSentNotice} /></View>
+      ) : null}
       {showReconnecting ? (
         <View style={styles.inset}>
           <MBanner
