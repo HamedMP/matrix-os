@@ -11,7 +11,17 @@ const ADMISSION_LOCK_SEED = 278_500_702;
 /** Within this many notes of the cap, every new note counts the table before it is admitted. */
 const ADMISSION_COUNT_HEADROOM = 1_000;
 
-export type IndexNoteResult = "indexed" | "unchanged" | "over_limit";
+export type IndexNoteResult = "indexed" | "unchanged" | "over_limit" | "fenced";
+/**
+ * Asked as the last step before an index write commits: false rolls the write back. Indexing passes
+ * its pause, kill-switch and flag check here, so a write already under way when the owner paused
+ * is never published.
+ */
+export type IndexWriteFence = () => boolean | Promise<boolean>;
+
+class IndexWriteFenced extends Error {
+  override readonly name = "IndexWriteFenced";
+}
 
 /** Postgres `program_limit_exceeded`: the text has more distinct words than one tsvector holds. */
 function isSearchVectorTooLong(error: unknown): boolean {
@@ -61,8 +71,8 @@ export class VaultIndex {
    * already in the index is always updated; a new one is refused once the index holds the cap, and
    * the refusal is reported through `limitReached`.
    */
-  async indexNote(path: string, content: string, contentHash: string, occurredAt: Date): Promise<IndexNoteResult> {
-    const outcome = await this.write(path, content, contentHash, occurredAt, true);
+  async indexNote(path: string, content: string, contentHash: string, occurredAt: Date, fence?: IndexWriteFence): Promise<IndexNoteResult> {
+    const outcome = await this.write(path, content, contentHash, occurredAt, true, fence);
     if (outcome === "over_limit") this.overLimit = true;
     return outcome;
   }
@@ -72,7 +82,7 @@ export class VaultIndex {
     return (await this.write(path, content, contentHash, occurredAt, false)) === "indexed";
   }
 
-  private async write(path: string, content: string, contentHash: string, occurredAt: Date, admit: boolean): Promise<IndexNoteResult> {
+  private async write(path: string, content: string, contentHash: string, occurredAt: Date, admit: boolean, fence?: IndexWriteFence): Promise<IndexNoteResult> {
     const sourceId = await this.sourceId();
     const parsed = parseNote(path, content);
     const body = truncateUtf8(content, BRAIN_INDEX_BODY_MAX_BYTES);
@@ -82,11 +92,12 @@ export class VaultIndex {
     for (;;) {
       const searchText = body.length < content.length && budget > BRAIN_INDEX_BODY_MAX_BYTES ? truncateUtf8(content, budget) : null;
       try {
-        const attempt = () => this.writeNote(sourceId, path, parsed, body, searchText, contentHash, occurredAt, admit);
+        const attempt = () => this.writeNote(sourceId, path, parsed, body, searchText, contentHash, occurredAt, admit, fence);
         return await (admit ? this.admitInTurn(sourceId, path, attempt) : attempt());
       } catch (error: unknown) {
         // A failed write may have left the remembered count ahead of the table: read it again.
         this.knownCount = null;
+        if (error instanceof IndexWriteFenced) return "fenced";
         if (searchText === null || !isSearchVectorTooLong(error)) throw error;
         budget = Math.floor(budget / 2);
       }
@@ -109,7 +120,7 @@ export class VaultIndex {
 
   private writeNote(
     sourceId: string, path: string, parsed: ReturnType<typeof parseNote>, body: string, searchText: string | null,
-    contentHash: string, occurredAt: Date, admit: boolean,
+    contentHash: string, occurredAt: Date, admit: boolean, fence?: IndexWriteFence,
   ): Promise<IndexNoteResult> {
     return this.db.transaction().execute(async (trx) => {
       let admitted = false;
@@ -153,20 +164,26 @@ export class VaultIndex {
           .onConflict((oc) => oc.doNothing())
           .execute();
       }
+      // Last step before the commit: nothing is published once learning was switched off.
+      if (fence && !(await fence())) throw new IndexWriteFenced();
       if (admitted && this.knownCount !== null) this.knownCount += 1;
       return "indexed";
     });
   }
 
-  /** Soft-deletes one note. Returns whether a live row was removed. */
-  async removeNote(path: string): Promise<boolean> {
+  /** Soft-deletes one note. Returns whether a live row was removed (false when the fence refused it). */
+  async removeNote(path: string, fence?: IndexWriteFence): Promise<boolean> {
     const sourceId = await this.sourceId();
     const removed = await this.db.transaction().execute(async (trx) => {
       const row = await trx.updateTable("brain_items").set({ deleted_at: sql`now()` })
         .where("source_id", "=", sourceId).where("external_id", "=", path).where("deleted_at", "is", null)
         .returning("id").executeTakeFirst();
       if (row) await trx.deleteFrom("brain_links").where("from_item_id", "=", row.id).execute();
+      if (row && fence && !(await fence())) throw new IndexWriteFenced();
       return Boolean(row);
+    }).catch((error: unknown) => {
+      if (error instanceof IndexWriteFenced) return false;
+      throw error;
     });
     if (removed) this.knownCount = null;
     return removed;

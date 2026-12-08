@@ -91,6 +91,8 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
   let closed = false;
   /** Asks for a full reconcile; set once the index is up. */
   let rescan: () => void = () => undefined;
+  /** Resolves once the index writes queued right now have finished; set once the index is up. */
+  let indexWritesSettled: () => Promise<void> = async () => undefined;
   /** Reconciles that run without a watcher; awaited by `idle` and `close`. */
   let background: Promise<void> = Promise.resolve();
   /** The bus as soon as it exists: a later startup step can fail before the runtime owns it. */
@@ -137,8 +139,11 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
           .catch((error: unknown) => console.warn("[brain] pause event failed:", error instanceof Error ? error.name : typeof error));
         // Resume reconciles: saves, captures and outside edits made while paused are indexed now.
         if (!committed.paused) { rescan(); return; }
-        // Indexing checks the pause before every file; wait for the in-flight batch to notice.
-        await watcher?.idle();
+        // Indexing checks the pause before every file and again before each write commits. A write
+        // that passed that last check just before the pause may still be committing: the pause is
+        // confirmed only after it (and the watcher's batch) has finished, so nothing is published
+        // after the owner is told Brain is paused.
+        await Promise.all([watcher?.idle(), indexWritesSettled()]);
       });
     }
     runtime = { vault, events, index: null, capture: { captures, daily: new BrainDailyService(vault, captures), vault }, settings, answer: options.answer ?? null,
@@ -162,6 +167,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
           }
         };
         const learningOff = async (): Promise<boolean> => stopLearning() || !(await flagOn());
+        const stillLearning = async (): Promise<boolean> => !(await learningOff());
         // Index work is ordered per path (save hooks, watcher and reconcile share one queue) and always
         // re-reads the file, so a delayed step can never publish an older snapshot over a newer one,
         // and a reconcile step can never remove a note a save is indexing.
@@ -173,7 +179,12 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
             rescan();
             return Promise.resolve(null);
           }
-          const run = (indexing.get(path) ?? Promise.resolve()).then(() => indexFromDisk(options.homePath, index, path));
+          // The gate is read again when the job starts (it may have waited behind another job for
+          // this path since it was queued) and once more by the fence, right before its write commits.
+          const run = (indexing.get(path) ?? Promise.resolve()).then(async () => {
+            if (await learningOff()) return null;
+            return indexFromDisk(options.homePath, index, path, stillLearning);
+          });
           const settled = run.then(() => undefined, (error: unknown) => {
             console.warn("[brain] index update failed:", error instanceof Error ? error.name : typeof error);
           });
@@ -181,6 +192,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
           void settled.finally(() => { if (indexing.get(path) === settled) indexing.delete(path); });
           return run;
         };
+        indexWritesSettled = async () => { await Promise.all([...indexing.values()]); };
         // Hooks and the watcher never fail on an index error (it is logged by the queue).
         const indexPath = (path: string): Promise<void> => enqueue(path, true).then(() => undefined, () => undefined);
         let mode: VaultWatchMode | "off" = "off";
@@ -188,7 +200,8 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
         const reconcile = async () => {
           if (await learningOff()) return;
           let overLimit = false;
-          const result = await reconcileVault(options.homePath, vault, index, stopLearning, async (path) => {
+          // Pause, the kill switch and the flag are all read before every file.
+          const result = await reconcileVault(options.homePath, vault, index, learningOff, async (path) => {
             const outcome = await enqueue(path, false);
             if (outcome === "over_limit") overLimit = true;
             return outcome;
