@@ -374,3 +374,38 @@ describe("a backgrounded session lets go of the computer (Codex run 3 P1-4)", ()
     expect(mockConnect).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("a session screen that loses focus lets go too (Greptile #4132)", () => {
+  beforeEach(() => {
+    sockets.length = 0;
+    mockConnect.mockClear();
+  });
+  afterEach(cleanup);
+
+  it("closes the socket while another screen covers it and reattaches watching on return", async () => {
+    const view = (active: boolean) => (
+      <SessionView
+        computerId="alice:primary"
+        computerLabel="Main computer"
+        sessionId={REF}
+        session={{ id: REF, computerId: "alice:primary", kind: "terminal", name: "fix-ci", agent: "claude", status: "working" }}
+        siblings={[]}
+        onRestart={async () => "next"}
+        active={active}
+      />
+    );
+    const { rerender } = render(view(true));
+    await act(async () => undefined);
+    await attach("observer");
+    await takeControl();
+    const writer = last();
+    rerender(view(false));
+    await act(async () => undefined);
+    expect(writer.open).toBe(false);
+    const attempts = mockConnect.mock.calls.length;
+    rerender(view(true));
+    await act(async () => undefined);
+    expect(mockConnect.mock.calls.length).toBe(attempts + 1);
+    expect(last().options.ownership).toBe("observe");
+  });
+});

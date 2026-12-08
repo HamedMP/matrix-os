@@ -50,7 +50,7 @@ export function useSessionConnection(
   computerId: string,
   sessionId: string,
   surface: { current: SessionSurface | null },
-  /** False when the socket must stay closed, such as for a terminal already listed as done. */
+  /** False while another screen covers this one or the terminal is listed as done: the socket and lease go, like on app background. */
   active: boolean = true,
 ): SessionConnection {
   const client = useMobileClient();
@@ -74,6 +74,10 @@ export function useSessionConnection(
     });
     return () => subscription.remove();
   }, []);
+  useEffect(() => {
+    if (!active) dispatch({ type: "release-control" });
+  }, [active]);
+  const attached = foreground && active;
 
   const onFrame = useCallback((frame: TerminalServerFrame) => {
     const view = surface.current;
@@ -119,7 +123,6 @@ export function useSessionConnection(
 
   // An ended terminal is not attached again until Restart or Retry (Greptile #4132).
   const ended = mode.phase === "ended";
-  const attached = foreground && active;
   useEffect(() => {
     if (ended || !attached) return;
     let active = true;
