@@ -48,6 +48,11 @@ export interface FilesLocation {
 export interface FilesExplorerProps {
   computers: readonly FilesComputer[];
   initialLocation?: FilesLocation;
+  /**
+   * A folder another surface asked Files to show ("Open in Files", project
+   * folders). Each new `id` navigates once; the host clears its own request store.
+   */
+  request?: { id: number; location: FilesLocation } | null;
   /** Opens a file in its app (editor, preview window…). */
   onOpenFile?: (computer: FilesComputer, path: string, entry: FileEntry) => void;
   /** `panel` is the Studio right-panel variant (F-15): no sidebar, compact chrome. */
@@ -256,7 +261,9 @@ function FilesList({
   }, [order, selection.focus]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    // Command-Up belongs to the explorer (parent folder): let it bubble untouched.
+    if (event.key === "ArrowUp" && (event.metaKey || event.ctrlKey)) return;
+    if ((event.key === "ArrowDown" || event.key === "ArrowUp") && !event.metaKey) {
       event.preventDefault();
       onSelection(applySelectionGesture(selection, order, { kind: "move", delta: event.key === "ArrowDown" ? 1 : -1, extend: event.shiftKey }));
     } else if (event.key === "a" && (event.metaKey || event.ctrlKey)) {
@@ -402,7 +409,7 @@ function ListingBody({
  * Desktop and WS-3's Studio right panel. Every request goes to the selected
  * computer's own provider; switching computers never re-binds the app's runtime.
  */
-export function FilesExplorer({ computers, initialLocation, onOpenFile, variant = "window", onReconnect, viewPreferences, onOpenTerminal, onAskAgent }: FilesExplorerProps) {
+export function FilesExplorer({ computers, initialLocation, request, onOpenFile, variant = "window", onReconnect, viewPreferences, onOpenTerminal, onAskAgent }: FilesExplorerProps) {
   const [fallbackPreferences] = useState(() => createFilesViewPreferences());
   const preferences = viewPreferences ?? fallbackPreferences;
   const [, setPreferenceRevision] = useState(0);
@@ -439,6 +446,12 @@ export function FilesExplorer({ computers, initialLocation, onOpenFile, variant 
     setLocation(next);
     setSelection(EMPTY_SELECTION);
   };
+  // A new navigation request moves here once (adjusting state while rendering, not in an effect).
+  const [handledRequestId, setHandledRequestId] = useState<number | null>(null);
+  if (request && request.id !== handledRequestId) {
+    setHandledRequestId(request.id);
+    if (computers.some((candidate) => candidate.id === request.location.computerId)) go(request.location);
+  }
   const back = () => {
     const previous = history.back.at(-1);
     if (!previous) return;

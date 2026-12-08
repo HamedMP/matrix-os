@@ -52,7 +52,22 @@ export type FileEntry = z.infer<typeof FileEntrySchema>;
 export type FilesListPage = z.infer<typeof FilesListPageSchema>;
 export type FilesListQuery = z.infer<typeof FilesListQuerySchema>;
 
-const CursorPayloadSchema = z.object({ v: z.literal(1), path: z.string().max(4096), offset: z.number().int().min(0).max(10_000_000) }).strict();
+const CursorPayloadSchema = z.object({ v: z.literal(2), p: z.string().regex(/^[0-9a-f]{16}$/), offset: z.number().int().min(0).max(10_000_000) }).strict();
+
+/**
+ * A short digest of the folder path (two FNV-1a 32-bit hashes over its UTF-8
+ * bytes), so a cursor stays far under its 512-character limit for any path.
+ * It only binds a cursor to its folder; it is not a security boundary.
+ */
+function pathDigest(path: string): string {
+  let first = 0x811c9dc5;
+  let second = 0x01000193 ^ 0x5bd1e995;
+  for (const byte of new TextEncoder().encode(path)) {
+    first = Math.imul(first ^ byte, 0x01000193) >>> 0;
+    second = Math.imul(second ^ byte, 0x01000193) >>> 0;
+  }
+  return first.toString(16).padStart(8, "0") + second.toString(16).padStart(8, "0");
+}
 
 function toBase64Url(text: string): string {
   const bytes = new TextEncoder().encode(text);
@@ -73,7 +88,7 @@ function fromBase64Url(value: string): string | null {
 }
 
 export function encodeFilesListCursor(path: string, offset: number): string {
-  return toBase64Url(JSON.stringify({ v: 1, path, offset }));
+  return toBase64Url(JSON.stringify({ v: 2, p: pathDigest(path), offset }));
 }
 
 /** The offset a cursor names, or null when it is malformed or was minted for another folder. */
@@ -88,7 +103,7 @@ export function decodeFilesListCursor(cursor: string, path: string): number | nu
     throw error;
   }
   const parsed = CursorPayloadSchema.safeParse(raw);
-  if (!parsed.success || parsed.data.path !== path) return null;
+  if (!parsed.success || parsed.data.p !== pathDigest(path)) return null;
   return parsed.data.offset;
 }
 
