@@ -103,6 +103,12 @@ import type { FreeTierRuntime } from './free-tier/provision-free-runtime.js';
 import { registerFreeTierOperatorRoutes } from './free-tier/invites.js';
 import { createAppSessionRoutes } from './app-session-routes.js';
 import { createComputerRoutes } from './computer-routes.js';
+import { createPlatformPublicApiRoutes } from './public-api/routes.js';
+import { createApiTokenRoutes, devTokenOwner } from './api-tokens/routes.js';
+import { createRevocationPush } from './api-tokens/revocation-push.js';
+import { listUserRuntimeComputersByClerkId } from './computer-repository.js';
+import { createPlatformFeatureGate } from './public-api/feature-gate.js';
+import type { ServerFeatureFlags } from './feature-flags/server-flags.js';
 import { createPlatformMcpRoutes } from './mcp-registration.js';
 import type { ExternalCoreMcp } from './mcp-core-tools.js';
 import { registerCustomMcpRoutes } from './custom-mcp-route-registration.js';
@@ -278,6 +284,8 @@ export function createApp(deps: {
   clerkAuth?: ClerkAuth;
   matrixProvisioner?: MatrixProvisioner;
   platformSecret?: string;
+  /** Studio v2 flags for the public API (spec 2773 F1). */
+  studioFlags?: ServerFeatureFlags;
   browserApprovalMachineLookup?: BrowserApprovalMachineLookup;
   integrationRoutes?: Hono<any>;
   gmailLaunchRoutes?: Hono<any>;
@@ -545,6 +553,14 @@ export function createApp(deps: {
     logRouteError: logPlatformRouteError,
     getGatewayUrlForHandle,
   }));
+  const studioGate = createPlatformFeatureGate({ ...(deps.studioFlags ? { flags: deps.studioFlags } : {}), env: appEnv });
+  app.route('/', createPlatformPublicApiRoutes({ db, clerkAuth, platformJwtSecret, platformSecret, legacyContainerRoutingEnabled,
+    gate: studioGate, logRouteError: logPlatformRouteError }));
+  app.route('/', createApiTokenRoutes({ db, clerkAuth, platformJwtSecret, legacyContainerRoutingEnabled, gate: studioGate, logRouteError: logPlatformRouteError,
+    edgeSecret: appEnv.EDGE_ROUTER_SECRET,
+    ...(devTokenOwner(appEnv) ? { devOwner: devTokenOwner(appEnv)! } : {}),
+    pushRevocation: createRevocationPush({ platformSecret, computersOf: async (owner) => (await listUserRuntimeComputersByClerkId(db, owner, 21))
+      .map((computer) => ({ handle: computer.handle, gatewayUrl: getGatewayUrlForHandle(computer.handle) })) }) }));
   if (deps.ownedMachineRoutes) app.route('/', deps.ownedMachineRoutes);
 
   const prebilling = deps.customerVpsService

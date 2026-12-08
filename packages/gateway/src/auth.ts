@@ -15,6 +15,7 @@ import {
   readJwtKeyConfig,
   validateSyncJwt,
 } from "./auth-jwt.js";
+import { API_TOKEN_CLAIMS_CONTEXT_KEY, verifyApiAccessJwt } from "./public-api/token-auth.js";
 import {
   AUTH_CONTEXT_READY_CONTEXT_KEY,
   InvalidRequestPrincipalError,
@@ -104,6 +105,8 @@ const ROUTE_SCOPED_BEARER_PATHS = [
   "/api/internal/upgrade",
   "/api/internal/platform-speech/config",
   "/api/internal/platform-funded-ai/config",
+  // Spec 2773 K4: the platform pushes revoked token ids; the route checks the machine token.
+  "/api/internal/api-tokens/revoked",
 ];
 const ROUTE_SCOPED_SIGNATURE_PATHS = [
   "/api/internal/terminal-acceptance/run",
@@ -123,6 +126,7 @@ const WS_QUERY_TOKEN_PATHS = [
   "/ws/terminal/tab",
   "/ws/terminal/herdr",
   "/ws/terminal/events",
+  "/ws/app-os",
   "/ws/agents/stream",
   "/ws/onboarding",
   "/ws/vocal",
@@ -383,6 +387,17 @@ export function authMiddleware(
         return tooManyRequests(c);
       }
       return nextWithReady(c, next);
+    }
+
+    // Spec 2773 K3: `matrix-os-api` access tokens are accepted on the public API only;
+    // its routes check scope and computer. Anywhere else this audience fails below.
+    if (normalizedPath.startsWith("/api/v1/") && jwtKey) {
+      const bearer = c.req.header("Authorization")?.match(/^Bearer (\S+)$/)?.[1];
+      const claims = bearer && looksLikeJwt(bearer) ? await verifyApiAccessJwt(bearer, jwtKey) : null;
+      if (claims) {
+        c.set(API_TOKEN_CLAIMS_CONTEXT_KEY as never, claims as never);
+        return nextWithReady(c, next);
+      }
     }
 
     if (!token) {

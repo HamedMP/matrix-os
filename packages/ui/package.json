@@ -17,6 +17,11 @@
     "./share": "./src/share/index.ts",
     "./default-organization": "./src/collaboration/default-organization.ts",
     "./feature-flags": "./src/feature-flags.ts",
+    "./view-picker": "./src/view-picker/index.ts",
+    "./views-plugins": "./src/views-plugins/index.ts",
+    "./theme-gallery": "./src/theme-gallery/index.ts",
+    "./connect-agent": "./src/connect-agent/index.ts",
+    "./mcp-settings": "./src/mcp-settings/index.ts",
     "./terminal-agents": "./src/terminal-agents/index.ts",
     "./agents": "./src/agents/index.ts",
     "./terminal-pane-tree": "./src/terminal-pane-tree/index.ts",
@@ -59,6 +64,7 @@
     "./desktop": "./src/desktop/index.ts"
   },
   "dependencies": {
+    "@matrix-os/client": "workspace:*",
     "@dnd-kit/core": "6.3.1",
     "@dnd-kit/sortable": "10.0.0",
     "@dnd-kit/utilities": "3.2.2",

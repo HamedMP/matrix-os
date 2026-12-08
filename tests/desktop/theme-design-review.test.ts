@@ -6,8 +6,9 @@ import { buildWebTheme } from '../../packages/brand/src/themes/web-theme';
 import { chromeToSemanticVars } from '../../desktop/src/renderer/src/design/themes/apply';
 
 describe('designer review regressions', () => {
-  it('keeps eleven distinct presets and migrates removed choices without changing mode', () => {
-    expect(unifiedThemes).toHaveLength(11);
+  it('keeps the eleven presets plus the four Studio v2 built-ins, and migrates removed choices without changing mode', () => {
+    // Spec 2773 open question 7: Paper, Midnight, Forest and Sunset are added; none of the eleven is retired.
+    expect(unifiedThemes).toHaveLength(15);
     for (const themeId of ['tokyo-night', 'solarized', 'catppuccin']) for (const mode of ['light', 'dark', 'system'] as const) {
       expect(normalizeAppearance({ themeId, mode })).toMatchObject({ themeId: 'matrix', mode });
       expect(buildWebTheme({ ...DEFAULT_APPEARANCE, themeId, mode }).appearance.themeId).toBe('matrix');

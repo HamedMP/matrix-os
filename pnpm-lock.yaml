@@ -650,6 +650,9 @@ importers:
       '@expo-google-fonts/geist':
         specifier: ^0.4.2
         version: 0.4.2
+      '@matrix-os/client':
+        specifier: workspace:*
+        version: link:../packages/client
       '@matrix-os/contracts':
         specifier: workspace:*
         version: link:../packages/contracts
@@ -739,6 +742,15 @@ importers:
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
+
+  packages/client:
+    dependencies:
+      '@matrix-os/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      zod:
+        specifier: ^4.6.6
+        version: 4.6.7
 
   packages/contracts:
     dependencies:
@@ -1301,6 +1313,9 @@ importers:
 
   packages/sync-client:
     dependencies:
+      '@matrix-os/client':
+        specifier: workspace:*
+        version: link:../client
       '@matrix-os/contracts':
         specifier: workspace:*
         version: link:../contracts
@@ -1406,6 +1421,9 @@ importers:
       '@matrix-os/brand':
         specifier: workspace:*
         version: link:../brand
+      '@matrix-os/client':
+        specifier: workspace:*
+        version: link:../client
       '@matrix-os/contracts':
         specifier: workspace:*
         version: link:../contracts
@@ -1563,6 +1581,9 @@ importers:
       '@matrix-os/brand':
         specifier: workspace:*
         version: link:../packages/brand
+      '@matrix-os/client':
+        specifier: workspace:*
+        version: link:../packages/client
       '@matrix-os/contracts':
         specifier: workspace:*
         version: link:../packages/contracts
@@ -25848,7 +25869,7 @@ snapshots:
       react-refresh: 0.14.2
     optionalDependencies:
       '@babel/runtime': 7.29.2
-      expo: 58.0.23(794e4542f44dec5bbd1ef265eb1cc16c)
+      expo: 58.0.23(1b97d579faa71dfb1a075b0653902b84)
     transitivePeerDependencies:
       - '@babel/core'
       - supports-color

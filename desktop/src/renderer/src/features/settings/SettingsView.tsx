@@ -19,6 +19,9 @@ import {
 import { useEffect, useState } from "react";
 import AccountSection from "./sections/AccountSection";
 import AppearanceSection from "./sections/AppearanceSection";
+import ViewsPluginsSection from "./sections/ViewsPluginsSection";
+import ConnectAgentSection from "./sections/ConnectAgentSection";
+import { useDesktopStudioFlag } from "../../lib/matrix-client";
 import RuntimeSection from "./sections/RuntimeSection";
 import AgentsProvidersAdapter from "./AgentsProvidersAdapter";
 import IdentityPersonalitySection from "./sections/IdentityPersonalitySection";
@@ -26,6 +29,7 @@ import BillingSection from "./sections/BillingSection";
 import IntegrationsSettingsSection from "../integrations/IntegrationsSettingsSection";
 import CliSection from "../plugins/CliSection";
 import McpServersSection from "../plugins/McpServersSection";
+import { McpStatusPanel } from "../plugins/McpStatusPanel";
 import ExternalMcpApprovalsSection from "../plugins/ExternalMcpApprovalsSection";
 import SkillsSection from "../plugins/SkillsSection";
 import CronSection from "./sections/CronSection";
@@ -44,6 +48,8 @@ import NotificationsSection from "./sections/NotificationsSection";
 export type SettingsSectionId =
   | "account"
   | "appearance"
+  | "views-plugins"
+  | "connect-agent"
   | "notifications"
   | "shortcuts"
   | "installed-apps"
@@ -71,8 +77,10 @@ const SECTIONS: { id: SettingsSectionId; label: string; icon: React.ReactNode; g
   { id: "ai-usage", label: "AI usage", icon: <Sparkles size={15} />, group: "AI" },
   { id: "chat-import", label: "Import chats", icon: <Upload size={15} />, group: "Integrations" },
   { id: "cli", label: "CLI", icon: <SquareTerminal size={15} />, group: "Integrations" },
+  { id: "connect-agent", label: "Connect your agent", icon: <SquareTerminal size={15} />, group: "Integrations" },
   { id: "notifications", label: "Notifications", icon: <Bell size={15} />, group: "You" },
   { id: "appearance", label: "Appearance", icon: <Palette size={15} />, group: "You" },
+  { id: "views-plugins", label: "Views & plugins", icon: <AppWindow size={15} />, group: "You" },
   { id: "shortcuts", label: "Shortcuts", icon: <KeyboardIcon size={15} />, group: "You" },
   { id: "installed-apps", label: "Installed apps", icon: <AppWindow size={15} />, group: "You" },
   { id: "account", label: "Account", icon: <UserRound size={15} />, group: "You" },
@@ -108,6 +116,7 @@ export function SettingsSidebar({
 }) {
   // Installed apps is listed only where this computer can install them.
   const installsAvailable = useInstalledApps()?.available === true;
+  const viewsPluginsEnabled = useDesktopStudioFlag("studio_v2_api");
   return (
     <nav
       aria-label="Settings sections"
@@ -119,7 +128,7 @@ export function SettingsSidebar({
           <span className="px-2.5 pt-2 pb-1 text-xs font-normal" style={{ color: "var(--text-tertiary)" }}>
             {group}
           </span>
-          {SECTIONS_BY_GROUP[group]?.filter((s) => installsAvailable || s.id !== "installed-apps").map((s) => {
+          {SECTIONS_BY_GROUP[group]?.filter((s) => (installsAvailable || s.id !== "installed-apps") && (viewsPluginsEnabled || (s.id !== "views-plugins" && s.id !== "connect-agent"))).map((s) => {
             const active = s.id === section;
             return (
               <button
@@ -178,6 +187,8 @@ export default function SettingsView({
           {section === "billing" ? <BillingSection /> : null}
           {section === "notifications" ? <NotificationsSection /> : null}
           {section === "appearance" ? <AppearanceSection /> : null}
+          {section === "views-plugins" ? <ViewsPluginsSection /> : null}
+          {section === "connect-agent" ? <ConnectAgentSection /> : null}
           {section === "shortcuts" ? <ShortcutsSection /> : null}
           {section === "installed-apps" ? <InstalledAppsSection /> : null}
           {section === "organization" ? <OrganizationSection /> : null}
@@ -186,7 +197,7 @@ export default function SettingsView({
           {section === "identity-personality" ? <IdentityPersonalitySection /> : null}
           {section === "messaging" ? <MessagingSection /> : null}
           {section === "services" ? <IntegrationsSettingsSection active={active} /> : null}
-          {section === "mcps" ? <><McpServersSection /><ExternalMcpApprovalsSection /></> : null}
+          {section === "mcps" ? <><McpStatusPanel /><McpServersSection /><ExternalMcpApprovalsSection /></> : null}
           {section === "skills" ? <SkillsSection /> : null}
           {section === "ai-usage" ? <AiUsageSection /> : null}
           {section === "chat-import" ? <ChatImportSection /> : null}

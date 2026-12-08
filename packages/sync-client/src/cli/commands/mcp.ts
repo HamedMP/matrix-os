@@ -5,6 +5,7 @@ import { runRemoteMcpBridge } from "../../mcp/remote-bridge.js";
 import { clearRemoteMcpTokens, loginRemoteMcp, trustedUrl } from "../../mcp/remote-oauth.js";
 import { openBrowser } from "../../auth/oauth.js";
 import { resolveCliProfile } from "../profiles.js";
+import { cliApiConnection } from "../api-client.js";
 
 const profileArg = {
   type: "string" as const,
@@ -73,9 +74,16 @@ const serveCommand = defineCommand({
     },
   },
   run: async ({ args }) => {
+    // Registry tools (spec 2773 M1) need the public API; without it the hand-written tools still serve.
+    let registry: Awaited<ReturnType<typeof cliApiConnection>> | null = null;
+    try { registry = await cliApiConnection(args, { transport: "mcp" }); }
+    catch (error: unknown) {
+      console.error("Matrix registry tools unavailable; serving the core tools only.", error instanceof Error ? error.name : "UnknownError");
+    }
     const server = createMatrixMcpServer({
       profileName: typeof args.profile === "string" ? args.profile : undefined,
       apiOrigin: process.env.MATRIXOS_API_URL,
+      ...(registry ? { registry: { client: registry.client, scopes: registry.scopes() } } : {}),
     });
     try {
       await server.connect(new StdioServerTransport());
@@ -92,4 +100,6 @@ export const mcpCommand = defineCommand({
     description: "Expose Matrix computers (serve) or the hosted Matrix Core MCP (login, bridge) to coding agents",
   },
   subCommands: { serve: serveCommand, login: loginCommand, logout: logoutCommand, bridge: bridgeCommand },
+  // `matrix mcp` alone serves, as agent configs write it (`claude mcp add matrix -- matrix mcp`).
+  default: "serve",
 });

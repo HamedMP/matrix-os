@@ -47,6 +47,7 @@
     "LICENSE"
   ],
   "bundledDependencies": [
+    "@matrix-os/client",
     "@matrix-os/contracts"
   ],
   "publishConfig": {
@@ -63,6 +64,7 @@
     "build:binaries": "node ./scripts/build-binaries.mjs"
   },
   "dependencies": {
+    "@matrix-os/client": "workspace:*",
     "@matrix-os/contracts": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.32.0",
     "chokidar": "^4.0.0",

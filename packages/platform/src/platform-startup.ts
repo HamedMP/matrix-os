@@ -1,3 +1,4 @@
+import { registerMcpServerOperations, type McpBrokerServer } from './public-api/mcp-servers.js';
 import { createGoogleQualifiedPlatformRuntime } from './google-qualified-startup.js';
 import { loadNativeMobileTarget, type NativeMobileTarget } from '@matrix-os/contracts';
 import type { ManagedGoogleRouteResolveRequest, GoogleQualifiedFundedRoute } from '@matrix-os/contracts';
@@ -203,6 +204,8 @@ interface GatewayCustomMcpModules {
     CustomMcpBroker: new (options: Record<string, unknown>) => {
       sweepPending(): Promise<number>;
       shutdown(): Promise<void>;
+      list(userId: string): Promise<McpBrokerServer[]>;
+      discover(userId: string, serverId: string): Promise<McpBrokerServer>;
       getPreset(userId: string, presetId: string): Promise<any>;
       ensurePreset(input: { userId: string; presetId: string; name: string; url: string }): Promise<any>;
       activatePreset(input: { userId: string; presetId: string; allowedTools: readonly string[]; requiredTools?: readonly string[]; expectedRevision?: number }): Promise<any>;
@@ -288,6 +291,7 @@ interface GatewayR2ClientModule {
 
 type CreatePlatformApp = (deps: {
   accountDeletion?: import('./account-deletion/wiring.js').AccountDeletionRuntime;
+  studioFlags?: import('./feature-flags/server-flags.js').ServerFeatureFlags;
   db: PlatformDB;
   atsDb?: AtsDB;
   docker?: Dockerode;
@@ -909,6 +913,12 @@ async function startPlatformServerWithCleanup(
       }
     };
     registerCustomMcpStartupCleanup(customMcpShutdown);
+    // Spec 2773 A5: connected MCP servers' status and retry on the public API.
+    registerMcpServerOperations({
+      resolveUserId: async (clerkUserId) => (await customDb.getUserByClerkId(clerkUserId))?.id ?? null,
+      list: (userId) => broker.list(userId),
+      discover: (userId, serverId) => broker.discover(userId, serverId),
+    });
     deletionCustomMcp = { remove: (userId,serverId) => broker.removeForAccountDeletion(userId,serverId) };
     // Spec 2691: org policy also governs preset calls made through Integrations, which bypass the Core tool service.
     const orgPresetGate = createOrgMcpPresetGate({ policy: orgMcp.policy,
@@ -1379,6 +1389,7 @@ async function startPlatformServerWithCleanup(
   registerCustomMcpStartupCleanup(async () => { await ownedMachines?.shutdown(); });
   const app = createPlatformApp({
     accountDeletion,
+    studioFlags: serverFlags,
     db,
     atsDb,
     docker,
