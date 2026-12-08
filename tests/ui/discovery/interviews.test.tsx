@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { randomBytes } from "node:crypto";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { defaultInterviewDraft } from "../../../packages/contracts/src/discovery/interview.js";
 import { DiscoverApp } from "../../../packages/ui/src/discovery/DiscoverApp.js";
 import { createDiscoveryClient } from "../../../packages/ui/src/discovery/client/discovery-client.js";
 import { hostKeyFromBytes } from "../../../packages/gateway/src/discovery/host-key.js";
@@ -15,23 +16,44 @@ describe("Interviews: plan, publish and invite (78.2, 78.3)", () => {
   let runtime: DiscoveryRuntime;
   let sent: string[];
 
+  let inviteRequests: number;
+  let pid: string;
+  let failInvites: boolean;
   function client() {
     const app = new Hono().route("/api/discovery", runtime.routes);
     return createDiscoveryClient({
       baseUrl: "http://gateway.test",
       headers: () => ({ "x-test-actor": "admin" }),
-      fetch: (async (input: RequestInfo | URL, init?: RequestInit) => app.request(new Request(input, init))) as typeof fetch,
+      fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = new Request(input, init);
+        if (request.method === "POST" && new URL(request.url).pathname.endsWith("/invitations")) {
+          inviteRequests += 1;
+          if (failInvites) return new Response(JSON.stringify({ error: "server_error" }), { status: 500, headers: { "content-type": "application/json" } });
+        }
+        return app.request(request);
+      }) as typeof fetch,
     });
+  }
+
+  async function publishedInterview() {
+    const draft = { ...defaultInterviewDraft(["Finance"]), title: "How we pay suppliers", goals: ["Map it"], topics: [{ id: "receiving", title: "Receiving", required: true, questions: [] }] };
+    await runtime.interviews!.publish(pid, (await runtime.interviews!.create(pid, "owner_1", draft)).id, 1);
+    render(<DiscoverApp client={client()} pollMs={60_000} />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Interviews/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /How we pay suppliers/ }));
+    return screen.findByLabelText("Email addresses");
   }
 
   beforeEach(async () => {
     sent = [];
+    inviteRequests = 0;
+    failInvites = false;
     handle = await createTestDb();
     runtime = await startDiscovery({
       kysely: handle.db, ownerId: "owner_1", hostLabel: "this computer", gate: staticGate("all"), resolveActor: headerActor,
       hostKey: hostKeyFromBytes(randomBytes(32)), mailer: { sendInvite: async ({ to }) => { sent.push(to); } },
     });
-    await runtime.programmes!.create("owner_1", { title: "Finance ops discovery", teams: ["Finance", "Operations"], weeks: 6 });
+    pid = (await runtime.programmes!.create("owner_1", { title: "Finance ops discovery", teams: ["Finance", "Operations"], weeks: 6 })).programme.id;
   });
   afterEach(async () => {
     cleanup();
@@ -42,8 +64,10 @@ describe("Interviews: plan, publish and invite (78.2, 78.3)", () => {
   it("plans an interview with N, publishes it, invites two people and shows their status by name only", async () => {
     render(<DiscoverApp client={client()} pollMs={60_000} />);
     fireEvent.click(await screen.findByRole("button", { name: /^Interviews/ }));
-    expect(await screen.findByText("No interviews yet")).toBeTruthy();
-    fireEvent.keyDown(window, { key: "n" });
+    const empty = await screen.findByText("No interviews yet");
+    fireEvent.keyDown(document.body, { key: "n" });
+    expect(screen.queryByRole("button", { name: "Publish" })).toBeNull();
+    fireEvent.keyDown(empty, { key: "n" });
 
     const publish = await screen.findByRole("button", { name: "Publish" });
     expect((publish as HTMLButtonElement).disabled).toBe(true);
@@ -68,6 +92,24 @@ describe("Interviews: plan, publish and invite (78.2, 78.3)", () => {
     expect(sent.sort()).toEqual(["jonas.berg@acme.example", "maya.lind@acme.example"]);
     // Nobody is eligible for a reminder in the first 24 h, so no Remind button is offered.
     expect(screen.queryByRole("button", { name: /^Remind/ })).toBeNull();
+  });
+
+  it("keeps the addresses when sending fails, and sends long lists in request-sized parts", async () => {
+    const field = await publishedInterview();
+    failInvites = true;
+    fireEvent.change(field, { target: { value: "a@acme.example, b@acme.example" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send 2 invites" }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect((screen.getByLabelText("Email addresses") as HTMLTextAreaElement).value).toBe("a@acme.example, b@acme.example");
+
+    failInvites = false;
+    inviteRequests = 0;
+    const many = Array.from({ length: 101 }, (_, i) => `p${i}@acme.example`).join(", ");
+    fireEvent.change(screen.getByLabelText("Email addresses"), { target: { value: many } });
+    fireEvent.click(screen.getByRole("button", { name: "Send 101 invites" }));
+    expect(await screen.findByText("101 invited")).toBeTruthy();
+    expect(inviteRequests).toBe(2);
+    expect((screen.getByLabelText("Email addresses") as HTMLTextAreaElement).value).toBe("");
   });
 
   it("does not fire N while typing in a field", async () => {

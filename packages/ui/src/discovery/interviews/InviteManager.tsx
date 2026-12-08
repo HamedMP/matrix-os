@@ -3,7 +3,7 @@ import { Bell, Mail } from "lucide-react";
 import { INTERVIEW_LIMITS, remindEligibility, type Interview, type InvitationBatch, type InvitationCounts, type InvitationRow, type InvitationStatus } from "@matrix-os/contracts/discovery";
 import { DiscoveryClientError, type DiscoveryClient } from "../client/discovery-client.js";
 import { StatusPill, type PillTone } from "../primitives/StatusPill.js";
-import { parseEmails } from "./invite-parsing.js";
+import { chunks, parseEmails } from "./invite-parsing.js";
 
 const STATUS: Record<InvitationStatus, { label: string; tone: PillTone }> = {
   invited: { label: "Invited", tone: "neutral" },
@@ -29,7 +29,7 @@ function progressLine(row: InvitationRow): string {
 }
 
 /** 78.3 Invite tab: email invites, then each person's status by name (never their content). */
-export function InviteManager({ client, programmeId, interview, teams, now }: { client: DiscoveryClient; programmeId: string; interview: Interview; teams: readonly string[]; now: () => number }) {
+export function InviteManager({ client, programmeId, interview, teams, now, changeSeq = 0 }: { client: DiscoveryClient; programmeId: string; interview: Interview; teams: readonly string[]; now: () => number; changeSeq?: number }) {
   const [rows, setRows] = useState<InvitationRow[] | null>(null);
   const [counts, setCounts] = useState<InvitationCounts | null>(null);
   const [busy, setBusy] = useState(false);
@@ -50,30 +50,49 @@ export function InviteManager({ client, programmeId, interview, teams, now }: { 
     const controller = new AbortController();
     void load(controller.signal);
     return () => controller.abort();
-  }, [load]);
+  }, [load, changeSeq]);
 
-  const act = async (work: () => Promise<string>) => {
+  /** Runs a write and reloads; resolves false (with the error shown) when it failed. */
+  const act = async (work: () => Promise<string>): Promise<boolean> => {
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
       setNotice(await work());
-      await load();
+      return true;
     } catch (cause: unknown) {
       setError(messageOf(cause));
+      return false;
     } finally {
+      await load();
       setBusy(false);
     }
   };
 
-  const send = (batch: InvitationBatch) => act(async () => {
-    const result = await client.invitations.send(programmeId, interview.id, batch);
-    return result.alreadyInvited ? `${result.added} invited · ${result.alreadyInvited} already had an invite` : `${result.added} invited`;
-  });
+  /** Sends in request-sized chunks; returns the people that were not sent (empty on success). */
+  const send = async (batch: InvitationBatch): Promise<InvitationBatch["people"]> => {
+    const parts = chunks(batch.people);
+    let sentParts = 0;
+    let added = 0;
+    let already = 0;
+    await act(async () => {
+      for (const people of parts) {
+        // react-doctor-disable-next-line react-doctor/async-await-in-loop -- sequential on purpose: a failed part stops the rest and its addresses stay in the field
+        const result = await client.invitations.send(programmeId, interview.id, { ...batch, people });
+        added += result.added;
+        already += result.alreadyInvited;
+        sentParts += 1;
+      }
+      return already ? `${added} invited · ${already} already had an invite` : `${added} invited`;
+    });
+    return parts.slice(sentParts).flat();
+  };
   const remind = (ids: string[]) => act(async () => {
-    const result = await client.invitations.remind(programmeId, interview.id, ids);
-    return result.reminded.length ? `Reminded ${result.reminded.length} ${result.reminded.length === 1 ? "person" : "people"}` : "Nobody could be reminded yet";
-  });
+    let reminded = 0;
+    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- sequential on purpose: one bounded request at a time, stop at the first failure
+    for (const part of chunks(ids)) reminded += (await client.invitations.remind(programmeId, interview.id, part)).reminded.length;
+    return reminded ? `Reminded ${reminded} ${reminded === 1 ? "person" : "people"}` : "Nobody could be reminded yet";
+  }).then(() => undefined);
 
   return (
     <div className="mdisc-invite">
@@ -95,7 +114,7 @@ function defaultMessage(interview: Interview): string {
 }
 
 function EmailInvitesCard({ interview, teams, invitedCount, busy, onSend }: {
-  interview: Interview; teams: readonly string[]; invitedCount: number | null; busy: boolean; onSend: (batch: InvitationBatch) => Promise<void>;
+  interview: Interview; teams: readonly string[]; invitedCount: number | null; busy: boolean; onSend: (batch: InvitationBatch) => Promise<InvitationBatch["people"]>;
 }) {
   const [emails, setEmails] = useState("");
   const [team, setTeam] = useState(teams[0] ?? "");
@@ -106,8 +125,9 @@ function EmailInvitesCard({ interview, teams, invitedCount, busy, onSend }: {
   const published = interview.status === "published";
   const count = parsed.valid.length;
   const submit = async () => {
-    await onSend({ people: parsed.valid.map((email) => ({ kind: "external" as const, email, roleLabel: role.trim(), teamLabel: team })), message, dueAt: due || null });
-    setEmails("");
+    const unsent = await onSend({ people: parsed.valid.map((email) => ({ kind: "external" as const, email, roleLabel: role.trim(), teamLabel: team })), message, dueAt: due || null });
+    // Keep whatever was not sent, so a failure never erases addresses.
+    setEmails(unsent.map((p) => (p.kind === "external" ? p.email : "")).filter(Boolean).join(", "));
   };
   return (
     <section className="mdisc-card">
