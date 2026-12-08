@@ -397,3 +397,94 @@ it("keeps the newest draft when an older conflict lookup returns last", async ()
   await waitFor(() => expect(screen.queryByText("Changed elsewhere")).toBeNull());
   expect((await memory.get(h.owner(), item.id)).content).toBe("Works from Gothenburg");
 });
+
+// Fault (Greptile #4152): Show more while the new tab loads sends the previous tab's cursor with the new tab's filter,
+// and the late page skips the memories between the two pages.
+it("never loads more with the previous tab's cursor while the new tab is loading", async () => {
+  for (let i = 0; i < 101; i++) await memory.remember(h.owner(), fact(`Rule number ${i}`, { kind: "instruction" }));
+  await memory.remember(h.owner(), fact("Lives in Oslo"));
+  const real = client();
+  const allLoaded = Promise.withResolvers<void>();
+  let holdAll = false;
+  const cursors: Array<{ tab?: string; cursor?: string }> = [];
+  const gated = { ...real, list: async (...args: Parameters<typeof real.list>) => {
+    const [input] = args;
+    if (input?.cursor) cursors.push({ tab: input.tab, cursor: input.cursor });
+    if (holdAll && input?.tab === "all" && !input.cursor && input.limit === 100) await allLoaded.promise;
+    return real.list(...args);
+  } };
+  render(<MemoryPage client={gated} />);
+  await screen.findByText("Lives in Oslo");
+  fireEvent.click(screen.getByRole("tab", { name: /^Work/ }));
+  await waitFor(() => expect(screen.queryByText("Lives in Oslo")).toBeNull());
+  await screen.findByText("Show more");
+  holdAll = true;
+  fireEvent.click(screen.getByRole("tab", { name: /^All/ }));
+  const more = screen.queryByText("Show more");
+  if (more) fireEvent.click(more);
+  await act(async () => { allLoaded.resolve(); });
+  await screen.findByText("Lives in Oslo");
+  expect(cursors.filter((call) => call.tab === "all")).toEqual([]);
+});
+
+// Fault (Codex P1-1): a delayed Keep mine response arrives after a newer conflict on the same row and clears it.
+it("ignores a late Keep mine response once the row has a newer conflict", async () => {
+  const { item } = await memory.remember(h.owner(), fact("Works from Stockholm"));
+  const real = client();
+  const keepCommitted = Promise.withResolvers<void>();
+  const releaseKeep = Promise.withResolvers<void>();
+  let holdNext = false;
+  const delayed = { ...real, update: async (...args: Parameters<typeof real.update>) => {
+    if (!holdNext) return real.update(...args);
+    holdNext = false;
+    const saved = await real.update(...args);
+    keepCommitted.resolve();
+    await releaseKeep.promise;
+    return saved;
+  } };
+  const save = (content: string) => {
+    fireEvent.click(screen.getByLabelText("Edit"));
+    fireEvent.change(screen.getByLabelText("Edit memory"), { target: { value: content } });
+    fireEvent.click(screen.getByText("Save"));
+  };
+  render(<MemoryPage client={delayed} />);
+  await screen.findByText("Works from Stockholm");
+  const oslo = await memory.update(h.owner(), item.id, { baseRevision: item.revision, content: "Works from Oslo" });
+  save("Works from Bergen");
+  await screen.findByText("Changed elsewhere");
+  holdNext = true;
+  fireEvent.click(screen.getByText("Keep mine"));
+  await keepCommitted.promise;
+  try {
+    await memory.update(h.owner(), item.id, { baseRevision: oslo.revision + 1, content: "Works from Malmo" });
+    save("Works from Gothenburg");
+    await screen.findByText("Works from Gothenburg");
+    await screen.findByText("Changed elsewhere");
+  } finally {
+    await act(async () => { releaseKeep.resolve(); });
+  }
+  expect(screen.getByText("Changed elsewhere")).toBeTruthy();
+  expect(screen.getByText("Works from Gothenburg")).toBeTruthy();
+});
+
+// Fault (Codex P1-1): a delayed save failure remounts the row and replaces the text the owner started typing.
+it("keeps what the owner is typing when an earlier save fails late", async () => {
+  await memory.remember(h.owner(), fact("Works from Stockholm"));
+  const real = client();
+  const releaseFailure = Promise.withResolvers<void>();
+  let failFirst = true;
+  const flaky = { ...real, update: async (...args: Parameters<typeof real.update>) => {
+    if (failFirst) { failFirst = false; await releaseFailure.promise; throw networkError(); }
+    return real.update(...args);
+  } };
+  render(<MemoryPage client={flaky} />);
+  await screen.findByText("Works from Stockholm");
+  fireEvent.click(screen.getByLabelText("Edit"));
+  fireEvent.change(screen.getByLabelText("Edit memory"), { target: { value: "Works from Oslo" } });
+  fireEvent.click(screen.getByText("Save"));
+  fireEvent.click(await screen.findByLabelText("Edit"));
+  fireEvent.change(screen.getByLabelText("Edit memory"), { target: { value: "Works from Bergen, typing" } });
+  await act(async () => { releaseFailure.resolve(); });
+  await screen.findByText("Couldn't save that change. Try again.");
+  expect((screen.getByLabelText("Edit memory") as HTMLTextAreaElement).value).toBe("Works from Bergen, typing");
+});

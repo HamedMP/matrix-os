@@ -74,9 +74,9 @@ function MemoryList({ view, onForget }: { view: MemoryView; onForget(item: Memor
     <>
       <ul aria-label="Memories">
         {items.map((item) => (
-          <MemoryRow key={view.failedEdits[item.id] ? `${item.id}:retry${view.failedEdits[item.id]!.attempt}` : item.id} item={item}
+          <MemoryRow key={item.id} item={item}
             {...(view.conflicts[item.id] ? { conflictMine: view.conflicts[item.id]!.mine } : {})}
-            {...(view.failedEdits[item.id] ? { retryDraft: view.failedEdits[item.id]!.content } : {})}
+            {...(view.failedEdits[item.id] ? { retryDraft: view.failedEdits[item.id]!.content, retryAttempt: view.failedEdits[item.id]!.attempt } : {})}
             onEdit={(row, content) => void view.edit(row, content)}
             onTogglePin={(row) => void view.togglePin(row)}
             onForget={onForget}

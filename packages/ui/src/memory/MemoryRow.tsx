@@ -16,17 +16,25 @@ function IconButton({ label, icon, onClick }: { label: string; icon: typeof PinI
 }
 
 /** One L12.1 row: content, source and date, scope chip; Edit, Pin and Forget on hover or focus. */
-export function MemoryRow({ item, conflictMine, retryDraft, onEdit, onTogglePin, onForget, onResolveConflict }: {
+export function MemoryRow({ item, conflictMine, retryDraft, retryAttempt, onEdit, onTogglePin, onForget, onResolveConflict }: {
   item: MemoryItem;
   conflictMine?: string;
   /** Text from a save that failed; the row opens in edit with it so the owner can retry. */
   retryDraft?: string;
+  /** Counts failed saves, so each new failure reopens the editor even with the same text. */
+  retryAttempt?: number;
   onEdit(item: MemoryItem, content: string): void;
   onTogglePin(item: MemoryItem): void;
   onForget(item: MemoryItem): void;
   onResolveConflict(choice: "mine" | "theirs"): void;
 }) {
   const [draft, setDraft] = useState<string | null>(retryDraft ?? null);
+  const [seenAttempt, setSeenAttempt] = useState(retryAttempt);
+  if (retryAttempt !== seenAttempt) {
+    // A save failed: reopen its text, unless the owner is already typing a newer edit in this row.
+    setSeenAttempt(retryAttempt);
+    if (retryDraft !== undefined && draft === null) setDraft(retryDraft);
+  }
   const editing = draft !== null;
   const save = () => {
     const next = draft?.trim();
