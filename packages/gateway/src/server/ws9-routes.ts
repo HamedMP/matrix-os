@@ -12,6 +12,7 @@ import { reservedSelfPorts } from "../browser-route/egress-policy.js";
 import { createFileTagsRecentsRepository } from "../files/tags-recents-repository.js";
 import { registerFileTagsRecentsRoutes } from "../files/tags-recents-routes.js";
 import { notifyFilesMoved, setFilesMovedListener } from "../files/files-moved.js";
+import { createMovesFollower } from "../files/moves-follower.js";
 import type { FileChangeEvent } from "../watcher.js";
 // Type-only: importing the composer's values would pull the whole gateway graph into
 // modules (and jsdom tests) that only need WS-9's routes.
@@ -162,7 +163,14 @@ export async function startDesktopFilesStudio(ctx: StudioV2ModuleContext): Promi
   });
   // Tags and Recent files follow every rename the gateway commits: the rename route
   // (mounted before this module) and the batch rename above both report here.
-  const stopFollowingMoves = tagsRecents ? setFilesMovedListener((ownerId, moves) => tagsRecents.movePaths(ownerId, moves)) : () => {};
+  // A database failure is retried, then recorded in the home and replayed here on the next start.
+  const follower = tagsRecents ? createMovesFollower({ homePath: ctx.homePath, apply: (ownerId, moves, moveId) => tagsRecents.movePaths(ownerId, moves, moveId) }) : null;
+  void follower?.replay().then((applied) => {
+    if (applied > 0) console.warn("[ws9] Tags and recents caught up with earlier renames:", applied);
+  }, (error: unknown) => {
+    console.error("[ws9] Waiting renames could not be replayed:", error instanceof Error ? error.name : "UnknownError");
+  });
+  const stopFollowingMoves = follower ? setFilesMovedListener(follower.follow) : () => {};
   if (tagsRecents) {
     registerFileTagsRecentsRoutes(ctx.app, {
       homePath: ctx.homePath,
