@@ -1,6 +1,7 @@
 import { hostname } from "node:os";
 import type { Hono } from "hono";
-import type { StudioV2ModuleHandle, StudioV2StartupContext } from "../server/studio-v2-startup.js";
+import type { StudioV2ModuleContext, StudioV2ModuleHandle } from "../server/studio-v2-startup.js";
+import { BRAIN_CAPTURE_PORT, BRAIN_SEARCH_PORT } from "../brain/ports.js";
 import { createKernelBrainAnswer } from "../brain/ask/kernel-answer.js";
 import type { Kysely } from "kysely";
 import type { BrainDatabase } from "../brain/database.js";
@@ -181,10 +182,12 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
  * WS-7's Studio v2 module (program D18): mounts `/api/brain` from the shared startup context and
  * answers Ask on the owner's kernel AI access. One line in STUDIO_V2_MODULES; closes in reverse order.
  */
-export async function startBrainStudio(ctx: StudioV2StartupContext): Promise<StudioV2ModuleHandle> {
+export async function startBrainStudio(ctx: StudioV2ModuleContext): Promise<StudioV2ModuleHandle> {
   const brain = await startBrain({
     app: ctx.app, homePath: ctx.homePath, db: ctx.kysely, ownerIds: ctx.ownerIds, env: ctx.env,
     answer: createKernelBrainAnswer({ homePath: ctx.homePath, fundedProvider: ctx.fundedCredentialProvider, env: ctx.env as NodeJS.ProcessEnv }),
   });
+  if (brain.capturePort) ctx.ports.provide(BRAIN_CAPTURE_PORT, brain.capturePort);
+  if (brain.searchPort) ctx.ports.provide(BRAIN_SEARCH_PORT, brain.searchPort);
   return { close: () => brain.close() };
 }
