@@ -11,7 +11,10 @@ import { TerminalApp } from "@/components/terminal/TerminalApp";
 import { ActivityMonitorApp } from "@/components/system-activity/ActivityMonitorApp";
 import type { ChatState } from "@/hooks/useChatState";
 import { useWindowManager, type AppWindow } from "@/hooks/useWindowManager";
-import { routeAppBridgeLaunch } from "@/lib/builtin-apps";
+import { normalizeAppBridgeLaunchPath, routeAppBridgeLaunch } from "@/lib/builtin-apps";
+import { OS_VIEW_DESTINATION_PATHS } from "@matrix-os/contracts";
+import { STUDIO_DESTINATION_PATH } from "@/lib/web-desktop-app-launch";
+import { useWebStudioShell } from "@/stores/studio/studio-shell";
 import { WebChatSurface } from "./WebChatSurface";
 import { useShellFlagLookup } from "./use-shell-studio-flags";
 import { remoteBrowserSurfaceForPath } from "@matrix-os/contracts";
@@ -34,7 +37,14 @@ function RegisteredSurface({ win, active }: { win: AppWindow; active: boolean })
  */
 export function WebTabSurface({ win, chat, active }: { win: AppWindow; chat?: ChatState; active: boolean }) {
   const openWindow = useWindowManager((s) => s.openWindow);
-  const onOpenApp = useCallback((name: string, path: string) => routeAppBridgeLaunch(name, path, (n, p) => openWindow(n, p, 0)), [openWindow]);
+  const onOpenApp = useCallback((name: string, path: string) => {
+    // View destinations leave Studio through its own store; the shared bridge only knows Desktop/Canvas modes.
+    const target = normalizeAppBridgeLaunchPath(path);
+    if (target === STUDIO_DESTINATION_PATH) return;
+    if (target === OS_VIEW_DESTINATION_PATHS.desktop) { useWebStudioShell.getState().setView("desktop"); return; }
+    if (target === OS_VIEW_DESTINATION_PATHS.canvas) { useWebStudioShell.getState().setView("canvas"); return; }
+    routeAppBridgeLaunch(name, path, (n, p) => openWindow(n, p, 0));
+  }, [openWindow]);
   if (win.path.startsWith("__terminal__")) {
     return (
       <TerminalApp
