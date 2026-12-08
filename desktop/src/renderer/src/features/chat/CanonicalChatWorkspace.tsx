@@ -586,7 +586,7 @@ function CanonicalChatWorkspaceContent({
   const recoverInForkRef = useRef<(chatId: string, title: string) => void>(() => undefined);
   const recoveryFork = useDesktopRecoveryFork(api, controller.detail, (record) => recoverInForkRef.current(record.chat.id, record.chat.title));
   const recoveryForkRef = useRef(recoveryFork);
-  recoveryForkRef.current = recoveryFork;
+  useLayoutEffect(() => { recoveryForkRef.current = recoveryFork; });
   const performTranscriptAction = useCallback(async (action: ConversationActionPresentation) => {
     if (action.kind === "retry") {
       const admitted = await retryTurn(action.turnId);

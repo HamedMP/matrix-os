@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   ACT_INTERACTION_MODE, APPROVE_PLAN_TEXT, nextPlanInteractionMode, PLAN_INTERACTION_MODE, PlanModeControl, planModeSupported,
   useStudioV2Chat, type CanonicalComposerSelection,
@@ -25,9 +25,9 @@ export function useDesktopPlanMode(input: {
   const [flagSource] = useState(createDesktopFeatureFlagSource);
   const enabled = useStudioV2Chat(flagSource) === true;
   const latestSelection = useRef(selection);
-  latestSelection.current = selection;
   const latestChat = useRef(chatId);
-  latestChat.current = chatId;
+  // Updated after each commit, never during render; the approval reads them when its send settles.
+  useLayoutEffect(() => { latestSelection.current = selection; latestChat.current = chatId; });
   if (!enabled || !selection) return null;
   const instance = catalog?.instances.find((candidate) => candidate.id === selection.instanceId);
   return (

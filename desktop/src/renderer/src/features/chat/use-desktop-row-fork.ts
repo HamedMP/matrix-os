@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CanonicalChatRecord } from "@matrix-os/contracts";
 import { createWs5ChatClient, forkErrorCopy, useStudioV2Chat, wholeChatForkRequestId, wholeChatForkSettled } from "@matrix-os/ui";
 import type { ApiClient } from "../../lib/api";
@@ -28,7 +28,7 @@ export function useDesktopRowFork(api: ApiClient | null | undefined, open: (reco
   const forkWhole = useWholeChatFork(api);
   const [error, setError] = useState<string | null>(null);
   const opener = useRef(open);
-  opener.current = open;
+  useLayoutEffect(() => { opener.current = open; });
   const run = useCallback((record: { chat: { id: string } }) => {
     if (!forkWhole) return;
     setError(null);
@@ -52,9 +52,9 @@ export function useDesktopRecoveryFork(
 ): (() => Promise<void>) | null {
   const forkWhole = useWholeChatFork(api);
   const latest = useRef(detail);
-  latest.current = detail;
   const opener = useRef(open);
-  opener.current = open;
+  // Updated after each commit, never during render; the action runs on a click, after the latest commit.
+  useLayoutEffect(() => { latest.current = detail; opener.current = open; });
   return useMemo(() => (forkWhole ? async () => {
     const current = latest.current;
     if (!current) throw new Error("ChatUnavailable");
