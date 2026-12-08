@@ -5,7 +5,6 @@
  * shared host (`host.openTab(ref)`, `host.openSettings(pageId)`; program D13).
  */
 import { registerChatMemoryStudio } from "@/components/memory/register-chat-memory-studio";
-import { registerStudioBuiltins, studioHost } from "@matrix-os/ui/studio";
 import { registerStudioCommand } from "@matrix-os/ui/studio";
 import { registerApiStudioCommands } from "@matrix-os/ui/studio-commands"; // WS-2 ⌘K commands
 import { createShellApiCommandHost } from "@/lib/api-command-host"; // WS-2
