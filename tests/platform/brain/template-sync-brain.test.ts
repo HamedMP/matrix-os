@@ -67,6 +67,32 @@ describe("bundled home sync and owner apps with a bundled slug (A-8)", () => {
     }
   });
 
+  it("keeps updating an untouched bundled app whose manifest has no system author (Greptile #4167)", () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "matrix-sync-slug-tracked-"));
+    const appDir = join(tempDir, "app");
+    const homeDir = join(tempDir, "home");
+    try {
+      const galleryManifest = JSON.stringify({ name: "App Gallery" });
+      mkdirSync(join(appDir, "home", "apps", "app-gallery", "src"), { recursive: true });
+      mkdirSync(join(homeDir, "apps", "app-gallery", "src"), { recursive: true });
+      writeFileSync(join(appDir, "home", "apps", "app-gallery", "matrix.json"), galleryManifest);
+      writeFileSync(join(appDir, "home", "apps", "app-gallery", "src", "App.tsx"), "gallery v2");
+      writeFileSync(join(appDir, "home", ".template-manifest.json"), JSON.stringify({
+        "apps/app-gallery/matrix.json": sha256(galleryManifest), "apps/app-gallery/src/App.tsx": sha256("gallery v2"),
+      }));
+      writeFileSync(join(homeDir, "apps", "app-gallery", "matrix.json"), galleryManifest);
+      writeFileSync(join(homeDir, "apps", "app-gallery", "src", "App.tsx"), "gallery v1");
+      writeFileSync(join(homeDir, ".template-manifest.json"), JSON.stringify({
+        "apps/app-gallery/matrix.json": sha256(galleryManifest), "apps/app-gallery/src/App.tsx": sha256("gallery v1"),
+      }));
+      const result = run(appDir, homeDir);
+      expect(result.status, result.stderr || result.stdout).toBe(0);
+      expect(readFileSync(join(homeDir, "apps", "app-gallery", "src", "App.tsx"), "utf8")).toBe("gallery v2");
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
   it("still installs a bundled app into a home that does not have it", () => {
     const tempDir = mkdtempSync(join(tmpdir(), "matrix-sync-slug-new-"));
     const appDir = join(tempDir, "app");
