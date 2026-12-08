@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { createRouteClient, type RouteClient, type RouteState } from "./route-client";
 import { startRouteProxy, type RouteProxy } from "./proxy-server";
+import { createNetworkLog, watchNetwork, type NetworkLog, type NetworkLogEntry, type RoutedWebRequestLike } from "./network-log";
 
 /**
  * Routed browser partitions on Electron (spec 2787 B-2, B-3, C2): one
@@ -14,6 +15,8 @@ const MAX_ROUTES = 16;
 
 export interface RoutedSessionLike {
   setProxy(config: { proxyRules: string; proxyBypassRules?: string }): Promise<void>;
+  /** C3: request events for the network log (absent in tests that don't need it). */
+  webRequest?: RoutedWebRequestLike;
 }
 
 export interface BrowserRouterDeps {
@@ -32,6 +35,7 @@ interface Route {
   partition: string;
   client: RouteClient;
   proxy: RouteProxy;
+  network: NetworkLog;
 }
 
 /**
@@ -67,9 +71,12 @@ export function createBrowserRouter(deps: BrowserRouterDeps) {
       onState: (state) => deps.onState?.(slot, state),
     });
     const proxy = await startProxy((host, port) => client.open(host, port));
+    const network = createNetworkLog(slot);
     try {
+      const routed = deps.sessionFor(partition);
+      if (routed.webRequest) watchNetwork(routed.webRequest, network);
       // No DIRECT rule and loopback not bypassed: a dead route can only fail, never go direct.
-      await deps.sessionFor(partition).setProxy({
+      await routed.setProxy({
         proxyRules: `http=127.0.0.1:${proxy.port};https=127.0.0.1:${proxy.port}`,
         proxyBypassRules: "<-loopback>",
       });
@@ -78,7 +85,7 @@ export function createBrowserRouter(deps: BrowserRouterDeps) {
       client.close();
       throw error;
     }
-    return { slot, partition, client, proxy };
+    return { slot, partition, client, proxy, network };
   }
 
   return {
@@ -113,6 +120,14 @@ export function createBrowserRouter(deps: BrowserRouterDeps) {
     },
     isRoutedPartition(partition: string): boolean {
       return [...routes.values()].some((route) => route.partition === partition);
+    },
+    /** C3: the computer's recent routed requests (500 at most), each marked with its route. */
+    networkLog(slot: string): NetworkLogEntry[] {
+      return [...routes.values()].find((route) => route.slot === slot)?.network.list() ?? [];
+    },
+    /** The partition currently routed for a computer, if any (DevTools looks up its pages). */
+    routedPartition(slot: string): string | null {
+      return [...routes.values()].find((route) => route.slot === slot)?.partition ?? null;
     },
     state(slot: string): RouteState {
       return [...routes.values()].find((route) => route.slot === slot)?.client.state() ?? "idle";

@@ -123,3 +123,42 @@ describe("WS-9 C1 Electron tab migration", () => {
     expect(migrateLegacyBrowserSession(storage)).toBeNull();
   });
 });
+
+describe("WS-9 C3 routed network log", () => {
+  it("keeps the last 500 requests, each marked with the route it went through", async () => {
+    const { createNetworkLog, NETWORK_LOG_CAP } = await import("@desktop/main/browser-router/network-log");
+    const log = createNetworkLog("build");
+    for (let index = 0; index < NETWORK_LOG_CAP + 25; index += 1) log.add({ at: index, method: "GET", url: `https://example.com/${index}`, status: 200 });
+    const entries = log.list();
+    expect(entries).toHaveLength(NETWORK_LOG_CAP);
+    expect(entries[0]!.url).toBe("https://example.com/25");
+    expect(entries.every((entry) => entry.via === "build")).toBe(true);
+  });
+
+  it("records a routed session's completed and failed requests per computer", async () => {
+    const listeners: { done?: (details: never) => void; failed?: (details: never) => void } = {};
+    const router = createBrowserRouter({
+      getGatewayOrigin: () => "https://app.example.test",
+      getToken: () => "token",
+      getAccount: () => "hamed",
+      sessionFor: () => ({
+        setProxy: async () => {},
+        webRequest: {
+          onCompleted: (listener) => { listeners.done = listener as never; },
+          onErrorOccurred: (listener) => { listeners.failed = listener as never; },
+        },
+      }),
+      createClient: () => ({ open: vi.fn(), close: vi.fn(), state: () => "connected" }) as never,
+      startProxy: async () => ({ port: 51236, username: "matrix", password: "secret", close: async () => {} }),
+    });
+    await router.partitionFor("build");
+    listeners.done!({ method: "GET", url: "http://localhost:5173/", statusCode: 200, timestamp: 1 } as never);
+    listeners.failed!({ method: "GET", url: "http://localhost:5173/x.js", error: "net::ERR_PROXY_CONNECTION_FAILED", timestamp: 2 } as never);
+    expect(router.networkLog("build")).toEqual([
+      { at: 1, method: "GET", url: "http://localhost:5173/", status: 200, via: "build" },
+      { at: 2, method: "GET", url: "http://localhost:5173/x.js", status: null, error: "net::ERR_PROXY_CONNECTION_FAILED", via: "build" },
+    ]);
+    expect(router.networkLog("other")).toEqual([]);
+    await router.close();
+  });
+});
