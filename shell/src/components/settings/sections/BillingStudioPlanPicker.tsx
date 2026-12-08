@@ -38,7 +38,7 @@ export function BillingStudioPlanPicker({
   const [offers, setOffers] = useState<Pick<BillingOffers, "catalog" | "machines">>({ catalog: "current" });
   useEffect(() => {
     let live = true;
-    void fetchBillingOffers((input, init) => fetch(input, { ...init, credentials: "include", cache: "no-store" }))
+    void fetchBillingOffers((input, init) => fetch(input, { ...init, credentials: "include", cache: "no-store", signal: AbortSignal.timeout(10_000) }))
       .then((answer) => { if (live && answer) setOffers({ catalog: answer.catalog, machines: answer.machines }); });
     return () => { live = false; };
   }, []);
