@@ -3,7 +3,7 @@ import { MemoryKindSchema, MemoryContentSchema, MemoryScopeSchema, type MemoryIt
 import { z } from "zod/v4";
 import { groundedIn } from "../bots/memory-service.js";
 import { ws5GateEnabled } from "../chat/ws5-gates.js";
-import { MemoryNotStoredError } from "./errors.js";
+import { MemoryConflictError, MemoryNotStoredError } from "./errors.js";
 import { decideLearning, LEARNING_REFUSAL_TEXT, type LearningRefusal } from "./learning-policy.js";
 import { memoryContentHash, type MemoryOwner, type MemoryRepository } from "./repository.js";
 
@@ -97,11 +97,21 @@ export class MemoryLearningService {
     return said.rows.some((row) => groundedIn(content, row.search_text));
   }
 
-  /** The per-chat switch. Not revision-checked against the chat: flipping it must never fail a pending send. */
-  async setChatLearning(owner: MemoryOwner, chatId: string, learning: "on" | "off"): Promise<"on" | "off" | null> {
-    const row = await sql<{ memory_learning: "on" | "off" }>`UPDATE chats SET memory_learning = ${learning}
-      WHERE id = ${chatId} AND owner_type = ${owner.type} AND owner_id = ${owner.ownerId} RETURNING memory_learning`.execute(this.db);
-    return row.rows[0]?.memory_learning ?? null;
+  /**
+   * The per-chat switch. It has its own revision, checked in the UPDATE, so a delayed write based on a superseded
+   * state is refused instead of overwriting a later choice. It is not the chat's revision: flipping the switch must
+   * never fail a pending send. Null when the chat is not the owner's.
+   */
+  async setChatLearning(owner: MemoryOwner, chatId: string, learning: "on" | "off", baseRevision: number): Promise<{ learning: "on" | "off"; revision: number } | null> {
+    const owned = sql`id = ${chatId} AND owner_type = ${owner.type} AND owner_id = ${owner.ownerId}`;
+    const row = await sql<{ memory_learning: "on" | "off"; revision: string }>`UPDATE chats
+      SET memory_learning = ${learning}, memory_learning_revision = memory_learning_revision + 1
+      WHERE ${owned} AND memory_learning_revision = ${baseRevision}
+      RETURNING memory_learning, memory_learning_revision::text AS revision`.execute(this.db);
+    if (row.rows[0]) return { learning: row.rows[0].memory_learning, revision: Number(row.rows[0].revision) };
+    const current = await sql<{ revision: string }>`SELECT memory_learning_revision::text AS revision FROM chats WHERE ${owned}`.execute(this.db);
+    if (!current.rows[0]) return null;
+    throw new MemoryConflictError(Number(current.rows[0].revision));
   }
 
   /** The run's chat, for recall's scope filter: shared chats and projects. */
@@ -111,9 +121,10 @@ export class MemoryLearningService {
     return row.rows[0] ? { shared: row.rows[0].collaboration !== null, projectId: row.rows[0].project_id } : { shared: true, projectId: null };
   }
 
-  async chatLearning(owner: MemoryOwner, chatId: string): Promise<{ learning: "on" | "off"; shared: boolean } | null> {
-    const row = await sql<{ memory_learning: "on" | "off"; collaboration: unknown }>`SELECT memory_learning, collaboration FROM chats
+  async chatLearning(owner: MemoryOwner, chatId: string): Promise<{ learning: "on" | "off"; shared: boolean; revision: number } | null> {
+    const row = await sql<{ memory_learning: "on" | "off"; collaboration: unknown; revision: string }>`SELECT memory_learning, collaboration,
+        memory_learning_revision::text AS revision FROM chats
       WHERE id = ${chatId} AND owner_type = ${owner.type} AND owner_id = ${owner.ownerId}`.execute(this.db);
-    return row.rows[0] ? { learning: row.rows[0].memory_learning, shared: row.rows[0].collaboration !== null } : null;
+    return row.rows[0] ? { learning: row.rows[0].memory_learning, shared: row.rows[0].collaboration !== null, revision: Number(row.rows[0].revision) } : null;
   }
 }

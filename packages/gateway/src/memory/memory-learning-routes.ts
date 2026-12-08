@@ -5,12 +5,12 @@ import { z } from "zod/v4";
 import { isRequestPrincipalError, mapRequestPrincipalError, type RequestPrincipal } from "../request-principal.js";
 import { MATRIX_MCP_RUN_CONTEXT_KEY, type MatrixMcpRunContext } from "../chat/matrix-mcp-launch.js";
 import { ws5GateEnabled } from "../chat/ws5-gates.js";
-import { MemoryNotStoredError } from "./errors.js";
+import { MemoryConflictError, MemoryNotStoredError } from "./errors.js";
 import { MemoryRememberToolInputSchema, type MemoryLearningService } from "./learning.js";
 import type { MemoryPort } from "./port.js";
 
 const RecallSchema = z.object({ query: z.string().trim().max(200).optional(), limit: z.number().int().min(1).max(24).default(12) }).strict();
-const ChatLearningSchema = z.object({ learning: z.enum(["on", "off"]) }).strict();
+const ChatLearningSchema = z.object({ learning: z.enum(["on", "off"]), baseRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) }).strict();
 
 function fail(context: Context, error: unknown) {
   if (error instanceof Error && error.name === "BodyLimitError") return context.json({ error: { code: "too_large", message: "Request body too large." } }, 413);
@@ -23,6 +23,9 @@ function fail(context: Context, error: unknown) {
     return context.json({ error: { code: "invalid", message: "Invalid request." } }, 400);
   }
   if (error instanceof MemoryNotStoredError) return context.json({ stored: false, text: "Nothing was saved." });
+  if (error instanceof MemoryConflictError) {
+    return context.json({ error: { code: "conflict", message: "Changed elsewhere.", currentRevision: error.currentRevision } }, 409);
+  }
   console.error("[memory/learning] Request failed:", error instanceof Error ? error.name : "UnknownError");
   return context.json({ error: { code: "unavailable", message: "Memory is unavailable right now. Try again." } }, 503);
 }
@@ -88,9 +91,9 @@ export function createMemoryLearningRoutes(options: {
       const { owner, learning, delegated } = access(context);
       if (delegated) return context.json({ error: { code: "forbidden", message: "Only the owner can change this." } }, 403);
       const input = ChatLearningSchema.parse(await context.req.json());
-      const next = await learning.setChatLearning(owner, CanonicalChatIdSchema.parse(context.req.param("chatId")), input.learning);
+      const next = await learning.setChatLearning(owner, CanonicalChatIdSchema.parse(context.req.param("chatId")), input.learning, input.baseRevision);
       if (!next) return context.json({ error: { code: "not_found", message: "Chat not found." } }, 404);
-      return context.json({ learning: next });
+      return context.json(next);
     } catch (error: unknown) { return fail(context, error); }
   });
   return routes;
