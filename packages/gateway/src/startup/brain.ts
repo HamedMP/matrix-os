@@ -34,6 +34,8 @@ export interface StartBrainOptions {
   flags?: BrainFeatureGate;
   /** The model behind Ask; null means Ask answers `no_route` and search still works. */
   answer?: BrainAnswerPort | null;
+  /** Tests and perf lanes may start without the vault watcher (default on). */
+  watchVault?: boolean;
   /** WS-9 desktop.icons.placeNew; null leaves accepted apps in the launcher only. */
   appPlacer?: BrainAppPlacer | null;
 }
@@ -111,7 +113,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
         };
         // The watcher starts with the vault (at boot, or on the first save); its ready event reconciles.
         const ensureWatcher = () => {
-          if (watcher) return;
+          if (watcher || options.watchVault === false) return;
           watcher = new VaultWatcher({
             root: vaultRoot(options.homePath),
             onPaths: async (paths) => {
