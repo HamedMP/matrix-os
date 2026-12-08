@@ -359,6 +359,11 @@ Decisions made while the swarm runs. Each names the request, the contract, and w
   - The routers open Settings at the `integrations` section with the service preselected, through the existing open-Settings-section path (`StudioHost.openSettings` in Studio).
   - WS-15 owns the section and makes `connect=<service>` preselect a card.
   - Tests on both hosts: the link reaches the section, and an unknown service or path is refused.
+- **D30 · Agent callers on the terminal spawn/wait/send verbs (WS-1 ↔ WS-4, security).** Fail closed.
+  - `/api/terminal/(spawn|wait|send)` refuse every non-owner caller with 403 until WS-4's per-terminal credential lands.
+  - That credential identifies the calling terminal, with a verified ref on the request context, not a body claim.
+  - WS-1 then wires `agentTerminal` in one line, and an agent may act only within its own workspace and spawn tree.
+  - The named-ref model of `tabs/:t/send` is not extended to the new verbs.
 - **D26 · Composer built-in ports.** The composer provides `gateway.productAnalytics` (`PRODUCT_ANALYTICS_PORT`) from `server.ts`'s `captureGatewayProductEvent` before modules start. Events carry enums, counts and booleans only.
 - **D27 · Restacking without the shared rebase state.** `gh stack rebase` keeps one paused-rebase state for all worktrees, and a single conflict blocks every pane. Tonight, restack with plain `git rebase --onto <parent> <old-parent> <layer>` in your own worktree, layer by layer, and tag old heads first. Use `gh stack` only for the short `init`/`add`/`submit`/`link` steps, under the flock. Verify each layer's parent before pushing with `--force-with-lease`.
 - **D28 · ChatGPT import (request `ws16-chatgpt-import-harness`).** By ownership.md row 20, WS-16 owns `gateway/src/chat/local-import/**` and `contracts/src/local-chat-import/**`, so WS-16 adds harness `chatgpt` and `source_kind: chatgpt_export`, read from disk staging under `$MATRIX_HOME/.cache/imports/<jobId>/`.
