@@ -137,6 +137,20 @@ function overlaps(a: Rect, b: Rect): boolean {
  * Where the attention peek goes beside the bubble: toward the screen's center first,
  * and never over any avoided rect (the composer). Null when no spot fits.
  */
+/**
+ * Where a short hint ("Release to snap right", "Tucked into the edge") goes: below the bubble,
+ * or above it when there is no room below (a rabbit at the bottom edge), always on screen.
+ */
+export function placeHint(bubble: Point, hint: Size, viewport: Size, gap = 6, margin = 8): Point {
+  const below = bubble.top + RABBIT_SIZE + gap;
+  const top = below + hint.height <= viewport.height - margin ? below : bubble.top - gap - hint.height;
+  const left = bubble.left + RABBIT_SIZE / 2 - hint.width / 2;
+  return {
+    left: Math.round(Math.min(Math.max(margin, left), viewport.width - margin - hint.width)),
+    top: Math.round(Math.min(Math.max(margin, top), viewport.height - margin - hint.height)),
+  };
+}
+
 export function placePeek(rabbit: Rect, peek: Size, viewport: Size, avoid: readonly Rect[], gap = 10): Point | null {
   const centerX = rabbit.left + rabbit.width / 2;
   const centerY = rabbit.top + rabbit.height / 2;
