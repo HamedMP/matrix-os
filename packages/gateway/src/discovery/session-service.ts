@@ -13,7 +13,7 @@ import {
   type RespondentSession,
   type SessionState,
   type SharedTranscript,
-  type TranscriptSegment, INTERVIEW_LIMITS, SHARED_TRANSCRIPTS_PAGE, TranscriptCursorSchema
+  type TranscriptSegment, INTERVIEW_LIMITS, SHARED_TRANSCRIPTS_PAGE, TranscriptCursorSchema, InterviewDraftSchema
 } from "@matrix-os/contracts/discovery";
 import type { DiscoveryDb, DiscoverySessionsTable, DiscoveryTrx } from "./database.js";
 import { DiscoveryError } from "./errors.js";
@@ -127,16 +127,18 @@ export class SessionService {
 
   /** "I agree, start": the consent row, the session and Tully's first lines commit together. */
   async start(programmeId: string, interviewId: string, actor: { actorId: string; displayName: string }): Promise<RespondentSession> {
-    const interview = await this.options.interviews.get(programmeId, interviewId);
-    if (interview.status !== "published") throw new DiscoveryError("invalid_request");
-    const script = interviewScript(interview.draft);
-    if (!script.length) throw new DiscoveryError("invalid_request");
+    await this.options.interviews.get(programmeId, interviewId);
     const at = this.now();
     const sessionId = await this.options.db.transaction().execute(async (trx) => {
       await sql`SELECT id FROM discovery_programmes WHERE id = ${programmeId} FOR UPDATE`.execute(trx);
-      // The status is read under the interview lock: an archive that commits first wins.
-      const locked = await sql<{ status: string }>`SELECT status FROM discovery_interviews WHERE id = ${interviewId} FOR UPDATE`.execute(trx);
-      if (locked.rows[0]?.status !== "published") throw new DiscoveryError("invalid_request");
+      // Status and questions are read under the interview lock: an archive or an edit that
+      // commits first wins, and once this session exists the questions are frozen (update guard).
+      const locked = await sql<{ status: string; draft: unknown }>`SELECT status, draft FROM discovery_interviews WHERE id = ${interviewId} FOR UPDATE`.execute(trx);
+      const lockedRow = locked.rows[0];
+      if (lockedRow?.status !== "published") throw new DiscoveryError("invalid_request");
+      const draft = InterviewDraftSchema.parse(typeof lockedRow.draft === "string" ? JSON.parse(lockedRow.draft) : lockedRow.draft);
+      const script = interviewScript(draft);
+      if (!script.length) throw new DiscoveryError("invalid_request");
       const { participantId, invitationId } = await this.ensureInvitation(trx, programmeId, interviewId, actor, at);
       // One live session per invitation (unique partial index): insert or take the existing one.
       const inserted = await trx.insertInto("discovery_interview_sessions").values({
@@ -149,12 +151,12 @@ export class SessionService {
         return existing.id;
       }
       const id = inserted.id;
-      await trx.insertInto("discovery_consents").values({ programme_id: programmeId, participant_id: participantId, subject: interviewId, decision: "agreed", policy_version: CONSENT_POLICY_VERSION, text_sha256: sha256(this.cardText(interview.draft)), channel: "matrix", at }).execute();
+      await trx.insertInto("discovery_consents").values({ programme_id: programmeId, participant_id: participantId, subject: interviewId, decision: "agreed", policy_version: CONSENT_POLICY_VERSION, text_sha256: sha256(this.cardText(draft)), channel: "matrix", at }).execute();
       await trx.insertInto("discovery_transcript_segments").values([
-        { session_id: id, seq: 1, speaker: "interviewer", text: greeting(interview.draft), topic_id: null, edited: false, at },
+        { session_id: id, seq: 1, speaker: "interviewer", text: greeting(draft), topic_id: null, edited: false, at },
         { session_id: id, seq: 2, speaker: "interviewer", text: script[0]!.text, topic_id: script[0]!.topicId, edited: false, at },
       ]).execute();
-      await trx.updateTable("discovery_invitations").set({ status: "in_progress", progress: "Started", updated_at: at }).where("id", "=", invitationId).where("status", "in", ["invited", "in_progress", "abandoned", "declined"]).execute();
+      await trx.updateTable("discovery_invitations").set({ status: "in_progress", progress: "Started", updated_at: at }).where("id", "=", invitationId).where("status", "in", ["invited", "in_progress", "abandoned", "declined", "expired"]).execute();
       await appendDiscoveryEvent(trx, programmeId, "session.state", { sessionId: id, interviewId, state: "active", revision: 1 }, at);
       return id;
     });
@@ -332,7 +334,7 @@ export class SessionService {
     const row = await this.row(sessionId, actorId);
     if (row.state !== "ended") throw new DiscoveryError("invalid_request");
     await this.options.db.transaction().execute(async (trx) => {
-      await this.write(trx, row, baseRevision, null, {});
+      await this.write(trx, row, baseRevision, null, { last_active_at: this.now() });
       const updated = await trx.updateTable("discovery_transcript_segments").set({ text, edited: true }).where("session_id", "=", sessionId).where("seq", "=", seq).where("speaker", "=", "respondent").returning("seq").executeTakeFirst();
       if (!updated) throw new DiscoveryError("not_found");
     });
@@ -392,6 +394,13 @@ export class SessionService {
     let expired = 0;
     for (const row of rows) {
       const done = await this.options.db.transaction().execute(async (trx) => {
+        // Re-check expiry under the row lock: a resume or answer that committed since the scan keeps the session.
+        const fresh = await sql<{ state: string; last_active_at: Date | string; resume_expires_at: Date | string | null }>`SELECT state, last_active_at, resume_expires_at FROM discovery_interview_sessions WHERE id = ${row.id} FOR UPDATE`.execute(trx);
+        const current = fresh.rows[0];
+        if (!current || current.state !== row.state) return false;
+        const idle = new Date(current.last_active_at) < idleCutoff;
+        const resumeOver = current.resume_expires_at ? new Date(current.resume_expires_at) < now : idle;
+        if (current.state === "abandoned" ? !resumeOver : !idle) return false;
         if (row.state === "active") {
           const moved = await trx.updateTable("discovery_interview_sessions").set({ state: "abandoned", updated_at: now }).where("id", "=", row.id).where("state", "=", "active").returning("id").executeTakeFirst();
           if (!moved) return false;

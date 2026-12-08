@@ -189,6 +189,20 @@ describe("member text interviews: consent, answer, review and share", () => {
     expect((await handle.db.selectFrom("discovery_invitations").select("status").executeTakeFirstOrThrow()).status).toBe("expired");
   });
 
+  it("counts review edits as activity, and a restart after expiry shows the invitation in progress", async () => {
+    let session = await begin();
+    for (const text of ["By email", "The clerk", "None"]) session = RespondentSessionSchema.parse(await (await answer(session.id, session.revision, text)).json());
+    const seq = session.segments.find((s) => s.speaker === "respondent")!.seq;
+    const sessions = new SessionService({ db: handle.db as never, interviews: runtime.interviews!, now: () => clock });
+    clock = new Date(clock.getTime() + 20 * 86_400_000);
+    expect((await app.request(req(`/api/discovery/sessions/${session.id}/segments/${seq}`, { method: "PATCH", actor: "member:jonas", body: { baseRevision: session.revision, text: "By email, mostly" } }))).status).toBe(200);
+    expect(await sessions.sweepExpired(new Date(clock.getTime() + 15 * 86_400_000))).toBe(0);
+    expect(await sessions.sweepExpired(new Date(clock.getTime() + 31 * 86_400_000))).toBe(1);
+    clock = new Date(clock.getTime() + 32 * 86_400_000);
+    await begin();
+    expect((await handle.db.selectFrom("discovery_invitations").select("status").executeTakeFirstOrThrow()).status).toBe("in_progress");
+  });
+
   it("never expires shared transcripts", async () => {
     let session = await begin();
     for (const text of ["By email", "The clerk", "None"]) session = RespondentSessionSchema.parse(await (await answer(session.id, session.revision, text)).json());
