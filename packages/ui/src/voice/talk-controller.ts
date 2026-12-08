@@ -51,13 +51,24 @@ export interface TalkDefaults {
   persona: VoicePersonaId;
   interruptBySpeaking: boolean;
 }
+/**
+ * Product events (spec 2791 observability): no audio, transcript, Chat content or ids.
+ * `voice_session_started`, `voice_session_ended`, `voice_barge_in`, `voice_error`.
+ */
+export type TalkTrack = (event: "voice_session_started" | "voice_session_ended" | "voice_barge_in" | "voice_error", properties: Record<string, string | number | boolean>) => void;
+
+export function durationBucket(ms: number): string {
+  return ms < 30_000 ? "under_30s" : ms < 120_000 ? "under_2m" : ms < 600_000 ? "under_10m" : "10m_plus";
+}
+
 const FALLBACK_DEFAULTS: TalkDefaults = { turnMode: "hands_free", persona: "juniper", interruptBySpeaking: true };
 
-export function createTalkController({ transport, audio, store, surface, onLevels, defaults = () => FALLBACK_DEFAULTS, timers = globalThis }: {
+export function createTalkController({ transport, audio, store, surface, onLevels, defaults = () => FALLBACK_DEFAULTS, track, timers = globalThis }: {
   transport: VoiceTransport; audio: TalkAudio; store: TalkStore; surface: z.infer<typeof VoiceSurfaceSchema>;
   /** Input and output levels for the orb and waveform (not stored: they change 25 times a second). */
   onLevels?: (levels: { input: number; output: number }) => void;
   defaults?: () => TalkDefaults;
+  track?: TalkTrack;
   timers?: Pick<typeof globalThis, "setInterval" | "clearInterval" | "setTimeout" | "clearTimeout">;
 }) {
   let generation = 0;
@@ -73,6 +84,31 @@ export function createTalkController({ transport, audio, store, surface, onLevel
   let interruptBySpeaking = true;
   /** Push-to-talk: the talk key or mic is held right now. */
   let holding = false;
+  let readyAt: number | null = null;
+  let interview = false;
+  const emitTrack: TalkTrack = (event, properties) => {
+    try { track?.(event, properties); } catch (error: unknown) { console.warn("[voice] analytics failed:", error instanceof Error ? error.name : typeof error); }
+  };
+  // Liveness (TK-9): thinking > 15 s says "Still working…", > 45 s fails with Retry.
+  let thinkingTimers: Array<ReturnType<typeof setTimeout>> = [];
+  let watchedPhase = store.getState().phase;
+  const clearThinking = () => { for (const timer of thinkingTimers) timers.clearTimeout(timer); thinkingTimers = []; };
+  store.subscribe(() => {
+    const phase = store.getState().phase;
+    if (phase === watchedPhase) return;
+    watchedPhase = phase;
+    clearThinking();
+    if (phase !== "thinking") return;
+    thinkingTimers = [
+      timers.setTimeout(() => store.dispatch({ type: "slow" }), VOICE_SESSION_LIMITS.thinkingSlowMs),
+      timers.setTimeout(() => { if (store.getState().phase === "thinking") fail({ code: "timeout", message: "Matrix didn't answer in time. Try again.", retryable: true }); }, VOICE_SESSION_LIMITS.thinkingFailMs),
+    ];
+  });
+  const endTracked = (reason: string) => {
+    if (readyAt === null) return;
+    emitTrack("voice_session_ended", { reason, duration_bucket: durationBucket(Date.now() - readyAt) });
+    readyAt = null;
+  };
   const levels = { input: 0, output: 0 };
   const bargeIn = createBargeInDetector();
   const preRoll = { buffer: new PreRollBuffer(VOICE_SESSION_LIMITS.preRollMs * INPUT_BYTES_PER_MS) };
@@ -105,6 +141,8 @@ export function createTalkController({ transport, audio, store, surface, onLevel
   }
 
   function fail(error: TalkError): void {
+    emitTrack("voice_error", { code: error.code });
+    endTracked("error");
     void teardown();
     store.dispatch({ type: "fail", error });
   }
@@ -116,9 +154,11 @@ export function createTalkController({ transport, audio, store, surface, onLevel
     if (playback && interruptBySpeaking && bargeIn.feed(levels.input, chunkMs, playback.isPlaying())) {
       // Stop locally in the same tick, then tell the gateway; queued audio is discarded.
       const responseId = store.getState().responseId;
+      const detectedAt = performance.now();
       const playedThroughMs = playback.playedMs();
       playback.flush();
       store.dispatch({ type: "barge-in" });
+      emitTrack("voice_barge_in", { stop_latency_ms: Math.round(performance.now() - detectedAt) });
       if (responseId) sendFrame({ type: "interrupt", responseId, playedThroughMs });
     }
     if (ready) sendAudio(pcm);
@@ -153,6 +193,8 @@ export function createTalkController({ transport, audio, store, surface, onLevel
     switch (frame.type) {
       case "ready": {
         ready = true;
+        readyAt = Date.now();
+        emitTrack("voice_session_started", { surface, mode: store.getState().turnMode, interview });
         outputRate = frame.output.sampleRateHz;
         // Push-to-talk: the key went down before the session was ready; open the turn first.
         if (holding && store.getState().turnMode === "push_to_talk") sendFrame({ type: "capture", state: "started" });
@@ -166,7 +208,13 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       case "interrupted":
         playback?.flush();
         return;
-      case "ended": case "error":
+      case "ended":
+        endTracked(frame.reason);
+        void teardown();
+        return;
+      case "error":
+        emitTrack("voice_error", { code: frame.code });
+        endTracked("error");
         void teardown();
         return;
       default:
@@ -184,8 +232,10 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       const turnMode = requestedMode ?? saved.turnMode;
       const persona = requestedPersona ?? saved.persona;
       interruptBySpeaking = saved.interruptBySpeaking;
+      interview = Boolean(options.interview);
       // Paint first (TK-2): the listening affordance appears in the same frame as the key.
       store.dispatch({ type: "open", turnMode, persona });
+      if (typeof navigator !== "undefined" && navigator.onLine === false) { fail(talkError("offline")); return; }
       await teardown();
       const mine = generation;
       abort = new AbortController();
@@ -306,6 +356,7 @@ export function createTalkController({ transport, audio, store, surface, onLevel
     setPersona(persona: VoicePersonaId): void { store.dispatch({ type: "persona", persona }); },
     async stop(): Promise<void> {
       const sessionId = store.getState().sessionId;
+      endTracked("user");
       sendFrame({ type: "end", reason: "user" });
       await teardown();
       store.dispatch({ type: "close" });

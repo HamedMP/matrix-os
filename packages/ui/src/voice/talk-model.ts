@@ -25,6 +25,8 @@ export interface TalkState {
   responseId: string | null;
   /** Shown while audio captured before `ready` waits ("Connecting…"). */
   bufferingBeforeReady: boolean;
+  /** Thinking for more than 15 s: "Still working…" (TK-9). */
+  slow: boolean;
   /** Interview "Noted" chips, newest last, at most 20. */
   notes: Array<{ noteId: string; text: string; detail?: string }>;
   /** Where the owner's audio is turned into text, from `ready` (HR-4). */
@@ -44,7 +46,7 @@ export type TalkError = { code: SafeVoiceErrorCode | "update_required" | "offlin
 
 export const INITIAL_TALK_STATE: TalkState = Object.freeze({
   open: false, phase: "idle", sessionId: null, epoch: 0, lastSeq: 0, persona: "juniper", turnMode: "hands_free",
-  captions: [], error: null, responseId: null, bufferingBeforeReady: false, notes: [], audioLocality: null, chips: [], confirmation: null, confirmationResult: null,
+  captions: [], error: null, responseId: null, bufferingBeforeReady: false, slow: false, notes: [], audioLocality: null, chips: [], confirmation: null, confirmationResult: null,
 }) as TalkState;
 
 const ERROR_COPY: Record<TalkError["code"], string> = {
@@ -75,6 +77,7 @@ export type TalkEvent =
   | { type: "persona"; persona: VoicePersonaId }
   | { type: "fail"; error: TalkError }
   | { type: "confirmation_expired"; confirmationId: string }
+  | { type: "slow" }
   | { type: "close" };
 
 function upsertCaption(captions: readonly TalkCaption[], caption: TalkCaption): TalkCaption[] {
@@ -89,7 +92,7 @@ function applyFrame(state: TalkState, frame: VoiceServerFrame): TalkState {
   const base = { ...state, lastSeq: frame.seq };
   switch (frame.type) {
     case "ready": return { ...base, phase: "listening", persona: frame.persona, bufferingBeforeReady: false, audioLocality: frame.audioLocality };
-    case "state": return { ...base, phase: frame.state === "idle" ? "listening" : frame.state };
+    case "state": return { ...base, phase: frame.state === "idle" ? "listening" : frame.state, slow: false };
     case "transcript.provisional": return { ...base, captions: upsertCaption(base.captions, { id: frame.turnId, who: "you", text: frame.text, provisional: true }) };
     case "transcript.final": return { ...base, captions: upsertCaption(base.captions, { id: frame.turnId, who: "you", text: frame.text, provisional: false }) };
     case "response.segment": {
@@ -152,6 +155,8 @@ export function reduceTalk(state: TalkState, event: TalkEvent): TalkState {
       return { ...state, persona: event.persona };
     case "fail":
       return { ...state, open: true, phase: "error", error: event.error };
+    case "slow":
+      return state.phase === "thinking" && !state.slow ? { ...state, slow: true } : state;
     case "confirmation_expired":
       // After 30 s the card falls back to the normal approval surface in the inbox.
       return state.confirmation?.confirmationId === event.confirmationId
@@ -167,7 +172,7 @@ export function talkPhaseLabel(state: TalkState): string {
   if (state.bufferingBeforeReady || state.phase === "connecting") return "Connecting…";
   switch (state.phase) {
     case "listening": return "Listening";
-    case "thinking": return "Thinking";
+    case "thinking": return state.slow ? "Still working…" : "Thinking";
     case "speaking": return "Speaking";
     case "paused": return "Paused";
     case "reconnecting": return "Reconnecting…";

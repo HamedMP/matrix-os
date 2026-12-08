@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import type { VoiceSurfaceSchema } from "@matrix-os/contracts/voice-session";
 import type { z } from "zod/v4";
 import { createReplyPlayback, startMicCapture } from "./audio-io.js";
-import { createTalkController, type TalkController, type TalkDefaults, type VoiceTransport } from "./talk-controller.js";
+import { createTalkController, type TalkController, type TalkDefaults, type TalkTrack, type VoiceTransport } from "./talk-controller.js";
 import { setTalkLevels } from "./talk-levels.js";
 import { talkStore } from "./talk-store.js";
 
@@ -35,8 +35,8 @@ const browserAudio = {
  * Creates the renderer's talk controller on the real microphone and speakers and
  * publishes it; ends talk and releases every device on unmount.
  */
-export function useTalkHost({ transport, surface, defaults }: { transport: VoiceTransport; surface: z.infer<typeof VoiceSurfaceSchema>; defaults?: () => TalkDefaults }): TalkController {
-  const [controller] = useState(() => createTalkController({ transport, audio: browserAudio, store: talkStore, surface, onLevels: setTalkLevels, ...(defaults ? { defaults } : {}) }));
+export function useTalkHost({ transport, surface, defaults, track }: { transport: VoiceTransport; surface: z.infer<typeof VoiceSurfaceSchema>; defaults?: () => TalkDefaults; track?: TalkTrack }): TalkController {
+  const [controller] = useState(() => createTalkController({ transport, audio: browserAudio, store: talkStore, surface, onLevels: setTalkLevels, ...(defaults ? { defaults } : {}), ...(track ? { track } : {}) }));
   useEffect(() => {
     setActive(controller);
     return () => {
