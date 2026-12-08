@@ -243,6 +243,7 @@ export function registerShellTerminalRoutes(options: ShellTerminalRouteOptions) 
     verbs: terminalAgentVerbs,
     waiter: terminalWaiter,
     registry: createTerminalAgentRegistry({ homePath }),
+    projectAdmission: terminalWorkspaceProjectAdmission,
     getPrincipal: (c) => requireRequestPrincipal(c),
     terminalOwnerIds: terminalRuntimeOwnerIds,
   }));

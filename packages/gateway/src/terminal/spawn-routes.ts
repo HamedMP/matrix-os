@@ -3,6 +3,7 @@
 //   POST /api/terminal/spawn  start a labelled child with a lifetime and a placement
 //   POST /api/terminal/wait   wait on children or targets, refused if it closes a cycle
 //   POST /api/terminal/send   send to one terminal or up to 16 by label, tagged with the sender
+import { setTimeout as delay } from "node:timers/promises";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { TerminalRef } from "@matrix-os/contracts";
@@ -11,37 +12,78 @@ import {
   TerminalSendRequestSchema,
   TerminalSpawnRequestSchema,
   TerminalWaitRequestSchema,
+  type TerminalWaitRequest,
 } from "@matrix-os/contracts/terminal-engine";
+import { TerminalRuntimeError } from "@matrix-os/terminal-runtime";
+import { ProjectFenceError } from "../collaboration/project-fence.js";
 import { isRequestPrincipalError, mapRequestPrincipalError, type RequestPrincipal } from "../request-principal.js";
 import { createRateLimiter, type RateLimiter } from "../security/rate-limiter.js";
-import { terminalRuntimeOwnerAccess } from "../shell/workspace-routes.js";
-import { terminalAgentEnvelope, type TerminalRunInput, type TerminalRunResult, type TerminalChildrenWaitResult } from "../terminal-agent/agents.js";
-import { TerminalLabelKeySchema } from "../terminal-agent/registry.js";
+import { terminalRuntimeOwnerAccess, type TerminalWorkspaceProjectAdmission } from "../shell/workspace-routes.js";
+import {
+  terminalAgentEnvelope,
+  TerminalLabelsSchema,
+  type TerminalChildChange,
+  type TerminalChildrenWaitInput,
+  type TerminalChildrenWaitResult,
+  type TerminalRunInput,
+  type TerminalRunResult,
+} from "../terminal-agent/agents.js";
 import type { TerminalAgentRecord } from "../terminal-agent/registry.js";
-import { TerminalAgentVerbError } from "../terminal-agent/verbs.js";
-import type { TerminalWaitResult } from "../terminal-agent/wait.js";
+import { TERMINAL_SEND_TEXT_MAX_CHARS, TerminalAgentVerbError, type TerminalAgentStatus } from "../terminal-agent/verbs.js";
+import { TERMINAL_WAIT_MAX_MS as WAIT_CHECK_IN_MAX_MS, TerminalWaitCapacityError, type TerminalWaitResult } from "../terminal-agent/wait.js";
 import { studioV2TerminalsEnabled } from "./studio-v2-flag.js";
-import { WaitCapacityError, WaitCycleError, WaitGraph } from "./wait-graph.js";
+import { WaitCapacityError, WaitCycleError, WaitGraph, type OpenWaitHandle } from "./wait-graph.js";
 
 const SPAWN_BODY_LIMIT = 16 * 1024;
 const WAIT_BODY_LIMIT = 1024;
-const SEND_BODY_LIMIT = 72 * 1024;
+const SEND_BODY_LIMIT = 64 * 1024;
 const MAX_SEND_TARGETS = 16;
+// A target that stopped in a state the caller did not ask for is checked again this often.
+const RECHECK_MS = 1_000;
+
+type WaitUntil = TerminalWaitRequest["until"][number];
+
+/** The `until` events an agent status means: idle is a finished turn; error, like blocked, needs a person. */
+function statusEvents(status: TerminalAgentStatus | undefined): WaitUntil[] {
+  if (status === "done" || status === "idle") return ["done"];
+  if (status === "blocked" || status === "error") return ["blocked", "needs-you"];
+  return [];
+}
+
+function targetEvents(result: TerminalWaitResult): WaitUntil[] {
+  if (result.reason === "exited") return ["exit"];
+  if (result.reason === "stopped") return statusEvents(result.status);
+  return [];
+}
+
+function childEvents(change: TerminalChildChange): WaitUntil[] {
+  if (change.exited) return ["exit"];
+  // A report is the child telling its parent it is done or stuck.
+  if (change.reported) return ["done", "blocked", "needs-you"];
+  return statusEvents(change.status);
+}
+
+interface TargetOutcome { target: TerminalRef; result: TerminalWaitResult; matched: boolean }
 
 export interface TerminalSpawnDeps {
   agents: {
     run(input: TerminalRunInput): Promise<TerminalRunResult>;
-    waitChildren(parent: TerminalRef, input: { mode: "any" | "all"; timeoutMs: number; signal?: AbortSignal }): Promise<TerminalChildrenWaitResult>;
+    waitChildren(parent: TerminalRef, input: TerminalChildrenWaitInput): Promise<TerminalChildrenWaitResult>;
   };
   verbs: { send(ref: TerminalRef, input: { text: string; signal?: AbortSignal }): Promise<{ sent: true; heldMs: number }> };
+  /** One check-in waits at most WAIT_CHECK_IN_MAX_MS; longer waits check in again until their deadline. */
   waiter: { wait(ref: TerminalRef, input: { timeoutMs?: number; signal?: AbortSignal }): Promise<TerminalWaitResult> };
   /** Read-only view of the agent registry: labels and parents. */
   registry: { list(): Promise<TerminalAgentRecord[]>; children(parent: TerminalRef): Promise<TerminalAgentRecord[]> };
+  /** The same project fences as the agent routes: launches by project, sends by workspace. */
+  projectAdmission: TerminalWorkspaceProjectAdmission;
   getPrincipal(context: Context): RequestPrincipal;
   terminalOwnerIds: readonly string[];
   enabled?: () => boolean;
   rateLimiter?: RateLimiter;
   graph?: WaitGraph;
+  now?: () => number;
+  sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
 }
 
 function refKey(ref: TerminalRef): string {
@@ -65,6 +107,14 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
   const enabled = deps.enabled ?? (() => studioV2TerminalsEnabled());
   const limiter = deps.rateLimiter ?? createRateLimiter({ maxAttempts: 120, windowMs: 60_000, lockoutMs: 10_000, maxKeys: 1_000 });
   const graph = deps.graph ?? new WaitGraph();
+  const now = deps.now ?? Date.now;
+  const sleep = deps.sleep ?? ((ms: number, signal: AbortSignal) => delay(ms, undefined, { signal }).then(
+    () => undefined,
+    (error: unknown) => {
+      if (error instanceof Error && error.name === "AbortError") return;
+      throw error;
+    },
+  ));
   const limit = (maxSize: number) => bodyLimit({ maxSize, onError: (c) => c.json({ error: "invalid_request" }, 413) });
 
   async function admit(c: Context, schema: { safeParse(value: unknown): { success: true; data: unknown } | { success: false } }) {
@@ -91,11 +141,22 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
     }
     const parsed = schema.safeParse(body);
     if (!parsed.success) return { response: c.json({ error: "invalid_request" }, 400) };
-    return { data: parsed.data };
+    return { data: parsed.data, principal };
   }
 
   function failure(c: Context, error: unknown, label: string) {
     if (error instanceof TerminalAgentVerbError) return c.json({ error: error.code }, verbStatus(error));
+    if (error instanceof TerminalWaitCapacityError) return c.json({ error: "rate_limited" }, 429, { "Retry-After": "10" });
+    if (error instanceof TerminalRuntimeError && error.code === "not_found") return c.json({ error: "not_found" }, 404);
+    if (error instanceof ProjectFenceError) {
+      // A shared project refuses this work; a recovering (fenced) one refuses it for now.
+      if (error.code === "invalid") return c.json({ error: "invalid_request" }, 400);
+      if (error.code === "capacity") return c.json({ error: "rate_limited" }, 429, { "Retry-After": "10" });
+      if (error.code === "not_found" || error.code === "conflict" || error.code === "scope_required") {
+        return c.json({ error: "forbidden" }, 403);
+      }
+      return c.json({ error: "runtime_unavailable" }, 503);
+    }
     console.error(`[terminal-spawn] ${label} failed:`, error instanceof Error ? error.name : "UnknownError");
     return c.json({ error: "runtime_unavailable" }, 503);
   }
@@ -104,8 +165,7 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
     const admitted = await admit(c, TerminalSpawnRequestSchema);
     if ("response" in admitted) return admitted.response;
     const request = TerminalSpawnRequestSchema.parse(admitted.data);
-    const userLabels = Object.entries(request.labels);
-    if (userLabels.some(([key]) => !TerminalLabelKeySchema.safeParse(key).success || key.startsWith("matrix."))) {
+    if (Object.keys(request.labels).some((key) => key.startsWith("matrix."))) {
       return c.json({ error: "invalid_request" }, 400);
     }
     // Matrix's own facts ride as reserved labels so every client renders the split or tab (X1).
@@ -115,8 +175,11 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
       "matrix.focus": request.focus ? "true" : "false",
       ...(request.placement ? { "matrix.placement": request.placement } : {}),
     };
+    // The registry's own label check, before anything starts: a label it would refuse
+    // after the terminal exists must never start a command.
+    if (!TerminalLabelsSchema.safeParse(labels).success) return c.json({ error: "invalid_request" }, 400);
     try {
-      const result = await deps.agents.run({
+      const result = await deps.projectAdmission.withProject(admitted.principal.userId, request.projectId, "run", () => deps.agents.run({
         name: request.name,
         cwd: request.cwd,
         ...(request.argv ? { argv: request.argv } : {}),
@@ -126,8 +189,15 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
         ...(request.parent ? { parent: request.parent } : { noParent: true }),
         outliveParent: request.lifetime === "outlives-parent",
         labels,
-      });
-      return c.json({ ref: result.ref, tab: result.tab, ...(result.parent ? { parent: result.parent } : {}), labels }, 201);
+      }));
+      // The terminal started (201) either way; `firstMessage` says whether the task arrived.
+      return c.json({
+        ref: result.ref,
+        tab: result.tab,
+        ...(result.parent ? { parent: result.parent } : {}),
+        labels,
+        ...(result.firstMessage ? { firstMessage: result.firstMessage } : {}),
+      }, 201);
     } catch (error: unknown) {
       return failure(c, error, "spawn");
     }
@@ -146,7 +216,7 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
     } catch (error: unknown) {
       return failure(c, error, "wait lookup");
     }
-    let open: { release(): void };
+    let open: OpenWaitHandle;
     try {
       open = graph.begin(waiter, targets);
     } catch (error: unknown) {
@@ -154,26 +224,84 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
       if (error instanceof WaitCapacityError) return c.json({ error: "rate_limited" }, 429, { "Retry-After": "10" });
       throw error;
     }
+    const until = new Set(request.until);
+    const deadline = now() + request.timeoutMs;
     const controller = new AbortController();
     c.req.raw.signal?.addEventListener("abort", () => controller.abort(), { once: true });
     try {
       if (!request.targets) {
-        const result = await deps.agents.waitChildren(request.waiter, { mode: "any", timeoutMs: request.timeoutMs, signal: controller.signal });
+        // The edges follow the children the wait watches, so a child added during the
+        // wait that waits on this parent is a cycle: this wait ends with wait_cycle.
+        const result = await deps.agents.waitChildren(request.waiter, {
+          mode: "any",
+          timeoutMs: request.timeoutMs,
+          signal: controller.signal,
+          accept: (change) => childEvents(change).some((event) => until.has(event)),
+          watch: (children) => open.update(children.map(refKey)),
+        });
         return c.json({ kind: "children", result });
       }
-      // The first target to stop working ends the wait; the others are released.
-      const result = await Promise.race(request.targets.map(async (target) => ({
-        target,
-        result: await deps.waiter.wait(target, { timeoutMs: request.timeoutMs, signal: controller.signal }),
-      })));
-      return c.json({ kind: "target", ...result });
+      const outcome = await waitForTargets(request.targets, until, deadline, controller.signal);
+      return c.json({ kind: "target", target: outcome.target, result: outcome.result });
     } catch (error: unknown) {
+      if (error instanceof WaitCycleError) return c.json({ error: "wait_cycle", cycle: error.cycle.map(fromKey) }, 409);
+      if (error instanceof WaitCapacityError) return c.json({ error: "rate_limited" }, 429, { "Retry-After": "10" });
       return failure(c, error, "wait");
     } finally {
       controller.abort();
       open.release();
     }
   });
+
+  /**
+   * One target until it reaches a requested event, checking in at most every
+   * WAIT_CHECK_IN_MAX_MS until the overall deadline. A stop the caller did not ask
+   * for is checked again; an exit it did not ask for ends this target's watch.
+   */
+  async function watchTarget(target: TerminalRef, until: ReadonlySet<WaitUntil>, deadline: number, signal: AbortSignal): Promise<TargetOutcome> {
+    let lastStatus: TerminalAgentStatus | undefined;
+    for (;;) {
+      const remaining = deadline - now();
+      if (remaining <= 0) return { target, result: { reason: "timeout", ...(lastStatus ? { status: lastStatus } : {}) }, matched: false };
+      const result = await deps.waiter.wait(target, { timeoutMs: Math.min(WAIT_CHECK_IN_MAX_MS, remaining), signal });
+      if (targetEvents(result).some((event) => until.has(event))) return { target, result, matched: true };
+      if (result.reason === "timeout") {
+        lastStatus = result.status ?? lastStatus;
+        continue;
+      }
+      if (result.reason === "stopped") {
+        lastStatus = result.status;
+        await sleep(Math.min(RECHECK_MS, Math.max(0, deadline - now())), signal);
+        if (signal.aborted) return { target, result: { reason: "cancelled" }, matched: false };
+        continue;
+      }
+      // Exited without being asked for, cancelled or shut down: nothing more will come.
+      return { target, result, matched: false };
+    }
+  }
+
+  /** The first target to reach a requested event ends the wait; the others are released. */
+  async function waitForTargets(targets: readonly TerminalRef[], until: ReadonlySet<WaitUntil>, deadline: number, signal: AbortSignal): Promise<TargetOutcome> {
+    type Settled = { outcome: TargetOutcome } | { error: unknown };
+    const unique = new Map(targets.map((target) => [refKey(target), target]));
+    // Every watch settles to a value, so the ones still running when the wait ends never reject unhandled.
+    const watches = new Map<string, Promise<Settled>>([...unique].map(([key, target]) => [key, watchTarget(target, until, deadline, signal).then(
+      (outcome): Settled => ({ outcome }),
+      (error: unknown): Settled => ({ error }),
+    )]));
+    let last: TargetOutcome | undefined;
+    while (watches.size > 0) {
+      const settled = await Promise.race(watches.values());
+      if ("error" in settled) throw settled.error;
+      const { outcome } = settled;
+      watches.delete(refKey(outcome.target));
+      if (outcome.matched) return outcome;
+      last = outcome;
+      // A timeout, cancellation or shutdown ends the whole wait; an unrequested exit only this target.
+      if (outcome.result.reason !== "exited") return outcome;
+    }
+    return last!;
+  }
 
   app.post("/send", limit(SEND_BODY_LIMIT), async (c) => {
     const admitted = await admit(c, TerminalSendRequestSchema);
@@ -205,10 +333,15 @@ export function createTerminalSpawnRoutes(deps: TerminalSpawnDeps): Hono {
     const text = request.sender
       ? terminalAgentEnvelope({ tabId: request.sender.tabId, name: senderName }, request.text)
       : request.text;
+    // The terminal send limit counts the envelope: refuse here, before anything is typed.
+    if (text.length > TERMINAL_SEND_TEXT_MAX_CHARS) return c.json({ error: "invalid_request", reason: "text_too_long" }, 413);
     const sent: TerminalRef[] = [];
     try {
       for (const ref of recipients) {
-        await deps.verbs.send(ref, { text });
+        // A send held for a draft is dropped if the caller disconnects, never typed later.
+        await deps.projectAdmission.withWorkspace(admitted.principal.userId, ref.workspaceId, "run", () => (
+          deps.verbs.send(ref, { text, signal: c.req.raw.signal })
+        ));
         sent.push(ref);
       }
       return c.json({ sent });
