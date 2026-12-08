@@ -32,7 +32,12 @@ export function useDiscovery(client: DiscoveryClient, options: { pollMs?: number
   const [overview, setOverview] = useState<ProgrammeOverview | null>(null);
   const [overviewError, setOverviewError] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
+  /** Bumps when the event stream reports changes; views with their own lists reload on it. */
+  const [changeSeq, setChangeSeq] = useState(0);
   const cursor = useRef(0);
+  const ready = useRef(false);
+  /** A failed refresh stays pending and is retried on the next poll, events or not. */
+  const pending = useRef(false);
   const markOffline = useCallback((error: unknown) => {
     console.warn("[discover] event stream unavailable", errorClass(error));
     setStale(true);
@@ -45,12 +50,17 @@ export function useDiscovery(client: DiscoveryClient, options: { pollMs?: number
       setProgrammes(list.items);
       setSelectedId((current) => (current && list.items.some((p) => p.id === current) ? current : list.items.find((p) => p.status === "active")?.id ?? list.items[0]?.id ?? null));
       setLoad({ kind: "ready" });
+      ready.current = true;
+      return true;
     } catch (error: unknown) {
-      if (signal?.aborted) return;
-      if (error instanceof DiscoveryClientError && error.code === "unavailable" && error.status === 503) setLoad({ kind: "unavailable" });
+      if (signal?.aborted) return false;
+      // Once the workspace is up, a background failure keeps it mounted (drafts survive) and marks it stale.
+      if (ready.current) markOffline(error);
+      else if (error instanceof DiscoveryClientError && error.code === "unavailable" && error.status === 503) setLoad({ kind: "unavailable" });
       else setLoad({ kind: "error", message: messageOf(error) });
+      return false;
     }
-  }, [client]);
+  }, [client, markOffline]);
 
   const refreshOverview = useCallback(async (programmeId: string, signal?: AbortSignal) => {
     try {
@@ -58,11 +68,13 @@ export function useDiscovery(client: DiscoveryClient, options: { pollMs?: number
       setOverview(next);
       setOverviewError(null);
       setStale(false);
+      return true;
     } catch (error: unknown) {
-      if (signal?.aborted) return;
+      if (signal?.aborted) return false;
       // An offline host keeps the last overview visible, marked stale.
       setStale(true);
       setOverviewError(messageOf(error));
+      return false;
     }
   }, [client]);
 
@@ -90,15 +102,18 @@ export function useDiscovery(client: DiscoveryClient, options: { pollMs?: number
       } catch (error: unknown) {
         if (!controller.signal.aborted) markOffline(error);
       }
-      await refreshOverview(selectedId, controller.signal);
+      pending.current = !(await refreshOverview(selectedId, controller.signal));
     })();
     const timer = setInterval(async () => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       try {
         const page = await client.programmes.events(selectedId, cursor.current, controller.signal);
         cursor.current = page.cursor;
-        if (page.items.length || page.gap) {
-          await Promise.all([refreshOverview(selectedId, controller.signal), refreshRoot(controller.signal)]);
+        const changed = page.items.length > 0 || page.gap;
+        if (changed) setChangeSeq((n) => n + 1);
+        if (changed || pending.current) {
+          const [overviewOk, rootOk] = await Promise.all([refreshOverview(selectedId, controller.signal), refreshRoot(controller.signal)]);
+          pending.current = !(overviewOk && rootOk);
         } else {
           setStale(false);
         }
@@ -129,7 +144,7 @@ export function useDiscovery(client: DiscoveryClient, options: { pollMs?: number
     }
   }, [client, selectedId, refreshOverview]);
 
-  return { load, status, programmes, selectedId, setSelectedId, overview, overviewError, stale, createProgramme, retryHatch, reload: refreshRoot };
+  return { load, status, programmes, selectedId, setSelectedId, overview, overviewError, stale, changeSeq, createProgramme, retryHatch, reload: refreshRoot };
 }
 
 /** True once a wait has lasted long enough to justify a skeleton (never flash one). */

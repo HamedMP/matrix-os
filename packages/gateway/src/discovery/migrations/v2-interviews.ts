@@ -14,7 +14,7 @@ export async function migrateDiscoveryInterviewsV2(trx: DiscoveryTrx): Promise<v
       created_at TIMESTAMPTZ NOT NULL,
       updated_at TIMESTAMPTZ NOT NULL,
       published_at TIMESTAMPTZ,
-      CHECK ((status = 'draft') OR published_at IS NOT NULL)
+      CONSTRAINT discovery_interviews_published_at CHECK (status <> 'published' OR published_at IS NOT NULL)
     )
   `).execute(trx);
   await sql`CREATE INDEX idx_discovery_interviews_programme ON discovery_interviews(programme_id, created_at DESC, id DESC)`.execute(trx);

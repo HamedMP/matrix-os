@@ -13,13 +13,20 @@ describe("DiscoverApp against the real gateway routes", () => {
   let runtime: DiscoveryRuntime;
   let gate: ReturnType<typeof staticGate>;
   let actor: "admin" | "member";
+  /** Paths (by suffix) that answer 500 while set: a flaky host for background reads. */
+  let failing: string[] = [];
 
   function client() {
     const app = new Hono().route("/api/discovery", runtime.routes);
     return createDiscoveryClient({
       baseUrl: "http://gateway.test",
       headers: () => ({ "x-test-actor": actor }),
-      fetch: (async (input: RequestInfo | URL, init?: RequestInit) => app.request(new Request(input, init))) as typeof fetch,
+      fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = new Request(input, init);
+        const path = new URL(request.url).pathname;
+        if (failing.some((suffix) => path.endsWith(suffix))) return new Response(JSON.stringify({ error: "server_error" }), { status: 500, headers: { "content-type": "application/json" } });
+        return app.request(request);
+      }) as typeof fetch,
     });
   }
 
@@ -27,6 +34,7 @@ describe("DiscoverApp against the real gateway routes", () => {
     HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); };
     HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) { this.removeAttribute("open"); };
     actor = "admin";
+    failing = [];
     handle = await createTestDb();
     gate = staticGate("all");
     runtime = await startDiscovery({ kysely: handle.db, ownerId: "owner_1", hostLabel: "Hamed's computer", gate, resolveActor: headerActor });
@@ -88,6 +96,20 @@ describe("DiscoverApp against the real gateway routes", () => {
     render(<DiscoverApp client={client()} pollMs={50} />);
     expect(await screen.findByRole("heading", { name: "Before" })).toBeTruthy();
     await runtime.programmes!.update(programme.id, { baseRevision: 1, title: "After" });
+    await waitFor(() => expect(screen.getByRole("heading", { name: "After" })).toBeTruthy(), { timeout: 6000 });
+  });
+
+  it("keeps the workspace mounted when background reads fail, then recovers home without new events", async () => {
+    const { programme } = await runtime.programmes!.create("owner_1", { title: "Before", teams: ["Ops"], weeks: 4 });
+    render(<DiscoverApp client={client()} pollMs={50} />);
+    expect(await screen.findByRole("heading", { name: "Before" })).toBeTruthy();
+    failing = ["/status", "/programmes", "/overview"];
+    await runtime.programmes!.update(programme.id, { baseRevision: 1, title: "After" });
+    expect(await screen.findByText(/Offline · showing the last saved view/, {}, { timeout: 3000 })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Before" })).toBeTruthy();
+    expect(screen.queryByText("Discover could not load")).toBeNull();
+    failing = [];
     await waitFor(() => expect(screen.getByRole("heading", { name: "After" })).toBeTruthy(), { timeout: 3000 });
+    await waitFor(() => expect(screen.queryByText(/Offline · showing the last saved view/)).toBeNull(), { timeout: 3000 });
   });
 });

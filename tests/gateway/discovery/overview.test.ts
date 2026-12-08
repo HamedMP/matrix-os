@@ -45,6 +45,16 @@ describe("discovery home overview", () => {
     expect(byTeam).toEqual({ Finance: "on_track", Operations: "needs_captures", Sales: "not_started", HR: "not_started" });
   });
 
+  it("treats team names like constructor and __proto__ as plain names (zero counts, valid response)", async () => {
+    const { programme } = await programmes.create("owner_1", { ...programmeBody, teams: ["constructor", "__proto__", "toString"] });
+    const overview = await new OverviewService(programmes).overview(programme.id);
+    expect(overview.coverage.map((row) => [row.team, row.invited, row.done, row.captures, row.sops])).toEqual([
+      ["constructor", 0, 0, 0, 0],
+      ["__proto__", 0, 0, 0, 0],
+      ["toString", 0, 0, 0, 0],
+    ]);
+  });
+
   it("classifies coverage by the table", () => {
     expect(coverageStatus({ invited: 0, done: 0, captures: 0, sops: 0 })).toEqual({ ratio: null, status: "not_started" });
     expect(coverageStatus({ invited: 10, done: 0, captures: 0, sops: 0 })).toEqual({ ratio: 0, status: "in_progress" });

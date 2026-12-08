@@ -23,7 +23,8 @@ const MEMBER_TABS = [{ id: "mine", label: "My interview" }] as const;
 type DetailTab = (typeof ADMIN_TABS)[number]["id"];
 
 /** Interviews for one programme: list, 78.2 create/edit, 78.3 invite. `N` starts a new interview. */
-export function InterviewsView({ client, programme, isAdmin, now }: { client: DiscoveryClient; programme: Programme; isAdmin: boolean; now: () => number }) {
+/** `changeSeq` bumps when the programme's events report changes: the list (never an open draft) reloads. */
+export function InterviewsView({ client, programme, isAdmin, now, changeSeq = 0 }: { client: DiscoveryClient; programme: Programme; isAdmin: boolean; now: () => number; changeSeq?: number }) {
   const [items, setItems] = useState<Interview[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [mode, setMode] = useState<Mode>({ kind: "list" });
@@ -42,7 +43,7 @@ export function InterviewsView({ client, programme, isAdmin, now }: { client: Di
     const controller = new AbortController();
     void load(controller.signal);
     return () => controller.abort();
-  }, [load]);
+  }, [load, changeSeq]);
 
   const startNew = useCallback(() => { if (isAdmin) setMode({ kind: "edit", interview: null }); }, [isAdmin]);
   useSingleKeyShortcut("n", startNew, mode.kind === "list" && isAdmin);
@@ -67,7 +68,7 @@ export function InterviewsView({ client, programme, isAdmin, now }: { client: Di
   if (mode.kind === "detail") {
     const interview = items?.find((item) => item.id === mode.interviewId);
     if (!interview) return null;
-    return <InterviewDetail client={client} programme={programme} interview={interview} isAdmin={isAdmin} now={now} onBack={() => { setMode({ kind: "list" }); void load(); }} onEdit={() => setMode({ kind: "edit", interview })} />;
+    return <InterviewDetail client={client} programme={programme} interview={interview} isAdmin={isAdmin} now={now} changeSeq={changeSeq} onBack={() => { setMode({ kind: "list" }); void load(); }} onEdit={() => setMode({ kind: "edit", interview })} />;
   }
 
   if (error) return <p className="mdisc-error" role="alert">{error}</p>;
@@ -102,7 +103,8 @@ function InterviewList({ items, isAdmin, onNew, onOpen, onAnalytics }: { items: 
   );
 }
 
-function InterviewDetail({ client, programme, interview, isAdmin, now, onBack, onEdit }: {
+function InterviewDetail({ client, programme, interview, isAdmin, now, changeSeq, onBack, onEdit }: {
+  changeSeq: number;
   client: DiscoveryClient; programme: Programme; interview: Interview; isAdmin: boolean; now: () => number; onBack: () => void; onEdit: () => void;
 }) {
   const [tab, setTab] = useState<DetailTab>(isAdmin ? "invite" : "mine");
@@ -120,12 +122,12 @@ function InterviewDetail({ client, programme, interview, isAdmin, now, onBack, o
       <div className="mdisc-tabs" role="tablist" aria-label="Interview">
         {tabs.map((t) => <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}>{t.label}</button>)}
       </div>
-      <DetailTabBody tab={tab} client={client} programme={programme} interview={interview} isAdmin={isAdmin} now={now} />
+      <DetailTabBody tab={tab} client={client} programme={programme} interview={interview} isAdmin={isAdmin} now={now} changeSeq={changeSeq} />
     </div>
   );
 }
 
-function DetailTabBody({ tab, client, programme, interview, isAdmin, now }: { tab: DetailTab; client: DiscoveryClient; programme: Programme; interview: Interview; isAdmin: boolean; now: () => number }) {
+function DetailTabBody({ tab, client, programme, interview, isAdmin, now, changeSeq }: { tab: DetailTab; client: DiscoveryClient; programme: Programme; interview: Interview; isAdmin: boolean; now: () => number; changeSeq: number }) {
   const transport = useMemo(() => memberTransport(client, programme.id, interview.id), [client, programme.id, interview.id]);
   const voiceSurface = useDiscoveryVoiceSurface();
   if (tab === "mine") {
@@ -135,5 +137,5 @@ function DetailTabBody({ tab, client, programme, interview, isAdmin, now }: { ta
   if (tab === "results") return isAdmin ? <ResultsView client={client} programmeId={programme.id} interviewId={interview.id} /> : null;
   if (tab === "responses") return isAdmin ? <SharedTranscripts client={client} programmeId={programme.id} interviewId={interview.id} /> : null;
   if (!isAdmin) return <p className="mdisc-muted">Only programme admins manage invitations.</p>;
-  return <InviteManager client={client} programmeId={programme.id} interview={interview} teams={programme.teams} now={now} />;
+  return <InviteManager client={client} programmeId={programme.id} interview={interview} teams={programme.teams} now={now} changeSeq={changeSeq} />;
 }

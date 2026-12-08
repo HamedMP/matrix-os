@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { CONSENT_POLICY_VERSION, defaultInterviewDraft, RespondentSessionSchema, SESSION_STATES, SESSION_TRANSITIONS } from "../../../packages/contracts/src/discovery/index.js";
 import { startDiscovery, type DiscoveryRuntime } from "../../../packages/gateway/src/startup/discovery.js";
 import { hostKeyFromBytes } from "../../../packages/gateway/src/discovery/host-key.js";
-import { interviewScript, sourcesFor } from "../../../packages/gateway/src/discovery/session-service.js";
+import { interviewScript, populationFor, sourcesFor } from "../../../packages/gateway/src/discovery/session-service.js";
 import { createTestDb, headerActor, programmeBody, req, staticGate } from "./helpers.js";
 
 const draft = {
@@ -119,6 +119,28 @@ describe("member text interviews: consent, answer, review and share", () => {
     expect(await handle.db.selectFrom("discovery_transcript_segments").selectAll().execute()).toEqual([]);
     expect((await app.request(req(`/api/discovery/sessions/${session.id}`, { actor: "member:jonas" }))).status).toBe(404);
     await expect(handle.db.updateTable("discovery_consents").set({ decision: "withdrawn" }).execute()).rejects.toThrow();
+  });
+
+  it("freezes topics and questions once someone started, but keeps the title editable", async () => {
+    await begin();
+    const current = await runtime.interviews!.get(pid, iid);
+    const put = (d: unknown, baseRevision: number) => app.request(req(`/api/discovery/programmes/${pid}/interviews/${iid}`, { method: "PUT", body: { baseRevision, draft: d } }));
+    const reordered = { ...current.draft, topics: [...current.draft.topics].reverse().map((t) => ({ ...t, required: true })) };
+    expect((await put(reordered, current.revision)).status).toBe(400);
+    expect((await runtime.interviews!.get(pid, iid)).revision).toBe(current.revision);
+    expect((await put({ ...current.draft, title: "How we really pay suppliers" }, current.revision)).status).toBe(200);
+  });
+
+  it("refuses follow-up choices it cannot deliver yet", async () => {
+    const res = await app.request(req(`/api/discovery/programmes/${pid}/interviews/${iid}/decline`, { method: "POST", actor: "member:ana", body: { policyVersion: CONSENT_POLICY_VERSION, followUp: "remind_friday" } }));
+    expect(res.status).toBe(400);
+  });
+
+  it("previews the hidden-name label counting this person once", () => {
+    const shared = [{ id: "a", role_label: "Clerk", team_label: "Finance" }, { id: "b", role_label: "Clerk", team_label: "Finance" }];
+    expect(populationFor(shared, "Clerk", "Finance", "a")).toEqual({ sameRoleInTeam: 2, inTeam: 2 });
+    expect(populationFor(shared, "Clerk", "Finance", "c")).toEqual({ sameRoleInTeam: 3, inTeam: 3 });
+    expect(populationFor(shared, "Clerk", "Finance", null)).toEqual({ sameRoleInTeam: 2, inTeam: 2 });
   });
 
   it("derives every write's allowed source states from the one transition table", () => {

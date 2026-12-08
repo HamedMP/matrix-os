@@ -16,6 +16,7 @@ import { AdoptionView } from "./adoption/AdoptionView.js";
 import { PeopleAndRoles } from "./settings/PeopleAndRoles.js";
 import type { FirstDiscoveryPath } from "./home/FirstDiscovery.js";
 import { useDelayedFlag, useDiscovery } from "./use-discovery.js";
+import { DiscoverScopeContext } from "./use-shortcut.js";
 
 const VIEW_EMPTY: Partial<Record<DiscoveryView, EmptyTileKind>> = {
   interviews: "interviews",
@@ -64,6 +65,7 @@ function DiscoverWorkspace({ state, client, captureAvailable, hideNav, now, init
   const [view, setView] = useState<DiscoveryView>(initialView);
   const [creating, setCreating] = useState(false);
   const afterCreate = useRef<DiscoveryView>("programmes");
+  const rootRef = useRef<HTMLDivElement>(null);
   const status = state.status!;
   const isAdmin = status.role === "admin";
   const programme = state.programmes.find((p) => p.id === state.selectedId) ?? null;
@@ -73,7 +75,8 @@ function DiscoverWorkspace({ state, client, captureAvailable, hideNav, now, init
   };
 
   return (
-    <div className="mdisc-root">
+    <DiscoverScopeContext value={rootRef}>
+    <div className="mdisc-root" ref={rootRef} tabIndex={-1}>
       {hideNav ? null : (
         <aside className="mdisc-aside">
           <DiscoverySidebarGroup title="Discovery" counts={status.counts} active={view} onSelect={setView} />
@@ -88,13 +91,14 @@ function DiscoverWorkspace({ state, client, captureAvailable, hideNav, now, init
       </main>
       {creating ? <CreateProgramme state={state} hostLabel={status.host.label} onDone={() => { setCreating(false); setView(afterCreate.current); afterCreate.current = "programmes"; }} onCancel={() => setCreating(false)} /> : null}
     </div>
+    </DiscoverScopeContext>
   );
 }
 
-interface ProgrammeViewProps { client: DiscoveryClient; programme: Programme; isAdmin: boolean; captureAvailable: boolean; now: () => number }
+interface ProgrammeViewProps { client: DiscoveryClient; programme: Programme; isAdmin: boolean; captureAvailable: boolean; now: () => number; changeSeq: number }
 
 const PROGRAMME_VIEWS: Partial<Record<DiscoveryView, (props: ProgrammeViewProps) => ReactNode>> = {
-  interviews: ({ client, programme, isAdmin, now }) => <InterviewsView key={programme.id} client={client} programme={programme} isAdmin={isAdmin} now={now} />,
+  interviews: ({ client, programme, isAdmin, now, changeSeq }) => <InterviewsView key={programme.id} client={client} programme={programme} isAdmin={isAdmin} now={now} changeSeq={changeSeq} />,
   adoption: ({ client, programme, isAdmin }) => <AdoptionView key={programme.id} client={client} programme={programme} isAdmin={isAdmin} />,
   opportunities: ({ client, programme, isAdmin }) => <OpportunitiesView key={programme.id} client={client} programme={programme} isAdmin={isAdmin} />,
   questionnaires: ({ client, programme, isAdmin, captureAvailable }) => <QuestionnairesView key={programme.id} client={client} programme={programme} isAdmin={isAdmin} desktopCapable={captureAvailable} />,
@@ -126,7 +130,7 @@ function ViewContent({ view, state, client, programme, isAdmin, captureAvailable
     return state.overviewError ? <EmptyState title="Home could not load" body={state.overviewError} /> : null;
   }
   const render = PROGRAMME_VIEWS[view];
-  if (render) return render({ client, programme, isAdmin, captureAvailable, now });
+  if (render) return render({ client, programme, isAdmin, captureAvailable, now, changeSeq: state.changeSeq });
   const empty = VIEW_EMPTY[view];
   if (empty) return <div className="mdisc-tile-wrap"><EmptyTile kind={empty} /></div>;
   return <EmptyState title={DISCOVERY_VIEW_LABELS[view]} body="Nothing here yet for this programme." />;
