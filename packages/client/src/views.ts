@@ -175,11 +175,14 @@ export function createViewStateSync(options: {
         if (Object.hasOwn(base, key)) mine[key] = base[key];
         else delete mine[key];
       }
-      document = rebaseViewState(base, mine, theirs.document, options.linkedKeys).merged;
+      // A key both devices changed since (re-review 2 P0) becomes the new pending overlap, never saved over theirs.
+      const { merged, overlapping } = rebaseViewState(base, mine, theirs.document, options.linkedKeys);
+      document = merged;
       revision = theirs.revision;
       base = theirs.document;
-      pending = [];
-      dirty = !same(document, base);
+      pending = overlapping;
+      if (overlapping.length > 0) options.onConflict?.(theirs.document, [...overlapping]);
+      dirty = !same(outgoing(), base);
       if (dirty) await run();
     },
     async keepMine() {

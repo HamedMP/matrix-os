@@ -124,6 +124,26 @@ describe("view state sync", () => {
     expect(state.document).toEqual({ windows: ["b"], opened: ["b"], note: "y" });
   });
 
+  // Codex re-review 2 P0: "Use theirs" for one key re-applied this device's other edits without
+  // checking the latest server copy, saving a local `b` over a newer edit to `b` from the other device.
+  it("'Use theirs' keeps a new overlap on another key pending instead of saving it", async () => {
+    const { state, api, remote } = server({ a: 1, b: 1 });
+    const onConflict = vi.fn();
+    const sync = createViewStateSync({ api, view: "studio", initial: { revision: 0, document: { a: 1, b: 1 } }, onConflict });
+    remote({ a: 2, b: 1 });
+    sync.set({ a: 3, b: 1 });
+    await sync.flush();
+    expect(sync.conflicts()).toEqual(["a"]);
+    sync.set({ a: 3, b: 5 });
+    remote({ a: 2, b: 9 });
+    await sync.useTheirs();
+    await sync.flush();
+    expect(state.document).toEqual({ a: 2, b: 9 });
+    expect(sync.current()).toEqual({ a: 2, b: 5 });
+    expect(sync.conflicts()).toEqual(["b"]);
+    expect(onConflict).toHaveBeenLastCalledWith({ a: 2, b: 9 }, ["b"]);
+  });
+
   it("'Keep mine' saves the pending value over theirs", async () => {
     const { state, api, remote } = server({ pane: "left" });
     const sync = createViewStateSync({ api, view: "studio", initial: { revision: 0, document: { pane: "left" } } });
