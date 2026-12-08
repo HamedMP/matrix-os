@@ -1,7 +1,24 @@
 import { useEffect, useState } from "react";
+import {
+  Activity, BookOpen, Bug, Eye, FileText, Folder, Gauge, Gift, GitPullRequest, Globe, ListChecks, Mail, MessageCircle, Package,
+  Receipt, RefreshCw, Search, Shield, Sparkles, Sun, TriangleAlert, Users, type LucideIcon,
+} from "lucide-react";
 import type { RabbitTemplateSummary } from "@matrix-os/contracts/rabbits";
 import { RabbitAvatar } from "../RabbitAvatar.js";
 import { RabbitsClientError, type RabbitsClient } from "../rabbits-client.js";
+
+/** 34.1 line icons, keyed by the catalog's `icon`. An unknown key falls back to the template's rabbit. */
+const TEMPLATE_ICONS: Readonly<Record<string, LucideIcon>> = {
+  activity: Activity, "book-open": BookOpen, bug: Bug, eye: Eye, "file-text": FileText, folder: Folder, gauge: Gauge, gift: Gift,
+  "git-pull-request": GitPullRequest, globe: Globe, "list-checks": ListChecks, mail: Mail, "message-circle": MessageCircle,
+  package: Package, receipt: Receipt, "refresh-cw": RefreshCw, search: Search, shield: Shield, sun: Sun, "triangle-alert": TriangleAlert,
+  users: Users,
+};
+
+function TemplateIcon({ entry }: { entry: RabbitTemplateSummary }) {
+  const Icon = Object.hasOwn(TEMPLATE_ICONS, entry.icon) ? TEMPLATE_ICONS[entry.icon] : undefined;
+  return Icon ? <Icon aria-hidden="true" size={16} data-template-icon={entry.icon} /> : <RabbitAvatar look={entry.look} size={20} />;
+}
 
 const GROUP_LABEL: Record<RabbitTemplateSummary["group"], string> = {
   coding: "Coding", planning: "Planning", releases: "Releases", support: "Support", ops: "Ops and personal", everyday: "Everyday",
@@ -34,7 +51,7 @@ export function TemplateGallery({ client, onPick, onScratch, onClose }: {
   return (
     <div className="matrix-rabbit-templates">
       <header className="matrix-rabbits-header">
-        <h1>Rabbit templates</h1>
+        <h1>New rabbit</h1>
         <span className="matrix-rabbits-count">Start from a template; schedules start off</span>
         <span className="matrix-rabbits-header-spacer" />
         <button type="button" className="matrix-rabbit-back" onClick={onClose}>Back to rabbits</button>
@@ -43,7 +60,7 @@ export function TemplateGallery({ client, onPick, onScratch, onClose }: {
         <button type="button" role="tab" aria-selected={filter === "all"} onClick={() => setFilter("all")}>All {templates?.length ?? ""}</button>
         {groups.map((group) => <button key={group} type="button" role="tab" aria-selected={filter === group} onClick={() => setFilter(group)}>{GROUP_LABEL[group]}</button>)}
         <span className="matrix-rabbits-header-spacer" />
-        <button type="button" className="matrix-rabbits-primary" onClick={onScratch}>Start from scratch</button>
+        <button type="button" className="matrix-rabbits-primary" onClick={onScratch}><Sparkles aria-hidden="true" size={13} />Start from scratch</button>
       </div>
       {failed ? <div className="matrix-rabbits-error" role="alert"><p>Templates couldn't load.</p></div> : null}
       {groups.filter((group) => filter === "all" || filter === group).map((group) => (
@@ -53,7 +70,7 @@ export function TemplateGallery({ client, onPick, onScratch, onClose }: {
             {shown.filter((entry) => entry.group === group).map((entry) => (
               <li key={entry.templateId}>
                 <button type="button" className="matrix-rabbit-template" onClick={() => onPick(entry)} aria-label={`${entry.name}: ${entry.description}`}>
-                  <span className="matrix-rabbit-template-head"><RabbitAvatar look={entry.look} size={20} />{entry.name}</span>
+                  <span className="matrix-rabbit-template-head"><TemplateIcon entry={entry} />{entry.name}</span>
                   <span className="matrix-rabbit-template-description">{entry.description}</span>
                   <span className="matrix-rabbit-pill">{entry.trigger}</span>
                 </button>
