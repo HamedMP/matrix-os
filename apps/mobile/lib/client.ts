@@ -7,8 +7,16 @@ import { createContext, createElement, useContext, useEffect, useState, type Rea
 import type { MatrixComputerList } from "@matrix-os/contracts";
 
 import { GatewayClient } from "@/lib/gateway-client";
+import {
+  ApprovalDecisionRequestSchema,
+  ApprovalDecisionResultSchema,
+  InboxListResponseSchema,
+  type ApprovalDecisionRequest,
+  type ApprovalDecisionResult,
+  type InboxListResponse,
+} from "@/lib/inbox/contract";
 import { fetchComputers } from "@/lib/requests/computers";
-import { AuthenticatedRequestError } from "@/lib/requests/http";
+import { AuthenticatedRequestError, buildGatewayRequestUrl, fetchAuthenticatedResponse } from "@/lib/requests/http";
 import {
   MobileTerminalClient,
   type MobileTerminalConnectOptions,
@@ -50,10 +58,25 @@ export interface MobileClientDeps {
   renameTerminal: (baseUrl: string, token: () => Promise<string | null>, ref: { workspaceId: string; tabId: string; revision: number }, name: string) => Promise<void>;
   createTerminal: (baseUrl: string, token: () => Promise<string | null>, name: string) => Promise<string>;
   terminalConnector: (baseUrl: string, token: () => Promise<string | null>) => TerminalConnector;
+  inboxList: (baseUrl: string, token: () => Promise<string | null>) => Promise<InboxListResponse>;
+  decideApproval: (baseUrl: string, token: () => Promise<string | null>, approvalId: string, request: ApprovalDecisionRequest) => Promise<ApprovalDecisionResult>;
   now: () => number;
 }
 
+/** The computer runs a Matrix without this API yet (older host bundle). */
+export class FeatureUnsupportedError extends Error {
+  constructor() {
+    super("Not available on this computer yet.");
+    this.name = "FeatureUnsupportedError";
+  }
+}
+
 export interface ComputerClient {
+  // swarm-stub: agents.inbox.list and agents.approvals.decide from WS-4 (spec 2782 INB-1, APR-2/3)
+  agents: {
+    inbox: { list(): Promise<InboxListResponse> };
+    approvals: { decide(approvalId: string, request: ApprovalDecisionRequest): Promise<ApprovalDecisionResult> };
+  };
   studio: { computerSummary(): Promise<ComputerSummary> };
   sessions: {
     /** Revision-checked rename of a terminal tab. */
@@ -74,6 +97,9 @@ export interface MobileMatrixClient {
 }
 
 const COMPUTER_UNAVAILABLE = "Computer unavailable.";
+const UNSUPPORTED = Symbol("unsupported");
+const INBOX_UNAVAILABLE = "Inbox unavailable. Try again.";
+const DECISION_UNAVAILABLE = "Couldn't send your answer. Try again.";
 
 /** The computer said a definite "no" to a session edit (stale revision, gone, invalid): retrying cannot help. */
 export class SessionRefusedError extends Error {
@@ -176,7 +202,26 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
   }
 
   function computer(computerId: string): ComputerClient {
+    const entryOf = () => {
+      const entry = known.get(computerId);
+      if (!entry) throw new Error(COMPUTER_UNAVAILABLE);
+      return entry;
+    };
     return {
+      agents: {
+        inbox: {
+          list: () => limit(async () => {
+            const entry = entryOf();
+            return deps.inboxList(entry.computer.baseUrl, entry.token);
+          }),
+        },
+        approvals: {
+          decide: async (approvalId, request) => {
+            const entry = entryOf();
+            return deps.decideApproval(entry.computer.baseUrl, entry.token, approvalId, ApprovalDecisionRequestSchema.parse(request));
+          },
+        },
+      },
       studio: {
         computerSummary: () => limit(async () => {
           const entry = await knownEntry(computerId);
@@ -246,6 +291,46 @@ export function defaultMobileClientDeps(getToken: () => Promise<string | null>, 
     renameTerminal: (baseUrl, token, ref, name) => renameTerminalSession(token, baseUrl, ref, name),
     createTerminal: (baseUrl, token, name) => createTerminalSession(token, baseUrl, name),
     terminalConnector: (baseUrl, token) => new MobileTerminalClient(new GatewayClient(baseUrl, token)),
+    inboxList: async (baseUrl, token) => {
+      // The request helper wraps errors thrown while reading, so "unsupported" travels as a value.
+      const result = await fetchAuthenticatedResponse(
+        { url: buildGatewayRequestUrl(baseUrl, "/api/agents/inbox", { limit: "100" }), token, errorMessage: INBOX_UNAVAILABLE, timeoutMs: 10_000, expectedStatuses: [404] },
+        async (response) => (response.status === 404 ? UNSUPPORTED : InboxListResponseSchema.parse(await response.json())),
+      );
+      if (result === UNSUPPORTED) throw new FeatureUnsupportedError();
+      return result;
+    },
+    decideApproval: async (baseUrl, token, approvalId, request) => {
+      const result = await fetchAuthenticatedResponse(
+      {
+        url: buildGatewayRequestUrl(baseUrl, `/api/agents/approvals/${encodeURIComponent(approvalId)}/decision`),
+        token,
+        errorMessage: DECISION_UNAVAILABLE,
+        timeoutMs: 10_000,
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(request),
+        expectedStatuses: [404, 409],
+      },
+      async (response): Promise<ApprovalDecisionResult | typeof UNSUPPORTED> => {
+        if (response.status === 404) return UNSUPPORTED;
+        if (response.status === 409) {
+          // A stale_approval reply carries the outcome that won, when the gateway knows it.
+          let body: unknown = null;
+          try {
+            body = await response.json();
+          } catch (error: unknown) {
+            console.warn("[mobile-client] stale decision body unreadable", error instanceof Error ? error.name : typeof error);
+          }
+          const parsed = ApprovalDecisionResultSchema.safeParse(body);
+          return parsed.success ? parsed.data : { outcome: "stale" as const };
+        }
+        return ApprovalDecisionResultSchema.parse(await response.json());
+      },
+      );
+      if (result === UNSUPPORTED) throw new FeatureUnsupportedError();
+      return result;
+    },
     now: Date.now,
   };
 }
