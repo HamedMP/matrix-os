@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { graphQueryString } from "../../../packages/ui/src/brain/brain-client";
 import { BrainConflictError, BrainRequestError, createBrainClient, parseSseFrames, type BrainFetch } from "../../../packages/ui/src/brain/brain-client";
 
 const ETAG = "a".repeat(32);
@@ -81,5 +82,20 @@ describe("createBrainClient", () => {
     expect(handlers.onHeartbeat).toHaveBeenCalledWith("2026-12-08T00:00:00.000Z");
     expect(handlers.onEvent).toHaveBeenCalledWith(event);
     expect(handlers.onResyncRequired).toHaveBeenCalledOnce();
+  });
+});
+
+describe("graph and settings requests", () => {
+  it("encodes the graph query with depth, type list, orphans and an optional focus", () => {
+    expect(graphQueryString({ depth: 2, types: ["note", "person"], orphans: false })).toBe("depth=2&types=note%2Cperson&orphans=false");
+    expect(graphQueryString({ focus: "Projects/Trip to Lisbon.md", depth: 1, types: [], orphans: true }))
+      .toBe("focus=Projects%2FTrip+to+Lisbon.md&depth=1&orphans=true");
+  });
+
+  it("turns a stale pause into a conflict error the pause store reconciles", async () => {
+    const fetch: BrainFetch = vi.fn(async () => new Response(JSON.stringify({ error: "x", code: "conflict", current: { paused: true, pausedAt: null, revision: 3 } }), { status: 409 }));
+    const client = createBrainClient({ fetch });
+    await expect(client.settings.pause(1)).rejects.toMatchObject({ status: 409, code: "conflict" });
+    expect(fetch).toHaveBeenCalledWith("/api/brain/pause", expect.objectContaining({ method: "POST", body: JSON.stringify({ baseRevision: 1 }) }));
   });
 });

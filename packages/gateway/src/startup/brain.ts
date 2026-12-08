@@ -13,6 +13,7 @@ import { VaultIndex } from "../brain/indexer/vault-index.js";
 import { indexFromDisk, reconcileVault } from "../brain/indexer/reconcile.js";
 import { VaultWatcher, type VaultWatchMode } from "../brain/indexer/watcher.js";
 import { BrainSearchService } from "../brain/search/service.js";
+import { BrainAppSources } from "../brain/search/app-sources.js";
 import { BrainLinksService } from "../brain/links-service.js";
 import { BrainGraphService } from "../brain/graph-service.js";
 import { vaultRoot } from "../brain/path-policy.js";
@@ -137,7 +138,7 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
         });
         if (await vault.isInitialized()) ensureWatcher();
         let indexedCount = 0;
-        const search = new BrainSearchService({ db, index, computerName });
+        const search = new BrainSearchService({ db, index, computerName, apps: new BrainAppSources(db, options.homePath, computerName) });
         runtime.index = {
           search,
           graph: new BrainGraphService(db, index),

@@ -28,6 +28,8 @@ export const BrainSearchResultSchema = z.object({
   snippet: BrainSnippetSchema,
   occurredAt: z.iso.datetime(),
   source: z.object({ kind: z.string(), label: z.string(), computerName: z.string() }),
+  /** For app results: the app that holds the row, so the result opens it. */
+  appSlug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/).optional(),
 });
 export type BrainSearchResult = z.infer<typeof BrainSearchResultSchema>;
 

@@ -29,7 +29,7 @@ describe("Brain search and backlinks", () => {
     const [start, end] = hit.snippet.highlights[0];
     expect(hit.snippet.text.slice(start, end).toLowerCase()).toBe("passport");
     // Searched count equals the live items actually searched: 2 notes + 2 templates.
-    expect(result.searched).toEqual({ note: 4 });
+    expect(result.searched).toEqual({ note: 4, app: 0 });
     expect(result.unavailable.map((entry: { type: string }) => entry.type)).toEqual(["chat", "file"]);
   });
 

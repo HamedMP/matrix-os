@@ -11,6 +11,8 @@ import {
   BrainStatusSchema, BrainTreePageSchema, BrainWriteNoteResultSchema, BrainErrorCodeSchema,
   type BrainDeleteNoteResult, type BrainErrorCode, type BrainEvent, type BrainNote, type BrainStatus, type BrainTreePage,
   type BrainWriteNoteRequest, type BrainWriteNoteResult,
+  BrainGraphSchema, BrainPrivacyFactsSchema, BrainSettingsSchema,
+  type BrainGraph, type BrainGraphNodeType, type BrainPrivacyFacts, type BrainSettings,
 } from "@matrix-os/contracts/brain";
 
 /** A failed Brain request. `code` is one of the allowlisted Brain codes or `undefined`. */
@@ -41,6 +43,22 @@ export interface BrainStreamHandlers {
   onError(): void;
 }
 
+export interface BrainGraphQuery {
+  focus?: string;
+  depth: number;
+  types: readonly BrainGraphNodeType[];
+  orphans: boolean;
+}
+
+export function graphQueryString(query: BrainGraphQuery): string {
+  const params = new URLSearchParams();
+  if (query.focus) params.set("focus", query.focus);
+  params.set("depth", String(query.depth));
+  if (query.types.length > 0) params.set("types", query.types.join(","));
+  params.set("orphans", String(query.orphans));
+  return params.toString();
+}
+
 export interface BrainClient {
   status(): Promise<BrainStatus>;
   vault: {
@@ -59,6 +77,14 @@ export interface BrainClient {
   };
   search(q: string, limit?: number): Promise<BrainSearchResponse>;
   index(): Promise<BrainIndexState>;
+  graph(query: BrainGraphQuery, signal?: AbortSignal): Promise<BrainGraph>;
+  /** Pause and resume are revision-checked; a stale revision rejects with code "conflict". */
+  settings: {
+    get(): Promise<BrainSettings>;
+    pause(baseRevision: number): Promise<BrainSettings>;
+    resume(baseRevision: number): Promise<BrainSettings>;
+  };
+  privacy(): Promise<BrainPrivacyFacts>;
   daily: {
     get(date: string): Promise<BrainDailyResponse>;
     /** Creates the day's note from Templates/Daily.md once, then returns it. */
@@ -125,11 +151,12 @@ export function parseSseFrames(buffer: string): { frames: Array<{ event: string;
 const MAX_SSE_BUFFER = 64 * 1024;
 
 export function createBrainClient(options: BrainClientOptions): BrainClient {
-  async function call<T>(method: string, path: string, parse: (value: unknown) => T, body?: unknown, timeoutMs = REQUEST_TIMEOUT_MS): Promise<T> {
+  async function call<T>(method: string, path: string, parse: (value: unknown) => T, body?: unknown, timeoutMs = REQUEST_TIMEOUT_MS, signal?: AbortSignal): Promise<T> {
+    const timeout = AbortSignal.timeout(timeoutMs);
     const response = await options.fetch(path, {
       method,
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
     if (response.status === 409 && method === "PUT") {
       const conflict = BrainConflictBodySchema.safeParse(await response.json());
@@ -158,6 +185,13 @@ export function createBrainClient(options: BrainClientOptions): BrainClient {
     search: (query, limit = 20) => call("GET", `/api/brain/search?q=${encodeURIComponent(query)}&limit=${limit}`,
       (value) => BrainSearchResponseSchema.parse(value)),
     index: () => call("GET", "/api/brain/index", (value) => BrainIndexStateSchema.parse(value)),
+    graph: (query, signal) => call("GET", `/api/brain/graph?${graphQueryString(query)}`, (value) => BrainGraphSchema.parse(value), undefined, REQUEST_TIMEOUT_MS, signal),
+    settings: {
+      get: () => call("GET", "/api/brain/settings", (value) => BrainSettingsSchema.parse(value)),
+      pause: (baseRevision) => call("POST", "/api/brain/pause", (value) => BrainSettingsSchema.parse(value), { baseRevision }),
+      resume: (baseRevision) => call("POST", "/api/brain/resume", (value) => BrainSettingsSchema.parse(value), { baseRevision }),
+    },
+    privacy: () => call("GET", "/api/brain/privacy", (value) => BrainPrivacyFactsSchema.parse(value)),
     daily: {
       get: (date) => call("GET", `/api/brain/daily/${encodeURIComponent(date)}`, (value) => BrainDailyResponseSchema.parse(value)),
       open: (date) => call("POST", `/api/brain/daily/${encodeURIComponent(date)}`, (value) => BrainDailyResponseSchema.parse(value)),
