@@ -1,6 +1,6 @@
 import { sql } from "kysely";
 import {
-  DEFAULT_RABBIT_SLIDERS, MATRIX_RABBIT_ID, compileRabbitInstructions, lookFromSeed,
+  DEFAULT_RABBIT_SLIDERS, RABBIT_DEFAULT_BUDGET_MICRO_USD, MATRIX_RABBIT_ID, compileRabbitInstructions, lookFromSeed,
   type HatchCommitResponse, type HatchDraftPayload,
 } from "@matrix-os/contracts/rabbits";
 import { RabbitError } from "./errors.js";
@@ -72,7 +72,7 @@ export class RabbitHatchService {
           aspirations = ${JSON.stringify(payload.aspirations ?? [])}::jsonb, trait_chips = ${payload.traitChips ?? []}::text[],
           sliders = ${JSON.stringify(payload.sliders ?? DEFAULT_RABBIT_SLIDERS)}::jsonb,
           look = ${JSON.stringify(payload.look ?? lookFromSeed(created.agentId))}::jsonb,
-          autonomy = ${payload.autonomy ?? "ask_risky"}, daily_budget_micro_usd = ${payload.dailyBudgetMicroUsd ?? null},
+          autonomy = ${payload.autonomy ?? "ask_risky"}, daily_budget_micro_usd = ${payload.dailyBudgetMicroUsd === undefined ? RABBIT_DEFAULT_BUDGET_MICRO_USD : payload.dailyBudgetMicroUsd},
           home_computer_id = ${payload.homeComputerId ?? null}, voice_id = ${payload.voiceId ?? null},
           skill_areas = ${payload.skillAreas ?? []}::text[],
           template_ref = ${JSON.stringify({ draftId, source: draft.source })}::jsonb,

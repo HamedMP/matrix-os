@@ -17,15 +17,17 @@ export function useWarrens(client: RabbitsClient | undefined) {
     );
     return () => { cancelled = true; };
   }, [client, generation]);
-  const create = useCallback(async (name: string): Promise<string | null> => {
-    if (!client) return null;
+  /** Creates a warren; on failure returns safe copy for the form, which keeps the name for a retry. */
+  const create = useCallback(async (name: string): Promise<{ ok: true; warrenId: string } | { ok: false; error: string }> => {
+    if (!client) return { ok: false, error: "Warrens aren't available here." };
     try {
       const warren = await client.warrens.create({ clientRequestId: `req_${randomUUID()}`, name });
       refresh();
-      return warren.warrenId;
+      return { ok: true, warrenId: warren.warrenId };
     } catch (error: unknown) {
-      console.warn("[rabbits] warren create failed", error instanceof RabbitsClientError ? error.code : "UnknownError");
-      return null;
+      const code = error instanceof RabbitsClientError ? error.code : "UnknownError";
+      console.warn("[rabbits] warren create failed", code);
+      return { ok: false, error: code === "capacity" ? "You have 32 warrens. Remove one to add another." : "That warren didn't save. Try again." };
     }
   }, [client, refresh]);
   return { list, refresh, create };

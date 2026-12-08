@@ -4,7 +4,7 @@ import { z } from "zod/v4";
 import {
   RabbitConflictBodySchema, RabbitErrorBodySchema, RabbitGetResponseSchema, RabbitLifeEventSchema, RabbitListResponseSchema,
   RabbitMemoryItemResponseSchema, RabbitMemoryListResponseSchema, RabbitProfileResponseSchema,
-  HatchCommitResponseSchema, HatchDraftResponseSchema, RabbitActivityResponseSchema, RabbitNeedsYouResponseSchema, RabbitSkillsResponseSchema,
+  HatchCommitResponseSchema, HatchDraftListResponseSchema, HatchDraftResponseSchema, RabbitActivityResponseSchema, RabbitNeedsYouResponseSchema, RabbitSkillsResponseSchema,
   RabbitTemplateListResponseSchema, RabbitRelationshipListResponseSchema, RabbitRoutineDayResponseSchema, type RabbitRoutineBlock, type RabbitRoutineSummary, RabbitRelationshipSchema, WarrenCardSchema,
   type RabbitRelationship, type RabbitRelationshipKind, WarrenListResponseSchema, WarrenResponseSchema,
   type Warren, type WarrenCard, type WarrenColumn, type WarrenMember, type WarrenSummary,
@@ -63,6 +63,9 @@ export interface RabbitsClient {
     create(input: { clientRequestId: string; source?: HatchDraft["source"]; payload?: HatchDraftPayload; templateId?: string }): Promise<HatchDraft>;
     update(draftId: string, input: { baseRevision: number; step?: HatchStep; payload?: HatchDraftPayload }): Promise<HatchDraft>;
     hatch(draftId: string, input: { baseRevision: number; clientRequestId: string }): Promise<HatchCommitResponse>;
+    /** Unfinished drafts, newest first (at most 10). */
+    list(signal?: AbortSignal): Promise<HatchDraft[]>;
+    discard(draftId: string): Promise<void>;
   };
   memory: {
     list(rabbitId: string, signal?: AbortSignal): Promise<RabbitMemoryItem[]>;
@@ -254,6 +257,12 @@ export function createRabbitsClient(options: {
       },
       async hatch(draftId, input) {
         return parse(HatchCommitResponseSchema, await send("POST", `/api/rabbits/drafts/${id(draftId)}/hatch`, input));
+      },
+      async list(signal) {
+        return parse(HatchDraftListResponseSchema, await request("/api/rabbits/drafts", signal)).drafts;
+      },
+      async discard(draftId) {
+        await deleteRequest(`/api/rabbits/drafts/${id(draftId)}`);
       },
     },
     memory: {

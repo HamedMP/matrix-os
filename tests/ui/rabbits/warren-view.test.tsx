@@ -32,4 +32,31 @@ describe("WarrenView (R.6)", () => {
     await act(async () => { fireEvent.change(select, { target: { value: "doing" } }); });
     expect(moveCard).toHaveBeenCalledWith("wrn_0123456789abcdef", "wcd_0123456789abcdef", { baseRevision: 1, column: "doing" });
   });
+
+  it("locks a card's move control until the saved revision is back", async () => {
+    let finish: () => void = () => undefined;
+    const moveCard = vi.fn(() => new Promise((resolve) => {
+      finish = () => resolve({ cardId: "wcd_0123456789abcdef", title: "Draft notes for 0.1.33", column: "doing", rank: 1, assignee: null, revision: 2, updatedAt: at });
+    }));
+    const client = { warrens: { get: vi.fn(async () => warren()), moveCard } } as unknown as RabbitsClient;
+    render(<WarrenView client={client} warrenId="wrn_0123456789abcdef" rabbits={[]} onBack={() => undefined} />);
+    const select = await screen.findByRole("combobox", { name: "Move Draft notes for 0.1.33" });
+    await act(async () => { fireEvent.change(select, { target: { value: "doing" } }); });
+    expect((screen.getByRole("combobox", { name: "Move Draft notes for 0.1.33" }) as HTMLSelectElement).disabled).toBe(true);
+    await act(async () => { finish(); });
+    expect((screen.getByRole("combobox", { name: "Move Draft notes for 0.1.33" }) as HTMLSelectElement).disabled).toBe(false);
+  });
+
+  it("keeps a card's text when it fails to save", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const addCard = vi.fn(async () => { throw new Error("offline"); });
+    const client = { warrens: { get: vi.fn(async () => warren()), addCard } } as unknown as RabbitsClient;
+    render(<WarrenView client={client} warrenId="wrn_0123456789abcdef" rabbits={[]} onBack={() => undefined} />);
+    const input = await screen.findByRole("textbox", { name: "Add a card" });
+    fireEvent.change(input, { target: { value: "Ship the notes" } });
+    await act(async () => { fireEvent.submit(input.closest("form")!); });
+    expect(addCard).toHaveBeenCalled();
+    expect((screen.getByRole("textbox", { name: "Add a card" }) as HTMLInputElement).value).toBe("Ship the notes");
+    expect(screen.getByText("The card didn't save.")).toBeTruthy();
+  });
 });

@@ -8,13 +8,18 @@ import { avatarStatusFor } from "./rabbit-presentation.js";
 /** R.1 sidebar pane: Your rabbits, Org rabbits (Wave 3) and Templates. */
 function WarrensSection({ warrens, rabbits, onOpenWarren, onNewWarren }: {
   warrens: readonly WarrenSummary[]; rabbits: readonly RabbitSummary[];
-  onOpenWarren?: (warrenId: string) => void; onNewWarren?: (name: string) => void;
+  onOpenWarren?: (warrenId: string) => void; onNewWarren?: (name: string) => Promise<string | null>;
 }) {
   const [naming, setNaming] = useState<string | null>(null);
-  const submit = (event: FormEvent) => {
+  const [failure, setFailure] = useState<string | null>(null);
+  const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (naming?.trim()) onNewWarren?.(naming.trim());
-    setNaming(null);
+    const name = naming?.trim();
+    if (!name || !onNewWarren) { setNaming(null); return; }
+    // The form closes only once the warren exists; a failure keeps the name and says why.
+    const error = await onNewWarren(name);
+    setFailure(error);
+    if (!error) setNaming(null);
   };
   return (
     <>
@@ -37,7 +42,10 @@ function WarrensSection({ warrens, rabbits, onOpenWarren, onNewWarren }: {
       </ul>
       {onNewWarren ? (naming === null
         ? <button type="button" className="matrix-rabbits-new-warren" onClick={() => setNaming("")}>New warren</button>
-        : <form onSubmit={submit}><input aria-label="Warren name" placeholder="Warren name" maxLength={60} value={naming} onChange={(event) => setNaming(event.target.value)} /></form>)
+        : <form onSubmit={(event) => void submit(event)}>
+          <input aria-label="Warren name" placeholder="Warren name" maxLength={60} value={naming} onChange={(event) => { setNaming(event.target.value); setFailure(null); }} />
+          {failure ? <p role="alert" className="matrix-rabbits-sidebar-error">{failure}</p> : null}
+        </form>)
         : null}
     </>
   );
@@ -46,7 +54,8 @@ function WarrensSection({ warrens, rabbits, onOpenWarren, onNewWarren }: {
 export function RabbitSidebar({ rabbits, currentId, onOpen, onNewRabbit, onHatchByChat, warrens = [], onOpenWarren, onNewWarren }: {
   warrens?: readonly WarrenSummary[];
   onOpenWarren?: (warrenId: string) => void;
-  onNewWarren?: (name: string) => void;
+  /** Resolves to null once created, or to safe copy explaining the failure. */
+  onNewWarren?: (name: string) => Promise<string | null>;
   rabbits: readonly RabbitSummary[];
   currentId?: string;
   onOpen?: (rabbit: RabbitSummary) => void;
