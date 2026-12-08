@@ -1,0 +1,48 @@
+.matrix-ap-routes > header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.matrix-ap-routes h2 { margin: 0; font-size: 15px; font-weight: 600; line-height: 20px; }
+.matrix-ap-routes header p { margin: 2px 0 0; color: var(--matrix-ap-muted); font-size: 12px; }
+.matrix-ap-routes-scroll {
+  overflow: auto;
+  border: 1px solid var(--matrix-ap-border);
+  border-radius: 12px;
+  background: var(--matrix-ap-surface);
+}
+.matrix-ap-routes table { width: 100%; min-width: 460px; border-spacing: 0; text-align: left; }
+.matrix-ap-routes th, .matrix-ap-routes td { padding: 8px 12px; overflow-wrap: anywhere; }
+.matrix-ap-routes thead { background: var(--matrix-ap-sunken); color: var(--matrix-ap-muted); }
+.matrix-ap-routes thead th { font-size: 11px; font-weight: 400; }
+.matrix-ap-routes th:first-child { width: 23%; padding-left: 16px; }
+.matrix-ap-routes th:nth-child(2) { width: 30%; }
+.matrix-ap-routes thead th:last-child { padding-right: 36px; text-align: right; }
+.matrix-ap-route { position: relative; font-size: 12px; }
+.matrix-ap-route > * { border-top: 1px solid var(--matrix-ap-border); }
+.matrix-ap-route button {
+  display: inline-flex; align-items: center; gap: 8px;
+  min-height: 27px; padding: 0;
+  border: 0; background: transparent; color: inherit;
+  font: inherit; font-weight: 500; text-align: left; cursor: pointer;
+}
+.matrix-ap-route button::after { position: absolute; inset: 0; content: ""; }
+.matrix-ap-route:focus-within { outline: 2px solid var(--matrix-ap-focus); outline-offset: -2px; }
+.matrix-ap-route:hover { background: var(--matrix-ap-sunken); }
+.matrix-ap-route td:nth-child(2) { color: var(--matrix-ap-muted); }
+.matrix-ap-route td:last-child { text-align: right; padding-right: 18px; }
+.matrix-ap-route td:last-child::after {
+  display: inline-block; content: ""; width: 6px; height: 6px; margin-left: 12px;
+  vertical-align: middle; border: solid var(--matrix-ap-muted); border-width: 1px 1px 0 0;
+  transform: rotate(45deg);
+}
+.matrix-ap-route:has([aria-expanded="true"]) td:last-child::after { transform: rotate(135deg); }
+.matrix-ap-route .matrix-ap-agent-logo, .matrix-ap-route .matrix-ap-agent-logo img { width: 16px; height: 16px; }
+.matrix-ap-route .matrix-ap-agent-logo { flex: 0 0 16px; }
+.matrix-ap-route .matrix-ap-status-chip { font-size: 11px; white-space: normal; }
+.matrix-ap-route .matrix-ap-status-chip i { display: none; }
+.matrix-ap-route-accounts > summary { cursor: pointer; font-size: 14px; font-weight: 500; }
+.matrix-ap-route-accounts .matrix-ap-refresh { margin-block: 12px; flex-wrap: wrap; }
+.matrix-ap-routes .matrix-ap-agent-details { padding: 8px 4px; }

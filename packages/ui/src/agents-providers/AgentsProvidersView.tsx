@@ -1,4 +1,6 @@
 import {BotUseAuthorizationPanel} from "./BotUseAuthorizationPanel.js";
+import { Plus } from "lucide-react";
+import { Button } from "../Button.js";
 import type { ProviderWorkflowUICapability } from "./types.js";
 import { HarnessWorkflowPanel } from "./HarnessWorkflowPanel.js";
 import { ReadOnlyNotice } from "./ReadOnlyNotice.js";
@@ -41,6 +43,7 @@ function supportedActions(snapshot: ProviderSettingsSnapshot): readonly Supporte
 
 export function AgentsProvidersView({
   snapshot,
+  studioRoutes = false,
   capabilityRefreshRevision,
   selectedHarnessId,
   connectionAttempt = null,
@@ -63,6 +66,8 @@ export function AgentsProvidersView({
   speechClient,
 }: AgentsProvidersViewProps) {
   const root = useRef<HTMLDivElement>(null);
+  const accountsPanel = useRef<HTMLDetailsElement>(null);
+  const accountsActions = useRef<HTMLElement>(null);
   const capabilityRefreshKey = capabilityRefreshRevision ?? snapshot.refreshedAt;
   const nativeObservationTime = useNativeObservationClock(snapshot.refreshedAt, snapshot.accounts);
   const [localChatgptRefreshRevision, setLocalChatgptRefreshRevision] = useState(0);
@@ -172,9 +177,36 @@ export function AgentsProvidersView({
   const mutationsDisabled = busy || readOnly || gatewayPending || enablement.pending;
   const errorPresentation = settingsErrorPresentation(gatewayError ? null : visibleError);
 
+  const gatewayPanel = (
+    <GatewayPanel
+      key={gatewaySource?.id ?? "matrix-ai-unconfigured"}
+      source={gatewaySource} policy={snapshot.gatewayPolicy} provider={gatewayProvider}
+      modelInventory={snapshot.matrixModelInventory}
+      speechPreviewQuota={speechClient ? speechPreviewQuota : undefined}
+      onUsageHistory={onLoadUsageHistory ? () => setHistoryLoader(() => onLoadUsageHistory) : undefined}
+      disabled={mutationsDisabled} canSetBudget={supports("set_gateway_budget")}
+      canSetAllowlist={supports("set_gateway_allowlist")} canAddCredit={supports("add_credit")}
+      canSetUpstream={supports("set_gateway_upstream")} upstreamPreference={snapshot.upstreamPreference}
+      onMutate={onMutate} onAddCredit={onAddCredit} onRefresh={refreshSettings}
+      selectedAgentName={harness?.displayName ?? null}
+      selectedAgentEnabled={harness?.enabled ?? false}
+      selectedModelName={gatewayModel?.displayName ?? null}
+      isSelected={gatewaySelected}
+      savedRouteUnavailable={gatewaySource !== null && harness?.accessSourceId === gatewaySource.id && !gatewaySelected}
+      compatibleAgents={compatibleGatewayAgents}
+      onChooseAgent={(id) => { setExpandedRowId(id); setExpandedRowKind(snapshot.harnesses.find(item => item.id === id)?.harness ?? null); onSelectHarness(id); }}
+      onUseGateway={useGateway}
+      subscriptions={<YourSubscriptions focusRef={studioRoutes ? accountsActions : undefined} snapshot={snapshot} capabilities={workflowCapabilities} client={workflowClient}
+        localChatgptClient={localChatgptClient} localChatgptRefreshRevision={localChatgptRefreshRevision} onLocalChatgptChanged={onLocalChatgptChanged}
+        matrixAnthropicClient={matrixAnthropicClient}
+        operationIds={operationIds} workflowStatus={workflowStatus} forbidden={workflowPermission === "forbidden"}
+        disabled={busy || gatewayPending || enablement.pending} onRefresh={refreshSettings}
+        onOpen={(id, kind) => { setExpandedRowId(id); setExpandedRowKind(kind); setSubscriptionTarget(id); if (snapshot.harnesses.some(item => item.id === id)) onSelectHarness(id); }} />}
+    />
+  );
   return (
-    <div ref={root} className="matrix-agents-providers" aria-busy={busy || gatewayPending ? "true" : undefined}>
-      <header className="matrix-ap-page-head">
+    <div ref={root} className="matrix-agents-providers" data-studio-routes={studioRoutes || undefined} aria-busy={busy || gatewayPending ? "true" : undefined}>
+      {!studioRoutes && <header className="matrix-ap-page-head">
         <div>
           <span className="matrix-ap-eyebrow">Settings</span>
           <h1>Agents &amp; providers</h1>
@@ -187,7 +219,7 @@ export function AgentsProvidersView({
           ) : null}
           <button type="button" className="matrix-ap-icon-button" aria-label="Refresh provider status" onClick={refreshSettings} disabled={busy}>↻</button>
         </div>
-      </header>
+      </header>}
 
       {snapshot.access.mode === "read_only" ? <ReadOnlyNotice access={snapshot.access} /> : null}
       {visibleError || gatewayError ? (
@@ -199,32 +231,13 @@ export function AgentsProvidersView({
 
       {historyLoader && historyLoader === onLoadUsageHistory ? <UsageHistoryDialog load={historyLoader} onClose={() => setHistoryLoader(undefined)} /> : null}
       <div className="matrix-ap-workspace">
-        <GatewayPanel
-          key={gatewaySource?.id ?? "matrix-ai-unconfigured"}
-          source={gatewaySource} policy={snapshot.gatewayPolicy} provider={gatewayProvider}
-          modelInventory={snapshot.matrixModelInventory}
-          speechPreviewQuota={speechClient ? speechPreviewQuota : undefined}
-          onUsageHistory={onLoadUsageHistory ? () => setHistoryLoader(() => onLoadUsageHistory) : undefined}
-          disabled={mutationsDisabled} canSetBudget={supports("set_gateway_budget")}
-          canSetAllowlist={supports("set_gateway_allowlist")} canAddCredit={supports("add_credit")}
-          canSetUpstream={supports("set_gateway_upstream")} upstreamPreference={snapshot.upstreamPreference}
-          onMutate={onMutate} onAddCredit={onAddCredit} onRefresh={refreshSettings}
-          selectedAgentName={harness?.displayName ?? null}
-          selectedAgentEnabled={harness?.enabled ?? false}
-          selectedModelName={gatewayModel?.displayName ?? null}
-          isSelected={gatewaySelected}
-          savedRouteUnavailable={gatewaySource !== null && harness?.accessSourceId === gatewaySource.id && !gatewaySelected}
-          compatibleAgents={compatibleGatewayAgents}
-          onChooseAgent={(id) => { setExpandedRowId(id); setExpandedRowKind(snapshot.harnesses.find(item => item.id === id)?.harness ?? null); onSelectHarness(id); }}
-          onUseGateway={useGateway}
-          subscriptions={<YourSubscriptions snapshot={snapshot} capabilities={workflowCapabilities} client={workflowClient}
-            localChatgptClient={localChatgptClient} localChatgptRefreshRevision={localChatgptRefreshRevision} onLocalChatgptChanged={onLocalChatgptChanged}
-            matrixAnthropicClient={matrixAnthropicClient}
-            operationIds={operationIds} workflowStatus={workflowStatus} forbidden={workflowPermission === "forbidden"}
-            disabled={busy || gatewayPending || enablement.pending} onRefresh={refreshSettings}
-            onOpen={(id, kind) => { setExpandedRowId(id); setExpandedRowKind(kind); setSubscriptionTarget(id); if (snapshot.harnesses.some(item => item.id === id)) onSelectHarness(id); }} />}
-        />
+        {!studioRoutes && gatewayPanel}
         <HarnessRail
+          studioModelProviders={studioRoutes ? snapshot.modelProviders : undefined}
+          studioActions={studioRoutes && !readOnly ? <Button tone="studio" variant="secondary" size="sm" disabled={mutationsDisabled || workflowPermission === "forbidden"} onClick={() => {
+            if (accountsPanel.current) accountsPanel.current.open = true;
+            accountsActions.current?.focus();
+          }}><Plus size={12} aria-hidden />Add account</Button> : null}
           harnesses={snapshot.harnesses}
           inventory={inventoryHarnesses}
           catalog={(snapshot.harnessCatalog ?? []).filter((entry) => !snapshot.harnesses.some((item) => item.harness === entry.harness) && !inventoryHarnesses.some((item) => item.harness === entry.harness))}
@@ -429,9 +442,18 @@ export function AgentsProvidersView({
         {snapshot.harnesses.length === 0 && inventoryHarnesses.length === 0 && (snapshot.harnessCatalog?.length ?? 0) === 0 ? (
           <div className="matrix-ap-empty-state">
             <strong>No agents found</strong>
-            <span>Use + Add agent above to install or connect an agent.</span>
+            {supports("add_harness") && configurationHarnessKinds.length > 0 && <span>{studioRoutes ? "Open Accounts and credit to add an agent." : "Use + Add agent above to install or connect an agent."}</span>}
           </div>
         ) : null}
+        {studioRoutes && <details ref={accountsPanel} className="matrix-ap-route-accounts">
+          <summary>Accounts and credit</summary>
+          <div className="matrix-ap-refresh">
+            <CheckedAt key={snapshot.refreshedAt} value={snapshot.refreshedAt} />
+            <button type="button" className="matrix-ap-button" onClick={refreshSettings} disabled={busy}>Refresh provider status</button>
+            {supports("add_harness") && configurationHarnessKinds.length > 0 && <button type="button" className="matrix-ap-button" onClick={() => setAddOpen(true)} disabled={mutationsDisabled}>Add agent</button>}
+          </div>
+          {gatewayPanel}
+        </details>}
       </div>
 
       {addOpen && supports("add_harness") ? (

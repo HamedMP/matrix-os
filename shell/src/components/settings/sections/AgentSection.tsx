@@ -14,8 +14,10 @@ import { PROVIDER_SETTINGS_CHANGED_EVENT } from "@/lib/canonical-provider-setup"
 
 export function AgentSection({
   onOpenTerminal,
+  studioRoutes,
   automaticCreditRefreshEnabled = false,
 }: {
+  studioRoutes?: boolean;
   automaticCreditRefreshEnabled?: boolean;
   onOpenTerminal?: (terminalSessionId: string) => void;
 }) {
@@ -91,8 +93,9 @@ export function AgentSection({
   }
 
   return (
-    <div className="px-5 py-6" data-provider-settings-adapter="shared">
+    <div className={studioRoutes ? undefined : "px-5 py-6"} data-provider-settings-adapter="shared">
       <AgentsProvidersView
+        studioRoutes={studioRoutes}
         key={`${identityKey}:${runtimeSlot}`}
         snapshot={controller.snapshot}
         capabilityRefreshRevision={controller.capabilityRefreshRevision}

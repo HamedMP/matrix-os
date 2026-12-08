@@ -53,6 +53,7 @@ export type ProviderSettingsMutationIntent =
       selectedUpstream: import("@matrix-os/contracts").FundedAiUpstreamPreferenceValue };
 
 export interface AgentsProvidersViewProps {
+  studioRoutes?: boolean;
   snapshot: ProviderSettingsSnapshot;
   /** Controller discovery revision; native timestamp-only renewals leave it stable. */
   capabilityRefreshRevision?: number;

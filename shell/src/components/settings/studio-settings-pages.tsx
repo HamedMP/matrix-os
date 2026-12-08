@@ -53,7 +53,7 @@ const PAGES: SettingsPage[] = [
         const host = ctx(context);
         return (
           <>
-            <AgentSection automaticCreditRefreshEnabled={host.open} onOpenTerminal={host.onOpenProviderTerminalSession} />
+            <AgentSection studioRoutes automaticCreditRefreshEnabled={host.open} onOpenTerminal={host.onOpenProviderTerminalSession} />
             <AccountPoolSection />
           </>
         );

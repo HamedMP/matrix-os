@@ -75,12 +75,14 @@ function ProviderSettingsUnavailable({
 
 function ConnectedAgentsProvidersAdapter({
   api,
+  studioRoutes,
   identityKey,
   platformHost,
   runtimeSlot,
   automaticCreditRefreshEnabled,
 }: {
   api: ApiClient;
+  studioRoutes?: boolean;
   identityKey: string;
   platformHost: string;
   runtimeSlot: string;
@@ -182,6 +184,7 @@ function ConnectedAgentsProvidersAdapter({
   return (
     <>
     <AgentsProvidersView
+      studioRoutes={studioRoutes}
       snapshot={controller.snapshot}
       capabilityRefreshRevision={controller.capabilityRefreshRevision}
       selectedHarnessId={controller.selectedHarnessId}
@@ -233,7 +236,7 @@ function ConnectedAgentsProvidersAdapter({
   );
 }
 
-export default function AgentsProvidersAdapter({ automaticCreditRefreshEnabled = false }: { automaticCreditRefreshEnabled?: boolean }) {
+export default function AgentsProvidersAdapter({ automaticCreditRefreshEnabled = false, studioRoutes }: { automaticCreditRefreshEnabled?: boolean; studioRoutes?: boolean }) {
   const status = useConnection((state) => state.status);
   const handle = useConnection((state) => state.handle);
   const userId = useConnection((state) => state.userId);
@@ -256,6 +259,7 @@ export default function AgentsProvidersAdapter({ automaticCreditRefreshEnabled =
 
   return (
     <ConnectedAgentsProvidersAdapter
+      studioRoutes={studioRoutes}
       key={identityKey}
       api={api}
       identityKey={identityKey}
