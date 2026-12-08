@@ -37,8 +37,8 @@ describe("GET /api/terminal/search", () => {
   it("passes filters through and refuses collaborators", async () => {
     let seen: unknown;
     const hono = app({ search: async (input) => { seen = input; return EMPTY; } });
-    await hono.request("/api/terminal/search?q=deploy&limit=5&agentsOnly=true&since=2026-12-08T00:00:00.000Z");
-    expect(seen).toEqual({ q: "deploy", limit: 5, agentsOnly: true, since: "2026-12-08T00:00:00.000Z" });
+    await hono.request("/api/terminal/search?q=deploy&limit=5&agentsOnly=true&since=2026-12-08T00:00:00.000Z&computer=main");
+    expect(seen).toEqual({ q: "deploy", limit: 5, agentsOnly: true, since: "2026-12-08T00:00:00.000Z", computer: "main" });
     expect((await app({ search: async () => EMPTY }, "guest").request("/api/terminal/search?q=a")).status).toBe(403);
   });
 
