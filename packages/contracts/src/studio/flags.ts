@@ -33,6 +33,8 @@ export function lookupMatrixFlag(flags: ReadonlyMap<string, boolean>, name: stri
   const explicit = flags.get(name);
   if (explicit !== undefined) return explicit && (name === "studio_v2" || flags.get("studio_v2") !== false);
   if (flags.get("studio_v2") === false) return false;
+  // D19: `all` never turns on a kill switch; those turn on only by explicit name.
+  if (name.endsWith("_kill")) return fallback;
   return flags.get(MATRIX_FLAGS_ALL) ?? fallback;
 }
 
