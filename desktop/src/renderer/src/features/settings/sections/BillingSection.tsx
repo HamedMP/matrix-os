@@ -3,6 +3,7 @@ import {
   MatrixBillingStatusSchema,
   getMatrixBillingDefaultPlanSlug,
   getMatrixBillingTrialDurationDays,
+  MATRIX_BILLING_DEFAULT_PLAN_HEADER,
   MATRIX_HOSTED_TRIAL_RETENTION_NOTICE,
   MATRIX_HOSTED_BILLING_REGIONS,
   MATRIX_LARGE_SHAPE_CONTACT,
@@ -147,7 +148,9 @@ function useBillingStatus() {
     setLoading(true);
     setError(false);
     try {
-      const raw = await api.get<unknown>("/billing/status?trialOfferVersion=2");
+      const raw = await api.get<unknown>("/billing/status?trialOfferVersion=2", {
+        headers: { [MATRIX_BILLING_DEFAULT_PLAN_HEADER]: "1" },
+      });
       const parsed = MatrixBillingStatusSchema.parse(raw);
       if (refreshSequence !== refreshSequenceRef.current) return;
       setStatus(parsed);

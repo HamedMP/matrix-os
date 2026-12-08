@@ -2,6 +2,7 @@ import type { Context, Handler } from 'hono';
 import { z } from 'zod/v4';
 import {
   MATRIX_HOSTED_BILLING_REGIONS,
+  MATRIX_BILLING_DEFAULT_PLAN_HEADER,
   MatrixBillingStatusSchema,
   type MatrixBillingPublicEntitlement,
 } from '@matrix-os/contracts';
@@ -13,7 +14,7 @@ import {
 import {
   parseBillingEntitlementRecord, deriveStripeEntitlement, loadStripePriceCatalog,
   loadRuntimeCatalog, computeEffectiveEntitlement, parseBillingOverrideRecord,
-  getRuntimeAccessDecision, projectPublicBillingEntitlement,
+  getRuntimeAccessDecision, projectPublicBillingEntitlement, catalogDefaultCheckoutPlan,
 } from './billing.js';
 import type { StripeBillingClient } from './billing-routes.js';
 import { RuntimeSlotSchema } from './customer-vps-schema.js';
@@ -41,6 +42,8 @@ export function createBillingStatusHandler(options: {
   resolveFreePlanEligibility?: (clerkUserId: string, runtimeSlot: string) => Promise<boolean>;
 }): Handler {
   const { env, now, cardTrialDays } = options;
+  const runtimeCatalog = loadRuntimeCatalog(env);
+  const defaultPlanSlug = catalogDefaultCheckoutPlan(runtimeCatalog);
   return async (c) => {
     const clerkUserId = await options.resolveClerkUserId(c);
     if (!clerkUserId) return c.json({ error: 'Unauthorized' }, 401);
@@ -73,7 +76,7 @@ export function createBillingStatusHandler(options: {
             items: [{ priceId: selectedSubscription.stripePriceId, quantity: 1 }],
           }, {
             priceCatalog: loadStripePriceCatalog(env),
-            runtimeCatalog: loadRuntimeCatalog(env),
+            runtimeCatalog,
             now: currentTime,
           })
           : null, currentTime);
@@ -134,7 +137,7 @@ export function createBillingStatusHandler(options: {
       const placement = options.resolveRuntimePlacement(machine?.location);
       const response = MatrixBillingStatusSchema.safeParse({
         entitlement: entitlement
-          ? projectPublicBillingEntitlement(entitlement, loadRuntimeCatalog(env), {
+          ? projectPublicBillingEntitlement(entitlement, runtimeCatalog, {
             portalAvailable: customer !== undefined,
             recurringPrice,
             runtimePlacement: placement ? {
@@ -149,7 +152,10 @@ export function createBillingStatusHandler(options: {
         // Released native clients validate the legacy object strictly. Only
         // upgraded clients explicitly requesting v2 receive plan-aware fields.
         trialOffer: query.data.trialOfferVersion === '2'
-          ? trialOffer
+          ? {
+              ...trialOffer,
+              ...(defaultPlanSlug && c.req.header(MATRIX_BILLING_DEFAULT_PLAN_HEADER) === '1' ? { defaultPlanSlug } : {}),
+            }
           : { eligible: trialOffer.eligible, durationDays: trialOffer.durationDays },
         activeCheckout,
       });
@@ -157,6 +163,7 @@ export function createBillingStatusHandler(options: {
         console.error('[billing] status response validation failed');
         return c.json(BILLING_UNAVAILABLE_RESPONSE, 503);
       }
+      c.header('Vary', MATRIX_BILLING_DEFAULT_PLAN_HEADER, { append: true });
       return c.json(response.data, 200);
     } catch (err: unknown) {
       console.error('[billing] status lookup failed:', err instanceof Error ? err.message : String(err));

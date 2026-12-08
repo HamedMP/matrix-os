@@ -1,3 +1,4 @@
+import { getMatrixBillingDefaultPlanSlug, MatrixBillingStatusSchema } from '@matrix-os/contracts';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createBillingRoutes, type StripeBillingClient } from '../../packages/platform/src/billing-routes.js';
@@ -56,6 +57,25 @@ describe('Starter-only trial checkout', () => {
     expect((await checkout(after, 'matrix_builder')).status).toBe(200);
     expect(stripe.createCheckoutSession).toHaveBeenCalledWith(expect.objectContaining({ trialPeriodDays: null }));
   });
+  it('defaults the no-trial picker to Starter when checkout waitlists the metal Builder', async () => {
+    const statusPath = '/billing/status?trialOfferVersion=2';
+    const headers = { 'x-matrix-billing-default-plan': '1' };
+    const studio = app({ ...LIFECYCLE, MATRIX_RUNTIME_CATALOG: 'studio-v2' });
+    const status = MatrixBillingStatusSchema.parse(await (await studio.request(statusPath, { headers })).json());
+    expect(status.trialOffer.eligible).toBe(false);
+    expect(getMatrixBillingDefaultPlanSlug(status.trialOffer)).toBe('matrix_starter');
+
+    const builder = await checkout(studio, 'matrix_builder');
+    expect(builder.status).toBe(409);
+    await expect(builder.json()).resolves.toEqual({ error: 'builder_waitlist' });
+    expect((await checkout(studio, getMatrixBillingDefaultPlanSlug(status.trialOffer))).status).toBe(200);
+
+    const legacy = await (await studio.request(statusPath)).json();
+    expect(legacy.trialOffer).not.toHaveProperty('defaultPlanSlug');
+    const current = MatrixBillingStatusSchema.parse(await (await app(LIFECYCLE).request(statusPath, { headers })).json());
+    expect(getMatrixBillingDefaultPlanSlug(current.trialOffer)).toBe('matrix_builder');
+  });
+
   it('still honors a trial checkout reserved before the lifecycle switch turned on', async () => {
     await claimCardTrialCheckoutAttempt(db, {
       id: 'attempt_before_switch', clerkUserId: 'user_trial', runtimeSlot: 'primary',
