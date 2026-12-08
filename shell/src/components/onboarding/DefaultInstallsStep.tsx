@@ -5,6 +5,7 @@ import Image from "next/image";
 import { CheckIcon, Loader2Icon, ServerIcon } from "@/lib/hugeicons";
 import { MATRIX_TELEMETRY_EVENTS } from "@matrix-os/observability/events";
 import { FREE_PLAN_COPY } from "@matrix-os/contracts/free-plan-copy";
+import { freeSleepCopy, useStudioLifecycleEnabled } from "@/lib/billing";
 
 import {
   capturePostHogEvent,
@@ -364,6 +365,7 @@ export function DeveloperToolsSelector({
 
 /** The free plan's fixed preinstalls, shown read-only in place of the selector. */
 function FreePreinstallsNote() {
+  const studioLifecycle = useStudioLifecycleEnabled();
   const tools = developerToolOptions.filter((tool) => FREE_PREINSTALLED_TOOL_IDS.includes(tool.id));
   return (
     <section className="max-w-3xl rounded-2xl border border-border/70 bg-background/55 p-3 sm:p-4">
@@ -379,7 +381,7 @@ function FreePreinstallsNote() {
         </ul>
       </div>
       <p className="px-1 text-xs text-forest/65">{FREE_PREINSTALLS_NOTE}</p>
-      <p className="mt-2 px-1 text-xs text-forest/65">{FREE_PLAN_COPY.sleep}</p>
+      <p className="mt-2 px-1 text-xs text-forest/65">{freeSleepCopy(studioLifecycle)}</p>
     </section>
   );
 }
