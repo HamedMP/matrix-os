@@ -171,3 +171,12 @@ export const ViewInstallResultSchema = z.object({
   scopes: z.array(z.string().max(64)).max(64),
 });
 export type ViewInstallResult = z.infer<typeof ViewInstallResultSchema>;
+
+/** Uninstall keeps the files for 10 minutes so Undo can bring the view back (spec 2773 E5). */
+export const VIEW_UNDO_TTL_MS = 10 * 60 * 1000;
+export const ViewUninstallResultSchema = z.object({
+  view: ViewIdSchema,
+  app: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/),
+  undo: z.object({ token: z.string().regex(/^vun_[a-z0-9]{24}$/), expiresAt: z.string().max(40) }),
+});
+export type ViewUninstallResult = z.infer<typeof ViewUninstallResultSchema>;

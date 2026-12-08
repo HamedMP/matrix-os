@@ -20,6 +20,7 @@ import { ExternalActionSchema } from "#public-api/tokens";
 import { StreamSubscribeInputSchema } from "#public-api/stream";
 import {
   ViewIdSchema, ViewInstallPreviewSchema, ViewInstallResultSchema, ViewInstallSourceSchema, ViewListSchema, ViewStateDocumentSchema, ViewStateSchema,
+  ViewUninstallResultSchema,
 } from "#view-registry";
 
 /**
@@ -249,6 +250,17 @@ const coreOperations = {
     since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "views.install",
     input: z.strictObject({ view: ViewIdSchema }),
     output: z.object({ view: ViewIdSchema, enabled: z.boolean() }),
+  },
+  /** Removes a view installed from Git; its files are kept 10 minutes for `views.restore`. */
+  "views.uninstall": {
+    since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "views.install",
+    input: z.strictObject({ view: ViewIdSchema }),
+    output: ViewUninstallResultSchema,
+  },
+  "views.restore": {
+    since: 1, kind: "call", target: "gateway", surfaces: "all", scope: "views.install",
+    input: z.strictObject({ token: z.string().regex(/^vun_[a-z0-9]{24}$/) }),
+    output: z.object({ app: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/) }),
   },
   /** B5 watchdog: the view host reports that a view crashed or stopped answering; the third in 10 minutes marks it crashed. */
   "views.crash.report": {

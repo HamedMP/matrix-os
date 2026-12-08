@@ -125,5 +125,17 @@ export function registerViewOperations(deps: { kysely: () => Kysely<any> | null;
     try { return { ok: true, result: await installer!.commit(input.previewId, input.scopes) }; }
     catch (error: unknown) { return installFailure(error); }
   });
+  registerOperationHandler("views.uninstall", async (_principal, input, ctx) => {
+    const off = await installGate(ctx as never);
+    if (off) return off;
+    try { return { ok: true, result: await installer!.uninstall(input.view) }; }
+    catch (error: unknown) { return installFailure(error); }
+  });
+  registerOperationHandler("views.restore", async (_principal, input, ctx) => {
+    const off = await installGate(ctx as never);
+    if (off) return off;
+    try { return { ok: true, result: await installer!.undo(input.token) }; }
+    catch (error: unknown) { return installFailure(error); }
+  });
   return { close: async () => { await installer?.close(); } };
 }
