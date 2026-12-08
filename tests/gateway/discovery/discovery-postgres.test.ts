@@ -89,6 +89,45 @@ describe.skipIf(!POSTGRES_URL)("Discover on real PostgreSQL: concurrency", () =>
     return pid;
   };
 
+  it("reports the retention gap when a prune commits during a poll", async () => {
+    const writer = connect();
+    await runDiscoveryMigrations(writer);
+    const pid = await seedProgramme(writer);
+    const now = new Date();
+    const old = new Date(now.getTime() - 40 * 24 * 60 * 60 * 1000);
+    await writer.transaction().execute(async (trx) => {
+      await appendDiscoveryEvent(trx, pid, "programme.updated", { n: 1 }, old);
+      await appendDiscoveryEvent(trx, pid, "programme.updated", { n: 2 }, now);
+    });
+    await delivered(writer, pid, 0, 2);
+
+    // Let retention commit after a standalone watermark read, but before reading
+    // any page rows. A combined read sees the post-prune state in one snapshot.
+    const prune = async () => { expect(await pruneDiscoveryEvents(writer, now)).toBe(1); };
+    const { promise: pruned, resolve: done, reject: failed } = Promise.withResolvers<void>();
+    const reader = pg.connect(2, async (connection) => {
+      const execute = connection.executeQuery.bind(connection);
+      connection.executeQuery = async (query) => {
+        const readsPage = /order by .*cursor_seq/.test(query.sql);
+        const readsWatermark = query.sql.includes("discovery_event_watermarks");
+        if (readsPage && readsWatermark) {
+          await prune();
+        } else if (readsWatermark) {
+          const result = await execute(query);
+          await prune().then(done, failed);
+          return result;
+        } else if (readsPage) {
+          await pruned;
+        }
+        return execute(query);
+      };
+    });
+    dbs.push(reader);
+    const page = await listDiscoveryEvents(reader, pid, 0);
+    expect(page.items.map((event) => event.seq)).toEqual([2]);
+    expect(page.gap).toBe(true);
+  });
+
   it("delivers every event when an older transaction inserts after a younger one and commits first", async () => {
     const db = connect();
     await runDiscoveryMigrations(db);
