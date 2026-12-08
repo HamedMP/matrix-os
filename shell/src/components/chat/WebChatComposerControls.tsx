@@ -2,7 +2,8 @@
 import type { CanonicalProviderInstanceDescriptor, CanonicalProviderSetupAction } from "@matrix-os/contracts";
 import { canonicalProviderModelRouteLabel, isChatgptPlanChatRoute, isManagedPiBotRoute, isMatrixAnthropicChatRoute } from "@matrix-os/contracts";
 import { useState } from "react";
-import { ChatComposerOptionControls, ChatModelPicker, chatPermissionModeLabel, nextPlanInteractionMode, PlanModeControl, PLAN_INTERACTION_MODE, planModeSupported, useStudioV2Chat, type ChatComposerOptionControl } from "@matrix-os/ui";
+import { ChatComposerOptionControls, ChatMemorySwitch, ChatModelPicker, chatPermissionModeLabel, nextPlanInteractionMode, PlanModeControl, PLAN_INTERACTION_MODE, planModeSupported, useChatMemoryLearning, useStudioV2Chat, type ChatComposerOptionControl } from "@matrix-os/ui";
+import { webWs5ChatClient } from "./web-ws5-chat-client";
 import { getShellFeatureFlagSource } from "@/lib/posthog-client";
 import { Cpu } from "@/lib/hugeicons";
 import { openProviderSettings } from "@/lib/canonical-provider-setup";
@@ -16,7 +17,7 @@ function glyphKind(route: { instanceId: string; driverKind: CanonicalProviderIns
 }
 
 /** Model, effort and access pickers for the Web Chat composer toolbar, matching Electron Desktop. */
-export function WebChatComposerControls({ providerState, lockedInstanceId, permissionModeRequest = 0, modelPickerRequest = 0, onSetupAction, plan }: {
+export function WebChatComposerControls({ providerState, lockedInstanceId, permissionModeRequest = 0, modelPickerRequest = 0, onSetupAction, plan, chatId }: {
   providerState: ChatProviderState;
   lockedInstanceId?: string;
   /** Bumping this opens the Permission mode picker (or the narrow Chat settings menu). */
@@ -26,10 +27,13 @@ export function WebChatComposerControls({ providerState, lockedInstanceId, permi
   onSetupAction: (instance: CanonicalProviderInstanceDescriptor, action: CanonicalProviderSetupAction) => void;
   /** WS-5 Plan mode: Approve sends a follow-up in Act mode. */
   plan?: { canApprove: boolean; draftEmpty: boolean; onApprove(): void };
+  /** The open canonical chat, for its "Remember this chat" switch. */
+  chatId?: string | null;
 }) {
   const { selected, activeInstance } = providerState;
   const [flagSource] = useState(() => getShellFeatureFlagSource());
   const planEnabled = useStudioV2Chat(flagSource) === true;
+  const memory = useChatMemoryLearning(planEnabled ? webWs5ChatClient() : null, planEnabled && chatId?.startsWith("chat_") ? chatId : null);
   const label = canonicalProviderModelRouteLabel(activeInstance ?? undefined, providerState.displayModelLabel ?? "Choose model");
   const statusLabel = providerState.loading && providerState.selectionStatus !== "Credit reserved" ? null : providerState.selectionStatus;
   const controls: ChatComposerOptionControl[] = selected ? [
@@ -79,6 +83,7 @@ export function WebChatComposerControls({ providerState, lockedInstanceId, permi
           canApprove={plan?.canApprove} draftEmpty={plan?.draftEmpty}
           onApprove={plan ? () => { providerState.selectInteractionMode("default"); plan.onApprove(); } : undefined} />
       ) : null}
+      <ChatMemorySwitch learning={memory.learning} shared={memory.shared} error={memory.error} onChange={(next) => { void memory.set(next); }} />
     </>
   );
 }

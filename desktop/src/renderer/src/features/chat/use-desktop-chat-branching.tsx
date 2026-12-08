@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ChatForkProvenance, createWs5ChatClient, MessageActionBar, RewindConfirm, RewindMarker, useChatBranching, useStudioV2Chat, type Ws5ChatRequest } from "@matrix-os/ui";
+import { ChatForkProvenance, ChatMemorySwitch, createWs5ChatClient, MessageActionBar, RewindConfirm, RewindMarker, useChatBranching, useChatMemoryLearning, useStudioV2Chat, type Ws5ChatRequest } from "@matrix-os/ui";
 import type { ApiClient } from "../../lib/api";
 import type { ConversationMessagePresentation, ConversationPresentationCallbacks } from "../../components/conversation/presentation";
 import { createDesktopFeatureFlagSource } from "../support/desktop-feature-flags";
@@ -59,4 +59,13 @@ export function DesktopForkProvenance({ api, chatId, onOpenChat }: { api: ApiCli
   const enabled = useStudioV2Chat(flagSource);
   const request = useMemo(() => (api && enabled ? desktopWs5Request(api) : null), [api, enabled]);
   return request ? <ChatForkProvenance request={request} chatId={chatId} onOpenParent={onOpenChat} /> : null;
+}
+
+/** Electron Desktop "Remember this chat" switch for the composer toolbar (WS-5 C2). Null when the flags are off. */
+export function useDesktopChatMemorySwitch(api: ApiClient | null | undefined, chatId: string | null) {
+  const [flagSource] = useState(createDesktopFeatureFlagSource);
+  const enabled = useStudioV2Chat(flagSource) === true;
+  const client = useMemo(() => (api && enabled ? createWs5ChatClient(desktopWs5Request(api)) : null), [api, enabled]);
+  const memory = useChatMemoryLearning(client, chatId);
+  return client ? <ChatMemorySwitch learning={memory.learning} shared={memory.shared} error={memory.error} onChange={(next) => { void memory.set(next); }} /> : null;
 }
