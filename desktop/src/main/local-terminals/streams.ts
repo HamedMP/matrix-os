@@ -53,18 +53,21 @@ export function liveContents<Contents extends { isDestroyed(): boolean }>(
 const MAX_PORTS = 32;
 
 export function createLocalTerminalStreams<WindowPort>(options: {
-  /** The Terminal window, or null while it is closed. */
+  /** Where a port goes when no window asked for it: the Terminal window, or null while it is closed. */
   target(): LocalTerminalPortTarget<WindowPort> | null;
   createChannel(): { port1: LocalTerminalMainPort; port2: WindowPort };
 }) {
   // Insertion-ordered, so the first entry is the oldest.
   const ports = new Map<number, LocalTerminalMainPort>();
+  // The window each port went to (main window for Studio v2, or the Terminal window).
+  const owners = new Map<number, LocalTerminalPortTarget<WindowPort>>();
   let host: LocalTerminalStreamHost | null = null;
 
   function close(attachId: number, tellWindow: boolean): void {
     const port = ports.get(attachId);
     if (!port) return;
     ports.delete(attachId);
+    owners.delete(attachId);
     if (tellWindow) port.postMessage(LOCAL_TERMINAL_STREAM_CLOSED);
     port.close();
   }
@@ -81,11 +84,14 @@ export function createLocalTerminalStreams<WindowPort>(options: {
     }
   }
 
-  /** The attachment's port, created and handed to the window the first time it is needed. */
-  function open(attachId: number): LocalTerminalMainPort | null {
+  /**
+   * The attachment's port, created and handed to a window the first time it is
+   * needed: the window that attached when known, else the default target.
+   */
+  function open(attachId: number, requester?: LocalTerminalPortTarget<WindowPort> | null): LocalTerminalMainPort | null {
     const existing = ports.get(attachId);
     if (existing) return existing;
-    const target = options.target();
+    const target = requester ?? options.target();
     if (!target) return null;
     if (ports.size >= MAX_PORTS) {
       const oldest = ports.keys().next().value;
@@ -95,6 +101,7 @@ export function createLocalTerminalStreams<WindowPort>(options: {
     port1.on("message", (event) => receive(attachId, event.data));
     port1.start();
     ports.set(attachId, port1);
+    owners.set(attachId, target);
     target.postMessage(LOCAL_TERMINAL_PORT_CHANNEL, { attachId }, [port2]);
     return port1;
   }
@@ -119,8 +126,14 @@ export function createLocalTerminalStreams<WindowPort>(options: {
     sink,
     /** The host whose attachments these ports carry; set once it exists. */
     bind(next: LocalTerminalStreamHost): void { host = next; },
-    /** Makes sure the window has the attachment's port before it learns the id. */
-    open: (attachId: number): boolean => open(attachId) !== null,
+    /** Makes sure the window that attached has the attachment's port before it learns the id. */
+    open: (attachId: number, requester?: LocalTerminalPortTarget<WindowPort> | null): boolean => open(attachId, requester) !== null,
+    /** A window closed, reloaded or crashed: its ports go, and their attachments are returned to detach. */
+    releaseFor(window: unknown): number[] {
+      const gone = [...owners].filter(([, owner]) => owner === window).map(([attachId]) => attachId);
+      for (const attachId of gone) close(attachId, false);
+      return gone;
+    },
     /** The window detached: its port goes too. */
     release: (attachId: number): void => close(attachId, false),
     /** The window closed, reloaded or crashed. */
