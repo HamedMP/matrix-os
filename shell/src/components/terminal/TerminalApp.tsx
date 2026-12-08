@@ -65,6 +65,7 @@ import { useDesktopTerminalSessionState } from "./useDesktopTerminalSessionState
 import { useTerminalSessionCreate } from "./useTerminalSessionCreate";
 import { ShellSharedTerminal } from "./ShellSharedTerminal";
 import { useTerminalAddressOpen } from "./terminal-address-links";
+import { TerminalAddressHoverLayer } from "./TerminalAddressHoverLayer";
 
 export { TERMINAL_INPUT_EVENT };
 export type { TerminalInputEventDetail };
@@ -553,11 +554,14 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
     setFocusRequestId((current) => current + 1);
   };
 
-  // Address links (spec 2772 C1): focus the tab already showing that terminal, else attach a new tab to it.
-  useTerminalAddressOpen(({ sessionId, entry }) => {
-    const showing = tabsRef.current.find((tab) => getSessionIds(tab.paneTree).includes(sessionId));
-    if (showing) activateTab(showing.id);
-    else addTab(entry.cwd, entry.name, false, undefined, sessionId);
+  // Address links (spec 2772 C1): focus the pane already showing that terminal, else attach a new tab to it.
+  // Only the Terminal app whose window holds the clicked link sees the event.
+  useTerminalAddressOpen(containerRef, ({ sessionId, entry }) => {
+    const showing = tabsRef.current.find((tab) => getPaneIdsForSession(tab.paneTree, sessionId).length > 0);
+    if (showing) {
+      setActiveTabId(showing.id);
+      requestPaneFocus(getPaneIdsForSession(showing.paneTree, sessionId)[0] ?? getFirstPaneId(showing.paneTree));
+    } else addTab(entry.cwd, entry.name, false, undefined, sessionId);
   });
 
   const addTab = (cwd: string, label?: string, claude?: boolean, startupCommand?: string, sessionId?: string) => {
@@ -1254,6 +1258,7 @@ function LocalTerminalApp({ initialCommand, initialLabel, initialClaudeMode = fa
       onKeyDown={handleKeyDown}
     >
       <TerminalAppContext.Provider value={storeApi}>
+        {mobile ? null : <TerminalAddressHoverLayer containerRef={containerRef} />}
         {mobile ? (embeddedChrome ? <TerminalEmbeddedToolbar /> : <TerminalWorkspaceChrome />) : null}
         {terminalDesign && !mobile ? <TerminalDesignTabStrip design={terminalDesign} instanceId={tabStripInstanceId} /> : null}
         <div
