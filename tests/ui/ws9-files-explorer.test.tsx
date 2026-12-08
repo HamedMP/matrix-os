@@ -7,10 +7,13 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Hono } from "hono";
 import { registerFileRoutes } from "../../packages/gateway/src/server/file-routes.js";
+import { FilesListQuerySchema, encodeFilesListCursor } from "../../packages/contracts/src/files-api.js";
 import {
   FilesExplorer,
+  cachedFilesListing,
   clearFilesListingCacheForTests,
   createGatewayFilesProvider,
+  setFilesListingScope,
   type FilesComputer,
   type FilesProvider,
 } from "../../packages/ui/src/files";
@@ -135,5 +138,46 @@ describe("WS-9 B1 FilesExplorer on a real gateway", () => {
     fireEvent.click(row("docs"));
     fireEvent.keyDown(document.querySelector("[data-files-scroll]")!, { key: "ArrowDown" });
     expect([...document.querySelectorAll("[aria-selected='true']")].map((node) => node.getAttribute("data-file-row"))).toEqual(["a.txt"]);
+  });
+
+  it("opens files with ⌘-Down and leaves ⌘-Up to the parent-folder shortcut", async () => {
+    const opened: string[] = [];
+    render(<FilesExplorer computers={[main(gatewayProvider(homePath))]} initialLocation={{ computerId: "computer:main", path: "docs" }} onOpenFile={(_computer, path) => opened.push(path)} />);
+    await waitFor(async () => expect(await rows()).toEqual(["notes.md"]));
+    fireEvent.click(document.querySelector("[data-file-row='notes.md']")!);
+    fireEvent.keyDown(document.querySelector("[data-files-scroll]")!, { key: "ArrowDown", metaKey: true });
+    expect(opened).toEqual(["docs/notes.md"]);
+    fireEvent.keyDown(document.querySelector("[data-files-scroll]")!, { key: "ArrowUp", metaKey: true });
+    await waitFor(async () => expect(await rows()).toEqual(["docs", "readme.md"]));
+  });
+
+  it("navigates once to each folder another surface asks for", async () => {
+    const provider = gatewayProvider(homePath);
+    const { rerender } = render(<FilesExplorer computers={[main(provider)]} request={null} />);
+    await waitFor(async () => expect(await rows()).toEqual(["docs", "readme.md"]));
+    rerender(<FilesExplorer computers={[main(provider)]} request={{ id: 1, location: { computerId: "computer:main", path: "docs" } }} />);
+    await waitFor(async () => expect(await rows()).toEqual(["notes.md"]));
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(async () => expect(await rows()).toEqual(["docs", "readme.md"]));
+    // The same request does not pull the window back.
+    rerender(<FilesExplorer computers={[main(provider)]} request={{ id: 1, location: { computerId: "computer:main", path: "docs" } }} />);
+    expect(await rows()).toEqual(["docs", "readme.md"]);
+  });
+
+  it("never shows one account's cached listing to the next account", async () => {
+    setFilesListingScope("account-a");
+    render(<FilesExplorer computers={[main(gatewayProvider(homePath))]} />);
+    await waitFor(async () => expect(await rows()).toEqual(["docs", "readme.md"]));
+    expect(cachedFilesListing("computer:main", "")).not.toBeNull();
+    setFilesListingScope("account-b");
+    expect(cachedFilesListing("computer:main", "")).toBeNull();
+  });
+});
+
+describe("WS-9 list cursors", () => {
+  it("stay under the 512-character limit for a long folder path", () => {
+    const path = Array.from({ length: 40 }, (_, index) => `folder-${index}`).join("/").padEnd(400, "x");
+    const cursor = encodeFilesListCursor(path, 500);
+    expect(FilesListQuerySchema.safeParse({ path, cursor }).success).toBe(true);
   });
 });

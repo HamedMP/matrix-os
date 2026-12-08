@@ -17,13 +17,13 @@ export function registerFileTagsRecentsRoutes(app: Hono, deps: {
   homePath: string;
   repository: FileTagsRecentsRepository;
   ownerOf: (c: Context) => string;
-  enabled: () => boolean;
+  enabled: () => boolean | Promise<boolean>;
 }): void {
   const limit = bodyLimit({ maxSize: BODY_LIMIT, onError: (c) => c.json({ error: "Request body too large" }, 413) });
   const validPath = (path: string) => Boolean(resolveWithinHome(deps.homePath, path)) && !isLexicallyDeniedFileApiPath(deps.homePath, path);
 
   async function guarded(c: Context, run: (ownerId: string) => Promise<Response>): Promise<Response> {
-    if (!deps.enabled()) return c.json({ error: "unavailable" }, 503);
+    if (!(await deps.enabled())) return c.json({ error: "unavailable" }, 503);
     let ownerId: string;
     try {
       ownerId = deps.ownerOf(c);

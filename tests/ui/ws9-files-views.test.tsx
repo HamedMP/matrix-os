@@ -3,7 +3,7 @@ import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Hono } from "hono";
@@ -45,6 +45,16 @@ describe("WS-9 B2 view memory and CSV bounds", () => {
     expect(preferences.get("computer:main", `f${FILES_VIEW_PREFERENCE_LIMIT + 19}`)).toBe("icons");
     const restored = createFilesViewPreferences({ load: () => saved.at(-1), save: () => {} });
     expect(restored.get("computer:main", `f${FILES_VIEW_PREFERENCE_LIMIT + 19}`)).toBe("icons");
+  });
+
+  it("keeps a folder's view while it is being used, evicting the least recently used", () => {
+    const preferences = createFilesViewPreferences();
+    preferences.set("computer:main", "favourite", "icons");
+    for (let index = 0; index < FILES_VIEW_PREFERENCE_LIMIT - 1; index += 1) preferences.set("computer:main", `f${index}`, "gallery");
+    expect(preferences.get("computer:main", "favourite")).toBe("icons");
+    preferences.set("computer:main", "one-more", "columns");
+    expect(preferences.get("computer:main", "favourite")).toBe("icons");
+    expect(preferences.get("computer:main", "f0")).toBe("list");
   });
 
   it("caps a CSV preview at 5,000 rows and 64 columns", () => {
@@ -109,6 +119,48 @@ describe("WS-9 B2 Files views on a real gateway", () => {
     expect(document.querySelector("[data-file-tile='a-notes.md']")).toBeTruthy();
   });
 
+  it.each(["Icons", "Gallery"])("renames inline in the %s view, and right-clicking a tile acts on that file", async (view) => {
+    render(<FilesExplorer computers={[computerFor(homePath)]} />);
+    await ready();
+    fireEvent.click(screen.getByRole("button", { name: view }));
+    const tile = await waitFor(() => {
+      const element = document.querySelector("[data-file-tile='a-notes.md']");
+      if (!element) throw new Error("not yet");
+      return element;
+    });
+    fireEvent.contextMenu(tile);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Rename" }));
+    const input = await screen.findByRole("textbox", { name: "Rename a-notes.md" });
+    fireEvent.change(input, { target: { value: "alpha.md" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(existsSync(join(homePath, "alpha.md"))).toBe(true));
+  });
+
+  it("selects the clicked file in an earlier column, not a same-named file in the open folder", async () => {
+    mkdirSync(join(homePath, "docs/sub"), { recursive: true });
+    writeFileSync(join(homePath, "docs/notes.md"), "# Docs notes\n");
+    writeFileSync(join(homePath, "docs/sub/notes.md"), "# Sub notes\n");
+    render(<FilesExplorer computers={[computerFor(homePath)]} initialLocation={{ computerId: "computer:main", path: "docs/sub" }} />);
+    await waitFor(() => expect(document.querySelector("[data-file-row='notes.md']")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Columns" }));
+    const parentEntry = await waitFor(() => {
+      const element = document.querySelector("[data-column-entry='docs/notes.md']");
+      if (!element) throw new Error("not yet");
+      return element;
+    });
+    fireEvent.click(parentEntry);
+    await waitFor(() => expect(screen.getByText("# Docs notes")).toBeTruthy());
+    expect(screen.queryByText("# Sub notes")).toBeNull();
+  });
+
+  it("says how many files the gallery leaves out", async () => {
+    for (let index = 0; index < 505; index += 1) writeFileSync(join(homePath, `g${String(index).padStart(3, "0")}.txt`), "x");
+    render(<FilesExplorer computers={[computerFor(homePath)]} />);
+    await ready();
+    fireEvent.click(screen.getByRole("button", { name: "Gallery" }));
+    expect(await screen.findByText(/Showing the first 500 of 507 items/)).toBeTruthy();
+  });
+
   it("says No versions yet for a home without history", async () => {
     render(<FilesExplorer computers={[computerFor(homePath)]} />);
     await ready();
@@ -133,5 +185,20 @@ describe("WS-9 B2 Files views on a real gateway", () => {
     expect(await within(history).findByText("Restored. The previous content is kept as a version.")).toBeTruthy();
     expect(readFileSync(join(homePath, "a-notes.md"), "utf8")).toBe("# Alpha\n");
     await waitFor(() => expect(within(history).getAllByRole("listitem")).toHaveLength(3));
+    // The preview reads the restored bytes, not the content from before the restore.
+    const pane = screen.getByRole("complementary", { name: "Preview of a-notes.md" });
+    await waitFor(() => expect(within(pane).getByText("# Alpha")).toBeTruthy());
+    expect(within(pane).queryByText("# Alpha two")).toBeNull();
+  });
+
+  it("reads binary files byte for byte and big files from their beginning", async () => {
+    const bytes = Uint8Array.from([0x25, 0x50, 0x44, 0x46, 0xff, 0xfe, 0x00, 0x80, 0xc3]);
+    writeFileSync(join(homePath, "doc.pdf"), bytes);
+    writeFileSync(join(homePath, "big.txt"), "x".repeat(3 * 1024 * 1024));
+    writeFileSync(join(homePath, "empty.txt"), "");
+    const provider = computerFor(homePath).provider!;
+    expect(new Uint8Array(await (await provider.read("doc.pdf", 1024)).arrayBuffer())).toEqual(bytes);
+    expect((await provider.read("big.txt", 1024 * 1024)).size).toBe(1024 * 1024);
+    expect((await provider.read("empty.txt", 1024)).size).toBe(0);
   });
 });

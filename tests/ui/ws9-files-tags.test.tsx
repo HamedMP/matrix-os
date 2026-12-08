@@ -66,6 +66,22 @@ describe("WS-9 B3 tags and recents in Files", () => {
     await waitFor(() => expect(document.querySelector("[data-file-row='plan.md'][aria-selected='true']")).toBeTruthy());
   });
 
+  it("keeps a renamed file's tag dot once the folder reloads", async () => {
+    await createFileTagsRecentsRepository(db).setTag("owner-1", "docs/plan.md", "red", true);
+    const tags = computer.provider!.tags!;
+    // A slow tag move: the reload must wait for it, or the renamed row shows no dot.
+    computer = { ...computer, provider: { ...computer.provider!, tags: { ...tags, move: async (from, to) => { await new Promise((resolve) => setTimeout(resolve, 50)); return tags.move(from, to); } } } };
+    render(<FilesExplorer computers={[computer]} initialLocation={{ computerId: computer.id, path: "docs" }} />);
+    await waitFor(() => expect(document.querySelector("[data-file-row='plan.md'] [data-file-tags='red']")).toBeTruthy());
+    fireEvent.click(document.querySelector("[data-file-row='plan.md']")!);
+    fireEvent.contextMenu(document.querySelector("[data-file-row='plan.md']")!);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Rename" }));
+    const input = await screen.findByRole("textbox", { name: "Rename plan.md" });
+    fireEvent.change(input, { target: { value: "roadmap.md" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(document.querySelector("[data-file-row='roadmap.md'] [data-file-tags='red']")).toBeTruthy());
+  });
+
   it("records opened files under Recent", async () => {
     const opened: string[] = [];
     render(<FilesExplorer computers={[computer]} initialLocation={{ computerId: computer.id, path: "docs" }} onOpenFile={(_computer, path) => opened.push(path)} />);
