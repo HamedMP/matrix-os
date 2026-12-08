@@ -197,7 +197,18 @@ function ProgrammeActions({ studio, view, onHomeAction, onCreate }: {
   onHomeAction: (action: HomeAction) => void;
   onCreate: () => void;
 }) {
-  if (!studio) return <button type="button" className="mdisc-button mdisc-push" onClick={onCreate}><Plus size={14} aria-hidden="true" /> New programme</button>;
+  if (!studio) {
+    // Web Desktop and Web Canvas: the same Home actions as Studio, plus programme creation.
+    return (
+      <div className="mdisc-header-actions mdisc-push">
+        {view === "programmes" ? <>
+          <button type="button" className="mdisc-button" onClick={() => onHomeAction("share-report")}><ExternalLink size={14} aria-hidden="true" /> Share report</button>
+          <button type="button" className="mdisc-button mdisc-button-dark" onClick={() => onHomeAction("new-interview")}><Plus size={14} aria-hidden="true" /> New interview</button>
+        </> : null}
+        <button type="button" className="mdisc-button" onClick={onCreate}><Plus size={14} aria-hidden="true" /> New programme</button>
+      </div>
+    );
+  }
   if (view === "settings") return <Button tone="studio" size="sm" variant="outline" className="mdisc-push" onClick={onCreate}><Plus size={12} aria-hidden="true" /> New programme</Button>;
   if (view !== "programmes") return null;
   return (

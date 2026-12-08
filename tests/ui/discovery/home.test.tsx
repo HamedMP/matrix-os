@@ -131,6 +131,18 @@ describe("DiscoverApp against the real gateway routes", () => {
     expect((screen.getByRole("textbox", { name: "Title" }) as HTMLInputElement).value).toBe("Draft title");
   });
 
+  it("offers the same Home actions in the Web Desktop and Canvas window", async () => {
+    await runtime.programmes!.create("owner_1", { title: "Finance ops discovery", teams: ["Finance"], weeks: 4 });
+    render(<DiscoverApp client={client()} pollMs={60_000} />);
+    const header = (await screen.findByRole("heading", { name: "Finance ops discovery" })).closest("header")!;
+    expect(within(header).getByRole("button", { name: "New programme" })).toBeTruthy();
+    fireEvent.click(within(header).getByRole("button", { name: "Share report" }));
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Report", selected: true }));
+    fireEvent.click(screen.getByRole("button", { name: /^Programmes/ }));
+    fireEvent.click(within(header).getByRole("button", { name: "New interview" }));
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Title" }));
+  });
+
   it("marks the Team rail row for the view the Studio Discover tab shows", async () => {
     await runtime.programmes!.create("owner_1", { title: "Finance ops discovery", teams: ["Finance"], weeks: 4 });
     const discoveryClient = client();
