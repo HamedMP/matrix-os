@@ -11,6 +11,7 @@ export function IdeaForm({ initial, teams, busy, onCancel, onSave }: { initial: 
   const [input, setInput] = useState<IdeaInput>(initial ?? { title: "", problem: "", teams: [], impact: 2, effort: 2, hoursPerWeek: null, valuePerYear: null, setupCost: null, risks: [], assumption: "", findingIds: [] });
   const [risk, setRisk] = useState("");
   const set = (patch: Partial<IdeaInput>) => setInput((i) => ({ ...i, ...patch }));
+  const chosenTeams = new Set(input.teams);
   const valid = IdeaInputSchema.safeParse(input).success;
   return (
     <Dialog open onClose={onCancel} aria-label={initial ? "Edit idea" : "Add an idea"} className="mdisc-dialog">
@@ -19,7 +20,7 @@ export function IdeaForm({ initial, teams, busy, onCancel, onSave }: { initial: 
         <label className="mdisc-field"><span>Title</span><input value={input.title} maxLength={IDEA_LIMITS.titleMax} placeholder="Supplier invoice coding" onChange={(e) => set({ title: e.target.value })} /></label>
         <label className="mdisc-field"><span>Problem</span><textarea rows={2} value={input.problem} maxLength={IDEA_LIMITS.problemMax} onChange={(e) => set({ problem: e.target.value })} /></label>
         <div className="mdisc-chips" role="group" aria-label="Teams">
-          {teams.map((team) => <button key={team} type="button" className="mdisc-chip-toggle" aria-pressed={input.teams.includes(team)} onClick={() => set({ teams: input.teams.includes(team) ? input.teams.filter((t) => t !== team) : [...input.teams, team] })}>{team}</button>)}
+          {teams.map((team) => <button key={team} type="button" className="mdisc-chip-toggle" aria-pressed={chosenTeams.has(team)} onClick={() => set({ teams: chosenTeams.has(team) ? input.teams.filter((t) => t !== team) : [...input.teams, team] })}>{team}</button>)}
         </div>
         <div className="mdisc-two">
           <label className="mdisc-field"><span>Impact</span><select value={input.impact} onChange={(e) => set({ impact: Number(e.target.value) })}><option value={3}>High</option><option value={2}>Medium</option><option value={1}>Low</option></select></label>

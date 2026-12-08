@@ -91,6 +91,18 @@ function DiscoverWorkspace({ state, client, captureAvailable, hideNav, now, init
   );
 }
 
+interface ProgrammeViewProps { client: DiscoveryClient; programme: Programme; isAdmin: boolean; captureAvailable: boolean; now: () => number }
+
+const PROGRAMME_VIEWS: Partial<Record<DiscoveryView, (props: ProgrammeViewProps) => ReactNode>> = {
+  interviews: ({ client, programme, isAdmin, now }) => <InterviewsView key={programme.id} client={client} programme={programme} isAdmin={isAdmin} now={now} />,
+  adoption: ({ client, programme, isAdmin }) => <AdoptionView key={programme.id} client={client} programme={programme} isAdmin={isAdmin} />,
+  opportunities: ({ client, programme, isAdmin }) => <OpportunitiesView key={programme.id} client={client} programme={programme} isAdmin={isAdmin} />,
+  questionnaires: ({ client, programme, isAdmin, captureAvailable }) => <QuestionnairesView key={programme.id} client={client} programme={programme} isAdmin={isAdmin} desktopCapable={captureAvailable} />,
+  settings: ({ client, programme, isAdmin }) => (isAdmin
+    ? <div className="mdisc-settings-stack"><PrivacySettings client={client} /><PeopleAndRoles key={programme.id} client={client} programmeId={programme.id} /></div>
+    : <EmptyState title="Discovery settings" body="Only programme admins change these." />),
+};
+
 function ViewContent({ view, state, client, programme, isAdmin, captureAvailable, now, onOpen, onCreate }: {
   view: DiscoveryView;
   state: DiscoveryState;
@@ -113,14 +125,8 @@ function ViewContent({ view, state, client, programme, isAdmin, captureAvailable
     }
     return state.overviewError ? <EmptyState title="Home could not load" body={state.overviewError} /> : null;
   }
-  if (view === "interviews") return <InterviewsView key={programme.id} client={client} programme={programme} isAdmin={isAdmin} now={now} />;
-  if (view === "adoption") return <AdoptionView key={programme.id} client={client} programme={programme} isAdmin={isAdmin} />;
-  if (view === "opportunities") return <OpportunitiesView key={programme.id} client={client} programme={programme} isAdmin={isAdmin} />;
-  if (view === "questionnaires") return <QuestionnairesView key={programme.id} client={client} programme={programme} isAdmin={isAdmin} desktopCapable={captureAvailable} />;
-  if (view === "settings") {
-    if (!isAdmin) return <EmptyState title="Discovery settings" body="Only programme admins change these." />;
-    return <div className="mdisc-settings-stack"><PrivacySettings client={client} /><PeopleAndRoles key={programme.id} client={client} programmeId={programme.id} /></div>;
-  }
+  const render = PROGRAMME_VIEWS[view];
+  if (render) return render({ client, programme, isAdmin, captureAvailable, now });
   const empty = VIEW_EMPTY[view];
   if (empty) return <div className="mdisc-tile-wrap"><EmptyTile kind={empty} /></div>;
   return <EmptyState title={DISCOVERY_VIEW_LABELS[view]} body="Nothing here yet for this programme." />;

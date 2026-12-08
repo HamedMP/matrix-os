@@ -3,47 +3,19 @@ import { Download } from "lucide-react";
 import type { InterviewAnalytics } from "@matrix-os/contracts/discovery";
 import { DiscoveryClientError, type DiscoveryClient } from "../client/discovery-client.js";
 
-/** 78.8 Interviews analytics: "All programmes · last 6 weeks" by default, or one programme. Counts and states only. */
-export function InterviewAnalyticsView({ client, programmeId, programmeTitle, onBack }: { client: DiscoveryClient; programmeId: string; programmeTitle: string; onBack: () => void }) {
-  const [scope, setScope] = useState<"all" | "programme">("all");
-  const [tab, setTab] = useState<"overview" | "sessions">("overview");
-  const [data, setData] = useState<InterviewAnalytics | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const scoped = scope === "all" ? null : programmeId;
-
-  useEffect(() => {
-    const controller = new AbortController();
-    client.analytics.interviews(scoped, controller.signal).then((next) => { if (!controller.signal.aborted) setData(next); }).catch((cause: unknown) => {
-      if (!controller.signal.aborted) setError(cause instanceof DiscoveryClientError ? cause.message : "Something went wrong. Try again.");
-    });
-    return () => controller.abort();
-  }, [client, scoped]);
-
-  const max = Math.max(1, ...(data?.perWeek.map((w) => w.completed) ?? [1]));
+function AnalyticsSessions({ data }: { data: InterviewAnalytics }) {
   return (
-    <div className="mdisc-results">
-      <header className="mdisc-card-head">
-        <button type="button" className="mdisc-link" onClick={onBack}>Interviews</button>
-        <span className="mdisc-muted">/</span>
-        <h3>Analytics</h3>
-        <select aria-label="Scope" value={scope} onChange={(e) => setScope(e.target.value as "all" | "programme")}>
-          <option value="all">All programmes · last 6 weeks</option>
-          <option value="programme">{programmeTitle} · last 6 weeks</option>
-        </select>
-        <a className="mdisc-button mdisc-push" href={client.analytics.interviewsCsvUrl(scoped)} download><Download size={14} aria-hidden="true" /> Export CSV</a>
-      </header>
-      <div className="mdisc-tabs" role="tablist" aria-label="Analytics">
-        <button type="button" role="tab" aria-selected={tab === "overview"} onClick={() => setTab("overview")}>Overview</button>
-        <button type="button" role="tab" aria-selected={tab === "sessions"} onClick={() => setTab("sessions")}>Sessions</button>
-      </div>
-      {error ? <p className="mdisc-error" role="alert">{error}</p> : null}
-      {!data ? null : tab === "sessions" ? (
-        data.sessions.length ? (
-          <table className="mdisc-table"><thead><tr><th scope="col">Interview</th><th scope="col">State</th><th scope="col">Length</th><th scope="col">Started</th></tr></thead>
-            <tbody>{data.sessions.map((s) => <tr key={`${s.at}-${s.interviewTitle}-${s.state}`}><td>{s.interviewTitle}</td><td>{s.state}</td><td>{s.minutes === null ? "—" : `${s.minutes} min`}</td><td>{new Date(s.at).toLocaleDateString("en-US", { month: "short", day: "numeric" })}</td></tr>)}</tbody>
-          </table>
-        ) : <p className="mdisc-muted">No sessions in this window.</p>
-      ) : (
+    data.sessions.length ? (
+      <table className="mdisc-table"><thead><tr><th scope="col">Interview</th><th scope="col">State</th><th scope="col">Length</th><th scope="col">Started</th></tr></thead>
+        <tbody>{data.sessions.map((s) => <tr key={`${s.at}-${s.interviewTitle}-${s.state}`}><td>{s.interviewTitle}</td><td>{s.state}</td><td>{s.minutes === null ? "—" : `${s.minutes} min`}</td><td>{new Date(s.at).toLocaleDateString("en-US", { month: "short", day: "numeric" })}</td></tr>)}</tbody>
+      </table>
+    ) : <p className="mdisc-muted">No sessions in this window.</p>
+  );
+}
+
+function AnalyticsOverview({ data }: { data: InterviewAnalytics }) {
+  const max = Math.max(1, ...data.perWeek.map((w) => w.completed));
+  return (
         <>
           <div className="mdisc-stats">
             {[
@@ -72,7 +44,43 @@ export function InterviewAnalyticsView({ client, programmeId, programmeTitle, on
             </section>
           </div>
         </>
-      )}
+  );
+}
+
+/** 78.8 Interviews analytics: "All programmes · last 6 weeks" by default, or one programme. Counts and states only. */
+export function InterviewAnalyticsView({ client, programmeId, programmeTitle, onBack }: { client: DiscoveryClient; programmeId: string; programmeTitle: string; onBack: () => void }) {
+  const [scope, setScope] = useState<"all" | "programme">("all");
+  const [tab, setTab] = useState<"overview" | "sessions">("overview");
+  const [data, setData] = useState<InterviewAnalytics | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const scoped = scope === "all" ? null : programmeId;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    client.analytics.interviews(scoped, controller.signal).then((next) => { if (!controller.signal.aborted) setData(next); }).catch((cause: unknown) => {
+      if (!controller.signal.aborted) setError(cause instanceof DiscoveryClientError ? cause.message : "Something went wrong. Try again.");
+    });
+    return () => controller.abort();
+  }, [client, scoped]);
+
+  return (
+    <div className="mdisc-results">
+      <header className="mdisc-card-head">
+        <button type="button" className="mdisc-link" onClick={onBack}>Interviews</button>
+        <span className="mdisc-muted">/</span>
+        <h3>Analytics</h3>
+        <select aria-label="Scope" value={scope} onChange={(e) => setScope(e.target.value as "all" | "programme")}>
+          <option value="all">All programmes · last 6 weeks</option>
+          <option value="programme">{programmeTitle} · last 6 weeks</option>
+        </select>
+        <a className="mdisc-button mdisc-push" href={client.analytics.interviewsCsvUrl(scoped)} download><Download size={14} aria-hidden="true" /> Export CSV</a>
+      </header>
+      <div className="mdisc-tabs" role="tablist" aria-label="Analytics">
+        <button type="button" role="tab" aria-selected={tab === "overview"} onClick={() => setTab("overview")}>Overview</button>
+        <button type="button" role="tab" aria-selected={tab === "sessions"} onClick={() => setTab("sessions")}>Sessions</button>
+      </div>
+      {error ? <p className="mdisc-error" role="alert">{error}</p> : null}
+      {!data ? null : tab === "sessions" ? <AnalyticsSessions data={data} /> : <AnalyticsOverview data={data} />}
     </div>
   );
 }

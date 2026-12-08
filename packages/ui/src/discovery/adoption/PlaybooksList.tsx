@@ -19,7 +19,7 @@ function PlaybookDetail({ playbook, isAdmin, onToggle }: { playbook: Item; isAdm
           {step.checklist.map((item, i) => {
             const key = `${s}:${i}`;
             return (
-              <label key={key} className="mdisc-row-inline">
+              <label key={item} className="mdisc-row-inline">
                 <input type="checkbox" checked={done.has(key)} disabled={!isAdmin} onChange={(e) => onToggle(key, e.target.checked)} />
                 {item}
               </label>

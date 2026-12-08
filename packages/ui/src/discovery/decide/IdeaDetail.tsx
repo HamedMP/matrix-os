@@ -13,10 +13,32 @@ const STATUS: Record<Idea["status"], { label: string; tone: PillTone }> = {
 const CONFIDENCE = { high: "High · 2 or more measured sources", medium: "Medium · 1 measured source", low: "Low · interviews only" } as const;
 const money = (n: number | null) => (n === null ? "—" : n.toLocaleString("en-US", { maximumFractionDigits: 0 }));
 
+function IdeaActions({ status, busy, onStatus, onDecline }: { status: Idea["status"]; busy: boolean; onStatus: (status: Idea["status"]) => void; onDecline: () => void }) {
+  const canProject = status !== "project" && status !== "declined";
+  return (
+    <div className="mdisc-review-actions">
+      {status === "open" ? <button type="button" className="mdisc-button" disabled={busy} onClick={() => onStatus("in_review")}>Move to review</button> : null}
+      {canProject ? <button type="button" className="mdisc-button mdisc-button-dark" disabled={busy} onClick={() => onStatus("project")}>Make a project</button> : null}
+      {status !== "declined" ? <button type="button" className="mdisc-link" disabled={busy} onClick={onDecline}>Decline</button> : <button type="button" className="mdisc-button" disabled={busy} onClick={() => onStatus("open")}>Reopen</button>}
+      <button type="button" className="mdisc-button mdisc-push" disabled title="Rabbit, app and schedule hand-off arrive with automations"><Bot size={14} aria-hidden="true" /> Turn into automation</button>
+    </div>
+  );
+}
+
+function DeclineForm({ onDecline, onCancel }: { onDecline: (reason: string) => void; onCancel: () => void }) {
+  const [reason, setReason] = useState("");
+  return (
+    <form className="mdisc-inline-add" onSubmit={(e) => { e.preventDefault(); if (reason.trim()) onDecline(reason.trim()); }}>
+      <input aria-label="Why decline?" value={reason} maxLength={300} placeholder="Out of scope this quarter" onChange={(e) => setReason(e.target.value)} />
+      <button type="submit" className="mdisc-button" disabled={!reason.trim()}>Decline</button>
+      <button type="button" className="mdisc-link" onClick={onCancel}>Cancel</button>
+    </form>
+  );
+}
+
 /** 78.20 Idea detail: problem, evidence, return, confidence, risks and the assumption to test first. */
 export function IdeaDetail({ idea, isAdmin, busy, onStatus, onEdit }: { idea: Idea; isAdmin: boolean; busy: boolean; onStatus: (status: Idea["status"], reason?: string) => void; onEdit: () => void }) {
   const [declining, setDeclining] = useState(false);
-  const [reason, setReason] = useState("");
   const payback = paybackMonths(idea.input);
   const evidence = (["interviews", "captures", "logs", "sops", "responses"] as const).filter((k) => idea.sources[k] > 0);
   return (
@@ -42,21 +64,8 @@ export function IdeaDetail({ idea, isAdmin, busy, onStatus, onEdit }: { idea: Id
       {idea.input.risks.length ? <ul className="mdisc-risks">{idea.input.risks.map((r) => <li key={r.risk}>{r.risk}{r.mitigation ? <span className="mdisc-muted"> · {r.mitigation}</span> : null}</li>)}</ul> : null}
       {idea.input.assumption ? <p><strong>Test first:</strong> {idea.input.assumption}</p> : null}
       {idea.status === "declined" && idea.declineReason ? <p className="mdisc-muted">Declined: {idea.declineReason}</p> : null}
-      {isAdmin ? (
-        <div className="mdisc-review-actions">
-          {idea.status === "open" ? <button type="button" className="mdisc-button" disabled={busy} onClick={() => onStatus("in_review")}>Move to review</button> : null}
-          {idea.status !== "project" && idea.status !== "declined" ? <button type="button" className="mdisc-button mdisc-button-dark" disabled={busy} onClick={() => onStatus("project")}>Make a project</button> : null}
-          {idea.status !== "declined" ? <button type="button" className="mdisc-link" disabled={busy} onClick={() => setDeclining(true)}>Decline</button> : <button type="button" className="mdisc-button" disabled={busy} onClick={() => onStatus("open")}>Reopen</button>}
-          <button type="button" className="mdisc-button mdisc-push" disabled title="Rabbit, app and schedule hand-off arrive with automations"><Bot size={14} aria-hidden="true" /> Turn into automation</button>
-        </div>
-      ) : null}
-      {declining ? (
-        <form className="mdisc-inline-add" onSubmit={(e) => { e.preventDefault(); if (reason.trim()) { onStatus("declined", reason.trim()); setDeclining(false); setReason(""); } }}>
-          <input aria-label="Why decline?" value={reason} maxLength={300} placeholder="Out of scope this quarter" onChange={(e) => setReason(e.target.value)} />
-          <button type="submit" className="mdisc-button" disabled={!reason.trim()}>Decline</button>
-          <button type="button" className="mdisc-link" onClick={() => setDeclining(false)}>Cancel</button>
-        </form>
-      ) : null}
+      {isAdmin ? <IdeaActions status={idea.status} busy={busy} onStatus={onStatus} onDecline={() => setDeclining(true)} /> : null}
+      {declining ? <DeclineForm onDecline={(reason) => { onStatus("declined", reason); setDeclining(false); }} onCancel={() => setDeclining(false)} /> : null}
     </section>
   );
 }
