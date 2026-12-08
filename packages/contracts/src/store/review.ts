@@ -306,6 +306,11 @@ export const StoreSignedArtifactSchema = z.strictObject({
   signingKeyId: z.string().regex(/^[a-z0-9-]{1,40}$/),
   capabilities: z.array(z.strictObject({ id: StoreServiceIdSchema, name: z.string().max(60), optional: z.boolean(), actions: z.array(z.string().regex(/^[a-z][a-z0-9_]{0,63}$/)).max(16) })).max(8),
   artifactBase64: z.string().min(1).max(STORE_ARTIFACT_BASE64_MAX_BYTES),
+  /**
+   * The oldest Matrix that runs this exact release (absent: any). It is read with the artifact,
+   * not from an earlier listing read, so an update is checked against the release it installs.
+   */
+  minMatrixVersion: StoreVersionNumberSchema.nullish(),
 });
 export type StoreSignedArtifact = z.infer<typeof StoreSignedArtifactSchema>;
 

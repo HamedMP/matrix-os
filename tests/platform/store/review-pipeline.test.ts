@@ -58,6 +58,7 @@ describe('platform store review pipeline (S-B4, R-RV-1..3)', () => {
     const { revision } = await db.executor.selectFrom('store_listing_versions').select('revision').where('id', '=', first.versionId).executeTakeFirstOrThrow();
     await decideStoreReview(db, { versionId: first.versionId, baseRevision: revision, reviewerId: 'r', signer: testSigner, decision: 'approved', ruleId: null, message: '' });
     expect(await client.listing(first.listingId)).not.toHaveProperty('minMatrixVersion');
+    expect(await client.artifact!(first.listingId)).not.toHaveProperty('minMatrixVersion');
 
     const update = submission('min-version', goodFiles, { minMatrixVersion: '2.1.0' });
     await expect(client.submit!({ ...update, minMatrixVersion: 'latest' })).rejects.toMatchObject({ code: 'invalid_request' });
@@ -66,6 +67,10 @@ describe('platform store review pipeline (S-B4, R-RV-1..3)', () => {
     expect(await runChecksOnce(db, artifacts, testSigner)).toBe(second.versionId);
     const live = (await client.listing(first.listingId))!;
     expect(live).toMatchObject({ version: second.version, minMatrixVersion: '2.1.0' });
+    // Codex P1-7: the minimum travels with the release itself, for an update check and with the
+    // artifact a computer is about to install over a working version.
+    expect(await client.lookup!([first.listingId])).toEqual([{ id: first.listingId, version: second.version, worksWith: live.worksWith, minMatrixVersion: '2.1.0' }]);
+    expect(await client.artifact!(first.listingId)).toMatchObject({ versionId: second.versionId, version: second.version, minMatrixVersion: '2.1.0' });
     const plans = createStoreInstallPlans({ computer: { name: 'Test computer', version: '2.0.0' } });
     const plan = plans.create({ ...live, installed: false }, live.minMatrixVersion);
     expect(plan.incompatible).toEqual({ minVersion: '2.1.0', currentVersion: '2.0.0' });

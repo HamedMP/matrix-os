@@ -131,10 +131,13 @@ export async function listPublicCatalog(db: PlatformDB, query: StorePlatformCata
  * has no entry. A row that does not validate is dropped and logged, never served.
  */
 export async function lookupPublicReleases(db: PlatformDB, ids: readonly string[]): Promise<StoreListingRelease[]> {
-  const rows = await publicListingsQuery(db).where('l.id', 'in', [...new Set(ids)]).orderBy('l.id', 'asc').execute();
+  const rows = await publicListingsQuery(db).select('v.min_matrix_version').where('l.id', 'in', [...new Set(ids)]).orderBy('l.id', 'asc').execute();
   const releases: StoreListingRelease[] = [];
   for (const row of rows) {
-    const parsed = StoreListingReleaseSchema.safeParse({ id: row.id, version: row.version, worksWith: json(row.works_with) });
+    const parsed = StoreListingReleaseSchema.safeParse({
+      id: row.id, version: row.version, worksWith: json(row.works_with),
+      ...(row.min_matrix_version === null ? {} : { minMatrixVersion: row.min_matrix_version }),
+    });
     if (parsed.success) releases.push(parsed.data);
     else console.warn('[store] dropped an invalid listing row', row.id);
   }

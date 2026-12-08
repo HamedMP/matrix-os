@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { StoreCreatorSchema, StoreIconSchema, StoreListingIdSchema, StoreServiceIdSchema, StoreSlugSchema, StoreVersionNumberSchema, StoreWorksWithSchema } from "./listing.js";
+import { StoreCreatorSchema, StoreIconSchema, StoreIncompatibilitySchema, StoreListingIdSchema, StoreServiceIdSchema, StoreSlugSchema, StoreVersionNumberSchema, StoreWorksWithSchema } from "./listing.js";
 
 export const STORE_INSTALLED_PAGE_MAX = 100;
 
@@ -37,6 +37,8 @@ export const StoreUpdateSchema = z.strictObject({
   toVersion: z.string().max(16),
   edited: z.boolean(),
   newAccess: z.array(z.string().max(130)).max(128),
+  /** The new release needs a newer Matrix than this computer runs: shown instead of Update. */
+  incompatible: StoreIncompatibilitySchema.optional(),
 });
 export type StoreUpdate = z.infer<typeof StoreUpdateSchema>;
 
@@ -63,6 +65,8 @@ export const StoreListingReleaseSchema = z.strictObject({
   id: StoreListingIdSchema,
   version: StoreVersionNumberSchema,
   worksWith: z.array(StoreWorksWithSchema).max(8),
+  /** The oldest Matrix that runs this release; absent when it runs on any. */
+  minMatrixVersion: StoreVersionNumberSchema.nullish(),
 });
 export type StoreListingRelease = z.infer<typeof StoreListingReleaseSchema>;
 

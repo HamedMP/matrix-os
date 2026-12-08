@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { StoreError, StoreInstallJobSchema, StoreInstallPlanSchema, StoreInstalledPageSchema, StoreUpdatesPageSchema, storeSignaturePayload, type StoreInstallJob, type StoreListing, type StoreSignedArtifact } from "../../../packages/contracts/src/store/index.js";
+import { StoreError, StoreInstallJobSchema, StoreInstallPlanSchema, StoreInstalledPageSchema, StoreListingViewSchema, StoreUpdatesPageSchema, storeSignaturePayload, type StoreInstallJob, type StoreListing, type StoreSignedArtifact } from "../../../packages/contracts/src/store/index.js";
 import { markAuthContextReady, setPlatformVerifiedPrincipal } from "../../../packages/gateway/src/request-principal.js";
 import { createStorePlatformClient, type InstallableListing } from "../../../packages/gateway/src/store/platform-client.js";
 import { AppManifestSchema } from "../../../packages/gateway/src/app-runtime/manifest-schema.js";
@@ -110,7 +110,7 @@ function build(
           if (read.status === 404) continue;
           if (!read.ok) return read;
           const live = await read.json() as InstallableListing;
-          items.push({ id, version: live.version, worksWith: live.worksWith });
+          items.push({ id, version: live.version, worksWith: live.worksWith, ...(live.minMatrixVersion ? { minMatrixVersion: live.minMatrixVersion } : {}) });
         }
         return Response.json({ items });
       }
@@ -285,6 +285,43 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     const res = await post(app, "/api/store/installs", { type: "start", planId: plan.planId, planRevision: 1, skipped: [] });
     expect(await res.json()).toEqual({ error: "incompatible" });
     expect(await readdir(homePath)).not.toContain("apps");
+  });
+
+  it("never replaces a working app with a release this computer is too old for, and says so in detail and My apps (Codex P1-7)", async () => {
+    let live = signed(GOOD);
+    const app = build(() => live);
+    const needs = { minVersion: "2026.12.2", currentVersion: "2026.12.1" };
+    // Detail carries the requirement, so the page can say why there is no Get.
+    currentListing = { ...listing, minMatrixVersion: "2026.12.2" };
+    const detail = await (await app.request(`/api/store/listings/${LISTING_ID}`)).json() as Record<string, unknown>;
+    expect(StoreListingViewSchema.parse(detail)).toMatchObject({ installed: false, incompatible: needs });
+    currentListing = listing;
+    expect(await (await app.request(`/api/store/listings/${LISTING_ID}`)).json()).not.toHaveProperty("incompatible");
+    expect((await install(app)).state).toBe("installed");
+
+    // The publisher's next release needs a newer Matrix than this computer runs (2026.12.1).
+    live = { ...signed({ ...GOOD, "index.html": "<html>Garden v2</html>" }, { minMatrixVersion: "2026.12.2" }, privateKey, "22222222-2222-4333-8444-555555555555"), version: "1.1.0" };
+    currentListing = { ...listing, version: "1.1.0", minMatrixVersion: "2026.12.2" };
+    const offered = StoreUpdatesPageSchema.parse(await (await app.request("/api/store/updates")).json());
+    expect(offered.items).toEqual([{ slug: "garden", name: "Garden Planner", fromVersion: "1.0.0", toVersion: "1.1.0", edited: false, newAccess: [], incompatible: needs }]);
+    const update = () => post(app, "/api/store/installed/garden/update", { type: "update", allowNewAccess: false, version: "1.1.0" });
+    const refused = await update();
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({ error: "incompatible" });
+    // The requirement that counts is the one served with the release itself: a list read before
+    // the publisher raised it does not let the update through.
+    currentListing = { ...listing, version: "1.1.0" };
+    expect((await (await app.request("/api/store/updates")).json()).items[0]).not.toHaveProperty("incompatible");
+    expect((await update()).status).toBe(409);
+    // The working version is untouched: its files, its record, and nothing moved to Trash.
+    expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe(GOOD["index.html"]);
+    expect(JSON.parse(await readFile(join(homePath, "data/store-installs/garden.json"), "utf8"))).toMatchObject({ version: "1.0.0", versionId: "11111111-2222-4333-8444-555555555555" });
+    expect(await readdir(homePath)).not.toContain(".trash");
+
+    // A release this computer can run still updates.
+    live = { ...live, minMatrixVersion: "2026.12.1" };
+    expect(await (await update()).json()).toEqual({ version: "1.1.0" });
+    expect(await readFile(join(homePath, "apps/garden/index.html"), "utf8")).toBe("<html>Garden v2</html>");
   });
 
   it("verifies, stages, grants only declared unskipped actions, stamps provenance and publishes the app", async () => {

@@ -248,7 +248,7 @@ async function mayDownloadArtifact(db: PlatformDB, listing: { visibility: 'publi
  */
 export async function signedArtifactFor(db: PlatformDB, artifacts: StoreArtifactStore, signer: { keyId: string; sign(input: { listingId: string; versionId: string; artifactSha256: string; reviewState: string }): string }, listingId: string, ownerId: string, delivery?: { machineId: string; now?: Date }) {
   const row = await db.executor.selectFrom('store_listings as l').innerJoin('store_listing_versions as v', 'v.id', 'l.live_version_id').innerJoin('store_publishers as p', 'p.id', 'l.publisher_id')
-    .select(['l.id', 'l.slug', 'l.name', 'l.visibility', 'l.org_id', 'p.owner_clerk_id', 'v.id as versionId', 'v.version', 'v.state', 'v.artifact_sha256', 'v.capabilities', 'l.first_party'])
+    .select(['l.id', 'l.slug', 'l.name', 'l.visibility', 'l.org_id', 'p.owner_clerk_id', 'v.id as versionId', 'v.version', 'v.state', 'v.artifact_sha256', 'v.capabilities', 'v.min_matrix_version', 'l.first_party'])
     .where('l.id', '=', listingId).where('l.status', '=', 'live').executeTakeFirst();
   if (!row || row.state !== 'live' || !row.artifact_sha256 || row.first_party) throw new StoreError('not_found');
   if (!await mayDownloadArtifact(db, row, ownerId)) throw new StoreError('not_found');
@@ -262,5 +262,7 @@ export async function signedArtifactFor(db: PlatformDB, artifacts: StoreArtifact
     signingKeyId: signer.keyId,
     capabilities: (typeof row.capabilities === 'string' ? JSON.parse(row.capabilities) : row.capabilities) as { id: string; name: string; optional: boolean; actions: string[] }[],
     artifactBase64: Buffer.from(bytes).toString('base64'),
+    // The served release's own minimum: an update is checked against the version it installs.
+    ...(row.min_matrix_version === null ? {} : { minMatrixVersion: row.min_matrix_version }),
   };
 }

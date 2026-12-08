@@ -3,6 +3,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { isFirstPartyListingId, STORE_LISTING_LOOKUP_MAX, STORE_UPDATES_PAGE_MAX, StoreError, type StoreListingRelease, type StoreUpdate, type StoreUpdatesPage } from "@matrix-os/contracts/store";
 import { verifySignedArtifact, type StoreKeyring } from "./artifact-verify.js";
+import { storeIncompatibility } from "./compatibility.js";
 import { installCommunityApp, readCapabilityGrant, readInstallRecord as readRecord, replaceWithTrash, type CapabilityGrant, type InstallRecord, type StoreAppRegistry } from "./community-installer.js";
 import { scanCommunityInstallBatches, type CommunityInstall } from "./community-installs.js";
 import type { StorePlatformClient } from "./platform-client.js";
@@ -67,7 +68,11 @@ export function createStoreAppMutationGuard() {
 }
 
 /** Updates (R-MY-1, R-MY-5): compares each Store-installed community app with its live version. */
-export function createStoreUpdates(options: { homePath: string; platform: StorePlatformClient | null; keyring: () => Promise<StoreKeyring>; tables?: StoreAppRegistry | null }) {
+export function createStoreUpdates(options: {
+  homePath: string; platform: StorePlatformClient | null; keyring: () => Promise<StoreKeyring>; tables?: StoreAppRegistry | null;
+  /** This computer's Matrix version: a release that needs a newer one is offered as such and never installed (R-ER-4). */
+  computer: { version: string };
+}) {
   async function applyUpdate(slug: string, allowNewAccess: boolean, expectedVersion?: string, approvedAccess: readonly string[] = []): Promise<{ version: string }> {
     if (!options.platform?.artifact) throw new StoreError("unavailable");
     const record = await readRecord(options.homePath, slug);
@@ -92,6 +97,9 @@ export function createStoreUpdates(options: { homePath: string; platform: StoreP
     }
     // A release other than the one the owner reviewed asks again (the page refreshes what it shows).
     if (expectedVersion && signed.version !== expectedVersion) throw new StoreError("approval_required");
+    // The minimum served with this exact release, checked before anything is staged or replaced:
+    // a working app is never swapped for a version this computer cannot run.
+    if (storeIncompatibility(options.computer, signed.minMatrixVersion)) throw new StoreError("incompatible");
     const { files, manifest } = verifySignedArtifact(signed, await options.keyring());
     const approved = new Set(allowNewAccess ? approvedAccess : []);
     await installCommunityApp({
@@ -156,10 +164,12 @@ export function createStoreUpdates(options: { homePath: string; platform: StoreP
             const record = await readRecord(homePath, app.slug);
             signal.throwIfAborted();
             if (!record || release.version === record.version) continue;
+            const incompatible = storeIncompatibility(options.computer, release.minMatrixVersion);
             updates[index] = {
               slug: app.slug, name: app.name, fromVersion: record.version, toVersion: release.version,
               edited: await isEdited(homePath, app.slug, record, signal),
               newAccess: newAccess(await readCapabilityGrant(homePath, app.slug), release.worksWith),
+              ...(incompatible ? { incompatible } : {}),
             };
           }
         }

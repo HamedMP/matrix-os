@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { firstPartyListingFromGalleryApp, type StoreHome, type StoreListingView } from "../../../packages/contracts/src/store/index.js";
 import { StoreView } from "../../../packages/ui/src/store/StoreView.js";
@@ -83,6 +83,22 @@ describe("Store app detail (79.4) and offline (79.27)", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Share Garden" }));
     await screen.findByText("Link copied");
     expect(writeText.mock.calls).toEqual([["https://app.matrix-os.com/store/listing/bbbbbbbbbbbb:garden"]]);
+  });
+
+  it("an app this computer is too old for shows what it needs instead of Get; once installed it still opens (Codex P1-7)", async () => {
+    const incompatible = { minVersion: "2026.12.2", currentVersion: "2026.12.1" };
+    const openApp = vi.fn();
+    render(<StoreView port={port({ openApp, listing: async id => (id === installed.id ? { ...installed, incompatible } : { ...notInstalled, incompatible }) })} />);
+    fireEvent.click((await screen.findAllByRole("button", { name: "Notes details" }))[0]!);
+    await screen.findByRole("heading", { name: "Notes" });
+    expect(screen.getByText("Needs Matrix 2026.12.2 or newer · this computer runs 2026.12.1. Update it from Settings → System.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Get Notes" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "← Back" }));
+    fireEvent.click((await screen.findAllByRole("button", { name: "Folio details" }))[0]!);
+    await screen.findByRole("heading", { name: "Folio" });
+    const detail = screen.getByRole("article");
+    fireEvent.click(within(detail).getByRole("button", { name: "Open Folio" }));
+    expect(openApp).toHaveBeenCalledWith("apps/folio", "Folio");
   });
 
   it("a listing the Store gave no link for has no Share: a made-up link could open someone else's app", async () => {

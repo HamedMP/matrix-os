@@ -40,7 +40,7 @@ function platform(lookup: NonNullable<StorePlatformClient["lookup"]>) {
   return { client, listing };
 }
 
-const updatesFor = (client: StorePlatformClient) => createStoreUpdates({ homePath, platform: client, keyring: async () => new Map() });
+const updatesFor = (client: StorePlatformClient) => createStoreUpdates({ homePath, platform: client, keyring: async () => new Map(), computer: { version: "2026.12.1" } });
 
 describe.skipIf(process.platform !== "linux")("store update checks (Codex P1-11)", () => {
   it("reads the releases of 60 installed apps in two batch requests, never one public listing each", async () => {

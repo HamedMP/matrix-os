@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { StoreCreator, StoreIntegrationState, StoreListingView, StoreWorksWith } from "@matrix-os/contracts/store";
+import type { StoreCreator, StoreIncompatibility, StoreIntegrationState, StoreListingView, StoreWorksWith } from "@matrix-os/contracts/store";
 import { storeCategoryLabel } from "@matrix-os/contracts/store";
 import { formatInstalls } from "./store-format.js";
 import { Button } from "../Button.js";
@@ -63,10 +63,20 @@ export interface StoreActionProps {
   onOpen(listing: StoreListingView): void;
 }
 
-/** Get becomes Open once installed (R-BR-4). */
+/**
+ * R-ER-4: what a release needs when this computer's Matrix is too old for it. Shown in place of
+ * Get (listing detail) and Update (My apps), with the same words as the install dialog.
+ */
+export function StoreNeedsMatrix({ incompatible }: { incompatible: StoreIncompatibility }) {
+  return <span className="mxs-muted" role="status">Needs Matrix {incompatible.minVersion} or newer · this computer runs {incompatible.currentVersion}. Update it from Settings → System.</span>;
+}
+
+/** Get becomes Open once installed (R-BR-4). An app this computer cannot run yet has no Get. */
 export function StoreGetButton({ listing, onGet, onOpen }: StoreActionProps) {
   return listing.installed ? (
     <Button variant="secondary" size="sm" aria-label={`Open ${listing.name}`} onClick={() => onOpen(listing)}>Open</Button>
+  ) : listing.incompatible ? (
+    <StoreNeedsMatrix incompatible={listing.incompatible} />
   ) : (
     <Button variant="secondary" size="sm" aria-label={`Get ${listing.name}`} onClick={() => onGet(listing)}>Get</Button>
   );
