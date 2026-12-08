@@ -45,3 +45,34 @@ describe("Electron Desktop OS-view persistence projection", () => {
     ]);
   });
 });
+
+describe("WS-9 registered tab paths (#4137)", () => {
+  it("saves a registered surface's window under its path and reopens it from that path", async () => {
+    const { registerNativeTabPathAdapter, openNativeTabFromOsViewPath } = await import("@desktop/renderer/src/features/desktop-shell/native-os-view-persistence");
+    const reopened: string[] = [];
+    // The shape WS-3 registers for `{ kind: "studio", studioRef: { kind: "builtin", path } }` tabs.
+    const unregister = registerNativeTabPathAdapter({
+      pathFor: (tab) => tab.id.startsWith("studio:") ? tab.id.slice("studio:".length) : null,
+      open: (path) => { if (path !== "__brain__") return false; reopened.push(path); return true; },
+    });
+    try {
+      const tab = { id: "studio:__brain__", kind: "browser" as const, title: "Brain", closable: true };
+      expect(nativeTabOsViewPath(tab, [])).toBe("__brain__");
+      const patch = nativeOsViewPatch({
+        tabs: [tab],
+        surfaces: { [tab.id]: { tabId: tab.id, mode: "minimized", restoreMode: "window", bounds: { x: 40, y: 50, width: 700, height: 500 }, zIndex: 3 } },
+        installedApps: [],
+        mode: "desktop",
+        canonicalGeometry: {},
+      });
+      expect(patch.apps).toEqual([{ path: "__brain__", title: "Brain", state: "minimized" }]);
+      expect(patch.desktop?.windows).toEqual([{ path: "__brain__", x: 40, y: 50, width: 700, height: 500 }]);
+      expect(openNativeTabFromOsViewPath("__brain__")).toBe(true);
+      expect(openNativeTabFromOsViewPath("__team__")).toBe(false);
+      expect(reopened).toEqual(["__brain__"]);
+    } finally {
+      unregister();
+    }
+    expect(nativeTabOsViewPath({ id: "studio:__brain__", kind: "browser", title: "Brain", closable: true }, [])).toBeNull();
+  });
+});
