@@ -10,7 +10,7 @@
 import type { ComponentType } from "react";
 import { STUDIO_LOCAL_COMPUTER_ID } from "@matrix-os/contracts/studio";
 import { Link2, Server, UserPlus, Users } from "lucide-react";
-import { FleetProvisionSurface } from "../fleet/FleetProvisionSurface.js";
+import { FleetProvisionSurface, FleetViewSurface } from "../fleet/FleetProvisionSurface.js";
 import { registerShareLinkSource } from "../share/share-link-sources.js";
 import { createInviteLinkShareSource } from "./invite-link-source.js";
 import { SharedLinksSettings } from "./SharedLinksSettings.js";
@@ -25,6 +25,7 @@ export const TEAM_STUDIO_FLAG = "studio_v2_team_org";
 export const TEAM_TAB_PATH = "__team__";
 export const SHARED_LINKS_TAB_PATH = "__shared-links__";
 export const FLEET_PROVISION_TAB_PATH = "__fleet-provision__";
+export const FLEET_TAB_PATH = "__fleet__";
 
 /**
  * Settings › Shared links (18.14) as a WS-15 settings page.
@@ -114,14 +115,24 @@ export function registerTeamStudioWith(host: StudioHost, environment: TeamStudio
     if (!organizationId) return <p style={{ padding: 24 }}>Switch to the customer organization first.</p>;
     return <FleetProvisionSurface client={environment.client} organizationId={organizationId} />;
   };
+  const openForActiveOrg = (path: string) => {
+    const organization = environment.getActiveOrganization();
+    if (organization) host.openTab({ kind: "builtin", computerId: STUDIO_LOCAL_COMPUTER_ID, path, params: { organizationId: organization.organizationId } });
+    else host.openSettings("organization");
+  };
+  const FleetViewTab: ComponentType<TabSurfaceProps> = ({ tabRef }) => {
+    const active = environment.useActiveOrganization();
+    const organizationId = readOrganizationId(tabRef) ?? active?.organizationId ?? null;
+    if (!organizationId) return <p style={{ padding: 24 }}>Switch to the customer organization first.</p>;
+    return <FleetViewSurface client={environment.client} organizationId={organizationId}
+      onProvision={() => host.openTab({ kind: "builtin", computerId: STUDIO_LOCAL_COMPUTER_ID, path: FLEET_PROVISION_TAB_PATH, params: { organizationId } })} />;
+  };
   const disposers = [
+    registerTabSurface({ id: "builtin:__fleet__", kind: "builtin", path: FLEET_TAB_PATH, title: "Fleet", icon: Server, component: FleetViewTab, flag: "fde_fleets" }),
+    registerStudioCommand({ id: "fleet.open", title: "Open fleet", group: "Team", icon: Server, keywords: ["fleet", "fde", "computers", "health"], flag: "fde_fleets", run: () => openForActiveOrg(FLEET_TAB_PATH) }),
     registerTabSurface({ id: "builtin:__fleet-provision__", kind: "builtin", path: FLEET_PROVISION_TAB_PATH, title: "Provision computers", icon: Server, component: FleetTab, flag: "fde_fleets" }),
     registerStudioCommand({ id: "fleet.provision", title: "Provision computers", group: "Team", icon: Server, keywords: ["fleet", "fde", "computers", "provision"], flag: "fde_fleets",
-      run: () => {
-        const organization = environment.getActiveOrganization();
-        if (organization) host.openTab({ kind: "builtin", computerId: STUDIO_LOCAL_COMPUTER_ID, path: FLEET_PROVISION_TAB_PATH, params: { organizationId: organization.organizationId } });
-        else host.openSettings("organization");
-      } }),
+      run: () => openForActiveOrg(FLEET_PROVISION_TAB_PATH) }),
     registerShareLinkSource(createInviteLinkShareSource({ client: environment.client, getOrganizationId: () => environment.getActiveOrganization()?.organizationId ?? null })),
     registerTabSurface({ id: "builtin:__shared-links__", kind: "builtin", path: SHARED_LINKS_TAB_PATH, title: "Shared links", icon: Link2, component: SharedLinksTab, flag: TEAM_STUDIO_FLAG }),
     registerStudioCommand({ id: "sharing.links", title: "Shared links", group: "Team", icon: Link2, keywords: ["share", "links", "revoke"], flag: TEAM_STUDIO_FLAG,
