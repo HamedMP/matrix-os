@@ -322,7 +322,12 @@ export function createWriteActions(ctx: StoreContext, hooks: {
     ctx.set((current) => (current.draft ? { ...current, draft: { ...current.draft, status: "saving", error: null } } : current));
     begin(ctx, write);
     try {
-      const created = await connection.provider.createEvent(draft, { sendInvites: options.sendInvites === true });
+      // The saving lock and the used-proposal history are this window's alone. The proposal id
+      // goes to the provider so the same proposal saved from another window is still one event.
+      const created = await connection.provider.createEvent(draft, {
+        sendInvites: options.sendInvites === true,
+        ...(draftState.proposalId ? { proposalId: draftState.proposalId } : {}),
+      });
       settle(ctx, hooks.log, write, { confirmed: created });
       ctx.set((current) => (current.draft?.draft === draft ? { ...current, draft: null } : current));
       if (draftState.proposalId) hooks.onProposalUsed(draftState.proposalId);
