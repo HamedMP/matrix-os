@@ -69,8 +69,17 @@ describe("POST /api/v1/<operation>", () => {
   });
 
   it("answers 503 while studio_v2_api is off, and with the kill switch", async () => {
-    expect((await post(gateway({ NODE_ENV: "test" }).app, "/api/v1/system.describe", {})).status).toBe(503);
-    expect((await post(gateway({ ...ON, MATRIX_PUBLIC_API: "off" }).app, "/api/v1/system.describe", {})).status).toBe(503);
+    expect((await post(gateway({ NODE_ENV: "test" }).app, "/api/v1/themes.list", {})).status).toBe(503);
+    expect((await post(gateway({ ...ON, MATRIX_PUBLIC_API: "off" }).app, "/api/v1/themes.list", {})).status).toBe(503);
+  });
+
+  // Codex P1 (E14): the owner's renderer must still learn the flags to show the disabled state.
+  it("still describes the computer to its owner while the API is off", async () => {
+    const response = await post(gateway({ ...ON, MATRIX_PUBLIC_API: "off" }).app, "/api/v1/system.describe", {});
+    expect(response.status).toBe(200);
+    const body = await response.json() as { result: { flags: Record<string, boolean> } };
+    expect(body.result.flags.studio_v2_api).toBe(false);
+    expect(body.result.flags.studio_v2).toBe(true);
   });
 
   it("refuses a request a foreign page started", async () => {

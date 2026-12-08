@@ -86,6 +86,18 @@ function limitBody(maxSize: number): MiddlewareHandler {
   return bodyLimit({ maxSize, onError: (context) => publicApiError(context, "too_large") });
 }
 
+/** Operations that carry larger documents (Codex P1): the view-state envelope fits a 256 KiB document. */
+export const PUBLIC_API_OPERATION_BODY_LIMITS: Readonly<Partial<Record<string, number>>> = Object.freeze({
+  "views.state.patch": 300 * 1024,
+});
+
+/** The body limit of the operation named in the path, applied before the body is read. */
+function limitBodyByOperation(fallback: number): MiddlewareHandler {
+  const limits = new Map(Object.entries(PUBLIC_API_OPERATION_BODY_LIMITS).map(([operation, max]) => [operation, limitBody(max!)]));
+  const standard = limitBody(fallback);
+  return (context, next) => (limits.get(context.req.param("operation") ?? "") ?? standard)(context, next);
+}
+
 async function readJson(context: Context): Promise<{ ok: true; value: unknown } | { ok: false; response: Response }> {
   const type = context.req.header("content-type")?.split(";")[0]?.trim().toLowerCase();
   const text = await context.req.text();
@@ -214,7 +226,15 @@ export function createPublicApiRoutes(deps: PublicApiDeps): PublicApiHandle {
     callerOf, runtimeSlot: deps.runtimeSlot ?? "primary",
   });
 
-  routes.post("/:operation", gate, requireCaller(deps.resolveOwner, { allowed: true, ownerIds }), limitBody(PUBLIC_API_BODY_LIMIT_BYTES), async (context) => {
+  /**
+   * Codex P1 (spec E14): while the API is off, outside callers (tokens) get 503, but the owner's own
+   * session may still read system.describe, so renderers learn the flags and show the disabled state.
+   */
+  const gateUnlessOwnerDescribe: MiddlewareHandler = (context, next) =>
+    context.req.param("operation") === "system.describe" && !context.get(API_TOKEN_CLAIMS_CONTEXT_KEY as never)
+      ? next() : gate(context, next);
+
+  routes.post("/:operation", gateUnlessOwnerDescribe, requireCaller(deps.resolveOwner, { allowed: true, ownerIds }), limitBodyByOperation(PUBLIC_API_BODY_LIMIT_BYTES), async (context) => {
     const name = context.req.param("operation");
     if (!isGatewayCall(name)) return publicApiError(context, "not_found");
     const body = await readJson(context);
