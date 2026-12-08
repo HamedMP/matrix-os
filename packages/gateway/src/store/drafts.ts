@@ -22,6 +22,8 @@ import { listPublishableApps } from "./publishable-apps.js";
 import { applyFileHashes, applyScan, decide, emptyScrubState, leaveOut, markSeen, ScrubDecisionError, submitGuard, type ScrubState } from "./publish-state.js";
 
 export const MAX_OPEN_DRAFTS = 3;
+const MAX_SUBMITTED_DRAFTS = 10;
+const DRAFT_SLOTS_LOCK = "__draft_slots__";
 const DRAFT_ID = /^[0-9a-f-]{36}$/;
 const CLEAN_GENERATION = /^clean\.[0-9a-f-]{36}$/;
 const DRAFT_TEMP = /^draft\.json\.[0-9a-f-]{36}\.tmp$/;
@@ -119,6 +121,31 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
     }
   }
 
+  function expiredReceipts(): string[] {
+    return [...cache]
+      .flatMap(([id, draft]) => draft.submission ? [{ id, submittedAt: draft.submission.submittedAt }] : [])
+      .sort((a, b) => b.submittedAt.localeCompare(a.submittedAt))
+      .slice(MAX_SUBMITTED_DRAFTS)
+      .map(receipt => receipt.id);
+  }
+
+  async function pruneReceipt(id: string): Promise<void> {
+    if (!cache.get(id)?.submission) return;
+    const dir = join(root, id);
+    try { await rm(join(dir, "draft.json"), { force: true }); }
+    catch (error) {
+      console.warn("[store] receipt pruning failed", error instanceof Error ? error.name : "UnknownError");
+      return;
+    }
+    cache.delete(id);
+    await removeCopy(dir);
+  }
+
+  function requireOpenSlot(): void {
+    const open = [...cache.values()].filter(draft => !draft.submission).length;
+    if (open >= MAX_OPEN_DRAFTS) throw new StoreError("busy");
+  }
+
   async function persist(draft: StoredDraft): Promise<void> {
     const dir = join(root, draft.id);
     await mkdir(dir, { recursive: true, mode: 0o700 });
@@ -165,6 +192,7 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
         delete (draft as StoredDraft & { submitting?: boolean }).submitting;
         cache.set(id, draft);
       }
+      for (const id of expiredReceipts()) await pruneReceipt(id);
     })().catch((error: unknown) => { loading = null; throw error; });
     return loading;
   }
@@ -180,6 +208,7 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
   function assertEditable(draft: StoredDraft): void {
     assertIdle(draft);
     if (draft.pendingRequestId) throw new StoreError("busy");
+    if (draft.submission) throw new StoreError("conflict");
   }
 
   async function rebuild(draft: StoredDraft, step: "privacy" | "details"): Promise<StorePublishDraft> {
@@ -333,7 +362,7 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
   async function createDraft(appSlug: string): Promise<StorePublishDraft> {
       const existing = [...cache.values()].find(d => d.appSlug === appSlug);
       if (existing) return view(existing);
-      if (cache.size >= MAX_OPEN_DRAFTS) throw new StoreError("busy");
+      requireOpenSlot();
       const app = (await listPublishableApps(options.homePath, new Map())).find(a => a.slug === appSlug);
       if (!app) throw new StoreError("not_found");
       if (app.blockedReason) throw new StoreError("incompatible");
@@ -370,7 +399,7 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
     },
     async create(appSlug: string): Promise<StorePublishDraft> {
       await loadAll();
-      return withLock("__create__", () => createDraft(appSlug));
+      return withLock(DRAFT_SLOTS_LOCK, () => createDraft(appSlug));
     },
     async get(id: string): Promise<StorePublishDraft> { return view(await get(id)); },
     async patch(id: string, patch: StoreDraftPatch): Promise<StorePublishDraft> {
@@ -447,6 +476,7 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
         const draft = await get(id);
         assertIdle(draft);
         if (draft.submission) throw new StoreError("conflict");
+        if (activeScrub === id) throw new StoreError("busy");
         if (!submitGuard(draft.state).ok) throw new StoreError("conflict");
         const excluded = new Set(draft.state.excluded);
         const findings = draft.state.findings.filter(f => !excluded.has(f.file));
@@ -501,13 +531,17 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
           }
           throw error;
         }
-        return await withLock(id, async () => {
-          const draft = await get(id);
-          const submittedAt = new Date(now()).toISOString();
-          const next = { ...draft, pendingRequestId: undefined, revision: draft.revision + 1, step: "submitted" as const,
-            submission: { listingId: accepted.listingId, versionId: accepted.versionId, version: accepted.version, submittedAt }, updatedAt: submittedAt };
-          await persist(next);
-          return view(next);
+        return await withLock(DRAFT_SLOTS_LOCK, async () => {
+          const receipt = await withLock(id, async () => {
+            const draft = await get(id);
+            const submittedAt = new Date(now()).toISOString();
+            const next = { ...draft, pendingRequestId: undefined, revision: draft.revision + 1, step: "submitted" as const,
+              submission: { listingId: accepted.listingId, versionId: accepted.versionId, version: accepted.version, submittedAt }, updatedAt: submittedAt };
+            await persist(next);
+            return view(next);
+          });
+          for (const expired of expiredReceipts()) await withLock(expired, () => pruneReceipt(expired));
+          return receipt;
         });
       } finally {
         submitting.delete(id);
@@ -518,13 +552,14 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
      * over; the app is re-copied and only changed or added files lose their checks (R-PS-4).
      */
     async newVersion(id: string): Promise<StorePublishDraft> {
-      return withLock(id, async () => {
+      return withLock(DRAFT_SLOTS_LOCK, () => withLock(id, async () => {
         const draft = await get(id);
         if (!draft.submission) throw new StoreError("conflict");
         if (activeScrub === id) throw new StoreError("busy");
-        assertEditable(draft);
+        assertIdle(draft);
+        requireOpenSlot();
         return rebuild(draft, "details");
-      });
+      }));
     },
     close(): void { closed = true; },
   };

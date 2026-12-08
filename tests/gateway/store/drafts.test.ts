@@ -336,6 +336,51 @@ describe.skipIf(process.platform !== "linux")("gateway store publish drafts and 
     expect(submitted[1]!.body).toEqual(submitted[0]!.body);
   });
 
+  it("completed submissions free editing slots and only the newest receipts survive restart", async () => {
+    const app = build("all", true);
+    const receipts: string[] = [];
+    for (let i = 0; i < 11; i += 1) {
+      const appSlug = `clock-${i}`;
+      await makeApp(appSlug, {}, { "index.html": "<p>Clock</p>" });
+      const response = await send(app, "POST", "/api/store/drafts", { type: "create", appSlug });
+      expect(response.status, `create after ${i} completed submissions`).toBe(201);
+      const draft = StorePublishDraftSchema.parse(await response.json());
+      const path = `/api/store/drafts/${draft.id}`;
+      await send(app, "POST", `${path}/scrub`, { type: "start" });
+      expect((await waitScrub(app, draft.id)).canSubmit.ok).toBe(true);
+      expect((await send(app, "POST", `${path}/submit`, { type: "submit" })).status).toBe(200);
+      receipts.push(path);
+    }
+
+    const restarted = build();
+    expect((await restarted.request(receipts[0]!)).status).toBe(404);
+    for (const path of receipts.slice(1)) {
+      const retained = StorePublishDraftSchema.parse(await (await restarted.request(path)).json());
+      expect(retained.submission?.versionId).toBeDefined();
+    }
+    expect(await readdir(join(homePath, "data/store-staging/drafts"))).toHaveLength(10);
+  });
+
+  it("starting a new version uses an editing slot and respects the cap", async () => {
+    const app = build("all", true);
+    await makeApp("clock", {}, { "index.html": "<p>Clock</p>" });
+    const clock = StorePublishDraftSchema.parse(await (await send(app, "POST", "/api/store/drafts", { type: "create", appSlug: "clock" })).json());
+    const path = `/api/store/drafts/${clock.id}`;
+    await send(app, "POST", `${path}/scrub`, { type: "start" });
+    await waitScrub(app, clock.id);
+    expect((await send(app, "POST", `${path}/submit`, { type: "submit" })).status).toBe(200);
+
+    for (const appSlug of ["one", "two", "three"]) {
+      await makeApp(appSlug, {}, { "index.html": "<p>Draft</p>" });
+    }
+    const editable = await Promise.all(["one", "two", "three"].map(appSlug => send(app, "POST", "/api/store/drafts", { type: "create", appSlug })));
+    expect(editable.map(response => response.status)).toEqual([201, 201, 201]);
+    expect((await send(app, "POST", `${path}/new-version`, { type: "new_version" })).status).toBe(429);
+    const first = StorePublishDraftSchema.parse(await editable[0]!.json());
+    expect((await send(app, "DELETE", `/api/store/drafts/${first.id}`, { type: "discard" })).status).toBe(200);
+    expect((await send(app, "POST", `${path}/new-version`, { type: "new_version" })).status).toBe(200);
+  });
+
   it("a failed refresh keeps the checked copy the draft describes (Greptile #4174)", async () => {
     const app = build();
     const created = StorePublishDraftSchema.parse(await (await send(app, "POST", "/api/store/drafts", { type: "create", appSlug: "garden" })).json());
