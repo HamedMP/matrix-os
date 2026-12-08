@@ -6,24 +6,41 @@ export const BRAIN_INDEX_BODY_MAX_BYTES = 65_536;
 export interface ParsedNote {
   title: string;
   aliases: string[];
-  /** Normalized link targets (see `normalizeTarget`), deduplicated, in first-seen order. */
+  /** Normalized link targets (see `normalizeTarget`: a path when qualified, a name when bare), deduplicated, in first-seen order. */
   links: string[];
   tags: string[];
   /** Frontmatter as flat key → string pairs (lists joined by ", "). */
   properties: Record<string, string>;
 }
 
-/** `Projects/Launch.md` → `launch`; `[[Launch|the launch]]` → `launch`. Case-insensitive, no folder. */
+/** A vault path or link target without leading slashes or the `.md` suffix: `Projects/Launch.md` → `Projects/Launch`. */
+function withoutExtension(path: string): string {
+  return path.trim().replace(/^\/+/, "").replace(/\.md$/i, "").trim();
+}
+
+/**
+ * What a written link names, case-insensitive, without alias, heading or `.md`. A qualified target
+ * keeps its folder and names one path (`[[Projects/Launch|plan]]` → `projects/launch`); a bare one
+ * is a note name (`[[Launch#goals]]` → `launch`). The index stores this value.
+ */
 export function normalizeTarget(raw: string): string {
-  const withoutAlias = raw.split("|")[0] ?? "";
-  const withoutHeading = withoutAlias.split("#")[0] ?? "";
-  const leaf = withoutHeading.trim().split("/").pop() ?? "";
-  return leaf.replace(/\.md$/i, "").trim().toLowerCase();
+  return withoutExtension(raw.split(/[|#]/)[0] ?? "").toLowerCase();
 }
 
 export function noteNameFromPath(path: string): string {
   const leaf = path.split("/").pop() ?? path;
   return leaf.replace(/\.md$/i, "");
+}
+
+/**
+ * The one link resolver: every normalized target that resolves to the note at `path`. Its own path
+ * (qualified links), then its file name and title (bare links, shared by same-named notes). A title
+ * containing `/` is never a target, because a link written that way names a path. Graph, Backlinks,
+ * rename and note-scoped Ask all match stored targets against this list.
+ */
+export function linkTargetsFor(path: string, title: string): string[] {
+  const names = [noteNameFromPath(path), title].map((name) => name.trim().toLowerCase()).filter((name) => name && !name.includes("/"));
+  return [...new Set([withoutExtension(path).toLowerCase(), ...names])].filter(Boolean);
 }
 
 const WIKI_LINK = /\[\[([^\[\]\n]{1,300})\]\]/g;
@@ -173,17 +190,13 @@ export function linkMentions(content: string, term: string, target: string): { c
   return { content: result, linked: mentions.length };
 }
 
-/** A vault path or link target without leading slashes or the `.md` suffix: `Projects/Launch.md` → `Projects/Launch`. */
-function withoutExtension(path: string): string {
-  return path.trim().replace(/^\/+/, "").replace(/\.md$/i, "");
-}
-
 /**
  * Rewrites the links that resolve to the moved note, `from` → `to` (vault paths): bare links
  * (`[[Old]]`, `[[Old|alias]]`, `[[Old#h]]`) take the new name, and links that spell the exact old
  * path (`[[Projects/Old]]`) take the new path. A link with an explicit path to another folder
  * (`[[Archive/Old]]`) names a different note and is left alone. Prose only: frontmatter, fenced
- * and inline code (examples) are left as written.
+ * and inline code (examples) are left as written. Targets are read with `normalizeTarget`, the
+ * same reading the index and `linkTargetsFor` use.
  */
 export function rewriteLinks(content: string, from: string, to: string): { content: string; rewritten: number } {
   const oldPath = withoutExtension(from).toLowerCase();
@@ -196,7 +209,7 @@ export function rewriteLinks(content: string, from: string, to: string): { conte
   const next = content.replace(WIKI_LINK, (whole, inner: string, index: number) => {
     if (index < bodyStart || blocked.some(([start, end]) => index >= start && index < end)) return whole;
     const written = inner.split(/[|#]/)[0] ?? "";
-    const target = withoutExtension(written).toLowerCase();
+    const target = normalizeTarget(inner);
     const explicit = target.includes("/");
     // A bare link follows the name; an explicit path follows only its own note.
     if (explicit ? target !== oldPath : target !== oldName || !renamed) return whole;

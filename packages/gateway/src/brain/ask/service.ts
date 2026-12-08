@@ -6,7 +6,7 @@ import {
 } from "@matrix-os/contracts/brain";
 import type { BrainDatabase } from "../database.js";
 import { BrainError } from "../errors.js";
-import { noteNameFromPath } from "../indexer/markdown.js";
+import { linkTargetsFor } from "../indexer/markdown.js";
 import type { VaultIndex } from "../indexer/vault-index.js";
 import { BrainRateLimiter } from "../rate-limit.js";
 import { resolveReturnedAnswer } from "./citations.js";
@@ -137,13 +137,17 @@ export class BrainAskService {
     const note = await this.options.db.selectFrom("brain_items").select(["id", "title"])
       .where("source_id", "=", sourceId).where("deleted_at", "is", null).where("path", "=", path).executeTakeFirst();
     if (!note) throw new BrainError("not_found");
-    const targets = [...new Set([noteNameFromPath(path).toLowerCase(), note.title.toLowerCase()])];
+    // Both directions follow the shared resolver (`linkTargetsFor`): a qualified target names one
+    // path, a bare one matches by file name or title.
+    const targets = linkTargetsFor(path, note.title);
     const outgoing = await this.options.db.selectFrom("brain_links").select("to_target").where("from_item_id", "=", note.id).limit(200).execute();
-    const names = outgoing.map((row) => row.to_target);
+    const written = outgoing.map((row) => row.to_target);
+    const bare = written.filter((target) => !target.includes("/"));
     const neighbours = await this.options.db.selectFrom("brain_items as i").select("i.path")
       .where("i.source_id", "=", sourceId).where("i.deleted_at", "is", null)
       .where((eb) => eb.or([
-        ...(names.length ? [eb(sql`lower(i.title)`, "in", names), eb(sql`lower(regexp_replace(i.external_id, '^.*/|\\.md$', '', 'g'))`, "in", names)] : []),
+        ...(written.length ? [eb(sql`lower(regexp_replace(i.external_id, '\\.md$', '', 'i'))`, "in", written)] : []),
+        ...(bare.length ? [eb(sql`lower(i.title)`, "in", bare), eb(sql`lower(regexp_replace(i.external_id, '^.*/|\\.md$', '', 'gi'))`, "in", bare)] : []),
         eb.exists(eb.selectFrom("brain_links as l").select("l.from_item_id").whereRef("l.from_item_id", "=", "i.id").where("l.to_target", "in", targets)),
       ]))
       .limit(200).execute();

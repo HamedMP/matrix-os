@@ -2,8 +2,8 @@ import { sql, type Kysely } from "kysely";
 import type { BrainBacklink, BrainBacklinks, BrainLinkMentionsResult, BrainMoveNoteResult } from "@matrix-os/contracts/brain";
 import type { BrainDatabase } from "./database.js";
 import { BrainError } from "./errors.js";
-import { findUnlinkedMentions, linkMentions, noteNameFromPath, normalizeTarget, rewriteLinks } from "./indexer/markdown.js";
-import { VaultIndex } from "./indexer/vault-index.js";
+import { findUnlinkedMentions, linkMentions, linkTargetsFor, noteNameFromPath, normalizeTarget, rewriteLinks } from "./indexer/markdown.js";
+import type { VaultIndex } from "./indexer/vault-index.js";
 import { snippetAround, toSnippet } from "./search/snippet.js";
 import { BrainNoteConflict, type VaultService } from "./vault-service.js";
 
@@ -26,7 +26,7 @@ export class BrainLinksService {
     const row = await this.options.db.selectFrom("brain_items").select("title")
       .where("source_id", "=", sourceId).where("external_id", "=", path).where("deleted_at", "is", null).executeTakeFirst();
     const title = row?.title ?? noteNameFromPath(note.path);
-    return { title, targets: VaultIndex.targetsFor(path, title) };
+    return { title, targets: linkTargetsFor(path, title) };
   }
 
   /** Linked mentions from the index, unlinked mentions confirmed against each note's text. */
@@ -115,8 +115,8 @@ export class BrainLinksService {
     let rewrittenNotes = 0;
     let rewrittenLinks = 0;
     const skippedNotes: string[] = [];
-    // The index keys links by note name, so `linking` also holds notes that link to a same-named
-    // note in another folder; rewriteLinks changes only the links that resolve to the moved note.
+    // `linking` holds the notes whose links resolve to the moved note (its path, file name or title);
+    // rewriteLinks reads targets the same way and changes only the links that follow the move.
     for (const linkingPath of linking) {
       const notePath = linkingPath === from ? to : linkingPath;
       try {
