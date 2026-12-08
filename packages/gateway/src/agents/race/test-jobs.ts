@@ -5,6 +5,7 @@ import { parseTestCommand } from "./test-runner.js";
 
 type RaceRow = Selectable<AgentRacesTable>;
 type EntryRow = Selectable<AgentRaceEntriesTable>;
+type TestResult = Awaited<ReturnType<RaceTestRunner>>;
 
 /**
  * Race test commands at once. They still run in the gateway's resource domain (the terminal
@@ -34,6 +35,7 @@ export function createRaceTestJobs(options: {
 
   /** Starts the test command under the project's fence (the start, not the whole run); a refusal is a run that did not start. */
   async function admitTestStart(race: RaceRow, entryId: string, argv: readonly string[], cwd: string, signal: AbortSignal) {
+    let started: Promise<TestResult | null> | undefined;
     try {
       return await admit(race.project_id, "run", () => db.transaction().execute(async (trx) => {
         // Cancel and Pick acquire this same row lock. Read again after project admission,
@@ -49,13 +51,19 @@ export function createRaceTestJobs(options: {
           .where("tests_finished_at", "is", null).where("cleanup", "is", null).forUpdate().executeTakeFirst();
         if (signal.aborted || entry?.worktree_path !== cwd) return null;
         // Start under the lock and release it before awaiting the command.
-        const result = testRunner({ argv, cwd, signal }).catch((error: unknown) => {
+        started = testRunner({ argv, cwd, signal }).catch((error: unknown) => {
           console.warn("[agents] race test command failed:", error instanceof Error ? error.name : "unknown_error");
           return null;
         });
-        return { result };
+        return { result: started };
       }));
     } catch (error: unknown) {
+      // An admission transaction can fail after starting the process. Its result and
+      // abort signal still belong to this job.
+      if (started) {
+        console.warn("[agents] race test admission failed after start:", error instanceof Error ? error.name : "unknown_error");
+        return { result: started };
+      }
       console.warn("[agents] race tests not admitted:", error instanceof Error ? error.name : "unknown_error");
       return { result: Promise.resolve(NOT_STARTED) };
     }

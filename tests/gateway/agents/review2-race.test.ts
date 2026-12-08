@@ -232,9 +232,10 @@ describe("round 2: races", () => {
   let spawnGate: Promise<void> | null;
   let codexSpawnGate: Promise<void> | null;
   let testAdmission: (() => Promise<void>) | null;
-  let headGate: Promise<void> | null;
+  let headGate: ((path: string) => Promise<void>) | null;
   let snapshot: "clean" | "saved" | "failed" | "uncaptured";
   let beforeNumstat: (() => Promise<void>) | null;
+  let testRunGate: Promise<void> | null;
   let testRuns: string[];
   let fencedProjects: Set<string>;
   let admissions: Array<{ project: string; kind: string }>;
@@ -268,7 +269,7 @@ describe("round 2: races", () => {
       },
     };
     const git: RaceGit = {
-      headCommit: async (path) => { if (headGate) await headGate; return checkoutCommits.get(path) ?? BASE; },
+      headCommit: async (path) => { await headGate?.(path); return checkoutCommits.get(path) ?? BASE; },
       numstat: async () => {
         await beforeNumstat?.();
         return { files: 1, additions: 5, deletions: 0 };
@@ -279,7 +280,11 @@ describe("round 2: races", () => {
     services = await createAgentOrchestrationServices({
       db: fixture.db, ownerId: OWNER, computerId: "main", runner, homePath: "/home/matrix", worktrees, git, watchdogAutostart: false,
       terminate: async (ref) => { stopped.push(ref); },
-      testRunner: async (input) => { testRuns.push(input.cwd); return { exitCode: 0, timedOut: false, counts: { passed: 3, total: 3 } }; },
+      testRunner: async (input) => {
+        testRuns.push(input.cwd);
+        if (testRunGate) await testRunGate;
+        return { exitCode: 0, timedOut: false, counts: { passed: 3, total: 3 } };
+      },
       now: () => (clock === null ? new Date() : new Date(clock)),
       ...(options.events ? { terminalEvents: hub as never } : {}),
       ...(options.admission ? { projectAdmission: {
@@ -312,6 +317,7 @@ describe("round 2: races", () => {
     headGate = null;
     snapshot = "clean";
     beforeNumstat = null;
+    testRunGate = null;
     testRuns = [];
     fencedProjects = new Set();
     admissions = [];
@@ -495,6 +501,37 @@ describe("round 2: races", () => {
     }
   });
 
+  it("keeps the launched test's result when admission loses its transaction", async () => {
+    await boot();
+    const race = await createRace({ testCommand: "pnpm test" });
+    await vi.waitFor(async () => expect((await entryRows(race.id)).map((row) => row.state)).toEqual(["running", "running"]));
+    const [entry] = await entryRows(race.id);
+    await fixture.db.updateTable("agent_race_entries").set({ state: "done", finished_at: new Date() }).where("id", "=", entry!.id).execute();
+
+    const run = deferred();
+    testRunGate = run.promise;
+    const transaction = fixture.db.transaction.bind(fixture.db);
+    const intercept = vi.spyOn(fixture.db, "transaction").mockImplementationOnce(() => {
+      const builder = transaction();
+      const execute = builder.execute.bind(builder);
+      vi.spyOn(builder, "execute").mockImplementationOnce((callback) => execute(async (trx) => {
+        await callback(trx);
+        throw new Error("admission transaction lost after process start");
+      }));
+      return builder;
+    });
+    try {
+      await services.races.advance();
+      expect(testRuns).toEqual([entry!.worktree_path]);
+      run.resolve();
+      await vi.waitFor(async () => expect((await entryRows(race.id))[0]).toMatchObject({ tests_passed: 3, tests_total: 3, tests_exit_code: 0 }));
+      expect(testRuns).toEqual([entry!.worktree_path]);
+    } finally {
+      intercept.mockRestore();
+      run.resolve();
+    }
+  });
+
   it("does not start a race test cancelled while queued for admission", async () => {
     await boot({ admission: true });
     const admission = deferred();
@@ -529,6 +566,57 @@ describe("round 2: races", () => {
     expect((await services.races.get(OWNER, race.id)).baseCommit).toBe(BASE);
   });
 
+  it.each([
+    { column: "base_commit", failure: "worktree" },
+    { column: "launch_claimed_at", failure: "spawn" },
+  ])("settles a launch when saving $column fails before the terminal starts", async ({ column, failure }) => {
+    await boot();
+    await sql`CREATE FUNCTION refuse_race_write() RETURNS trigger LANGUAGE plpgsql
+      AS $$ BEGIN RAISE EXCEPTION 'temporarily unavailable'; END; $$`.execute(fixture.db);
+    if (column === "base_commit") {
+      await sql`CREATE SEQUENCE race_launch_attempts`.execute(fixture.db);
+      await sql`CREATE FUNCTION refuse_first_race_base() RETURNS trigger LANGUAGE plpgsql
+        AS $$ BEGIN
+          IF nextval('race_launch_attempts') = 1 THEN RAISE EXCEPTION 'temporarily unavailable'; END IF;
+          RETURN NEW;
+        END; $$`.execute(fixture.db);
+      await sql`CREATE TRIGGER refuse_first_race_launch BEFORE UPDATE OF base_commit ON agent_races
+        FOR EACH ROW EXECUTE FUNCTION refuse_first_race_base()`.execute(fixture.db);
+    } else {
+      await sql`CREATE TRIGGER refuse_first_race_launch BEFORE UPDATE OF launch_claimed_at ON agent_race_entries
+        FOR EACH ROW WHEN (NEW.position = 0) EXECUTE FUNCTION refuse_race_write()`.execute(fixture.db);
+    }
+    // The database also loses the first attempt to store the failed launch's outcome.
+    await sql`CREATE TRIGGER refuse_first_race_failure BEFORE UPDATE OF state ON agent_race_entries
+      FOR EACH ROW WHEN (NEW.state = 'failed' AND NEW.position = 0) EXECUTE FUNCTION refuse_race_write()`.execute(fixture.db);
+
+    // PGlite has one connection. Hold the second claim while the first transaction rolls back.
+    const secondCheckout = deferred();
+    headGate = (path) => path.endsWith("/2") ? secondCheckout.promise : Promise.resolve();
+    const warned = vi.spyOn(console, "warn");
+    try {
+      const race = await createRace();
+      await vi.waitFor(() => expect(warned).toHaveBeenCalledWith("[agents] race launch failure not saved:", expect.any(String)));
+      expect((await entryRows(race.id))[0]?.state).toBe("pending");
+      await sql`DROP TRIGGER refuse_first_race_failure ON agent_race_entries`.execute(fixture.db);
+      await services.races.advance();
+      const [failed] = await entryRows(race.id);
+      expect(failed).toMatchObject({ state: "failed", failure, node_id: null,
+        worktree_id: expect.any(String), worktree_path: "/home/matrix/worktrees/site/1", cleanup: "kept" });
+
+      secondCheckout.resolve();
+      await vi.waitFor(async () => expect((await entryRows(race.id))[1]?.state).toBe("running"));
+      const [, running] = await entryRows(race.id);
+      expect(launches).toBe(1);
+      await services.nodes.track(OWNER, { ref: { workspaceId: running!.workspace_id!, tabId: running!.tab_id! }, state: "finished", exitCode: 0 });
+      await services.races.advance();
+      await expect(services.races.get(OWNER, race.id)).resolves.toMatchObject({ state: "finished" });
+    } finally {
+      secondCheckout.resolve();
+      warned.mockRestore();
+    }
+  });
+
   it("a paused detail read does not run a test that the sweep already finished", async () => {
     await boot();
     const race = await createRace({ testCommand: "pnpm test" });
@@ -557,7 +645,7 @@ describe("round 2: races", () => {
     it("a race cancelled while a racer's base commit is being read starts no agent after cancel returns", async () => {
       await boot();
       const gate = deferred();
-      headGate = gate.promise;
+      headGate = () => gate.promise;
       const race = await createRace();
       await settle(80);
       const cancelled = await services.races.cancel(OWNER, race.id, race.revision);

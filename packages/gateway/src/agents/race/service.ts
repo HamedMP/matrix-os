@@ -298,8 +298,8 @@ export function createRaceService(options: {
   const background = new Set<Promise<unknown>>();
   // One per pick still inside its undo window; bounded by the 50 races an owner keeps listed.
   const undoTimers = new Set<NodeJS.Timeout>();
-  // Launches this process is running, by entry; an entry lives only while its launch does (at most 3 races × 4 entries).
-  const launching = new Map<string, Promise<void>>();
+  // Locally owned launches, including a failed attempt waiting to save its outcome.
+  const launching = new Map<string, { done: Promise<void>; retryFailure?: () => Promise<boolean> }>();
   let closed = false;
   const testRunner: RaceTestRunner = options.testRunner ?? ((input) => runTests({ ...input, home: options.homePath ?? input.cwd }));
   const admit: RaceProjectAdmission = options.admitProject ?? ((_projectId, _kind, operation) => operation());
@@ -419,32 +419,48 @@ export function createRaceService(options: {
     clearTimeout(timer);
   }
 
+  async function failLaunch(ownerId: string, entry: EntryRow, failure: "worktree" | "spawn", worktree?: { id: string; path: string }) {
+    const save = async (): Promise<boolean> => {
+      try {
+        await changeEntry(ownerId, entry, "pending", {
+          state: "failed", failure, finished_at: now(),
+          ...(worktree ? { worktree_id: worktree.id, worktree_path: worktree.path, cleanup: "kept" } : {}),
+        });
+        return true;
+      } catch (error: unknown) {
+        console.warn("[agents] race launch failure not saved:", error instanceof Error ? error.name : "unknown_error");
+        return false;
+      }
+    };
+    const attempt = launching.get(entry.id);
+    if (!await save() && attempt) attempt.retryFailure = save;
+  }
+
   /** Prepare checkouts in sequence so a race pins its first usable commit before opening the others. */
   async function prepareWorktree(ownerId: string, race: RaceRow, entry: EntryRow) {
-    const current = await db.selectFrom("agent_races").select(["state", "base_commit"])
-      .where("owner_id", "=", ownerId).where("id", "=", race.id).executeTakeFirst();
-    if (current?.state !== "running") return null;
-    // The worktree and its branch are written into the project: a fenced or shared project refuses them.
-    const made = await admit(race.project_id, "write", () => options.worktrees.create({
-      projectSlug: race.project_id, branch: entry.branch, baseRef: current.base_commit ?? race.base_ref,
-    }))
-      .catch((error: unknown): { ok: false } => {
-        console.warn("[agents] race worktree not admitted:", error instanceof Error ? error.name : "unknown_error");
-        return { ok: false };
-      });
-    if (!made.ok) {
-      await changeEntry(ownerId, entry, "pending", { state: "failed", failure: "worktree" });
-      return null;
+    let worktree: { id: string; path: string } | undefined;
+    try {
+      const current = await db.selectFrom("agent_races").select(["state", "base_commit"])
+        .where("owner_id", "=", ownerId).where("id", "=", race.id).executeTakeFirst();
+      if (current?.state !== "running") return null;
+      // The worktree and its branch are written into the project: a fenced or shared project refuses them.
+      const made = await admit(race.project_id, "write", () => options.worktrees.create({
+        projectSlug: race.project_id, branch: entry.branch, baseRef: current.base_commit ?? race.base_ref,
+      }));
+      if (made.ok) {
+        worktree = { id: made.id, path: made.path };
+        const commit = await git.headCommit(worktree.path);
+        if (commit && (!current.base_commit || commit === current.base_commit)) {
+          if (current.base_commit === null) await db.updateTable("agent_races").set({ base_commit: commit })
+            .where("owner_id", "=", ownerId).where("id", "=", race.id).where("base_commit", "is", null).execute();
+          return worktree;
+        }
+      }
+    } catch (error: unknown) {
+      console.warn("[agents] race worktree preparation failed:", error instanceof Error ? error.name : "unknown_error");
     }
-    const worktree = { id: made.id, path: made.path };
-    const commit = await git.headCommit(worktree.path);
-    if (!commit || (current.base_commit && commit !== current.base_commit)) {
-      await changeEntry(ownerId, entry, "pending", { worktree_id: worktree.id, worktree_path: worktree.path, cleanup: "kept", state: "failed", failure: "worktree" });
-      return null;
-    }
-    if (current.base_commit === null) await db.updateTable("agent_races").set({ base_commit: commit })
-      .where("owner_id", "=", ownerId).where("id", "=", race.id).where("base_commit", "is", null).execute();
-    return worktree;
+    await failLaunch(ownerId, entry, "worktree", worktree);
+    return null;
   }
 
   async function launch(ownerId: string, race: RaceRow, entry: EntryRow, worktree: { id: string; path: string }): Promise<void> {
@@ -456,6 +472,10 @@ export function createRaceService(options: {
       const row = await trx.updateTable("agent_race_entries").set({ launch_claimed_at: now(), worktree_id: worktree.id, worktree_path: worktree.path })
         .where("id", "=", entry.id).where("state", "=", "pending").where("launch_claimed_at", "is", null).returning("id").executeTakeFirst();
       return row ? "claimed" : "taken";
+    }).catch(async (error: unknown) => {
+      console.warn("[agents] race launch claim failed:", error instanceof Error ? error.name : "unknown_error");
+      await failLaunch(ownerId, entry, "spawn", worktree);
+      return "failed" as const;
     });
     if (claim !== "claimed") {
       // Cancelled or picked before the claim: no agent starts, and the empty worktree goes (never forced).
@@ -602,6 +622,9 @@ export function createRaceService(options: {
   async function sweep(): Promise<void> {
     if (closed) return;
     await testJobs.retrySaves();
+    for (const [entryId, launch] of [...launching]) {
+      if (launch.retryFailure && await launch.retryFailure()) launching.delete(entryId);
+    }
     const races = await db.selectFrom("agent_races as r").selectAll("r")
       .where("r.state", "in", ["running", "finished", "picked"])
       .where((eb) => eb.or([
@@ -706,10 +729,10 @@ export function createRaceService(options: {
             console.warn("[agents] race entry launch failed:", error instanceof Error ? error.name : "unknown_error");
           }).finally(() => {
             background.delete(task);
-            launching.delete(entry.id);
+            if (!launching.get(entry.id)?.retryFailure) launching.delete(entry.id);
           });
           background.add(task);
-          launching.set(entry.id, task);
+          launching.set(entry.id, { done: task });
         }
       }
       return { race: toRace(result.race, entries), replayed: !result.fresh };
@@ -747,7 +770,7 @@ export function createRaceService(options: {
       const orphaned = claimed.filter((id) => !launching.has(id));
       // Claims this process holds are waited for: each such launch sees the cancelled race when it
       // registers and stops its own agent before it settles. One that outlasts the wait still does.
-      await settledWithin(claimed.flatMap((id) => launching.get(id) ?? []), options.launchDrainMs ?? LAUNCH_DRAIN_MS);
+      await settledWithin(claimed.flatMap((id) => launching.get(id)?.done ?? []), options.launchDrainMs ?? LAUNCH_DRAIN_MS);
       const entries = await db.selectFrom("agent_race_entries").selectAll().where("race_id", "=", raceId).execute();
       const toStop = entries.filter((entry) => entry.node_id && entry.state === "running").map((entry) => entry.node_id!);
       for (const id of orphaned) {
