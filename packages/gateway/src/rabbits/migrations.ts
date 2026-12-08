@@ -254,6 +254,19 @@ export const RABBIT_MIGRATIONS: readonly RabbitMigration[] = [
         ON bot_tool_checkpoints(owner_id, task_id, created_at, checkpoint_id)`.execute(trx);
     },
   },
+  {
+    version: 12,
+    name: "rabbit_work_hours",
+    // Additive and nullable: older bundles ignore the column, and existing rabbits keep working at any time.
+    async up(trx) {
+      // { days, start, end, tz }, validated by RabbitWorkHoursSchema on write. The routine scheduler reads it in SQL,
+      // so the check keeps every stored value the shape that read expects. IS TRUE: a missing key compares as NULL.
+      await sql`ALTER TABLE rabbit_profiles ADD COLUMN IF NOT EXISTS work_hours JSONB CHECK (work_hours IS NULL OR (
+        jsonb_typeof(work_hours) = 'object' AND octet_length(work_hours::text) <= 512
+        AND jsonb_typeof(work_hours -> 'days') = 'array' AND jsonb_typeof(work_hours -> 'start') = 'string'
+        AND jsonb_typeof(work_hours -> 'end') = 'string' AND jsonb_typeof(work_hours -> 'tz') = 'string') IS TRUE)`.execute(trx);
+    },
+  },
 ];
 
 export type RabbitSchemaMode = "current" | "read_compatible";

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { sql } from "kysely";
 import {
   DEFAULT_RABBIT_SLIDERS, RABBIT_DEFAULT_BUDGET_MICRO_USD, MATRIX_RABBIT_ID, compileRabbitInstructions, lookFromSeed,
-  type HatchCommitRequest, type HatchCommitResponse, type HatchDraftPayload,
+  type HatchCommitRequest, type HatchCommitResponse, type HatchDraftPayload, type RabbitGraphRef,
 } from "@matrix-os/contracts/rabbits";
 import type { ChatAgent } from "@matrix-os/contracts";
 import type { Kysely, Transaction } from "kysely";
@@ -10,6 +10,8 @@ import { BotInstantiationError, type BotActivationInitializer, type BotReservati
 import { RabbitError } from "./errors.js";
 import type { HatchDraftRepository } from "./drafts.js";
 import { pickRabbitName } from "./name-picker.js";
+import { RabbitProfileRepository } from "./profile-repository.js";
+import { replaceReportsTo } from "./relationships.js";
 import type { RabbitService } from "./service.js";
 
 /**
@@ -56,7 +58,16 @@ export class RabbitHatchService {
     }
     const payload: HatchDraftPayload = draft.payload;
     if (!payload.purpose?.trim()) throw new RabbitError("invalid_request");
-    await this.options.rabbits.reconcile(ownerId, true);
+    const live = await this.options.rabbits.reconcile(ownerId, true);
+    // Refused before the claim, so nothing is written and the owner can fix the draft. A request that already holds
+    // the draft is finishing a reserved rabbit and is never refused here: activation leaves out a link it cannot make.
+    if (draft.hatchRequestId !== request.clientRequestId) {
+      const manager = payload.reportsTo;
+      if (manager?.kind === "rabbit" && manager.ref !== MATRIX_RABBIT_ID && !live.has(manager.ref)) throw new RabbitError("invalid_request");
+      if (payload.workHours && !(await new RabbitProfileRepository(this.options.db).knowsTimeZone(payload.workHours.tz))) {
+        throw new RabbitError("invalid_request");
+      }
+    }
     // Pick and claim under the owner lock: names of live rabbits and of drafts other hatches have claimed are taken,
     // so two concurrent hatches never get the same default name.
     const claim = await this.options.db.transaction().execute(async (trx) => {
@@ -134,6 +145,7 @@ export class RabbitHatchService {
           look = ${JSON.stringify(look)}::jsonb,
           autonomy = ${autonomy}, daily_budget_micro_usd = ${dailyBudgetMicroUsd},
           home_computer_id = ${computerId}, home_dedicated = ${homeDedicated},
+          work_hours = ${payload.workHours ? JSON.stringify(payload.workHours) : null}::jsonb,
           voice_id = ${payload.voiceId ?? null},
           skill_areas = ${payload.skillAreas ?? []}::text[],
           template_ref = ${JSON.stringify({ draftId, source: setup.source })}::jsonb,
@@ -143,5 +155,24 @@ export class RabbitHatchService {
         WHERE owner_id = ${ownerId} AND rabbit_id = ${agent.id} AND archived_at IS NULL
         RETURNING rabbit_id`.execute(trx);
     if (saved.rows.length !== 1) throw new BotInstantiationError("conflict");
+    if (payload.reportsTo) await this.linkManager(trx, ownerId, agent.id, payload.reportsTo, at);
+  }
+
+  /**
+   * "Reports to", in the activation transaction and under its owner lock: the rabbit and its link commit together.
+   * A manager that was retired since the hatch was claimed, or a full relationship graph, leaves the link out
+   * instead of failing: a failed activation could never be retried into success, and the reserved rabbit would be
+   * stranded. The profile then shows no manager, which is the truth.
+   */
+  private async linkManager(trx: Transaction<unknown>, ownerId: string, rabbitId: string, manager: RabbitGraphRef, at: string): Promise<void> {
+    if (manager.kind === "rabbit") {
+      const live = await sql`SELECT 1 FROM rabbit_profiles WHERE owner_id = ${ownerId} AND rabbit_id = ${manager.ref} AND archived_at IS NULL`.execute(trx);
+      if (live.rows.length === 0) {
+        console.warn("[rabbits] hatch left out a reports-to link: manager not live");
+        return;
+      }
+    }
+    const link = await replaceReportsTo(trx, ownerId, rabbitId, manager, at);
+    if (link !== "ok") console.warn("[rabbits] hatch left out a reports-to link", link);
   }
 }

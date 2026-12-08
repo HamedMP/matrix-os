@@ -84,12 +84,33 @@ describe("rabbit schema ledger", () => {
     await expect(sql`UPDATE rabbit_profiles SET home_dedicated = NULL`.execute(harness.db)).rejects.toThrow();
   });
 
+  it("upgrades version 11 profiles with no working hours, a checked column, and a rerun that changes nothing", async () => {
+    harness = await createRabbitHarness({ migrate: (db) => runRabbitMigrations(db, RABBIT_MIGRATIONS.slice(0, 11)) });
+    const pixel = await harness.createAgent(OWNER, "Pixel", 1);
+    await seedOldProfile(harness, pixel.id);
+    expect(await runRabbitMigrations(harness.db as never, RABBIT_MIGRATIONS.slice(0, 12))).toEqual({ applied: [12], mode: "current" });
+    expect(RABBIT_MIGRATIONS[11]).toMatchObject({ version: 12, name: "rabbit_work_hours" });
+    const read = () => sql`SELECT work_hours, revision FROM rabbit_profiles WHERE owner_id = ${OWNER} AND rabbit_id = ${pixel.id}`.execute(harness!.db);
+    expect((await read()).rows).toEqual([{ work_hours: null, revision: 1 }]);
+    const hours = { days: [1, 2, 3, 4, 5], start: "09:00", end: "18:00", tz: "Europe/Stockholm" };
+    const save = (value: unknown) => sql`UPDATE rabbit_profiles SET work_hours = ${JSON.stringify(value)}::jsonb WHERE owner_id = ${OWNER}`.execute(harness!.db);
+    await save(hours);
+    for (const bad of [[], { ...hours, tz: 1 }, { ...hours, days: "weekdays" }, { days: hours.days, start: "09:00", tz: hours.tz }, { ...hours, tz: "x".repeat(600) }]) {
+      await expect(save(bad)).rejects.toThrow();
+    }
+    // The ledger makes a second run a no-op; the statement itself is also safe to run again (a restore that lost the ledger row).
+    expect(await runRabbitMigrations(harness.db as never, RABBIT_MIGRATIONS.slice(0, 12))).toEqual({ applied: [], mode: "current" });
+    await sql`DELETE FROM rabbit_schema_migrations WHERE version = 12`.execute(harness.db);
+    expect(await runRabbitMigrations(harness.db as never, RABBIT_MIGRATIONS.slice(0, 12))).toEqual({ applied: [12], mode: "current" });
+    expect((await read()).rows).toEqual([{ work_hours: hours, revision: 1 }]);
+  });
+
   it("indexes a run's tool steps in the order the run detail reads them (Codex r6 P2-1)", async () => {
     harness = await createRabbitHarness({ migrate: (db) => runRabbitMigrations(db, RABBIT_MIGRATIONS.slice(0, 10)) });
     const index = () => sql<{ indexdef: string }>`SELECT indexdef FROM pg_indexes
       WHERE tablename = 'bot_tool_checkpoints' AND indexname = 'idx_bot_tool_checkpoints_task_steps'`.execute(harness!.db);
     expect((await index()).rows).toEqual([]);
-    expect(await runRabbitMigrations(harness.db as never)).toEqual({ applied: [11], mode: "current" });
+    expect(await runRabbitMigrations(harness.db as never, RABBIT_MIGRATIONS.slice(0, 11))).toEqual({ applied: [11], mode: "current" });
     expect((await index()).rows.map((row) => row.indexdef)).toEqual([
       expect.stringContaining("(owner_id, task_id, created_at, checkpoint_id)"),
     ]);
@@ -104,7 +125,7 @@ describe("rabbit schema ledger", () => {
     } finally { await sql`RESET enable_seqscan`.execute(harness.db); }
     // A bundle that reruns the step, or a database that already has the index, changes nothing.
     await sql`DELETE FROM rabbit_schema_migrations WHERE version = 11`.execute(harness.db);
-    expect(await runRabbitMigrations(harness.db as never)).toEqual({ applied: [11], mode: "current" });
+    expect(await runRabbitMigrations(harness.db as never, RABBIT_MIGRATIONS.slice(0, 11))).toEqual({ applied: [11], mode: "current" });
     expect((await index()).rows).toHaveLength(1);
     // The bot runner still boots: the index adds no bot schema version.
     await expect(bootstrapBotDatabase(harness.db)).resolves.toEqual({ applied: [] });

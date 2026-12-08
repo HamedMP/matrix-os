@@ -2,10 +2,12 @@ import { createHash } from "node:crypto";
 import { ChatAgentInputFieldsSchema } from "@matrix-os/contracts";
 import {
   DEFAULT_RABBIT_SLIDERS, MATRIX_RABBIT_ID, compileRabbitInstructions, isRabbitCharacterBlock, mergeRabbitInstructions, rabbitCharacterBlocks,
-  RABBIT_PAUSED_INDEFINITELY, RabbitSlidersSchema,
-  type RabbitInstructionInput, type RabbitMemoryItem, type RabbitPatchRequest, type RabbitProfile,
+  RABBIT_PAUSED_INDEFINITELY, RabbitSlidersSchema, RabbitWorkHoursSchema,
+  type RabbitGraphRef, type RabbitInstructionInput, type RabbitMemoryItem, type RabbitPatchRequest, type RabbitProfile,
 } from "@matrix-os/contracts/rabbits";
+import type { Transaction } from "kysely";
 import { RabbitError } from "./errors.js";
+import { replaceReportsTo } from "./relationships.js";
 import type { RabbitCharacterEdit, RabbitInstructionSync, RabbitMemoryRow, RabbitProfileFields, RabbitProfileRepository, WriteOutcome } from "./profile-repository.js";
 import type { RabbitService } from "./service.js";
 
@@ -99,6 +101,8 @@ export class RabbitProfileService {
     rabbits: RabbitService;
     repository: RabbitProfileRepository;
     agents: RabbitAgentArchiver;
+    /** Owner advisory lock, taken before the profile row and the relationship rows an edit of "Reports to" writes. */
+    lockOwner(trx: Transaction<unknown>, ownerId: string): Promise<void>;
     now?: () => Date;
   }) {
     this.now = options.now ?? (() => new Date());
@@ -110,6 +114,7 @@ export class RabbitProfileService {
     if (!detail) throw new RabbitError("not_found");
     const sliders = RabbitSlidersSchema.safeParse(detail.sliders);
     const pausedUntil = summary.status.state === "paused" ? summary.status.pausedUntil ?? null : null;
+    const workHours = RabbitWorkHoursSchema.safeParse(detail.work_hours);
     return {
       ...summary,
       pronouns: detail.pronouns,
@@ -120,6 +125,8 @@ export class RabbitProfileService {
       autonomy: detail.autonomy,
       actionOverrides: detail.action_overrides && typeof detail.action_overrides === "object" ? detail.action_overrides : {},
       pausedUntil,
+      workHours: workHours.success ? workHours.data : null,
+      reportsTo: await this.options.repository.reportsTo(ownerId, rabbitId),
     };
   }
 
@@ -129,17 +136,41 @@ export class RabbitProfileService {
     return this.profile(ownerId, rabbitId);
   }
 
-  private async write(ownerId: string, rabbitId: string, baseRevision: number, fields: RabbitProfileFields, character?: RabbitCharacterEdit): Promise<RabbitProfile> {
+  /**
+   * `reportsTo` (undefined: unchanged) is the rabbit's reports_to link. It is swapped in the transaction that checks
+   * and bumps the profile revision, under the owner lock, so a stale edit or a refused manager changes nothing.
+   */
+  private async write(ownerId: string, rabbitId: string, baseRevision: number, fields: RabbitProfileFields, character?: RabbitCharacterEdit,
+    reportsTo?: RabbitGraphRef | null): Promise<RabbitProfile> {
     // Reconcile first, so the row exists for a rabbit created since the last gallery read.
     const live = await this.options.rabbits.reconcile(ownerId);
     if (rabbitId !== MATRIX_RABBIT_ID && !live.has(rabbitId)) throw new RabbitError("not_found");
-    const outcome = await this.options.repository.patch(ownerId, rabbitId, baseRevision, fields, this.now().toISOString(), character);
+    if (fields.workHours && !(await this.options.repository.knowsTimeZone(fields.workHours.tz))) throw new RabbitError("invalid_request");
+    const at = this.now().toISOString();
+    if (reportsTo === undefined) {
+      return this.settle(ownerId, rabbitId, await this.options.repository.patch(ownerId, rabbitId, baseRevision, fields, at, character));
+    }
+    // A manager is a person, The rabbit, or one of the owner's live rabbits; never the rabbit itself.
+    if (reportsTo?.kind === "rabbit" && (reportsTo.ref === rabbitId || (reportsTo.ref !== MATRIX_RABBIT_ID && !live.has(reportsTo.ref)))) {
+      throw new RabbitError("invalid_request");
+    }
+    const outcome = await this.options.repository.transaction(async (trx) => {
+      await this.options.lockOwner(trx, ownerId);
+      const saved = await this.options.repository.patch(ownerId, rabbitId, baseRevision, fields, at, character, trx);
+      if (saved.kind !== "ok") return saved;
+      const link = await replaceReportsTo(trx, ownerId, rabbitId, reportsTo, at);
+      // Thrown, so the profile edit and the removed link roll back with it. A loop is the request's fault, not a
+      // revision conflict: 409 on this route means "the profile changed somewhere else".
+      if (link !== "ok") throw new RabbitError(link === "capacity" ? "capacity" : "invalid_request");
+      return saved;
+    });
     return this.settle(ownerId, rabbitId, outcome);
   }
 
   async patch(ownerId: string, rabbitId: string, request: RabbitPatchRequest): Promise<RabbitProfile> {
-    const { baseRevision, ...fields } = request;
-    if (rabbitId === MATRIX_RABBIT_ID && (fields.role !== undefined || fields.workIdentity !== undefined)) {
+    const { baseRevision, reportsTo, ...fields } = request;
+    if (rabbitId === MATRIX_RABBIT_ID && (fields.role !== undefined || fields.workIdentity !== undefined
+      || fields.workHours !== undefined || reportsTo !== undefined)) {
       throw new RabbitError("forbidden");
     }
     if (rabbitId === MATRIX_RABBIT_ID && fields.look && (fields.look.colour !== "cream" || fields.look.accessory !== "bow_tie")) {
@@ -147,10 +178,10 @@ export class RabbitProfileService {
       throw new RabbitError("invalid_request");
     }
     const character = rabbitId !== MATRIX_RABBIT_ID && CHARACTER_FIELDS.some((field) => field in fields);
-    if (!character) return this.write(ownerId, rabbitId, baseRevision, fields);
+    if (!character) return this.write(ownerId, rabbitId, baseRevision, fields, undefined, reportsTo);
     const edit = await this.prepareCharacterEdit(ownerId, rabbitId, baseRevision, fields);
     // The pending mark is saved with the profile; from here a failure leaves a sync the next reconcile retries.
-    const profile = await this.write(ownerId, rabbitId, baseRevision, fields, edit);
+    const profile = await this.write(ownerId, rabbitId, baseRevision, fields, edit, reportsTo);
     const failure = await this.syncInstructions(ownerId, rabbitId);
     if (failure) throw failure;
     return profile;

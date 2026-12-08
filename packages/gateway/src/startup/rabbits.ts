@@ -91,6 +91,7 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
   const profiles = new RabbitProfileService({
     rabbits: service,
     repository: new RabbitProfileRepository(db),
+    lockOwner: (trx: Transaction<unknown>, ownerId: string) => lockChatAgentOwner(trx as unknown as Transaction<ChatDatabase>, { type: "personal", ownerId }),
     agents: {
       get: (o, id) => options.agents.get(o, id),
       listArchived: async (o) => {
