@@ -43,7 +43,8 @@ export function useInbox(computers: readonly StudioComputer[], now: number): Inb
     await Promise.all(queries.map((query) => query.refetch()));
   }, [queries]);
   return {
-    merged: mergeInbox(computers.map((c) => ({ id: c.id, label: c.label })), states, now),
+    // A cut computer list never reads as All caught up (Greptile #4134).
+    merged: mergeInbox(computers.map((c) => ({ id: c.id, label: c.label })), states, now, { listIncomplete: client.computers.incomplete?.() ?? false }),
     states,
     loading: queries.length > 0 && queries.every((query) => query.isPending),
     refresh,

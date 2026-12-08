@@ -45,12 +45,14 @@ async function getJson(url: string, fetchImpl: typeof fetch): Promise<unknown> {
  * a runtime without the platform list (self-hosted) falls back to this
  * computer only, and says so through `thisComputerOnly`.
  */
-export async function listWebComputers(origin: string, gatewayUrl: string, fetchImpl: typeof fetch = fetch): Promise<{ computers: StudioComputer[]; thisComputerOnly: boolean }> {
+export async function listWebComputers(origin: string, gatewayUrl: string, fetchImpl: typeof fetch = fetch): Promise<{ computers: StudioComputer[]; thisComputerOnly: boolean; incomplete: boolean }> {
   try {
     // include=owned: paired computers (a Mac) are part of the account's list too.
     const inventory = MatrixComputerListSchema.parse(await getJson(`${origin}/api/auth/computers?include=owned`, fetchImpl));
     return {
       thisComputerOnly: false,
+      // The list returns one page (20): more computers exist and were not checked.
+      incomplete: inventory.hasMore,
       computers: inventory.items.map((item) => ({
         id: computerIdOf(item.handle, item.runtimeSlot),
         handle: item.handle,
@@ -67,6 +69,7 @@ export async function listWebComputers(origin: string, gatewayUrl: string, fetch
     console.warn("[web-mobile] no platform computer list; showing this computer only");
     return {
       thisComputerOnly: true,
+      incomplete: false,
       computers: [{ id: computerIdOf("self", "primary"), handle: "self", slot: "primary", label: "This computer", kind: "self_hosted", availability: "available", baseUrl: gatewayUrl }],
     };
   }
