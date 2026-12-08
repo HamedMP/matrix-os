@@ -6,7 +6,7 @@ import { GalleryError } from "../app-gallery/filesystem.js";
 import type { StoredPlan } from "./install-plan.js";
 import type { StoreSignedArtifact } from "@matrix-os/contracts/store";
 import { verifySignedArtifact, type StoreKeyring } from "./artifact-verify.js";
-import { assertSlugNotHeldByAnotherListing, installCommunityApp, installRecordPath, pathExists, provisionStoreAppTables, readCapabilityGrant, readInstallRecord, readRecordFile, restoreCapabilityGrant, restoreCapabilityGrantIfUnchanged, writeCapabilityGrants, writeFirstPartyInstallRecord, type StoreAppRegistry } from "./community-installer.js";
+import { assertSlugNotHeldByAnotherListing, installCommunityApp, installRecordPath, pathExists, provisionStoreAppTables, readCapabilityGrant, readInstallRecord, readRecordFile, restoreCapabilityGrant, restoreCapabilityGrantIfUnchanged, writeCapabilityGrants, writeFirstPartyInstallRecord, type StoreAppRegistry, type StoreNamespaceLookup } from "./community-installer.js";
 import { isGalleryInstall } from "./installed.js";
 import { resolveWithinHome } from "../path-security.js";
 import { withOwnerFileMutation } from "../owner-file-mutations.js";
@@ -33,6 +33,8 @@ const JobEntrySchema = z.strictObject({
 type JobEntry = z.infer<typeof JobEntrySchema>;
 const terminal = (job: StoreInstallJob) => job.state === "installed" || job.state === "failed";
 
+type PublishedInstall = Pick<StoreInstallJob, "stepsDone"> & { launchPath: string };
+
 interface JobRequest { id: string; stored: StoredPlan; skipped: readonly string[] }
 interface ActiveJob {
   id: string;
@@ -55,6 +57,7 @@ export interface CommunityInstallDeps {
   homePath: string;
   download(listingId: string): Promise<StoreSignedArtifact>;
   keyring(): Promise<StoreKeyring>;
+  namespaceExists?: StoreNamespaceLookup;
 }
 
 /**
@@ -65,6 +68,7 @@ export interface CommunityInstallDeps {
 export function createStoreInstallJobs(options: {
   gallery: AppGalleryService; homePath?: string; community?: CommunityInstallDeps; tables?: StoreAppRegistry | null;
   now?: () => number; timing?: StoreInstallJobTiming; recovered?: Promise<void>;
+  mutateApp?: <T>(slug: string, operation: () => Promise<T>) => Promise<T>;
   onChange?: (job: StoreInstallJob) => void; onInstalled?: (job: StoreInstallJob) => void | Promise<void>;
 }) {
   const now = options.now ?? Date.now;
@@ -147,10 +151,11 @@ export function createStoreInstallJobs(options: {
           console.warn("[store] could not verify recovered install", error instanceof Error ? error.name : "UnknownError");
           return false;
         });
-        const done = await transition(entry.job.id, installed ? {
-          state: "installed", stepsDone: entry.job.firstParty ? 4 : 5, launchPath: `apps/${entry.slug}`,
-        } : stalled(entry.job));
-        if (installed && done) await options.onInstalled?.(done);
+        if (installed) {
+          const result = { state: "installed" as const, stepsDone: entry.job.firstParty ? 4 : 5, launchPath: `apps/${entry.slug}` };
+          await options.onInstalled?.({ ...entry.job, ...result });
+          await transition(entry.job.id, result);
+        } else await transition(entry.job.id, stalled(entry.job));
       }
     } catch (error) {
       console.warn("[store] install progress recovery failed", error instanceof Error ? error.name : "UnknownError");
@@ -172,7 +177,7 @@ export function createStoreInstallJobs(options: {
     return "publish_failed";
   }
 
-  async function runFirstParty(id: string, stored: StoredPlan, skipped: readonly string[], signal: AbortSignal): Promise<void> {
+  async function runFirstParty(id: string, stored: StoredPlan, skipped: readonly string[], signal: AbortSignal): Promise<PublishedInstall | undefined> {
     await transition(id, { state: "staging", stepsDone: 1 });
     const slug = stored.listing.slug;
     // R-IN-7: every Store install writes the exact grant its dialog listed: the declared services
@@ -195,11 +200,7 @@ export function createStoreInstallJobs(options: {
         if (!await isGalleryInstall(homePath, slug, launchPath)) throw new StoreError("conflict");
         return true;
       };
-      const finish = async (path: string) => {
-        const done = await transition(id, { state: "installed", stepsDone: 4, launchPath: path });
-        if (done) await options.onInstalled?.(done);
-      };
-      if (await withOwnerFileMutation(homePath, alreadyInstalled)) { await finish(launchPath); return; }
+      if (await withOwnerFileMutation(homePath, alreadyInstalled)) return { launchPath, stepsDone: 4 };
       await transition(id, { state: "tables", stepsDone: 1 });
       signal.throwIfAborted();
       try { await provisionStoreAppTables(options.tables, { slug, name: stored.listing.name, version: stored.listing.version, manifest: { storage: { tables: GALLERY_APP_TABLES } } }); }
@@ -236,7 +237,7 @@ export function createStoreInstallJobs(options: {
           await removeInstallCheckpoint(homePath, slug);
         };
       });
-      if (!undo) { await finish(launchPath); return; }
+      if (!undo) return { launchPath, stepsDone: 4 };
       // Named for the grant; it puts the install record back as well.
       restoreGrant = () => withOwnerFileMutation(homePath, undo);
       // R-IN-9a: bundled listings keep the existing gallery installer (atomic: staged privately, published last).
@@ -248,7 +249,7 @@ export function createStoreInstallJobs(options: {
       if (result.status === "already_installed") await restoreGrant();
       restoreGrant = null;
       await removeInstallCheckpoint(homePath, slug).catch((error: unknown) => console.warn("[store] install checkpoint not removed", error instanceof Error ? error.name : "UnknownError"));
-      await finish(result.path);
+      return { launchPath: result.path, stepsDone: 4 };
     } catch (error) {
       if (restoreGrant) await restoreGrant().catch((restoreError: unknown) => console.warn("[store] grant rollback failed", restoreError instanceof Error ? restoreError.name : "UnknownError"));
       if (signal.aborted) return;
@@ -259,7 +260,7 @@ export function createStoreInstallJobs(options: {
   }
 
   /** R-IN-9b: download, verify, stage, grants, publish; any failure leaves no visible app. */
-  async function runCommunity(id: string, stored: StoredPlan, skipped: readonly string[], signal: AbortSignal): Promise<void> {
+  async function runCommunity(id: string, stored: StoredPlan, skipped: readonly string[], signal: AbortSignal): Promise<PublishedInstall | undefined> {
     const community = options.community;
     let step = 0;
     const advance = async (state: StoreInstallJob["state"], stepsDone: number, versionId?: string) => {
@@ -281,15 +282,14 @@ export function createStoreInstallJobs(options: {
       const { files, manifest } = verifySignedArtifact(signed, await community.keyring());
       await advance("staging", 2);
       const result = await installCommunityApp({
-        homePath: community.homePath, signed, files, manifest, skipped, jobId: id, tables: options.tables, signal,
+        homePath: community.homePath, signed, files, manifest, skipped, jobId: id, tables: options.tables, signal, namespaceExists: community.namespaceExists,
         onProgress: async phase => {
           if (phase === "staged") await advance("tables", 2);
           if (phase === "tables") await advance("grants", 3);
           if (phase === "grants") await advance("publishing", 4);
         },
       });
-      const done = await transition(id, { state: "installed", stepsDone: 5, launchPath: result.path });
-      if (done) await options.onInstalled?.(done);
+      return { launchPath: result.path, stepsDone: 5 };
     } catch (error) {
       if (signal.aborted) return;
       const codes: StoreInstallFailureCode[] = ["download_failed", "verify_failed", "tables_failed", "grants_failed", "publish_failed"];
@@ -310,6 +310,16 @@ export function createStoreInstallJobs(options: {
       const { id, stored, skipped } = next;
       const controller = new AbortController();
       const run = stored.listing.firstParty ? runFirstParty : runCommunity;
+      const apply = async () => {
+        const result = await run(id, stored, skipped, controller.signal);
+        const entry = jobs.get(id);
+        if (result && entry) {
+          // Queue the platform report while still holding the slug. An uninstall cannot overtake it.
+          await options.onInstalled?.({ ...entry.job, ...result, state: "installed" });
+        }
+        return result;
+      };
+      const task = options.mutateApp ? options.mutateApp(stored.listing.slug, apply) : apply();
       const work: ActiveJob = {
         id, controller,
         timer: setTimeout(() => {
@@ -317,8 +327,15 @@ export function createStoreInstallJobs(options: {
           void expire(id).catch((error: unknown) => console.warn("[store] install deadline could not be saved", error instanceof Error ? error.name : "UnknownError"))
             .finally(() => { active.delete(work); pump(); });
         }, options.timing?.deadlineMs ?? DEADLINE_MS),
-        task: run(id, stored, skipped, controller.signal).catch((error: unknown) => {
+        task: task.then(async result => {
+          if (result) await transition(id, { ...result, state: "installed" });
+        }).catch(async (error: unknown) => {
           console.warn("[store] install worker failed", error instanceof Error ? error.name : "UnknownError");
+          if (!controller.signal.aborted) {
+            await transition(id, { state: "failed", errorCode: failureCode(error), failedStep: 0 });
+          }
+        }).catch((error: unknown) => {
+          console.warn("[store] install failure could not be saved", error instanceof Error ? error.name : "UnknownError");
         }).finally(() => {
           clearTimeout(work.timer);
           active.delete(work);

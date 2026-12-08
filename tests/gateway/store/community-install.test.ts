@@ -1,3 +1,5 @@
+import { createTestPGlite } from "../../helpers/pglite-test-helper.js";
+import { createAppDb } from "../../../packages/gateway/src/app-db.js";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { cpSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
@@ -11,7 +13,7 @@ import { createStorePlatformClient, type InstallableListing } from "../../../pac
 import { AppManifestSchema } from "../../../packages/gateway/src/app-runtime/manifest-schema.js";
 import { registerStoreRoutes, type StoreRuntime } from "../../../packages/gateway/src/store/routes.js";
 import { verifySignedArtifact } from "../../../packages/gateway/src/store/artifact-verify.js";
-import { installCommunityApp, replaceWithTrash } from "../../../packages/gateway/src/store/community-installer.js";
+import { installCommunityApp, ownerDatabaseHasStoreNamespace, replaceWithTrash } from "../../../packages/gateway/src/store/community-installer.js";
 import { fileDelete, trashEmpty, trashList } from "../../../packages/gateway/src/trash.js";
 import { registerAppRuntimeRoutes } from "../../../packages/gateway/src/server/app-runtime-routes.js";
 import { isTrustedFirstPartyApp, readAppCapabilityAccess } from "../../../packages/gateway/src/app-capabilities/policy.js";
@@ -73,7 +75,10 @@ let currentListing: InstallableListing;
 /** The Store of the last build(): one gateway process. */
 let runtime: StoreRuntime;
 let orgGate: { decision: "instant" | "approval_required"; risk: "low" | "broad"; reasons: string[] } | null = null;
-function build(artifact: StoreSignedArtifact | (() => StoreSignedArtifact | Promise<StoreSignedArtifact>)) {
+function build(
+  artifact: StoreSignedArtifact | (() => StoreSignedArtifact | Promise<StoreSignedArtifact>),
+  namespaceExists?: (slug: string) => Promise<boolean>,
+) {
   currentListing = listing;
   const app = new Hono();
   app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
@@ -97,7 +102,7 @@ function build(artifact: StoreSignedArtifact | (() => StoreSignedArtifact | Prom
       return Response.json({ items: [], nextCursor: null, asOf: new Date().toISOString(), stale: false });
     },
   });
-  runtime = registerStoreRoutes(app, { homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: "all", NODE_ENV: "production", MATRIX_STORE_PUBLIC_KEYS: JSON.stringify({ "test-key": PEM }) } as NodeJS.ProcessEnv, platform, appRegistry, computer: () => ({ name: "Test", version: "2026.12.1" }), gallery: { list: async () => [], install: async () => { throw new Error("unused"); } } });
+  runtime = registerStoreRoutes(app, { homePath, ownerIds: ["owner"], env: { MATRIX_FLAGS: "all", NODE_ENV: "production", MATRIX_STORE_PUBLIC_KEYS: JSON.stringify({ "test-key": PEM }) } as NodeJS.ProcessEnv, platform, appRegistry, namespaceExists, computer: () => ({ name: "Test", version: "2026.12.1" }), gallery: { list: async () => [], install: async () => { throw new Error("unused"); } } });
   return app;
 }
 const post = (app: Hono, path: string, body: unknown) => app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -532,6 +537,43 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
       expect(await install(build(signed(WITH_TABLES)))).toMatchObject({ state: "failed", errorCode: "tables_failed", failedStep: 2 });
       expect(await readdir(homePath)).not.toContain("apps");
       expect(await install(build(signed(GOOD)))).toMatchObject({ state: "installed", stepsDone: 5 });
+    });
+
+    it.each([
+      { scenario: "without declared tables", files: GOOD },
+      { scenario: "with declared tables", files: WITH_TABLES },
+    ])("refuses an owner database schema with no Store record $scenario", async ({ files }) => {
+      const fixture = await createTestPGlite();
+      const { db, kysely } = createAppDb({ dialect: fixture.dialect });
+      try {
+        await db.bootstrap();
+        await db.createAppSchema("garden");
+        const app = build(signed(files), slug => ownerDatabaseHasStoreNamespace(kysely, slug));
+        const before = await readFile(join(homePath, "system/app-capabilities.json"), "utf8");
+        expect(await install(app)).toMatchObject({ state: "failed", errorCode: "conflict" });
+        expect(registered).toEqual([]);
+        expect(await readdir(homePath)).not.toContain("apps");
+        expect(await readFile(join(homePath, "system/app-capabilities.json"), "utf8")).toBe(before);
+      } finally { await db.destroy(); }
+    });
+
+    it("refuses a reserved PostgreSQL schema even for an app that declares no tables", async () => {
+      const app = build(signed(GOOD, { slug: "public" }));
+      currentListing = { ...listing, slug: "public" };
+      expect(await install(app)).toMatchObject({ state: "failed", errorCode: "conflict" });
+      expect(await readdir(homePath)).not.toContain("apps");
+    });
+
+    it("refuses an unprovisioned nested app's normalized storage identity", async () => {
+      const ownerApp = join(homePath, "apps/gar/den");
+      await mkdir(ownerApp, { recursive: true });
+      await writeFile(join(ownerApp, "index.html"), "<html>Owner app</html>");
+      await writeFile(join(ownerApp, "matrix.json"), JSON.stringify({
+        name: "Owner app", slug: "den", runtime: "static", runtimeVersion: "^1.0.0", version: "1.0.0",
+      }));
+      expect(await install(build(signed(WITH_TABLES)))).toMatchObject({ state: "failed", errorCode: "conflict" });
+      expect(registered).toEqual([]);
+      expect(await readdir(join(homePath, "apps"))).toEqual(["gar"]);
     });
 
     it("another listing's install never touches the tables of the app that holds the slug", async () => {

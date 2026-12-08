@@ -1,17 +1,21 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { sql, type Kysely } from "kysely";
 import { z } from "zod/v4";
-import { StoreError, type StoreSignedArtifact } from "@matrix-os/contracts/store";
+import { StoreError, StoreSlugSchema, type StoreSignedArtifact } from "@matrix-os/contracts/store";
 import { withOwnerFileMutation } from "../owner-file-mutations.js";
 import { AppManifestSchema } from "../app-runtime/manifest-schema.js";
 import { AppManifestSchema as OwnerAppManifestSchema } from "../app-manifest.js";
 import type { AppRegistry } from "../app-db-registry.js";
+import { createAppDb } from "../app-db.js";
+import { listApps } from "../apps.js";
 import { normalizeAppStorageSlug } from "../app-db-types.js";
 import type { VerifiedFile } from "./artifact-verify.js";
 import { enterStage, readInstallCheckpoints, removeInstallCheckpoint, writeInstallCheckpoint, type InstallCheckpoint } from "./staging.js";
 import { fileDelete, trashList, trashRestore } from "../trash.js";
 import { readBoundedJsonFileWithIdentity } from "../bounded-json-file.js";
+import { resolveWithinHome } from "../path-security.js";
 import { MAX_APP_MANIFEST_BYTES } from "../app-runtime/app-index.js";
 
 /** The trust tier stamped on every community Store install. Never a trusted tier. */
@@ -48,6 +52,42 @@ export async function pathExists(path: string): Promise<boolean> {
 /** The owner database's app registry, as far as the Store uses it (null: no owner database). */
 export type StoreAppRegistry = Pick<AppRegistry, "register">;
 
+export type StoreNamespaceLookup = (slug: string) => Promise<boolean>;
+
+/** Check the database itself: schemas and KV allocations can outlive app registration. */
+export async function ownerDatabaseHasStoreNamespace(database: Kysely<unknown>, slug: string): Promise<boolean> {
+  const result = await sql<{ occupied: boolean }>`
+    SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = ${slug})
+        OR EXISTS (SELECT 1 FROM public._apps WHERE slug = ${slug})
+        OR EXISTS (SELECT 1 FROM public._kv WHERE app = ${slug}) AS occupied
+  `.execute(database);
+  return result.rows[0]?.occupied !== false;
+}
+
+/** The gateway gives the Store a registry, and the registry has no schema catalog API. */
+export function createStoreNamespaceLookup(databaseUrl: string): StoreNamespaceLookup {
+  return async slug => {
+    const { db, kysely } = createAppDb(databaseUrl, { connectionTimeoutMillis: 2000 });
+    try {
+      return await kysely.transaction().execute(async transaction => {
+        await sql`SET LOCAL statement_timeout = '2s'`.execute(transaction);
+        return ownerDatabaseHasStoreNamespace(transaction, slug);
+      });
+    } catch (error) { throw new StoreError("unavailable", error); }
+    finally { await db.destroy(); }
+  };
+}
+
+async function assertNoAppStorageAlias(homePath: string, slug: string): Promise<void> {
+  if (!await pathExists(resolveWithinHome(homePath, "apps")!)) return;
+  const apps = await listApps(homePath, { includeInactiveDesigns: true });
+  for (const app of apps) {
+    // Match lazy bridge provisioning's storage identity, including nested and legacy apps.
+    const identity = app.file.replace(/\/index\.html$/, "").replace(/\.html$/, "");
+    if (app.file !== `${slug}/index.html` && normalizeAppStorageSlug(identity) === slug) throw new StoreError("conflict");
+  }
+}
+
 const MAX_APP_TABLES = 64;
 /** The same `storage` shape the gateway provisions lazily from an installed manifest. */
 const StorageManifestSchema = z.object({ storage: OwnerAppManifestSchema.shape.storage }).loose();
@@ -59,16 +99,17 @@ const StorageManifestSchema = z.object({ storage: OwnerAppManifestSchema.shape.s
  * One that does is not installed on a computer without an owner database (`unavailable`): its
  * tables could never exist there. Callers first check that the slug is not another listing's.
  */
-export async function provisionStoreAppTables(registry: StoreAppRegistry | null | undefined, app: { slug: string; name: string; version: string; manifest: Record<string, unknown> }): Promise<void> {
+export async function provisionStoreAppTables(registry: StoreAppRegistry | null | undefined, app: { slug: string; name: string; version: string; manifest: Record<string, unknown> }): Promise<boolean> {
   const parsed = StorageManifestSchema.safeParse(app.manifest);
   if (!parsed.success) throw new StoreError("incompatible", parsed.error);
   const tables = parsed.data.storage?.tables ?? {};
   const count = Object.keys(tables).length;
-  if (count === 0) return;
+  if (count === 0) return false;
   if (count > MAX_APP_TABLES) throw new StoreError("incompatible");
   if (!registry) throw new StoreError("unavailable");
   try { await registry.register({ slug: normalizeAppStorageSlug(app.slug), name: app.name, version: app.version, tables }); }
   catch (error) { throw new StoreError("unavailable", error); }
+  return true;
 }
 
 /**
@@ -184,16 +225,11 @@ export async function readRecordFile(path: string): Promise<string | null> {
  * open the first app's data, and is refused (`conflict`). A record that cannot be read still holds
  * its slug. Callers hold withOwnerFileMutation(homePath).
  */
-export async function assertSlugNotHeldByAnotherListing(homePath: string, slug: string, listingId: string): Promise<void> {
-  const raw = await readRecordFile(installRecordPath(homePath, slug));
-  if (raw === null) return;
-  let holder: unknown;
-  try { holder = (JSON.parse(raw) as { listingId?: unknown } | null)?.listingId; }
-  catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
-    throw new StoreError("conflict", error);
-  }
-  if (holder !== listingId) throw new StoreError("conflict");
+export async function assertSlugNotHeldByAnotherListing(homePath: string, slug: string, listingId: string): Promise<boolean> {
+  if (!await pathExists(installRecordPath(homePath, slug))) return false;
+  const record = await readInstallRecord(homePath, slug);
+  if (record?.listingId !== listingId) throw new StoreError("conflict");
+  return true;
 }
 
 async function writeInstallRecord(homePath: string, slug: string, record: InstallRecord): Promise<void> {
@@ -254,13 +290,17 @@ export type CapabilityGrant = { services: Record<string, string[]> };
  */
 export type DecideGrant = (live: CapabilityGrant | null) => StoreSignedArtifact["capabilities"];
 
-export async function installCommunityApp(options: { homePath: string; signed: StoreSignedArtifact; files: VerifiedFile[]; manifest: Record<string, unknown>; skipped: readonly string[]; jobId: string; onProgress?: InstallProgress; replaceExisting?: ReplaceExisting; checkReplacement?: () => Promise<void>; signal?: AbortSignal; decideGrant?: DecideGrant; tables?: StoreAppRegistry | null }): Promise<{ path: string; slug: string }> {
+export async function installCommunityApp(options: { homePath: string; signed: StoreSignedArtifact; files: VerifiedFile[]; manifest: Record<string, unknown>; skipped: readonly string[]; jobId: string; onProgress?: InstallProgress; replaceExisting?: ReplaceExisting; checkReplacement?: () => Promise<void>; signal?: AbortSignal; namespaceExists?: StoreNamespaceLookup; decideGrant?: DecideGrant; tables?: StoreAppRegistry | null }): Promise<{ path: string; slug: string }> {
   const { homePath, signed, signal } = options;
   signal?.throwIfAborted();
-  const slug = signed.slug;
+  const slug = StoreSlugSchema.parse(signed.slug);
+  // PostgreSQL reserves pg_* names and ships these shared schemas. The app bridge uses the
+  // same storage identity even when a manifest omits tables.
+  if (slug === "public" || slug === "information_schema" || slug.startsWith("pg_")) throw new StoreError("conflict");
+  const namespace = normalizeAppStorageSlug(slug);
   const stagingRoot = join(homePath, "data/store-staging/installs");
   const stage = join(stagingRoot, options.jobId);
-  const target = join(homePath, "apps", slug);
+  const target = resolveWithinHome(homePath, `apps/${slug}`)!;
   // While this runs the staging sweep leaves the folder alone; more than STAGING_SLOTS is `busy`.
   const leaveStage = enterStage(stage);
   try {
@@ -289,16 +329,20 @@ export async function installCommunityApp(options: { homePath: string; signed: S
     // for an install that cannot happen: not under a slug another listing's data holds, not over an
     // app that is not being updated, and not for an update whose new access was not approved.
     // The same checks run again below, under the lock that publishes.
-    await withOwnerFileMutation(homePath, async () => {
-      await assertSlugNotHeldByAnotherListing(homePath, slug, signed.listingId);
+    const owned = await withOwnerFileMutation(homePath, async () => {
+      const owned = await assertSlugNotHeldByAnotherListing(homePath, slug, signed.listingId);
       if (Boolean(options.replaceExisting) !== await pathExists(target)) throw new StoreError("conflict");
+      await assertNoAppStorageAlias(homePath, namespace);
       await options.checkReplacement?.();
       options.decideGrant?.(await readCapabilityGrant(homePath, slug));
+      return owned;
     });
+    if (!owned && await options.namespaceExists?.(namespace)) throw new StoreError("conflict");
     signal?.throwIfAborted();
     // Outside the owner-file lock (a database call). Tables left by an install that fails later are
     // empty or already this app's, and the next attempt reuses them.
-    await provisionStoreAppTables(options.tables, { slug, name: signed.name, version: signed.version, manifest });
+    const provisioned = await provisionStoreAppTables(options.tables, { slug, name: signed.name, version: signed.version, manifest });
+    if (!owned && !provisioned && await options.namespaceExists?.(namespace)) throw new StoreError("conflict");
     await options.onProgress?.("tables");
     await withOwnerFileMutation(homePath, async () => {
       signal?.throwIfAborted();
@@ -306,7 +350,9 @@ export async function installCommunityApp(options: { homePath: string; signed: S
       const previousGrant = await readCapabilityGrant(homePath, slug);
       const previousRecord = await readRecordFile(recordPath);
       // Checked before anything changes: a refusal leaves no app, no grant and the record as it was.
-      await assertSlugNotHeldByAnotherListing(homePath, slug, signed.listingId);
+      const stillOwned = await assertSlugNotHeldByAnotherListing(homePath, slug, signed.listingId);
+      if (owned && !stillOwned) throw new StoreError("conflict");
+      await assertNoAppStorageAlias(homePath, namespace);
       const skip = new Set(options.skipped);
       const granted = options.decideGrant ? options.decideGrant(previousGrant) : signed.capabilities.filter(c => !skip.has(c.id));
       // An update moves the previous version to Trash first (recoverable); a fresh install never overwrites.

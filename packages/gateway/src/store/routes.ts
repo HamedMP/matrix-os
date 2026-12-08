@@ -16,7 +16,7 @@ import { keyringFromEnv } from "./artifact-verify.js";
 import { createStoreKillListPoller } from "./kill-list.js";
 import { createStoreAppMutationGuard, createStoreUpdates } from "./updates.js";
 import { createStoreInstallJobs, type StoreInstallJobs, type StoreInstallJobTiming } from "./install-jobs.js";
-import { reconcileInterruptedInstalls, type StoreAppRegistry } from "./community-installer.js";
+import { createStoreNamespaceLookup, reconcileInterruptedInstalls, type StoreAppRegistry, type StoreNamespaceLookup } from "./community-installer.js";
 import { createStoreStagingSweeper } from "./staging.js";
 
 export interface StoreRouteOptions {
@@ -36,6 +36,7 @@ export interface StoreRouteOptions {
    */
   appRegistry?: StoreAppRegistry | null;
   installJobTiming?: StoreInstallJobTiming;
+  namespaceExists?: StoreNamespaceLookup;
 }
 
 /**
@@ -185,12 +186,14 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
     try { await reports?.enqueue(listingId, installed); }
     catch (error) { console.warn("[store] could not queue install report", error instanceof StoreError ? error.code : "UnknownError"); }
   };
+  const mutateApp = createStoreAppMutationGuard();
+  const namespaceExists = options.namespaceExists ?? (env.DATABASE_URL ? createStoreNamespaceLookup(env.DATABASE_URL) : undefined);
   const jobs = createStoreInstallJobs({
     gallery,
     homePath: options.homePath,
     tables: options.appRegistry ?? null,
-    recovered, timing: options.installJobTiming,
-    ...(platform?.artifact ? { community: { homePath: options.homePath, download: (listingId: string) => platform.artifact!(listingId), keyring } } : {}),
+    recovered, timing: options.installJobTiming, mutateApp,
+    ...(platform?.artifact ? { community: { homePath: options.homePath, download: (listingId: string) => platform.artifact!(listingId), keyring, namespaceExists } } : {}),
     onInstalled: job => report(job.listingId, true),
   });
   const ready = jobs.ready;
@@ -253,7 +256,6 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
     } catch (error) { return mapStoreError(c, error); }
   });
 
-  const mutateApp = createStoreAppMutationGuard();
   const installed = createStoreInstalled({ homePath: options.homePath, gallery, onUninstalled: app => report(app.listingId, false), onRestored: app => report(app.listingId, true) });
   const computerName = () => (options.computer?.() ?? { name: env.MATRIX_HANDLE || "This computer" }).name;
 
