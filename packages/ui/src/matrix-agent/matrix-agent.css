@@ -464,3 +464,5 @@
 .matrix-talk-inline { position: static; left: auto; bottom: auto; width: 100%; transform: none; }
 .matrix-talk-ticketed { display: flex; flex-direction: column; gap: 10px; }
 .matrix-talk-question { font-size: 15px; font-weight: 500; }
+.matrix-talk-typed { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: end; }
+.matrix-talk-typed .matrix-talk-hint { grid-column: 1 / -1; margin: 0; }

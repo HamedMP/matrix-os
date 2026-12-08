@@ -299,18 +299,19 @@ export function createTalkController({ transport, audio, store, surface, onLevel
       const mine = generation;
       abort = new AbortController();
       const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(VOICE_SESSION_LIMITS.connectTimeoutMs)]);
-      let micOpened: Awaited<ReturnType<typeof openMic>>;
+      let micOpened: Awaited<ReturnType<typeof openMic>> | null = null;
       try {
         micOpened = await openMic(mine);
       } catch (error: unknown) {
         if (mine !== generation) return;
         console.warn("[voice] microphone unavailable:", error instanceof Error ? error.name : typeof error);
-        fail(talkError("microphone_denied", false));
-        return;
+        // An interview another service opened still works by typing; talk needs the mic.
+        if (!options.ticketed) { fail(talkError("microphone_denied", false)); return; }
+        store.dispatch({ type: "mic_unavailable" });
       }
       // A newer start may own `mic` by now: this one only ever stops its own.
-      if (mine !== generation) { await micOpened.stop(); return; }
-      if (pausedLocal) await micOpened.stop();
+      if (mine !== generation) { await micOpened?.stop(); return; }
+      if (pausedLocal) await micOpened?.stop();
       else mic = micOpened;
       playback = audio.createPlayback((level) => { levels.output = level; onLevels?.(levels); });
       let session: { sessionId: string; ticket: string; wsPath: string; epoch: number };
