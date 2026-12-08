@@ -35,6 +35,16 @@ describe("theme import parsers", () => {
     expect(valid(theme)).toBe(true);
   });
 
+  // Fault detected (review of #4092): single-quoted YAML values were kept with their quotes and refused.
+  it("Base16 YAML accepts single-quoted, double-quoted and plain values", () => {
+    const keys = ["00", "01", "02", "03", "04", "05", "06", "07", "08", "09", "0A", "0B", "0C", "0D", "0E", "0F"];
+    const yaml = ["scheme: 'Ocean'", ...keys.map((k, i) => `base${k}: ${i % 3 === 0 ? `'2b303b'` : i % 3 === 1 ? `"c0c5ce"` : "65737e"}`)].join("\n");
+    const theme = parseBase16(yaml, "ocean");
+    expect(theme.name).toBe("Ocean");
+    expect(theme.background).toBe("#2B303B");
+    expect(valid(theme)).toBe(true);
+  });
+
   it("rejects a 2MiB file", () => {
     expect(parseThemeFile("big.itermcolors", "x".repeat(2 * 1024 * 1024))).toEqual({ ok: false, fileName: "big.itermcolors", reason: "too_large" });
   });
