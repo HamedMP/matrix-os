@@ -38,6 +38,7 @@ describe("ChatRepository", () => {
       "chat_import_jobs",
       "chat_import_messages",
       "chat_legacy_imports",
+      "chat_master_claims",
       "chat_members",
       "chat_messages",
       "chat_migrations",

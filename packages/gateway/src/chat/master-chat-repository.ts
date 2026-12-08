@@ -1,41 +1,52 @@
 import { createHash, randomUUID } from "node:crypto";
 import { sql } from "kysely";
 import { ChatMasterScopeSchema, masterChatTitle, splitMasterScope, type ChatMasterScope } from "@matrix-os/contracts";
-import { ChatNotFoundError } from "./errors.js";
+import { ChatConflictError, ChatNotFoundError } from "./errors.js";
 import type { ChatOwner, ChatRecord } from "./records.js";
 import type { ChatRepository } from "./repository.js";
 
 const MAX_MASTERS = 200;
 
-/** Deterministic per owner and scope, so concurrent ensures converge on one create request. */
-function masterKey(owner: ChatOwner, scope: ChatMasterScope): string {
-  return createHash("sha256").update(`${owner.type}\0${owner.ownerId}\0${scope}`).digest("hex").slice(0, 40);
+/** The owner and scope Ensure serializes on. It never doubles as a create-request key, which clients also choose. */
+function masterLockKey(owner: ChatOwner, scope: ChatMasterScope): string {
+  return createHash("sha256").update(`${owner.type}\0${owner.ownerId}\0${scope}`).digest("hex");
 }
 
 export interface MasterChat { scope: ChatMasterScope; record: ChatRecord }
 
 /**
- * Exactly one master chat per owner and scope (R11). Ensure is idempotent: the chat insert is
- * `ON CONFLICT DO NOTHING` on the owner's create-request key, and the scope column is set in the same
- * transaction under the partial unique index, so two concurrent callers return the same row.
+ * Exactly one master chat per owner and scope (R11). Ensure is idempotent and never adopts a chat it did not create
+ * for the scope: it serializes on the owner and scope, returns the scope's chat if one exists, and otherwise claims a
+ * fresh chat id for the scope in one insert. Every concurrent caller reads the same claimed id and creates (or finds)
+ * that chat under a request key derived from it, which no client knows before the chat exists. The partial unique
+ * index on the scope backs this up.
  */
 export class MasterChatRepository {
   constructor(private readonly chats: ChatRepository) {}
 
   async ensure(owner: ChatOwner, scopeInput: string): Promise<MasterChat> {
     const scope = ChatMasterScopeSchema.parse(scopeInput);
-    const key = masterKey(owner, scope);
     const chatId = await this.chats.withTransaction(async (scoped) => {
+      await sql`SELECT pg_advisory_xact_lock(hashtext('chat_master_scope'), hashtext(${masterLockKey(owner, scope)}))`.execute(scoped.kysely);
       const existing = await sql<{ id: string }>`SELECT id FROM chats
         WHERE owner_type=${owner.type} AND owner_id=${owner.ownerId} AND master_scope=${scope}`.execute(scoped.kysely);
       if (existing.rows[0]) return existing.rows[0].id;
+      // A fresh id per incarnation: a recreated master never matches the deletion receipt of the one before.
+      const nonce = randomUUID().replaceAll("-", "");
+      const claim = await sql<{ chat_id: string }>`INSERT INTO chat_master_claims (owner_type, owner_id, master_scope, chat_id)
+        VALUES (${owner.type}, ${owner.ownerId}, ${scope}, ${`chat_master_${nonce}`})
+        ON CONFLICT (owner_type, owner_id, master_scope) DO UPDATE SET chat_id = chat_master_claims.chat_id
+        RETURNING chat_id`.execute(scoped.kysely);
+      const id = claim.rows[0]!.chat_id;
       // A project's master chat belongs to that project, so turns get its default folder.
       const [kind, ref] = splitMasterScope(scope);
-      // The request key coordinates concurrent ensures. Each new incarnation needs its own deletion identity.
-      const created = await scoped.create(owner, { id: `chat_master_${randomUUID().replaceAll("-", "")}`, clientRequestId: `req_master_${key}`, title: masterChatTitle(scope),
-        ...(kind === "project" && ref ? { projectId: ref } : {}) });
-      await sql`UPDATE chats SET master_scope=${scope} WHERE id=${created.chat.id} AND master_scope IS NULL`.execute(scoped.kysely);
-      return created.chat.id;
+      const created = await scoped.create(owner, { id, clientRequestId: `req_${id}`,
+        title: masterChatTitle(scope), ...(kind === "project" && ref ? { projectId: ref } : {}) });
+      if (created.chat.id !== id) throw new ChatConflictError(id, created.chat.revision);
+      const scopedRow = await sql`UPDATE chats SET master_scope=${scope}
+        WHERE id=${id} AND (master_scope IS NULL OR master_scope=${scope}) RETURNING id`.execute(scoped.kysely);
+      if (scopedRow.rows.length !== 1) throw new ChatConflictError(id, created.chat.revision);
+      return id;
     });
     const record = await this.chats.get(owner, chatId);
     if (!record) throw new ChatNotFoundError(chatId);
