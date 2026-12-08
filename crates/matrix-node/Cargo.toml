@@ -1,0 +1,27 @@
+[package]
+name = "matrix-node"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98"
+description = "Matrix OS lightweight compute node"
+publish = false
+
+[[bin]]
+name = "matrix-node"
+path = "src/main.rs"
+
+[dependencies]
+lexopt = "=0.3.2"
+libc = "=0.2.178"
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.157"
+
+[dev-dependencies]
+tempfile = "=3.23.0"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"

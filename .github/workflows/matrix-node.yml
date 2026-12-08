@@ -1,0 +1,138 @@
+name: Matrix Node
+
+# Tests and cross-builds crates/matrix-node, the lightweight compute node
+# (spec 2798 §3.4). Build only: signing and publishing are a separate release
+# workflow.
+on:
+  pull_request:
+    paths:
+      - "crates/**"
+      - ".github/workflows/matrix-node.yml"
+  push:
+    branches: [main]
+    paths:
+      - "crates/**"
+      - ".github/workflows/matrix-node.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrix-node-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: crates
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_ZIGBUILD_VERSION: "0.24.1"
+  ZIGLANG_VERSION: "0.17.1"
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      # rust-toolchain.toml pins the toolchain; this installs it.
+      - name: Install the pinned Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            crates/target
+          key: matrix-node-test-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/rust-toolchain.toml', 'crates/Cargo.lock') }}
+      - name: Format
+        if: runner.os == 'Linux'
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Test
+        run: cargo test --locked
+
+  build:
+    name: Build (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest, qemu: "" }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-latest, qemu: qemu-aarch64-static }
+          - { target: armv7-unknown-linux-musleabihf, os: ubuntu-latest, qemu: qemu-arm-static }
+          - { target: aarch64-apple-darwin, os: macos-latest, qemu: "" }
+          - { target: x86_64-apple-darwin, os: macos-latest, qemu: "" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      TARGET: ${{ matrix.target }}
+      QEMU: ${{ matrix.qemu }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install the pinned Rust toolchain and target
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add "$TARGET"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            crates/target
+          key: matrix-node-build-${{ matrix.target }}-${{ hashFiles('crates/rust-toolchain.toml', 'crates/Cargo.lock') }}
+      - name: Build (Linux, static musl through zig)
+        if: runner.os == 'Linux'
+        run: |
+          pipx install "cargo-zigbuild==${CARGO_ZIGBUILD_VERSION}"
+          pipx inject cargo-zigbuild "ziglang==${ZIGLANG_VERSION}"
+          cargo zigbuild --release --locked --target "$TARGET"
+      - name: Build (macOS)
+        if: runner.os == 'macOS'
+        run: cargo build --release --locked --target "$TARGET"
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "13.0"
+      - name: Linux binary is fully static
+        if: runner.os == 'Linux'
+        run: |
+          binary="target/$TARGET/release/matrix-node"
+          if readelf -d "$binary" | grep -q "(NEEDED)"; then
+            echo "::error::$binary links a shared library; it must be static"
+            exit 1
+          fi
+          if readelf -l "$binary" | grep -q "INTERP"; then
+            echo "::error::$binary needs a dynamic loader; it must be static"
+            exit 1
+          fi
+      - name: Binary runs on its own architecture
+        run: |
+          binary="target/$TARGET/release/matrix-node"
+          export HOME="$RUNNER_TEMP/node-home" && mkdir -p "$HOME"
+          if [ -n "$QEMU" ]; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq qemu-user-static
+            runner="$QEMU"
+          elif [ "$TARGET" = "x86_64-apple-darwin" ]; then
+            runner="arch -x86_64"
+          else
+            runner=""
+          fi
+          version="$($runner "$binary" --version)"
+          echo "$version"
+          case "$version" in
+            *"($TARGET)") ;;
+            *) echo "::error::expected a $TARGET build, got: $version"; exit 1 ;;
+          esac
+          $runner "$binary" self-check
+      - uses: actions/upload-artifact@v7
+        with:
+          name: matrix-node-${{ matrix.target }}
+          path: crates/target/${{ matrix.target }}/release/matrix-node
+          if-no-files-found: error
+          retention-days: 7
