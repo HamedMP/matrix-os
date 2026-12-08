@@ -79,7 +79,8 @@ export function createCustomerVpsService(deps: CustomerVpsServiceDeps): Customer
   let metalPreviews = deps.metalPreviews;
   const dispatcher = createCustomerVpsProvisioningDispatcher(context);
   const { dispatchProvisioningJobs } = dispatcher;
-  const { provision } = createCustomerVpsProvisioner(context, dispatcher);
+  let paidBuilder = deps.paidBuilder;
+  const { provision } = createCustomerVpsProvisioner(context, dispatcher, () => paidBuilder);
   const { reconcilePendingRecoveryCreate, recover } = createCustomerVpsRecovery(context);
   const { register } = createCustomerVpsRegistration(context);
   const privatePreviews = createCustomerVpsPrivatePreviews(context, dispatcher);
@@ -590,6 +591,7 @@ export function createCustomerVpsService(deps: CustomerVpsServiceDeps): Customer
     dispatchProvisioningJobs,
     setPrebillingFallbackReconciler(reconcile) { prebillingFallbackReconciler = reconcile; },
     setMetalPreviewProvisioner(provisioner) { metalPreviews = provisioner; },
+    setPaidMetalBuilder(builder) { paidBuilder = builder; },
 
     async deploy(target?: DeployTarget): Promise<DeployResult> {
       /** A targeted metal preview is reached through its host ingress; a sleeping one is not woken. */
