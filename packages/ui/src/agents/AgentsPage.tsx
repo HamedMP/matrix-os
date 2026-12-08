@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { isNeedsYou } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentsInboxStore } from "./inbox-store.js";
 import type { InboxOpenHandler } from "./inbox-actions.js";
@@ -22,6 +22,8 @@ export function AgentsPage({ store, onOpen, device, computerCount = 1 }: {
   device: string;
   computerCount?: number;
 }) {
+  // Spec 2782 agents_inbox_opened: once per mount of the page.
+  useEffect(() => { store.opened(); }, [store]);
   const computers = useAgentsInbox(store);
   const [spawning, setSpawning] = useState(false);
   const [racing, setRacing] = useState(false);
