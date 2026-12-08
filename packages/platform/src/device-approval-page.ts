@@ -257,6 +257,7 @@ export function approvalPage(
     }
 
     function showLoadingState(message) {
+      if (deviceDenied) return;
       setConfirmReady(false);
       renderActionState('${setupTitle}', message, 'Working...', function() {});
       var button = document.querySelector('#signin-area button');
@@ -264,6 +265,7 @@ export function approvalPage(
     }
 
     function showSignedInRecoveryState() {
+      if (deviceDenied) return;
       runtimeReady = false;
       setConfirmReady(false);
       renderActionState(
@@ -275,6 +277,7 @@ export function approvalPage(
     }
 
     function showConfirm() {
+      if (deviceDenied) return;
       var signin = document.getElementById('signin-area');
       if (signin) {
         signin.style.display = 'none';
@@ -335,6 +338,9 @@ export function approvalPage(
       return await window.Clerk.session.getToken();
     }
 
+    // Set once Deny succeeds: setup requests still in flight must not bring Approve back.
+    var deviceDenied = false;
+
     function setDenyVisible(visible) {
       var area = document.getElementById('deny-area');
       if (area) area.hidden = !visible;
@@ -382,6 +388,7 @@ export function approvalPage(
         if (res.status === 402 || res.status === 404) {
           // New and unprovisioned clients continue through browser billing and return here afterward.
           // With the request details on screen, the owner can deny first instead of being sent away.
+          if (deviceDenied) return;
           if (document.getElementById('deny-area')) {
             renderActionState('Approve after setup', 'Set up your Matrix computer, then come back here to approve. Or deny this sign-in now.', 'Continue setup', redirectToBillingSetup);
             return;
@@ -481,6 +488,7 @@ export function approvalPage(
           credentials: 'same-origin',
         });
         if (res.ok) {
+          deviceDenied = true;
           var form = document.getElementById('confirm-area');
           if (form) form.style.display = 'none';
           setDenyVisible(false);
