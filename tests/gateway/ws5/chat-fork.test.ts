@@ -83,7 +83,7 @@ it("answers 413 when the copy would exceed 5,000 messages", async () => {
   const bigIds = await seedChatMessages(h.fixture.db, big.chat.id, 5_001);
   const response = await fork({ clientRequestId: "req_fork_big_try", throughMessageId: bigIds[5_000] }, big.chat.id);
   expect(response.status).toBe(413);
-  expect((await response.json()).error.safeMessage).toContain("Fork from a later reply");
+  expect((await response.json()).error.safeMessage).toContain("Fork from an earlier reply");
 });
 
 it("validates input, limits the body, and is off with the host kill switch", async () => {
