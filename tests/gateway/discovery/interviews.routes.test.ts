@@ -66,6 +66,20 @@ describe("/api/discovery interviews and invitations", () => {
     expect((await app.request(req(base(), { method: "POST", actor: "member", body: { draft: ready } }))).status).toBe(403);
   });
 
+  it.each(["list", "draft", "invitations", "personas"])("restricts interview planning reads of %s to admins", async (kind) => {
+    const draft = InterviewSchema.parse(await (await app.request(req(base(), { method: "POST", body: { draft: ready } }))).json());
+    const path = {
+      list: base(),
+      draft: `${base()}/${draft.id}`,
+      invitations: `${base()}/${draft.id}/invitations`,
+      personas: "/api/discovery/voice/personas",
+    }[kind]!;
+    const member = await app.request(req(path, { actor: "member" }));
+    expect(member.status).toBe(403);
+    expect(await member.json()).toEqual({ error: "forbidden" });
+    expect((await app.request(req(path))).status).toBe(200);
+  });
+
   it("invites idempotently, even for two concurrent identical batches", async () => {
     const interview = await published();
     const batch = { people: [person(1), person(2), { ...person(1), email: "PERSON1@acme.example" }] };
@@ -131,7 +145,7 @@ describe("/api/discovery interviews and invitations", () => {
     let rejectDelivery = false;
     const service = new InterviewService({
       db: handle.db as never, hostKey: async () => key, now: () => clock, warn: () => undefined,
-      mailer: { sendInvite: async () => { if (rejectDelivery) throw new Error("smtp down"); } },
+      mailer: { sendInvite: async () => rejectDelivery ? "not_delivered" : undefined },
     });
     await service.invite(pid, interview.id, { people: [person(1)], message: "", dueAt: null });
     const [row] = (await service.invitations(pid, interview.id)).items;
@@ -144,6 +158,29 @@ describe("/api/discovery interviews and invitations", () => {
     rejectDelivery = false;
     expect(await service.remind(pid, interview.id, [row!.id])).toMatchObject({ reminded: [row!.id], delivered: 1 });
     expect((await service.invitations(pid, interview.id)).items[0]).toMatchObject({ remindCount: 1, lastRemindedAt: clock.toISOString() });
+  });
+
+  it("keeps a reminder reserved when the adapter throws with an unknown delivery outcome", async () => {
+    const interview = await published();
+    const key = hostKeyFromBytes(randomBytes(32));
+    let reminderCalls = 0;
+    const options = {
+      db: handle.db as never, hostKey: async () => key, now: () => clock, warn: () => undefined,
+      mailer: { sendInvite: async ({ reminder }: { reminder: boolean }) => {
+        if (!reminder) return;
+        reminderCalls += 1;
+        throw new Error("lost acknowledgement");
+      } },
+    };
+    const first = new InterviewService(options);
+    await first.invite(pid, interview.id, { people: [person(1)], message: "", dueAt: null });
+    const [row] = (await first.invitations(pid, interview.id)).items;
+    clock = new Date("2026-12-09T09:00:00.000Z");
+    expect(await first.remind(pid, interview.id, [row!.id])).toMatchObject({ delivered: 0, notDelivered: 1 });
+    clock = new Date("2026-12-09T10:00:00.000Z");
+    const restarted = new InterviewService(options);
+    expect(await restarted.remind(pid, interview.id, [row!.id])).toMatchObject({ delivered: 0, skipped: [{ id: row!.id, reason: "in_flight" }] });
+    expect(reminderCalls).toBe(1);
   });
 
   it("reminds at most twice per person, 24 h apart, and once under a double click", async () => {

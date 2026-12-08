@@ -51,13 +51,13 @@ export function registerInterviewRoutes(app: Hono, deps: InterviewRouteDeps): vo
   };
 
   app.get("/voice/personas", async (c) => {
-    deps.resolveActor(c);
+    requireAdmin(deps.resolveActor(c));
     const personas = deps.personas ? await deps.personas() : DEFAULT_VOICE_PERSONAS;
     return c.json({ items: personas.slice(0, 20) });
   });
 
   app.get("/programmes/:pid/interviews", async (c) => {
-    deps.resolveActor(c);
+    requireAdmin(deps.resolveActor(c));
     const { pid } = await ids(c, false);
     return c.json({ items: await deps.interviews.list(pid), nextCursor: null });
   });
@@ -70,7 +70,7 @@ export function registerInterviewRoutes(app: Hono, deps: InterviewRouteDeps): vo
   });
 
   app.get("/programmes/:pid/interviews/:iid", async (c) => {
-    deps.resolveActor(c);
+    requireAdmin(deps.resolveActor(c));
     const { pid, iid } = await ids(c, true);
     return c.json(await deps.interviews.get(pid, iid));
   });

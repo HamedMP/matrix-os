@@ -30,7 +30,7 @@ export async function migrateDiscoveryInterviewsV2(trx: DiscoveryTrx): Promise<v
       message TEXT NOT NULL DEFAULT '' CHECK (char_length(message) <= 1000),
       remind_count INTEGER NOT NULL DEFAULT 0 CHECK (remind_count BETWEEN 0 AND 2),
       last_reminded_at TIMESTAMPTZ,
-      reminder_claimed_at TIMESTAMPTZ,
+      reminder_claim_id UUID,
       invited_at TIMESTAMPTZ NOT NULL,
       due_at DATE,
       updated_at TIMESTAMPTZ NOT NULL,

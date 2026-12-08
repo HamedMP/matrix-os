@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { sql, type Selectable } from "kysely";
 import {
   INTERVIEW_LIMITS,
@@ -24,13 +25,17 @@ import { newDiscoveryId } from "./ids.js";
  * Carries ids only; the inbox item renders its own copy.
  */
 export interface DiscoveryInboxPort {
-  push(item: { kind: "discovery.interview_invite"; actorId: string; programmeId: string; interviewId: string; invitationId: string; reminder: boolean }): Promise<void>;
+  push(item: { kind: "discovery.interview_invite"; actorId: string; programmeId: string; interviewId: string; invitationId: string; reminder: boolean }): Promise<DeliveryAcknowledgement>;
 }
 
 /** swarm-stub: platform mailer / WS-16 Gmail send (spec A3). Absent means "not sent". */
 export interface DiscoveryMailerPort {
-  sendInvite(input: { to: string; interviewId: string; invitationId: string; reminder: boolean }): Promise<void>;
+  sendInvite(input: { to: string; interviewId: string; invitationId: string; reminder: boolean }): Promise<DeliveryAcknowledgement>;
 }
+
+/** A negative acknowledgement guarantees the adapter could not have sent. Throws may be ambiguous. */
+type DeliveryAcknowledgement = void | "not_delivered";
+type DeliveryOutcome = "accepted" | "not_delivered" | "unknown";
 
 export interface InterviewServiceOptions {
   db: DiscoveryDb;
@@ -42,8 +47,6 @@ export interface InterviewServiceOptions {
 }
 
 const EMPTY_COUNTS: InvitationCounts = { invited: 0, in_progress: 0, done: 0, declined: 0, abandoned: 0, expired: 0 };
-// An interrupted gateway leaves a reclaimable reservation, with no attempt spent.
-const REMINDER_CLAIM_MS = 5 * 60_000;
 const iso = (value: Date | string) => new Date(value).toISOString();
 const isoOrNull = (value: Date | string | null) => (value ? iso(value) : null);
 const dateOnly = (value: Date | string | null): string | null => {
@@ -263,7 +266,7 @@ export class InterviewService {
     });
     // Delivery runs after commit; a failed send leaves the invitation in place for Remind.
     const accepted = await Promise.all(created.map(({ invitationId, person }) => this.deliver(programmeId, interviewId, invitationId, person, false)));
-    const delivered = accepted.filter(Boolean).length;
+    const delivered = accepted.filter((outcome) => outcome === "accepted").length;
     return { added: created.length, alreadyInvited: unique.length - created.length, delivered, notDelivered: created.length - delivered };
   }
 
@@ -303,27 +306,27 @@ export class InterviewService {
     return ids;
   }
 
-  /** True only when an inbox or mailer accepted the send; no port, no address or a failed send is false. */
+  /** Distinguish an explicit refusal from an adapter error after dispatch may have begun. */
   private async deliver(
     programmeId: string,
     interviewId: string,
     invitationId: string,
     person: InvitationRecipient,
     reminder: boolean,
-  ): Promise<boolean> {
+  ): Promise<DeliveryOutcome> {
     try {
       if (person.kind === "member" && person.actorId && this.options.inbox) {
-        await this.options.inbox.push({ kind: "discovery.interview_invite", actorId: person.actorId, programmeId, interviewId, invitationId, reminder });
-        return true;
+        const result = await this.options.inbox.push({ kind: "discovery.interview_invite", actorId: person.actorId, programmeId, interviewId, invitationId, reminder });
+        return result ?? "accepted";
       }
       if (person.kind === "external" && person.email && this.options.mailer) {
-        await this.options.mailer.sendInvite({ to: person.email, interviewId, invitationId, reminder });
-        return true;
+        return (await this.options.mailer.sendInvite({ to: person.email, interviewId, invitationId, reminder })) ?? "accepted";
       }
+      return "not_delivered";
     } catch (error: unknown) {
       this.warn("discovery_invite_delivery_failed", error);
+      return "unknown";
     }
-    return false;
   }
 
   /** The organiser projection: status and coarse progress by name, never content. */
@@ -394,18 +397,17 @@ export class InterviewService {
     }
     if (!targets.size) return { reminded: [], skipped, delivered: 0, notDelivered };
 
-    const claimedAt = this.now();
-    const staleClaim = new Date(claimedAt.getTime() - REMINDER_CLAIM_MS);
+    const claimId = randomUUID();
     const cutoff = new Date(at.getTime() - INTERVIEW_LIMITS.remindMinGapMs);
     const claimed = await this.options.db.transaction().execute(async (trx) => {
       await lockDiscoveryProgramme(trx, programmeId);
-      return trx.updateTable("discovery_invitations").set({ reminder_claimed_at: claimedAt })
+      return trx.updateTable("discovery_invitations").set({ reminder_claim_id: claimId })
         .where("interview_id", "=", interviewId)
         .where("id", "in", [...targets.keys()])
         .where("status", "in", ["invited", "in_progress", "abandoned"])
         .where("remind_count", "<", INTERVIEW_LIMITS.remindMaxPerPerson)
         .where((eb) => eb(eb.fn.coalesce("last_reminded_at", "invited_at"), "<=", cutoff))
-        .where((eb) => eb.or([eb("reminder_claimed_at", "is", null), eb("reminder_claimed_at", "<", staleClaim)]))
+        .where("reminder_claim_id", "is", null)
         .returning("id").execute();
     });
     const claimedIds = new Set(claimed.map((row) => row.id));
@@ -414,31 +416,33 @@ export class InterviewService {
     }
     if (!claimed.length) return { reminded: [], skipped, delivered: 0, notDelivered };
 
-    // Send outside the transaction. Only the owner of the reservation can settle it.
+    // Send outside the transaction. A reservation survives slow adapters and crashes.
+    // Only its owner settles it, and only a definitive refusal allows an immediate retry.
     const outcomes = await Promise.all(claimed.map(async ({ id }) => ({
-      id, accepted: await this.deliver(programmeId, interviewId, id, targets.get(id)!, true),
+      id, outcome: await this.deliver(programmeId, interviewId, id, targets.get(id)!, true),
     })));
-    const accepted = outcomes.filter((row) => row.accepted).map((row) => row.id);
-    const rejected = outcomes.filter((row) => !row.accepted).map((row) => row.id);
+    const accepted = outcomes.filter((row) => row.outcome === "accepted").map((row) => row.id);
+    const rejected = outcomes.filter((row) => row.outcome === "not_delivered").map((row) => row.id);
+    const failed = outcomes.filter((row) => row.outcome !== "accepted");
     const completedAt = this.now();
     const reminded = await this.options.db.transaction().execute(async (trx) => {
       await lockDiscoveryProgramme(trx, programmeId);
-      const settle = trx.updateTable("discovery_invitations").where("reminder_claimed_at", "=", claimedAt);
+      const settle = trx.updateTable("discovery_invitations").where("reminder_claim_id", "=", claimId);
       if (rejected.length) {
-        await settle.where("id", "in", rejected).set({ reminder_claimed_at: null }).execute();
+        await settle.where("id", "in", rejected).set({ reminder_claim_id: null }).execute();
       }
       if (!accepted.length) return [];
       const rows = await settle.where("id", "in", accepted)
-        .set((eb) => ({ reminder_claimed_at: null, remind_count: eb("remind_count", "+", 1) as never, last_reminded_at: completedAt, updated_at: completedAt }))
+        .set((eb) => ({ reminder_claim_id: null, remind_count: eb("remind_count", "+", 1) as never, last_reminded_at: completedAt, updated_at: completedAt }))
         .returning("id").execute();
       if (rows.length) await appendDiscoveryEvent(trx, programmeId, "invitation.changed", { interviewId, reminded: rows.length }, completedAt);
       return rows.map((row) => row.id);
     });
-    for (const id of rejected) skipped.push({ id, reason: "delivery_failed" });
+    for (const { id } of failed) skipped.push({ id, reason: "delivery_failed" });
     for (const id of accepted) {
       if (!reminded.includes(id)) skipped.push({ id, reason: "in_flight" });
     }
-    return { reminded, skipped, delivered: reminded.length, notDelivered: notDelivered + rejected.length };
+    return { reminded, skipped, delivered: reminded.length, notDelivered: notDelivered + failed.length };
   }
 
   /** Overview source: done of invited, per team (R2 coverage). */
