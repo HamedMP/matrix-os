@@ -89,6 +89,9 @@ describe("agents pushes (coordinator D24)", () => {
   it("ignores an unknown target instead of crashing", () => {
     expect(parseNotificationDestination({ ...base, target: { type: "galaxy", id: "x" } })).toEqual({ handle: null, target: null });
     expect(parseNotificationAlert({ ...base, target: { type: "galaxy" } })).toBeNull();
+  });
+});
+
 describe("push actions answer with the app closed (Greptile #4133)", () => {
   const action = { v: 1 as const, approvalId: "apr_1", revision: 2, actionToken: TOKEN, diffLines: 3 };
   const response = (actionIdentifier: string, id = "n-1") => ({
