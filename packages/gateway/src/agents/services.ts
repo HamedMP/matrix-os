@@ -18,7 +18,8 @@ import { createProjectTestsService, type ProjectTestsService } from "./project-t
 import { createRaceService, type RaceGit, type RaceService, type RaceWorktrees } from "./race/service.js";
 import { terminalAgentEnvelope } from "../terminal-agent/envelope.js";
 import { createAgentsStreamHub, type AgentsStreamHub } from "./stream-hub.js";
-import { createTerminalStatusInboxSource } from "./sources/terminal-status.js";
+import { createTabSerializer, createTerminalStatusInboxSource, serializeApprovalRegistration } from "./sources/terminal-status.js";
+import { fenceAgentsError } from "./terminal-errors.js";
 import type { GatewayInboxSource } from "./sources/types.js";
 import { AgentsError } from "./errors.js";
 
@@ -80,18 +81,36 @@ export async function createAgentOrchestrationServices(options: {
   await bootstrapAgentsDatabase(db);
   const stream = createAgentsStreamHub({ db, ...(options.now ? { now: () => options.now!().getTime() } : {}) });
   const inbox = createInboxService({ db, ...(options.now ? { now: options.now } : {}), onChange: (change) => stream.notify(change.ownerId) });
-  const approvals = createApprovalsService({ ...(options.analytics ? { analytics: options.analytics } : {}),
+  const approvalsService = createApprovalsService({ ...(options.analytics ? { analytics: options.analytics } : {}),
     db, inbox, computerId: options.computerId, ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner),
   });
+  // One queue per tab for the terminal's "blocked" item and an approval registering on that tab.
+  const serializeTab = createTabSerializer();
+  const approvals = serializeApprovalRegistration(approvalsService, serializeTab);
   const spawn = createSpawnService({ ...(options.analytics ? { analytics: options.analytics } : {}),
-    db, homePath: options.homePath ?? "/nonexistent", computerId: options.computerId, ...(options.now ? { now: options.now } : {}),
+    db, inbox, homePath: options.homePath ?? "/nonexistent", computerId: options.computerId, ...(options.now ? { now: options.now } : {}),
     onChange: (owner) => stream.notify(owner),
     runner: options.runner ?? { run: async () => { throw new AgentsError("unavailable"); } },
   });
+  // Spawns a previous gateway never finished: end their terminals and free their request ids.
+  await spawn.reconcile(ownerId).catch((error: unknown) => {
+    console.warn("[agents] spawn reconcile failed:", error instanceof Error ? error.name : "unknown_error");
+  });
   const unavailable = async () => { throw new AgentsError("unavailable"); };
+  // A fenced or shared project refuses the terminal call: a typed 409 for every caller, never a 503.
+  const fenced = <A extends unknown[]>(call: (...args: A) => Promise<void>) => async (...args: A): Promise<void> => {
+    try {
+      await call(...args);
+    } catch (error: unknown) {
+      throw fenceAgentsError(error);
+    }
+  };
+  const sendText = options.sendText ? fenced(options.sendText) : undefined;
+  const terminate = options.terminate ? fenced(options.terminate) : undefined;
+  const interrupt = options.interrupt ? fenced(options.interrupt) : undefined;
   const nodes = createNodesService({
-    db, sendText: options.sendText ?? unavailable, terminate: options.terminate ?? unavailable, envelope: terminalAgentEnvelope,
-    ...(options.interrupt ? { interrupt: options.interrupt } : {}),
+    db, sendText: sendText ?? unavailable, terminate: terminate ?? unavailable, envelope: terminalAgentEnvelope,
+    ...(interrupt ? { interrupt } : {}),
     ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner),
   });
   const waitGraph = createWaitGraphService({ ...(options.analytics ? { analytics: options.analytics } : {}), db, inbox, computerId: options.computerId, ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner) });
@@ -107,7 +126,7 @@ export async function createAgentOrchestrationServices(options: {
   });
   await races.reconcile(ownerId);
   const decisions = createDecisionsService({
-    db, inbox, computerId: options.computerId, envelope: terminalAgentEnvelope, ...(options.sendText ? { sendText: options.sendText } : {}),
+    db, inbox, computerId: options.computerId, envelope: terminalAgentEnvelope, ...(sendText ? { sendText } : {}),
     ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner),
   });
   const broadcasts = createBroadcastService({ db, nodes, ...(options.now ? { now: options.now } : {}) });
@@ -117,7 +136,7 @@ export async function createAgentOrchestrationServices(options: {
   const sessions = createSessionsService({ db, nodes, ...(options.now ? { now: options.now } : {}), onChange: (owner) => stream.notify(owner) });
   const sources: GatewayInboxSource[] = [];
   if (options.terminalEvents) {
-    sources.push(createTerminalStatusInboxSource({ hub: options.terminalEvents, inbox, ownerId, computerId: options.computerId, nodes, hasOpenApproval: (ref) => approvals.hasOpenItemForTab(ownerId, ref) }));
+    sources.push(createTerminalStatusInboxSource({ hub: options.terminalEvents, inbox, ownerId, computerId: options.computerId, nodes, serializeTab, hasOpenApproval: (ref) => approvals.hasOpenItemForTab(ownerId, ref) }));
   }
   for (const factory of options.inboxSources ?? []) sources.push(factory({ inbox, ownerId }));
   for (const source of sources) source.start();

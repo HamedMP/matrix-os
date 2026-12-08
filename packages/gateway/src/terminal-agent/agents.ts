@@ -375,6 +375,18 @@ export function createTerminalAgents(options: {
       return options.registry.get(ref);
     },
 
+    /** Tabs that still run and carry this label, with the incarnation that was labelled (spec 2782: a launch found by its request id). */
+    async findByLabel(key: string, value: string): Promise<Array<{ ref: TerminalRef; incarnation?: string }>> {
+      const found: Array<{ ref: TerminalRef; incarnation?: string }> = [];
+      for (const record of await options.registry.list()) {
+        if (record.labels[key] !== value) continue;
+        const tab = await findTab(record.ref);
+        if (!tab || (record.incarnation && tab.incarnation !== record.incarnation)) continue;
+        found.push({ ref: record.ref, ...(record.incarnation ? { incarnation: record.incarnation } : {}) });
+      }
+      return found;
+    },
+
     async label(ref: TerminalRef, input: { set?: Record<string, string>; remove?: string[] }): Promise<TerminalAgentRecord> {
       if (!await findTab(ref)) throw new TerminalAgentVerbError("not_found");
       const set = TerminalLabelsSchema.parse(input.set ?? {});
