@@ -122,6 +122,11 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
     if (ownerId) fileMovesPort = createBrainFileMoves(db, ownerId);
     const vault = new VaultService({
       homePath: options.homePath,
+      trackMove: ownerId ? async (from, to) => {
+        const move = await fileMovesPort?.prepare(ownerId, [{ from: `brain/${from}`, to: `brain/${to}` }]);
+        if (move?.kind === "blocked") throw new BrainError("conflict");
+        if (move?.kind === "tracked") await move.commit();
+      } : undefined,
       onChange: (change) => {
         if (!ownerId) return;
         void events.append(ownerId, { type: "brain.note.changed", payload: change }).catch((error: unknown) => {
@@ -267,11 +272,6 @@ export async function startBrain(options: StartBrainOptions): Promise<BrainHandl
         };
         // Writes respect the learning gates. Removals invalidate the mirror regardless of the gates.
         vault.setHooks({
-          trackMove: async (from, to) => {
-            const move = await fileMovesPort?.prepare(ownerId, [{ from: `brain/${from}`, to: `brain/${to}` }]);
-            if (move?.kind === "blocked") throw new BrainError("conflict");
-            if (move?.kind === "tracked") await move.commit();
-          },
           afterWrite: async (path) => {
             if (await learningOff()) return;
             await indexPath(path);
@@ -399,12 +399,15 @@ export async function startBrainStudio(ctx: StudioV2ModuleContext): Promise<Stud
       return port ? (event, props) => port.capture(event, props) : null;
     },
     voicePorts: () => ctx.ports.get(VOICE_INTERVIEW_PORT),
+    googleSources: ctx.brainGoogle?.sources,
+    googleAskPolicy: ctx.brainGoogle?.askPolicy,
     ...(ctx.brainGoogle?.revokeSource ? { revokeGoogleSource: ctx.brainGoogle.revokeSource } : {}),
   });
   try {
-    // A Google account purge (google-data purge delivery) also removes Brain's copies (S-6).
-    ctx.brainGoogle?.onPurgeHandler?.((ownerId, connectionId, signal) =>
-      brain.runtime?.sources?.purgeDelivery(ownerId, connectionId, signal) ?? Promise.resolve([]));
+    ctx.brainGoogle?.onPurgeHandler?.((command, signal) => {
+      if (!brain.runtime?.sources) return Promise.reject(new Error("Brain source purge is unavailable"));
+      return brain.runtime.sources.purgeDelivery(command, signal);
+    });
     if (brain.capturePort) ctx.ports.provide(BRAIN_CAPTURE_PORT, brain.capturePort);
     if (brain.fileMovesPort) ctx.ports.provide(BRAIN_FILE_MOVES_PORT, brain.fileMovesPort);
     if (brain.searchPort) ctx.ports.provide(BRAIN_SEARCH_PORT, brain.searchPort);

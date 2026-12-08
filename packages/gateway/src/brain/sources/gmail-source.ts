@@ -43,7 +43,6 @@ export const GmailCursorSchema = z.strictObject({
   historyId: historyId.optional(),
 });
 export type GmailCursor = z.infer<typeof GmailCursorSchema>;
-type GmailMode = GmailCursor["mode"];
 
 function addresses(raw: string): SourceAddress[] {
   return (raw.match(/"[^"]*"[^,]*|[^,]+/g) ?? []).slice(0, 50).flatMap((chunk) => {
@@ -145,20 +144,19 @@ type GmailScopes = { headers: boolean; receiptBodies: boolean; frequentContactBo
 const CONTACTS_PER_SEARCH = 10;
 const RECEIPT_QUERY = '{subject:receipt subject:invoice subject:renewal subject:"payment confirmation" subject:"order confirmation"}';
 
-function nextMode(scopes: GmailScopes, mode: GmailMode | null, contacts: readonly string[], syncHistoryId: string | null): GmailCursor | null {
-  if (mode === null && scopes.headers) return { mode: syncHistoryId && !scopes.receiptBodies && !scopes.frequentContactBodies ? "history" : "headers" };
-  if ((mode === null || mode === "headers") && scopes.receiptBodies) return { mode: "receipts" };
-  if (mode !== "frequent" && mode !== "history" && scopes.frequentContactBodies && contacts.length) return { mode: "frequent", contactBatch: 0 };
-  return null;
+export function gmailCursors(scopes: GmailScopes, contacts: readonly string[], syncHistoryId: string | null): GmailCursor[] {
+  const cursors: GmailCursor[] = [];
+  if (scopes.receiptBodies) cursors.push({ mode: "receipts" });
+  if (scopes.frequentContactBodies && contacts.length) cursors.push({ mode: "frequent", contactBatch: 0 });
+  if (scopes.headers) cursors.push({ mode: syncHistoryId && !scopes.receiptBodies && !scopes.frequentContactBodies ? "history" : "headers" });
+  return cursors;
 }
 
 export async function gmailStep(input: {
-  read: BrainGoogleRead; signal: AbortSignal; since: number; scopes: GmailScopes;
-  cursor: GmailCursor | null; contacts: readonly string[]; syncHistoryId: string | null;
+  read: BrainGoogleRead; signal: AbortSignal; since: number;
+  cursor: GmailCursor; contacts: readonly string[]; syncHistoryId: string | null;
 }): Promise<{ docs: SourceDoc[]; cursor: GmailCursor | null; historyId?: string }> {
-  const { read, signal, since, scopes, contacts, syncHistoryId } = input;
-  const cursor = input.cursor ?? nextMode(scopes, null, contacts, syncHistoryId);
-  if (!cursor) return { docs: [], cursor: null };
+  const { read, signal, since, cursor, contacts, syncHistoryId } = input;
   const { mode, pageToken, contactBatch = 0 } = cursor;
   const batch = contacts.slice(contactBatch * CONTACTS_PER_SEARCH, (contactBatch + 1) * CONTACTS_PER_SEARCH);
   if (!cursor.ids) {
@@ -184,7 +182,7 @@ export async function gmailStep(input: {
     if (mode === "frequent" && contacts.length > (contactBatch + 1) * CONTACTS_PER_SEARCH) {
       return { docs: [], cursor: { mode, contactBatch: contactBatch + 1 } };
     }
-    return { docs: [], cursor: nextMode(scopes, mode, contacts, syncHistoryId), ...(mode === "history" ? { historyId: cursor.historyId } : {}) };
+    return { docs: [], cursor: null, ...(mode === "history" ? { historyId: cursor.historyId } : {}) };
   }
   const hasBody = mode === "receipts" || mode === "frequent";
   const value = await get(read, signal, messageId, hasBody);

@@ -1,20 +1,28 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { sql } from "kysely";
 import { createGoogleProvenanceStore } from "../../../../packages/gateway/src/google-data/provenance/index.js";
+import { googleContextOriginId } from "../../../../packages/gateway/src/google-data/runtime/contexts.js";
 import { createBrainHarness, OWNER, type BrainHarness } from "../brain-test-support.js";
 import type { BrainGoogleSourcesPort } from "../../../../packages/gateway/src/brain/sources/google.js";
 
 const connectionId = "44db5700-d7b0-49d5-9541-dd4bfaa96e50";
-const origin = { connectionId, profileId: "brain-local", profileRevision: 1, purpose: "brain_personal_index" };
+const consentId = "17bf5ee3-21b8-4ac2-8c89-e18b770feba6";
+const origin = { connectionId: googleContextOriginId(OWNER, connectionId, consentId), profileId: "brain-local", profileRevision: 1, purpose: "brain_personal_index" };
+const purgeCommand = (id: string) => ({
+  commandId: "b6041f17-4661-42b8-880d-be82a29a4f6c", revision: 1, ownerId: OWNER,
+  googleAccountId: connectionId, consentId: id, originId: googleContextOriginId(OWNER, connectionId, id),
+});
 
 describe("Google provenance for Brain copies", () => {
   let harness: BrainHarness;
   afterEach(async () => { await harness?.close(); });
 
-  it("registers item, entity, app, and note copies and removes them on purge delivery", async () => {
+  it.each(["original", "moved", "trash"] as const)("registers copies and scrubs the %s note on purge delivery", async (location) => {
     const google: BrainGoogleSourcesPort = {
       resolve: async () => ({
-        connectionId, ownAddresses: ["me@example.org"], accessGranted: true, origin,
+        connectionId, consentId, ownAddresses: ["me@example.org"], accessGranted: true, origin,
         retention: { choice: "until", deadline: new Date(Date.now() + 60_000).toISOString(), decisionId: "consent-1" },
         read: async (request) => request.method === "users.messages.list" ? { messages: ["m1", "m2", "m3"].map((id) => ({ id })) } : {
           id: request.method === "users.messages.get" ? request.params.id : "unexpected", labelIds: ["SENT"], internalDate: String(Date.now()), payload: { headers: [
@@ -60,11 +68,25 @@ describe("Google provenance for Brain copies", () => {
 
     const preview = await (await harness.request(`/sources/${source.id}/forget-preview`)).json();
     expect(preview.counts).toEqual({ items: 4, people: 1, subscriptions: 0, dates: 0, appRows: 1, reminders: 0, accessGrant: 1 });
-    await harness.brain.runtime!.sources!.purgeDelivery(OWNER, connectionId, AbortSignal.timeout(10_000));
+    const vault = harness.brain.runtime!.vault;
+    if (location === "original") {
+      const otherConsent = "543499ee-1da4-4c7b-8bad-edc17dd1eac9";
+      await harness.brain.runtime!.sources!.purgeDelivery(purgeCommand(otherConsent), AbortSignal.timeout(10_000));
+      expect(await entities.list(OWNER, { kind: "person" })).toHaveLength(1);
+      expect((await vault.read(path)).content).toContain("matrix:derived");
+    }
+    const livePath = location === "moved" ? "People/Mia.md" : path;
+    if (location === "moved") await vault.move(path, livePath, (await vault.read(path)).etag);
+    const trashed = location === "trash" ? await vault.remove(path) : null;
+    await harness.brain.runtime!.sources!.purgeDelivery(purgeCommand(consentId), AbortSignal.timeout(10_000));
     expect(await harness.db.selectFrom("brain_items").select("id").where("google_origin", "=", true).execute()).toEqual([]);
     expect(await entities.list(OWNER, { kind: "person" })).toEqual([]);
     expect((await sql`SELECT name FROM "brain-people".people`.execute(harness.db)).rows).toEqual([]);
-    const remaining = await harness.brain.runtime!.vault.read(path);
+    if (trashed) {
+      expect(await readFile(join(harness.home, trashed.trashPath), "utf8")).not.toContain("matrix:derived");
+      await vault.restore(trashed);
+    }
+    const remaining = await vault.read(livePath);
     expect(remaining.content).toContain("I wrote this line.");
     expect(remaining.content).not.toContain("matrix:derived");
     expect(await store.inspect(OWNER, "derived", `brain-item-${item!.id}`)).toMatchObject({ state: "deleted" });

@@ -69,9 +69,11 @@ export async function scrubDerivedNote(vault: VaultService, path: string, source
   const fence = new RegExp(`${open}(?:(?!<!-- matrix:derived)[\\s\\S])*?${close}(?:\\r?\\n)?`, "g");
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const current = await vault.read(path);
-      const content = current.content.replace(fence, "");
-      if (content !== current.content) await vault.write({ path, content, baseEtag: current.etag });
+      await vault.rewriteStoredNote(path, (content) => {
+        const remaining = content.replace(fence, "");
+        if (remaining.includes(open)) throw new BrainError("conflict");
+        return remaining;
+      });
       return;
     } catch (error: unknown) {
       if (error instanceof BrainError && error.code === "not_found") return;
@@ -152,17 +154,18 @@ export class BrainForgetWorker {
     }
   }
 
-  async purgeForConnection(connectionId: string, signal: AbortSignal): Promise<string[]> {
+  async purgeForOrigin(connectionId: string, originId: string, signal: AbortSignal): Promise<string[]> {
     const { db, ownerId } = this.options;
     const lifetime = AbortSignal.any([signal, this.lifetime.signal]);
     lifetime.throwIfAborted();
     const sources = await db.selectFrom("brain_sources").selectAll()
       .where("scope_kind", "=", "personal").where("scope_id", "=", ownerId).where("connection_id", "=", connectionId)
+      .where("google_origin_id", "=", originId)
       .where("kind", "in", BrainSourceKindSchema.options).limit(2).execute();
     for (const source of sources) {
       if (!(await this.purge(source, lifetime, false, false))) throw new BrainError("unavailable");
     }
-    const requestId = await finishBrainCopyPurge(db, ownerId, connectionId, lifetime);
+    const requestId = await finishBrainCopyPurge(db, ownerId, originId, lifetime);
     return requestId ? [requestId] : [];
   }
 
@@ -198,7 +201,8 @@ export class BrainForgetWorker {
           if (notes.length) {
             await trx.deleteFrom("brain_items").where("scope_id", "=", ownerId).where("google_origin", "=", true)
               .where("path", "in", notes.map((row) => row.ref)).execute();
-            await trx.deleteFrom("brain_source_artifacts").where("id", "in", notes.map((row) => row.id)).execute();
+            await trx.deleteFrom("brain_source_artifacts").where((eb) => eb.or(notes.map((note) =>
+              eb.and([eb("id", "=", note.id), eb("ref", "=", note.ref)])))).execute();
             return true;
           }
           const pendingNote = await trx.selectFrom("brain_source_artifacts").select("id")
@@ -219,7 +223,8 @@ export class BrainForgetWorker {
         await db.updateTable("brain_sources").set({ forget_revoke: false }).where("id", "=", source.id)
           .where("revision", "=", locked.revision).execute();
       }
-      if (settleRegistry && source.connection_id) await finishBrainCopyPurge(db, ownerId, source.connection_id, signal);
+      const originId = source.google_origin_id ?? source.connection_id;
+      if (settleRegistry && originId) await finishBrainCopyPurge(db, ownerId, originId, signal);
       const removed = await db.deleteFrom("brain_sources").where("id", "=", source.id)
         .where("revision", "=", locked.revision).returning("id").executeTakeFirst();
       return Boolean(removed);
