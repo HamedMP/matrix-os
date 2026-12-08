@@ -28,8 +28,16 @@ export interface TerminalLooks {
 const IMPORT_BATCH = 50;
 
 /** Pass `session` when several windows take turns owning the look, so unsaved edits survive a change of owner. */
-export function useTerminalLooks(request: AppearanceRequest, mode: AppColorMode, options: { session?: TerminalAppearanceSession } = {}): TerminalLooks {
-  const appearance = useTerminalAppearance(request, { refreshOnFocus: true, session: options.session });
+export function useTerminalLooks(
+  request: AppearanceRequest,
+  mode: AppColorMode,
+  options: { session?: TerminalAppearanceSession; changes?: (onChange: (revision: number) => void) => () => void } = {},
+): TerminalLooks {
+  const appearance = useTerminalAppearance(request, {
+    refreshOnFocus: true,
+    ...(options.session ? { session: options.session } : {}),
+    ...(options.changes ? { changes: options.changes } : {}),
+  });
   const { state } = appearance;
   const [userThemes, setUserThemes] = useState<readonly TerminalTheme[]>([]);
   const ready = state.status === "ready";
