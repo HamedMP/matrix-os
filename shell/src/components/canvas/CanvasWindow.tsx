@@ -12,7 +12,6 @@ import "../desktop/builtin-surface-mounts";
 import { RegisteredBuiltinSurface } from "../desktop/ws9-builtins";
 import { TerminalApp } from "../terminal/TerminalApp";
 import { FileBrowser } from "../file-browser/FileBrowser";
-import { LazyShellBrain } from "@/components/brain/LazyShellBrain";
 import { PreviewWindow } from "../preview-window/PreviewWindow";
 import { ChatApp } from "../ChatApp";
 import { ActivityMonitorApp } from "../system-activity/ActivityMonitorApp";
@@ -511,7 +510,6 @@ export function CanvasWindow({ win, iconUrl, hidden = false, deferAppContent = f
         />
       ) : win.path === "__file-browser__" ? (
         <FileBrowser windowId={win.id} mobile={isMobile} />
-      ) : win.path === "__brain__" ? (<LazyShellBrain />
       ) : win.path === "__preview-window__" ? (
         <PreviewWindow />
       ) : win.path === "__chat__" ? (

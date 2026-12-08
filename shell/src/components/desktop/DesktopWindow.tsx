@@ -19,7 +19,6 @@ import { publishingAppSlugFromPath } from "@/components/app-viewer-helpers";
 import { AppSiteButton } from "@/components/app-sites/AppSiteButton";
 import { ChatApp } from "@/components/ChatApp";
 import { FileBrowser } from "@/components/file-browser/FileBrowser";
-import { LazyShellBrain } from "@/components/brain/LazyShellBrain";
 import { PreviewWindow } from "@/components/preview-window/PreviewWindow";
 import { TerminalApp } from "@/components/terminal/TerminalApp";
 import { TrafficLights } from "./DesktopDockControls";
@@ -293,7 +292,6 @@ export function DesktopWindow({
           </div>
         ) : win.path === "__activity-monitor__" ? (
           <ActivityMonitorApp />
-        ) : win.path === "__brain__" ? (<LazyShellBrain />
         ) : (
           <RegisteredBuiltinSurface windowId={win.id} path={win.path} title={win.title} active={active} visible={visible} mobile={false} presentation="desktop" close={() => onCloseWindow(win.id)} fallback={<AppViewer path={win.path} active={active}
             sharedAppTarget={win.sharedAppTarget} onOpenApp={onAppOpen} visible={visible} />} />
