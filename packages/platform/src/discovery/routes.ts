@@ -16,7 +16,8 @@ const Email = z.string().trim().toLowerCase().max(254).pipe(z.email());
 /** swarm-stub: platform twin of WS-2 featureGate. `discover_public_links` and its parents, from MATRIX_FLAGS. */
 export function publicLinksEnabled(env: Readonly<Record<string, string | undefined>>): boolean {
   const entries = (env.MATRIX_FLAGS ?? '').split(',').map((e) => e.trim()).filter(Boolean);
-  const on = (flag: string) => !entries.includes(`-${flag}`) && (entries.includes('all') || entries.includes('*') || entries.includes(flag));
+  // Kill switches (`*_kill`) turn on only by explicit name, never through `all` (program D19).
+  const on = (flag: string) => !entries.includes(`-${flag}`) && (flag.endsWith('_kill') ? entries.includes(flag) : entries.includes('all') || entries.includes('*') || entries.includes(flag));
   return on('studio_v2') && on('studio_v2_discover') && on('discover_public_links');
 }
 
@@ -45,6 +46,9 @@ const RelayActionSchema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('edit'), sessionId: z.string().max(40), seq: z.number().int().min(1).max(2000), baseRevision: z.number().int().positive(), text: z.string().max(4096) }),
   z.strictObject({ action: z.literal('share'), sessionId: z.string().max(40), baseRevision: z.number().int().positive(), showName: z.boolean(), keepAudio: z.boolean() }),
   z.strictObject({ action: z.literal('delete'), sessionId: z.string().max(40), confirm: z.string().max(16) }),
+  z.strictObject({ action: z.literal('nameRequests') }),
+  z.strictObject({ action: z.literal('decideName'), requestId: z.string().max(40), decision: z.enum(['revealed', 'declined']) }),
+  z.strictObject({ action: z.literal('withdraw'), confirm: z.string().max(16) }),
 ]);
 
 function clientIp(c: Context): string {

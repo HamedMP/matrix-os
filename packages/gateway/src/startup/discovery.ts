@@ -14,6 +14,8 @@ import { loadOrCreateDiscoveryHostKey, type DiscoveryHostKey } from "../discover
 import type { VoicePersonasPort } from "../discovery/routes/interviews.js";
 import { DiscoveryError } from "../discovery/errors.js";
 import { SessionService } from "../discovery/session-service.js";
+import { PrivacyService } from "../discovery/privacy-service.js";
+import { QuestionnaireService } from "../discovery/questionnaire-service.js";
 import { createRespondentRelayRoutes } from "../discovery/routes/respondent.js";
 import { createPlatformPublicLinks, type DiscoveryPublicLinksPort } from "../discovery/public-links.js";
 import { discoveryEnabled as relayGateOpen } from "../discovery/feature-gate.js";
@@ -122,10 +124,17 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
   const interviews = new InterviewService({ db, hostKey: loadHostKey, inbox: options.inbox ?? null, mailer: options.mailer ?? null, now, warn });
   const sessions = new SessionService({ db, interviews, now });
   const analysis = new AnalysisService({ db, interviews, analysis: options.analysis ?? null, now, warn });
+  const questionnaires = new QuestionnaireService(db, now);
+  const privacy = new PrivacyService({ db, ownerId: options.ownerId, analysis, dataLocation: `On ${options.hostLabel}, in its Matrix database`, now });
+  analysis.setRevealedNames((interviewId) => privacy.revealed(interviewId));
   if (options.workerIntervalMs !== 0) await analysis.start(options.workerIntervalMs ?? 5_000);
   const overview = new OverviewService(programmes, {
     interviews: (pid) => interviews.coverage(pid),
-    counts: async () => ({ interviews: await interviews.countAll(await programmes.activeIds()) }),
+    responses: (pid) => questionnaires.responseCounts(pid),
+    counts: async () => {
+      const active = await programmes.activeIds();
+      return { interviews: await interviews.countAll(active), questionnaires: await questionnaires.countAll(active) };
+    },
     ...options.sources,
   }, now);
   const resolveActor =
@@ -141,6 +150,8 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
     interviews,
     sessions,
     analysis,
+    privacy,
+    questionnaires,
     links: options.links !== undefined ? options.links : options.platform?.url && options.platform.handle && options.relaySecret
       ? createPlatformPublicLinks({ platformUrl: options.platform.url, token: options.relaySecret, handle: options.platform.handle, ...(options.platform.runtimeSlot ? { runtimeSlot: options.platform.runtimeSlot } : {}) })
       : null,
@@ -153,7 +164,7 @@ export async function startDiscovery(options: StartDiscoveryOptions): Promise<Di
     if (!(await relayGateOpen(gate))) return c.json({ error: "unavailable" }, 503);
     await next();
   });
-  relayRoutes.route("/", createRespondentRelayRoutes({ db, sessions, interviews, hostKey: loadHostKey, secret: options.relaySecret, warn, ...(options.now ? { now: () => options.now!().getTime() } : {}) }));
+  relayRoutes.route("/", createRespondentRelayRoutes({ db, sessions, interviews, privacy, hostKey: loadHostKey, secret: options.relaySecret, warn, ...(options.now ? { now: () => options.now!().getTime() } : {}) }));
 
   let sweeping: Promise<unknown> | null = null;
   const timer = setInterval(() => {

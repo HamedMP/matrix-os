@@ -3,6 +3,8 @@ import { migrateDiscoveryCoreV1 } from "./migrations/v1-core.js";
 import { migrateDiscoveryInterviewsV2 } from "./migrations/v2-interviews.js";
 import { migrateDiscoverySessionsV3 } from "./migrations/v3-sessions.js";
 import { migrateDiscoveryAnalysisV4 } from "./migrations/v4-analysis.js";
+import { migrateDiscoveryPrivacyV5 } from "./migrations/v5-privacy.js";
+import { migrateDiscoveryQuestionnairesV6 } from "./migrations/v6-questionnaires.js";
 
 type Timestamp = ColumnType<Date, Date | string, Date | string>;
 type Json<T> = ColumnType<T, string, string>;
@@ -185,6 +187,50 @@ export interface DiscoveryEvidenceTable {
   quote: string;
 }
 
+export interface DiscoveryNameRevealsTable {
+  id: string;
+  programme_id: string;
+  finding_key: string;
+  interview_id: string;
+  participant_id: string;
+  reason: string;
+  status: "asked" | "revealed" | "declined";
+  asked_by: string;
+  asked_at: Timestamp;
+  decided_at: Timestamp | null;
+  expires_at: Timestamp;
+  revision: ColumnType<string | number, number | undefined, number>;
+}
+
+export interface DiscoveryQuestionnairesTable {
+  id: string;
+  programme_id: string;
+  status: "draft" | "published" | "closed";
+  revision: ColumnType<string | number, number, number>;
+  draft: Json<Record<string, unknown>>;
+  created_by: string;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+  published_at: Timestamp | null;
+}
+
+export interface DiscoveryQuestionnaireResponsesTable {
+  id: string;
+  questionnaire_id: string;
+  programme_id: string;
+  participant_id: string;
+  submitted_at: Timestamp | null;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface DiscoveryQuestionnaireAnswersTable {
+  response_id: string;
+  question_id: string;
+  answer: Json<Record<string, unknown>>;
+  updated_at: Timestamp;
+}
+
 export interface DiscoverySchemaMigrationsTable {
   version: number;
   applied_at: Timestamp;
@@ -207,6 +253,10 @@ export interface DiscoveryDatabase {
   discovery_session_analyses: DiscoverySessionAnalysesTable;
   discovery_findings: DiscoveryFindingsTable;
   discovery_evidence: DiscoveryEvidenceTable;
+  discovery_name_reveals: DiscoveryNameRevealsTable;
+  discovery_questionnaires: DiscoveryQuestionnairesTable;
+  discovery_questionnaire_responses: DiscoveryQuestionnaireResponsesTable;
+  discovery_questionnaire_answers: DiscoveryQuestionnaireAnswersTable;
 }
 
 export type DiscoveryDb = Kysely<DiscoveryDatabase>;
@@ -223,6 +273,8 @@ export const DISCOVERY_MIGRATIONS: readonly DiscoveryMigration[] = [
   { version: 2, up: migrateDiscoveryInterviewsV2 },
   { version: 3, up: migrateDiscoverySessionsV3 },
   { version: 4, up: migrateDiscoveryAnalysisV4 },
+  { version: 5, up: migrateDiscoveryPrivacyV5 },
+  { version: 6, up: migrateDiscoveryQuestionnairesV6 },
 ];
 
 /**

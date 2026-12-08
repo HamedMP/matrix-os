@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2 } from "lucide-react";
 import type { MyInterview, RespondentSession } from "@matrix-os/contracts/discovery";
 import { DiscoveryClientError } from "../client/discovery-client.js";
 import type { RespondentTransport } from "./transport.js";
 import { ConsentCard, Declined } from "./ConsentCard.js";
 import { LiveInterview } from "./LiveInterview.js";
 import { TranscriptReview } from "./TranscriptReview.js";
+import { AfterShare } from "./AfterShare.js";
 
 function messageOf(cause: unknown): string {
   return cause instanceof DiscoveryClientError ? cause.message : "Something went wrong. Try again.";
@@ -110,11 +110,5 @@ export function RespondentFlow({ transport, interviewer, title, voiceAvailable, 
       </div>
     );
   }
-  return (
-    <section className="mdisc-card mdisc-consent" aria-live="polite">
-      <CheckCircle2 size={28} aria-hidden="true" className="mdisc-success-icon" />
-      <h2>{session.state === "shared" ? "Shared. Thank you." : "This interview is closed."}</h2>
-      <p className="mdisc-muted">{session.state === "shared" ? `Your answers now count toward the programme as “${session.hiddenNameLabel}” unless you chose to show your name.` : "Nothing more to do here."}</p>
-    </section>
-  );
+  return <AfterShare transport={transport} label={session.hiddenNameLabel} shared={session.state === "shared"} />;
 }
