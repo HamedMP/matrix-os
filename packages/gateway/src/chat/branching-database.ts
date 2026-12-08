@@ -30,7 +30,7 @@ export async function bootstrapChatBranching<Database>(db: Kysely<Database>): Pr
   `.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS idx_chat_rewinds_chat ON chat_rewinds(chat_id, created_at DESC)`.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS idx_chat_rewinds_revision ON chat_rewinds(chat_id, revision_after DESC)`.execute(db);
-  // One receipt per fork request: a replay returns the same fork only for the same parent, cut and selection.
+  // One receipt per fork request: a replay returns the same fork only for the same request digest.
   await sql`
     CREATE TABLE IF NOT EXISTS chat_fork_receipts (
       owner_type TEXT NOT NULL,

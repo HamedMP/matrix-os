@@ -23,7 +23,7 @@ export class ChatForkGoogleContextError extends Error {
   constructor() { super("Fork unavailable for Google context"); this.name = "ChatForkGoogleContextError"; }
 }
 
-/** The request id was already used for another fork (parent, cut or selection) or for an unrelated chat. */
+/** The request id was already used for different fork inputs or for an unrelated chat. */
 export class ChatForkRequestMismatchError extends Error {
   constructor() { super("Fork request id reused"); this.name = "ChatForkRequestMismatchError"; }
 }
@@ -32,6 +32,8 @@ export class ChatForkRequestMismatchError extends Error {
 function forkRequestDigest(parentChatId: string, request: CanonicalForkChatRequest): string {
   return createHash("sha256").update(JSON.stringify({
     parentChatId, throughMessageId: request.throughMessageId ?? null, selection: request.selection ?? null,
+    // Leave the field absent for default-title requests so their existing receipts can still replay.
+    title: request.title,
   })).digest("hex");
 }
 
@@ -59,7 +61,7 @@ async function hasRewoundColumn(tx: Transaction<ChatDatabase>): Promise<boolean>
 /**
  * R1: fork a chat at a committed message into a new private chat owned by the caller. One transaction:
  * the parent is share-locked and only read, never written. Idempotent by the caller's `clientRequestId`,
- * which a receipt binds to the parent, cut and selection. Credentials,
+ * which a receipt binds to the parent, cut, selection and title. Credentials,
  * runs, run events, approvals and attachments rows are not copied.
  */
 export class ChatForkRepository {
@@ -146,7 +148,7 @@ export class ChatForkRepository {
     return { record, parent: { chatId: parentChatId, title: parentTitle }, copiedMessages: result.copied };
   }
 
-  /** The fork this request id already produced, or null. A receipt for another parent, cut or selection is a conflict. */
+  /** The fork this request id already produced, or null. A receipt with a different digest is a conflict. */
   private async replayedFork(tx: Transaction<ChatDatabase>, forker: ChatOwner, clientRequestId: string,
     digest: string): Promise<{ chatId: string; copied: number } | null> {
     const row = await sql<{ fork_chat_id: string; request_digest: string; copied: string }>`SELECT r.fork_chat_id, r.request_digest, c.message_count::text AS copied
