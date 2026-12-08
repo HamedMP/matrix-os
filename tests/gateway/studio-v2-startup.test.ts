@@ -188,3 +188,20 @@ describe("Studio v2 route sealing", () => {
     expect(registered).toEqual(["/now"]);
   });
 });
+
+describe("Studio v2 built-in ports", () => {
+  // Detects: modules unable to send product analytics because only server.ts owns the tracker.
+  it("provides gateway.productAnalytics from the context before modules start", async () => {
+    const captureProductEvent = vi.fn();
+    let sent = false;
+    await runStudioV2Modules({ captureProductEvent } as never, [
+      { id: "m", start: async (m) => {
+        m.ports.get(defineStudioV2Port<{ capture(event: string, props: Record<string, string | number | boolean>): void }>("gateway.productAnalytics"))
+          ?.capture("agents_spawned", { count: 1 });
+        sent = true;
+      } },
+    ], { log: vi.fn() });
+    expect(sent).toBe(true);
+    expect(captureProductEvent).toHaveBeenCalledWith("agents_spawned", { count: 1 });
+  });
+});
