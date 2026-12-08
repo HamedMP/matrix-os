@@ -119,13 +119,11 @@ const WS_QUERY_TOKEN_PATHS = [
   "/ws/chats/events",
   "/ws/notifications",
   "/ws",
-  "/ws/voice",
   "/ws/voice/session",
   "/ws/terminal/tab",
   "/ws/terminal/herdr",
   "/ws/terminal/events",
   "/ws/onboarding",
-  "/ws/vocal",
 ];
 const WS_QUERY_TOKEN_PATH_PATTERNS = [
   /^\/api\/canvases\/[^/]+\/ws$/,
