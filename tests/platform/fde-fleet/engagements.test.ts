@@ -1,6 +1,7 @@
 import type { Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FdeCustomerListSchema, TeamRosterPageSchema } from "../../../packages/contracts/src/index.js";
+import { applyClerkOrganizationEvent } from "../../../packages/platform/src/organizations/commands.js";
 import { bootstrapPlatformOrganizationDatabase } from "../../../packages/platform/src/organizations/database.js";
 import { createOrganizationMembershipProjection } from "../../../packages/platform/src/organizations/projection.js";
 import { PlatformOrganizationRepository } from "../../../packages/platform/src/organizations/repository.js";
@@ -20,7 +21,9 @@ describe("FDE engagement (spec 2789 D1)", () => {
   let actor: string;
   let env: NodeJS.ProcessEnv;
   let sent: string[];
+  let teamOrg: Awaited<ReturnType<typeof createTeamOrg>>;
   const members: Record<string, string[]> = {};
+  const membershipId = (organizationId: string, actorId: string) => `orgmem_${organizationId}_${actorId}`;
 
   beforeEach(async () => {
     fixture = await createTestPlatformDb();
@@ -35,7 +38,7 @@ describe("FDE engagement (spec 2789 D1)", () => {
         listOrganizationsForActor: async (actorId) => Object.keys(members).filter((org) => members[org]!.includes(actorId)),
         listMembers: async (organizationId) => ({
           organization: { organizationId, name: organizationId === customer ? "Acme Studio" : "finna.ai", slug: organizationId === customer ? "acme" : "finna", aiSubmission: "members", sourceUpdatedAt: new Date(1_000) },
-          members: members[organizationId]!.map((actorId) => ({ membershipId: `orgmem_${organizationId}_${actorId}`, actorId, role: organizationId === customer && actorId === hamed ? "org:member" : "org:admin", sourceUpdatedAt: new Date(1_000) })),
+          members: members[organizationId]!.map((actorId) => ({ membershipId: membershipId(organizationId, actorId), actorId, role: organizationId === customer && actorId === hamed ? "org:member" : "org:admin", sourceUpdatedAt: new Date(1_000) })),
         }),
       },
     });
@@ -62,15 +65,17 @@ describe("FDE engagement (spec 2789 D1)", () => {
           expect(role).toBe("org:member");
           const created = !members[organizationId]!.includes(actorId);
           if (created) members[organizationId]!.push(actorId);
-          return { created };
+          return { created, membershipId: membershipId(organizationId, actorId) };
         }),
         removeMembership: async (organizationId: string, actorId: string) => {
           members[organizationId] = members[organizationId]!.filter((member) => member !== actorId);
         },
-        getMembership: async (organizationId: string, actorId: string) => (members[organizationId]!.includes(actorId) ? { createdAt: new Date() } : null),
+        getMembership: async (organizationId: string, actorId: string) => (members[organizationId]!.includes(actorId)
+          ? { membershipId: membershipId(organizationId, actorId), createdAt: new Date() } : null),
         listVerifiedEmails: async () => ["hamed@finna.test"],
       },
     });
+    teamOrg = composition;
     return (method: string, path: string, body?: unknown) => composition.routes.request(path, {
       method, ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { "content-type": "application/json" } }),
     });
@@ -102,6 +107,25 @@ describe("FDE engagement (spec 2789 D1)", () => {
     await projection.reconcile(customer);
     actor = hamed;
     expect((await (await call("POST", "/api/join/accept", { code })).json()).status).toBe("joined");
+    const customers = FdeCustomerListSchema.parse(await (await call("GET", "/api/fde/customers")).json());
+    expect(customers.customers).toEqual([{ organizationId: customer, organizationName: "Acme Studio", state: "active", homeOrganizationName: "finna.ai", homeOrganizationId: home, computerCount: 0 }]);
+  });
+
+  it("starts the engagement in Clerk's membership webhook, when that settles the FDE invite before any join page is opened", async () => {
+    const call = await app();
+    expect((await call("POST", `/api/organizations/${customer}/invites`, { emailAddresses: ["hamed@finna.test"], role: "org:member", kind: "fde" })).status).toBe(201);
+    // The FDE accepted Clerk's email; Clerk reports the new membership, projected the way the webhook route projects it.
+    members[customer]!.push(hamed);
+    const event = {
+      eventId: "evt_fde_join", type: "organizationMembership.created" as const, occurredAt: new Date(2_000),
+      organization: { organizationId: customer, name: "Acme Studio", slug: "acme", aiSubmission: "members" as const, sourceUpdatedAt: new Date(1_000) },
+      membership: { membershipId: membershipId(customer, hamed), actorId: hamed, role: "org:member" as const, sourceUpdatedAt: new Date(2_000) },
+    };
+    await applyClerkOrganizationEvent(new PlatformOrganizationRepository(db), event, { hook: teamOrg.membershipHook! });
+    // A redelivered webhook changes nothing.
+    await applyClerkOrganizationEvent(new PlatformOrganizationRepository(db), event, { hook: teamOrg.membershipHook! });
+    expect(await db.selectFrom("organization_invite_redemptions").select(["actor_id", "state"]).execute()).toEqual([{ actor_id: hamed, state: "joined" }]);
+    actor = hamed;
     const customers = FdeCustomerListSchema.parse(await (await call("GET", "/api/fde/customers")).json());
     expect(customers.customers).toEqual([{ organizationId: customer, organizationName: "Acme Studio", state: "active", homeOrganizationName: "finna.ai", homeOrganizationId: home, computerCount: 0 }]);
   });

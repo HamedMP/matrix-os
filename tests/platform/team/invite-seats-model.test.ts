@@ -65,12 +65,12 @@ describe("invite seats: model-based test against TeamJoin (quality bar §9)", ()
             if (!clerkUp) throw new Error("Clerk upstream responded 503");
             const created = !clerkMembers.has(actorId);
             if (created) clerkMembers.set(actorId, new Date());
-            return { created };
+            return { created, membershipId: `orgmem_${actorId}` };
           },
           removeMembership: async (_org, actorId) => { clerkMembers.delete(actorId); },
           getMembership: async (_org, actorId) => {
             const createdAt = clerkMembers.get(actorId);
-            return createdAt ? { createdAt } : null;
+            return createdAt ? { membershipId: `orgmem_${actorId}`, createdAt } : null;
           },
           listVerifiedEmails: async () => [],
         };
