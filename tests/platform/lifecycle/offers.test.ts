@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { describe, expect, it, vi } from 'vitest';
 import { createBillingOffersRoutes } from '../../../packages/platform/src/lifecycle/offers-route.js';
 import { featureGateOpen } from '../../../packages/platform/src/lifecycle/feature-gate.js';
+import type { ServerFeatureFlags } from '../../../packages/platform/src/feature-flags/server-flags.js';
 
 // Spec 2792 LC-5. User outcome: the Free card on L4.1 swaps to WS-16's waitlist
 // card when free capacity is full, and never shows an error. Faults caught: the
@@ -41,10 +42,26 @@ describe('GET /billing/offers', () => {
     expect((await explicit.json()).free.idleSleepMinutes).toBe(90);
   });
 
+  it.each(['{broken', 'null', '{}', '{"profiles":[{"sku":"builder"}]}'])(
+    'rejects invalid Studio v2 catalog configuration during route setup (%s)',
+    (raw) => {
+      expect(() => app({
+        env: { ...ON, MATRIX_RUNTIME_CATALOG: 'studio-v2', MATRIX_RUNTIME_CATALOG_JSON: raw },
+      })).toThrow(/MATRIX_RUNTIME_CATALOG_JSON.*studio-v2/);
+    },
+  );
+
   it('reports the catalog checkout sells, so plan cards never promise more memory', async () => {
     const v2 = await app({ env: { ...ON, MATRIX_RUNTIME_CATALOG: 'studio-v2' } }).request('/billing/offers');
     expect((await v2.json()).catalog).toBe('studio-v2');
-    const override = await app({ env: { ...ON, MATRIX_RUNTIME_CATALOG: 'studio-v2', MATRIX_RUNTIME_CATALOG_JSON: '{}' } }).request('/billing/offers');
+    const override = await app({ env: {
+      ...ON,
+      MATRIX_RUNTIME_CATALOG: 'studio-v2',
+      MATRIX_RUNTIME_CATALOG_JSON: JSON.stringify({ profiles: [{
+        sku: 'starter', label: 'Starter', provider: 'hetzner', serverType: 'cpx22',
+        vcpu: 2, memoryGb: 4, diskGb: 80, active: true,
+      }] }),
+    } }).request('/billing/offers');
     expect((await override.json()).catalog).toBe('current');
   });
 
@@ -113,6 +130,19 @@ describe('PostHog rollout switch', () => {
       expect(flags.evaluate).toHaveBeenCalledWith('studio-v2-lifecycle', { distinctId: 'user_free' });
     }
     expect((await app({ flags: fakeFlags(true), freeOfferState: async () => 'open' }).request('/billing/offers')).status).toBe(200);
+  });
+
+  it('reports the live platform threshold even when the owner remains in the rollout', async () => {
+    let platformEnabled: boolean | undefined = true;
+    const evaluate: ServerFeatureFlags['evaluate'] = async (_flag, subject) =>
+      subject.distinctId === 'platform:studio-v2-lifecycle' ? platformEnabled : true;
+    const root = app({ flags: { ...fakeFlags(true), evaluate } });
+    for (const [enabled, minutes] of [[true, 360], [false, 60], [undefined, 60], [true, 360]] as const) {
+      platformEnabled = enabled;
+      const res = await root.request('/billing/offers');
+      expect(res.status).toBe(200);
+      expect((await res.json()).free.idleSleepMinutes).toBe(minutes);
+    }
   });
 });
 

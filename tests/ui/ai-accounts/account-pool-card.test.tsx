@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AccountPool, AccountPoolUpdate } from "@matrix-os/contracts/ai-accounts";
 import { AccountPoolCard, POOL_UNDO_MS } from "../../../packages/ui/src/ai-accounts/AccountPoolCard.js";
-import { PoolConflictError, type AccountPoolClient } from "../../../packages/ui/src/ai-accounts/pool-client.js";
+import { createAccountPoolClient, PoolConflictError, type AccountPoolClient } from "../../../packages/ui/src/ai-accounts/pool-client.js";
 
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
@@ -87,4 +87,20 @@ describe("AccountPoolCard", () => {
     await act(async () => undefined);
     expect(api.updates[0]!.members.map((m) => m.accountRef)).toEqual(["key-a", "personal-max", "matrix-ai-credit"]);
   });
+});
+
+it("logs malformed conflict JSON and preserves the generic save error", async () => {
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(new Response("<html>private upstream detail</html>", { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ error: "revision_conflict" }, { status: 409 }));
+  const api = createAccountPoolClient(fetcher);
+  const update: AccountPoolUpdate = { harness: "claude", onLimit: "ask", autoContinue: false, baseRevision: 3, members: [] };
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  try {
+    await expect(api.update(update)).rejects.toThrow(/^pool_request_failed_409$/);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("[ai-accounts]"), "SyntaxError");
+    await expect(api.update(update)).rejects.toBeInstanceOf(PoolConflictError);
+  } finally {
+    warn.mockRestore();
+  }
 });

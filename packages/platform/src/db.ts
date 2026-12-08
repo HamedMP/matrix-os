@@ -715,6 +715,8 @@ interface DeviceCodesTable {
   expires_at: number;
   last_polled_at: number | null;
   created_at: number;
+  trusted_native_client_id?: string | null;
+  approved_via_clerk?: boolean | null;
   /** Spec 2792 LC-2 (lifecycle migration); null on codes from older clients. */
   client_kind?: string | null;
   client_label?: string | null;

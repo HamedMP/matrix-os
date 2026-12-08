@@ -101,7 +101,7 @@ export function PlanCards({ regionSlug, selected, onSelect, freeOffer, freeIdleS
           detail={plan.detail}
           badge={plan.badge}
           selected={selected === plan.slug}
-          disabled={disabled.has(plan.slug)}
+          disabled={disabled.has(plan.slug) || plan.unavailable}
           onSelect={() => onSelect(plan.slug)}
         />
       ))}

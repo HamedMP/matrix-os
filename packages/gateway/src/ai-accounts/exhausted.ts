@@ -184,7 +184,11 @@ export function createExhaustedRoutes(options: {
   });
   routes.post("/api/ai/accounts/exhausted/:eventId/choice", bodyLimit({ maxSize: 1024, onError: (c) => c.json({ error: "invalid_request" }, 413) }), async (c) => {
     const param = EventParam.safeParse(c.req.param());
-    const parsed = ExhaustedChoiceRequestSchema.safeParse(await c.req.json().catch(() => null));
+    const body = await c.req.json().catch((error: unknown) => {
+      console.warn("[ai-accounts] could not parse exhausted choice", error instanceof Error ? error.name : typeof error);
+      return null;
+    });
+    const parsed = ExhaustedChoiceRequestSchema.safeParse(body);
     if (!param.success || !parsed.success) return c.json({ error: "invalid_request" }, 400);
     const prompts = await options.prompts();
     if (!prompts) return c.json({ error: "unavailable" }, 503);

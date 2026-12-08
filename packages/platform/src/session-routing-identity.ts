@@ -8,7 +8,7 @@ import {
   getRunningUserMachineByHandle,
 } from './db.js';
 import { canClerkUserAccessMachine } from './customer-vps-preview.js';
-import { verifySyncJwt, type UserSessionProvenance } from './sync-jwt.js';
+import { verifySyncJwt, type TrustedNativeDeviceClient, type UserSessionProvenance } from './sync-jwt.js';
 import { RuntimeSlotSchema } from './customer-vps-schema.js';
 import {
   APP_ROUTE_COOKIE,
@@ -47,6 +47,7 @@ export interface AppDomainIdentity {
   sessionExpiresAt?: number;
   /** Server-only positive human evidence; separate from ordinary routing lifetime. */
   verifiedHumanBrowserExpiresAt?: number;
+  verifiedHumanDevice?: { client: TrustedNativeDeviceClient; expiresAt: number };
 }
 
 export interface SyncBearerIdentity {
@@ -319,8 +320,12 @@ export async function resolveAppDomainIdentity(opts: {
       const claims = await verifySyncJwt(bearerToken, { secret: opts.platformJwtSecret });
       // Ordinary auth retains its clock tolerance; expired sessions gain no new personal authority.
       const sessionProvenance = claims.exp > Math.floor(Date.now() / 1000) ? claims.session_provenance : undefined;
-      const verifiedHumanBrowser = claims.verified_human_browser === true && sessionProvenance === 'clerk-browser'
-        ? { verifiedHumanBrowserExpiresAt: claims.exp } : {};
+      const humanEvidence = {
+        ...(claims.verified_human_browser === true && sessionProvenance === 'clerk-browser'
+          ? { verifiedHumanBrowserExpiresAt: claims.exp } : {}),
+        ...(claims.verified_human_device === true && claims.client && sessionProvenance === 'clerk-device'
+          ? { verifiedHumanDevice: { client: claims.client, expiresAt: claims.exp } } : {}),
+      };
       const verifiedSyncBearer = opts.authHeader?.startsWith('Bearer ') === true;
       if (bearerToken === appSessionToken && opts.clerkAuth) {
         const clerkToken = opts.clerkAuth.extractToken(undefined, opts.cookieHeader);
@@ -354,7 +359,7 @@ export async function resolveAppDomainIdentity(opts: {
             verifiedSyncBearer,
             sessionProvenance,
             sessionExpiresAt: claims.exp,
-            ...verifiedHumanBrowser,
+            ...humanEvidence,
           };
         }
       }
@@ -367,7 +372,7 @@ export async function resolveAppDomainIdentity(opts: {
           verifiedSyncBearer,
           sessionProvenance,
           sessionExpiresAt: claims.exp,
-          ...verifiedHumanBrowser,
+          ...humanEvidence,
         };
       }
       const record = opts.legacyContainerRoutingEnabled === false
@@ -381,7 +386,7 @@ export async function resolveAppDomainIdentity(opts: {
           verifiedSyncBearer,
           sessionProvenance,
           sessionExpiresAt: claims.exp,
-          ...verifiedHumanBrowser,
+          ...humanEvidence,
         };
       }
       const machine = await getRunningUserMachineByHandle(opts.db, claims.handle, runtimeSlot);
@@ -394,7 +399,7 @@ export async function resolveAppDomainIdentity(opts: {
           verifiedSyncBearer,
           sessionProvenance,
           sessionExpiresAt: claims.exp,
-          ...verifiedHumanBrowser,
+          ...humanEvidence,
         };
       }
       const activeMachine = await getActiveUserMachineByHandle(opts.db, claims.handle, runtimeSlot);
@@ -409,7 +414,7 @@ export async function resolveAppDomainIdentity(opts: {
         verifiedSyncBearer,
         sessionProvenance,
         sessionExpiresAt: claims.exp,
-        ...verifiedHumanBrowser,
+        ...humanEvidence,
       };
     } catch (err: unknown) {
       if (!isSyncJwtAuthError(err)) {
