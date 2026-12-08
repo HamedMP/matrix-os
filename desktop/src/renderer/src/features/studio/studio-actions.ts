@@ -71,7 +71,11 @@ export function resolveNewTerminalTarget(selection: string, activeTab: Pick<Tab,
   if (selection === "local") return { kind: "local" };
   if (selection.startsWith("ssh:")) return { kind: "local", machine: selection.slice("ssh:".length) };
   if (selection !== "all") return { kind: "matrix" };
-  if (activeTab?.kind === "terminal" && activeTab.sessionName?.startsWith(localSessionName(""))) return { kind: "local" };
+  if (activeTab?.kind === "terminal" && activeTab.sessionName?.startsWith(localSessionName(""))) {
+    const id = activeTab.sessionName.slice(localSessionName("").length);
+    const separator = id.indexOf("/");
+    return separator > 0 ? { kind: "local", machine: id.slice(0, separator) } : { kind: "local" };
+  }
   return { kind: "matrix" };
 }
 

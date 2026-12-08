@@ -436,6 +436,19 @@ describe("Electron Studio root", () => {
       } finally { restore(); }
     });
 
+    it("All computers keeps the active SSH terminal's machine for the next terminal", async () => {
+      const { vpsCreate, restore } = await setup({ status: "ready", id: "build-server/t4" });
+      vi.mocked(invoke).mockClear();
+      try {
+        useTabs.getState().openTab({ kind: "terminal", title: "remote shell", sessionName: "local:build-server/t1" });
+        render(<DesktopStudioRoot onViewChange={vi.fn()} />);
+        await act(async () => { runStudioShortcut("tabs.new"); });
+        expect(localCalls().map(([, payload]) => payload)).toEqual([{ cols: 100, rows: 30, machine: "build-server" }]);
+        expect(vpsCreate).not.toHaveBeenCalled();
+        expect(useTabs.getState().tabs.find((tab) => tab.id === useTabs.getState().activeTabId)?.sessionName).toBe("local:build-server/t4");
+      } finally { restore(); }
+    });
+
     it("All computers with no This Mac tab: the Matrix computer", async () => {
       const { vpsCreate, restore } = await setup({ status: "ready", id: "t5" });
       vi.mocked(invoke).mockClear();
