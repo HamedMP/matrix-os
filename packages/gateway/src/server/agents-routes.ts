@@ -20,6 +20,7 @@ import { createWorktreeManager } from "../worktree-manager.js";
 import type { SpawnRunner, TabRef } from "../agents/spawn-service.js";
 import type { StudioV2ModuleContext, StudioV2ModuleHandle } from "./studio-v2-startup.js";
 import { AGENT_APPROVALS_PORT, createAgentApprovalsPort } from "../agents/approvals/push-port.js";
+import { createWaitObserver } from "../agents/wait-observer.js";
 import { isInteractiveOwnerPrincipal, hasVerifiedRuntimeBearer } from "../request-principal.js";
 import { isDirectLoopbackCaller } from "../terminal-agent/local-token.js";
 import { registerAgentsStreamWebSocket } from "../agents/routes/stream-ws.js";
@@ -168,7 +169,14 @@ export async function startAgentsStudio(ctx: StudioV2ModuleContext): Promise<Stu
       },
     }));
   }
+  // LIV-3: real child waits become wait-graph edges while they run.
+  const stopObserving = services ? ctx.terminalAgents.agents.observeWaits(createWaitObserver({ ownerId: services.ownerId, spawn: services.spawn, waitGraph: services.waitGraph })) : null;
   // With the flag off or startup failed, the routes still answer 503, never 404.
   mount.mountRoutes();
-  return { close: () => mount.close() };
+  return {
+    close: async () => {
+      stopObserving?.();
+      await mount.close();
+    },
+  };
 }
