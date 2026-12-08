@@ -73,7 +73,8 @@ export async function runChecksOnce(db: PlatformDB, artifacts: StoreArtifactStor
       await trx.executor.insertInto('store_checks').values({ version_id: claimed.id, check_id: row.checkId, status: row.status, detail_code: row.detail, ran_at: at })
         .onConflict(oc => oc.columns(['version_id', 'check_id']).doUpdateSet({ status: row.status, detail_code: row.detail, ran_at: at })).execute();
     }
-    const passed = rows.length > 0 && rows.some(r => r.status === 'passed') && rows.every(r => r.status !== 'failed');
+    // StorePublish.tla LiveOnlyAfterChecks: every check ran and passed; a skipped check never goes live.
+    const passed = rows.length > 0 && rows.every(r => r.status === 'passed');
     const next = !passed ? 'rejected' : claimed.review_required ? 'in_review' : 'live';
     const moved = await trx.executor.updateTable('store_listing_versions')
       .set({ state: next, lease_until: null, revision: sql`revision + 1`, ...(next === 'in_review' ? {} : { decided_at: at }) })
