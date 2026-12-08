@@ -3,7 +3,7 @@
  * popover, the composer or agent panel, and the confirmations that guard
  * anything that notifies other people.
  */
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { CalendarDays } from "lucide-react";
 import { AppFrame, ShortcutSheet, openIntegrationsSettings, useOfficeHomeFlag, useShortcutSheet, type ConnectBridge, type OfficeHomeBridge } from "../../../_shared/office-ui";
 import { CalendarHome } from "./home/CalendarHome";
@@ -87,6 +87,9 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
   }
 
   /** The marker belongs to the agent's answers, so it goes with the panel (and hides behind the composer, like the panel). */
+  // The panel ran the home's request; a reopened panel must not run it again.
+  const takeRabbitRequest = useCallback(() => setRabbitRequest(null), []);
+
   function closeAgent() {
     setAgentOpen(false);
     setMarker(null);
@@ -173,7 +176,7 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
         {state.draft && <EventComposer store={store} state={state} draftState={state.draft} onApplyProposal={onProposal} />}
         {agentOpen && (
           <div className="cal-agent-holder" hidden={Boolean(state.draft)}>
-            <AgentSlot store={store} now={now} getFreeBusy={getFreeBusy} onHighlight={highlight} onClose={closeAgent} initialRequest={rabbitRequest} />
+            <AgentSlot store={store} now={now} getFreeBusy={getFreeBusy} onHighlight={highlight} onClose={closeAgent} initialRequest={rabbitRequest} onRequestTaken={takeRabbitRequest} expireProposals={officeHomeOn} />
           </div>
         )}
       </CalendarSheet>
@@ -227,7 +230,11 @@ export function CalendarApp({ store, now = Date.now, getFreeBusy, officeBridge }
             onNew={openNew}
             onRefresh={() => void store.refresh()}
             onToggleAgent={() => (agentOpen ? closeAgent() : setAgentOpen(true))}
-            {...(officeHomeOn ? { onHome: () => setHomeOpen(true) } : {})}
+            {...(officeHomeOn ? {
+              // Today reads today's events: go back to the range holding today, so the home never
+              // draws another week's events (it shows no "Free" until they are loaded).
+              onHome: () => { store.goToToday(); setHomeOpen(true); },
+            } : {})}
           />
         )}
         banner={statusBanners({

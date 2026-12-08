@@ -226,7 +226,6 @@ function DocsHome({ handles, files, author, folderMemory, bridge }: { handles: S
           onTemplate={(id) => void actions.newFromTemplate(id)}
           onOpenLocal={commands.openFromComputer}
           onNewFromMarkdown={commands.newFromMarkdown}
-          onNewFromMarkdown={commands.newFromMarkdown}
           onOpenPath={(path) => void openPath(path)}
         />
       )}
