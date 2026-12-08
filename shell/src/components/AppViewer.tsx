@@ -4,7 +4,7 @@ import { RemoteBrowserView } from "./RemoteBrowserView";
 import { remoteBrowserSurfaceForPath } from "@matrix-os/contracts";
 import { BrowserLabView } from "./BrowserLabView";
 import { resolveAppBridgeLaunch } from "@/lib/app-bridge-launch";
-import { prepareBridgeFetchRequest, resolveBridgeFetchUrl } from "./app-viewer-bridge-request";
+import { authorizeBridgeFetchRequest, resolveBridgeFetchUrl } from "./app-viewer-bridge-request";
 import { readAppBridgeResponse, appBridgeTimeoutMs } from "./app-capability-request";
 import {
   CollaborativeAppShareButton,
@@ -84,9 +84,10 @@ function readCurrentDesign(): string {
 
 async function handleBridgeFetch(appName: string, payload: unknown, port: MessagePort, signal: AbortSignal): Promise<void> {
   try {
-    const bound = prepareBridgeFetchRequest(appName, payload);
+    const gatewayUrl = getGatewayUrl();
+    const bound = await authorizeBridgeFetchRequest(appName, payload, { gatewayUrl, signal });
     const requestInit = bound.init;
-    const response = await fetch(resolveBridgeFetchUrl(getGatewayUrl(), bound.url), {
+    const response = await fetch(resolveBridgeFetchUrl(gatewayUrl, bound.url), {
       method: requestInit.method,
       headers: requestInit.headers,
       body: requestInit.body,

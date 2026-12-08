@@ -346,6 +346,16 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     expect(JSON.parse(await readFile(join(homePath, "apps/garden/matrix.json"), "utf8")).name).toBe("Mine");
   });
 
+  it.each(["folio", "subscriptions", "app-gallery", "resource-manager", "browser-lab"])("never installs a community app under the reserved name %s, even when the name is free (ENG-764 P0-1)", async slug => {
+    const app = build(signed(GOOD, { slug }));
+    currentListing = { ...listing, slug };
+    const job = await install(app);
+    expect(job).toMatchObject({ state: "failed", errorCode: "conflict", launchPath: null });
+    expect(await readdir(homePath)).not.toContain("apps");
+    expect(Object.keys(JSON.parse(await readFile(join(homePath, "system/app-capabilities.json"), "utf8")).apps)).toEqual(["my-crm"]);
+    await expect(readFile(join(homePath, `data/store-installs/${slug}.json`))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
   it("offers an update for a new live version, asks before new access, never overwrites an edited app, and keeps the old version in Trash", async () => {
     let live = signed(GOOD);
     const app = build(() => live);

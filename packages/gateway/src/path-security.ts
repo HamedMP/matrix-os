@@ -17,6 +17,8 @@ export function resolveWithinHome(
 }
 
 const DENIED_FILE_API_PREFIXES = ["data/browser-profiles", "data/app-gallery-staging",
+  // The gallery's record of the starters it installed decides their bridge access.
+  "data/app-gallery-installs",
   // Notification config has an owner/revision boundary; generic files must not bypass it.
   "system/notifications.json", "system/coding-agents/notification-preferences"];
 

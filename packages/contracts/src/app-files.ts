@@ -65,7 +65,7 @@ export const AppFilePathSchema = z.string().min(1).max(APP_FILE_PATH_MAX_CHARS).
 /** Top-level owner and tool state the app file route always refuses, besides every dot directory. */
 export const APP_FILE_PROTECTED_TOP_LEVEL = Object.freeze(["system", "agents"] as const);
 /** Subtrees the gateway File API hides from every client. */
-export const APP_FILE_DENIED_PREFIXES = Object.freeze(["data/browser-profiles", "data/app-gallery-staging"] as const);
+export const APP_FILE_DENIED_PREFIXES = Object.freeze(["data/browser-profiles", "data/app-gallery-staging", "data/app-gallery-installs"] as const);
 
 /**
  * True when `path` is a valid app path outside the subtrees the app file

@@ -10,6 +10,9 @@ import { createPrivateStage, DEFAULT_LIMITS, GalleryError, isFsError, pinDirecto
 import type { PinnedDirectory } from "./pinned-directory.js";
 import { indexOwnerApps, isOwnerFileUnavailable, readOwnerManifest } from "./owner-index.js";
 import { withOwnerFileMutation } from "../owner-file-mutations.js";
+import { GalleryFileError } from "./pinned-directory.js";
+import { readGalleryInstallRecord, removeGalleryInstallRecord, writeGalleryInstallRecord } from "./install-record.js";
+import { isGalleryManifest } from "../store/gallery-provenance.js";
 
 const IdSchema = z.string().regex(/^[a-z][a-z0-9-]{0,47}$/);
 const PLACEHOLDER = "__MATRIX_APP_DEFINITION__";
@@ -24,6 +27,14 @@ export interface AppGalleryOptions {
 export interface AppGalleryService {
   list(): Promise<GalleryAppListing[]>;
   install(id: string): Promise<GalleryInstallResult>;
+}
+export interface AppGalleryProvenance {
+  /**
+   * True only when apps/<id> is the bundled starter this gallery installed: its own install record
+   * says so, and the folder still carries the gallery's manifest. The app bridges give a starter
+   * the owner's integration inventory on this answer, never on the slug.
+   */
+  isVerifiedStarter(id: string): Promise<boolean>;
 }
 
 function manifestFor(definition: GalleryApp) {
@@ -50,7 +61,7 @@ function injectedFiles(files: Map<string, Buffer>, definition: GalleryApp, icon:
   return files;
 }
 
-export function createAppGalleryService(options: AppGalleryOptions): AppGalleryService {
+export function createAppGalleryService(options: AppGalleryOptions): AppGalleryService & AppGalleryProvenance {
   const home = resolve(options.homePath);
   const catalogPath = options.catalogPath ?? join(BUNDLED_HOME, "system/app-gallery.json");
   const templatePath = options.templatePath ?? join(BUNDLED_HOME, "app-templates/connected-starter");
@@ -153,7 +164,13 @@ export function createAppGalleryService(options: AppGalleryOptions): AppGalleryS
         }
         const finalIndex = await indexOwnerApps(apps, await resolveActiveDesignId(home));
         if (finalIndex.unavailable || finalIndex.entries.has(definition.id)) throw new GalleryError(409, "Owner app changed before publication");
-        await stage.publish(manifestName, destination, "matrix.json");
+        // Recorded before the app is visible, so a published starter always has its record.
+        await writeGalleryInstallRecord(owner, { id: definition.id, state: "installed", at: new Date().toISOString() });
+        try { await stage.publish(manifestName, destination, "matrix.json"); }
+        catch (error) {
+          await removeGalleryInstallRecord(owner, definition.id).catch((cleanupError: unknown) => console.warn("[app-gallery] starter record not removed", cleanupError instanceof Error ? cleanupError.name : "UnknownError"));
+          throw error;
+        }
         return { status: "installed", slug: definition.id, name: definition.name, path: `apps/${definition.id}` };
       } finally {
         const closed = await Promise.allSettled(directories.reverse().map(directory => directory.close()));
@@ -162,7 +179,27 @@ export function createAppGalleryService(options: AppGalleryOptions): AppGalleryS
       }
     } finally { try { await apps?.close(); } finally { await owner.close(); } }
   }
+  async function isVerifiedStarter(id: string): Promise<boolean> {
+    if (!IdSchema.safeParse(id).success || !(await catalog()).apps.some(app => app.id === id)) return false;
+    const absent = (error: unknown) => ["ENOENT", "ENOTDIR", "ELOOP"].some(code => isFsError(error, code));
+    let owner: PinnedDirectory;
+    try { owner = await pinDirectory(home); }
+    catch (error) { if (absent(error)) return false; throw error; }
+    try {
+      if ((await readGalleryInstallRecord(owner, id))?.state !== "installed") return false;
+      const directories: PinnedDirectory[] = [];
+      try {
+        directories.push(await owner.child("apps"));
+        directories.push(await directories[0]!.child(id));
+        return isGalleryManifest(id, JSON.parse((await directories[1]!.readFile("matrix.json", 32_768)).toString("utf8")));
+      } catch (error) {
+        if (absent(error) || isOwnerFileUnavailable(error) || error instanceof GalleryFileError || error instanceof SyntaxError) return false;
+        throw error;
+      } finally { for (const directory of directories.reverse()) await directory.close(); }
+    } finally { await owner.close(); }
+  }
   return {
+    isVerifiedStarter,
     async list() {
       const definitions = (await catalog()).apps;
       const owner = await pinDirectory(home);

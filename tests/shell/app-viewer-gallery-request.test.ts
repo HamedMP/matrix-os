@@ -57,7 +57,9 @@ it("runs canonical starter inventory through the same parent broker without app 
     MessageChannel: Channel, setTimeout, clearTimeout,
     document: { documentElement: { dataset: {} }, createElement: () => ({}), head: { appendChild() {} } },
     window: { addEventListener() {}, parent: { postMessage(message: any, _origin: unknown, ports: any[]) {
-      const bound = prepareBridgeFetchRequest("subscriptions", message.payload);
+      // The starter's name alone is refused; the gateway's word for the folder lets it through.
+      expect(() => prepareBridgeFetchRequest("subscriptions", message.payload)).toThrow("Blocked bridge fetch URL");
+      const bound = prepareBridgeFetchRequest("subscriptions", message.payload, { verifiedStarter: true });
       requests.push(bound.url);
       ports[0].postMessage({ ok: true, body: [{ service: "gmail", account_label: "personal", status: "active" }] });
     } } },

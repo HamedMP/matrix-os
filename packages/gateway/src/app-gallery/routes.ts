@@ -31,6 +31,16 @@ export function registerAppGalleryRoutes(app: Hono, options: AppGalleryOptions &
     try { authorize(c); return c.json({ version: 1, apps: await service.list() }); }
     catch (error) { return failed(c, error); }
   });
+  // Read by the Web and Electron app bridges before a starter gets the owner's integration
+  // inventory. One boolean; the app itself cannot reach this route through either bridge.
+  app.get("/api/app-gallery/:id/provenance", async c => {
+    try {
+      authorize(c);
+      const id = IdSchema.safeParse(c.req.param("id"));
+      if (!id.success) return c.json({ error: "Invalid app id" }, 400);
+      return c.json({ starter: await service.isVerifiedStarter(id.data) });
+    } catch (error) { return failed(c, error); }
+  });
   app.post("/api/app-gallery/:id/install", bodyLimit({ maxSize: 4096, onError: c => c.json({ error: "Request is too large" }, 413) }), async c => {
     try {
       authorize(c);
