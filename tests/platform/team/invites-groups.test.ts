@@ -182,7 +182,7 @@ describe("Team groups and invites (spec 2789 A2)", () => {
       expect(refused.status).toBe(409);
       expect(await refused.json()).toEqual({ error: "At the 2,000-member limit" });
       expect((await call("POST", `/api/organizations/${org}/invites`, { emailAddresses: ["a@x.test"], role: "org:member" })).status).toBe(201);
-    });
+    }, 60_000);
 
     it("enforces admin, body limits and payload schemas", async () => {
       const { call } = await app();
@@ -194,7 +194,7 @@ describe("Team groups and invites (spec 2789 A2)", () => {
       expect((await call("POST", `/api/organizations/${org}/invites`, { emailAddresses: ["a@x.test"], role: "org:member" })).status).toBe(403);
       expect((await call("GET", `/api/organizations/${org}/invites`)).status).toBe(403);
     });
-  }, 60_000);
+  });
 
   describe("revoke, undo and resend", () => {
     it("revokes at once and lets Undo restore the same invite exactly once inside the window", async () => {
