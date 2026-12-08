@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { SiteDeploymentSchema } from '@matrix-os/contracts';
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { BuildOrchestrator } from '../../packages/gateway/src/app-runtime/build-orchestrator.js';
@@ -80,4 +81,35 @@ it.each([
  } finally {
   command.mockRestore();
  }
+});
+
+it('publishes the static Store entry and its public assets from the app root without dist', async () => {
+ await rm(dir, { recursive: true });
+ await mkdir(dir);
+ const manifest = { name: 'Event', slug: 'event', version: '1.0.0', runtime: 'static', runtimeVersion: '1.0.0', listingTrust: 'community' };
+ await writeFile(join(dir, 'matrix.json'), JSON.stringify(manifest));
+ await writeFile(join(dir, 'index.html'), '<link rel="stylesheet" href="./assets/style.css"><script src="./src/client.js" defer></script><h1>Static Store app</h1>');
+ await mkdir(join(dir, 'assets'));
+ await writeFile(join(dir, 'assets/style.css'), 'h1{color:navy}');
+ await mkdir(join(dir, 'src'));
+ await writeFile(join(dir, 'src/client.js'), 'console.log(42);');
+ await writeFile(join(dir, '.private.json'), '{"private":true}');
+ await writeFile(join(dir, 'source.ts'), 'export const originalSource = true;');
+ await writeFile(join(home, 'outside.txt'), 'outside app');
+ await symlink(join(home, 'outside.txt'), join(dir, 'outside.txt'));
+ const platform = { request: vi.fn(async (_slug: string, _method: string, _body: unknown) => ({ id: 'site' })) };
+ const build = { buildWithSnapshot: vi.fn() };
+ const app = new Hono();
+ app.use('*', async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, 'owner'); await next(); });
+ app.route('/', createSiteRoutes({ homePath: home, ownerIds: ['owner'], platform, submissions: null, build }));
+
+ const response = await app.request('/api/apps/event/site', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ reviewedConfig: {} }) });
+ expect(response.status).toBe(200);
+ expect(build.buildWithSnapshot).not.toHaveBeenCalled();
+ const { files } = SiteDeploymentSchema.parse(platform.request.mock.calls[0]?.[2]);
+ expect(Object.fromEntries(files.map(file => [file.path, Buffer.from(file.body, 'base64').toString()]))).toEqual({
+  'index.html': '<link rel="stylesheet" href="./assets/style.css"><script src="./src/client.js" defer></script><h1>Static Store app</h1>',
+  'assets/style.css': 'h1{color:navy}',
+  'src/client.js': 'console.log(42);',
+ });
 });

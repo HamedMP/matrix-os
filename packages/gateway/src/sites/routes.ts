@@ -104,7 +104,8 @@ export function createSiteRoutes(options:SiteRouteOptions):Hono {
     deadline.check();
     if(!await livePublicationMatches(appDir,binding,manifest))return {ok:false,reason:'changed'};
     let files:SiteFile[];
-    try{files=await collectSiteFiles(binding.path,prebuilt?'dist':manifest.build!.output);}
+    const output=prebuilt?(manifest.runtime==='static'?null:'dist'):manifest.build!.output;
+    try{files=await collectSiteFiles(binding.path,output);}
     catch(error){console.warn('[sites] Production artifact rejected',error instanceof Error?error.name:'UnknownError');return {ok:false,reason:'artifacts'};}
     deadline.check();
     if(!await livePublicationMatches(appDir,binding,manifest))return {ok:false,reason:'changed'};
