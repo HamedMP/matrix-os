@@ -15,7 +15,6 @@ import { platformExternalAction } from './external-action-log.js';
 import type { ClerkAuth } from '../clerk-auth.js';
 import type { PlatformDB } from '../db.js';
 import { getActiveUserMachineByHandle, getPlatformUserByHandle, getUserMachine } from '../db.js';
-import { buildPlatformVerificationToken, timingSafeTokenEquals } from '../platform-token.js';
 import { matchRuntimeBearerForHandle } from '../runtime-auth.js';
 import { resolveAppDomainIdentity, type AppDomainIdentity } from '../session-routing-identity.js';
 import { getOwnerComputer, listOwnerComputersPage } from './computers.js';
@@ -207,17 +206,21 @@ export function createPlatformPublicApiRoutes(deps: PlatformPublicApiDeps): Hono
   });
 
   // Views Matrix refuses to launch (spec 2773 B6); the same machine proof as feature-flags.
-  routes.get('/internal/containers/:handle/view-kill-list', (c) => {
+  routes.get('/internal/containers/:handle/view-kill-list', async (c) => {
     c.header('Cache-Control', 'no-store');
     const handle = c.req.param('handle');
     if (!HANDLE.test(handle)) return c.json({ error: 'Invalid handle' }, 400);
     if (!deps.platformSecret) return c.json({ error: 'Unavailable' }, 503);
     const auth = c.req.header('authorization');
     const token = auth?.startsWith('Bearer ') ? auth.slice(7) : undefined;
-    if (!timingSafeTokenEquals(token, buildPlatformVerificationToken(handle, deps.platformSecret))) {
-      return c.json({ error: 'Unauthorized' }, 401);
+    try {
+      const proof = await matchRuntimeBearerForHandle(deps.db, handle, token, deps.platformSecret);
+      if (!proof) return c.json({ error: 'Unauthorized' }, 401);
+      return c.json(VIEW_KILL_LIST);
+    } catch (error: unknown) {
+      deps.logRouteError('/internal/containers/:handle/view-kill-list', error);
+      return c.json({ error: 'Unavailable' }, 503);
     }
-    return c.json(VIEW_KILL_LIST);
   });
 
   return routes;
