@@ -24,6 +24,14 @@ const GROUNDING_MESSAGES = 50;
 interface RunChat { id: string; title: string; memory_learning: "on" | "off"; collaboration: unknown; project_id: string | null }
 
 /**
+ * The chat a delegated call belongs to: a chat run (Claude chat grants name the canonical run) or the chat a Core
+ * grant was bound to when a canonical Codex/OpenCode run launched it. Ownership is always checked in SQL.
+ */
+export type MemoryChatRef = { runId: string } | { chatId: string };
+const chatOf = (ref: MemoryChatRef) => "chatId" in ref
+  ? sql`c.id = ${ref.chatId}` : sql`c.id = (SELECT r.chat_id FROM chat_runs r WHERE r.id = ${ref.runId})`;
+
+/**
  * `memory_remember` for chat runs and the owner (spec 2783 C2). The chat row is read FOR SHARE first, so a
  * "Remember this chat" switch flipped mid-run wins (lock order: chat, then memory). No network or AI call runs inside
  * the transaction.
@@ -35,10 +43,10 @@ export class MemoryLearningService {
     private readonly env: Readonly<Record<string, string | undefined>> = process.env,
   ) {}
 
-  async remember(owner: MemoryOwner, run: { runId: string } | null, inputValue: MemoryRememberToolInput): Promise<MemoryRememberOutcome> {
+  async remember(owner: MemoryOwner, run: MemoryChatRef | null, inputValue: MemoryRememberToolInput): Promise<MemoryRememberOutcome> {
     const input = MemoryRememberToolInputSchema.parse(inputValue);
     return this.db.transaction().execute(async (tx) => {
-      const chat = run ? await this.runChat(tx, owner, run.runId) : null;
+      const chat = run ? await this.runChat(tx, owner, run) : null;
       const settings = await sql<{ paused: boolean }>`SELECT paused FROM memory_settings
         WHERE owner_type=${owner.type} AND owner_id=${owner.ownerId}`.execute(tx);
       const suppressed = await sql`SELECT 1 FROM memory_suppressions WHERE owner_type=${owner.type} AND owner_id=${owner.ownerId}
@@ -73,10 +81,9 @@ export class MemoryLearningService {
     });
   }
 
-  private async runChat(tx: Transaction<unknown>, owner: MemoryOwner, runId: string): Promise<RunChat> {
+  private async runChat(tx: Transaction<unknown>, owner: MemoryOwner, run: MemoryChatRef): Promise<RunChat> {
     const row = await sql<RunChat>`SELECT c.id, c.title, c.memory_learning, c.collaboration, c.project_id FROM chats c
-      JOIN chat_runs r ON r.chat_id = c.id
-      WHERE r.id = ${runId} AND c.owner_type = ${owner.type} AND c.owner_id = ${owner.ownerId}
+      WHERE ${chatOf(run)} AND c.owner_type = ${owner.type} AND c.owner_id = ${owner.ownerId}
       FOR SHARE OF c`.execute(tx);
     if (!row.rows[0]) throw new MemoryNotStoredError("shared_chat");
     return row.rows[0];
@@ -98,9 +105,9 @@ export class MemoryLearningService {
   }
 
   /** The run's chat, for recall's scope filter: shared chats and projects. */
-  async runChatInfo(owner: MemoryOwner, runId: string): Promise<{ shared: boolean; projectId: string | null } | null> {
+  async runChatInfo(owner: MemoryOwner, run: MemoryChatRef): Promise<{ shared: boolean; projectId: string | null } | null> {
     const row = await sql<{ collaboration: unknown; project_id: string | null }>`SELECT c.collaboration, c.project_id FROM chats c
-      JOIN chat_runs r ON r.chat_id = c.id WHERE r.id = ${runId} AND c.owner_type = ${owner.type} AND c.owner_id = ${owner.ownerId}`.execute(this.db);
+      WHERE ${chatOf(run)} AND c.owner_type = ${owner.type} AND c.owner_id = ${owner.ownerId}`.execute(this.db);
     return row.rows[0] ? { shared: row.rows[0].collaboration !== null, projectId: row.rows[0].project_id } : { shared: true, projectId: null };
   }
 

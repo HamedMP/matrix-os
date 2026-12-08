@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { previewDriveActionCanonical } from "@matrix-os/contracts";
 import { SAFE_PRINCIPAL_USER_ID } from "../request-principal.js";
@@ -42,10 +43,23 @@ export interface PreviewDriveRunContext {
   consumeActionGrant(action: unknown, receipt?: string): string | null;
 }
 
+const canonicalChatRuns = new AsyncLocalStorage<{ ownerId: string; chatId: string }>();
+
+/**
+ * Entered only by a canonical chat adapter around the launch of its own run. A Core grant (call/discovery) issued
+ * inside is bound to that chat for its whole life, whatever session or turn id the harness names it with, so the
+ * chat's memory switch and sharing apply. Grants issued outside any chat run stay chat-less owner tools.
+ */
+export function withMatrixMcpChatRun<T>(run: { ownerId: string; chatId: string }, work: () => T): T {
+  return canonicalChatRuns.run({ ownerId: run.ownerId, chatId: run.chatId }, work);
+}
+
 export interface MatrixMcpRunContext {
   actorId: string;
   runId: string;
   scope: MatrixMcpRunScope;
+  /** The canonical chat a Core (call/discovery) grant was issued for; absent for chat-less Core sessions. */
+  chatId?: string;
   consumeIntegrationRequest?: ReturnType<typeof createIntegrationToolAuthority>["consumeIntegrationRequest"];
   previewDrive?: PreviewDriveRunContext;
   driveContext?: boolean;
@@ -204,7 +218,7 @@ export function createMatrixMcpCapabilityRegistry(options: {
   previewRuntime?: boolean;
   now?: () => number;
 }): MatrixMcpCapabilityRegistry {
-  const active = new Map<string, { actorId: string; runId: string; scope: MatrixMcpRunScope; driveContext?: boolean; integrationRead?: boolean; expiresAt: number;
+  const active = new Map<string, { actorId: string; runId: string; scope: MatrixMcpRunScope; chatId?: string; driveContext?: boolean; integrationRead?: boolean; expiresAt: number;
     authority?: ReturnType<typeof createIntegrationToolAuthority>; previewDrive?: PreviewDriveRunContext;
     onRevoke?: () => void }>();
   const previewRuns = new Map<string, { actorId: string; chatId: string; runGrant: string; expiresAt: number;
@@ -230,6 +244,7 @@ export function createMatrixMcpCapabilityRegistry(options: {
       || (grant.driveContext === true && method === "POST"
         && (path === "/api/chat-drive-context/search" || path === "/api/chat-drive-context/read")))
       ? { actorId: grant.actorId, runId: grant.runId, scope: grant.scope,
+        ...(grant.chatId ? { chatId: grant.chatId } : {}),
         ...(grant.driveContext ? { driveContext: true } : {}),
         ...(grant.integrationRead ? { integrationRead: true } : {}),
         ...(grant.authority && !grant.previewDrive ? { consumeIntegrationRequest: grant.authority.consumeIntegrationRequest } : {}),
@@ -330,7 +345,10 @@ export function createMatrixMcpCapabilityRegistry(options: {
         now, fullAccess: input.fullAccess === true,
         live: () => !closed && active.has(key) && now() < expiresAt,
       }) : undefined;
-      active.set(key, { actorId: input.owner.ownerId, runId: input.runId, scope: input.scope, ...(input.driveContext ? { driveContext: true } : {}), ...(input.integrationRead === true ? { integrationRead: true } : {}), expiresAt, authority });
+      // Core grants name a session or turn, not a chat run; the launching chat adapter's scope supplies the chat.
+      const chatRun = input.scope === "call" || input.scope === "discovery" ? canonicalChatRuns.getStore() : undefined;
+      const chatId = chatRun && chatRun.ownerId === input.owner.ownerId ? chatRun.chatId : undefined;
+      active.set(key, { actorId: input.owner.ownerId, runId: input.runId, scope: input.scope, ...(chatId ? { chatId } : {}), ...(input.driveContext ? { driveContext: true } : {}), ...(input.integrationRead === true ? { integrationRead: true } : {}), expiresAt, authority });
       // Chat-call grants carry an authority bound to the original expiry; they are not renewable.
       const renewable = input.scope === "call" || input.scope === "discovery";
       return { token, revoke: () => { active.delete(key); },
