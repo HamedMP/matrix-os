@@ -19,6 +19,7 @@ import { startGrowthStudio } from "../growth/register.js";
 import { startRabbitsStudio } from "../startup/rabbits-studio.js";
 import { startBrainStudio } from "../startup/brain.js";
 import { startDesktopFilesStudio } from "./ws9-routes.js";
+import { startLifecycleStudio } from "../lifecycle/register.js";
 
 /**
  * Studio v2 startup composer (program spec 2780, ownership: gateway `server.ts` line budget).
@@ -84,6 +85,7 @@ export const STUDIO_V2_MODULES: readonly StudioV2Module[] = [
   { id: "ws17-mobile", start: (ctx) => import("../mobile/studio.js").then((m) => m.startMobileStudio(ctx)) },
   { id: "ws7-brain", start: startBrainStudio },
   { id: "ws9-desktop-files", start: startDesktopFilesStudio },
+  { id: "ws15-lifecycle", start: startLifecycleStudio },
 ];
 
 export interface StudioV2Started {

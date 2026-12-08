@@ -99,6 +99,7 @@ describe('platform schema registration (S01 foundation)', () => {
       'free-tier-admission-refusals',
       'onboarding-guardian',
       'growth',
+      'lifecycle',
     ]);
     expect(PLATFORM_MIGRATION_STEPS.every((step) => typeof step.run === 'function')).toBe(true);
   });

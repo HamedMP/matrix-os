@@ -238,7 +238,6 @@ import { createHermesRoutes } from "./routes/hermes.js";
 import { createSettingsRoutes } from "./routes/settings.js";
 import { startGatewayPlugins } from "./server/plugin-startup.js";
 import { registerSettingsRoutes } from "./server/settings-routes.js";
-import { registerStudioLifecycleRoutes } from "./lifecycle/register.js";
 import { createGatewayHomeMirrorLifecycle } from "./sync/home-mirror-lifecycle.js";
 import { initializeSyncInfrastructure } from "./sync/infrastructure.js";
 
@@ -1778,7 +1777,6 @@ export async function createGateway(config: GatewayConfig) {
   // Persistent collection is opt-in per computer until product review approves a general rollout (spec 651).
   const usageHistoryEnabled = process.env.MATRIX_AI_USAGE_HISTORY === "true";
   const usageHistory = usageHistoryEnabled && kyselyInstance && terminalRuntimeOwnerId ? startUsageHistory({db:kyselyInstance,owner:terminalRuntimeOwnerId,home:homePath}) : undefined;
-  const lifecycleRoutes = registerStudioLifecycleRoutes(app, { homePath, runtimeOwnerId: terminalRuntimeOwnerId, history: usageHistory, getOwnerId: (c) => getOptionalRequestPrincipal(c)?.userId ?? null, homeMirrorStatus: () => homeMirrorReadiness.getStatus(), ownerDb: kyselyInstance ?? undefined, providerAccounts: async () => (await aiProviderService.getSnapshot()).accounts });
   registerSettingsRoutes({
     app, homePath, settingsRoutes, botServices, runtimeOwnerId: terminalRuntimeOwnerId, usageHistory, usageHistoryEnabled,
     getStartedEnabled: process.env.MATRIX_GET_STARTED_ENABLED === "true",
@@ -1887,7 +1885,6 @@ export async function createGateway(config: GatewayConfig) {
       }
 
       await usageHistory?.dispose();
-      lifecycleRoutes.close();
       heartbeat.stop();
       watchdog.stop();
       proactiveHeartbeat.stop();
