@@ -10,6 +10,8 @@ import { openChatIndex, openTerminalIndex } from "../mission-control/navigation-
 import DesktopIconGrid, { type DesktopDestination } from "./DesktopIconGrid";
 import { FIXED_DESKTOP_APPS, type DesktopAppId } from "./desktop-apps";
 import { withMatrixStoreApp } from "../store/store-desktop-app";
+import { openMatrixStore } from "@matrix-os/ui/store";
+import { studioHost } from "@matrix-os/ui/studio";
 import { useElectronStoreEnabled } from "../store/use-electron-store-enabled";
 import { bundledDesktopIconForPath, desktopTabsWithLiveAppArtwork } from "./bundled-app-icons";
 import DesktopSurfaceFrame from "./DesktopSurfaceFrame";
@@ -289,7 +291,7 @@ export default function NativeDesktopShell({ overlayOpen }: { overlayOpen: boole
       "cloud-desktop": () => openRoot(() => openTab({ kind: "app", slug: "browser-lab", appIdentity: "matrix-cloud-desktop", title: "Cloud desktop", icon: fixedApps.find(app => app.id === "cloud-desktop")?.iconUrl })),
       notes: () => openRoot(() => openTab({ kind: "notes", title: "Notes", icon: fixedApps.find((app) => app.id === "notes")?.iconUrl })),
       whiteboard: () => openRoot(() => openTab({ kind: "app", slug: "whiteboard", title: "Whiteboard", icon: fixedApps.find((app) => app.id === "whiteboard")?.iconUrl })),
-      "matrix-store": () => openRoot(() => openTab({ kind: "store", title: "Matrix Store" })),
+      "matrix-store": () => openRoot(() => openMatrixStore(studioHost.host)),
     };
     const fixed = fixedApps.map((app) => ({
       ...app,

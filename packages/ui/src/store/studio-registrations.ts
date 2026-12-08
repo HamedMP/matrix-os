@@ -1,4 +1,5 @@
 import type { ComponentType } from "react";
+import { LayoutGrid } from "lucide-react";
 import { STUDIO_LOCAL_COMPUTER_ID } from "@matrix-os/contracts/studio";
 import { registerStudioCommand, registerTabSurface, studioCommands, tabSurfaces, type StudioHost, type TabSurfaceProps } from "../studio/index.js";
 
@@ -12,7 +13,7 @@ export const STORE_STUDIO_FLAG = "studio_v2_store";
  */
 export function registerStoreStudioSurfaces(host: StudioHost, component: ComponentType<TabSurfaceProps>): void {
   if (!tabSurfaces.get("matrix-store")) {
-    registerTabSurface({ id: "matrix-store", kind: "builtin", path: MATRIX_STORE_BUILTIN_PATH, flag: STORE_STUDIO_FLAG, component });
+    registerTabSurface({ id: "matrix-store", kind: "builtin", path: MATRIX_STORE_BUILTIN_PATH, flag: STORE_STUDIO_FLAG, title: "Matrix Store", icon: LayoutGrid, component });
   }
   if (!studioCommands.get("store-open")) {
     registerStudioCommand({
@@ -21,7 +22,12 @@ export function registerStoreStudioSurfaces(host: StudioHost, component: Compone
       group: "Apps",
       keywords: ["store", "apps", "install", "gallery", "browse"],
       flag: STORE_STUDIO_FLAG,
-      run: () => host.openTab({ kind: "builtin", computerId: STUDIO_LOCAL_COMPUTER_ID, path: MATRIX_STORE_BUILTIN_PATH }, { title: "Matrix Store", focus: true }),
+      run: () => openMatrixStore(host),
     });
   }
+}
+
+/** Opens (or focuses) the Store tab through the shared Studio host. */
+export function openMatrixStore(host: StudioHost): void {
+  host.openTab({ kind: "builtin", computerId: STUDIO_LOCAL_COMPUTER_ID, path: MATRIX_STORE_BUILTIN_PATH }, { title: "Matrix Store", focus: true });
 }

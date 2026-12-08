@@ -7,7 +7,7 @@ export const MATRIX_STORE_PATH = "__matrix-store__";
 export const MATRIX_STORE_DESKTOP_APP: DesktopAppConfig = {
   id: "matrix-store",
   path: MATRIX_STORE_PATH,
-  kind: "store",
+  kind: "studio",
   icon: LayoutGrid,
   name: "Matrix Store",
   color: OS_VIEW_FIXED_APP_APPEARANCES.plugins.background,
