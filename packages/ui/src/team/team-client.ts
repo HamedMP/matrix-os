@@ -103,6 +103,7 @@ export const TEAM_SAFE_SERVER_MESSAGES: ReadonlySet<string> = new Set([
   "Move billing to the customer first",
   "A handover is already in progress",
   "Handover paused. It resumes on its own shortly.",
+  "You already have access",
 ]);
 
 export class TeamClientError extends Error {
