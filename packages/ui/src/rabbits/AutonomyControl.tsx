@@ -1,4 +1,5 @@
 import type { RabbitProfile } from "@matrix-os/contracts/rabbits";
+import { RabbitSelect } from "./RabbitSelect.js";
 
 const LEVELS: ReadonlyArray<{ value: RabbitProfile["autonomy"]; label: string; detail: string }> = [
   { value: "ask_all", label: "Ask me first", detail: "Asks before every change." },
@@ -16,24 +17,24 @@ const OVERRIDES: ReadonlyArray<{ action: string; label: string; threshold?: numb
 ];
 
 /** R.11 Autonomy: four levels plus per-action Ask/Allow. Changing it is human-only on the server. */
-export function AutonomyControl({ profile, onChange }: {
-  profile: RabbitProfile;
-  onChange: (autonomy: RabbitProfile["autonomy"], overrides: RabbitProfile["actionOverrides"]) => void;
-}) {
+const OVERRIDE_RULES = [{ value: "default", label: "Use level" }, { value: "ask", label: "Ask" }, { value: "allow", label: "Allow" }] as const;
+
+/** One change; the profile hook applies it to the newest saved profile, so quick changes never undo each other. */
+export type RabbitAutonomyChange =
+  | { kind: "level"; autonomy: RabbitProfile["autonomy"] }
+  | { kind: "override"; action: string; rule: "ask" | "allow" | null; thresholdMicroUsd?: number };
+
+export function AutonomyControl({ profile, onChange }: { profile: RabbitProfile; onChange: (change: RabbitAutonomyChange) => void }) {
   const overrides = profile.actionOverrides;
-  const setOverride = (action: string, rule: "ask" | "allow" | null, threshold?: number) => {
-    const next = { ...overrides };
-    if (rule === null) delete next[action];
-    else next[action] = { rule, ...(threshold !== undefined ? { thresholdMicroUsd: threshold } : {}) };
-    onChange(profile.autonomy, next);
-  };
+  const setOverride = (action: string, rule: "ask" | "allow" | null, threshold?: number) =>
+    onChange({ kind: "override", action, rule, ...(threshold !== undefined ? { thresholdMicroUsd: threshold } : {}) });
   return (
     <section className="matrix-rabbit-section" aria-labelledby="rabbit-autonomy">
       <h2 id="rabbit-autonomy">Autonomy</h2>
       <div className="matrix-hatch-options" role="radiogroup" aria-label="Autonomy level">
         {LEVELS.map((level) => (
           <button key={level.value} type="button" role="radio" aria-checked={profile.autonomy === level.value}
-            onClick={() => onChange(level.value, overrides)}>{level.label}</button>
+            onClick={() => onChange({ kind: "level", autonomy: level.value })}>{level.label}</button>
         ))}
       </div>
       <p className="matrix-rabbit-caption">{LEVELS.find((level) => level.value === profile.autonomy)?.detail}</p>
@@ -43,12 +44,8 @@ export function AutonomyControl({ profile, onChange }: {
           return (
             <li key={entry.action}>
               <span>{entry.label}</span>
-              <select aria-label={entry.label} value={current ?? "default"}
-                onChange={(event) => setOverride(entry.action, event.target.value === "default" ? null : (event.target.value as "ask" | "allow"), entry.threshold)}>
-                <option value="default">Use level</option>
-                <option value="ask">Ask</option>
-                <option value="allow">Allow</option>
-              </select>
+              <RabbitSelect label={entry.label} value={current === "ask" || current === "allow" ? current : "default"} options={OVERRIDE_RULES}
+                onChange={(rule) => setOverride(entry.action, rule === "default" ? null : rule, entry.threshold)} />
             </li>
           );
         })}
