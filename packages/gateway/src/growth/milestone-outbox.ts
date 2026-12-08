@@ -86,12 +86,13 @@ export function createMilestoneOutbox(input: {
   let inFlight: Promise<number> | undefined;
   let closed = false;
 
-  async function trim(db: Db = input.db): Promise<void> {
-    // Oldest rows go first, confirmed ones before pending; a pending completed
-    // task (the activation evidence) is the last thing dropped.
+  async function trim(db: Db): Promise<void> {
+    // Drop ordinary confirmed rows before pending rows. Keep completion evidence
+    // ahead of other pending rows, and evict confirmed activations last.
     await sql`DELETE FROM growth_milestone_outbox WHERE (milestone, run_ref) IN (
       SELECT milestone, run_ref FROM growth_milestone_outbox
-      ORDER BY (confirmed_at IS NULL AND milestone = 'agent_task_completed'), (confirmed_at IS NULL), created_at
+      ORDER BY (confirmed_at IS NOT NULL AND activated IS TRUE),
+        (confirmed_at IS NULL AND milestone = 'agent_task_completed'), (confirmed_at IS NULL), created_at, milestone, run_ref
       LIMIT GREATEST(0, (SELECT count(*) FROM growth_milestone_outbox) - ${MILESTONE_OUTBOX_MAX_ROWS})
     )`.execute(db);
   }
@@ -171,11 +172,13 @@ export function createMilestoneOutbox(input: {
       if (closed) return;
       // Insert and trim commit together, so the 256-row bound always holds.
       await input.db.transaction().execute(async (trx) => {
-      await sql`INSERT INTO growth_milestone_outbox (milestone, run_ref, harness, occurred_at, duration_seconds, created_at, next_at)
-        VALUES (${report.milestone}, ${report.runRef}, ${report.harness ?? null}, ${report.occurredAt}::timestamptz,
-          ${report.durationSeconds ?? null}, ${now().toISOString()}::timestamptz, ${now().toISOString()}::timestamptz)
-        ON CONFLICT (milestone, run_ref) DO NOTHING`.execute(trx);
-      await trim(trx);
+        await sql`SELECT pg_advisory_xact_lock(hashtextextended('matrix:growth:milestone-outbox:' || current_schema(), 0))`.execute(trx);
+        const queuedAt = now().toISOString();
+        await sql`INSERT INTO growth_milestone_outbox (milestone, run_ref, harness, occurred_at, duration_seconds, created_at, next_at)
+          VALUES (${report.milestone}, ${report.runRef}, ${report.harness ?? null}, ${report.occurredAt}::timestamptz,
+            ${report.durationSeconds ?? null}, ${queuedAt}::timestamptz, ${queuedAt}::timestamptz)
+          ON CONFLICT (milestone, run_ref) DO NOTHING`.execute(trx);
+        await trim(trx);
       });
       void flush().catch((error: unknown) => {
         log(`[growth] milestone flush failed: ${error instanceof Error ? error.name : 'unknown'}`);

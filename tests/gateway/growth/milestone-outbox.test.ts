@@ -1,4 +1,4 @@
-import { Kysely } from 'kysely';
+import { Kysely, sql } from 'kysely';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MilestoneReport, MilestoneReportResponse } from '../../../packages/contracts/src/growth/index.js';
 import {
@@ -6,6 +6,7 @@ import {
 } from '../../../packages/gateway/src/growth/milestone-outbox.js';
 import { GrowthPlatformError, type GrowthPlatformClient } from '../../../packages/gateway/src/growth/platform-client.js';
 import { createTestPGlite } from '../../helpers/pglite-test-helper.js';
+import { createRealCollaborationTestDatabase } from '../collaboration-test-support.js';
 
 /**
  * Gateway milestone outbox (spec 2793 §6, §10, §11) on a real owner database.
@@ -110,8 +111,11 @@ describe('milestone outbox', () => {
     await later.close();
   });
 
-  it('holds at most 256 rows and drops a pending completed task last', async () => {
+  it('holds at most 256 rows and keeps a confirmed activation and a pending completed task', async () => {
     const outbox = createMilestoneOutbox({ db, platform: undefined, now: () => clock });
+    await outbox.enqueue(report('confirmed_activation'));
+    await db.updateTable('growth_milestone_outbox')
+      .set({ confirmed_at: clock.toISOString(), activated: true }).where('run_ref', '=', 'confirmed_activation').execute();
     await outbox.enqueue(report('keep_me'));
     for (let index = 0; index < MILESTONE_OUTBOX_MAX_ROWS + 20; index += 1) {
       clock = new Date(clock.getTime() + 1_000);
@@ -120,6 +124,73 @@ describe('milestone outbox', () => {
     const rows = await db.selectFrom('growth_milestone_outbox').select(['run_ref']).execute();
     expect(rows.length).toBe(MILESTONE_OUTBOX_MAX_ROWS);
     expect(rows.some((row) => row.run_ref === 'keep_me')).toBe(true);
+    expect(rows.some((row) => row.run_ref === 'confirmed_activation')).toBe(true);
     await outbox.close();
   });
+});
+
+it.skipIf(!process.env.MATRIX_TEST_POSTGRES_URL)('keeps the cap across two database connections at 255 rows', async () => {
+  const fixture = await createRealCollaborationTestDatabase();
+  const { db } = fixture;
+  try {
+    await bootstrapGrowthMilestones(db);
+    await sql`INSERT INTO growth_milestone_outbox (milestone, run_ref, occurred_at)
+      SELECT 'active_day', 'seed_' || n, now() FROM generate_series(1, ${MILESTONE_OUTBOX_MAX_ROWS - 1}) n`.execute(db);
+    // Both unlocked writers can finish their trim, but neither can commit
+    // until the test releases this separate gate.
+    await sql`
+      CREATE FUNCTION growth_test_wait_to_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        PERFORM pg_advisory_xact_lock_shared(hashtextextended('growth-test-commit:' || current_schema(), 0));
+        RETURN NEW;
+      END $$
+    `.execute(db);
+    await sql`
+      CREATE CONSTRAINT TRIGGER growth_test_commit_gate AFTER INSERT ON growth_milestone_outbox
+      DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION growth_test_wait_to_commit()
+    `.execute(db);
+
+    const locked = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const blocker = db.transaction().execute(async (trx) => {
+      await sql`SELECT pg_advisory_xact_lock(hashtextextended('growth-test-commit:' || current_schema(), 0))`.execute(trx);
+      locked.resolve();
+      await release.promise;
+    });
+    await locked.promise;
+    const connect = (runRef: string) => {
+      const pid = Promise.withResolvers<number>();
+      const result = db.connection().execute(async (connection) => {
+        const backend = await sql<{ pid: number }>`SELECT pg_backend_pid() AS pid`.execute(connection);
+        pid.resolve(backend.rows[0]!.pid);
+        const outbox = createMilestoneOutbox({ db: connection, platform: undefined, now: () => new Date() });
+        try { await outbox.enqueue(report(runRef, 'active_day')); }
+        finally { await outbox.close(); }
+      });
+      return { pid: pid.promise, result };
+    };
+    const a = connect('writer_a');
+    const b = connect('writer_b');
+    const completed = Promise.allSettled([a.result, b.result]);
+    try {
+      const [pidA, pidB] = await Promise.all([a.pid, b.pid]);
+      expect(pidA).not.toBe(pidB);
+      await vi.waitFor(async () => {
+        const { rows } = await sql<{ pid: number }>`
+          SELECT DISTINCT pid FROM pg_locks WHERE NOT granted AND locktype = 'advisory'
+          AND pid IN (${pidA}, ${pidB})
+        `.execute(db);
+        expect(rows).toHaveLength(2);
+      }, { timeout: 1_500 });
+    } finally {
+      release.resolve();
+      await blocker;
+      await completed;
+    }
+    expect((await completed).map(result => result.status)).toEqual(['fulfilled', 'fulfilled']);
+    const { rows } = await sql<{ count: string }>`SELECT count(*) FROM growth_milestone_outbox`.execute(db);
+    expect(Number(rows[0]!.count)).toBe(MILESTONE_OUTBOX_MAX_ROWS);
+  } finally {
+    await fixture.destroy();
+  }
 });
