@@ -40,6 +40,9 @@ export async function bootstrapChatBranching<Database>(db: Kysely<Database>): Pr
   await sql`ALTER TABLE chat_rewinds ADD COLUMN IF NOT EXISTS hidden_through_attempt INTEGER`.execute(db);
   await sql`ALTER TABLE chat_rewinds ADD COLUMN IF NOT EXISTS retained_run_id TEXT`.execute(db);
   await sql`ALTER TABLE chat_rewinds ADD COLUMN IF NOT EXISTS retained_run_seq BIGINT`.execute(db);
+  // Each activity's position in its Run's write order. An in-place rewrite keeps `run_seq` but moves this, so a
+  // retained reply's `run_activity_seq` (the same order) hides activity rewritten after it. NULL means `run_seq`.
+  await sql`ALTER TABLE chat_run_events ADD COLUMN IF NOT EXISTS write_seq BIGINT`.execute(db);
   // One receipt per fork request: a replay returns the same fork only for the same request digest.
   await sql`
     CREATE TABLE IF NOT EXISTS chat_fork_receipts (

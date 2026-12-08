@@ -82,7 +82,7 @@ import {
   toOutbox,
   toRun,
   toTurn,
-  notRewoundChatMessage, visibleChatMessagePredicate, visibleChatMessageRef, visibleRunActivityPredicate, visibleRunPredicate,
+  nextRunActivityWriteSeq, notRewoundChatMessage, visibleChatMessagePredicate, visibleChatMessageRef, visibleRunActivityPredicate, visibleRunPredicate,
   withChatFollowUpSuggestion,
   type ChatExport,
   type ChatLegacyImportRecord,
@@ -917,6 +917,7 @@ export class ChatRepository {
           chat_id: chatId,
           run_id: runId,
           run_seq: sequence,
+          write_seq: nextRunActivityWriteSeq(runId),
           event: jsonb(sequenced),
           occurred_at: occurredAt,
         }).execute();

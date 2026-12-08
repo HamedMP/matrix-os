@@ -157,7 +157,16 @@ export function notAfterRewindCut(eventAlias = "chat_run_events"): RawBuilder<bo
   const ref = (column: string) => sql.ref(`${eventAlias}.${column}`);
   return sql<boolean>`NOT EXISTS (SELECT 1 FROM chat_rewinds AS activity_cut
     WHERE activity_cut.chat_id = ${ref("chat_id")} AND activity_cut.status = 'applied'
-      AND activity_cut.retained_run_id = ${ref("run_id")} AND ${ref("run_seq")} > activity_cut.retained_run_seq)`;
+      AND activity_cut.retained_run_id = ${ref("run_id")} AND ${runEventWritePosition(eventAlias)} > activity_cut.retained_run_seq)`;
+}
+
+/**
+ * Where an activity row last changed in its Run's write order. A rewrite in place (a tool finishing) keeps its display
+ * `run_seq` but moves this position, so a cut taken before the rewrite hides the rewritten row. Rows written before
+ * `write_seq` existed fall back to `run_seq`, which was the same counter.
+ */
+function runEventWritePosition(alias: string): RawBuilder<number> {
+  return sql<number>`COALESCE(${sql.ref(`${alias}.write_seq`)}, ${sql.ref(`${alias}.run_seq`)})`;
 }
 
 /** Which Runs a reader sees after a rewind. Detail and export both apply this one rule, so they never disagree. */
@@ -172,11 +181,16 @@ export function visibleRunActivityPredicate(eventAlias = "chat_run_events"): Raw
 }
 
 /**
- * The Run's latest activity sequence, stamped on a reply it writes. Every writer holds the Chat lock that activity
- * appends take, so this is exactly the activity recorded before the reply's text.
+ * The Run's latest activity write position, stamped on a reply it writes. Every writer holds the Chat lock that
+ * activity writes take, so this is exactly the activity recorded, or last rewritten, before the reply's text.
  */
 export function currentRunActivitySeq(runId: string): RawBuilder<number> {
-  return sql<number>`(SELECT COALESCE(max(run_seq), 0) FROM chat_run_events WHERE run_id = ${runId})`;
+  return sql<number>`(SELECT COALESCE(max(${runEventWritePosition("chat_run_events")}), 0) FROM chat_run_events WHERE run_id = ${runId})`;
+}
+
+/** The write position for the next activity insert or rewrite of a Run, under the Chat lock. */
+export function nextRunActivityWriteSeq(runId: string): RawBuilder<number> {
+  return sql<number>`(${currentRunActivitySeq(runId)} + 1)`;
 }
 
 /** Stored server receipts count as incoming; user text/metadata never does. */

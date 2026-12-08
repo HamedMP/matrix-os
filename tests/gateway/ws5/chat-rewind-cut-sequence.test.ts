@@ -100,3 +100,35 @@ it("hides all of a Run's activity at a cut to a reply with no stored sequence, i
   const all = { runs: [runId], activities: ["activity_cut_before", "activity_cut_after"] };
   expect(await views()).toEqual({ detail: all, export: all });
 });
+
+// Fault: a tool that started before the retained reply and finished after it shows its post-cut result after the rewind.
+it("hides an activity rewritten after the retained reply, and restores its final state on Undo", async () => {
+  const runId = await admit();
+  await h.chats.appendRunActivities(h.owner(), chatId, runId, [status(runId, "activity_cut_before"), tool(runId, "running", "ls")]);
+  const retained = await reply(runId, "msg_cut_retained", "first reply");
+  await h.chats.appendRunActivities(h.owner(), chatId, runId, [tool(runId, "completed", "ls -> later output")]);
+  await reply(runId, "msg_cut_later", "later reply");
+  await finish(runId);
+
+  const rewind = await rewindThrough(retained.id, "req_rw_cut_rewritten");
+  const cut = { runs: [runId], activities: ["activity_cut_before"] };
+  expect(await views()).toEqual({ detail: cut, export: cut });
+  await undo(rewind);
+  const all = { runs: [runId], activities: ["activity_cut_before", "activity_cut_tool:completed"] };
+  expect(await views()).toEqual({ detail: all, export: all });
+});
+
+// Fault: a rewritten activity moves the shared counter, so a later new activity reuses a sequence at or below the stamp.
+it("keeps activity recorded after a rewrite and after the retained reply out of the cut", async () => {
+  const runId = await admit();
+  await h.chats.appendRunActivities(h.owner(), chatId, runId, [tool(runId, "running", "ls")]);
+  await h.chats.appendRunActivities(h.owner(), chatId, runId, [tool(runId, "completed", "ls -> output")]);
+  const retained = await reply(runId, "msg_cut_retained", "first reply");
+  await h.chats.appendRunActivities(h.owner(), chatId, runId, [status(runId, "activity_cut_after")]);
+  await reply(runId, "msg_cut_later", "later reply");
+  await finish(runId);
+
+  await rewindThrough(retained.id, "req_rw_cut_after_rewrite");
+  const cut = { runs: [runId], activities: ["activity_cut_tool:completed"] };
+  expect(await views()).toEqual({ detail: cut, export: cut });
+});

@@ -238,6 +238,8 @@ export interface ChatRunEventsTable {
   chat_id: string;
   run_id: string;
   run_seq: Generated<number | null>;
+  /** Position in the Run's write order, moved by every insert and rewrite. Added by `bootstrapChatBranching`. */
+  write_seq?: string | number | null;
   event: JsonValue;
   occurred_at: Timestamp;
 }
