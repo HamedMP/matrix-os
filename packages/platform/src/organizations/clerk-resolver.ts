@@ -18,6 +18,14 @@ const MAX_MEMBERS = 2_000;
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 const InvitationIdSchema = z.string().min(1).max(128).regex(/^[A-Za-z0-9_:-]+$/);
 
+/** A Clerk response that was not OK. Carries only the status, so a caller can tell a final refusal from an outage. */
+export class ClerkUpstreamError extends Error {
+  constructor(readonly status: number) {
+    super(`Clerk upstream responded ${status}`);
+    this.name = "ClerkUpstreamError";
+  }
+}
+
 const ClerkOrganizationSchema = z.object({
   id: ClerkOrganizationIdSchema,
   name: z.string().trim().min(1).max(200).optional(),
@@ -211,12 +219,26 @@ export class ClerkOrganizationUpstreamClient implements ClerkOrganizationUpstrea
   }
 
   private async hasMembership(organizationId: string, actorId: string): Promise<boolean> {
-    const url = new URL(`${CLERK_API_BASE}/organizations/${encodeURIComponent(organizationId)}/memberships`);
+    return (await this.getMembership(organizationId, actorId)) !== null;
+  }
+
+  /**
+   * One person's membership and when Clerk created it; null when they have none. `createdAt` is
+   * null when Clerk sent no creation time, so a caller that needs the date treats it as unknown.
+   */
+  async getMembership(organizationId: string, actorId: string): Promise<{ createdAt: Date | null } | null> {
+    const url = new URL(`${CLERK_API_BASE}/organizations/${encodeURIComponent(ClerkOrganizationIdSchema.parse(organizationId))}/memberships`);
     url.searchParams.set("user_id", ClerkActorIdSchema.parse(actorId));
     url.searchParams.set("limit", "1");
-    const page = z.object({ data: z.array(z.object({ public_user_data: z.object({ user_id: z.string().max(128) }).loose() }).loose()).max(10) }).loose()
-      .parse(await this.getJson(url.toString()));
-    return page.data.some((entry) => entry.public_user_data.user_id === actorId);
+    const page = z.object({
+      data: z.array(z.object({
+        created_at: z.number().int().nonnegative().optional(),
+        public_user_data: z.object({ user_id: z.string().max(128) }).loose(),
+      }).loose()).max(10),
+    }).loose().parse(await this.getJson(url.toString()));
+    const entry = page.data.find((candidate) => candidate.public_user_data.user_id === actorId);
+    if (!entry) return null;
+    return { createdAt: entry.created_at === undefined ? null : new Date(entry.created_at) };
   }
 
   /** Lower-cased verified email addresses of a user (email invites must match one). */
@@ -286,7 +308,7 @@ export class ClerkOrganizationUpstreamClient implements ClerkOrganizationUpstrea
     });
     if (!response.ok) {
       await response.body?.cancel();
-      throw new Error(`Clerk upstream responded ${response.status}`);
+      throw new ClerkUpstreamError(response.status);
     }
     await response.body?.cancel();
   }

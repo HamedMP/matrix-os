@@ -4,13 +4,14 @@ import { ClerkOrganizationUpstreamClient } from "../../../packages/platform/src/
 const org = "org_2clerk000000000000000001";
 const actor = "user_newcomer00000000000000";
 
-function client(memberships: string[], status: { create?: number; remove?: number } = {}) {
+function client(memberships: string[], status: { create?: number; remove?: number; revoke?: number } = {}, createdAt?: number) {
   const fetchImpl: typeof fetch = async (input, init) => {
     const url = new URL(String(input));
+    if (init?.method === "POST" && url.pathname.endsWith("/revoke")) return new Response("{}", { status: status.revoke ?? 200 });
     if (init?.method === "POST") return new Response(JSON.stringify({ errors: [{ code: "x" }] }), { status: status.create ?? 422 });
     if (init?.method === "DELETE") return new Response("{}", { status: status.remove ?? 200 });
     expect(url.searchParams.get("user_id")).toBe(actor);
-    return new Response(JSON.stringify({ data: memberships.map((user_id) => ({ public_user_data: { user_id } })) }), { status: 200 });
+    return new Response(JSON.stringify({ data: memberships.map((user_id) => ({ public_user_data: { user_id }, ...(createdAt === undefined ? {} : { created_at: createdAt }) })) }), { status: 200 });
   };
   return new ClerkOrganizationUpstreamClient({ secretKey: "sk_test_x", fetchImpl });
 }
@@ -29,5 +30,17 @@ describe("Clerk createMembership (Greptile #4126)", () => {
     await expect(client([]).removeMembership(org, actor)).resolves.toBeUndefined();
     await expect(client([], { remove: 404 }).removeMembership(org, actor)).resolves.toBeUndefined();
     await expect(client([], { remove: 503 }).removeMembership(org, actor)).rejects.toThrow(/503/);
+  });
+
+  it("reads one membership with the time Clerk created it (#4128 P0-2)", async () => {
+    await expect(client([actor], {}, 1_796_000_000_000).getMembership(org, actor)).resolves.toEqual({ createdAt: new Date(1_796_000_000_000) });
+    // No creation time from Clerk: the caller cannot date the membership, so it must leave it alone.
+    await expect(client([actor]).getMembership(org, actor)).resolves.toEqual({ createdAt: null });
+    await expect(client([]).getMembership(org, actor)).resolves.toBeNull();
+  });
+
+  it("a refused invitation revoke carries Clerk's status, so the caller can tell a final refusal from an outage (#4128)", async () => {
+    await expect(client([], { revoke: 404 }).revokeInvitation(org, "orginv_1")).rejects.toMatchObject({ status: 404 });
+    await expect(client([], { revoke: 503 }).revokeInvitation(org, "orginv_1")).rejects.toMatchObject({ status: 503 });
   });
 });

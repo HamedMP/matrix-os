@@ -228,6 +228,20 @@ describe("Team groups and invites (spec 2789 A2)", () => {
       expect(upstream.revokeInvitation).toHaveBeenLastCalledWith(org, expect.stringMatching(/^orginv_[12]$/));
     });
 
+    it("drops a Clerk invitation revoke that Clerk refuses for good instead of retrying it (#4128)", async () => {
+      const { call } = await app();
+      const invites = CreateEmailInvitesResultSchema.parse(await (await call("POST", `/api/organizations/${org}/invites`, { emailAddresses: ["ava@northwind.test", "leo@northwind.test"], role: "org:member" })).json()).invites;
+      const queued = () => db.selectFrom("organization_clerk_cleanups").select(["target_id", "state"]).execute();
+      // Already accepted, revoked or gone at Clerk: there is nothing left to revoke.
+      upstream.revokeInvitation.mockRejectedValueOnce(Object.assign(new Error("Clerk upstream responded 404"), { status: 404 }));
+      expect((await call("DELETE", `/api/organizations/${org}/invites/${invites[0]!.inviteId}`)).status).toBe(200);
+      expect(await queued()).toEqual([]);
+      // Clerk refusing our credentials is not about the invitation, so that one is kept and retried.
+      upstream.revokeInvitation.mockRejectedValueOnce(Object.assign(new Error("Clerk upstream responded 401"), { status: 401 }));
+      expect((await call("DELETE", `/api/organizations/${org}/invites/${invites[1]!.inviteId}`)).status).toBe(200);
+      expect(await queued()).toEqual([{ target_id: "orginv_2", state: "pending" }]);
+    });
+
     it("refuses Undo after the window", async () => {
       const { call } = await app();
       const [invite] = CreateEmailInvitesResultSchema.parse(await (await call("POST", `/api/organizations/${org}/invites`, { emailAddresses: ["ava@northwind.test"], role: "org:member" })).json()).invites;

@@ -64,6 +64,13 @@ export interface OrganizationInviteRedemptionsTable {
   updated_at: Timestamp;
   /** Bumped on every state change; an admin decision applies only at the revision it read. */
   revision: Generated<number>;
+  /**
+   * When this join first claimed a Clerk attempt, and whether the projection already showed the
+   * person as an active member then. Written by the first claim only; later claims keep them.
+   * They decide whether a membership of unknown origin may be removed after the join fails.
+   */
+  first_claimed_at: NullableTimestamp;
+  member_at_first_claim: ColumnType<boolean | null, boolean | null | undefined, boolean | null>;
 }
 
 export type ClerkCleanupKind = "revoke_invitation" | "remove_membership";
@@ -75,6 +82,11 @@ export interface OrganizationClerkCleanupsTable {
   kind: ClerkCleanupKind;
   /** The Clerk invitation id, or the actor whose membership is removed. */
   target_id: string;
+  /**
+   * `remove_membership` only. Null: remove it. Set: look the membership up first and remove it only
+   * if Clerk created it at or after this time (a join's first claim); an older one is left alone.
+   */
+  created_since: NullableTimestamp;
   state: Generated<"pending" | "failed">;
   attempts: Generated<number>;
   created_at: Timestamp;
@@ -130,8 +142,9 @@ export interface TeamOrgDatabase extends OrganizationPlatformDatabase {
 }
 
 export const TEAM_ORG_SCHEMA_REVISION = {
-  generation: 3,
-  fingerprint: "ws11-team-org-a3-redemption-revision-clerk-cleanups-v3",
+  // 4 is taken by the access-request layer above this one.
+  generation: 5,
+  fingerprint: "ws11-team-org-a3-first-claim-conditional-removal-v5",
 } as const;
 
 export async function bootstrapTeamOrgDatabase(db: Kysely<TeamOrgDatabase>): Promise<void> {
@@ -228,6 +241,9 @@ async function createTeamOrgTables(db: Transaction<TeamOrgDatabase>): Promise<vo
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
     )
   `.execute(db);
+  await sql`ALTER TABLE organization_invite_redemptions ADD COLUMN IF NOT EXISTS first_claimed_at TIMESTAMPTZ`.execute(db);
+  await sql`ALTER TABLE organization_invite_redemptions ADD COLUMN IF NOT EXISTS member_at_first_claim BOOLEAN`.execute(db);
+  await sql`ALTER TABLE organization_clerk_cleanups ADD COLUMN IF NOT EXISTS created_since TIMESTAMPTZ`.execute(db);
   await sql`
     CREATE UNIQUE INDEX IF NOT EXISTS uq_organization_clerk_cleanups_pending
       ON organization_clerk_cleanups(organization_id, kind, target_id) WHERE state = 'pending'
