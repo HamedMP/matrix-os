@@ -22,6 +22,12 @@ export function spendMonths(at: Date): string[] {
 export type ReserveOutcome = { status: "reserved" | "at_cap"; capMicrousd: number };
 type Key = { appId: string; teamId: string; eventId: string };
 
+const lockPolicyForAdmission = (db: Kysely<SlackSpendDatabase>, orgId: string) =>
+  sql`SELECT pg_advisory_xact_lock_shared(hashtext('slack-spend-policy'), hashtext(${orgId}))`.execute(db);
+
+const lockRequester = (db: Kysely<SlackSpendDatabase>, orgId: string, actorId: string) =>
+  sql`SELECT pg_advisory_xact_lock(hashtext('slack-spend-requester'), hashtext(${JSON.stringify([orgId, actorId])}))`.execute(db);
+
 /**
  * R-S11: every routed request is attributed to its requester. Admission reserves a per-request ceiling in
  * one conditional UPDATE (admitted only when spend + reserved + ceiling fits the cap read in the same
@@ -40,12 +46,15 @@ export class SlackSpendRepository {
 
   async updatePolicy(orgId: string, input: { defaultCapMicrousd: number; baseRevision: number }, actorId: string): Promise<"ok" | "conflict"> {
     const at = this.now();
-    const written = input.baseRevision === 0
-      ? await this.db.insertInto("slack_spend_policy").values({ org_id: orgId, default_cap_microusd: input.defaultCapMicrousd, request_ceiling_microusd: SLACK_REQUEST_CEILING_MICROUSD,
-        at_cap_action: "refuse", revision: 1, updated_by: actorId, updated_at: at }).onConflict((oc) => oc.column("org_id").doNothing()).returning("org_id").executeTakeFirst()
-      : await this.db.updateTable("slack_spend_policy").set({ default_cap_microusd: input.defaultCapMicrousd, updated_by: actorId, updated_at: at, revision: sql<number>`revision + 1` })
-        .where("org_id", "=", orgId).where("revision", "=", input.baseRevision).returning("org_id").executeTakeFirst();
-    return written ? "ok" : "conflict";
+    return this.db.transaction().execute(async (trx) => {
+      await sql`SELECT pg_advisory_xact_lock(hashtext('slack-spend-policy'), hashtext(${orgId}))`.execute(trx);
+      const written = input.baseRevision === 0
+        ? await trx.insertInto("slack_spend_policy").values({ org_id: orgId, default_cap_microusd: input.defaultCapMicrousd, request_ceiling_microusd: SLACK_REQUEST_CEILING_MICROUSD,
+          at_cap_action: "refuse", revision: 1, updated_by: actorId, updated_at: at }).onConflict((oc) => oc.column("org_id").doNothing()).returning("org_id").executeTakeFirst()
+        : await trx.updateTable("slack_spend_policy").set({ default_cap_microusd: input.defaultCapMicrousd, updated_by: actorId, updated_at: at, revision: sql<number>`revision + 1` })
+          .where("org_id", "=", orgId).where("revision", "=", input.baseRevision).returning("org_id").executeTakeFirst();
+      return written ? "ok" : "conflict";
+    });
   }
 
   async capFor(orgId: string, actorId: string): Promise<number> {
@@ -55,20 +64,25 @@ export class SlackSpendRepository {
 
   /** Revision-checked. "Default" keeps the row (cap null), so a stale page can never match a recreated cap. */
   async setCap(orgId: string, actorId: string, input: { capMicrousd: number | null; baseRevision: number }, by: string): Promise<"ok" | "conflict"> {
-    const written = input.baseRevision === 0
-      ? await this.db.insertInto("slack_spend_caps").values({ org_id: orgId, actor_id: actorId, cap_microusd: input.capMicrousd, revision: 1, updated_by: by })
-        .onConflict((oc) => oc.columns(["org_id", "actor_id"]).doNothing()).returning("actor_id").executeTakeFirst()
-      : await this.db.updateTable("slack_spend_caps").set({ cap_microusd: input.capMicrousd, updated_by: by, revision: sql<number>`revision + 1` })
-        .where("org_id", "=", orgId).where("actor_id", "=", actorId).where("revision", "=", input.baseRevision).returning("actor_id").executeTakeFirst();
-    return written ? "ok" : "conflict";
+    return this.db.transaction().execute(async (trx) => {
+      await lockPolicyForAdmission(trx, orgId);
+      await lockRequester(trx, orgId, actorId);
+      const written = input.baseRevision === 0
+        ? await trx.insertInto("slack_spend_caps").values({ org_id: orgId, actor_id: actorId, cap_microusd: input.capMicrousd, revision: 1, updated_by: by })
+          .onConflict((oc) => oc.columns(["org_id", "actor_id"]).doNothing()).returning("actor_id").executeTakeFirst()
+        : await trx.updateTable("slack_spend_caps").set({ cap_microusd: input.capMicrousd, updated_by: by, revision: sql<number>`revision + 1` })
+          .where("org_id", "=", orgId).where("actor_id", "=", actorId).where("revision", "=", input.baseRevision).returning("actor_id").executeTakeFirst();
+      return written ? "ok" : "conflict";
+    });
   }
 
   async reserve(key: Key & { orgId: string; actorId: string }): Promise<ReserveOutcome> {
     const at = this.now();
     const month = spendMonth(at);
     return this.db.transaction().execute(async (trx) => {
-      // The effective cap and ceiling are read here, under a share lock, so an admin write that lowers
-      // them either commits before this admission reads it or waits until the reservation is written.
+      // Protect missing policy and cap rows too. Different actors share the org policy lock.
+      await lockPolicyForAdmission(trx, key.orgId);
+      await lockRequester(trx, key.orgId, key.actorId);
       const policyRow = await trx.selectFrom("slack_spend_policy").select(["default_cap_microusd", "request_ceiling_microusd"])
         .where("org_id", "=", key.orgId).forShare().executeTakeFirst();
       const capRow = await trx.selectFrom("slack_spend_caps").select("cap_microusd").where("org_id", "=", key.orgId).where("actor_id", "=", key.actorId)
