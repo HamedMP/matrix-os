@@ -170,10 +170,9 @@ export class VaultService {
         if (input.baseEtag === null ? current !== null : current?.etag !== input.baseEtag) {
           throw new BrainNoteConflict(current);
         }
-        await lock.assertHeld();
-        // Last check before the rename: the folder is still the vault's own. A swap after this line
-        // is the residual window described on assertInsideVault.
+        // Check the parent before the final ownership check and publication.
         await this.inside(this.homePath, absolute);
+        await lock.assertHeld();
         await rename(temp, absolute);
         renamed = true;
         return { created: current === null };
@@ -247,10 +246,10 @@ export class VaultService {
       } catch (error: unknown) {
         if (errorCode(error) !== "ENOENT") throw error;
       }
-      await firstLock.assertHeld();
-      await secondLock.assertHeld();
       await this.inside(this.homePath, source);
       await this.inside(this.homePath, target);
+      await firstLock.assertHeld();
+      await secondLock.assertHeld();
       await rename(source, target);
       try {
         await this.hooks?.trackMove?.(from, to);
