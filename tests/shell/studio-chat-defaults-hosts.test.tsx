@@ -8,7 +8,9 @@ import { getGatewayUrl } from "../../shell/src/lib/gateway";
 import DesktopChatDefaults from "../../desktop/src/renderer/src/features/settings/DesktopChatDefaults";
 import { createApiClient } from "../../desktop/src/renderer/src/lib/api";
 import { desktopRequestSessionKey, DESKTOP_REQUEST_SESSION_HEADER } from "../../desktop/src/shared/request-session";
-import { createWs5TestApp } from "../gateway/ws5/ws5-test-app";
+import { createWs5TestApp, WS5_TEST_ENV } from "../gateway/ws5/ws5-test-app";
+import { createChatDefaultsRoutes } from "../../packages/gateway/src/chat/chat-defaults-routes";
+import { ChatDefaultsRepository } from "../../packages/gateway/src/chat/chat-defaults-repository";
 import { chatDefaultsCatalog } from "../ui/chat/chat-defaults-fixtures";
 import { choose, stubPointerCapture } from "../ui/messaging/select-helper";
 
@@ -102,7 +104,7 @@ it("discards a stale managed Settings choice when Clerk switches accounts before
   const reads: Headers[] = [];
   const writes = vi.fn();
   vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
-    if (input.endsWith("/api/system/info")) return Response.json({ runtime: { handle: "design", runtimeSlot: "primary" } });
+    if (input.endsWith("/api/system/info")) return Response.json({ runtime: { handle: "design", runtimeSlot: "primary", machineId: "machine_design" } });
     if (init?.method === "PUT") writes();
     reads.push(new Headers(init?.headers));
     return Response.json(input.includes("chat-providers") ? chatDefaultsCatalog() : { revision: 0, newChat: null, projects: {} });
@@ -130,9 +132,12 @@ it("saves to the computer selected by the hosted app session at an unqualified s
     if (path === "/api/system/info") {
       expect(init?.credentials).toBe("same-origin");
       expect(new Headers(init?.headers).has("Authorization")).toBe(false);
-      return Response.json({ runtime: { handle: "design", runtimeSlot: "review" } });
+      return Response.json({ runtime: { handle: "design", runtimeSlot: "review", machineId: "machine_design" } });
     }
-    expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer local-fixture");
+    if (init?.method === "PUT") {
+      expect(new Headers(init.headers).has("Authorization")).toBe(false);
+      expect(JSON.parse(String(init.body)).expectedTarget).toEqual({ ownerId: "owner_a", machineId: "machine_design", runtimeSlot: "review" });
+    } else expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer local-fixture");
     if (path.endsWith("chat-providers")) return Response.json(chatDefaultsCatalog());
     const selection = init?.body ? JSON.parse(String(init.body)).selection : null;
     return Response.json({ revision: selection ? 1 : 0, newChat: selection, projects: {} });
@@ -142,7 +147,7 @@ it("saves to the computer selected by the hosted app session at an unqualified s
   await choose("New chats use", "Claude fixture · Claude Opus 5");
   await waitFor(() => expect(screen.getByRole("combobox").textContent).toContain("Claude Opus 5"));
   expect(calls).toEqual(["/api/system/info", "/vm/design/~runtime/review/api/chat/defaults",
-    "/vm/design/~runtime/review/api/chat-providers", "/api/system/info", "/vm/design/~runtime/review/api/chat/defaults/new-chat"]);
+    "/vm/design/~runtime/review/api/chat-providers", "/api/system/info", "/api/chat/defaults/new-chat"]);
 });
 
 it("refuses a stale choice when the app-session computer changes under the same Clerk session", async () => {
@@ -151,7 +156,7 @@ it("refuses a stale choice when the app-session computer changes under the same 
   let slot = "review";
   const writes = vi.fn();
   vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
-    if (input.endsWith("/api/system/info")) return Response.json({ runtime: { handle: "design", runtimeSlot: slot } });
+    if (input.endsWith("/api/system/info")) return Response.json({ runtime: { handle: "design", runtimeSlot: slot, machineId: "machine_design" } });
     if (init?.method === "PUT") writes();
     return Response.json(input.includes("chat-providers") ? chatDefaultsCatalog() : { revision: 0, newChat: null, projects: {} });
   });
@@ -163,4 +168,36 @@ it("refuses a stale choice when the app-session computer changes under the same 
   expect(writes).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await screen.findByRole("combobox");
+});
+
+it("refuses a hosted save at the gateway if the cookie selects another computer at write admission", async () => {
+  stubPointerCapture();
+  authority.gatewayUrl = getGatewayUrl();
+  const fixture = await createWs5TestApp("owner_a");
+  const routes = createChatDefaultsRoutes({
+    repository: new ChatDefaultsRepository(fixture.fixture.db as never), env: WS5_TEST_ENV,
+    getPrincipal: () => ({ source: "platform-verified", userId: "owner_a" }),
+    runtimeIdentity: () => ({ machineId: "other_machine", runtimeSlot: "primary" }),
+    providerCatalog: { getCatalog: async () => chatDefaultsCatalog() },
+  });
+  let writeStatus: number | undefined;
+  vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+    const path = new URL(input).pathname;
+    if (path.endsWith("/api/system/info")) return Response.json({ runtime: { handle: "design", runtimeSlot: "review", machineId: "machine_design" } });
+    if (path.endsWith("/api/chat-providers")) return Response.json(chatDefaultsCatalog());
+    if (init?.method === "PUT") {
+      const response = await routes.request("/api/chat/defaults/new-chat", init);
+      writeStatus = response.status;
+      return response;
+    }
+    return routes.request("/api/chat/defaults");
+  });
+  try {
+    render(<HostedChatDefaultsSession userId="owner_a" sessionId="session_a"><WebChatDefaults /></HostedChatDefaultsSession>);
+    await screen.findByRole("combobox");
+    await choose("New chats use", "Claude fixture · Claude Opus 5");
+    await waitFor(() => expect(writeStatus).toBe(409));
+    await screen.findByRole("button", { name: "Retry" });
+    expect(await (await routes.request("/api/chat/defaults")).json()).toEqual({ revision: 0, newChat: null, projects: {} });
+  } finally { cleanup(); await fixture.destroy(); }
 });

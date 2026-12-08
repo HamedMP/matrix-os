@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CanonicalProviderCatalogSchema, type CanonicalProviderCatalog, type ChatDefaultSelection, type ChatDefaults } from "@matrix-os/contracts";
+import { CanonicalProviderCatalogSchema, type CanonicalProviderCatalog, type ChatDefaultSelection, type ChatDefaults, type ChatDefaultsWriteTarget } from "@matrix-os/contracts";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select.js";
 import { canonicalComposerSelectionIsRunnable, completeCanonicalComposerSelection } from "../canonical-composer-selection.js";
 import { createChatDefaultsClient } from "../chat/chat-defaults-client.js";
@@ -33,7 +33,7 @@ function writeFailureCode(error: unknown) {
 }
 
 /** The Settings host keys this panel by the signed-in runtime and gates it on Studio Chat. */
-export function StudioChatDefaults({ request }: { request: Ws5ChatRequest }) {
+export function StudioChatDefaults({ request, expectedTarget }: { request: Ws5ChatRequest; expectedTarget?: ChatDefaultsWriteTarget }) {
   const client = useMemo(() => createChatDefaultsClient(request), [request]);
   const [generation, setGeneration] = useState(0);
   const [snapshot, setSnapshot] = useState<{ defaults: ChatDefaults; catalog: CanonicalProviderCatalog | null } | null>(null);
@@ -81,7 +81,8 @@ export function StudioChatDefaults({ request }: { request: Ws5ChatRequest }) {
     try {
       const revision = snapshot.defaults.revision;
       const selection = choice?.selection ?? null;
-      const defaults = projectId ? await client.setProject(projectId, revision, selection) : await client.setNewChat(revision, selection);
+      const defaults = projectId ? await client.setProject(projectId, revision, selection, expectedTarget)
+        : await client.setNewChat(revision, selection, expectedTarget);
       if (!lifetime.signal.aborted) setSnapshot({ ...snapshot, defaults });
     } catch (error) {
       if (lifetime.signal.aborted) return;

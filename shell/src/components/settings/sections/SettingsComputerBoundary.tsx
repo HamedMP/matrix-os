@@ -12,6 +12,7 @@ interface SettingsComputer {
   machineId: string | null;
   session: SettingsSession;
   verify(): Promise<void>;
+  invalidate(): void;
   fetch: typeof fetch;
 }
 const Context = createContext<SettingsComputer | null>(null);
@@ -43,19 +44,21 @@ function HostedComputer({ gatewayUrl, isCurrent, ownerId, sessionId, children }:
     async function load() {
       const target = await resolveHostedSettingsComputer(gatewayUrl, lifetime.signal);
       if (!current()) return;
+      function invalidate() {
+        if (lifetime.signal.aborted) return;
+        setFailed(true);
+        setComputer(null);
+        lifetime.abort();
+      }
       async function verify() {
         if (!current()) throw new Error("Settings computer changed");
         const selected = await resolveHostedSettingsComputer(gatewayUrl, lifetime.signal);
         if (!current() || selected.gatewayUrl !== target.gatewayUrl || selected.machineId !== target.machineId) {
-          if (current()) {
-            setFailed(true);
-            setComputer(null);
-            lifetime.abort();
-          }
+          if (current()) invalidate();
           throw new Error("Settings computer changed");
         }
       }
-      setComputer({ ...target, ownerId, session, verify, async fetch(input, init) {
+      setComputer({ ...target, ownerId, session, verify, invalidate, async fetch(input, init) {
         const method = init?.method ?? "GET";
         if (method !== "GET" && method !== "HEAD") await verify();
         if (!current()) throw new Error("Settings computer changed");
