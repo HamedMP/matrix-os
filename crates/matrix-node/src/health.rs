@@ -260,6 +260,7 @@ mod tests {
             revision: 1,
             platform_url: "https://app.matrix-os.com".into(),
             paired_at: "2026-12-08T18:00:05.123Z".into(),
+            tailscale_login_server: None,
         }
     }
 

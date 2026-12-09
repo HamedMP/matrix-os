@@ -10,8 +10,12 @@
 //! forbids it. A Headscale server is used by naming it with
 //! `--login-server`.
 //!
-//! matrix-node does not ship or download Tailscale: `tailscale` and
-//! `tailscaled` must be installed on the machine.
+//! A machine with Tailscale installed uses that. One without gets a pinned,
+//! checksum-verified Tailscale that matrix-node downloads for the owner
+//! alone (see [`bundle`]), after showing what it will do and being told to
+//! go ahead.
+
+pub mod bundle;
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -47,15 +51,33 @@ const MACOS_APP_CLI: &str = "/Applications/Tailscale.app/Contents/MacOS/Tailscal
 pub struct Programs {
     pub cli: Option<PathBuf>,
     pub daemon: Option<PathBuf>,
+    /// Set when the programs are the ones matrix-node installed itself;
+    /// they are checked against this record before the daemon starts.
+    pub bundle: Option<bundle::Bundle>,
 }
 
 impl Programs {
-    pub fn find(env: EnvLookup<'_>) -> Programs {
+    /// The system's Tailscale when it is installed; otherwise the pinned
+    /// one matrix-node installed, if it did.
+    pub fn find(paths: &NodePaths, env: EnvLookup<'_>) -> Programs {
+        let system = Programs::system(env);
+        if system.daemon.is_some() && system.cli.is_some() {
+            return system;
+        }
+        match bundle::Bundle::load(paths).filter(bundle::Bundle::in_safe_place) {
+            Some(bundle) if bundle.cli().is_file() && bundle.daemon().is_file() => {
+                Programs { cli: Some(bundle.cli()), daemon: Some(bundle.daemon()), bundle: Some(bundle) }
+            }
+            _ => system,
+        }
+    }
+
+    fn system(env: EnvLookup<'_>) -> Programs {
         #[cfg(debug_assertions)]
         if let Some(dir) = env("MATRIX_NODE_TAILSCALE_BIN_DIR") {
             // Tests only: release builds look in the fixed system paths.
             let at = |name: &str| Some(Path::new(&dir).join(name)).filter(|path| path.is_file());
-            return Programs { cli: at("tailscale"), daemon: at("tailscaled") };
+            return Programs { cli: at("tailscale"), daemon: at("tailscaled"), bundle: None };
         }
         #[cfg(not(debug_assertions))]
         let _ = env;
@@ -63,7 +85,7 @@ impl Programs {
             |name: &str| BIN_DIRS.iter().map(|dir| Path::new(dir).join(name)).find(|path| path.is_file());
         // The macOS app carries its own command-line program.
         let app = Some(PathBuf::from(MACOS_APP_CLI)).filter(|path| path.is_file());
-        Programs { cli: find("tailscale").or(app), daemon: find("tailscaled") }
+        Programs { cli: find("tailscale").or(app), daemon: find("tailscaled"), bundle: None }
     }
 }
 
@@ -112,7 +134,7 @@ pub fn status(cli: &Path, socket: Option<&Path>) -> Option<TailscaleReach> {
 /// How this machine is on a tailnet, if it is: the system's Tailscale when
 /// that is online, otherwise the node's own daemon.
 pub fn reach(paths: &NodePaths, env: EnvLookup<'_>) -> Option<TailscaleReach> {
-    let cli = Programs::find(env).cli?;
+    let cli = Programs::find(paths, env).cli?;
     let system = status(&cli, None);
     if system.as_ref().is_some_and(|system| system.online) {
         return system;
@@ -134,6 +156,11 @@ impl Daemon {
         let (Some(cli), Some(daemon)) = (&programs.cli, &programs.daemon) else {
             return Err(not_installed());
         };
+        // A Tailscale matrix-node fetched is run only while it is still
+        // byte for byte what was verified and recorded.
+        if let Some(bundle) = &programs.bundle {
+            bundle.verify()?;
+        }
         ts.prepare()?;
         let mut command = Command::new(daemon);
         command
@@ -232,8 +259,9 @@ fn policy_allows(env: EnvLookup<'_>) -> Result<()> {
 
 fn not_installed() -> Error {
     Error::local(
-        "Tailscale is not installed on this machine. Install it (https://tailscale.com/download), then run \
-         `matrix-node tailscale on` again. matrix-node runs it in user-space mode and needs no root.",
+        "Tailscale is not installed on this machine, and matrix-node has no build of it for this kind of \
+         machine. Install it (https://tailscale.com/download), then run `matrix-node tailscale on` again. \
+         matrix-node runs it in user-space mode and needs no root.",
     )
 }
 
@@ -264,7 +292,7 @@ impl<'a> Upkeep<'a> {
         if self.daemon.as_mut().is_some_and(Daemon::alive) {
             return true;
         }
-        let programs = Programs::find(self.env);
+        let programs = Programs::find(&self.paths, self.env);
         let ts = TsPaths::new(&self.paths);
         // Someone else's daemon on our socket (a login in progress): leave
         // it; it ends by itself and the next turn takes over.
@@ -282,7 +310,7 @@ impl<'a> Upkeep<'a> {
             return false;
         }
         // Already on a tailnet through the system's Tailscale: one is enough.
-        let system_online = Programs::find(self.env)
+        let system_online = Programs::find(&self.paths, self.env)
             .cli
             .and_then(|cli| status(&cli, None))
             .is_some_and(|system| system.online);
@@ -290,11 +318,27 @@ impl<'a> Upkeep<'a> {
     }
 }
 
+/// How `matrix-node tailscale on` was asked to join.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct OnOptions {
+    /// A coordination server named on the command line.
+    pub login_server: Option<String>,
+    /// A file holding a pre-auth key.
+    pub auth_key_file: Option<PathBuf>,
+    /// The pre-auth key arrives as one line on standard input.
+    pub auth_key_stdin: bool,
+    /// Sign in to the owner's own Tailscale account, not the network this
+    /// machine was given when it was paired.
+    pub own_account: bool,
+    /// Do not ask before downloading or joining.
+    pub yes: bool,
+}
+
 /// What `matrix-node tailscale ...` was asked to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TailscaleCommand {
     Status { json: bool },
-    On { login_server: Option<String>, auth_key_file: Option<PathBuf> },
+    On(OnOptions),
     Off,
 }
 
@@ -370,9 +414,11 @@ pub fn normalize_login_server(raw: &str) -> Result<String> {
 pub fn command(
     ctx: &Context<'_, '_>,
     command: &TailscaleCommand,
+    input: &mut dyn std::io::BufRead,
+    input_is_terminal: bool,
     out: &mut dyn std::io::Write,
 ) -> Result<()> {
-    let programs = Programs::find(ctx.env);
+    let mut programs = Programs::find(&ctx.paths, ctx.env);
     let ts = TsPaths::new(&ctx.paths);
     let text = match command {
         TailscaleCommand::Status { json } => {
@@ -398,12 +444,11 @@ pub fn command(
                 report.to_text()
             }
         }
-        TailscaleCommand::On { login_server, auth_key_file } => {
+        TailscaleCommand::On(options) => {
             policy_allows(ctx.env)?;
-            let (Some(cli), Some(_)) = (&programs.cli, &programs.daemon) else {
-                return Err(not_installed());
-            };
-            if let Some(system) = status(cli, None).filter(|system| system.online) {
+            if let Some(system) =
+                programs.cli.as_ref().and_then(|cli| status(cli, None)).filter(|system| system.online)
+            {
                 let name = system.dns_name.or_else(|| system.ips.first().cloned()).unwrap_or_default();
                 return write(
                     out,
@@ -413,26 +458,116 @@ pub fn command(
                     ),
                 );
             }
-            if let Some(file) = auth_key_file {
+            if let Some(file) = &options.auth_key_file {
                 if !fsutil::regular_file_exists(file)? {
                     return Err(Error::local(format!("{} is not a file.", file.display())));
                 }
             }
-            // Saved from the file, not this run's view of it (see `power`).
+            // What is missing, and where it would come from.
+            let download = match (&programs.cli, &programs.daemon) {
+                (Some(_), Some(_)) => None,
+                _ => Some(bundle::pin(ctx.env).ok_or_else(not_installed)?),
+            };
+            // Which network: the one named now, else the one chosen before,
+            // else the one this machine was given when it was paired.
             let mut saved = Config::load(&ctx.paths, &|_| None)?;
-            saved.tailscale_userspace = true;
-            if login_server.is_some() {
-                saved.tailscale_login_server = login_server.clone();
+            let server = if options.own_account {
+                None
+            } else {
+                options.login_server.clone().or(saved.tailscale_login_server.clone()).or_else(|| {
+                    crate::node::NodeRecord::load(&ctx.paths)
+                        .ok()
+                        .flatten()
+                        .and_then(|node| node.tailscale_login_server)
+                })
+            };
+            // The owner sees what is about to happen and agrees to it.
+            let mut plan = String::new();
+            if let Some(pin) = &download {
+                plan.push_str(&format!(
+                    "Tailscale is not installed on this machine. matrix-node will download Tailscale {} from\n  \
+                     {}\ncheck it against the checksum built into matrix-node, and install it for you only, in\n  \
+                     {}\nNo root is needed and no system service is added.\n",
+                    pin.version,
+                    pin.url(),
+                    bundle::default_dir(ctx.env)?.display()
+                ));
             }
-            let server = saved.tailscale_login_server.clone();
+            match &server {
+                Some(server) => {
+                    plan.push_str(&format!("This machine will join the private network at {server}.\n"))
+                }
+                None => plan.push_str(
+                    "This machine will join your own Tailscale network; Tailscale prints a sign-in link.\n",
+                ),
+            }
+            plan.push_str(
+                "Devices that network's access rules let through can then reach this machine's services, \
+                 including ones that only listen on localhost.\n",
+            );
+            write(out, &plan)?;
+            // A key on standard input is read before anything else: then
+            // there is nobody to ask, so `--yes` has to say it instead.
+            let typed_key = if options.auth_key_stdin {
+                if !options.yes {
+                    return Err(Error::usage(
+                        "With --auth-key-stdin there is nobody to ask, so add --yes to confirm.",
+                    ));
+                }
+                Some(read_key(input)?)
+            } else {
+                None
+            };
+            if !options.yes {
+                if !input_is_terminal {
+                    return Err(Error::local(
+                        "Nothing was changed. Run `matrix-node tailscale on --yes` to confirm without being asked.",
+                    ));
+                }
+                write(out, "Continue? [y/N] ")?;
+                let mut answer = String::new();
+                let _ = input.read_line(&mut answer);
+                if !matches!(answer.trim(), "y" | "Y" | "yes" | "Yes") {
+                    return write(out, "Nothing was changed.\n");
+                }
+            }
+            if let Some(pin) = &download {
+                let fetched = bundle::fetch(&ctx.paths, pin, &bundle::default_dir(ctx.env)?)?;
+                programs = Programs {
+                    cli: Some(fetched.cli()),
+                    daemon: Some(fetched.daemon()),
+                    bundle: Some(fetched),
+                };
+            }
+            let Some(cli) = programs.cli.clone() else {
+                return Err(not_installed());
+            };
+            // Saved from the file, not this run's view of it (see `power`).
+            saved.tailscale_userspace = true;
+            if options.own_account {
+                saved.tailscale_login_server = None;
+            } else if options.login_server.is_some() {
+                saved.tailscale_login_server = options.login_server.clone();
+            }
             saved.save(&ctx.paths)?;
             // A running node may already hold the daemon; otherwise one is
             // started for the sign-in and the node starts its own later.
-            let _own = match status(cli, Some(&ts.socket())) {
+            let _own = match status(&cli, Some(&ts.socket())) {
                 Some(_) => None,
                 None => Some(Daemon::start(&programs, &ts)?),
             };
-            let mut up = Command::new(cli);
+            // A key that came on standard input goes into a private file
+            // for the moment Tailscale needs it, never onto a command line.
+            let key_file = match &typed_key {
+                Some(key) => {
+                    let file = ts.dir.join("auth-key");
+                    fsutil::write_private_atomic(&file, key.as_bytes())?;
+                    Some(RemoveOnDrop(file))
+                }
+                None => None,
+            };
+            let key_path = key_file.as_ref().map(|file| file.0.clone()).or(options.auth_key_file.clone());
+            let mut up = Command::new(&cli);
             up.arg(format!("--socket={}", ts.socket().display())).arg("up");
             up.arg(format!(
                 "--hostname={}",
@@ -441,29 +576,28 @@ pub fn command(
             if let Some(server) = &server {
                 up.arg(format!("--login-server={server}"));
             }
-            if let Some(file) = auth_key_file {
+            if let Some(file) = &key_path {
                 // `file:` keeps the key out of the process list and the shell history.
                 up.arg(format!("--auth-key=file:{}", file.display()));
             }
             up.arg(format!("--timeout={}s", LOGIN_TIMEOUT.as_secs()));
             // The sign-in link is Tailscale's to print, straight to the owner.
             let signed_in = up.stdin(Stdio::null()).status().is_ok_and(|status| status.success());
+            drop(key_file);
             if !signed_in {
                 return Err(Error::local(
                     "Tailscale sign-in did not finish. Run `matrix-node tailscale on` again to retry, or \
                      `matrix-node tailscale off` to switch it off.",
                 ));
             }
-            let reach = status(cli, Some(&ts.socket()));
+            let reach = status(&cli, Some(&ts.socket()));
             let name = reach
                 .and_then(|reach| reach.dns_name.or_else(|| reach.ips.first().cloned()))
                 .map(|name| format!(" as {name}"))
                 .unwrap_or_default();
             format!(
-                "This machine is on your tailnet{name}. The running node keeps it connected; start it with \
-                 `matrix-node start` if it is not running.\n\
-                 Devices that your tailnet's access rules let through can reach this machine's services, \
-                 including ones that only listen on localhost.\n"
+                "This machine is on the network{name}. The running node keeps it connected; start it with \
+                 `matrix-node start` if it is not running.\n"
             )
         }
         TailscaleCommand::Off => {
@@ -481,6 +615,28 @@ pub fn command(
         }
     };
     write(out, &text)
+}
+
+/// One line from standard input: a pre-auth key.
+fn read_key(input: &mut dyn std::io::BufRead) -> Result<String> {
+    let mut line = String::new();
+    let read = std::io::BufRead::read_line(&mut std::io::Read::take(input, 1024), &mut line);
+    let key = line.trim();
+    let plausible =
+        read.is_ok() && (8..=512).contains(&key.len()) && key.bytes().all(|byte| byte.is_ascii_graphic());
+    if !plausible {
+        return Err(Error::local("No usable key arrived on standard input. Nothing was changed."));
+    }
+    Ok(key.to_string())
+}
+
+/// Removes a short-lived file when it goes out of scope.
+struct RemoveOnDrop(PathBuf);
+
+impl Drop for RemoveOnDrop {
+    fn drop(&mut self) {
+        let _ = fsutil::remove_file_if_exists(&self.0);
+    }
 }
 
 fn write(out: &mut dyn std::io::Write, text: &str) -> Result<()> {

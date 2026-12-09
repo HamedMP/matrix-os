@@ -98,6 +98,7 @@ pub fn pair(
                 revision: ready.revision,
                 platform_url: client.base().to_string(),
                 paired_at: rfc3339_utc(SystemTime::now()),
+                tailscale_login_server: ready.tailscale_login_server,
             };
             record.save(&ctx.paths)?;
             ctx.logger.info("paired", &[("nodeId", json!(record.node_id))]);

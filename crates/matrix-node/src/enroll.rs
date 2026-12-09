@@ -62,6 +62,10 @@ pub struct ReadyNode {
     pub owner_id: String,
     pub display_name: String,
     pub revision: u64,
+    /// The private network (Matrix's own Headscale) this machine may join
+    /// to be reachable. An address only; the key to join comes separately.
+    #[serde(default)]
+    pub tailscale_login_server: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -230,6 +234,9 @@ fn validate_ready(node: &ReadyNode) -> Result<()> {
     if validate::is_uuid(&node.node_id)
         && validate::is_owner_id(&node.owner_id)
         && validate::is_display_text(&node.display_name, 64)
+        && node.tailscale_login_server.as_deref().is_none_or(|server| {
+            crate::tailscale::normalize_login_server(server).is_ok_and(|ok| ok == server)
+        })
     {
         Ok(())
     } else {
@@ -330,11 +337,20 @@ mod tests {
             owner_id: "user_1".into(),
             display_name: "pi".into(),
             revision: 1,
+            tailscale_login_server: Some("https://net.matrix-os.com".into()),
         };
         assert!(validate_ready(&good).is_ok());
         assert!(validate_ready(&ReadyNode { node_id: "x".into(), ..good.clone() }).is_err());
         assert!(validate_ready(&ReadyNode { owner_id: "a\nb".into(), ..good.clone() }).is_err());
-        assert!(validate_ready(&ReadyNode { display_name: "\u{7}".into(), ..good }).is_err());
+        assert!(validate_ready(&ReadyNode { display_name: "\u{7}".into(), ..good.clone() }).is_err());
+        // The network address is checked like everything else the platform sends.
+        for bad in
+            ["http://net.example", "https://net.example/path", "https://net.example --flag", "net.example"]
+        {
+            let node = ReadyNode { tailscale_login_server: Some(bad.into()), ..good.clone() };
+            assert!(validate_ready(&node).is_err(), "{bad}");
+        }
+        assert!(validate_ready(&ReadyNode { tailscale_login_server: None, ..good }).is_ok());
     }
 
     #[test]
@@ -399,13 +415,18 @@ mod tests {
         validate_start(&start, "https://app.matrix-os.com").unwrap();
         let polls = crate::fixtures::read("enroll-poll-responses.json");
         let parsed: Vec<PollResponse> = serde_json::from_value(polls).unwrap();
-        assert_eq!(parsed.len(), 5);
+        assert_eq!(parsed.len(), 6);
         assert_eq!(
             &parsed[..4],
             [PollResponse::Pending, PollResponse::SlowDown, PollResponse::Expired, PollResponse::Denied]
         );
-        let PollResponse::Ready(node) = &parsed[4] else { panic!("the last fixture is the ready reply") };
+        let PollResponse::Ready(node) = &parsed[4] else { panic!("the fifth fixture is the ready reply") };
         validate_ready(node).unwrap();
+        assert_eq!(node.tailscale_login_server, None);
+        // The same reply from a platform that offers its own network.
+        let PollResponse::Ready(offered) = &parsed[5] else { panic!("the last fixture is a ready reply") };
+        validate_ready(offered).unwrap();
+        assert_eq!(offered.tailscale_login_server.as_deref(), Some("https://net.matrix-os.com"));
     }
 
     #[test]

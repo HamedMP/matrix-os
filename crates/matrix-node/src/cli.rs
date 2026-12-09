@@ -55,9 +55,12 @@ Commands:
   panes resize ID COLS ROWS
                     Use a running tmux pane where it is; nothing is restarted
   tailscale [--json]
-  tailscale on [--login-server URL] [--auth-key-file PATH] | off
-                    Reach this machine from outside its network: run
-                    Tailscale in user-space mode, without root
+  tailscale on [--yes] [--login-server URL | --own-account]
+               [--auth-key-file PATH | --auth-key-stdin]
+  tailscale off     Reach this machine from outside its network: run
+                    Tailscale in user-space mode, without root. Downloads a
+                    pinned, verified Tailscale if none is installed, after
+                    showing what it will do and asking (--yes skips asking)
   herdr-core [--json]
                     Show the terminal engine this node keeps running
   device-policy [--json]
@@ -151,6 +154,7 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
     let mut lines: Option<u32> = None;
     let mut login_server: Option<String> = None;
     let mut auth_key_file: Option<std::path::PathBuf> = None;
+    let (mut auth_key_stdin, mut own_account) = (false, false);
     let mut update = UpdateOptions { channel: None, wait: updater::DEFAULT_HEALTH_WAIT };
     let mut pair_code: Option<String> = None;
 
@@ -198,6 +202,9 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
             Long("yes") if command == Some("disconnect") => yes = true,
             Long("local") if command == Some("disconnect") => local = true,
             Long("yes") if command == Some("uninstall") => yes = true,
+            Long("yes") if command == Some("tailscale") => yes = true,
+            Long("auth-key-stdin") if command == Some("tailscale") => auth_key_stdin = true,
+            Long("own-account") if command == Some("tailscale") => own_account = true,
             Long("keep-pairing") if command == Some("uninstall") => keep_pairing = true,
             Long("channel") if command == Some("update") => {
                 let raw = parser.value().map_err(|err| Error::usage(err.to_string()))?;
@@ -260,15 +267,25 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
         Some("panes") => Command::Panes(panes_command(&rest, json, lines)?),
         Some("tailscale") => {
             use crate::tailscale::TailscaleCommand;
-            let plain = login_server.is_none() && auth_key_file.is_none();
+            let plain =
+                login_server.is_none() && auth_key_file.is_none() && !auth_key_stdin && !own_account && !yes;
+            // One source for the key, and one answer to "which network".
+            let consistent =
+                !(auth_key_stdin && auth_key_file.is_some()) && !(own_account && login_server.is_some());
             Command::Tailscale(match rest.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
                 [] | ["status"] if plain => TailscaleCommand::Status { json },
-                ["on"] if !json => TailscaleCommand::On { login_server, auth_key_file },
+                ["on"] if !json && consistent => TailscaleCommand::On(crate::tailscale::OnOptions {
+                    login_server,
+                    auth_key_file,
+                    auth_key_stdin,
+                    own_account,
+                    yes,
+                }),
                 ["off"] if !json && plain => TailscaleCommand::Off,
                 _ => {
                     return Err(Error::usage(
-                        "Use `matrix-node tailscale [--json]`, `tailscale on [--login-server URL] \
-                         [--auth-key-file PATH]` or `tailscale off`.",
+                        "Use `matrix-node tailscale [--json]`, `tailscale on [--yes] [--login-server URL | \
+                         --own-account] [--auth-key-file PATH | --auth-key-stdin]` or `tailscale off`.",
                     ))
                 }
             })
@@ -430,7 +447,11 @@ fn execute(
         Command::Run => daemon::run_command(&ctx),
         Command::Health { json } => health::command(&ctx, json, stdout),
         Command::DevicePolicy { json } => crate::policy::command(ctx.env, json, stdout),
-        Command::Tailscale(command) => crate::tailscale::command(&ctx, &command, stdout),
+        Command::Tailscale(command) => {
+            let stdin = std::io::stdin();
+            let is_terminal = std::io::IsTerminal::is_terminal(&stdin);
+            crate::tailscale::command(&ctx, &command, &mut stdin.lock(), is_terminal, stdout)
+        }
         Command::Panes(command) => {
             crate::panes::command(ctx.env, &command, &mut std::io::stdin().lock(), stdout)
         }

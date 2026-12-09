@@ -117,6 +117,7 @@ fn fixture(platform_url: &str) -> Fixture {
         revision: 1,
         platform_url: platform_url.into(),
         paired_at: "2026-12-08T18:00:05.000Z".into(),
+        tailscale_login_server: None,
     }
     .save(&paths)
     .expect("node");

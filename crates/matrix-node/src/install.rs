@@ -381,9 +381,20 @@ pub fn uninstall(ctx: &Context<'_, '_>, keep_pairing: bool, out: &mut dyn Write)
         )));
     }
     let Some(record) = InstallRecord::load(&ctx.paths)? else {
-        // No record means install never ran here (or was already undone):
-        // there is nothing that is known to be matrix-node's to remove.
-        return print(out, "matrix-node is not installed on this machine, so nothing was removed.\n");
+        // No record means install never ran here (or was already undone).
+        // The one thing matrix-node may still have put on the machine is
+        // the Tailscale that `tailscale on` fetched, which has its own record.
+        let mut text = String::new();
+        let had_tailscale = crate::tailscale::bundle::Bundle::load(&ctx.paths).is_some();
+        for note in crate::tailscale::bundle::uninstall(&ctx.paths)? {
+            text.push_str(&format!("{note}\n"));
+        }
+        text.push_str(if had_tailscale {
+            "Removed the Tailscale that matrix-node had downloaded. matrix-node itself is not installed here.\n"
+        } else {
+            "matrix-node is not installed on this machine, so nothing was removed.\n"
+        });
+        return print(out, &text);
     };
     // The unit file or plist is removed only if it is still the one install
     // wrote. An edited one is the owner's now.
@@ -423,6 +434,9 @@ pub fn uninstall(ctx: &Context<'_, '_>, keep_pairing: bool, out: &mut dyn Write)
     }
     for name in SCRATCH_BINARY_FILES {
         fsutil::remove_file_if_exists(&ctx.paths.bin_dir.join(name))?;
+    }
+    for note in crate::tailscale::bundle::uninstall(&ctx.paths)? {
+        text.push_str(&format!("{note}\n"));
     }
     if let Some(core) = &record.herdr_core {
         // Terminals are the owner's running work: a core that is up is not

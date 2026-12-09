@@ -24,6 +24,11 @@ pub struct NodeRecord {
     /// The platform this node paired with. Signed requests only go here.
     pub platform_url: String,
     pub paired_at: String,
+    /// The private network this machine was offered when it was paired
+    /// (Matrix's own Headscale). `matrix-node tailscale on` joins it unless
+    /// told otherwise. Not a secret: the key to join comes separately.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tailscale_login_server: Option<String>,
 }
 
 impl NodeRecord {
@@ -63,6 +68,9 @@ impl NodeRecord {
             && validate::is_owner_id(&self.owner_id)
             && validate::is_display_text(&self.display_name, 64)
             && validate::is_token(&self.paired_at, 40)
+            && self.tailscale_login_server.as_deref().is_none_or(|server| {
+                crate::tailscale::normalize_login_server(server).is_ok_and(|ok| ok == server)
+            })
     }
 
     pub fn signing_context(&self) -> SigningContext<'_> {
@@ -90,6 +98,7 @@ mod tests {
             revision: 1,
             platform_url: "https://app.matrix-os.com".into(),
             paired_at: "2026-12-08T18:00:05.123Z".into(),
+            tailscale_login_server: None,
         }
     }
 
