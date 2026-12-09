@@ -12,6 +12,14 @@ vi.mock("../../shell/src/components/mobile/studio/use-web-mobile-studio-flag.js"
 vi.mock("../../shell/src/lib/shell-profile.js", () => ({ useShellProfile: () => ({ name: "Hamed Example", email: "hamed@example.com", canSignOut: true }) }));
 const mockChange = vi.fn(async () => undefined);
 vi.mock("../../shell/src/hooks/use-appearance-mode.js", () => ({ useAppearanceMode: () => ({ value: { mode: "dark" }, resolvedMode: "dark", loaded: true, loadError: false, busy: false, error: null, change: mockChange }) }));
+const mockSnapshot = {
+  accounts: [{ id: "acc_1", displayName: "ChatGPT Pro" }], accessSources: [{ id: "src_1", displayName: "Pro" }], access: { mode: "writable" }, supportedActions: ["start_login"],
+  harnesses: [
+    { id: "h_codex", harness: "codex", displayName: "Codex", installState: "installed", authState: "authenticated", enabled: true, selectedAccountId: "acc_1", accessSourceId: "src_1", loginMethods: ["browser"] },
+    { id: "h_pi", harness: "pi", displayName: "Pi", installState: "installed", authState: "unauthenticated", enabled: true, selectedAccountId: null, accessSourceId: null, loginMethods: ["browser"] },
+  ],
+};
+vi.mock("../../shell/src/lib/provider-settings-transport.js", () => ({ createProviderSettingsTransport: () => ({ getSnapshot: async () => mockSnapshot }) }));
 vi.mock("../../shell/src/lib/shell-auth-identity.js", () => ({ useShellAuthIdentity: () => ({ isLoaded: true, userId: "user_1", sessionId: "sess_1", getToken: async () => "token" }) }));
 vi.mock("../../shell/src/components/Settings.js", () => ({
   Settings: ({ open, defaultSection, onOpenChange }: { open: boolean; defaultSection?: string; onOpenChange: (open: boolean) => void }) => (
@@ -87,8 +95,6 @@ describe("Web Mobile More and Settings (M12.1 3233:10181, M12.2 3233:10423)", ()
     expect(screen.getByRole("dialog", { name: "Settings" })).toHaveAttribute("data-section", "billing");
     fireEvent.click(screen.getByRole("button", { name: "Close settings" }));
     expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /^Agents and providers/ }));
-    expect(screen.getByRole("dialog", { name: "Settings" })).toHaveAttribute("data-section", "agents-providers");
   });
 
   it("Computers lists each computer and adds one with its code; Rabbits opens the Rabbits tab", async () => {
@@ -137,5 +143,28 @@ describe("Web Mobile Computers and Appearance (M12.4 3233:10646, M12.7 3233:1099
     fireEvent.click(within(theme).getByRole("radio", { name: "Light" }));
     expect(mockChange).toHaveBeenCalledWith({ mode: "light" });
     expect(screen.getByText("Reduce motion")).toBeInTheDocument();
+  });
+});
+
+describe("Web Mobile Agents and providers (M12.5 3233:10782)", () => {
+  beforeEach(() => {
+    useMobileShellStore.setState({ tab: "more", selection: "all", filter: "all", openSession: null, openItem: null, classic: false, classicLaunch: null });
+    vi.spyOn(globalThis, "fetch").mockImplementation(routes());
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("lists each harness with its account and what pays, and Sign in opens the provider settings", async () => {
+    await openSettings();
+    expect(await screen.findByText("1 ready")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Agents and providers/ }));
+    const codex = await screen.findByRole("listitem", { name: "Codex" });
+    expect(codex).toHaveTextContent("ChatGPT Pro · Ready");
+    expect(codex).toHaveTextContent("Paid through Pro");
+    const pi = screen.getByRole("listitem", { name: "Pi" });
+    fireEvent.click(within(pi).getByRole("button", { name: "Sign in" }));
+    expect(screen.getByRole("dialog", { name: "Settings" })).toHaveAttribute("data-section", "agents-providers");
   });
 });

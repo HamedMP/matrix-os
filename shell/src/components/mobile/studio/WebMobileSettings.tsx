@@ -8,18 +8,17 @@ import { useAppearanceMode } from "@/hooks/use-appearance-mode";
 import { isSelfHostedRuntime } from "@/lib/self-host-mode";
 import { useShellProfile } from "@/lib/shell-profile";
 import { useMobileShellStore } from "@/stores/mobile-shell-store";
-import { AppearanceScreen, ComputersScreen, NotificationsScreen, ScreenHeader } from "./WebMobileSettingsScreens";
+import { AppearanceScreen, ComputersScreen, NotificationsScreen, ProvidersScreen, ScreenHeader, useProviderRows } from "./WebMobileSettingsScreens";
 
 type SharedSection = "agents-providers" | "notifications" | "identity-personality" | "billing";
-type Screen = "home" | "computers" | "notifications" | "appearance";
+type Screen = "home" | "computers" | "notifications" | "appearance" | "providers";
 
 /** Rows whose screen is the shared Settings section (Web Desktop's), opened over Web Mobile. */
 const SHARED_SECTION: Partial<Record<SettingsRowId, SharedSection>> = {
-  providers: "agents-providers",
   identity: "identity-personality",
   billing: "billing",
 };
-const OWN_SCREEN: Partial<Record<SettingsRowId, Screen>> = { computers: "computers", notifications: "notifications", appearance: "appearance" };
+const OWN_SCREEN: Partial<Record<SettingsRowId, Screen>> = { computers: "computers", notifications: "notifications", appearance: "appearance", providers: "providers" };
 const MODE_LABEL = { system: "System", light: "Light", dark: "Dark" } as const;
 
 // swarm-stub: Account (sign out, export, delete; M12.10/M12.11) lands with a shared sign-out hook.
@@ -40,6 +39,7 @@ function Row({ id, label, value, onPress }: { id: string; label: string; value?:
 export function WebMobileSettings({ computers, onBack }: { computers: readonly StudioComputer[]; onBack: () => void }) {
   const profile = useShellProfile();
   const appearance = useAppearanceMode();
+  const providerRows = useProviderRows();
   const setTab = useMobileShellStore((state) => state.setTab);
   const [screen, setScreen] = useState<Screen>("home");
   const [section, setSection] = useState<SharedSection | null>(null);
@@ -49,6 +49,14 @@ export function WebMobileSettings({ computers, onBack }: { computers: readonly S
   const sharedSettings = section ? <Settings open onOpenChange={(open) => { if (!open) setSection(null); }} defaultSection={section} /> : null;
   if (screen === "computers") return <ComputersScreen computers={computers} onBack={home} />;
   if (screen === "appearance") return <AppearanceScreen onBack={home} />;
+  if (screen === "providers") {
+    return (
+      <>
+        <ProvidersScreen onBack={home} onOpenSettings={() => setSection("agents-providers")} />
+        {sharedSettings}
+      </>
+    );
+  }
   if (screen === "notifications") {
     return (
       <>
@@ -61,6 +69,7 @@ export function WebMobileSettings({ computers, onBack }: { computers: readonly S
   const values: Partial<Record<SettingsRowId, string>> = {
     computers: String(computers.length),
     ...(appearance.loaded ? { appearance: MODE_LABEL[appearance.value.mode] } : {}),
+    ...(providerRows ? { providers: `${providerRows.filter((row) => row.status === "Ready").length} ready` } : {}),
   };
   const open = (id: SettingsRowId) => {
     const shared = SHARED_SECTION[id];

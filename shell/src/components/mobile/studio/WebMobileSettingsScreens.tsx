@@ -1,8 +1,11 @@
 "use client";
 
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import {
   ageLabel,
+  harnessRowsFromSnapshot,
+  providerRowDetail,
   settingsComputerDetail,
   settingsComputerOf,
   settingsComputersSubtitle,
@@ -13,6 +16,9 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { useAppearanceMode } from "@/hooks/use-appearance-mode";
+import { TerminalAgentLogo } from "@/components/terminal/TerminalAgentLogo";
+import { isTerminalAgentId } from "@/components/terminal/terminal-agent-options";
+import { createProviderSettingsTransport } from "@/lib/provider-settings-transport";
 import { AddGlyph, BackGlyph } from "../m/icons";
 import { WebPushSettingsRow } from "../web-push/WebPushSettingsRow";
 import { PairComputer } from "./PairComputer";
@@ -128,6 +134,50 @@ export function NotificationsScreen({ onBack, onOpenAll }: { onBack: () => void;
         <WebPushSettingsRow />
         <button type="button" onClick={onOpenAll} className="flex min-h-[52px] w-full items-center text-left text-base">All notification settings</button>
       </div>
+    </div>
+  );
+}
+
+const providerTransport = createProviderSettingsTransport();
+
+/** The harness rows of this computer's provider snapshot (V3), shared with Native's M12.5 derivation. */
+export function useProviderRows() {
+  const snapshot = useQuery({
+    queryKey: ["web-mobile-provider-rows"],
+    queryFn: ({ signal }) => providerTransport.getSnapshot(signal),
+    staleTime: 30_000,
+  });
+  return snapshot.data ? harnessRowsFromSnapshot(snapshot.data) : null;
+}
+
+/**
+ * M12.5 Agents and providers `3233:10782` on Web Mobile: each harness, its
+ * account and what pays for its runs. Sign in and every other change open the
+ * shared Agents & providers settings.
+ */
+export function ProvidersScreen({ onBack, onOpenSettings }: { onBack: () => void; onOpenSettings: () => void }) {
+  const rows = useProviderRows();
+  return (
+    <div className="flex flex-1 flex-col overflow-y-auto pb-4">
+      <ScreenHeader title="Agents and providers" back="Settings" subtitle="Harnesses, accounts and what pays for each run" onBack={onBack} />
+      <SectionTitle>Harnesses</SectionTitle>
+      {rows === null ? <p className="px-4 text-sm text-muted-foreground">Loading…</p> : rows.length === 0 ? <p className="px-4 text-sm text-muted-foreground">No harnesses on this computer yet.</p> : (
+        <ul className="flex flex-col">
+          {rows.map((row) => (
+            <li key={row.id} aria-label={row.name} className="flex min-h-[60px] items-center gap-3 px-4">
+              {row.kind && isTerminalAgentId(row.kind) ? <TerminalAgentLogo agent={row.kind} /> : <span aria-hidden="true" className="size-[22px] rounded-[7px] bg-secondary" />}
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="text-base">{row.name}</span>
+                <span className="truncate text-xs text-muted-foreground">{providerRowDetail(row)}</span>
+              </span>
+              {row.paidThrough ? <span className="text-sm text-muted-foreground">{`Paid through ${row.paidThrough}`}</span> : row.canSignIn ? (
+                <Button variant="ghost" className="min-h-11 text-warning" onClick={onOpenSettings}>Sign in</Button>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
+      <button type="button" onClick={onOpenSettings} className="mx-4 mt-3 flex min-h-11 items-center text-left text-base">All agent and provider settings</button>
     </div>
   );
 }
