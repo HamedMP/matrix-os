@@ -88,10 +88,10 @@ function permissions(
     if (permissionMode !== "supervised") {
       throw new Error(`Unsupported ${providerId === "pi" ? "Pi" : "OpenCode"} permission mode`);
     }
-    // Pi can enforce only read-only. OpenCode asks the owner before shell, edit and
-    // web fetch (opencode-permissions.ts); Plan mode still changes nothing.
-    if (providerId === "opencode" && mode !== "review") return { approvalPolicy: "on_request", sandboxMode: "workspace_write" };
-    return { approvalPolicy: "on_request", sandboxMode: "read_only" };
+    // Supervised OpenCode and Pi ask the owner before shell and file changes
+    // (opencode-permissions.ts, pi-permissions.ts); Plan mode still changes nothing.
+    if (mode === "review") return { approvalPolicy: "on_request", sandboxMode: "read_only" };
+    return { approvalPolicy: "on_request", sandboxMode: "workspace_write" };
   }
   if (!["full_access", "auto", "auto_accept_edits", "supervised"].includes(permissionMode)) {
     throw new Error("Unsupported canonical coding Provider permission mode");

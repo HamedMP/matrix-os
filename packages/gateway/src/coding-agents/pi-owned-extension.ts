@@ -3,6 +3,7 @@ import { z } from "zod/v4";
 import { RoutineCliOperationSchema } from "@matrix-os/contracts/routine-cli";
 import { PI_ROUTINE_EXTENSION } from "./pi-routine-extension.js";
 import { createPiExtensionFiles } from "./pi-extension-files.js";
+import { PI_PERMISSION_GATE_EXTENSION } from "./pi-permissions.js";
 import { join } from "node:path";
 
 // Loaded explicitly while --no-extensions disables owner/project discovery.
@@ -27,7 +28,7 @@ export default function (pi) {
 }
 `;
 
-export async function createPiOwnedExtension(options: { routines?: boolean } = {}): Promise<{ path: string; routinePath?: string; dispose: () => Promise<void> }> {
+export async function createPiOwnedExtension(options: { routines?: boolean; permissionGate?: boolean } = {}): Promise<{ path: string; routinePath?: string; gatePath?: string; dispose: () => Promise<void> }> {
   const files = await createPiExtensionFiles();
   const directory = files.directory;
   try {
@@ -39,7 +40,12 @@ export async function createPiOwnedExtension(options: { routines?: boolean } = {
       const schema = JSON.stringify(z.toJSONSchema(RoutineCliOperationSchema, { target: "draft-7" }));
       await writeFile(routinePath, PI_ROUTINE_EXTENSION.replace("__MATRIX_ROUTINE_SCHEMA__", schema), { encoding: "utf8", mode: 0o600, flag: "wx" });
     }
-    return { path, routinePath, dispose: files.dispose };
+    let gatePath: string | undefined;
+    if (options.permissionGate) {
+      gatePath = join(directory, "permission-gate.mjs");
+      await writeFile(gatePath, PI_PERMISSION_GATE_EXTENSION, { encoding: "utf8", mode: 0o600, flag: "wx" });
+    }
+    return { path, routinePath, gatePath, dispose: files.dispose };
   } catch (error: unknown) {
     await files.dispose();
     throw error;
