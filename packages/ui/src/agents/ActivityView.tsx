@@ -185,7 +185,8 @@ function ItemPreview({ row, onAction, approval, client, stallStatusTarget }: { r
 function TerminalPanePreview({ row, pill, waiting, onAction }: { row: InboxRowModel; pill: InboxPill; waiting: boolean; onAction(type: InboxActionType): Promise<void> }) {
   const { item } = row;
   const canOpen = item.target.kind !== "none";
-  const where = item.target.kind === "terminal" || item.target.kind === "approval" ? `${item.target.workspaceId} · ${item.target.tabId}` : item.source === "rabbit" ? "rabbit" : null;
+  // Terminal ids are opaque (tws_…/tt_…), so the faint line names the harness or the source.
+  const where = item.harness ?? (item.source === "rabbit" ? "rabbit" : null);
   const status: StudioStatusKind = pill === "needs_you" || pill === "stalled" ? "needs-you" : pill === "failed" ? "failed" : pill === "done" ? "done" : "idle";
   return <article aria-label={item.title} className="agents-pane" data-tone={waiting ? "needs-you" : undefined}>
     <header className="agents-pane-header">

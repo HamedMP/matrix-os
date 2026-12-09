@@ -95,14 +95,16 @@ export interface DropdownMenuProps {
   align?: "start" | "end";
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** Portal target. Inside a modal `<dialog>` pass an element in it: the rest of the page is inert there. */
+  container?: HTMLElement | null;
 }
 
 /** Figma Menu `3032:269` opened from a button (row ⋯, sidebar +). */
-export function Menu({ sections, trigger, label, align = "start", open, onOpenChange }: DropdownMenuProps) {
+export function Menu({ sections, trigger, label, align = "start", open, onOpenChange, container }: DropdownMenuProps) {
   return (
     <DropdownPrimitive.Root modal={false} open={open} onOpenChange={onOpenChange}>
       <DropdownPrimitive.Trigger asChild>{trigger}</DropdownPrimitive.Trigger>
-      <DropdownPrimitive.Portal>
+      <DropdownPrimitive.Portal container={container ?? undefined}>
         <DropdownPrimitive.Content className="st-root st-menu" aria-label={label} align={align} sideOffset={4} collisionPadding={8}>
           <MenuItems sections={sections} Item={DropdownPrimitive.Item} Separator={DropdownPrimitive.Separator} Label={DropdownPrimitive.Label} />
         </DropdownPrimitive.Content>
