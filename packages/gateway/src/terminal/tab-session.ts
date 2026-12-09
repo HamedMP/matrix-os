@@ -54,6 +54,13 @@ export interface TerminalTabRequest {
   attachmentToken?: string;
   binaryInput: boolean;
   nativeScroll: boolean;
+  /**
+   * For app streams, whose approval can end at any time. Asked before the attach
+   * and again before its confirmed attach takes the lease; both need true.
+   */
+  confirmLease?(): Promise<boolean>;
+  /** For the same streams. A frame from the viewer is dropped unless this answers true right before it is used. */
+  confirmInput?(): Promise<boolean>;
 }
 
 export interface TerminalTabSink {
@@ -238,7 +245,7 @@ export function createTerminalTabSession(
       terminalRef.workspaceId,
       "run",
       async () => {
-        if (joinsLate && gone()) return null;
+        if (joinsLate && (gone() || (request.confirmLease && !await request.confirmLease()) || gone())) return null;
         return terminalWorkspaceRuntime.attach({
           ref: terminalRef,
           viewerId: `${client}:${randomUUID()}`,
@@ -292,7 +299,7 @@ export function createTerminalTabSession(
     if (joinsLate) {
       await confirmed.promise;
       await terminalWorkspaceProjectAdmission.withWorkspace(resourceOwnerId, terminalRef.workspaceId, "run", async () => {
-        if (gone()) return;
+        if (gone() || (request.confirmLease && !await request.confirmLease()) || gone()) return;
         joinLiveOwnership();
         if (attached && request.lease === "exclusive") sendAttached(attached);
       });
@@ -307,6 +314,7 @@ export function createTerminalTabSession(
         terminalRef.workspaceId,
         "run",
         async () => {
+          if (request.confirmInput && !await request.confirmInput()) return;
           if (closed || !stream || !attachmentMode || !ownershipKey) return;
           terminalLiveOwnership.touch(ownershipKey, ownershipViewerId);
           if (terminalLiveOwnership.role(ownershipKey, ownershipViewerId) !== "writer") sizeLease.revoke();

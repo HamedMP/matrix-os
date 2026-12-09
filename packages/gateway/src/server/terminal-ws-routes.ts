@@ -16,8 +16,11 @@ interface TerminalWebSocketRouteOptions extends Omit<TerminalTabSessionDeps, "te
   logUnexpectedJsonParseFailure(context: string, error: unknown): void;
 }
 
-/** Register the workspace/tab socket and explicit upgrade responses for retired terminal sockets. */
-export function registerTerminalWebSocketRoutes(options: TerminalWebSocketRouteOptions): void {
+/**
+ * Register the workspace/tab socket and explicit upgrade responses for retired terminal sockets.
+ * Returns the session dependencies, so App OS streams attach with the very same ones.
+ */
+export function registerTerminalWebSocketRoutes(options: TerminalWebSocketRouteOptions): TerminalTabSessionDeps {
   const {
     app, upgradeWebSocket, captureTerminalEvent, getPrincipal, logUnexpectedJsonParseFailure, ...sessionOptions
   } = options;
@@ -132,7 +135,5 @@ export function registerTerminalWebSocketRoutes(options: TerminalWebSocketRouteO
   }, 426);
   app.get("/ws/terminal/session", clientUpgradeRequired);
   app.get("/ws/terminal", clientUpgradeRequired);
-
-
-
+  return sessionDeps;
 }

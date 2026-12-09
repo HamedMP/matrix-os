@@ -26,6 +26,7 @@ describe("gateway route inventory", () => {
     expect(gatewayRouteGroupForPath("/api/apps/weather/session")?.id).toBe("app-runtime");
     expect(gatewayRouteGroupForPath("/api/app-os/call")?.id).toBe("app-os");
     expect(gatewayRouteGroupForPath("/api/app-grants/term/terminal.control")?.id).toBe("app-os");
+    expect(gatewayRouteGroupForPath("/ws/app-os")?.id).toBe("app-os");
     expect(gatewayRouteGroupForPath("/ws/terminal/tab")?.id).toBe("shell-terminal");
     expect(gatewayRouteGroupForPath("/ws/terminal/herdr")?.id).toBe("shell-terminal");
     expect(gatewayRouteGroupForPath("/api/terminal/herdr")?.id).toBe("shell-terminal");
