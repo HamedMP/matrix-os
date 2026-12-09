@@ -122,6 +122,11 @@ pub fn node(home: &Path, platform_url: &str) -> Command {
         // No test may reach the real herdr-core release host. A test that
         // wants a core sets its own pin (debug builds only).
         .env("MATRIX_NODE_HERDR_CORE_PIN", "none")
+        // Nor may one ask this machine's real Tailscale anything.
+        .env("MATRIX_NODE_TAILSCALE_BIN_DIR", "/nonexistent-matrix-node-test")
+        // Nor download the real Tailscale. A test that wants a download
+        // names its own release host and checksum (debug builds only).
+        .env("MATRIX_NODE_TAILSCALE_PIN", "none")
         .env("MATRIX_PLATFORM_URL", platform_url);
     command
 }

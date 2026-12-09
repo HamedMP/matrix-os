@@ -210,7 +210,8 @@ pub struct Daemon<'a, 'sink> {
     pub reach: Box<dyn FnMut() -> Reach + 'a>,
     /// Housekeeping beside reporting (keeping herdr-core up), called with
     /// the monotonic clock at start and then about once a minute.
-    pub chores: Option<Box<dyn FnMut(u64) + 'a>>,
+    /// Returns true when how this machine can be reached may have changed.
+    pub chores: Option<Box<dyn FnMut(u64) -> bool + 'a>>,
     pub logger: &'a Logger<'sink>,
 }
 
@@ -260,7 +261,12 @@ impl Daemon<'_, '_> {
             let now = pacer.now_ms();
             if now >= next_chores {
                 if let Some(chores) = &mut self.chores {
-                    chores(now);
+                    if chores(now) {
+                        // Do not report a transport that just came or went
+                        // from a reading up to five minutes old.
+                        reach = (self.reach)();
+                        reach_at = now;
+                    }
                 }
                 next_chores = now + CHORES_INTERVAL_MS;
             }
@@ -457,6 +463,8 @@ pub fn run_command(ctx: &crate::cli::Context<'_, '_>) -> Result<()> {
     // service manager restarting it every few seconds would change nothing.
     if let Err(blocked) = crate::policy::load(env).check(crate::policy::Action::RemoteAccess) {
         ctx.logger.error("device_policy_blocks_run", &[("reason", serde_json::json!(blocked.to_string()))]);
+        // Nothing of this node's may stay reachable either.
+        crate::tailscale::stop_left_over_daemon(&ctx.paths);
         if env(crate::service::SERVICE_ENV).as_deref() == Some("launchd") {
             return Ok(());
         }
@@ -469,6 +477,9 @@ pub fn run_command(ctx: &crate::cli::Context<'_, '_>) -> Result<()> {
     })?;
     let arch = crate::hostinfo::arch_name(std::env::consts::ARCH);
     let mut herdr_core = crate::herdr::Upkeep::new(&ctx.paths, env);
+    let mut tailscale = crate::tailscale::Upkeep::new(&ctx.paths, env);
+    let reach_paths = ctx.paths.clone();
+    let mut tailscale_up: Option<bool> = None;
     let logger = ctx.logger;
     let mut daemon = Daemon {
         paths: &ctx.paths,
@@ -477,11 +488,15 @@ pub fn run_command(ctx: &crate::cli::Context<'_, '_>) -> Result<()> {
         identity,
         monitor: Monitor::new(crate::capacity::system_sampler(&ctx.paths.config_dir), arch)
             .with_keep_awake(keep_awake(&ctx.paths)),
-        reach: Box::new(move || crate::reach::collect(env)),
+        reach: Box::new(move || crate::reach::collect(&reach_paths, env)),
         chores: Some(Box::new(move |now_ms| {
             if let Some(state) = herdr_core.tick(now_ms) {
                 logger.info("herdr_core", &[("state", serde_json::json!(state))]);
             }
+            let up = tailscale.tick();
+            let changed = tailscale_up != Some(up);
+            tailscale_up = Some(up);
+            changed
         })),
         logger: ctx.logger,
     };

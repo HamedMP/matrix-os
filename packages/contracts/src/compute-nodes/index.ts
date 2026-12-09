@@ -102,6 +102,17 @@ export type ComputeNodeEnrollStartResponse = z.infer<typeof ComputeNodeEnrollSta
 
 export const ComputeNodeEnrollPollRequestSchema = z.object({ deviceCode: ComputeNodeDeviceCodeSchema }).strict();
 
+/**
+ * The private network (Matrix's own Headscale) a node may join to be
+ * reachable: `https://host[:port]`, nothing after it. An address, not a
+ * secret: the single-use key to join is handed over separately and never
+ * travels in this reply.
+ */
+export const ComputeNodeTailscaleLoginServerSchema = z
+  .string()
+  .max(261)
+  .regex(/^https:\/\/[A-Za-z0-9][A-Za-z0-9.:-]{0,252}$/);
+
 /** No secret is delivered on `ready`: the node authenticates with its own key. */
 export const ComputeNodeEnrollPollResponseSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("pending") }).strict(),
@@ -114,6 +125,7 @@ export const ComputeNodeEnrollPollResponseSchema = z.discriminatedUnion("status"
     ownerId: ComputeNodeOwnerIdSchema,
     displayName: ComputeNodeDisplayNameSchema,
     revision: z.number().int().min(0),
+    tailscaleLoginServer: ComputeNodeTailscaleLoginServerSchema.optional(),
   }).strict(),
 ]);
 export type ComputeNodeEnrollPollResponse = z.infer<typeof ComputeNodeEnrollPollResponseSchema>;

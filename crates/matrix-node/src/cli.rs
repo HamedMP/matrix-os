@@ -30,8 +30,10 @@ matrix-node: lightweight Matrix OS compute node
 Usage: matrix-node [--allow-root] <command> [options]
 
 Commands:
-  pair [--pair CODE] [--qr] [--tailscale] [--json]
-                    Add this machine to your Matrix (alias: join)
+  pair [--pair CODE] [--qr] [--tailscale] [--matrix-network] [--json]
+                    Add this machine to your Matrix (alias: join).
+                    --matrix-network also asks to join Matrix's private
+                    network, so it is reachable without a Tailscale account
   status [--json]   Show whether this machine is paired and where its files live
   run               Stay connected: report capacity and health until stopped
   health [--json]   Run the five readiness checks and say how to fix what fails
@@ -54,6 +56,13 @@ Commands:
   panes input ID    Type what arrives on standard input into a tmux pane
   panes resize ID COLS ROWS
                     Use a running tmux pane where it is; nothing is restarted
+  tailscale [--json]
+  tailscale on [--yes] [--login-server URL | --own-account]
+               [--auth-key-file PATH | --auth-key-stdin]
+  tailscale off     Reach this machine from outside its network: run
+                    Tailscale in user-space mode, without root. Downloads a
+                    pinned, verified Tailscale if none is installed, after
+                    showing what it will do and asking (--yes skips asking)
   herdr-core [--json]
                     Show the terminal engine this node keeps running
   device-policy [--json]
@@ -91,6 +100,8 @@ pub enum Command {
     DevicePolicy {
         json: bool,
     },
+    /// Show or switch the node's own user-space Tailscale.
+    Tailscale(crate::tailscale::TailscaleCommand),
     /// List or use sessions that are already running here.
     Panes(crate::panes::PanesCommand),
     /// Show the terminal engine's state.
@@ -143,6 +154,9 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
     let mut keep_awake_ac = None;
     let mut rest: Vec<String> = Vec::new();
     let mut lines: Option<u32> = None;
+    let mut login_server: Option<String> = None;
+    let mut auth_key_file: Option<std::path::PathBuf> = None;
+    let (mut auth_key_stdin, mut own_account, mut matrix_network) = (false, false, false);
     let mut update = UpdateOptions { channel: None, wait: updater::DEFAULT_HEALTH_WAIT };
     let mut pair_code: Option<String> = None;
 
@@ -172,6 +186,7 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
                             | "power"
                             | "herdr-core"
                             | "panes"
+                            | "tailscale"
                     )
                 ) =>
             {
@@ -179,6 +194,7 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
             }
             Long("qr") if command == Some("pair") => qr = true,
             Long("tailscale") if command == Some("pair") => tailscale = true,
+            Long("matrix-network") if command == Some("pair") => matrix_network = true,
             Long("pair") if command == Some("pair") => {
                 let raw = parser.value().map_err(|err| Error::usage(err.to_string()))?;
                 let code = raw.to_str().and_then(validate::normalize_user_code).ok_or_else(|| {
@@ -189,6 +205,9 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
             Long("yes") if command == Some("disconnect") => yes = true,
             Long("local") if command == Some("disconnect") => local = true,
             Long("yes") if command == Some("uninstall") => yes = true,
+            Long("yes") if command == Some("tailscale") => yes = true,
+            Long("auth-key-stdin") if command == Some("tailscale") => auth_key_stdin = true,
+            Long("own-account") if command == Some("tailscale") => own_account = true,
             Long("keep-pairing") if command == Some("uninstall") => keep_pairing = true,
             Long("channel") if command == Some("update") => {
                 let raw = parser.value().map_err(|err| Error::usage(err.to_string()))?;
@@ -207,6 +226,18 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
                     .ok_or_else(|| Error::usage("--wait takes a number of seconds from 1 to 600."))?;
                 update.wait = std::time::Duration::from_secs(seconds);
             }
+            Long("login-server") if command == Some("tailscale") => {
+                let raw = parser.value().map_err(|err| Error::usage(err.to_string()))?;
+                login_server = Some(crate::tailscale::normalize_login_server(&raw.to_string_lossy())?);
+            }
+            Long("auth-key-file") if command == Some("tailscale") => {
+                let raw =
+                    std::path::PathBuf::from(parser.value().map_err(|err| Error::usage(err.to_string()))?);
+                if !raw.is_absolute() {
+                    return Err(Error::usage("--auth-key-file takes an absolute path."));
+                }
+                auth_key_file = Some(raw);
+            }
             Long("lines") if command == Some("panes") => {
                 let raw = parser.value().map_err(|err| Error::usage(err.to_string()))?;
                 lines = Some(
@@ -216,7 +247,7 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
                         .ok_or_else(|| Error::usage("--lines takes a number from 1 to 10000."))?,
                 );
             }
-            Value(value) if command == Some("panes") && rest.len() < 4 => {
+            Value(value) if matches!(command, Some("panes" | "tailscale")) && rest.len() < 4 => {
                 rest.push(value.into_string().map_err(|_| Error::usage("That argument is not valid text."))?);
             }
             Value(value) if name.is_none() => {
@@ -237,6 +268,31 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
         Some("device-policy") => Command::DevicePolicy { json },
         Some("herdr-core") => Command::HerdrCore { json },
         Some("panes") => Command::Panes(panes_command(&rest, json, lines)?),
+        Some("tailscale") => {
+            use crate::tailscale::TailscaleCommand;
+            let plain =
+                login_server.is_none() && auth_key_file.is_none() && !auth_key_stdin && !own_account && !yes;
+            // One source for the key, and one answer to "which network".
+            let consistent =
+                !(auth_key_stdin && auth_key_file.is_some()) && !(own_account && login_server.is_some());
+            Command::Tailscale(match rest.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+                [] | ["status"] if plain => TailscaleCommand::Status { json },
+                ["on"] if !json && consistent => TailscaleCommand::On(crate::tailscale::OnOptions {
+                    login_server,
+                    auth_key_file,
+                    auth_key_stdin,
+                    own_account,
+                    yes,
+                }),
+                ["off"] if !json && plain => TailscaleCommand::Off,
+                _ => {
+                    return Err(Error::usage(
+                        "Use `matrix-node tailscale [--json]`, `tailscale on [--yes] [--login-server URL | \
+                         --own-account] [--auth-key-file PATH | --auth-key-stdin]` or `tailscale off`.",
+                    ))
+                }
+            })
+        }
         Some("power") => Command::Power { json, keep_awake_ac },
         Some("install") => Command::Install,
         Some("start") => Command::Start,
@@ -255,7 +311,9 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
             pair_code,
             qr,
             json,
-            transport: if tailscale { Transport::Tailscale } else { Transport::Ssh },
+            transport: if tailscale || matrix_network { Transport::Tailscale } else { Transport::Ssh },
+            // Joining a network needs a network transport.
+            matrix_network,
         }),
         Some("disconnect") if yes => Command::Disconnect { local },
         Some("disconnect") => {
@@ -334,6 +392,9 @@ fn execute(
         | Command::Uninstall { .. }
         | Command::Update(_)
         | Command::Power { keep_awake_ac: Some(_), .. }
+        | Command::Tailscale(
+            crate::tailscale::TailscaleCommand::On { .. } | crate::tailscale::TailscaleCommand::Off,
+        )
         | Command::Rollback => Some(paths.lock_lifecycle()?),
         _ => None,
     };
@@ -391,6 +452,11 @@ fn execute(
         Command::Run => daemon::run_command(&ctx),
         Command::Health { json } => health::command(&ctx, json, stdout),
         Command::DevicePolicy { json } => crate::policy::command(ctx.env, json, stdout),
+        Command::Tailscale(command) => {
+            let stdin = std::io::stdin();
+            let is_terminal = std::io::IsTerminal::is_terminal(&stdin);
+            crate::tailscale::command(&ctx, &command, &mut stdin.lock(), is_terminal, stdout)
+        }
         Command::Panes(command) => {
             crate::panes::command(ctx.env, &command, &mut std::io::stdin().lock(), stdout)
         }
@@ -555,7 +621,13 @@ mod tests {
 
     #[test]
     fn parses_pair_and_its_join_alias() {
-        let plain = PairOptions { pair_code: None, qr: false, json: false, transport: Transport::Ssh };
+        let plain = PairOptions {
+            pair_code: None,
+            qr: false,
+            json: false,
+            transport: Transport::Ssh,
+            matrix_network: false,
+        };
         assert_eq!(parse(args(&["pair"])).unwrap().command, Command::Pair(plain.clone()));
         assert_eq!(parse(args(&["join"])).unwrap().command, Command::Pair(plain));
         assert_eq!(
@@ -564,7 +636,8 @@ mod tests {
                 pair_code: Some("K7M4-P9Q2".into()),
                 qr: true,
                 json: true,
-                transport: Transport::Tailscale
+                transport: Transport::Tailscale,
+                matrix_network: false,
             })
         );
         assert_eq!(
@@ -573,7 +646,19 @@ mod tests {
                 pair_code: Some("K7M4-P9Q2".into()),
                 qr: false,
                 json: false,
-                transport: Transport::Ssh
+                transport: Transport::Ssh,
+                matrix_network: false,
+            })
+        );
+        // Joining Matrix's network is asked for on the machine, and is a network transport.
+        assert_eq!(
+            parse(args(&["pair", "--matrix-network"])).unwrap().command,
+            Command::Pair(PairOptions {
+                pair_code: None,
+                qr: false,
+                json: false,
+                transport: Transport::Tailscale,
+                matrix_network: true,
             })
         );
     }

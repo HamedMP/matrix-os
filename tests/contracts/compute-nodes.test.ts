@@ -58,7 +58,7 @@ describe("compute node enrollment contract", () => {
     // parses these same files with the node's own validation.
     expect(ComputeNodeEnrollStartResponseSchema.safeParse(fixture("enroll-start-response.json")).success).toBe(true);
     const polls = fixture("enroll-poll-responses.json");
-    expect(polls.map((poll: { status: string }) => poll.status)).toEqual(["pending", "slow_down", "expired", "denied", "ready"]);
+    expect(polls.map((poll: { status: string }) => poll.status)).toEqual(["pending", "slow_down", "expired", "denied", "ready", "ready"]);
     for (const poll of polls) {
       expect(ComputeNodeEnrollPollResponseSchema.safeParse(poll).success).toBe(true);
     }
@@ -84,6 +84,20 @@ describe("compute node enrollment contract", () => {
     }
     expect(ComputeNodeEnrollPollResponseSchema.safeParse({ ...ready, displayName: "Büro-Pi 3" }).success).toBe(true);
     expect(ComputeNodeEnrollPollResponseSchema.safeParse({ ...ready, token: "secret" }).success).toBe(false);
+    // The network a node may join is an https address and nothing more.
+    const offered = fixture("enroll-poll-responses.json")[5];
+    expect(offered.tailscaleLoginServer).toBe("https://net.matrix-os.com");
+    for (const tailscaleLoginServer of [
+      "http://net.matrix-os.com",
+      "https://net.matrix-os.com/path",
+      "https://net.matrix-os.com --auth-key=x",
+      "https://user@net.matrix-os.com",
+      "net.matrix-os.com",
+      "",
+    ]) {
+      expect(ComputeNodeEnrollPollResponseSchema.safeParse({ ...offered, tailscaleLoginServer }).success).toBe(false);
+    }
+    expect(ComputeNodeEnrollPollResponseSchema.safeParse({ ...offered, authKey: "hskey-auth-x" }).success).toBe(false);
   });
 });
 
