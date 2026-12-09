@@ -23,6 +23,12 @@ describe("host-free CLI guidance", () => {
     expect(await fetchWorkspaceHostGuidance(platform, "session")).toMatchObject({ guidance: { url: platform + path, runtimeSlot: slot, status, message: expect.stringContaining(host.name) } });
   });
 
+  it("explains that an offline computer can be woken when older discovery omits its name", async () => {
+    vi.stubGlobal("fetch", async () => Response.json({ host: { runtimeSlot: slot, path, status: "offline" } }));
+    const result = await fetchWorkspaceHostGuidance(platform, "session");
+    expect(result).toMatchObject({ guidance: { url: platform + path, message: expect.stringContaining("offline") } });
+  });
+
   it.each([
     { response: () => new Response(null, { status: 404 }), error: "workspace_host_disabled" },
     { response: () => new Response(null, { status: 503 }), error: "workspace_host_unavailable" },

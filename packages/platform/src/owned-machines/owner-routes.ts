@@ -204,7 +204,7 @@ export function createOwnedOwnerRoutes(deps: OwnedOwnerRoutesDeps): Hono {
       const result = await withAccountDeletionAdmission(deps.db, owner, trx =>
         electWorkspaceHost(trx, owner, body.data.machineId, at));
       if (result.status === 404) return c.json({ error: 'Computer not found' }, 404);
-      if (result.status === 409) return c.json({ error: 'Computer cannot be elected' }, 409);
+      if (result.status === 409) return c.json({ error: 'Computer cannot be elected', code: result.code }, 409);
       return c.json(workspaceHostResponse(result.link, at));
     } catch (error: unknown) {
       if (error instanceof AccountDeletionAdmissionError) return c.json({ error: 'Account deletion pending' }, 409);

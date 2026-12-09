@@ -380,7 +380,7 @@ export async function electWorkspaceHost(trx: PlatformDB, owner: string, machine
     return { status: 409 } as const;
   }
   const primary = await getActiveUserMachineByClerkId(trx, owner, 'primary');
-  if (primary?.activationState === 'authorized') return { status: 409 } as const;
+  if (primary?.activationState === 'authorized') return { status: 409, code: 'workspace_on_cloud' } as const;
   const inserted = await trx.executor.insertInto('workspace_hosts').values({ clerk_user_id: owner, machine_id: machineId })
     .onConflict(oc => oc.column('clerk_user_id').doNothing()).returning('machine_id').executeTakeFirst();
   if (!inserted) {

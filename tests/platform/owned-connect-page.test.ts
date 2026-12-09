@@ -5,7 +5,7 @@ import { ownedConnectPage } from '../../packages/platform/src/owned-machines/con
 
 // Greptile (#3561): onboarding pages take their colors from @matrix-os/brand, not ad-hoc hex values.
 describe('owned computer connect page', () => {
-  it('lets a signed-in owner elect the connected computer and open its slot', async () => {
+  it.each([false, true])('explains the election result when a cloud workspace exists (%s)', async (hasCloudWorkspace) => {
     const machineId = 'c0ffee01-1234-4123-a456-123456789abc';
     const path = '/vm/alice/~runtime/owned-0123abcd/';
     const fetch = vi.fn(async (url: string, init: RequestInit) => {
@@ -13,6 +13,7 @@ describe('owned computer connect page', () => {
       if (url.endsWith('owned-computers')) return Response.json({ computers: [{ machineId, name: 'Lab', status: 'online' }] });
       if (init.method === 'PUT') {
         expect(JSON.parse(String(init.body))).toEqual({ machineId });
+        if (hasCloudWorkspace) return Response.json({ code: 'workspace_on_cloud' }, { status: 409 });
         return Response.json({ host: { machineId, path, name: 'Lab', status: 'online' } });
       }
       return Response.json({ host: null });
@@ -28,7 +29,16 @@ describe('owned computer connect page', () => {
       doc.querySelector<HTMLButtonElement>('#hosts button')!.click();
       expect(fetch.mock.calls.filter(([, init]) => init.method === 'PUT')).toHaveLength(0);
       expect(doc.querySelector('#selection-detail')?.textContent).toContain('Lab');
+      expect(doc.getElementById('install')?.hidden).toBe(true);
+      expect(doc.querySelector('#status')?.textContent).toBe('');
       doc.querySelector<HTMLButtonElement>('#confirm-host')!.click();
+      if (hasCloudWorkspace) {
+        await vi.waitFor(() => expect(doc.querySelector('#status')?.textContent).toContain('Your workspace lives on your Matrix cloud computer'));
+        expect(doc.querySelector('#workspace')?.getAttribute('href')).toBe('/');
+        expect(doc.querySelector('#workspace')?.textContent).toBe('Open Matrix');
+        expect(doc.activeElement?.id).toBe('workspace');
+        return;
+      }
       await vi.waitFor(() => expect(doc.querySelector('#workspace')?.getAttribute('href')).toBe(path));
       expect(doc.getElementById('status')?.textContent).toContain('Lab');
       expect(doc.activeElement?.id).toBe('workspace');

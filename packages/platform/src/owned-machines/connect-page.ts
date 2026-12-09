@@ -17,6 +17,7 @@ export function ownedConnectPage(input: { code: string; publishableKey: string |
   const origin = input.platformUrl && URL.canParse(input.platformUrl) ? new URL(input.platformUrl).origin : '';
   const platformArgument = origin !== 'https://app.matrix-os.com' && /^https:\/\/[a-z0-9.-]+(:[0-9]+)?$/.test(origin)
     ? ' --platform-url ' + origin : '';
+  const statusLine = '<p id="status" tabindex="-1" role="status" aria-live="polite">Loading...</p>';
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -42,6 +43,20 @@ export function ownedConnectPage(input: { code: string; publishableKey: string |
     button { width: 100%; font: inherit; font-weight: 600; padding: 12px; border: 0; border-radius: 10px;
       background: ${desktopPalette.forest}; color: ${desktopPalette.paper}; cursor: pointer; }
     button:disabled { opacity: 0.6; cursor: default; }
+    #host-setup, #install, #hosts, #selection { display: grid; gap: 10px; }
+    #host-setup p, #selection.card { margin: 0; }
+    #host-setup button { background: ${desktopPalette.surfaceMuted}; color: ${desktopPalette.forest};
+      border: 1px solid ${desktopPalette.textMuted}; }
+    #host-setup #confirm-host, #workspace { background: ${desktopPalette.forest}; color: ${desktopPalette.paper}; }
+    #workspace { display: block; padding: 12px; text-align: center; border-radius: 10px;
+      text-decoration: none; font-weight: 600; }
+    #install-command { padding: 12px; overflow-wrap: anywhere; background: ${desktopPalette.canvas};
+      border-radius: 8px; line-height: 1.5; font-family: ${desktopFonts.mono}; }
+    #status { margin-top: 12px; }
+    #hosts:empty, #host-setup #status:empty { display: none; }
+    #hosts button { display: flex; align-items: center; gap: 12px; text-align: left; }
+    #hosts button::before { content: ''; width: 18px; height: 12px; border: 2px solid currentColor;
+      border-radius: 3px; box-shadow: 0 5px 0 -3px currentColor; }
     .note { font-size: 13px; }
     [hidden] { display: none !important; }
   </style>
@@ -54,6 +69,7 @@ export function ownedConnectPage(input: { code: string; publishableKey: string |
       <div id="install"><p>On a supported Ubuntu or Debian computer, run the install command below and approve its connection code. Then come back to this tab.</p>
       <code id="install-command">curl -fsSL https://matrix-os.com/install-server.sh | sudo bash -s -- --connect${escapeAttr(platformArgument)}</code>
       <button id="copy-command" type="button">Copy install command</button></div>
+      <div id="host-status"></div>
       <div id="hosts"></div>
       <section id="selection" class="card" hidden>
         <p id="selection-detail"></p>
@@ -63,7 +79,7 @@ export function ownedConnectPage(input: { code: string; publishableKey: string |
       <a id="workspace" hidden>Open workspace</a>
       <button id="refresh-hosts" type="button">Check computers again</button>
     </section>` : ''}
-    <p id="status" tabindex="-1" role="status" aria-live="polite">Loading...</p>
+    ${statusLine}
     <div id="signin"></div>
     <form id="code-form" hidden>
       <label for="code">Code shown on your computer</label>
@@ -141,6 +157,7 @@ export function ownedConnectPage(input: { code: string; publishableKey: string |
         }
         el('hosts').replaceChildren();
         show('install', false); show('selection', false);
+        el('workspace').textContent = 'Open workspace';
         el('workspace').setAttribute('href', host.path);
         show('workspace', host.status === 'online');
         status(host.status === 'online' ? 'Your workspace is on ' + host.name + '.' : host.name + ' is offline. Wake it and check again.');
@@ -148,7 +165,7 @@ export function ownedConnectPage(input: { code: string; publishableKey: string |
       async function refreshHosts() {
         var refresh = el('refresh-hosts');
         refresh.disabled = true;
-        selectedMachine = null; show('selection', false); show('install', true);
+        selectedMachine = null; show('selection', false); show('install', true); show('refresh-hosts', true);
         el('hosts').replaceChildren(); show('workspace', false);
         try {
           var current = await request('/api/auth/workspace-host', undefined, 'GET');
@@ -166,6 +183,7 @@ export function ownedConnectPage(input: { code: string; publishableKey: string |
             button.textContent = button.disabled ? machine.name + ' (' + machine.status + ')' : machine.name;
             button.onclick = function () {
               selectedMachine = machine;
+              show('install', false); show('refresh-hosts', false); status('');
               el('selection-detail').textContent = 'Your workspace will live on ' + machine.name + '. Keep this computer on to use it from another device. Moving your workspace later requires transferring its files and database.';
               el('hosts').replaceChildren(); show('selection', true); el('confirm-host').focus();
             };
@@ -182,13 +200,19 @@ export function ownedConnectPage(input: { code: string; publishableKey: string |
         show('selection', false); el('refresh-hosts').disabled = true;
         try {
           var response = await request('/api/auth/workspace-host', { machineId: machine.machineId }, 'PUT');
+          if (response.status === 409 && (await response.json()).code === 'workspace_on_cloud') {
+            status('Your workspace lives on your Matrix cloud computer. Moving it to your own computer is not available yet.');
+            el('workspace').textContent = 'Open Matrix'; el('workspace').setAttribute('href', '/');
+            show('workspace', true); el('workspace').focus();
+            return;
+          }
           if (!response.ok) throw new Error('Unavailable');
           showHost((await response.json()).host);
           el(el('workspace').hidden ? 'status' : 'workspace').focus();
         } catch (error) {
           status('Check your computers again to see where your workspace lives.');
           el('status').focus();
-        } finally { el('refresh-hosts').disabled = false; }
+        } finally { show('refresh-hosts', true); el('refresh-hosts').disabled = false; }
       }
       function start() {
         if (!window.Clerk.user) {
@@ -197,7 +221,7 @@ export function ownedConnectPage(input: { code: string; publishableKey: string |
           return;
         }
         if (el('host-setup')) {
-          show('host-setup', true);
+          show('host-setup', true); el('host-status').appendChild(el('status'));
           el('copy-command').onclick = async function () {
             try { await navigator.clipboard.writeText(el('install-command').textContent); status('Install command copied.'); }
             catch (error) { status('Select and copy the install command above.'); }
