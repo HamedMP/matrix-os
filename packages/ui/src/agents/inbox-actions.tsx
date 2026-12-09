@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ActivityInboxItem, InboxActionType, InboxTarget } from "@matrix-os/contracts/agents-orchestration";
 import { AgentsClientError } from "./agents-client.js";
 import { ApprovalCard } from "./ApprovalCard.js";
@@ -26,6 +26,12 @@ interface Pending {
 export function useInboxActions(store: AgentsInboxStore, onOpen: InboxOpenHandler) {
   const [pending, setPending] = useState<Pending | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), UNDO_MS);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
   async function run(row: InboxRowModel, type: InboxActionType) {
     setNotice(null);
     if (type === "open") {
@@ -39,7 +45,8 @@ export function useInboxActions(store: AgentsInboxStore, onOpen: InboxOpenHandle
         await client.inbox.act(row.item.id, { type, baseRevision: row.item.revision });
         setNotice(type === "nudge" ? "Nudged · it was asked for its status" : "Interrupted");
       } catch (error: unknown) {
-        setNotice(error instanceof AgentsClientError && error.code === "stale_revision" ? "This item changed: review it again" : "Something went wrong · Retry");
+        setNotice(error instanceof AgentsClientError && error.code === "stale_revision" ? "This item changed: review it again" :
+          type === "nudge" ? "Couldn't nudge this agent. Select Nudge to try again." : "Couldn't interrupt this agent. Select Interrupt to try again.");
       }
       return;
     }

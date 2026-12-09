@@ -13,7 +13,7 @@ import { InboxRow } from "./InboxRow.js";
 import { DOT, PILL_LABEL, PILL_STYLE, rowSubtitle } from "./inbox-presentation.js";
 import { UndoBar } from "./ActivityInbox.js";
 import { approvalFor, useInboxActions, type InboxOpenHandler } from "./inbox-actions.js";
-import { useAgentsInbox, useNow } from "./use-agents-inbox.js";
+import { useActivityReview, useAgentsInbox, useNow } from "./use-agents-inbox.js";
 import { muted, border } from "./agent-styles.js";
 
 function groups(rows: readonly InboxRowModel[]) {
@@ -44,6 +44,14 @@ export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTr
   const grouped = useMemo(() => groups(visible), [visible]);
   const ordered = useMemo(() => grouped.flatMap((group) => group.rows), [grouped]);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const review = useActivityReview(store);
+  useEffect(() => {
+    if (review && rows.some(row => inboxRowKey(row) === review)) {
+      setFilter("all");
+      setSelectedKey(review);
+      store.activityReview?.select(null);
+    }
+  }, [review, rows, store]);
   const selected = ordered.find((row) => inboxRowKey(row) === selectedKey) ?? ordered[0] ?? null;
   const inspector = useRef<HTMLDivElement>(null);
   const [cycleActionsTarget, setCycleActionsTarget] = useState<HTMLDivElement | null>(null);
@@ -83,7 +91,7 @@ export function ActivityView({ store, onOpen, device, onOpenComputers, onSpaceTr
           {group.rows.map(rowButton)}
         </div>)}
       </section>
-      <div ref={inspector} tabIndex={-1} className={expanded ? "min-w-0 outline-none md:overflow-y-auto" : "min-h-0 overflow-y-auto p-4 outline-none"}>
+      <div ref={inspector} tabIndex={-1} className={expanded ? "min-w-0 rounded-xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] md:overflow-y-auto" : "min-h-0 overflow-y-auto p-4 outline-none"}>
         <ItemPreview key={inboxRowKey(selected)} row={selected} client={store.clientFor(selected.computerId)}
           approval={approvalFor(store, selected, device, true, onSpaceTree, cycleActionsTarget)} onAction={type => actions.run(selected, type)} />
       </div>

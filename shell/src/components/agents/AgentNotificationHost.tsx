@@ -12,7 +12,7 @@ function Toasts() {
   const { toasts, needsYou, dismiss } = useAgentToasts(store);
   if (toasts.length === 0) return null;
   return <ShellNotificationPortal>
-    {toasts.map((row) => <AgentToastCard key={inboxRowKey(row)} row={row} needsYou={needsYou}
+    {toasts.map((row) => <AgentToastCard store={store} key={inboxRowKey(row)} row={row} needsYou={needsYou}
       approval={approvalFor(store, row, "web")}
       onOpen={() => {
         const target = resolveOpenTarget(store, row.computerId, row.item.target);

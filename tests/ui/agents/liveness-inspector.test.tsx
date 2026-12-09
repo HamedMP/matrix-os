@@ -1,9 +1,12 @@
 // @vitest-environment gateway-renderer
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitForElementToBeRemoved, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createAgentsClient } from "../../../packages/ui/src/agents/agents-client";
+import { AgentToastCard } from "../../../packages/ui/src/agents/AgentToastCard";
+import { inboxRows } from "../../../packages/ui/src/agents/inbox-model";
+import { approvalFor } from "../../../packages/ui/src/agents/inbox-actions";
 import { AgentsPage } from "../../../packages/ui/src/agents/AgentsPage";
 import { createAgentsInboxStore, type AgentsInboxStore } from "../../../packages/ui/src/agents/inbox-store";
 import { createAgentOrchestrationServices, type AgentOrchestrationServices } from "../../../packages/gateway/src/agents/services";
@@ -44,11 +47,32 @@ it("acts on the selected watchdog cycle when a different cycle is also live", as
   expect((await services.waitGraph.sweep(OWNER)).deadlocks).toBe(2);
   store.start();
   render(<AgentsPage store={store} device="web" onOpen={vi.fn()} />);
-  const row = await screen.findByRole("button", { name: /c → d → c|d → c → d/ });
-  fireEvent.click(row);
+  await screen.findByRole("button", { name: /c → d → c|d → c → d/ });
+  const selectedRow = inboxRows(store.getSnapshot()).find(entry => /c → d|d → c/.test(entry.item.preview ?? ""))!;
+  const openInbox = vi.fn();
+  const openSource = vi.fn();
+  const toast = render(<AgentToastCard store={store} row={selectedRow} needsYou={2} approval={approvalFor(store, selectedRow, "web")}
+    onOpen={openSource} onOpenInbox={openInbox} onDismiss={vi.fn()} />);
+  const notification = within(screen.getByTestId("agent-toast"));
+  expect(notification.queryByTestId("deadlock-card")).toBeNull();
+  expect(notification.getByText(selectedRow.item.preview!)).toBeVisible();
+  fireEvent.click(screen.getByRole("tab", { name: /Running/ }));
+  fireEvent.click(notification.getByRole("button", { name: "Review" }));
+  expect(openInbox).toHaveBeenCalledOnce();
+  expect(openSource).not.toHaveBeenCalled();
+  expect(await screen.findByRole("tab", { name: /Activity/, selected: true })).toBeVisible();
+  expect((await screen.findByRole("button", {name: /c → d → c|d → c → d/}))).toHaveAttribute("aria-current", "true");
+  toast.unmount();
+
   const card = await screen.findByTestId("deadlock-card");
   expect(within(card).getAllByText("c").length).toBeGreaterThan(0);
   expect(within(card).queryByText("a")).toBeNull();
+  const stop = vi.spyOn(store.clientFor("main")!.sessions, "stop");
+  fireEvent.click(within(card).getByRole("button", { name: /^Stop / }));
+  const confirmation = within(await screen.findByRole("dialog", { name: /^Stop / }));
+  expect(stop).not.toHaveBeenCalled();
+  fireEvent.click(confirmation.getByRole("button", { name: "Cancel" }));
+  expect(stop).not.toHaveBeenCalled();
   fireEvent.click(within(card).getAllByRole("button", { name: /cancel wait|unblock/i })[0]!);
   expect(await screen.findByTestId("deadlock-cleared")).toBeVisible();
   expect((await services.waitGraph.get(OWNER)).edges.map(edge => edge.waiter.id).sort()).toEqual(
@@ -72,9 +96,15 @@ it("nudges and interrupts the stalled pane directly from the selected Activity i
   fireEvent.click(card.getByRole("button", { name: "Interrupt" }));
   expect(await screen.findByText("Interrupted")).toBeVisible();
   expect(interrupt).toHaveBeenCalledWith(ref);
+  interrupt.mockRejectedValueOnce(new Error("offline"));
+  fireEvent.click(card.getByRole("button", { name: "Interrupt" }));
+  expect(await screen.findByText("Couldn't interrupt this agent. Select Interrupt to try again.")).toBeVisible();
+  fireEvent.click(card.getByRole("button", { name: "Interrupt" }));
+  expect(await screen.findByText("Interrupted")).toBeVisible();
+  await waitForElementToBeRemoved(() => screen.queryByText("Interrupted"), { timeout: 7_000 });
   fireEvent.click(card.getByRole("button", { name: "Open pane" }));
   expect(open).toHaveBeenCalledWith({ kind: "terminal", ...ref }, expect.objectContaining({ computerId: "main" }));
-});
+}, 15_000);
 
 it("offers Retry when the selected cycle cannot be read, and shows its current state after recovery", async () => {
   const { DeadlockCard } = await import("../../../packages/ui/src/agents/DeadlockCard");

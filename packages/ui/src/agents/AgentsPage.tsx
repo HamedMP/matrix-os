@@ -5,7 +5,7 @@ import { Button } from "../Button.js";
 import type { AgentsInboxStore } from "./inbox-store.js";
 import type { InboxOpenHandler } from "./inbox-actions.js";
 import type { AgentsClient } from "./agents-client.js";
-import { useAgentsInbox } from "./use-agents-inbox.js";
+import { useActivityReview, useAgentsInbox } from "./use-agents-inbox.js";
 import { runningInventory } from "./inbox-model.js";
 import { SpawnPicker } from "./SpawnPicker.js";
 import { RunningControls, type RunningGrouping } from "./RunningControls.js";
@@ -34,6 +34,10 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, wind
   const [spawning, setSpawning] = useState(false);
   const [racing, setRacing] = useState(false);
   const [selectedTab, setTab] = useState<AgentsTab>("activity");
+  const review = useActivityReview(store);
+  useEffect(() => {
+    if (review) setTab("activity");
+  }, [review]);
   const tab = selectedTab === "rabbits" && !rabbits ? "activity" : selectedTab;
   const [grouping, setGrouping] = useState<RunningGrouping>("Status");
   const [runningView, setRunningView] = useState<RunningView>("cards");

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { StudioDialog } from "../studio/shell/StudioDialog.js";
 import { createPortal } from "react-dom";
 import { AgentsInfoTip } from "./AgentsInfoTip.js";
 import { Button } from "../Button.js";
@@ -31,6 +32,7 @@ export function DeadlockCard({ client, cycleId, computer, onSpaceTree, onDone, a
   const [error, setError] = useState<string | null>(null);
   const now = useNow();
   const [busy, setBusy] = useState(false);
+  const [stopId, setStopId] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
 
   useEffect(() => {
@@ -91,9 +93,10 @@ export function DeadlockCard({ client, cycleId, computer, onSpaceTree, onDone, a
   }
   const cancel = <Button tone="studio" size="sm" disabled={busy}
     onClick={() => void act(() => client.waitGraph.release(primary.id))}>Cancel {primary.waiter.name}'s wait</Button>;
+  const confirming = cycle.find(edge => edge.waiter.kind === "node" && edge.waiter.id === stopId)?.waiter;
   const stop = cycle.find(edge => edge.waiter.kind === "node");
   const stopButton = stop && <Button tone="studio" variant="secondary" size="sm" disabled={busy}
-    onClick={() => void act(() => client.sessions.stop(stop.waiter.id))}>Stop {stop.waiter.name}</Button>;
+    onClick={() => setStopId(stop.waiter.id)}>Stop {stop.waiter.name}</Button>;
   return <section aria-label="Deadlock" data-testid="deadlock-card" className="flex min-w-0 flex-col gap-4 text-xs">
     <div className="flex items-center gap-2"><h3 className="text-base font-semibold">Deadlock cycle</h3>
       <span className="rounded px-2 py-0.5 font-medium" style={PILL_STYLE.failed}>Deadlock</span>
@@ -124,10 +127,19 @@ export function DeadlockCard({ client, cycleId, computer, onSpaceTree, onDone, a
       {cancel}
       {actionsTarget ? stopButton : cycle.filter(edge => edge.waiter.kind === "node").map(edge =>
         <Button key={edge.id} tone="studio" variant="outline" size="sm" disabled={busy}
-          onClick={() => void act(() => client.sessions.stop(edge.waiter.id))}>Stop {edge.waiter.name}</Button>)}
+          onClick={() => setStopId(edge.waiter.id)}>Stop {edge.waiter.name}</Button>)}
       {onSpaceTree && <Button tone="studio" variant="ghost" size="sm" onClick={onSpaceTree}>Space tree</Button>}
       <p className="text-xs" style={muted}>Cancelling one wait breaks the cycle.</p>
     </div>
+    {confirming && <StudioDialog open title={`Stop ${confirming.name}?`} onClose={() => setStopId(null)}
+      description="Stopping ends the terminal session. Its worktree and history stay."
+      footer={<div className="flex justify-end gap-2">
+        <Button tone="studio" variant="ghost" size="sm" onClick={() => setStopId(null)}>Cancel</Button>
+        <Button tone="studio" size="sm" onClick={() => {
+          setStopId(null);
+          void act(() => client.sessions.stop(confirming.id));
+        }}>Stop agent</Button>
+      </div>} />}
   </section>;
 }
 

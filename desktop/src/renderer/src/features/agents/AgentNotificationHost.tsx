@@ -29,7 +29,7 @@ function Toasts() {
     for (const row of toasts) {
       const key = inboxRowKey(row);
       toast.custom(() => (
-        <AgentToastCard row={row} needsYou={needsYou} approval={approvalFor(store, row, "electron")}
+        <AgentToastCard store={store} row={row} needsYou={needsYou} approval={approvalFor(store, row, "electron")}
           onOpen={() => open(key)}
           onOpenInbox={() => studioHost.host.openTab({ kind: "builtin", computerId: "computer:primary", path: "__agents__" }, { title: "Agents", focus: true })}
           onDismiss={() => close(row)} />
