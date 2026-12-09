@@ -1,0 +1,200 @@
+// @vitest-environment jsdom
+import React from "react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { BrowserRun } from "@matrix-os/contracts/browser-runs";
+import {
+  ApprovalCard, BrowserHandoffCard, ChatBrowserRuns, OverlayBrowserRun, RunCard, createBrowserRunsFixtureClient,
+} from "../../../packages/ui/src/browser-runs/index.js";
+
+const now = () => new Date("2026-12-09T10:00:00.000Z");
+afterEach(cleanup);
+
+function mount(chatId: string, extra: Partial<React.ComponentProps<typeof ChatBrowserRuns>> = {}) {
+  const client = createBrowserRunsFixtureClient({ now });
+  render(<ChatBrowserRuns client={client} chatId={chatId} refreshMs={0} onWatch={vi.fn()} onOpenInBrowser={vi.fn()} onRetry={vi.fn()} {...extra} />);
+  return client;
+}
+
+describe("Chat run card (84.1)", () => {
+  it("shows the run inline with where it runs, the live view and Watch / Take control / Stop", async () => {
+    const onWatch = vi.fn();
+    mount("chat-flights", { onWatch });
+    const card = await screen.findByTestId("browser-run-card");
+    expect(within(card).getByText("Browsing united.com")).toBeTruthy();
+    expect(within(card).getByText("codex · Main computer · Agents profile")).toBeTruthy();
+    expect(within(card).getByText("united.com/en/us/fsr/choose-flights")).toBeTruthy();
+    expect(within(card).getByText("Step 6 · click “Select” on United 1528")).toBeTruthy();
+    fireEvent.click(within(card).getByRole("button", { name: "Watch" }));
+    expect(onWatch).toHaveBeenCalledWith(expect.objectContaining({ runId: "run-flights" }));
+    expect(within(card).getByRole("button", { name: "Take control" })).toBeTruthy();
+  });
+
+  it("renders nothing for a Chat that never browsed", async () => {
+    const { container } = render(<ChatBrowserRuns client={createBrowserRunsFixtureClient({ now })} chatId="chat-none" refreshMs={0} />);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(container.innerHTML).toBe("");
+  });
+});
+
+describe("Chat · risky step asks first (84.2)", () => {
+  it("names the site, the fields with sensitive values hidden and the reason; Approve continues", async () => {
+    mount("chat-booking");
+    const approval = await screen.findByTestId("browser-approval");
+    expect(within(approval).getByText("codex wants to submit a form")).toBeTruthy();
+    expect(within(approval).getByText("Booking details · united.com")).toBeTruthy();
+    expect(within(approval).getByText("Hamed M.")).toBeTruthy();
+    // Fault: a sensitive value reaches the card.
+    const email = within(approval).getByText("Email").parentElement!;
+    expect(within(email).getByText("hidden")).toBeTruthy();
+    expect(within(approval).getByText("Reason: sends the filled booking form.")).toBeTruthy();
+    expect(within(approval).getByRole("button", { name: "Approve for this chat" })).toBeTruthy();
+    fireEvent.click(within(approval).getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(screen.queryByTestId("browser-approval")).toBeNull());
+    expect(screen.getByTestId("browser-run-card").getAttribute("data-state")).toBe("browsing");
+  });
+
+  it("Review focuses the approval, and ⌘↵ approves from it", async () => {
+    mount("chat-booking");
+    const card = await screen.findByTestId("browser-run-card");
+    fireEvent.click(within(card).getByRole("button", { name: "Review" }));
+    const approval = screen.getByTestId("browser-approval");
+    expect(document.activeElement).toBe(approval);
+    fireEvent.keyDown(approval, { key: "Enter", metaKey: true });
+    await waitFor(() => expect(screen.queryByTestId("browser-approval")).toBeNull());
+  });
+});
+
+describe("Chat · purchase asks once with the amount (84.3)", () => {
+  // Fault: "Approve for this chat" on a purchase lets one tap authorize every later payment.
+  it("offers Approve once and never a chat-wide grant", async () => {
+    mount("chat-book-nyc");
+    const approval = await screen.findByTestId("browser-approval");
+    expect(within(approval).getByText("Pay $412.30 · 1 ticket")).toBeTruthy();
+    expect(within(approval).getByText("$412.30 USD")).toBeTruthy();
+    expect(within(approval).getByRole("button", { name: "Approve once" })).toBeTruthy();
+    expect(within(approval).queryByRole("button", { name: "Approve for this chat" })).toBeNull();
+    expect(within(screen.getByTestId("browser-run-card")).getByText("the rabbit · Main computer · Agents profile")).toBeTruthy();
+  });
+});
+
+describe("Chat · sign-in, 2FA or CAPTCHA hand to the owner (84.5)", () => {
+  it("shows only Take control and Stop, with the step hidden from the agent", async () => {
+    mount("chat-repo-audit");
+    const card = await screen.findByTestId("browser-run-card");
+    expect(within(card).getByText("Verification needed")).toBeTruthy();
+    expect(within(card).getByText("2FA required · hidden from agent")).toBeTruthy();
+    expect(within(card).getAllByRole("button").map((button) => button.textContent)).toEqual(["Take control", "Stop"]);
+    expect(screen.queryByTestId("browser-approval")).toBeNull();
+    fireEvent.click(within(card).getByRole("button", { name: "Take control" }));
+    expect(await within(await screen.findByTestId("browser-run-card")).findByText("You have control")).toBeTruthy();
+  });
+});
+
+describe("Chat · finished (84.6)", () => {
+  it("shows the result panel with the last four steps, the result and the touched sites", async () => {
+    mount("chat-done");
+    const result = await screen.findByTestId("browser-run-result");
+    expect(within(result).getByText("Fare held · United 1528 · until Dec 9, 11:59 pm")).toBeTruthy();
+    expect(within(result).getByText("Confirmation HX42QZ · $412.30 due at booking")).toBeTruthy();
+    expect(await within(result).findAllByTestId("browser-step")).toHaveLength(4);
+    expect(within(result).getByText(/^Step 14 · “Hold fare”/)).toBeTruthy();
+    expect(screen.getByText("Done · 14 steps · 2m 10s")).toBeTruthy();
+    expect(screen.getByText("united.com · submitted 1 form")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Open in Browser" })).toBeTruthy();
+  });
+});
+
+describe("Chat · failed, stopped and queued (84.7)", () => {
+  it("says what did not happen, offers Retry, and shows the queued run waiting for a window", async () => {
+    const onRetry = vi.fn();
+    mount("chat-expenses", { onRetry });
+    const cards = await screen.findAllByTestId("browser-run-card");
+    expect(cards.map((card) => card.getAttribute("data-state"))).toEqual(["failed", "queued"]);
+    expect(within(cards[0]!).getByText("Timed out (3 tries) · form not submitted")).toBeTruthy();
+    fireEvent.click(within(cards[0]!).getByRole("button", { name: "Retry" }));
+    expect(onRetry).toHaveBeenCalled();
+    expect(within(cards[1]!).getByText("Waiting to browse vercel.com")).toBeTruthy();
+    expect(within(cards[1]!).getByText("2/2 windows busy · queued next")).toBeTruthy();
+    expect(within(cards[1]!).queryByTestId("browser-live-view")).toBeNull();
+  });
+
+  // Fault: a host with no retry path shows a Retry button that does nothing.
+  it("hides actions the host cannot perform", async () => {
+    render(<ChatBrowserRuns client={createBrowserRunsFixtureClient({ now })} chatId="chat-expenses" refreshMs={0} />);
+    const cards = await screen.findAllByTestId("browser-run-card");
+    expect(within(cards[0]!).queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(within(cards[0]!).queryByRole("button", { name: "Open in Browser" })).toBeNull();
+  });
+});
+
+describe("Chat · first browser task on a computer (84.8)", () => {
+  it("asks once per computer; Allow starts the run and the hint links Settings › Browser", async () => {
+    const onOpenSettings = vi.fn();
+    const client = mount("chat-compare", { onOpenSettings });
+    const card = await screen.findByTestId("browser-run-card");
+    expect(within(card).getByText("Allow browser access?")).toBeTruthy();
+    expect(within(card).getByText("pi · Main computer · first use")).toBeTruthy();
+    expect(within(card).getByText("Uses your Agents profile. Risky steps ask first.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Settings › Browser" }));
+    expect(onOpenSettings).toHaveBeenCalled();
+    fireEvent.click(within(card).getByRole("button", { name: "Allow" }));
+    await waitFor(() => expect(screen.getByTestId("browser-run-card").getAttribute("data-state")).toBe("browsing"));
+    expect((await client.agentAccess.get({ computerId: "computer:primary" })).state).toBe("allowed");
+  });
+});
+
+describe("Approval card kinds (84.0 Browser/Approval)", () => {
+  const base = { approvalId: "a1", title: "codex wants to sign in", why: null, origin: "github.com", expiresAt: now().toISOString() };
+
+  it("treats a sign-in as a hand-off: Only you, Take control, Skip this site", () => {
+    const onDecide = vi.fn();
+    render(<ApprovalCard approval={{ ...base, riskClass: "sign_in" }} computerName="Main computer" onDecide={onDecide} onTakeControl={vi.fn()} />);
+    expect(screen.getByText("Only you")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Approve/ })).toBeNull();
+    fireEvent.keyDown(screen.getByTestId("browser-approval"), { key: "Enter", metaKey: true });
+    // Fault: ⌘↵ approves a sign-in, so the agent types credentials.
+    expect(onDecide).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Skip this site" }));
+    expect(onDecide).toHaveBeenCalledWith("not_now");
+  });
+
+  it("offers Approve once for a delete", () => {
+    render(<ApprovalCard approval={{ ...base, title: "Cancel subscription", riskClass: "delete" }} computerName="Main computer" onDecide={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Approve once" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Approve for this chat" })).toBeNull();
+  });
+});
+
+describe("Needs you hand-off and the overlay (84.13, 84.14)", () => {
+  it("holds the page, says nothing was submitted, and offers Take control or Stop the run", async () => {
+    const run = (await createBrowserRunsFixtureClient({ now }).get({ runId: "run-2fa" })) as BrowserRun;
+    const onTakeControl = vi.fn();
+    render(<BrowserHandoffCard run={{ ...run, actorLabel: "Ledger" }} actorKind="Employee" onTakeControl={onTakeControl} onStop={vi.fn()} />);
+    expect(screen.getByText("Ledger needs 2FA · github.com")).toBeTruthy();
+    expect(screen.getByText("Employee")).toBeTruthy();
+    expect(screen.getByText(/^Holds until \d\d:\d\d$/)).toBeTruthy();
+    expect(screen.getByText(/nothing submitted\.$/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Stop the run" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Take control" })[0]!);
+    expect(onTakeControl).toHaveBeenCalled();
+  });
+
+  it("shows the overlay run with its approval and the voice hint, except for purchases", async () => {
+    const client = createBrowserRunsFixtureClient({ now });
+    const booking = await client.get({ runId: "run-booking" });
+    render(<OverlayBrowserRun run={booking} onAction={vi.fn()} onDecide={vi.fn()} />);
+    expect(screen.getByTestId("browser-approval")).toBeTruthy();
+    expect(screen.getByText("Say “yes” to approve.")).toBeTruthy();
+    cleanup();
+    render(<OverlayBrowserRun run={await client.get({ runId: "run-pay" })} onAction={vi.fn()} onDecide={vi.fn()} />);
+    // Fault: a purchase approved by voice.
+    expect(screen.queryByText("Say “yes” to approve.")).toBeNull();
+  });
+
+  it("dims the live view on a hand-off so the page reads as hidden from the agent", async () => {
+    const run = await createBrowserRunsFixtureClient({ now }).get({ runId: "run-2fa" });
+    render(<RunCard run={run} onAction={vi.fn()} />);
+    expect(screen.getByTestId("browser-live-view").getAttribute("data-mode")).toBe("hidden");
+  });
+});

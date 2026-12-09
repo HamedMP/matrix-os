@@ -10,6 +10,8 @@ export * from "./StepList.js";
 export * from "./AgentBrowserPanel.js";
 export * from "./BrowserRunsView.js";
 export * from "./BrowserTabRun.js";
+export * from "./ChatBrowserRuns.js";
+export * from "./HandoffSurfaces.js";
 export * from "./AgentAccessSettings.js";
 export * from "./default-client.js";
 export * from "./surfaces.js";
