@@ -1,0 +1,66 @@
+import { sql } from "kysely";
+import { hasVerifiedClerkBrowserSession, type ClerkAuth } from "../clerk-auth.js";
+import type { PlatformDB } from "../db.js";
+import { runPlatformMigration } from "../migration-runner.js";
+import { createManagedEnrollmentApp } from "./managed-enrollment-app.js";
+import { HeadscaleController } from "./headscale-controller.js";
+import { cleanNetworkGrant } from "./network-cleanup.js";
+import { migrateComputeEnrollment } from "./enrollment-migration.js";
+import { migrateComputeNetwork } from "./network-migration.js";
+
+/** Installed capability is a dedicated control plane, configured only by its operator. */
+export async function createComputeNetworkRuntime(deps: {
+  db: PlatformDB; env: NodeJS.ProcessEnv; clerkAuth?: ClerkAuth;
+  canIssue(): Promise<boolean>; backgroundWorkersEnabled: boolean;
+}) {
+  const { MATRIX_HEADSCALE_ADMIN_ORIGIN: admin, MATRIX_HEADSCALE_ADMIN_TOKEN: token,
+    MATRIX_HEADSCALE_LOGIN_ORIGIN: login, MATRIX_COMPUTE_ENROLLMENT_ORIGIN: origin } = deps.env;
+  if (![admin, token, login, origin].some(Boolean)) return null;
+  if (!admin || !token || !login || !origin) throw new Error("Incomplete compute network configuration");
+  const controller = new HeadscaleController(admin, token);
+  // Check again on each issue so corrected policy can recover without a restart.
+  try {
+    await controller.checkPolicy();
+  } catch (error) {
+    console.warn("[compute-network] controller policy unavailable", error instanceof Error ? "error" : "failure");
+  }
+  const routes = createManagedEnrollmentApp({
+    db: deps.db, controller, loginServer: login, publicOrigin: origin, canIssue: deps.canIssue,
+    edgeSecret: deps.env.EDGE_ROUTER_SECRET,
+    async humanOwner(request) {
+      const bearer = /^Bearer ([^\s,]{1,8192})$/.exec(request.headers.get("authorization") ?? "")?.[1];
+      if (!bearer || !deps.clerkAuth) return null;
+      const identity = await deps.clerkAuth.verify(bearer);
+      return identity.userId && hasVerifiedClerkBrowserSession(identity, identity.userId) ? identity.userId : null;
+    },
+  });
+  await deps.db.ready;
+  await runPlatformMigration(deps.db.kysely, async trx => {
+    await migrateComputeEnrollment(trx);
+    await migrateComputeNetwork(trx);
+  }, { scope: "compute-node-network", revision: { generation: 1, fingerprint: "compute-node-network-v1" }, deadlockAttempts: 12 });
+
+  let inFlight: Promise<void> | undefined;
+  async function maintain() {
+    await deps.db.transaction(async trx => {
+      await sql`DELETE FROM compute_node_nonces WHERE (node_id, nonce) IN
+        (SELECT node_id, nonce FROM compute_node_nonces WHERE valid_until < now() ORDER BY valid_until LIMIT 500)`.execute(trx.executor);
+      await sql`DELETE FROM compute_node_enrollments WHERE id IN (SELECT id FROM compute_node_enrollments
+        WHERE status IN ('pending','denied') AND expires_at < now() ORDER BY expires_at LIMIT 500)`.execute(trx.executor);
+      await sql`DELETE FROM compute_network_grants WHERE attempt_id IN (SELECT attempt_id FROM compute_network_grants
+        WHERE provider_key_id IS NULL AND expires_at < now() - INTERVAL '1 day' ORDER BY expires_at LIMIT 500)`.execute(trx.executor);
+    });
+    for (let count = 0; count < 10; count++) {
+      if (!(await cleanNetworkGrant(deps.db,controller))) break;
+    }
+  }
+  function tick() {
+    if (inFlight) return;
+    inFlight = maintain().catch((error: unknown) => {
+      console.warn("[compute-network] maintenance deferred", error instanceof Error ? "error" : "failure");
+    }).finally(() => { inFlight = undefined; });
+  }
+  const timer = deps.backgroundWorkersEnabled ? setInterval(tick, 15_000) : undefined;
+  timer?.unref();
+  return { routes, async shutdown() { clearInterval(timer); await inFlight; } };
+}
