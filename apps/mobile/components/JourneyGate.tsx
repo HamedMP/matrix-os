@@ -10,6 +10,8 @@ import {
 } from "@/lib/journey";
 import { allowsExternalPurchaseLinks } from "@/lib/store-policy";
 
+import { HOSTED_GATEWAY_URL } from "@/lib/hosted-origin";
+
 const SUPPORT_URL = "mailto:support@matrix-os.com";
 
 interface JourneyGateProps {
@@ -72,15 +74,15 @@ interface PlanRequiredProps {
 
 function PlanRequired({ detail, plansUrl, ownHostSetup, onOpenUrl, onRefresh, onSignOut }: PlanRequiredProps) {
   const hostSetup = ownHostSetup && <PrimaryButton label="Use your own computer" testID="journey-own-host"
-    onPress={() => onOpenUrl("https://app.matrix-os.com/connect?host=1")} />;
+    onPress={() => onOpenUrl(`${HOSTED_GATEWAY_URL}/connect?host=1`)} />;
   if (!allowsExternalPurchaseLinks()) {
     // Store builds: local, neutral copy only. The server detail and plans URL
     // point at purchasing outside the app, so neither is shown here.
     return (
       <Centered scrollable>
-        <Title>{ownHostSetup ? "Connect your computer" : "No active plan"}</Title>
+        <Title>{ownHostSetup ? "Set up your workspace" : "No active plan"}</Title>
         {hostSetup}
-        <Body>This account doesn’t have an active Matrix computer plan. If you expected access, check again or sign in with another account.</Body>
+        <Body>{ownHostSetup ? "Run Matrix for free on a computer you own." : "This account doesn’t have an active Matrix computer plan. If you expected access, check again or sign in with another account."}</Body>
         <PrimaryButton label="Check again" testID="journey-refresh" onPress={onRefresh} />
         <PrimaryButton label="Sign out" testID="journey-sign-out" onPress={onSignOut} />
         <PrimaryButton label="Contact support" testID="journey-support" onPress={() => onOpenUrl(SUPPORT_URL)} />
@@ -89,7 +91,7 @@ function PlanRequired({ detail, plansUrl, ownHostSetup, onOpenUrl, onRefresh, on
   }
   return (
     <Centered>
-      <Title>{ownHostSetup ? "Choose where to run Matrix" : "Choose your plan"}</Title>
+      <Title>{ownHostSetup ? "Set up your workspace" : "Choose your plan"}</Title>
       {hostSetup}
       <Body>{detail}</Body>
       {plansUrl ? (

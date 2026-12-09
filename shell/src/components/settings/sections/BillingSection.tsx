@@ -1,7 +1,7 @@
 "use client";
 
 import type { CSSProperties } from "react";
-import { desktopPalette, palette } from "@matrix-os/brand";
+import { CtaButton, desktopPalette, palette } from "@matrix-os/brand";
 import { Badge } from "@/components/ui/badge";
 import { useJourney } from "@/hooks/useJourney";
 import { useMatrixBillingAccess } from "@/hooks/useMatrixBillingAccess";
@@ -60,9 +60,7 @@ function BillingStatusBadge({
 function OwnHostSetupLink() {
   const { state, status } = useJourney();
   if (status !== "ready" || !state?.ownHostSetup) return null;
-  return <a className="block rounded-md border p-4 text-forest underline" href="/connect?host=1">
-    Host your workspace on your own computer for free
-  </a>;
+  return <CtaButton variant="outline" href="/connect?host=1">Use your own computer</CtaButton>;
 }
 
 export function BillingSection({

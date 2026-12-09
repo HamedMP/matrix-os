@@ -388,7 +388,7 @@ export async function electWorkspaceHost(trx: PlatformDB, owner: string, machine
 
 export function workspaceHostResponse(link: OwnedMachineLink | null, now: Date) {
   const host = link ? {
-    machineId: link.machine.machineId, runtimeSlot: link.machine.runtimeSlot,
+    machineId: link.machine.machineId, name: link.displayName, runtimeSlot: link.machine.runtimeSlot,
     status: ownedComputerStatus(link, now) === 'online' ? 'online' : 'offline',
     path: `/vm/${encodeURIComponent(link.machine.handle)}/~runtime/${encodeURIComponent(link.machine.runtimeSlot)}/`,
   } : null;

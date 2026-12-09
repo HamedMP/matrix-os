@@ -13,7 +13,7 @@ describe('owned computer connect page', () => {
       if (url.endsWith('owned-computers')) return Response.json({ computers: [{ machineId, name: 'Lab', status: 'online' }] });
       if (init.method === 'PUT') {
         expect(JSON.parse(String(init.body))).toEqual({ machineId });
-        return Response.json({ host: { machineId, path, status: 'online' } });
+        return Response.json({ host: { machineId, path, name: 'Lab', status: 'online' } });
       }
       return Response.json({ host: null });
     });
@@ -24,9 +24,13 @@ describe('owned computer connect page', () => {
     });
     try {
       const doc = page.window.document;
-      await vi.waitFor(() => expect(doc.querySelector('#hosts button')?.textContent).toBe('Use Lab as host'));
+      await vi.waitFor(() => expect(doc.querySelector('#hosts button')?.textContent).toBe('Lab'));
       doc.querySelector<HTMLButtonElement>('#hosts button')!.click();
+      expect(fetch.mock.calls.filter(([, init]) => init.method === 'PUT')).toHaveLength(0);
+      expect(doc.querySelector('#selection-detail')?.textContent).toContain('Lab');
+      doc.querySelector<HTMLButtonElement>('#confirm-host')!.click();
       await vi.waitFor(() => expect(doc.querySelector('#workspace')?.getAttribute('href')).toBe(path));
+      expect(doc.getElementById('status')?.textContent).toContain('Lab');
     } finally { page.window.close(); }
   });
 
