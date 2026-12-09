@@ -248,18 +248,24 @@ export async function decideOrgRequest(db: PlatformDB, input: { userId: string; 
 }
 
 /**
- * An admin turns a listing's approval on or off. A first approval is for the listing's live
- * release. An approval that exists keeps the release it was given for: turning it back on never
- * approves more than was reviewed (a broader release goes through a request).
+ * An admin turns a listing's approval off, or back on. It only switches an approval that an admin
+ * gave by approving a request (decideOrgRequest), which is where the scopes were shown: the row
+ * keeps the release and the scopes that were reviewed, and switching it on restores exactly those.
+ *
+ * It never creates an approval. A listing with no approval, on or off, is `conflict` and nothing
+ * is stored, so no scope set is captured for a later switch on. So is switching on a row that
+ * names no reviewed release (from before approvals did). The first approval of a listing, and
+ * access a newer release adds, go through a request.
  */
 export async function setOrgApproval(db: PlatformDB, userId: string, orgId: string, listingId: string, enabled: boolean): Promise<void> {
   await requireRole(db, userId, orgId, true);
   await db.transaction(async trx => {
-    const live = await trx.executor.selectFrom('store_listings as l').innerJoin('store_listing_versions as v', 'v.id', 'l.live_version_id')
-      .select(['v.id', 'v.capabilities']).where('l.id', '=', listingId).executeTakeFirst();
-    await trx.executor.insertInto('org_store_listing_approvals')
-      .values({ org_id: orgId, listing_id: listingId, enabled, version_id: live?.id ?? null, scopes: JSON.stringify(live ? storeScopeSet(capabilitiesOf(live.capabilities)) : []) })
-      .onConflict(oc => oc.columns(['org_id', 'listing_id']).doUpdateSet({ enabled, revision: sql`org_store_listing_approvals.revision + 1` })).execute();
+    await lockOrgStore(trx, orgId);
+    let update = trx.executor.updateTable('org_store_listing_approvals').set({ enabled, revision: sql`revision + 1` })
+      .where('org_id', '=', orgId).where('listing_id', '=', listingId);
+    if (enabled) update = update.where('version_id', 'is not', null);
+    const switched = await update.returning('listing_id').executeTakeFirst();
+    if (!switched) throw new StoreError('conflict');
   });
 }
 

@@ -149,9 +149,12 @@ describe('an org approval covers the release the admin reviewed (R-OR-3, R-OR-5)
     expect((await orgInstallGate(db, 'user_maya', 'org_beta', 'ledger-sync')).decision).toBe('approval_required');
   });
 
-  it('an admin approving a listing directly approves its live release', async () => {
+  // Codex r8 P0-1: the toggle gave a first approval for scopes no admin was shown.
+  it('an admin cannot approve a listing directly: a first approval answers a request', async () => {
     await listing('pay-desk', [{ id: 'stripe', actions: ['list_invoices'] }]);
-    await setOrgApproval(db, 'user_rosa', 'org_beta', 'pay-desk', true);
+    await expect(setOrgApproval(db, 'user_rosa', 'org_beta', 'pay-desk', true)).rejects.toMatchObject({ code: 'conflict' });
+    expect((await orgInstallGate(db, 'user_maya', 'org_beta', 'pay-desk')).decision).toBe('approval_required');
+    await decide(await approve('pay-desk'));
     expect((await orgInstallGate(db, 'user_maya', 'org_beta', 'pay-desk')).decision).toBe('instant');
     await release('pay-desk', 2, [{ id: 'stripe', actions: ['list_invoices', 'create_refund'] }]);
     expect((await orgInstallGate(db, 'user_maya', 'org_beta', 'pay-desk')).decision).toBe('approval_required');

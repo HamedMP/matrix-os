@@ -159,6 +159,10 @@ export const StoreOrgActionSchema = z.discriminatedUnion("type", [
    * release's whole scope set (`conflict`). A decline needs neither.
    */
   z.strictObject({ type: z.literal("decide"), requestId: z.uuid(), baseRevision: z.number().int().min(1), decision: z.enum(["approved", "declined"]), versionId: StoreVersionIdSchema.optional(), scopesDigest: StoreScopeDigestSchema.optional() }),
+  /**
+   * Switches an approval the org already has (a row of `approved`) off or back on. It never gives
+   * a first approval: a listing without one answers `conflict`. First approvals are `decide`.
+   */
   z.strictObject({ type: z.literal("set_approval"), listingId: StoreListingIdSchema, enabled: z.boolean() }),
 ]);
 export type StoreOrgAction = z.infer<typeof StoreOrgActionSchema>;
