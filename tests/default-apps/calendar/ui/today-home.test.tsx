@@ -304,19 +304,37 @@ describe("Calendar Today home Upcoming", () => {
     expect(screen.getByRole("heading", { name: /^Today/ })).toBeTruthy();
   });
 
+  // Fault (Codex r9 P1 7): with a calendar hidden, Upcoming claimed there was nothing else this week.
+  it("does not say nothing else is coming while a calendar is hidden", async () => {
+    const { store } = await setup({ officeBridge: on, events: [] });
+    act(() => { store.setCalendarVisible("family", false); });
+    await settle();
+    const upcomingSection = screen.getByRole("heading", { name: "Upcoming" }).closest("section")!;
+    await waitFor(() => expect(within(upcomingSection).getByText(/Couldn.t check every calendar for the next days/)).toBeTruthy());
+    expect(within(upcomingSection).queryByText("Nothing else this week.")).toBeNull();
+  });
+
   // Fault: a failed read of the next days reads as an empty week.
-  it("says it couldn't check the next days when that read fails", async () => {
+  // Copy pass (visual-copy-office #1): an error says how to fix it, with a Retry that reads again.
+  it("says it couldn't check the next days when that read fails, and Retry reads again", async () => {
     const { store } = await setup({ officeBridge: on, preferences: { view: "day" } });
     await settle();
     cleanup();
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    let fail = true;
+    const read = vi.fn((start: string, end: string) => (fail ? Promise.reject(new Error("calendar unreadable")) : store.readEventRange(start, end)));
     render(<CalendarHome state={store.getSnapshot()} now={NOW} canCreate onView={() => undefined} onNew={() => undefined}
-      onProposal={() => undefined} onDecline={async () => undefined} readEvents={() => Promise.reject(new Error("calendar unreadable"))}
+      onProposal={() => undefined} onDecline={async () => undefined} readEvents={read}
       declines={{ declining: [], limitReached: false, start: vi.fn(), undo: vi.fn() }} />);
     await settle();
     const upcomingSection = screen.getByRole("heading", { name: "Upcoming" }).closest("section")!;
     await waitFor(() => expect(within(upcomingSection).getByText("Couldn't check the next days.")).toBeTruthy());
     expect(within(upcomingSection).queryByText("Nothing else this week.")).toBeNull();
+    const todaySection = screen.getByRole("heading", { name: /^Today/ }).closest("section")!;
+    expect(within(todaySection).getByRole("alert").textContent).toContain("Couldn't load events.");
+    fail = false;
+    fireEvent.click(within(todaySection).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(within(upcomingSection).queryByText("Couldn't check the next days.")).toBeNull());
   });
 });
 
