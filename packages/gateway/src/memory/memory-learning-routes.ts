@@ -5,6 +5,7 @@ import { z } from "zod/v4";
 import { isRequestPrincipalError, mapRequestPrincipalError, type RequestPrincipal } from "../request-principal.js";
 import { MATRIX_MCP_RUN_CONTEXT_KEY, type MatrixMcpRunContext } from "../chat/matrix-mcp-launch.js";
 import { ws5GateEnabled } from "../chat/ws5-gates.js";
+import type { ChatMemoryContextSource } from "./context-builder.js";
 import { MemoryConflictError, MemoryNotStoredError } from "./errors.js";
 import { MemoryRememberToolInputSchema, type MemoryLearningService } from "./learning.js";
 import type { MemoryPort } from "./port.js";
@@ -37,6 +38,7 @@ function fail(context: Context, error: unknown) {
 export function createMemoryLearningRoutes(options: {
   learning: MemoryLearningService | null;
   port: MemoryPort | null;
+  recordMemoryUsage?: ChatMemoryContextSource["recordUsage"];
   getPrincipal(context: Context): RequestPrincipal;
   env?: Readonly<Record<string, string | undefined>>;
 }): Hono {
@@ -55,13 +57,14 @@ export function createMemoryLearningRoutes(options: {
 
   routes.post("/api/memory/remember", bodyLimit({ maxSize: 8 * 1024 }), async (context) => {
     try {
-      const { owner, run, learning, mayRemember } = access(context);
+      const { owner, run, delegated, learning, mayRemember } = access(context);
       if (!mayRemember) return context.json({ error: { code: "forbidden", message: "This run cannot save memories." } }, 403);
-      const outcome = await learning.remember(owner, run, MemoryRememberToolInputSchema.parse(await context.req.json()));
+      const outcome = await learning.remember(owner, run, MemoryRememberToolInputSchema.parse(await context.req.json()), delegated);
       if (!outcome.stored) return context.json({ stored: false, reason: outcome.reason, text: outcome.text });
-      return context.json({ stored: true, created: outcome.created, state: outcome.state, item: MemoryItemSchema.parse(outcome.item),
-        text: outcome.state === "active" ? "Remembered. The owner can change it any time in Memory."
-          : "Saved as a suggestion. The owner decides whether Matrix keeps it." });
+      const text = outcome.state === "active" ? "Remembered. The owner can change it any time in Memory."
+        : "Saved as a suggestion. The owner decides whether Matrix keeps it.";
+      if (delegated) return context.json({ stored: true, state: outcome.state, text });
+      return context.json({ stored: true, created: outcome.created, state: outcome.state, item: MemoryItemSchema.parse(outcome.item), text });
     } catch (error: unknown) { return fail(context, error); }
   });
 
@@ -73,6 +76,7 @@ export function createMemoryLearningRoutes(options: {
       // Search and browse share one scope filter: private never reaches a shared chat, other projects never leak.
       const items = await port.recallForConsumer(owner, { kind: "chat", shared: runChat?.shared ?? false,
         ...(runChat?.projectId ? { projectId: runChat.projectId } : {}), ...(input.query ? { query: input.query } : {}) }, input.limit);
+      if (runChat?.chatId) options.recordMemoryUsage?.(items.map((item) => item.id), runChat.chatId);
       return context.json({ memories: items.map((item) => ({ id: item.id, content: item.content, kind: item.kind, pinned: item.pinned })) });
     } catch (error: unknown) { return fail(context, error); }
   });

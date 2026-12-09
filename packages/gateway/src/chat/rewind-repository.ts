@@ -186,7 +186,7 @@ export class ChatRewindRepository {
       coalesce(bool_or(NOT (event_type IN ('run.message', 'run.activity', 'run.completed', 'run.failed', 'run.aborted')
         AND coalesce(coalesce(revision_run_id, payload->>'runId') = ${request.cancelRunId}, false))), false) AS incompatible
       FROM chat_outbox WHERE chat_id=${chatId} AND revision > ${request.baseRevision} AND revision <= ${chat.revision}
-        AND event_type <> 'chat.user_state_updated'`.execute(tx);
+        AND event_type NOT IN ('chat.user_state_updated', 'chat.memory.remembered')`.execute(tx);
     const boundary = revisions.rows[0]!;
     if (boundary.incompatible || Number(boundary.covered) !== chat.revision - request.baseRevision) throw conflict();
   }

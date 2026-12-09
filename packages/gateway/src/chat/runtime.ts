@@ -28,6 +28,7 @@ export async function createCanonicalChatRuntime(options: Omit<ConstructorParame
   });
   const agents = options.agents ?? new ChatAgentStore({ homePath: options.homePath, db: options.repository.kysely });
   if (!options.agents) await agents.bootstrap();
+  const memory = createChatMemoryContextSource(options.repository.kysely as never);
   const context = new ChatAgentContext({
     repository: options.repository, agents, recipes, enabled: options.enabled ?? (() => true),
     admitJevWorkflow: options.admitJevWorkflow,
@@ -41,7 +42,10 @@ export async function createCanonicalChatRuntime(options: Omit<ConstructorParame
         return read(repository);
       })),
     ...(options.botChats ? { botChats: options.botChats } : {}),
-    memory: createChatMemoryContextSource(options.repository.kysely as never),
+    memory,
   });
-  return { agents, recipes, context, orchestrator: new CanonicalChatOrchestrator({ ...options, agentContext: context }) };
+  return {
+    agents, recipes, context, recordMemoryUsage: memory.recordUsage, closeMemoryUsage: memory.close,
+    orchestrator: new CanonicalChatOrchestrator({ ...options, agentContext: context }),
+  };
 }

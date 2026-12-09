@@ -67,7 +67,7 @@ const finishRun = () => sql`UPDATE chat_runs SET status = 'completed' WHERE id =
 function runTools() {
   const app = new Hono();
   app.use("*", async (c, next) => { c.set(MATRIX_MCP_RUN_CONTEXT_KEY as never, { actorId: ownerId, runId, scope: "chat_call" } as never); await next(); });
-  app.route("/", createMemoryLearningRoutes({ learning: new MemoryLearningService(h.fixture.db as never, memory, env),
+  app.route("/", createMemoryLearningRoutes({ learning: new MemoryLearningService(h.chats, memory, env),
     port: createMemoryPort(memory), getPrincipal: () => ({ source: "jwt", userId: ownerId }), env }));
   return async (path: string, body: unknown) => (await app.request(path, {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
@@ -90,8 +90,8 @@ it("stops a chat run from recalling or saving private memory once its project is
   // A shared chat never teaches Matrix about its owner either.
   expect(await tools("/api/memory/remember", { content: "I prefer short answers", kind: "preference" })).toMatchObject({ stored: false, reason: "shared_chat" });
   // The same answer for a run dispatched after publication.
-  const dispatched = await createChatMemoryContextSource(h.fixture.db as never, env).forRun(h.owner(), chatId, { recordUsage: false });
-  expect(dispatched?.items.map((item) => item.content)).toEqual(["Prefers metric units"]);
+  const dispatched = await createChatMemoryContextSource(h.fixture.db as never, env).forRun(h.owner(), chatId);
+  expect(dispatched?.memory.items.map((item) => item.content)).toEqual(["Prefers metric units"]);
 });
 
 // Fault: the project is published while a private run is still working, so private facts already in that run's

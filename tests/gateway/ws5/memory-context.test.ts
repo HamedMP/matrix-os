@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { sql } from "kysely";
 import { ChatAgentContext, chatDispatchContext, contextPrompt } from "../../../packages/gateway/src/chat/agent-context.js";
 import { createChatMemoryContextSource, MEMORY_CONTEXT_MAX_ITEMS } from "../../../packages/gateway/src/memory/context-builder.js";
+import { createMemoryUsageRecorder } from "../../../packages/gateway/src/memory/usage-recorder.js";
 import { MemoryRepository } from "../../../packages/gateway/src/memory/repository.js";
 import { createWs5TestApp, seedChatMessages } from "./ws5-test-app.js";
 
@@ -20,15 +21,15 @@ it("puts pinned memories first, caps the items and text, and records where they 
   await h.chats.create(h.owner(), { id: "chat_ctx", clientRequestId: "req_ctx_chat", title: "Context" });
   const memories = createChatMemoryContextSource(h.fixture.db as never, on);
   // Fault: looking memories up without sending them (a preview, a steering restart) counts as a use.
-  const context = await memories.forRun(h.owner(), "chat_ctx", { recordUsage: false });
-  expect(context!.items[0]).toEqual({ content: "Always answer in English", kind: "instruction", pinned: true });
-  expect(context!.items).toHaveLength(MEMORY_CONTEXT_MAX_ITEMS);
-  expect(context!.truncated).toBe(true);
-  await new Promise((resolve) => setTimeout(resolve, 100));
+  const selected = await memories.forRun(h.owner(), "chat_ctx");
+  expect(selected!.memory.items[0]).toEqual({ content: "Always answer in English", kind: "instruction", pinned: true });
+  expect(selected!.memory.items).toHaveLength(MEMORY_CONTEXT_MAX_ITEMS);
+  expect(selected!.memory.truncated).toBe(true);
   expect(await memory.usages(h.owner(), pinned.item.id)).toEqual([]);
   // A dispatched run records where its memories were used.
-  expect(await memories.forRun(h.owner(), "chat_ctx")).toEqual(context);
-  await expect.poll(async () => (await memory.usages(h.owner(), pinned.item.id)).map((usage) => usage.consumerId)).toEqual(["chat_ctx"]);
+  selected!.recordUsage();
+  await memories.close();
+  expect((await memory.usages(h.owner(), pinned.item.id)).map((usage) => usage.consumerId)).toEqual(["chat_ctx"]);
 });
 
 it("keeps private memories out of shared chats, project memories in their project, and is off with the flag", async () => {
@@ -73,4 +74,61 @@ it("adds owner memories to the run context and the prompt as data, not instructi
   expect(prompt).toContain("\"ownerMemories\":[{\"content\":\"Prefers short answers\"");
   expect(prompt.endsWith("Current user request:\nSummarise my week")).toBe(true);
   expect(contextPrompt("Hi", undefined)).toBe("Hi");
+});
+
+it("batches pending usage behind one writer and drains it before shutdown", async () => {
+  const saved = await memory.remember(h.owner(), { content: "Uses pnpm", kind: "fact", source, state: "active" });
+  await h.chats.create(h.owner(), { id: "chat_usage_queue", clientRequestId: "req_usage_queue", title: "Context" });
+  const db = h.fixture.db;
+  const transaction = db.transaction.bind(db);
+  const held = Promise.withResolvers<void>();
+  let writeTail: Promise<unknown> = held.promise;
+  const writes = vi.spyOn(db, "transaction").mockImplementation(() => {
+    const builder = transaction();
+    const execute = builder.execute.bind(builder);
+    return Object.assign(builder, { execute: (callback: Parameters<typeof execute>[0]) => {
+      const write = writeTail.then(() => execute(callback));
+      writeTail = write;
+      return write;
+    } });
+  });
+  const memories = createChatMemoryContextSource(db as never, on);
+  try {
+    for (let i = 0; i < 3; i++) {
+      const selected = await memories.forRun(h.owner(), "chat_usage_queue");
+      expect(selected).toBeDefined();
+      selected!.recordUsage();
+    }
+    expect(writes).toHaveBeenCalledTimes(1);
+    const closed = memories.close();
+    held.resolve();
+    await closed;
+    expect(writes).toHaveBeenCalledTimes(2);
+    expect(await memory.usages(h.owner(), saved.item.id)).toMatchObject([{ consumerId: "chat_usage_queue" }]);
+    expect(await memory.get(h.owner(), saved.item.id)).toMatchObject({ useCount: 3 });
+  } finally {
+    held.resolve();
+    writes.mockRestore();
+    await Promise.allSettled([writeTail]);
+    await memories.close?.();
+  }
+});
+
+it("drops the oldest pending usage and retains at most 50 consumers per memory", async () => {
+  const oldest = await memory.remember(h.owner(), { content: "Uses Linux", kind: "fact", source, state: "active" });
+  const saved = await memory.remember(h.owner(), { content: "Uses pnpm", kind: "fact", source, state: "active" });
+  const recorder = createMemoryUsageRecorder(h.fixture.db as never);
+  const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  try {
+    recorder.enqueue([oldest.item.id], "chat_usage_oldest");
+    for (let i = 0; i < 1_002; i++) recorder.enqueue([saved.item.id], `chat_usage_${i}`);
+    await recorder.close();
+    expect((await memory.get(h.owner(), oldest.item.id)).useCount).toBe(0);
+    expect((await memory.get(h.owner(), saved.item.id)).useCount).toBe(1_000);
+    expect(await memory.usages(h.owner(), saved.item.id)).toHaveLength(50);
+    expect(warning).toHaveBeenCalledWith(expect.stringContaining("dropped oldest"), expect.any(Number));
+  } finally {
+    await recorder.close();
+    warning.mockRestore();
+  }
 });

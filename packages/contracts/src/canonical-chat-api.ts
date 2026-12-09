@@ -1,3 +1,4 @@
+import { MemoryIdSchema } from "#memory";
 import { ChatRunContextSchema } from "#chat-agent-context";
 import { BrowserApprovalIntentSchema, browserCanonicalDecision } from "#browser-chat-approval";
 import { z } from "zod/v4";
@@ -59,7 +60,14 @@ export const CanonicalChatOutboxEventTypeSchema = z.enum([
   "bot.task.updated",
   "bot.authority.changed",
   "bot.memory.remembered",
+  "chat.memory.remembered",
 ]);
+
+export const CanonicalChatMemoryRememberedPayloadSchema = z.object({
+  chatId: CanonicalChatSchema.shape.id,
+  memoryId: MemoryIdSchema,
+}).strict();
+export type CanonicalChatMemoryRememberedPayload = z.infer<typeof CanonicalChatMemoryRememberedPayloadSchema>;
 
 export const CanonicalChatStreamEventSchema = z.object({
   cursor: CanonicalChatEventCursorSchema,
@@ -67,7 +75,10 @@ export const CanonicalChatStreamEventSchema = z.object({
   revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   eventType: CanonicalChatOutboxEventTypeSchema,
   createdAt: IsoTimestampSchema,
-}).strict();
+  memoryId: MemoryIdSchema.optional(),
+}).strict().refine((event) => (event.eventType === "chat.memory.remembered") === (event.memoryId !== undefined), {
+  path: ["memoryId"], message: "Invalid memory event metadata",
+});
 
 export const CanonicalChatStreamServerFrameSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("chat.stream.attached") }).strict(),

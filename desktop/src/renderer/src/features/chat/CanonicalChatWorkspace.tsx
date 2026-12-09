@@ -1,4 +1,4 @@
-import { DesktopForkProvenance, useDesktopChatBranching, useDesktopChatMemorySwitch } from "./use-desktop-chat-branching"; import { useDesktopRowFork } from "./use-desktop-row-fork";
+import { DesktopForkProvenance, useDesktopChatBranching, useDesktopChatMemorySwitch } from "./use-desktop-chat-branching"; import { useDesktopRecoveryFork } from "./use-desktop-row-fork";
 import { useDesktopNotificationView } from "../../lib/notification-view";
 import { PROJECT_SETUP_COMPOSER_CLASS, projectSetupDetailPresentation, projectSetupControlsMessageId } from "@matrix-os/ui";
 import { useDesktopProjectSetup } from "../project/use-desktop-project-setup";
@@ -9,7 +9,7 @@ import { useComposerSendHandoff } from "./use-composer-send-handoff";
 import { useChatSubmissionError } from "./use-chat-submission-error";
 import { BrowserPermissionReviewProvider, BrowserPermissionReminder, canonicalChatRunHarnessLabel } from "@matrix-os/ui";
 import { canonicalChatExecutionControls, canonicalChatFollowUp } from "@matrix-os/contracts";
-import { chatAttachmentComposerPolicy, planAwaitingApproval } from "@matrix-os/ui";
+import { chatAttachmentComposerPolicy, planAwaitingApproval, subscribeToChatMemoryRemembered, useChatMemoryRememberedTick, type ChatMemoryRememberedSubscribe } from "@matrix-os/ui";
 import { openChatProviderSettings } from "./open-chat-provider-settings";
 import { openProviderSettings } from "../settings/open-provider-settings";
 import { useProviderPreferences } from "../settings/provider-preferences";
@@ -555,7 +555,11 @@ function CanonicalChatWorkspaceContent({
     ? `${actorId}\u0000${authGeneration}\u0000${runtimeSlot}\u0000${controller.detail.record.chat.id}` : null;
   const credentialDisclosure = useChatCredentialDisclosure({ client, detail: controller.detail, scopeKey: credentialScopeKey });
   const artifactActions = useChatArtifactActions(api, controller.detail, projects);
-  const branchingActions = useDesktopChatBranching(api, controller.detail?.record.chat.id ?? null, () => { void controller.refresh(); }, { lastMessageId: controller.detail?.messages.at(-1)?.id, messageCount: controller.detail?.messages.length ?? 0 });
+  // A memory saved mid-reply shows its Remembered card at once (spec 2783 R15), from the owner chat stream.
+  const subscribeRemembered = useMemo<ChatMemoryRememberedSubscribe | null>(() => (eventSource
+    ? (chatId, listener) => subscribeToChatMemoryRemembered(eventSource, chatId, (notice) => listener(notice.memoryId)) : null), [eventSource]);
+  const remembered = useChatMemoryRememberedTick(subscribeRemembered, controller.detail?.record.chat.id ?? null);
+  const branchingActions = useDesktopChatBranching(api, controller.detail?.record.chat.id ?? null, () => { void controller.refresh(); }, { lastMessageId: controller.detail?.messages.at(-1)?.id, messageCount: controller.detail?.messages.length ?? 0, remembered });
   const memorySwitch = useDesktopChatMemorySwitch(api, controller.detail?.record.chat.id ?? null);
   const importedAssets = useImportedChatAssets(api, controller.detail?.record.chat.id);
 
@@ -580,9 +584,9 @@ function CanonicalChatWorkspaceContent({
   const recoverInNewChatRef = useRef<() => void>(() => undefined);
   // "Fork with another model" (spec 2783 R1) keeps a provider-locked conversation; null when the flags are off.
   const recoverInForkRef = useRef<(chatId: string, title: string) => void>(() => undefined);
-  const recoveryFork = useDesktopRowFork(api, (record) => recoverInForkRef.current(record.chat.id, record.chat.title));
-  const recoveryForkRef = useRef(recoveryFork.fork);
-  recoveryForkRef.current = recoveryFork.fork;
+  const recoveryFork = useDesktopRecoveryFork(api, controller.detail, (record) => recoverInForkRef.current(record.chat.id, record.chat.title));
+  const recoveryForkRef = useRef(recoveryFork);
+  useLayoutEffect(() => { recoveryForkRef.current = recoveryFork; });
   const performTranscriptAction = useCallback(async (action: ConversationActionPresentation) => {
     if (action.kind === "retry") {
       const admitted = await retryTurn(action.turnId);
@@ -592,7 +596,8 @@ function CanonicalChatWorkspaceContent({
     if (action.kind === "recovery") {
       if (action.recovery === "open_setup_terminal") openProviderSettings();
       else if (action.recovery === "select_provider") setModelPickerRequest((request) => request + 1);
-      else if (action.recovery === "fork_chat" && recoveryForkRef.current && controller.detail) recoveryForkRef.current(controller.detail.record);
+      // Awaited, so a failed fork rejects and the notice shows its error and keeps the action.
+      else if (action.recovery === "fork_chat" && recoveryForkRef.current) await recoveryForkRef.current();
       else recoverInNewChatRef.current();
       return;
     }
@@ -606,8 +611,8 @@ function CanonicalChatWorkspaceContent({
   const canPerformTranscriptAction = useCallback((action: ConversationActionPresentation) => (
     action.kind === "retry" || action.kind === "approval"
     || (action.kind === "recovery" && (action.recovery !== "select_provider" || modelPickerAvailable)
-      && (action.recovery !== "fork_chat" || recoveryFork.fork !== null))
-  ), [modelPickerAvailable, recoveryFork.fork]);
+      && (action.recovery !== "fork_chat" || recoveryFork !== null))
+  ), [modelPickerAvailable, recoveryFork]);
   const activeProjectSlug = projects.find((project) => (
     project.id === composerProjectId || project.slug === composerProjectId
   ))?.slug;
