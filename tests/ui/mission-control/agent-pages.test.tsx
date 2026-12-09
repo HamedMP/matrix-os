@@ -3,7 +3,7 @@ import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { MissionControlApp, addRef, createMissionFixtureClient, liveRefs, mentionToken } from "../../../packages/ui/src/mission-control/index.js";
-import { EmbedBlock } from "../../../packages/ui/src/mission-control/AgentBlocks.js";
+import { BlockView, EmbedBlock } from "../../../packages/ui/src/mission-control/AgentBlocks.js";
 
 const now = () => new Date("2026-12-09T10:00:00.000Z");
 beforeAll(() => {
@@ -157,6 +157,20 @@ describe("85.14 / 80.4 Child blocked on a permission · approve in the parent", 
     await waitFor(() => expect(decide).toHaveBeenCalledWith({ approvalId: "apr-runs-1", decision: "allow_session" }));
     expect(await within(block).findByText("Approved for this chat")).toBeTruthy();
     expect(within(block).queryByRole("button", { name: "Deny" })).toBeNull();
+  });
+
+  // Fault: the person approves without seeing the exact command or where it runs (Figma 85.16/85.18).
+  it("shows the exact command, whole and unredacted from replay, and where it runs; a title-only block has no code box", async () => {
+    render(<MissionControlApp client={createMissionFixtureClient({ now })} initialAgent="coordinator" />);
+    const page = await screen.findByTestId("agent-page");
+    const block = await within(page).findByRole("group", { name: "ws9-d2-runs wants to run pnpm install" });
+    const code = within(block).getByText("pnpm install --frozen-lockfile");
+    expect(code.tagName).toBe("PRE");
+    expect(code.closest(".ph-no-capture")).toBe(code);
+    expect(within(block).getByText("in matrix-os · Main computer")).toBeTruthy();
+    cleanup();
+    render(<BlockView onOpenAgent={vi.fn()} block={{ id: "b-a", position: "a1", revision: 0, createdAt: "2026-12-09T09:00:00.000Z", kind: "approval", approvalId: "apr-x", title: "x wants to run a command", state: "pending" }} />);
+    expect(screen.getByRole("group", { name: "x wants to run a command" }).querySelector("pre")).toBeNull();
   });
 });
 

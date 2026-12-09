@@ -29,6 +29,7 @@ function ApprovalBlock({ block }: { block: BlockOf<"approval"> }) {
   const [done, setDone] = useState<ApprovalDecision | null>(null);
   const [failed, setFailed] = useState(false);
   const pending = block.state === "pending" && done === null;
+  const where = block.where ? `in ${block.where.project} · ${block.where.computerName}` : null;
   const act = (decision: ApprovalDecision) => {
     if (!decide || busy) return;
     setBusy(true); setFailed(false);
@@ -44,13 +45,18 @@ function ApprovalBlock({ block }: { block: BlockOf<"approval"> }) {
         <span className="mc-title">{block.title}</span><span className="sx-spacer" />
         {done ? <Pill tone={done === "deny" ? "failed" : "done"}>{DECIDED_TEXT[done]}</Pill> : <Pill tone={pending ? "needs-you" : undefined}>{BLOCK_STATE_TEXT[block.state]}</Pill>}
       </div>
+      {/* The exact command, shown whole (wrapped, never truncated) and kept out of session replay. */}
+      {block.command ? <pre className="mc-approval-command ph-no-capture">{block.command}</pre> : null}
       {pending && decide ? (
-        <div className="sx-row-actions">
-          <Button tone="studio" size="sm" disabled={busy} onClick={() => act("allow_once")}>Approve</Button>
-          <Button tone="studio" variant="secondary" size="sm" disabled={busy} onClick={() => act("allow_session")}>Approve for this chat</Button>
-          <Button tone="studio" variant="ghost" size="sm" disabled={busy} onClick={() => act("deny")}>Deny</Button>
+        <div className="mc-approval-foot">
+          <div className="sx-row-actions">
+            <Button tone="studio" size="sm" disabled={busy} onClick={() => act("allow_once")}>Approve</Button>
+            <Button tone="studio" variant="secondary" size="sm" disabled={busy} onClick={() => act("allow_session")}>Approve for this chat</Button>
+            <Button tone="studio" variant="ghost" size="sm" disabled={busy} onClick={() => act("deny")}>Deny</Button>
+          </div>
+          {where ? <span className="mc-approval-where">{where}</span> : null}
         </div>
-      ) : pending ? <span className="sx-meta">Answer it in Activity or the agent's pane.</span> : null}
+      ) : pending ? <span className="sx-meta">Answer it in Activity or the agent's pane.{where ? ` ${where}.` : ""}</span> : null}
       {failed ? <p role="alert" className="sx-meta">Couldn't send the answer. Try again.</p> : null}
     </div>
   );
