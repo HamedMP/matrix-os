@@ -6,6 +6,7 @@ import { ResolveBotInteractionResponseSchema } from "#bots/interactions";
 import { CanonicalChatIdSchema } from "#canonical-chat";
 import type { PublicApiBinding } from "#public-api/bindings";
 import {
+  EmployeeMailboxState, MailAddress, MailIdentities, MailboxChoice, MailboxInbox, MailboxUpdate,
   HatchCommitRequestSchema, HatchCommitResponseSchema, HatchDraftCreateRequestSchema, HatchDraftDiscardRequestSchema,
   HatchDraftIdSchema, HatchDraftListQuerySchema, HatchDraftListResponseSchema, HatchDraftPatchRequestSchema, HatchDraftResponseSchema,
   RabbitActivityQuerySchema, RabbitActivityResponseSchema, RabbitAutonomyRequestSchema, RabbitGetResponseSchema,
@@ -52,6 +53,11 @@ const Removed = z.strictObject({ removed: z.literal(true) });
 export const OPERATIONS = {
   "rabbits.list": call("rabbits.read", RabbitListQuerySchema, RabbitListResponseSchema),
   "rabbits.get": call("rabbits.read", RabbitRef, RabbitGetResponseSchema),
+  "rabbits.mailbox.state": call("rabbits.approve", RabbitRef, EmployeeMailboxState),
+  "rabbits.mailbox.accounts": call("rabbits.approve", RabbitRef, z.strictObject({ accounts: z.array(MailboxChoice).max(50) })),
+  "rabbits.mailbox.identities": call("rabbits.approve", RabbitRef.extend(MailIdentities.shape), z.strictObject({ addresses: z.array(MailAddress).max(100) })),
+  "rabbits.mailbox.update": call("rabbits.approve", RabbitRef.extend(MailboxUpdate.shape), EmployeeMailboxState),
+  "rabbits.mailbox.inbox": call("rabbits.approve", RabbitRef, MailboxInbox),
   "rabbits.profile": call("rabbits.read", RabbitRef, RabbitProfileResponseSchema),
   // The gateway requires an interactive owner for a patch with workIdentity, including clearing it.
   "rabbits.update": call("rabbits.write", z.strictObject({ ...RabbitRef.shape, patch: RabbitPatchRequestSchema }), RabbitProfileResponseSchema),
@@ -123,6 +129,11 @@ function binding<Grantees extends PublicApiBinding["grantableTo"]>(title: string
 export const BINDINGS = {
   "rabbits.list": binding("List rabbits", read),
   "rabbits.get": binding("Show a rabbit", read),
+  "rabbits.mailbox.state": binding("Read employee mailbox settings", owner),
+  "rabbits.mailbox.accounts": binding("List connected mail accounts", owner),
+  "rabbits.mailbox.identities": binding("List verified sending addresses", owner),
+  "rabbits.mailbox.update": binding("Delegate or revoke a mailbox", owner),
+  "rabbits.mailbox.inbox": binding("Read recent employee mail", owner),
   "rabbits.profile": binding("Read a rabbit profile", read),
   "rabbits.update": binding("Edit a rabbit profile", write),
   "rabbits.pause": binding("Pause a rabbit", write),

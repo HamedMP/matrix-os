@@ -79,6 +79,7 @@ export class RabbitProfileRepository {
   async patch(ownerId: string, rabbitId: string, baseRevision: number, fields: RabbitProfileFields, at: string,
     character?: RabbitCharacterEdit): Promise<WriteOutcome<{ revision: number }>> {
     const sets = [
+      ...(fields.role === null || fields.workIdentity !== undefined ? [sql`mailbox = NULL`, sql`mailbox_revision = mailbox_revision + 1`] : []),
       character ? sql`instructions_pending_revision = revision + 1` : null,
       character?.blockHashes ? sql`character_block_hashes = COALESCE(character_block_hashes, ${character.blockHashes}::text[])` : null,
       fields.pronouns !== undefined ? sql`pronouns = ${fields.pronouns}` : null,

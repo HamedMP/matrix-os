@@ -108,7 +108,7 @@ export class RabbitRepository {
 
   async setArchived(db: Db, ownerId: string, rabbitId: string, archivedAt: string | null, handle?: string): Promise<void> {
     await sql`
-      UPDATE rabbit_profiles SET archived_at = ${archivedAt}, handle = COALESCE(${handle ?? null}, handle),
+      UPDATE rabbit_profiles SET mailbox = NULL, mailbox_revision = mailbox_revision + 1, archived_at = ${archivedAt}, handle = COALESCE(${handle ?? null}, handle),
         revision = revision + 1, updated_at = ${archivedAt ?? new Date().toISOString()}
       WHERE owner_id = ${ownerId} AND rabbit_id = ${rabbitId} AND NOT is_matrix_rabbit
     `.execute(db);

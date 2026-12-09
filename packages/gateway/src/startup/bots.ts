@@ -94,6 +94,7 @@ import type { BotContinuationAdmitter } from "../bots/continuations.js";
 import { createBotStateTransactions } from "../bots/events.js";
 import { createBotGrantService, type BotGrantService } from "../bots/grants-service.js";
 import { createBotIntegrationClient, type BotIntegrationTransport } from "../bots/integration-client.js";
+import { EmployeeMailboxes } from "../rabbits/mailboxes.js";
 import { createBotIntegrationTools } from "../bots/integration-tools.js";
 import { createBotInteractionService, type BotInteractionService } from "../bots/interactions.js";
 import { createBotMemoryService, type BotMemoryService } from "../bots/memory-service.js";
@@ -155,6 +156,7 @@ export async function runConnectionReconciliationPass(
 }
 
 export interface BotServices extends RoutineOriginStartup {
+  mailboxes?: EmployeeMailboxes;
   routineCli?: RoutineCliRuntime;
   routineDestination?: ReturnType<typeof createRoutineCliDestinationService>;
   routines?: BotRoutineExecution;
@@ -325,8 +327,9 @@ export async function startBots(options: {
   const rabbitInstructions = createRabbitInstructionAdmission({ enabled: rabbitGate.enabled,
     repository: new RabbitProfileRepository(db as unknown as import("kysely").Kysely<unknown>) });
   const integrationClient = options.integrations ? createBotIntegrationClient(options.integrations) : undefined;
+  const mailboxes = integrationClient && new EmployeeMailboxes(options.repository.kysely as unknown as import("kysely").Kysely<unknown>, integrationClient, rabbitGate.enabled);
   const integrationTools = integrationClient
-    ? createBotIntegrationTools({ client: integrationClient, homePath: options.homePath, transact, recipes, resolveProcedure, agents: options.agents, assertSource: revalidateSource,
+    ? createBotIntegrationTools({ mailboxes, client: integrationClient, homePath: options.homePath, transact, recipes, resolveProcedure, agents: options.agents, assertSource: revalidateSource,
       assertEffect: (binding, args) => rabbitActionGate.assertEffect(binding, { capability: "integration.call", args }),
       assertSharedAttachmentSource: createSharedAttachmentSource({ roots: options.executionRoots, group: options.group }) })
     : undefined;
@@ -366,7 +369,7 @@ export async function startBots(options: {
   routineOriginRuntime.routineOrigin?.start();
     return {
       ...routineOriginRuntime,
-      recipes, instantiation, recovery, interactions, memory, grants, authority, botChats, tasks, routineDestination, startConnectionReconciler, providerConnections, chatgptPlanPeers, routines,
+      mailboxes, recipes, instantiation, recovery, interactions, memory, grants, authority, botChats, tasks, routineDestination, startConnectionReconciler, providerConnections, chatgptPlanPeers, routines,
       async close() {
         await routineOriginRuntime.routineOrigin?.close();
         await routines.stop();
@@ -508,6 +511,7 @@ export async function startBots(options: {
     routineTools:true,
     routineExecution:routines,
     beforeRun: rabbitInstructions.beforeRun,
+    mailboxes,
     memory,
     agents: options.agents,
     recipes,
@@ -605,6 +609,7 @@ export async function startBots(options: {
     recipes,
     routines,
     rabbitInstructions,
+    mailboxes,
     instantiation,
     recovery,
     interactions,

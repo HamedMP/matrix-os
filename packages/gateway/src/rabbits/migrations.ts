@@ -269,6 +269,14 @@ export const RABBIT_MIGRATIONS: readonly RabbitMigration[] = [
         ON rabbit_profiles(organization_id, created_at, rabbit_id) WHERE archived_at IS NULL AND organization_id IS NOT NULL`.execute(trx);
     },
   },
+  {
+    version: 13, name: "employee_mailbox",
+    async up(trx) {
+      await sql`ALTER TABLE rabbit_profiles
+        ADD COLUMN mailbox JSONB CHECK (jsonb_typeof(mailbox) = 'object' AND octet_length(mailbox::text) < 2048),
+        ADD COLUMN mailbox_revision INTEGER NOT NULL DEFAULT 0 CHECK (mailbox_revision >= 0)`.execute(trx);
+    },
+  },
 ];
 
 export type RabbitSchemaMode = "current" | "read_compatible";

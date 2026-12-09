@@ -22,7 +22,7 @@ export interface NativeGmailRequest {
   params?: Record<string, string>; body?: Record<string, unknown>; headers?: Record<string, string>;
 }
 const identity = z.string().min(1).max(160).regex(/^[A-Za-z0-9_.:@-]+$/);
-const readPath = /^\/gmail\/v1\/users\/me\/(?:profile|labels|labels\/Label_[A-Za-z0-9_-]{1,122}|history|messages|threads|messages\/[A-Za-z0-9_-]{1,128}|threads\/[A-Za-z0-9_-]{1,128}|messages\/[A-Za-z0-9_-]{1,128}\/attachments\/[A-Za-z0-9_-]{1,2048})$/;
+const readPath = /^\/gmail\/v1\/users\/me\/(?:settings\/sendAs|profile|labels|labels\/Label_[A-Za-z0-9_-]{1,122}|history|messages|threads|messages\/[A-Za-z0-9_-]{1,128}|threads\/[A-Za-z0-9_-]{1,128}|messages\/[A-Za-z0-9_-]{1,128}\/attachments\/[A-Za-z0-9_-]{1,2048})$/;
 const writePath = /^\/gmail\/v1\/users\/me\/(?:labels|drafts|messages\/send|messages\/[A-Za-z0-9_-]{1,128}\/modify)$/;
 const deleteLabelPath = /^\/gmail\/v1\/users\/me\/labels\/Label_[A-Za-z0-9_-]{1,122}$/;
 const queryKeys = new Set(['q', 'maxResults', 'pageToken', 'labelIds', 'startHistoryId', 'format', 'fields']);

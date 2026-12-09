@@ -44,6 +44,7 @@ export interface StartRabbitsOptions {
    */
   bots?: {
     instantiation?: Pick<BotInstantiation, "createHatched">;
+    mailboxes?: import("../rabbits/mailboxes.js").EmployeeMailboxes;
     rabbitInstructions?: Pick<RabbitInstructionAdmission, "connect">;
   };
   /** Test seam: replaces the schema migration step (single-flight either way). */
@@ -161,6 +162,7 @@ export async function startRabbits(options: StartRabbitsOptions): Promise<Rabbit
   const routes = createRabbitRoutes({
     service,
     profiles,
+    mailboxes: options.bots?.mailboxes,
     hatching,
     db,
     warrens,

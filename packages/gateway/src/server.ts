@@ -1328,6 +1328,7 @@ export async function createGateway(config: GatewayConfig) {
   });
 
   registerAppIntegrationCapabilities(app, {
+    employeeMail: () => botServices?.mailboxes,
     homePath, ownerIds: codingAgentOwnerIds,
     integrationTransport: internalIntegrationBaseUrl && internalPlatformToken
       ? createPlatformIntegrationTransport({ baseUrl: internalIntegrationBaseUrl, machineToken: internalPlatformToken })

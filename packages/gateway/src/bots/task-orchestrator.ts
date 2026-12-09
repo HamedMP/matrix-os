@@ -133,6 +133,7 @@ export function createBotTaskOrchestrator(deps: {
    */
   beforeRun?(bot: { ownerId: string; botId: string }): Promise<void>;
   recipes: BotRecipeCatalog;
+  mailboxes?: Pick<import("../rabbits/mailboxes.js").EmployeeMailboxes, "current">;
   resolveProcedure?(ownerId: string, agent: ChatAgent): Promise<import("./recipe-catalog.js").BotRecipe>;
   resolveRoute(selection?: import("@matrix-os/contracts").CanonicalChatModelSelection, requestClass?: "interactive" | "background" | "routine"): Promise<ResolvedBotRoute>;
   executorReady?(ownerId: string, botId: string): Promise<boolean>;
@@ -338,6 +339,14 @@ export function createBotTaskOrchestrator(deps: {
     try {
       if (isManagedCustomBot(agent) && (!deps.resolveProcedure || !sameCustomCoordinatorSelection(input.selection, agent.selection))) return { status: "failed" };
       recipe = deps.resolveProcedure ? await setup(() => deps.resolveProcedure!(input.ownerId, agent)) : deps.recipes.resolve(agent.recipeRef);
+      if (!group && !input.backgroundTaskId && isManagedCustomBot(agent) && deps.mailboxes) {
+        const state = await setup(() => deps.mailboxes!.current(input.ownerId, botId));
+        if (state?.binding) {
+          const mailbox = state.binding;
+          recipe = { ...recipe, capabilities: [...new Set([...recipe.capabilities, "integration.call" as const])],
+            instructions: recipe.instructions + `\nYour delegated mailbox is ${mailbox.address}. Use integration.call with service ${mailbox.service}, connectionId employee_mailbox_${state.revision}, action list_messages and empty params to read it.${mailbox.send ? " Use send_employee_mail with to, subject and body for an owner-approved send." : " This mailbox is read-only."}` };
+        }
+      }
     } catch (error: unknown) {
       if (interrupted(error)) return { status: interruptedStatus() };
       if (error instanceof BotRecipeCatalogError || error instanceof BotRouteError) return { status: "failed" };

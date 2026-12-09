@@ -609,6 +609,15 @@ export function buildBridgeScript(
         .then(function(r) { return r.json(); }).then(function(d) { return d.services || []; });
     },
 
+    employeeMailboxes: function() {
+      return parentFetch("/api/bridge/capabilities", { method: "POST", body: JSON.stringify({ kind: "employeeMail.list" }) }, 35000)
+        .then(function(r) { return r.json(); }).then(function(d) { if (!Array.isArray(d.mailboxes)) throw new Error("Mailboxes unavailable"); return d.mailboxes; });
+    },
+    employeeInbox: function(rabbitId, revision) {
+      return parentFetch("/api/bridge/capabilities", { method: "POST", body: JSON.stringify({ kind: "employeeMail.inbox", rabbitId: rabbitId, revision: revision }) }, 35000)
+        .then(function(r) { return r.json(); }).then(function(d) { if (!Array.isArray(d.messages)) throw new Error("Mailbox unavailable"); return d.messages; });
+    },
+
     describeService: function(service) {
       return parentFetch("/api/bridge/capabilities", { method: "POST", body: JSON.stringify({ kind: "integrations.describe", service: service }) }, 35000).then(function(r) { return r.json(); });
     },
