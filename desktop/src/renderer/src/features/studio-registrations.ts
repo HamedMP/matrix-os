@@ -31,6 +31,7 @@ import { registerTeamStudio } from "./organization/team-studio"; // WS-11 Team
 import { registerDiscoveryDesktopStudio } from "./discovery/discovery-studio";
 import { registerDesktopStudioBuiltins } from "./studio/desktop-studio-builtins";
 import "@matrix-os/ui/studio-section.css"; // Studio v2 section skeletons
+import "@matrix-os/ui/mission-control.css"; // 85 · Swarm mission control
 import { registerBrowserRunsStudio } from "@matrix-os/ui/browser-runs"; // WS-9 agent browser use
 import { registerMissionControlStudio } from "@matrix-os/ui/mission-control"; // WS-4 mission control
 
