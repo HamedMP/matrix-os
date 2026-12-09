@@ -78,7 +78,7 @@ export function ChoiceTile({ label, preview, selected, onSelect, tag, width, cla
       <span className="flex items-center gap-1 px-0.5 pb-0.5">
         <span className="type-small min-w-0 flex-1 truncate text-text-primary">{label}</span>
         {tag}
-        {selected ? <Icon icon={Check} size={12} className="text-text-primary" /> : null}
+        {selected ? <span className="text-text-primary"><Icon icon={Check} size={12} /></span> : null}
       </span>
     </button>
   );

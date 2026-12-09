@@ -1,5 +1,24 @@
 import { Settings } from "lucide-react";
-import { placeholderDestination } from "@/platform/placeholder-feature";
+import { defineFeature } from "@/platform/feature";
+import { SettingsHome } from "./SettingsHome";
+import { SettingsSidebar } from "./SettingsSidebar";
+import { openSettings } from "./store";
 
-// SCAFFOLD PLACEHOLDER. Owner: Settings journey (Agents & providers, Accounts, usage).
-export default placeholderDestination({ id: "settings", label: "Settings", icon: Settings, order: 100, position: "bottom", frames: "Settings sections" });
+/**
+ * Settings (Figma 53 · Settings `3102:57488`): a takeover of the main card with its own nav.
+ * Built: Agents & providers 3g.1 + account pool 34.11, Accounts 5.5, Appearance 3g.13, Computers 3g.8.
+ */
+export default defineFeature({
+  id: "settings",
+  rail: { label: "Settings", icon: Settings, order: 100, position: "bottom" },
+  sidebar: SettingsSidebar,
+  home: SettingsHome,
+  takeover: true,
+  commands: [
+    { id: "settings.open", title: "Open Settings", keys: "mod+,", group: "Settings", run: () => openSettings() },
+    { id: "settings.agents", title: "Settings · Agents & providers", group: "Settings", run: () => openSettings("agents-providers") },
+    { id: "settings.accounts", title: "Settings · Accounts and usage", group: "Settings", run: () => openSettings("accounts") },
+    { id: "settings.appearance", title: "Settings · Appearance", group: "Settings", run: () => openSettings("appearance") },
+    { id: "settings.computers", title: "Settings · Computers", group: "Settings", run: () => openSettings("computers") },
+  ],
+});

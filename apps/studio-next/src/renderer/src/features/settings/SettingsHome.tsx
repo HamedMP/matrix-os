@@ -1,0 +1,86 @@
+import { X } from "lucide-react";
+import { useEffect, useRef } from "react";
+import { EmptyState, IconButton } from "@matrix-os/studio-ui";
+import { pageById, type NavPage } from "./nav";
+import { AccountPoolPage } from "./pages/AccountPool";
+import { AccountsPage } from "./pages/Accounts";
+import { AgentsProvidersPage } from "./pages/AgentsProviders";
+import { AppearancePage } from "./pages/Appearance";
+import { ComputersPage } from "./pages/Computers";
+import { leaveSettings, useSettings } from "./store";
+
+/**
+ * The Settings page (3g.1 frame): breadcrumb header (48px, ×), then a scrolling 720px column
+ * centred in the main card, 28px from the top. Esc steps back from a harness, then leaves Settings.
+ */
+export function SettingsHome() {
+  const pageId = useSettings((state) => state.page);
+  const harness = useSettings((state) => state.harness);
+  const open = useSettings((state) => state.open);
+  const page = pageById(pageId);
+  const scroller = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    scroller.current?.scrollTo({ top: 0 });
+  }, [pageId, harness]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("[role=dialog],[role=menu],[role=listbox],input,textarea")) return;
+      if (useSettings.getState().harness) open(useSettings.getState().page);
+      else leaveSettings();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <header className="flex h-12 shrink-0 items-center gap-1.5 border-b border-border-default pr-3 pl-5">
+        <nav aria-label="Breadcrumb" className="type-body flex min-w-0 flex-1 items-center gap-1.5">
+          <span className="text-text-muted">Settings</span>
+          <span aria-hidden className="text-text-faint">/</span>
+          {harness ? (
+            <button type="button" onClick={() => open(pageId)} className="rounded-sm font-medium text-text-primary hover:underline">{page.label}</button>
+          ) : (
+            <span aria-current="page" className="truncate font-medium text-text-primary">{page.label}</span>
+          )}
+        </nav>
+        <IconButton icon={X} label="Close Settings" onClick={leaveSettings} />
+      </header>
+      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto flex w-[720px] max-w-[calc(100%-48px)] flex-col pt-7 pb-16">
+          <PageBody page={page} harness={harness} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function PageBody({ page, harness }: { page: NavPage; harness: string | null }) {
+  switch (page.id) {
+    case "agents-providers":
+      return harness ? <AccountPoolPage harness={harness} /> : <AgentsProvidersPage />;
+    case "accounts":
+      return <AccountsPage />;
+    case "appearance":
+      return <AppearancePage />;
+    case "computers":
+      return <ComputersPage />;
+    default:
+      return <NotBuilt page={page} />;
+  }
+}
+
+function NotBuilt({ page }: { page: NavPage }) {
+  return (
+    <EmptyState
+      icon={page.icon}
+      title={page.label}
+      description={`This page isn't built in the new Studio yet.${page.figma ? ` Figma ${page.figma}.` : ""}`}
+      className="mt-16 self-center"
+    />
+  );
+}

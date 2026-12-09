@@ -1,0 +1,90 @@
+import {
+  ChatDefaultsSchema,
+  ProviderSettingsMutationResponseSchema,
+  ProviderSettingsSnapshotSchema,
+  type ChatDefaults,
+  type ProviderSettingsMutation,
+  type ProviderSettingsSnapshot,
+} from "@matrix-os/contracts";
+import {
+  AccountPoolSchema,
+  PoolCandidateSchema,
+  type AccountPool,
+  type AccountPoolUpdate,
+  type PoolCandidate,
+  type PoolHarness,
+} from "@matrix-os/contracts/ai-accounts";
+import { z } from "zod/v4";
+import { currentBearer } from "@/platform/client";
+
+/**
+ * Settings talks to the selected computer's gateway through this origin (the dev server or
+ * studio:// forwards /api to the door). @matrix-os/client has no provider-settings namespace yet,
+ * so these are typed fetches with Zod at the boundary and timeouts on every call.
+ */
+
+export class SettingsRequestError extends Error {
+  constructor(readonly status: number, readonly code: string) {
+    super(`settings request failed (${status} ${code})`);
+    this.name = "SettingsRequestError";
+  }
+}
+
+const ErrorBody = z.object({ error: z.union([z.string().max(80), z.object({ code: z.string().max(80) }).passthrough()]) }).passthrough();
+
+async function request<T>(path: string, schema: z.ZodType<T>, init: { method?: string; body?: unknown; timeoutMs?: number } = {}): Promise<T> {
+  const token = await currentBearer();
+  const response = await fetch(path, {
+    method: init.method ?? "GET",
+    headers: { authorization: `Bearer ${token}`, ...(init.body !== undefined ? { "content-type": "application/json" } : {}) },
+    ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+    signal: AbortSignal.timeout(init.timeoutMs ?? 15_000),
+  });
+  const json: unknown = await response.json().catch((error: unknown) => {
+    console.warn("[settings] non-JSON response", path, response.status, error instanceof Error ? error.name : typeof error);
+    return null;
+  });
+  if (!response.ok) {
+    const parsed = ErrorBody.safeParse(json);
+    const code = parsed.success ? (typeof parsed.data.error === "string" ? parsed.data.error : parsed.data.error.code) : "unavailable";
+    throw new SettingsRequestError(response.status, code);
+  }
+  const parsed = schema.safeParse(json);
+  if (!parsed.success) {
+    console.error("[settings] unexpected response shape", path, parsed.error.issues.slice(0, 3));
+    throw new SettingsRequestError(response.status, "invalid_response");
+  }
+  return parsed.data;
+}
+
+const SNAPSHOT_QUERY = "includeAllowanceWindows=true&includeCapabilities=true&includeAccountDetails=true&includeClaudeAccountDetails=true&includeFundingState=true";
+
+/** V3 snapshot with allowance windows. A cold call can take a while (native usage probes), so 45 s. */
+export function fetchProviderSettings(refresh = false): Promise<ProviderSettingsSnapshot> {
+  return request(`/api/ai/provider-settings?${SNAPSHOT_QUERY}${refresh ? "&refresh=true" : ""}`, ProviderSettingsSnapshotSchema, { timeoutMs: 45_000 });
+}
+
+export type MutationInput = ProviderSettingsMutation extends infer M ? M extends unknown ? Omit<M, "expectedRevision" | "idempotencyKey"> : never : never;
+
+/** One revision-checked provider mutation; returns the new snapshot (and a login attempt when there is one). */
+export function mutateProviderSettings(snapshot: ProviderSettingsSnapshot, mutation: MutationInput) {
+  const body = { ...mutation, expectedRevision: snapshot.revision, idempotencyKey: `studio-${crypto.randomUUID()}` };
+  return request(`/api/ai/provider-settings/actions?includeCapabilities=true&includeFundingState=true`, ProviderSettingsMutationResponseSchema, { method: "POST", body, timeoutMs: 30_000 });
+}
+
+export function fetchPool(harness: PoolHarness): Promise<AccountPool> {
+  return request(`/api/ai/accounts/pool?harness=${harness}`, AccountPoolSchema);
+}
+
+export function savePool(update: AccountPoolUpdate): Promise<AccountPool> {
+  return request(`/api/ai/accounts/pool`, AccountPoolSchema, { method: "PUT", body: update });
+}
+
+const Candidates = z.object({ candidates: z.array(PoolCandidateSchema).max(64) });
+export async function fetchPoolCandidates(harness: PoolHarness): Promise<PoolCandidate[]> {
+  return (await request(`/api/ai/accounts/pool/candidates?harness=${harness}`, Candidates)).candidates;
+}
+
+export function fetchChatDefaults(): Promise<ChatDefaults> {
+  return request(`/api/chat/defaults`, ChatDefaultsSchema);
+}
