@@ -51,6 +51,7 @@ export function Shell() {
       <StatusBar />
       <NotificationStack />
       <CommandPalette />
+      {registry.overlays.map((Overlay, index) => <Overlay key={index} />)}
       <ConfirmHost />
     </div>
   );

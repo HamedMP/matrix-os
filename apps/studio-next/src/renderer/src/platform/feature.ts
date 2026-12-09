@@ -123,6 +123,8 @@ export interface FeatureRegistration {
   statusItems?: readonly StatusItemDefinition[];
   rightPanels?: readonly RightPanelDefinition[];
   newTab?: readonly NewTabAction[];
+  /** App-wide overlays this feature owns (e.g. a picker that opens from a key anywhere). Mounted once, always; render null when closed. */
+  overlays?: readonly ComponentType[];
 }
 
 export function defineFeature(feature: FeatureRegistration): FeatureRegistration {

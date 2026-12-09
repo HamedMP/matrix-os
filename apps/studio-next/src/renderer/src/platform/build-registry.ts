@@ -13,6 +13,7 @@ export interface Registry {
   statusItems: readonly StatusItemDefinition[];
   rightPanels: readonly RightPanelDefinition[];
   newTab: readonly NewTabAction[];
+  overlays: readonly NonNullable<FeatureRegistration["overlays"]>[number][];
   /** Registration mistakes; the later duplicate is skipped and the shell logs these. */
   problems: readonly string[];
 }
@@ -41,6 +42,7 @@ export function buildRegistry(modules: Record<string, unknown>): Registry {
   const statusItems: StatusItemDefinition[] = [];
   const rightPanels: RightPanelDefinition[] = [];
   const newTab: NewTabAction[] = [];
+  const overlays: NonNullable<FeatureRegistration["overlays"]>[number][] = [];
 
   for (const feature of features) {
     if (feature.rail) {
@@ -63,10 +65,11 @@ export function buildRegistry(modules: Record<string, unknown>): Registry {
     statusItems.push(...(feature.statusItems ?? []));
     rightPanels.push(...(feature.rightPanels ?? []));
     newTab.push(...(feature.newTab ?? []));
+    overlays.push(...(feature.overlays ?? []));
   }
 
   rail.sort((a, b) => a.order - b.order || a.featureId.localeCompare(b.featureId));
   statusItems.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
   newTab.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
-  return { features, rail, surfaces, commands, sessionSources, statusItems, rightPanels, newTab, problems };
+  return { features, rail, surfaces, commands, sessionSources, statusItems, rightPanels, newTab, overlays, problems };
 }
