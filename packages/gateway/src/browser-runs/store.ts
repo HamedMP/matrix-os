@@ -72,7 +72,13 @@ export interface StartRunInput {
 }
 
 export interface RiskyStepInput {
-  riskClass: BrowserRiskClass;
+  /**
+   * From the broker's rule table, never the model. `null` means the rules found nothing risky: it runs,
+   * unless the owner chose "Before every action", where it asks as `unknown`.
+   */
+  riskClass: BrowserRiskClass | null;
+  /** `sha256("matrix-browser-action:v1\0" + JSON(action))`: ties an answer to exactly one action. */
+  actionDigest: string;
   title: string;
   why: string | null;
   origin: string;
@@ -98,7 +104,10 @@ export class BrowserRunsStore {
         chat_id TEXT, window_id TEXT, state TEXT NOT NULL, phase TEXT NOT NULL, title TEXT NOT NULL, url TEXT, last_step TEXT,
         step_count INTEGER NOT NULL DEFAULT 0 CHECK (step_count BETWEEN 0 AND 500), queue JSONB, approval JSONB, reason TEXT, result JSONB,
         interactive BOOLEAN NOT NULL DEFAULT true, revision INTEGER NOT NULL DEFAULT 0,
-        started_at TIMESTAMPTZ NOT NULL, ended_at TIMESTAMPTZ, control_since TIMESTAMPTZ
+        started_at TIMESTAMPTZ NOT NULL, ended_at TIMESTAMPTZ, control_since TIMESTAMPTZ,
+        approval_digest TEXT,
+        decision_approval_id TEXT, decision TEXT CHECK (decision IN ('allow', 'denied')), decision_digest TEXT, decision_risk_class TEXT,
+        decision_origin TEXT, decision_consumed BOOLEAN NOT NULL DEFAULT false
       )`.execute(this.db);
     await sql`CREATE INDEX IF NOT EXISTS idx_browser_runs_computer_state ON browser_runs (computer_id, state)`.execute(this.db);
     await sql`CREATE INDEX IF NOT EXISTS idx_browser_runs_chat ON browser_runs (chat_id, started_at)`.execute(this.db);
@@ -210,7 +219,7 @@ export class BrowserRunsStore {
 
   /** The agent resumes from the page the owner left; a pending approval is void (it gets a fresh snapshot). */
   handBack(runId: string, baseRevision: number): Promise<BrowserRun> {
-    return this.update(runId, baseRevision, ["owner_control"], sql`state = 'browsing', phase = 'agent', approval = NULL, control_since = NULL`);
+    return this.update(runId, baseRevision, ["owner_control"], sql`state = 'browsing', phase = 'agent', approval = NULL, approval_digest = NULL, control_since = NULL`);
   }
 
   /**
@@ -250,8 +259,13 @@ export class BrowserRunsStore {
         : decision === "not_now"
           ? sql`state = 'browsing', phase = 'agent', approval = NULL, last_step = 'Skipped the risky step'`
           : sql`state = 'browsing', phase = 'agent', approval = NULL`;
+      // The answer is kept for exactly this action, so the waiting broker (or its retry) can use it once.
+      const answer = decision === "allow_once" || decision === "allow_in_chat" ? "allow" : "denied";
       const updated = await sql<Row>`
-        UPDATE browser_runs SET ${set}, revision = revision + 1 WHERE run_id = ${runId} AND revision = ${run.revision} RETURNING *`.execute(trx);
+        UPDATE browser_runs SET ${set}, revision = revision + 1,
+          decision_approval_id = ${approvalId}, decision = ${answer}, decision_digest = approval_digest,
+          decision_risk_class = ${approval.riskClass}, decision_origin = ${approval.origin}, decision_consumed = false, approval_digest = NULL
+        WHERE run_id = ${runId} AND revision = ${run.revision} RETURNING *`.execute(trx);
       if (!updated.rows[0]) throw new BrowserRunsError("conflict");
       await sql`
         UPDATE browser_run_steps SET state = ${decision === "allow_once" || decision === "allow_in_chat" ? "done" : "failed"}, decision_ref = ${approvalId}
