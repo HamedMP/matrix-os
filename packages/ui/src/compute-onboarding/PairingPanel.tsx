@@ -1,75 +1,169 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { Smartphone } from "lucide-react";
 import type { ComputeNodesClient } from "@matrix-os/client";
-import { PairingCodeSchema, type PendingEnrollment, type Readiness } from "@matrix-os/contracts/compute-nodes";
+import { READINESS_CHECKS, type PendingEnrollment, type Readiness, type ReadinessCheck } from "@matrix-os/contracts/compute-nodes";
 import { Button } from "../Button.js";
-import { Input } from "../Input.js";
-import { Status } from "../studio/primitives/Status.js";
+import { Pill } from "../studio/primitives/Pill.js";
+import { InfoTip } from "../studio-section/SectionStates.js";
+import { READINESS_TITLES, expiresIn, hostIdentityLines, readinessPill, readinessSettled } from "./compute-model.js";
+import { DetailsToggle, PageHero } from "./PageHero.js";
 
-const CHECK_STATUS = { pending: "none", running: "working", ok: "done", failed: "failed" } as const;
+export const READINESS_POLL_MS = 1500;
+/** Spec 2798 §3.3: five checks, 60 s in total. */
+export const READINESS_DEADLINE_MS = 60_000;
 
-function gb(bytes: number): string {
-  return `${Math.round(bytes / 1e9)} GB`;
+const WAITING: ReadinessCheck[] = READINESS_CHECKS.map((id) => ({ id, label: READINESS_TITLES[id], state: "pending", detail: null }));
+
+function useNow(intervalMs: number): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), intervalMs);
+    return () => clearInterval(timer);
+  }, [intervalMs]);
+  return now;
 }
 
-function ApprovalCard({ pending, busy, onDecide }: { pending: PendingEnrollment; busy: boolean; onDecide: (decision: "approve" | "deny") => void }) {
-  return (
-    <div className="sx-body" data-testid="pairing-approval">
-      <span className="sx-card-title">{pending.hostname}</span>
-      <span className="sx-meta">{pending.os} · {pending.arch} · {gb(pending.ramBytes)} RAM · {gb(pending.diskFreeBytes)} free · uid {pending.uid}</span>
-      <span className="sx-meta sx-mono">{pending.fingerprint}</span>
-      <span className="sx-meta">{pending.transport} · from {pending.ipPrefix}</span>
-      <div className="sx-row-actions">
-        <Button tone="studio" size="sm" disabled={busy} onClick={() => onDecide("approve")}>Approve</Button>
-        <Button tone="studio" variant="secondary" size="sm" disabled={busy} onClick={() => onDecide("deny")}>Deny</Button>
-      </div>
-    </div>
-  );
-}
-
-/** Pairing (Figma 87.2): enter the code the machine shows, check the fingerprint, approve, then readiness checks. */
-export function PairingPanel({ client }: { client: ComputeNodesClient }) {
-  const [code, setCode] = useState("");
-  const [pending, setPending] = useState<PendingEnrollment | null>(null);
+/** Polls readiness after approval until every check settles or the 60 s budget runs out. */
+function useReadiness(client: ComputeNodesClient, nodeId: string | null): { readiness: Readiness | null; timedOut: boolean } {
   const [readiness, setReadiness] = useState<Readiness | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const userCode = code.trim().toUpperCase();
-  const valid = PairingCodeSchema.safeParse(userCode).success;
+  const [timedOut, setTimedOut] = useState(false);
+  useEffect(() => {
+    if (!nodeId) return undefined;
+    const controller = new AbortController();
+    const started = Date.now();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const next = () => {
+      if (Date.now() - started >= READINESS_DEADLINE_MS) { setTimedOut(true); return; }
+      timer = setTimeout(poll, READINESS_POLL_MS);
+    };
+    const poll = () => {
+      client.readiness({ nodeId }, { signal: controller.signal }).then((result) => {
+        if (controller.signal.aborted) return;
+        setReadiness(result);
+        if (!readinessSettled(result.checks)) next();
+      }, (cause: unknown) => {
+        if (controller.signal.aborted) return;
+        console.warn("[compute] readiness failed", cause instanceof Error ? cause.name : "UnknownError");
+        next();
+      });
+    };
+    poll();
+    return () => {
+      controller.abort();
+      if (timer) clearTimeout(timer);
+    };
+  }, [client, nodeId]);
+  return { readiness, timedOut };
+}
 
-  const fail = (message: string) => (cause: unknown) => {
-    console.warn("[compute] pairing failed", cause instanceof Error ? cause.name : "UnknownError");
-    setError(message);
-  };
-  const lookup = () => {
+export interface ImportHint {
+  /** "Found Claude Code (312) and tmux (2 live)." */
+  text: string;
+  onImport: () => void;
+}
+
+/** Once the machine is approved, asks (once) whether it has agent tools worth importing. */
+function useImportHint(nodeId: string | null, load?: (nodeId: string, signal: AbortSignal) => Promise<ImportHint | null>): ImportHint | null {
+  const [hint, setHint] = useState<ImportHint | null>(null);
+  useEffect(() => {
+    if (!nodeId || !load) return undefined;
+    const controller = new AbortController();
+    load(nodeId, controller.signal).then((value) => { if (!controller.signal.aborted) setHint(value); }, (cause: unknown) => {
+      if (!controller.signal.aborted) console.warn("[compute] import scan failed", cause instanceof Error ? cause.name : "UnknownError");
+    });
+    return () => controller.abort();
+  }, [nodeId, load]);
+  return hint;
+}
+
+/** Figma 87.2: the code, the host identity to compare, Approve / Deny, then the five readiness checks. */
+export function PairingPanel({ client, pending, crumbs, onDone, onBack, loadImportHint, embedded = false }: {
+  client: ComputeNodesClient;
+  pending: PendingEnrollment;
+  crumbs?: readonly string[];
+  onDone: (nodeId: string) => void;
+  onBack: () => void;
+  /** Bring your setup's scan of the new machine; stable identity, called once per approval. */
+  loadImportHint?: (nodeId: string, signal: AbortSignal) => Promise<ImportHint | null>;
+  embedded?: boolean;
+}) {
+  const now = useNow(1000);
+  const [nodeId, setNodeId] = useState<string | null>(null);
+  const importHint = useImportHint(nodeId, loadImportHint);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [details, setDetails] = useState(false);
+  const { readiness, timedOut } = useReadiness(client, nodeId);
+  const checks = readiness?.checks ?? WAITING;
+  const settled = readiness !== null && readinessSettled(readiness.checks);
+  const failed = checks.some((check) => check.state === "failed");
+  const left = expiresIn(pending.expiresAt, now);
+
+  const decide = (decision: "approve" | "deny") => {
     setBusy(true);
     setError(null);
-    client.enrollments.lookup({ userCode }).then(setPending, fail("Code not found or expired. Run matrix join --qr again.")).finally(() => setBusy(false));
-  };
-  const decide = (decision: "approve" | "deny") => {
-    if (!pending) return;
-    setBusy(true);
-    client.enrollments.decide({ userCode: pending.userCode, decision })
-      .then((result) => (result.nodeId ? client.readiness({ nodeId: result.nodeId }).then(setReadiness) : setPending(null)))
-      .catch(fail("Couldn't finish pairing. Nothing was added."))
-      .finally(() => setBusy(false));
+    client.enrollments.decide({ userCode: pending.userCode, decision }).then((result) => {
+      if (decision === "deny" || !result.nodeId) onBack();
+      else setNodeId(result.nodeId);
+    }, (cause: unknown) => {
+      console.warn("[compute] pairing decision failed", cause instanceof Error ? cause.name : "UnknownError");
+      setError("Couldn't finish pairing. Nothing was added.");
+    }).finally(() => setBusy(false));
   };
 
   return (
-    <section className="sx-card" aria-label="Pair a computer" data-testid="pairing">
-      <h2 className="sx-section-title">Pair a computer</h2>
-      {pending ? null : (
-        <div className="sx-list-row">
-          <Input tone="studio" aria-label="Pairing code" placeholder="K7M4-P9Q2" value={code} onChange={(event) => setCode(event.target.value)} maxLength={9} />
-          <Button tone="studio" size="sm" disabled={!valid || busy} onClick={lookup}>Continue</Button>
-        </div>
-      )}
-      {pending && !readiness ? <ApprovalCard pending={pending} busy={busy} onDecide={decide} /> : null}
-      {readiness ? (
-        <ol className="sx-list" aria-label="Readiness checks">
-          {readiness.checks.map((check) => <li key={check.id} className="sx-list-row"><Status status={CHECK_STATUS[check.state]} /><span>{check.label}</span></li>)}
-        </ol>
-      ) : null}
-      {error ? <p role="alert" className="sx-meta">{error}</p> : null}
-    </section>
+    <div className="cx-page" data-embedded={embedded ? "true" : undefined} data-testid="pairing">
+      <PageHero crumbs={crumbs} title={nodeId && settled && !failed ? `${pending.hostname} is ready` : `Pairing ${pending.hostname}…`} subtitle="Verify the code matches your terminal." />
+      <div className="cx-columns" data-layout="pairing">
+        <section className="cx-card" aria-label="Approve this computer" data-testid="pairing-approval">
+          <div className="cx-card-head">
+            {pending.handshakeVerified ? <Pill tone="done">Handshake verified</Pill> : <Pill tone="needs-you">Handshake pending</Pill>}
+            <span className="cx-meta">{left === "Expired" ? "Expired" : `Expires in ${left}`}</span>
+          </div>
+          <div className="cx-code-box"><span className="cx-code-box-label">Pairing code</span><span className="cx-code-box-value">{pending.userCode}</span></div>
+          <div className="cx-qr">
+            <span className="cx-qr-tile" aria-hidden><Smartphone size={32} strokeWidth={1.5} /></span>
+            <div><p className="cx-card-title">Approve on phone</p><p className="cx-meta">Open Matrix mobile › Computers.</p></div>
+          </div>
+          <div className="cx-identity">
+            <div className="cx-card-head"><span className="cx-card-title">Host identity</span><InfoTip label={`Requested from ${pending.ipPrefix}. Compare the fingerprint with the one your terminal shows.`} /></div>
+            {hostIdentityLines(pending).map((text, index) => <span key={text} className="cx-mono" data-tone={index === 3 ? "done" : undefined}>{text}</span>)}
+          </div>
+          {nodeId ? null : (
+            <div className="cx-actions">
+              <Button tone="studio" size="sm" disabled={busy || left === "Expired"} onClick={() => decide("approve")}>Approve</Button>
+              <Button tone="studio" variant="secondary" size="sm" disabled={busy} onClick={() => decide("deny")}>Deny</Button>
+            </div>
+          )}
+          {error ? <p role="alert" className="cx-meta">{error}</p> : null}
+        </section>
+        <section className="cx-card" aria-label="Readiness checks">
+          <h2 className="cx-card-title">Readiness checks</h2>
+          <ol className="cx-checklist" aria-label="Readiness checks">
+            {checks.map((check, index) => {
+              const pill = readinessPill(check.state);
+              return (
+                <li key={check.id} className="cx-row-card">
+                  <div><span className="cx-card-title">{index + 1}. {READINESS_TITLES[check.id]}</span>{check.detail ? <span className="cx-meta">{check.detail}</span> : null}</div>
+                  <Pill tone={pill.tone}>{pill.label}</Pill>
+                </li>
+              );
+            })}
+          </ol>
+          {timedOut && !settled ? <p role="status" className="cx-meta">Checks are taking longer than a minute. The machine keeps trying; you can leave this page.</p> : null}
+          {importHint ? (
+            <div className="cx-card" data-tone="info" data-testid="import-hint">
+              <div className="cx-card-head"><span>{importHint.text}</span><span className="cx-spacer" /><Button tone="studio" size="sm" onClick={importHint.onImport}>Import</Button></div>
+            </div>
+          ) : null}
+          {details ? <p className="cx-meta">Matrix reaches the machine over {pending.transport === "ssh" ? "SSH with its pinned host key" : "Tailscale"}, runs agents as uid {pending.uid} only, and keeps sessions in herdr-core.</p> : null}
+          <div className="cx-actions">
+            <DetailsToggle open={details} onToggle={() => setDetails((value) => !value)} />
+            <span className="cx-spacer" />
+            {nodeId && settled ? <Button tone="studio" size="sm" onClick={() => onDone(nodeId)}>{failed ? "See fixes" : "Done"}</Button> : null}
+          </div>
+        </section>
+      </div>
+    </div>
   );
 }
