@@ -30,10 +30,12 @@ export { BrandLogo, BRAND_LOGOS, isBrandName, type BrandName } from "./component
 export { MemberTile, AVATAR_COLORS, avatarColorFor, type AvatarColor } from "./components/member-tile";
 export { FilterChip, InboxRow, inboxRowBorder, type InboxRowTone } from "./components/activity";
 export { Mascot3D, MASCOTS_3D, mascotFor, type Mascot3DName } from "./components/mascot";
+export { RabbitAvatar, RABBIT_HEADS, isRabbitFur, NeedMeter, needTone, type RabbitFur } from "./components/rabbit";
 export { SectionHeader, LetterTile, ProjectRow, SessionRow, SidebarItem, SettingsNavItem, PaletteRow, ROW_STATE } from "./components/rows";
 export { RailButton, Tab, TabComputerChip, StatusBarItem, PaneHeader, type TabBadge, type StatusTone } from "./components/chrome";
 export { SettingsCard, SettingsRow, TemplateCard, TerminalCard, StatTile } from "./components/cards";
 export { QuotaBar, quotaTone, ChoiceTile, Swatch, RadioRow, type QuotaTone } from "./components/settings";
+export { TrendChart, SegmentBar, CapBar, niceTicks, type ChartSeries, type BarSegment } from "./components/charts";
 export { MessageUser, MessageAssistant, WorkLog, ToolCallRow, DiffCard, Approval, ModelTrigger, Composer, ComposerContext, type ComposerState, type DiffLine, type ToolCallState } from "./components/chat";
 export { ModelMenu, type ModelGroup, type ModelRoute } from "./components/model-menu";
 export { IntegrationChip, Step, EvidenceChip, PermissionRow, AppRow, type IntegrationState, type StepState } from "./components/store";

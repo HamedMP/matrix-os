@@ -4,6 +4,7 @@ import { Button, IconButton } from "../components/button";
 import { Pill } from "../components/badges";
 import { SettingsCard, SettingsRow, StatTile, TemplateCard, TerminalCard } from "../components/cards";
 import { ChoiceTile, QuotaBar, RadioRow, Swatch } from "../components/settings";
+import { CapBar, SegmentBar, TrendChart } from "../components/charts";
 import { Approval, Composer, ComposerContext, DiffCard, MessageAssistant, MessageUser, ModelTrigger, ToolCallRow, WorkLog } from "../components/chat";
 import { PaneHeader, RailButton, StatusBarItem, Tab, TabComputerChip } from "../components/chrome";
 import { Select, Switch } from "../components/form";
@@ -262,6 +263,24 @@ function SettingsParts({ notify }: { notify(message: string): void }) {
         <RadioRow title="Ask me" description="Pause the agent and show the switch dialog" checked={policy === "ask"} onSelect={() => setPolicy("ask")} />
         <RadioRow title="Switch account, same model" description="Keeps the full context; next account in the order below" checked={policy === "switch"} onSelect={() => setPolicy("switch")} />
       </div>
+      {/* Charts (3g.2 `3077:27602`, 11.3 `3096:50786`): trend lines, segment bar and cap bars. */}
+      <TrendChart
+        label="Daily cost"
+        height={200}
+        formatY={(value) => (value ? `$${value}` : "0")}
+        xLabels={["Nov 8", "Nov 23", "Dec 7"]}
+        series={[
+          { id: "codex", label: "Codex", color: "var(--text-primary)", fill: true, values: [20, 30, 40, 280, 120, 60, 40, 500, 90, 60, 230, 40] },
+          { id: "claude", label: "Claude", color: "var(--mark-claude)", fill: true, values: [520, 40, 440, 300, 60, 30, 20, 30, 20, 40, 30, 20] },
+        ]}
+      />
+      <TrendChart label="Spend to month end" height={140} ticks={false} cap={{ value: 3000, label: "Cap $3,000" }} series={[{ id: "spend", label: "Spend", color: "var(--text-primary)", dashedFrom: 8, values: [400, 600, 800, 900, 1200, 1400, 1800, 2100, 2422, 2600, 2800, 2950] }]} />
+      <SegmentBar label="Cost by type" segments={[
+        { id: "input", label: "Input", value: 396, display: "$396.15", color: "var(--text-muted)" },
+        { id: "read", label: "Cache read", value: 1299, display: "$1,299.26", color: "var(--border-strong)" },
+        { id: "output", label: "Output", value: 363, display: "$363.50", color: "var(--text-primary)" },
+      ]} />
+      <CapBar name="matrix-os" caption="$1,840 of $2,000" percent={92} color="var(--status-needs-you)" />
     </Board>
   );
 }
