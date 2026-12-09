@@ -1,3 +1,4 @@
+import type { VerifyComputeTransport } from "./transport-readiness.js";
 // Studio's negotiated views of the one owner-bound compute enrollment and node (spec 2798 §3.3,
 // Figma 87.1-87.3). Additive: the mobile/daemon bodies of the plain owner routes stay as they are.
 // A fact the platform never observed is null here and renders as Unknown or Checking in Studio.
@@ -79,7 +80,7 @@ async function nodeForCode(db: PlatformDB, owner: string, userCode: string): Pro
 }
 
 /** Registers the Studio projections on the enrollment app, behind its owner mount. */
-export function registerStudioComputeProjections(app: Hono, deps: { db: PlatformDB; owner: Owner; managedNetworkAvailable: boolean; now?: () => number }) {
+export function registerStudioComputeProjections(app: Hono, deps: { db: PlatformDB; owner: Owner; verifyTransport?: VerifyComputeTransport; managedNetworkAvailable: boolean; now?: () => number }) {
   const now = deps.now ?? Date.now;
   app.post("/api/auth/compute-enrollments/studio/lookup", limit(4096), async c => {
     const who = await deps.owner(c);
@@ -129,7 +130,7 @@ export function registerStudioComputeProjections(app: Hono, deps: { db: Platform
     if (typeof who !== "string") return who;
     const id = ComputeNodeIdSchema.safeParse(c.req.param("nodeId"));
     if (!id.success) return c.json({ error: "invalid_request" }, 400);
-    const readiness = await readOwnerComputeReadiness(deps.db, who, id.data);
+    const readiness = await readOwnerComputeReadiness(deps.db, who, id.data, deps.verifyTransport);
     return readiness ? c.json(readiness) : c.json({ error: "not_found" }, 404);
   });
 }
