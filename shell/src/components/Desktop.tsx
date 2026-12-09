@@ -817,7 +817,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
     onOpenApps: () => { setTaskBoardOpen((open) => !open); setSettingsOpen(false); },
     onAskMatrix: openMatrixChat,
     computerName: studioWindowChrome?.subtitle ?? null,
-  }), [chat, focusOrOpen, openMatrixChat, studioWindowChrome?.subtitle]);
+  }), [chat, focusOrOpen, openMatrixChat, setSettingsOpen, studioWindowChrome?.subtitle]);
 
   const canvasToolbarChild = desktopMode === "canvas" ? (
     <CanvasToolbar
