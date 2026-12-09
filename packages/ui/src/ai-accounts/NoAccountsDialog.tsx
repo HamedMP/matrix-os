@@ -1,4 +1,8 @@
-import { useState } from "react";
+import { useId, useState } from "react";
+import { ArrowRightLeft, Gauge, Plus, Terminal } from "lucide-react";
+import { Button } from "../Button.js";
+import { Dialog } from "../Dialog.js";
+import { AgentMark } from "../studio/primitives/AgentMark.js";
 
 export type NoAccountsChoice = "handoff" | "matrix_credit" | "wait";
 
@@ -29,28 +33,30 @@ export function NoAccountsDialog({ harnessLabel, sessionLabel, options, onContin
   error?: string | null;
 }) {
   const [choice, setChoice] = useState<NoAccountsChoice | null>(options[0]?.id ?? null);
+  const group = useId();
+  const selected = options.find(option => option.id === choice);
+  const title = `No ${harnessLabel} accounts left`;
   return (
-    <div className="mx-dialog-backdrop">
-      <div className="mx-dialog mx-no-accounts" role="dialog" aria-modal="true" aria-labelledby="mx-no-accounts-title">
-        <h2 id="mx-no-accounts-title" className="mx-dialog__title">No {harnessLabel} accounts left</h2>
-        <p className="mx-dialog__lede">Every {harnessLabel} account in your pool hit its limit. {sessionLabel} is paused; nothing is lost.</p>
-        <div role="radiogroup" aria-label="How to continue" className="mx-no-accounts__options">
-          {options.map((option) => (
-            <label key={option.id} className="mx-no-accounts__option" data-selected={choice === option.id ? "true" : undefined}>
-              <input type="radio" name="no-accounts" checked={choice === option.id} onChange={() => setChoice(option.id)} />
-              <span className="mx-no-accounts__text"><strong>{option.title}</strong><small>{option.detail}</small></span>
-              {option.hint ? <span className="mx-no-accounts__hint">{option.hint}</span> : null}
-            </label>
-          ))}
-        </div>
-        {error ? <p role="alert" className="mx-settings-error">{error}</p> : null}
-        <div className="mx-dialog__actions">
-          {onAddAccount ? <button type="button" className="mx-button" onClick={onAddAccount}>Add account</button> : null}
-          <span style={{ flex: 1 }} />
-          <button type="button" className="mx-button mx-button--quiet" disabled={busy} onClick={onKeepPaused}>Keep paused</button>
-          <button type="button" className="mx-button mx-button--primary" disabled={!choice || busy} onClick={() => choice && onContinue(choice)}>Continue</button>
-        </div>
+    <Dialog open tone="studio" aria-label={title} className="mx-no-accounts" onClose={() => { if (!busy) onKeepPaused(); }}>
+      <h2 className="st-dialog-title"><Gauge size={16} aria-hidden />{title}</h2>
+      <p className="st-dialog-desc">All {harnessLabel} accounts reached their limit. {sessionLabel} is paused.</p>
+      <div role="radiogroup" aria-label="How to continue" className="mx-no-accounts__options">
+        {options.map(option => (
+          <label key={option.id} className="mx-no-accounts__option" data-selected={choice === option.id || undefined}>
+            <input type="radio" name={group} disabled={busy} checked={choice === option.id} onChange={() => setChoice(option.id)} />
+            {option.id === "matrix_credit" ? <AgentMark agent="matrix" /> : option.id === "wait"
+              ? <Terminal size={16} aria-hidden /> : <ArrowRightLeft size={16} aria-hidden />}
+            <span className="mx-no-accounts__text"><strong>{option.title}</strong><small>{option.detail}</small></span>
+            {option.hint && <span className="mx-no-accounts__hint">{option.hint}</span>}
+          </label>
+        ))}
       </div>
-    </div>
+      {error && <p role="alert" className="mx-settings-error">{error}</p>}
+      <div className="mx-dialog__actions">
+        {onAddAccount && <Button tone="studio" variant="outline" size="sm" disabled={busy} onClick={onAddAccount}><Plus size={14} aria-hidden />Add account</Button>}
+        <Button className="mx-no-accounts__pause" tone="studio" variant="ghost" size="sm" disabled={busy} onClick={onKeepPaused}>Keep paused</Button>
+        <Button tone="studio" size="sm" disabled={!selected || busy} onClick={() => selected && onContinue(selected.id)}>Continue</Button>
+      </div>
+    </Dialog>
   );
 }

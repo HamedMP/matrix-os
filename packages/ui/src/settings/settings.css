@@ -168,9 +168,11 @@
 .mx-budgets__form input { width: 90px; font: inherit; font-size: 13px; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--border, #e4e4e4); background: var(--background, #fff); color: inherit; }
 /* 5.6 switch toast and 5.6b no accounts left */
 .mx-switch-toast { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-radius: 10px; font-size: 13px; background: var(--card, #fff); border: 1px solid var(--border, #e4e4e4); box-shadow: 0 6px 18px rgba(0,0,0,.1); }
-.mx-no-accounts { width: min(440px, calc(100vw - 32px)); }
-.mx-no-accounts__options { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
-.mx-no-accounts__option { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--border, #e4e4e4); border-radius: 10px; cursor: pointer; }
+.st-dialog.mx-no-accounts { width: min(560px, calc(100vw - 32px)); }
+.mx-no-accounts h2 { display: flex; align-items: center; gap: 8px; }
+.mx-no-accounts__pause { margin-inline-start: auto; }
+.mx-no-accounts__options { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
+.mx-no-accounts__option { min-height: 56px; box-sizing: border-box; display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--border, #e4e4e4); border-radius: 10px; cursor: pointer; }
 .mx-no-accounts__option[data-selected="true"] { border-color: var(--foreground, #1a1a1a); }
 .mx-no-accounts__text { flex: 1; display: flex; flex-direction: column; font-size: 13px; }
 .mx-no-accounts__text small, .mx-no-accounts__hint { font-size: 12px; color: var(--muted-foreground, #6b6b6b); }

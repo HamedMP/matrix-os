@@ -16,6 +16,7 @@ import { StatusItem } from "./primitives/StatusItem.js";
 import { Switch } from "./primitives/Switch.js";
 import { ShellGallery } from "./gallery/ShellGallery.js";
 import { AccountPoolGallery } from "./gallery/AccountPoolGallery.js";
+import { ExhaustedAccountsGallery } from "./gallery/ExhaustedAccountsGallery.js";
 import { BudgetsGallery } from "./gallery/BudgetsGallery.js";
 import { ProviderDefaultsGallery } from "./gallery/ProviderDefaultsGallery.js";
 
@@ -106,6 +107,7 @@ export function StudioGallery({ children }: StudioGalleryProps) {
       <ShellGallery />
       <BudgetsGallery />
       <AccountPoolGallery />
+      <ExhaustedAccountsGallery />
       <ProviderDefaultsGallery />
       {children}
     </div>
