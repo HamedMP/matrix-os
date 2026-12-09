@@ -7,16 +7,28 @@ export const BROWSER_RUNS_FLAG = "browser_agent_runs";
 export const BROWSER_RUNS_BUILTIN_PATH = "__browser-runs__";
 export const BROWSER_RUNS_TITLE = "Browser runs";
 
-let defaultClient: BrowserRunsClient | null = null;
+let bound: BrowserRunsClient | null = null;
+let fixture: BrowserRunsClient | null = null;
 
 /**
- * The client every host surface shares. Until the backend layer binds `client.computer(slot).browser.runs`,
- * this is the in-memory fixture.
+ * Hosts bind the transport-backed client (`browserRunsClientFor(matrixClient.computer(slot))`) once they
+ * have a signed-in Matrix client. Returns an unbind for sign-out or a computer switch.
  */
-// swarm-stub: replace with the transport-backed BrowserRunsClient when the browser-runs gateway routes land.
+export function bindBrowserRunsClient(client: BrowserRunsClient): () => void {
+  bound = client;
+  return () => {
+    if (bound === client) bound = null;
+  };
+}
+
+/**
+ * The client every host surface shares: the bound gateway client, or the in-memory fixture before a host
+ * binds one (tests, Storybook-style galleries, signed-out previews).
+ */
 export function browserRunsClient(): BrowserRunsClient {
-  defaultClient ??= createBrowserRunsFixtureClient({ latencyMs: 120 });
-  return defaultClient;
+  if (bound) return bound;
+  fixture ??= createBrowserRunsFixtureClient({ latencyMs: 120 });
+  return fixture;
 }
 
 export function browserRunsTabRef(computerId: string = STUDIO_LOCAL_COMPUTER_ID): StudioTabRef {
