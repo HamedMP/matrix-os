@@ -21,7 +21,8 @@ interface WorkspaceState {
   setRail(featureId: string): void;
   openTab(tab: Omit<Tab, "id"> & { id?: string }): string;
   closeTab(id: string): void;
-  reopenClosed(): string | null;
+  /** Reopens the newest closed tab `canReopen` accepts (its surface says whether the session still exists). */
+  reopenClosed(canReopen?: (tab: Tab) => boolean): string | null;
   activateTab(id: string): void;
   moveActive(delta: 1 | -1): void;
   updateTab(id: string, patch: Partial<Omit<Tab, "id">>): void;
@@ -153,11 +154,16 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       closed: [tabs[index]!, ...closed.filter((tab) => tab.id !== id)].slice(0, MAX_CLOSED),
     });
   },
-  reopenClosed() {
-    const [last, ...rest] = get().closed;
-    if (!last) return null;
-    set({ closed: rest });
-    return get().openTab(last);
+  reopenClosed(canReopen = () => true) {
+    const closed = get().closed;
+    const at = closed.findIndex((tab) => canReopen(tab));
+    // Tabs whose session is gone (an ended terminal) are dropped on the way, newest first.
+    if (at === -1) {
+      set({ closed: [] });
+      return null;
+    }
+    set({ closed: closed.slice(at + 1) });
+    return get().openTab(closed[at]!);
   },
   activateTab(id) {
     const tab = get().tabs.find((candidate) => candidate.id === id);

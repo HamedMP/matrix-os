@@ -50,6 +50,16 @@ describe("workspace tabs", () => {
     expect(useWorkspace.getState().reopenClosed()).toBeNull();
   });
 
+  it("skips closed tabs whose session is gone (an ended terminal) when reopening", () => {
+    const { openTab, closeTab } = useWorkspace.getState();
+    openTab(tab("kept"));
+    openTab(tab("ended"));
+    closeTab("kept");
+    closeTab("ended");
+    expect(useWorkspace.getState().reopenClosed((entry) => entry.id !== "ended")).toBe("kept");
+    expect(useWorkspace.getState().closed).toEqual([]);
+  });
+
   it("keeps the most recently shown tabs first for the palette, even after they close", () => {
     const { openTab, activateTab, closeTab } = useWorkspace.getState();
     openTab(tab("a"));

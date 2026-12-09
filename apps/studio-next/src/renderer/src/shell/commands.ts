@@ -54,7 +54,10 @@ export const SHELL_COMMANDS: readonly (CommandDefinition & { featureId: string }
   {
     featureId: "shell", id: "tab.reopen", title: "Reopen closed tab", keys: "mod+shift+t", group: "Tabs", icon: RotateCcw,
     enabled: () => useWorkspace.getState().closed.length > 0,
-    run: (ctx) => { if (!useWorkspace.getState().reopenClosed()) ctx.notify({ id: "reopen-none", tone: "info", title: "No closed tabs" }); },
+    run: (ctx) => {
+      const reopened = useWorkspace.getState().reopenClosed((tab) => registry.surfaces.get(tab.kind)?.canReopen?.(tab) ?? registry.surfaces.has(tab.kind));
+      if (!reopened) ctx.notify({ id: "reopen-none", tone: "info", title: "No closed tabs to reopen" });
+    },
   },
   { featureId: "shell", id: "sidebar.toggle", title: "Toggle sidebar", keys: "mod+b", group: "General", icon: PanelLeft, run: () => useWorkspace.getState().toggleSidebar() },
   { featureId: "shell", id: "panel.toggle", title: "Toggle right panel", keys: "mod+j", group: "General", icon: PanelRight, run: (ctx) => ctx.toggleRightPanel() },

@@ -33,6 +33,8 @@ export interface SurfaceDefinition {
   component: ComponentType<SurfaceProps>;
   /** Return a question to confirm before the tab closes (⌘W), or null to close at once. */
   confirmClose?(tab: Tab): { title: string; body?: string; confirm: string } | null;
+  /** ⌘⇧T and session restore: false when the tab's session is gone (an ended terminal, a deleted chat). Default true. */
+  canReopen?(tab: Tab): boolean;
 }
 
 /** What commands, new-tab actions and status items can do. */
