@@ -233,7 +233,7 @@ export function TerminalPane({
   const [clipboardFeedback, setClipboardFeedback] = useState<TerminalClipboardFeedback | null>(null);
   const [connectionNotice, setConnectionNotice] = useState<ConnectionNotice | null>(null);
   const [controlsConnection, setControlsConnection] = useState<{ sessionName: string | null; connected: boolean }>({ sessionName: null, connected: false });
-  const { controls, handleKeyEvent: handleControlKeyEvent } = useWebTerminalControls({
+  const { controls, handleKeyEvent: handleControlKeyEvent, paneMenu } = useWebTerminalControls({
     paneId, sessionName: controlsConnection.sessionName,
     enabled: controlsConnection.connected && isFocused && !isClosing,
     wsRef, termRef,
@@ -1585,6 +1585,7 @@ export function TerminalPane({
       document.addEventListener("visibilitychange", onVisibilityChange);
 
       const onLinkContextMenu = (event: MouseEvent) => {
+        if (paneMenu) return; // Studio: the pane menu (Figma 19.5) owns right-click.
         const cell = terminalCellFromPointer(term, event.clientX, event.clientY);
         const link = cell ? findTerminalLinkAtCell(term, cell) : null;
         event.preventDefault();
@@ -1952,9 +1953,7 @@ export function TerminalPane({
               padding: "0 4px",
               lineHeight: 1,
             }}
-          >
-            x
-          </button>
+          >x</button>
         </div>
       )}
       {connectionNotice && !clipboardFeedback && (

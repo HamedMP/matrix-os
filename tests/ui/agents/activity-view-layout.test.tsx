@@ -20,12 +20,15 @@ it("opens the full page on Running and explains why New agent is unavailable", (
   };
   render(<AgentsPage store={store} device="web" onOpen={vi.fn()} onBack={vi.fn()} />);
   expect(screen.getByRole("tab", { name: /Running/, selected: true })).toBeVisible();
-  const grouping = within(screen.getByRole("group", { name: "Group agents by" }));
+  const header = within(screen.getByRole("button", { name: "Back to app" }).closest("header")!);
+  expect(header.getByRole("heading", { name: "Agents" })).toBeVisible();
+  expect(header.getByText("across 1 computer")).toBeVisible();
+  const grouping = within(header.getByRole("group", { name: "Group agents by" }));
   expect(grouping.getByRole("button", { name: "Status", pressed: true })).toBeVisible();
   expect(grouping.getByRole("button", { name: "Machine" })).toBeVisible();
   expect(grouping.getByRole("button", { name: "Project" })).toBeVisible();
-  expect(screen.getByRole("button", { name: "All computers" })).toBeVisible();
-  const launch = screen.getByRole("button", { name: "New agent" });
+  expect(header.getByRole("button", { name: "All computers" })).toBeVisible();
+  const launch = header.getByRole("button", { name: "New agent" });
   expect(launch).toBeDisabled();
   expect(launch).toHaveAccessibleDescription("Connect a computer to start an agent.");
   fireEvent.click(launch);
@@ -98,6 +101,10 @@ it("gives empty Activity the full Studio surface and shows the preview split onl
   rerender(<AgentsPage store={store} onOpen={vi.fn()} device="test" onBack={back} />);
   fireEvent.click(screen.getByRole("button", { name: "Back to app" }));
   expect(back).toHaveBeenCalledOnce();
+  // Figma 90.1: a host that runs mission control adds Board as a clickable Agents tab.
+  rerender(<AgentsPage store={store} onOpen={vi.fn()} device="test" board={{ count: 17, content: <p>Goals board</p> }} />);
+  fireEvent.click(screen.getByRole("tab", { name: "Board 17" }));
+  expect(screen.getByTestId("agents-board")).toHaveTextContent("Goals board");
 
   const at = "2026-12-08T10:00:00.000Z";
   const item = ActivityInboxItemSchema.parse({
@@ -172,15 +179,15 @@ it("filters watchdog Activity without treating a filtered list as a caught-up co
   const open = vi.fn();
   render(<AgentsPage store={store} onOpen={open} device="test" />);
   const filters = within(screen.getByRole("group", { name: "Activity filters" }));
-  fireEvent.click(filters.getByRole("button", { name: "Stalled" }));
+  fireEvent.click(filters.getByRole("button", { name: /^Stalled( \d+)?$/ }));
   expect(filters.getByRole("button", { name: "Stalled · 1" })).toHaveAttribute("aria-pressed", "true");
   const list = within(screen.getByRole("region", { name: "Activity items" }));
   expect(list.queryByText("Confirm scope")).toBeNull();
   fireEvent.click(list.getByRole("button", { name: "Open" }));
   expect(open).toHaveBeenCalledWith(stalled.target, { computerId: "build", item: stalled });
-  fireEvent.click(filters.getByRole("button", { name: "Permissions" }));
+  fireEvent.click(filters.getByRole("button", { name: /^Permissions( \d+)?$/ }));
   expect(screen.queryByText("You're all caught up")).toBeNull();
   expect(screen.getByRole("status")).toHaveTextContent("No permission requests");
-  fireEvent.click(filters.getByRole("button", { name: "Questions" }));
+  fireEvent.click(filters.getByRole("button", { name: /^Questions( \d+)?$/ }));
   expect(screen.getByRole("article", { name: "Confirm scope" })).toBeVisible();
 });

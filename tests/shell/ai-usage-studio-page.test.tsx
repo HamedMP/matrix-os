@@ -24,6 +24,6 @@ it("renders AI usage before Clerk loads", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 404 })));
   const { AiUsageStudioPage } = await import("../../shell/src/components/settings/sections/AiUsageStudioPage");
   render(<AiUsageStudioPage />);
-  expect(await screen.findByText("No AI usage yet")).toBeTruthy();
+  expect(await screen.findByText("No usage yet")).toBeTruthy();
   expect(owners.at(-1)).toBeNull();
 });

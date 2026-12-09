@@ -43,3 +43,12 @@ export function gatewayTerminalPresence(sessionName: string, tabs: Readonly<Reco
     });
   return children.length > 0 ? { ...presence, children } : presence;
 }
+
+const NEEDS_LABEL = { permission: "Needs approval", question: "Asked a question", auth: "Needs sign-in" } as const;
+
+/** The header's activity line on both hosts: why it needs you first ("Needs approval"), then what it is doing. */
+export function presenceActivity(presence: Pick<StudioTerminalPresence, "status" | "kind" | "activity"> | null | undefined): string | null {
+  if (!presence) return null;
+  const needs = presence.status === "needs-you" && presence.kind ? NEEDS_LABEL[presence.kind] : null;
+  return [needs, presence.activity].filter(Boolean).join(" · ") || null;
+}

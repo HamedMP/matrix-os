@@ -1,10 +1,10 @@
+import { readOwnedComputerInventory } from './inventory.js';
 import { OWNED_ENROLLMENT_PLATFORM_SUBJECT, type OwnedEnrollmentSwitch } from './switches.js';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod/v4';
 import {
-  OWNED_MACHINE_LIMIT_PER_ACCOUNT,
   WORKSPACE_HOST_PATH,
   OwnedComputerUpdateRequestSchema,
   OwnedEnrollApproveRequestSchema,
@@ -25,7 +25,6 @@ import {
   getOwnedMachineLink,
   getWorkspaceHost, electWorkspaceHost, workspaceHostResponse,
   getPendingEnrollmentByUserCode,
-  listOwnedMachineLinks,
   revokeOwnedMachine,
   toOwnedComputerSummary,
   updateOwnedComputer,
@@ -210,9 +209,7 @@ export function createOwnedOwnerRoutes(deps: OwnedOwnerRoutesDeps): Hono {
     const userId = await guard(c, true);
     if (typeof userId !== 'string') return userId;
     try {
-      const at = now();
-      const links = await listOwnedMachineLinks(deps.db, userId);
-      return c.json({ computers: links.map((link) => toOwnedComputerSummary(link, at)), limit: OWNED_MACHINE_LIMIT_PER_ACCOUNT });
+      return c.json(await readOwnedComputerInventory(deps.db, userId, now()));
     } catch (err: unknown) {
       deps.log('/api/auth/owned-computers', err);
       return c.json({ error: 'Owned computers unavailable' }, 503);

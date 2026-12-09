@@ -92,7 +92,7 @@ export function YourSubscriptions({accountRefs, snapshot, capabilities, client, 
             {action ? <div className="matrix-ap-workflow-actions matrix-ap-subscription-actions">
               <button type="button" className="matrix-ap-button" disabled={disabled} aria-controls={`matrix-ap-details-${id}`}
                 onClick={() => onOpen(id, kind)}>{action}</button>
-            </div> : <p className="matrix-ap-help">{forbidden || snapshot.access.mode === "read_only" ? "Only this computer’s owner can manage connections." : `${nativeName} connection is unavailable on this computer. Refresh or update this computer to check supported sign-in methods.`}</p>}
+            </div> : writable ? <p className="matrix-ap-help">{nativeName} connection is unavailable on this computer. Refresh or update this computer to check supported sign-in methods.</p> : null}
           </article>;
         });
       })}

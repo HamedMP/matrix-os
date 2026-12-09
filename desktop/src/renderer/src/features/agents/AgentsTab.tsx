@@ -8,6 +8,7 @@ import { desktopAgentsInbox, desktopAgentsSource } from "./shared";
 import { rabbitInventoryCount } from "@matrix-os/ui/rabbits";
 import RabbitsTab, { useDesktopRabbitsSource } from "../rabbits/RabbitsTab";
 import { useDesktopFlagLookup } from "../studio/use-desktop-studio-flags";
+import { MISSION_CONTROL_FLAG, MissionBoardPanel, useMissionBoardCount } from "@matrix-os/ui/mission-control";
 
 type PageProps = React.ComponentProps<typeof AgentsPage>;
 
@@ -24,6 +25,12 @@ function AgentsWithRabbits(props: PageProps) {
   }} />;
 }
 
+/** Figma 90.1: mission control's Board as an Agents tab, with its goal count, when the host runs mission control. */
+function WithBoard({ props, render }: { props: PageProps; render(props: PageProps): React.ReactNode }) {
+  const count = useMissionBoardCount();
+  return <>{render({ ...props, board: { count, content: <MissionBoardPanel /> } })}</>;
+}
+
 /** The Agents tab in Electron Desktop (spec 2782; Electron is the visual reference). */
 export default function AgentsTab({ onBack }: { onBack?: () => void } = {}) {
   const generation = useAgentsSourceGeneration(desktopAgentsSource);
@@ -36,7 +43,8 @@ export default function AgentsTab({ onBack }: { onBack?: () => void } = {}) {
     store: desktopAgentsInbox.store(), onOpen: open, device: "electron",
     onOpenComputers: canOpenComputers ? openComputers : undefined, onBack,
   };
+  const page = (next: PageProps) => (flag("studio_v2_rabbits") ? <AgentsWithRabbits {...next} /> : <AgentsPage {...next} />);
   return <div key={`${scope}|${generation}`} className="h-full overflow-hidden" style={{ background: "var(--bg-surface)", color: "var(--text-primary)" }}>
-    {flag("studio_v2_rabbits") ? <AgentsWithRabbits {...props} /> : <AgentsPage {...props} />}
+    {flag(MISSION_CONTROL_FLAG) ? <WithBoard props={props} render={page} /> : page(props)}
   </div>;
 }

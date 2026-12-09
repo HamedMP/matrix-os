@@ -8,5 +8,7 @@ export * from "./AddComputerView.js";
 export * from "./ComputeOnboardingFlow.js";
 export * from "./default-client.js";
 export * from "./platform-client.js";
+export * from "./compute-node-tree.js";
+export * from "./ComputeNodeRows.js";
 export * from "./surfaces.js";
 export * from "./studio-registration.js";

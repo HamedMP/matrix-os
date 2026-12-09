@@ -223,6 +223,23 @@ describe("capacity and job computers", () => {
 });
 
 describe("agent pages, mentions and backlinks (block model)", () => {
+  it("returns the stored child approval context on a parent page and keeps older approvals readable", async () => {
+    await addNode("parent", "Coordinator");
+    const base = { owner_id: OWNER, lineage_id: "parent", parent_block_id: null, kind: "approval", revision: 1, created_at: NOW, archived_at: null };
+    const legacy = { approvalId: "legacy", title: "Use tool", state: "pending" };
+    const child = { approvalId: "child-request", title: "Install dependencies", state: "pending",
+      command: "pnpm install --frozen-lockfile", where: { project: "worker-project", computerName: "Build computer" } };
+    await db.insertInto("agent_blocks").values([
+      { ...base, id: "b-old", position: "a1", content: JSON.stringify(legacy) },
+      { ...base, id: "b-child", position: "a2", content: JSON.stringify(child) },
+    ]).execute();
+    const pages = createPagesService({ db, send: vi.fn(), decisions: { decide: vi.fn() }, now });
+    const { blocks } = await pages.page(OWNER, "parent");
+    expect(blocks).toMatchObject([{ kind: "approval", ...legacy }, { kind: "approval", ...child }]);
+    expect(blocks[0]).not.toHaveProperty("command");
+    expect(blocks[0]).not.toHaveProperty("where");
+  });
+
   it("shows breadcrumbs up the parent chain, sends a message with a bounded ref, and lists the backlink", async () => {
     await addNode("node-co", "coordinator");
     await addNode("node-br", "ws9-d1-broker", { parent: "node-co", harness: "codex" });
@@ -235,7 +252,25 @@ describe("agent pages, mentions and backlinks (block model)", () => {
     const page = await pages.page(OWNER, "node-br");
     expect(page.breadcrumbs.map((crumb) => crumb.label)).toEqual(["coordinator", "ws9-d1-broker"]);
     expect(page.blocks[0]).toMatchObject({ kind: "result", title: "Window leases" });
-    expect((await pages.search(OWNER, "leases"))[0]).toMatchObject({ kind: "result", lineageId: "node-br", blockId: "b-br-8" });
+    expect((await pages.search(OWNER, "leases"))[0]).toMatchObject({ kind: "result", resultKind: "pr", detail: "pull request", lineageId: "node-br", blockId: "b-br-8" });
+    await db.insertInto("agent_blocks").values({
+      id: "b-ci", owner_id: OWNER, lineage_id: "node-br", parent_block_id: null, kind: "result", position: "a11",
+      content: JSON.stringify({ title: "CI checks", resultKind: "test_run" }), revision: 0, created_at: NOW, archived_at: null,
+    }).execute();
+    expect((await pages.search(OWNER, "CI checks"))[0]).toMatchObject({ resultKind: "test_run", detail: "test run" });
+    // Older rows can still be mentioned even when their result subtype is missing or unrecognized.
+    for (const [i, content] of [{ title: "Legacy result" }, { title: "Legacy result", resultKind: "other" }].entries()) {
+      await db.insertInto("agent_blocks").values({
+        id: `b-legacy-${i}`, owner_id: OWNER, lineage_id: "node-br", parent_block_id: null, kind: "result", position: `a${9 + i}`,
+        content: JSON.stringify(content), revision: 0, created_at: NOW, archived_at: null,
+      }).execute();
+    }
+    const legacy = await pages.search(OWNER, "Legacy result");
+    expect(legacy).toHaveLength(2);
+    for (const target of legacy) {
+      expect(target).toMatchObject({ kind: "result", detail: "result" });
+      expect(target).not.toHaveProperty("resultKind");
+    }
     const request = { lineageId: "node-co", text: "Compare @ws9-d1-broker/result", refs: [{ lineageId: "node-br", blockId: "b-br-8" }], clientRequestId: randomUUID() };
     await pages.send(OWNER, request);
     await pages.send(OWNER, request);
@@ -264,7 +299,7 @@ describe("fleet", () => {
   it("reads this computer's load from the OS with the MC-6.1 thresholds", async () => {
     const [busy] = await localFleetSource("primary", () => ({ load: 3, cores: 4, free: 4, total: 16 })).computers(OWNER);
     expect(busy).toMatchObject({ cpuPct: 75, ramPct: 75, state: "busy" });
-    const [saturated] = await localFleetSource("primary", () => ({ load: 1, cores: 4, free: 1, total: 16 })).computers(OWNER);
-    expect(saturated!.state).toBe("saturated");
+    const [saturated] = await localFleetSource("studio-dev", () => ({ load: 1, cores: 4, free: 1, total: 16 }), "build").computers(OWNER);
+    expect(saturated).toMatchObject({ computerId: "studio-dev", name: "This computer", state: "saturated" });
   });
 });

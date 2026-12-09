@@ -392,3 +392,23 @@ it("never says Signed in here without a ready login on an installed harness", ()
   expect(within(table.getByRole("row", { name: /^Claude Code/ })).getByText("Not signed in")).toBeTruthy();
   expect(within(table.getByRole("row", { name: /^Codex/ })).queryByText(/Signed in here/)).toBeNull();
 });
+
+// t14m / fid-harness fb89990cf3: OpenCode's free (Zen) models run with no auth.json. The row must read runnable and
+// free, never "Not signed in" with a sign-in prompt. Fault: free models looked blocked behind a paid key.
+it("shows a keyless OpenCode route as Free and Ready", () => {
+  const data = snapshot();
+  const source = { ...data.accessSources[0]!, id: "harness_opencode_opencode", kind: "harness_profile" as const, harness: "opencode" as const,
+    fundingKind: "owner_account" as const, providerId: "opencode", accountId: null, eligibleModelIds: ["opencode:big-pickle"],
+    readiness: { state: "unknown" as const, checkedAt: null, staleAfter: null, action: "retry" as const, safeReason: "unknown" as const },
+    localObservation: { state: "not_required" as const, checkedAt: new Date().toISOString(), staleAfter: new Date(Date.now() + 5_000).toISOString() } };
+  data.accessSources.push(source);
+  data.harnesses.push({ ...data.harnesses[0]!, id: "opencode_default", harness: "opencode", displayName: "OpenCode", enabled: true,
+    installState: "installed", authState: "unauthenticated", accessSourceId: source.id,
+    route: { kind: "configurable", providerId: "opencode", modelId: "opencode:big-pickle" } });
+  render(<AgentsProvidersView studioRoutes snapshot={data} selectedHarnessId={null} onSelectHarness={vi.fn()}
+    onRefresh={vi.fn()} onMutate={vi.fn()} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} />);
+  const row = within(screen.getByRole("table", { name: "Harnesses on this computer" })).getByRole("row", { name: /^OpenCode/ });
+  expect(within(row).getByText("Free · no sign-in needed")).toBeTruthy();
+  expect(within(row).getByText("Ready")).toBeTruthy();
+  expect(within(row).queryByRole("button", { name: /Sign in to OpenCode here/ })).toBeNull();
+});

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { isNeedsYou } from "@matrix-os/contracts/agents-orchestration";
+import { countsAsNeedsYou } from "./inbox-model.js";
 import { createAgentsInboxStore, type AgentsInboxComputer, type AgentsInboxStore, type InboxAnalytics } from "./inbox-store.js";
 
 /**
@@ -38,6 +38,6 @@ export function useAgentsNeedsYou(shared: SharedAgentsInbox): number {
   const store = shared.store();
   const computers = useSyncExternalStore(store.subscribe, store.getSnapshot, () => EMPTY);
   let count = 0;
-  for (const computer of computers) for (const item of Object.values(computer.items)) if (isNeedsYou(item.kind)) count += 1;
+  for (const computer of computers) for (const item of Object.values(computer.items)) if (countsAsNeedsYou(item.kind)) count += 1;
   return count;
 }

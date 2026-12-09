@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { sql, type Kysely } from "kysely";
 import {
-  AgentBlockSchema, MENTION_INJECT_MAX_BYTES, type AgentBlock, type AgentPage, type AgentRef, type Backlink, type MentionTarget, type MissionActivity,
-  type NeedsYouItem, type PageSendRequest,
+  AgentBlockSchema, MENTION_INJECT_MAX_BYTES, ResultKindSchema, type AgentBlock, type AgentPage, type AgentRef, type Backlink, type MentionTarget, type MissionActivity,
+  type NeedsYouItem, type PageSendRequest, type ResultKind,
 } from "@matrix-os/contracts/agents-mission";
 import { AgentsError } from "../errors.js";
 import type { ApprovalDecisionPort } from "../approvals/decision-port.js";
@@ -13,6 +13,9 @@ const PAGE_LIMIT = 200;
 const MAX_DEPTH = 16;
 const SUGGEST_AFTER = 3;
 const DAY_MS = 86_400_000;
+const RESULT_LABEL: Record<ResultKind, string> = {
+  summary: "summary", pr: "pull request", test_run: "test run", file: "file", decision: "decision", diff: "diff",
+};
 /** Inbox kinds that land in Needs you, mapped to MC-7 kinds; anything else stays in WS-4's own Activity. */
 const NEEDS_YOU_KIND: Record<string, NeedsYouItem["kind"]> = {
   question: "question", decision: "question", stalled: "stalled", deadlock: "deadlock", "agents.auth": "auth", "agents.out_of_usage": "out_of_usage", "agents.maybe_input": "maybe_input",
@@ -196,13 +199,22 @@ export function createPagesService(deps: { db: Kysely<MissionDatabase>; send: No
         db.selectFrom("agent_nodes").select(["id", "name", "harness", "state", "computer_id"]).where("owner_id", "=", ownerId).where("deleted_at", "is", null)
           .where("name", "ilike", needle).orderBy("created_at", "desc").limit(15).execute(),
         db.selectFrom("agent_blocks").innerJoin("agent_nodes", (join) => join.onRef("agent_nodes.id", "=", "agent_blocks.lineage_id").onRef("agent_nodes.owner_id", "=", "agent_blocks.owner_id"))
-          .select(["agent_blocks.id", "agent_blocks.lineage_id", "agent_blocks.content", "agent_nodes.name"]).where("agent_blocks.owner_id", "=", ownerId)
+          .select(["agent_blocks.id", "agent_blocks.lineage_id", "agent_nodes.name",
+            sql<string | null>`agent_blocks.content->>'title'`.as("title"),
+            sql<string | null>`agent_blocks.content->>'resultKind'`.as("result_kind")]).where("agent_blocks.owner_id", "=", ownerId)
           .where("agent_blocks.kind", "=", "result").where("agent_blocks.archived_at", "is", null).where("agent_nodes.deleted_at", "is", null)
           .where((eb) => eb.or([eb("agent_nodes.name", "ilike", needle), sql<boolean>`agent_blocks.content->>'title' ILIKE ${needle}`]))
           .orderBy("agent_blocks.created_at", "desc").limit(15).execute(),
       ]);
       return [
-        ...results.map((row) => ({ kind: "result" as const, lineageId: row.lineage_id, blockId: row.id, label: `${row.name}/result · ${String((row.content as { title?: string }).title ?? "").slice(0, 80)}`.slice(0, 120), detail: String((row.content as { resultKind?: string }).resultKind ?? "result"), archived: false })),
+        ...results.map((row): MentionTarget => {
+          const subtype = ResultKindSchema.safeParse(row.result_kind);
+          return {
+            kind: "result", ...(subtype.success ? { resultKind: subtype.data } : {}),
+            lineageId: row.lineage_id, blockId: row.id, label: `${row.name}/result · ${(row.title ?? "").slice(0, 80)}`.slice(0, 120),
+            detail: subtype.success ? RESULT_LABEL[subtype.data] : "result", archived: false,
+          };
+        }),
         ...agents.map((row) => ({ kind: "agent" as const, lineageId: row.id, blockId: null, label: row.name.slice(0, 120), detail: [row.harness, row.state, row.computer_id].filter(Boolean).join(" · ").slice(0, 120), archived: false })),
       ].slice(0, 30);
     },

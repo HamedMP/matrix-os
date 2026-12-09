@@ -22,9 +22,12 @@ export interface RightPanelHostProps {
   onClose?: () => void;
 }
 
-/** A tab's count after its label, from the tab's own hook (one component per tab, so hook order stays stable). */
-function TabCount({ use, context }: { use: NonNullable<RightPanelTab["useCount"]>; context: RightPanelContext }) {
-  const count = use(context);
+/**
+ * A tab's count after its label, from the tab's own hook (one component per tab, so hook order stays stable). The
+ * prop has a hook name on purpose: a prop called `use` collides with React's `use()` under the React Compiler.
+ */
+function TabCount({ useTabCount, context }: { useTabCount: NonNullable<RightPanelTab["useCount"]>; context: RightPanelContext }) {
+  const count = useTabCount(context);
   return count ? <span className="st-page-tab-count" aria-hidden>{count}</span> : null;
 }
 
@@ -74,7 +77,7 @@ export function RightPanelHost({ tabId, onTabChange, width, onWidthChange, isFla
       {tabs.length > 0 || onClose ? (
         <div className="st-right-panel-tabs">
           <PageTabs label="Right panel" value={active?.id ?? ""} onChange={onTabChange}
-            items={tabs.map((tab) => ({ id: tab.id, label: tab.label, badge: tab.useCount ? <TabCount key={tab.id} use={tab.useCount} context={context} /> : undefined }))} />
+            items={tabs.map((tab) => ({ id: tab.id, label: tab.label, badge: tab.useCount ? <TabCount key={tab.id} useTabCount={tab.useCount} context={context} /> : undefined }))} />
           {onClose ? <IconButton icon={X} label="Close right panel" className="st-right-panel-close" onClick={onClose} /> : null}
         </div>
       ) : null}

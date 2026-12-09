@@ -1,14 +1,20 @@
 "use client";
 import { useAuth } from "@clerk/nextjs";
 import {
+  HostedComputerRow,
   OwnedComputersPanel,
   ownedComputersAvailability,
 } from "@matrix-os/ui/owned-computers";
+import { openComputer, studioHost } from "@matrix-os/ui/studio";
+import { useConnectionHealth } from "@/hooks/useConnectionHealth";
+import { WEB_COMPUTER_ID } from "@/components/studio/WebComputersPage";
 import { createContext, useContext, useMemo, useSyncExternalStore } from "react";
 import { isSelfHostedRuntime, runtimeSubstrate } from "@/lib/self-host-mode";
 import { announceComputersChanged } from "@/lib/computers-changed";
 
 import { createOwnedComputersFetchTransport } from "@/lib/owned-computers-transport";
+import { ADD_COMPUTER_TITLE, COMPUTE_NODES_FLAG, addComputerTabRef, useComputeNodeRows } from "@matrix-os/ui/compute-onboarding";
+import { useShellFlagLookup } from "@/components/studio/use-shell-studio-flags";
 
 const subscribeRuntime = () => () => {};
 const serverRuntime = () => null;
@@ -45,20 +51,49 @@ function ComputersContent() {
   return runtime.endsWith(":self") ? <EnrolledComputers /> : <ManagedComputers />;
 }
 
+/** Figma 3g.8: paired matrix-node machines are rows of the same "Your computers" card. */
+function useNodeRows() {
+  const isFlagOn = useShellFlagLookup();
+  return useComputeNodeRows({ enabled: isFlagOn(COMPUTE_NODES_FLAG) });
+}
+
+/** Add › Pair with matrix-node opens the Add a computer tab (Studio only; the window keeps its own page). */
+function usePairNode() {
+  const isFlagOn = useShellFlagLookup();
+  const studio = useContext(StudioFrame);
+  return studio && isFlagOn(COMPUTE_NODES_FLAG)
+    ? () => studioHost.host.openTab(addComputerTabRef(), { title: ADD_COMPUTER_TITLE })
+    : undefined;
+}
+
 function EnrolledComputers() {
   const transport = useMemo(() => createOwnedComputersFetchTransport(null), []);
-  return <SectionFrame><OwnedComputersPanel scope="enrolled-owned-computer" transport={transport} onChanged={announceComputersChanged} /></SectionFrame>;
+  const nodeRows = useNodeRows();
+  const onPairNode = usePairNode();
+  return <SectionFrame><OwnedComputersPanel scope="enrolled-owned-computer" transport={transport} onChanged={announceComputersChanged} trailingRows={nodeRows} onPairNode={onPairNode} /></SectionFrame>;
 }
 
 function ManagedComputers() {
   const { userId, sessionId, getToken } = useAuth();
+  const nodeRows = useNodeRows();
+  const onPairNode = usePairNode();
   const transport = useMemo(
     () => createOwnedComputersFetchTransport(async () => (userId ? getToken() : null)),
     [userId, getToken],
   );
   return (
     <SectionFrame>
-      <OwnedComputersPanel scope={JSON.stringify([userId, sessionId])} transport={transport} onChanged={announceComputersChanged} />
+      <OwnedComputersPanel scope={JSON.stringify([userId, sessionId])} transport={transport} onChanged={announceComputersChanged}
+        leadingRow={<MainComputerRow />} trailingRows={nodeRows} onPairNode={onPairNode} />
     </SectionFrame>
   );
+}
+
+/** The hosted computer this shell runs on, from its live connection (WS-15: runtime inventory, not the owned list). */
+function MainComputerRow() {
+  const studio = useContext(StudioFrame);
+  const state = useConnectionHealth((s) => s.state);
+  const connection = state === "connected" ? "connected" : state === "disconnected" ? "offline" : "reconnecting";
+  return <HostedComputerRow name="Main computer" detail="Matrix computer" connection={connection}
+    onOpen={studio ? () => openComputer(WEB_COMPUTER_ID, "Main computer") : undefined} />;
 }

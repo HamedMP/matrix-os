@@ -30,6 +30,11 @@
 .st-main-body > .st-pane + .st-pane { border-left: 1px solid var(--studio-border-default); }
 .st-full-page { flex: 1; min-width: 0; min-height: 0; overflow: auto; background: var(--studio-surface-base); border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-lg); }
 .st-full-page-back { display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 10px; border-bottom: 1px solid var(--studio-border-default); }
+/* A page surface's header row (Figma 4.3 `3064:23613`): Back to app · title · meta, actions at the right. */
+.st-page-header { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 12px 28px 4px 24px; min-width: 0; }
+.st-page-header-title { margin: 0; font: var(--studio-text-heading); color: var(--studio-text-primary); white-space: nowrap; }
+.st-page-header-meta { font: var(--studio-text-small); color: var(--studio-text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.st-page-header-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; flex: none; }
 .st-notice { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 16px 0; padding: 8px 12px; border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-md); background: var(--studio-surface-raised); color: var(--studio-text-primary); font: var(--studio-text-small); }
 
 .st-resize-handle { position: absolute; top: 0; right: -3px; width: 6px; height: 100%; cursor: col-resize; z-index: 2; }
@@ -374,6 +379,8 @@
 .st-pane-card { box-sizing: border-box; width: calc(100% - 8px); height: calc(100% - 8px); margin: 4px; border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-md); overflow: hidden; background: var(--studio-surface-base); }
 .st-pane-card[data-focused="true"] { border-color: var(--studio-border-strong); }
 .st-pane-grid { background: var(--studio-surface-base); }
+/* The card's hairline shows focus (Figma 3b.1/4.1); the terminal's own 1 px focus outline would double it. */
+.st-pane-card [data-terminal-viewport] { outline: none !important; }
 /* Cmd+W "End?" in the pane (non-blocking; Figma toast/card language) */
 .st-pane-confirm { position: absolute; top: 8px; right: 8px; z-index: 5; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 16px); padding: 8px 8px 8px 12px; border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-lg); background: var(--studio-surface-raised); box-shadow: var(--studio-shadow-float); }
 .st-pane-confirm-text { display: flex; flex-direction: column; min-width: 0; margin-right: 4px; }
@@ -383,7 +390,7 @@
 
 /* Studio Chat tab subheader (D38, Figma 3b.2 `3036:826`): overlaid like the OSWindow top bar */
 .st-surface-chrome { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
-.st-surface-subheader { position: absolute; top: 0; left: 0; z-index: 20; height: 48px; display: flex; align-items: center; gap: 8px; padding: 0 12px 0 16px; min-width: 0; pointer-events: none; }
+.st-surface-subheader { position: absolute; top: 0; left: 0; z-index: 20; height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 12px 0 16px; min-width: 0; pointer-events: none; }
 .st-surface-subheader > * { pointer-events: auto; }
 .st-surface-subheader[data-layout="flow"] { position: static; flex: none; pointer-events: auto; }
 .st-surface-chrome > .st-surface-body { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }

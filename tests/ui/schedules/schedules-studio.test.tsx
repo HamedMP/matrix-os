@@ -1,0 +1,67 @@
+// @vitest-environment jsdom
+// Outcome: in both hosts the Schedules rail item (after Brain) and the Tasks rail item (under "Not pinned") open
+// their pages as tabs on their own rails (D68), Back to app closes the page, and a run or task opens its own chat.
+// Faults detected: entries shown without their flags, Tasks pinned by default, pages selecting another rail,
+// Back to app leaving the tab open, and a run opening Matrix Chat instead of the chat it reported to.
+import React from "react";
+import "@testing-library/jest-dom/vitest";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { StudioTabRef } from "@matrix-os/contracts/studio";
+import { railItems, resolveTabSurface, tabSurfaceMeta, tabSurfaces, type StudioHost } from "@matrix-os/ui/studio";
+import { createFixtureScheduleClient } from "../../../packages/ui/src/schedules/fixture-client.js";
+import { registerSchedulesStudio, SCHEDULES_PATH, TASKS_PATH } from "../../../packages/ui/src/schedules/studio-registration.js";
+import { createFixtureTaskClient } from "../../../packages/ui/src/tasks/fixture-client.js";
+
+let undo: (() => void) | null = null;
+afterEach(() => { cleanup(); undo?.(); undo = null; railItems.clear(); tabSurfaces.clear(); });
+
+function register(schedules = createFixtureScheduleClient("studio")) {
+  const opened: { ref: StudioTabRef; title?: string }[] = [];
+  const host: StudioHost = { openTab: (ref, o) => { opened.push({ ref, title: o?.title }); }, openSettings: vi.fn() };
+  const closeTab = vi.fn();
+  undo = registerSchedulesStudio(host, { schedules, tasks: createFixtureTaskClient(), closeTab, computerId: () => "local" });
+  return { opened, closeTab, host };
+}
+const page = (path: string) => {
+  const ref: StudioTabRef = { kind: "builtin", computerId: "local", path };
+  const Surface = resolveTabSurface(ref)!.component;
+  render(<Surface tabId="tab-9" tabRef={ref} active />);
+};
+
+describe("Schedules and Tasks in Studio", () => {
+  it("adds Schedules after Brain and Tasks unpinned, each behind its flag and on its own rail", () => {
+    const { opened } = register();
+    expect(railItems.get("schedules")).toMatchObject({ flag: "studio_v2_schedules" });
+    expect(railItems.get("schedules")!.defaultHidden).toBeFalsy();
+    expect(railItems.get("tasks")).toMatchObject({ flag: "studio_v2_tasks", defaultHidden: true });
+    railItems.get("schedules")!.onSelect!();
+    railItems.get("tasks")!.onSelect!();
+    expect(opened.map((o) => (o.ref.kind === "builtin" ? o.ref.path : ""))).toEqual([SCHEDULES_PATH, TASKS_PATH]);
+    expect(tabSurfaceMeta(opened[0]!.ref).railId).toBe("schedules");
+    expect(tabSurfaceMeta(opened[1]!.ref).railId).toBe("tasks");
+  });
+
+  it("Back to app closes the page's tab", async () => {
+    const { closeTab } = register();
+    page(SCHEDULES_PATH);
+    fireEvent.click(await screen.findByRole("button", { name: "Back to app" }));
+    expect(closeTab).toHaveBeenCalledWith("tab-9");
+  });
+
+  it("opens the chat a run reported to, and Matrix Chat when there is none", async () => {
+    const fixture = createFixtureScheduleClient("studio");
+    const runs = await fixture.runs();
+    const schedules = { ...fixture, runs: async () => ({ items: runs.items.map((r, i) => (i === 2 ? { ...r, chatId: "chat_brief" } : r)) }) };
+    const { opened } = register(schedules);
+    page(SCHEDULES_PATH);
+    fireEvent.click(await screen.findByRole("tab", { name: "Runs" }));
+    const brief = await screen.findByRole("row", { name: /^Morning brief/ });
+    await act(async () => { fireEvent.click(within(brief).getByRole("button", { name: "Open" })); });
+    fireEvent.click(within(screen.getByRole("row", { name: /^Inbox triage/ })).getByRole("button", { name: "Open" }));
+    expect(opened.map((o) => o.ref)).toEqual([
+      { kind: "chat", computerId: "local", chatId: "chat_brief" },
+      { kind: "builtin", computerId: "local", path: "__chat__" },
+    ]);
+  });
+});

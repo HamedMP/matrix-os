@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { ProviderConnectionAttempt, ProviderSettingsSnapshot } from "@matrix-os/contracts";
+import { isKeylessNativeHarnessRoute, type ProviderConnectionAttempt, type ProviderSettingsSnapshot } from "@matrix-os/contracts";
 import { HarnessIcon } from "./HarnessRail.js";
 import { sessionProviderSettingsSnapshotCache, useProviderSettingsController, type ProviderSettingsTransport, type ProviderSettingsControllerOptions, ProviderSettingsTransportError } from "./provider-settings-controller.js";
 import type { ProviderSettingsMutationIntent } from "./types.js";
@@ -16,6 +16,8 @@ export function deriveChatProviderConnectionState(snapshot: ProviderSettingsSnap
     || snapshot?.harnesses.some((harness) => harness.authState === "authenticated"
       && !isUnverified(harness.localObservation)
       && !isUnverified(sourceForHarness(harness)?.localObservation))
+    // A free OpenCode route needs no sign-in: once on, it is a working connection.
+    || snapshot?.harnesses.some((harness) => harness.enabled && isKeylessNativeHarnessRoute(harness, sourceForHarness(harness)))
     || snapshot?.accessSources.some((source) => (source.readiness.state === "ready" && !isUnverified(source.localObservation))
       || (source.kind === "matrix_gateway" && source.readiness.safeReason === "credit_required"))) return "connected";
   if (failed) return "unavailable";

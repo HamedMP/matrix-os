@@ -538,7 +538,9 @@ export class HerdrCoreRuntimeAdapter implements ZellijRuntimeAdapter {
         facts.set(paneId, {
           status: terminal.status.state,
           ...(terminal.status.msg ? { message: terminal.status.msg } : {}),
-          ...(terminal.turn !== undefined ? { turn: terminal.turn } : {}),
+          // Only its consumer (D58, behind the same switch) reads `turn`. Gateways that load a
+          // built runtime package parse entries strictly and would drop every status on it.
+          ...(terminal.turn !== undefined && process.env.MATRIX_TERMINAL_UNTIMED_STATUS === "1" ? { turn: terminal.turn } : {}),
           // D58: an untimed fact keeps an unknown time. Until its consumers are qualified this
           // is behind MATRIX_TERMINAL_UNTIMED_STATUS=1; off keeps the previous read-time fallback.
           reportedAt: terminal.status_ms != null

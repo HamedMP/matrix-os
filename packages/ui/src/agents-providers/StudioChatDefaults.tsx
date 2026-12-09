@@ -1,7 +1,7 @@
 "use client";
 
-import { StudioDefaultsGroup, NewChatDefaultRow } from "./StudioDefaultsGroup.js";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AskBeforeCommandsRow, StudioDefaultsGroup, NewChatDefaultRow, NewTerminalDefaultRow } from "./StudioDefaultsGroup.js";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CanonicalProviderCatalogSchema, type CanonicalProviderCatalog, type ChatDefaultSelection, type ChatDefaults, type ChatDefaultsWriteTarget } from "@matrix-os/contracts";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select.js";
 import { canonicalComposerSelectionIsRunnable, completeCanonicalComposerSelection } from "../canonical-composer-selection.js";
@@ -34,7 +34,12 @@ function writeFailureCode(error: unknown) {
 }
 
 /** The Settings host keys this panel by the signed-in runtime and gates it on Studio Chat. */
-export function StudioChatDefaults({ request, expectedTarget }: { request: Ws5ChatRequest; expectedTarget?: ChatDefaultsWriteTarget }) {
+export function StudioChatDefaults({ request, expectedTarget, newTerminal, askBeforeCommands }: {
+  request: Ws5ChatRequest; expectedTarget?: ChatDefaultsWriteTarget;
+  /** Figma 3g.1 rows whose writers are still open (D61): each renders only when its host passes one. */
+  newTerminal?: ReactNode;
+  askBeforeCommands?: { checked: boolean; onCheckedChange(checked: boolean): void; disabled?: boolean };
+}) {
   const client = useMemo(() => createChatDefaultsClient(request), [request]);
   const [generation, setGeneration] = useState(0);
   const [snapshot, setSnapshot] = useState<{ defaults: ChatDefaults; catalog: CanonicalProviderCatalog | null } | null>(null);
@@ -134,6 +139,8 @@ export function StudioChatDefaults({ request, expectedTarget }: { request: Ws5Ch
       ? modelSelect("New chats use", "Last choice on this device", snapshot.defaults.newChat)
       : loadFailed ? <button className="matrix-ap-button" type="button" onClick={() => { setMessage(""); setGeneration(previous => previous + 1); }}>Retry</button>
       : <span role="status">Loading…</span>} />
+    {newTerminal ? <NewTerminalDefaultRow control={newTerminal} /> : null}
+    {askBeforeCommands ? <AskBeforeCommandsRow {...askBeforeCommands} /> : null}
     {snapshot && <StudioProjectDefaults request={request} saved={snapshot.defaults.projects} renderModel={(project, activeProject) => {
       const entry = snapshot.defaults.projects[project.id];
       if (!activeProject) return <SettingsRow label={project.name} control={

@@ -11,6 +11,17 @@ import "./agents-page.css";
 /** Race harness ids to Agent mark kinds (`agy` is Antigravity). */
 const markOf = (harness: string) => (harness === "agy" ? "antigravity" : harness);
 
+/** Figma 5.3b pane body: the test result ("✓ 18 passed", "✗ 2 failed · 16 passed"), else what it is doing. */
+function testLine(entry: RaceEntry): { text: string; tone?: "done" | "failed" } {
+  const { testsPassed, testsTotal, testsRan, testsExitCode } = entry.metrics;
+  if (testsRan && testsPassed !== null && testsTotal !== null) {
+    const failed = testsTotal - testsPassed;
+    return failed > 0 || (testsExitCode ?? 0) !== 0
+      ? { text: `✗ ${Math.max(failed, 1)} failed · ${testsPassed} passed`, tone: "failed" } : { text: `✓ ${testsPassed} passed`, tone: "done" };
+  }
+  return { text: ENTRY_STATE[entry.state] };
+}
+
 /** Figma 5.3b state pill: Done, Working, Tests failed, Failed, Starting. */
 function paneState(entry: RaceEntry): { label: string; tone: "done" | "working" | "failed" | "neutral" } {
   if (entry.state === "failed") return { label: "Failed", tone: "failed" };
@@ -76,7 +87,7 @@ export function RaceView({ race, onOpenEntry, onCancel, onPick, onBenchmark, onM
           </header>
           <div className="agents-race-pane-body">
             {entry.failure ? <p role="alert" style={{ color: "var(--studio-tint-text-failed)" }}>Failed · {FAILURE[entry.failure]}</p>
-              : <p className="agents-race-pane-state">{ENTRY_STATE[entry.state]}</p>}
+              : <p className="agents-race-pane-state" data-tone={testLine(entry).tone}>{testLine(entry).text}</p>}
             {entry.workspaceId && entry.tabId ? <Button tone="studio" size="sm" variant="outline" onClick={() => onOpenEntry(entry)}>Open pane</Button> : null}
           </div>
           <ComparisonBar metrics={entry.metrics} best={best.get(entry.id)} />

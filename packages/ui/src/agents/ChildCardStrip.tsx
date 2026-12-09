@@ -76,14 +76,14 @@ function ChildCard({ child, now, computerName, onOpen, onSend }: { child: AgentN
   }
   // Figma 80.3: a `Studio/Terminal card` per child (status and name, harness · where · labels, last line).
   return <div data-testid="child-card" className="ag-child" data-attention={attention}>
-    <button type="button" className="ag-child-open" onClick={onOpen}>
+    <button type="button" className="ag-child-open" title={`${child.name} on ${computerName}`} onClick={onOpen}>
       <span aria-hidden="true" className="ag-child-dot" style={{ background: attentionDot[attention], opacity: stale ? 0.4 : 1 }} />
       <span className="ag-child-name">{child.name}</span>
       <span className="ag-child-state">{STATUS[attention]} · {formatAge(child.lastProgressAt, now)}{stale ? " · stale" : ""}</span>
     </button>
     <p className="ag-child-source">
       {child.harness && isAgentMarkKind(child.harness) ? <AgentMark agent={child.harness} /> : null}
-      <span>{[child.harness, computerName].filter(Boolean).join(" · ")}{labels.length ? ` · ${labels.map(([key, value]) => (value ? `${key}=${value}` : key)).join(" ")}` : ""}</span>
+      <span>{[child.harness, child.placement.replace("_", " ")].filter(Boolean).join(" · ")}{labels.length ? ` · ${labels.map(([key, value]) => (value ? `${key}=${value}` : key)).join(" ")}` : ""}</span>
     </p>
     {child.statusMessage ? <p className="ag-child-line">{attention === "needs_you" ? "? " : "› "}{child.statusMessage}</p> : null}
     {composing ? <form className="ag-child-send" onSubmit={(event) => {

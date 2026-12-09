@@ -39,7 +39,7 @@ it("serves ordinary enrollment without managed networking installed", async () =
     expect(installed.filter(row => !row.scope.startsWith("compute-node-"))).toEqual(predecessor);
     expect(installed.filter(row => row.scope.startsWith("compute-node-"))).toEqual([
       { scope: HOST_GRANTS_MIGRATION.scope, ...HOST_GRANTS_MIGRATION.revision },
-      { scope: "compute-node-network", generation: 2, fingerprint: "compute-node-network-heartbeat-v2" },
+      { scope: "compute-node-network", generation: 3, fingerprint: "compute-node-network-engine-v3" },
       { scope: "compute-node-wizard", generation: 1, fingerprint: "compute-node-wizard-pair-codes-v1" },
     ]);
     const request = {
@@ -79,14 +79,15 @@ it("delivers a single-use key only after human approval and node signature, then
     .find(reply => reply.status === "ready" && reply.tailscaleLoginServer);
   if (managedReply?.status !== "ready" || !managedReply.tailscaleLoginServer) throw new Error("Missing Rust managed-ready fixture");
   const loginServer = managedReply.tailscaleLoginServer;
-  const routes = createManagedEnrollmentApp({ db, publicOrigin: "https://matrix.example",
+  const verifyTransport = vi.fn(async () => "checking" as "checking" | "verified");
+  const makeRoutes = () => createManagedEnrollmentApp({ db: db!, publicOrigin: "https://matrix.example", verifyTransport,
     managed: { controller: new HeadscaleController("https://control.example", "fake-admin", upstream), loginServer },
     canIssue: async () => true,
     humanOwner: async request => {
       const auth = request.headers.get("authorization");
       return auth === "Bearer fake-human" ? "test_owner" : auth === "Bearer fake-other" ? "other_owner" : null;
     } });
-  const app = createApp({ db, orchestrator: stubOrchestrator(), platformSecret: "test-only", computeNetworkRoutes: routes });
+  const app = createApp({ db, orchestrator: stubOrchestrator(), platformSecret: "test-only", computeNetworkRoutes: makeRoutes() });
   activeApp = app;
   const post = (path: string, data: object, headers: Record<string,string> = {}) => app.request(path, {
     method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(data),
@@ -171,6 +172,15 @@ it("delivers a single-use key only after human approval and node signature, then
   expect((await post(path, {}, proof)).status).toBe(403);
   const beatPath = "/api/compute-nodes/heartbeat";
   const fixture = JSON.parse(await readFile(new URL("../../../crates/matrix-node/tests/fixtures/heartbeat-request.json", import.meta.url), "utf8"));
+  // The actual node acknowledges the grant before it has a gateway connection.
+  const grantReport = { runtimeSlot: grant.runtimeSlot, hostEpoch: grant.hostEpoch, state: "granted" };
+  const ack = { ...fixture, host: grantReport };
+  const acknowledge = () => post(beatPath, ack, headers(beatPath, JSON.stringify(ack)));
+  const unfencedReady = { ...fixture, host: { ...grantReport, state: "ready" } };
+  expect((await post(beatPath, unfencedReady, headers(beatPath, JSON.stringify(unfencedReady)))).status).toBe(400);
+  expect((await acknowledge()).status).toBe(200);
+  expect(await (await app.request(hostApproval, { headers: human })).json()).toMatchObject({ state: "granted", connectionEpoch: null });
+  await sql`UPDATE compute_nodes SET last_seen_at=NULL WHERE id=${ready.nodeId}`.execute(db.executor);
   fixture.host = { runtimeSlot: grant.runtimeSlot, hostEpoch: grant.hostEpoch, connectionEpoch: 2, state: "ready" };
   const encoded = JSON.stringify(fixture);
   const at = Date.now();
@@ -204,10 +214,25 @@ it("delivers a single-use key only after human approval and node signature, then
     expect.objectContaining({ id: "transport", state: "running" }),
     expect.objectContaining({ id: "capacity", state: "ok" }),
     expect.objectContaining({ id: "identity", state: "ok" }),
-    expect.objectContaining({ id: "engine", state: "running" }),
+    expect.objectContaining({ id: "engine", state: "ok", detail: "herdr-core 0.1.23" }),
     // It also reports a battery and an inactive lid inhibitor.
     expect.objectContaining({ id: "power", state: "failed" }),
   ]));
+  expect(verifyTransport).toHaveBeenCalledTimes(1);
+  verifyTransport.mockResolvedValue("verified");
+  const readinessHost = makeRoutes();
+  const studioRead = () => readinessHost.request("/api/auth/compute-nodes/studio/" + ready.nodeId + "/readiness", { headers: human });
+  expect((await (await studioRead()).json()).checks).toContainEqual(expect.objectContaining({ id: "transport", state: "ok" }));
+  await sql`UPDATE compute_nodes SET last_seen_at=now() - interval '4 minutes' WHERE id=${ready.nodeId}`.execute(db.executor);
+  expect((await (await studioRead()).json()).checks).toContainEqual(expect.objectContaining({ id: "engine", state: "pending" }));
+  expect(verifyTransport).toHaveBeenCalledTimes(2);
+  const incompatible = { ...fixture, engineVersion: '0.0.1' };
+  expect((await post(beatPath, incompatible, headers(beatPath, JSON.stringify(incompatible)))).status).toBe(200);
+  expect((await (await studioRead()).json()).checks).toContainEqual(expect.objectContaining({ id: "engine", state: "failed" }));
+  await sql`UPDATE compute_nodes SET last_seen_at=NULL WHERE id=${ready.nodeId}`.execute(db.executor);
+  const { engineVersion: _version, ...legacyBeat } = fixture;
+  expect((await post(beatPath, legacyBeat, headers(beatPath, JSON.stringify(legacyBeat)))).status).toBe(200);
+  expect((await (await studioRead()).json()).checks).toContainEqual(expect.objectContaining({ id: "engine", state: "running" }));
   const hostPage = await app.request("/connect?host=1&node=" + ready.nodeId);
   expect(hostPage.status).toBe(200);
   expect(hostPage.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
@@ -221,6 +246,9 @@ it("delivers a single-use key only after human approval and node signature, then
     return post(beatPath, body, headers(beatPath, JSON.stringify(body)));
   };
   expect(await (await heartbeat(1, "off")).json()).toEqual({ status: "ok", displayName: "test-node" });
+  expect(await (await app.request(hostApproval, { headers: human })).json()).toMatchObject({ state: "ready", connectionEpoch: 2 });
+  await sql`UPDATE compute_nodes SET last_seen_at=NULL WHERE id=${ready.nodeId}`.execute(db.executor);
+  expect((await acknowledge()).status).toBe(200);
   expect(await (await app.request(hostApproval, { headers: human })).json()).toMatchObject({ state: "ready", connectionEpoch: 2 });
   const decline = (fields: object) => app.request(hostApproval, {
     method: "DELETE", headers: { ...human, "content-type": "application/json" },
@@ -242,8 +270,13 @@ it("delivers a single-use key only after human approval and node signature, then
   expect((await post(hostRequest, profile, headers(hostRequest, JSON.stringify(profile)))).ok).toBe(true);
   const reapproved = await post(hostApproval, { hostEpoch: next.hostEpoch + 1, revision: next.revision }, human);
   expect((await reapproved.json()).runtimeSlot).not.toBe(grant.runtimeSlot);
-  const removed = await app.request("/api/auth/compute-nodes/" + ready.nodeId, { method: "DELETE", headers: human, body: JSON.stringify({ confirmName: "test-node" }) });
-  expect(removed.ok).toBe(true);
+  verifyTransport.mockImplementationOnce(async () => {
+    const removed = await app.request("/api/auth/compute-nodes/" + ready.nodeId, { method: "DELETE", headers: human, body: JSON.stringify({ confirmName: "test-node" }) });
+    expect(removed.ok).toBe(true);
+    return 'verified';
+  });
+  // The platform completed authentication while the owner removed this node.
+  expect((await studioRead()).status).toBe(404);
   expect((await post(path, {}, headers())).status).toBe(403);
   const revoked = await post(beatPath, fixture, headers(beatPath, encoded));
   expect(revoked.status).toBe(403);

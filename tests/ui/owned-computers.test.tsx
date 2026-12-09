@@ -157,9 +157,32 @@ describe("OwnedComputersPanel", () => {
     const rows = within(list).getAllByRole("listitem");
     expect(rows).toHaveLength(2);
     expect(within(rows[0]!).getByText("Lab server")).toBeTruthy();
-    expect(within(rows[0]!).getByText("Online")).toBeTruthy();
+    expect(within(rows[0]!).getByText("Connected")).toBeTruthy();
     expect(within(rows[0]!).getByText(/Last seen 14 min ago · Ubuntu 24.04 · x86_64 · v1.2.3/)).toBeTruthy();
     expect(within(rows[1]!).getByText("Offline")).toBeTruthy();
+  });
+
+  // Figma 3g.8 `3049:12637`: "Your computers" is one card of compact rows (mark, name, subtitle, Connected/Offline
+  // pill) and the update note is said once. Fault: a separate stack of large cards repeating the note per computer.
+  it("shows one Your computers card of compact rows with one update note", async () => {
+    render(<OwnedComputersPanel scope="a" transport={transport([computer(), computer({ machineId: ID_B, name: "Old laptop", status: "offline" })])} />);
+    expect(await screen.findByRole("heading", { name: "Your computers" })).toBeTruthy();
+    const list = screen.getByRole("list", { name: "Connected computers" });
+    expect(list.closest(".mx-settings-card")).not.toBeNull();
+    const rows = within(list).getAllByRole("listitem");
+    expect(within(rows[0]!).getByText("Connected", { selector: ".st-pill" })).toBeTruthy();
+    expect(within(rows[1]!).getByText("Offline", { selector: ".st-pill" })).toBeTruthy();
+    expect(screen.getAllByText("To update this computer, run the install command on it again.")).toHaveLength(1);
+  });
+
+  // Figma 3g.8: the hosted Main computer leads the same list as the owned ones (WS-15: it comes from runtime
+  // inventory, not the capped owned-computers response). Fault: Main computer in a separate block above.
+  it("puts the host's leading row first in the same list", async () => {
+    render(<OwnedComputersPanel scope="a" transport={transport([computer()])} leadingRow={<li>Main computer row</li>} />);
+    const list = await screen.findByRole("list", { name: "Connected computers" });
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows[0]!.textContent).toBe("Main computer row");
+    expect(within(rows[1]!).getByText("Lab server")).toBeTruthy();
   });
 
   it("renames inline and saves through the transport", async () => {
@@ -226,6 +249,20 @@ describe("OwnedComputersPanel", () => {
     expect(await screen.findByRole("heading", { name: "Use your own computer, free" })).toBeTruthy();
     expect(screen.getByText(OWNED_COMPUTER_INSTALL_COMMAND)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Copy install command" })).toBeTruthy();
+  });
+
+  // Figma 3g.8 with paired nodes in the same list: Add offers installing Matrix on a computer or pairing
+  // matrix-node; pairing stays possible when the owned limit is reached. Fault: node pairing had no way in.
+  it("offers install or matrix-node pairing from one Add menu", async () => {
+    const onPairNode = vi.fn();
+    render(<OwnedComputersPanel scope="a" onPairNode={onPairNode}
+      transport={transport([computer(), computer({ machineId: ID_B }), computer({ machineId: ID_C })])} />);
+    const add = await screen.findByRole("button", { name: /Add a computer/ });
+    expect((add as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.keyDown(add, { key: "Enter" });
+    expect(screen.getByRole("menuitem", { name: "Install on a computer" }).getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Pair with matrix-node" }));
+    await waitFor(() => expect(onPairNode).toHaveBeenCalled());
   });
 
   it("disables adding at the limit and explains why", async () => {
@@ -349,7 +386,7 @@ describe("OwnedComputersPanel", () => {
     try {
       const t = transport([computer()]);
       render(<OwnedComputersPanel scope="a" transport={t} />);
-      expect(await screen.findByText("Online")).toBeTruthy();
+      expect(await screen.findByText("Connected")).toBeTruthy();
       t.get.mockResolvedValue({ computers: [computer({ status: "offline" })], limit: 3 });
       await vi.advanceTimersByTimeAsync(31_000);
       expect(await screen.findByText("Offline")).toBeTruthy();
@@ -375,5 +412,41 @@ describe("owned computers settings availability", () => {
     expect(ownedComputersAvailability({ selfHosted: false, substrate: null })).toBe("manage");
     expect(ownedComputersAvailability({ selfHosted: true, substrate: "owned" })).toBe("manage");
     expect(ownedComputersAvailability({ selfHosted: true, substrate: null })).toBe("hosted-account");
+  });
+});
+
+// Figma 3g.8 `3049:12637`: paired matrix-node machines are rows of the same "Your computers" card.
+// Faults caught: nodes render as a separate block; a user with only nodes sees the "use your own computer"
+// pitch as if they had none; a failed owned-computers read hides the nodes and the Main computer too.
+describe("OwnedComputersPanel trailing rows", () => {
+  const nodeRow = <li key="n1">old-thinkpad node row</li>;
+
+  it("lists trailing rows after the owned computers in the same card", async () => {
+    render(<OwnedComputersPanel scope="t1" transport={transport([computer()])} leadingRow={<li>Main computer row</li>} trailingRows={[nodeRow]} />);
+    const list = await screen.findByRole("list", { name: "Connected computers" });
+    expect(within(list).getAllByRole("listitem").map((row) => row.textContent?.includes("Lab server") ? "Lab server" : row.textContent))
+      .toEqual(["Main computer row", "Lab server", "old-thinkpad node row"]);
+  });
+
+  it("with only nodes, shows one card and the outline Add instead of the empty pitch", async () => {
+    render(<OwnedComputersPanel scope="t2" transport={transport([])} leadingRow={<li>Main computer row</li>} trailingRows={[nodeRow]} />);
+    const list = await screen.findByRole("list", { name: "Connected computers" });
+    expect(within(list).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["Main computer row", "old-thinkpad node row"]);
+    expect(screen.queryByText("Use your own computer, free")).toBeNull();
+    expect(screen.getByRole("button", { name: /Add a computer/ })).toBeTruthy();
+  });
+
+  it("keeps the empty pitch when there are no nodes either", async () => {
+    render(<OwnedComputersPanel scope="t3" transport={transport([])} trailingRows={[]} />);
+    expect(await screen.findByText("Use your own computer, free")).toBeTruthy();
+  });
+
+  it("keeps the Main computer and node rows when the owned computers can't be read", async () => {
+    const failing = { ...transport([]), get: vi.fn<OwnedComputersTransport["get"]>(async () => { throw new Error("401"); }) };
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    render(<OwnedComputersPanel scope="t4" transport={failing} leadingRow={<li>Main computer row</li>} trailingRows={[nodeRow]} />);
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    const list = screen.getByRole("list", { name: "Connected computers" });
+    expect(within(list).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["Main computer row", "old-thinkpad node row"]);
   });
 });

@@ -191,25 +191,27 @@ describe("Settings panel", () => {
     }
   });
 
-  // Fault (QA :3890, no plan): the Chat composer's Agents & providers gear opened Billing, because an explicit
-  // request for agents-providers looked the same as a generic opening. Own-account and free routes need it.
-  it("opens Agents & providers from an explicit link when billing is inactive; a generic opening still shows Billing", async () => {
+  // Bug (t14m, fid-chat-qa4/01): the Chat composer's "Open Agents & providers settings" gear landed on Billing for an
+  // account with no plan, because an explicit request for the default page looked like a generic opening.
+  it("opens Agents & providers when asked for it explicitly, and Billing only for a generic opening", async () => {
     billingState.active = false;
     const { Settings } = await import("../../shell/src/components/Settings.js");
     const { useSettingsNavigation } = await import("../../shell/src/hooks/useSettingsNavigation.js");
-    let navigation!: ReturnType<typeof useSettingsNavigation>;
     function Harness() {
-      navigation = useSettingsNavigation();
-      return <Settings open={navigation.settingsOpen} defaultSection={navigation.settingsDefaultSection}
-        explicitSection={navigation.settingsSectionExplicit} navigationRequestId={navigation.settingsNavigationRequestId}
-        onOpenChange={navigation.setSettingsOpen} />;
+      const navigation = useSettingsNavigation();
+      return <>
+        <button type="button" onClick={() => navigation.openSettings("agents-providers")}>gear</button>
+        <button type="button" onClick={() => navigation.openSettings()}>generic</button>
+        <Settings open={navigation.settingsOpen} defaultSection={navigation.settingsDefaultSection}
+          sectionExplicit={navigation.settingsSectionExplicit}
+          navigationRequestId={navigation.settingsNavigationRequestId} onOpenChange={navigation.setSettingsOpen} />
+      </>;
     }
     render(<Harness />);
-    act(() => navigation.openSettings("agents-providers"));
+    fireEvent.click(screen.getByRole("button", { name: "gear" }));
     expect(await screen.findByText("Agents and providers settings")).toBeTruthy();
     expect(screen.queryByText("Billing settings settings")).toBeNull();
-    act(() => navigation.setSettingsOpen(false));
-    act(() => navigation.openSettings());
+    fireEvent.click(screen.getByRole("button", { name: "generic" }));
     expect(await screen.findByText("Billing settings settings")).toBeTruthy();
   });
 

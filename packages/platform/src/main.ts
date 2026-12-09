@@ -115,6 +115,7 @@ import { registerFreeTierOperatorRoutes } from './free-tier/invites.js';
 import { createAppSessionRoutes } from './app-session-routes.js';
 import { createComputerRoutes } from './computer-routes.js';
 import { createPlatformPublicApiRoutes } from './public-api/routes.js';
+import { registerDevOwnedComputerInventory } from './owned-machines/inventory.js';
 import { createApiTokenRoutes, devTokenOwner } from './api-tokens/routes.js';
 import { createRevocationPush } from './api-tokens/revocation-push.js';
 import { startApiTokenRevocationWorker } from './api-tokens/revocation-queue.js';
@@ -615,7 +616,13 @@ export function createApp(deps: {
     ...(devTokenOwner(appEnv) ? { devOwner: devTokenOwner(appEnv)! } : {}) }));
   if (deps.computeNetworkRoutes) app.route('/', deps.computeNetworkRoutes);
   if (deps.ownedMachineRoutes) app.route('/', deps.ownedMachineRoutes);
-  else app.on(['GET', 'PUT'], '/api/auth/workspace-host', c => c.json({ error: 'Owned computers unavailable' }, 404));
+  else {
+    const owner = devTokenOwner(appEnv);
+    if (owner && clerkAuth && appEnv.CLERK_JWT_KEY?.trim() && !appEnv.CLERK_SECRET_KEY) {
+      registerDevOwnedComputerInventory(app, { db, owner, clerkAuth, noStore: applyNoStoreHeaders, log: logPlatformRouteError });
+    }
+    app.on(['GET', 'PUT'], '/api/auth/workspace-host', c => c.json({ error: 'Owned computers unavailable' }, 404));
+  }
 
   const prebilling = deps.customerVpsService
     ? createPrebillingProvisioningCoordinator({

@@ -93,14 +93,24 @@ function recount(previous: InboxCounts | null, previousVisible: number, items: R
   // Counts from the server cover rows we may not hold (paging): move the open total by the change in
   // the rows we hold (an item resolved lowers it), never below what we can see.
   const visible = Object.values(items);
-  const needsYou = visible.filter((item) => isNeedsYou(item.kind)).length;
+  const needsYou = visible.filter((item) => countsAsNeedsYou(item.kind)).length;
   const open = Math.max(visible.length, previous.open + (visible.length - previousVisible));
   return { ...previous, needsYou: Math.max(needsYou, 0), open, seq };
 }
 
+/** Figma 85.11 blocked kinds, named as WS-4's mission reader emits them. */
+export const AUTH_KIND = "agents.auth";
+export const OUT_OF_USAGE_KIND = "agents.out_of_usage";
+export const MAYBE_INPUT_KIND = "agents.maybe_input";
+
+/** Needs the person and counts toward badges and toasts. A guessed "maybe waiting" never does (MC-7.2: silent). */
+export function countsAsNeedsYou(kind: string): boolean {
+  return kind !== MAYBE_INPUT_KIND && isNeedsYou(kind);
+}
+
 /** Needs-you first (INB-11), then newest. */
 export function compareInboxItems(a: ActivityInboxItem, b: ActivityInboxItem): number {
-  const rank = (item: ActivityInboxItem) => (isNeedsYou(item.kind) ? 0 : inboxPill(item.kind) === "failed" ? 1 : 2);
+  const rank = (item: ActivityInboxItem) => (countsAsNeedsYou(item.kind) ? 0 : inboxPill(item.kind) === "failed" ? 1 : 2);
   return rank(a) - rank(b) || Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || (a.id < b.id ? 1 : -1);
 }
 
@@ -149,7 +159,7 @@ export function summarizeInbox(computers: readonly ComputerInboxState[]): InboxS
   const answered = computers.filter((computer) => computer.status === "ready" && computer.connection !== "offline");
   const unreachable = computers.filter(computer => computer.status !== "ready" || computer.connection === "offline").map(computer => computer.name);
   if (rows.length > 0) {
-    return { kind: "items", needsYou: rows.filter((row) => isNeedsYou(row.item.kind)).length, total: rows.length, unreachable };
+    return { kind: "items", needsYou: rows.filter((row) => countsAsNeedsYou(row.item.kind)).length, total: rows.length, unreachable };
   }
   if (computers.every(computer => computer.status === "loading" || computer.status === "idle")) return { kind: "loading" };
   if (computers.length === 1 && computers[0]?.status === "error") return { kind: "error", code: computers[0].errorCode ?? "unknown" };

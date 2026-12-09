@@ -1,4 +1,4 @@
-import { isSupportedGenericHarnessCredentialRoute, type ProviderAccessSource, type ProviderHarnessCatalogEntry, type ProviderHarnessInstance, type ProviderSettingsSnapshot } from "@matrix-os/contracts";
+import { isKeylessNativeHarnessRoute, isSupportedGenericHarnessCredentialRoute, type ProviderAccessSource, type ProviderHarnessCatalogEntry, type ProviderHarnessInstance, type ProviderSettingsSnapshot } from "@matrix-os/contracts";
 import { capabilityRowStatus } from "./workflow-row-status.js";
 import { gatewayChatAvailableMicrousd, gatewayPolicyAllowsModel } from "./utils.js";
 
@@ -15,9 +15,12 @@ export function studioRoutePresentation(harness: ProviderHarnessInstance, source
     || !gatewayPolicyAllowsModel(snapshot.gatewayPolicy, harness.route.modelId));
   const unavailable = disallowed || harness.routeAvailability === "catalog_unavailable" || invalidEffective || (!effective && Boolean(harness.configuredAccessSourceId || harness.accessSourceId));
   const activeOperation = ["Installing", "Uninstalling", "Connecting"].includes(connection);
+  // OpenCode's free models need no sign-in and carry no funding claim (fid-harness fb89990cf3).
+  const keyless = isKeylessNativeHarnessRoute(harness, effective);
   let status = connection;
   if (!activeOperation && harness.installState === "installed") {
-    if (unavailable) {
+    if (keyless && !unavailable && harness.configuredEnabled !== false) status = "Ready";
+    else if (unavailable) {
       status = "Route unavailable";
       if (!effective && harness.harness !== "claude" && harness.routeAvailability !== "catalog_unavailable"
         && saved?.kind === "matrix_gateway" && saved.providerId === harness.route.providerId
@@ -48,7 +51,9 @@ export function studioRoutePresentation(harness: ProviderHarnessInstance, source
   return {
     status,
     paidThrough,
-    loginHere: harness.installState === "installed" ? loginHere(harness, effective && !invalidEffective ? effective : undefined, paidThrough) : undefined,
+    loginHere: harness.installState !== "installed" ? undefined
+      : keyless ? "Free · no sign-in needed"
+      : loginHere(harness, effective && !invalidEffective ? effective : undefined, paidThrough),
     signIn: harness.installState === "installed" && (status === "Not connected" || status === "Needs sign-in"),
     model: model?.displayName ?? harness.route.modelId,
     modelProvider: provider?.displayName ?? harness.route.providerId,

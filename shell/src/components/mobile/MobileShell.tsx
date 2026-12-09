@@ -169,7 +169,8 @@ export function MobileShell({ launchAppPath, sharedTerminalScopeId, onOpenComman
   const [view, setView] = useState<"launcher" | "app" | "switcher">("launcher");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsDefaultSection, setSettingsDefaultSection] = useState<"appearance" | "agents-providers">("agents-providers");
-  const [settingsSectionExplicit, setSettingsSectionExplicit] = useState(false);
+  // The provider gear named Agents & providers, so a planless account is not redirected to Billing.
+  const [providerSettingsRequested, setProviderSettingsRequested] = useState(false);
   const [time, setTime] = useState("--:--");
   const [terminalInputActiveId, setTerminalInputActiveId] = useState<string | null>(null);
   const stackRef = useRef(openStack);
@@ -196,7 +197,7 @@ export function MobileShell({ launchAppPath, sharedTerminalScopeId, onOpenComman
   useEffect(() => {
     const openProviderSettings = () => {
       setSettingsDefaultSection("agents-providers");
-      setSettingsSectionExplicit(true);
+      setProviderSettingsRequested(true);
       setSettingsOpen(true);
     };
     window.addEventListener(OPEN_PROVIDER_SETTINGS_EVENT, openProviderSettings);
@@ -538,7 +539,6 @@ export function MobileShell({ launchAppPath, sharedTerminalScopeId, onOpenComman
                 onOpen={(app) => app.sharedAppTarget ? openSharedApp(app.sharedAppTarget) : openApp(app)}
                 onOpenSettings={() => {
                   setSettingsDefaultSection("agents-providers");
-                  setSettingsSectionExplicit(false);
                   setSettingsOpen(true);
                 }}
                 openStackCount={openStack.length}
@@ -606,9 +606,9 @@ export function MobileShell({ launchAppPath, sharedTerminalScopeId, onOpenComman
       <ShellMobileMatrixAgent chat={chat} openChat={() => openAppFromBridge("Chat", "__chat__")} />
       <Settings
         open={settingsOpen}
-        onOpenChange={setSettingsOpen}
+        onOpenChange={(open) => { setSettingsOpen(open); if (!open) setProviderSettingsRequested(false); }}
         defaultSection={settingsDefaultSection}
-        explicitSection={settingsSectionExplicit}
+        sectionExplicit={providerSettingsRequested}
         onOpenAgentTerminal={openAgentSetupTerminal}
         onOpenProviderTerminalSession={openExistingProviderTerminal}
         onOpenImportedChat={(chatId) => {

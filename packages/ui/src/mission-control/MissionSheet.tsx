@@ -14,8 +14,8 @@ export function MissionSheet({ label, onClose, children }: { label: string; onCl
 
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const first = ref.current?.querySelector<HTMLElement>(FOCUSABLE);
-    (first ?? ref.current)?.focus();
+    // The sheet itself takes focus: its first control can be an info button whose tooltip would then open by itself.
+    ref.current?.focus();
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Element | null;
       if (!target || ref.current?.contains(target)) return;
@@ -44,7 +44,7 @@ export function MissionSheet({ label, onClose, children }: { label: string; onCl
     if (!event.shiftKey && document.activeElement === last) {
       event.preventDefault();
       first.focus();
-    } else if (event.shiftKey && document.activeElement === first) {
+    } else if (event.shiftKey && (document.activeElement === first || document.activeElement === ref.current)) {
       event.preventDefault();
       last.focus();
     }

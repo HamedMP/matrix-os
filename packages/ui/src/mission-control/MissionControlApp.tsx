@@ -1,3 +1,4 @@
+import { counted } from "./board-model.js";
 import { useState } from "react";
 import { LayoutList } from "lucide-react";
 import type { AgentsMissionClient } from "@matrix-os/client";
@@ -31,7 +32,7 @@ function BoardTab({ board, capacity, now, onProgram, onOpenGoal, onReviewJob, on
 }) {
   const plan = capacity?.plan ?? null;
   let body;
-  if (board.data) body = <MissionBoard data={board.data} now={now} onProgram={onProgram} onOpenGoal={onOpenGoal} onNewGoal={onNewGoal} />;
+  if (board.data) body = <MissionBoard data={board.data} now={now} onProgram={onProgram} onOpenGoal={onOpenGoal} onNewGoal={onNewGoal} onRetry={board.reload} />;
   else if (board.status === "error") body = <SectionError title="Board unavailable" onRetry={board.reload} />;
   else body = <SectionLoading slow={board.slow} label="Loading board" />;
   return (
@@ -65,12 +66,12 @@ function RunningTab({ client, fleet, queue, moves, now, onMove, onChanged }: {
   );
 }
 
-function ActivityTab({ client, capacity, activity, onMove, onOpenRules, onCapacityChanged }: {
-  client: AgentsMissionClient; capacity: CapacityOverview | null; activity: SectionResource<MissionActivity>; onMove: OpenMove; onOpenRules?: () => void; onCapacityChanged: () => void;
+function ActivityTab({ client, capacity, activity, onMove, onOpenRules, onCapacityChanged, onOpenAgent }: {
+  client: AgentsMissionClient; capacity: CapacityOverview | null; activity: SectionResource<MissionActivity>; onMove: OpenMove; onOpenRules?: () => void; onCapacityChanged: () => void; onOpenAgent?: (nodeId: string) => void;
 }) {
   const proposals = capacity?.reclaim.filter((proposal) => proposal.state === "proposed") ?? [];
   let body;
-  if (activity.data) body = <ActivityPanels client={client} activity={activity.data} onChanged={activity.reload} onMove={onMove} onOpenRules={onOpenRules} />;
+  if (activity.data) body = <ActivityPanels client={client} activity={activity.data} onChanged={activity.reload} onMove={onMove} onOpenRules={onOpenRules} onOpenAgent={onOpenAgent} />;
   else if (activity.status === "error") body = <SectionError title="Activity unavailable" onRetry={activity.reload} />;
   else body = <SectionLoading slow={activity.slow} label="Loading activity" />;
   return (
@@ -95,6 +96,8 @@ export interface MissionControlAppProps {
   onOpenRules?: () => void;
   /** Fixed clock for tests and stories; live surfaces tick. */
   now?: Date;
+  /** "board": the Board alone (fleet strip, goals, its sheets and dialogs) for a host tab that supplies its own header and tabs (Agents › Board, Figma 90.1). */
+  chrome?: "page" | "board";
 }
 
 /**
@@ -102,15 +105,16 @@ export interface MissionControlAppProps {
  * (approvals, blocked states, memory pressure), plus agent pages opened from any of them. Every tab refreshes while visible.
  * WS-4 follow-up: fold Board, the queue and the new Activity rows into the Agents page tabs (Running · Board · Rabbits · Activity).
  */
-/** WS-4's `goals.create` (93.8), when the client carries it; New goal stays hidden until then. */
+/** WS-4's `goals.create` (93.8); a host client without it (older computer) keeps New goal hidden. */
 function goalCreator(client: AgentsMissionClient): ((input: NewGoalInput) => Promise<unknown>) | null {
-  const goals = client.goals as AgentsMissionClient["goals"] & { create?: (input: NewGoalInput) => Promise<unknown> };
-  return typeof goals.create === "function" ? (input) => goals.create!(input) : null;
+  return typeof client.goals.create === "function" ? (input) => client.goals.create(input) : null;
 }
 
-export function MissionControlApp({ client, initialAgent = null, initialTab = "board", onOpenRules, now }: MissionControlAppProps) {
+export function MissionControlApp({ client, initialAgent = null, initialTab = "board", onOpenRules, now, chrome = "page" }: MissionControlAppProps) {
+  const boardOnly = chrome === "board";
   const [agent, setAgent] = useState<string | null>(initialAgent);
-  const [tab, setTab] = useState<MissionTab>(initialTab);
+  const [pageTab, setTab] = useState<MissionTab>(boardOnly ? "board" : initialTab);
+  const tab: MissionTab = boardOnly ? "board" : pageTab;
   const [programId, setProgramId] = useState<string | undefined>(undefined);
   const [drawer, setDrawer] = useState<Drawer>(null);
   const [moving, setMoving] = useState<string[] | null>(null);
@@ -133,7 +137,7 @@ export function MissionControlApp({ client, initialAgent = null, initialTab = "b
 
   const moveDialog = (
     <MoveDialog key={moving?.join(",") ?? "closed"} client={client} nodeIds={moving} onClose={() => setMoving(null)}
-      onMoved={() => { setMoving(null); moves.reload(); board.reload(); setTab("running"); }} />
+      onMoved={() => { setMoving(null); moves.reload(); board.reload(); if (!boardOnly) setTab("running"); }} />
   );
   if (agent) {
     return (
@@ -158,18 +162,22 @@ export function MissionControlApp({ client, initialAgent = null, initialTab = "b
   );
   const program = board.data?.program;
   const showStrip = tab !== "activity" && fleet.data && (fleet.data.computers.length > 0 || fleet.data.accounts.length > 0);
+  const strip = showStrip ? <FleetStrip fleet={fleet.data!} now={clock} onOpen={() => setDrawer((prev) => (prev?.kind === "fleet" ? null : { kind: "fleet" }))} onMoveAgents={setMoving} /> : null;
+  const boardTab = <BoardTab board={board} capacity={capacity.data} now={clock} onProgram={setProgramId} onOpenGoal={openGoal} onReviewJob={setJobRequest}
+    onNewGoal={createGoal && board.data ? () => setNewGoal(true) : undefined} />;
   return (
-    <div className="mc-root">
-      <SectionPage icon={LayoutList} title="Agents" subtitle={program ? `${program.goalCount} goals across ${program.computerCount} computers` : undefined} testId="mission-board" tabs={tabs}>
-        {showStrip ? <FleetStrip fleet={fleet.data!} now={clock} onOpen={() => setDrawer((prev) => (prev?.kind === "fleet" ? null : { kind: "fleet" }))} onMoveAgents={setMoving} /> : null}
-        {tab === "board" ? <BoardTab board={board} capacity={capacity.data} now={clock} onProgram={setProgramId} onOpenGoal={openGoal} onReviewJob={setJobRequest}
-          onNewGoal={createGoal && board.data?.program ? () => setNewGoal(true) : undefined} /> : null}
-        {tab === "running" ? <RunningTab client={client} fleet={fleet.data} queue={queue} moves={moves} now={now} onMove={setMoving} onChanged={() => { queue.reload(); fleet.reload(); }} /> : null}
-        {tab === "activity" ? <ActivityTab client={client} capacity={capacity.data} activity={activity} onMove={setMoving} onOpenRules={onOpenRules} onCapacityChanged={capacity.reload} /> : null}
-      </SectionPage>
+    <div className="mc-root" data-chrome={chrome}>
+      {boardOnly ? <div className="mc-board-panel" data-testid="mission-board">{strip}{boardTab}</div> : (
+        <SectionPage icon={LayoutList} title="Agents" subtitle={program ? `${counted(program.goalCount, "goal")} across ${counted(program.computerCount, "computer")}` : undefined} testId="mission-board" tabs={tabs}>
+          {strip}
+          {tab === "board" ? boardTab : null}
+          {tab === "running" ? <RunningTab client={client} fleet={fleet.data} queue={queue} moves={moves} now={now} onMove={setMoving} onChanged={() => { queue.reload(); fleet.reload(); }} /> : null}
+          {tab === "activity" ? <ActivityTab client={client} capacity={capacity.data} activity={activity} onMove={setMoving} onOpenRules={onOpenRules} onCapacityChanged={capacity.reload} onOpenAgent={setAgent} /> : null}
+        </SectionPage>
+      )}
       {drawer?.kind === "goal" ? (
         <MissionSheet key={drawer.goalId} label={drawer.title} onClose={closeDrawer}>
-          <GoalDrawer key={drawer.goalId} client={client} goalId={drawer.goalId} now={clock}
+          <GoalDrawer computers={fleet.data?.computers ?? []} key={drawer.goalId} client={client} goalId={drawer.goalId} now={clock}
             jobs={capacity.data?.jobComputers.filter((job) => job.goalId === drawer.goalId)}
             onReviewJob={setJobRequest} onClose={closeDrawer} onOpenAgent={setAgent} onMove={setMoving} />
         </MissionSheet>
@@ -178,8 +186,9 @@ export function MissionControlApp({ client, initialAgent = null, initialTab = "b
         <MissionSheet key="fleet" label="Fleet" onClose={closeDrawer}><FleetDrawer client={client} now={clock} onClose={closeDrawer} onMove={setMoving} /></MissionSheet>
       ) : null}
       {moveDialog}
-      {createGoal && board.data?.program ? (
-        <NewGoalDialog open={newGoal} programId={board.data.program.id} computers={fleet.data?.computers ?? []} onClose={() => setNewGoal(false)}
+      {/* No program yet (a fresh owner): the gateway files the first goal under "My goals". */}
+      {createGoal && board.data ? (
+        <NewGoalDialog open={newGoal} programId={board.data.program?.id} computers={fleet.data?.computers ?? []} onClose={() => setNewGoal(false)}
           onCreate={createGoal} onCreated={board.reload} />
       ) : null}
       <JobComputerDialog client={client} request={jobRequest} onClose={() => setJobRequest(null)} onCreated={() => { setJobRequest(null); capacity.reload(); }} />

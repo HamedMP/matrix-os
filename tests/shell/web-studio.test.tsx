@@ -20,13 +20,16 @@ vi.mock("@/components/Desktop", () => ({ Desktop: () => <div data-testid="web-de
 vi.mock("@/components/studio/WebTabSurfaces", async () => {
   const { useContext } = await import("react");
   const { WebProjectAgentContextNavigation } = await import("@/components/chat/WebProjectAgentContext");
+  const { useStudioPageBack } = await import("@matrix-os/ui/studio");
   function WebTabSurface({ win, active }: { win: { path: string; title: string }; active: boolean }) {
     const nav = useContext(WebProjectAgentContextNavigation);
+    const back = useStudioPageBack();
     return (
       <div data-testid="surface">
         {`${win.path}:${active ? "active" : "bg"}`}
         <textarea aria-label={`Input for ${win.title}`} />
         {nav && active && win.path === "__chat__" ? <><button type="button" onClick={nav.openMcpSettings}>nav mcp</button><button type="button" onClick={nav.openFiles}>nav files</button></> : null}
+        {active && back && win.path === "__page-test__" ? <button type="button" onClick={back}>Back to app</button> : null}
       </div>
     );
   }
@@ -40,9 +43,11 @@ const terminalSessions = [
   { name: "tws_a:tt_web", title: "web", status: "active" as const, visualStatus: "idle" as const },
 ];
 const openWebTerminalRef = vi.fn();
+const openNewWebTerminal = vi.fn();
 vi.mock("@/components/studio/use-web-studio-terminals", () => ({
   useWebStudioTerminals: () => ({ sessions: terminalSessions, projects: [], failed: false, refresh: () => undefined }),
   openWebTerminalRef: (ref: string) => openWebTerminalRef(ref),
+  openNewWebTerminal: () => openNewWebTerminal(),
 }));
 vi.mock("@/components/studio/WebAppsPage", () => ({ WebAppsPage: ({ onBack }: { onBack: () => void }) => <button type="button" onClick={onBack}>apps page</button> }));
 vi.mock("@/api/apps", () => ({ appsQueryOptions: () => ({ queryKey: ["apps-test"], queryFn: async () => [{ name: "Notes", path: "/files/apps/notes/index.html", slug: "notes" }] }) }));
@@ -395,6 +400,28 @@ describe("Web Studio", () => {
   });
 
   // Fault: project Chat in Studio had no navigation provider, so Files/MCP-settings handoffs were dead.
+  // Figma 4.3/4.4 (fid-polish): Agents opened as a tab under the computer sidebar instead of a full page.
+  it("a full-page surface hides the sidebar and tab strip; Back and another rail item return to the tabs", async () => {
+    const { registerTabSurface, studioHost, tabSurfaces } = await import("@matrix-os/ui/studio");
+    if (!tabSurfaces.get("builtin:__page-test__")) registerTabSurface({ id: "builtin:__page-test__", kind: "builtin", path: "__page-test__", title: "Page test", page: true, component: () => null });
+    useWindowManager.setState({ windows: [{ id: "t1", title: "First", path: "__terminal__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }], focusedWindowId: "t1" });
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    const shell = () => document.querySelector(".st-shell");
+    const openPage = () => act(() => { studioHost.host.openTab({ kind: "builtin", computerId: "computer:primary", path: "__page-test__" }); });
+    openPage();
+    expect(screen.queryByRole("tablist", { name: "Open tabs" })).toBeNull();
+    expect(shell()).toHaveAttribute("data-sidebar", "collapsed");
+    fireEvent.click(screen.getByRole("button", { name: "Back to app" }));
+    expect(useWindowManager.getState().focusedWindowId).toBe("t1");
+    expect(screen.getByRole("tablist", { name: "Open tabs" })).toBeInTheDocument();
+    expect(shell()).toHaveAttribute("data-sidebar", "open");
+    openPage();
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Studio" })).getByRole("button", { name: "Studio" }));
+    expect(useWindowManager.getState().focusedWindowId).toBe("t1");
+    expect(shell()).toHaveAttribute("data-sidebar", "open");
+  });
+
   it("provides project Chat navigation: MCP settings opens Integrations, Files opens a Files tab", () => {
     useWindowManager.setState({ windows: [{ id: "c1", title: "Chat", path: "__chat__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }], focusedWindowId: "c1" });
     useWebStudioShell.setState({ active: true });
@@ -419,8 +446,11 @@ describe("Web Studio", () => {
     // The row attaches its real terminal (workspaceId:tabId) in a Terminal tab.
     expect(openWebTerminalRef).toHaveBeenCalledWith("tws_a:tt_api");
     fireEvent.click(screen.getByRole("button", { name: "Apps" }));
+    openNewWebTerminal.mockClear();
     fireEvent.click(screen.getAllByRole("button", { name: /^New in / })[0]!);
     expect(screen.queryByRole("button", { name: "apps page" })).toBeNull();
+    // New terminal starts a new terminal in the Terminal tab instead of reattaching the last one.
+    expect(openNewWebTerminal).toHaveBeenCalledOnce();
   });
 
   // Fault: the row menu read the terminals after the first render, so right-clicking a terminal row showed nothing.

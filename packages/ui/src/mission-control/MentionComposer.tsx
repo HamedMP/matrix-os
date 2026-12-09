@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { ArrowUp, AtSign, Brain, FileText, GitPullRequest, Terminal } from "lucide-react";
+import { ArrowUp, AtSign, Box, FileText, Terminal } from "lucide-react";
+import { RESULT_ICON } from "./AgentBlocks.js";
 import type { AgentsMissionClient } from "@matrix-os/client";
 import type { MentionTarget } from "@matrix-os/contracts/agents-mission";
 import { Button } from "../Button.js";
@@ -11,7 +12,13 @@ const GROUPS: Array<{ id: string; label: string; kinds: MentionTarget["kind"][] 
   { id: "agents", label: "Agents", kinds: ["agent"] },
   { id: "brain", label: "Brain", kinds: ["brain_note"] },
 ];
-const KIND_ICON = { result: GitPullRequest, file: FileText, agent: Terminal, brain_note: Brain } as const;
+// Figma 85.16: a Brain note is a file under the Brain group heading.
+// A result without a recognised resultKind (older rows) keeps the generic result icon.
+const KIND_ICON = { result: Box, file: FileText, agent: Terminal, brain_note: FileText } as const;
+
+function targetIcon(target: MentionTarget) {
+  return target.kind === "result" && target.resultKind ? RESULT_ICON[target.resultKind] : KIND_ICON[target.kind];
+}
 const MAX_REFS = 8;
 const SEARCH_DEBOUNCE_MS = 120;
 
@@ -148,7 +155,7 @@ export function MentionComposer({ client, lineageId, onSent }: MentionComposerPr
               <div key={group.id} role="group" aria-label={group.label}>
                 <div className="mc-mention-group">{group.label}</div>
                 {items.map((target) => {
-                  const Icon = KIND_ICON[target.kind];
+                  const Icon = targetIcon(target);
                   const mine = ordered.indexOf(target);
                   return (
                     <button key={`${target.lineageId}:${target.blockId ?? target.label}`} type="button" role="option" className="mc-mention" aria-selected={mine === active}

@@ -101,6 +101,24 @@
 .mx-mcp__label { font-size: 12px; color: var(--muted-foreground, #6b6b6b); }
 .mx-mcp__server[data-failed] .mx-mcp__label { color: var(--destructive, #b42318); }
 .mx-mcp__note { margin: 0; padding: 10px 16px; font-size: 12px; color: var(--muted-foreground, #6b6b6b); }
+/* Settings · Computers · Your computers (Figma 3g.8 3049:12637) */
+.mx-computers { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.mx-computers__head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.mx-computers__head h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.mx-computers__head p { margin: 2px 0 0; font-size: 12px; color: var(--muted-foreground, #6b6b6b); }
+.mx-computers__actions { display: flex; align-items: center; gap: 6px; }
+.mx-computers__list { list-style: none; margin: 0; padding: 0; overflow: hidden; }
+.mx-computers__row { display: flex; flex-direction: column; gap: 4px; padding: 10px 16px; min-height: 56px; justify-content: center; }
+.mx-computers__row + .mx-computers__row { border-top: 1px solid var(--border, #e4e4e4); }
+.mx-computers__main { display: flex; align-items: center; gap: 12px; }
+.mx-computers__mark {
+  display: inline-flex; align-items: center; justify-content: center; flex: none; width: 28px; height: 28px; border-radius: 6px;
+  border: 1px solid var(--border, #e4e4e4); background: var(--card, #fff); color: var(--foreground, #1a1a1a);
+}
+.mx-computers__row-actions { display: flex; align-items: center; gap: 4px; flex: none; }
+.mx-computers__row-actions .st-pill { margin-right: 4px; }
+.mx-computers__note { margin: 0; font-size: 12px; color: var(--muted-foreground, #6b6b6b); }
+.mx-computers__failure { margin: 0 0 0 40px; font-size: 12px; color: var(--destructive, #b42318); }
 /* Settings · Connect apps (Figma 3g.4 3048:12110) */
 .mx-connect-page { display: flex; flex-direction: column; gap: 16px; }
 .mx-connect-page__bar { display: flex; justify-content: flex-end; margin-bottom: -8px; }
@@ -142,6 +160,14 @@
 .mx-connect__row[data-expired] { background: color-mix(in srgb, var(--studio-status-failed, #d92d20) 7%, transparent); }
 .mx-connect__row[data-expired] .mx-connect__text small { color: var(--studio-status-failed, #b42318); }
 .mx-connect__none { margin: 0; font-size: 13px; color: var(--muted-foreground, #6b6b6b); }
+/* AI usage first run (Figma L6.6 3185:130225) */
+.mx-usage-empty-head h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.mx-usage-empty-head p { margin: 2px 0 0; font-size: 12px; color: var(--muted-foreground, #6b6b6b); }
+.mx-usage-empty { margin: -12px 0 0; min-height: 240px; justify-content: center; }
+.mx-usage-empty__mark {
+  display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 999px;
+  background: var(--studio-surface-sunken, var(--muted, #f5f5f5)); color: var(--muted-foreground, #6b6b6b);
+}
 .mx-usage { display: flex; flex-direction: column; gap: 20px; }
 .mx-usage-filters { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
 .mx-usage-controls { display: flex; align-items: center; gap: 8px; margin-inline-start: auto; }

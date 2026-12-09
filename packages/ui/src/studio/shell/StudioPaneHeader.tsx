@@ -139,12 +139,13 @@ export function studioPaneHints(mac = isMacPlatform()): Array<{ keys: string; la
 }
 
 /** `extra`: host keys after the pane keys (Web's browser-safe ⌥⇧T / ⌥⇧W). */
-export function StudioPaneHints({ summary, mac, extra = [] }: { summary?: string; mac?: boolean; extra?: ReadonlyArray<{ keys: string; label: string }> }) {
+/** `summarySlot`: a host that knows its panes later (Web) fills the right-hand summary through this element. */
+export function StudioPaneHints({ summary, mac, extra = [], summarySlot }: { summary?: string; mac?: boolean; extra?: ReadonlyArray<{ keys: string; label: string }>; summarySlot?: (element: HTMLElement | null) => void }) {
   return (
     <div className="st-pane-hints" role="note" aria-label="Pane keys">
       {[...studioPaneHints(mac), ...extra].map((hint) => <span key={hint.label}>{`${hint.keys} ${hint.label}`}</span>)}
       <span className="st-pane-hints-spacer" />
-      {summary ? <span>{summary}</span> : null}
+      {summarySlot ? <span ref={summarySlot} /> : summary ? <span>{summary}</span> : null}
     </div>
   );
 }

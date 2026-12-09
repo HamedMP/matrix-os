@@ -38,16 +38,22 @@
 }
 .matrix-ap-route button::after { position: absolute; inset: 0; content: ""; }
 .matrix-ap-route:has(:focus-visible) { outline: var(--studio-focus-outline, 2px solid var(--matrix-ap-focus)); outline-offset: -1px; }
-.matrix-ap-route button:focus-visible { outline: none; } /* the row carries the one ring */
+/* The row carries the one ring. Two classes so it beats `.matrix-agents-providers button:focus-visible`,
+   which agents-providers.css declares after importing this file. */
+.matrix-ap-routes .matrix-ap-route button:focus-visible { outline: none; }
 .matrix-ap-route:hover { background: var(--matrix-ap-sunken); }
 .matrix-ap-route:has([aria-expanded="true"]) { background: var(--studio-selected-bg, var(--matrix-ap-sunken)); }
 .matrix-ap-route td:nth-child(2) { color: var(--matrix-ap-muted); }
 .matrix-ap-route td small { display: block; color: var(--matrix-ap-muted); font-size: 11px; }
 /* Figma 3g.1/4.5: one-line model cell (44 px rows); the provider follows the model, muted. */
-.matrix-ap-route td[id$="-model"] small:first-of-type { display: inline; font-size: 12px; }
-.matrix-ap-route td[id$="-model"] small:first-of-type::before { content: " · "; }
+/* One line, ellipsized; the full "Model · Provider" is the tooltip. */
+.matrix-ap-route-model { display: block; max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Beats `.matrix-ap-route td small { display: block }`, which wrapped the provider onto a second line. */
+.matrix-ap-route td .matrix-ap-route-model small { display: inline; font-size: 12px; }
+.matrix-ap-route td .matrix-ap-route-model small:not(:empty)::before { content: " · "; }
 .matrix-ap-route-editor > td { padding: 0; }
-.matrix-ap-route td:last-child { text-align: right; padding-right: 18px; }
+/* The status pill and its chevron stay on one line (44 px rows). */
+.matrix-ap-route td:last-child { text-align: right; padding-right: 18px; white-space: nowrap; }
 .matrix-ap-route td:last-child::after {
   display: inline-block; content: ""; width: 6px; height: 6px; margin-left: 12px;
   vertical-align: middle; border: solid var(--matrix-ap-muted); border-width: 1px 1px 0 0;
@@ -56,7 +62,8 @@
 .matrix-ap-route:has([aria-expanded="true"]) td:last-child::after { transform: rotate(135deg); }
 .matrix-ap-route .matrix-ap-agent-logo, .matrix-ap-route .matrix-ap-agent-logo img { width: 16px; height: 16px; }
 .matrix-ap-route .matrix-ap-agent-logo { flex: 0 0 16px; }
-.matrix-ap-route .matrix-ap-status-chip { font-size: 11px; white-space: normal; }
+/* 3g.1: status pills stay on one line so rows keep 44 px. */
+.matrix-ap-route .matrix-ap-status-chip { font-size: 11px; white-space: nowrap; }
 .matrix-ap-route .matrix-ap-status-chip i { display: none; }
 .matrix-ap-route-accounts > summary { cursor: pointer; font-size: 14px; font-weight: 500; }
 .matrix-ap-route-accounts .matrix-ap-refresh { margin-block: 12px; flex-wrap: wrap; }
@@ -101,3 +108,10 @@
   background: var(--matrix-ap-surface); color: inherit; font: inherit; font-size: 12px;
 }
 .matrix-ap-catalog__editor input:focus-visible { outline: none; border-color: var(--studio-focus-color, var(--matrix-ap-focus)); }
+
+/* Figma 93.6 3511:248548: the computer this page reads. */
+.matrix-ap-computer { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 20px; }
+.matrix-ap-computer h2 { margin: 0; font-size: 15px; font-weight: 600; line-height: 20px; }
+.matrix-ap-computer p { margin: 2px 0 0; font-size: 12px; color: var(--matrix-ap-muted, var(--muted-foreground)); }
+.matrix-ap-computer [role="tab"] { display: inline-flex; align-items: center; gap: 6px; }
+.matrix-ap-computer-card { margin-top: 24px; }

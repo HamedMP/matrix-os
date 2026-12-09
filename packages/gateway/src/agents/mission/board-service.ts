@@ -1,9 +1,11 @@
 import { createJobComputerService } from "./job-computers.js";
+import { listBoardPrograms, resolveBoardProgram } from "./board-program.js";
 import type { WorkComputerProvisioner } from "@matrix-os/contracts/work-computers";
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { sql, type Kysely, type Selectable } from "kysely";
 import {
-  GOAL_ROW_STATES, GoalLayerSchema, type CapacityOverview, type FleetAccount, type FleetComputer, type FleetSnapshot, type GoalDetail, type GoalRowState,
+  BoardGoalCreateRequestSchema, BoardGoalPlanSchema, GOAL_ROW_STATES, GoalLayerSchema, type BoardGoalCreateRequest, type CapacityOverview, type FleetAccount, type FleetComputer, type FleetSnapshot, type GoalDetail, type GoalRowState,
   type GoalSummary, type GoalsListRequest, type GoalsListResponse, type HeavyQueueItem, type JobComputer, type JobComputerQuote, type Move,
   type MoveOptionsResponse, type MoveRequest, type ReclaimProposal,
 } from "@matrix-os/contracts/agents-mission";
@@ -83,7 +85,8 @@ function toSummary(row: Selectable<MissionGoalsTable>, now: Date): GoalSummary {
     prLine: row.pr_line && stale ? row.pr_line.replace("CI ✓", "CI —") : row.pr_line, ci: stale && row.ci === "pass" ? "unknown" : row.ci as GoalSummary["ci"],
     findingsLine: summarizeFindings(row.findings as Array<{ severity: string }>), qa: qaSummary(row.qa as Array<{ result: string }>), lastActivity: row.last_activity,
     needsYouCount: row.needs_you_count, agentCount: row.agent_count,
-    stamp: { source: "github", observedAt: (observed ?? new Date(row.updated_at)).toISOString(), stale }, revision: row.revision,
+    stamp: !observed && row.create_plan ? { source: "owner", observedAt: new Date(row.created_at).toISOString(), stale: false }
+      : { source: "github", observedAt: (observed ?? new Date(row.updated_at)).toISOString(), stale }, revision: row.revision,
   };
 }
 
@@ -158,9 +161,42 @@ export function createBoardService(deps: BoardServiceDeps) {
   }
 
   return {
+    async createGoal(ownerId: string, input: BoardGoalCreateRequest): Promise<GoalSummary> {
+      const parsed = BoardGoalCreateRequestSchema.safeParse(input);
+      if (!parsed.success) throw new AgentsError("invalid_request");
+      const plan = parsed.data;
+      const prior = (reader: Kysely<MissionDatabase>) => reader.selectFrom("mission_goals").selectAll().where("owner_id", "=", ownerId)
+        .where("id", "=", plan.clientRequestId).executeTakeFirst();
+      const replay = async (reader: Kysely<MissionDatabase>, row: Selectable<MissionGoalsTable>) => {
+        if (row.archived_at || !isDeepStrictEqual(row.create_plan, { ...plan, programId: plan.programId ?? row.program_id })) throw new AgentsError("conflict");
+        if (!plan.programId) {
+          const wasDefault = await reader.selectFrom("agent_spaces").select("id").where("owner_id", "=", ownerId)
+            .where(sql<boolean>`id::text = ${row.program_id}`).where("board_default", "=", true).executeTakeFirst();
+          if (!wasDefault) throw new AgentsError("conflict");
+        }
+        return toSummary(row, now());
+      };
+      const existing = await prior(db);
+      if (existing) return replay(db, existing);
+      const computers = new Set((await deps.fleet.computers(ownerId)).map(computer => computer.computerId));
+      if (plan.computerIds.some(id => !computers.has(id)) || (plan.specComputerId && !computers.has(plan.specComputerId))) throw new AgentsError("not_found");
+      return db.transaction().execute(async trx => {
+        const program = await resolveBoardProgram(trx, ownerId, plan.programId, now());
+        const result = await sql<Selectable<MissionGoalsTable>>`
+          INSERT INTO mission_goals (owner_id, id, program_id, program_name, title, spec_path, computer_id, planned_layers, last_activity, create_plan)
+          VALUES (${ownerId}, ${plan.clientRequestId}, ${program.id}, ${program.name}, ${plan.title}, ${plan.specPath ?? null},
+            ${plan.computerIds[0]}, ${plan.plannedLayers}, 'Goal created', ${JSON.stringify({ ...plan, programId: program.id })}::jsonb)
+          ON CONFLICT (owner_id, id) DO NOTHING RETURNING *
+        `.execute(trx);
+        if (result.rows[0]) return toSummary(result.rows[0], now());
+        const winner = await prior(trx);
+        if (!winner) throw new AgentsError("conflict");
+        return replay(trx, winner);
+      });
+    },
+
     async listGoals(ownerId: string, input: GoalsListRequest): Promise<GoalsListResponse> {
-      const programs = await db.selectFrom("mission_goals").select(["program_id", "program_name", sql<number>`count(*)::int`.as("goals"), sql<number>`sum(agent_count)::int`.as("agents"), sql<number>`count(DISTINCT computer_id)::int`.as("computers")])
-        .where("owner_id", "=", ownerId).where("archived_at", "is", null).groupBy(["program_id", "program_name"]).orderBy("program_name").limit(50).execute();
+      const programs = await listBoardPrograms(db, ownerId);
       const programId = input.programId ?? programs[0]?.program_id;
       if (!programId) return { programs: [], program: null, goals: [], nextCursor: null };
       const limit = Math.min(input.limit ?? 50, 100);
@@ -195,7 +231,8 @@ export function createBoardService(deps: BoardServiceDeps) {
       const goal = toSummary(row, now());
       const stall = row.stall as GoalDetail["stall"];
       return {
-        goal, context: `${row.program_name} · ${row.subtitle}`.slice(0, 160), stall,
+        goal, ...(row.create_plan ? { plan: BoardGoalPlanSchema.parse(row.create_plan) } : {}),
+        context: [row.program_name, row.subtitle].filter(Boolean).join(" · ").slice(0, 160), stall,
         // MC-1.6: a stale GitHub read never shows a layer as passing.
         layers: GoalLayerSchema.array().max(20).parse(row.layers).map((layer) => (goal.stamp.stale && layer.ci === "pass" ? { ...layer, ci: "unknown" as const } : layer)), findings: (row.findings as GoalDetail["findings"]).slice(0, 20), qa: (row.qa as GoalDetail["qa"]).slice(0, 4),
         children: (row.children as GoalDetail["children"]).slice(0, 50),

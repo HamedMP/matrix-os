@@ -153,6 +153,16 @@ function watchdogItems(nodes: readonly AgentNode[], now: number, next: () => num
       preview: "No progress for 10 min", target: { kind: "terminal", workspaceId: soak.workspaceId, tabId: soak.tabId },
       actions: [{ type: "nudge", label: "Nudge" }, { type: "interrupt", label: "Interrupt" }, { type: "open", label: "Open" }],
       createdAt: at(4), updatedAt: at(4), seq: next() },
+    // Figma 85.11: a signed-out harness, a plan out of usage, and a guessed "maybe waiting" (WS-4's mission kinds).
+    { ...base, id: uuid(), source: "coding_agent", sourceRef: "fixture:auth", kind: "agents.auth", title: "Codex is signed out on build-server", harness: "codex",
+      preview: "Sign in once to resume Codex agents.", target: { kind: "terminal", workspaceId: soak.workspaceId, tabId: "ws15-billing" },
+      actions: [{ type: "open", label: "Open" }], createdAt: at(3), updatedAt: at(3), seq: next() },
+    { ...base, id: uuid(), source: "coding_agent", sourceRef: "fixture:usage", kind: "agents.out_of_usage", title: "Claude Max out until 14:10", harness: "claude",
+      preview: "Paused · work saved · policy Ask.", target: { kind: "terminal", workspaceId: soak.workspaceId, tabId: "ws4-agents" },
+      actions: [{ type: "open", label: "Open" }], createdAt: at(5), updatedAt: at(5), seq: next() },
+    { ...base, id: uuid(), source: "watchdog", sourceRef: "fixture:maybe", kind: "agents.maybe_input", title: "Might be waiting for input", harness: "pi",
+      preview: "Last line: \"Continue? (y/n)\"", target: { kind: "node", nodeId: soak.id },
+      actions: [{ type: "open", label: "Open pane" }, { type: "not_blocked", label: "Not blocked" }], createdAt: at(1), updatedAt: at(1), seq: next() },
   ];
 }
 
@@ -243,6 +253,9 @@ function fixtureTransport(computerId: string, now: () => number, scenario: Fixtu
         if (!item) return json({ error: "not_found" }, 404);
         if (body.baseRevision !== item.revision) return json({ error: "stale_revision" }, 409);
         const type = String(body.type);
+        if (type === "not_blocked" && item.kind === "agents.maybe_input") {
+          return json({ item: touchItem(item, { state: "dismissed", snoozedUntil: new Date(now() + 30 * MINUTE).toISOString() }) });
+        }
         if (type === "dismiss") return json({ item: touchItem(item, { state: "dismissed" }) });
         if (type === "snooze") return json({ item: touchItem(item, { state: "snoozed", snoozedUntil: new Date(now() + 24 * 60 * MINUTE).toISOString() }) });
         if (type === "reopen") return json({ item: touchItem(item, { state: "open", snoozedUntil: null }) });

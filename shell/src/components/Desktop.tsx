@@ -489,6 +489,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
 
   useEffect(() => {
     const openProviderSettings = () => {
+      // Named, so an account without a plan still lands on Agents & providers, not Billing.
       openSettings("agents-providers");
       setTaskBoardOpen(false);
     };
@@ -1352,7 +1353,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
         defaultSection={settingsDefaultSection}
-        explicitSection={settingsSectionExplicit}
+        sectionExplicit={settingsSectionExplicit}
         navigationRequestId={settingsNavigationRequestId}
         onOpenAgentTerminal={(action) => {
           setSettingsOpen(false);

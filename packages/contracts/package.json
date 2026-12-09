@@ -79,6 +79,8 @@
     "./onboarding-guardian": "./src/onboarding-guardian.ts",
     "./store": "./src/store/index.ts",
     "./studio": "./src/studio/index.ts",
+    "./schedules": "./src/schedules.ts",
+    "./tasks": "./src/tasks.ts",
     "./agents-orchestration": "./src/agents-orchestration/index.ts",
     "./agents-mission": "./src/agents-orchestration/mission/index.ts",
     "./browser-runs": "./src/browser-runs/index.ts",

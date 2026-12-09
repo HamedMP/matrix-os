@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { FleetComputer } from "../../../packages/contracts/src/agents-orchestration/mission/fleet.js";
 import { NewGoalDialog } from "../../../packages/ui/src/mission-control/NewGoalDialog.js";
+import { MissionControlApp, createMissionFixtureClient } from "../../../packages/ui/src/mission-control/index.js";
 
 beforeAll(() => {
   HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); };
@@ -63,5 +64,27 @@ describe("93.8 Agents › Board · create a goal", () => {
     fireEvent.click(screen.getByRole("button", { name: "Start goal" }));
     await waitFor(() => expect(onCreate).toHaveBeenCalledTimes(2));
     expect(onCreate.mock.calls[1]![0].clientRequestId).not.toBe(onCreate.mock.calls[0]![0].clientRequestId);
+  });
+});
+
+describe("93.8 a fresh owner's first goal (no program yet)", () => {
+  it("offers New goal on the empty Board, sends no programId, and shows the goal after the Board refreshes", async () => {
+    const client = createMissionFixtureClient({ now: () => new Date("2026-12-09T10:00:00.000Z"), story: "first-goal" });
+    const create = vi.spyOn(client.goals, "create");
+    render(<MissionControlApp client={client} now={new Date("2026-12-09T10:00:00.000Z")} />);
+    expect(await screen.findByText("No goals yet")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "New goal" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Goal" }), { target: { value: "Verify launch" } });
+    fireEvent.click(screen.getByRole("button", { name: "Start goal" }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create.mock.calls[0]![0]).not.toHaveProperty("programId");
+    expect(await screen.findByText(/nothing is running yet/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(await screen.findByText("Verify launch")).toBeTruthy();
+    // A goal with no planned layers says so instead of "0 of 0 layers" (seen live on QA :3890).
+    const row = screen.getByText("Verify launch").closest("tr")!;
+    expect(row.textContent).toContain("Not planned yet");
+    expect(row.textContent).not.toContain("0 of 0 layers");
+    expect(await screen.findByText("1 goal across 1 computer")).toBeTruthy();
   });
 });

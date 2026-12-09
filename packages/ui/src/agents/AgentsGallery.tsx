@@ -4,6 +4,9 @@ import { ReviewBatchPanel } from "./ReviewBatchPanel.js";
 import type { AgentsClient } from "./agents-client.js";
 import { TestsCiTab } from "./TestsCiTab.js";
 import { StatusUsageSegment } from "../ai-usage/StatusUsageSegment.js";
+import { createMissionFixtureClient } from "../mission-control/fixture-client.js";
+import { MissionControlApp } from "../mission-control/MissionControlApp.js";
+import "../mission-control/mission-control.css";
 import { AgentsPage } from "./AgentsPage.js";
 import { createAgentsFixtureStore } from "./agents-fixture.js";
 import type { AgentsInboxStore } from "./inbox-store.js";
@@ -24,6 +27,7 @@ function describe(target: InboxTarget): string {
 export function AgentsGallery() {
   const [store, setStore] = useState<AgentsInboxStore | null>(null);
   const [opened, setOpened] = useState<string | null>(null);
+  const [missionClient] = useState(() => createMissionFixtureClient());
   useEffect(() => {
     const next = createAgentsFixtureStore();
     setStore(next);
@@ -34,7 +38,7 @@ export function AgentsGallery() {
     <p>3039:4549 · 3039:5283 · fixture computers Main computer, This Mac, build-server.{opened ? ` Last opened: ${opened}.` : ""}</p>
     {store ? <ToastsPreview store={store} onOpen={setOpened} /> : null}
     <div data-agents-gallery-frame style={{ height: 838, border: "1px solid var(--studio-border-default)", borderRadius: 10, overflow: "hidden" }}>
-      {store ? <AgentsPage store={store} device="gallery" computerCount={3}
+      {store ? <AgentsPage store={store} device="gallery" computerCount={3} board={{ count: null, content: <MissionControlApp client={missionClient} chrome="board" /> }}
         onOpen={(target, context) => setOpened(`${describe(target)} on ${context.computerId}`)} /> : null}
     </div>
   </section>;
@@ -153,16 +157,20 @@ export function ReviewBatchGallery() {
 /** Figma 90.1–90.6: Activity with the watchdog's deadlock, refused wait and stalled agent. Cancel a wait to break the cycle. */
 export function WatchdogGallery() {
   const [store, setStore] = useState<AgentsInboxStore | null>(null);
+  const [last, setLast] = useState<string | null>(null);
+  // 85.11 actions without a live handler yet: the gallery names what each would do.
+  const say = (action: string) => (row: { item: { title: string } }) => setLast(`${action} · ${row.item.title}`);
   useEffect(() => {
     const next = createAgentsFixtureStore(Date.now, "watchdog");
     setStore(next);
     return () => next.stop();
   }, []);
   return <section id="watchdog-gallery" className="st-gallery-board" aria-label="Agents watchdog preview">
-    <h3>Agents · Activity · deadlock, stalled</h3>
-    <p>3442:238135 · 3442:238533 · Deadlock and Stalled filters.</p>
+    <h3>Agents · Activity · deadlock, stalled, sign-in, usage, maybe</h3>
+    <p>3442:238135 · 3442:238533 · 3324:218308.{last ? ` Last action: ${last}.` : ""}</p>
     <div data-watchdog-frame style={{ height: 838, border: "1px solid var(--studio-border-default)", borderRadius: 10, overflow: "hidden" }}>
-      {store ? <AgentsPage store={store} device="gallery" computerCount={3} onOpen={() => undefined} /> : null}
+      {store ? <AgentsPage store={store} device="gallery" computerCount={3} onOpen={() => setLast("Open")}
+        blockedActions={{ sign_in: say("Sign in"), switch_account: say("Switch account"), move: say("Move"), wait_for_reset: say("Wait for reset"), not_blocked: say("Not blocked") }} /> : null}
     </div>
   </section>;
 }

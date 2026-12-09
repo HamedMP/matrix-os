@@ -1,13 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { sql, type Kysely, type Selectable, type Transaction } from "kysely";
 import {
-  ActivityInboxItemSchema, InboxSourceUpsertSchema, inboxFilterOf, isNeedsYou,
+  ActivityInboxItemSchema, InboxSourceUpsertSchema, MAYBE_INPUT_KIND, inboxFilterOf, isNeedsYou,
   type ActivityInboxItem, type InboxActRequest, type InboxCounts, type InboxFilter, type InboxListQuery,
   type InboxListResponse, type InboxSourceUpsert, type InboxMarkReadRequest,
 } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentInboxItemsTable, AgentsDatabase } from "./database.js";
 import { appendAgentEvent } from "./events.js";
 import { AgentsError } from "./errors.js";
+import { MAYBE_INPUT_SUPPRESSION_MS, validateMaybeInput } from "./maybe-input.js";
 
 /** Above this many open items the oldest `done`/`info` items auto-resolve (needs-you never do). */
 export const INBOX_SOFT_CAP = 2_000;
@@ -179,19 +180,28 @@ export function createInboxService(options: {
   /** The row write of an upsert. `reopening`: the write added an open item, so the caps apply. */
   async function upsertRow(trx: Transaction<AgentsDatabase>, ownerId: string, input: InboxSourceUpsert): Promise<{ row: Row | undefined; reopening: boolean }> {
       const at = now();
-        const existing = await trx.selectFrom("agent_inbox_items").select(["id", "state"])
+      validateMaybeInput(input);
+      const existing = await trx.selectFrom("agent_inbox_items").select(["id", "state", "snoozed_until"])
         .where("owner_id", "=", ownerId).where("source", "=", input.source).where("source_ref", "=", input.sourceRef)
         .executeTakeFirst();
+      const guess = input.kind === MAYBE_INPUT_KIND;
+      if (guess && existing?.state === "dismissed" && existing.snoozed_until && new Date(existing.snoozed_until) > at) {
+        return { row: undefined, reopening: false };
+      }
       const reopening = !existing || !(OPEN_STATES as readonly string[]).includes(existing.state);
       if (reopening && (await openCount(trx, ownerId)) >= hardCap) {
         console.warn("[agents] inbox hard cap reached; source item rejected", input.source);
         throw new AgentsError("rate_limited");
       }
       const target = JSON.stringify(input.target);
-      const actions = JSON.stringify(input.actions ?? [{ type: "open", label: "Open" }, { type: "dismiss", label: "Dismiss" }]);
+      const actions = JSON.stringify(input.actions ?? (guess
+        ? [{ type: "open", label: "Open pane" }, { type: "not_blocked", label: "Not blocked" }]
+        : [{ type: "open", label: "Open" }, { type: "dismiss", label: "Dismiss" }]));
       const replies = JSON.stringify(input.suggestedReplies ?? []);
       // A watchdog updating the age of an open stall is still reporting the same episode.
-      const sameAttention = sql`agent_inbox_items.kind = EXCLUDED.kind AND (
+      const timedDismissal = sql<boolean>`EXCLUDED.kind = ${MAYBE_INPUT_KIND} AND agent_inbox_items.state = 'dismissed'
+        AND agent_inbox_items.snoozed_until IS NOT NULL`;
+      const sameAttention = sql`NOT (${timedDismissal}) AND agent_inbox_items.kind = EXCLUDED.kind AND (
         CASE WHEN EXCLUDED.source = 'watchdog' AND EXCLUDED.kind = 'stalled'
           THEN agent_inbox_items.state NOT IN ('resolved','expired')
           ELSE agent_inbox_items.preview IS NOT DISTINCT FROM EXCLUDED.preview END)`;
@@ -207,6 +217,7 @@ export function createInboxService(options: {
         kind: sql`EXCLUDED.kind`, title: sql`EXCLUDED.title`, preview: sql`EXCLUDED.preview`,
         harness: sql`EXCLUDED.harness`, computer_id: sql`EXCLUDED.computer_id`, target: sql`EXCLUDED.target`,
         actions: sql`EXCLUDED.actions`, suggested_replies: sql`EXCLUDED.suggested_replies`,
+        snoozed_until: sql`CASE WHEN ${timedDismissal} THEN NULL ELSE agent_inbox_items.snoozed_until END`,
         state: sql`CASE WHEN agent_inbox_items.state IN ('dismissed','snoozed')
           AND ${sameAttention}
           THEN agent_inbox_items.state ELSE 'open' END`,
@@ -217,11 +228,12 @@ export function createInboxService(options: {
           THEN agent_inbox_items.resolved_at ELSE NULL END`,
         revision: sql`agent_inbox_items.revision + 1`,
         updated_at: sql`EXCLUDED.updated_at`,
-      }).where(sql<boolean>`(agent_inbox_items.kind, agent_inbox_items.title, agent_inbox_items.preview, agent_inbox_items.harness,
+      }).where(sql<boolean>`(NOT (${timedDismissal}) OR agent_inbox_items.snoozed_until <= EXCLUDED.updated_at)
+        AND ((agent_inbox_items.kind, agent_inbox_items.title, agent_inbox_items.preview, agent_inbox_items.harness,
           agent_inbox_items.computer_id, agent_inbox_items.target, agent_inbox_items.actions, agent_inbox_items.suggested_replies)
         IS DISTINCT FROM (EXCLUDED.kind, EXCLUDED.title, EXCLUDED.preview, EXCLUDED.harness, EXCLUDED.computer_id,
           EXCLUDED.target, EXCLUDED.actions, EXCLUDED.suggested_replies)
-        OR agent_inbox_items.state IN ('resolved','expired')`))
+        OR agent_inbox_items.state IN ('resolved','expired') OR (${timedDismissal}))`))
         .returningAll().executeTakeFirst();
       return { row, reopening };
   }
@@ -375,8 +387,15 @@ export function createInboxService(options: {
           .where("revision", "=", request.baseRevision);
         let row: Row | undefined;
         switch (request.type) {
+          case "not_blocked":
+            row = await base.set({ state: "dismissed", resolved_at: at, updated_at: at,
+              snoozed_until: new Date(at.getTime() + MAYBE_INPUT_SUPPRESSION_MS), revision: sql<number>`revision + 1` })
+              .where("source", "=", "watchdog").where("kind", "=", MAYBE_INPUT_KIND)
+              .where(eb => eb.or([eb("state", "=", "open"), eb.and([eb("state", "=", "snoozed"), eb("snoozed_until", "<=", at)])]))
+              .returningAll().executeTakeFirst();
+            break;
           case "dismiss":
-            row = await base.set({ state: "dismissed", resolved_at: at, updated_at: at, revision: sql<number>`revision + 1` })
+            row = await base.set({ state: "dismissed", snoozed_until: null, resolved_at: at, updated_at: at, revision: sql<number>`revision + 1` })
               .where("state", "in", OPEN_STATES).returningAll().executeTakeFirst();
             break;
           case "snooze":
@@ -384,7 +403,9 @@ export function createInboxService(options: {
               .where("state", "in", OPEN_STATES).returningAll().executeTakeFirst();
             break;
           case "reopen":
-            row = await base.set({ state: "open", snoozed_until: null, resolved_at: null, updated_at: at, revision: sql<number>`revision + 1` })
+            row = await base.where(sql<boolean>`NOT (kind = ${MAYBE_INPUT_KIND} AND state = 'dismissed'
+                AND snoozed_until IS NOT NULL AND snoozed_until > ${at})`)
+              .set({ state: "open", snoozed_until: null, resolved_at: null, updated_at: at, revision: sql<number>`revision + 1` })
               .where("state", "in", ["dismissed", "snoozed"]).returningAll().executeTakeFirst();
             break;
           case "resolve":
@@ -401,7 +422,10 @@ export function createInboxService(options: {
           }
         }
         if (!row) {
-          const exists = await trx.selectFrom("agent_inbox_items").select("revision").where("owner_id", "=", ownerId).where("id", "=", itemId).executeTakeFirst();
+          const exists = await trx.selectFrom("agent_inbox_items").select(["revision", "source", "kind"]).where("owner_id", "=", ownerId).where("id", "=", itemId).executeTakeFirst();
+          if (exists && request.type === "not_blocked" && (exists.source !== "watchdog" || exists.kind !== MAYBE_INPUT_KIND)) {
+            throw new AgentsError("invalid_request");
+          }
           throw new AgentsError(exists ? "stale_revision" : "not_found");
         }
         const type = row.state === "open" || row.state === "snoozed" ? "inbox.item.upserted" : "inbox.item.resolved";

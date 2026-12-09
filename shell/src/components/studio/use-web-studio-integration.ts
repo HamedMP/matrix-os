@@ -60,7 +60,7 @@ export function useWebStudioIntegration({ openSettings, openApp }: { openSetting
   }, []);
 
   useEffect(() => {
-    // Agents & providers by name, so inactive billing does not turn it into Billing (own-account and free routes).
+    // Named, so an account without a plan still lands on Agents & providers, not Billing.
     const onSettings = () => openSettings("agents-providers");
     const onTerminal = (event: Event) => {
       const sessionId = providerTerminalSessionFromEvent(event);

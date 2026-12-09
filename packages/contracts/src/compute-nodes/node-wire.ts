@@ -216,15 +216,23 @@ export const ComputeNodeHostGrantSchema = z.strictObject({
   hostEpoch,
 });
 
-export const ComputeNodeHostHeartbeatSchema = z.strictObject({
+const hostGrantIdentity = {
   runtimeSlot: OwnedMachineRuntimeSlotSchema,
   hostEpoch,
-  connectionEpoch: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-  state: z.enum(["off", "starting", "ready", "draining", "failing", "blocked_by_policy", "not_paired", "no_slot"]),
-});
+};
+export const ComputeNodeHostHeartbeatSchema = z.discriminatedUnion("state", [
+  z.strictObject({ ...hostGrantIdentity, state: z.literal("granted") }),
+  z.strictObject({
+    ...hostGrantIdentity,
+    connectionEpoch: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    state: z.enum(["off", "starting", "ready", "draining", "failing", "blocked_by_policy", "not_paired", "no_slot"]),
+  }),
+]);
 export type ComputeNodeHostHeartbeat = z.infer<typeof ComputeNodeHostHeartbeatSchema>;
 
 export const ComputeNodeHeartbeatRequestSchema = z.object({
+  /** Running herdr-core observed by node upkeep. Older nodes and unavailable engines omit it. */
+  engineVersion: ComputeNodeAgentVersionSchema.optional(),
   agentVersion: ComputeNodeAgentVersionSchema,
   uptimeSec: z.number().int().min(0).max(10 * 365 * 86_400),
   capacity: ComputeNodeCapacityReportSchema,

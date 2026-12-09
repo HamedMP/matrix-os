@@ -38,7 +38,7 @@
 .agents-card-tool:hover, .agents-card-tool[aria-expanded="true"], .agents-card-tool[aria-pressed="true"] { background: var(--studio-action-secondary, var(--studio-surface-sunken)); color: var(--studio-text-primary); }
 .agents-card-tool:focus-visible { outline: var(--studio-focus-outline, 1px solid currentColor); outline-offset: 1px; }
 .agents-running-notice { margin-left: auto; font: var(--studio-text-small); color: var(--studio-text-muted); }
-.agents-tabs[data-tab="activity"], .agents-tabs[data-tab="rabbits"] { border-bottom: 1px solid var(--studio-border-default); }
+.agents-tabs[data-tab="activity"], .agents-tabs[data-tab="rabbits"], .agents-tabs[data-tab="board"] { border-bottom: 1px solid var(--studio-border-default); }
 
 /* Activity (Figma 3c.3 `3039:5283`): 380 px list, the selected item's pane on the right. */
 .agents-page[data-tab="activity"] .agents-page-header { padding-top: 20px; }
@@ -203,7 +203,6 @@ a.agents-ci-name:hover { text-decoration: underline; text-underline-offset: 2px;
 .agents-review p.agents-review-note, .agents-review p.agents-review-footer, .agents-review p.agents-review-error { margin: 8px 0 0; font: var(--studio-text-small); color: var(--studio-text-muted); }
 .agents-review p.agents-review-footer[data-addressed="true"] { color: var(--studio-tint-text-done); }
 .agents-review p.agents-review-error { color: var(--studio-tint-text-failed); }
-.agents-page-back { margin-left: -8px; }
 
 /* 5.3b Race (`3120:68367`): header with actions, 2×2 panes, tinted comparison footer. */
 .agents-race { display: flex; flex-direction: column; gap: 8px; }
@@ -226,3 +225,51 @@ a.agents-ci-name:hover { text-decoration: underline; text-underline-offset: 2px;
 .agents-race-cell[data-best="true"] { background: var(--studio-tint-done); }
 .agents-race-cell dt { font: var(--studio-text-caption); color: var(--studio-text-faint); }
 .agents-race-cell dd { margin: 0; font: var(--studio-text-body); color: var(--studio-text-primary); font-variant-numeric: tabular-nums; }
+
+/* 5.2 Swarm overview (`3061:16356`): one list of every agent, grouped by computer. */
+.agents-swarm { display: flex; flex-direction: column; min-height: 100%; color: var(--studio-text-primary); }
+.agents-swarm-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 16px; border-bottom: 1px solid var(--studio-border-default); }
+.agents-swarm-head h2 { margin: 0; font: var(--studio-text-body-strong); letter-spacing: var(--studio-text-body-strong-tracking); }
+.agents-swarm-meta { font: var(--studio-text-small); color: var(--studio-text-muted); margin-right: auto; }
+.agents-swarm-filters { display: flex; gap: 2px; }
+.agents-swarm-filter { height: 26px; padding: 0 9px; border: 1px solid transparent; border-radius: var(--studio-radius-md, 8px); background: none; cursor: pointer; font: var(--studio-text-body); color: var(--studio-text-muted); }
+.agents-swarm-filter span { margin-left: 4px; font: var(--studio-text-caption); color: var(--studio-text-faint); }
+.agents-swarm-filter[aria-checked="true"] { border-color: var(--studio-border-default); background: var(--studio-surface-raised); color: var(--studio-text-primary); font: var(--studio-text-body-medium); }
+.agents-swarm-filter:focus-visible { outline: var(--studio-focus-outline, 1px solid currentColor); outline-offset: 1px; }
+.agents-swarm-search { display: flex; align-items: center; gap: 6px; width: 220px; height: 28px; padding: 0 9px; border-radius: var(--studio-radius-md, 8px); background: var(--studio-surface-sunken); color: var(--studio-text-faint); }
+.agents-swarm-search input { flex: 1 1 0; min-width: 0; border: 0; outline: none; background: transparent; color: var(--studio-text-primary); font: var(--studio-text-body); }
+.agents-swarm-search:focus-within { outline: var(--studio-focus-outline, 1px solid currentColor); outline-offset: 1px; }
+.agents-swarm-group ul { margin: 0; padding: 0; list-style: none; }
+.agents-swarm-group h3.agents-swarm-group-head { display: flex; align-items: baseline; gap: 8px; margin: 0; padding: 6px 16px; border-bottom: 1px solid var(--studio-border-default); background: var(--studio-surface-sunken); font: var(--studio-text-body-medium); }
+.agents-swarm-group-head small { margin-left: auto; font: var(--studio-text-mono); color: var(--studio-text-faint); }
+.agents-swarm-row { border-bottom: 1px solid var(--studio-border-default); }
+.agents-swarm-line { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 0 16px; border: 0; background: none; cursor: pointer; color: inherit; text-align: left; }
+.agents-swarm-line:hover { background: var(--studio-surface-hover); }
+.agents-swarm-line:focus-visible { outline: var(--studio-focus-outline, 1px solid currentColor); outline-offset: -1px; }
+.agents-swarm-nomark { width: 16px; height: 16px; }
+.agents-swarm-name { flex: none; font: var(--studio-text-body-medium); }
+.agents-swarm-harness { flex: none; font: var(--studio-text-mono); color: var(--studio-text-faint); }
+.agents-swarm-status { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; font: var(--studio-text-small); color: var(--studio-text-muted); }
+.agents-swarm-age { flex: none; width: 36px; text-align: right; font: var(--studio-text-small); color: var(--studio-text-faint); }
+.agents-swarm-question { display: flex; flex-direction: column; gap: 8px; margin: 0 16px 10px 54px; padding: 10px 12px; border-radius: var(--studio-radius-md, 8px); background: var(--studio-tint-needs-you); }
+.agents-swarm-question > p { margin: 0; font: var(--studio-text-body); color: var(--studio-tint-text-needs-you); }
+.agents-swarm-question-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.agents-swarm-reply { flex: 1 1 200px; min-width: 0; height: 26px; padding: 0 8px; border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-sm, 6px); outline: none; background: var(--studio-surface-base); color: var(--studio-text-primary); font: var(--studio-text-small); }
+.agents-swarm-reply:focus-visible { outline: var(--studio-focus-outline, 1px solid currentColor); outline-offset: 1px; }
+.agents-swarm p.agents-swarm-error, .agents-swarm p.agents-swarm-empty { margin: 0; padding: 0; font: var(--studio-text-small); color: var(--studio-tint-text-failed); }
+.agents-swarm p.agents-swarm-empty { padding: 24px 16px; color: var(--studio-text-muted); }
+.agents-race-pane-state[data-tone="done"] { color: var(--studio-tint-text-done); }
+.agents-race-pane-state[data-tone="failed"] { color: var(--studio-tint-text-failed); }
+.agents-board-body { padding: 12px var(--agents-gutter) 24px; }
+
+/* 85.11 blocked kinds (`3324:218308`): sign-in, out of usage, and guessed "maybe" cards. */
+.agents-blocked { display: flex; flex-direction: column; gap: 6px; padding: 16px; border: 1px solid var(--studio-border-default); border-radius: 10px; background: var(--studio-surface-base); color: var(--studio-text-primary); }
+.agents-blocked-meta { display: flex; align-items: center; gap: 8px; font: var(--studio-text-small); color: var(--studio-text-muted); }
+.agents-blocked-meta > span:first-of-type { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agents-blocked-guess { flex: none; padding: 0 6px; border-radius: 4px; background: var(--studio-surface-sunken); font: var(--studio-text-caption); color: var(--studio-text-muted); }
+.agents-blocked h3 { margin: 2px 0 0; font: var(--studio-text-body-strong); letter-spacing: var(--studio-text-body-strong-tracking); }
+.agents-blocked p { margin: 0; font: var(--studio-text-small); color: var(--studio-text-muted); }
+.agents-blocked-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.agents-blocked[data-maybe="true"] h3 { color: var(--studio-text-muted); font: var(--studio-text-body-medium); }
+.agents-blocked-section { margin: 6px 0 -4px; font: var(--studio-text-body-medium); color: var(--studio-text-muted); }
+.agents-blocked-section span { margin-left: 6px; font: var(--studio-text-caption); color: var(--studio-text-faint); }

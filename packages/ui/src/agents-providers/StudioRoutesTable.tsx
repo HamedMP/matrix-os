@@ -38,7 +38,7 @@ export function StudioRoutesTable({ rows, actions, checking }: { rows: TableRow[
                 <HarnessIcon harness={row.harness} />{row.name}
               </button></th>
               <td id={`${details}-source`}>{row.loginHere ?? row.paidThrough ?? "—"}</td>
-              <td id={`${details}-model`}><span>{row.model ?? "—"}</span><small>{row.modelProvider}</small>{row.unavailable && <small>Route unavailable</small>}</td>
+              <td id={`${details}-model`}><span className="matrix-ap-route-model" title={[row.model, row.modelProvider].filter(Boolean).join(" · ") || undefined}><span>{row.model ?? "—"}</span><small>{row.modelProvider}</small></span>{row.unavailable && <small>Route unavailable</small>}</td>
               <td id={`${details}-status`}>{row.signIn && row.onToggle && !row.expanded
                 ? <button type="button" className="matrix-ap-signin-here" aria-label={`Sign in to ${row.name} here`} onClick={row.onToggle}>Sign in here</button>
                 : <span className="matrix-ap-status-chip" data-state={row.status.toLowerCase().replaceAll(" ", "-")}><i aria-hidden="true" />{row.status}</span>}{row.disabledRoute && <small>Disabled</small>}</td>

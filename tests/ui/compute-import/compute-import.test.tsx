@@ -228,6 +228,16 @@ describe("87.4 Fix connection issues", () => {
     expect(onHostAction).toHaveBeenCalledWith("node-thinkpad", "move_jobs");
   });
 
+  // Review nit 2 (t1rq, 3g.8): Settings › Computers no longer hosts the 87.3 list, so Add a computer must still
+  // reach it (and its Health check / Fix issues) without finishing a pairing first.
+  it("reaches Your computers and Diagnostics from Add a computer without pairing", async () => {
+    render(<ComputeOnboardingFlow client={createComputeNodesFixtureClient({ now })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Your computers" }));
+    expect(await screen.findByText("Computers (4)")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Fix issues (4)" }));
+    expect(await screen.findByText("Fix connection issues")).toBeTruthy();
+  });
+
   it("goes from Computers to Diagnostics and back inside the flow", async () => {
     render(<ComputeOnboardingFlow client={createComputeNodesFixtureClient({ now })} initial="computers" />);
     fireEvent.click(await screen.findByRole("button", { name: "Fix issues (4)" }));
