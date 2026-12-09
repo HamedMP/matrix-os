@@ -367,6 +367,13 @@
 .mx-pool__section { margin-top: 24px; }
 .mx-pool__section > .mx-pool__rules-head h3, .mx-pool__section-title { margin: 0; font-size: 15px; font-weight: 600; }
 .mx-pool__section-title { margin-bottom: 8px; }
+.mx-pool__harness-picker {
+  display: inline-flex; align-items: center; gap: 2px; padding: 0 4px; margin-inline-start: -4px; border: 0; border-radius: 4px;
+  background: none; color: inherit; font: inherit; cursor: pointer;
+}
+.mx-pool__harness-picker:hover { background: var(--studio-surface-hover, rgba(0, 0, 0, 0.05)); }
+.mx-pool__harness-picker:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--studio-ring)); outline-offset: var(--studio-focus-offset, 2px); }
+.mx-pool__harness-picker svg { color: var(--muted-foreground, #6b6b6b); }
 .mx-pool__order-card { overflow: hidden; }
 .mx-pool__order-card .mx-pool__list { gap: 0; }
 .mx-pool__order-card .mx-pool__member {

@@ -7,7 +7,6 @@ import {
 } from "@matrix-os/contracts/ai-accounts";
 import { useProviderPoolObservations, useProviderSnapshot } from "./provider-observations.js";
 import { AccountsOverview } from "./AccountsOverview.js";
-import { SettingsSegmented } from "../settings/SettingsSegmented.js";
 import { InfoTip } from "../studio/primitives/InfoTip.js";
 import { Button } from "../Button.js";
 import { HARNESS_LABELS } from "./harness-labels.js";
@@ -17,7 +16,7 @@ import { PoolFallbackOrder } from "./PoolFallbackOrder.js";
 import { Menu } from "../studio/shell/Menu.js";
 import { IconButton } from "../studio/primitives/IconButton.js";
 import { Switch } from "../studio/primitives/Switch.js";
-import { Ellipsis, Plus } from "lucide-react";
+import { ChevronDown, Ellipsis, Plus } from "lucide-react";
 
 export const POOL_UNDO_MS = 5_000;
 
@@ -152,14 +151,12 @@ function HarnessAccountPool({ client, observations, harness, setHarness }: PoolC
           <h3 className="mx-settings-card__title">Agents &amp; accounts</h3>
           <p className="mx-settings-card__description">Bring your subscriptions · auto-switches on limit.</p>
         </div>
-        <Menu label="Account pool settings" trigger={<IconButton icon={Ellipsis} label="Account pool settings" />}
-          sections={[{ id: "harness", label: "Account pool · " + HARNESS_LABELS[harness], items: POOL_HARNESSES.map(id => ({
-            id, label: HARNESS_LABELS[id], disabled: id === harness,
-            onSelect: () => { flushRemoval(); setHarness(id); },
-          })) }, ...(pool ? [{ id: "reset", items: [{
+        {/* The harness is chosen on the pool heading below; this menu keeps only the reset behaviour. */}
+        {pool ? <Menu label="Account pool settings" trigger={<IconButton icon={Ellipsis} label="Account pool settings" />}
+          sections={[{ id: "reset", items: [{
             id: "auto-continue", label: pool.autoContinue ? "Pause after a limit resets" : "Continue automatically after a reset",
             onSelect: () => void save(members, { autoContinue: !pool.autoContinue }),
-          }] }] : [])]} />
+          }] }]} /> : null}
       </header>
       {conflict ? (
         <p className="mx-pool__conflict" role="alert">
@@ -178,11 +175,19 @@ function HarnessAccountPool({ client, observations, harness, setHarness }: PoolC
       <div className="mx-pool__section">
       <header className="mx-pool__rules-head">
         <div>
-          <h3>Account pool · {HARNESS_LABELS[harness]}</h3>
+          {/* Orchestrator 34.11: Figma's "Account pool · Claude"; the harness name is a compact picker, not a tab row. */}
+          <h3>Account pool ·{" "}
+            <Menu label="Harness" align="start" trigger={
+              <button type="button" className="mx-pool__harness-picker" aria-label={`Harness: ${HARNESS_LABELS[harness]}`}>
+                {HARNESS_LABELS[harness]}<ChevronDown aria-hidden size={14} strokeWidth={1.75} />
+              </button>
+            } sections={[{ id: "harness", items: POOL_HARNESSES.map((id) => ({
+              id, label: HARNESS_LABELS[id], disabled: id === harness,
+              onSelect: () => { flushRemoval(); setHarness(id); },
+            })) }]} />
+          </h3>
           <p>Order for new runs. Running sessions never switch.</p>
         </div>
-        {provider ? <SettingsSegmented label="Harness" value={harness} onChange={(id) => { flushRemoval(); setHarness(id); }}
-          options={POOL_HARNESSES.map((id) => ({ id, label: HARNESS_LABELS[id] }))} /> : null}
       </header>
       {/* Only auto-switch depends on the pool; the account list above reads the provider snapshot. */}
       {error ? <p className="mx-pool__error" role="alert">Auto-switch settings didn't load. <button type="button" className="mx-pool__retry" onClick={() => void load()}>Retry</button></p> : null}

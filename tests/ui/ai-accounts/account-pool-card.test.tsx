@@ -129,6 +129,19 @@ describe("AccountPoolCard", () => {
     expect(within(screen.getByRole("list", { name: "Fallback order" })).queryByRole("switch")).toBeNull();
   });
 
+  // Orchestrator 34.11: the harness is a compact picker on the heading's harness name, not a tab row.
+  it("switches harness from the picker on the heading", async () => {
+    const api = client();
+    render(<AccountPoolCard client={api} />);
+    const picker = await screen.findByRole("button", { name: "Harness: Claude Code" });
+    expect(picker.closest("h3")?.textContent).toContain("Account pool · Claude Code");
+    expect(screen.queryByRole("tablist")).toBeNull();
+    fireEvent.keyDown(picker, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Codex" }));
+    expect(await screen.findByRole("button", { name: "Harness: Codex" })).toBeTruthy();
+    await vi.waitFor(() => expect(api.get).toHaveBeenCalledWith("codex", expect.anything()));
+  });
+
   it("adds Matrix AI credit from the candidates", async () => {
     const api = client();
     render(<AccountPoolCard client={api} />);
