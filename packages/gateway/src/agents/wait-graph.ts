@@ -37,6 +37,11 @@ export function findCycle(edges: ReadonlyArray<{ from: Vertex; to: Vertex }>, wa
     if (list) list.push(edge.to);
     else out.set(edge.from, [edge.to]);
   }
+  return cyclePath(out, waiter, target);
+}
+
+function cyclePath(out: ReadonlyMap<Vertex, Vertex[]>, waiter: Vertex, target: Vertex): Vertex[] | null {
+  if (waiter === target) return [waiter, target];
   const parent = new Map<Vertex, Vertex | null>([[target, null]]);
   const stack: Vertex[] = [target];
   while (stack.length > 0 && parent.size <= MAX_WAIT_EDGES) {
@@ -44,7 +49,7 @@ export function findCycle(edges: ReadonlyArray<{ from: Vertex; to: Vertex }>, wa
     if (current === waiter) {
       const path: Vertex[] = [];
       for (let at: Vertex | null = current; at !== null; at = parent.get(at) ?? null) path.unshift(at);
-      return [waiter, ...path.filter((entry, index) => index > 0 || entry !== waiter)];
+      return [waiter, ...path];
     }
     for (const next of out.get(current) ?? []) {
       if (parent.has(next)) continue;
@@ -53,6 +58,31 @@ export function findCycle(edges: ReadonlyArray<{ from: Vertex; to: Vertex }>, wa
     }
   }
   return null;
+}
+
+/** Sweep and item inspection use the same vertex fingerprint, including for existing inbox items. */
+function* liveCycles(edges: readonly WaitEdge[]) {
+  const out = new Map<Vertex, Vertex[]>();
+  const byPair = new Map<string, WaitEdge>();
+  for (const edge of edges) {
+    const from = vertex(edge.waiter.kind, edge.waiter.id);
+    const to = vertex(edge.target.kind, edge.target.id);
+    const targets = out.get(from);
+    if (targets) targets.push(to);
+    else out.set(from, [to]);
+    byPair.set(`${from}|${to}`, edge);
+  }
+  const seen = new Set<string>();
+  for (const first of edges) {
+    const path = cyclePath(out, vertex(first.waiter.kind, first.waiter.id), vertex(first.target.kind, first.target.id));
+    if (!path) continue;
+    const id = createHash("sha256").update([...new Set(path)].sort().join("|")).digest("hex").slice(0, 32);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const members = [first];
+    for (let i = 1; i < path.length - 1; i++) members.push(byPair.get(`${path[i]}|${path[i + 1]}`)!);
+    yield { id, edges: members };
+  }
 }
 
 export interface WaitGraphService {
@@ -68,6 +98,7 @@ export interface WaitGraphService {
   renew(ownerId: string, edgeId: string): Promise<void>;
   release(ownerId: string, edgeId: string): Promise<void>;
   get(ownerId: string): Promise<WaitGraph>;
+  getCycle(ownerId: string, cycleId: string): Promise<WaitGraph>;
   /**
    * Expired edges go; a cycle that formed anyway (status-derived waits, older bundles)
    * becomes one Deadlock item naming it (LIV-4).
@@ -101,7 +132,7 @@ export function createWaitGraphService(options: {
 
   async function liveEdges(trx: Transaction<AgentsDatabase> | Kysely<AgentsDatabase>, ownerId: string) {
     return trx.selectFrom("agent_wait_edges").selectAll().where("owner_id", "=", ownerId).where("lease_expires_at", ">", now())
-      .limit(MAX_WAIT_EDGES).execute();
+      .orderBy("id").limit(MAX_WAIT_EDGES).execute();
   }
 
   function toEdge(row: Awaited<ReturnType<typeof liveEdges>>[number]): WaitEdge {
@@ -167,21 +198,25 @@ export function createWaitGraphService(options: {
       return { edges: rows.map(toEdge) };
     },
 
+    async getCycle(ownerId, cycleId) {
+      const rows = await liveEdges(db, ownerId);
+      for (const cycle of liveCycles(rows.map(toEdge))) {
+        if (cycle.id === cycleId) return { edges: cycle.edges };
+      }
+      return { edges: [] };
+    },
+
     async sweep(ownerId) {
       const expired = (await db.deleteFrom("agent_wait_edges").where("owner_id", "=", ownerId).where("lease_expires_at", "<=", now())
         .returning("id").execute()).length;
       const rows = await liveEdges(db, ownerId);
       let deadlocks = 0;
       const seen = new Set<string>();
-      for (const row of rows) {
-        const cycle = findCycle(rows.filter((other) => other.id !== row.id).map((other) => ({ from: vertex(other.waiter_kind, other.waiter_id), to: vertex(other.target_kind, other.target_id) })),
-          vertex(row.waiter_kind, row.waiter_id), vertex(row.target_kind, row.target_id));
-        if (!cycle) continue;
-        const key = createHash("sha256").update([...new Set(cycle)].sort().join("|")).digest("hex").slice(0, 32);
-        if (seen.has(key)) continue;
+      for (const cycle of liveCycles(rows.map(toEdge))) {
+        const key = cycle.id;
         seen.add(key);
-        const names = rows.reduce((map, edge) => map.set(vertex(edge.waiter_kind, edge.waiter_id), edge.waiter_name).set(vertex(edge.target_kind, edge.target_id), edge.target_name), new Map<string, string>());
-        const named = cycle.map((entry) => names.get(entry) ?? "agent");
+        const first = cycle.edges[0]!;
+        const named = [first.waiter.name, ...cycle.edges.map(edge => edge.target.name)];
         // The item and its event commit together; a failed event leaves no item, so the next sweep retries.
         const item = await db.transaction().execute(async (trx) => {
           const upserted = await inbox.upsertIn(trx, ownerId, {
@@ -189,7 +224,7 @@ export function createWaitGraphService(options: {
             preview: named.join(" → ").slice(0, 180), computerId: options.computerId, target: { kind: "none" },
             actions: [{ type: "open", label: "Open" }, { type: "dismiss", label: "Dismiss" }],
           });
-          if (upserted) await appendAgentEvent(trx, { ownerId, type: "waitgraph.cycle", subjectKind: "wait_edge", subjectId: row.id, revision: 0, payload: { cycle: boundedCycle(named) }, at: now() });
+          if (upserted) await appendAgentEvent(trx, { ownerId, type: "waitgraph.cycle", subjectKind: "wait_edge", subjectId: first.id, revision: 0, payload: { cycle: boundedCycle(named) }, at: now() });
           return upserted;
         });
         if (item) deadlocks += 1;

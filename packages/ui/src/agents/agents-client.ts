@@ -86,7 +86,7 @@ export interface AgentsClient {
     ci(projectPath: string): Promise<ProjectCi>;
   };
   waitGraph: {
-    get(): Promise<WaitGraph>;
+    get(cycleId?: string): Promise<WaitGraph>;
     release(edgeId: string): Promise<void>;
   };
   sessions: {
@@ -263,8 +263,9 @@ export function createAgentsClient(transport: AgentsTransport, slot?: AgentsRunn
       },
     },
     waitGraph: {
-      get() {
-        return request("/api/agents/wait-graph", { method: "GET" }, (value) => WaitGraphSchema.parse(value));
+      get(cycleId) {
+        const path = cycleId === undefined ? "/api/agents/wait-graph" : `/api/agents/wait-graph/cycles/${encodeURIComponent(cycleId)}`;
+        return request(path, { method: "GET" }, (value) => WaitGraphSchema.parse(value));
       },
       async release(edgeId) {
         await request(`/api/agents/wait-graph/edges/${encodeURIComponent(edgeId)}`, { method: "DELETE" }, () => undefined);

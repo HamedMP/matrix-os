@@ -78,7 +78,10 @@ export function useInboxActions(store: AgentsInboxStore, onOpen: InboxOpenHandle
 export function approvalFor(store: AgentsInboxStore, row: InboxRowModel, device: string, autoFocus = false) {
   const client = store.clientFor(row.computerId);
   // 80.8: a deadlock item shows the cycle and how to break it.
-  if (row.item.kind === "deadlock" && client) return <DeadlockCard client={client} />;
+  if (row.item.kind === "deadlock" && client) {
+    const cycle = /^deadlock:([0-9a-f]{32})$/.exec(row.item.sourceRef);
+    if (row.item.source === "watchdog" && cycle) return <DeadlockCard key={cycle[1]} client={client} cycleId={cycle[1]} />;
+  }
   // 13.6: a decision gate shows its question and options.
   if (row.item.target.kind === "decision" && client) return <DecisionCard client={client} decisionId={row.item.target.decisionId} />;
   if (row.item.target.kind !== "approval" || !client) return undefined;

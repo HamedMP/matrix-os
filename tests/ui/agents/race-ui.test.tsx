@@ -126,8 +126,8 @@ describe("deadlock card (80.8)", () => {
       sessions: { stop: vi.fn() },
     } as unknown as Parameters<typeof DeadlockCard>[0]["client"];
     render(<DeadlockCard client={client} />);
-    expect(await screen.findByText("Deadlock: 3 agents are waiting on each other")).toBeInTheDocument();
-    fireEvent.click(screen.getAllByRole("button", { name: "Unblock" })[0]!);
+    expect(await screen.findByText("Active wait edges · 3")).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: /^Cancel wait for / })[0]!);
     expect(await screen.findByTestId("deadlock-cleared")).toBeInTheDocument();
     expect(released).toEqual(["00000000-0000-4000-8000-000000000101"]);
   });
