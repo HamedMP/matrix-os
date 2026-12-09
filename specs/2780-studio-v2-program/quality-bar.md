@@ -37,6 +37,7 @@ Principles, applied to every workstream spec, plan and PR.
 - Keyboard-first: every action is in ⌘K and has a shortcut, and focus order and focus rings follow the design.
 - Accessibility: contrast, reduced motion, and screen-reader labels.
 - Motion follows the Figma motion notes. Animations are interruptible and never block input.
+- One app design in every OS view (Hamed, 2026-12-09: "that's not acceptable and should be prevented"). An app looks and behaves the same in Web Desktop, Web Canvas and Electron Desktop. Only the window frame may differ (title bar, traffic lights, canvas zoom). App components take no per-view design switches; a view passes window chrome and size only. Known gap: Web Canvas renders the legacy Terminal because it never sets `desktopParity` (`shell/src/components/canvas/CanvasWindow.tsx`). ENG-757 removes the switch and ships the Figma Terminal in every view.
 
 ## 6. Verification
 - TDD per repo rules, following `docs/dev/testing-effectiveness.md`. Tests exercise real boundaries.
