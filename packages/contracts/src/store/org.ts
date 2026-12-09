@@ -157,6 +157,10 @@ export const StoreOrgActionSchema = z.discriminatedUnion("type", [
    * An approval names what the admin was shown: the request's `versionId` and `scopesDigest`. The
    * platform refuses an approval without both (`invalid_request`) and one that does not match the
    * release's whole scope set (`conflict`). A decline needs neither.
+   *
+   * `too_large`: the org's approved scopes for this listing would pass their limit (512). Nothing
+   * changed and the request is still pending. To approve it the admin first switches the listing's
+   * approval off (`set_approval`, `enabled: false`), which drops the earlier releases' access.
    */
   z.strictObject({ type: z.literal("decide"), requestId: z.uuid(), baseRevision: z.number().int().min(1), decision: z.enum(["approved", "declined"]), versionId: StoreVersionIdSchema.optional(), scopesDigest: StoreScopeDigestSchema.optional() }),
   /**

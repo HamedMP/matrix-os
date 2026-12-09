@@ -192,3 +192,37 @@ describe('approving a release that declares no access enables it', () => {
     expect((await gate('plain-notes', 'org_strict')).decision).toBe('instant');
   });
 });
+
+// Codex r8 P2-1. Outcome: access an org approved stays approved until an admin takes it away.
+// Fault: past 512 scopes the stored union was replaced with the newest release's set, so approving
+// one more release silently removed everything approved before it.
+describe('an approval never drops access the org already approved', () => {
+  /** 128 scopes that no other release number shares: 8 services with 16 actions each. */
+  const full = (n: number): Capability[] => Array.from({ length: 8 }, (_, s) => ({ id: `svc_${n}_${s}`, actions: Array.from({ length: 16 }, (_, a) => `list_item_${a}`) }));
+
+  it('refuses the approval that would not fit, changes nothing, and fits again once an admin resets', async () => {
+    await listing('everything-app', full(1));
+    await approve((await ask('everything-app')).id);
+    for (const n of [2, 3, 4]) {
+      await release('everything-app', n, full(n));
+      expect((await approve((await ask('everything-app')).id)).coversLive).toBe(true);
+    }
+    expect(((await approvalRow('everything-app'))!.scopes as string[])).toHaveLength(512);
+
+    // A fifth disjoint release would take the union to 640.
+    await release('everything-app', 5, full(5));
+    const fifth = await ask('everything-app');
+    await expect(approve(fifth.id)).rejects.toMatchObject({ code: 'too_large' });
+    expect(await statusOf(fifth.id)).toBe('pending');
+    const kept = (await approvalRow('everything-app'))!;
+    expect(kept).toMatchObject({ enabled: true, version_id: 'everything-app@4' });
+    expect(kept.scopes as string[]).toHaveLength(512);
+    expect(kept.scopes).toContain('svc_1_0.list_item_0');
+
+    // The reset is the admin's and explicit: switch the approval off, then approve the request.
+    await setOrgApproval(db, 'user_rosa', 'org_acme', 'everything-app', false);
+    expect(await approve(fifth.id)).toEqual({ status: 'approved', versionId: 'everything-app@5', coversLive: true });
+    expect((await approvalRow('everything-app'))!.scopes as string[]).toHaveLength(128);
+    expect((await gate('everything-app')).decision).toBe('instant');
+  });
+});

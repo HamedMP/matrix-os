@@ -245,6 +245,11 @@ async function approvalCovers(db: PlatformDB, orgId: string, listingId: string, 
  * the live release is let in. An approval that is on and already covers the reviewed release is
  * left as it is, so approving a request for an earlier release never takes access away from a
  * later one that was approved since.
+ *
+ * The approved set only grows by approvals and is capped at 512 scopes per listing (4 full release
+ * sets). An approval that would pass the cap is `too_large` and changes nothing: the request stays
+ * pending and no approved access is dropped to make room. The admin resets by switching the
+ * listing's approval off and approving again, which keeps the reviewed release's set alone.
  */
 export async function decideOrgRequest(db: PlatformDB, input: { userId: string; orgId: string; requestId: string; baseRevision: number; decision: 'approved' | 'declined'; versionId?: string; scopesDigest?: string; now?: Date }): Promise<StoreOrgDecisionResult> {
   await requireRole(db, input.userId, input.orgId, true);
@@ -275,9 +280,12 @@ export async function decideOrgRequest(db: PlatformDB, input: { userId: string; 
     // release adds a scope.
     if (existing?.enabled !== true || !declared.every(scope => approved.has(scope))) {
       // An approval adds this release's set to what the org already approved; it never drops earlier
-      // approved access. Bounded: past the cap the release's own set is kept (it still covers itself).
+      // approved access. Bounded: a union past the cap is refused (`too_large`) and the transaction
+      // rolls back, so the request stays pending and the approval is as it was. Dropping approved
+      // access is an admin's explicit act: switch the approval off (setOrgApproval), then approve.
       const merged = [...new Set([...approved, ...declared])].sort();
-      const scopes = JSON.stringify(merged.length <= APPROVED_SCOPES_MAX ? merged : declared);
+      if (merged.length > APPROVED_SCOPES_MAX) throw new StoreError('too_large');
+      const scopes = JSON.stringify(merged);
       await trx.executor.insertInto('org_store_listing_approvals').values({ org_id: input.orgId, listing_id: updated.listing_id, enabled: true, version_id: reviewed.id, scopes })
         .onConflict(oc => oc.columns(['org_id', 'listing_id']).doUpdateSet({ enabled: true, version_id: reviewed.id, scopes, revision: sql`org_store_listing_approvals.revision + 1` })).execute();
     }
