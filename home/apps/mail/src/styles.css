@@ -157,6 +157,10 @@ body { background: var(--app-bg); color: var(--app-fg); }
 .mail-mobile-header__title { margin: 2px 0 0; font-family: inherit; font-size: 30px; font-weight: 600; line-height: 36px; letter-spacing: 0; }
 .mail-mobile-header__subtitle { margin: 0; color: var(--app-muted-fg); font-size: 13px; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mail-app.is-compact .oui-frame__titlebar, .mail-app.is-compact .oui-frame__status { display: none; }
+/* One column: the folder rail and its resize handle give way to the list (or the open conversation). */
+.mail-app.is-compact .mail-split:not(.mail-split--content) { grid-template-columns: minmax(0, 1fr) !important; }
+.mail-app.is-compact .mail-split:not(.mail-split--content) > .oui-split__pane:first-child,
+.mail-app.is-compact .mail-split:not(.mail-split--content) > .oui-split__handle { display: none; }
 .mail-app.is-compact:not(.is-searching) .oui-frame__toolbar { display: none; }
 .mail-app.is-compact .mail-search__chips { display: none; }
 .mail-app.is-compact .mail-search__input.oui-input { font-size: 16px; }

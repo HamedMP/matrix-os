@@ -62,8 +62,9 @@ function runtimeZone(): string {
 
 const defaultNow = () => Date.now();
 const NO_PROPOSALS: readonly DraftProposal[] = [];
+const NO_SOON: readonly string[] = [];
 
-export function MailWorkspace({ store, entries, bridge = hostBridge(), now = defaultNow, timeZone, ai, comingSoon = [] }: MailWorkspaceProps) {
+export function MailWorkspace({ store, entries, bridge = hostBridge(), now = defaultNow, timeZone, ai, comingSoon = NO_SOON }: MailWorkspaceProps) {
   const state = useMailState(store);
   const agent = useMailAgent(store, entries, ai);
   const toast = useToast();
