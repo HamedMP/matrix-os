@@ -47,6 +47,25 @@ describe("platform computers.list / computers.get", () => {
     expect(result.nextCursor).toBeNull();
   });
 
+  it("returns verified hosted network regions only on the requesting owner's opted-in inventory", async () => {
+    await machine("primary");
+    await machine("unknown");
+    await machine("primary", "user_bob", "bob");
+    await db.executor.updateTable("user_machines").set({ location: "nbg1" }).where("handle", "=", "alice-primary").execute();
+    await db.executor.updateTable("user_machines").set({ location: "unmapped" }).where("handle", "=", "alice-unknown").execute();
+    await db.executor.updateTable("user_machines").set({ location: "ash" }).where("handle", "=", "bob").execute();
+
+    const target = app();
+    const legacy = await call(target, "computers.list");
+    expect((await legacy.json()).result.items[0]).not.toHaveProperty("hostedRegion");
+    const optedIn = await call(target, "computers.list", { includeHostedRegion: true });
+    expect(optedIn.status).toBe(200);
+    const { items } = (await optedIn.json()).result;
+    expect(items.map((item: { handle: string }) => item.handle)).toEqual(["alice-primary", "alice-unknown"]);
+    expect(items[0].hostedRegion).toBe("eu-central");
+    expect(items[1]).not.toHaveProperty("hostedRegion");
+  });
+
   it("pages with a cursor and never repeats or skips", async () => {
     await machine("primary");
     for (const slot of ["a1", "a2", "a3", "a4"]) await machine(slot);

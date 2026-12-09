@@ -169,11 +169,14 @@ export const AppOsTerminalFrameSchema = z.discriminatedUnion("type", [
 /** Platform computer inventory (spec 2773 A2). The cursor is opaque. */
 export const MAX_COMPUTERS_PAGE = 50;
 export const ComputersListInputSchema = z.strictObject({
+  includeHostedRegion: z.boolean().optional(),
   after: z.string().min(1).max(64).regex(/^[A-Za-z0-9_-]+$/).optional(),
   limit: z.number().int().min(1).max(MAX_COMPUTERS_PAGE).optional(),
 });
 export const ComputersListOutputSchema = z.object({
-  items: z.array(MatrixComputerSchema).max(MAX_COMPUTERS_PAGE),
+  items: z.array(MatrixComputerSchema.safeExtend({
+    hostedRegion: z.enum(["eu-central", "us-east", "us-west"]).optional(),
+  })).max(MAX_COMPUTERS_PAGE),
   nextCursor: z.string().min(1).max(64).nullable(),
 });
 export const ComputersGetInputSchema = z.strictObject({

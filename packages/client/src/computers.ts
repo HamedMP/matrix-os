@@ -1,4 +1,4 @@
-import type { AppOsOutput } from "@matrix-os/contracts/app-os";
+import type { AppOsInput, AppOsOutput } from "@matrix-os/contracts/app-os";
 import { MatrixClientError } from "./errors.js";
 import { callOperation } from "./namespaces.js";
 import type { CallOptions, ClientTransport } from "./transport.js";
@@ -8,7 +8,7 @@ export type ComputersPage = AppOsOutput<"computers.list">;
 
 /** `client.computers` (spec 2773 S1, A2): platform inventory of the owner's computers. */
 export interface ComputersNamespace {
-  list(input?: { after?: string; limit?: number }, options?: CallOptions): Promise<ComputersPage>;
+  list(input?: AppOsInput<"computers.list">, options?: CallOptions): Promise<ComputersPage>;
   get(computer: string, options?: CallOptions): Promise<Computer>;
 }
 
