@@ -85,3 +85,33 @@ describe("a paired computer's detail", () => {
     expect(screen.queryByRole("button", { name: "Detail of old-thinkpad" })).toBeNull();
   });
 });
+
+// Review P2 (t1rq on e61e9ea921): a readiness probe slower than the refresh interval must still land, and a
+// failing probe must not be retried at full rate (the Mission N-1 pattern).
+describe("readiness refresh", () => {
+  it("lets a slow readiness read land instead of aborting it on the next tick", async () => {
+    vi.useFakeTimers();
+    try {
+      const readinessCall = vi.fn((_input: { nodeId: string }, options?: { signal?: AbortSignal }) => new Promise<Readiness>((resolve, reject) => {
+        const timer = setTimeout(() => resolve(readiness), 20_000);
+        options?.signal?.addEventListener("abort", () => { clearTimeout(timer); reject(new DOMException("aborted", "AbortError")); });
+      }));
+      render(<ComputeNodeDetailBody node={node()} client={{ readiness: readinessCall } as never} />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(21_000); });
+      expect(screen.getByRole("list", { name: "Readiness checks" })).toBeTruthy();
+      expect(readinessCall).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("backs off while readiness keeps failing", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const readinessCall = vi.fn(async () => { throw new Error("unavailable"); });
+      render(<ComputeNodeDetailBody node={node()} client={{ readiness: readinessCall } as never} />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      // A fixed 15 s rate would have read 5 times in a minute; backing off reads fewer.
+      expect(readinessCall.mock.calls.length).toBeLessThan(5);
+    } finally { vi.useRealTimers(); }
+  });
+});

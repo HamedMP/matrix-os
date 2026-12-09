@@ -4,6 +4,7 @@ import type { ComputeNode } from "@matrix-os/contracts/compute-nodes";
 import type { TreeComputer } from "../studio/model/session-tree.js";
 import { relativeAge } from "../studio/model/current-computer.js";
 import { computeNodesClient } from "./default-client.js";
+import { useLiveRefresh } from "../mission-control/use-live-refresh.js";
 
 /** Sidebar ids for paired matrix-node machines. Never `ssh:`, which starts herdr-core SSH terminals. */
 export const COMPUTE_NODE_TREE_PREFIX = "node:";
@@ -46,34 +47,48 @@ export function useComputeNodes({ enabled, client = computeNodesClient, interval
   const [snapshot, setSnapshot] = useState<ComputeNodesSnapshot>(EMPTY);
   const [attempt, setAttempt] = useState(0);
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
+  const [busy, setBusy] = useState(false);
+  const [failing, setFailing] = useState(false);
+  // One read at a time: a list read slower than the interval lands instead of being aborted by the next tick.
+  const inflight = useRef<AbortController | null>(null);
   // The newest client and clock, without restarting the poll when a caller passes fresh functions each render.
   const clientRef = useRef(client);
   const nowRef = useRef(now);
   useEffect(() => { clientRef.current = client; nowRef.current = now; });
+  const refresh = useCallback(() => {
+    if (inflight.current) return;
+    const controller = new AbortController();
+    inflight.current = controller;
+    setBusy(true);
+    clientRef.current().list({ signal: controller.signal }).then(
+      (next) => {
+        if (controller.signal.aborted) return;
+        setFailing(false);
+        setSnapshot({ nodes: next, at: nowRef.current(), failed: false });
+      },
+      (cause: unknown) => {
+        if (controller.signal.aborted) return;
+        console.warn("[compute] nodes unavailable", cause instanceof Error ? cause.name : "UnknownError");
+        setFailing(true);
+        // A blip after a good read keeps that list; only a first read that never succeeded says so.
+        setSnapshot((prev) => (prev.at === 0 ? { ...prev, failed: true } : prev));
+      },
+    ).finally(() => {
+      if (inflight.current !== controller) return;
+      inflight.current = null;
+      setBusy(false);
+    });
+  }, []);
   useEffect(() => {
     if (!enabled) {
       setSnapshot(EMPTY);
       return undefined;
     }
-    let current: AbortController | null = null;
-    const refresh = () => {
-      current?.abort();
-      const controller = new AbortController();
-      current = controller;
-      clientRef.current().list({ signal: controller.signal }).then(
-        (next) => { if (!controller.signal.aborted) setSnapshot({ nodes: next, at: nowRef.current(), failed: false }); },
-        (cause: unknown) => {
-          if (controller.signal.aborted) return;
-          console.warn("[compute] nodes unavailable", cause instanceof Error ? cause.name : "UnknownError");
-          // A blip after a good read keeps that list; only a first read that never succeeded says so.
-          setSnapshot((prev) => (prev.at === 0 ? { ...prev, failed: true } : prev));
-        },
-      );
-    };
     refresh();
-    const timer = setInterval(refresh, intervalMs);
-    return () => { clearInterval(timer); current?.abort(); };
-  }, [enabled, intervalMs, attempt]);
+    return () => { inflight.current?.abort(); inflight.current = null; };
+  }, [enabled, attempt, refresh]);
+  // Skips while a read is in flight, backs off while failing, pauses while the page is hidden.
+  useLiveRefresh(refresh, { enabled, intervalMs, busy, failing });
   return useMemo(() => ({ ...snapshot, retry }), [snapshot, retry]);
 }
 

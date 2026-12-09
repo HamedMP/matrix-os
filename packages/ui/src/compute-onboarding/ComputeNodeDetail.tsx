@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ComputeNodesClient } from "@matrix-os/client";
 import type { ComputeNode, ComputeOs, ReadinessCheck } from "@matrix-os/contracts/compute-nodes";
 import { Button } from "../Button";
 import { relativeAge } from "../studio/model/current-computer.js";
 import { studioHost } from "../studio/registry/studio-host.js";
 import { ReadinessChecklist } from "./ReadinessChecklist.js";
+import { useLiveRefresh } from "../mission-control/use-live-refresh.js";
 
 const OS_NAME: Record<ComputeOs, string> = { linux: "Linux", macos: "macOS", windows_wsl: "Windows (WSL)", raspberry_pi: "Raspberry Pi" };
 const READINESS_REFRESH_MS = 15_000;
@@ -39,26 +40,40 @@ type ReadinessState = { status: "loading" } | { status: "failed" } | { status: "
 export function ComputeNodeDetailBody({ node, client }: { node: ComputeNode; client: Pick<ComputeNodesClient, "readiness"> }) {
   const [state, setState] = useState<ReadinessState>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [failing, setFailing] = useState(false);
+  // One read at a time: a probe slower than the refresh interval lands instead of being aborted by the next tick.
+  const inflight = useRef<AbortController | null>(null);
+  const read = useCallback(() => {
+    if (inflight.current) return;
+    const controller = new AbortController();
+    inflight.current = controller;
+    setBusy(true);
+    client.readiness({ nodeId: node.id }, { signal: controller.signal }).then(
+      (result) => {
+        if (controller.signal.aborted) return;
+        setFailing(false);
+        setState({ status: "ready", checks: result.checks });
+      },
+      (cause: unknown) => {
+        if (controller.signal.aborted) return;
+        console.warn("[compute] node readiness unavailable", cause instanceof Error ? cause.name : "UnknownError");
+        setFailing(true);
+        // A blip after a good read keeps the last checks.
+        setState((prev) => (prev.status === "ready" ? prev : { status: "failed" }));
+      },
+    ).finally(() => {
+      if (inflight.current !== controller) return;
+      inflight.current = null;
+      setBusy(false);
+    });
+  }, [client, node.id]);
   useEffect(() => {
-    let current: AbortController | null = null;
-    const read = () => {
-      current?.abort();
-      const controller = new AbortController();
-      current = controller;
-      client.readiness({ nodeId: node.id }, { signal: controller.signal }).then(
-        (result) => { if (!controller.signal.aborted) setState({ status: "ready", checks: result.checks }); },
-        (cause: unknown) => {
-          if (controller.signal.aborted) return;
-          console.warn("[compute] node readiness unavailable", cause instanceof Error ? cause.name : "UnknownError");
-          // A blip after a good read keeps the last checks.
-          setState((prev) => (prev.status === "ready" ? prev : { status: "failed" }));
-        },
-      );
-    };
     read();
-    const timer = setInterval(read, READINESS_REFRESH_MS);
-    return () => { clearInterval(timer); current?.abort(); };
-  }, [client, node.id, attempt]);
+    return () => { inflight.current?.abort(); inflight.current = null; };
+  }, [read, attempt]);
+  // Skips while a read is in flight, backs off while failing, pauses while the page is hidden.
+  useLiveRefresh(read, { intervalMs: READINESS_REFRESH_MS, busy, failing });
 
   return (
     <>
