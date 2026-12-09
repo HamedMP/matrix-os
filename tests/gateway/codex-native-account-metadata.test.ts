@@ -13,6 +13,15 @@ const now = new Date("2026-10-02T08:00:00Z");
 const account = { account: { type: "chatgpt", email: "owner@example.test", planType: "plus", secret: "never-return" } };
 const limits = { rateLimits: { primary: { usedPercent: 25, windowDurationMins: 300, resetsAt: 1790931600 } } };
 describe("native Codex account metadata", () => {
+  it("uses the actual Codex window durations and preserves a real zero in the secondary window", () => {
+    const bucket = { primary: { ...limits.rateLimits.primary, windowDurationMins: 60 },
+      secondary: { usedPercent: 0, windowDurationMins: 10080, resetsAt: null } };
+    const metadata = normalizeCodexNativeAccountMetadata(account, { rateLimitsByLimitId: { codex: bucket } }, now);
+    expect(metadata?.usage?.windows).toEqual([
+      { id: "minutes_60", label: "60 min", usedBasisPoints: 2500, resetsAt: new Date(bucket.primary.resetsAt * 1000).toISOString() },
+      { id: "seven_day", label: "Weekly", usedBasisPoints: 0, resetsAt: null },
+    ]);
+  });
   it("allowlists identity and authoritative quota without secrets", () => {
     const value = normalizeCodexNativeAccountMetadata(account, limits, now);
     expect(value).toMatchObject({ accountLabel: "owner@example.test", connectionDetails: { email: "owner@example.test", planName: "ChatGPT Plus" }, usage: { kind: "subscription_allowance", usedBasisPoints: 2500, authority: "provider_allowance" } });

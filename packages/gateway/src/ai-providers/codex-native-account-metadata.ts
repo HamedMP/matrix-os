@@ -5,7 +5,7 @@ import { spawn, type ChildProcessWithoutNullStreams, type SpawnOptionsWithoutStd
 import { lstat, stat } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import { z } from "zod/v4";
-import type { ProviderAccessSource, ProviderAccount } from "@matrix-os/contracts";
+import type { ProviderAccessSource, ProviderAccount, ProviderAllowanceWindow } from "@matrix-os/contracts";
 
 export interface CodexNativeAccountMetadata {
   accountLabel: string;
@@ -21,9 +21,9 @@ const AccountSchema = z.object({ account: z.discriminatedUnion("type", [
 ]).nullable() });
 const WindowSchema = z.object({ usedPercent: z.number().finite().min(0).max(100), windowDurationMins: z.number().int().positive().max(525600), resetsAt: z.number().int().positive().max(253402300799).nullable().optional() });
 const LimitsSchema = z.object({ rateLimits: z.unknown().optional(), rateLimitsByLimitId: z.record(z.string(), z.unknown()).nullable().optional() });
-const BucketSchema = z.object({ primary: WindowSchema.nullable().optional() });
+const BucketSchema = z.object({ primary: z.unknown(), secondary: z.unknown().optional() });
 
-/** Only approved identity and one exact Codex allowance window cross this boundary. */
+/** Only approved identity and validated windows from the Codex product bucket cross this boundary. */
 export function normalizeCodexNativeAccountMetadata(accountRaw: unknown, limitsRaw: unknown, now: Date): CodexNativeAccountMetadata | null {
   const parsed = AccountSchema.safeParse(accountRaw);
   if (!parsed.success || !parsed.data.account) return null;
@@ -43,11 +43,23 @@ export function normalizeCodexNativeAccountMetadata(accountRaw: unknown, limitsR
   if (!limits.success) return value;
   const bucket = BucketSchema.safeParse(limits.data.rateLimitsByLimitId
     ? limits.data.rateLimitsByLimitId.codex : limits.data.rateLimits);
-  if (!bucket.success || !bucket.data.primary) return value;
-  const resetsAt = bucket.data.primary.resetsAt == null ? null : new Date(bucket.data.primary.resetsAt * 1000).toISOString();
-  if (resetsAt !== null && Date.parse(resetsAt) <= now.getTime()) return value;
+  if (!bucket.success) return value;
+  const windows: ProviderAllowanceWindow[] = [];
+  for (const raw of [bucket.data.primary, bucket.data.secondary]) {
+    const parsed = WindowSchema.safeParse(raw);
+    if (!parsed.success) continue;
+    const {usedPercent, windowDurationMins: minutes, resetsAt: seconds} = parsed.data;
+    if (seconds != null && seconds * 1000 <= now.getTime()) continue;
+    const id = minutes === 300 ? "five_hour" : minutes === 10080 ? "seven_day" : "minutes_" + minutes;
+    if (windows.some(window => window.id === id)) continue;
+    const label = minutes === 300 ? "5h" : minutes === 10080 ? "Weekly" : minutes + " min";
+    windows.push({ id, label, usedBasisPoints: Math.round(usedPercent * 100),
+      resetsAt: seconds == null ? null : new Date(seconds * 1000).toISOString() });
+  }
+  const summary = windows[0];
+  if (!summary) return value;
   value.usage = { kind: "subscription_allowance", authority: "provider_allowance", state: "current", scope: "account",
-    usedBasisPoints: Math.round(bucket.data.primary.usedPercent * 100), resetsAt, asOf: checkedAt };
+    usedBasisPoints: summary.usedBasisPoints, resetsAt: summary.resetsAt, asOf: checkedAt, windows };
   return value;
 }
 
