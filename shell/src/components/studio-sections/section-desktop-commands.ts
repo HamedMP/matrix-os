@@ -1,0 +1,38 @@
+"use client";
+
+import { useEffect, useMemo } from "react";
+import { useCommandStore } from "@/stores/commands";
+import { useShellFlagLookup } from "@/components/studio/use-shell-studio-flags";
+
+/**
+ * Web Desktop / Web Canvas ⌘K entries for the Studio v2 section skeletons. Studio registers its own
+ * commands; these open the same surfaces as built-in windows. One line per section, each behind the
+ * section's flag (hidden, never disabled, while it is off).
+ */
+export interface SectionDesktopCommand {
+  id: string;
+  label: string;
+  path: `__${string}__`;
+  flag: string;
+  keywords: string[];
+}
+
+export const SECTION_DESKTOP_COMMANDS: readonly SectionDesktopCommand[] = [
+  { id: "app:__browser-runs__", label: "Browser runs", path: "__browser-runs__", flag: "browser_agent_runs", keywords: ["agent browser", "browser use", "approvals"] },
+];
+
+/** Registers each section command whose flag is on; re-runs when flags resolve or change. */
+export function useStudioSectionCommands(open: (path: string, name: string) => void): void {
+  const register = useCommandStore((state) => state.register);
+  const unregister = useCommandStore((state) => state.unregister);
+  const isFlagOn = useShellFlagLookup();
+  const enabledKey = SECTION_DESKTOP_COMMANDS.filter((command) => isFlagOn(command.flag)).map((command) => command.id).join(",");
+  const enabled = useMemo(() => SECTION_DESKTOP_COMMANDS.filter((command) => enabledKey.split(",").includes(command.id)), [enabledKey]);
+  useEffect(() => {
+    if (enabled.length === 0) return;
+    register(enabled.map((command) => ({
+      id: command.id, label: command.label, group: "Apps" as const, keywords: command.keywords, execute: () => open(command.path, command.label),
+    })));
+    return () => unregister(enabled.map((command) => command.id));
+  }, [enabled, open, register, unregister]);
+}
