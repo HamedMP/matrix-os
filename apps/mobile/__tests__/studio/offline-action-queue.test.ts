@@ -142,6 +142,38 @@ describe("offline action queue (MB-S7)", () => {
   });
 });
 
+describe("an edit is queued only once it is saved (Codex run 4 P1-6)", () => {
+  it("reports a storage failure and keeps the edit out of the queue", async () => {
+    const storage = memoryStorage();
+    const queue = createOfflineActionQueue({ storage, ownerId: "u", newId });
+    const setItem = storage.setItem;
+    storage.setItem = async () => { throw new Error("disk full"); };
+    await expect(queue.enqueue({ kind: "rename", computerId: "a:primary", sessionId: "s1", name: "one", baseRevision: 1 })).resolves.toEqual({ ok: false, reason: "storage" });
+    await expect(queue.list()).resolves.toEqual([]);
+    storage.setItem = setItem;
+    expect((await queue.enqueue({ kind: "rename", computerId: "a:primary", sessionId: "s1", name: "two", baseRevision: 1 })).ok).toBe(true);
+  });
+
+  it("writes overlapping enqueues one at a time, so the saved queue holds both", async () => {
+    const storage = memoryStorage();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const writes: string[] = [];
+    const setItem = storage.setItem;
+    storage.setItem = async (k, v) => {
+      writes.push(v);
+      if (writes.length === 1) await gate;
+      await setItem(k, v);
+    };
+    const queue = createOfflineActionQueue({ storage, ownerId: "u", newId });
+    const first = queue.enqueue({ kind: "pin", computerId: "a:primary", sessionId: "1", pinned: true });
+    const second = queue.enqueue({ kind: "pin", computerId: "a:primary", sessionId: "2", pinned: true });
+    release();
+    await Promise.all([first, second]);
+    expect(JSON.parse(storage.map.get("matrix.studio.offline-queue.u") ?? "[]")).toHaveLength(2);
+  });
+});
+
 describe("rename refusals (Greptile #4131)", () => {
   it("treats only a definite refusal as permanent", () => {
     const { isPermanentRefusal } = require("../../lib/client");

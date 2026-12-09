@@ -33,10 +33,16 @@ export async function startMobileStudio(ctx: StudioV2ModuleContext): Promise<Stu
     flags: () => ctx.ports.get(STUDIO_V2_FEATURE_GATE_PORT),
     resolveApproval: async (attention) => (await approvals()?.approvalForPush?.(attention)) ?? null,
   });
-  // Composer contract: every fallible step first (schema bootstrap), routes mounted last.
-  await services.ready;
-  ctx.pushAdapter.setDecorator(services.decorateAttention);
-  services.register(ctx.app);
+  try {
+    await services.ready;
+    // The composer can seal registration while the schema is still upgrading.
+    // Install buttons only after both routes are registered.
+    services.register(ctx.app);
+    ctx.pushAdapter.setDecorator(services.decorateAttention);
+  } catch (error: unknown) {
+    await services.close();
+    throw error;
+  }
   return {
     close: async () => {
       ctx.pushAdapter.setDecorator(null);

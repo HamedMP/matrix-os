@@ -28,16 +28,22 @@ export function InboxProvider({ children }: { children: ReactNode }) {
     const timer = setInterval(() => setNow(Date.now()), 15_000);
     return () => clearInterval(timer);
   }, []);
-  const inbox = useInbox(studio.computers, now);
-  const { decide, undo, viewOf, decidedItem } = useDecide(() => void inbox.refresh());
+  const inbox = useInbox(studio, now);
+  const { decide: send, undo, viewOf, decidedItem } = useDecide(() => void inbox.refresh());
+  // Unreachable: the computer's connection is down, or its Inbox did not answer the last read (MB-I4).
+  const isOffline = (computerId: string) => {
+    const view = studio.connection?.[computerId];
+    return view === "offline" || view === "reconnecting" || (inbox.failing?.includes(computerId) ?? false);
+  };
   const value: InboxContextValue = {
     inbox,
     computerCount: studio.computers.length,
-    isOffline: (computerId) => {
-      const view = studio.connection?.[computerId];
-      return view === "offline" || view === "reconnecting";
+    isOffline,
+    // Checked again on submit: the screen may still show controls from before the failure.
+    decide: async (item, option) => {
+      if (isOffline(item.computerId)) return;
+      await send(item, option);
     },
-    decide,
     undo,
     viewOf,
     decidedItem,

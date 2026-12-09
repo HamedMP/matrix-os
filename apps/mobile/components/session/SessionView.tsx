@@ -38,19 +38,51 @@ export interface SessionViewProps {
 // The mask is a View that also hides its contents from session replay; typed as one so it takes a style.
 const MaskedView = AnalyticsMask as unknown as typeof View;
 
+/** M3.12 failed and the ended terminal: Retry, or Restart in place when the computer can (D43). */
+function SessionStoppedOverlay({ ended, exitCode, onRestart, onRestarted, onRetry }: {
+  ended: boolean;
+  exitCode: number | null;
+  onRestart?: () => Promise<string | null>;
+  onRestarted: (sessionId: string) => void;
+  onRetry: () => void;
+}) {
+  const [restarting, setRestarting] = useState(false);
+  const [restartFailed, setRestartFailed] = useState(false);
+  const restart = (run: () => Promise<string | null>) => {
+    setRestartFailed(false);
+    setRestarting(true);
+    void run().then((next) => {
+      setRestarting(false);
+      if (next) onRestarted(next);
+      else setRestartFailed(true);
+    });
+  };
+  return (
+    <View style={styles.overlay} testID={`session-${ended ? "ended" : "failed"}`}>
+      <Text style={styles.overlayTitle}>{ended ? `Ended${exitCode !== null ? ` · exit ${exitCode}` : ""}` : "Can't reach this session"}</Text>
+      <Text style={styles.overlayText}>{ended ? "Its output stays on the computer." : "The computer didn't answer in time."}</Text>
+      {ended && onRestart ? <Button testID="session-restart" label="Restart" loading={restarting} onPress={() => restart(onRestart)} /> : null}
+      {ended && !onRestart ? <Text style={styles.overlayText}>Restart unavailable</Text> : null}
+      {ended ? null : <Button testID="session-retry" label="Retry" onPress={onRetry} />}
+      {restartFailed ? <Text accessibilityRole="alert" style={styles.overlayText}>Could not restart this session. Try again.</Text> : null}
+    </View>
+  );
+}
+
 /** M3 Session view: observe (M3.1), take control with the key bar (M3.2), tabs (M3.5), reconnect (M3.11), failed (M3.12), attaching (M3.13). */
 export function SessionView({ computerId, computerLabel, session, sessionId, siblings, onRestart, computers = [], active = true }: SessionViewProps) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const surface = useRef<TerminalSurfaceHandle | null>(null);
-  const connection = useSessionConnection(computerId, sessionId, surface, active);
+  const listedEnded = session?.kind === "terminal" && session.status === "done";
+  const connection = useSessionConnection(computerId, sessionId, surface, active && !listedEnded);
   const [ctrlArmed, setCtrlArmed] = useState(false);
-  const [restarting, setRestarting] = useState(false);
-  const [restartFailed, setRestartFailed] = useState(false);
   const { mode } = connection;
-  const showAttaching = useAfter(mode.phase === "attaching", mTokens.skeletonDelayMs);
-  const showReconnecting = useAfter(mode.phase === "reconnecting", RECONNECTING_AFTER_MS);
-  const controlling = mode.phase === "controlling" || (mode.phase === "reconnecting" && mode.resumeTo === "controlling");
+  const phase = listedEnded ? "ended" : mode.phase;
+  const showAttaching = useAfter(phase === "attaching", mTokens.skeletonDelayMs);
+  const showReconnecting = useAfter(phase === "reconnecting", RECONNECTING_AFTER_MS);
+  const controlling = phase === "controlling" || (phase === "reconnecting" && mode.resumeTo === "controlling");
+  const ended = phase === "ended";
   const title = session ? (session.agent ? `${session.name} · ${session.agent}` : session.name) : "Session";
   const agents = useSessionAgents(computerId, sessionId, session?.name ?? "agent", (id) => computers.find((computer) => computer.id === id)?.label ?? computerLabel);
 
@@ -68,11 +100,11 @@ export function SessionView({ computerId, computerLabel, session, sessionId, sib
         </PressableScale>
         <View style={styles.titleBox}>
           <Text numberOfLines={1} accessibilityRole="header" style={styles.title}>{title}</Text>
-          <Text numberOfLines={1} style={styles.subtitle}>{`${computerLabel} · ${controlling ? "You're typing" : "Watching"}`}</Text>
+          <Text numberOfLines={1} style={styles.subtitle}>{ended ? computerLabel : `${computerLabel} · ${controlling ? "You're typing" : "Watching"}`}</Text>
         </View>
-        {mode.phase === "observing" ? (
+        {phase === "observing" ? (
           <Button testID="session-take-control" label={mode.leaseRevoked ? "Resume here" : "Take control"} onPress={connection.takeControl} />
-        ) : mode.phase === "controlling" ? (
+        ) : phase === "controlling" ? (
           <Button testID="session-release-control" label="Watch" variant="secondary" onPress={connection.releaseControl} />
         ) : null}
       </View>
@@ -141,36 +173,14 @@ export function SessionView({ computerId, computerLabel, session, sessionId, sib
             <Text style={styles.overlayText}>Attaching…</Text>
           </View>
         ) : null}
-        {mode.phase === "ended" || mode.phase === "failed" ? (
-          <View style={styles.overlay} testID={`session-${mode.phase}`}>
-            <Text style={styles.overlayTitle}>
-              {mode.phase === "ended" ? `Ended${mode.exitCode !== null ? ` · exit ${mode.exitCode}` : ""}` : "Can't reach this session"}
-            </Text>
-            <Text style={styles.overlayText}>
-              {mode.phase === "ended" ? "Its output stays on the computer." : "The computer didn't answer in time."}
-            </Text>
-            {mode.phase === "ended" && onRestart ? (
-              <Button
-                testID="session-restart"
-                label="Restart"
-                loading={restarting}
-                onPress={() => {
-                  setRestartFailed(false);
-                  setRestarting(true);
-                  void onRestart().then((next) => {
-                    setRestarting(false);
-                    if (next) router.replace(sessionHref(computerId, next) as never);
-                    else setRestartFailed(true);
-                  });
-                }}
-              />
-            ) : null}
-            {mode.phase === "ended" && !onRestart ? <Text style={styles.overlayText}>Restart unavailable</Text> : null}
-            {mode.phase === "failed" ? (
-              <Button testID="session-retry" label="Retry" onPress={connection.retry} />
-            ) : null}
-            {restartFailed && <Text accessibilityRole="alert" style={styles.overlayText}>Could not restart this session. Try again.</Text>}
-          </View>
+        {ended || phase === "failed" ? (
+          <SessionStoppedOverlay
+            ended={ended}
+            exitCode={mode.exitCode}
+            onRestart={onRestart}
+            onRestarted={(next) => router.replace(sessionHref(computerId, next) as never)}
+            onRetry={connection.retry}
+          />
         ) : null}
       </MaskedView>
 

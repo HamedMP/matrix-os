@@ -1,10 +1,17 @@
 import { z } from "zod/v4";
 
+import { computerDisplayName } from "./mobile-rows.js";
+
 /**
  * Studio v2 mobile contracts (spec 2794 §5). Push actions use single-use
  * action tokens plus a device proof, so a leaked push payload alone cannot
  * decide anything.
  */
+
+export * from "./mobile-rows.js";
+export * from "./mobile-pairing.js";
+export * from "./mobile-rabbits-view.js";
+export * from "./mobile-inbox-segments.js";
 
 const BASE64URL_32_BYTES = /^[A-Za-z0-9_-]{43}$/;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
@@ -42,6 +49,8 @@ export const MobileActionResultSchema = z.discriminatedUnion("result", [
   /** `decision` is what won, when the gateway knows it (it is never guessed). */
   z.object({ result: z.literal("already_decided"), decision: MobileActionDecisionSchema.optional() }).strict(),
   z.object({ result: z.literal("expired") }).strict(),
+  /** The approval was reopened after this push (answered, then undone): look again before answering. */
+  z.object({ result: z.literal("changed") }).strict(),
 ]);
 export type MobileActionResult = z.infer<typeof MobileActionResultSchema>;
 
@@ -228,7 +237,7 @@ export function computerCardStatus(
   if (computer.availability === "unavailable" || view === "offline") return "offline";
   if (computer.availability === "starting" || view === "reconnecting") return "reconnecting";
   if (state.kind === "error") return "reconnecting";
-  if (state.kind === "ok" && state.summary.running > 0) return "working";
+  // M2.1: a connected computer keeps its green dot while it runs work; the caption says how much.
   return "online";
 }
 
@@ -786,6 +795,8 @@ const MOBILE_FLAG_PARENTS: Record<string, string | null> = {
   ws17_live_activities: "studio_v2_mobile",
   ws17_widgets: "studio_v2_mobile",
   ws17_watch: "studio_v2_mobile",
+  // WS-8's Store gate (D32): Web Mobile shows More → Store only with it.
+  studio_v2_store: "studio_v2",
 };
 export const MOBILE_FLAG_NAMES = Object.keys(MOBILE_FLAG_PARENTS);
 
@@ -823,6 +834,7 @@ const TerminalTabWireSchema = z.object({
   agent: z.object({ providerId: z.string().max(80) }).optional(),
   /** "chat": a tab owned by a Chat; it opens through its Chat, not as a Studio session. */
   accessScope: z.string().max(32).optional(),
+  updatedAt: z.string().max(64).optional(),
 });
 const TerminalWorkspaceWireSchema = z.object({
   id: z.string().min(1).max(128),
@@ -847,7 +859,9 @@ export function studioSessionsFromWorkspaces(computerId: string, body: unknown):
       if (!tab.success || tab.data.accessScope === "chat") continue;
       const status = tab.data.status === "exited" ? "exited" : tab.data.status === "failed" || tab.data.status === "unavailable" ? "degraded" : "active";
       const visual = tab.data.status === "idle" || status === "exited" ? "idle" : status === "degraded" ? "waiting" : "running";
+      const updatedAt = tab.data.updatedAt === undefined ? Number.NaN : Date.parse(tab.data.updatedAt);
       sessions.push({
+        ...(Number.isFinite(updatedAt) ? { lastActivityAt: updatedAt } : {}),
         id: `${workspace.data.id}:${tab.data.id}`,
         computerId,
         kind: "terminal",
@@ -1199,6 +1213,8 @@ export interface RabbitRow {
   blockingNeed: RabbitNeedKind | null;
   revision: number;
   asOf: number;
+  /** Measured spend today in micro-USD; null when unknown or paid through a plan (M6.1 card corner). */
+  spendMicroUsd: number | null;
 }
 
 const RABBIT_WORD: Record<RabbitRowState, string> = {
@@ -1221,11 +1237,13 @@ export function rabbitRowFromWs6(computerId: string, wire: Ws6Rabbit): RabbitRow
     career: wire.career,
     state,
     stateWord: RABBIT_WORD[state],
-    where: wire.home.label,
+    // The rabbit record carries no computer kind: only Matrix's fixed names change case.
+    where: computerDisplayName(wire.home.label, "matrix"),
     today: usd ?? paid ?? "—",
     blockingNeed,
     revision: wire.revision,
     asOf: Date.parse(wire.status.asOf) || 0,
+    spendMicroUsd: wire.today.kind === "usd" && typeof wire.today.microUsd === "number" ? wire.today.microUsd : null,
   };
 }
 

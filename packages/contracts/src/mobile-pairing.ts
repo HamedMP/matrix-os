@@ -1,0 +1,70 @@
+import { z } from "zod/v4";
+
+/**
+ * M19 "Pair a computer" on Native and Web Mobile (spec 2798 §3.3, §5.2, §6.2).
+ * The phone only ever holds the 8-character user code from `matrix join`; the
+ * pairing link carries the code and an opaque session handle, never a credential.
+ */
+
+const CODE = /^[A-Z0-9]{8}$/;
+/** Origins a pairing QR may come from; anything else is refused. */
+const PAIRING_ORIGINS = new Set(["https://app.matrix-os.com", "https://matrix-os.com"]);
+
+/** "k7m4 p9q2" or "K7M4-P9Q2" → "K7M4P9Q2"; null unless it is exactly 8 letters or digits. */
+export function normalizePairingCode(input: string): string | null {
+  const compact = input.slice(0, 32).replace(/[\s-]/g, "").toUpperCase();
+  return CODE.test(compact) ? compact : null;
+}
+
+/** The code as people read it: "K7M4-P9Q2". Partial input is shown as typed. */
+export function formatPairingCode(code: string): string {
+  return code.length === 8 ? `${code.slice(0, 4)}-${code.slice(4)}` : code;
+}
+
+/** The code inside a scanned pairing link (`…/pair?code=` or `matrixos://pair?code=`), or null. */
+export function pairingQrCode(scanned: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(scanned.slice(0, 2048));
+  } catch (error: unknown) {
+    if (error instanceof TypeError) return null;
+    throw error;
+  }
+  const nativeLink = url.protocol === "matrixos:" && url.hostname === "pair";
+  const webLink = PAIRING_ORIGINS.has(url.origin) && url.pathname === "/pair";
+  if (!nativeLink && !webLink) return null;
+  return normalizePairingCode(url.searchParams.get("code") ?? "");
+}
+
+export const EnrollmentLookupSchema = z.object({
+  userCode: z.string().min(8).max(9),
+  hostname: z.string().min(1).max(64),
+  os: z.string().min(1).max(64),
+  arch: z.string().min(1).max(16),
+  cpus: z.number().int().min(1).max(1024),
+  ramGb: z.number().min(0).max(65_536),
+  diskFreeGb: z.number().min(0).max(1_000_000),
+  nonRoot: z.boolean(),
+  footprint: z.enum(["lightweight", "full"]),
+  transport: z.enum(["tailscale", "ssh", "desktop_link", "tunnel"]),
+  endpointHint: z.string().max(64).optional(),
+  fingerprint: z.string().min(8).max(128),
+  requesterPrefix: z.string().max(64),
+  requestedAt: z.string().max(40),
+  expiresAt: z.string().max(40),
+}).strict();
+export type EnrollmentLookup = z.infer<typeof EnrollmentLookupSchema>;
+
+const TRANSPORT: Record<EnrollmentLookup["transport"], string> = { tailscale: "Tailscale", ssh: "SSH", desktop_link: "Desktop link", tunnel: "Tunnel" };
+
+/** The M19.2 rows, in the frame's order. */
+export function pairingSummary(lookup: EnrollmentLookup): { label: string; value: string }[] {
+  return [
+    { label: "Mode", value: lookup.footprint === "full" ? "Full Matrix · Free" : "Compute node · Free" },
+    { label: "System", value: `${lookup.os} · ${lookup.arch} · ${lookup.nonRoot ? "non-root" : "runs as root"}` },
+    { label: "Hardware", value: `${lookup.cpus}c · ${lookup.ramGb} GB RAM · ${lookup.diskFreeGb} GB free` },
+    { label: "Reachability", value: lookup.endpointHint ? `${TRANSPORT[lookup.transport]} · ${lookup.endpointHint}` : TRANSPORT[lookup.transport] },
+    { label: "Host key", value: lookup.fingerprint },
+    { label: "Requested from", value: lookup.requesterPrefix },
+  ];
+}

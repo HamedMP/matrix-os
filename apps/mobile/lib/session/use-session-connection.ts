@@ -17,6 +17,7 @@ import { INITIAL_SESSION_MODE, inputRoute, reduceSessionMode, type SessionMode }
 import type { MobileTerminalConnection, TerminalServerFrame } from "@/lib/terminal-client";
 
 const HANDSHAKE_TIMEOUT_MS = 15_000;
+const OFFLINE_AFTER_MS = 5_000;
 
 export interface SessionSurface {
   write(data: string): void;
@@ -194,6 +195,15 @@ export function useSessionConnection(
     }, Math.max(0, heldSince + HELD_INPUT_WINDOW_MS - Date.now()) + 1);
     return () => clearTimeout(timer);
   }, [heldSince]);
+
+  // An outage is offline after 5 s (MB-S4): Can't reach with Retry, even while the connector keeps
+  // retrying on its own. A later successful attach returns to watching.
+  const reconnecting = mode.phase === "reconnecting";
+  useEffect(() => {
+    if (!reconnecting) return;
+    const timer = setTimeout(() => dispatch({ type: "socket-failed" }), OFFLINE_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [reconnecting]);
 
   const write = useCallback((data: string, binary: boolean) => {
     if (!data) return;

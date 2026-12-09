@@ -56,6 +56,7 @@ import {
   type SpawnResult,
 } from "@matrix-os/contracts/mobile";
 import { fetchComputers } from "@/lib/requests/computers";
+import { createSettingsClient, type SettingsClientMembers } from "@/lib/settings-client";
 import { AuthenticatedRequestError, buildGatewayRequestUrl, fetchAuthenticatedResponse } from "@/lib/requests/http";
 import {
   MobileTerminalClient,
@@ -78,6 +79,7 @@ import {
 import {
   SUMMARY_MAX_IN_FLIGHT,
   createRequestLimiter,
+  computerDisplayName,
   computerIdOf,
   sessionStatusFromTerminal,
   type ComputerSummary,
@@ -171,7 +173,8 @@ export interface ComputerClient {
   };
 }
 
-export interface MobileMatrixClient {
+/** Settings members (lib/settings-client.ts) are optional: a screen handles a client without them. */
+export interface MobileMatrixClient extends Partial<SettingsClientMembers> {
   computers: { list(): Promise<StudioComputer[]> };
   computer(computerId: string): ComputerClient;
 }
@@ -277,7 +280,7 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
           id: computerIdOf(item.handle, item.runtimeSlot),
           handle: item.handle,
           slot: item.runtimeSlot,
-          label: item.label,
+          label: computerDisplayName(item.label, item.kind),
           kind: item.kind,
           availability: item.availability,
           baseUrl: `${deps.hostedUrl}${item.gatewayPath}`,
@@ -434,7 +437,7 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
     };
   }
 
-  return { computers: { list }, computer };
+  return { computers: { list }, computer, ...createSettingsClient(deps, list) };
 }
 
 /**

@@ -49,7 +49,7 @@ describe("studio model", () => {
   it("derives computer status from availability first, then work", () => {
     expect(computerCardStatus(computer({ availability: "unavailable" }), { kind: "ok", summary: summary({ running: 3 }) })).toBe("offline");
     expect(computerCardStatus(computer({ availability: "starting" }), { kind: "loading" })).toBe("reconnecting");
-    expect(computerCardStatus(computer(), { kind: "ok", summary: summary({ running: 2 }) })).toBe("working");
+    expect(computerCardStatus(computer(), { kind: "ok", summary: summary({ running: 2 }) })).toBe("online");
     expect(computerCardStatus(computer(), { kind: "ok", summary: summary() })).toBe("online");
     expect(computerCardStatus(computer(), { kind: "error" })).toBe("reconnecting");
   });

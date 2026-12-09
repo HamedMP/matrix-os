@@ -1,0 +1,69 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  EnrollmentLookupSchema,
+  formatPairingCode,
+  normalizePairingCode,
+  pairingQrCode,
+  pairingSummary,
+} from "../../packages/contracts/src/mobile.js";
+
+const lookup = {
+  userCode: "K7M4-P9Q2",
+  hostname: "old-thinkpad",
+  os: "Ubuntu 24.04",
+  arch: "x86_64",
+  cpus: 4,
+  ramGb: 8,
+  diskFreeGb: 142,
+  nonRoot: true,
+  footprint: "lightweight",
+  transport: "tailscale",
+  endpointHint: "100.88.14.9",
+  fingerprint: "SHA256:9f8a…4c21",
+  requesterPrefix: "82.114.22.0/24",
+  requestedAt: "2026-12-08T19:00:00.000Z",
+  expiresAt: "2026-12-08T19:15:00.000Z",
+};
+
+describe("M19 pairing codes (spec 2798 §5.2)", () => {
+  it("accepts the 8-character code typed any way and shows it as XXXX-XXXX", () => {
+    expect(normalizePairingCode(" k7m4 p9q2 ")).toBe("K7M4P9Q2");
+    expect(normalizePairingCode("K7M4-P9Q2")).toBe("K7M4P9Q2");
+    expect(formatPairingCode("K7M4P9Q2")).toBe("K7M4-P9Q2");
+    expect(formatPairingCode("K7M")).toBe("K7M");
+  });
+
+  it("rejects anything that is not 8 letters or digits", () => {
+    expect(normalizePairingCode("K7M4-P9Q")).toBeNull();
+    expect(normalizePairingCode("K7M4-P9Q2X")).toBeNull();
+    expect(normalizePairingCode("K7M4_P9Q!")).toBeNull();
+  });
+
+  it("reads a code only from a Matrix pairing link, never from another origin (M19.1)", () => {
+    expect(pairingQrCode("https://app.matrix-os.com/pair?code=K7M4-P9Q2&s=opaque")).toBe("K7M4P9Q2");
+    expect(pairingQrCode("matrixos://pair?code=k7m4p9q2")).toBe("K7M4P9Q2");
+    expect(pairingQrCode("https://evil.example/pair?code=K7M4-P9Q2")).toBeNull();
+    expect(pairingQrCode("https://app.matrix-os.com/other?code=K7M4-P9Q2")).toBeNull();
+    expect(pairingQrCode("not a url")).toBeNull();
+  });
+});
+
+describe("M19.2 approve card", () => {
+  it("parses the lookup and lists what the owner checks before approving", () => {
+    const parsed = EnrollmentLookupSchema.parse(lookup);
+    expect(pairingSummary(parsed)).toEqual([
+      { label: "Mode", value: "Compute node · Free" },
+      { label: "System", value: "Ubuntu 24.04 · x86_64 · non-root" },
+      { label: "Hardware", value: "4c · 8 GB RAM · 142 GB free" },
+      { label: "Reachability", value: "Tailscale · 100.88.14.9" },
+      { label: "Host key", value: "SHA256:9f8a…4c21" },
+      { label: "Requested from", value: "82.114.22.0/24" },
+    ]);
+  });
+
+  it("refuses a lookup that would run as root or carries unexpected fields", () => {
+    expect(EnrollmentLookupSchema.safeParse({ ...lookup, extra: 1 }).success).toBe(false);
+    expect(pairingSummary(EnrollmentLookupSchema.parse({ ...lookup, nonRoot: false }))[1]?.value).toBe("Ubuntu 24.04 · x86_64 · runs as root");
+  });
+});

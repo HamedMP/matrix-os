@@ -3,11 +3,13 @@ import {
   ageLabel,
   elsewhereMessage,
   inboxEmptyMessage,
+  inboxSegmentSections,
   needsYouCount,
   optionLabel,
   primaryAction,
   type ApprovalOption,
   type DecisionView,
+  type InboxSegment,
   type MergedInboxItem,
 } from "@matrix-os/contracts/mobile";
 
@@ -30,17 +32,55 @@ function remaining(expiresAt: number, now: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
+function inboxSubtitle(count: number, computers: number): string {
+  return `${count} need${count === 1 ? "s" : ""} you · across ${computers} ${computers === 1 ? "computer" : "computers"}`;
+}
+
+/** All caught up only when every computer answered; otherwise say what could not be checked, with Retry. */
+function InboxEmpty({ empty, onRetry }: { empty: { title: string; detail: string; caughtUp: boolean }; onRetry: () => void }) {
+  return (
+    <div data-testid={empty.caughtUp ? "web-inbox-caught-up" : "web-inbox-cant-confirm"} className="px-8 py-12 text-center">
+      <p className="font-semibold">{empty.title}</p>
+      <p className="text-sm text-muted-foreground">{empty.detail}</p>
+      {empty.caughtUp ? null : <Button variant="outline" className="mt-3 min-h-11" onClick={onRetry}>Retry</Button>}
+    </div>
+  );
+}
+
+/** Before the computer list answers: checking, or a failed list with Retry (Codex run 4 P1-8). */
+function InboxComputersPending({ loading, onRetry }: { loading: boolean; onRetry: () => void }) {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <header className="px-4 pb-2 pt-[max(env(safe-area-inset-top),12px)]">
+        <h1 className="text-[30px] font-semibold leading-[41px]">Inbox</h1>
+      </header>
+      {loading ? (
+        <p data-testid="web-inbox-checking" className="px-4 py-2 text-sm text-muted-foreground">Checking your computers…</p>
+      ) : (
+        <div role="alert" className="px-8 py-12 text-center">
+          <p className="font-semibold">Couldn&apos;t load your computers</p>
+          <p className="text-sm text-muted-foreground">Try again to check their inboxes.</p>
+          <Button variant="outline" className="mt-3 min-h-11" onClick={onRetry}>Retry</Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** M4 Inbox on Web Mobile (`3219:4018`), with the approval card (M4.4–M4.6). */
 export function InboxTab({ data, decisions, now, onOpenSession }: { data: WebMobileData; decisions: ReturnType<typeof useWebDecide>; now: number; onOpenSession: (computerId: string, sessionRef: string) => void }) {
   const openItem = useMobileShellStore((state) => state.openItem);
   const openInboxItem = useMobileShellStore((state) => state.openInboxItem);
-  const [segment, setSegment] = useState<"needs_you" | "earlier">("needs_you");
+  const [segment, setSegment] = useState<InboxSegment>("needs_you");
   const { inbox } = data;
   const count = needsYouCount(inbox);
   const empty = inboxEmptyMessage(inbox);
-  const items = segment === "needs_you" ? inbox.needsYou : inbox.earlier;
+  const sections = inboxSegmentSections(inbox, segment, now);
   // After a decision the refresh may drop the row; keep it while Undo is possible.
   const open = openItem ? [...inbox.needsYou, ...inbox.earlier].find((item) => `${item.computerId}/${item.id}` === openItem) ?? decisions.decidedItem(openItem) : undefined;
+
+  // The computer list decides which inboxes exist: until it answers, never claim there are none.
+  if (data.computers.length === 0 && (data.loading || data.failed)) return <InboxComputersPending loading={data.loading} onRetry={() => void data.refresh()} />;
 
   if (openItem) return <InboxItemView item={open} view={open ? decisions.viewOf(open) : undefined} offline={open ? data.unreachable.includes(open.computerId) : false} now={now} onBack={() => openInboxItem(null)} decisions={decisions} onOpenSession={onOpenSession} />;
 
@@ -48,31 +88,31 @@ export function InboxTab({ data, decisions, now, onOpenSession }: { data: WebMob
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
       <header className="px-4 pb-2 pt-[max(env(safe-area-inset-top),12px)]">
         <h1 className="text-[30px] font-semibold leading-[41px]">Inbox</h1>
-        <p className="text-sm text-muted-foreground">{`${count} need${count === 1 ? "s" : ""} you · across ${data.computers.length} ${data.computers.length === 1 ? "computer" : "computers"}`}</p>
+        <p className="text-sm text-muted-foreground">{inboxSubtitle(count, data.computers.length)}</p>
       </header>
-      <div className="flex gap-2 px-4 pb-2">
-        <Pill selected={segment === "needs_you"} onClick={() => setSegment("needs_you")}>{count > 0 ? `Needs you · ${count}` : "Needs you"}</Pill>
-        <Pill selected={segment === "earlier"} onClick={() => setSegment("earlier")}>Earlier</Pill>
-      </div>
+      <InboxSegments segment={segment} count={count} onSegment={setSegment} />
       {inbox.unsupported.length > 0 ? <p className="mx-4 rounded-md bg-secondary px-3 py-2 text-sm">{`Update Matrix on ${inbox.unsupported.join(", ")} to see its agents here.`}</p> : null}
-      {items.length === 0 && segment === "needs_you" && empty ? (
-        <div data-testid={empty.caughtUp ? "web-inbox-caught-up" : "web-inbox-cant-confirm"} className="px-8 py-12 text-center">
-          <p className="font-semibold">{empty.title}</p>
-          <p className="text-sm text-muted-foreground">{empty.detail}</p>
-          {empty.caughtUp ? null : <Button variant="outline" className="mt-3 min-h-11" onClick={() => void data.refresh()}>Retry</Button>}
-        </div>
-      ) : null}
-      {items.map((item) => (
-        <WebInboxRow
-          key={`${item.computerId}/${item.id}`}
-          testId={`web-inbox-row-${item.computerId}/${item.id}`}
-          title={item.title}
-          detail={[item.actor.name, item.actor.harness, item.computerLabel].filter(Boolean).join(" · ")}
-          age={ageLabel(item.createdAt, now)}
-          actionLabel={primaryAction(item)}
-          outcome={outcome(decisions.viewOf(item))}
-          onAction={() => openInboxItem(`${item.computerId}/${item.id}`)}
-        />
+      {sections.length === 0 && segment === "needs_you" && empty ? <InboxEmpty empty={empty} onRetry={() => void data.refresh()} /> : null}
+      {sections.length === 0 && segment !== "needs_you" ? <p className="px-4 py-6 text-sm text-muted-foreground">{segment === "done" ? "Nothing finished yet." : "No activity yet."}</p> : null}
+      {sections.map((section) => (
+        <section key={section.title} aria-label={section.title}>
+          <div className="flex items-center justify-between px-4 pb-1 pt-4">
+            <h2 className="text-xs font-medium text-muted-foreground">{section.title}</h2>
+            {section.trailing ? <span className="text-xs font-medium">{section.trailing}</span> : null}
+          </div>
+          {section.items.map((item) => (
+            <WebInboxRow
+              key={`${item.computerId}/${item.id}`}
+              testId={`web-inbox-row-${item.computerId}/${item.id}`}
+              title={item.title}
+              detail={[item.actor.name, item.actor.harness, item.computerLabel].filter(Boolean).join(" · ")}
+              age={ageLabel(item.createdAt, now)}
+              actionLabel={primaryAction(item)}
+              outcome={outcome(decisions.viewOf(item))}
+              onAction={() => openInboxItem(`${item.computerId}/${item.id}`)}
+            />
+          ))}
+        </section>
       ))}
     </div>
   );
@@ -151,10 +191,26 @@ function WebApprovalCard({ item, busy, offline, now, onDecide }: { item: MergedI
   );
 }
 
-function Pill({ selected, onClick, children }: { selected: boolean; onClick: () => void; children: React.ReactNode }) {
+/** M/Segmented control (M4.1): Needs you · N, Activity, Done. */
+function InboxSegments({ segment, count, onSegment }: { segment: InboxSegment; count: number; onSegment: (segment: InboxSegment) => void }) {
+  const options: { id: InboxSegment; label: string }[] = [
+    { id: "needs_you", label: count > 0 ? `Needs you · ${count}` : "Needs you" },
+    { id: "activity", label: "Activity" },
+    { id: "done", label: "Done" },
+  ];
   return (
-    <button type="button" aria-pressed={selected} onClick={onClick} className={`min-h-9 rounded-full border px-4 text-sm ${selected ? "border-foreground bg-foreground text-background" : "border-border"}`}>
-      {children}
-    </button>
+    <div role="group" aria-label="Inbox view" className="mx-4 mb-1 flex rounded-[10px] bg-secondary p-0.5">
+      {options.map((option) => (
+        <button
+          key={option.id}
+          type="button"
+          aria-pressed={segment === option.id}
+          onClick={() => onSegment(option.id)}
+          className={`min-h-9 flex-1 rounded-[8px] text-sm ${segment === option.id ? "bg-background font-medium shadow-sm" : "text-muted-foreground"}`}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
   );
 }

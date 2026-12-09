@@ -61,6 +61,7 @@ import {
   identifyUser,
   sanitizeScreenName,
 } from "@/lib/analytics";
+import { setWs17FlagIdentity } from "@/lib/ws17-flags";
 
 let nativeSplashRegistered = false;
 const nativeSplashRegistration = SplashScreen.preventAutoHideAsync()
@@ -280,10 +281,12 @@ function GatewayShell() {
     return authRef.current.hostedOwner === hostedOwner ? token : null;
   }, [hostedOwner]);
 
-  // Associate analytics with the Clerk user id (id only) once signed in.
+  // Associate analytics with the Clerk user id (id only) once signed in, then let rollout
+  // flags read that person's assignment (never the anonymous or previous account's).
   useEffect(() => {
     if (isSignedIn && userId) identifyUser(userId);
-  }, [isSignedIn, userId]);
+    if (isLoaded) setWs17FlagIdentity(isSignedIn && userId ? userId : "anonymous");
+  }, [isLoaded, isSignedIn, userId]);
 
   // What was kept on disk for the next launch belongs to one user: signing
   // out, or signing in as someone else, removes it.

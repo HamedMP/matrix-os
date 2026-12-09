@@ -1,0 +1,34 @@
+# Studio v2 M12. Run on a signed-in iOS simulator with studio_v2 and
+# studio_v2_mobile enabled, using a Matrix account with a computer.
+appId: com.matrixos.mobile
+---
+- launchApp
+- tapOn: "More"
+- tapOn:
+    id: "more-settings"
+- assertVisible: "Settings"
+- assertNotVisible: "Channels"
+- assertNotVisible: "Skills"
+- assertNotVisible: "Security"
+- assertNotVisible: "Cron"
+- assertNotVisible: "Plugins"
+- tapOn: "Open Computers"
+- assertVisible: "Computers"
+- tapOn: "Add a computer"
+- assertVisible: "Mac"
+- assertVisible: "SSH server"
+- assertVisible: "Matrix computer"
+- tapOn: "Close add computer options"
+- tapOn: "Back to Settings"
+- tapOn: "Open Agents and providers"
+- assertVisible: "Agents and providers"
+- tapOn: "Back to Settings"
+- tapOn: "Open Notifications"
+- assertVisible: "Notifications"
+- tapOn: "Back to Settings"
+- tapOn: "Open Appearance"
+- assertVisible: "Follows iOS Dynamic Type"
+- tapOn: "Back to Settings"
+- tapOn: "Open Account"
+- assertVisible: "Sign out"
+- assertVisible: "Export or delete account data"

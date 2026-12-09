@@ -6,18 +6,18 @@ import { StyleSheet } from "react-native-unistyles";
 
 import { MBanner } from "@/components/m/Banner";
 import { MEmptyState } from "@/components/m/EmptyState";
-import { AddIcon } from "@/components/m/icons";
+import { AddIcon, CloseIcon, SearchIcon } from "@/components/m/icons";
 import { MNavBar } from "@/components/m/NavBar";
 import { MToast } from "@/components/m/Toast";
 import { ComputerStrip } from "@/components/studio/ComputerStrip";
 import { NewSessionSheet, type NewSessionKind } from "@/components/studio/NewSessionSheet";
-import { Chip, ConfirmDialog, ItemRowSkeletons } from "@/components/ui";
+import { Chip, ConfirmDialog, ItemRowSkeletons, TextField } from "@/components/ui";
 import { useCanonicalChatSession } from "@/lib/canonical-chat-session-context";
 import { useMobileClient } from "@/lib/client";
 import { mTokens } from "@/lib/m-tokens";
 import { studioSubtitle, type StudioComputer, type StudioSession } from "@/lib/studio/model";
 import { useStudioSelection } from "@/lib/studio/selection";
-import { allSessions, filterCounts, filterLabel, groupSessions, type SessionFilter } from "@/lib/studio/sessions";
+import { allSessions, filterCounts, filterLabel, filterSummaryStates, groupSessions, type SessionFilter } from "@/lib/studio/sessions";
 import { sessionHref } from "@/lib/studio/session-routes";
 import { studioStorageScope, useSessionActions } from "@/lib/studio/use-session-actions";
 import type { StudioComputersState } from "@/lib/studio/use-studio-computers";
@@ -51,6 +51,39 @@ export interface StudioScreenProps {
   data: StudioComputersState;
 }
 
+/** M2.1 nav bar: Search and + on top; `query` is null while search is closed. */
+function StudioNavBar({ subtitle, query, onQuery, onNewSession }: {
+  subtitle: string | undefined;
+  query: string | null;
+  onQuery: (query: string | null) => void;
+  onNewSession: () => void;
+}) {
+  return (
+    <MNavBar
+      title="Studio"
+      subtitle={subtitle}
+      actions={[
+        query === null
+          ? { icon: SearchIcon, label: "Search sessions", onPress: () => onQuery("") }
+          : { icon: CloseIcon, label: "Close search", onPress: () => onQuery(null) },
+        { icon: AddIcon, label: "New session", onPress: onNewSession },
+      ]}
+    >
+      {query !== null ? (
+        <TextField
+          testID="studio-search"
+          accessibilityLabel="Search sessions"
+          placeholder="Search sessions"
+          value={query}
+          onChangeText={onQuery}
+          returnKeyType="search"
+          clearable
+        />
+      ) : null}
+    </MNavBar>
+  );
+}
+
 /** M2 Studio (`3215:294`, `3215:576`): computer strip, filters, and the sessions of every computer. */
 export function StudioScreen({ data }: StudioScreenProps) {
   const { userId } = useAuth();
@@ -61,6 +94,8 @@ export function StudioScreen({ data }: StudioScreenProps) {
   const [pages, setPages] = useState<Record<string, number>>({});
   const [refreshing, setRefreshing] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
+  /** M2.1 search: null while closed. */
+  const [query, setQuery] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ session: StudioSession; value: string } | null>(null);
@@ -81,10 +116,11 @@ export function StudioScreen({ data }: StudioScreenProps) {
 
   const effectiveSelection = selection === "all" || data.computers.some((c) => c.id === selection) ? selection : "all";
   const computersById = useMemo(() => Object.fromEntries(data.computers.map((c) => [c.id, c])) as Record<string, StudioComputer>, [data.computers]);
+  const states = query ? filterSummaryStates(data.states, query) : data.states;
   // Counts follow the visible rows: archived sessions are hidden, so they are not counted.
-  const counts = filterCounts(allSessions(data.states).filter((s) =>
+  const counts = filterCounts(allSessions(states).filter((s) =>
     (effectiveSelection === "all" || s.computerId === effectiveSelection) && !actions.prefs.archived.has(`${s.computerId}/${s.id}`)));
-  const sections = groupSessions({ computers: data.computers, states: data.states, selection: effectiveSelection, filter, prefs: actions.prefs, pages, connection: data.connection });
+  const sections = groupSessions({ computers: data.computers, states, selection: effectiveSelection, filter, prefs: actions.prefs, pages, connection: data.connection });
 
   const refresh = async () => {
     setRefreshing(true);
@@ -126,10 +162,11 @@ export function StudioScreen({ data }: StudioScreenProps) {
 
   const header = (
     <View>
-      <MNavBar
-        title="Studio"
+      <StudioNavBar
         subtitle={data.loading ? undefined : studioSubtitle(data.totals)}
-        actions={[{ icon: AddIcon, label: "New session", onPress: () => setSheetOpen(true) }]}
+        query={query}
+        onQuery={setQuery}
+        onNewSession={() => setSheetOpen(true)}
       />
       {data.failed ? (
         <View style={styles.inset}>
@@ -178,6 +215,7 @@ export function StudioScreen({ data }: StudioScreenProps) {
         onShowMore={(key) => setPages((current) => ({ ...current, [key]: (current[key] ?? 1) + 1 }))}
         onOpenComputer={(computerId) => select(computerId)}
         empty={empty}
+        now={now}
       />
       {actions.toast ? (
         <MToast testID="studio-toast" message={actions.toast.message} tone={actions.toast.tone} onUndo={actions.toast.undo} />
