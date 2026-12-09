@@ -45,10 +45,6 @@ export interface EventCache {
 
 export type CalendarReadScope = Pick<CalendarInfo, "id" | "accountId">;
 
-export function sameCalendarAccount(a: CalendarReadScope, b: CalendarReadScope): boolean {
-  return a.id === b.id && a.accountId === b.accountId;
-}
-
 export function emptyCache(): EventCache {
   return { entries: {}, order: [] };
 }

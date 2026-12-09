@@ -73,8 +73,8 @@ export function MailRoot(props: MailRootProps) {
             <EmptyHome
               icon={<img className="oui-empty__artwork" src={appArtwork} alt="" width={40} height={40} draggable={false} />}
               headline="Connect your mail"
-              description="Connect Gmail or Outlook. Mail stays in your account; nothing is sent without your click."
-              primary={{ label: "Connect an account", icon: <Plug size={14} aria-hidden="true" />, onClick: () => void openIntegrationsSettings(hostConnectBridge(), "gmail") }}
+              description="Connect Gmail or Outlook. Sends only on click."
+              primary={{ label: "Connect an account", icon: <Plug size={14} aria-hidden="true" />, onClick: () => openIntegrationsSettings(hostConnectBridge(), "gmail") }}
               hint={connectAppsHint("Gmail")}
               secondary={{ label: "I have connected an account", onClick: reload }}
             />

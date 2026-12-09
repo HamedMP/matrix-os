@@ -6,7 +6,7 @@
 import { FileText, Plus } from "lucide-react";
 import { useEffect, useRef } from "react";
 import type { MatrixOSOfficeHome } from "../../../_shared/matrix-os";
-import { OfficeHome, openIntegrationsSettings, type ConnectBridge, aiAccessMessage, importSlotOnce, useAiAccess, useOfficeHome, type AiAccessBridge, type SlotImportBridge, type StartTemplate } from "../../../_shared/office-ui";
+import { OfficeHome, openIntegrationsSettings, type ConnectBridge, aiAccessMessage, importSlotOnce, useAiAccess, useOfficeHome, useServiceConnection, type AiAccessBridge, type SlotImportBridge, type StartTemplate } from "../../../_shared/office-ui";
 import type { RecentFile, SessionError } from "../session/index";
 import type { ResumeRequest } from "./home-anchor";
 import { templateArt } from "./template-art";
@@ -37,7 +37,7 @@ export interface DocsHomeScreenProps {
   refreshKey?: number;
 }
 
-const RABBIT_SUGGESTIONS = ["Turn last week's notes into a memo", "Draft a one-page project brief", "Write an offer letter"] as const;
+const RABBIT_SUGGESTIONS = ["Turn last week's notes into a memo", "Redline the Acme MSA", "Write an offer letter for Ana"] as const;
 
 function hostAi(): AiAccessBridge | undefined {
   return typeof window === "undefined" ? undefined : (window.MatrixOS as AiAccessBridge | undefined);
@@ -46,6 +46,9 @@ function hostAi(): AiAccessBridge | undefined {
 export function DocsHomeScreen({ officeHome, slotImport, loading, error, onOpenPath, onResume, onOpenPicker, onNewBlank, onTemplate, onAskRabbit, onOpenLocal, onNewFromMarkdown, refreshKey = 0 }: DocsHomeScreenProps) {
   const home = useOfficeHome(officeHome, "docs");
   const access = useAiAccess(hostAi());
+  // swarm-plan: the Drive source (spec 2788 plan, office/home/sources.ts) lists Drive files once built;
+  // until then a connected Drive shows no chip rather than a Connect it doesn't need.
+  const drive = useServiceConnection(hostAi() as ConnectBridge | undefined, "google_drive");
   const { reload } = home;
   // The home can be read before the anchor of the file just left is written: read again once it is.
   const firstRefresh = useRef(refreshKey);
@@ -69,10 +72,10 @@ export function DocsHomeScreen({ officeHome, slotImport, loading, error, onOpenP
       startActions={onNewFromMarkdown ? [{ label: "New from Markdown…", onClick: onNewFromMarkdown }] : []}
       sources={{
         ...(onOpenLocal ? { onThisComputer: onOpenLocal } : {}),
-        onConnectDrive: () => void openIntegrationsSettings(hostAi() as ConnectBridge | undefined, "google_drive"),
+        ...(drive === "disconnected" ? { onConnectDrive: () => void openIntegrationsSettings(hostAi() as ConnectBridge | undefined, "google_drive") } : {}),
       }}
       askRabbit={{
-        example: "Draft an NDA for Northwind from our template",
+        example: "Draft Northwind NDA from template",
         suggestions: RABBIT_SUGGESTIONS,
         onSubmit: onAskRabbit,
         busy: loading || access === "checking",
@@ -82,7 +85,7 @@ export function DocsHomeScreen({ officeHome, slotImport, loading, error, onOpenP
       empty={{
         icon: <FileText size={24} />,
         headline: "No documents yet",
-        description: "Start blank, from a template, or open a .docx from This computer, Matrix home or Drive.",
+        description: "Start blank, use a template, or open .docx.",
         primary: { label: "New document", icon: <Plus size={15} aria-hidden="true" />, onClick: onNewBlank },
         secondary: "templates",
       }}

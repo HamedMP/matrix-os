@@ -14,8 +14,10 @@ import { CalendarApp } from "../../../home/apps/calendar/src/ui/CalendarApp";
 import { createAppRuntime } from "../../../home/apps/calendar/src/ui/connect";
 import { CalendarAgentPanel } from "../../../home/apps/calendar/src/ui/agent";
 import { CalendarHome, DECLINE_UNDO_MS } from "../../../home/apps/calendar/src/ui/home/CalendarHome";
+import { DeclineFeedback } from "../../../home/apps/calendar/src/ui/home/DeclineFeedback";
 import { usePendingDeclines } from "../../../home/apps/calendar/src/ui/home/pending-declines";
 import { useCalendarState } from "../../../home/apps/calendar/src/ui/hooks";
+import { MAX_PROPOSALS } from "../../../home/apps/calendar/src/model/proposals";
 import { CALENDAR_LIST, FakeMatrixOS, HOLIDAYS, OWNER, PRIMARY } from "./app-flow-bridge";
 
 /** Monday 23 November 2026, 10:00 in New York. */
@@ -219,7 +221,7 @@ describe("Calendar office home recovery", () => {
     await store.init();
     function ReviewSurfaces() {
       const state = useCalendarState(store);
-      const declines = usePendingDeclines(store.dismissProposal);
+      const declines = usePendingDeclines(store);
       return <>
         <CalendarHome state={state} now={NOW} canCreate onView={store.setView} onNew={store.openNewDraft}
           onProposal={store.openDraftFromProposal} onDecline={store.dismissProposal} declines={declines} readEvents={store.readEventRange} />
@@ -249,6 +251,50 @@ describe("Calendar office home recovery", () => {
     fireEvent.click(decline());
     await act(() => vi.advanceTimersByTimeAsync(DECLINE_UNDO_MS));
     expect(open.disabled).toBe(true);
+  });
+
+  it("keeps new proposals actionable when undoable and saving declines fill the queue", async () => {
+    const finished = Promise.withResolvers<void>();
+    const remove = vi.spyOn(bridge.db, "delete").mockImplementation(() => finished.promise);
+    const { store } = createAppRuntime(bridge);
+    await store.init();
+    const source = bridge.tables.calendar_proposals[0]!;
+    const proposals = (count: number, offset = 0) => store.receiveProposals(Array.from({ length: count }, (_, index) => ({
+      ...source, id: `proposal-${index + offset}`, title: `Proposal ${index + offset}`,
+      start_at: new Date(NOW + 86_400_000 + (index + offset) * 300_000).toISOString(),
+      end_at: new Date(NOW + 86_400_000 + (index + offset + 1) * 300_000).toISOString(),
+    })));
+    const first = proposals(MAX_PROPOSALS - 1);
+    let start!: ReturnType<typeof usePendingDeclines>["start"];
+    function Review() {
+      const state = useCalendarState(store);
+      const pending = usePendingDeclines(store);
+      start = pending.start;
+      return <>
+        {state.proposals.filter(({ id }) => !pending.declining.includes(id)).map((proposal) =>
+          <button key={proposal.id} type="button" onClick={() => pending.start(proposal)}>Decline {proposal.title}</button>)}
+        <DeclineFeedback pending={pending} attempts={state.proposalDeclines} onRetry={store.dismissProposal} />
+      </>;
+    }
+    render(<Review />);
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(NOW);
+    try {
+      act(() => { for (const proposal of first) start(proposal); });
+      await act(() => vi.advanceTimersByTimeAsync(DECLINE_UNDO_MS));
+      expect(remove).toHaveBeenCalledTimes(MAX_PROPOSALS - 1);
+
+      act(() => { proposals(2, MAX_PROPOSALS); });
+      fireEvent.click(screen.getByRole("button", { name: `Decline Proposal ${MAX_PROPOSALS}` }));
+      const blocked = `Decline Proposal ${MAX_PROPOSALS + 1}`;
+      fireEvent.click(screen.getByRole("button", { name: blocked }));
+      expect.soft(screen.queryByRole("button", { name: blocked })).not.toBeNull();
+      expect.soft(screen.queryByText(/wait for a decline to finish/i)).not.toBeNull();
+      await act(() => vi.advanceTimersByTimeAsync(DECLINE_UNDO_MS));
+      expect(remove).toHaveBeenCalledTimes(MAX_PROPOSALS);
+    } finally {
+      await act(async () => finished.resolve());
+    }
   });
 
   it("disables the empty home's rabbit action while AI access is checked", async () => {

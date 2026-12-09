@@ -110,6 +110,13 @@ export const OfficeHomeListResponseSchema = z.strictObject({
   items: z.array(OfficeHomeItemSchema).max(OFFICE_HOME_PAGE_MAX),
   nextCursor: OfficeHomeCursorSchema.nullable(),
   counts: OfficeHomeCountsSchema,
+  /**
+   * An opaque version of the app's whole pinned list, the same on every view
+   * and page. Two replies carry the same value exactly when the pinned rows
+   * and their order were the same at both reads; compare for equality only.
+   * A client paging a list restarts from the first page when it changes.
+   */
+  pinsVersion: z.string().min(1).max(64),
   asOf: z.iso.datetime(),
 });
 export type OfficeHomeListResponse = z.infer<typeof OfficeHomeListResponseSchema>;
@@ -269,12 +276,13 @@ export const OfficeSuiteAppSchema = z.enum(["docs", "sheets", "calendar", "mail"
 export type OfficeSuiteApp = z.infer<typeof OfficeSuiteAppSchema>;
 
 /**
- * Whether `studio_v2_office` is on for this host. A 503 `unavailable` means
- * off. swarm-stub: MatrixOS.features from WS-2; apps prefer the snapshot when
- * the host provides it, and this kind retires with it.
+ * Whether `studio_v2_office` is on for this host. `{ enabled: false }` is the
+ * gateway's decision (flag or kill switch); a rejection is a failure to ask,
+ * never "off". swarm-stub: MatrixOS.features from WS-2; apps prefer the
+ * snapshot when the host provides it, and this kind retires with it.
  */
 export const OfficeHomeEnabledInputSchema = z.strictObject({ kind: z.literal("home.enabled") });
-export const OfficeHomeEnabledReplySchema = z.strictObject({ enabled: z.literal(true) });
+export const OfficeHomeEnabledReplySchema = z.strictObject({ enabled: z.boolean() });
 
 export const OfficeBridgeRequestSchema = z.union([
   z.strictObject({ app: OfficeAppSchema, input: z.union([OfficeBridgeInputSchema, OfficeHomeEnabledInputSchema]) }),

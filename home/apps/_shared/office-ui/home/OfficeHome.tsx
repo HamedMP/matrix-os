@@ -171,7 +171,8 @@ export function OfficeHome({ appName, titleIcon, kind, newLabel, noun, home, tem
       ) : (
         <>
           <ul ref={setRecentGrid} className="oui-home__grid">{home.items.map(card)}</ul>
-          {home.hasMore.recent && <button type="button" className="oui-button oui-button--ghost oui-home__more" onClick={() => home.loadMore("recent")}>Show more</button>}
+          {home.moreFailed === "recent" && <p className="oui-home__muted" role="alert">Couldn&apos;t load more.</p>}
+          {home.hasMore.recent && <button type="button" className="oui-button oui-button--ghost oui-home__more" onClick={() => home.loadMore("recent")}>{home.moreFailed === "recent" ? "Retry" : "Show more"}</button>}
         </>
       )}
     </section>
@@ -198,7 +199,8 @@ export function OfficeHome({ appName, titleIcon, kind, newLabel, noun, home, tem
           ))}
         </ul>
       )}
-      {home.hasMore.pinned && <button type="button" className="oui-button oui-button--ghost oui-home__more" onClick={() => home.loadMore("pinned")}>Show more pinned</button>}
+      {home.moreFailed === "pinned" && <p className="oui-home__muted" role="alert">Couldn&apos;t load more pinned files.</p>}
+      {home.hasMore.pinned && <button type="button" className="oui-button oui-button--ghost oui-home__more" onClick={() => home.loadMore("pinned")}>{home.moreFailed === "pinned" ? "Retry" : "Show more pinned"}</button>}
     </section>
   );
 

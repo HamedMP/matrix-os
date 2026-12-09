@@ -15,7 +15,7 @@ afterEach(() => { cleanup(); clearOfficeHomeMemory(); vi.restoreAllMocks(); });
 
 const prompts: string[] = [];
 
-async function openWith(flag: boolean, aiAllowed = true) {
+async function openWith(flag: boolean, aiAllowed = true, waitForAnswer?: Promise<void>) {
   prompts.length = 0;
   const bytes = await docxFromParagraphs(["Legal wants a final answer by Friday.", "Pricing is still open."]);
   installBridge({ "Documents/plan.docx": bytes }, { pending: "Documents/plan.docx" });
@@ -27,6 +27,7 @@ async function openWith(flag: boolean, aiAllowed = true) {
       routes: async () => ({ routes: [], defaultRoute: null }),
       generate: async ({ prompt }: { prompt: string }) => {
         prompts.push(prompt);
+        await waitForAnswer;
         // Cite the first paragraph the prompt showed, in its `[id] text` line.
         const id = /^\[([^\]\s]+)\] /m.exec(prompt)?.[1] ?? "none";
         return { text: `Legal needs it by Friday [${id}].` };
@@ -97,6 +98,23 @@ describe("Ask about this in Docs", () => {
     expect(await screen.findByRole("dialog", { name: "Ask about this sentence" })).toBeTruthy();
     fireEvent.keyDown(document, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Ask about this sentence" })).toBeNull());
+  });
+
+  it("keeps the pending question when the shortcut is pressed again", async () => {
+    let release!: () => void;
+    const waiting = new Promise<void>((resolve) => { release = resolve; });
+    const surface = await openWith(true, true, waiting);
+    selectFirstWords(surface);
+    fireEvent.click(await screen.findByRole("button", { name: /Ask about this/ }));
+    const card = await screen.findByRole("dialog", { name: "Ask about this sentence" });
+    fireEvent.change(within(card).getByLabelText("Your question"), { target: { value: "When is it due?" } });
+    fireEvent.click(within(card).getByRole("button", { name: "Ask" }));
+    fireEvent.keyDown(window, { key: "K", shiftKey: true, ctrlKey: true });
+    const stillWaiting = within(card).queryByRole("button", { name: "Cancel" }) !== null;
+    await act(async () => { release(); });
+    expect(stillWaiting).toBe(true);
+    expect(await within(card).findByText(/Legal needs it by Friday/)).toBeTruthy();
+    expect(prompts).toHaveLength(1);
   });
 
   // Fault (Codex P1): dismissing the card loses the answer; only Continue carried it to the Assistant.
