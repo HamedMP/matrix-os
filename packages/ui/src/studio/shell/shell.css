@@ -162,7 +162,7 @@
 }
 .st-row:hover { background: var(--studio-sidebar-hover); }
 .st-row[aria-selected="true"] { background: var(--studio-sidebar-selected); }
-.st-row:focus-visible { box-shadow: inset 0 0 0 1px var(--studio-ring); }
+.st-row:focus-visible { box-shadow: inset 0 0 0 1px var(--studio-focus-color, var(--studio-ring)); }
 .st-row[data-dim="true"] { opacity: 0.6; }
 .st-row-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .st-row-label[data-weight="medium"] { font: var(--studio-text-body-medium); }
@@ -356,6 +356,7 @@
 .st-terminal-pane { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
 /* Pane header `3034:845` and pane hints `3035:638` (Figma 3b.1) */
 .st-pane-header { display: flex; align-items: center; gap: 8px; height: 30px; flex: none; padding: 0 4px 0 10px; min-width: 0; white-space: nowrap; border-bottom: 1px solid var(--studio-border-default); background: var(--studio-surface-base); }
+.st-pane-agent { display: inline-flex; flex: none; }
 .st-pane-header-glyph { width: 14px; height: 14px; flex: none; color: var(--studio-text-muted); }
 .st-pane-header-title { font: 500 12px/18px var(--studio-font-mono); color: var(--studio-text-primary); flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* Rename field: a quiet sunken field, no ring (Hamed 15:40: no heavy highlight borders). */
