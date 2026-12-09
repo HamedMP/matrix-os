@@ -1,6 +1,8 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useContext, useRef, useState, type ReactNode } from "react";
+import { StudioPaneHeader } from "@matrix-os/ui/studio";
+import { PaneControlsHostContext, StudioPaneChromeContext, type StudioPaneChrome } from "./studio-pane-chrome";
 import { TerminalPane } from "./TerminalPane";
 import { isHerdrRefKey } from "./herdr-shell-session";
 import type { TerminalPaneOwnership } from "./terminal-pane-types";
@@ -67,9 +69,32 @@ interface PaneNodeRendererProps {
   onSessionEnded?: (sessionId: string) => void;
 }
 
+/** "projects" → "~/projects"; absolute paths stay as they are. */
+function paneDirectory(cwd: string | undefined): string | null {
+  if (!cwd) return null;
+  return cwd.startsWith("/") || cwd.startsWith("~") ? cwd : `~/${cwd}`;
+}
+
+/** Figma 3b.1: in Studio each pane carries the shared pane header; its controls portal into the header slot. */
+function StudioPaneFrame({ chrome, sessionId, cwd, focused, children }: { chrome: StudioPaneChrome; sessionId?: string; cwd?: string; focused: boolean; children: ReactNode }) {
+  const [controlsHost, setControlsHost] = useState<HTMLElement | null>(null);
+  return (
+    <div className="st-terminal-pane">
+      <StudioPaneHeader title={chrome.titleOf(sessionId) ?? "Terminal"} path={paneDirectory(cwd)} computer={chrome.computer} focused={focused} controlsRef={setControlsHost} />
+      <PaneControlsHostContext.Provider value={controlsHost}>
+        <div className="st-terminal-pane-body">{children}</div>
+      </PaneControlsHostContext.Provider>
+    </div>
+  );
+}
+
 function PaneNodeRenderer({ node, theme, focusedPaneId, focusRequestId = 0, onFocusPane, onSessionAttached, shouldCachePane, shouldDestroyPane, allowRemoteResize = true, suppressNativeKeyboard = false, ownership, canvasZoom = 1, unavailableSessionIds, onRecoverSession, onSessionEnded }: PaneNodeRendererProps) {
+  const studioChrome = useContext(StudioPaneChromeContext);
   if (node.type === "pane") {
     const focused = focusedPaneId === node.id;
+    const frame = (content: ReactNode) => (studioChrome
+      ? <StudioPaneFrame chrome={studioChrome} sessionId={node.sessionId} cwd={node.cwd} focused={focused}>{content}</StudioPaneFrame>
+      : content);
     return (
       <div
         key={node.id}
@@ -82,7 +107,7 @@ function PaneNodeRenderer({ node, theme, focusedPaneId, focusRequestId = 0, onFo
           position: "relative",
         }}
       >
-        {node.sessionId && unavailableSessionIds.includes(node.sessionId) && isHerdrRefKey(node.sessionId) ? (
+        {frame(node.sessionId && unavailableSessionIds.includes(node.sessionId) && isHerdrRefKey(node.sessionId) ? (
           <EndedHerdrSessionPane />
         ) : node.sessionId && unavailableSessionIds.includes(node.sessionId) ? (
           <RecoverableSessionPane
@@ -112,7 +137,7 @@ function PaneNodeRenderer({ node, theme, focusedPaneId, focusRequestId = 0, onFo
             ownership={ownership}
             canvasZoom={canvasZoom}
           />
-        )}
+        ))}
       </div>
     );
   }

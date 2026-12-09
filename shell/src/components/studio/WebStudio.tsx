@@ -30,6 +30,7 @@ import { ShellNotificationStack } from "@/components/ShellNotificationStack";
 import { rememberWebBuiltinRef, webChats, webTabViews, webWindowRef } from "./web-studio-model";
 import { webStudioComputer } from "./web-studio-terminals";
 import { openWebTerminalRef, useWebStudioTerminals } from "./use-web-studio-terminals";
+import { StudioPaneChromeContext, type StudioPaneChrome } from "@/components/terminal/studio-pane-chrome";
 import { ShellMatrixAgentHost } from "@/components/matrix-agent/ShellMatrixAgentHost";
 import { ShellRabbitMark } from "@/components/matrix-agent/ShellRabbitMark";
 
@@ -82,6 +83,11 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   const chats = useMemo(() => webChats(chat?.conversations ?? []), [chat?.conversations]);
   const rows = useMemo(() => buildSessionTree({ computers, selection, collapsed, filter: search, chats }), [computers, selection, collapsed, search, chats]);
   const chip = { name: "Main", kind: "matrix" as const, connection: connected ? "connected" as const : "offline" as const };
+  // Figma 3b.1: Studio terminal panes carry the shared pane header with this computer and the terminal's name.
+  const paneChrome = useMemo<StudioPaneChrome>(() => {
+    const titles = new Map(terminals.sessions.map((session) => [session.name, session.title ?? session.name]));
+    return { computer: { name: COMPUTER_LABEL, kind: "matrix", connection: chip.connection }, titleOf: (sessionId) => (sessionId ? titles.get(sessionId) ?? null : null) };
+  }, [terminals.sessions, chip.connection]);
   const tabs = useMemo(() => webTabViews(windows, chip, COMPUTER_ID), [windows, chip.connection]); // eslint-disable-line react-hooks/exhaustive-deps
   // Every window minimized (e.g. after Web Desktop's "show desktop") still shows a tab: the first one.
   const activeId = focusedWindowId ?? windows.find((w) => !w.minimized)?.id ?? windows[0]?.id ?? null;
@@ -230,6 +236,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             {settingsTakeover ? <div ref={setSettingsMainSlot} className="st-page-overlay st-settings-main" /> : null}
             <div className="st-page-covered" inert={page !== null || settingsTakeover} aria-hidden={page !== null || settingsTakeover ? true : undefined}>
             <TabBar tabs={tabs} activeId={activeId} onActivate={activate} onClose={close} onNew={newTerminal} />
+            <StudioPaneChromeContext.Provider value={paneChrome}>
             <div className="st-tab-panels">
               {windows.length === 0 ? (
                 <StudioHome place={COMPUTER_LABEL} onNewChat={newChat} onNewTerminal={newTerminal} checklist={{ facts: checklistFacts, actions: {
@@ -242,6 +249,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
                 </div>
               ))}
             </div>
+            </StudioPaneChromeContext.Provider>
             </div>
           </>
         )}

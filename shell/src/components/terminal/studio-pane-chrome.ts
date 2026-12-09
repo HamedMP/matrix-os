@@ -1,0 +1,20 @@
+"use client";
+
+import { createContext } from "react";
+import type { MachineConnection, StudioComputerIconKind } from "@matrix-os/ui/studio";
+
+/**
+ * Studio's pane chrome for the Web Terminal (Figma 3b.1): with it, every pane gets the shared Studio pane header
+ * (title, directory, computer, its controls) instead of the floating "Pane controls" bar. Desktop and Canvas
+ * Terminal windows render without it and keep their own look.
+ */
+export interface StudioPaneChrome {
+  computer: { name: string; kind: StudioComputerIconKind; connection: MachineConnection };
+  /** The user's name for a pane's terminal (`workspaceId:tabId`), when known. */
+  titleOf: (sessionId: string | undefined) => string | null;
+}
+
+export const StudioPaneChromeContext = createContext<StudioPaneChrome | null>(null);
+
+/** The pane header's controls slot: undefined outside Studio (floating controls), null until it mounts. */
+export const PaneControlsHostContext = createContext<HTMLElement | null | undefined>(undefined);
