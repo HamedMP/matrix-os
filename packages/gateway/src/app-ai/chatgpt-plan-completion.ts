@@ -55,7 +55,7 @@ export async function generateChatGptPlanAppText(options: {
     const authorized = async () => await wait(options.revalidate) && await wait(() => options.authority.revalidate(binding, signal));
     if (!await authorized()) throw new Error("Revoked");
     const body = JSON.stringify(ChatGptPlanWireSchema.parse({ model: route.modelId, stream: true, store: false, instructions: "Answer using only the supplied text. You have no tools or access to files.", input: [{ role: "user", content: prompt }] }));
-    const response = await wait(() => options.authority.infer(binding, body, signal));
+    const response = await wait(() => options.authority.infer(binding, body, signal, options.revalidate));
     if (response.status !== 200 || response.headers["content-type"] !== "text/event-stream") throw new Error("Unavailable response");
     const text = textFromSse(response.body, route.modelId);
     if (!await authorized()) throw new Error("Revoked");

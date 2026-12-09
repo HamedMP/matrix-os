@@ -86,7 +86,9 @@ export function registerMissionOperations(deps: { services: () => Promise<Missio
       if (!(await ctx.isEnabled("studio_v2_agents")) || !(await ctx.isEnabled("agents_mission_control"))) return appOsFailure("unavailable");
       if (owners.length !== 1) return appOsFailure("unavailable");
       if (owners[0] !== principal.userId) return appOsFailure("not_found");
-      if (human && !(principal.source === "jwt" || principal.source === "platform-verified" || (principal.source === "dev-default" && env.NODE_ENV !== "production"))) {
+      // Human-only acts need browser proof the App OS path cannot see (a CLI device-flow JWT looks the same): they are
+      // served on /api/agents/mission/* (human-routes.ts). Only local dev with auth off may use them here.
+      if (human && !(principal.source === "dev-default" && env.NODE_ENV !== "production")) {
         return appOsFailure("denied");
       }
       const services = await deps.services();
@@ -118,7 +120,7 @@ export function registerMissionOperations(deps: { services: () => Promise<Missio
   registerOperationHandler("agents.heavyQueue.list", (p, input, ctx) => run(p, ctx, false, async (s) => ({ items: await s.board.queued(s.ownerId, input.computerId) })));
   registerOperationHandler("agents.heavyQueue.startAnyway", (p, input, ctx) => run(p, ctx, true, (s) => s.board.startAnyway(s.ownerId, input.id)));
   registerOperationHandler("agents.heavyQueue.runElsewhere", (p, input, ctx) => run(p, ctx, true, (s) => s.board.runElsewhere(s.ownerId, input.id)));
-  registerOperationHandler("agents.pages.get", (p, input, ctx) => run(p, ctx, false, (s) => s.pages.page(s.ownerId, input.lineageId)));
+  registerOperationHandler("agents.pages.get", (p, input, ctx) => run(p, ctx, false, (s) => s.pages.page(s.ownerId, input.lineageId, input.cursor)));
   registerOperationHandler("agents.pages.send", (p, input, ctx) => run(p, ctx, false, (s) => s.pages.send(s.ownerId, input)));
   registerOperationHandler("agents.refs.search", (p, input, ctx) => run(p, ctx, false, async (s) => ({ targets: await s.pages.search(s.ownerId, input.q) })));
   registerOperationHandler("agents.backlinks.list", (p, input, ctx) => run(p, ctx, false, async (s) => ({ backlinks: await s.pages.backlinks(s.ownerId, input.lineageId) })));

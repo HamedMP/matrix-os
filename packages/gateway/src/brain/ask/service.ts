@@ -15,10 +15,27 @@ import type { BrainAppSources } from "../search/app-sources.js";
 
 const MAX_APP_SOURCES = 3;
 
+/** One resolved destination for an ask: what the owner is shown, and what completion is bound to. */
+export interface BrainAnswerRoute {
+  available: boolean;
+  label: string;
+  allowsGoogleData: boolean;
+  /** Set by the dedicated free Her fallback. Selected app-AI routes use their own billing. */
+  freeOnboarding?: boolean;
+  /** Stable identity of the destination (access source and model); completion refuses another one. */
+  routeId?: string;
+}
+
 /** The model behind Ask: the owner's chosen route. Tool-free text in, text out. */
 export interface BrainAnswerPort {
-  describe(signal: AbortSignal): Promise<{ available: boolean; label: string; allowsGoogleData: boolean }>;
-  complete(prompt: string, signal: AbortSignal): Promise<string>;
+  /** Resolves the route once per ask. */
+  describe(signal: AbortSignal): Promise<BrainAnswerRoute>;
+  /**
+   * Completes on `route`, the object `describe` returned for this ask. An adapter must fail rather
+   * than send the prompt anywhere else when that route no longer resolves to the same destination.
+   * When supplied, revalidateSources must pass at dispatch, after provider admission.
+   */
+  complete(prompt: string, signal: AbortSignal, route?: BrainAnswerRoute, revalidateSources?: () => Promise<boolean>): Promise<string>;
 }
 
 export interface BrainAskOptions {
@@ -135,7 +152,7 @@ export class BrainAskService {
     if (sources.length === 0) return finish({ ...base, scope, status: "no_sources", sources: [], route: null });
     let text: string;
     try {
-      text = await this.options.answer.complete(buildAskPrompt(request.question, sources), signal);
+      text = await this.options.answer.complete(buildAskPrompt(request.question, sources), signal, route);
     } catch (error: unknown) {
       const timedOut = signal.aborted;
       console.warn("[brain] ask completion failed:", timedOut ? "timeout" : error instanceof Error ? error.name : typeof error);

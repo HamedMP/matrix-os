@@ -1,4 +1,5 @@
 import type { createNodeWebSocket } from "@hono/node-ws";
+import type { AppAiRouteRuntime } from "../app-ai/runtime.js";
 import type { Hono } from "hono";
 import type { Kysely } from "kysely";
 import type { startUsageHistory } from "../ai-usage/history-service.js";
@@ -61,6 +62,7 @@ export interface StudioV2StartupContext {
   admitBotContinuation?: import("../bots/continuations.js").BotContinuationAdmitter;
   organizationPrecondition?: Pick<import("../collaboration/organization-precondition.js").OrganizationPrecondition, "require">;
   pushAdapter: PushAdapter;
+  appAiRoutes?: AppAiRouteRuntime | null;
   fundedCredentialProvider: ReturnType<typeof createFundedAiServices>["fundedCredentialProvider"];
   terminalAgents: TerminalAgentServices;
   officeDocuments: ReturnType<typeof createGatewayOfficeDocuments>;

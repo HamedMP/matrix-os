@@ -205,6 +205,8 @@ it("assigns an employee, approves the cost, enters view-only and retains the des
     fireEvent.click(ui.getByRole("button", { name: "Confirm assignment" }));
     fireEvent.click(await ui.findByRole("button", { name: "Give this employee a computer" }));
     expect(await ui.findAllByText("$12.00")).toHaveLength(2);
+    expect(ui.getByText("Monthly estimate if paid")).toBeTruthy();
+    expect(ui.getByText("Monthly limit if paid")).toBeTruthy();
     expect(ui.getByText("Development VM. No charge.")).toBeTruthy();
     fireEvent.click(ui.getByRole("button", { name: "Approve and create" }));
     fireEvent.click(await ui.findByRole("button", { name: "Teleport" }));
@@ -216,6 +218,7 @@ it("assigns an employee, approves the cost, enters view-only and retains the des
     expect(icon.draggable).toBe(true);
     fireEvent.keyDown(icon, { key: "ArrowRight" });
     await waitFor(() => expect(icon.getAttribute("aria-label")).toMatch(/position 36, 20/));
+    expect(ui.getByText("Chat moved to 36, 20.").getAttribute("role")).toBe("status");
     dropDesktop = true;
     await ui.findByText(/Showing the last desktop update/, {}, { timeout: 12_000 });
     expect(ui.getByRole("button", { name: /^Chat, position/ }).draggable).toBe(false);

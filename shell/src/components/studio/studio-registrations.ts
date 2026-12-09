@@ -31,9 +31,10 @@ import { registerComputeOnboardingStudio } from "@matrix-os/ui/compute-onboardin
 import { registerSetupImportStudio } from "@matrix-os/ui/setup-import"; // spec 2798 setup import
 import "@matrix-os/ui/mission-control.css"; // 85 · Swarm mission control
 import { registerMissionControlStudio, setMissionClientResolver } from "@matrix-os/ui/mission-control"; // WS-4 mission control
-import { createAgentsMissionClient } from "@matrix-os/client";
+import { createAgentsMissionClient, createMissionHumanTransport } from "@matrix-os/client";
 import { getShellMatrixClient } from "@/lib/matrix-client";
-import "@matrix-os/ui/browser-runs.css"; // WS-9 agent browser use
+import { STUDIO_LOCAL_COMPUTER_ID } from "@matrix-os/contracts/studio";
+import "@matrix-os/ui/browser-runs.css";
 import { bindShellBrowserRuns } from "@/components/browser-runs/bind-browser-runs";
 import "@/components/compute/bind-compute-clients"; // spec 2798 gateway clients
 import { Server } from "lucide-react";
@@ -61,7 +62,9 @@ registerMissionControlStudio(host); // WS-4 mission control
 registerAcademyWebStudio(host); // WS-18 Academy
 registerComputeOnboardingStudio(host); // spec 2798 compute nodes
 registerSetupImportStudio(host); // spec 2798 setup import
-setMissionClientResolver(() => createAgentsMissionClient(getShellMatrixClient()));
+// The same-origin gateway is this window's computer; other computers' tabs fail closed until WS-3 maps ids to slots.
+const missionHuman = createMissionHumanTransport(); // same-origin session, like getShellMatrixClient
+setMissionClientResolver((computerId) => (computerId === STUDIO_LOCAL_COMPUTER_ID ? createAgentsMissionClient(getShellMatrixClient(), missionHuman) : null));
 bindShellBrowserRuns(); // WS-9 agent browser use: gateway-backed client
 // ── Workstream registrations (one line each, alphabetical by workstream) ──
 import "@matrix-os/ui/growth/studio"; // ws16 growth
