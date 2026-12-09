@@ -20,8 +20,10 @@ export function storeConnectedServices(home: StoreHome | null, inventory: readon
     for (const listing of listings) for (const service of listing.worksWith) if (!names.has(service.id)) names.set(service.id, service.name);
   }
   const active = [...new Set(inventory.filter(c => c.status === "active").map(c => c.service))];
+  // Only integrations some listing uses: the search then runs on the name the listings carry, and a
+  // connection no app uses would only lead to an empty page (Codex r6 P1-3).
   return active
-    .map(id => ({ id, name: names.get(id) ?? id }))
+    .flatMap(id => { const name = names.get(id); return name ? [{ id, name }] : []; })
     .sort((a, b) => a.name.localeCompare(b.name))
     .slice(0, MAX_TOOLBAR_SERVICES);
 }

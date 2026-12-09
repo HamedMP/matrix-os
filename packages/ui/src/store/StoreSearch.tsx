@@ -48,8 +48,10 @@ export function StoreSearchPageView({ q, state, retry, filters, setFilters, inve
   actions: { onSelect(l: StoreListingView): void; onGet(l: StoreListingView): void; onOpen(l: StoreListingView): void };
 }) {
   const skeleton = useDelayedTrue(state.status === "loading");
-  const connected = [...new Set((inventory ?? []).filter(c => c.status === "active").map(c => c.service))].slice(0, 8);
   const selected = new Set(filters.worksWith);
+  // Every active filter stays visible (and removable), then other connections up to eight chips.
+  const connected = [...new Set([...filters.worksWith, ...(inventory ?? []).filter(c => c.status === "active").map(c => c.service)])]
+    .slice(0, Math.max(8, filters.worksWith.length));
   const toggleService = (id: string) => setFilters({ ...filters, worksWith: selected.has(id) ? filters.worksWith.filter(s => s !== id) : [...filters.worksWith, id] });
   const prompt = appGalleryBuildPromptForStore(q);
   const filtersOn = filters.category !== null || filters.worksWith.length > 0 || filters.readyFirst;

@@ -214,6 +214,8 @@ describe("StoreView Discover filter chips (79.1)", () => {
   it("Works with lists the connected integrations and searches for apps that use the chosen one", async () => {
     const { port } = gatewayPort({ connections: [{ service: "gmail", status: "active" }] });
     render(<StoreView port={port} />);
+    // The chip names integrations the way the Store's listings do, so it fills in once Home has loaded.
+    await screen.findByRole("heading", { name: "Made by Matrix" });
     await choose(await screen.findByRole("combobox", { name: "Works with" }), "Gmail");
     expect(await screen.findByRole("button", { name: "Works with gmail", pressed: true })).toBeTruthy();
     expect((screen.getByRole("searchbox", { name: "Search the Matrix Store" }) as HTMLInputElement).value).toBe("Gmail");
