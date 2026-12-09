@@ -113,7 +113,7 @@
   font: var(--studio-text-body); color: var(--studio-text-primary); outline: none; user-select: none;
 }
 .st-rail-picker-row:hover, .st-rail-picker-row:focus-visible { background: var(--studio-surface-hover); }
-.st-rail-picker-row:focus-visible { box-shadow: inset 0 0 0 2px var(--studio-ring); }
+.st-rail-picker-row:focus-visible { box-shadow: inset 0 0 0 1px var(--studio-focus-color, var(--studio-ring)); }
 .st-rail-picker-row[draggable="true"] { cursor: grab; }
 .st-rail-picker-row[data-dragging="true"] { opacity: 0.5; }
 .st-rail-picker-row > svg { width: 16px; height: 16px; flex: none; color: var(--studio-text-muted); }
