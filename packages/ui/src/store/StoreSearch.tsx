@@ -52,6 +52,7 @@ export function StoreSearchPageView({ q, state, retry, filters, setFilters, inve
   const selected = new Set(filters.worksWith);
   const toggleService = (id: string) => setFilters({ ...filters, worksWith: selected.has(id) ? filters.worksWith.filter(s => s !== id) : [...filters.worksWith, id] });
   const prompt = appGalleryBuildPromptForStore(q);
+  const filtersOn = filters.category !== null || filters.worksWith.length > 0 || filters.readyFirst;
   return (
     <section aria-labelledby="mxst-search-title" className="mxst-search">
       <div className="mxst-filters" role="group" aria-label="Filters">
@@ -67,24 +68,29 @@ export function StoreSearchPageView({ q, state, retry, filters, setFilters, inve
         ))}
         <button type="button" className="mxst-filter-chip" aria-pressed={filters.readyFirst} disabled={!inventory} onClick={() => setFilters({ ...filters, readyFirst: !filters.readyFirst })}>Ready to use first</button>
       </div>
-      <SearchBody q={q} state={state} retry={retry} filters={filters} inventory={inventory} iconUrl={iconUrl} onBuild={onBuild} actions={actions} prompt={prompt} skeleton={skeleton} fetchMore={fetchMore} />
+      <SearchBody q={q} state={state} retry={retry} filters={filters} inventory={inventory}
+        onClearFilters={filtersOn ? () => setFilters({ category: null, worksWith: [], readyFirst: false }) : undefined} iconUrl={iconUrl} onBuild={onBuild} actions={actions} prompt={prompt} skeleton={skeleton} fetchMore={fetchMore} />
     </section>
   );
 }
 
-function SearchBody({ q, state, retry, filters, inventory, iconUrl, onBuild, actions, prompt, skeleton, fetchMore }: {
-  q: string; state: SearchState; retry(): void; filters: StoreSearchFilters; inventory: readonly StoreConnection[] | null | undefined; fetchMore: SearchPageFetcher;
+function SearchBody({ q, state, retry, filters, onClearFilters, inventory, iconUrl, onBuild, actions, prompt, skeleton, fetchMore }: {
+  q: string; state: SearchState; retry(): void; filters: StoreSearchFilters; onClearFilters?(): void; inventory: readonly StoreConnection[] | null | undefined; fetchMore: SearchPageFetcher;
   iconUrl(l: StoreListingView): string; onBuild(prompt: string): void; prompt: string | null; skeleton: boolean;
   actions: { onSelect(l: StoreListingView): void; onGet(l: StoreListingView): void; onOpen(l: StoreListingView): void };
 }) {
   if (state.status === "loading") return skeleton ? <div className="mxst-skeleton" aria-label="Searching"><div className="mxst-skeleton__row" /><div className="mxst-skeleton__row" /></div> : <div className="mxst-pending" />;
   if (state.status === "error") return <div className="mxst-error" role="alert"><p>{storeErrorCopy(state.code)}</p><Button variant="secondary" size="sm" onClick={retry}>Try again</Button></div>;
   if (state.page.items.length === 0) {
+    // Figma 79.26: clear filters (when any are on) or build it.
     return (
       <div className="mxst-empty-state" role="status">
-        <h2 id="mxst-search-title" className="mxst-page-title">Nothing matches “{q}”</h2>
-        <p className="mxst-muted">No app does this yet. Matrix can build one for you.</p>
-        <Button variant="primary" size="sm" disabled={!prompt} onClick={() => { if (prompt) onBuild(prompt); }}>Build it with Matrix</Button>
+        <h2 id="mxst-search-title" className="mxst-page-title">No apps for “{q}”</h2>
+        <p className="mxst-muted">Try fewer words, clear filters, or build it.</p>
+        <div className="mxst-dialog__actions">
+          {onClearFilters ? <Button variant="secondary" size="sm" onClick={onClearFilters}>Clear filters</Button> : null}
+          <Button variant="primary" size="sm" disabled={!prompt} onClick={() => { if (prompt) onBuild(prompt); }}>Build it with Matrix</Button>
+        </div>
       </div>
     );
   }
