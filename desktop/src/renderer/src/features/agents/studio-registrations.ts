@@ -17,7 +17,7 @@ export function registerAgentsStudio(host: StudioHost): void {
     registerRailItem({ id: "agents", label: "Agents", icon: STUDIO_RAIL_ICONS.agents, flag: FLAG, onSelect: openAgents, useBadge: () => { useAgentsSourceGeneration(desktopAgentsSource); return useAgentsNeedsYou(desktopAgentsInbox); } });
   }
   if (!tabSurfaces.get("builtin:__agents__")) {
-    registerTabSurface({ id: "builtin:__agents__", kind: "builtin", path: "__agents__", title: "Agents", icon: STUDIO_RAIL_ICONS.agents, railId: "agents", flag: FLAG, component: AgentsTab });
+    registerTabSurface({ id: "builtin:__agents__", kind: "builtin", path: "__agents__", title: "Agents", icon: STUDIO_RAIL_ICONS.agents, railId: "agents", page: true, flag: FLAG, component: AgentsTab });
   }
   // 83.8: after Files and Changes in the right panel.
   if (!rightPanelTabs.get("tests-ci")) {

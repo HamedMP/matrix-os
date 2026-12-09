@@ -31,6 +31,7 @@ export * from "./shell/RailCustomize.js";
 export * from "./shell/rail-preferences.js";
 export * from "./shell/rail-sdk-source.js";
 export * from "./shell/StudioSubheader.js";
+export * from "./shell/StudioPage.js";
 export * from "./shell/ShellBannerOutlet.js";
 export * from "./shell/studio-mode.js";
 export * from "./shell/RailPane.js";

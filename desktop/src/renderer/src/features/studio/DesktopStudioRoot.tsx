@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   useTerminalNavigationKeys, assignComputerIdentities, buildCurrentComputer, buildSessionTree, displayComputerName, StudioHome, ComputersPopover, studioHost, type RightPanelContext, computersToTree, OfflineCard, openComputer, RegistryRowMenu, ReconnectBanner, useStudioComputers, fleetHealth, FleetStatus, Rail, RightPanelHost, setActiveContext, ShellLayout,
   ShortcutSheet, StatusBar, StudioSidebar, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
-  type RailSdkClient, type SidebarRow,
+  StudioPageBackContext, type RailSdkClient, type SidebarRow,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
 import { FILES_WORKSPACE_TAB_SPEC, useTabs } from "../../stores/tabs";
@@ -34,7 +34,7 @@ import { useBrowserRunsBinding } from "../chat/use-browser-runs-binding";
 import { InStudioPaneContext } from "./studio-pane-context";
 import { desktopTabViews } from "./desktop-tab-views";
 import { useChecklistObservation, useOverlayLease, useShowReopenedHiddenTab, useStudioKeys } from "./desktop-studio-hooks";
-import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, isNativeEmbedTab, openNewStudioTerminal, openStudioRow, useStudioTarget, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
+import { activateStudioTab, activateStudioTabByNumber, closeStudioTab, isNativeEmbedTab, isStudioPageTab, openNewStudioTerminal, openStudioRow, useStudioTarget, sidebarKeyForTab, useStudioTabsView, visibleStudioTabs } from "./studio-actions";
 import { desktopStudioMaterial, desktopTrafficLights, useDesktopFlagLookup } from "./use-desktop-studio-flags";
 import { COMPUTE_NODES_FLAG, useComputeNodeComputers } from "@matrix-os/ui/compute-onboarding";
 import DesktopRabbitMark from "../matrix-agent/DesktopRabbitMark";
@@ -162,14 +162,21 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
   const railCustomize = useAccountRailPreferences(useConnection((s) => s.userId), desktopRailClient);
   // Settings (Figma 3g.1): while its tab is active, its nav takes the sidebar and the tab shows only the page.
   const settingsActive = tabs.some((t) => t.id === activeTabId && t.kind === "settings");
-  // "Back to app" (3g.1): the tab that was showing before Settings, else the last other tab, else close Settings.
+  // A full-page surface (Figma 4.3 Agents): no computer sidebar and no tab strip while its tab is active.
+  const pageActive = tabs.some((t) => t.id === activeTabId && isStudioPageTab(t));
+  // "Back to app" (3g.1, 4.3): the tab that was showing before Settings or a page, else the last other tab, else close it.
   const lastAppTab = useRef<string | null>(null);
-  useEffect(() => { if (activeTabId && !settingsActive) lastAppTab.current = activeTabId; }, [activeTabId, settingsActive]);
+  useEffect(() => { if (activeTabId && !settingsActive && !pageActive) lastAppTab.current = activeTabId; }, [activeTabId, settingsActive, pageActive]);
   const backFromSettings = () => {
     const open = visibleStudioTabs(useTabs.getState().tabs, useStudioTabsView.getState().hidden);
-    const target = open.find((t) => t.id === lastAppTab.current && t.kind !== "settings") ?? open.filter((t) => t.kind !== "settings").at(-1);
+    const isApp = (t: (typeof open)[number]) => t.kind !== "settings" && !isStudioPageTab(t);
+    const target = open.find((t) => t.id === lastAppTab.current && isApp(t)) ?? open.filter(isApp).at(-1);
     if (target) activateStudioTab(target.id);
     else if (activeTabId) closeStudioTab(activeTabId);
+  };
+  const backFromPage = () => {
+    railPane.select("studio");
+    backFromSettings();
   };
   const [settingsSection, setSettingsSection] = useHostedSettingsSection(tabs.some((t) => t.kind === "settings"));
   useOverlayLease(sheetOpen);
@@ -260,7 +267,8 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
 
   const main = (
     <>
-      <TabBar
+      {/* A full page (Figma 4.3) shows no tab strip; Back to app returns to the tabs. */}
+      {pageActive ? null : <TabBar
         tabs={tabViews}
         activeId={activeTabId}
         onActivate={activateStudioTab}
@@ -278,8 +286,9 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
           next.splice(from <= state.tabs.findIndex((t) => t.id === target.id) ? at + 1 : at, 0, tab!);
           return { tabs: next };
         })}
-      />
+      />}
       {connection === "reconnecting" ? <ReconnectBanner computer={data.label} /> : null}
+      <StudioPageBackContext.Provider value={backFromPage}>
       <InStudioPaneContext.Provider value>
       <div className="st-tab-panels">
         {connection === "offline" && visibleTabs.length > 0 ? (
@@ -324,6 +333,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
         ))}
       </div>
       </InStudioPaneContext.Provider>
+      </StudioPageBackContext.Provider>
     </>
   );
 
@@ -333,7 +343,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
       <ShellLayout
         banner={<ShellBannerOutlet isFlagOn={isFlagOn} />}
         sidebarWidth={layout.sidebarWidth}
-        sidebarCollapsed={layout.sidebarCollapsed}
+        sidebarCollapsed={layout.sidebarCollapsed || pageActive}
         onSidebarWidthChange={(sidebarWidth) => setLayout({ sidebarWidth })}
         titlebar={(
           <Titlebar
@@ -348,7 +358,10 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
           />
         )}
         rail={<Rail activeId={settingsActive ? "settings" : railPane.activeId} isFlagOn={isFlagOn} onSelect={(id) => {
+          // Another rail item leaves a full page (4.3) for the tabs, so its sidebar pane is visible.
+          const leavePage = pageActive && id !== activeRail && id !== "apps" && id !== "settings" && id !== "files";
           railPane.select(id);
+          if (leavePage) backFromSettings();
           if (id === "apps") useTabs.getState().openTab({ kind: "apps", title: "Apps" });
           if (id === "settings") useTabs.getState().openTab({ kind: "settings", title: "Settings" });
           if (id === "files") useTabs.getState().openTab(FILES_WORKSPACE_TAB_SPEC);
@@ -384,6 +397,7 @@ export function DesktopStudioRoot({ onViewChange, overlayOpen = false }: Desktop
             isFlagOn={isFlagOn}
             onTabChange={(tab) => setLayout({ rightPanel: { ...layout.rightPanel, tab } })}
             onWidthChange={(width) => setLayout({ rightPanel: { ...layout.rightPanel, width } })}
+            onClose={() => setLayout({ rightPanel: { ...layout.rightPanel, open: false } })}
           />
         ) : undefined}
         statusBar={<StatusBar isFlagOn={isFlagOn} left={<FleetStatus health={health} marks={computerMarks} popoverOpen={popoverOpen} wrapHealth={(segment) => (

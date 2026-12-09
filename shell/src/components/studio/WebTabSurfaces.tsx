@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback } from "react";
-import { EmptyState, isMacPlatform, PaneErrorBoundary, resolveTabSurface, StudioPaneHints, tabSurfaces, useRegistry } from "@matrix-os/ui/studio";
+import { EmptyState, isMacPlatform, PaneErrorBoundary, resolveTabSurface, StudioPaneHints, tabSurfaces, useRegistry, useStudioPageBack } from "@matrix-os/ui/studio";
 import { webStudioTerminalHints } from "./web-studio-terminal-keys";
 import { isStudioBuiltinPath } from "@matrix-os/contracts/studio";
 import { LayoutGrid } from "lucide-react";
@@ -24,6 +24,7 @@ import { remoteBrowserSurfaceForPath } from "@matrix-os/contracts";
 function RegisteredSurface({ win, active }: { win: AppWindow; active: boolean }) {
   const surfaces = useRegistry(tabSurfaces);
   const isFlagOn = useShellFlagLookup();
+  const back = useStudioPageBack();
   // The ref this window was opened with keeps its params (Factory run ticketId, Team organizationId).
   const ref = webWindowRef(win.path, "local") ?? { kind: "builtin" as const, computerId: "local", path: win.path };
   const surface = resolveTabSurface(ref, surfaces);
@@ -31,7 +32,7 @@ function RegisteredSurface({ win, active }: { win: AppWindow; active: boolean })
     return <EmptyState icon={LayoutGrid} title="This page isn't available" description="It may be turned off for your account, or not installed in this version." />;
   }
   const Surface = surface.component;
-  return <PaneErrorBoundary name={`tab:${surface.id}`}><Surface tabId={win.id} tabRef={ref} active={active} /></PaneErrorBoundary>;
+  return <PaneErrorBoundary name={`tab:${surface.id}`}><Surface tabId={win.id} tabRef={ref} active={active} onBack={surface.page ? back ?? undefined : undefined} /></PaneErrorBoundary>;
 }
 
 /**

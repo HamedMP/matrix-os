@@ -20,13 +20,16 @@ vi.mock("@/components/Desktop", () => ({ Desktop: () => <div data-testid="web-de
 vi.mock("@/components/studio/WebTabSurfaces", async () => {
   const { useContext } = await import("react");
   const { WebProjectAgentContextNavigation } = await import("@/components/chat/WebProjectAgentContext");
+  const { useStudioPageBack } = await import("@matrix-os/ui/studio");
   function WebTabSurface({ win, active }: { win: { path: string; title: string }; active: boolean }) {
     const nav = useContext(WebProjectAgentContextNavigation);
+    const back = useStudioPageBack();
     return (
       <div data-testid="surface">
         {`${win.path}:${active ? "active" : "bg"}`}
         <textarea aria-label={`Input for ${win.title}`} />
         {nav && active && win.path === "__chat__" ? <><button type="button" onClick={nav.openMcpSettings}>nav mcp</button><button type="button" onClick={nav.openFiles}>nav files</button></> : null}
+        {active && back && win.path === "__page-test__" ? <button type="button" onClick={back}>Back to app</button> : null}
       </div>
     );
   }
@@ -397,6 +400,28 @@ describe("Web Studio", () => {
   });
 
   // Fault: project Chat in Studio had no navigation provider, so Files/MCP-settings handoffs were dead.
+  // Figma 4.3/4.4 (fid-polish): Agents opened as a tab under the computer sidebar instead of a full page.
+  it("a full-page surface hides the sidebar and tab strip; Back and another rail item return to the tabs", async () => {
+    const { registerTabSurface, studioHost, tabSurfaces } = await import("@matrix-os/ui/studio");
+    if (!tabSurfaces.get("builtin:__page-test__")) registerTabSurface({ id: "builtin:__page-test__", kind: "builtin", path: "__page-test__", title: "Page test", page: true, component: () => null });
+    useWindowManager.setState({ windows: [{ id: "t1", title: "First", path: "__terminal__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }], focusedWindowId: "t1" });
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    const shell = () => document.querySelector(".st-shell");
+    const openPage = () => act(() => { studioHost.host.openTab({ kind: "builtin", computerId: "computer:primary", path: "__page-test__" }); });
+    openPage();
+    expect(screen.queryByRole("tablist", { name: "Open tabs" })).toBeNull();
+    expect(shell()).toHaveAttribute("data-sidebar", "collapsed");
+    fireEvent.click(screen.getByRole("button", { name: "Back to app" }));
+    expect(useWindowManager.getState().focusedWindowId).toBe("t1");
+    expect(screen.getByRole("tablist", { name: "Open tabs" })).toBeInTheDocument();
+    expect(shell()).toHaveAttribute("data-sidebar", "open");
+    openPage();
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Studio" })).getByRole("button", { name: "Studio" }));
+    expect(useWindowManager.getState().focusedWindowId).toBe("t1");
+    expect(shell()).toHaveAttribute("data-sidebar", "open");
+  });
+
   it("provides project Chat navigation: MCP settings opens Integrations, Files opens a Files tab", () => {
     useWindowManager.setState({ windows: [{ id: "c1", title: "Chat", path: "__chat__", x: 0, y: 0, width: 1, height: 1, minimized: false, zIndex: 1 }], focusedWindowId: "c1" });
     useWebStudioShell.setState({ active: true });
