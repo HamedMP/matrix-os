@@ -33,10 +33,13 @@ import { registerDesktopStudioBuiltins } from "./studio/desktop-studio-builtins"
 import "@matrix-os/ui/studio-section.css"; // Studio v2 section skeletons
 import "@matrix-os/ui/academy.css"; // WS-18 Academy
 import { registerBrowserRunsStudio } from "@matrix-os/ui/browser-runs"; // WS-9 agent browser use
-import { registerMissionControlStudio } from "@matrix-os/ui/mission-control"; // WS-4 mission control
 import { registerAcademyDesktopStudio } from "./academy/academy-studio"; // WS-18 Academy
 import { registerComputeOnboardingStudio } from "@matrix-os/ui/compute-onboarding"; // spec 2798 compute nodes
 import { registerSetupImportStudio } from "@matrix-os/ui/setup-import"; // spec 2798 setup import
+import "@matrix-os/ui/mission-control.css"; // 85 · Swarm mission control
+import { registerMissionControlStudio, setMissionClientResolver } from "@matrix-os/ui/mission-control"; // WS-4 mission control
+import { createAgentsMissionClient } from "@matrix-os/client";
+import { matrixClientFor } from "../lib/matrix-client";
 
 const host = studioHost.host;
 registerStudioBuiltins();
@@ -59,6 +62,10 @@ registerMissionControlStudio(host); // WS-4 mission control
 registerAcademyDesktopStudio(host); // WS-18 Academy
 registerComputeOnboardingStudio(host); // spec 2798 compute nodes
 registerSetupImportStudio(host); // spec 2798 setup import
+setMissionClientResolver(() => {
+  const api = useConnection.getState().api;
+  return api ? createAgentsMissionClient(matrixClientFor(api)) : null;
+});
 // ── Workstream registrations (one line each, alphabetical by workstream) ──
 import "@matrix-os/ui/growth/studio"; // ws16 growth
 registerTerminalSettings(registerSettingsPage, { // WS-1

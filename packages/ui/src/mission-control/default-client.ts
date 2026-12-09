@@ -1,19 +1,33 @@
 import type { AgentsMissionClient } from "@matrix-os/client";
 import { STUDIO_LOCAL_COMPUTER_ID, type StudioTabRef } from "@matrix-os/contracts/studio";
-import { createMissionFixtureClient } from "./fixture-client.js";
 
 /** WS-4 sub-flag for swarm mission control (spec 2782 mission-control.md). */
 export const MISSION_CONTROL_FLAG = "agents_mission_control";
 export const MISSION_CONTROL_BUILTIN_PATH = "__mission-control__";
 export const MISSION_CONTROL_TITLE = "Board";
 
-let defaultClient: AgentsMissionClient | null = null;
+type Resolver = () => AgentsMissionClient | null;
+let resolver: Resolver | null = null;
 
-/** Shared client for every host surface; the in-memory fixture until the `agents.*` mission routes land. */
-// swarm-stub: replace with the transport-backed AgentsMissionClient (packages/client/src/agents) when WS-4 ships the routes.
+/** Every call fails until a host binds its computer: the surface shows its error state, never invented rows. */
+const UNAVAILABLE = new Proxy({} as AgentsMissionClient, {
+  get: () => new Proxy({}, { get: () => () => Promise.reject(new Error("unavailable")) }),
+}) satisfies AgentsMissionClient;
+
+/**
+ * Hosts bind the transport-backed client: Web Desktop/Canvas `createAgentsMissionClient(getShellMatrixClient())`,
+ * Electron Desktop the signed-in computer's `matrixClientFor(api)`. Returns an undo.
+ */
+export function setMissionClientResolver(next: Resolver): () => void {
+  resolver = next;
+  return () => {
+    if (resolver === next) resolver = null;
+  };
+}
+
+/** Shared client for every host surface; tests pass `createMissionFixtureClient()` directly. */
 export function missionClient(): AgentsMissionClient {
-  defaultClient ??= createMissionFixtureClient({ latencyMs: 120 });
-  return defaultClient;
+  return resolver?.() ?? UNAVAILABLE;
 }
 
 export function missionControlTabRef(computerId: string = STUDIO_LOCAL_COMPUTER_ID): StudioTabRef {
