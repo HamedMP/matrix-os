@@ -4,16 +4,29 @@ import { Button } from "../Button.js";
 import { HARNESS_LABELS } from "./harness-labels.js";
 import { IconButton } from "../studio/primitives/IconButton.js";
 import { AgentMark } from "../studio/primitives/AgentMark.js";
+import { HarnessIcon } from "../agents-providers/AgentRow.js";
+import { codingAgentArtworkSrc } from "../coding-agent-artwork.js";
 import { Pill } from "../studio/primitives/Pill.js";
 import { Menu } from "../studio/shell/Menu.js";
 
 export interface AccountObservation {
-  windows: readonly { label: string; percent: number; detail: string }[];
+  windows: readonly { label: string; percent: number; detail: string; showLabel?: boolean }[];
   inUseBy?: number;
   harnesses?: readonly PoolHarness[];
+  fallbackDetail?: string;
 }
 
 type Member = AccountPool["members"][number];
+
+export function AccountMark({ member, observation }: { member: Member; observation?: AccountObservation }) {
+  if (member.kind === "matrix_credit" || member.provider === "openrouter") {
+    const asset = member.kind === "matrix_credit" ? "/matrix-logo.svg" : "/agents/settings/openrouter.svg";
+    return <img className="mx-pool__mark mx-pool__provider-mark" alt="" src={codingAgentArtworkSrc(asset)} />;
+  }
+  const harness = observation?.harnesses?.[0] ?? member.harness;
+  return <span className="mx-pool__mark">{harness === "antigravity"
+    ? <AgentMark agent={harness} /> : <HarnessIcon harness={harness} />}</span>;
+}
 
 function sourceLabel(member: Member, observation?: AccountObservation) {
   const harnesses = observation?.harnesses?.length ? observation.harnesses : [member.harness];
@@ -48,22 +61,22 @@ export function AccountQuotaList({ members, observations, candidates, onAdd, onM
       const reading = observations?.[member.accountRef];
       const rank = fallbacks.findIndex(other => other.id === member.id) + 1;
       const active = reading?.inUseBy ?? 0;
-      const label = active > 0 ? `In use · ${active} ${active === 1 ? "agent" : "agents"}` : rank ? `Fallback ${rank}` : member.kind === "personal_subscription" ? "Manual only" : reading?.inUseBy === 0 ? "Idle" : undefined;
+      const label = active > 0 ? `In use · ${active} ${active === 1 ? "agent" : "agents"}` : reading?.inUseBy === 0 ? "Idle" : rank ? `Fallback ${rank}` : member.kind === "personal_subscription" ? "Manual only" : undefined;
       return <div key={member.id} className="mx-account-quotas__row">
         <div className="mx-account-quotas__name">
-          <AgentMark agent={member.kind === "matrix_credit" ? "matrix" : reading?.harnesses?.[0] ?? member.harness} />
+          <AccountMark member={member} observation={reading} />
           <div><strong>{member.label}</strong><small>{sourceLabel(member, reading)}</small></div>
         </div>
         <div className="mx-account-quotas__windows">
           {reading?.windows.map(window => <div key={window.label}>
             <div className="mx-budgets__bar" role="progressbar" aria-label={member.label + " " + window.label}
               aria-valuenow={window.percent} aria-valuemin={0} aria-valuemax={100}>
-              <span style={{ width: window.percent + "%" }} data-reached={window.percent >= 80 || undefined} />
+              <span style={{ width: window.percent + "%" }} data-level={window.percent >= 80 ? "warn" : window.percent >= 50 && member.kind === "personal_subscription" ? "info" : "ok"} />
             </div>
-            <small>{window.label} {window.detail}</small>
+            <small title={window.detail}>{window.showLabel === false ? window.detail : `${window.label} ${window.detail}`}</small>
           </div>)}
         </div>
-        <div className="mx-account-quotas__actions">{label && <Pill tone={active ? "info" : "neutral"}>{label}</Pill>}
+        <div className="mx-account-quotas__actions">{label && <Pill tone={active ? "info" : member.kind === "matrix_credit" && rank ? "brand" : "neutral"}>{label}</Pill>}
           <Menu align="end" label={member.label + " options"} trigger={<IconButton icon={EllipsisVertical} label={member.label + " options"} />}
             sections={[{ id: "actions", items: [
               { id: "up", label: "Move up", disabled: index === 0, onSelect: () => onMove(index, -1) },
