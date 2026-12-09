@@ -24,6 +24,9 @@ const live = new Map<string, PaneTerminal>();
 /** The xterm of a pane, for find, copy and paste. */
 export const paneTerminal = (paneId: string): PaneTerminal | undefined => live.get(paneId);
 
+/** Studio/mono-13 row height at the design size. */
+const ROW_HEIGHT = 20;
+
 export type LinkState = "idle" | "connecting" | "live" | "observer" | "ended" | "error";
 
 const clampSize = (cols: number, rows: number) => ({ cols: Math.min(500, Math.max(20, cols)), rows: Math.min(200, Math.max(5, rows)) });
@@ -85,6 +88,20 @@ export function XtermView({ paneId, target, focused, active, fixture, onFocus, o
         catch (error: unknown) { console.warn("[studio] terminal webgl unavailable", error instanceof Error ? error.name : "unknown"); }
       }).catch((error: unknown) => console.warn("[studio] terminal webgl load failed", error instanceof Error ? error.name : "unknown"));
     }
+    // Figma rows are 20px at 13px (Studio/mono-13). Font metrics differ by host, so measure the
+    // cell once the font has loaded and set the line height that gives 20px rows.
+    let disposed = false;
+    const calibrate = () => {
+      if (disposed) return;
+      const cell = (term as unknown as { _core?: { _renderService?: { dimensions?: { css?: { cell?: { height?: number } } } } } })
+        ._core?._renderService?.dimensions?.css?.cell?.height;
+      const lineHeight = term.options.lineHeight ?? 1;
+      if (!cell || !Number.isFinite(cell) || cell <= 0) return;
+      const base = cell / lineHeight;
+      const wanted = Math.round((ROW_HEIGHT / base) * 100) / 100;
+      if (Math.abs(wanted - lineHeight) > 0.01) term.options.lineHeight = wanted;
+    };
+    void document.fonts.ready.then(() => requestAnimationFrame(calibrate));
     termRef.current = { term, fit };
     live.set(paneId, { term, search, focus: () => term.focus() });
     const textarea = element.querySelector("textarea");
@@ -98,7 +115,7 @@ export function XtermView({ paneId, target, focused, active, fixture, onFocus, o
     // attachments are soft). The pane shows that grid and shrinks the font to fit it, never below 9px.
     // Without a canonical grid (fixtures, before attach) the pane fits its own grid.
     const present = () => {
-      if (!element.offsetParent || element.clientWidth < 40) return;
+      if (disposed || !element.offsetParent || element.clientWidth < 40) return;
       const grid = canonical.current;
       if (!grid) {
         try { fit.fit(); }
@@ -126,6 +143,7 @@ export function XtermView({ paneId, target, focused, active, fixture, onFocus, o
       catch (error: unknown) { console.warn("[studio] terminal input not sent", error instanceof Error ? error.name : "unknown"); }
     });
     return () => {
+      disposed = true;
       input.dispose();
       observer.disconnect();
       themeObserver.disconnect();
