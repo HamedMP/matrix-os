@@ -1,0 +1,141 @@
+import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Kysely } from "kysely";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { ImportRunSchema, ScanResultSchema, WelcomeReportSchema } from "@matrix-os/contracts/setup-import";
+import { scanHome } from "../../packages/gateway/src/setup-import/scanner.js";
+import { createSetupImportService, type SetupImportService } from "../../packages/gateway/src/setup-import/service.js";
+import { bootstrapSetupImportDatabase, SetupImportStore, type SetupImportDatabase } from "../../packages/gateway/src/setup-import/store.js";
+import { createTestPGlite } from "../helpers/pglite-test-helper.js";
+
+const OWNER = "user_owner";
+
+async function put(path: string, body: string) {
+  await mkdir(join(path, ".."), { recursive: true });
+  await writeFile(path, body);
+}
+
+async function seedHome(home: string, outside: string) {
+  for (let index = 0; index < 12; index += 1) await put(join(home, ".claude/projects/app", `s${index}.jsonl`), `{"n":${index}}\n`);
+  await put(join(home, ".claude/skills/release/SKILL.md"), "# release");
+  await put(join(home, ".claude.json"), JSON.stringify({ mcpServers: { github: {}, linear: {} } }));
+  await put(join(home, ".codex/sessions/2026/one.jsonl"), "{}\n");
+  await put(join(home, ".codex/config.toml"), "[mcp_servers.docs]\ncommand = \"docs\"\n");
+  await mkdir(join(home, ".config/herdr"), { recursive: true });
+  // A symlinked transcript folder pointing outside the home is never followed.
+  await put(join(outside, "secret.jsonl"), "{\"secret\":true}\n");
+  await symlink(outside, join(home, ".claude/projects/escape"));
+}
+
+describe("setup import scanner", () => {
+  let home: string;
+  let outside: string;
+  beforeEach(async () => {
+    home = await mkdtemp(join(tmpdir(), "matrix-scan-home-"));
+    outside = await mkdtemp(join(tmpdir(), "matrix-scan-outside-"));
+    await seedHome(home, outside);
+  });
+  afterEach(async () => {
+    await rm(home, { recursive: true, force: true });
+    await rm(outside, { recursive: true, force: true });
+  });
+
+  // Fault: the scan follows a symlink out of the home folder and counts (then imports) foreign files.
+  it("counts sessions, skills and MCPs in fixed roots without following symlinks", async () => {
+    const tools = await scanHome(home);
+    const claude = tools.find((tool) => tool.source === "claude-code")!;
+    expect(claude).toMatchObject({ found: true, counts: { sessions: 12, skills: 1, mcps: 2, livePanes: 0 }, highlights: ["12 sessions", "1 skill", "2 MCPs"] });
+    expect(claude.transcriptFiles.every((path) => path.startsWith(home) && !path.includes("escape"))).toBe(true);
+    expect(tools.find((tool) => tool.source === "codex")).toMatchObject({ counts: { sessions: 1, mcps: 1 } });
+    expect(tools.find((tool) => tool.source === "herdr")).toMatchObject({ found: true, highlights: ["config found"] });
+    expect(tools.find((tool) => tool.source === "cursor")).toMatchObject({ found: false });
+    const { transcriptFiles: _files, ...shown } = claude;
+    expect(ScanResultSchema.parse({ computerId: "local", computerName: "Main computer", scannedAt: new Date().toISOString(), tools: [shown] }).tools).toHaveLength(1);
+  });
+});
+
+describe("setup import service", () => {
+  let engine: Awaited<ReturnType<typeof createTestPGlite>>;
+  let db: Kysely<SetupImportDatabase>;
+  let home: string;
+  let outside: string;
+  let matrixHome: string;
+  let service: SetupImportService;
+
+  beforeEach(async () => {
+    engine = await createTestPGlite();
+    db = new Kysely<SetupImportDatabase>({ dialect: engine.dialect });
+    await bootstrapSetupImportDatabase(db);
+    await bootstrapSetupImportDatabase(db);
+    home = await mkdtemp(join(tmpdir(), "matrix-import-home-"));
+    outside = await mkdtemp(join(tmpdir(), "matrix-import-outside-"));
+    matrixHome = await mkdtemp(join(tmpdir(), "matrix-import-mx-"));
+    await seedHome(home, outside);
+    service = createSetupImportService({ store: new SetupImportStore(db), scanHome: home, matrixHome });
+  });
+  afterEach(async () => {
+    await service.close();
+    await db.destroy();
+    for (const dir of [home, outside, matrixHome]) await rm(dir, { recursive: true, force: true });
+  });
+
+  async function settled(runId: string) {
+    for (let attempt = 0; attempt < 200; attempt += 1) {
+      const run = await service.getRun(OWNER, runId);
+      if (run.status !== "running") return run;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    throw new Error("import did not settle");
+  }
+
+  it("refuses to scan another computer until matrix-node can scan it", async () => {
+    await expect(service.scan(OWNER, "node-thinkpad")).rejects.toMatchObject({ code: "unavailable" });
+    expect(await service.targets(OWNER)).toEqual([{ computerId: "local", computerName: "Main computer", toolsFound: null }]);
+    await service.scan(OWNER, "local");
+    expect((await service.targets(OWNER))[0]!.toolsFound).toBe(3);
+  });
+
+  // Fault: files are copied before the owner confirms, or a re-run imports the same history twice.
+  it("copies nothing at preview, imports history once on apply, and skips it on a re-run", async () => {
+    await service.scan(OWNER, "local");
+    const preview = await service.createRun(OWNER, "local", ["claude-code", "codex"]);
+    expect(ImportRunSchema.parse(preview)).toMatchObject({ status: "preview", progress: { done: 0, total: 13 } });
+    expect(preview.items.map((item) => item.id)).toEqual(["history-claude-code", "history-codex"]);
+    await expect(readdir(join(matrixHome, "history"))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(service.apply(OWNER, { runId: preview.id, baseRevision: 5 })).rejects.toMatchObject({ code: "conflict" });
+
+    await service.apply(OWNER, { runId: preview.id, baseRevision: preview.revision });
+    const done = await settled(preview.id);
+    expect(done).toMatchObject({ status: "completed", insights: "done", progress: { done: 13, total: 13 } });
+    expect(await readdir(join(matrixHome, "history/claude-code"))).toHaveLength(12);
+    expect(done.items[0]!.summary).toBe("12 imported");
+
+    const again = await service.createRun(OWNER, "local", ["claude-code"]);
+    await service.apply(OWNER, { runId: again.id, baseRevision: again.revision });
+    expect((await settled(again.id)).items[0]!.summary).toBe("0 imported · 12 already here");
+    expect(await readdir(join(matrixHome, "history/claude-code"))).toHaveLength(12);
+  });
+
+  it("undoes an item by removing only the files it wrote, then reports on what is left", async () => {
+    const run = await service.createRun(OWNER, "local", ["claude-code", "codex"]);
+    await service.apply(OWNER, { runId: run.id, baseRevision: run.revision });
+    await settled(run.id);
+    const report = WelcomeReportSchema.parse(await service.welcomeReport(OWNER, run.id));
+    expect(report).toMatchObject({ status: "ready", sessions: 13 });
+    const undone = await service.undoItem(OWNER, run.id, "history-claude-code");
+    expect(undone.items[0]!.status).toBe("undone");
+    expect(await readdir(join(matrixHome, "history/claude-code"))).toHaveLength(0);
+    expect(await readdir(join(matrixHome, "history/codex"))).toHaveLength(1);
+    expect(await service.welcomeReport(OWNER, run.id)).toEqual({ status: "unavailable", reason: "not_enough_sessions" });
+    await expect(service.undoItem("user_other", run.id, "history-codex")).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("controls a run with its revision and skips insights on request", async () => {
+    const run = await service.createRun(OWNER, "local", ["codex"]);
+    const skipped = await service.control(OWNER, { runId: run.id, action: "skip_insights", baseRevision: run.revision });
+    expect(skipped.insights).toBe("skipped");
+    await expect(service.control(OWNER, { runId: run.id, action: "cancel", baseRevision: run.revision })).rejects.toMatchObject({ code: "conflict" });
+    expect((await service.control(OWNER, { runId: run.id, action: "cancel", baseRevision: skipped.revision })).status).toBe("cancelled");
+  });
+});
