@@ -134,7 +134,11 @@ describe("85.14 Agent page · the coordinator as ordered blocks (and 85.4 result
     expect(within(group).getAllByRole("button")).toHaveLength(3);
     expect(within(group).getByText("finished · not picked up")).toBeTruthy();
     expect(within(page).getByText(/From ws9-d1-broker \(child\) · finished · delivered at idle turn 13:42/)).toBeTruthy();
-    expect(within(page).getByText("Live")).toBeTruthy();
+    // Figma 85.17: "Live embed · from <agent> · updated …" with an Open source action that opens the source agent.
+    const embed = within(page).getByRole("article", { name: "Embed from ws9-d1-broker" });
+    expect(within(embed).getByText("Live embed")).toBeTruthy();
+    expect(within(embed).getByText(/^from ws9-d1-broker · updated /)).toBeTruthy();
+    expect(within(embed).getByRole("button", { name: "Open source" })).toBeTruthy();
     const rail = within(page).getByRole("complementary", { name: "Page details" });
     expect(within(rail).getByText("Results on this page")).toBeTruthy();
     expect(await within(rail).findByText("Embeds this page's plan.md block")).toBeTruthy();

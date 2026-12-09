@@ -1,11 +1,12 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
-import { Check, ChevronDown, Diamond, ExternalLink, FileText, GitPullRequest, ListChecks, Pencil, Sparkles, Terminal, X } from "lucide-react";
+import { Archive, Check, ChevronDown, Diamond, ExternalLink, FileText, GitPullRequest, Link2, ListChecks, Pencil, Sparkles, Terminal, X } from "lucide-react";
 import type { AgentBlock } from "@matrix-os/contracts/agents-mission";
 import { AgentMark } from "../studio/primitives/AgentMark.js";
 import { Pill } from "../studio/primitives/Pill.js";
 import { Status } from "../studio/primitives/Status.js";
 import { Button } from "../Button.js";
 import { isAgentMarkKind } from "../studio/primitives/primitive-model.js";
+import { age } from "./board-model.js";
 
 type OpenAgent = (lineageId: string) => void;
 type BlockOf<K extends AgentBlock["kind"]> = Extract<AgentBlock, { kind: K }>;
@@ -123,19 +124,28 @@ export function ResultBlock({ block }: { block: BlockOf<"result"> }) {
 }
 
 /** Figma `Agents/Live embed` `3335:220931`: a synced copy of another agent's result; stale or a copy once its source is gone. */
+/** 85.17 live embed: "Live embed · from <agent> · updated …" with Open source; a copy keeps the dashed frame of an archived source. */
 export function EmbedBlock({ block, onOpenAgent }: { block: BlockOf<"embed">; onOpenAgent: OpenAgent }) {
-  const status = block.status === "live" ? "Live" : block.status === "stale" ? "Stale · source offline" : "Copy · source archived";
+  const label = block.status === "live" ? "Live embed" : block.status === "stale" ? "Stale · source offline" : "Copy";
+  const Icon = block.status === "copy" ? Archive : Link2;
+  const when = block.status === "copy"
+    ? `Archived${block.lastSeenAt ? ` · copy from ${new Date(block.lastSeenAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}` : ""}`
+    : `from ${block.target.label} · updated ${block.lastSeenAt ? `${age(block.lastSeenAt)} ago` : "—"}`;
   return (
     <article className="mc-embed" data-status={block.status} aria-label={`Embed from ${block.target.label}`}>
-      <div className="mc-row sx-meta">
-        <Pill tone={block.status === "live" ? "info" : "neutral"}>{status}</Pill>
-        <button type="button" className="sx-choice sx-meta" style={{ background: "none", border: 0, padding: 0 }} onClick={() => onOpenAgent(block.target.lineageId)}>
-          {block.target.label}{block.blockId ? ` · ${shortId(block.blockId)}` : ""}
-        </button>
+      <div className="mc-embed-head">
+        <Icon aria-hidden size={14} />
+        <span className="mc-embed-label">{label}</span>
+        <span className="mc-embed-when">{when}</span>
         <span className="sx-spacer" />
-        <ExternalLink aria-hidden size={14} />
+        <button type="button" className="mc-embed-open" aria-label="Open source" onClick={() => onOpenAgent(block.target.lineageId)}>
+          Open source<ExternalLink aria-hidden size={11} />
+        </button>
       </div>
-      <span>{block.snapshot}</span>
+      <div className="mc-embed-body">
+        <span className="mc-embed-source">{block.target.label}{block.blockId ? ` · ${shortId(block.blockId)}` : ""}</span>
+        <span>{block.snapshot}</span>
+      </div>
     </article>
   );
 }
