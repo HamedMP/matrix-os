@@ -150,7 +150,7 @@ export async function completeGooglePurgeWithBrain<DB>(
 }
 
 /** The domain purge runs first. Retire only Brain copies from the existing Google-data queue. */
-export async function finishBrainCopyPurge(db: Kysely<BrainDatabase>, ownerId: string, originId: string, signal: AbortSignal) {
+export async function finishBrainCopyPurge(db: Kysely<BrainDatabase>, ownerId: string, originId: string, signal: AbortSignal, verifiedRefs?: readonly string[]) {
   const copies = await sql`SELECT 1 FROM google_copy_registry
     WHERE owner_id = ${ownerId} AND kind = 'derived' AND entity_ref LIKE 'brain-%'
       AND origins @> ${JSON.stringify([{ connectionId: originId }])}::jsonb LIMIT 1`.execute(db);
@@ -163,12 +163,14 @@ export async function finishBrainCopyPurge(db: Kysely<BrainDatabase>, ownerId: s
     FROM google_copy_registry c WHERE j.copy_id = c.id AND j.owner_id = c.owner_id AND c.owner_id = ${ownerId}
       AND c.kind = 'derived' AND c.entity_ref ~ '^brain-(item|entity|note|app)-[0-9a-f-]{36}$'
       AND c.origins @> ${JSON.stringify([{ connectionId: originId }])}::jsonb AND c.state = 'purging'
+      ${verifiedRefs ? sql`AND c.entity_ref = ANY(${verifiedRefs}::text[])` : sql``}
       AND j.state = 'unresolved' AND j.reason = 'unavailable'`.execute(db);
   for (;;) {
     signal.throwIfAborted();
     const rows = await sql<{ id: string }>`SELECT id FROM google_copy_registry
       WHERE owner_id = ${ownerId} AND kind = 'derived' AND entity_ref LIKE 'brain-%'
         AND origins @> ${JSON.stringify([{ connectionId: originId }])}::jsonb AND state = 'purging'
+        ${verifiedRefs ? sql`AND entity_ref = ANY(${verifiedRefs}::text[])` : sql``}
       LIMIT ${COPY_BATCH}`.execute(db);
     if (!rows.rows.length) return request.id;
     const ids = rows.rows.map(({ id }) => id);

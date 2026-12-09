@@ -1,10 +1,11 @@
 import { sql, type Kysely, type Selectable } from "kysely";
 import { BrainSourceKindSchema } from "@matrix-os/contracts/brain";
 import type { GoogleLocalPurgeCommand } from "../../google-data/purge-delivery/poller.js";
+import { createGoogleProvenanceStore } from "../../google-data/provenance/index.js";
 import type { BrainDatabase, BrainSourcesTable } from "../database.js";
 import { BrainError } from "../errors.js";
 import { BrainNoteConflict, type VaultService } from "../vault-service.js";
-import { accountOnlyBrainCopies, finishBrainCopyPurge, sourceGoogleOrigin, sourceHasRetainedData, sourcesForPurge } from "./provenance.js";
+import { accountOnlyBrainCopies, brainCopyHash, finishBrainCopyPurge, sourceGoogleOrigin, sourceHasRetainedData, sourcesForPurge } from "./provenance.js";
 import { BRAIN_GOOGLE_PURPOSE, googleCall, type BrainGoogleRevoke } from "./google.js";
 
 export const FORGET_BATCH = 1_000;
@@ -45,25 +46,39 @@ async function hasApp(db: Kysely<BrainDatabase>, app: AppSlug): Promise<boolean>
   return found.rows[0]?.found === true;
 }
 
-export async function scrubDerivedNote(vault: VaultService, path: string, sourceId: string, verify = false): Promise<boolean> {
-  // Source IDs are DB UUIDs. Stop before a second opener if a closing fence is missing.
+interface TrackedNote {
+  id: string;
+  ref: string;
+  block_hash: string | null;
+  write_until: Date | null;
+}
+
+/** A Google block is erasable only if this owner's exact-consent receipt still matches it. */
+async function scrubDerivedNote(vault: VaultService, note: TrackedNote, sourceId: string): Promise<boolean> {
+  const hash = note.block_hash;
+  if (!hash) return false;
   const open = `<!-- matrix:derived source=${sourceId} -->`;
   const close = "<!-- /matrix:derived -->";
-  const cleared = `<!-- matrix:source-cleared source=${sourceId} -->`;
+  const cleared = `<!-- matrix:source-cleared source=${sourceId} block=${hash} -->`;
   const fence = new RegExp(`${open}(?:(?!<!-- matrix:derived)[\\s\\S])*?${close}(?:\\r?\\n)?`, "g");
+  const otherBlocks = /<!-- matrix:derived source=[^>]+ -->(?:(?!<!-- matrix:derived)[\s\S])*?<!-- \/matrix:derived -->/g;
   for (let attempt = 0; ; attempt++) {
+    let unresolved = false;
     try {
-      const found = await vault.rewriteStoredNote(path, (content) => {
-        if (verify && !content.includes(open) && !content.includes(cleared)) throw new BrainError("conflict");
-        const replacement = verify && !content.includes(cleared) ? `${cleared}\n` : "";
-        const remaining = content.replace(fence, () => replacement);
-        if (remaining.includes(open)) throw new BrainError("conflict");
+      const found = await vault.rewriteStoredNote(note.ref, (content) => {
+        let verified = content.includes(cleared);
+        const remaining = content.replace(fence, block => {
+          if (brainCopyHash(block) !== hash) return block;
+          verified = true;
+          return `${cleared}\n`;
+        });
+        // Check each live or restorable copy. A proven block in a different copy
+        // cannot establish the authorship of a replacement or a broken fence.
+        if (!verified || remaining.includes(open) || remaining.replace(otherBlocks, "").includes(close)) unresolved = true;
         return remaining;
       });
-      if (verify && !found) throw new BrainError("conflict");
-      return found && verify;
+      return found && !unresolved;
     } catch (error: unknown) {
-      if (error instanceof BrainError && error.code === "not_found") return false;
       if (!(error instanceof BrainNoteConflict) || attempt === 2) throw error;
     }
   }
@@ -143,7 +158,7 @@ export class BrainForgetWorker {
   }
 
   private async purge(source: Source, signal: AbortSignal, revoke: boolean, settleRegistry = true): Promise<boolean> {
-    const { db, now, ownerId, vault } = this.options;
+    const { db, now, ownerId } = this.options;
     const at = now();
     const locked = await db.updateTable("brain_sources").set({
       status: "forgetting", forget_after: at, forget_revoke: revoke, forget_lease_until: new Date(at.getTime() + LEASE_MS),
@@ -166,45 +181,13 @@ export class BrainForgetWorker {
         if (source.retained) throw new BrainError("unavailable");
       }
       await assertSourceCopiesAttributed(db, locked);
-      for (;;) {
-        signal.throwIfAborted();
-        const notes = await db.selectFrom("brain_source_artifacts").select(["id", "ref"]).where("source_id", "=", source.id)
-          .where("kind", "=", "note")
-          .where((eb) => eb.or([eb("write_until", "is", null), eb("write_until", "<=", now())]))
-          .orderBy("id").limit(NOTE_BATCH).execute();
-        const verified: string[] = [];
-        for (const note of notes) {
-          signal.throwIfAborted();
-          if (await scrubDerivedNote(vault, note.ref, source.id, true)) verified.push(note.ref);
-        }
-        const remaining = await db.transaction().execute(async (trx) => {
-          signal.throwIfAborted();
-          const at = now();
-          const held = await trx.updateTable("brain_sources").set({ forget_lease_until: new Date(at.getTime() + LEASE_MS) })
-            .where("id", "=", source.id).where("revision", "=", locked.revision).where("forget_lease_until", ">", at)
-            .returning("id").executeTakeFirst();
-          if (!held) throw new BrainError("conflict");
-          if (notes.length) {
-            // Earlier watchers could mirror a moved note before its artifact reached this path.
-            // Only a verified scrub can retire a cache entry with no receipt for this consent.
-            await sql`DELETE FROM brain_items i USING brain_sources v
-              WHERE v.id = i.source_id AND v.kind = 'vault' AND v.scope_kind = 'personal' AND v.scope_id = ${source.scope_id}
-                AND i.scope_id = ${source.scope_id} AND i.kind = 'note' AND i.external_id = i.path
-                AND i.path = ANY(${notes.map(({ ref }) => ref)}::text[])
-                AND (i.path = ANY(${verified}::text[]) OR (i.google_origin AND EXISTS (
-                  SELECT 1 FROM google_copy_registry c WHERE c.owner_id = ${source.scope_id} AND c.kind = 'derived'
-                    AND c.entity_ref = 'brain-item-' || i.id AND c.origins @> ${JSON.stringify([{ connectionId: sourceGoogleOrigin(source) }])}::jsonb
-                )))`.execute(trx);
-            await trx.deleteFrom("brain_source_artifacts").where((eb) => eb.or(notes.map((note) =>
-              eb.and([eb("id", "=", note.id), eb("ref", "=", note.ref)])))).execute();
-            return true;
-          }
-          const pendingNote = await trx.selectFrom("brain_source_artifacts").select("id")
-            .where("source_id", "=", source.id).where("kind", "=", "note").limit(1).executeTakeFirst();
-          if (pendingNote) throw new BrainError("conflict");
+      const notesComplete = await this.purgeNotes(locked, signal);
+      let more = true;
+      while (more) {
+        more = await db.transaction().execute(async (trx) => {
+          await this.renew(trx, locked, signal);
           return this.batch(trx, locked);
         });
-        if (!remaining) break;
       }
       if (revoke && source.connection_id) {
         retryReason = "access_not_revoked";
@@ -217,6 +200,12 @@ export class BrainForgetWorker {
         // A crash during receipt cleanup must resume without re-revoking a removed grant.
         await db.updateTable("brain_sources").set({ forget_revoke: false }).where("id", "=", source.id)
           .where("revision", "=", locked.revision).execute();
+      }
+      if (!notesComplete) {
+        retryReason = "note_unverified";
+        const originId = sourceGoogleOrigin(locked);
+        if (originId) await createGoogleProvenanceStore(db).requestPurge(ownerId, originId, `brain-origin-${originId}`);
+        throw new BrainError("unavailable");
       }
       if (settleRegistry && source.connection_id) {
         const originId = sourceGoogleOrigin(source);
@@ -232,6 +221,67 @@ export class BrainForgetWorker {
         error_code: retryReason,
       }).where("id", "=", source.id).where("revision", "=", locked.revision).execute();
       await this.options.publish(source.retired_kind ?? source.kind, removedRevision);
+    }
+  }
+
+  private async renew(db: Kysely<BrainDatabase>, source: Source, signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted();
+    const at = this.options.now();
+    const held = await db.updateTable("brain_sources").set({ forget_lease_until: new Date(at.getTime() + LEASE_MS) })
+      .where("id", "=", source.id).where("revision", "=", source.revision).where("forget_lease_until", ">", at)
+      .returning("id").executeTakeFirst();
+    if (!held) throw new BrainError("conflict");
+  }
+
+  private async purgeNotes(source: Source, signal: AbortSignal): Promise<boolean> {
+    const { db, vault, now } = this.options;
+    const originId = sourceGoogleOrigin(source);
+    const origins = JSON.stringify([{ connectionId: originId, purpose: BRAIN_GOOGLE_PURPOSE }]);
+    let cursor: string | undefined;
+    let complete = true;
+    for (;;) {
+      await this.renew(db, source, signal);
+      let query = db.selectFrom("brain_source_artifacts as a").select(["a.id", "a.ref", "a.write_until"])
+        .select(sql<string | null>`(SELECT c.content_hash FROM google_copy_registry c
+          WHERE c.owner_id = ${source.scope_id} AND c.kind = 'derived' AND c.entity_ref = 'brain-note-' || a.id
+            AND c.origins @> ${origins}::jsonb AND c.state <> 'deleted')`.as("block_hash"))
+        .where("a.source_id", "=", source.id).where("a.kind", "=", "note");
+      if (cursor) query = query.where("a.id", ">", cursor);
+      const notes = await query.orderBy("a.id").limit(NOTE_BATCH).execute();
+      if (!notes.length) return complete;
+      const verified: TrackedNote[] = [];
+      for (const note of notes) {
+        signal.throwIfAborted();
+        if (note.write_until && note.write_until > now()) {
+          complete = false;
+          continue;
+        }
+        try {
+          if (await scrubDerivedNote(vault, note, source.id)) verified.push(note);
+          else complete = false;
+        } catch (error: unknown) {
+          // A busy or replaced file is local to this artifact. Unrelated receipts can still settle.
+          if (!(error instanceof BrainError) || !["conflict", "invalid", "too_large"].includes(error.code)) throw error;
+          complete = false;
+        }
+      }
+      if (verified.length) await db.transaction().execute(async trx => {
+        await this.renew(trx, source, signal);
+        // Older watchers could cache the moved text before its source was known.
+        await sql`DELETE FROM brain_items i USING brain_sources v
+          WHERE v.id = i.source_id AND v.kind = 'vault' AND v.scope_kind = 'personal' AND v.scope_id = ${source.scope_id}
+            AND i.scope_id = ${source.scope_id} AND i.kind = 'note' AND i.external_id = i.path
+            AND i.path = ANY(${verified.map(note => note.ref)}::text[])`.execute(trx);
+        const removed = await trx.deleteFrom("brain_source_artifacts").where("source_id", "=", source.id)
+          .where(eb => eb.or(verified.map(note => eb.and([eb("id", "=", note.id), eb("ref", "=", note.ref)]))))
+          .returning("id").execute();
+        if (removed.length !== verified.length) throw new BrainError("conflict");
+      });
+      if (verified.length && originId) {
+        // Settle these exact receipts even while another block still needs an owner decision.
+        await finishBrainCopyPurge(db, source.scope_id, originId, signal, verified.map(note => "brain-note-" + note.id));
+      }
+      cursor = notes.at(-1)!.id;
     }
   }
 

@@ -15,6 +15,7 @@ import { registerFileJobRoutes } from "../../packages/gateway/src/file-jobs/rout
 import { batchRename, moveWithoutReplacing, type BatchRenameFs } from "../../packages/gateway/src/file-jobs/batch-rename.js";
 import { prepareBrainFileMoves, type BrainFileMovesPort } from "../../packages/gateway/src/files/brain-file-moves.js";
 import { recoverInterruptedFileMoves } from "../../packages/gateway/src/files/recover-file-moves.js";
+import { recordLearnedNote } from "./brain/sources/learned-note-receipt.js";
 import { flagsOn, OWNER } from "./brain/brain-test-support.js";
 
 /**
@@ -58,9 +59,9 @@ async function seed(paths: string[]) {
     connection_id: account, google_consent_id: consent, google_origin_id: originId, status: "complete" })
     .returning("id").executeTakeFirstOrThrow();
   for (const path of paths) {
-    await brain.runtime!.vault.write({ path, baseEtag: null,
-      content: `Owner text for ${path}\n<!-- matrix:derived source=${source.id} -->\nLearned line\n<!-- /matrix:derived -->\n` });
-    await db.insertInto("brain_source_artifacts").values({ source_id: source.id, kind: "note", ref: path }).execute();
+    const block = `<!-- matrix:derived source=${source.id} -->\nLearned line\n<!-- /matrix:derived -->\n`;
+    await recordLearnedNote(db, OWNER, source.id, originId, consent, path, block);
+    await brain.runtime!.vault.write({ path, baseEtag: null, content: `Owner text for ${path}\n${block}` });
   }
   return { ownerId: OWNER, googleAccountId: account, consentId: consent, originId, commandId: randomUUID(), revision: 1 };
 }

@@ -125,7 +125,13 @@ export function createBrainRoutes(options: BrainRouteOptions): Hono {
     if (!(await options.flags.isEnabled("brain_personal_apps"))) throw new BrainError("unavailable");
     const service = runtime().sources;
     if (!service) throw new BrainError("unavailable");
-    return c.json(await service.status(owner(c), BrainSourceRefSchema.parse(c.req.param("source"))));
+    const status = await service.status(owner(c), BrainSourceRefSchema.parse(c.req.param("source")));
+    if (status.error === "note_unverified") {
+      // Older settings clients validate a closed error enum. They can still show incomplete Forget.
+      c.header("Brain-Forget-Reason", status.error);
+      return c.json({ ...status, error: "unavailable" as const });
+    }
+    return c.json(status);
   });
 
   app.get("/vault/tree", async (c) => {

@@ -12,6 +12,7 @@ import type { BrainDatabase } from "../../../../packages/gateway/src/brain/datab
 import { startBrain } from "../../../../packages/gateway/src/startup/brain.js";
 import { googleContextOriginId } from "../../../../packages/gateway/src/google-data/runtime/contexts.js";
 import { recoverInterruptedFileMoves } from "../../../../packages/gateway/src/files/recover-file-moves.js";
+import { recordLearnedNote } from "./learned-note-receipt.js";
 import { flagsOn, OWNER } from "../brain-test-support.js";
 
 it.each(["single","phase1","partial","replacement"])("restarts the actual Files %s publication", async mode => {
@@ -35,8 +36,9 @@ it.each(["single","phase1","partial","replacement"])("restarts the actual Files 
       connection_id:account,google_consent_id:consent,google_origin_id:origin}).returning("id").executeTakeFirstOrThrow();
     for (const name of ["Ada","Bo"]) {
       const path = `People/${name}.md`;
-      await brain.runtime!.vault.write({path,baseEtag:null,content:`Owner wrote ${name}\n<!-- matrix:derived source=${source.id} -->\nLearned detail\n<!-- /matrix:derived -->\n`});
-      await db.insertInto("brain_source_artifacts").values({source_id:source.id,kind:"note",ref:path}).execute();
+      const block = `<!-- matrix:derived source=${source.id} -->\nLearned detail\n<!-- /matrix:derived -->\n`;
+      await recordLearnedNote(db, OWNER, source.id, origin, consent, path, block);
+      await brain.runtime!.vault.write({path,baseEtag:null,content:`Owner wrote ${name}\n${block}`});
     }
     await writeFile(join(home,"brain/People/Owner.md"),"Untracked personal note");
     const capture = {clientCaptureId:randomUUID(),text:"Owner capture",channel:"overlay" as const,target:{kind:"note" as const,path:"People/Ada.md"}};
@@ -78,8 +80,9 @@ it.each(["single","phase1","partial","replacement"])("restarts the actual Files 
       try {
         const source = await live.db.insertInto("brain_sources").values({scope_kind:"personal",scope_id:otherId,kind:"gmail",status:"complete",
           connection_id:otherAccount,google_consent_id:otherConsent,google_origin_id:otherOrigin}).returning("id").executeTakeFirstOrThrow();
-        await other.runtime!.vault.write({path:"People/Bo.md",baseEtag:null,content:`Second owner's text\n<!-- matrix:derived source=${source.id} -->\nSecond learned line\n<!-- /matrix:derived -->\n`});
-        await live.db.insertInto("brain_source_artifacts").values({source_id:source.id,kind:"note",ref:"People/Bo.md"}).execute();
+        const block = `<!-- matrix:derived source=${source.id} -->\nSecond learned line\n<!-- /matrix:derived -->\n`;
+        await recordLearnedNote(live.db, otherId, source.id, otherOrigin, otherConsent, "People/Bo.md", block);
+        await other.runtime!.vault.write({path:"People/Bo.md",baseEtag:null,content:`Second owner's text\n${block}`});
         await other.runtime!.sources!.purgeDelivery({ownerId:otherId,googleAccountId:otherAccount,consentId:otherConsent,originId:otherOrigin,revision:1,commandId:randomUUID()},AbortSignal.timeout(10_000));
         const second = await readFile(join(otherHome,"brain/People/Bo.md"),"utf8");
         expect(second).toContain("Second owner's text");
