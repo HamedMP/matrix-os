@@ -50,3 +50,16 @@ it("keeps the composer mounted when a pending transcript replaces the Studio her
   view.rerender(<ChatNewChatContent {...props} body={<p>Pending reply</p>} />);
   expect(screen.getByText("Typed 1")).toBeTruthy();
 });
+
+// Fault (QA :3890): the host's connection-recovery line, added by wrapHero next to the hero, became a direct child of
+// the full-width Studio column and rendered against the sidebar instead of inside the centred 716 px hero column.
+it("keeps whatever the host adds around the Studio hero inside the centred hero column", () => {
+  render(<ChatNewChatContent logo={null} layout="wide" composer={composer} onSelect={vi.fn()} studio={{}}
+    wrapHero={(hero) => <>{hero}<section aria-label="Chat connection recovery">Check connection</section></>} />);
+  const recovery = screen.getByRole("region", { name: "Chat connection recovery" });
+  const column = recovery.parentElement!;
+  expect(column.getAttribute("data-slot")).toBe("chat-studio-hero");
+  expect(column.className).toContain("mx-auto");
+  expect(column.className).toContain("max-w-[716px]");
+  expect(column.contains(screen.getByRole("heading"))).toBe(true);
+});
