@@ -20,6 +20,7 @@ import { WHATSAPP_SCHEMA_REVISION } from './whatsapp-migration-revision.js';
 import { migrateMessagingV2 } from './migrations/messaging-v2.js';
 import { MESSAGING_V2_SCHEMA_REVISION } from './messaging-v2-migration-revision.js';
 import { DISCOVERY_PUBLIC_SCHEMA_REVISION, migrateDiscoveryPublic } from '../discovery/migration.js';
+import { migrateStudioRail, STUDIO_RAIL_SCHEMA_REVISION } from '../studio-rail/migration.js';
 
 import { migratePlatformExternalActions } from '../public-api/external-action-log.js';
 import { migrateApiTokenRevocations } from '../api-tokens/revocation-queue.js';
@@ -68,4 +69,6 @@ export async function runPlatformStartupMigrations(db: Kysely<PlatformDatabase>)
   });
   await runPlatformMigration(db, migrateMessagingV2, { scope: 'messaging-v2', revision: MESSAGING_V2_SCHEMA_REVISION, deadlockAttempts: 12 });
   await runPlatformMigration(db, migrateDiscoveryPublic, { scope: 'discovery-public', revision: DISCOVERY_PUBLIC_SCHEMA_REVISION, deadlockAttempts: 12 });
+  // D66: the signed-in owner's Studio rail, in its own scope so it never moves another marker.
+  await runPlatformMigration(db, migrateStudioRail, { scope: 'studio-rail', revision: STUDIO_RAIL_SCHEMA_REVISION, deadlockAttempts: 12 });
 }

@@ -1,6 +1,7 @@
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Check, ChevronDown, LoaderCircle, Monitor, RefreshCw } from "@renderer/lib/hugeicons";
 import { matrixComputerAvailabilityLabel } from "@matrix-os/contracts";
+import { displayComputerName } from "@matrix-os/ui/studio";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { DESKTOP_Z_INDEX } from "../../design/layering";
 import { useConnection } from "../../stores/connection";
@@ -9,8 +10,8 @@ import { useUi } from "../../stores/ui";
 
 
 function fallbackComputerLabel(slot: string): string {
-  if (slot === "primary") return "Main Computer";
-  return `${slot.split("-").map((part) => `${part.charAt(0).toUpperCase()}${part.slice(1)}`).join(" ")} Computer`;
+  if (slot === "primary") return "Main computer";
+  return `${slot.split("-").map((part) => `${part.charAt(0).toUpperCase()}${part.slice(1)}`).join(" ")} computer`;
 }
 
 export default function RuntimeComputerMenu({ collapsed }: { collapsed: boolean }) {
@@ -49,7 +50,7 @@ export default function RuntimeComputerMenu({ collapsed }: { collapsed: boolean 
       ?? null,
     [computers, selectedSlot],
   );
-  const currentLabel = current?.label ?? fallbackComputerLabel(selectedSlot);
+  const currentLabel = current ? displayComputerName(current.label) : fallbackComputerLabel(selectedSlot);
   const baseVisibleLabel = selectedSlot === "primary" ? "Main computer" : currentLabel;
   const inventoryLoading = loadStatus === "loading" && current === null;
   const visiblyUnavailable = loadStatus === "error" || current?.availability === "unavailable";
@@ -167,7 +168,7 @@ export default function RuntimeComputerMenu({ collapsed }: { collapsed: boolean 
                       {switching ? <LoaderCircle size={14} className="animate-spin" aria-hidden="true" /> : <Monitor size={14} aria-hidden="true" />}
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-xs font-medium" style={{ color: "var(--text-primary)" }}>{computer.label}</span>
+                      <span className="block truncate text-xs font-medium" style={{ color: "var(--text-primary)" }}>{displayComputerName(computer.label)}</span>
                       <span className="block truncate text-[10px]" style={{ color: "var(--text-tertiary)" }}>
                         {selected ? "Current" : matrixComputerAvailabilityLabel(computer)} · {computer.handle}
                       </span>

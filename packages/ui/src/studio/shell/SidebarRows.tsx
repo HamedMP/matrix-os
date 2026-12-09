@@ -2,6 +2,8 @@ import type { CSSProperties, KeyboardEvent, MouseEvent, ReactNode } from "react"
 import { ChevronDown, Plus } from "lucide-react";
 import { STUDIO_COMPUTER_ICONS, STUDIO_KIND_ICONS, type StudioComputerIconKind, type StudioStatusKind } from "../icon-map.js";
 import { Status } from "../primitives/Status.js";
+import { ComputerMark } from "../primitives/ComputerMark.js";
+import type { ComputerIdentity } from "../computers/computer-identity.js";
 import type { MachineConnection } from "../primitives/primitive-model.js";
 
 interface RowBase {
@@ -49,17 +51,19 @@ export interface ComputerRowProps extends RowBase {
   /** Tree variant shows the chevron and a + on hover; the top pane does not. */
   tree?: boolean;
   onNew?: () => void;
+  /** With several computers, the computer's mark (Figma section 89) replaces the kind icon. */
+  identity?: ComputerIdentity;
   indent?: number;
 }
 
 /** A computer row: dot, name, one meta word ("7 running", "local", "ssh", "retry 3", "3d ago"). */
-export function ComputerRow({ label, kind, connection, meta, stale, tree, onNew, indent = 0, ...base }: ComputerRowProps) {
+export function ComputerRow({ label, kind, connection, meta, stale, tree, onNew, identity, indent = 0, ...base }: ComputerRowProps) {
   const Icon = STUDIO_COMPUTER_ICONS[kind];
   const dim = connection === "offline" || connection === "unavailable";
   return (
     <div {...rowProps(base, `${label}, ${meta}`)} data-dim={dim ? "true" : undefined} style={{ ...base.style, paddingLeft: 8 + indent }}>
       {tree ? <ChevronDown className="st-row-chevron" data-expanded={base.expanded ? "true" : "false"} aria-hidden /> : null}
-      <Icon aria-hidden strokeWidth={1.75} />
+      {identity ? <ComputerMark identity={identity} /> : <Icon aria-hidden strokeWidth={1.75} />}
       <span className="st-row-label" data-weight={tree ? "medium" : undefined}>{label}</span>
       <span className="st-dot" data-state={connection} data-stale={stale ? "true" : undefined} aria-hidden />
       <span className={onNew ? "st-row-meta st-row-meta-hideable" : "st-row-meta"} data-tone={connection === "reconnecting" ? "working" : dim ? "failed" : undefined}>{meta}</span>
@@ -73,14 +77,14 @@ export function ComputerRow({ label, kind, connection, meta, stale, tree, onNew,
   );
 }
 
-export interface ProjectRowProps extends RowBase { name: string; meta?: string; indent?: number }
+export interface ProjectRowProps extends RowBase { name: string; meta?: string; indent?: number; loose?: boolean }
 
 /** Figma Project row `3031:122`: chevron, letter tile, name, branch meta. */
-export function ProjectRow({ name, meta, indent = 12, ...base }: ProjectRowProps) {
+export function ProjectRow({ name, meta, indent = 12, loose, ...base }: ProjectRowProps) {
   return (
     <div {...rowProps(base, meta ? `${name}, ${meta}` : name)} style={{ ...base.style, paddingLeft: 8 + indent }}>
       <ChevronDown className="st-row-chevron" data-expanded={base.expanded ? "true" : "false"} aria-hidden />
-      <span className="st-row-tile" aria-hidden>{name.slice(0, 1).toLowerCase()}</span>
+      <span className="st-row-tile" aria-hidden>{loose ? <STUDIO_KIND_ICONS.terminal strokeWidth={1.75} /> : name.slice(0, 1).toLowerCase()}</span>
       <span className="st-row-label">{name}</span>
       {meta ? <span className="st-row-meta">{meta}</span> : null}
       {base.hoverAction}

@@ -12,21 +12,25 @@ import type { PublicApiBinding } from "#public-api/bindings";
 // import * as growth from "#public-api/domains/growth";
 import * as mcp from "#public-api/domains/mcp";
 import * as agents from "#public-api/domains/agents";
+import * as studioRail from "#public-api/domains/studio-rail";
 
 export const DOMAIN_SCOPES = {
   // ...growth.SCOPES,
   ...mcp.SCOPES,
   ...agents.SCOPES,
+  ...studioRail.SCOPES,
 } as const satisfies Record<string, AppOsScopeDefinition>;
 
 export const DOMAIN_OPERATIONS = {
   // ...growth.OPERATIONS,
   ...mcp.OPERATIONS,
   ...agents.OPERATIONS,
+  ...studioRail.OPERATIONS,
 } as const satisfies Record<string, AppOsOperation & { scope: string }>;
 
 export const DOMAIN_BINDINGS = {
   // ...growth.BINDINGS,
   ...mcp.BINDINGS,
   ...agents.BINDINGS,
+  ...studioRail.BINDINGS,
 } as const satisfies Record<string, PublicApiBinding>;

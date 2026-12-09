@@ -118,17 +118,30 @@ export interface StudioInfoDisclosureProps {
   className?: string;
 }
 
-/** Figma 88 `Studio/Info tip`, state `disclosure` (3386:236727): "Details ▸" reveals the detail in place. */
+/**
+ * Figma 88 `Studio/Info tip`, state `disclosure` (3386:236727): "Details ▸" reveals the detail in place.
+ * The body exists only while open, and `aria-controls` names it only then.
+ */
 export function StudioInfoDisclosure({ label = "Details", children, defaultOpen = false, className }: StudioInfoDisclosureProps) {
   const id = useId();
   const [open, setOpen] = useState(defaultOpen);
   const Chevron = open ? ChevronDown : ChevronRight;
   return (
     <div className={cn("st-disclosure", className)}>
-      <button type="button" className="st-disclosure-trigger" aria-expanded={open} aria-controls={id} onClick={() => setOpen((value) => !value)}>
+      <button type="button" className="st-disclosure-trigger" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen((value) => !value)}>
         {label}<Chevron aria-hidden strokeWidth={1.75} />
       </button>
-      <div id={id} className="st-disclosure-body" hidden={!open}>{children}</div>
+      {open ? <div id={id} className="st-disclosure-body">{children}</div> : null}
     </div>
   );
+}
+
+/** WS-3's names for the same primitive (one implementation; `side` is the preferred side). */
+export interface InfoTipProps { label: string; children: ReactNode; side?: Side }
+export function InfoTip({ label, children, side }: InfoTipProps) {
+  return <StudioInfoTip label={label} position={side}>{children}</StudioInfoTip>;
+}
+export type InfoDisclosureProps = Omit<StudioInfoDisclosureProps, "className">;
+export function InfoDisclosure(props: InfoDisclosureProps) {
+  return <StudioInfoDisclosure {...props} />;
 }

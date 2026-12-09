@@ -11,7 +11,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { StudioInfoDisclosure, StudioInfoTip } from "@matrix-os/ui/studio";
+import { InfoDisclosure, InfoTip, StudioInfoDisclosure, StudioInfoTip } from "@matrix-os/ui/studio";
 
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
@@ -97,12 +97,27 @@ describe("Studio Info tip (Figma 88, 3386:236729)", () => {
     render(<StudioInfoDisclosure label="Details">Runs on your Main computer every weekday.</StudioInfoDisclosure>);
     const trigger = screen.getByRole("button", { name: "Details" });
     expect(trigger).toHaveAttribute("aria-expanded", "false");
-    const region = document.getElementById(trigger.getAttribute("aria-controls")!)!;
-    expect(region).not.toBeVisible();
+    expect(trigger).not.toHaveAttribute("aria-controls");
+    expect(screen.queryByText("Runs on your Main computer every weekday.")).toBeNull();
     fireEvent.click(trigger);
     expect(trigger).toHaveAttribute("aria-expanded", "true");
+    const region = document.getElementById(trigger.getAttribute("aria-controls")!)!;
     expect(region).toBeVisible();
     expect(region).toHaveTextContent("Runs on your Main computer every weekday.");
+    fireEvent.click(trigger);
+    expect(screen.queryByText("Runs on your Main computer every weekday.")).toBeNull();
+  });
+
+  it("keeps WS-3's InfoTip and InfoDisclosure names on the same implementation", async () => {
+    render(<><InfoTip label="About Supervised">Matrix asks before it changes files.</InfoTip><InfoDisclosure>Each computer keeps its own files.</InfoDisclosure></>);
+    const trigger = screen.getByRole("button", { name: "About Supervised" });
+    act(() => { trigger.focus(); });
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Matrix asks before it changes files.");
+    expect(trigger).toHaveAttribute("aria-describedby", screen.getByRole("tooltip").id);
+    const toggle = screen.getByRole("button", { name: "Details" });
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Each computer keeps its own files.")).toBeVisible();
   });
 
   it("styles the trigger, raised bubble and disclosure from Studio tokens only", () => {

@@ -174,6 +174,29 @@ describe("AppLauncher", () => {
     expect(screen.queryByRole("button", { name: /missing slug/i })).toBeNull();
   });
 
+  // Copy P1 (bugs/visual-copy-studio-shell.md #3): tiles cut names to "Expense Track…". Names wrap to two lines
+  // and the full name shows on hover.
+  it("wraps long app names to two lines with the full name on hover", async () => {
+    useConnection.setState({
+      status: "signed-in",
+      handle: "operator",
+      platformHost: "https://platform.test",
+      runtimeSlot: "primary",
+      api: {
+        forRuntime() { return this; },
+        get: vi.fn().mockResolvedValue({ apps: [{ slug: "expense", name: "Expense Tracker Pro" }] }),
+      } as never,
+    });
+    clearDesktopApps();
+
+    render(<AppLauncher presentation="surface" />);
+
+    const label = await screen.findByTitle("Expense Tracker Pro");
+    expect(label.textContent).toContain("Expense Tracker Pro");
+    expect(label.className).toContain("line-clamp-2");
+    expect(label.className).not.toContain("truncate");
+  });
+
   it("offers no standalone app share: projects are the only live-shareable resource", async () => {
     render(<AppLauncher />);
 

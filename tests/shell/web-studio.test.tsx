@@ -154,7 +154,7 @@ describe("Web Studio", () => {
     render(<WebViewHost />);
     fireEvent.click(screen.getByRole("button", { name: "Apps" }));
     fireEvent.click(screen.getByRole("button", { name: "apps page" }));
-    expect(screen.getByRole("region", { name: /Nothing open on/ })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: /Nothing open in/ })).toBeInTheDocument();
   });
 
   it("Settings opens the real Settings overlay, and the Apps page keeps tabs mounted", () => {
@@ -265,6 +265,8 @@ describe("Web Studio", () => {
     useWebStudioShell.setState({ active: true });
     render(<WebViewHost />);
     await waitFor(() => expect(useCommandStore.getState().commands.has("app:__terminal__")).toBe(true));
+    // Visual QA (studio-palette-no-files): typing "Files" must find Files.
+    expect(useCommandStore.getState().commands.get("app:__file-browser__")?.label).toBe("Files");
     act(() => { useCommandStore.getState().commands.get("app:__terminal__")!.execute(); });
     expect(useWindowManager.getState().windows.map((w) => w.path)).toEqual(["__terminal__"]);
     act(() => { useCommandStore.getState().commands.get("app:__settings__")!.execute(); });
@@ -358,7 +360,7 @@ describe("Web Studio", () => {
     fireEvent.click(screen.getAllByRole("treeitem").find((row) => row.textContent?.includes("api"))!);
     expect(screen.queryByRole("button", { name: "apps page" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Apps" }));
-    fireEvent.click(screen.getByRole("button", { name: "New…" }));
+    fireEvent.click(screen.getAllByRole("button", { name: /^New in / })[0]!);
     expect(screen.queryByRole("button", { name: "apps page" })).toBeNull();
   });
 

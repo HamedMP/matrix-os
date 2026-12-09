@@ -1,10 +1,11 @@
 import type { ShortcutActionId } from "@matrix-os/contracts/keyboard-shortcuts";
 import { create } from "zustand";
+import { toast } from "sonner";
 import { useTabs, type Tab } from "../../stores/tabs";
 import { closeApp, focusApp } from "../desktop-shell/app-switching";
 import type { SidebarRow } from "@matrix-os/ui/studio";
 import { localSessionName } from "../terminal-window/use-local-terminals";
-import { openSingleTerminalTab } from "../terminal/open-single-terminal-tab";
+import { openLocalTerminalTab, openSingleTerminalTab } from "../terminal/open-single-terminal-tab";
 
 const MAX_HIDDEN = 50;
 
@@ -45,12 +46,62 @@ export function closeStudioTab(id: string): void {
   }
 }
 
+interface StudioTarget {
+  /** The sidebar's computer selection: "all", "local" (This Mac), "ssh:<name>" or a Matrix computer id. */
+  selection: "all" | string;
+  setSelection(selection: "all" | string): void;
+  /** This window's Matrix computer id (`computer:<slot>`), set by the Studio root. */
+  currentComputerId: string | null;
+  setCurrentComputer(computerId: string | null): void;
+}
+
+/** Shared by the sidebar, ⌘T, the tab bar +, the sidebar + and the palette, so they agree on the target. */
+export const useStudioTarget = create<StudioTarget>()((set) => ({
+  selection: "all",
+  setSelection: (selection) => set({ selection }),
+  currentComputerId: null,
+  setCurrentComputer: (currentComputerId) => set({ currentComputerId }),
+}));
+
+export type NewTerminalTarget = { kind: "matrix" } | { kind: "local"; machine?: string } | { kind: "other"; computerId: string };
+
 /**
- * Studio's New terminal (D42, Figma 3b.1): one session opened as a single terminal pane, so Studio's sidebar
- * stays the session navigator (falls back to the Terminals tab and its retry when no session can be created).
+ * Where a new terminal starts (Hamed P0 item 15): the chosen computer; with All computers, the active tab's
+ * computer (a This Mac session → This Mac); otherwise this window's Matrix computer. Another Matrix computer
+ * can't be reached from this window, which the caller says instead of starting on the wrong one.
  */
-export async function openNewStudioTerminal(): Promise<void> {
-  await openSingleTerminalTab();
+export function resolveNewTerminalTarget(chosen: string, activeTab: Pick<Tab, "kind" | "sessionName"> | undefined, currentComputerId: string | null): NewTerminalTarget {
+  if (chosen === "local") return { kind: "local" };
+  if (chosen.startsWith("ssh:")) return { kind: "local", machine: chosen.slice("ssh:".length) };
+  if (chosen !== "all") return currentComputerId === null || chosen === currentComputerId ? { kind: "matrix" } : { kind: "other", computerId: chosen };
+  if (activeTab?.kind === "terminal" && activeTab.sessionName?.startsWith(localSessionName(""))) return { kind: "local" };
+  return { kind: "matrix" };
+}
+
+/**
+ * Studio's New terminal (D42, Figma 3b.1): one session opened as a single terminal pane on the target computer,
+ * so Studio's sidebar stays the session navigator. `computerId` is a computer row's own "+"; otherwise the
+ * sidebar selection decides. A Matrix computer falls back to the Terminals tab and its retry when no session can
+ * be created; This Mac and SSH machines retry on the same machine.
+ */
+export async function openNewStudioTerminal(computerId?: string): Promise<void> {
+  const { tabs, activeTabId } = useTabs.getState();
+  const { selection, currentComputerId } = useStudioTarget.getState();
+  const target = resolveNewTerminalTarget(computerId ?? selection, tabs.find((tab) => tab.id === activeTabId), currentComputerId);
+  if (target.kind === "other") {
+    toast.info("Open that computer to start a terminal there.");
+    return;
+  }
+  // A terminal takes seconds to start. If the user switches tabs meanwhile (Ctrl+1, a click), their choice
+  // stands: the new terminal opens behind it instead of taking over when it arrives.
+  let movedOn = false;
+  const background = () => (movedOn = useTabs.getState().activeTabId !== activeTabId);
+  if (target.kind === "local") {
+    if (!(await openLocalTerminalTab(target.machine, { background }))) return;
+  } else {
+    await openSingleTerminalTab({ background });
+  }
+  if (movedOn) return;
   const active = useTabs.getState().activeTabId;
   if (active) activateStudioTab(active);
 }

@@ -1,6 +1,7 @@
 import type { StudioTabKind } from "@matrix-os/contracts/studio";
-import type { TabView } from "@matrix-os/ui/studio";
+import { tabSurfaceMeta, type TabView } from "@matrix-os/ui/studio";
 import type { Tab, TabKind } from "../../stores/tabs";
+import { LOCAL_TERMINAL_SESSION_PREFIX } from "../../../../shared/local-terminals";
 
 const STUDIO_KIND: Record<TabKind, StudioTabKind> = {
   home: "builtin", browser: "builtin", work: "chat", chat: "chat", projects: "project", project: "project",
@@ -8,15 +9,19 @@ const STUDIO_KIND: Record<TabKind, StudioTabKind> = {
   vscode: "builtin", notes: "app", apps: "app", app: "app", settings: "builtin", shared: "chat", studio: "builtin",
 };
 
-export interface StudioComputerChip { name: string; kind: TabView["computer"]["kind"]; connection: TabView["computer"]["connection"] }
+export type StudioComputerChip = TabView["computer"];
 
-/** Electron tabs → Studio tab strip entries; every tab carries the current computer's chip (R10). */
-export function desktopTabViews(tabs: readonly Tab[], computer: StudioComputerChip): TabView[] {
+/**
+ * Electron tabs → Studio tab strip entries; each tab carries its computer's chip (R10): a terminal on this
+ * device's core (a `local:` session) carries the local computer, every other tab the current Matrix computer.
+ */
+export function desktopTabViews(tabs: readonly Tab[], computer: StudioComputerChip, local?: StudioComputerChip): TabView[] {
   return tabs.map((tab) => ({
     id: tab.id,
     title: tab.kind === "work" ? tab.chatTitle ?? tab.title : tab.title,
     kind: tab.kind === "studio" && tab.studioRef ? tab.studioRef.kind : STUDIO_KIND[tab.kind],
     badge: "none",
-    computer,
+    scope: tab.kind === "studio" && tab.studioRef ? tabSurfaceMeta(tab.studioRef).scope : null,
+    computer: local && tab.kind === "terminal" && tab.sessionName?.startsWith(LOCAL_TERMINAL_SESSION_PREFIX) ? local : computer,
   }));
 }
