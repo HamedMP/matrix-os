@@ -2,7 +2,8 @@ import { Check, LoaderCircle, Monitor, RefreshCw } from "@renderer/lib/hugeicons
 import { useMemo, useEffect } from "react";
 import { createOwnedComputersTransport } from "../owned-computers-transport";
 import { OwnedComputersPanel } from "@matrix-os/ui/owned-computers";
-import { COMPUTE_NODES_FLAG, useComputeNodeRows } from "@matrix-os/ui/compute-onboarding";
+import { ADD_COMPUTER_TITLE, COMPUTE_NODES_FLAG, addComputerTabRef, useComputeNodeRows } from "@matrix-os/ui/compute-onboarding";
+import { studioHost } from "@matrix-os/ui/studio";
 import { useDesktopFlagLookup } from "../../studio/use-desktop-studio-flags";
 import {
   matrixComputerAvailabilityLabel,
@@ -168,7 +169,8 @@ export default function RuntimeSection() {
       </Card>
       <Card>
         {ownedTransport ? (
-          <OwnedComputersPanel scope={JSON.stringify([userId, authGeneration, platformHost])} transport={ownedTransport} onChanged={() => { void refresh({ force: true }); }} trailingRows={nodeRows} />
+          <OwnedComputersPanel scope={JSON.stringify([userId, authGeneration, platformHost])} transport={ownedTransport} onChanged={() => { void refresh({ force: true }); }} trailingRows={nodeRows}
+            onPairNode={isFlagOn(COMPUTE_NODES_FLAG) ? () => studioHost.host.openTab(addComputerTabRef(), { title: ADD_COMPUTER_TITLE }) : undefined} />
         ) : (
           <Empty text="Sign in to manage your own computers." />
         )}

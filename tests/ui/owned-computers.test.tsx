@@ -251,6 +251,20 @@ describe("OwnedComputersPanel", () => {
     expect(screen.getByRole("button", { name: "Copy install command" })).toBeTruthy();
   });
 
+  // Figma 3g.8 with paired nodes in the same list: Add offers installing Matrix on a computer or pairing
+  // matrix-node; pairing stays possible when the owned limit is reached. Fault: node pairing had no way in.
+  it("offers install or matrix-node pairing from one Add menu", async () => {
+    const onPairNode = vi.fn();
+    render(<OwnedComputersPanel scope="a" onPairNode={onPairNode}
+      transport={transport([computer(), computer({ machineId: ID_B }), computer({ machineId: ID_C })])} />);
+    const add = await screen.findByRole("button", { name: /Add a computer/ });
+    expect((add as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.keyDown(add, { key: "Enter" });
+    expect(screen.getByRole("menuitem", { name: "Install on a computer" }).getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Pair with matrix-node" }));
+    await waitFor(() => expect(onPairNode).toHaveBeenCalled());
+  });
+
   it("disables adding at the limit and explains why", async () => {
     render(<OwnedComputersPanel scope="a" transport={transport([computer(), computer({ machineId: ID_B }), computer({ machineId: ID_C })])} />);
     const add = await screen.findByRole("button", { name: "Add a computer" });

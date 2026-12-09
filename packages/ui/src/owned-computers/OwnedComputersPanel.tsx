@@ -5,6 +5,7 @@ import { Button } from "../Button";
 import { Pencil, Plus, Server, Trash2 } from "lucide-react";
 import { IconButton } from "../studio/primitives/IconButton";
 import { Pill } from "../studio/primitives/Pill";
+import { Menu } from "../studio/shell/Menu";
 import { Input } from "../Input";
 import { Dialog } from "../Dialog";
 import { DialogFooter } from "../DialogFooter";
@@ -45,18 +46,21 @@ export interface OwnedComputersPanelProps {
   leadingRow?: ReactNode;
   /** Figma 3g.8: host-supplied rows after the owned computers (paired matrix-node machines), in the same list. */
   trailingRows?: readonly ReactNode[];
+  /** Opens matrix-node pairing; with it, Add becomes a menu (install Matrix / pair a node). */
+  onPairNode?: () => void;
 }
 
 export function OwnedComputersPanel(props: OwnedComputersPanelProps) {
-  return <OwnedComputersContent key={props.scope} transport={props.transport} onChanged={props.onChanged} leadingRow={props.leadingRow} trailingRows={props.trailingRows} />;
+  return <OwnedComputersContent key={props.scope} transport={props.transport} onChanged={props.onChanged} leadingRow={props.leadingRow}
+    trailingRows={props.trailingRows} onPairNode={props.onPairNode} />;
 }
 
 function logFailure(operation: OwnedComputersFailure, error: unknown) {
   console.warn(`[owned-computers] ${operation} failed`, error instanceof Error ? error.name : "UnknownError");
 }
 
-function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows = [] }: {
-  transport: OwnedComputersTransport; onChanged?: () => void; leadingRow?: ReactNode; trailingRows?: readonly ReactNode[];
+function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows = [], onPairNode }: {
+  transport: OwnedComputersTransport; onChanged?: () => void; leadingRow?: ReactNode; trailingRows?: readonly ReactNode[]; onPairNode?: () => void;
 }) {
   // The host's own rows (Main computer, paired nodes) stay listed whatever the owned-computers read does.
   const hostRows = leadingRow || trailingRows.length > 0
@@ -232,7 +236,15 @@ function OwnedComputersContent({ transport, onChanged, leadingRow, trailingRows 
         <div className="mx-computers__actions">
           <Button tone="studio" variant="ghost" size="sm" onClick={() => setShowHost(true)}>Host computer</Button>
           <Button tone="studio" variant="ghost" size="sm" onClick={() => load("background")}>Refresh</Button>
-          {list.computers.length > 0 || trailingRows.length > 0 ? (
+          {onPairNode ? (
+            // Pairing a node is not counted against the owned-computer limit, so Add stays open at the limit.
+            <Menu label="Add a computer" align="end" trigger={
+              <Button tone="studio" variant="outline" size="sm"><Plus aria-hidden size={12} />Add a computer</Button>
+            } sections={[{ id: "add", items: [
+              { id: "install", label: "Install on a computer", disabled: atLimit, onSelect: () => setShowInstall(true) },
+              { id: "pair", label: "Pair with matrix-node", onSelect: onPairNode },
+            ] }]} />
+          ) : list.computers.length > 0 || trailingRows.length > 0 ? (
             <Button
               tone="studio"
               variant="outline"
