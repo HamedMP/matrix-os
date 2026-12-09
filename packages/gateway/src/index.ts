@@ -110,7 +110,6 @@ export { createMessagingRoutes } from "./messages/routes.js";
 export { MessagingError, mapMessagingError } from "./messages/errors.js";
 export { MessagingKyselyRepository } from "./messages/repository.js";
 export { MessagingBridgeStore } from "./messages/bridge-store.js";
-export { createMessagingBridgeRoutes } from "./messages/bridge-routes.js";
 export { createMessagingBridgeRuntime } from "./messages/bridge-runtime.js";
 export { createPermissionRegistry } from "./messages/permission-registry.js";
 export { createHermesCapabilityToken, verifyHermesCapabilityToken } from "./messages/hermes-capability.js";

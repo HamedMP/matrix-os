@@ -28,7 +28,6 @@ import { MESSAGING_APP_SERVICE_BODY_LIMIT } from "./constants.js";
 import { createAutomationActionRunner } from "./automation-actions.js";
 import { evaluateAutomationRules } from "./automation-evaluator.js";
 import { createMessagingBridgeHealthService, type MessagingBridgeHealthService } from "./bridge-health.js";
-import { createMessagingBridgeRoutes } from "./bridge-routes.js";
 import type { MessagingBridgeService } from "./bridge-service.js";
 
 export interface MessagingRouteDeps {
@@ -92,7 +91,6 @@ async function deliverApprovedReply(deps: MessagingRouteDeps, ownerId: string, a
 
 export function createMessagingRoutes(deps: MessagingRouteDeps): Hono {
   const app = new Hono();
-  app.route("/bridge", createMessagingBridgeRoutes({ getOwnerId: deps.getOwnerId, service: deps.bridge ?? null }));
   const healthService = createMessagingBridgeHealthService(deps.repository);
   const routeBodyLimit = bodyLimit({ maxSize: MESSAGING_ROUTE_BODY_LIMIT, onError: bodyTooLarge });
   const deleteBodyLimit = bodyLimit({ maxSize: MESSAGING_DELETE_BODY_LIMIT, onError: bodyTooLarge });
