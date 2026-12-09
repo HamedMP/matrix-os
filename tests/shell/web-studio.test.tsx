@@ -35,7 +35,10 @@ vi.mock("@/components/studio/WebTabSurfaces", async () => {
 vi.mock("@/components/Settings", () => ({ Settings: ({ open, defaultSection, studioSlots }: { open: boolean; defaultSection?: string; studioSlots?: { sidebar: HTMLElement | null; main: HTMLElement | null } }) => (open ? <div><span>settings open</span><span>section:{defaultSection}</span><span>{studioSlots?.sidebar && studioSlots.main ? "studio slots" : "window"}</span></div> : null) }));
 vi.mock("@/components/studio/use-web-studio-startup", () => ({ useWebStudioStartup: () => undefined }));
 // The sidebar lists this computer's real terminal tabs (GET /api/terminal/workspaces); one fixed tab here.
-const terminalSessions = [{ name: "tws_a:tt_api", title: "api", status: "active" as const, visualStatus: "idle" as const }];
+const terminalSessions = [
+  { name: "tws_a:tt_api", title: "api", status: "active" as const, visualStatus: "idle" as const },
+  { name: "tws_a:tt_web", title: "web", status: "active" as const, visualStatus: "idle" as const },
+];
 const openWebTerminalRef = vi.fn();
 vi.mock("@/components/studio/use-web-studio-terminals", () => ({
   useWebStudioTerminals: () => ({ sessions: terminalSessions, projects: [], failed: false, refresh: () => undefined }),
@@ -418,6 +421,18 @@ describe("Web Studio", () => {
     fireEvent.click(screen.getByRole("button", { name: "Apps" }));
     fireEvent.click(screen.getAllByRole("button", { name: /^New in / })[0]!);
     expect(screen.queryByRole("button", { name: "apps page" })).toBeNull();
+  });
+
+  // Herdr keymap (spec 2706): Cmd+] opens the next terminal in sidebar order (Ctrl+Shift+] off macOS), even from a terminal.
+  it("Cmd+] / Ctrl+Shift+] opens the next real terminal in sidebar order", () => {
+    openWebTerminalRef.mockClear();
+    useWebStudioShell.setState({ active: true });
+    render(<WebViewHost />);
+    const mac = /mac/i.test(navigator.platform);
+    fireEvent.keyDown(window, { code: "BracketRight", key: "]", metaKey: mac, ctrlKey: !mac, shiftKey: !mac });
+    expect(openWebTerminalRef).toHaveBeenLastCalledWith("tws_a:tt_api");
+    fireEvent.keyDown(window, { code: "BracketRight", key: "]", metaKey: mac, ctrlKey: !mac, shiftKey: !mac, altKey: true });
+    expect(openWebTerminalRef).toHaveBeenCalledTimes(1);
   });
 
   // Fault: the palette focusing an already-open app left the Apps page covering it.
