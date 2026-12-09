@@ -4,6 +4,7 @@
 @import "./primitives/work-steps.css";
 @import "./primitives/chat-transcript.css";
 @import "../files/files.css";
+@import "../browser-app/browser-app.css";
 
 .st-root {
   font: var(--studio-text-body);
