@@ -1,6 +1,6 @@
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
-import { computeNodeSigningMessage } from "@matrix-os/contracts/compute-nodes";
+import { ComputeNodeEnrollPollResponseSchema, computeNodeSigningMessage } from "@matrix-os/contracts/compute-nodes";
 import { createTestPlatformDb, destroyTestPlatformDb } from "../native-platform-db-test-helper.js";
 import type { PlatformDB } from "../../../packages/platform/src/db.js";
 import { createApp } from "../../../packages/platform/src/main.js";
@@ -54,6 +54,8 @@ it("delivers a single-use key only after human approval and node signature, then
   expect((await post("/api/auth/compute-enrollments/approve", approval, human)).ok).toBe(true);
   const readyResponse = await post("/api/compute-nodes/enroll/poll", { deviceCode });
   const ready = await readyResponse.json();
+  expect(ComputeNodeEnrollPollResponseSchema.parse(ready)).toEqual(ready);
+  expect(await (await post("/api/compute-nodes/enroll/poll", { deviceCode })).json()).toEqual(ready);
   expect(ready.status).toBe("ready");
   expect(JSON.stringify(ready)).not.toContain("fake-private-marker");
   const path = "/api/compute-nodes/network/key";

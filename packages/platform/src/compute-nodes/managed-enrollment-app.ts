@@ -73,7 +73,7 @@ export function createManagedEnrollmentApp(deps: {
   app.post("/api/compute-nodes/enroll/poll", limit(4096), async c => {
     if (!pollLimit.check(runtimeSelectionSourceKey(c, deps.edgeSecret))) return c.json({status:"slow_down"},429);
     const input = ComputeNodeEnrollPollRequestSchema.safeParse(await json(c));
-    return input.success ? c.json(await pollComputeEnrollment(deps.db,input.data.deviceCode,deps.loginServer)) : c.json({error:"invalid_request"},400);
+    return input.success ? c.json(await pollComputeEnrollment(deps.db,input.data.deviceCode)) : c.json({error:"invalid_request"},400);
   });
   app.post("/api/auth/compute-enrollments/lookup", limit(4096), async c => {
     const who = await owner(c);

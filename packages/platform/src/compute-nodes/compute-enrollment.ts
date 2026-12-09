@@ -67,16 +67,15 @@ export async function approveComputeEnrollment(db: PlatformDB, owner: string, co
   });
 }
 
-export async function pollComputeEnrollment(db: PlatformDB, deviceCode: string, loginServer: string) {
-  const row = (await sql<{status: string; expired: boolean; managed: boolean; nodeId: string; ownerId: string; displayName: string; revision: number }>`
-    SELECT e.status, (e.expires_at <= now() OR n.revoked_at IS NOT NULL) AS expired, e.managed_network AS managed,
+export async function pollComputeEnrollment(db: PlatformDB, deviceCode: string) {
+  const row = (await sql<{status: string; expired: boolean; nodeId: string; ownerId: string; displayName: string; revision: number }>`
+    SELECT e.status, (e.expires_at <= now() OR n.revoked_at IS NOT NULL) AS expired,
       n.id AS "nodeId",n.owner_id AS "ownerId",n.display_name AS "displayName",n.revision
     FROM compute_node_enrollments e LEFT JOIN compute_nodes n ON n.enrollment_id=e.id
     WHERE e.device_code_hash=${hash(deviceCode)}`.execute(db.executor)).rows[0];
   if (!row || row.expired || row.status === "delivered") return { status: "expired" };
   if (row.status !== "approved") return { status: row.status };
-  return { status: "ready", nodeId: row.nodeId,ownerId: row.ownerId, displayName: row.displayName,revision: row.revision,
-    ...(row.managed ? { loginServer } : {}) };
+  return { status: "ready", nodeId: row.nodeId, ownerId: row.ownerId, displayName: row.displayName, revision: row.revision };
 }
 
 export async function verifyComputeRequest(db: PlatformDB, request: Request, body: Uint8Array) {
