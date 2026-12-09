@@ -1,0 +1,25 @@
+import type {
+  BrowserAgentAccess, BrowserAgentAccessSetRequest, BrowserDecideRequest, BrowserRun, BrowserRunControlRequest, BrowserRunsListRequest,
+  BrowserRunsListResponse, BrowserRunStepsResponse,
+} from "@matrix-os/contracts/browser-runs";
+import type { CallOptions } from "../transport.js";
+
+/**
+ * `client.computer(slot).browser.runs.*` and `browser.agentAccess.*` (spec 2787 browser-use.md). Renderers
+ * code against this interface; the skeleton ships an in-memory fixture (`@matrix-os/ui/browser-runs`)
+ * and the backend layer adds the transport-backed implementation. Every method throws `MatrixClientError`.
+ */
+export interface BrowserRunsClient {
+  list(input: BrowserRunsListRequest, options?: CallOptions): Promise<BrowserRunsListResponse>;
+  get(input: { runId: string }, options?: CallOptions): Promise<BrowserRun>;
+  steps(input: { runId: string; cursor?: string }, options?: CallOptions): Promise<BrowserRunStepsResponse>;
+  stop(input: BrowserRunControlRequest, options?: CallOptions): Promise<BrowserRun>;
+  /** Owner session only, never reachable by token. */
+  takeControl(input: BrowserRunControlRequest, options?: CallOptions): Promise<BrowserRun>;
+  handBack(input: BrowserRunControlRequest, options?: CallOptions): Promise<BrowserRun>;
+  decide(input: BrowserDecideRequest, options?: CallOptions): Promise<BrowserRun>;
+  agentAccess: {
+    get(input: { computerId: string }, options?: CallOptions): Promise<BrowserAgentAccess>;
+    set(input: BrowserAgentAccessSetRequest, options?: CallOptions): Promise<BrowserAgentAccess>;
+  };
+}
