@@ -4,6 +4,7 @@ import { Cloud, Globe2, Laptop, Monitor, Plus, Server, X } from "lucide-react";
 import { BrowserLibraryPane, type BrowserLibrary, type BrowserLibraryTab } from "./BrowserLibrary";
 import { BrowserToolbar, iconButton } from "./BrowserToolbar";
 import { AnnotateAndExtensionsTools, AnnotationNotice, BrowserExtensionsPanel, type BrowserExtensionsSource } from "./BrowserExtensions";
+import { LocalAgentBanner, LocalAgentFrame, type LocalTabAgent } from "./LocalAgentTab";
 import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { fileBrowserPath, fileBrowserUrl, normalizeBrowserUrl, type BrowserTab, type BrowserTabMode, type BrowserTabsState } from "@matrix-os/contracts";
 import type { FilesProvider } from "../files/files-provider";
@@ -66,6 +67,10 @@ export interface BrowserAppProps {
   onAnnotate?: (tab: BrowserTab, computer: BrowserComputer | undefined) => void;
   /** 34.14: where the last annotation went, shown over the page. */
   annotationNotice?: string | null;
+  /** 83.2: a remote agent driving a This Mac tab (section 84), with Take over and Stop. */
+  localAgentFor?: (tab: BrowserTab) => LocalTabAgent | null;
+  onTakeOverLocal?: (tab: BrowserTab) => void;
+  onStopLocal?: (tab: BrowserTab) => void;
   persistence?: BrowserAppPersistence;
   /** An address another surface asked to open (chat or help links); each new id opens one tab. */
   navigationRequest?: { id: number; url: string } | null;
@@ -220,7 +225,7 @@ function modeFor(computer: BrowserComputer, platform: BrowserAppProps["platform"
 export type { BrowserDownload, BrowserLibrary, BrowserLibraryItem } from "./BrowserLibrary";
 export type { BrowserExtension, BrowserExtensionsSource } from "./BrowserExtensions";
 
-export function BrowserApp({ computers, platform, renderStreamed, renderPage, agentTabsFor, agentRunFor, routeStatus, onRetryRoute, onWakeComputer, signInNeeded, onSignIn, onManageProfile, extensions, onAnnotate, annotationNotice, persistence, filesFor, routedTools, onTabClosed, navigationRequest, onNavigationHandled, initialUrl, library, active = true }: BrowserAppProps) {
+export function BrowserApp({ computers, platform, renderStreamed, renderPage, agentTabsFor, agentRunFor, routeStatus, onRetryRoute, onWakeComputer, signInNeeded, onSignIn, onManageProfile, extensions, onAnnotate, annotationNotice, localAgentFor, onTakeOverLocal, onStopLocal, persistence, filesFor, routedTools, onTabClosed, navigationRequest, onNavigationHandled, initialUrl, library, active = true }: BrowserAppProps) {
   const [libraryTab, setLibraryTab] = useState<BrowserLibraryTab | null>(null);
   const [extensionsOpen, setExtensionsOpen] = useState(false);
   const [state, dispatch] = useReducer(reduceBrowserTabs, undefined, () => persistence ? parseBrowserTabs(persistence.load()) : EMPTY_BROWSER_TABS);
@@ -256,6 +261,7 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, ag
   const tab = state.tabs.find((candidate) => candidate.tabId === state.activeTabId) ?? null;
   const computer = tab ? computers.find((candidate) => candidate.id === tab.computerId) : undefined;
   const agentRun = tab?.mode === "streamed" && computer && agentRunFor ? agentRunFor(computer) : null;
+  const localAgent = tab?.mode === "this_mac" && tab.url && localAgentFor ? localAgentFor(tab) : null;
   // 20.6: what stands in for a routed page (lost route, then a sign-in wall); null shows the page.
   const route = tab?.mode === "routed" && computer && computer.status !== "offline" ? routeStatus?.(computer) : undefined;
   const thisMac = computers.find((entry) => entry.kind === "this_mac" && entry.status !== "offline");
@@ -374,6 +380,11 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, ag
           }}
         />
       ) : null}
+      {tab && localAgent ? (
+        <LocalAgentBanner agent={localAgent}
+          onTakeOver={onTakeOverLocal ? () => onTakeOverLocal(tab) : undefined}
+          onStop={onStopLocal ? () => onStopLocal(tab) : undefined} />
+      ) : null}
       {tab?.mode === "streamed" && computer?.streamed && agentTabsFor ? (
         <StreamedAgentBanner key={computer.id} computer={computer} client={agentTabsFor(computer)} run={agentRun} />
       ) : null}
@@ -410,8 +421,9 @@ export function BrowserApp({ computers, platform, renderStreamed, renderPage, ag
           </div>
         ) : null}
         {tab && tab.url && !showsFile && tab.mode !== "streamed" && computer && computer.status !== "offline" && renderPage && !blocker ? (
-          <div key={`${tab.tabId}:${tab.computerId}:${tab.url}`} className="absolute inset-0" data-routed-page={tab.mode}>
+          <div key={`${tab.tabId}:${tab.computerId}:${tab.url}`} className="absolute inset-0" data-routed-page={tab.mode} data-agent-driven={localAgent?.agentName}>
             {renderPage(tab, computer, active)}
+            {localAgent ? <LocalAgentFrame agent={localAgent} /> : null}
           </div>
         ) : null}
         {tab && computer && blocker === "route-lost" ? (
