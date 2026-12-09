@@ -156,6 +156,17 @@
 .st-sidebar-search input::placeholder { color: var(--studio-text-muted); }
 .st-sidebar-search:focus-within { background: var(--studio-surface-base); box-shadow: inset 0 0 0 1px var(--studio-focus-color); }
 
+/* Checkbox (Studio tone of the shared radix Checkbox): 14 px, tick on the primary fill. */
+.st-checkbox {
+  display: inline-flex; align-items: center; justify-content: center; flex: none; width: 14px; height: 14px; padding: 0; cursor: pointer;
+  border: 1px solid var(--studio-border-strong); border-radius: 3px; background: var(--studio-surface-base); color: var(--studio-action-primary-fg);
+}
+.st-checkbox[data-state="checked"] { border-color: var(--studio-action-primary); background: var(--studio-action-primary); }
+.st-checkbox:disabled { cursor: default; }
+.st-checkbox:focus-visible { outline: var(--studio-focus-outline); outline-offset: var(--studio-focus-offset); }
+.st-checkbox-indicator { display: flex; }
+.st-checkbox-indicator svg { width: 10px; height: 10px; }
+
 /* Switch `3030:199` */
 .st-switch {
   position: relative; width: 28px; height: 16px; border-radius: var(--studio-radius-full); border: 0; padding: 2px; cursor: pointer;

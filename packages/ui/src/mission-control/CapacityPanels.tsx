@@ -3,6 +3,7 @@ import { AlertTriangle, Check, Cloud, GitBranch, Globe, HardDrive, Info, Lock, T
 import type { AgentsMissionClient } from "@matrix-os/client";
 import type { JobComputer, JobComputerQuote, PlacementPlan, ReclaimProposal } from "@matrix-os/contracts/agents-mission";
 import { Button } from "../Button.js";
+import { Checkbox } from "../Checkbox.js";
 import { randomUUID } from "../random-uuid.js";
 import { Pill } from "../studio/primitives/Pill.js";
 import { StudioDialog } from "../studio/shell/StudioDialog.js";
@@ -35,7 +36,7 @@ export function ReclaimPanel({ client, proposal, onChanged }: { client: AgentsMi
               const Icon = RECLAIM_ICON[item.kind];
               return (
                 <label key={item.id} className="mc-reclaim-item">
-                  <input type="checkbox" checked={picked.has(item.id)} disabled={!choosing} onChange={() => toggle(item.id)} aria-label={item.label} />
+                  <Checkbox tone="studio" checked={picked.has(item.id)} disabled={!choosing} onCheckedChange={() => toggle(item.id)} aria-label={item.label} />
                   <Icon aria-hidden />
                   <span className="mc-stack"><span className="mc-title">{item.label}</span><span className="sx-meta">{gb(item.bytes)} · {item.undo}</span></span>
                 </label>

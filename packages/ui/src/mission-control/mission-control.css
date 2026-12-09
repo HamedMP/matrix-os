@@ -121,7 +121,6 @@
 .mc-approval-title { font: var(--studio-text-body-strong); letter-spacing: var(--studio-text-body-strong-tracking); margin: 0; }
 .mc-menu-foot { padding: var(--studio-space-2) var(--studio-space-3); font: var(--studio-text-caption); color: var(--studio-text-muted); border-top: 1px solid var(--studio-border-default); }
 .mc-reclaim-item { display: flex; align-items: center; gap: var(--studio-space-3); padding: var(--studio-space-2) var(--studio-space-3); border-radius: var(--studio-radius-md); background: var(--studio-surface-sunken); }
-.mc-reclaim-item input { width: 16px; height: 16px; accent-color: var(--studio-text-primary); }
 .mc-reclaim-item svg { width: 16px; height: 16px; color: var(--studio-text-muted); }
 .mc-group-label { display: flex; align-items: center; gap: var(--studio-space-2); font: var(--studio-text-body-medium); }
 
@@ -245,13 +244,9 @@ h2.mc-group-label { margin: 0; }
 /* 85.19 placement notes: queued orange, needs capacity red, placed muted. */
 .mc-placement-note[data-state="queued"] { color: var(--studio-tint-text-needs-you); }
 .mc-placement-note[data-state="needs_capacity"] { color: var(--studio-tint-text-failed); }
-/* 85.20 reclaim: 15 px panel titles, solid Studio checkboxes (picked items read filled even before Choose…). */
+/* 85.20 reclaim: 15 px panel titles (checkboxes are the shared Studio Checkbox). */
 [data-testid="reclaim"] > .mc-panel-body > .mc-row:first-child .mc-title,
 aside.mc-panel[aria-label="Never touched"] .mc-panel-body > .mc-title { font: var(--studio-text-heading); letter-spacing: var(--studio-text-heading-tracking); }
-.mc-reclaim-item input[type="checkbox"] { appearance: none; flex: none; width: 14px; height: 14px; margin: 0; border: 1px solid var(--studio-border-strong); border-radius: 3px; background: var(--studio-surface-base); cursor: pointer; }
-.mc-reclaim-item input[type="checkbox"]:checked { border-color: var(--studio-action-primary); background: var(--studio-action-primary); }
-.mc-reclaim-item input[type="checkbox"]:disabled { cursor: default; }
-.mc-reclaim-item input[type="checkbox"]:focus-visible { outline: var(--studio-focus-outline); outline-offset: var(--studio-focus-offset); }
 /* 85.13 stale GitHub data: a muted single line in the cell (no opacity box over a tinted row), and one banner. */
 .mc-board-table td.mc-stale-cell { color: var(--studio-text-faint); }
 .mc-board-table td.mc-stale-cell svg { color: var(--studio-text-faint); }
