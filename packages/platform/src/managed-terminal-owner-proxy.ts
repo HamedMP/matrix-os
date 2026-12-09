@@ -7,6 +7,7 @@ import { readRoutineProofProxyBody } from "./routine-proof-proxy-body.js";
 import type { AppDomainIdentity } from "./session-routing-identity.js";
 
 const CANCEL = /^\/api\/chats\/([^/]+)\/runs\/([^/]+)\/cancel$/;
+const GRANT_REVOCATION_TIMEOUT_MS = 1_500;
 
 /** Platform participates only in the existing Web Chat send and Stop surface. */
 export function createManagedTerminalOwnerProxy(options: {
@@ -34,17 +35,32 @@ export function createManagedTerminalOwnerProxy(options: {
     if (!chat.success || !run.success) return null;
     const raw = await readRoutineProofProxyBody(input.request, 4 * 1024);
     if (typeof raw !== "string") return raw;
+    let payload: unknown;
     try {
-      if (!CanonicalCancelChatRunRequestSchema.safeParse(JSON.parse(raw)).success) return { status: 400 };
-      await grants.revoke({
+      payload = JSON.parse(raw);
+    } catch (error: unknown) {
+      if (error instanceof SyntaxError) return { status: 400 };
+      throw error;
+    }
+    if (!CanonicalCancelChatRunRequestSchema.safeParse(payload).success) return { status: 400 };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const revocation = grants.revoke({
         ownerId: machine.clerkUserId, sourceMachineId: machine.machineId,
         sourceRuntimeSlot: machine.runtimeSlot, sourceEpoch: machine.runtimeTokenEpoch,
       }, chat.data, run.data);
-      return null;
+      const deadline = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new DOMException("Grant revocation timed out", "TimeoutError")), GRANT_REVOCATION_TIMEOUT_MS);
+        timer.unref?.();
+      });
+      await Promise.race([revocation, deadline]);
     } catch (error: unknown) {
-      if (error instanceof SyntaxError) return { status: 400 };
+      // Gateway Stop still revokes the live run capability. The managed broker
+      // continues to require a successful grant-store check for every action.
       console.warn("[terminal-control] Grant revocation unavailable", error instanceof Error ? error.name : "UnknownError");
-      return { status: 503 };
+    } finally {
+      clearTimeout(timer);
     }
+    return null;
   };
 }

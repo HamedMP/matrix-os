@@ -14,9 +14,11 @@ import {
 } from "@matrix-os/contracts/managed-terminal-proof";
 import { MANAGED_TERMINAL_OWNER_GRANT_HEADER, MAX_MANAGED_TERMINAL_WIRE_BYTES, type ManagedTerminalTurnAuthority } from "@matrix-os/contracts/managed-terminal-control";
 import { HERDR_TERMINAL_WORKSPACE_ID, TERMINAL_CONTROL_COMMAND } from "@matrix-os/contracts/herdr-terminals";
-import { insertUserMachine, updateUserMachine, type PlatformDB, type NewUserMachine } from "../../packages/platform/src/db.js";
+import { getUserMachine, insertUserMachine, updateUserMachine, type PlatformDB, type NewUserMachine } from "../../packages/platform/src/db.js";
 import { buildPlatformSyncVerificationToken } from "../../packages/platform/src/platform-token.js";
 import { createManagedTerminalControlRoutes } from "../../packages/platform/src/managed-terminal-control-routes.js";
+import * as grantClaims from "../../packages/platform/src/managed-terminal-grant-claims.js";
+import { createManagedTerminalOwnerProxy } from "../../packages/platform/src/managed-terminal-owner-proxy.js";
 import { authenticatedManagedTerminalProxyProof } from "../../packages/platform/src/managed-terminal-owner-proof.js";
 import { createApp } from "../../packages/platform/src/main.js";
 import { createPrivatePreviewEligibility } from "../../packages/platform/src/private-preview-eligibility.js";
@@ -219,6 +221,83 @@ describe("same-owner managed terminal broker", () => {
     const denied = await request(app, { ...targetAction, authority }, { issuedAt: Date.now() }).response;
     expect(denied.status).toBe(403);
     expect(fetcher).toHaveBeenCalledTimes(5);
+  });
+
+  it("forwards ordinary Web Chat Stop when the managed grant store is unavailable", async () => {
+    vi.stubEnv("PLATFORM_JWT_SECRET", JWT_SECRET);
+    const app = createApp({
+      db, platformSecret, env: { ...env, PLATFORM_JWT_SECRET: JWT_SECRET }, orchestrator: stubOrchestrator(),
+      serverFlags: enabledFlags,
+    });
+    const path = "/api/chats/chat_ordinary/runs/run_ordinary/cancel";
+    const cancel = { clientRequestId: "req_stop" };
+    const fetcher = vi.fn(async (url: string, init: RequestInit) => {
+      expect(new URL(url).pathname).toBe(path);
+      expect(init.method).toBe("POST");
+      expect(await new Response(init.body).json()).toEqual(cancel);
+      expect(new Headers(init.headers).has(MANAGED_TERMINAL_OWNER_GRANT_HEADER)).toBe(false);
+      return Response.json({ cancellation: "aborted" });
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const { token } = await issueSyncJwt({
+      secret: JWT_SECRET, clerkUserId: ownerId, handle: "main-computer", runtimeSlot: "primary",
+      gatewayUrl: "https://app.matrix-os.com/vm/main-computer", sessionProvenance: "clerk-browser", verifiedHumanBrowser: true,
+    });
+    await db.executor.schema.alterTable("managed_terminal_grant_claims").renameTo("unavailable_grants").execute();
+    const response = await app.request("https://app.matrix-os.com/vm/main-computer" + path, {
+      method: "POST", body: JSON.stringify(cancel),
+      headers: { host: "app.matrix-os.com", authorization: "Bearer " + token, "content-type": "application/json" },
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ cancellation: "aborted" });
+    expect(fetcher).toHaveBeenCalledOnce();
+
+    const unavailable = await request(app, action, { issuedAt: Date.now() }).response;
+    expect(unavailable.status).toBe(503);
+    expect(await unavailable.json()).toEqual({ error: "unavailable" });
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it("does not hold Web Chat Stop while the grant store is waiting to revoke", async () => {
+    const sourceMachine = await getUserMachine(db, source.machineId);
+    if (!sourceMachine) throw new Error("Missing source machine");
+    const store = grantClaims.createManagedTerminalGrantClaims(db);
+    const entered = Promise.withResolvers<void>();
+    const stalled = Promise.withResolvers<void>();
+    const revoke = vi.fn(() => {
+      entered.resolve();
+      return stalled.promise;
+    });
+    const createClaims = vi.spyOn(grantClaims, "createManagedTerminalGrantClaims").mockReturnValueOnce({ ...store, revoke });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const stop = createManagedTerminalOwnerProxy({ db, env, platformSecret });
+    const path = "/api/chats/chat_ordinary/runs/run_ordinary/cancel";
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let result: Awaited<ReturnType<typeof stop>> | undefined;
+    const pending = stop({
+      path, machine: sourceMachine, method: "POST",
+      request: new Request("https://app.matrix-os.com" + path, {
+        method: "POST", body: JSON.stringify({ clientRequestId: "req_stop" }),
+        headers: { "content-type": "application/json" },
+      }),
+      identity: {
+        userId: ownerId, handle: sourceMachine.handle, source: "auth", sessionProvenance: "clerk-browser",
+        verifiedHumanBrowserExpiresAt: Math.floor(Date.now() / 1000) + 60,
+      },
+    }).then((value) => { result = value; });
+    try {
+      await entered.promise;
+      expect(result).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(result).toBeNull();
+    } finally {
+      // A driver that rejects after the deadline must not cause an unhandled rejection.
+      stalled.reject(new Error("late grant-store rejection"));
+      await pending;
+      vi.useRealTimers();
+      warn.mockRestore();
+      createClaims.mockRestore();
+    }
   });
 
   it("re-signs the exact operation for the resolved target without relaying either credential", async () => {
