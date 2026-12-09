@@ -145,13 +145,16 @@ function HarnessAccountPool({ client, observations, harness, setHarness }: PoolC
   const addable = candidates.filter((candidate) => !members.some((member) => member.accountRef === candidate.accountRef));
   // WS-15 reset contract: optional until every gateway serves it. Success and a 409 (a newer limit) both re-read.
   const resetClient = client as AccountPoolClient & { resetLimit?(memberId: string, observationId: string): Promise<unknown> };
+  const [failedResetLabel, setFailedResetLabel] = useState<string | null>(null);
   const [resetting, setResetting] = useState<string | null>(null);
   const resetLimit = async (member: Members[number], limit: ObservedLimit) => {
     if (!resetClient.resetLimit) return;
+    setFailedResetLabel(null);
     setResetting(member.id);
     try {
       await resetClient.resetLimit(member.id, limit.id);
     } catch (failure: unknown) {
+      setFailedResetLabel(member.label);
       console.warn("[ai-accounts] reset limit failed", failure instanceof Error ? failure.name : typeof failure);
     } finally {
       await load();
@@ -206,6 +209,7 @@ function HarnessAccountPool({ client, observations, harness, setHarness }: PoolC
       </header>
       {/* Only auto-switch depends on the pool; the account list above reads the provider snapshot. */}
       {error ? <p className="mx-pool__error" role="alert">Auto-switch settings didn't load. <button type="button" className="mx-pool__retry" onClick={() => void load()}>Retry</button></p> : null}
+      {failedResetLabel && <p className="mx-pool__error" role="alert">Couldn't reset {failedResetLabel}. Try again.</p>}
       {pool ? <PoolFallbackOrder members={members} observations={observations ?? liveObservations} now={provider?.now}
         onReorder={next => void save(next)} onRemove={removeMember}
         onResetLimit={resetClient.resetLimit ? (member, limit) => void resetLimit(member, limit) : undefined} resetting={resetting}
