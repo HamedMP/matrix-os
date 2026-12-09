@@ -15,6 +15,7 @@ import { listOwnerComputeNodes, readOwnerComputeReadiness } from "./owner-readin
 import { approveComputeEnrollment, denyComputeEnrollment, pendingComputeEnrollment, pollComputeEnrollment, revokeComputeNode,
   startComputeEnrollment, startSchema, userCodeSchema, verifyComputeRequest } from "./compute-enrollment.js";
 import { issueWizardPairCode, WizardPairCodeRequestSchema } from "./wizard-pair-codes.js";
+import { registerStudioComputeProjections } from "./studio-projections.js";
 
 const lookup = z.strictObject({ userCode: userCodeSchema });
 const approve = lookup.extend({ networkMode: z.literal("matrix_headscale").optional() });
@@ -153,6 +154,7 @@ export function createManagedEnrollmentApp(deps: {
     if (issued === "capacity") return c.json({error:"limited"},429);
     return c.json({ command: buildComputeNodeInstallCommand(issued.userCode, input.data, deps.publicOrigin), sha256, ...issued });
   });
+  registerStudioComputeProjections(app, { db: deps.db, owner });
   app.delete("/api/auth/compute-nodes/:nodeId", limit(4096), async c => {
     const who = await owner(c);
     if (typeof who !== "string") return who;

@@ -83,10 +83,11 @@ export const PendingEnrollmentSchema = z.strictObject({
   userCode: PairingCodeSchema,
   hostname: z.string().max(64),
   os: ComputeOsSchema,
-  /** "Ubuntu 24.04", "macOS 15.2". */
-  osLabel: Label(48),
+  /** "Ubuntu 24.04", "macOS 15.2"; null when the node did not report a version (render "Unknown"). */
+  osLabel: Label(48).nullable(),
   arch: z.string().max(16),
-  cpuCores: z.number().int().positive().max(65_536),
+  /** Null when the node did not report it. */
+  cpuCores: z.number().int().positive().max(65_536).nullable(),
   ramBytes: Bytes,
   diskFreeBytes: Bytes,
   uid: z.number().int().positive(),
@@ -94,8 +95,8 @@ export const PendingEnrollmentSchema = z.strictObject({
   /** Tailscale IP or SSH host the owner's Matrix will use; null until the node reports one. */
   reachAddress: Label(64).nullable(),
   fingerprint: NodeFingerprintSchema,
-  /** The node proved it holds the key behind the fingerprint. */
-  handshakeVerified: z.boolean(),
+  /** The node proved it holds the key behind the fingerprint; null while nothing checked it. */
+  handshakeVerified: z.boolean().nullable(),
   /** /24 or /48 prefix of the requester. */
   ipPrefix: z.string().max(64),
   status: EnrollmentStatusSchema,
@@ -164,8 +165,8 @@ export const ComputeNodeSchema = z.strictObject({
   id: Id,
   displayName: z.string().min(1).max(64),
   os: ComputeOsSchema,
-  /** "Ubuntu 24.04", "macOS 15.2", "Raspberry Pi". */
-  osLabel: Label(48),
+  /** "Ubuntu 24.04", "macOS 15.2", "Raspberry Pi"; null when the node did not report a version. */
+  osLabel: Label(48).nullable(),
   /** "Laptop", "Server", "M2 Pro", "arm64". */
   hardwareLabel: Label(32).nullable(),
   arch: z.string().max(16),
@@ -173,14 +174,16 @@ export const ComputeNodeSchema = z.strictObject({
   transport: ComputeTransportSchema,
   /** Last round trip from the owner's Main computer. */
   latencyMs: z.number().int().nonnegative().nullable(),
-  profile: ComputeProfileSchema,
+  /** Null until the node reported a capacity sample. */
+  profile: ComputeProfileSchema.nullable(),
   agentVersion: z.string().max(32),
   /** A newer signed matrix-node release the node can update to. */
   updateAvailable: z.string().max(32).nullable(),
   hasBrowser: z.boolean(),
   keepAwakeOnAc: z.boolean(),
   online: z.boolean(),
-  runningAgents: z.number().int().nonnegative(),
+  /** Null while the node is offline or sent no capacity sample. */
+  runningAgents: z.number().int().nonnegative().nullable(),
   /** Memory the owner can free from finished agents (shown under Needs you). */
   reclaimableBytes: Bytes.nullable(),
   lastSeenAt: Timestamp.nullable(),
