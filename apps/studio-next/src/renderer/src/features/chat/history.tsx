@@ -108,8 +108,8 @@ export function useChatSessionRows(): readonly SessionRow[] {
       const { meta, tone } = rowMeta(record, now);
       return {
         id: `chat:${record.chat.id}`,
-        // A chat in a project sits under computer › project; a plain chat in the Chats group.
-        computer: project ? slot : null,
+        // Every chat sits under its computer (Hamed 23:1x): in its project, else the computer's Chats group.
+        computer: slot,
         ...(project ? { project: { id: `${slot}:${project.id}`, name: project.name, letter: projectLetter(project.name) } } : {}),
         icon: record.chat.userState?.pinned ? Pin : MessageSquare,
         title: record.chat.title,

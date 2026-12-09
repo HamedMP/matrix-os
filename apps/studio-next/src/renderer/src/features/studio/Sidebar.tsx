@@ -12,7 +12,10 @@ import { useRunCommand } from "@/shell/commands";
 import { canReorder, reorderRow, rowTarget } from "@/features/terminals/row-actions";
 import { TerminalRowMenu } from "@/features/terminals/RowMenu";
 import { localBridge } from "@/features/terminals/local";
-import { cx, Dot, GlyphIcon, Icon, IconButton, Kbd, LetterTile, Spinner, StatusGlyph } from "@matrix-os/studio-ui";
+import { cx, Dot, GlyphIcon, Icon, IconButton, Kbd, LetterTile, Menu, MenuItem, MenuSeparator, Spinner, StatusGlyph } from "@matrix-os/studio-ui";
+import { openChatRowMenu } from "@/features/chat/menu";
+import { formatKeys, IS_MAC } from "@/platform/keys";
+import { FILTER_CAPTION, filterRows, SESSION_FILTERS, useSessionFilter, visibleRows } from "./filter";
 import { fixtureActive } from "@/platform/launch";
 import { openAddProject } from "./AddProject";
 import { useGroupOpen } from "./collapse";
@@ -36,9 +39,10 @@ export function StudioSidebar() {
   const setOnly = useComputerFilter((state) => state.set);
   const byComputer = useProjectsStore((state) => state.byComputer);
   useFollowProjects(computers.filter((computer) => computer.health !== "offline" && computer.kind !== "this-mac").map((computer) => computer.slot));
-  const tree = buildSessionTree(computers, kinded, only, byComputer);
-  const totals = countStatuses(rows.filter((row) => row.computer !== null));
-  const running = fixtureActive("figma") ? FIXTURE_STATUS.running : totals.running;
+  const filter = useSessionFilter((state) => state.filter);
+  const setFilter = useSessionFilter((state) => state.set);
+  const tree = buildSessionTree(computers, filterRows(kinded, filter), only, byComputer);
+  const running = FIXTURE_STATUS.running;
   const run = useRunCommand();
   const onlyComputer = computers.find((computer) => computer.slot === only);
 
@@ -47,9 +51,27 @@ export function StudioSidebar() {
       <SearchField onOpen={() => run("palette.open")} />
 
       <div className="flex flex-col gap-px">
-        <SectionHeader label="Computers" count={String(computers.length)} onFilter={() => run("computers.filter")} onAdd={() => run("computers.add")} addLabel="Bring a computer" />
+        <SectionHeader
+          label="Computers"
+          count={String(computers.length)}
+          filter={(
+            <FilterButton label="Filter computers" title="Show">
+              {(close) => (
+                <>
+                  <MenuItem checked={only === null} onSelect={() => { close(); setOnly(null); }}>All computers</MenuItem>
+                  <MenuSeparator />
+                  {computers.map((computer) => (
+                    <MenuItem key={computer.slot} checked={only === computer.slot} disabled={computer.health === "offline"} onSelect={() => { close(); setOnly(computer.slot); }}>{computer.label}</MenuItem>
+                  ))}
+                </>
+              )}
+            </FilterButton>
+          )}
+          onAdd={() => run("computers.add")}
+          addLabel="Bring a computer"
+        />
         <Row selected={only === null} onClick={() => setOnly(null)} lead={<Icon icon={Layers} size={16} className="text-text-muted" />}
-          label="All computers" strong meta={running ? `${running} running` : ""} />
+          label="All computers" strong meta={fixtureActive("figma") ? `${running} running` : sessionsMeta(rows.filter((row) => row.computer !== null))} />
         {status === "loading" && computers.length === 0 ? <div className="type-caption px-2 py-1.5 text-text-faint">Loading computers…</div> : null}
         {status === "error" && computers.length === 0 ? <div className="type-caption px-2 py-1.5 text-text-faint">Couldn't load computers</div> : null}
         {computers.map((computer) => (
@@ -73,11 +95,20 @@ export function StudioSidebar() {
       <div className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto">
         <div className="flex h-7 shrink-0 items-center gap-1.5 pr-1 pl-2">
           <span className="type-small-medium max-w-full shrink-0 truncate whitespace-nowrap text-text-primary">{onlyComputer ? onlyComputer.label : "All computers"}</span>
-          <span className="type-caption min-w-0 truncate whitespace-nowrap text-text-faint">{onlyComputer ? "" : "grouped by computer"}</span>
+          <span className="type-caption min-w-0 truncate whitespace-nowrap text-text-faint">{filter !== "all" ? FILTER_CAPTION[filter] : onlyComputer ? "" : FILTER_CAPTION.all}</span>
           <div className="min-w-px flex-1" />
-          <IconButton icon={ListFilter} label="Filter sessions" onClick={() => run("sessions.filter")} />
+          <FilterButton label="Filter sessions" title="Show" active={filter !== "all"}>
+            {(close) => SESSION_FILTERS.map((option) => (
+              <MenuItem key={option.id} checked={filter === option.id} onSelect={() => { close(); setFilter(option.id); }}>{option.label}</MenuItem>
+            ))}
+          </FilterButton>
         </div>
         {tree.computers.map((group) => <ComputerSection key={group.computer.slot} group={group} rows={rows} />)}
+        {filter !== "all" && tree.computers.every((group) => group.loose.length === 0 && group.projects.every((project) => rowCount(project.kinds) === 0)) ? (
+          <button type="button" onClick={() => setFilter("all")} className="type-caption flex h-7 shrink-0 items-center rounded-md px-2 text-left text-text-faint hover:bg-sidebar-hover">
+            Nothing {FILTER_CAPTION[filter]} · Show all
+          </button>
+        ) : null}
       </div>
 
       {tree.chats.length > 0 ? <ChatsSection chats={tree.chats} /> : null}
@@ -85,11 +116,21 @@ export function StudioSidebar() {
   );
 }
 
+/**
+ * "3 running" counts what is busy right now (working or waiting for the person), the same
+ * sessions Agents › Running lists; idle shells and read chats only make "12 open".
+ */
+function sessionsMeta(rows: readonly SessionRow[]): string {
+  const { working, needsYou } = countStatuses(rows);
+  if (working + needsYou) return `${working + needsYou} running`;
+  const open = rows.filter((row) => row.status !== "offline" && row.status !== "failed").length;
+  return open ? `${open} open` : "";
+}
+
 /** Figma: "7 running" for a computer with work, else its kind ("local", "ssh") or health. */
 function computerMeta(computer: StudioComputer, rows: readonly SessionRow[]): string {
   if (computer.meta) return computer.meta;
-  const running = rows.filter((row) => row.computer === computer.slot && row.status !== "offline" && row.status !== "failed").length;
-  return running ? `${running} running` : computer.kind === "this-mac" ? "local" : computer.kind === "ssh" ? "ssh" : "";
+  return sessionsMeta(rows.filter((row) => row.computer === computer.slot)) || (computer.kind === "this-mac" ? "local" : computer.kind === "ssh" ? "ssh" : "");
 }
 
 function leadIcon(kind: ComputerKind, health: StudioComputer["health"]): LucideIcon {
@@ -108,13 +149,13 @@ function SearchField({ onOpen }: { onOpen(): void }) {
     <button type="button" onClick={onOpen} className="flex h-7 w-full shrink-0 items-center gap-1.5 rounded-md bg-sidebar-hover pr-1.5 pl-2 text-left">
       <Icon icon={Search} size={14} className="text-text-muted" />
       <span className="type-body min-w-0 flex-1 text-text-muted">Search</span>
-      <Kbd>⌘K</Kbd>
+      <Kbd>{formatKeys("mod+k", IS_MAC)}</Kbd>
     </button>
   );
 }
 
-function SectionHeader({ label, count, onFilter, onAdd, addLabel, open, onToggle }: {
-  label: string; count: string; onFilter(): void; onAdd(): void; addLabel: string; open?: boolean; onToggle?(): void;
+function SectionHeader({ label, count, filter, onAdd, addLabel, open, onToggle }: {
+  label: string; count: string; filter: ReactNode; onAdd(): void; addLabel: string; open?: boolean; onToggle?(): void;
 }) {
   const title = (
     <>
@@ -126,9 +167,22 @@ function SectionHeader({ label, count, onFilter, onAdd, addLabel, open, onToggle
     <div className="flex h-7 shrink-0 items-center gap-1.5 pr-1 pl-2">
       {onToggle ? <button type="button" aria-expanded={open} onClick={onToggle} className="flex items-center gap-1.5 rounded-sm">{title}</button> : title}
       <div className="min-w-px flex-1" />
-      <IconButton icon={ListFilter} label={`Filter ${label.toLowerCase()}`} onClick={onFilter} />
+      {filter}
       <IconButton icon={Plus} label={addLabel} onClick={onAdd} />
     </div>
+  );
+}
+
+/** The list-filter button of a sidebar header: opens its choices in a menu under it. */
+function FilterButton({ label, title, active = false, children }: { label: string; title: string; active?: boolean; children(close: () => void): ReactNode }) {
+  const anchor = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const close = () => setOpen(false);
+  return (
+    <>
+      <IconButton ref={anchor} icon={ListFilter} label={label} active={active} aria-expanded={open} onClick={() => setOpen((value) => !value)} />
+      <Menu anchor={anchor} open={open} onClose={close} label={label} title={title} width={200} align="end">{children(close)}</Menu>
+    </>
   );
 }
 
@@ -249,6 +303,8 @@ function KindSection({ parent, group, computer, level, project }: {
 }) {
   const client = useClient();
   const [open, toggle] = useGroupOpen(`kind:${parent}:${group.kind}`);
+  const [expanded, toggleExpanded] = useGroupOpen(`more:${parent}:${group.kind}`, false);
+  const { shown, hidden } = visibleRows(group.rows, expanded);
   const pad = level === 0 ? 8 : 22;
   return (
     <>
@@ -265,7 +321,17 @@ function KindSection({ parent, group, computer, level, project }: {
           onClick={() => launch(client, { kind: KIND_LAUNCH[group.kind], computer, project: project ? { id: project.id, cwd: project.cwd } : null, split: false })}
         />
       </div>
-      {open ? group.rows.map((row) => <SessionItem key={row.id} row={row} indent={pad + 14} terminal={group.kind === "terminals"} />) : null}
+      {open ? shown.map((row) => <SessionItem key={row.id} row={row} indent={pad + 14} terminal={group.kind === "terminals"} />) : null}
+      {open && (hidden > 0 || expanded) && group.rows.length > 9 ? (
+        <button
+          type="button"
+          onClick={toggleExpanded}
+          className="type-caption flex h-6 w-full shrink-0 items-center rounded-md pr-2 text-left text-text-faint hover:bg-sidebar-hover hover:text-text-muted"
+          style={{ paddingLeft: pad + 36 }}
+        >
+          {expanded ? "Show less" : `Show ${hidden} more`}
+        </button>
+      ) : null}
     </>
   );
 }
@@ -285,7 +351,15 @@ function ChatsSection({ chats }: { chats: readonly SessionRow[] }) {
   const [open, toggle] = useGroupOpen("chats");
   return (
     <div className="flex max-h-[40%] shrink-0 flex-col gap-px border-t border-border-default pt-1.5">
-      <SectionHeader label="Chats" count={String(chats.length)} onFilter={() => run("chat.filter")} onAdd={() => run("chat.new")} addLabel="New chat" open={open} onToggle={toggle} />
+      <SectionHeader
+        label="Chats"
+        count={String(chats.length)}
+        filter={<IconButton icon={ListFilter} label="Search chats" onClick={() => run("chat.filter")} />}
+        onAdd={() => run("chat.new")}
+        addLabel="New chat"
+        open={open}
+        onToggle={toggle}
+      />
       {open ? <div className="flex min-h-0 flex-col gap-px overflow-y-auto">{chats.map((row) => <SessionItem key={row.id} row={row} indent={22} terminal={false} />)}</div> : null}
     </div>
   );
@@ -305,6 +379,8 @@ function SessionItem({ row, indent, terminal }: { row: SessionRow; indent: numbe
   const live = terminal && rowTarget(row.id) !== null;
 
   const onContextMenu = (event: MouseEvent) => {
+    // A chat row opens the chat menu (L10.1); a live terminal row its own.
+    if (openChatRowMenu(row.id, { x: event.clientX, y: event.clientY })) { event.preventDefault(); return; }
     if (!live) return;
     event.preventDefault();
     setMenu({ x: event.clientX, y: event.clientY });
