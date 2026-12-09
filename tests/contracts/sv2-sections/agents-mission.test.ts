@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import {
   AgentBlockSchema, AgentPageSchema, BoardGoalCreateRequestSchema, CapacityOverviewSchema, FleetSnapshotSchema, GoalCreateRequestSchema, GoalDetailSchema, GoalsListResponseSchema,
   HARD_DENY_KINDS, MoveRequestSchema, MoveSchema, PermissionRulesResponseSchema,
@@ -14,6 +17,15 @@ const goal = {
 const program = { id: "p1", name: "Studio v2 launch", goalCount: 1, agentCount: 4, computerCount: 2, counts: { on_track: 0, stalled: 1, needs_you: 0, failed: 0, done: 0 }, githubConnected: true };
 
 describe("agents-mission contracts", () => {
+  it("loads the public goal operation and its schema in a plain Node process", async () => {
+    const cwd = fileURLToPath(new URL("../../../packages/contracts/", import.meta.url));
+    const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "--eval", `
+      import { OPERATIONS } from "#public-api/domains/agents-mission";
+      import { BoardGoalCreateRequestSchema } from "@matrix-os/contracts/agents-mission";
+      console.log(OPERATIONS["agents.goals.create"].input === BoardGoalCreateRequestSchema);
+    `], { cwd, env: { PATH: process.env.PATH ?? "" }, timeout: 10_000 });
+    expect(stdout.trim()).toBe("true");
+  });
   it("parses a Board page and refuses a CI value the board cannot show", () => {
     expect(GoalsListResponseSchema.parse({ programs: [program], program, goals: [goal], nextCursor: null }).goals).toHaveLength(1);
     // Fault: a stale CI result rendered as passing; only the four known values are allowed.

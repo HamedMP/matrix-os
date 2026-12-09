@@ -3,11 +3,11 @@
  * (spec 2782 mission-control.md, block-model.md, capacity-and-job-computers.md). Kept on its own
  * subpath so it cannot collide with the inbox/race names in `agents-orchestration`.
  */
-export * from "./goals.js";
-export * from "./fleet.js";
-export * from "./permission-rules.js";
-export * from "./blocks.js";
-export * from "./capacity.js";
+export * from "#agents-orchestration/mission/goals";
+export * from "#agents-orchestration/mission/fleet";
+export * from "#agents-orchestration/mission/permission-rules";
+export * from "#agents-orchestration/mission/blocks";
+export * from "#agents-orchestration/mission/capacity";
 
 import { z } from "zod/v4";
 
