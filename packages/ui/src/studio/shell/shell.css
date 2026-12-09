@@ -273,10 +273,12 @@
 }
 .st-palette-row[aria-selected="true"] { background: var(--studio-surface-hover); }
 .st-palette-row svg { width: 16px; height: 16px; color: var(--studio-text-muted); flex: none; }
+/* A row without an icon keeps the icon column (16 + 10 gap), so every label lines up (Figma 3b.9). */
+.st-palette-row:not(:has(> svg:first-child)) { padding-left: 36px; }
 .st-palette-row-context { flex: 1; min-width: 0; font: var(--studio-text-small); color: var(--studio-text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Studio palette 3b.9 `3037:3696` / 3b.10 / 3b.11: 640 px, 96 px from the top, over a scrim */
-.st-palette-scrim { position: fixed; inset: 0; z-index: 1100; background: var(--studio-scrim, transparent); }
+.st-palette-scrim { position: fixed; inset: 0; z-index: 1100; background: var(--studio-overlay-scrim); }
 .st-palette {
   position: fixed; top: 96px; left: 50%; transform: translateX(-50%); z-index: 1101; width: min(640px, calc(100vw - 32px));
   display: flex; flex-direction: column; overflow: hidden; border-radius: var(--studio-radius-xl);
