@@ -101,4 +101,19 @@ describe("Web Mobile Needs you with mission control (M17.1, Figma 3326:219483)",
     fireEvent.click(await screen.findByRole("button", { name: "Sign in" }));
     expect(screen.getByRole("dialog", { name: "Settings" })).toHaveAttribute("data-section", "agents-providers");
   });
+
+  it("Nudge opens the agent's page once the row names its lineage (M17.6)", async () => {
+    ACTIVITY.needsYou[3] = { ...mission("stalled", "No progress for 42 minutes", 6), lineageId: "lin_d2" } as never;
+    vi.mocked(globalThis.fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/agents.pages.get")) {
+        return json({ agent: { lineageId: "lin_d2", label: "ws9-d2-runs", harness: "claude" }, computerName: "Main", location: null, parent: null, breadcrumbs: [], blocks: [], nextCursor: null, catchingUp: false });
+      }
+      return routes()(input, init);
+    });
+    renderInbox();
+    fireEvent.click(await screen.findByRole("button", { name: "Nudge" }));
+    expect(await screen.findByRole("heading", { name: "ws9-d2-runs" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Back to Needs you" }));
+    expect(await screen.findByRole("heading", { name: "Inbox" })).toBeInTheDocument();
+  });
 });

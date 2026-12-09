@@ -1,5 +1,8 @@
 import {
+  MobileAgentPageSchema,
   MobileFleetSnapshotSchema,
+  MobileMentionSearchSchema,
+  pageSendRequest,
   alwaysAllowRequest,
   MobileMissionActivitySchema,
   MobileMoveOptionsSchema,
@@ -18,6 +21,8 @@ import {
   type MobileFleetSnapshot,
   type MobileMoveOption,
   type MobileMoveOptions,
+  type MobileAgentPage,
+  type MobileMentionTarget,
   type MobileMissionActivity,
   type MobilePendingPermission,
   type RabbitRow,
@@ -67,6 +72,22 @@ export async function askBrain(computer: StudioComputer, question: string, fetch
 export async function captureToBrain(computer: StudioComputer, text: string, fetchImpl: typeof fetch = fetch): Promise<Ws7Capture> {
   const body = { clientCaptureId: globalThis.crypto.randomUUID(), text, channel: "app", ...localStamp(new Date()) };
   return Ws7CaptureSchema.parse(await call(endpoint(computer.baseUrl, "/api/brain/captures"), { method: "POST", body }, fetchImpl));
+}
+
+/** M17.6 an agent's page (WS-4 `agents.pages.get`; swarm-stub, draft #4264). */
+export async function readAgentPage(computer: StudioComputer, lineageId: string, fetchImpl: typeof fetch = fetch): Promise<MobileAgentPage> {
+  return MobileAgentPageSchema.parse(await call(endpoint(computer.baseUrl, "/api/v1/agents.pages.get"), { method: "POST", body: { lineageId } }, fetchImpl));
+}
+
+/** M17.6 send a message on an agent's page (WS-4 `agents.pages.send`; swarm-stub, draft #4264). */
+export async function sendOnPage(computer: StudioComputer, lineageId: string, text: string, refs: readonly MobileMentionTarget[], fetchImpl: typeof fetch = fetch): Promise<void> {
+  await call(endpoint(computer.baseUrl, "/api/v1/agents.pages.send"), { method: "POST", body: pageSendRequest(lineageId, text, refs, globalThis.crypto.randomUUID()) }, fetchImpl);
+}
+
+/** M17.7 mention targets (WS-4 `agents.refs.search`; swarm-stub, draft #4264). */
+export async function searchMentions(computer: StudioComputer, query: string, lineageId: string, fetchImpl: typeof fetch = fetch): Promise<MobileMentionTarget[]> {
+  const body = MobileMentionSearchSchema.parse(await call(endpoint(computer.baseUrl, "/api/v1/agents.refs.search"), { method: "POST", body: { q: query.slice(0, 80), lineageId } }, fetchImpl));
+  return body.targets.filter((target) => !target.archived);
 }
 
 /** M17.4 Always allow: a standing rule from a pending permission (WS-4 `agents.rules.create`; swarm-stub, draft #4264). */

@@ -103,3 +103,6 @@ export function mentionRow(target: MobileMentionTarget) {
 export function pageSendRequest(lineageId: string, text: string, refs: readonly MobileMentionTarget[], clientRequestId: string) {
   return { lineageId, text, refs: refs.map((target) => ({ lineageId: target.lineageId, blockId: target.blockId })), clientRequestId };
 }
+
+/** `agents.refs.search` response. */
+export const MobileMentionSearchSchema = z.object({ targets: z.array(MobileMentionTargetSchema).max(30) });

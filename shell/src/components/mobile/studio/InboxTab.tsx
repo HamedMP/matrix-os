@@ -28,6 +28,7 @@ import { WebFleetScreen, WebFleetStrip } from "./WebFleetScreen";
 import { missionCategory, NeedsYouFilters, useMissionActivity, WebMissionRow, type NeedsYouFilter } from "./WebNeedsYou";
 import { Settings } from "@/components/Settings";
 import { WebMoveSheet } from "./WebMoveSheet";
+import { WebAgentPage } from "./WebAgentPage";
 import { WebAlwaysAllowSheet } from "./WebAlwaysAllowSheet";
 import { homeComputer } from "./web-mobile-reach";
 
@@ -94,6 +95,8 @@ export function InboxTab({ data, decisions, now, onOpenSession }: { data: WebMob
   const [settingsSection, setSettingsSection] = useState<"agents-providers" | null>(null);
   // M17.3: the agent being moved (its mission-control node).
   const [moving, setMoving] = useState<string | null>(null);
+  // M17.6: agent pages opened from rows and child cards, newest last (Back pops one).
+  const [pages, setPages] = useState<string[]>([]);
   const queryClient = useQueryClient();
   // M17.1: mission control adds only the kinds the inbox does not carry, so nothing shows twice.
   const activity = useMissionActivity(home);
@@ -122,6 +125,9 @@ export function InboxTab({ data, decisions, now, onOpenSession }: { data: WebMob
   // The computer list decides which inboxes exist: until it answers, never claim there are none.
   if (data.computers.length === 0 && (data.loading || data.failed)) return <InboxComputersPending loading={data.loading} onRetry={() => void data.refresh()} />;
 
+  const page = pages.at(-1);
+  if (page && home) return <WebAgentPage home={home} lineageId={page} onBack={() => setPages((current) => current.slice(0, -1))} onOpenAgent={(lineageId) => setPages((current) => [...current, lineageId])} />;
+
   if (fleetOpen && home) return <WebFleetScreen home={home} onBack={() => setFleetOpen(false)} />;
 
   if (openItem) {
@@ -149,7 +155,7 @@ export function InboxTab({ data, decisions, now, onOpenSession }: { data: WebMob
           </div>
           {shownInbox.map(inboxRow)}
           {shownMission.map((item) => (
-            <WebMissionRow key={item.id} item={item} onMove={() => setMoving(item.nodeId)} onSignIn={() => setSettingsSection("agents-providers")} />
+            <WebMissionRow key={item.id} item={item} onMove={() => setMoving(item.nodeId)} onSignIn={() => setSettingsSection("agents-providers")} onOpenPage={(lineageId) => setPages([lineageId])} />
           ))}
         </section>
       ) : null}
