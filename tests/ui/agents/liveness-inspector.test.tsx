@@ -13,6 +13,10 @@ import { createAgentOrchestrationServices, type AgentOrchestrationServices } fro
 import { createAgentsTestDb, OWNER } from "../../gateway/agents/support";
 import { gatewayTransport } from "./support";
 
+// The gateway-renderer DOM needs the native dialog methods to exercise the real Stop confirmation.
+HTMLDialogElement.prototype.showModal ??= function showModal() { this.setAttribute("open", ""); };
+HTMLDialogElement.prototype.close ??= function close() { this.removeAttribute("open"); };
+
 let db: Awaited<ReturnType<typeof createAgentsTestDb>>;
 let services: AgentOrchestrationServices;
 let store: AgentsInboxStore;
