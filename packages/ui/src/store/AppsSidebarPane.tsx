@@ -23,6 +23,8 @@ export type AppsPaneList =
 export interface AppsPaneSource {
   /** A React hook: called while the pane renders. */
   useApps(): AppsPaneList;
+  /** A React hook: whether the Matrix Store tab is the active tab (its row shows selected). */
+  useStoreOpen(): boolean;
   openApp(app: AppsPaneApp): void;
   /** "New app · opens the agent"; absent = no row. */
   newApp?(): void;
@@ -47,6 +49,7 @@ function activate(handler: () => void) {
  */
 export function AppsSidebarPane({ source, onOpenStore }: { source: AppsPaneSource; onOpenStore(): void }) {
   const list = source.useApps();
+  const storeOpen = source.useStoreOpen();
   const [search, setSearch] = useState("");
   const needle = search.trim().toLowerCase();
   const items = list.status === "ready" ? list.items : null;
@@ -60,9 +63,9 @@ export function AppsSidebarPane({ source, onOpenStore }: { source: AppsPaneSourc
         {source.newApp ? (
           <SidebarItem label="New app" meta="opens the agent" focused lead={<Plus aria-hidden strokeWidth={1.75} />} {...activate(() => source.newApp?.())} />
         ) : null}
-        <SidebarItem label="Matrix Store" meta="browse and install" focused lead={<LayoutGrid aria-hidden strokeWidth={1.75} />} {...activate(onOpenStore)} />
-        <div role="group" aria-label="Mine">
-          <SectionHeader label="Mine" count={items ? items.length : undefined} />
+        <SidebarItem label="Matrix Store" meta="browse and install" focused selected={storeOpen} lead={<LayoutGrid aria-hidden strokeWidth={1.75} />} {...activate(onOpenStore)} />
+        <div role="group" aria-label="Mine" className="mxst-apps-pane__group">
+          <SectionHeader label="Mine" />
           {list.status === "error" ? (
             <p className="mxst-apps-pane__note" role="alert">
               Your apps couldn&apos;t load.{" "}

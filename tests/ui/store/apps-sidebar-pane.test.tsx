@@ -16,7 +16,7 @@ const apps: AppsPaneApp[] = [
 ];
 
 function source(overrides: Partial<AppsPaneSource> = {}): AppsPaneSource {
-  return { useApps: () => ({ status: "ready", items: apps }), openApp: vi.fn(), newApp: vi.fn(), ...overrides };
+  return { useApps: () => ({ status: "ready", items: apps }), useStoreOpen: () => false, openApp: vi.fn(), newApp: vi.fn(), ...overrides };
 }
 
 describe("Apps sidebar pane (Figma 79.1 left column)", () => {
@@ -34,6 +34,18 @@ describe("Apps sidebar pane (Figma 79.1 left column)", () => {
     expect(within(mine).getByText("Draft")).toBeTruthy();
     fireEvent.keyDown(within(mine).getByRole("treeitem", { name: "Todo" }), { key: "Enter" });
     expect(src.openApp).toHaveBeenCalledWith(apps[2]);
+  });
+
+  // Visual QA on 16ea3bb2ab: Figma shows MINE as a caps header without a count, and Matrix Store selected while the Store is open.
+  it("Mine is a caps section header without a count, and Matrix Store is selected while the Store tab is active", () => {
+    const { rerender } = render(<AppsSidebarPane source={source()} onOpenStore={() => undefined} />);
+    const mine = screen.getByRole("group", { name: "Mine" });
+    expect(mine.querySelector(".st-section-header")?.textContent).toBe("Mine");
+    expect(mine.querySelector(".mxst-apps-pane__group")).toBeNull();
+    expect(mine.classList.contains("mxst-apps-pane__group")).toBe(true);
+    expect(screen.getByRole("treeitem", { name: "Matrix Store" }).getAttribute("aria-selected")).toBe("false");
+    rerender(<AppsSidebarPane source={source({ useStoreOpen: () => true })} onOpenStore={() => undefined} />);
+    expect(screen.getByRole("treeitem", { name: "Matrix Store" }).getAttribute("aria-selected")).toBe("true");
   });
 
   it("search filters the apps and says when nothing matches", () => {

@@ -361,5 +361,7 @@
 
 /* 79.1 left column: the Studio Apps sidebar pane (outside .matrix-store, so Studio tokens). */
 .mxst-apps-pane__body { overflow: auto; padding-bottom: 8px; }
+/* Figma 79.1: sidebar section labels are caps (RECENTLY USED, MINE, ORG APPS). */
+.mxst-apps-pane__group .st-section-header-label { text-transform: uppercase; letter-spacing: 0.04em; }
 .mxst-apps-pane__icon { width: 16px; height: 16px; flex: none; border-radius: 4px; object-fit: cover; display: inline-grid; place-items: center; font-size: 10px; font-weight: 600; background: var(--studio-surface-sunken, transparent); color: var(--studio-text-muted); }
 .mxst-apps-pane__note { margin: 2px 8px 6px; font: var(--studio-text-caption); color: var(--studio-text-faint); }

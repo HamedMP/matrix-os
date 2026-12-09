@@ -1,4 +1,4 @@
-import type { AppsPaneList, AppsPaneSource } from "@matrix-os/ui/store";
+import { MATRIX_STORE_BUILTIN_PATH, type AppsPaneList, type AppsPaneSource } from "@matrix-os/ui/store";
 import { appIconUrl, useAppsQuery } from "../apps/apps.api";
 import { openChatIndex } from "../mission-control/navigation-roots";
 import { useConnection } from "../../stores/connection";
@@ -24,8 +24,17 @@ function useElectronApps(): AppsPaneList {
   };
 }
 
+/** The Store row is selected while the active Studio tab is the Matrix Store. */
+function useElectronStoreOpen(): boolean {
+  return useTabs(state => {
+    const active = state.tabs.find(tab => tab.id === state.activeTabId);
+    return active?.studioRef?.kind === "builtin" && active.studioRef.path === MATRIX_STORE_BUILTIN_PATH;
+  });
+}
+
 export const electronAppsPaneSource: AppsPaneSource = {
   useApps: useElectronApps,
+  useStoreOpen: useElectronStoreOpen,
   openApp: app => useTabs.getState().openTab({ kind: "app", slug: app.id, title: app.name }),
   newApp: () => openChatIndex(),
 };
