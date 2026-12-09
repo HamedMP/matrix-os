@@ -1,4 +1,5 @@
 import {
+  MobileAcademyHomeSchema,
   MobileAgentPageSchema,
   MobileBrowserRunSchema,
   MobileBrowserRunsListSchema,
@@ -27,6 +28,7 @@ import {
   type MobileFleetSnapshot,
   type MobileMoveOption,
   type MobileMoveOptions,
+  type MobileAcademyHome,
   type MobileAgentPage,
   type MobileBrowserRun,
   type MobileBrowserRunStep,
@@ -190,4 +192,21 @@ export async function decideBrowserStep(computer: StudioComputer, runId: string,
 /** M16.3 take control, hand back, or stop: revision-checked writes. */
 export async function controlBrowserRun(computer: StudioComputer, run: Pick<MobileBrowserRun, "runId" | "revision">, action: "takeControl" | "handBack" | "stop", fetchImpl: typeof fetch = fetch): Promise<MobileBrowserRun> {
   return MobileBrowserRunSchema.parse(await call(endpoint(computer.baseUrl, `/api/v1/browser.runs.${action}`), { method: "POST", body: { runId: run.runId, baseRevision: run.revision } }, fetchImpl));
+}
+
+// swarm-stub: Academy (`academy.*`, cloud-86 draft #4266), served as `POST /api/v1/<operation>`.
+
+/** M18.1 the Academy home. */
+export async function readAcademyHome(computer: StudioComputer, fetchImpl: typeof fetch = fetch): Promise<MobileAcademyHome> {
+  return MobileAcademyHomeSchema.parse(await call(endpoint(computer.baseUrl, "/api/v1/academy.home"), { method: "POST", body: {} }, fetchImpl));
+}
+
+/** M18.1 start a lesson on this computer, in a throwaway worktree of the project (or the sample repo). */
+export async function startAcademyLesson(computer: StudioComputer, lessonId: string, project: string | null, fetchImpl: typeof fetch = fetch): Promise<void> {
+  await call(endpoint(computer.baseUrl, "/api/v1/academy.lessons.start"), { method: "POST", body: { lessonId, computerId: computer.id, project } }, fetchImpl);
+}
+
+/** M18.1 dismiss a pick from AI Insights. */
+export async function dismissAcademyPick(computer: StudioComputer, id: string, fetchImpl: typeof fetch = fetch): Promise<void> {
+  await call(endpoint(computer.baseUrl, "/api/v1/academy.picks.dismiss"), { method: "POST", body: { id } }, fetchImpl);
 }

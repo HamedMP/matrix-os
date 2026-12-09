@@ -33,6 +33,7 @@ import {
   MobileFleetSnapshotSchema,
   MobileMissionActivitySchema,
   MobileMoveOptionsSchema,
+  MobileAcademyHomeSchema,
   MobileAgentPageSchema,
   MobileBrowserRunSchema,
   MobileBrowserRunsListSchema,
@@ -47,6 +48,7 @@ import {
   type MobileFleetSnapshot,
   type MobileMoveOption,
   type MobileMoveOptions,
+  type MobileAcademyHome,
   type MobileAgentPage,
   type MobileBrowserRun,
   type MobileBrowserRunStep,
@@ -205,6 +207,12 @@ export interface ComputerClient {
     steps(runId: string): Promise<MobileBrowserRunStep[]>;
     decide(runId: string, approvalId: string, decision: "allow_once" | "allow_in_chat" | "not_now" | "cancel"): Promise<MobileBrowserRun>;
     control(run: Pick<MobileBrowserRun, "runId" | "revision">, action: "takeControl" | "handBack" | "stop"): Promise<MobileBrowserRun>;
+  };
+  // swarm-stub: Academy `academy.*` (cloud-86 draft #4266), `POST /api/v1/<operation>`.
+  academy: {
+    home(): Promise<MobileAcademyHome>;
+    startLesson(lessonId: string, project: string | null): Promise<void>;
+    dismissPick(id: string): Promise<void>;
   };
   studio: { computerSummary(): Promise<ComputerSummary> };
   sessions: {
@@ -503,6 +511,20 @@ export function createMobileMatrixClient(deps: MobileClientDeps): MobileMatrixCl
         control: async (run, action) => {
           const entry = await entryOf();
           return deps.agentsJson(entry.computer.baseUrl, entry.token, `/api/v1/browser.runs.${action}`, { method: "POST", body: { runId: run.runId, baseRevision: run.revision } }, (value) => MobileBrowserRunSchema.parse(value));
+        },
+      },
+      academy: {
+        home: async () => {
+          const entry = await entryOf();
+          return deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/academy.home", { method: "POST", body: {} }, (value) => MobileAcademyHomeSchema.parse(value));
+        },
+        startLesson: async (lessonId, project) => {
+          const entry = await entryOf();
+          await deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/academy.lessons.start", { method: "POST", body: { lessonId, computerId: entry.computer.id, project } }, () => undefined);
+        },
+        dismissPick: async (id) => {
+          const entry = await entryOf();
+          await deps.agentsJson(entry.computer.baseUrl, entry.token, "/api/v1/academy.picks.dismiss", { method: "POST", body: { id } }, () => undefined);
         },
       },
       studio: {

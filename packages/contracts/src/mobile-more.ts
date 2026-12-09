@@ -3,7 +3,7 @@
  * both Native and Web Mobile show, in order. Each surface maps a row id to its
  * own screen or route; labels and order live here so they cannot drift.
  */
-export type MoreLinkId = "agents" | "schedules" | "browser" | "store" | "chats" | "apps" | "files" | "terminal" | "settings";
+export type MoreLinkId = "agents" | "schedules" | "browser" | "store" | "academy" | "chats" | "apps" | "files" | "terminal" | "settings";
 
 export interface MoreLinkCopy {
   id: MoreLinkId;
@@ -29,6 +29,7 @@ export const MORE_GROUP_COPY: readonly MoreGroupCopy[] = [
     title: "Apps",
     links: [
       { id: "store", label: "Store", detail: "Free apps for your computer" },
+      { id: "academy", label: "Academy", detail: "Short lessons from your own history" },
       { id: "chats", label: "Chats", detail: "Your conversations with Matrix" },
       { id: "apps", label: "Apps", detail: "Apps on your computer" },
       { id: "files", label: "Files", detail: "Files on your computer" },

@@ -20,6 +20,7 @@ const HREFS: Record<MoreLinkId, string> = {
   agents: "/agents",
   schedules: "/agents/schedules",
   browser: "/browser-runs",
+  academy: "/academy",
   store: "/store",
   chats: "/(drawer)",
   apps: "/apps",
