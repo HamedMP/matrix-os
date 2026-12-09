@@ -1,4 +1,5 @@
 import type { Kysely } from "kysely";
+import type { ReadPermittedPlacements } from "@matrix-os/contracts/mission-placements";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createAgentsMissionClient, createMissionHumanTransport } from "../../../packages/client/src/agents/mission-client.js";
 import { bootstrapAgentsDatabase } from "../../../packages/gateway/src/agents/database.js";
@@ -40,18 +41,17 @@ describe("agents mission App OS operations", () => {
   });
 
   it("uses the current caller's permitted slots for Fleet, goal creation and retries", async () => {
-    const reader = vi.fn(async () => ({
+    const reader = vi.fn<ReadPermittedPlacements>(async () => ({
       status: "ok" as const,
       rows: [
         { runtimeSlot: "primary", label: "Main Computer", availability: "available" },
         { runtimeSlot: "owned-9a7e0001", label: "QA Laptop", availability: "available" },
       ],
     }));
-    const context = { isEnabled: async () => true, readPermittedPlacements: reader };
-    const lookup = createOperationHandlerLookup(context);
+    const lookup = createOperationHandlerLookup({ isEnabled: async () => true });
     const owner = { userId: OWNER, source: "jwt" as const };
-    const fleet = () => lookup("agents.fleet.get")!(owner, {});
-    const create = lookup("agents.goals.create")!;
+    const fleet = () => lookup("agents.fleet.get")!(owner, {}, undefined, undefined, reader);
+    const create = (input: unknown) => lookup("agents.goals.create")!(owner, input, undefined, undefined, reader);
     const plan = {
       title: "Test on the laptop", clientRequestId: "ee7807f0-846c-4bfd-ab59-48511c596199",
       computerIds: ["owned-9a7e0001"], specPath: "specs/check.md", specComputerId: "primary",
@@ -61,25 +61,24 @@ describe("agents mission App OS operations", () => {
       { computerId: "primary", name: "Main Computer", cpuPct: expect.any(Number) },
       { computerId: "owned-9a7e0001", name: "QA Laptop", cpuPct: null, ramPct: null, lastSeenAt: null },
     ] } });
-    expect(await create(owner, plan)).toMatchObject({ ok: true, result: { id: plan.clientRequestId } });
+    expect(await create(plan)).toMatchObject({ ok: true, result: { id: plan.clientRequestId } });
     reader.mockResolvedValue({ status: "ok", rows: [] });
     expect(await fleet()).toMatchObject({ ok: true, result: { computers: [] } });
-    expect(await create(owner, plan)).toMatchObject({ ok: false });
-    expect(await create(owner, { ...plan, clientRequestId: "ee7807f0-846c-4bfd-ab59-48511c596198" })).toMatchObject({ ok: false });
+    expect(await create(plan)).toMatchObject({ ok: false });
+    expect(await create({ ...plan, clientRequestId: "ee7807f0-846c-4bfd-ab59-48511c596198" })).toMatchObject({ ok: false });
   });
 
   it("falls back only to the local computer for an admitted owner when inventory is unavailable", async () => {
     const owner = { userId: OWNER, source: "jwt" as const };
     const token = { userId: OWNER, source: "api-token" as const };
-    const inventory = vi.fn<() => Promise<{ status: "unavailable" | "denied" }>>().mockResolvedValue({ status: "unavailable" });
-    const context = { isEnabled: async () => true, readPermittedPlacements: inventory };
-    const fleet = createOperationHandlerLookup(context)("agents.fleet.get")!;
-    expect(await fleet(owner, {})).toMatchObject({ ok: true, result: { computers: [{ computerId: "primary" }] } });
-    expect(await fleet(token, {})).toMatchObject({ ok: false });
+    const inventory = vi.fn<ReadPermittedPlacements>().mockResolvedValue({ status: "unavailable" });
+    const fleet = createOperationHandlerLookup({ isEnabled: async () => true })("agents.fleet.get")!;
+    expect(await fleet(owner, {}, undefined, undefined, inventory)).toMatchObject({ ok: true, result: { computers: [{ computerId: "primary" }] } });
+    expect(await fleet(token, {}, undefined, undefined, inventory)).toMatchObject({ ok: false });
     inventory.mockResolvedValue({ status: "denied" });
-    expect(await fleet(owner, {})).toMatchObject({ ok: false, error: { code: "denied" } });
+    expect(await fleet(owner, {}, undefined, undefined, inventory)).toMatchObject({ ok: false, error: { code: "denied" } });
     inventory.mockClear();
-    expect(await fleet({ ...owner, userId: "another_owner" }, {})).toMatchObject({ ok: false });
+    expect(await fleet({ ...owner, userId: "another_owner" }, {}, undefined, undefined, inventory)).toMatchObject({ ok: false });
     expect(inventory).not.toHaveBeenCalled();
   });
 
