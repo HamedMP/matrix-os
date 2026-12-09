@@ -71,7 +71,8 @@ it("keeps a successful agent list when Activity fails and preserves its cards if
     expect(await screen.findByText("Running agents unavailable on Main computer")).toBeVisible();
     expect(screen.getByRole("tab", { name: "Running" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("Build agent")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Space tree" }));
+    fireEvent.keyDown(screen.getByRole("button", { name: "More agent views" }), { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Space tree" }));
     expect(screen.getByRole("treeitem")).toHaveTextContent("Build agent");
     expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
   } finally { store.stop(); }

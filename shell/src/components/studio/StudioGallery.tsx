@@ -1,6 +1,7 @@
 "use client";
 
 import { OrgAppCatalogGallery, TeamRosterGallery, TEAM_STUDIO_FLAG } from "@matrix-os/ui/team";
+import { AgentsGallery } from "@matrix-os/ui/agents";
 import { StudioGallery, useStudioRootAttributes } from "@matrix-os/ui/studio";
 import { useShellStudioFlags, useShellFlagLookup } from "./use-shell-studio-flags";
 
@@ -12,5 +13,5 @@ export function WebStudioGallery() {
   useStudioRootAttributes(enabled);
   if (flags.shell === null) return null;
   if (!enabled) return <p style={{ padding: 24 }}>Studio is not enabled for this account.</p>;
-  return <div style={{ position: "fixed", inset: 0, overflow: "auto" }}><StudioGallery>{isFlagOn(TEAM_STUDIO_FLAG) && <><TeamRosterGallery /><OrgAppCatalogGallery /></>}</StudioGallery></div>;
+  return <div style={{ position: "fixed", inset: 0, overflow: "auto" }}><StudioGallery>{isFlagOn(TEAM_STUDIO_FLAG) && <><TeamRosterGallery /><OrgAppCatalogGallery /></>}<AgentsGallery /></StudioGallery></div>;
 }
