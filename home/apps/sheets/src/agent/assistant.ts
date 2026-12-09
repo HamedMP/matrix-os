@@ -188,6 +188,11 @@ export class SheetsAssistant {
     this.reveal({ sheet: finding.sheet, row: finding.row, col: finding.col });
   }
 
+  /** Selects the cell an answer was about (ASK-1: the owner can jump back to it). */
+  showCell(cell: SheetCellRef): void {
+    this.reveal(cell);
+  }
+
   /** Stops the running action. Nothing it would have proposed is applied. */
   cancel(): void {
     this.controller?.abort();
@@ -327,7 +332,7 @@ export class SheetsAssistant {
 
   private onAnswer(outcome: ExplainOutcome, title: string): void {
     this.highlight(SOURCES_LAYER, outcome.highlights, "precedent", () => `source of ${outcome.subject}`);
-    this.addResult({ kind: "answer", id: `r${this.seq++}`, title: `${title}: ${outcome.subject}`, summary: "", subject: outcome.subject, text: outcome.text });
+    this.addResult({ kind: "answer", id: `r${this.seq++}`, title: `${title}: ${outcome.subject}`, summary: "", subject: outcome.subject, text: outcome.text, ...(outcome.cell ? { cell: outcome.cell } : {}) });
   }
 
   private onFindings(report: CheckReport): void {
