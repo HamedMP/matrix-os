@@ -234,6 +234,23 @@ describe("capacity and job computers", () => {
 });
 
 describe("agent pages, mentions and backlinks (block model)", () => {
+  it("rebuilds legacy mention excerpts from the complete source and hides archived source text", async () => {
+    await addNode("author", "Author");
+    await addNode("mentioned", "Mentioned");
+    const pages = createPagesService({ db, send: vi.fn(), decisions: { decide: vi.fn() }, now });
+    const text = "Context\npassword=synthetic-first," + "x".repeat(300) + ";synthetic-last\nRetain this note.";
+    const { blockId } = await pages.send(OWNER, { lineageId: "author", text, clientRequestId: randomUUID(),
+      refs: [{ lineageId: "mentioned", blockId: null }] });
+    // The pre-redaction producer stored a raw 280-character prefix.
+    await db.updateTable("agent_refs").set({ excerpt: text.slice(0, 280) })
+      .where("owner_id", "=", OWNER).where("from_block_id", "=", blockId).execute();
+    const [backlink] = await pages.backlinks(OWNER, "mentioned");
+    expect(backlink?.excerpt).toBe("Context\n[redacted]\nRetain this note.");
+    await db.updateTable("agent_blocks").set({ archived_at: NOW })
+      .where("owner_id", "=", OWNER).where("id", "=", blockId).execute();
+    expect((await pages.backlinks(OWNER, "mentioned")).map(link => link.excerpt)).toEqual([""]);
+  });
+
   it("shows breadcrumbs up the parent chain, sends a message with a bounded ref, and lists the backlink", async () => {
     await addNode("node-co", "coordinator");
     await addNode("node-br", "ws9-d1-broker", { parent: "node-co", harness: "codex" });

@@ -141,13 +141,25 @@ export function createPagesService(deps: { db: Kysely<MissionDatabase>; send: No
 
     async backlinks(ownerId: string, lineageId: string): Promise<Backlink[]> {
       const rows = await db.selectFrom("agent_refs").innerJoin("agent_nodes", (join) => join.onRef("agent_nodes.id", "=", "agent_refs.from_lineage_id").onRef("agent_nodes.owner_id", "=", "agent_refs.owner_id"))
-        .select(["agent_refs.from_lineage_id", "agent_refs.from_block_id", "agent_refs.kind", "agent_refs.excerpt", "agent_refs.created_at", "agent_nodes.name", "agent_nodes.harness"])
+        .leftJoin("agent_blocks", (join) => join
+          .onRef("agent_blocks.owner_id", "=", "agent_refs.owner_id")
+          .onRef("agent_blocks.lineage_id", "=", "agent_refs.from_lineage_id")
+          .onRef("agent_blocks.id", "=", "agent_refs.from_block_id")
+          .on("agent_blocks.archived_at", "is", null))
+        .select(["agent_refs.from_lineage_id", "agent_refs.from_block_id", "agent_refs.kind", "agent_refs.excerpt",
+          "agent_refs.created_at", "agent_nodes.name", "agent_nodes.harness", "agent_blocks.id as sourceBlockId",
+          sql<string | null>`agent_blocks.content->>'text'`.as("sourceText")])
         .where("agent_refs.owner_id", "=", ownerId).where("agent_refs.to_lineage_id", "=", lineageId).where("agent_nodes.deleted_at", "is", null)
         .orderBy("agent_refs.created_at", "desc").limit(100).execute();
-      return rows.map((row) => ({
-        from: { lineageId: row.from_lineage_id, label: row.name, harness: row.harness }, blockId: row.from_block_id, kind: row.kind as Backlink["kind"],
-        excerpt: row.excerpt, at: new Date(row.created_at).toISOString(),
-      }));
+      return rows.map((row) => {
+        // Earlier mention writers stored a raw prefix. Rebuild it from the complete message.
+        const source = row.kind === "mention" ? row.sourceText ?? "" : row.excerpt;
+        return {
+          from: { lineageId: row.from_lineage_id, label: row.name, harness: row.harness },
+          blockId: row.from_block_id, kind: row.kind as Backlink["kind"], at: new Date(row.created_at).toISOString(),
+          excerpt: row.sourceBlockId === null ? "" : limitUtf8(redactHandoffText(source), 280),
+        };
+      });
     },
 
     async activity(ownerId: string, rules: { count: number; uses: number }): Promise<MissionActivity> {
