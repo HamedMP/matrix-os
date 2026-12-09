@@ -407,6 +407,19 @@ pub const REVOKED_MESSAGE: &str = "This machine was removed from your Matrix, so
 
 /// `matrix-node run`: checks that this machine is paired and not already
 /// running, then runs the loop until a signal or a revocation.
+/// Holds this machine awake while it is plugged in, if the owner asked for
+/// that. The setting is read again at every sample, so switching it with
+/// `matrix-node power` reaches a node that is already running.
+fn keep_awake(paths: &NodePaths) -> Box<dyn FnMut(bool) -> bool> {
+    use crate::power::{KeepAwake, Method, SystemInhibitor};
+    let paths = paths.clone();
+    let enabled =
+        move || crate::config::Config::load(&paths, &|_| None).is_ok_and(|config| config.keep_awake_on_ac);
+    let method = Method::detect(std::env::consts::OS, crate::hostinfo::running_in_wsl());
+    let mut awake = KeepAwake::new(Box::new(enabled), Box::new(SystemInhibitor::new(method)));
+    Box::new(move |on_ac| awake.update(on_ac))
+}
+
 pub fn run_command(ctx: &crate::cli::Context<'_, '_>) -> Result<()> {
     let env = ctx.env;
     // The lock comes first, before the pairing and the key are read. A
@@ -449,7 +462,8 @@ pub fn run_command(ctx: &crate::cli::Context<'_, '_>) -> Result<()> {
         client: PlatformClient::new(&node.platform_url),
         node,
         identity,
-        monitor: Monitor::new(crate::capacity::system_sampler(&ctx.paths.config_dir), arch),
+        monitor: Monitor::new(crate::capacity::system_sampler(&ctx.paths.config_dir), arch)
+            .with_keep_awake(keep_awake(&ctx.paths)),
         reach: Box::new(move || crate::reach::collect(env)),
         logger: ctx.logger,
     };

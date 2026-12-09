@@ -26,6 +26,7 @@ pub mod node;
 pub mod pairing;
 pub mod paths;
 pub mod policy;
+pub mod power;
 pub mod privilege;
 pub mod reach;
 pub mod service;
