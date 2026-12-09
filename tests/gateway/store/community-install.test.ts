@@ -590,6 +590,60 @@ describe.skipIf(process.platform !== "linux")("community install (S-A5, R-IN-7, 
     expect(await readdir(homePath)).not.toContain("apps");
   });
 
+  /**
+   * Outcome: an app the org admin has just revoked is not published, however long the install
+   * waited its turn to write the owner's files. Fault (Codex r7, r5 P0-2 partial): the org was
+   * asked before the wait for the owner-file lock, so an approval revoked during the wait still
+   * published. An install and an update share this publication (installCommunityApp).
+   */
+  it("asks the org once it holds the owner-file lock: an approval revoked while it waited publishes nothing", async () => {
+    const artifact = signed(GOOD);
+    const { files, manifest } = verifySignedArtifact(artifact, new Map([["test-key", PEM]]));
+    let approved = true;
+    let heldLock = false;
+    const askedWhileLockHeld: boolean[] = [];
+    const release = Promise.withResolvers<void>();
+    let holder: Promise<void> | undefined;
+    const run = (jobId: string) => installCommunityApp({
+      homePath, signed: artifact, files, manifest, skipped: [], jobId,
+      authorize: async () => {
+        askedWhileLockHeld.push(heldLock);
+        if (!approved) throw new StoreError("approval_required");
+      },
+      // Another writer of the owner's files gets the lock first, right before the publication.
+      onProgress: step => {
+        if (step !== "tables" || holder) return;
+        holder = ownerFileMutations.withOwnerFileMutation(homePath, async () => { heldLock = true; await release.promise; heldLock = false; });
+      },
+    });
+    const install = run("job-revoked").then(() => "published", (error: unknown) => (error as StoreError).code);
+    await vi.waitFor(() => expect(heldLock).toBe(true));
+    // The admin revokes while the install waits for the lock.
+    approved = false;
+    release.resolve();
+    expect(await install).toBe("approval_required");
+    // The answer used was read after the wait, not before it.
+    expect(askedWhileLockHeld.at(-1)).toBe(false);
+    expect(await readdir(homePath)).not.toContain("apps");
+    await expect(readFile(join(homePath, "data/store-installs/garden.json"), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await gardenGrant()).toBeUndefined();
+    await holder;
+  });
+
+  it("an org check that does not answer in time publishes nothing and frees the owner-file lock", async () => {
+    const artifact = signed(GOOD);
+    const { files, manifest } = verifySignedArtifact(artifact, new Map([["test-key", PEM]]));
+    const never = new Promise<void>(() => undefined);
+    await expect(installCommunityApp({ homePath, signed: artifact, files, manifest, skipped: [], jobId: "job-silent", authorize: () => never, authorizeTimeoutMs: 30 }))
+      .rejects.toMatchObject({ code: "unavailable" });
+    expect(await readdir(homePath)).not.toContain("apps");
+    // The lock is not held by the unanswered check: the next writer runs.
+    expect(await ownerFileMutations.withOwnerFileMutation(homePath, async () => "next")).toBe("next");
+    // With an answer, the same app installs.
+    await installCommunityApp({ homePath, signed: artifact, files, manifest, skipped: [], jobId: "job-answered", authorize: async () => undefined });
+    expect(await readdir(join(homePath, "apps"))).toEqual(["garden"]);
+  });
+
   // Codex r6 P0-2. Fault: My apps updated on the member's consent alone, so an app installed
   // under the default policy took an update adding mail access that the org never approved.
   describe("an update goes through the org gate, by release (R-OR-3, R-OR-5)", () => {

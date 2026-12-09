@@ -74,6 +74,27 @@ async function readCommitOutcome(registry: StoreAppRegistry | null | undefined, 
   finally { clearTimeout(timer); }
 }
 
+/** How long a publication holds the owner-file lock for its caller's last check (the org gate). */
+const AUTHORIZE_TIMEOUT_MS = 5_000;
+
+/**
+ * The publication's last check, bounded: it runs with the owner-file lock held. Its refusal is
+ * thrown as it is; one that does not answer in time is `unavailable` (nothing is published).
+ */
+async function authorizePublication(authorize: (() => Promise<void>) | undefined, timeoutMs: number, signal?: AbortSignal): Promise<void> {
+  if (!authorize) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<"late">(resolve => { timer = setTimeout(() => resolve("late"), timeoutMs); timer.unref?.(); });
+  // Settled into a value, so a refusal that arrives after the time limit is not left unhandled.
+  const asked = authorize().then((): { refusal: unknown } | null => null, (refusal: unknown) => ({ refusal }));
+  let answer: Awaited<typeof asked> | "late";
+  try { answer = await Promise.race([asked, late]); }
+  finally { clearTimeout(timer); }
+  if (answer === "late") throw new StoreError("unavailable");
+  if (answer) throw answer.refusal;
+  signal?.throwIfAborted();
+}
+
 export type StoreNamespaceLookup = (slug: string) => Promise<boolean>;
 
 /** Check the database itself: schemas and KV allocations can outlive app registration. */
@@ -463,7 +484,7 @@ export type CapabilityGrant = { services: Record<string, string[]> };
  */
 export type DecideGrant = (live: CapabilityGrant | null) => StoreSignedArtifact["capabilities"];
 
-export async function installCommunityApp(options: { homePath: string; signed: StoreSignedArtifact; files: VerifiedFile[]; manifest: Record<string, unknown>; skipped: readonly string[]; jobId: string; onProgress?: InstallProgress; replaceExisting?: ReplaceExisting; checkReplacement?: () => Promise<void>; signal?: AbortSignal; namespaceExists?: StoreNamespaceLookup; decideGrant?: DecideGrant; tables?: StoreAppRegistry | null; commitLookupTimeoutMs?: number; authorize?: () => Promise<void> }): Promise<{ path: string; slug: string }> {
+export async function installCommunityApp(options: { homePath: string; signed: StoreSignedArtifact; files: VerifiedFile[]; manifest: Record<string, unknown>; skipped: readonly string[]; jobId: string; onProgress?: InstallProgress; replaceExisting?: ReplaceExisting; checkReplacement?: () => Promise<void>; signal?: AbortSignal; namespaceExists?: StoreNamespaceLookup; decideGrant?: DecideGrant; tables?: StoreAppRegistry | null; commitLookupTimeoutMs?: number; authorize?: () => Promise<void>; authorizeTimeoutMs?: number }): Promise<{ path: string; slug: string }> {
   const { homePath, signed, signal } = options;
   signal?.throwIfAborted();
   const slug = StoreSlugSchema.parse(signed.slug);
@@ -528,6 +549,12 @@ export async function installCommunityApp(options: { homePath: string; signed: S
     const commit = { awaited: false };
     const publishLocked = () => withOwnerFileMutation(homePath, async () => {
       signal?.throwIfAborted();
+      // The caller's last word (an org approval can be revoked while the app is downloaded, staged
+      // and migrated, and while this publication waited for the lock). It is asked here, with the
+      // lock held, so no time passes between the answer and the publication that another writer
+      // could stretch. The lock is held across this one call, for a bounded time: a refusal or no
+      // answer publishes nothing, and the transaction that created the tables rolls back.
+      await authorizePublication(options.authorize, options.authorizeTimeoutMs ?? AUTHORIZE_TIMEOUT_MS, signal);
       // An earlier publication of this app that is still waiting for that answer is decided
       // first, at the next start: publishing over it would overwrite what the decision needs.
       if ((await readInstallCheckpoints(homePath)).some(saved => saved.slug === slug && saved.checkpoint?.commit)) throw new StoreError("unavailable");
@@ -614,14 +641,7 @@ export async function installCommunityApp(options: { homePath: string; signed: S
         if (settled && !commit.awaited) await removeInstallCheckpoint(homePath, slug).catch((cleanupError: unknown) => console.warn("[store] install checkpoint not removed", cleanupError instanceof Error ? cleanupError.name : "UnknownError"));
       }
     });
-    // The caller's last word (an org approval can be revoked while the app is downloaded, staged
-    // and migrated). It is asked after all of that and before the owner-file lock is taken, so the
-    // lock is never held across a network call. A refusal publishes nothing, and the transaction
-    // that created the tables rolls back.
-    const publish = async () => {
-      await options.authorize?.();
-      await publishLocked();
-    };
+    const publish = publishLocked;
     // The tables are created or migrated, the app is published, and only then are the tables
     // committed: one transaction (provisionStoreAppTables). A migration or a publication that fails
     // leaves the owner database as it was, so the installed version keeps the schema it runs on.
