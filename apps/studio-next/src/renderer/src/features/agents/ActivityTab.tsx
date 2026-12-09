@@ -78,6 +78,7 @@ export function ActivityTab({ activity, computer }: { activity: AgentsActivity; 
                     selected={isSelected && !info}
                     tone={card.tone === "deadlock" ? "failed" : card.tone === "info" ? "info" : "needs-you"}
                     onSelect={info ? undefined : () => setChosen(entry.item.id)}
+                    className={info ? "py-4" : undefined}
                     actions={info ? undefined : <RowActions entry={entry} cycleWaiter={card.tone === "deadlock" ? cycle?.[1]?.waiter.name ?? null : null} cycleStop={card.tone === "deadlock" ? cycle?.[0]?.waiter.name ?? null : null} busy={busy} onAct={act} onShow={() => setChosen(entry.item.id)} />}
                   />
                 </div>
