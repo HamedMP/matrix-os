@@ -36,6 +36,7 @@ import { createWaitObserver } from "../agents/wait-observer.js";
 import { bindAgentNotificationGate } from "../notifications/agent-source.js";
 import { createAgentOrchestrationKernelTools } from "../agents/kernel-tools.js";
 import { registerAgentOperations } from "../agents/operations.js";
+import { missionServicesFactory, registerMissionOperations } from "../agents/mission/operations.js";
 import { createSessionControl, type AgentSessionControl } from "../agents/session-control.js";
 import type { AgentsAnalytics } from "../agents/analytics.js";
 import { AgentsError } from "../agents/errors.js";
@@ -328,6 +329,7 @@ export async function startAgentsStudio(ctx: StudioV2ModuleContext): Promise<Stu
   };
   try {
     registerAgentOperations({ services: () => mount.services(), ownerIds: ctx.ownerIds, env: ctx.env });
+    registerMissionOperations({ services: missionServicesFactory({ db: ctx.kysely, agents: () => mount.services() }), ownerIds: ctx.ownerIds, env: ctx.env });
     mount.mountRoutes();
   } catch (error: unknown) {
     // The composer gets no handle from a module that failed to start (routes already sealed),
