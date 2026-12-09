@@ -193,12 +193,25 @@ pub fn load(env: EnvLookup<'_>) -> PolicyState {
 fn read_at(path: &Path, owner_uid: u32, format: Format) -> PolicyState {
     let invalid =
         |reason: &str| PolicyState::Invalid { path: path.to_path_buf(), reason: reason.to_string() };
+    // The directory first: only a directory that root alone controls can
+    // say "there is no policy". An absent file in a directory the user
+    // could have emptied, or behind a link, says nothing.
+    let Some(parent) = path.parent() else {
+        return invalid("it has no directory");
+    };
+    match std::fs::symlink_metadata(parent) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return PolicyState::None,
+        Err(_) => return invalid("its directory cannot be inspected"),
+        Ok(dir) if dir.file_type().is_symlink() => return invalid("its directory is a symlink"),
+        Ok(dir) if !dir.is_dir() => return invalid("its directory is not a directory"),
+        Ok(dir) if dir.uid() != owner_uid => return invalid("its directory is not owned by root"),
+        Ok(dir) if dir.mode() & 0o022 != 0 => return invalid("its directory is writable by other users"),
+        Ok(_) => {}
+    }
     // The entry itself, without following a link at the last component.
     let entry = match std::fs::symlink_metadata(path) {
         Ok(entry) => entry,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return PolicyState::None,
-        // A directory that is not a directory, or one we may not search:
-        // there is something there and it cannot be checked.
         Err(_) => return invalid("it cannot be inspected"),
     };
     if entry.file_type().is_symlink() {
@@ -206,17 +219,6 @@ fn read_at(path: &Path, owner_uid: u32, format: Format) -> PolicyState {
     }
     if !entry.is_file() {
         return invalid("it is not a regular file");
-    }
-    // Whoever can write the directory can replace the file.
-    let Some(parent) = path.parent() else {
-        return invalid("it has no directory");
-    };
-    match std::fs::symlink_metadata(parent) {
-        Ok(dir) if dir.file_type().is_symlink() => return invalid("its directory is a symlink"),
-        Ok(dir) if dir.uid() != owner_uid => return invalid("its directory is not owned by root"),
-        Ok(dir) if dir.mode() & 0o022 != 0 => return invalid("its directory is writable by other users"),
-        Ok(_) => {}
-        Err(_) => return invalid("its directory cannot be inspected"),
     }
     // Open once and check the open file, so what is checked is what is read.
     let file = match std::fs::OpenOptions::new()
@@ -420,6 +422,25 @@ mod tests {
         let dangling = real.with_file_name("dangling.json");
         std::os::unix::fs::symlink(root.path().join("nowhere"), &dangling).unwrap();
         assert_eq!(reason(&read_at(&dangling, me(), Format::Json)), "it is a symlink");
+
+        // A policy directory that is a link says nothing trustworthy, even
+        // when the file it should hold is not there.
+        let empty_target = root.path().join("empty");
+        std::fs::create_dir(&empty_target).unwrap();
+        let linked_empty = root.path().join("linked-empty");
+        std::os::unix::fs::symlink(&empty_target, &linked_empty).unwrap();
+        assert_eq!(
+            reason(&read_at(&linked_empty.join("device-policy.json"), me(), Format::Json)),
+            "its directory is a symlink"
+        );
+        // Nor does one the user could have emptied.
+        let loose = root.path().join("loose");
+        std::fs::create_dir(&loose).unwrap();
+        std::fs::set_permissions(&loose, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert_eq!(
+            reason(&read_at(&loose.join("device-policy.json"), me(), Format::Json)),
+            "its directory is writable by other users"
+        );
 
         // The directory itself is a link.
         let linked_dir = root.path().join("linked");
