@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Globe } from "lucide-react";
 import type { BrowserRunsClient } from "@matrix-os/client";
 import type { BrowserAgentAccess, BrowserRun } from "@matrix-os/contracts/browser-runs";
@@ -8,6 +8,8 @@ import { SectionError, SectionLoading, SectionPage, SectionStaleBanner } from ".
 import { useSectionResource } from "../studio-section/use-section-resource.js";
 import { ApprovalCard } from "./ApprovalCard.js";
 import { LiveTile } from "./LiveTile.js";
+import { useLiveFrame } from "./use-live-frame.js";
+import { useBrowserViewConnector } from "./view-connector.js";
 import { RunCard } from "./RunCard.js";
 import { groupRunsByComputer, hasActiveRun, type ComputerRunGroup } from "./run-copy.js";
 import { groupCapacityLine } from "./format.js";
@@ -16,7 +18,20 @@ import { StepList } from "./StepList.js";
 import { BROWSER_RUNS_REFRESH_MS, useLiveRefresh } from "./use-live-refresh.js";
 import { useRunActions, type RunActions } from "./use-run-actions.js";
 
-function ComputerGroup({ group, access, onOpen }: { group: ComputerRunGroup; access?: BrowserAgentAccess; onOpen: (run: BrowserRun) => void }) {
+/** Runs whose window an agent holds; only these stream. */
+const WATCHABLE = new Set<BrowserRun["state"]>(["browsing", "waiting_approval", "handoff", "owner_control"]);
+/** Tiles that stream at once (the gateway allows 8 viewers per owner; the run card's view needs one). */
+const MAX_STREAMING_TILES = 6;
+
+function StreamingTile({ run, live, openStream, onOpen }: { run: BrowserRun; live: boolean; openStream: BrowserRunsClient["openStream"]; onOpen: (run: BrowserRun) => void }) {
+  const connect = useBrowserViewConnector();
+  const frameUrl = useLiveFrame({ runId: run.runId, live, openStream, connect });
+  return <LiveTile run={run} frameUrl={frameUrl} onOpen={onOpen} />;
+}
+
+function ComputerGroup({ group, access, streaming, openStream, onOpen }: {
+  group: ComputerRunGroup; access?: BrowserAgentAccess; streaming: ReadonlySet<string>; openStream: BrowserRunsClient["openStream"]; onOpen: (run: BrowserRun) => void;
+}) {
   return (
     <section aria-label={group.computerName} className="bu-group">
       <header className="bu-group-head">
@@ -24,7 +39,9 @@ function ComputerGroup({ group, access, onOpen }: { group: ComputerRunGroup; acc
         <span className="bu-caption">{groupCapacityLine(group, access)}</span>
       </header>
       <div className="bu-grid">
-        {[...group.live, ...group.queued].map((run) => <LiveTile key={run.runId} run={run} onOpen={onOpen} />)}
+        {[...group.live, ...group.queued].map((run) => (
+          <StreamingTile key={run.runId} run={run} live={streaming.has(run.runId)} openStream={openStream} onOpen={onOpen} />
+        ))}
       </div>
     </section>
   );
@@ -67,6 +84,9 @@ export function BrowserRunsView({ client, refreshMs = BROWSER_RUNS_REFRESH_MS }:
   useLiveRefresh(hasActiveRun(list), runs.reload, refreshMs);
   const selectedRun = list.find((run) => run.runId === selected) ?? null;
   const accessById = new Map((access.data?.computers ?? []).map((row) => [row.computerId, row]));
+  const streaming = new Set(list.filter((run) => WATCHABLE.has(run.state)).slice(0, MAX_STREAMING_TILES).map((run) => run.runId));
+  // Stable per client, so a refresh doesn't reconnect every tile.
+  const openStream = useMemo(() => client.openStream?.bind(client), [client]);
   const subtitle = runs.data
     ? `${list.filter((run) => run.state === "browsing").length} browsing · ${list.filter((run) => run.state === "queued").length} queued`
     : undefined;
@@ -78,7 +98,7 @@ export function BrowserRunsView({ client, refreshMs = BROWSER_RUNS_REFRESH_MS }:
     body = (
       <>
         {groupRunsByComputer(list).map((group) => (
-          <ComputerGroup key={group.computerId} group={group} access={accessById.get(group.computerId)} onOpen={(run) => setSelected(run.runId)} />
+          <ComputerGroup key={group.computerId} group={group} access={accessById.get(group.computerId)} streaming={streaming} openStream={openStream} onOpen={(run) => setSelected(run.runId)} />
         ))}
         <p className="bu-caption">Isolated windows per agent · click to watch.</p>
       </>
