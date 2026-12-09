@@ -125,12 +125,14 @@ function Skeleton() {
 }
 
 
+// Both hosts define these text tokens for Light and Dark. Without a fallback a missing token
+// inherits the row's text colour, which stays readable in either theme; a hex guess would not.
 const GIT_MARKERS: Readonly<Record<string, { letter: string; label: string; color: string }>> = {
-  modified: { letter: "M", label: "Modified", color: "var(--warning-text, #775622)" },
-  added: { letter: "A", label: "Added", color: "var(--success-text, #13492f)" },
-  untracked: { letter: "U", label: "Untracked", color: "var(--success-text, #13492f)" },
+  modified: { letter: "M", label: "Modified", color: "var(--warning-text)" },
+  added: { letter: "A", label: "Added", color: "var(--success-text)" },
+  untracked: { letter: "U", label: "Untracked", color: "var(--success-text)" },
   renamed: { letter: "R", label: "Renamed", color: "var(--accent, #2563eb)" },
-  deleted: { letter: "D", label: "Deleted", color: "var(--danger-text, #8f432d)" },
+  deleted: { letter: "D", label: "Deleted", color: "var(--danger-text)" },
 };
 
 /** F-15: git M/A markers for changed files of the active project. */
