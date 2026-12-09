@@ -107,7 +107,7 @@ afterEach(() => {
 describe("loginCommand /api/me handling", () => {
   it("preserves auth and does NOT save config when /api/me returns 404", async () => {
     const fetchMock = vi.fn(async (url: string) => {
-      if (url.includes("/api/me")) return new Response("not found", { status: 404 });
+      if (url.includes("/api/me") || url.endsWith("/api/auth/workspace-host")) return new Response("not found", { status: 404 });
       return new Response(
         JSON.stringify({ phase: "provisioning", detail: "d", nextAction: { kind: "wait" } }),
         { status: 200 },
@@ -117,7 +117,7 @@ describe("loginCommand /api/me handling", () => {
 
     await runLogin();
 
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(clearProfileAuthMock).not.toHaveBeenCalled();
     expect(saveProfileSyncConfigMock).not.toHaveBeenCalled();
   });
@@ -125,7 +125,7 @@ describe("loginCommand /api/me handling", () => {
   it("emits JSON error output when /api/me returns 404 in --json mode", async () => {
     const journey = { phase: "plan_required", detail: "d", nextAction: { kind: "open_plans", url: "https://app.matrix-os.com/?plans=1" } };
     const fetchMock = vi.fn(async (url: string) => {
-      if (url.includes("/api/me")) return new Response("not found", { status: 404 });
+      if (url.includes("/api/me") || url.endsWith("/api/auth/workspace-host")) return new Response("not found", { status: 404 });
       return new Response(JSON.stringify(journey), { status: 200 });
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -143,6 +143,24 @@ describe("loginCommand /api/me handling", () => {
     });
     expect(lastJsonError().message).toContain("Choose a plan");
     expect(clearProfileAuthMock).not.toHaveBeenCalled();
+    expect(saveProfileSyncConfigMock).not.toHaveBeenCalled();
+  });
+
+  it.each(["online", "offline"])("guides the owner to the issued %s host without writing a gateway profile", async (status) => {
+    const runtimeSlot = "owned-1234abcd";
+    const path = `/vm/alice/~runtime/${runtimeSlot}/`;
+    const fetcher = vi.fn(async (url: string) => {
+      if (url.endsWith("/api/me")) return new Response(null, { status: 404 });
+      if (url.endsWith("/api/auth/workspace-host")) return Response.json({ host: { runtimeSlot, status, path } });
+      return Response.json({ phase: "plan_required", nextAction: { kind: "open_plans" } });
+    });
+    vi.stubGlobal("fetch", fetcher);
+    await runLogin({ json: true });
+    expect(lastJsonError()).toMatchObject({
+      authenticated: true, connected: false, suggestedCommand: null,
+      workspaceHost: { status, url: PLATFORM_URL + path, runtimeSlot },
+    });
+    expect(lastJsonError().message).not.toContain("Choose a plan");
     expect(saveProfileSyncConfigMock).not.toHaveBeenCalled();
   });
 

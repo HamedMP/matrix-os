@@ -561,6 +561,7 @@ export function createApp(deps: {
         platformUrl: deviceAuthPublicUrl,
         gatewayUrlForHandle: getGatewayUrlForHandle,
         ignoreLegacyContainers: Boolean(deps.customerVpsService),
+        ownHostSetup: Boolean(deps.ownedMachineRoutes),
         fetchUserProfile: (clerkUserId) => fetchDeviceDisplayProfile(clerkUserId, process.env),
         captureEvent: (event, properties) => {
           capturePlatformEvent(MATRIX_TELEMETRY_EVENTS.CLI_COMMAND_RUN, {
@@ -613,6 +614,7 @@ export function createApp(deps: {
     ...(devTokenOwner(appEnv) ? { devOwner: devTokenOwner(appEnv)! } : {}) }));
   if (deps.computeNetworkRoutes) app.route('/', deps.computeNetworkRoutes);
   if (deps.ownedMachineRoutes) app.route('/', deps.ownedMachineRoutes);
+  else app.on(['GET', 'PUT'], '/api/auth/workspace-host', c => c.json({ error: 'Owned computers unavailable' }, 404));
 
   const prebilling = deps.customerVpsService
     ? createPrebillingProvisioningCoordinator({

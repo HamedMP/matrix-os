@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { PlatformDB } from '../../packages/platform/src/db.js';
+import { getAccessibleActiveUserMachineByClerkId, insertUserMachine, type PlatformDB } from '../../packages/platform/src/db.js';
 import { OwnedCloudflareError, type OwnedCloudflareClient } from '../../packages/platform/src/owned-machines/cloudflare.js';
 import type { OwnedMachinesConfig } from '../../packages/platform/src/owned-machines/config.js';
 import { createOwnedMachineRoutes } from '../../packages/platform/src/owned-machines/machine-routes.js';
@@ -108,6 +108,59 @@ describe('owned machine enrollment and machine routes', () => {
     expect(approved.status).toBe(201);
     return { ...issued, ...(await approved.json() as { machineId: string }) };
   }
+
+  it('points the installer back to the platform that issued the owner setup page', async () => {
+    const app = buildApp(db, fakeCloudflare().client);
+    const page = await app.request('/connect?host=1', { headers: { host: 'different.example.com' } });
+    expect(await page.text()).toContain('--connect --platform-url https://app.example.com</code>');
+  });
+
+  it('elects one online full host and preserves that choice after sleep and a second sign-in', async () => {
+    const cf = fakeCloudflare();
+    const app = buildApp(db, cf.client);
+    const path = '/api/auth/workspace-host';
+    const headers = { authorization: 'Bearer owner-token' };
+    const elect = (machineId: string, token = headers.authorization) => app.request(path, {
+      ...json({ machineId }, { authorization: token }), method: 'PUT',
+    });
+    expect((await app.request(path)).status).toBe(401);
+    expect(await (await app.request(path, { headers })).json()).toEqual({ host: null, setupUrl: '/connect?host=1' });
+    const first = await enrollAndApprove(app);
+    const second = await enrollAndApprove(app);
+    expect((await elect(first.machineId)).status).toBe(409);
+    for (const machine of [first, second]) {
+      await runOwnedTunnelWorkPass({ db, cloudflare: cf.client, hostSuffix: CONFIG.hostSuffix, ingressService: CONFIG.ingressService, now });
+      tick();
+      const ready = await (await app.request('/api/machines/enroll/poll', json({ deviceCode: machine.deviceCode }))).json() as { env: Record<string, string> };
+      const beat = await app.request('/api/machines/heartbeat', json({
+        agentVersion: '1', uptimeSec: 10, diskFreeBytes: 1000000, gatewayHealthy: true,
+      }, { authorization: 'Bearer ' + ready.env.UPGRADE_TOKEN, 'x-matrix-machine-id': machine.machineId }));
+      expect(beat.status).toBe(200);
+    }
+    expect((await elect(first.machineId, 'Bearer other-token')).status).toBe(404);
+    const paidId = 'c0ffee01-1234-4123-a456-123456789abc';
+    await insertUserMachine(db, { machineId: paidId, clerkUserId: 'user_1', handle: 'alice',
+      runtimeSlot: 'primary', status: 'running', provisionedAt: now().toISOString() });
+    expect((await elect(first.machineId)).status).toBe(409);
+    expect((await getAccessibleActiveUserMachineByClerkId(db, 'user_1'))?.machineId).toBe(paidId);
+    await db.executor.updateTable('user_machines').set({ deleted_at: now().toISOString() })
+      .where('machine_id', '=', paidId).execute();
+    const claims = await Promise.all([elect(first.machineId), elect(second.machineId)]);
+    expect(claims.map(r => r.status).sort()).toEqual([200, 409]);
+    const winner = claims[0].status === 200 ? first : second;
+    expect((await elect(winner.machineId)).status).toBe(200);
+    const anotherClient = buildApp(db, cf.client);
+    const result = await (await anotherClient.request(path, { headers })).json() as {
+      host: { machineId: string; runtimeSlot: string; path: string; status: string };
+    };
+    expect(result.host).toMatchObject({ machineId: winner.machineId, status: 'online',
+      path: '/vm/alice/~runtime/' + result.host.runtimeSlot + '/' });
+    expect((await getAccessibleActiveUserMachineByClerkId(db, 'user_1'))?.machineId).toBe(winner.machineId);
+    tick(3600000);
+    expect(await (await anotherClient.request(path, { headers })).json()).toMatchObject({
+      host: { machineId: winner.machineId, status: 'offline' },
+    });
+  });
 
   it('enrolls, provisions a tunnel, delivers credentials once, heartbeats and revokes', async () => {
     const cf = fakeCloudflare();

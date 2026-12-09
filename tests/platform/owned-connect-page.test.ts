@@ -1,9 +1,40 @@
 import { desktopPalette } from '@matrix-os/brand/tokens';
-import { describe, expect, it } from 'vitest';
+import { JSDOM } from 'jsdom';
+import { describe, expect, it, vi } from 'vitest';
 import { ownedConnectPage } from '../../packages/platform/src/owned-machines/connect-page.js';
 
 // Greptile (#3561): onboarding pages take their colors from @matrix-os/brand, not ad-hoc hex values.
 describe('owned computer connect page', () => {
+  it('lets a signed-in owner elect the connected computer and open its slot', async () => {
+    const machineId = 'c0ffee01-1234-4123-a456-123456789abc';
+    const path = '/vm/alice/~runtime/owned-0123abcd/';
+    const fetch = vi.fn(async (url: string, init: RequestInit) => {
+      expect(init.headers).toMatchObject({ authorization: 'Bearer owner' });
+      if (url.endsWith('owned-computers')) return Response.json({ computers: [{ machineId, name: 'Lab', status: 'online' }] });
+      if (init.method === 'PUT') {
+        expect(JSON.parse(String(init.body))).toEqual({ machineId });
+        return Response.json({ host: { machineId, path, name: 'Lab', status: 'online' } });
+      }
+      return Response.json({ host: null });
+    });
+    const page = new JSDOM(ownedConnectPage({ code: '', publishableKey: null, nonce: 'n', hostSetup: true }), {
+      url: 'https://app.example.com/connect?host=1', runScripts: 'dangerously',
+      beforeParse(window) { Object.assign(window, { fetch, Clerk: { user: {}, load: async () => {},
+        session: { getToken: async () => 'owner' } } }); },
+    });
+    try {
+      const doc = page.window.document;
+      await vi.waitFor(() => expect(doc.querySelector('#hosts button')?.textContent).toBe('Lab'));
+      doc.querySelector<HTMLButtonElement>('#hosts button')!.click();
+      expect(fetch.mock.calls.filter(([, init]) => init.method === 'PUT')).toHaveLength(0);
+      expect(doc.querySelector('#selection-detail')?.textContent).toContain('Lab');
+      doc.querySelector<HTMLButtonElement>('#confirm-host')!.click();
+      await vi.waitFor(() => expect(doc.querySelector('#workspace')?.getAttribute('href')).toBe(path));
+      expect(doc.getElementById('status')?.textContent).toContain('Lab');
+      expect(doc.activeElement?.id).toBe('workspace');
+    } finally { page.window.close(); }
+  });
+
   it('uses brand tokens for the card and button colors', () => {
     const html = ownedConnectPage({ code: 'BCDFGHJK', publishableKey: null, nonce: 'n0nce' });
     const styles = html.slice(html.indexOf('<style'), html.indexOf('</style>'));

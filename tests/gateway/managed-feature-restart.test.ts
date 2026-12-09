@@ -7,6 +7,19 @@ import { createManagedFeatureRestartCoordinator } from "../../packages/gateway/s
 
 afterEach(() => { vi.useRealTimers(); });
 describe("managed feature restart coordinator", () => {
+  it("lets a previously admitted chat claim its dispatcher before fencing the idle gateway", async () => {
+    vi.useFakeTimers();
+    const fence = createExecutionAdmissionFence();
+    let idle = false;
+    const coordinator = createManagedFeatureRestartCoordinator({ fence, isIdle: () => idle });
+    const drained = coordinator.drain();
+    expect(fence.blocked).toBe(false);
+    idle = true;
+    await vi.advanceTimersByTimeAsync(250);
+    await drained;
+    expect(fence.blocked).toBe(true);
+    await coordinator.close();
+  });
   it("submits an immediate bounded nonblocking systemctl command after the local delay", async () => {
     vi.useFakeTimers(); const fence = createExecutionAdmissionFence();
     const coordinator = createManagedFeatureRestartCoordinator({ fence, isIdle: () => true });

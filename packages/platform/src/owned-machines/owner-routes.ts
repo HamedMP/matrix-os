@@ -22,6 +22,7 @@ import { readOwnedJson } from './machine-routes.js';
 import {
   approveOwnedEnrollment,
   getOwnedMachineLink,
+  getWorkspaceHost, electWorkspaceHost, workspaceHostResponse,
   getPendingEnrollmentByUserCode,
   listOwnedMachineLinks,
   revokeOwnedMachine,
@@ -120,7 +121,7 @@ export function createOwnedOwnerRoutes(deps: OwnedOwnerRoutesDeps): Hono {
       + "worker-src 'self' blob:; frame-src https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; "
       + "img-src 'self' data: https://img.clerk.com; connect-src 'self' https://clerk.matrix-os.com; object-src 'none'; base-uri 'none'");
     const query = ConnectQuerySchema.safeParse({ code: c.req.query('code') });
-    return c.html(ownedConnectPage({ code: query.success ? query.data.code ?? '' : '', publishableKey: deps.publishableKey, nonce }));
+    return c.html(ownedConnectPage({ code: query.success ? query.data.code ?? '' : '', publishableKey: deps.publishableKey, nonce, hostSetup: c.req.query('host') === '1', platformUrl: deps.config?.publicUrl }));
   });
 
   routes.post('/api/auth/owned-enrollments/lookup', limit, async (c) => {
@@ -179,6 +180,36 @@ export function createOwnedOwnerRoutes(deps: OwnedOwnerRoutesDeps): Hono {
       }
       deps.log('/api/auth/owned-enrollments/approve', err);
       return c.json({ error: 'Owned computers unavailable', code: 'unavailable' }, 503);
+    }
+  });
+
+  routes.get('/api/auth/workspace-host', async (c) => {
+    const owner = await guard(c, true);
+    if (typeof owner !== 'string') return owner;
+    try {
+      return c.json(workspaceHostResponse(await getWorkspaceHost(deps.db, owner), now()));
+    } catch (error: unknown) {
+      deps.log('workspace host discovery', error);
+      return c.json({ error: 'Workspace host unavailable' }, 503);
+    }
+  });
+
+  routes.put('/api/auth/workspace-host', limit, async (c) => {
+    const owner = await guard(c, false);
+    if (typeof owner !== 'string') return owner;
+    const body = MachineIdParamSchema.strict().safeParse(await readOwnedJson(c));
+    if (!body.success) return c.json({ error: 'Invalid computer' }, 400);
+    try {
+      const at = now();
+      const result = await withAccountDeletionAdmission(deps.db, owner, trx =>
+        electWorkspaceHost(trx, owner, body.data.machineId, at));
+      if (result.status === 404) return c.json({ error: 'Computer not found' }, 404);
+      if (result.status === 409) return c.json({ error: 'Computer cannot be elected' }, 409);
+      return c.json(workspaceHostResponse(result.link, at));
+    } catch (error: unknown) {
+      if (error instanceof AccountDeletionAdmissionError) return c.json({ error: 'Account deletion pending' }, 409);
+      deps.log('workspace host election', error);
+      return c.json({ error: 'Workspace host unavailable' }, 503);
     }
   });
 

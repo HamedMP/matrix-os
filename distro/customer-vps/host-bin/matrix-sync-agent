@@ -255,12 +255,14 @@ maybe_reconcile_hermes_release() {
 
 stop_runtime_services() {
   local service state
+  # Keep the shell and independent services available while a turn is draining.
+  sudo systemctl stop matrix-gateway || return 1
   # Do not replace host code while a previous Browser reconciliation is running.
   # Native Chrome/display services keep running; only the bounded installer waits.
   if sudo systemctl cat matrix-browser-runtime.service >/dev/null 2>&1; then
     sudo flock -w 1800 /run/matrix-browser-runtime.lock /usr/bin/systemctl stop matrix-browser-runtime.service || return 1
   fi
-  local runtime_services=(matrix-gateway matrix-shell)
+  local runtime_services=(matrix-shell)
   if sudo systemctl cat matrix-symphony.service >/dev/null 2>&1; then
     runtime_services+=(matrix-symphony)
   fi
@@ -276,7 +278,7 @@ stop_runtime_services() {
     log "ERROR: systemd could not stop all runtime services"
     return 1
   fi
-  for service in "${runtime_services[@]}"; do
+  for service in matrix-gateway "${runtime_services[@]}"; do
     if ! state="$(sudo systemctl show --property=ActiveState --value "$service")"; then
       log "ERROR: systemd could not inspect $service after stopping it"
       return 1

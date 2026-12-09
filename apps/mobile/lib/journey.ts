@@ -13,6 +13,7 @@ export type JourneyPhase =
   | "ready";
 
 export interface MobileJourneyState {
+  ownHostSetup?: true;
   phase: JourneyPhase;
   detail: string;
   nextAction: { kind: string; url?: string };

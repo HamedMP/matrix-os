@@ -922,6 +922,7 @@ export interface PlatformDatabase extends StoreTables {
   free_tier_invites: import('./free-tier/invites.js').FreeTierInvitesTable;
   free_tier_admission_refusals: import('./free-tier/admission-refusals.js').FreeTierAdmissionRefusalsTable;
   billing_free_owner_compensations: import('./free-tier/free-owner-compensation.js').FreeOwnerCompensationsTable;
+  workspace_hosts: { clerk_user_id: string; machine_id: string };
   owned_machine_links: import('./owned-machines/types.js').OwnedMachineLinksTable;
   owned_machine_enrollments: import('./owned-machines/types.js').OwnedMachineEnrollmentsTable;
   ai_funded_global_policy: AiFundedGlobalPolicyTable;

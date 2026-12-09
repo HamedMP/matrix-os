@@ -1538,6 +1538,22 @@ test -d "$MATRIX_HOME/.config"
     expect(durableHealthError).toBeGreaterThan(healthRollback);
   });
 
+  it('drains gateway turns before stopping their shell and terminal dependencies', () => {
+    const source = extractSyncAgentFunction('stop_runtime_services');
+    const result = runSyncAgentFunction(source, 'stop_runtime_services', `
+log() { :; }
+sudo() { "$@"; }
+systemctl() {
+  case "$1" in
+    cat) return 1 ;;
+    stop) echo "stop ${'$'}{*:2}" ;;
+    show) echo inactive ;;
+  esac
+}`);
+    expect(result.status).toBe(0);
+    expect(result.stdout.trim().split('\n')).toEqual(['stop matrix-gateway', 'stop matrix-shell']);
+  });
+
   it('sync agent refuses to replace the app until runtime services are confirmed stopped', () => {
     const source = extractSyncAgentFunction('stop_runtime_services');
     const setup = `
