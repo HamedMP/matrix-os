@@ -110,6 +110,15 @@
 [data-studio-active] [data-testid="message-action-bar"] .message-action-btn:hover { background: var(--studio-surface-hover); }
 [data-studio-active] [data-testid="message-action-bar"] .message-action-label { display: inline; }
 
+/* Reply meta (ChatReplyMeta), Figma 34.12 `3148:94694`: copy glyph then "Opus 5 · 14s", 11/14 caption muted. */
+[data-studio-active] .st-reply-meta {
+  gap: 8px; margin-top: 6px; color: var(--studio-text-muted);
+  font: var(--studio-text-caption, 400 11px/14px var(--font-sans, ui-sans-serif, system-ui, sans-serif)); letter-spacing: var(--studio-text-caption-tracking, 0.11px);
+}
+[data-studio-active] .st-reply-meta-copy { color: var(--studio-text-muted); border-radius: var(--studio-radius-sm, 6px); }
+[data-studio-active] .st-reply-meta-copy:hover { background: var(--studio-surface-hover); color: var(--studio-text-primary); }
+[data-studio-active] .st-reply-meta-copy:focus-visible { outline: var(--studio-focus-outline, 2px solid var(--accent)); outline-offset: var(--studio-focus-offset); }
+
 /* Composer context row (ComposerContextRow), Figma 3b.3 Studio/Composer `3034:573`: 6 px under the card,
    8 px inset, 14 px between items, 12 px glyphs, 11/14 caption in muted; the project and permission
    controls read as text, not bordered buttons. */

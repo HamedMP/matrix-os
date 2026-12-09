@@ -1349,7 +1349,7 @@ function CanonicalChatWorkspaceContent({
               browserChatId: controller.detail.record.chat.id,
               browserPermissions: client.browserPermissions,
               openPermissionMode: () => setPermissionModeRequest(value => value + 1),
-              ...artifactActions, ...branchingActions(selectChat),
+              ...artifactActions, ...branchingActions(selectChat, copyText),
               renderCredentialMarker: (message, offset, marker, number) => {
                 if (message.role !== "assistant" || credentialScopeKey === null) return marker;
                 const occurrence = credentialDisclosure.occurrences.find((item) =>
