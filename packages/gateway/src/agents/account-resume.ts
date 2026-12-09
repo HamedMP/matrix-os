@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { setTimeout as delay } from "node:timers/promises";
 import { sql, type Kysely } from "kysely";
 import { z } from "zod/v4";
 import { HarnessLimitSignalSchema, type AccountResumeRequest } from "@matrix-os/contracts/ai-accounts";
@@ -31,6 +32,7 @@ export interface AccountResumeOffers {
 }
 
 const RETRY_AFTER_MS = 60_000;
+const JOIN_TIMEOUT_MS = 5_000;
 
 /** Match the observed physical incarnation to the owner's current registered terminal. */
 export async function isLiveAccountOrigin(db: Kysely<AgentsDatabase>, ownerId: string, origin: AccountPauseEvidence,
@@ -92,11 +94,26 @@ export function createAccountResume({ db, ownerId, runtime, getResumeOffer, read
           offer: JSON.stringify(offer), attempted_at: sql`now()` }).onConflict(conflict => conflict.columns(["owner_id", "event_id"]).doNothing())
           .returning("event_id").executeTakeFirst();
       if (!claim) {
-        const winner = await read();
-        return !!winner?.receipt && isDeepStrictEqual(winner.offer, offer);
+        const deadline = Date.now() + JOIN_TIMEOUT_MS;
+        for (let pause = 50; ; pause = Math.min(500, pause * 2)) {
+          const winner = await read();
+          if (!winner || !isDeepStrictEqual(winner.offer, offer) || !isDeepStrictEqual(winner.origin, origin)) return false;
+          if (winner.receipt) return true;
+          const applied = await runtime.findStarted(ownerId, offer.eventId);
+          if (applied) return save(applied, origin);
+          const remaining = deadline - Date.now();
+          if (remaining <= 0) return false;
+          await delay(Math.min(pause, remaining));
+        }
       }
       if (!isDeepStrictEqual(await getResumeOffer(offer.eventId), offer)) return false;
-      return await save(await runtime.startFresh(origin, offer), origin);
+      try {
+        return await save(await runtime.startFresh(origin, offer), origin);
+      } catch (error: unknown) {
+        // The terminal may have committed the fresh launch before its reply was lost.
+        console.warn("[agents] reconciling fresh run:", error instanceof Error ? error.name : "unknown_error");
+        return await save(await runtime.findStarted(ownerId, offer.eventId), origin);
+      }
     } catch (error: unknown) {
       console.warn("[agents] account resume unavailable:", error instanceof Error ? error.name : "unknown_error");
       return false;

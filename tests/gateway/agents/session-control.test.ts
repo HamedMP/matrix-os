@@ -127,18 +127,30 @@ describe("agents.sessionControl.continueSession", () => {
     expect(startFresh).not.toHaveBeenCalled();
     const first = open()(offer);
     await launching;
-    try { expect(await open()(offer)).toBe(false); } finally { unblock(); }
-    expect(await first).toBe(false);
+    const concurrent = open()(offer);
+    unblock();
+    expect(await Promise.all([first, concurrent])).toEqual([true, true]);
     expect(startFresh).toHaveBeenCalledTimes(1);
     expect(startFresh).toHaveBeenCalledWith(origin, offer);
-    receipt = { ...recorded, tabId: origin.tabId, runId: origin.runId };
-    expect(await open()(offer)).toBe(false);
-    receipt = recorded;
-    expect(await open()(offer)).toBe(true);
     receipt = null;
     expect(await open()(offer)).toBe(true);
     expect(sent).toEqual([]);
     expect((await services.spawn.get(OWNER, node.id)).state).toBe("live");
+  });
+
+  it("refuses a receipt identifying the paused run as the replacement", async () => {
+    const node = await spawn("same-run");
+    const offer = { eventId: "1c72bd17-ee11-41b8-8ba0-6976af3074d1", sessionRef: node.id, harness: "claude" as const,
+      memberId: "cfd54c73-f029-4dab-bec3-0347d4759d81", model: "fixture-model" };
+    const origin = { ownerId: OWNER, eventId: offer.eventId, sessionRef: node.id, nodeId: node.id, computerId: node.computerId!,
+      workspaceId: node.workspaceId, tabId: node.tabId, incarnation: `ti_${"1".repeat(32)}`, physicalPaneId: "pane",
+      runId: "old-run", contextRef: "conversation", worktreeRef: "worktree" };
+    const invalid = { origin, offer, runId: origin.runId, workspaceId: origin.workspaceId, tabId: origin.tabId, incarnation: origin.incarnation };
+    const resume = createAccountResume({ db: fixture.db, ownerId: OWNER, readBoundOrigin: async () => origin, getResumeOffer: async () => offer,
+      runtime: { resolvePaused: async () => origin, startFresh: async () => invalid, findStarted: async () => invalid } });
+    expect(await resume(offer)).toBe(false);
+    expect(await resume(offer)).toBe(false);
+    expect(sent).toEqual([]);
   });
 
   it("types one continue note into a live agent, by node id or terminal ref, once per reason", async () => {
