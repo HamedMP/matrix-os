@@ -6,6 +6,8 @@ import { sql, type Kysely } from "kysely";
  */
 export async function bootstrapChatRewoundColumn<Database>(db: Kysely<Database>): Promise<void> {
   await sql`ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS rewound_by TEXT`.execute(db);
+  // The Run's latest activity sequence when this reply last changed, so a rewind to it can hide the activity after it.
+  await sql`ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS run_activity_seq BIGINT`.execute(db);
 }
 
 export async function bootstrapChatBranching<Database>(db: Kysely<Database>): Promise<void> {
@@ -29,6 +31,15 @@ export async function bootstrapChatBranching<Database>(db: Kysely<Database>): Pr
     )
   `.execute(db);
   await sql`CREATE INDEX IF NOT EXISTS idx_chat_rewinds_chat ON chat_rewinds(chat_id, created_at DESC)`.execute(db);
+  await sql`CREATE INDEX IF NOT EXISTS idx_chat_rewinds_revision ON chat_rewinds(chat_id, revision_after DESC)`.execute(db);
+  // The cut inside the anchor Turn, captured under the rewind's Chat lock. While the rewind is applied, the anchor
+  // Turn's attempts in (hidden_after_attempt, hidden_through_attempt] and the retained Run's activity after
+  // retained_run_seq stay hidden. Rows written before these columns keep their earlier behaviour (all NULL).
+  await sql`ALTER TABLE chat_rewinds ADD COLUMN IF NOT EXISTS anchor_turn_id TEXT`.execute(db);
+  await sql`ALTER TABLE chat_rewinds ADD COLUMN IF NOT EXISTS hidden_after_attempt INTEGER`.execute(db);
+  await sql`ALTER TABLE chat_rewinds ADD COLUMN IF NOT EXISTS hidden_through_attempt INTEGER`.execute(db);
+  await sql`ALTER TABLE chat_rewinds ADD COLUMN IF NOT EXISTS retained_run_id TEXT`.execute(db);
+  await sql`ALTER TABLE chat_rewinds ADD COLUMN IF NOT EXISTS retained_run_seq BIGINT`.execute(db);
   // One receipt per fork request: a replay returns the same fork only for the same request digest.
   await sql`
     CREATE TABLE IF NOT EXISTS chat_fork_receipts (

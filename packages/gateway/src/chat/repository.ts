@@ -82,7 +82,7 @@ import {
   toOutbox,
   toRun,
   toTurn,
-  notRewoundChatMessage, notRewoundRunRef, visibleChatMessagePredicate, visibleChatMessageRef,
+  notAfterRewindCut, notRewoundAttempt, notRewoundChatMessage, notRewoundRunRef, visibleChatMessagePredicate, visibleChatMessageRef,
   withChatFollowUpSuggestion,
   type ChatExport,
   type ChatLegacyImportRecord,
@@ -308,6 +308,7 @@ async function insertOutbox(
   revision: number,
   eventType: ChatOutboxEventType,
   payload: Record<string, unknown> = {},
+  revisionRunId = typeof payload.runId === "string" ? payload.runId : null,
 ): Promise<ChatOutboxEvent> {
   const row = await executor.insertInto("chat_outbox").values({
     owner_type: owner.type,
@@ -315,6 +316,7 @@ async function insertOutbox(
     chat_id: chatId,
     revision,
     event_type: eventType,
+    revision_run_id: revisionRunId,
     payload: jsonb(payload),
   }).returningAll().executeTakeFirstOrThrow();
   return toOutbox(row);
@@ -735,7 +737,9 @@ export class ChatRepository {
       }
     }
     if (metadataOnly) {
-      const event = await insertOutbox(executor, owner, chatId, revision, eventType, {});
+      // Keep the internal revision attribution while stripping the public payload.
+      const event = await insertOutbox(executor, owner, chatId, revision, eventType, {},
+        typeof payload.runId === "string" ? payload.runId : null);
       this.outboxDelivery.capture(executor, { owner, event });
       return;
     }
@@ -1288,13 +1292,14 @@ export class ChatRepository {
     owner: ChatOwner,
     input: ClaimNextQueuedTurnInput,
     signal?: AbortSignal,
+    mayClaim?: () => boolean,
   ): Promise<ClaimedQueuedTurn | null> {
     if (this.repositoryOptions.contextWrites) {
       owner = validateOwner(owner); input = snapshotContextWriteInput(input);
       return this.contextMutation({ owner, chatId: input.chatId, runIds: [input.runId], discoverQueued: true },
-        scoped => scoped.claimNextQueuedTurn(owner, input), signal);
+        scoped => scoped.claimNextQueuedTurn(owner, input, signal, mayClaim), signal);
     }
-    return this.queue.claimNext(owner, input);
+    return this.queue.claimNext(owner, input, mayClaim);
   }
 
   async listQueuedChatIds(owner: ChatOwner, limit?: number, afterChatId?: string): Promise<string[]> {
@@ -1462,6 +1467,7 @@ export class ChatRepository {
       const revision = input.baseRevision + 1;
       const updated = await trx.updateTable("chats").set({
         revision,
+        last_turn_revision: revision,
         ...(!run.context?.agent ? { current_selection: jsonb(run.selection) } : {}),
         attention: "none",
         updated_at: run.updatedAt,
@@ -1752,8 +1758,11 @@ export class ChatRepository {
     const [messages, turns, runs, activities, attachments] = await Promise.all([
       this.kysely.selectFrom("chat_messages").selectAll().where("chat_id", "=", chatId).where(visibleChatMessagePredicate()).orderBy("seq").execute(),
       this.kysely.selectFrom("chat_turns").selectAll().where("chat_id", "=", chatId).where(visibleChatMessageRef("chat_turns.input_message_id")).orderBy("created_at").execute(),
-      this.kysely.selectFrom("chat_runs").selectAll().where("chat_id", "=", chatId).where(notRewoundRunRef(chatId, "chat_runs.id")).orderBy("created_at").execute(),
+      this.kysely.selectFrom("chat_runs").selectAll().where("chat_id", "=", chatId).where(notRewoundRunRef(chatId, "chat_runs.id"))
+        .where(notRewoundAttempt()).orderBy("created_at").execute(),
       this.kysely.selectFrom("chat_run_events").selectAll().where("chat_id", "=", chatId).where(notRewoundRunRef(chatId, "chat_run_events.run_id"))
+        .where(notAfterRewindCut()).where(sql<boolean>`EXISTS (SELECT 1 FROM chat_runs AS event_run
+          WHERE event_run.id = chat_run_events.run_id AND ${notRewoundAttempt("event_run")})`)
         .orderBy("occurred_at").orderBy("run_id").orderBy("run_seq").orderBy("id").execute(),
       this.kysely.selectFrom("chat_attachments").selectAll().where("chat_id", "=", chatId).where(visibleChatMessageRef("chat_attachments.message_id")).orderBy("created_at").execute(),
     ]);

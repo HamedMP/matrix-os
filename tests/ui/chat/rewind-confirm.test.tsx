@@ -5,6 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { sql } from "kysely";
 import { RewindConfirm } from "../../../packages/ui/src/chat/RewindMarker.js";
 import { REWIND_BUSY, useChatBranching } from "../../../packages/ui/src/chat/use-chat-branching.js";
+import { createApiClient } from "../../../desktop/src/renderer/src/lib/api.js";
+import { webWs5Request } from "../../../shell/src/components/chat/web-ws5-chat-client.js";
 import { createWs5ChatClient } from "../../../packages/ui/src/chat/ws5-chat-client.js";
 import { createWs5TestApp, seedChatMessages } from "../../gateway/ws5/ws5-test-app.js";
 
@@ -21,6 +23,8 @@ beforeEach(async () => {
         if (runStops) await sql`UPDATE chat_runs SET status='aborted' WHERE id=${runId} AND chat_id=${chat}`.execute(chats.kysely);
         return undefined as never;
       },
+      // A confirmed Stop and rewind holds the chat's queue first; this stand-in has no queue to hold.
+      holdQueuedDispatch: () => () => undefined,
     }),
   });
   await h.chats.create(h.owner(), { id: chatId, clientRequestId: "req_ui_rewind_busy", title: "Ship it" });
@@ -38,11 +42,17 @@ const visible = async () => (await sql<{ count: string }>`SELECT count(*)::text 
 const runStatus = async () => (await sql<{ status: string }>`SELECT status FROM chat_runs WHERE id='run_busy_x'`.execute(h.fixture.db)).rows[0]?.status;
 
 /** The real client over the real routes, recording each rewind request it sends. */
-function recordingClient() {
-  const real = createWs5ChatClient(h.request);
+function recordingClient(transport: "fixture" | "web" | "desktop" = "fixture") {
+  const fetchFn = (url: string, init?: RequestInit) => h.app.request(url, init);
+  const api = createApiClient({ baseUrl: "https://fixture.test", getRuntimeSlot: () => "primary", fetchFn });
+  const request = transport === "web" ? webWs5Request(fetchFn as typeof fetch, "https://fixture.test")
+    : transport === "desktop" ? (path: string, method: string, body?: unknown) => method === "GET" ? api.get(path) : api.post(path, body)
+    : h.request;
+  const real = createWs5ChatClient(request);
   const sent: Array<Parameters<typeof real.rewind>[1]> = [];
   // The seeded run has a placeholder capability snapshot the detail read rejects, so read the revision directly.
-  const client = { ...real, revision: async () => (await h.chats.get(h.owner(), chatId))!.chat.revision,
+  const revision = vi.fn(async () => (await h.chats.get(h.owner(), chatId))!.chat.revision);
+  const client = { ...real, revision,
     rewind: async (...args: Parameters<typeof real.rewind>) => { sent.push(args[1]); return real.rewind(...args); } };
   return { client, sent };
 }
@@ -66,7 +76,7 @@ it("asks before stopping a running reply, and Keep running leaves the run alone"
   expect(result.current.pendingRewindConfirm).toEqual({ messageId: ids[1] });
   expect(result.current.errorFor(ids[1]!)).toBeNull();
   expect(sent).toHaveLength(1);
-  expect(sent[0]?.cancelActiveRun ?? false).toBe(false);
+  expect(sent[0]?.cancelRunId).toBeUndefined();
   act(() => { result.current.cancelRewindConfirm(); });
   expect(result.current.pendingRewindConfirm).toBeNull();
   expect(sent).toHaveLength(1);
@@ -75,14 +85,17 @@ it("asks before stopping a running reply, and Keep running leaves the run alone"
 });
 
 // Fault: the confirmed rewind uses a new request id (a lost response then conflicts), or never asks the server to stop.
-it("on Stop and rewind resends the same request with cancelActiveRun and applies the rewind", async () => {
-  const { client, sent } = recordingClient();
+it.each(["web", "desktop"] as const)("on Stop and rewind reuses the initial run, revision and request ID (%s)", async (transport) => {
+  const { client, sent } = recordingClient(transport);
   const changed = vi.fn();
   const { result } = renderHook(() => useChatBranching({ client, chatId, onTranscriptChanged: changed }));
   await act(async () => { await result.current.rewindTo(ids[1]!); });
   await act(async () => { await result.current.confirmRewind(); });
   expect(sent).toHaveLength(2);
-  expect(sent[1]).toMatchObject({ cancelActiveRun: true, throughMessageId: ids[1], clientRequestId: sent[0]!.clientRequestId });
+  expect(sent[1]).toMatchObject({
+    cancelRunId: "run_busy_x", throughMessageId: ids[1], clientRequestId: sent[0]!.clientRequestId, baseRevision: sent[0]!.baseRevision,
+  });
+  expect(client.revision).toHaveBeenCalledOnce();
   expect(result.current.pendingRewindConfirm).toBeNull();
   expect(result.current.rewind).toMatchObject({ hiddenMessages: 6, throughMessageId: ids[1] });
   expect(changed).toHaveBeenCalledTimes(1);

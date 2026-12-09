@@ -194,6 +194,7 @@ async function admitOwnedChatTurn(deps: TurnAdmissionDependencies, ownerInput: C
       const revision = input.baseRevision + 1;
       const updated = await trx.updateTable("chats").set({
         revision,
+        last_turn_revision: revision,
         message_count: sql<number>`message_count + 1`,
         ...(interview ? {} : { last_message_preview: deps.preview(message) }),
         ...(!interview && !run.context?.agent ? {

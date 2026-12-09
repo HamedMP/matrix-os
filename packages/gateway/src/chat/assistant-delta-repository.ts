@@ -75,6 +75,8 @@ export async function appendAssistantDelta(deps: AssistantDeltaDependencies, own
       .forUpdate()
       .executeTakeFirst();
     const interview = isProjectSetupInterview(run.context_snapshot);
+    // Activity appends take the same Chat lock, so this is exactly the activity recorded before this text.
+    const runActivitySeq = sql<number>`(SELECT COALESCE(max(run_seq), 0) FROM chat_run_events WHERE run_id = ${input.runId})`;
     let next: CanonicalChatMessage;
     let inserted = false;
     let baseOffset = 0;
@@ -111,6 +113,7 @@ export async function appendAssistantDelta(deps: AssistantDeltaDependencies, own
         parts: jsonb(next.parts),
         byte_count: encoded.encode(JSON.stringify(next)).byteLength,
         search_text: interview ? "" : messageSearchText(next),
+        run_activity_seq: runActivitySeq,
       }).where("id", "=", next.id).execute();
     } else {
       const latest = await trx.selectFrom("chat_messages")
@@ -143,6 +146,7 @@ export async function appendAssistantDelta(deps: AssistantDeltaDependencies, own
         search_text: interview ? "" : messageSearchText(next),
         ...messageAttribution(next),
         created_at: next.createdAt,
+        run_activity_seq: runActivitySeq,
       }).execute();
       inserted = true;
     }

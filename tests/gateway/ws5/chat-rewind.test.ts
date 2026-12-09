@@ -52,7 +52,7 @@ it("hides every message after the chosen reply, invalidates resume state and kee
 });
 
 // Fault: Undo works after a new turn (lost update), or a retried rewind applies twice.
-it("undoes until the revision moves on, and is idempotent by clientRequestId", async () => {
+it("undoes until a later rewind applies, and is idempotent by clientRequestId", async () => {
   const base = await revision();
   const first = CanonicalRewindChatResponseSchema.parse(await (await post(`/api/chats/${chatId}/rewind`, { clientRequestId: "req_rw_2", baseRevision: base, throughMessageId: ids[5] })).json());
   const again = CanonicalRewindChatResponseSchema.parse(await (await post(`/api/chats/${chatId}/rewind`, { clientRequestId: "req_rw_2", baseRevision: base, throughMessageId: ids[5] })).json());
@@ -65,11 +65,32 @@ it("undoes until the revision moves on, and is idempotent by clientRequestId", a
   expect(CanonicalChatRewindStateSchema.parse(await (await h.app.request(`/api/chats/${chatId}/rewinds/latest`)).json()).latest).toBeNull();
 
   const second = CanonicalRewindChatResponseSchema.parse(await (await post(`/api/chats/${chatId}/rewind`, { clientRequestId: "req_rw_3", baseRevision: await revision(), throughMessageId: ids[1] })).json());
-  await sql`UPDATE chats SET revision = revision + 1 WHERE id = ${chatId}`.execute(h.fixture.db);
+  const newer = CanonicalRewindChatResponseSchema.parse(await (await post(`/api/chats/${chatId}/rewind`, {
+    clientRequestId: "req_rw_later", baseRevision: await revision(), throughMessageId: ids[0],
+  })).json());
+  expect((await post(`/api/chats/${chatId}/rewinds/${newer.rewind.id}/undo`, { baseRevision: newer.rewind.revisionAfter })).status).toBe(200);
   const late = await post(`/api/chats/${chatId}/rewinds/${second.rewind.id}/undo`, { baseRevision: second.rewind.revisionAfter });
   expect(late.status).toBe(409);
   expect((await late.json()).error.safeMessage).toContain("can't be undone");
   expect(await detailTexts()).toEqual(["question 1", "answer 2"]);
+});
+
+it("keeps Undo available after a chat rename, including on reload", async () => {
+  const rewindResponse = await post(`/api/chats/${chatId}/rewind`, {
+    clientRequestId: "req_rw_rename", baseRevision: await revision(), throughMessageId: ids[1],
+  });
+  const { rewind } = CanonicalRewindChatResponseSchema.parse(await rewindResponse.json());
+  const renamed = await h.app.request(`/api/chats/${chatId}/title`, {
+    method: "PATCH", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ title: "Renamed during Undo", expectedTitleVersion: 0 }),
+  });
+  expect(renamed.status).toBe(200);
+  expect(await revision()).toBeGreaterThan(rewind.revisionAfter);
+  expect(CanonicalChatRewindStateSchema.parse(await h.request(`/api/chats/${chatId}/rewinds/latest`, "GET")).latest?.id).toBe(rewind.id);
+  const undo = await post(`/api/chats/${chatId}/rewinds/${rewind.id}/undo`, { baseRevision: rewind.revisionAfter });
+  expect(undo.status).toBe(200);
+  expect((await h.chats.get(h.owner(), chatId))?.chat.title).toBe("Renamed during Undo");
+  expect(await detailTexts()).toHaveLength(10);
 });
 
 // Fault: rewind races a newer write or an active run.
