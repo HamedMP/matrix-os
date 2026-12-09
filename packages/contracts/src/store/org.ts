@@ -38,16 +38,18 @@ export function storeScopeSet(capabilities: readonly { id: string; actions: read
 }
 
 /**
- * The gate's answer names what it judged: the release (null for a listing with no versions) and
- * that release's scope set. An approval is bound to a reviewed release's scopes (R-OR-3), so the
- * computer checks that the answer is about the release it is about to publish.
+ * The gate's answer names the release it judged. An approval is bound to a reviewed release's
+ * scopes (R-OR-3), so the computer checks that the answer is about the release it is about to
+ * publish. The platform judges the live release only and always names it; it sends the decision
+ * and its reasons, not the release's scope list (`scopes` is accepted for older answers and read
+ * by nothing).
  */
 export const StoreOrgGateAnswerSchema = z.strictObject({
   decision: z.enum(["instant", "approval_required"]),
   risk: z.enum(["low", "broad"]),
   reasons: z.array(z.string().max(80)).max(16),
   versionId: z.string().min(1).max(120).nullable(),
-  scopes: z.array(z.string().max(130)).max(256),
+  scopes: z.array(z.string().max(130)).max(256).optional(),
 });
 export type StoreOrgGateAnswer = z.infer<typeof StoreOrgGateAnswerSchema>;
 export const StoreVersionIdSchema = z.string().min(1).max(120);

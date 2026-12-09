@@ -47,6 +47,38 @@ async function requireRole(db: PlatformDB, userId: string, orgId: string, needAd
   return role;
 }
 
+/**
+ * Who may be served a listing (its artifact, and what its release declares), read from the
+ * listing's visibility now (a listing that was public and is no longer is not served on the
+ * strength of its past):
+ * - public: anyone.
+ * - link: the publisher only. `store_listings.link_token_hash` is never set and no route accepts a
+ *   share token yet, so knowing a listing id is not a share link; when that flow lands, a valid
+ *   token is the second way in.
+ * - org: the publisher, and current members of the listing's org. An org listing with no org on
+ *   record has no members to serve.
+ */
+export async function mayBeServedListing(db: PlatformDB, listing: { visibility: 'public' | 'org' | 'link'; org_id: string | null; owner_clerk_id: string | null }, userId: string): Promise<boolean> {
+  if (listing.visibility === 'public') return true;
+  if (listing.owner_clerk_id !== null && listing.owner_clerk_id === userId) return true;
+  if (listing.visibility === 'org' && listing.org_id) return (await resolveOrgRole(db, userId, listing.org_id)) !== null;
+  return false;
+}
+
+/**
+ * The release of a listing that `userId` could be served right now, or null: the listing is live,
+ * its live version is in state `live`, and the listing is visible to them (mayBeServedListing).
+ * The same conditions as an artifact download (openSignedArtifact), so the org store says nothing
+ * about a release the caller could not install. Null never tells a private listing from a missing one.
+ */
+async function entitledLiveRelease(db: PlatformDB, listingId: string, userId: string): Promise<{ versionId: string; version: string; capabilities: unknown } | null> {
+  const row = await db.executor.selectFrom('store_listings as l').innerJoin('store_listing_versions as v', 'v.id', 'l.live_version_id').innerJoin('store_publishers as p', 'p.id', 'l.publisher_id')
+    .select(['v.id as versionId', 'v.version', 'v.state', 'v.capabilities', 'l.visibility', 'l.org_id', 'p.owner_clerk_id'])
+    .where('l.id', '=', listingId).where('l.status', '=', 'live').executeTakeFirst();
+  if (!row || row.state !== 'live' || !await mayBeServedListing(db, row, userId)) return null;
+  return { versionId: row.versionId, version: row.version, capabilities: row.capabilities };
+}
+
 /** A stored scope set, whole: a request's and an approval's are both complete, never a prefix. */
 function parseScopes(raw: unknown): string[] {
   const value = typeof raw === 'string' ? JSON.parse(raw) : raw;
@@ -111,9 +143,10 @@ export async function requestOrgApproval(db: PlatformDB, input: { userId: string
   await requireRole(db, input.userId, input.orgId, false);
   return db.transaction(async trx => {
     await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`org-store:${input.orgId}`}, 0))`.execute(trx.executor);
-    const listing = await trx.executor.selectFrom('store_listings as l').innerJoin('store_listing_versions as v', 'v.id', 'l.live_version_id')
-      .select(['v.capabilities', 'v.id as version_id']).where('l.id', '=', input.listingId).where('l.status', '=', 'live').executeTakeFirst();
-    if (!listing) throw new StoreError('not_found');
+    // Only a release the member could install can be asked about (the same rule as the gate).
+    const live = await entitledLiveRelease(trx, input.listingId, input.userId);
+    if (!live) throw new StoreError('not_found');
+    const listing = { capabilities: live.capabilities, version_id: live.versionId };
     const pending = await sql<{ n: number }>`SELECT count(*)::integer AS n FROM org_store_requests WHERE org_id = ${input.orgId} AND status = 'pending'`.execute(trx.executor);
     if ((pending.rows[0]?.n ?? 0) >= STORE_ORG_PENDING_MAX) throw new StoreError('busy');
     // Everything the release declares: the admin is shown all of it (never a prefix).
@@ -187,29 +220,25 @@ export async function setOrgApproval(db: PlatformDB, userId: string, orgId: stri
 }
 
 /**
- * The install gate for a member (S-C1): instant, or approval_required with the broad scopes.
- * It judges one release, the one `versionId` names or else the live one, and says which. An
- * approval counts only when it is on and covers every scope that release declares (R-OR-3): a
- * release that asks for more than the admin reviewed is not approved by the earlier decision.
+ * The install gate for a member (S-C1): instant, or approval_required with the reasons.
+ * It judges the listing's live release and says which. The computer may name the release it holds
+ * (`versionId`): any release but the live one has no answer (`not_found`), like a download, so a
+ * version that was never published, or no longer is, cannot be asked about. A listing the caller
+ * could not be served (entitledLiveRelease) has no answer either.
+ *
+ * An approval counts only when it is on and covers every scope the release declares (R-OR-3): a
+ * release that asks for more than the admin reviewed is not approved by the earlier decision. The
+ * answer carries the decision, not the release's scope list: the computer does not need it.
  */
 export async function orgInstallGate(db: PlatformDB, userId: string, orgId: string, listingId: string, versionId?: string): Promise<StoreOrgGateAnswer> {
   await requireRole(db, userId, orgId, false);
-  const listing = await db.executor.selectFrom('store_listings as l').leftJoin('store_listing_versions as v', 'v.id', 'l.live_version_id')
-    .select(['v.capabilities', 'v.id as version_id', 'l.works_with']).where('l.id', '=', listingId).executeTakeFirst();
-  if (!listing) throw new StoreError('not_found');
-  let judged: { id: string | null; capabilities: unknown } = { id: listing.version_id, capabilities: listing.capabilities ?? listing.works_with };
-  if (versionId !== undefined && versionId !== listing.version_id) {
-    const named = await db.executor.selectFrom('store_listing_versions').select(['id', 'capabilities'])
-      .where('id', '=', versionId).where('listing_id', '=', listingId).executeTakeFirst();
-    if (!named) throw new StoreError('not_found');
-    judged = named;
-  }
-  const capabilities = capabilitiesOf(judged.capabilities);
-  const scopes = storeScopeSet(capabilities);
+  const release = await entitledLiveRelease(db, listingId, userId);
+  if (!release || (versionId !== undefined && versionId !== release.versionId)) throw new StoreError('not_found');
+  const capabilities = capabilitiesOf(release.capabilities);
   const { risk, reasons } = classifyStoreRisk(capabilities);
   const policy = (await db.executor.selectFrom('org_store_policies').select('install_policy').where('org_id', '=', orgId).executeTakeFirst())?.install_policy ?? 'low_risk_instant';
   const approval = await db.executor.selectFrom('org_store_listing_approvals').select(['enabled', 'scopes']).where('org_id', '=', orgId).where('listing_id', '=', listingId).executeTakeFirst();
   const covered = new Set(approval?.enabled === true ? parseScopes(approval.scopes) : []);
-  const approved = approval?.enabled === true && scopes.every(scope => covered.has(scope));
-  return { decision: orgInstallDecision(policy, risk, approved), risk, reasons, versionId: judged.id, scopes };
+  const approved = approval?.enabled === true && storeScopeSet(capabilities).every(scope => covered.has(scope));
+  return { decision: orgInstallDecision(policy, risk, approved), risk, reasons, versionId: release.versionId };
 }

@@ -3,7 +3,7 @@ import { sql } from 'kysely';
 import { STORE_ARTIFACT_JSON_MAX_BYTES, STORE_ARTIFACT_LIMITS, STORE_ARTIFACT_MAX_BYTES, StoreArtifactSchema, StoreError, isReservedStoreSlug, type StoreArtifact, type StoreCheckId, type StorePublisherListing, type StoreSubmission } from '@matrix-os/contracts/store';
 import type { PlatformDB } from '../db.js';
 import { readArtifactBody, tryLockStoreArtifact, type StoreArtifactStore } from './artifact-store.js';
-import { resolveOrgRole } from './org-store.js';
+import { mayBeServedListing } from './org-store.js';
 import { recordStoreDelivery } from './ratings-repository.js';
 import type { StoreSigner } from './signing.js';
 
@@ -28,7 +28,7 @@ type SubmissionResult = { listingId: string; versionId: string; version: string;
 /**
  * What a computer may ask for when it submits. Org-only and link-only stay in the contract and are
  * refused here: a listing has no org on record and no link token yet, so only its publisher could
- * download it (mayDownloadArtifact), and it would read as published while nobody can install it.
+ * download it (mayBeServedListing), and it would read as published while nobody can install it.
  * Add a value here only together with the recipient's detail and install path.
  */
 const SUBMITTABLE_VISIBILITY: readonly StoreSubmission['visibility'][] = ['public'];
@@ -231,23 +231,6 @@ export async function goLive(trx: PlatformDB, listingId: string, versionId: stri
 }
 
 /**
- * Who may download a listing's artifact, read from the listing's visibility now (a listing that
- * was public and is no longer is not served on the strength of its past):
- * - public: anyone.
- * - link: the publisher only. `store_listings.link_token_hash` is never set and no route accepts a
- *   share token yet, so knowing a listing id is not a share link; when that flow lands, a valid
- *   token is the second way in.
- * - org: the publisher, and current members of the listing's org. An org listing with no org on
- *   record has no members to serve.
- */
-async function mayDownloadArtifact(db: PlatformDB, listing: { visibility: 'public' | 'org' | 'link'; org_id: string | null; owner_clerk_id: string | null }, userId: string): Promise<boolean> {
-  if (listing.visibility === 'public') return true;
-  if (listing.owner_clerk_id !== null && listing.owner_clerk_id === userId) return true;
-  if (listing.visibility === 'org' && listing.org_id) return (await resolveOrgRole(db, userId, listing.org_id)) !== null;
-  return false;
-}
-
-/**
  * A live version's artifact for a computer to install (R-IN-9b), signed over its live review state.
  * Only a `live` listing the caller is entitled to is served; anything else is not_found, so a
  * listing id alone never proves a private listing exists. `ownerId` is the machine's owner.
@@ -264,7 +247,7 @@ export async function openSignedArtifact(db: PlatformDB, artifacts: StoreArtifac
     .select(['l.id', 'l.slug', 'l.name', 'l.visibility', 'l.org_id', 'p.owner_clerk_id', 'v.id as versionId', 'v.version', 'v.state', 'v.artifact_sha256', 'v.capabilities', 'v.min_matrix_version', 'l.first_party'])
     .where('l.id', '=', listingId).where('l.status', '=', 'live').executeTakeFirst();
   if (!row || row.state !== 'live' || !row.artifact_sha256 || row.first_party) throw new StoreError('not_found');
-  if (!await mayDownloadArtifact(db, row, ownerId)) throw new StoreError('not_found');
+  if (!await mayBeServedListing(db, row, ownerId)) throw new StoreError('not_found');
   const bytes = artifacts.open ? await artifacts.open(row.artifact_sha256, signal) : null;
   if (!bytes) throw new StoreError('unavailable');
   try {

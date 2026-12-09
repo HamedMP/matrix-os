@@ -105,3 +105,47 @@ describe('an org approval is for the whole scope set the admin was shown (R-OR-3
     expect((await gate('wide-reach')).decision).toBe('instant');
   });
 });
+
+// Codex r7 P1-1. Outcome: what a private or unpublished release can do stays private.
+// Fault: the gate checked only membership of the org the caller named, then answered for any
+// listing id and any version id with the release's exact scopes: a member of an unrelated org read
+// a private listing's access, and a version that was never published could be selected.
+describe('the org gate answers only for a release the caller could be served', () => {
+  const MAIL: Capability[] = [{ id: 'gmail', actions: ['send_email'] }];
+
+  it('has no answer for a listing the caller cannot see, whichever org they name', async () => {
+    await listing('private-notes', MAIL, { visibility: 'link', owner: 'user_ben' });
+    await expect(orgInstallGate(db, 'user_eve', 'org_other', 'private-notes')).rejects.toMatchObject({ code: 'not_found' });
+    await expect(gate('private-notes')).rejects.toMatchObject({ code: 'not_found' });
+    // Its publisher can be served it, so the gate answers them.
+    expect(await gate('private-notes', undefined, 'user_ben')).toMatchObject({ decision: 'approval_required', versionId: 'private-notes@1' });
+  });
+
+  it('answers members of the listing\'s org for an org-only listing, and nobody else', async () => {
+    await listing('acme-only', MAIL, { visibility: 'org' });
+    await db.executor.updateTable('store_listings').set({ org_id: 'org_acme' }).where('id', '=', 'acme-only').execute();
+    expect((await gate('acme-only')).versionId).toBe('acme-only@1');
+    await expect(orgInstallGate(db, 'user_eve', 'org_other', 'acme-only')).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('has no answer for a listing that is not live', async () => {
+    await listing('still-draft', MAIL, { status: 'draft' });
+    await listing('taken-down', MAIL, { status: 'removed' });
+    await expect(gate('still-draft')).rejects.toMatchObject({ code: 'not_found' });
+    await expect(gate('taken-down')).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('judges the live release only: a pending, rejected or superseded version has no answer', async () => {
+    await listing('two-step', MAIL);
+    const live = await release('two-step', 2, MAIL);
+    const rejected = await version('two-step', 3, [{ id: 'stripe', actions: ['create_refund'] }], 'rejected');
+    const pending = await version('two-step', 4, [{ id: 'stripe', actions: ['create_refund'] }], 'in_review');
+    expect((await gate('two-step', live)).versionId).toBe(live);
+    for (const id of [rejected, pending, 'two-step@1']) await expect(gate('two-step', id)).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('says what it decided and why, without the release\'s scope list', async () => {
+    await listing('plain-mail', MAIL);
+    expect(await gate('plain-mail')).toEqual({ decision: 'approval_required', risk: 'broad', reasons: ['gmail'], versionId: 'plain-mail@1' });
+  });
+});
