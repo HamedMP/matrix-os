@@ -136,4 +136,3 @@ export function TeamPlanBody({ plan }: { plan: EducationPlan | null }) {
     </div>
   );
 }
-
