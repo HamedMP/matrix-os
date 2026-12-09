@@ -8,6 +8,7 @@
     ".": "./src/index.ts",
     "./terminal-engine": "./src/terminal-engine.ts",
     "./terminal-search": "./src/terminal-search.ts",
+    "./terminal-agent-status": "./src/terminal-agent-status.ts",
     "./terminal-themes": "./src/terminal-themes.ts",
     "./terminal-appearance": "./src/terminal-appearance.ts",
     "./notifications": "./src/notifications.ts",

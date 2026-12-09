@@ -1,0 +1,350 @@
+// One terminal agent status model for every surface (spec 2772 agent-status.md):
+// facts from herdr-core (OSC 7501 reports, foreground process, turns, parents),
+// agent integrations and the screen-manifest fallback go in; one status, its
+// explanation and the agent tree come out. Precedence, the "done while unseen"
+// rule and the urgency order follow Herdr (herdrdev/herdr, herdr-app;
+// Apache-2.0, see NOTICE).
+//
+// Consumed as raw TS source by plain Node: import only from packages, never
+// from "./module.js" siblings.
+
+/** What surfaces draw; a subset of Studio's status kinds. */
+export type TerminalAgentStatusKind = "working" | "needs-you" | "failed" | "done" | "idle";
+export type TerminalAgentSource = "exit" | "osc7501" | "integration" | "screen" | "process" | "none";
+export type TerminalAgentBlockKind = "permission" | "question" | "auth";
+
+/** One OSC 7501 record, as herdr-core stores it (words are the program's own). */
+export interface ProgramStatusReport {
+  state: string;
+  kind?: string | null;
+  app?: string | null;
+  title?: string | null;
+  msg?: string | null;
+  progress?: number | null;
+  /** When the core recorded it; null when the core gave no time (never replaced with now). */
+  atMs: number | null;
+}
+
+export interface IntegrationStatusReport {
+  /** Who reported, e.g. "matrix:pi". */
+  source: string;
+  agent: string;
+  state: string;
+  atMs: number | null;
+  /** Reports every turn start, end and block (Herdr's full-lifecycle hook authority). */
+  fullLifecycle: boolean;
+}
+
+export interface ScreenDetection {
+  agent: string;
+  state: "idle" | "working" | "blocked" | "unknown";
+  ruleId: string;
+  priority: number;
+  visibleBlocker: boolean;
+}
+
+export interface ForegroundProcess {
+  pid?: number | null;
+  name: string;
+  argv?: readonly string[] | null;
+  cwd?: string | null;
+}
+
+export interface TerminalAgentFacts {
+  report?: ProgramStatusReport | null;
+  records?: Readonly<Record<string, ProgramStatusReport>> | null;
+  integration?: IntegrationStatusReport | null;
+  screen?: ScreenDetection | null;
+  foreground?: ForegroundProcess | null;
+  /** The terminal's own folder, when the foreground's is unknown. */
+  cwd?: string | null;
+  /** herdr-core `turn` and the label `herdr.seen`. */
+  turn?: number | null;
+  seenTurn?: number | null;
+  finished?: boolean;
+  exitCode?: number | null;
+  finishedAtMs?: number | null;
+  /** Someone looked at the terminal after it exited. */
+  finishedSeen?: boolean;
+  /** An agent Matrix started it as (label `matrix.agent`). */
+  agentLabel?: string | null;
+  /** When these facts were last read from the computer; drives `stale`. */
+  observedAtMs?: number | null;
+}
+
+export interface TerminalAgentRecord {
+  id: string;
+  agent: string | null;
+  status: TerminalAgentStatusKind;
+  title: string | null;
+}
+
+export interface TerminalAgentStatus {
+  agent: string | null;
+  /** The non-shell foreground program, if any: ⌘W asks only then. */
+  program: { name: string; pid: number | null } | null;
+  cwd: string | null;
+  status: TerminalAgentStatusKind;
+  kind?: TerminalAgentBlockKind;
+  activity: string | null;
+  source: TerminalAgentSource;
+  reportedAt: number | null;
+  observedAt: number | null;
+  stale: boolean;
+  explain: string[];
+  records: TerminalAgentRecord[];
+}
+
+export const TERMINAL_AGENT_STALE_MS = 10_000;
+export const TERMINAL_AGENT_MAX_RECORDS = 64;
+const MAX_ACTIVITY = 200;
+const MAX_EXPLAIN_LINE = 160;
+const MAX_TEXT = 120;
+
+/** Herdr's urgency order, with error ranked as stuck: needs-you > failed > done > working > idle. */
+export const TERMINAL_AGENT_STATUS_PRIORITY: Readonly<Record<TerminalAgentStatusKind, number>> = {
+  "needs-you": 4, failed: 3, done: 2, working: 1, idle: 0,
+};
+
+// Herdr's agent lookup (src/detect/mod.rs lookup_agent), with Matrix's ids.
+const AGENT_NAMES: Readonly<Record<string, string>> = {
+  pi: "pi",
+  claude: "claude", "claude-code": "claude",
+  codex: "codex",
+  gemini: "gemini",
+  cursor: "cursor", "cursor-agent": "cursor",
+  devin: "devin", "devin-cli": "devin", "devin cli": "devin",
+  agy: "antigravity", antigravity: "antigravity", "antigravity-cli": "antigravity",
+  cline: "cline", ".cline": "cline",
+  omp: "omp", "oh-my-pi": "omp",
+  mastracode: "mastracode", "mastra-code": "mastracode", "mastra code": "mastracode",
+  opencode: "opencode", opencode2: "opencode", "open-code": "opencode",
+  copilot: "copilot", "github-copilot": "copilot", ghcs: "copilot",
+  kimi: "kimi", "kimi-code": "kimi", "kimi code": "kimi", kimicodecli: "kimi",
+  kiro: "kiro", "kiro-cli": "kiro",
+  droid: "droid",
+  amp: "amp", "amp-local": "amp",
+  grok: "grok", "grok-build": "grok",
+  hermes: "hermes", "hermes-agent": "hermes",
+  kilo: "kilo", "kilo-code": "kilo", "kilo code": "kilo",
+  qodercli: "qodercli", qoderclicn: "qodercli", qoder: "qodercli", qodercn: "qodercli",
+  qwen: "qwen", "qwen-code": "qwen", "qwen code": "qwen",
+  letta: "letta", "letta-code": "letta", "letta code": "letta",
+  maki: "maki",
+  muse: "muse", "muse-code": "muse", "muse-cli": "muse",
+};
+const RUNTIMES = new Set(["node", "bun", "deno", "python", "python3", "npx", "bunx", "pnpm", "tsx"]);
+const SHELLS = new Set(["sh", "bash", "zsh", "fish", "nu", "dash", "ksh", "tcsh", "csh", "login", "pwsh", "powershell", "xonsh", "elvish", "-bash", "-zsh", "-sh", "-fish"]);
+const STRIP_EXTENSION = /\.(?:m?js|cjs|ts|py|exe)$/i;
+
+function basename(value: string): string {
+  const parts = value.split(/[\\/]/);
+  return parts[parts.length - 1] ?? value;
+}
+
+/** The canonical agent id for a process name, path or 7501 app; null for anything else. */
+export function identifyAgent(nameOrPath: string | null | undefined): string | null {
+  if (!nameOrPath) return null;
+  const name = basename(nameOrPath.trim()).toLowerCase();
+  if (Object.hasOwn(AGENT_NAMES, name)) return AGENT_NAMES[name]!;
+  const bare = name.replace(STRIP_EXTENSION, "");
+  if (Object.hasOwn(AGENT_NAMES, bare)) return AGENT_NAMES[bare]!;
+  // Muse's launcher execs `muse-bin-<version>`.
+  if (/^muse-bin-[0-9]/.test(name)) return "muse";
+  return null;
+}
+
+/** An agent run through a runtime (`node …/@openai/codex/bin/codex.js`): its script or package names it. */
+function agentFromArgv(argv: readonly string[] | null | undefined): string | null {
+  if (!argv || argv.length === 0) return null;
+  const direct = identifyAgent(argv[0]);
+  if (direct) return direct;
+  if (!RUNTIMES.has(basename(argv[0] ?? "").toLowerCase())) return null;
+  const script = argv.slice(1, 4).find((arg) => !arg.startsWith("-"));
+  if (!script) return null;
+  const parts = script.split(/[\\/]/).filter(Boolean);
+  for (let index = parts.length - 1; index >= 0; index -= 1) {
+    const agent = identifyAgent(parts[index]);
+    if (agent) return agent;
+  }
+  return null;
+}
+
+function agentOfForeground(foreground: ForegroundProcess | null | undefined): string | null {
+  if (!foreground) return null;
+  return identifyAgent(foreground.name) ?? agentFromArgv(foreground.argv);
+}
+
+function isShell(name: string): boolean {
+  return SHELLS.has(basename(name).toLowerCase());
+}
+
+function clean(value: string | null | undefined, max: number): string | null {
+  if (!value) return null;
+  // Control characters and bidi overrides never reach a surface.
+  const text = value.replace(/[\u0000-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]/g, " ").replace(/\s+/g, " ").trim();
+  if (!text) return null;
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+function word(state: string | null | undefined): string {
+  return (clean(state, 16) ?? "unknown").toLowerCase();
+}
+
+/** A program's own state word, as a surface status; `done` is decided separately. */
+function kindOf(state: string): TerminalAgentStatusKind {
+  switch (state) {
+    case "working": return "working";
+    case "blocked": return "needs-you";
+    case "error": return "failed";
+    case "done": return "done";
+    default: return "idle";
+  }
+}
+
+function blockKind(kind: string | null | undefined): TerminalAgentBlockKind | undefined {
+  return kind === "permission" || kind === "question" || kind === "auth" ? kind : undefined;
+}
+
+function age(atMs: number | null | undefined, nowMs: number): string {
+  if (atMs == null || !Number.isFinite(atMs)) return "time unknown";
+  const seconds = Math.max(0, Math.round((nowMs - atMs) / 1000));
+  if (seconds < 60) return `${seconds} s ago`;
+  if (seconds < 3_600) return `${Math.round(seconds / 60)} min ago`;
+  return `${Math.round(seconds / 3_600)} h ago`;
+}
+
+function line(text: string): string {
+  return clean(text, MAX_EXPLAIN_LINE) ?? "";
+}
+
+/**
+ * `done` is a turn that ended while nobody was looking (herdr-app): with a
+ * known seen turn, idle or done becomes done only while `turn > seenTurn`.
+ */
+function projectDone(status: TerminalAgentStatusKind, facts: TerminalAgentFacts, explain: string[]): TerminalAgentStatusKind {
+  if (status !== "idle" && status !== "done") return status;
+  const { turn, seenTurn } = facts;
+  if (turn == null || seenTurn == null) return status;
+  if (turn > seenTurn) {
+    explain.push(line(`turn ${turn} not seen yet → done`));
+    return "done";
+  }
+  explain.push(line(`turn ${turn} seen → idle`));
+  return "idle";
+}
+
+function recordsOf(facts: TerminalAgentFacts): TerminalAgentRecord[] {
+  if (!facts.records) return [];
+  return Object.entries(facts.records)
+    .filter(([, record]) => word(record.state) !== "clear")
+    .slice(0, TERMINAL_AGENT_MAX_RECORDS)
+    .map(([id, record]) => ({
+      id: clean(id, 64) ?? "?",
+      agent: identifyAgent(record.app),
+      status: kindOf(word(record.state)),
+      title: clean(record.title, MAX_TEXT),
+    }));
+}
+
+export function resolveTerminalAgentStatus(facts: TerminalAgentFacts, options: { nowMs: number }): TerminalAgentStatus {
+  const { nowMs } = options;
+  const explain: string[] = [];
+  const foreground = facts.finished ? null : facts.foreground ?? null;
+  const foregroundAgent = agentOfForeground(foreground);
+  const program = foreground && !isShell(foreground.name)
+    ? { name: clean(basename(foreground.name), 64) ?? "program", pid: foreground.pid ?? null }
+    : null;
+  const cwd = clean(foreground?.cwd ?? facts.cwd ?? null, 4_096);
+  const observedAt = facts.observedAtMs ?? null;
+  const stale = observedAt != null && nowMs - observedAt > TERMINAL_AGENT_STALE_MS;
+  const base = { program, cwd, observedAt, stale, records: recordsOf(facts) };
+  const report = facts.report && word(facts.report.state) !== "clear" ? facts.report : null;
+
+  // 1. Exit.
+  if (facts.finished) {
+    const code = facts.exitCode ?? 0;
+    let status: TerminalAgentStatusKind = code === 0 ? "done" : "failed";
+    explain.push(line(`exited with code ${code} → ${status}`));
+    if (status === "done" && facts.finishedSeen) {
+      status = "idle";
+      explain.push("exit seen → idle");
+    }
+    return {
+      ...base, agent: identifyAgent(report?.app) ?? identifyAgent(facts.agentLabel), status, activity: null,
+      source: "exit", reportedAt: facts.finishedAtMs ?? null, explain,
+    };
+  }
+
+  // 2. The program's own OSC 7501 report.
+  if (report) {
+    const state = word(report.state);
+    const app = clean(report.app, 32);
+    explain.push(line(`7501 from ${app ?? "program"}: ${state}, ${age(report.atMs, nowMs)}`));
+    if (facts.integration) explain.push(line(`integration ${facts.integration.source} skipped: program reports`));
+    if (facts.screen) explain.push(line(`screen rule ${facts.screen.agent}/${facts.screen.ruleId} skipped: program reports`));
+    const status = projectDone(kindOf(state), facts, explain);
+    const kind = status === "needs-you" ? blockKind(report.kind) : undefined;
+    return {
+      ...base,
+      agent: identifyAgent(report.app) ?? identifyAgent(facts.agentLabel) ?? foregroundAgent,
+      status, ...(kind ? { kind } : {}),
+      activity: clean(report.msg, MAX_ACTIVITY) ?? clean(report.title, MAX_ACTIVITY),
+      source: "osc7501", reportedAt: report.atMs ?? null, explain,
+    };
+  }
+
+  // 3. An integration report, while its agent is still the one in front.
+  const integration = facts.integration;
+  const integrationAgent = integration ? identifyAgent(integration.agent) : null;
+  const integrationLive = integration != null && (foreground == null || foregroundAgent === integrationAgent);
+  if (integration && !integrationLive) {
+    explain.push(line(`integration ${integration.source} skipped: ${foreground?.name ?? "another program"} is in front`));
+  }
+  const screen = facts.screen;
+  const screenBlocks = screen != null && screen.state === "blocked" && screen.visibleBlocker;
+  if (integration && integrationLive) {
+    const state = word(integration.state);
+    const overridden = !integration.fullLifecycle && screenBlocks && state !== "blocked";
+    if (!overridden) {
+      explain.push(line(`integration ${integration.source}: ${state}, ${age(integration.atMs, nowMs)}`));
+      if (screen) explain.push(line(`screen rule ${screen.agent}/${screen.ruleId} skipped: integration reports`));
+      return {
+        ...base, agent: integrationAgent ?? foregroundAgent, status: projectDone(kindOf(state), facts, explain),
+        activity: null, source: "integration", reportedAt: integration.atMs ?? null, explain,
+      };
+    }
+    explain.push(line(`integration ${integration.source}: ${state}, overridden by a visible blocker`));
+  }
+
+  // 4. The screen-manifest fallback.
+  if (screen && screen.state !== "unknown") {
+    explain.push(line(`screen rule ${screen.agent}/${screen.ruleId} (${screen.priority}): ${screen.state}`));
+    return {
+      ...base, agent: identifyAgent(screen.agent) ?? foregroundAgent, status: projectDone(kindOf(screen.state), facts, explain),
+      activity: null, source: "screen", reportedAt: null, explain,
+    };
+  }
+
+  // 5. The foreground process alone; 6. a plain shell.
+  if (program) {
+    explain.push(line(foregroundAgent ? `${program.name} in front: ${foregroundAgent}, no report yet → idle` : `${program.name} in front, not an agent → idle`));
+    return { ...base, agent: foregroundAgent, status: "idle", activity: null, source: "process", reportedAt: null, explain };
+  }
+  explain.push("shell, no agent → idle");
+  return { ...base, agent: null, status: "idle", activity: null, source: "none", reportedAt: null, explain };
+}
+
+/** The most urgent status of a group (tab, space, computer, badge). */
+export function aggregateAgentStatus(statuses: Iterable<TerminalAgentStatusKind>): TerminalAgentStatusKind {
+  let best: TerminalAgentStatusKind = "idle";
+  for (const status of statuses) {
+    if (TERMINAL_AGENT_STATUS_PRIORITY[status] > TERMINAL_AGENT_STATUS_PRIORITY[best]) best = status;
+  }
+  return best;
+}
+
+/** The terminals `id` started (herdr-core `parent`), in list order. */
+export function childrenOf<T extends { id: string; parent?: string | null }>(id: string, terminals: readonly T[]): T[] {
+  return terminals.filter((terminal) => terminal.parent === id);
+}
