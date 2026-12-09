@@ -8,6 +8,7 @@ import {
   setMissionClientResolver, sortGoals, untilReset,
 } from "../../../packages/ui/src/mission-control/index.js";
 import { mentionQuery } from "../../../packages/ui/src/mission-control/MentionComposer.js";
+import { ago, counted } from "../../../packages/ui/src/mission-control/board-model.js";
 import { settingsPages, visibleSettingsPages } from "../../../packages/ui/src/settings/registry.js";
 import { studioCommands, tabSurfaces, visibleEntries } from "../../../packages/ui/src/studio/registry/registries.js";
 
@@ -44,6 +45,17 @@ describe("board model", () => {
     expect(programCountPills(program!).map((pill) => pill.text)).toEqual(["7 on track", "2 stalled", "3 need you", "1 failed"]);
     expect(hiddenGoalsLine(sortGoals(goals), BOARD_VISIBLE_ROWS)).toBe("+9 goals · 2 done");
     expect(pct(null)).toBe("—");
+  });
+
+  // Faults seen live on QA :3890: "GitHub now ago" and "1 goals · 0 agents on 1 computers".
+  it("says 'just now' instead of 'now ago' and counts in the singular for one", () => {
+    const at = new Date("2026-12-09T10:00:00.000Z");
+    expect(ago("2026-12-09T09:59:40.000Z", at)).toBe("just now");
+    expect(ago("2026-12-09T09:55:00.000Z", at)).toBe("5m ago");
+    expect(ago(null, at)).toBe("—");
+    expect(counted(1, "goal")).toBe("1 goal");
+    expect(counted(0, "agent")).toBe("0 agents");
+    expect(counted(3, "computer")).toBe("3 computers");
   });
 
   it("writes reset times and layer states the way 85.2 and 85.5 show them", () => {

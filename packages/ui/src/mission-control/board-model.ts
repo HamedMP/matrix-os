@@ -50,6 +50,18 @@ export function age(iso: string | null, now: Date = new Date()): string {
   return `${Math.round(minutes / 1_440)}d`;
 }
 
+/** "5m ago", or "just now" under a minute (never "now ago"). */
+export function ago(iso: string | null, now: Date = new Date()): string {
+  if (!iso) return "—";
+  const value = age(iso, now);
+  return value === "now" ? "just now" : `${value} ago`;
+}
+
+/** "1 goal", "0 agents", "3 computers". */
+export function counted(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 /** Time until a reset: "48m", "4h", or a weekday once it is 12 hours or more away ("Thu"). */

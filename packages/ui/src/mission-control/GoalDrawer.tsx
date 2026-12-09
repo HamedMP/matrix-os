@@ -9,7 +9,7 @@ import { Status } from "../studio/primitives/Status.js";
 import { isAgentMarkKind } from "../studio/primitives/primitive-model.js";
 import { InfoTip, SectionError, SectionLoading } from "../studio-section/SectionStates.js";
 import { useSectionResource } from "../studio-section/use-section-resource.js";
-import { age, GOAL_STATE_STATUS, layerStateLine, money } from "./board-model.js";
+import { age, ago, GOAL_STATE_STATUS, layerStateLine, money } from "./board-model.js";
 import { GoalPlan, type PlanComputer } from "./GoalPlan.js";
 import { useMissionAction } from "./use-mission-action.js";
 import { useLiveRefresh } from "./use-live-refresh.js";
@@ -139,7 +139,7 @@ function ChildRow({ child, onOpenAgent }: { child: GoalDetail["children"][number
 }
 
 function sinceText(prefix: string, at: string | null, now: Date): string {
-  return at ? `${prefix} · ${age(at, now)} ago` : "—";
+  return at ? `${prefix} · ${ago(at, now)}` : "—";
 }
 
 function DrawerBody({ computers, client, detail, onOpenAgent, onMove, now, reload }: { client: AgentsMissionClient; detail: GoalDetail; computers?: readonly PlanComputer[]; onOpenAgent: OpenAgent; onMove: (ids: string[]) => void; now: Date; reload: () => void }) {
@@ -152,7 +152,7 @@ function DrawerBody({ computers, client, detail, onOpenAgent, onMove, now, reloa
       {detail.plan && !archive && <GoalPlan computers={computers} key={goal.id + ":" + goal.revision} detail={detail} client={client} reload={reload} />}
       {archive ? <ArchiveBlock client={client} archive={archive} onDone={reload} /> : null}
       {stall && stalledChild ? <StallCallout client={client} stall={stall} child={stalledChild} now={now} onOpenAgent={onOpenAgent} onMove={onMove} /> : null}
-      <div className="mc-block-head"><span>Spec</span><span>{goal.specChangedAt ? `changed ${age(goal.specChangedAt, now)} ago` : "—"}</span></div>
+      <div className="mc-block-head"><span>Spec</span><span>{goal.specChangedAt ? `changed ${ago(goal.specChangedAt, now)}` : "—"}</span></div>
       <div className="mc-row"><FileText aria-hidden /><span className="mc-truncate sx-mono">{goal.specPath ?? "No spec linked"}</span></div>
       <div className="mc-block-head">
         <span>Layers · {goal.layersDone} of {goal.layersPlanned} merged</span>

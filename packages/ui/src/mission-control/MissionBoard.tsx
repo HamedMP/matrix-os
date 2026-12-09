@@ -7,7 +7,7 @@ import { Pill } from "../studio/primitives/Pill.js";
 import { Status } from "../studio/primitives/Status.js";
 import { EmptyState } from "../studio/shell/EmptyState.js";
 import { InfoTip } from "../studio-section/SectionStates.js";
-import { age, BOARD_VISIBLE_ROWS, GOAL_STATE_STATUS, GOAL_STATE_TONE, hiddenGoalsLine, programCountPills, sortGoals } from "./board-model.js";
+import { ago, BOARD_VISIBLE_ROWS, counted, GOAL_STATE_STATUS, GOAL_STATE_TONE, hiddenGoalsLine, programCountPills, sortGoals } from "./board-model.js";
 
 const SPEC_TEXT = { ok: "spec ✓", changed: "spec · change", missing: "—" } as const;
 
@@ -61,7 +61,7 @@ function GoalRow({ goal, onOpen, now }: { goal: GoalSummary; onOpen: () => void;
       <td><span className="mc-inline sx-meta"><FileText aria-hidden />{SPEC_TEXT[goal.specState]}</span></td>
       <td><LayersCell goal={goal} /></td>
       {/* Figma 85.13: stale GitHub data is one muted line with its time, never a passing CI. */}
-      <td className={stale ? "mc-stale-cell" : undefined} title={stale ? `GitHub · ${age(goal.stamp.observedAt, now)} ago` : undefined}>
+      <td className={stale ? "mc-stale-cell" : undefined} title={stale ? `GitHub · ${ago(goal.stamp.observedAt, now)}` : undefined}>
         <span className="mc-inline"><GitPullRequest aria-hidden />{goal.prLine ?? "—"}{stale ? ` · as of ${clockTime(goal.stamp.observedAt)}` : ""}</span>
       </td>
       <td className={goal.state === "failed" && goal.findingsLine ? "mc-alert-text" : undefined}>{goal.findingsLine ?? "0 open"}</td>
@@ -82,7 +82,7 @@ function ProgramHeader({ program, programs, onProgram, onNewGoal }: { program: P
     <div className="mc-program">
       <Network aria-hidden size={16} strokeWidth={1.75} />
       <h2 className="mc-program-name">{program.name}</h2>
-      <span className="sx-meta">space · {program.goalCount} goals · {program.agentCount} agents on {program.computerCount} computers</span>
+      <span className="sx-meta">space · {counted(program.goalCount, "goal")} · {counted(program.agentCount, "agent")} on {counted(program.computerCount, "computer")}</span>
       <span className="sx-spacer" />
       {programCountPills(program).map((pill) => <Pill key={pill.state} tone={GOAL_STATE_TONE[pill.state]}>{pill.text}</Pill>)}
       {programs.length > 0 ? (
@@ -147,7 +147,7 @@ export function MissionBoard({ data, onOpenGoal, onProgram, onNewGoal, onRetry, 
         </table>
         <div className="mc-footer-row">
           {hidden ? <Button tone="studio" variant="ghost" size="sm" onClick={() => setExpanded(true)}>{hidden}</Button> : null}
-          <span>GitHub {age(newest, now)} ago</span>
+          <span>GitHub {ago(newest, now)}</span>
           <InfoTip label="Goals update from GitHub and from what agents report. Unknown values show —; GitHub data older than 10 minutes is dimmed." />
         </div>
       </div>

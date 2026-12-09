@@ -6,7 +6,7 @@ import { Pill } from "../studio/primitives/Pill.js";
 import { Status } from "../studio/primitives/Status.js";
 import { Button } from "../Button.js";
 import { isAgentMarkKind } from "../studio/primitives/primitive-model.js";
-import { age } from "./board-model.js";
+import { ago } from "./board-model.js";
 
 type OpenAgent = (lineageId: string) => void;
 type BlockOf<K extends AgentBlock["kind"]> = Extract<AgentBlock, { kind: K }>;
@@ -137,7 +137,7 @@ export function EmbedBlock({ block, onOpenAgent }: { block: BlockOf<"embed">; on
   const Icon = block.status === "copy" ? Archive : Link2;
   const when = block.status === "copy"
     ? `Archived${block.lastSeenAt ? ` · copy from ${new Date(block.lastSeenAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}` : ""}`
-    : `from ${block.target.label} · updated ${block.lastSeenAt ? `${age(block.lastSeenAt)} ago` : "—"}`;
+    : `from ${block.target.label} · updated ${block.lastSeenAt ? ago(block.lastSeenAt) : "—"}`;
   return (
     <article className="mc-embed" data-status={block.status} aria-label={`Embed from ${block.target.label}`}>
       <div className="mc-embed-head">

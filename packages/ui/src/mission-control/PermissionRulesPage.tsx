@@ -8,7 +8,7 @@ import { Pill } from "../studio/primitives/Pill.js";
 import { EmptyState } from "../studio/shell/EmptyState.js";
 import { InfoTip, SectionError, SectionLoading } from "../studio-section/SectionStates.js";
 import { useSectionResource } from "../studio-section/use-section-resource.js";
-import { age } from "./board-model.js";
+import { ago } from "./board-model.js";
 import { useMissionAction } from "./use-mission-action.js";
 
 /** The locked hard-deny groups (MC-5.1), in the order Figma 85.9 shows them. */
@@ -28,7 +28,7 @@ function RuleRow({ rule, busy, onRevoke, now }: { rule: PermissionRule; busy: bo
       <ShieldCheck aria-hidden size={16} />
       <span className="mc-stack">
         <span className="mc-title">{COMMAND_KIND_LABEL[rule.commandKind]}{rule.commandKind === "run_tests" ? match : ""}</span>
-        <span className="sx-meta">{rule.originLabel} · {rule.useCount}× · {rule.lastUsedAt ? `${age(rule.lastUsedAt, now)} ago` : "not used yet"}{daysLeft <= 7 ? ` · ${Math.max(0, daysLeft)}d left` : ""}</span>
+        <span className="sx-meta">{rule.originLabel} · {rule.useCount}× · {rule.lastUsedAt ? ago(rule.lastUsedAt, now) : "not used yet"}{daysLeft <= 7 ? ` · ${Math.max(0, daysLeft)}d left` : ""}</span>
       </span>
       <span className="sx-spacer" />
       <Pill tone={rule.scope === "agent" ? "info" : "brand"}>{rule.scope === "agent" ? "Agent" : "Project"} · {rule.scopeLabel}</Pill>
@@ -70,7 +70,7 @@ export function PermissionRulesPage({ client, now = new Date() }: { client: Agen
       {view === "audit" ? (
         <section className="mc-panel" aria-label="Audit log">
           {audit.length === 0 ? <div className="mc-panel-body sx-meta">No rule activity yet</div> : audit.map((event) => (
-            <div key={event.id} className="mc-panel-row sx-meta"><History aria-hidden size={14} />{event.kind} · {COMMAND_KIND_LABEL[event.commandKind]} · {age(event.at, now)} ago</div>
+            <div key={event.id} className="mc-panel-row sx-meta"><History aria-hidden size={14} />{event.kind} · {COMMAND_KIND_LABEL[event.commandKind]} · {ago(event.at, now)}</div>
           ))}
         </section>
       ) : (
