@@ -2,6 +2,8 @@ import { useSyncExternalStore } from "react";
 import { AgentsPage, type InboxOpenHandler } from "@matrix-os/ui/agents";
 import { studioHost, tabSurfaces, useRegistry, useAgentsSourceGeneration } from "@matrix-os/ui/studio";
 import { useConnection } from "../../stores/connection";
+import { useTabs } from "../../stores/tabs";
+import { activateStudioTab, openNewStudioTerminal } from "../studio/studio-actions";
 import { openAgentTerminal } from "./open-agent-terminal";
 import { desktopAgentsInbox, desktopAgentsSource } from "./shared";
 
@@ -29,8 +31,17 @@ function AgentsWithRabbits(props: PageProps) {
 /** Figma 90.1: mission control's Board as an Agents tab, with its goal count, when the host runs mission control. */
 function WithBoard({ props, render }: { props: PageProps; render(props: PageProps): React.ReactNode }) {
   const count = useMissionBoardCount();
-  return <>{render({ ...props, board: { count, content: <MissionBoardPanel /> } })}</>;
+  return <>{render({ ...props, board: { count, content: <MissionBoardPanel onNewChat={newBoardChat} onNewTerminal={newBoardTerminal} /> } })}</>;
 }
+
+/** The empty Board (Figma 85.13): New chat opens a draft and New terminal a session, as Studio's own New… does. */
+function newBoardChat() {
+  useTabs.getState().openTab({ kind: "chat", title: "Chat", closable: false, chatView: "draft" });
+  const id = useTabs.getState().activeTabId;
+  if (id) activateStudioTab(id);
+}
+
+function newBoardTerminal() { void openNewStudioTerminal(); }
 
 /** The Agents tab in Electron Desktop (spec 2782; Electron is the visual reference). */
 export default function AgentsTab({ onBack }: { onBack?: () => void } = {}) {

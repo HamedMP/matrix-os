@@ -4,6 +4,8 @@ import { AgentsPage, type InboxOpenHandler } from "@matrix-os/ui/agents";
 import { studioHost, tabSurfaces, useRegistry, useAgentsSourceGeneration } from "@matrix-os/ui/studio";
 import { useBuiltinSurface } from "../desktop/ws9-builtins";
 import { useWindowManager } from "@/hooks/useWindowManager";
+import { useCommandStore } from "@/stores/commands";
+import { openNewWebTerminal } from "../studio/use-web-studio-terminals";
 import { openWebAgentRow } from "./open-web-agent-row";
 import { webAgentsInbox, webAgentsSource } from "./shared";
 
@@ -31,7 +33,13 @@ function AgentsWithRabbits(props: PageProps) {
 /** Figma 90.1: mission control's Board as an Agents tab, with its goal count, when the host runs mission control. */
 function WithBoard({ props, render }: { props: PageProps; render(props: PageProps): React.ReactNode }) {
   const count = useMissionBoardCount();
-  return <>{render({ ...props, board: { count, content: <MissionBoardPanel /> } })}</>;
+  // The empty Board (Figma 85.13) offers New chat / New terminal, run as the shell's own actions do.
+  const newChat = useCommandStore((state) => state.commands.get("action:new-chat"));
+  const onNewChat = newChat ? () => {
+    void newChat.execute();
+    studioHost.host.openTab({ kind: "builtin", computerId: "local", path: "__chat__" }, { title: "Chat", focus: true });
+  } : undefined;
+  return <>{render({ ...props, board: { count, content: <MissionBoardPanel onNewChat={onNewChat} onNewTerminal={openNewWebTerminal} /> } })}</>;
 }
 
 /** `__agents__` for Web Desktop and Web Canvas windows and the Studio tab (spec 2782 surface matrix). */
