@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useMemo } from "react";
-import { BrowserApp, createBrowserAgentTabsClient, type BrowserAppPersistence, type BrowserComputer } from "@matrix-os/ui/browser-app";
+import { BrowserApp, createBrowserAgentTabsClient, useBrowserTabRuns, type BrowserAppPersistence, type BrowserComputer } from "@matrix-os/ui/browser-app";
+import { boundBrowserRunsClient, useBrowserRunsClient } from "@matrix-os/ui/browser-runs";
 import { useWs9Flags } from "@matrix-os/ui/desktop";
 import { REMOTE_BROWSER_PATHS } from "@matrix-os/contracts";
 import { getGatewayUrl } from "@/lib/gateway";
@@ -60,6 +61,10 @@ export function WebBrowserApp(props: BuiltinSurfaceProps) {
   // C4: the computer's agent tabs (its Chrome is what the streamed view shows).
   const agentTabsClient = useMemo(() => createBrowserAgentTabsClient(gatewayUrl), [gatewayUrl]);
   const agentTabsFor = useCallback(() => agentTabsClient, [agentTabsClient]);
+  // Section 84: the run driving this computer's window, only from a host-bound gateway client (never the fixture).
+  useBrowserRunsClient();
+  const tabRuns = useBrowserTabRuns(boundBrowserRunsClient());
+  const browserRunFor = (computer: BrowserComputer) => tabRuns.runFor(computer.id);
   const openCloudDesktop = () => useWindowManager.getState().openWindow("Cloud desktop", REMOTE_BROWSER_PATHS.desktop, 0);
 
   if (!flags?.studio_v2_ws9) {
@@ -71,6 +76,7 @@ export function WebBrowserApp(props: BuiltinSurfaceProps) {
       computers={computers}
       persistence={persistence}
       agentTabsFor={agentTabsFor}
+      browserRunFor={browserRunFor}
       active={props.active}
       renderStreamed={(_computer, active) => (
         <RemoteBrowserView key={`${gatewayUrl}:browser`} surface="browser" active={active} onOpenCloudDesktop={openCloudDesktop} />
