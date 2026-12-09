@@ -2,7 +2,8 @@ import { createHmac } from 'node:crypto';
 import type { Socket } from 'node:net';
 import { desktopLinkAdmissionMessage } from '@matrix-os/contracts/desktop-link';
 import { PLATFORM_FEATURE_FLAGS, resolveRuntimeSwitch, type ServerFeatureFlags } from './feature-flags/server-flags.js';
-import { buildPlatformVerificationToken } from './platform-token.js';
+import type { UserMachineRecord } from './db.js';
+import { buildRuntimeAuthToken } from './platform-token.js';
 
 const DESKTOP_LINK_SWITCH = { flag: PLATFORM_FEATURE_FLAGS.desktopLink, whenUnconfigured: false, whenUnknown: false };
 const MAX_ACTIVE_UPGRADES = 4096;
@@ -45,10 +46,13 @@ export function createDesktopLinkAdmission(flags: ServerFeatureFlags | undefined
 }
 
 export function buildDesktopLinkAdmissionProof(input: {
-  ownerId: string; machineId: string; handle: string; expiresAt: number; platformSecret: string;
+  machine: Pick<UserMachineRecord, 'clerkUserId' | 'handle' | 'machineId' | 'runtimeSlot' | 'substrate' | 'runtimeTokenEpoch'>;
+  expiresAt: number;
+  platformSecret: string;
 }): string {
-  const key = buildPlatformVerificationToken(input.handle, input.platformSecret);
+  const { machine, expiresAt } = input;
+  const key = buildRuntimeAuthToken(machine, input.platformSecret);
   const signature = createHmac('sha256', key)
-    .update(desktopLinkAdmissionMessage(input.ownerId, input.machineId, input.expiresAt)).digest('hex');
-  return `${input.expiresAt}.${signature}`;
+    .update(desktopLinkAdmissionMessage(machine.clerkUserId, machine.machineId, expiresAt)).digest('hex');
+  return `${expiresAt}.${signature}`;
 }

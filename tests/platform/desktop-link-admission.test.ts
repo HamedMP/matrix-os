@@ -60,8 +60,11 @@ describe('Desktop Link Platform admission', () => {
 
   it('drops caller admission headers and forwards only the Platform assertion', () => {
     const proof = buildDesktopLinkAdmissionProof({
-      ownerId: 'owner_mac', machineId: '6f1c2b8e-3a4d-4e5f-8a9b-0c1d2e3f4a5b',
-      handle: 'owner-mac', expiresAt: 1_800_000_000_000, platformSecret: 'unit-test-platform',
+      machine: {
+        clerkUserId: 'owner_mac', machineId: '6f1c2b8e-3a4d-4e5f-8a9b-0c1d2e3f4a5b',
+        handle: 'owner-mac', runtimeSlot: 'primary', substrate: 'vps', runtimeTokenEpoch: 1,
+      },
+      expiresAt: 1_800_000_000_000, platformSecret: 'unit-test-platform',
     });
     const input = {
       incomingHeaders: { [DESKTOP_LINK_ADMISSION_HEADER]: 'caller-controlled' },

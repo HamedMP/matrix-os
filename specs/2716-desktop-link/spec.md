@@ -175,13 +175,13 @@ check, so revoking takes effect on the next action.
   KWallet. `basic_text` keeps refusing (D4).
 - Activity indicator: macOS only in this stack (see [Consent](#consent)); Windows
   and Linux stop from the File menu.
-- Contracts, routes and `desktop_pairings` need no change: nothing in them is
-  macOS-specific. The gateway gate stays `MATRIX_DESKTOP_PAIRING_ENABLED=1`, primary
-  runtime slot, HTTPS origin; the link additionally needs
-  `MATRIX_DESKTOP_LINK_ENABLED=1` and an enabled `desktop-link` flag for the owner.
-  Platform signs the authenticated session expiry for the exact owner and
-  machine when proxying the upgrade. The Gateway refuses unsigned admissions
-  and closes the connection at the deadline.
+- Pairing requires `MATRIX_DESKTOP_PAIRING_ENABLED=1` and an HTTPS origin on
+  the selected hosted primary or enrolled owned runtime. The link additionally
+  requires `MATRIX_DESKTOP_LINK_ENABLED=1` and the owner's `desktop-link` flag.
+  Platform matches the authenticated owner, handle, and slot to the machine
+  before attesting the session expiry with that runtime's existing key. An
+  enrolled runtime uses its machine-scoped key at the current token epoch.
+  The Gateway verifies the admission and closes the connection at the deadline.
 
 ## Platforms (Hamed, 2026-11-25)
 

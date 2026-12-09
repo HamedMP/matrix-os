@@ -2,7 +2,7 @@ import type { RuntimeUpstream } from './substrates/types.js';
 
 const OWNED_UPSTREAM_CONNECT_TIMEOUT_MS = 10_000;
 import { buildPreviewTerminalAccess } from "./preview-terminal-access.js";
-import { isPilotCohortMember, loadPilotCohortPolicy } from '@matrix-os/contracts';
+import { isPilotCohortMember, loadPilotCohortPolicy, OwnedMachineRuntimeSlotSchema } from '@matrix-os/contracts';
 import { createConnection, type Socket } from 'node:net';
 import { connect as createTlsConnection } from 'node:tls';
 import type { IncomingMessage, Server } from 'node:http';
@@ -355,15 +355,19 @@ export function registerPlatformWebSocketUpgradeHandler(
     let desktopLinkProof: string | undefined;
     if (isDesktopLink) {
       const expiresAt = (identity.sessionExpiresAt ?? 0) * 1000;
-      if (!platformSecret || !runningMachine || runningMachine.runtimeSlot !== 'primary'
-        || identity.source !== 'auth' || runningMachine.clerkUserId !== identity.userId
+      if (!platformSecret || !runningMachine
+        || !(runningMachine.substrate === 'owned'
+          ? runningMachine.provisioningClass === 'owned' && OwnedMachineRuntimeSlotSchema.safeParse(runningMachine.runtimeSlot).success
+          : runningMachine.provisioningClass === 'customer' && runningMachine.runtimeSlot === 'primary')
+        || identity.source !== 'auth' || runningMachine.clerkUserId !== identity.userId || runningMachine.handle !== identity.handle
+        || runningMachine.runtimeSlot !== (identity.runtimeSlot ?? 'primary')
         || !Number.isSafeInteger(expiresAt) || expiresAt <= Date.now()
         || !await desktopLinkAdmission.allow(socket as Socket, identity.userId)) {
         refuse(403);
         return;
       }
       desktopLinkProof = buildDesktopLinkAdmissionProof({
-        ownerId: identity.userId, machineId: runningMachine.machineId, handle: runningMachine.handle, expiresAt, platformSecret,
+        machine: runningMachine, expiresAt, platformSecret,
       });
     }
     if (pilotCohortPolicy.status === 'enabled' && !identity.userId
