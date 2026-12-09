@@ -32,6 +32,8 @@ export interface ComparePanelProps {
   files?: Pick<MatrixOSFiles, "read"> & Partial<Pick<MatrixOSFiles, "list">>;
   /** "Compare with" suggestions (spec 2788 OFF-2), on with `studio_v2_office`. Default: the host's flag. */
   suggestVersions?: boolean;
+  /** Opens the app's Save as for the open document, which an edited document with no file in the home needs before Apply. */
+  saveAs?: () => void;
 }
 
 type PanelState =
@@ -108,7 +110,7 @@ function bridgeFiles(): Pick<MatrixOSFiles, "read"> | undefined {
   return files !== undefined && typeof files.read === "function" ? files : undefined;
 }
 
-export function ComparePanel({ session, editor, pickDocument, files, setViewMode, suggestVersions }: ComparePanelProps) {
+export function ComparePanel({ session, editor, pickDocument, files, setViewMode, suggestVersions, saveAs }: ComparePanelProps) {
   const [state, setState] = useState<PanelState>({ status: "idle" });
   // Re-render when a document is opened or closed elsewhere.
   const { documentKey: openKey, path: openPath, dirty: openDirty, version: openVersion } = useSyncExternalStore(session.subscribe, session.getState);
@@ -286,14 +288,23 @@ export function ComparePanel({ session, editor, pickDocument, files, setViewMode
         <>
           <CompareSummaryCard result={preview} />
           <div className="docs-compare__actions">
-            {openDirty ? (
-              <button type="button" className="oui-button oui-button--primary" disabled={working} onClick={() => void apply(preview, true)}>Save changes and apply</button>
-            ) : (
+            {!openDirty ? (
               <button type="button" className="oui-button oui-button--primary" disabled={working} onClick={() => void apply(preview, false)}>Apply as tracked changes</button>
+            ) : openPath === null ? (
+              // Opening the comparison leaves this document; with no file to save to, its edits are saved somewhere first.
+              saveAs !== undefined && <button type="button" className="oui-button oui-button--primary" disabled={working} onClick={saveAs}>Save as…</button>
+            ) : (
+              <button type="button" className="oui-button oui-button--primary" disabled={working} onClick={() => void apply(preview, true)}>Save changes and apply</button>
             )}
             <button type="button" className="oui-button" disabled={working} onClick={() => setState({ status: "idle" })}>Discard</button>
           </div>
-          {openDirty && <p className="docs-compare__hint">Your unsaved edits are saved to this document first, then the comparison opens as a new document.</p>}
+          {openDirty && (
+            <p className="docs-compare__hint">
+              {openPath === null
+                ? "This document has no file in your home yet. Save it first, so your edits are kept; then apply the comparison as a new document."
+                : "Your unsaved edits are saved to this document first, then the comparison opens as a new document."}
+            </p>
+          )}
         </>
       )}
       {result !== null && <CompareSummaryCard result={result} onJump={(blockId) => editor?.scrollTo(blockId)} />}

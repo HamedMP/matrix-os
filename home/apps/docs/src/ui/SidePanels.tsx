@@ -34,6 +34,8 @@ export interface ShellPanelProps extends DocsPanelProps {
   /** The ribbon asked for a new comment: the Review tab focuses its comment box. */
   composeComment?: boolean;
   onComposeHandled?: () => void;
+  /** The app's Save as for the open document (Compare asks for it before applying to an edited document with no file). */
+  saveAs?: () => void;
 }
 
 const PANELS: ReadonlyArray<{ id: DocsPanelId; label: string; icon: ReactNode }> = [
