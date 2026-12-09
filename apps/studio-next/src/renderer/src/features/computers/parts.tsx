@@ -1,6 +1,6 @@
 import { Cloud, HardDrive, Laptop, Monitor, Server, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import { cx, Icon, MachineChip } from "@matrix-os/studio-ui";
+import { cx, Icon, InfoTip, MachineChip } from "@matrix-os/studio-ui";
 import type { CardState, ComputerCard } from "./model";
 
 /** The glyph a computer row leads with: cloud monitor, this device's laptop, a server for SSH and nodes. */
@@ -30,6 +30,26 @@ const CHIP_LABEL: Record<CardState, string> = { connected: "Connected", reconnec
 /** "● 🖥 Connected" (Studio/Machine chip 3031:700) as the computer's state. */
 export function StateChip({ state }: { state: CardState }) {
   return <MachineChip name={CHIP_LABEL[state]} state={state} />;
+}
+
+/** A bordered page card (87.x). */
+export function Card({ children, className }: { children: ReactNode; className?: string }) {
+  return <section className={cx("rounded-lg border border-border-default bg-surface-base p-4", className)}>{children}</section>;
+}
+
+export function CardTitle({ title, pill, tip }: { title: string; pill?: ReactNode; tip?: string }) {
+  return (
+    <div className="flex items-center gap-2">
+      <h2 className="m-0 text-[14px] leading-5 font-semibold text-text-primary">{title}</h2>
+      {pill}
+      {tip ? <InfoTip>{tip}</InfoTip> : null}
+    </div>
+  );
+}
+
+/** A hairline chip for facts ("No root", "SHA-256 verified"). */
+export function Chip({ children }: { children: ReactNode }) {
+  return <span className="type-caption inline-flex h-5 items-center rounded-md border border-border-default px-1.5 text-text-muted">{children}</span>;
 }
 
 /** Settings-style page header used by 87.x and 3g.8 when they open as a tab: breadcrumb, title, one line. */

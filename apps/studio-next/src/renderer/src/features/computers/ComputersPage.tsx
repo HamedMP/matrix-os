@@ -120,8 +120,8 @@ function ComputerCardView({ card }: { card: ComputerCard }) {
     >
       <ComputerTile kind={card.kind} dim={dim} />
       <div className="ml-4 flex w-[236px] min-w-0 shrink-0 flex-col items-start gap-1.5">
-        <div className="flex min-w-0 items-center gap-2">
-          <button type="button" onClick={() => openComputerTab(card)} className={cx("type-body-medium truncate rounded-sm hover:underline", dim ? "text-text-muted" : "text-text-primary")}>
+        <div className="flex max-w-full min-w-0 items-center gap-2 pr-3">
+          <button type="button" title={card.name} onClick={() => openComputerTab(card)} className={cx("type-body-medium min-w-0 truncate rounded-sm hover:underline", dim ? "text-text-muted" : "text-text-primary")}>
             {card.name}
           </button>
           <Pill tone={card.badge === "Matrix" ? "brand" : "neutral"}>{card.badge}</Pill>
