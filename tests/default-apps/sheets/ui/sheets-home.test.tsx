@@ -202,6 +202,27 @@ describe("Sheets Ask a rabbit (HOME-7)", () => {
     expect(app.bridge.fileStore.writes).toHaveLength(0);
   });
 
+  // Fault (Codex r10 P1 9): a request naming a Home workbook still started a blank workbook.
+  it("drafts on an unsaved copy of the Home workbook the request names", async () => {
+    const prompts: string[] = [];
+    const bytes = await workbookBytes((workbook, sheet) => workbook.setCell(sheet, { row: 0, col: 0 }, "Rent"));
+    const app = await renderApp((bridge) => {
+      withOfficeHome(bridge, true, [row("model.xlsx"), row("Finance/Budget 2026.xlsx")]);
+      bridge.fileStore.put("Finance/Budget 2026.xlsx", bytes);
+      Object.assign(bridge, {
+        capabilities: async () => ({ ai: true }),
+        ai: { generate: async ({ prompt }: { prompt: string }) => { prompts.push(prompt); return { text: "{}" }; } },
+      });
+    });
+    const box = await screen.findByRole("region", { name: "Ask a rabbit" });
+    fireEvent.change(within(box).getByRole("textbox"), { target: { value: "Add March to Budget 2026" } });
+    fireEvent.click(within(box).getByRole("button", { name: /Draft it/ }));
+    await waitFor(() => expect(prompts.some((prompt) => prompt.includes("Add March to Budget 2026"))).toBe(true));
+    expect(app.session().getState()).toMatchObject({ path: null, name: "Copy of Budget 2026.xlsx" });
+    expect((await screen.findAllByText("Rent")).length).toBeGreaterThan(0);
+    expect(app.bridge.fileStore.writes).toHaveLength(0);
+  });
+
   // Fault (Codex P1): an open that wins the race against the rabbit's new workbook gets the rabbit's request.
   it("never runs the request against a workbook that replaced its new one", async () => {
     const prompts: string[] = [];

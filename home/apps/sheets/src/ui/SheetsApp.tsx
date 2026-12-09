@@ -23,6 +23,7 @@ import { SaveAsDialog } from "./SaveAsDialog";
 import { TabLookStore } from "./sheet-tabs-model";
 import { StartScreen } from "./StartScreen";
 import { SheetsHomeScreen } from "./SheetsHome";
+import type { SheetsTemplateId } from "./templates";
 import { UnsavedDialog } from "./UnsavedDialog";
 import { Workbench, type WorkbenchFiles } from "./Workbench";
 
@@ -210,9 +211,13 @@ export function SheetsApp({ bridge, sessionDeps, host: givenHost, download = dow
           onOpenLocal={openFromComputer}
           onResume={(path, request) => void run({ kind: "open", path, onOpened: (opened) => setResume({ request, session: opened }) })}
           refreshKey={homeRefresh + reportedKey}
-          onAskRabbit={(prompt) => {
+          onAskRabbit={(prompt, source) => {
             // The request belongs to the workbook this create opened, never to one a racing open put in its place.
-            void run({ kind: "new", onOpened: (session) => setRabbit({ prompt, session }) });
+            // HOME-7: a named Home file is drafted on an unsaved copy (never written); a named template starts from it.
+            const onOpened = (session: object) => setRabbit({ prompt, session });
+            const from = source?.kind === "file" ? { draftOf: { path: source.item.path, name: `Copy of ${source.item.name.replace(/\.[^.]+$/, "")}.xlsx` } }
+              : source?.kind === "template" ? { template: source.id as SheetsTemplateId } : {};
+            void run({ kind: "new", ...from, onOpened });
           }}
         />
         {dialogs}

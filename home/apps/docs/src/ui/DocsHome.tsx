@@ -6,7 +6,7 @@
 import { FileText, Plus } from "lucide-react";
 import { useEffect, useRef } from "react";
 import type { MatrixOSOfficeHome } from "../../../_shared/matrix-os";
-import { OfficeHome, openIntegrationsSettings, type ConnectBridge, aiAccessMessage, importSlotOnce, useAiAccess, useOfficeHome, useServiceConnection, type AiAccessBridge, type SlotImportBridge, type StartTemplate } from "../../../_shared/office-ui";
+import { OfficeHome, openIntegrationsSettings, type ConnectBridge, aiAccessMessage, importSlotOnce, rabbitSource, useAiAccess, useOfficeHome, useServiceConnection, type AiAccessBridge, type RabbitSource, type SlotImportBridge, type StartTemplate } from "../../../_shared/office-ui";
 import type { RecentFile, SessionError } from "../session/index";
 import type { ResumeRequest } from "./home-anchor";
 import { templateArt } from "./template-art";
@@ -28,8 +28,8 @@ export interface DocsHomeScreenProps {
   onOpenPicker: () => void;
   onNewBlank: () => void;
   onTemplate: (id: DocsTemplateId) => void;
-  /** Ask a rabbit (HOME-7): a new unsaved document drafted by the Assistant as tracked changes. */
-  onAskRabbit: (prompt: string) => void;
+  /** Ask a rabbit (HOME-7): drafts as tracked changes in a new unsaved document, from the Home file or template the request names. */
+  onAskRabbit: (prompt: string, source: RabbitSource | null) => void;
   /** Opens a .docx from this computer (the "This computer" source chip). */
   onOpenLocal?: () => void;
   onNewFromMarkdown?: () => void;
@@ -77,7 +77,7 @@ export function DocsHomeScreen({ officeHome, slotImport, loading, error, onOpenP
       askRabbit={{
         example: "Draft Northwind NDA from template",
         suggestions: RABBIT_SUGGESTIONS,
-        onSubmit: onAskRabbit,
+        onSubmit: (prompt) => onAskRabbit(prompt, rabbitSource(prompt, [...home.pinned, ...home.items], TEMPLATES)),
         busy: loading || access === "checking",
         lead: "Ask a rabbit to start one",
         unavailable: access === "available" ? null : access === "checking" ? null : aiAccessMessage(access, "Docs", "docs"),

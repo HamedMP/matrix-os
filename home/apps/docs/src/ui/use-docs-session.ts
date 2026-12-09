@@ -7,7 +7,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MatrixOSBridge } from "../../../_shared/matrix-os";
-import { createDocxFromMarkdown } from "../../../_shared/office-engine/docx/index";
+import { createDocxFromMarkdown, openDocx } from "../../../_shared/office-engine/docx/index";
 import { isOfficeError } from "../../../_shared/office-engine/index";
 import { type OpenPathResult, useToast, watchLeave } from "../../../_shared/office-ui";
 import { DocumentSession, type LocalFileInput, type OpenResult, type RecentFile, type RecentMirrorKind, RecentFilesStore } from "../session/index";
@@ -139,8 +139,13 @@ export interface DocumentActions {
    */
   newBlank(onOpened?: () => void): Promise<void>;
   newFromMarkdown(markdown: string): Promise<void>;
-  /** Starts a document from a start-screen template. */
-  newFromTemplate(id: DocsTemplateId): Promise<void>;
+  /** Starts a document from a start-screen template; `onOpened` as for `newBlank`. */
+  newFromTemplate(id: DocsTemplateId, onOpened?: () => void): Promise<void>;
+  /**
+   * Opens a home file's content as a new unsaved document with track changes on (HOME-7: the
+   * rabbit drafts on a copy, the file is never written); `onOpened` as for `newBlank`.
+   */
+  newDraftOf(path: string, name: string, onOpened?: () => void): Promise<void>;
   /** Back to the start screen (the home button, File > Close). Asks first when there are unsaved changes. */
   closeDocument(): Promise<void>;
   pending: PendingLeave | null;
@@ -155,6 +160,8 @@ export interface DocumentActions {
 export interface DocumentActionOptions {
   /** Asks where in the home to save a new document; `onSaved` runs after it was written. */
   requestSaveAs: (onSaved: () => void) => void;
+  /** Reads a home file (Ask a rabbit drafts on a copy of one). */
+  readFile?: (path: string) => Promise<{ bytes: Uint8Array }>;
 }
 
 type Attempt = (discardChanges: boolean) => Promise<OpenResult>;
@@ -192,7 +199,7 @@ export function useDocumentActions(handles: SessionHandles | null, author: strin
   // The question is about the document it was asked for; once another one is active it is dropped, so Save or Discard never act on that one.
   const [pending, setPending] = useDocumentBound<PendingLeave & { attempt: Attempt; path: string | null; failure: FailureOf }>(session);
   const recents = handles?.recents ?? null;
-  const { requestSaveAs } = options;
+  const { requestSaveAs, readFile } = options;
 
   const settle = useCallback(
     (attempt: Attempt, path: string | null, failure: FailureOf, result: OpenResult): void => {
@@ -292,17 +299,32 @@ export function useDocumentActions(handles: SessionHandles | null, author: strin
   );
 
   const newFromTemplate = useCallback(
-    async (id: DocsTemplateId) => {
+    async (id: DocsTemplateId, onOpened?: () => void) => {
       const template = DOCS_TEMPLATES.find((entry) => entry.id === id);
       const markdown = template === undefined ? null : templateMarkdown(template.id, { author, date: new Date() });
       if (template === undefined || markdown === null) {
-        await newBlank();
+        await newBlank(onOpened);
         return;
       }
-      await run((discardChanges) => session!.adopt(createDocxFromMarkdown(markdown, { title: template.name, author }), { name: template.name, discardChanges }), null, createFailure);
+      await run(async (discardChanges) => {
+        const result = await session!.adopt(createDocxFromMarkdown(markdown, { title: template.name, author }), { name: template.name, discardChanges });
+        if (result.status === "opened") onOpened?.();
+        return result;
+      }, null, createFailure);
     },
     [run, session, author, newBlank],
   );
+
+  const newDraftOf = useCallback((path: string, name: string, onOpened?: () => void) => run(async (discardChanges) => {
+    if (readFile === undefined) throw new Error("no file reader");
+    const doc = await openDocx((await readFile(path)).bytes);
+    const result = await session!.adopt(doc, { name, discardChanges });
+    if (result.status === "opened") {
+      session!.setTracking(true);
+      onOpened?.();
+    }
+    return result;
+  }, null, openFailure), [run, session, readFile]);
 
   const closeDocument = useCallback(async () => {
     if (session === null) return;
@@ -349,5 +371,5 @@ export function useDocumentActions(handles: SessionHandles | null, author: strin
   const cancelPending = useCallback(() => setPending(null), [setPending]);
 
   const publicPending: PendingLeave | null = pending === null ? null : { reason: pending.reason, name: pending.name, local: pending.local, busy: pending.busy, error: pending.error };
-  return { openPath, openLocalFile, claim, openCopy, newBlank, newFromMarkdown, newFromTemplate, closeDocument, pending: publicPending, savePending, discardPending, cancelPending };
+  return { openPath, openLocalFile, claim, openCopy, newBlank, newFromMarkdown, newFromTemplate, newDraftOf, closeDocument, pending: publicPending, savePending, discardPending, cancelPending };
 }
