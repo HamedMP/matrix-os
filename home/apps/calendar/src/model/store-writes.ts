@@ -7,6 +7,7 @@
  */
 import {
   MAX_EVENT_RANGE_DAYS,
+  ProviderError,
   eventDraftIssues,
   instantToMs,
   type CalendarEvent,
@@ -19,6 +20,7 @@ import { MAX_EVENTS_PER_ENTRY, certainlyOverlaps, eventOverlaps, findCachedEvent
 import { applyEventChanges, eventFromDraft, draftChanges, sameRecipients, updateRecipients, type DraftState } from "./drafts";
 import type { CalendarConnection, CalendarState, PendingWrite, StoreContext } from "./store-state";
 import { zonedInstant } from "./dates";
+import type { CalendarPersistence } from "./preferences";
 
 export const READ_ONLY_MESSAGE = "This calendar is read-only.";
 export const NOT_FOUND_MESSAGE = "This event is no longer available.";
@@ -250,8 +252,16 @@ export interface WriteActions {
 /** Shown when the owner saves a draft from an agent proposal whose start has passed (spec 2788 CAL-2). */
 export const PROPOSAL_EXPIRED_MESSAGE = "This proposed time has passed. Pick another time or ask again.";
 
+/** Shown when a proposal is saved to a calendar other than the one it was approved for (in any window). */
+export const proposalElsewhereMessage = (calendarName: string | undefined) =>
+  `This proposal was already added to ${calendarName ?? "another calendar"}. Choose that calendar instead.`;
+/** Failures that mean a create never reached the calendar; any other may have made the event. */
+const NEVER_SENT: readonly string[] = ["not_connected", "rate_limited"];
+
 export function createWriteActions(ctx: StoreContext, hooks: {
   log: WriteLog; onProposalUsed(proposalId: string): void; onSeriesChanged(): void;
+  /** The owner's record of which calendar each proposal was approved for, shared by their windows. */
+  approvals: Pick<CalendarPersistence, "approveProposal" | "withdrawApproval">;
   /** Whether the CAL-2 expiry rule is on (office flag). */
   expiresAgentProposals?(): boolean;
 }): WriteActions {
@@ -316,32 +326,58 @@ export function createWriteActions(ctx: StoreContext, hooks: {
     }
     if (refuseExpired(draftState)) return false;
     const draft = draftState.draft;
+    const proposalId = draftState.proposalId;
+    const editing = (error: string) => ctx.set((current) => (current.draft?.draft === draft
+      ? { ...current, draft: { ...current.draft, status: "editing", error } } : current));
+    ctx.set((current) => (current.draft ? { ...current, draft: { ...current.draft, status: "saving", error: null } } : current));
+    if (proposalId) {
+      // The saving lock and the used-proposal history are this window's alone, and the event id a
+      // proposal's create asks for is per calendar. The owner's one approval decides the calendar
+      // before anything is created, so a window that chose another one creates nothing.
+      const refusal = await approvalRefusal(proposalId, draft.calendarId);
+      if (refusal !== null) {
+        editing(refusal);
+        return false;
+      }
+    }
     const tempId = ctx.nextId("pending");
     const calendar = connection.assignment;
     const write: PendingWrite = { id: ctx.nextId("write"), calendar, kind: "create", eventId: tempId, optimistic: eventFromDraft(draft, tempId), previous: null, previousRead: 0 };
-    ctx.set((current) => (current.draft ? { ...current, draft: { ...current.draft, status: "saving", error: null } } : current));
     begin(ctx, write);
     try {
-      // The saving lock and the used-proposal history are this window's alone. The proposal id
-      // goes to the provider so the same proposal saved from another window is still one event.
+      // The proposal id goes to the provider so the same proposal saved from another window is still one event.
       const created = await connection.provider.createEvent(draft, {
         sendInvites: options.sendInvites === true,
-        ...(draftState.proposalId ? { proposalId: draftState.proposalId } : {}),
+        ...(proposalId ? { proposalId } : {}),
       });
       settle(ctx, hooks.log, write, { confirmed: created });
       ctx.set((current) => (current.draft?.draft === draft ? { ...current, draft: null } : current));
-      if (draftState.proposalId) hooks.onProposalUsed(draftState.proposalId);
+      if (proposalId) hooks.onProposalUsed(proposalId);
       // The provider returns one event for a new series; its other meetings load with the ranges read again.
       if (draft.recurrence) hooks.onSeriesChanged();
       return true;
     } catch (error: unknown) {
       const message = ctx.report("create event", error);
       settle(ctx, hooks.log, write, { error: message });
-      ctx.set((current) => (current.draft?.draft === draft
-        ? { ...current, draft: { ...current.draft, status: "editing", error: message } }
-        : current));
+      if (proposalId && error instanceof ProviderError && NEVER_SENT.includes(error.code)) {
+        await hooks.approvals.withdrawApproval(proposalId, draft.calendarId)
+          .catch((failure: unknown) => { ctx.report("withdraw proposal approval", failure); });
+      }
+      editing(message);
       return false;
     }
+  }
+
+  /** Why this proposal cannot be saved to `calendarId`, or null once its approval for it is on record. */
+  async function approvalRefusal(proposalId: string, calendarId: string): Promise<string | null> {
+    let approvedFor: string;
+    try {
+      approvedFor = await hooks.approvals.approveProposal(proposalId, calendarId);
+    } catch (error: unknown) {
+      return ctx.report("approve proposal", error);
+    }
+    if (approvedFor === calendarId) return null;
+    return proposalElsewhereMessage(ctx.get().calendars.find(({ id }) => id === approvedFor)?.name);
   }
 
   async function updateExisting(eventId: string, changes: EventChanges, options: InviteOptions): Promise<boolean> {

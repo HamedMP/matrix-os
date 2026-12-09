@@ -191,6 +191,7 @@ export function createCalendarStore(options: CalendarStoreOptions): CalendarStor
   let expireProposals = false;
   const writes = createWriteActions(ctx, {
     log: writeLog,
+    approvals: persistence,
     onProposalUsed: (id) => schedule.proposalUsed(id),
     expiresAgentProposals: () => expireProposals,
     // A series changes meetings the cache never held: every range is read again before it counts as complete.

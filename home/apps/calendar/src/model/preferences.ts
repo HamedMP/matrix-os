@@ -102,7 +102,35 @@ export interface CalendarPersistence {
   /** Raw proposal rows written by the agent; validated with `parseProposals`. */
   loadProposals(): Promise<unknown>;
   deleteProposal(rowId: string): Promise<void>;
+  /**
+   * Records, once per owner and proposal, the calendar the proposal is approved
+   * for, before its event is created. Answers the calendar on record:
+   * `calendarId`, or the one an earlier approval (from any window) chose.
+   */
+  approveProposal(proposalId: string, calendarId: string): Promise<string>;
+  /** Takes this approval back when its create never reached the calendar, so another calendar can be chosen. */
+  withdrawApproval(proposalId: string, calendarId: string): Promise<void>;
 }
+
+/** The unique `slot` of the one row that holds the approvals. */
+export const APPROVALS_SLOT = "proposal-approvals";
+/** Approvals kept, newest last: several times the proposals an owner can hold at once. */
+export const MAX_APPROVALS = 200;
+type Approval = [proposalId: string, calendarId: string];
+
+function parseApprovals(payload: unknown): Approval[] {
+  const list = isRecord(payload) && Array.isArray(payload.approvals) ? payload.approvals : [];
+  return list.filter((entry): entry is Approval => Array.isArray(entry) && typeof entry[0] === "string" && typeof entry[1] === "string");
+}
+/** The list with the approval added, or null when the proposal already has one. */
+function approved(list: Approval[], proposalId: string, calendarId: string): Approval[] | null {
+  return list.some(([id]) => id === proposalId) ? null : [...list, [proposalId, calendarId] as Approval].slice(-MAX_APPROVALS);
+}
+/** The list without this approval, or null when it is not on record. */
+function withdrawn(list: Approval[], proposalId: string, calendarId: string): Approval[] | null {
+  return list.some(([id, calendar]) => id === proposalId && calendar === calendarId) ? list.filter(([id]) => id !== proposalId) : null;
+}
+const approvedFor = (list: Approval[], proposalId: string, fallback: string) => list.find(([id]) => id === proposalId)?.[1] ?? fallback;
 
 /** Keeps everything in memory for this window only. */
 export function createMemoryPersistence(initial: { preferences?: unknown; proposals?: unknown[] } = {}): CalendarPersistence & {
@@ -111,7 +139,15 @@ export function createMemoryPersistence(initial: { preferences?: unknown; propos
   let preferences: unknown = initial.preferences ?? null;
   let saved: CalendarPreferences | null = null;
   let proposals: unknown[] = [...(initial.proposals ?? [])].slice(0, MAX_PROPOSALS * 4);
+  let approvals: Approval[] = [];
   return {
+    async approveProposal(proposalId, calendarId) {
+      approvals = approved(approvals, proposalId, calendarId) ?? approvals;
+      return approvedFor(approvals, proposalId, calendarId);
+    },
+    async withdrawApproval(proposalId, calendarId) {
+      approvals = withdrawn(approvals, proposalId, calendarId) ?? approvals;
+    },
     get saved() {
       return saved;
     },
@@ -197,15 +233,42 @@ export function createDbPersistence(db: PreferencesDb): CalendarPersistence {
   /** What this window last read or saved: its next changes are measured against it. */
   let base: CalendarPreferences = DEFAULT_PREFERENCES;
 
-  async function read(): Promise<StoredPreferences | null> {
-    const [row] = await db.find(PREFERENCES_TABLE, { where: { slot: PREFERENCES_SLOT }, limit: 1 });
+  async function read(slot = PREFERENCES_SLOT): Promise<StoredPreferences | null> {
+    const [row] = await db.find(PREFERENCES_TABLE, { where: { slot }, limit: 1 });
     if (row === undefined) return null;
     const payload = parseJsonValue(row.payload);
     if (typeof row.id !== "string" || !isRecord(payload)) throw new Error("the calendar preferences row cannot be read");
     return { id: row.id, payload };
   }
 
+  /**
+   * Applies `change` to the approvals row in one statement (insert, or
+   * compare-and-swap on what was read) and answers the list on record. A
+   * window that lost to another reads again, so two windows approving one
+   * proposal both hear the first one's calendar.
+   */
+  async function changeApprovals(change: (list: Approval[]) => Approval[] | null): Promise<Approval[]> {
+    for (let attempt = 0; attempt < MAX_WRITE_ATTEMPTS; attempt += 1) {
+      const stored = await read(APPROVALS_SLOT);
+      const list = parseApprovals(stored?.payload);
+      const next = change(list);
+      if (next === null) return list;
+      const payload = { approvals: next };
+      const written = stored === null
+        ? (await db.bulkInsert(PREFERENCES_TABLE, [{ slot: APPROVALS_SLOT, payload }])).ids.length > 0
+        : (await db.compareAndSwap(PREFERENCES_TABLE, stored.id, stored.payload, { payload })).ok;
+      if (written) return next;
+    }
+    throw new Error("the calendar approvals kept changing in another window");
+  }
+
   return {
+    async approveProposal(proposalId, calendarId) {
+      return approvedFor(await changeApprovals((list) => approved(list, proposalId, calendarId)), proposalId, calendarId);
+    },
+    async withdrawApproval(proposalId, calendarId) {
+      await changeApprovals((list) => withdrawn(list, proposalId, calendarId));
+    },
     async loadPreferences() {
       const stored = await read();
       base = parsePreferences(stored?.payload ?? null);
