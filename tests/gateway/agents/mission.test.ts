@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Kysely } from "kysely";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bootstrapAgentsDatabase } from "../../../packages/gateway/src/agents/database.js";
+import { checkpointMoveReplacement } from "../../../packages/gateway/src/agents/mission/move-replacement.js";
 import { createBoardService, deriveGoalState } from "../../../packages/gateway/src/agents/mission/board-service.js";
 import { classifyCommand, prefixMatches } from "../../../packages/gateway/src/agents/mission/command-kind.js";
 import { bootstrapMissionDatabase, type MissionDatabase } from "../../../packages/gateway/src/agents/mission/database.js";
@@ -150,6 +151,34 @@ describe("Board (MC-1)", () => {
 });
 
 describe("moves (MC-4)", () => {
+  it("keeps Fleet counts unknown until the agy session binds to its Antigravity pool member", async () => {
+    await addNode("old-session", "Current", { harness: "claude" });
+    await addNode("new-session", "Replacement", { harness: "agy" });
+    const fleet = {
+      ...localFleetSource("primary"),
+      accounts: async () => ["antigravity", "codex"].map((harness) => ({
+        accountId: `seat-${harness}`, harness, label: harness, level: "ok" as const, agentCount: null,
+        fiveHourPct: null, weeklyPct: null, resetsAt: null, weeklyResetsAt: null,
+        runOutEstimate: null, observedAt: NOW.toISOString(), stale: false,
+      })),
+    };
+    const board = createBoardService({ db, fleet, localComputerId: "primary", now,
+      moveRunner: { start: vi.fn().mockResolvedValue(undefined), cancel: vi.fn().mockResolvedValue(undefined) } });
+    const counts = async () => (await board.fleet(OWNER)).accounts.map((account) => account.agentCount);
+    expect.soft(await counts()).toEqual([null, 0]);
+    const { options } = await board.moveOptions(OWNER, "old-session");
+    const target = options.find((option) => option.target.harness === "antigravity")!.target;
+    const [move] = await board.startMoves(OWNER, { nodeIds: ["old-session"], to: target, clientRequestId: randomUUID() });
+    await db.updateTable("mission_moves").set({ state: "starting" }).where("id", "=", move!.id).execute();
+    await addNode("different-harness", "Wrong replacement", { harness: "pi" });
+    await expect(checkpointMoveReplacement(db, OWNER, move!.id, {
+      nodeId: "different-harness", poolMemberId: target.accountId,
+    }, "Handoff")).rejects.toMatchObject({ code: "conflict" });
+    await checkpointMoveReplacement(db, OWNER, move!.id, { nodeId: "new-session", poolMemberId: target.accountId }, "Handoff");
+    expect((await board.getMove(OWNER, move!.id)).state).toBe("verifying");
+    expect(await counts()).toEqual([1, 0]);
+  });
+
   it("answers unavailable with no runner, and with one is idempotent and allows one live move per agent", async () => {
     await addNode("node-runs", "ws9-d2-runs");
     const body = { nodeIds: ["node-runs"], to: { harness: "codex", accountId: "acct" }, setPoolPolicyHandOff: false, clientRequestId: randomUUID() };
