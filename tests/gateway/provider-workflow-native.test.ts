@@ -397,7 +397,7 @@ it.each(['pi', 'opencode', 'hermes', 'openclaw'] as const)('shares %s install an
   const { mkdtemp, mkdir, rm } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os'); const { join } = await import('node:path');
   const { createGenericNativeWriter } = await import('../../packages/gateway/src/ai-providers/generic-native-writer.js');
-  const root = await mkdtemp(join(tmpdir(), 'generic-installer-')); const home = join(root, 'home'); await mkdir(home);
+  const root = await mkdtemp(join(tmpdir(), 'generic-installer-')); const home = join(root, 'home'); await mkdir(home, { mode: 0o700 });
   const f = nativeFixture(kind); const writer = createGenericNativeWriter(home);
   const [adapter] = await createNativeProviderWorkflowAdapters({ store: f.store, terminal: f.terminal, genericWriter: writer,
     hostControl: { available: true, run: vi.fn() } });
@@ -423,7 +423,7 @@ it('retains generic install admission after a lost launch reply and releases pre
   const { mkdtemp, mkdir, rm } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os'); const { join } = await import('node:path');
   const { createGenericNativeWriter } = await import('../../packages/gateway/src/ai-providers/generic-native-writer.js');
-  const root = await mkdtemp(join(tmpdir(), 'generic-uncertain-installer-')); const home = join(root, 'home'); await mkdir(home);
+  const root = await mkdtemp(join(tmpdir(), 'generic-uncertain-installer-')); const home = join(root, 'home'); await mkdir(home, { mode: 0o700 });
   const f = nativeFixture('pi'), writer = createGenericNativeWriter(home);
   const [adapter] = await createNativeProviderWorkflowAdapters({ store: f.store, terminal: f.terminal, genericWriter: writer,
     hostControl: { available: false, run: vi.fn() } });
@@ -445,7 +445,7 @@ it('keeps a generic host installer fenced when lost-reply cgroup cleanup fails',
   const { mkdtemp, mkdir, rm } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os'); const { join } = await import('node:path');
   const { createGenericNativeWriter } = await import('../../packages/gateway/src/ai-providers/generic-native-writer.js');
-  const root = await mkdtemp(join(tmpdir(), 'generic-host-installer-')); const home = join(root, 'home'); await mkdir(home);
+  const root = await mkdtemp(join(tmpdir(), 'generic-host-installer-')); const home = join(root, 'home'); await mkdir(home, { mode: 0o700 });
   const f = nativeFixture('hermes'), writer = createGenericNativeWriter(home);
   const run = vi.fn().mockRejectedValue(new Error('cgroup still active'));
   vi.mocked(f.terminal.createTab).mockImplementationOnce(async (_workspace, input) => {
