@@ -36,6 +36,12 @@ describe("Apps sidebar pane (Figma 79.1 left column)", () => {
     expect(src.openApp).toHaveBeenCalledWith(apps[2]);
   });
 
+  // UI review (8f11780da9): the pane lists the owner's apps by name, so replay masks it.
+  it("is masked from session replay", () => {
+    const { container } = render(<AppsSidebarPane source={source()} onOpenStore={() => undefined} />);
+    expect(container.querySelector(".mxst-apps-pane")?.classList.contains("ph-no-capture")).toBe(true);
+  });
+
   // Codex r7 P2-4. Fault: a tree whose arrow keys did nothing, with every row a tab stop.
   it("is one tab stop, and arrow keys, Home and End move through its rows", () => {
     render(<AppsSidebarPane source={source()} onOpenStore={() => undefined} />);

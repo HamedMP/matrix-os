@@ -264,7 +264,8 @@ export function StoreView({ port, initialView = "discover", initialListingId }: 
   };
 
   return (
-    <div className="matrix-store" ref={rootRef}>
+    // ph-no-capture: the Store shows member names, request reasons and who apps are shared with.
+    <div className="matrix-store ph-no-capture" ref={rootRef}>
       <header className="mxst-header">
         <h1 className="mxst-header__title">Matrix Store</h1>
         <nav className="mxst-tabs" aria-label="Matrix Store">
