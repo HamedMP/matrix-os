@@ -75,6 +75,16 @@ describe("Rabbits computer ownership", () => {
     expect(first.drafts.list).toHaveBeenCalledOnce();
   });
 
+  it("does not mention a draft when templates were opened on another computer (UI review nit)", async () => {
+    const first = Object.assign(hatchClient(), { templates: vi.fn(async () => []) });
+    const second = Object.assign(hatchClient(), { templates: vi.fn(async () => []) });
+    const { rerender } = render(<RabbitsHome computers={[{ id: "computer:main", label: "Main", client: first }]} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Templates" }));
+    await act(async () => { rerender(<RabbitsHome computers={[{ id: "computer:other", label: "Other", client: second }]} />); });
+    expect(screen.getByText("Switch back to the computer where you opened templates.")).toBeTruthy();
+    expect(screen.queryByText(/this draft/)).toBeNull();
+  });
+
   it("passes the profile's owning computer and chat ID to the host", async () => {
     const onOpenChat = vi.fn();
     const client = profileClient(async () => [{

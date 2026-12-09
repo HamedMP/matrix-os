@@ -95,7 +95,7 @@ function HomeMain({ view, setView, recordComputer, visible, slices, refresh, onO
     case "hatch":
       if (recordComputer?.id !== view.computerId) {
         return <div className="matrix-rabbits-stale" role="status">
-          Switch back to the computer where you started this draft.
+          {view.kind === "hatch" ? "Switch back to the computer where you started this draft." : "Switch back to the computer where you opened templates."}
           <button type="button" className="matrix-rabbit-back" onClick={back}>Back to rabbits</button>
         </div>;
       }
