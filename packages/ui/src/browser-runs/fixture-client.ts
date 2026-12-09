@@ -1,8 +1,10 @@
 import type { BrowserRunsClient } from "@matrix-os/client";
 import {
-  ACTIVE_BROWSER_RUN_STATES, BrowserRunsListRequestSchema, type BrowserAgentAccess, type BrowserRun, type BrowserRunStep,
+  ACTIVE_BROWSER_RUN_STATES, BrowserRunsListRequestSchema, NO_CHAT_GRANT_RISK_CLASSES, type BrowserAgentAccess, type BrowserPreapprovalGroup,
+  type BrowserRiskClass, type BrowserRun,
 } from "@matrix-os/contracts/browser-runs";
-import { fixtureCall, minutesAgo, type FixtureOptions } from "../studio-section/fixture.js";
+import { fixtureCall, type FixtureOptions } from "../studio-section/fixture.js";
+import { seedAccess, seedPreapprovals, seedRuns, seedSteps } from "./fixture-seed.js";
 
 /** A revision mismatch, as the gateway answers `stale_approval` / a conflict. */
 export class BrowserRunsFixtureConflict extends Error {
@@ -12,61 +14,23 @@ export class BrowserRunsFixtureConflict extends Error {
   }
 }
 
-function seedRuns(now: () => Date): BrowserRun[] {
-  const base = { windowId: "w1", url: null, lastStep: null, queue: null, approval: null, reason: null, result: null, revision: 1, endedAt: null };
-  return [
-    {
-      ...base, runId: "run-flights", computerId: "computer:primary", computerName: "Main computer",
-      actor: { kind: "chat_agent", chatId: "chat-flights", turnId: "turn-1", harness: "codex" }, actorLabel: "codex",
-      state: "browsing", phase: "agent", title: "Browsing united.com", url: "https://united.com/en/us/fsr/choose-flights",
-      lastStep: "Step 6 · click “Select” on United 1528", stepCount: 6, startedAt: minutesAgo(now, 1),
-    },
-    {
-      ...base, runId: "run-expenses", computerId: "computer:primary", computerName: "Main computer",
-      actor: { kind: "rabbit", rabbitId: "pixel", routineId: "expenses" }, actorLabel: "Pixel",
-      state: "waiting_approval", phase: "paused", title: "Filing expenses on concur.com", url: "https://concur.com/expenses", lastStep: "Fill report", stepCount: 9,
-      approval: { approvalId: "apr-1", riskClass: "submit", title: "Pixel wants to submit a form", why: "Your November report is complete.", origin: "concur.com", expiresAt: minutesAgo(now, -5) },
-      startedAt: minutesAgo(now, 4),
-    },
-    {
-      ...base, runId: "run-queued", computerId: "computer:build-server", computerName: "build-server",
-      actor: { kind: "swarm_child", nodeId: "ws9-d2", parentNodeId: "ws9" }, actorLabel: "ws9-d2", windowId: null,
-      state: "queued", phase: "idle", title: "Check preview deploy", stepCount: 0,
-      queue: { position: 1, busyWindows: 2, totalWindows: 2 }, startedAt: minutesAgo(now, 2),
-    },
-    {
-      ...base, runId: "run-done", computerId: "computer:primary", computerName: "Main computer",
-      actor: { kind: "chat_agent", chatId: "chat-research", turnId: "turn-2", harness: "claude" }, actorLabel: "claude",
-      state: "done", phase: "idle", title: "Read the OSC 8 spec", url: "https://gist.github.com/osc8", stepCount: 4,
-      result: { summary: "Hyperlinks need ESC ] 8 ;; with a closing sequence.", url: "https://gist.github.com/osc8" },
-      startedAt: minutesAgo(now, 30), endedAt: minutesAgo(now, 28),
-    },
-  ];
-}
-
-function seedSteps(now: () => Date): BrowserRunStep[] {
-  const rows: Array<[string, string, number | null]> = [
-    ["Opened", "united.com", 900], ["Type", "“SFO” → From", 200], ["Type", "“JFK” → To", 200], ["Click", "“Find flights”", 1400], ["Click", "Filter · Nonstop", 600], ["Click", "“Select” · United 1528", null],
-  ];
-  return rows.map(([verb, targetLabel, durationMs], index) => ({
-    runId: "run-flights", seq: index + 1, verb, targetLabel, state: index === rows.length - 1 ? "running" : "done",
-    riskClass: null, decisionRef: null, thumbRef: null, durationMs, at: minutesAgo(now, 1),
-  }));
-}
-
 /**
- * In-memory `BrowserRunsClient` for the skeleton (flag `browser_agent_runs`). Writes follow the run state
- * machine and are revision-checked like the gateway's, so the UI's optimistic paths are exercised.
+ * In-memory `BrowserRunsClient` for the skeleton and tests (flag `browser_agent_runs`). Writes follow the
+ * run state machine and are revision-checked like the gateway's, so the UI's optimistic paths are exercised.
  */
 export function createBrowserRunsFixtureClient(options: FixtureOptions = {}): BrowserRunsClient {
   const now = options.now ?? (() => new Date());
   const empty = options.scenario === "empty";
   const runs = new Map<string, BrowserRun>(empty ? [] : seedRuns(now).map((run) => [run.runId, run]));
   const steps = empty ? [] : seedSteps(now);
-  const access = new Map<string, BrowserAgentAccess>();
+  const access = new Map<string, BrowserAgentAccess>(empty ? [] : seedAccess().map((row) => [row.computerId, row]));
+  let groups: BrowserPreapprovalGroup[] = empty ? [] : seedPreapprovals(now);
   const accessFor = (computerId: string): BrowserAgentAccess => access.get(computerId) ?? {
-    computerId, state: empty ? "unset" : "allowed", mode: "risky", windowsInUse: empty ? 0 : 2, windowCap: 2,
-    signedInSites: empty ? [] : ["united.com", "concur.com"], revision: 0,
+    computerId, state: "unset", mode: "risky", windowsInUse: 0, windowCap: 2, signedInSites: [], revision: 0,
+  };
+  const listAccess = () => {
+    const computers = [...access.values()];
+    return { computers, mode: computers.some((row) => row.mode === "every_action") ? "every_action" as const : "risky" as const };
   };
 
   const mustGet = (runId: string): BrowserRun => {
@@ -81,32 +45,43 @@ export function createBrowserRunsFixtureClient(options: FixtureOptions = {}): Br
     runs.set(runId, next);
     return next;
   };
+  /** Answering first use moves that computer's waiting runs on, as the gateway does. */
+  const settleFirstUse = (computerId: string, allowed: boolean) => {
+    for (const run of runs.values()) {
+      if (run.computerId !== computerId || run.state !== "first_use") continue;
+      runs.set(run.runId, allowed
+        ? { ...run, state: "browsing", phase: "agent", revision: run.revision + 1 }
+        : { ...run, state: "stopped", phase: "idle", reason: "Not allowed on this computer", endedAt: now().toISOString(), revision: run.revision + 1 });
+    }
+  };
 
   return {
-    list: (input, _options) => fixtureCall(options, () => {
+    list: (input, call) => fixtureCall(options, () => {
       const query = BrowserRunsListRequestSchema.parse(input);
       const matching = [...runs.values()].filter((run) => (!query.computerId || run.computerId === query.computerId)
         && (!query.state || run.state === query.state)
         && (!query.chatId || (run.actor.kind !== "swarm_child" && run.actor.chatId === query.chatId)));
       return { runs: matching.slice(0, query.limit), nextCursor: null };
-    }, _options?.signal),
+    }, call?.signal),
     get: ({ runId }, call) => fixtureCall(options, () => mustGet(runId), call?.signal),
     steps: ({ runId }, call) => fixtureCall(options, () => ({ steps: steps.filter((step) => step.runId === runId), nextCursor: null }), call?.signal),
     stop: ({ runId, baseRevision }, call) => fixtureCall(options, () => write(runId, baseRevision, (run) => {
       if (!ACTIVE_BROWSER_RUN_STATES.includes(run.state)) throw new Error("invalid_action");
-      return { state: "stopped", phase: "idle", reason: "Stopped by you", approval: null, endedAt: now().toISOString() };
+      return { state: "stopped", phase: "idle", reason: "Stopped by you", approval: null, endedAt: now().toISOString(), controlSince: null };
     }), call?.signal),
     takeControl: ({ runId, baseRevision }, call) => fixtureCall(options, () => write(runId, baseRevision, (run) => {
       if (!["browsing", "waiting_approval", "handoff"].includes(run.state)) throw new Error("invalid_action");
-      return { state: "owner_control", phase: "human" };
+      return { state: "owner_control", phase: "human", controlSince: now().toISOString() };
     }), call?.signal),
     handBack: ({ runId, baseRevision }, call) => fixtureCall(options, () => write(runId, baseRevision, (run) => {
       if (run.state !== "owner_control") throw new Error("invalid_action");
-      return { state: "browsing", phase: "agent", approval: null };
+      return { state: "browsing", phase: "agent", approval: null, controlSince: null };
     }), call?.signal),
     decide: ({ runId, approvalId, decision }, call) => fixtureCall(options, () => {
       const run = mustGet(runId);
-      if (run.approval?.approvalId !== approvalId) throw new Error("stale_approval");
+      const approval = run.approval;
+      if (!approval || approval.approvalId !== approvalId) throw new Error("stale_approval");
+      if (decision === "allow_in_chat" && (NO_CHAT_GRANT_RISK_CLASSES as readonly BrowserRiskClass[]).includes(approval.riskClass)) throw new Error("invalid_action");
       return write(runId, run.revision, () => (decision === "cancel"
         ? { state: "stopped", phase: "idle", approval: null, reason: "Stopped by you", endedAt: now().toISOString() }
         : { state: "browsing", phase: "agent", approval: null, lastStep: decision === "not_now" ? "Skipped the risky step" : run.lastStep }));
@@ -118,7 +93,20 @@ export function createBrowserRunsFixtureClient(options: FixtureOptions = {}): Br
         if (current.revision !== baseRevision) throw new BrowserRunsFixtureConflict();
         const next = { ...current, state, mode, revision: current.revision + 1 };
         access.set(computerId, next);
+        settleFirstUse(computerId, state === "allowed");
         return next;
+      }, call?.signal),
+      list: (call) => fixtureCall(options, listAccess, call?.signal),
+      setMode: ({ mode }, call) => fixtureCall(options, () => {
+        for (const [id, row] of access) access.set(id, { ...row, mode, revision: row.revision + 1 });
+        return listAccess();
+      }, call?.signal),
+    },
+    preapprovals: {
+      list: (call) => fixtureCall(options, () => ({ groups }), call?.signal),
+      revoke: ({ rabbitId, routineId }, call) => fixtureCall(options, () => {
+        groups = groups.filter((group) => !(group.rabbitId === rabbitId && group.routineId === routineId));
+        return { groups };
       }, call?.signal),
     },
   };

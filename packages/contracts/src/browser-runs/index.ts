@@ -40,10 +40,37 @@ export const BrowserActorSchema = z.discriminatedUnion("kind", [
 ]);
 export type BrowserActor = z.infer<typeof BrowserActorSchema>;
 
+/** A site the run touched and what it did there ("united.com · submitted 1 form"), derived from steps. */
+export const BrowserTouchedSiteSchema = z.strictObject({
+  origin: z.string().max(253),
+  /** "submitted 1 form"; empty when the run only read pages. */
+  did: z.string().max(80),
+});
+
 export const BrowserRunResultSchema = z.strictObject({
   summary: z.string().max(500),
   url: z.string().url().max(2048).nullable(),
+  /** Result panel heading (84.6): "Fare held · United 1528 · until Dec 9, 11:59 pm". */
+  headline: z.string().max(160).optional(),
+  /** One line under the heading: "Confirmation HX42QZ · $412.30 due at booking". */
+  detail: z.string().max(200).optional(),
+  /** The step the result screenshot comes from. */
+  atStep: z.number().int().min(1).max(500).optional(),
+  touched: z.array(BrowserTouchedSiteSchema).max(20).optional(),
 });
+export type BrowserRunResult = z.infer<typeof BrowserRunResultSchema>;
+
+/**
+ * One field the agent filled, as the approval shows it. `value` is null for a sensitive field (password,
+ * OTP, card, email the owner marked private): the card reads "hidden" and the value never leaves the broker.
+ */
+export const BrowserApprovalFieldSchema = z.strictObject({
+  label: z.string().min(1).max(40),
+  value: z.string().max(120).nullable(),
+  /** Shown in the mono face (codes, amounts, names read from the page). */
+  mono: z.boolean().optional(),
+});
+export type BrowserApprovalField = z.infer<typeof BrowserApprovalFieldSchema>;
 
 /** A pending risky step. `riskClass` and the amount are server-set, never taken from the agent. */
 export const BrowserApprovalSchema = z.strictObject({
@@ -57,6 +84,10 @@ export const BrowserApprovalSchema = z.strictObject({
   amountMinor: z.number().int().nonnegative().optional(),
   currency: z.string().regex(/^[A-Z]{3}$/).optional(),
   expiresAt: Timestamp,
+  /** The page the step is on: "Booking details", "Checkout". The card shows "<page> · <origin>". */
+  page: z.string().max(80).optional(),
+  /** Field names the agent filled, sensitive values hidden (Figma `Browser/Approval` Details). */
+  fields: z.array(BrowserApprovalFieldSchema).max(8).optional(),
 });
 export type BrowserApproval = z.infer<typeof BrowserApprovalSchema>;
 
@@ -83,6 +114,8 @@ export const BrowserRunSchema = z.strictObject({
   revision: z.number().int().nonnegative(),
   startedAt: Timestamp,
   endedAt: Timestamp.nullable(),
+  /** Set while `owner_control`: when the owner took this window (84.4 "Control since 10:42"). */
+  controlSince: Timestamp.nullable().optional(),
 });
 export type BrowserRun = z.infer<typeof BrowserRunSchema>;
 
@@ -163,8 +196,29 @@ export const BrowserAgentAccessSchema = z.strictObject({
   /** Origins with a saved sign-in in the Agents profile. */
   signedInSites: z.array(z.string().max(253)).max(200),
   revision: z.number().int().nonnegative(),
+  /** Display name for the Settings list (84.16). */
+  computerName: z.string().max(64).optional(),
+  /** Plan or kind shown before the windows: "Starter", "Builder", "Your machine (8 GB)". */
+  computerKind: z.string().max(48).optional(),
+  /** Runs waiting for a window on this computer. */
+  queued: z.number().int().nonnegative().max(32).optional(),
+  online: z.boolean().optional(),
 });
 export type BrowserAgentAccess = z.infer<typeof BrowserAgentAccessSchema>;
+
+/**
+ * Settings › Browser › Agent access (84.16): every computer the owner has, plus the one approval mode
+ * ("When agents ask you") that applies to all of them.
+ */
+export const BrowserAgentAccessListResponseSchema = z.strictObject({
+  computers: z.array(BrowserAgentAccessSchema).max(64),
+  mode: z.enum(["risky", "every_action"]),
+});
+export type BrowserAgentAccessListResponse = z.infer<typeof BrowserAgentAccessListResponseSchema>;
+
+/** Sets the approval mode on every computer at once (one statement server-side). */
+export const BrowserAgentModeSetRequestSchema = z.strictObject({ mode: z.enum(["risky", "every_action"]) });
+export type BrowserAgentModeSetRequest = z.infer<typeof BrowserAgentModeSetRequestSchema>;
 
 export const BrowserAgentAccessSetRequestSchema = z.strictObject({
   computerId: ComputerId,
@@ -187,6 +241,23 @@ export const RoutineBrowserPreapprovalSchema = z.strictObject({
   revokedAt: Timestamp.nullable(),
 });
 export type RoutineBrowserPreapproval = z.infer<typeof RoutineBrowserPreapprovalSchema>;
+
+/** One routine's live pre-approvals, as Settings lists them ("Pixel · Weekly Lighthouse"). */
+export const BrowserPreapprovalGroupSchema = z.strictObject({
+  rabbitId: Id,
+  routineId: Id,
+  rabbitName: z.string().max(64),
+  routineName: z.string().max(80),
+  items: z.array(RoutineBrowserPreapprovalSchema).min(1).max(16),
+});
+export type BrowserPreapprovalGroup = z.infer<typeof BrowserPreapprovalGroupSchema>;
+
+export const BrowserPreapprovalListResponseSchema = z.strictObject({ groups: z.array(BrowserPreapprovalGroupSchema).max(256) });
+export type BrowserPreapprovalListResponse = z.infer<typeof BrowserPreapprovalListResponseSchema>;
+
+/** Revokes every live pre-approval on one routine (owner session only). */
+export const BrowserPreapprovalRevokeRequestSchema = z.strictObject({ rabbitId: Id, routineId: Id });
+export type BrowserPreapprovalRevokeRequest = z.infer<typeof BrowserPreapprovalRevokeRequestSchema>;
 
 export const BROWSER_RUNS_ERROR_CODES = [
   "queued", "browser_unavailable", "approval_unavailable", "no_access", "rate_limited", "unavailable", "stale_approval", "forbidden", "invalid_action",
