@@ -77,3 +77,23 @@
   --matrix-fg: var(--matrix-ap-text);
   --matrix-border: var(--matrix-ap-border);
 }
+
+/* Settings › Harnesses catalog (Figma 93.7 3512:248904) */
+.matrix-ap-catalog th, .matrix-ap-catalog td { vertical-align: middle; }
+.matrix-ap-catalog__name { display: inline-flex; align-items: center; gap: 8px; font-weight: 500; }
+.matrix-ap-catalog__letter {
+  display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 4px;
+  background: var(--matrix-ap-text); color: var(--matrix-ap-surface); font-size: 10px; font-weight: 600;
+}
+.matrix-ap-catalog td code { font-family: var(--font-mono, ui-monospace, monospace); font-size: 11px; color: var(--matrix-ap-muted); }
+.matrix-ap-catalog__muted { color: var(--matrix-ap-muted); }
+.matrix-ap-catalog .matrix-ap-route td:last-child::after { display: none; }
+.matrix-ap-catalog__row[data-open] { background: var(--matrix-ap-sunken); }
+.matrix-ap-catalog__editor { background: var(--matrix-ap-sunken); }
+.matrix-ap-catalog__editor td { padding-top: 0; }
+.matrix-ap-catalog__editor form { display: flex; gap: 8px; align-items: center; }
+.matrix-ap-catalog__editor input {
+  flex: 1; min-width: 0; height: 28px; padding: 0 8px; border: 1px solid var(--matrix-ap-border); border-radius: 6px;
+  background: var(--matrix-ap-surface); color: inherit; font: inherit; font-size: 12px;
+}
+.matrix-ap-catalog__editor input:focus-visible { outline: none; border-color: var(--studio-focus-color, var(--matrix-ap-focus)); }

@@ -20,6 +20,7 @@ import { AccountPoolGallery } from "./gallery/AccountPoolGallery.js";
 import { ExhaustedAccountsGallery } from "./gallery/ExhaustedAccountsGallery.js";
 import { BudgetsGallery } from "./gallery/BudgetsGallery.js";
 import { ProviderDefaultsGallery } from "./gallery/ProviderDefaultsGallery.js";
+import { HarnessCatalogGallery } from "./gallery/HarnessCatalogGallery.js";
 import { ChatWorkGallery } from "./gallery/ChatWorkGallery.js";
 import { ArchivedGallery } from "./gallery/ArchivedGallery.js";
 
@@ -116,6 +117,7 @@ export function StudioGallery({ children, showAgentFixtures = false }: StudioGal
       <AccountPoolGallery />
       <ExhaustedAccountsGallery />
       <ProviderDefaultsGallery />
+      <HarnessCatalogGallery />
       {children}
     </div>
   );
