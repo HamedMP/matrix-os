@@ -89,7 +89,7 @@ describe("rabbit schema ledger", () => {
     const index = () => sql<{ indexdef: string }>`SELECT indexdef FROM pg_indexes
       WHERE tablename = 'bot_tool_checkpoints' AND indexname = 'idx_bot_tool_checkpoints_task_steps'`.execute(harness!.db);
     expect((await index()).rows).toEqual([]);
-    expect(await runRabbitMigrations(harness.db as never)).toEqual({ applied: [11], mode: "current" });
+    expect(await runRabbitMigrations(harness.db as never, RABBIT_MIGRATIONS.slice(0, 11))).toEqual({ applied: [11], mode: "current" });
     expect((await index()).rows.map((row) => row.indexdef)).toEqual([
       expect.stringContaining("(owner_id, task_id, created_at, checkpoint_id)"),
     ]);
@@ -104,7 +104,7 @@ describe("rabbit schema ledger", () => {
     } finally { await sql`RESET enable_seqscan`.execute(harness.db); }
     // A bundle that reruns the step, or a database that already has the index, changes nothing.
     await sql`DELETE FROM rabbit_schema_migrations WHERE version = 11`.execute(harness.db);
-    expect(await runRabbitMigrations(harness.db as never)).toEqual({ applied: [11], mode: "current" });
+    expect(await runRabbitMigrations(harness.db as never, RABBIT_MIGRATIONS.slice(0, 11))).toEqual({ applied: [11], mode: "current" });
     expect((await index()).rows).toHaveLength(1);
     // The bot runner still boots: the index adds no bot schema version.
     await expect(bootstrapBotDatabase(harness.db)).resolves.toEqual({ applied: [] });

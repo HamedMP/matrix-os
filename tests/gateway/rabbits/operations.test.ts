@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createAppOsDispatch } from "../../../packages/gateway/src/app-os/dispatch.js";
 import { createAppOsOwnerResolver } from "../../../packages/gateway/src/app-os/owner.js";
 import { createBotStateTransactions } from "../../../packages/gateway/src/bots/events.js";
+import { githubApprovalPreview } from "../../../packages/gateway/src/bots/github-developer-tools.js";
 import { createBotInteractionService } from "../../../packages/gateway/src/bots/interactions.js";
 import { createBotInteractionsRepository } from "../../../packages/gateway/src/bots/repositories/interactions.js";
 import { createBotTasksRepository } from "../../../packages/gateway/src/bots/repositories/tasks.js";
@@ -32,6 +33,7 @@ let ownRabbitId: string;
 let otherRabbitId: string;
 let approvalToReview: { chatId: string; interactionId: string; baseRevision: number };
 let routineApproval: typeof approvalToReview;
+let pushApproval: typeof approvalToReview;
 const continued: Array<{ userId: string; chatId: string }> = [];
 let selected: ReturnType<ReturnType<typeof createMatrixClient>["computer"]>;
 
@@ -54,19 +56,22 @@ beforeAll(async () => {
   });
   ownRabbitId = (await create(OWNER, "Pixel")).id;
   otherRabbitId = (await create(OTHER, "Scout")).id;
-  const seedApproval = async (chatId: string, tool: string) => {
+  const seedApproval = async (chatId: string, tool: string, preview = "Write a fixture") => {
     await insertChat(database.db, chatId);
     const now = new Date();
     const task = await createBotTasksRepository(database.db).create({ ownerId: OWNER, botId: ownRabbitId, chatId, now: now.toISOString() });
     const { interaction } = await createBotInteractionsRepository(database.db).create({
       ownerId: OWNER, botId: ownRabbitId, chatId, taskId: task.taskId, kind: "approval",
-      payload: { kind: "approval", tool, argsDigest: "a".repeat(64), audience: "direct", preview: "Write a fixture", policyRevision: 1 },
+      payload: { kind: "approval", tool, argsDigest: "a".repeat(64), audience: "direct", preview, policyRevision: 1 },
       responderActorId: OWNER, blocking: true, expiresAt: new Date(now.getTime() + 60_000).toISOString(), now: now.toISOString(),
     });
     return { chatId, interactionId: interaction.interactionId, baseRevision: interaction.revision };
   };
   approvalToReview = await seedApproval("chat_rabbitsapproval", "artifact.write");
   routineApproval = await seedApproval("chat_rabbitsroutine", "routine.activate");
+  // R.10: a push the owner can allow from now on (the github.developer tool's own preview of the exact call).
+  pushApproval = await seedApproval("chat_rabbitspush", "github.developer", githubApprovalPreview(
+    { account: "octo-owner", repository: "acme/matrix-os", branch: "matrix/fix-ci" }, { action: "push", path: "matrix-os", expectedHead: "a".repeat(40) }));
   const interactions = createBotInteractionService({
     transact: createBotStateTransactions(new ChatRepository(database.db)),
     handlers: {
@@ -216,6 +221,27 @@ describe("registered Rabbits operations", () => {
     });
     expect(continued).toEqual([{ userId: OWNER, chatId: approvalToReview.chatId }]);
     const pending = await selected.rabbits.needs.items({ rabbitId: ownRabbitId });
-    expect(pending.items.map(({ itemId }) => itemId)).toEqual([routineApproval.interactionId]);
+    expect(pending.items.map(({ itemId }) => itemId).sort()).toEqual([routineApproval.interactionId, pushApproval.interactionId].sort());
+  });
+
+  it("grants and snoozes through the SDK against the mounted R.10 routes, at the profile revision", async () => {
+    const listed = (await selected.rabbits.needs.items({ rabbitId: ownRabbitId })).items;
+    const push = listed.find(({ itemId }) => itemId === pushApproval.interactionId);
+    const routine = listed.find(({ itemId }) => itemId === routineApproval.interactionId);
+    expect(push?.fix.grant).toMatchObject({ persistent: true, actionClasses: ["push_code"] });
+    expect(routine?.fix.grant ?? { persistent: false }).toMatchObject({ persistent: false });
+    const { profile } = await selected.rabbits.profile({ rabbitId: ownRabbitId });
+    const grant = { rabbitId: ownRabbitId, itemId: pushApproval.interactionId };
+    // A stale profile revision keeps the rule unsaved and answers conflict, for the adapter's refetch.
+    await expect(selected.rabbits.needs.grant({ ...grant, baseRevision: profile.revision + 1 })).rejects.toMatchObject({ code: "conflict" });
+    expect((await post("rabbits.needs.grant", { ...grant, baseRevision: profile.revision }, { "x-fixture-user": OTHER })).status).toBe(404);
+    const saved = await selected.rabbits.needs.grant({ ...grant, baseRevision: profile.revision });
+    expect(saved).toMatchObject({ added: ["push_code"], profile: { actionOverrides: { push_code: { rule: "allow" } } } });
+    // The grant saves the rule only; the approval itself stays pending until rabbits.needs.approve.
+    expect((await selected.rabbits.needs.items({ rabbitId: ownRabbitId })).items.map(({ itemId }) => itemId)).toContain(pushApproval.interactionId);
+    // Ask me later hides the item and approves nothing.
+    expect(await selected.rabbits.needs.snooze({ rabbitId: ownRabbitId, itemId: pushApproval.interactionId }))
+      .toMatchObject({ itemId: pushApproval.interactionId, snoozedUntil: expect.any(String) });
+    expect((await selected.rabbits.needs.items({ rabbitId: ownRabbitId })).items.map(({ itemId }) => itemId)).toEqual([routineApproval.interactionId]);
   });
 });
