@@ -170,7 +170,7 @@ describe("collaborative app web viewer", () => {
     mocks.ownerShareGet.mockResolvedValue(ownerShare());
     const platformGet = vi.fn();
     mocks.createApi.mockReturnValue({ get: platformGet, direct });
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("<html><head></head><body></body></html>")));
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response("<html><head></head><body></body></html>")));
 
     const view = render(<OwnerCollaborationParticipantProvider actorId="user_owner">
       <React.StrictMode><AppViewer path="matrix-app:tracker" /></React.StrictMode>
@@ -223,7 +223,7 @@ describe("collaborative app web viewer", () => {
       return { get: vi.fn(), direct };
     });
     mocks.releaseApi.mockImplementation((api: { direct: { close(): void } }) => api.direct.close());
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("<html><head></head><body></body></html>")));
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response("<html><head></head><body></body></html>")));
 
     render(<React.StrictMode><AppViewer path="matrix-app:tracker" /></React.StrictMode>);
     const iframe = screen.getByTitle("matrix-app:tracker") as HTMLIFrameElement;
@@ -249,7 +249,7 @@ describe("collaborative app web viewer", () => {
       get: vi.fn(),
       direct: { request: vi.fn(), subscribeEvents: vi.fn().mockReturnValue(() => undefined), close: vi.fn() },
     });
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("<html><head></head><body></body></html>")));
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response("<html><head></head><body></body></html>")));
 
     render(<AppViewer path="matrix-app:tracker" />);
     const iframe = screen.getByTitle("matrix-app:tracker") as HTMLIFrameElement;

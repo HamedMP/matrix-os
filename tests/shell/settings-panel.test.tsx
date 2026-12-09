@@ -115,6 +115,23 @@ describe("Settings panel", () => {
     expect(accountRegion.className).toContain("sm:mt-auto");
   });
 
+  it("opens App permissions with the approved powers from the gateway", async () => {
+    const requests: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+      requests.push(new URL(input).pathname);
+      return Response.json({ ok: true, result: { apps: [{ app: "term", name: "My Terminal", scopes: ["terminal.control"] }] } });
+    }));
+    try {
+      const { Settings } = await import("../../shell/src/components/Settings.js");
+      render(<Settings open defaultSection="app-permissions" onOpenChange={() => {}} />);
+      expect(await screen.findByRole("button", { name: "Revoke Control your terminals for My Terminal" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "App permissions" }).getAttribute("aria-current")).toBe("page");
+      expect(requests).toEqual(["/api/app-grants"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("shows canonical Agents & providers and Identity & personality sections", async () => {
     const { Settings } = await import("../../shell/src/components/Settings.js");
 
@@ -127,8 +144,8 @@ describe("Settings panel", () => {
     expect(screen.queryByRole("button", { name: "Agent" })).toBeNull();
     const nav = screen.getByRole("navigation", { name: "Settings sections" });
     expect(within(nav).getAllByRole("button").map((button) => button.textContent)).toEqual([
-      "Agents & providers", "Connect Apps", "Messaging", "AI usage", "Import chats", "Notifications", "Appearance", "Organization",
-      "Identity & personality", "Billing", "Computers", "System",
+      "Agents & providers", "Connect Apps", "App permissions", "Messaging", "AI usage", "Import chats", "Notifications", "Appearance",
+      "Organization", "Identity & personality", "Billing", "Computers", "System",
     ]);
     expect(screen.getByRole("button", { name: "Agents & providers" }).getAttribute("aria-current")).toBe("page");
     expect(screen.getByText("Agents and providers settings").isConnected).toBe(true);

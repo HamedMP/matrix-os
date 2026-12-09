@@ -4,6 +4,7 @@
 // partitions never get this hook (lesson L1: remote content can never ride the
 // native principal).
 
+import { APP_GRANTS_PATH } from "@matrix-os/contracts/app-os";
 import { DESKTOP_DEV_RENDERER_HOST } from "../renderer-url";
 import type { DesktopAnalyticsDetail } from "../../shared/desktop-analytics";
 import { DESKTOP_REQUEST_SESSION_HEADER, desktopRequestSessionKey, type DesktopRequestSession } from "../../shared/request-session";
@@ -84,8 +85,9 @@ const SAFE_HTTP_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
  * "null", which a sandboxed frame on any site can also send) and the dev
  * renderer is on localhost. So the trusted core, which already adds the bearer
  * to these requests, names the gateway itself as their Origin, as a native
- * client would. Reads (CORS still applies to them) and every other host keep
- * the renderer's Origin.
+ * client would. The app approvals list is read the same way, because the gateway
+ * answers it only to Matrix's own shell. Other reads (CORS still applies to
+ * them) and every other host keep the renderer's Origin.
  */
 export function setGatewayRequestOrigin(
   requestUrl: string,
@@ -98,7 +100,7 @@ export function setGatewayRequestOrigin(
   let origin: string;
   if (request.protocol === "ws:" || request.protocol === "wss:") {
     origin = `${request.protocol === "wss:" ? "https:" : "http:"}//${request.host}`;
-  } else if (!SAFE_HTTP_METHODS.has((method ?? "GET").toUpperCase())) {
+  } else if (!SAFE_HTTP_METHODS.has((method ?? "GET").toUpperCase()) || request.pathname.endsWith(APP_GRANTS_PATH)) {
     origin = request.origin;
   } else {
     return;

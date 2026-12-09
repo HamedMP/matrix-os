@@ -18,6 +18,7 @@ import {
   DownloadIcon,
   UploadIcon,
   UsersIcon,
+  ShieldCheckIcon,
 } from "@/lib/hugeicons";
 import { useMobileViewport } from "@/hooks/useMobileViewport";
 import { SettingsNavigation } from "./settings/SettingsNavigation";
@@ -26,6 +27,7 @@ import { AppearanceSection } from "./settings/sections/AppearanceSection";
 import { AgentSection } from "./settings/sections/AgentSection";
 import { IdentityPersonalitySection } from "./settings/sections/IdentityPersonalitySection";
 import { ChannelsSection } from "./settings/sections/ChannelsSection";
+import { AppPermissionsSection } from "./settings/sections/AppPermissionsSection";
 import { IntegrationsSection } from "./settings/sections/IntegrationsSection";
 import { SkillsSection } from "./settings/sections/SkillsSection";
 import { CronSection } from "./settings/sections/CronSection";
@@ -59,6 +61,7 @@ import { NotificationsSection } from "./settings/sections/NotificationsSection";
 const sections = [
   { id: "agents-providers", label: "Agents & providers", icon: SparklesIcon },
   { id: "integrations", label: "Connect Apps", icon: CableIcon },
+  { id: "app-permissions", label: "App permissions", icon: ShieldCheckIcon },
   { id: "messaging", label: "Messaging", icon: MessageSquareIcon },
   { id: "channels", label: "Channels", icon: MessageSquareIcon },
   { id: "skills", label: "Skills", icon: SparklesIcon },
@@ -413,6 +416,7 @@ function SettingsFrame({
                 <AgentSection automaticCreditRefreshEnabled={open} onOpenTerminal={onOpenProviderTerminalSession} />
               )}
               {activeSection === "identity-personality" && <IdentityPersonalitySection />}
+              {activeSection === "app-permissions" && <AppPermissionsSection />}
               {activeSection === "messaging" && <MessagingSection />}
               {activeSection === "channels" && <ChannelsSection />}
               {activeSection === "integrations" && (
