@@ -3,7 +3,7 @@ import { isIP } from "node:net";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
-import { buildComputeNodeInstallCommand, ComputeNodeEnrollPollRequestSchema, ComputeNodeIdSchema } from "@matrix-os/contracts/compute-nodes";
+import { buildComputeNodeInstallCommand, isComputeEnrollmentOrigin, ComputeNodeEnrollPollRequestSchema, ComputeNodeIdSchema } from "@matrix-os/contracts/compute-nodes";
 import { sql } from "kysely";
 import type { PlatformDB } from "../db.js";
 import { createBoundedRateLimiter, runtimeSelectionSourceKey } from "../request-admission.js";
@@ -44,10 +44,10 @@ export function createManagedEnrollmentApp(deps: {
   canIssue(): Promise<boolean>; edgeSecret?: string;
   /** Published SHA-256 of the matrix-node installer (WS-2 release); Studio's command needs it. */
   installerSha256?: string;
+  allowHttpLoopback?: boolean;
 }) {
   const app = new Hono();
-  const origin = URL.canParse(deps.publicOrigin) ? new URL(deps.publicOrigin) : null;
-  if (!origin || origin.protocol !== "https:" || origin.origin !== deps.publicOrigin) throw new Error("Invalid enrollment origin");
+  if (!isComputeEnrollmentOrigin(deps.publicOrigin, deps.allowHttpLoopback)) throw new Error("Invalid enrollment origin");
   const startLimit = createBoundedRateLimiter(10);
   const pollLimit = createBoundedRateLimiter(30);
   const mutationLimit = createBoundedRateLimiter(30);
@@ -152,7 +152,7 @@ export function createManagedEnrollmentApp(deps: {
     if (!input.success) return c.json({error:"invalid_request"},400);
     const issued = await issueWizardPairCode(deps.db, who, input.data);
     if (issued === "capacity") return c.json({error:"limited"},429);
-    return c.json({ command: buildComputeNodeInstallCommand(issued.userCode, input.data, deps.publicOrigin), sha256, ...issued });
+    return c.json({ command: buildComputeNodeInstallCommand(issued.userCode, input.data, deps.publicOrigin, { allowHttpLoopback: deps.allowHttpLoopback }), sha256, ...issued });
   });
   registerStudioComputeProjections(app, { db: deps.db, owner });
   app.delete("/api/auth/compute-nodes/:nodeId", limit(4096), async c => {
