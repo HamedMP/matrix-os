@@ -816,6 +816,8 @@ describe("TerminalPane scrolling", () => {
       ["a policy close", 1008, null],
       // authorization_failed alone is ambiguous on older gateways (WS-1); it stops after 3 in a row (policy suite).
       ["an invalid_request error frame", 1005, "invalid_request"],
+      // WS-1: a missing or concealed ref (4404 + the generic attach error) leaves a recoverable, disconnected tab, never "ended".
+      ["a 4404 close after attach_failed", 4404, "attach_failed"],
     ])("stops on %s and shows the pane disconnected", async (_label, code, errorCode) => {
       const view = renderCanonicalPane(`pane-refused-stop-${code}`);
       await waitFor(() => expect(WebSocketMock.instances).toHaveLength(1));
@@ -835,6 +837,7 @@ describe("TerminalPane scrolling", () => {
       }
       expect(WebSocketMock.instances).toHaveLength(1);
       expect(view.getByText("Terminal disconnected")).toBeTruthy();
+      expect(view.queryByText(/Terminal ended/i)).toBeNull();
     });
 
     it("waits while the page is hidden and re-attaches once it is shown", async () => {
