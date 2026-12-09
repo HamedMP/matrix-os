@@ -16,7 +16,7 @@ import {
 import { appFilesAllowed } from "../../app-files/access.js";
 import { OfficeDeadline } from "../deadline.js";
 import { OfficeHomeError, logOfficeHomeFailure, officeHomeErrorCodeFor } from "./errors.js";
-import { officeHomeEnabled } from "./gate.js";
+import { officeHomeEnabled, readOfficeGate, type OfficeGateReader } from "./gate.js";
 import type { OfficeHomeService } from "./service.js";
 import { withinOfficeHomeDeadline } from "./request-deadline.js";
 import { OFFICE_THUMBNAIL_TIMEOUT_MS } from "./thumbnail.js";
@@ -29,8 +29,8 @@ export interface OfficeHomeRouteOptions {
   ownerIds: readonly string[];
   /** The authenticated principal, or null. May throw when none can be resolved. */
   resolveOwner: (context: Context) => string | null;
-  /** Read on every request; defaults to {@link officeHomeEnabled}. */
-  enabled?: () => boolean | Promise<boolean>;
+  /** Read on every request; defaults to {@link officeHomeEnabled}. `unavailable` (or a throw) means the flag could not be read. */
+  enabled?: OfficeGateReader;
   /** Bridge app access; defaults to the app file admission (first-party, `files` permission). */
   appAllowed?: (homePath: string, app: string) => Promise<boolean>;
 }
@@ -55,8 +55,12 @@ async function readJson(context: Context): Promise<{ ok: true; value: unknown } 
 function createAdmission(options: OfficeHomeRouteOptions, admitWhenOff = false): MiddlewareHandler {
   const enabled = options.enabled ?? (() => officeHomeEnabled());
   return async (context, next) => {
-    const on = await enabled();
-    if ((!on && !admitWhenOff) || !options.service || !options.homePath) return fail(context, "unavailable");
+    // A flag that could not be read is never an "off": nothing is served and nothing is decided.
+    const state = await readOfficeGate(enabled);
+    const on = state === "enabled";
+    if (state === "unavailable" || (!on && !admitWhenOff)) return fail(context, "unavailable");
+    // An off gate is a decision the owner may hear whether or not the home could serve.
+    if (on && (!options.service || !options.homePath)) return fail(context, "unavailable");
     let owner: string | null;
     try { owner = options.resolveOwner(context); }
     catch (error: unknown) {

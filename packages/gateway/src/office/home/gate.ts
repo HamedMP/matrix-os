@@ -23,23 +23,39 @@ export function officeHomeKilled(env: Readonly<Record<string, string | undefined
  * `public-api.featureGate` port when it is provided (PostHog and the platform
  * snapshot included), and through the {@link officeHomeEnabled} stub only when
  * it is not. Read on every request, so a port provided after this module
- * started is still used. A gate that throws counts as off.
+ * started is still used. A gate that throws is `unavailable`: the decision is
+ * not known, so the home is neither served nor reported as off.
  */
 export function createOfficeGate(
   port: () => OfficeFeatureGate | null,
   env: Readonly<Record<string, string | undefined>> = process.env,
-): () => Promise<boolean> {
+): () => Promise<OfficeGateState> {
   return async () => {
-    if (officeHomeKilled(env)) return false;
+    if (officeHomeKilled(env)) return "disabled";
     const gate = port();
-    if (!gate) return officeHomeEnabled(env);
+    if (!gate) return officeHomeEnabled(env) ? "enabled" : "disabled";
     try {
-      return (await gate.isEnabled(OFFICE_FLAG)) === true;
+      return (await gate.isEnabled(OFFICE_FLAG)) === true ? "enabled" : "disabled";
     } catch (error: unknown) {
       console.warn("[office-home] feature gate unavailable", error instanceof Error ? error.name : "UnknownError");
-      return false;
+      return "unavailable";
     }
   };
+}
+
+/** On, off by decision (the kill switch or the flag), or `unavailable` when the flag could not be read. */
+export type OfficeGateState = "enabled" | "disabled" | "unavailable";
+export type OfficeGateReader = () => boolean | OfficeGateState | Promise<boolean | OfficeGateState>;
+
+/** Reads a route's gate once. A boolean is a decision; a gate that throws is `unavailable`. */
+export async function readOfficeGate(gate: OfficeGateReader): Promise<OfficeGateState> {
+  try {
+    const state = await gate();
+    return state === true ? "enabled" : state === false ? "disabled" : state;
+  } catch (error: unknown) {
+    console.warn("[office-home] feature gate unavailable", error instanceof Error ? error.name : "UnknownError");
+    return "unavailable";
+  }
 }
 
 /**
