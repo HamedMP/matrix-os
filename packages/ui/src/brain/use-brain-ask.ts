@@ -44,7 +44,11 @@ export function useBrainAsk(client: Pick<BrainClient, "ask" | "askSources">) {
       : { question: text, scope, sources: null, searched: null, result: null, phase: "sources", error: null });
     const input = { question: text, scope };
     client.askSources(input).then((retrieved) => {
-      if (live()) setTurn((current) => current && { ...current, sources: retrieved.sources, searched: sumOf(retrieved.searched), phase: current.result ? "done" : "answer" });
+      if (live()) setTurn(current => {
+        if (!current || current.result) return current;
+        return { ...current, sources: retrieved.sources, searched: sumOf(retrieved.searched),
+          phase: current.phase === "sources" ? "answer" : current.phase };
+      });
     }, (error: unknown) => {
       // The answer call still runs and carries its own sources.
       if (live()) console.debug("[brain] ask sources unavailable:", error instanceof Error ? error.name : typeof error);

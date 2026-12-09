@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { brainAskStatusCopy, type BrainAskResult, type BrainAskSource } from "@matrix-os/contracts/brain";
 import { AskView } from "../../../packages/ui/src/brain/AskView";
@@ -55,6 +55,24 @@ describe("Brain AskView", () => {
     const h = setup(Promise.resolve(result({ status: "no_sources", answer: null, cited: [], sources: [], route: null })));
     fireEvent.click(await screen.findByRole("button", { name: "Search instead" }));
     expect(h.onSearch).toHaveBeenCalledWith("What did Maya and I decide about Lisbon?");
+  });
+
+  it("keeps the answer's numbered sources when preliminary retrieval finishes later", async () => {
+    const preliminary = deferred<{ sources: BrainAskSource[]; searched: Record<string, number> }>();
+    const finalSource = { ...sources[1]!, n: 1 };
+    const client = {
+      askSources: () => preliminary.promise,
+      ask: async () => result({ answer: "Maya joins on the 17th [1].", sources: [finalSource], cited: [1],
+        scope: { searched: { note: 12 }, droppedGoogle: 0 } }),
+    };
+    const open = vi.fn();
+    render(<AskView client={client} initialQuestion="Who joins the trip?" nowMs={0} onOpenNote={open} onSearch={vi.fn()} />);
+    await screen.findByRole("button", { name: "Open source 1: Maya Chen" });
+    await act(async () => { preliminary.resolve({ sources, searched: { note: 312 } }); });
+    expect(screen.queryByRole("button", { name: "Source 1: Trip to Lisbon" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Source 1: Maya Chen" }));
+    expect(open).toHaveBeenCalledWith(finalSource.path);
+    expect(screen.getByText("searched 12 notes", { exact: false })).toBeVisible();
   });
 
   it("never renders an ungrounded answer, but keeps the matches", async () => {
