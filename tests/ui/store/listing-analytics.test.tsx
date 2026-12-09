@@ -79,6 +79,14 @@ describe("Listing analytics (Figma 79.19)", () => {
     expect(retry).toHaveBeenCalledOnce();
   });
 
+  // Codex r8 P2-3. Fault: a month with no installs drew 30 minimum-height bars, as if there were some.
+  it("a window with no installs says so instead of drawing a chart", () => {
+    const quiet = { ...analytics, installs: { total: 0, change: null }, daily: analytics.daily.map(day => ({ ...day, installs: 0 })) };
+    render(<StoreListingAnalyticsView listing={listing} analytics={{ status: "ready", value: quiet }} onBack={() => undefined} />);
+    expect(screen.queryByRole("img", { name: /Installs by day/ })).toBeNull();
+    expect(screen.getByText("No installs in the last 30 days.")).toBeTruthy();
+  });
+
   it("a live listing without a version record still renders its banner", () => {
     render(<StoreListingAnalyticsView listing={{ ...listing, latest: null, live: null } as unknown as StorePublisherListing} analytics={{ status: "ready", value: analytics }} onBack={() => undefined} />);
     expect(screen.getByText("Garden Planner is live in the Matrix Store")).toBeTruthy();
