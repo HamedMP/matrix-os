@@ -26,26 +26,28 @@ export type StoreOrgDecision = StoreOrgGate | null | "unavailable";
  * release counts: one about any other release is "unavailable".
  */
 export function createStoreInstallApproval(platform: Pick<StorePlatformClient, "orgs" | "orgGate"> | null | undefined) {
-  async function decide(listingId: string, versionId?: string): Promise<StoreOrgDecision> {
-    if (!platform) return null;
-    if (!platform.orgs || !platform.orgGate) return "unavailable";
+  /** The org's answer and the release the platform judged (null: it named none). */
+  async function judge(listingId: string, versionId?: string): Promise<{ decision: StoreOrgDecision; versionId: string | null }> {
+    if (!platform) return { decision: null, versionId: null };
+    if (!platform.orgs || !platform.orgGate) return { decision: "unavailable", versionId: null };
     try {
       const [org] = await platform.orgs();
-      if (!org) return null;
+      if (!org) return { decision: null, versionId: null };
       const gate = await platform.orgGate(org.id, listingId, versionId);
       if (versionId !== undefined && gate.versionId !== versionId) {
         console.warn("[store] org install policy answered for another release");
-        return "unavailable";
+        return { decision: "unavailable", versionId: null };
       }
-      return { id: org.id, name: org.name, decision: gate.decision, reasons: gate.reasons };
+      return { decision: { id: org.id, name: org.name, decision: gate.decision, reasons: gate.reasons }, versionId: gate.versionId };
     } catch (error) {
       if (!(error instanceof StoreError)) throw error;
       // The platform's own "the Store is paused" is an answer for the owner, not an unreadable policy.
       if (error.code === "paused") throw error;
       console.warn("[store] org install policy unavailable", error.code);
-      return "unavailable";
+      return { decision: "unavailable", versionId: null };
     }
   }
+  const decide = async (listingId: string, versionId?: string): Promise<StoreOrgDecision> => (await judge(listingId, versionId)).decision;
   return {
     decide,
     /**
@@ -53,11 +55,15 @@ export function createStoreInstallApproval(platform: Pick<StorePlatformClient, "
      * policy cannot be read, `approval_required` when the org has not approved it. An update
      * refuses with `org_approval_required` instead: there `approval_required` already means the
      * owner's own permission prompt, which the owner can answer and this they cannot.
+     *
+     * The refusal carries the org, the listing and the release the platform judged
+     * (StoreOrgApprovalBlock), so the member can ask for exactly that release.
      */
     async require(listingId: string, versionId?: string, refusal: "approval_required" | "org_approval_required" = "approval_required"): Promise<void> {
-      const decision = await decide(listingId, versionId);
+      const { decision, versionId: judged } = await judge(listingId, versionId);
       if (decision === "unavailable") throw new StoreError("unavailable");
-      if (decision?.decision === "approval_required") throw new StoreError(refusal);
+      if (decision?.decision !== "approval_required") return;
+      throw new StoreError(refusal, undefined, judged ? { block: { org: { id: decision.id, name: decision.name }, listingId, versionId: judged } } : undefined);
     },
   };
 }

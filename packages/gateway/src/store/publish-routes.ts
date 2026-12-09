@@ -24,7 +24,9 @@ export function registerStorePublishRoutes(app: Hono, deps: {
   // The publish runtime switch: env capability AND the platform's PostHog answer (createStoreSwitches).
   const requirePublishSwitch = async () => { if (!await switches.enabled("publish")) throw new StoreError("paused"); };
   const draftId = (c: Context) => { const id = StoreDraftIdSchema.safeParse(c.req.param("id")); if (!id.success) throw new StoreError("invalid_request"); return id.data; };
-  const CreateDraftSchema = z.strictObject({ type: z.literal("create"), appSlug: StoreSlugSchema });
+  // `newVersion`: also start the next version when the app's draft was already submitted (a
+  // listing's "New version"). Without it a submitted draft is returned as it is (its timeline).
+  const CreateDraftSchema = z.strictObject({ type: z.literal("create"), appSlug: StoreSlugSchema, newVersion: z.boolean().optional() });
   const ActionSchema = (type: string) => z.strictObject({ type: z.literal(type) });
 
   app.get("/api/store/publish/apps", async c => {
@@ -36,7 +38,7 @@ export function registerStorePublishRoutes(app: Hono, deps: {
       await requirePublishSwitch();
       const body = CreateDraftSchema.safeParse(await readBody(c));
       if (!body.success) throw new StoreError("invalid_request");
-      return c.json(await drafts.create(body.data.appSlug), 201);
+      return c.json(await drafts.create(body.data.appSlug, { newVersion: body.data.newVersion }), 201);
     } catch (error) { return mapStoreError(c, error); }
   });
   app.get("/api/store/drafts/:id", async c => {

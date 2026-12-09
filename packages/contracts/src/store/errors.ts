@@ -3,6 +3,8 @@
  * services throw `StoreError(code, cause)` and one mapper per app turns it into
  * a status. Misconfiguration is `unavailable`, never `not_found`.
  */
+import type { StoreOrgApprovalBlock } from "./org.js";
+
 export const STORE_ERROR_CODES = [
   "invalid_request",
   "not_found",
@@ -42,9 +44,18 @@ export function isStoreErrorCode(value: unknown): value is StoreErrorCode {
   return typeof value === "string" && (STORE_ERROR_CODES as readonly string[]).includes(value);
 }
 
+/**
+ * What a refusal may tell the client besides its code. Each field is typed, belongs to named codes
+ * and is validated again by the mapper that sends it; nothing else of an error leaves the server.
+ */
+export interface StoreErrorDetail {
+  /** With `approval_required` / `org_approval_required` from the org gate: what the member can ask for. */
+  block?: StoreOrgApprovalBlock;
+}
+
 export class StoreError extends Error {
   override readonly name = "StoreError";
-  constructor(readonly code: StoreErrorCode, readonly internalCause?: unknown) {
+  constructor(readonly code: StoreErrorCode, readonly internalCause?: unknown, readonly detail?: StoreErrorDetail) {
     super(code);
   }
 }

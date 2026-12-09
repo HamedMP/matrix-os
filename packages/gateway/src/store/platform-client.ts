@@ -129,7 +129,8 @@ export function createStorePlatformClient(options: StorePlatformClientOptions): 
       return parsed.data;
     },
     async search(query) {
-      const body = await get("/api/store/v2/search", { q: query.q, category: query.category, worksWith: query.worksWith?.join(","), match: query.match, cursor: query.cursor }, false);
+      // A filter-only search has no text to send.
+      const body = await get("/api/store/v2/search", { q: query.q || undefined, category: query.category, worksWith: query.worksWith?.join(","), match: query.match, cursor: query.cursor }, false);
       const parsed = StoreSearchPageSchema.safeParse(body);
       if (!parsed.success) throw new StoreError("unavailable", parsed.error);
       return parsed.data;

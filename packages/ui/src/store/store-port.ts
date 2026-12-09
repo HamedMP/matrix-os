@@ -6,7 +6,9 @@ import {
   StoreOrgMembershipSchema,
   StoreOrgStoreSchema,
   type StoreOrgAction,
+  type StoreOrgApprovalBlock,
   type StoreOrgStore,
+  storeOrgApprovalBlock,
   StorePublisherListingSchema,
   StoreListingAnalyticsSchema,
   type StoreListingAnalytics,
@@ -112,17 +114,23 @@ export interface StorePort {
   listingAnalytics?(listingId: string, signal: AbortSignal): Promise<unknown>;
 }
 
-/** A failed Store request. `code` is only ever an allowlisted Store code. */
+/**
+ * A failed Store request. `code` is only ever an allowlisted Store code. `block` is set on an org
+ * refusal (`approval_required` on install, `org_approval_required` on update) that named the org,
+ * listing and release: with it the member can ask for that release
+ * (`orgAction(block.org.id, { type: "request", listingId, versionId, reason })`).
+ */
 export class StoreRequestError extends Error {
   override readonly name = "StoreRequestError";
-  constructor(readonly code: StoreErrorCode | "unknown" | "offline") {
+  constructor(readonly code: StoreErrorCode | "unknown" | "offline", readonly block?: StoreOrgApprovalBlock) {
     super(code);
   }
 }
 
 export function storeRequestErrorFromBody(status: number, body: unknown): StoreRequestError {
-  const code = typeof body === "object" && body !== null && "error" in body ? (body as { error: unknown }).error : undefined;
-  if (isStoreErrorCode(code)) return new StoreRequestError(code);
+  const fields = typeof body === "object" && body !== null ? body as { error?: unknown; block?: unknown } : {};
+  // An invalid block is dropped, never shown: the code alone still stands.
+  if (isStoreErrorCode(fields.error)) return new StoreRequestError(fields.error, storeOrgApprovalBlock(fields.error, fields.block));
   return new StoreRequestError(status === 0 ? "offline" : "unknown");
 }
 

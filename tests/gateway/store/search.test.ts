@@ -49,6 +49,73 @@ describe("gateway store search (R-BR-6..9)", () => {
     expect((await search("q=%20%20")).status).toBe(400);
   });
 
+  /**
+   * Outcome: Discover's "Works with Google Drive" lists every app that works with Google Drive,
+   * across pages. Fault (Codex r6 P1-3, round 7): the search needed text, the chip sent the
+   * service's label, and an app that names the integration "Drive" failed the text condition.
+   */
+  it("a works-with or category filter with no text matches everything inside the filter, across pages", async () => {
+    const drive = Array.from({ length: 30 }, (_, i): StoreListing => ({
+      id: `pub${i}:drive-${i}`, slug: `drive-${i}`, kind: "app", name: `Backup ${i}`, tagline: "Keeps copies", description: "Copies files", category: "work",
+      icon: { type: "system", slug: "app" }, creator: { kind: "person", name: "x" }, firstParty: false, version: "1.0.0", rating: { average: 0, count: 0 }, installCount: 30 - i,
+      // The publisher calls the integration "Drive": the label "Google Drive" is not in any field.
+      worksWith: [{ id: "google_drive", name: "Drive", optional: false, actions: [] }], highlights: [], publishedAt: "2026-12-08T00:00:00.000Z", updatedAt: "2026-12-08T00:00:00.000Z",
+    }));
+    const forwarded: Record<string, string>[] = [];
+    const platform = createStorePlatformClient({ url: "http://platform.test", fetchImpl: async url => {
+      const u = new URL(String(url));
+      if (u.pathname !== "/api/store/v2/search") return Response.json({ items: [], nextCursor: null, asOf: new Date().toISOString(), stale: false });
+      forwarded.push(Object.fromEntries(u.searchParams));
+      // Like the platform: text narrows the result, and no listing here contains "google".
+      const hits = u.searchParams.get("q") || u.searchParams.get("worksWith") !== "google_drive" ? [] : drive;
+      const pageNo = Number(u.searchParams.get("cursor") ?? "0");
+      const page: StoreSearchPage = { items: hits.slice(pageNo * 24, pageNo * 24 + 24).map(listing => ({ listing: { ...listing, installed: false }, matched: ["integrations"] })), nextCursor: pageNo * 24 + 24 < hits.length ? String(pageNo + 1) : null, asOf: new Date().toISOString(), stale: false, match: "all" };
+      return Response.json(page);
+    } });
+    const app = new Hono();
+    app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
+    registerStoreRoutes(app, { homePath: "/x", ownerIds: ["owner"], env: { MATRIX_FLAGS: "all" } as NodeJS.ProcessEnv, platform,
+      gallery: { async list(): Promise<GalleryAppListing[]> { return gallery.apps.map(a => ({ ...a, installed: false })); }, async install() { throw new Error("unused"); } } });
+    const bundled = gallery.apps.filter(a => a.services.some(s => s.id === "google_drive")).map(a => `matrix:${a.id}`);
+    expect(bundled.length).toBeGreaterThan(0);
+
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    for (let i = 0; i < 6; i += 1) {
+      const res = await app.request(`/api/store/search?worksWith=google_drive${cursor ? `&cursor=${cursor}` : ""}`);
+      expect(res.status).toBe(200);
+      const page = StoreSearchPageSchema.parse(await res.json());
+      expect(page.match).toBe("all");
+      expect(page.items.length).toBeLessThanOrEqual(24);
+      for (const item of page.items) {
+        expect(item.listing.worksWith.map(s => s.id)).toContain("google_drive");
+        expect(item.matched).toEqual(["integrations"]);
+      }
+      seen.push(...page.items.map(item => item.listing.id));
+      cursor = page.nextCursor;
+      if (!cursor) break;
+    }
+    expect(cursor).toBeNull();
+    expect([...seen].sort()).toEqual([...bundled, ...drive.map(l => l.id)].sort());
+    // The platform was asked for the filter alone: no text, all-terms mode.
+    expect(forwarded.length).toBeGreaterThan(0);
+    for (const sent of forwarded) expect(sent).toMatchObject({ worksWith: "google_drive", match: "all" });
+    expect(forwarded.every(sent => !("q" in sent))).toBe(true);
+
+    // Empty or punctuation-only text beside a filter is the same filter-only search, in any mode.
+    for (const qs of ["q=&worksWith=google_drive", "q=%21%21&worksWith=google_drive", "worksWith=google_drive&match=any"]) {
+      const page = StoreSearchPageSchema.parse(await (await app.request(`/api/store/search?${qs}`)).json());
+      expect(page.items.length, qs).toBe(24);
+      expect(page.match, qs).toBe("all");
+    }
+    // A category alone works the same way, on the bundled starters too.
+    const money = StoreSearchPageSchema.parse(await (await app.request("/api/store/search?category=money")).json());
+    expect(money.items.map(i => i.listing.id).sort()).toEqual(gallery.apps.map(a => firstPartyListingFromGalleryApp(a, "2026-12-01T00:00:00.000Z")).filter(l => l.category === "money").map(l => l.id).sort());
+    expect(money.items.every(i => i.matched.join() === "category")).toBe(true);
+    // Nothing to search for is still a bad request.
+    for (const qs of ["", "q=", "q=%21%21", "worksWith="]) expect((await app.request(`/api/store/search?${qs}`)).status, qs).toBe(400);
+  });
+
   it("property: every all-terms hit also matches as any-term, and matched fields are never empty", () => {
     const listings = gallery.apps.map(a => firstPartyListingFromGalleryApp(a, "2026-12-01T00:00:00.000Z"));
     const vocabulary = ["gm", "stri", "plan", "track", "note", "zzz", "money", "calendar", "chess", "work"];

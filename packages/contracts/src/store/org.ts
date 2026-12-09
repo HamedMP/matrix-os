@@ -122,6 +122,16 @@ export const StoreOrgApprovalBlockSchema = z.strictObject({
 });
 export type StoreOrgApprovalBlock = z.infer<typeof StoreOrgApprovalBlockSchema>;
 
+/**
+ * The block of an org refusal, as the gateway sends it (`{ error, block }`, status 423) and as a
+ * client reads it: only with one of the two approval codes, and only when it is exactly the
+ * schema's three fields. Anything else is no block (the code alone still stands).
+ */
+export function storeOrgApprovalBlock(code: unknown, block: unknown): StoreOrgApprovalBlock | undefined {
+  if (code !== "approval_required" && code !== "org_approval_required") return undefined;
+  return StoreOrgApprovalBlockSchema.safeParse(block).data;
+}
+
 export const StoreOrgStoreSchema = z.strictObject({
   org: z.strictObject({ id: StoreOrgIdSchema, name: z.string().max(200) }),
   role: z.enum(["admin", "member"]),

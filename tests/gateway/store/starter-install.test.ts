@@ -418,14 +418,16 @@ describe.skipIf(process.platform !== "linux")("an install job tells the truth ab
       expect(await readdir(homePath)).not.toContain("apps");
     });
 
-    it("with installs paused, an interrupted install is not resumed", async () => {
+    // Outcome: the owner reads "the Store is paused", not "the install stalled" (a fault to retry).
+    // Fault (Codex r7, r6 P1-7 remainder): a saved install ended by the install switch said `stalled`.
+    it("with installs paused, an interrupted install is not resumed, and says it was paused", async () => {
       const never = new Promise<never>(() => undefined);
       const reached = Promise.withResolvers<void>();
       const stopped = buildRuntime({ appRegistry: { register: async () => { reached.resolve(); await never; } } });
       const { id } = await startJob(stopped.app, "notes");
       await reached.promise;
       const paused = buildRuntime({ flags: "all,-matrix_store_install" });
-      expect(await waitForState(paused.app, id, "failed")).toMatchObject({ errorCode: "stalled" });
+      expect(await waitForState(paused.app, id, "failed")).toMatchObject({ errorCode: "paused", launchPath: null });
       expect(await readdir(homePath)).not.toContain("apps");
     });
 
@@ -464,7 +466,7 @@ describe.skipIf(process.platform !== "linux")("an install job tells the truth ab
       vi.restoreAllMocks();
     });
 
-    it("after an outage at the start, a definite 'installs are off' still ends the saved install, as before", async () => {
+    it("after an outage at the start, a definite 'installs are off' still ends the saved install, as paused", async () => {
       vi.spyOn(console, "warn").mockImplementation(() => undefined);
       const answer: { current: { install: boolean; publish: boolean } | null } = { current: { install: true, publish: true } };
       const never = new Promise<never>(() => undefined);
@@ -478,7 +480,7 @@ describe.skipIf(process.platform !== "linux")("an install job tells the truth ab
       await restarted.runtime.ready;
       expect(await readJob(restarted.app, id)).toMatchObject({ state: "planned" });
       answer.current = { install: false, publish: true };
-      expect(await waitForState(restarted.app, id, "failed")).toMatchObject({ errorCode: "stalled" });
+      expect(await waitForState(restarted.app, id, "failed")).toMatchObject({ errorCode: "paused" });
       expect(await readdir(homePath)).not.toContain("apps");
       vi.restoreAllMocks();
     });

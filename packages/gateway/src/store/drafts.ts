@@ -413,9 +413,30 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
     }
   }
 
-  async function createDraft(appSlug: string): Promise<StorePublishDraft> {
+  /**
+   * S-B6, under the slots lock: turns a submitted draft into the open draft of the next version.
+   * The listing details and decisions carry over; the app is re-copied and only changed or added
+   * files lose their checks (R-PS-4). It takes an editing slot like any open draft.
+   */
+  function startNextVersion(id: string): Promise<StorePublishDraft> {
+    return withLock(id, async () => {
+      const draft = await get(id);
+      if (!draft.submission) throw new StoreError("conflict");
+      if (activeScrub === id) throw new StoreError("busy");
+      assertIdle(draft);
+      requireOpenSlot();
+      return rebuild(draft, "details");
+    });
+  }
+
+  /**
+   * Under the slots lock. One draft per app: an app that has one gets it back. With `newVersion`,
+   * a draft that was submitted is first made the next version's draft; one that is already open
+   * (the next version was started before) is returned as it is, so asking twice starts one.
+   */
+  async function createDraft(appSlug: string, newVersion: boolean): Promise<StorePublishDraft> {
       const existing = [...cache.values()].find(d => d.appSlug === appSlug);
-      if (existing) return view(existing);
+      if (existing) return newVersion && existing.submission ? startNextVersion(existing.id) : view(existing);
       requireOpenSlot();
       const app = (await listPublishableApps(options.homePath, new Map())).find(a => a.slug === appSlug);
       if (!app) throw new StoreError("not_found");
@@ -452,9 +473,13 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
       await loadAll();
       return listPublishableApps(options.homePath, new Map([...cache.values()].map(d => [d.appSlug, d.id])));
     },
-    async create(appSlug: string): Promise<StorePublishDraft> {
+    /**
+     * The app's draft, created when it has none. `newVersion` (a listing's "New version", which
+     * knows the app and not the draft) also starts the next version when that draft was submitted.
+     */
+    async create(appSlug: string, options: { newVersion?: boolean } = {}): Promise<StorePublishDraft> {
       await loadAll();
-      return withLock(DRAFT_SLOTS_LOCK, () => createDraft(appSlug));
+      return withLock(DRAFT_SLOTS_LOCK, () => createDraft(appSlug, options.newVersion === true));
     },
     async get(id: string): Promise<StorePublishDraft> { return view(await get(id)); },
     async patch(id: string, patch: StoreDraftPatch): Promise<StorePublishDraft> {
@@ -615,20 +640,10 @@ export function createStoreDrafts(options: { homePath: string; now?: () => numbe
         submitting.delete(id);
       }
     },
-    /**
-     * S-B6: start the next version from a submitted draft. The listing details and decisions carry
-     * over; the app is re-copied and only changed or added files lose their checks (R-PS-4).
-     */
+    /** S-B6: start the next version from a submitted draft, by draft id (the Submitted timeline). */
     async newVersion(id: string): Promise<StorePublishDraft> {
       await get(id);
-      return withLock(DRAFT_SLOTS_LOCK, () => withLock(id, async () => {
-        const draft = await get(id);
-        if (!draft.submission) throw new StoreError("conflict");
-        if (activeScrub === id) throw new StoreError("busy");
-        assertIdle(draft);
-        requireOpenSlot();
-        return rebuild(draft, "details");
-      }));
+      return withLock(DRAFT_SLOTS_LOCK, () => startNextVersion(id));
     },
     close(): void { closed = true; },
   };
