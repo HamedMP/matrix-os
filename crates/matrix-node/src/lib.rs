@@ -33,6 +33,7 @@ pub mod privilege;
 pub mod reach;
 pub mod service;
 pub mod supervise;
+pub mod tailscale;
 pub mod updater;
 pub mod validate;
 pub mod version;

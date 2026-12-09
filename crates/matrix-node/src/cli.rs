@@ -54,6 +54,10 @@ Commands:
   panes input ID    Type what arrives on standard input into a tmux pane
   panes resize ID COLS ROWS
                     Use a running tmux pane where it is; nothing is restarted
+  tailscale [--json]
+  tailscale on [--login-server URL] [--auth-key-file PATH] | off
+                    Reach this machine from outside its network: run
+                    Tailscale in user-space mode, without root
   herdr-core [--json]
                     Show the terminal engine this node keeps running
   device-policy [--json]
@@ -91,6 +95,8 @@ pub enum Command {
     DevicePolicy {
         json: bool,
     },
+    /// Show or switch the node's own user-space Tailscale.
+    Tailscale(crate::tailscale::TailscaleCommand),
     /// List or use sessions that are already running here.
     Panes(crate::panes::PanesCommand),
     /// Show the terminal engine's state.
@@ -143,6 +149,8 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
     let mut keep_awake_ac = None;
     let mut rest: Vec<String> = Vec::new();
     let mut lines: Option<u32> = None;
+    let mut login_server: Option<String> = None;
+    let mut auth_key_file: Option<std::path::PathBuf> = None;
     let mut update = UpdateOptions { channel: None, wait: updater::DEFAULT_HEALTH_WAIT };
     let mut pair_code: Option<String> = None;
 
@@ -172,6 +180,7 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
                             | "power"
                             | "herdr-core"
                             | "panes"
+                            | "tailscale"
                     )
                 ) =>
             {
@@ -207,6 +216,18 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
                     .ok_or_else(|| Error::usage("--wait takes a number of seconds from 1 to 600."))?;
                 update.wait = std::time::Duration::from_secs(seconds);
             }
+            Long("login-server") if command == Some("tailscale") => {
+                let raw = parser.value().map_err(|err| Error::usage(err.to_string()))?;
+                login_server = Some(crate::tailscale::normalize_login_server(&raw.to_string_lossy())?);
+            }
+            Long("auth-key-file") if command == Some("tailscale") => {
+                let raw =
+                    std::path::PathBuf::from(parser.value().map_err(|err| Error::usage(err.to_string()))?);
+                if !raw.is_absolute() {
+                    return Err(Error::usage("--auth-key-file takes an absolute path."));
+                }
+                auth_key_file = Some(raw);
+            }
             Long("lines") if command == Some("panes") => {
                 let raw = parser.value().map_err(|err| Error::usage(err.to_string()))?;
                 lines = Some(
@@ -216,7 +237,7 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
                         .ok_or_else(|| Error::usage("--lines takes a number from 1 to 10000."))?,
                 );
             }
-            Value(value) if command == Some("panes") && rest.len() < 4 => {
+            Value(value) if matches!(command, Some("panes" | "tailscale")) && rest.len() < 4 => {
                 rest.push(value.into_string().map_err(|_| Error::usage("That argument is not valid text."))?);
             }
             Value(value) if name.is_none() => {
@@ -237,6 +258,21 @@ pub fn parse(args: Vec<OsString>) -> Result<Invocation> {
         Some("device-policy") => Command::DevicePolicy { json },
         Some("herdr-core") => Command::HerdrCore { json },
         Some("panes") => Command::Panes(panes_command(&rest, json, lines)?),
+        Some("tailscale") => {
+            use crate::tailscale::TailscaleCommand;
+            let plain = login_server.is_none() && auth_key_file.is_none();
+            Command::Tailscale(match rest.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+                [] | ["status"] if plain => TailscaleCommand::Status { json },
+                ["on"] if !json => TailscaleCommand::On { login_server, auth_key_file },
+                ["off"] if !json && plain => TailscaleCommand::Off,
+                _ => {
+                    return Err(Error::usage(
+                        "Use `matrix-node tailscale [--json]`, `tailscale on [--login-server URL] \
+                         [--auth-key-file PATH]` or `tailscale off`.",
+                    ))
+                }
+            })
+        }
         Some("power") => Command::Power { json, keep_awake_ac },
         Some("install") => Command::Install,
         Some("start") => Command::Start,
@@ -334,6 +370,9 @@ fn execute(
         | Command::Uninstall { .. }
         | Command::Update(_)
         | Command::Power { keep_awake_ac: Some(_), .. }
+        | Command::Tailscale(
+            crate::tailscale::TailscaleCommand::On { .. } | crate::tailscale::TailscaleCommand::Off,
+        )
         | Command::Rollback => Some(paths.lock_lifecycle()?),
         _ => None,
     };
@@ -391,6 +430,7 @@ fn execute(
         Command::Run => daemon::run_command(&ctx),
         Command::Health { json } => health::command(&ctx, json, stdout),
         Command::DevicePolicy { json } => crate::policy::command(ctx.env, json, stdout),
+        Command::Tailscale(command) => crate::tailscale::command(&ctx, &command, stdout),
         Command::Panes(command) => {
             crate::panes::command(ctx.env, &command, &mut std::io::stdin().lock(), stdout)
         }

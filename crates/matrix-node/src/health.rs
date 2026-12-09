@@ -201,7 +201,7 @@ pub fn command(
     let identity_ok = matches!(crate::identity::Identity::load(&ctx.paths), Ok(Some(_)));
     let running = crate::daemon::is_running(&ctx.paths)?;
     let state = RunState::read(&ctx.paths)?;
-    let reach = crate::reach::collect(ctx.env);
+    let reach = crate::reach::collect(&ctx.paths, ctx.env);
     let base = node.as_ref().map_or(ctx.config.platform_url.as_str(), |node| node.platform_url.as_str());
     let client = PlatformClient::new(base);
     // Any HTTP answer, whatever its status or size, proves the platform is

@@ -469,6 +469,8 @@ pub fn run_command(ctx: &crate::cli::Context<'_, '_>) -> Result<()> {
     })?;
     let arch = crate::hostinfo::arch_name(std::env::consts::ARCH);
     let mut herdr_core = crate::herdr::Upkeep::new(&ctx.paths, env);
+    let mut tailscale = crate::tailscale::Upkeep::new(&ctx.paths, env);
+    let reach_paths = ctx.paths.clone();
     let logger = ctx.logger;
     let mut daemon = Daemon {
         paths: &ctx.paths,
@@ -477,11 +479,12 @@ pub fn run_command(ctx: &crate::cli::Context<'_, '_>) -> Result<()> {
         identity,
         monitor: Monitor::new(crate::capacity::system_sampler(&ctx.paths.config_dir), arch)
             .with_keep_awake(keep_awake(&ctx.paths)),
-        reach: Box::new(move || crate::reach::collect(env)),
+        reach: Box::new(move || crate::reach::collect(&reach_paths, env)),
         chores: Some(Box::new(move |now_ms| {
             if let Some(state) = herdr_core.tick(now_ms) {
                 logger.info("herdr_core", &[("state", serde_json::json!(state))]);
             }
+            tailscale.tick();
         })),
         logger: ctx.logger,
     };
