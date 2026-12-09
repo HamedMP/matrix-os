@@ -44,7 +44,7 @@ export interface WebStudioProps extends WebStudioStartupProps {
 /** Studio on Web Desktop for the current computer (spec 2781 A4). Shares the Web window manager with Desktop and Canvas. */
 export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup }: WebStudioProps) {
   const shellFlagLookup = useShellFlagLookup();
-  useStudioBrowserRuns(studioHost.host, shellFlagLookup); // WS-9 agent browser use: entries behind all 3 flags + Studio routes
+  useStudioBrowserRuns(); // WS-9 agent browser use: Studio's Watch / Settings / run-window routes while mounted
   const { settingsOpen, settingsDefaultSection, settingsNavigationRequestId, setSettingsOpen, openSettings } = useSettingsNavigation();
   const windows = useWindowManager((s) => s.windows);
   const focusedWindowId = useWindowManager((s) => s.focusedWindowId);

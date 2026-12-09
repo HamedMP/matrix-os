@@ -4,8 +4,8 @@ import { cleanup, render, renderHook, screen, waitFor, within } from "@testing-l
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BrowserRun } from "@matrix-os/contracts/browser-runs";
 import {
-  AgentBrowserPanel, ApprovalCard, BrowserHandoffCard, BrowserRunsView, ChatBrowserRuns, createBrowserRunsFixtureClient, useBrowserRunNavigation,
-  useStudioBrowserRuns,
+  AgentBrowserPanel, ApprovalCard, BrowserHandoffCard, BrowserRunsView, ChatBrowserRuns, createBrowserRunsFixtureClient, registerBrowserRunsStudioWhenEnabled,
+  useBrowserRunNavigation, useStudioBrowserRuns,
 } from "../../../packages/ui/src/browser-runs/index.js";
 import { rightPanelTabs, studioCommands, tabSurfaces } from "../../../packages/ui/src/studio/registry/registries.js";
 import { settingsPages } from "../../../packages/ui/src/settings/registry.js";
@@ -76,27 +76,56 @@ describe("P2-C · no route, no link", () => {
   });
 });
 
+describe("Greptile on 8c4185c338 · entries live with the renderer, not the Studio view", () => {
+  // Fault: Settings › Browser and Electron Chat routes vanish in Web Desktop, Canvas and Electron Desktop.
+  it("registers while all three flags are on, from the renderer's flag lookup, whatever view is showing", () => {
+    const host = { openTab: vi.fn(), openSettings: vi.fn() };
+    let flags = new Set(["studio_v2", "browser_agent_runs"]);
+    const listeners = new Set<() => void>();
+    const lookup = {
+      isFlagOn: (flag: string) => flags.has(flag),
+      subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    };
+    const present = () => [rightPanelTabs.get("agent-browser"), settingsPages.get("browser")].map(Boolean);
+    const dispose = registerBrowserRunsStudioWhenEnabled(host, lookup);
+    expect(present()).toEqual([false, false]);
+    flags = new Set(["studio_v2", "studio_v2_ws9", "browser_agent_runs"]);
+    for (const listener of listeners) listener();
+    expect(present()).toEqual([true, true]);
+    flags = new Set(["studio_v2", "studio_v2_ws9"]);
+    for (const listener of listeners) listener();
+    expect(present()).toEqual([false, false]);
+    dispose();
+    expect(listeners.size).toBe(0);
+  });
+});
+
 describe("P2-D · Studio entries need studio_v2, studio_v2_ws9 and browser_agent_runs", () => {
   const present = () => [rightPanelTabs.get("agent-browser"), tabSurfaces.get("builtin:__browser-runs__"), studioCommands.get("browser-runs.open"), settingsPages.get("browser")]
     .map(Boolean);
 
   // Fault: with studio_v2_ws9 off, Studio still shows the Agent browser tab, Browser runs, ⌘K and Settings › Browser.
-  it("registers the Studio entries only while all three flags are on, and binds Studio routes", () => {
+  it("registers every Studio entry only while all three flags are on", () => {
     const host = { openTab: vi.fn(), openSettings: vi.fn() };
-    let flags = new Set(["studio_v2", "browser_agent_runs"]);
-    const { rerender, unmount, result } = renderHook(() => {
-      useStudioBrowserRuns(host, (flag) => flags.has(flag));
+    for (const [flags, expected] of [
+      [["studio_v2", "browser_agent_runs"], false], [["studio_v2", "studio_v2_ws9"], false], [["studio_v2", "studio_v2_ws9", "browser_agent_runs"], true],
+    ] as const) {
+      const on = new Set<string>(flags);
+      const dispose = registerBrowserRunsStudioWhenEnabled(host, { isFlagOn: (flag) => on.has(flag), subscribe: () => () => undefined });
+      expect(present()).toEqual([expected, expected, expected, expected]);
+      dispose();
+      expect(present()).toEqual([false, false, false, false]);
+    }
+  });
+
+  it("binds Studio's routes while the Studio root is mounted", () => {
+    const { unmount, result } = renderHook(() => {
+      useStudioBrowserRuns();
       return useBrowserRunNavigation();
     });
-    expect(present()).toEqual([false, false, false, false]);
     expect(result.current.watch).toBeDefined();
-    flags = new Set(["studio_v2", "studio_v2_ws9"]);
-    rerender();
-    expect(present()).toEqual([false, false, false, false]);
-    flags = new Set(["studio_v2", "studio_v2_ws9", "browser_agent_runs"]);
-    rerender();
-    expect(present()).toEqual([true, true, true, true]);
     unmount();
-    expect(present()).toEqual([false, false, false, false]);
+    const after = renderHook(() => useBrowserRunNavigation());
+    expect(after.result.current.watch).toBeUndefined();
   });
 });

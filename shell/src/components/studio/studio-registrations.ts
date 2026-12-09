@@ -22,7 +22,9 @@ import { registerTeamStudio } from "@/components/organization/team-studio"; // W
 import { registerDiscoveryWebStudio } from "@/components/discovery/discovery-studio";
 import { registerVoiceStudio } from "../matrix-agent/studio-registrations";
 import "@matrix-os/ui/studio-section.css"; // Studio v2 section skeletons
-import "@matrix-os/ui/browser-runs.css"; // WS-9 agent browser use (entries register from WebStudio, behind all 3 flags)
+import "@matrix-os/ui/browser-runs.css"; // WS-9 agent browser use
+import { registerBrowserRunsStudioWhenEnabled } from "@matrix-os/ui/browser-runs";
+import { shellRegistryFlagLookup } from "./use-shell-studio-flags";
 import { Server } from "lucide-react";
 import { registerStudioBuiltins, registerTabSurface, studioHost, tabSurfaces } from "@matrix-os/ui/studio";
 import { WebComputersPage } from "./WebComputersPage";
@@ -42,6 +44,7 @@ void host;
 registerBrainStudio(host);
 registerStoreStudio(host);
 registerTeamStudio(host); // WS-11 Team
+registerBrowserRunsStudioWhenEnabled(host, shellRegistryFlagLookup()); // WS-9 agent browser use, behind all 3 flags
 // ── Workstream registrations (one line each, alphabetical by workstream) ──
 import "@matrix-os/ui/growth/studio"; // ws16 growth
 registerTerminalSettings(registerSettingsPage, { // WS-1
