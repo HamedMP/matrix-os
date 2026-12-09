@@ -72,6 +72,21 @@ describe("Greptile on 18310e57eb", () => {
     expect(await life.gateRiskyStep(run.runId, { ...submit, actionDigest: "a10" })).toMatchObject({ kind: "wait" });
   });
 
+  // Fault: a waiting run falls off the first page behind newer finished runs and loses its Approve and Stop.
+  it("lists active runs first, ahead of newer finished ones", async () => {
+    await allowComputer();
+    const waiting = await start();
+    await life.gateRiskyStep(waiting.runId, submit);
+    for (let index = 0; index < 4; index += 1) {
+      clock = new Date(clock.getTime() + 1000);
+      const done = await start();
+      await life.finish(done.runId, { result: { summary: `done ${index}`, url: null } });
+    }
+    const page = await store.list({ limit: 2 });
+    expect(page.runs[0]!.runId).toBe(waiting.runId);
+    expect(page.nextCursor).toBe("2");
+  });
+
   // Fault: past 100 steps the panel and the result show the oldest steps, not the latest.
   it("returns the newest steps first and pages back with the cursor", async () => {
     await allowComputer();

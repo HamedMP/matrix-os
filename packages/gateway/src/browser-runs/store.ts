@@ -163,6 +163,10 @@ export class BrowserRunsStore {
 
   // ---- owner reads ----
 
+  /**
+   * Active runs first (they are bounded by windows plus the 32-run queue per computer), then the newest
+   * finished ones, so a screen reading one page never loses a run that still waits for the owner.
+   */
   async list(query: BrowserRunsListRequest & { limit: number }): Promise<BrowserRunsListResponse> {
     const offset = query.cursor ? Number.parseInt(query.cursor, 10) : 0;
     if (!Number.isSafeInteger(offset) || offset < 0) throw new BrowserRunsError("not_found");
@@ -171,7 +175,7 @@ export class BrowserRunsStore {
       WHERE (${query.computerId ?? null}::text IS NULL OR computer_id = ${query.computerId ?? null})
         AND (${query.chatId ?? null}::text IS NULL OR chat_id = ${query.chatId ?? null})
         AND (${query.state ?? null}::text IS NULL OR state = ${query.state ?? null})
-      ORDER BY started_at DESC, run_id LIMIT ${query.limit + 1} OFFSET ${offset}`.execute(this.db);
+      ORDER BY (state IN (${sql.join(ACTIVE)})) DESC, started_at DESC, run_id LIMIT ${query.limit + 1} OFFSET ${offset}`.execute(this.db);
     const page = await this.withQueues(rows.rows.slice(0, query.limit).map(toRun));
     return { runs: page, nextCursor: rows.rows.length > query.limit ? String(offset + query.limit) : null };
   }
