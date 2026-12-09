@@ -8,6 +8,8 @@ import { useBrowserTabRuns } from "../../packages/ui/src/browser-app/use-browser
 import { BrowserRunsView } from "../../packages/ui/src/browser-runs/BrowserRunsView";
 import { bindBrowserRunNavigation, createBrowserRunsFixtureClient, focusBrowserRun, useBrowserRunNavigation } from "../../packages/ui/src/browser-runs";
 import { useWebDesktopBrowserRunNavigation } from "../../shell/src/components/browser-runs/use-web-desktop-browser-runs";
+import { useStudioBrowserRuns } from "../../packages/ui/src/browser-runs/use-studio-browser-runs";
+import { studioHost } from "../../packages/ui/src/studio/registry/studio-host";
 
 /**
  * Section 84 hides Take control until a real host can show the window a run drives
@@ -41,6 +43,32 @@ describe("Web: the Browser is the run window", () => {
     expect(open).toHaveBeenCalledWith("__browser__", "Browser");
     host.unmount();
     await waitFor(() => expect(probe.result.current.openRunWindow).toBeUndefined());
+  });
+
+  // UI review (e632b1b1c7): Web Studio's routes (WebStudio.tsx mounts useStudioBrowserRuns) open a Studio
+  // Browser tab on the run, so Studio is a run window too, without a Browser tab already open.
+  it("Web Studio offers Take control while mounted, and it opens a Browser tab on the run's computer", async () => {
+    const client = createBrowserRunsFixtureClient({ now });
+    const run = (await client.list({ limit: 100 })).runs.find((candidate) => candidate.state === "browsing")!;
+    const openTab = vi.fn();
+    const release = studioHost.bind({ openTab } as never);
+    const probe = navigationProbe();
+    expect(probe.result.current.openRunWindow).toBeUndefined();
+    const studio = renderHook(() => useStudioBrowserRuns());
+    await waitFor(() => expect(probe.result.current.openRunWindow).toBeTypeOf("function"));
+    act(() => probe.result.current.openRunWindow!(run));
+    expect(openTab).toHaveBeenCalledWith(expect.objectContaining({ kind: "builtin", computerId: run.computerId, path: "__browser__" }), { title: "Browser" });
+    studio.unmount();
+    await waitFor(() => expect(probe.result.current.openRunWindow).toBeUndefined());
+    release?.();
+  });
+
+  it("Studio routes without a run window (none bound) offer no Take control", async () => {
+    const probe = navigationProbe();
+    const studio = renderHook(() => useStudioBrowserRuns({ watch: vi.fn() }));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(probe.result.current.openRunWindow).toBeUndefined();
+    studio.unmount();
   });
 
   it("an open Browser that follows runs is itself a run window, and releases it on unmount", async () => {
