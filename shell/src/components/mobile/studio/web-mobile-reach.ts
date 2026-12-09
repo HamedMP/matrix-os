@@ -1,4 +1,5 @@
 import {
+  MobileFleetSnapshotSchema,
   Ws6RabbitListSchema,
   Ws6RabbitSchema,
   Ws7AskResultSchema,
@@ -10,6 +11,7 @@ import {
   rabbitRowFromWs6,
   sortRabbits,
   storeHomeView,
+  type MobileFleetSnapshot,
   type RabbitRow,
   type StoreCard,
   type StoreHomeView,
@@ -57,6 +59,14 @@ export async function askBrain(computer: StudioComputer, question: string, fetch
 export async function captureToBrain(computer: StudioComputer, text: string, fetchImpl: typeof fetch = fetch): Promise<Ws7Capture> {
   const body = { clientCaptureId: globalThis.crypto.randomUUID(), text, channel: "app", ...localStamp(new Date()) };
   return Ws7CaptureSchema.parse(await call(endpoint(computer.baseUrl, "/api/brain/captures"), { method: "POST", body }, fetchImpl));
+}
+
+/**
+ * M17.2 fleet: computer health and usage left (WS-4 `agents.fleet.get`).
+ * swarm-stub: WS-4 mission control, draft #4264, served as `POST /api/v1/agents.fleet.get`.
+ */
+export async function readFleet(computer: StudioComputer, fetchImpl: typeof fetch = fetch): Promise<MobileFleetSnapshot> {
+  return MobileFleetSnapshotSchema.parse(await call(endpoint(computer.baseUrl, "/api/v1/agents.fleet.get"), { method: "POST", body: {} }, fetchImpl));
 }
 
 /** Today's daily note and what was captured into it (WS-7 `/api/brain/daily/:date`). */
