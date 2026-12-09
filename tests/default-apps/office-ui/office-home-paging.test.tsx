@@ -79,6 +79,30 @@ describe("Office Home byte-limited pages", () => {
     expect(result.current.items).toHaveLength(8);
   });
 
+  // Fault (Codex r10 P2): a double click asked for the same cursor twice; the late failure showed an
+  // error for a page that had already loaded.
+  it("sends one Show more per view and cursor and ignores a superseded failure", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const rows = Array.from({ length: 30 }, (_, index) => row(index));
+    let pending: { reject: (error: unknown) => void } | null = null;
+    const served = byteLimited(rows, 24);
+    const list = vi.fn((input: { view: string; cursor?: string }) => (input.cursor && !pending
+      ? new Promise((_, reject) => { pending = { reject }; })
+      : served(input)));
+    const bridge = { list } as unknown as MatrixOSOfficeHome;
+    const { result } = renderHook(() => useOfficeHome(bridge, "show-more-once"));
+    await waitFor(() => expect(result.current.items).toHaveLength(24));
+    act(() => { result.current.loadMore("recent"); });
+    act(() => { result.current.loadMore("recent"); });
+    expect(list.mock.calls.filter(([input]) => input.cursor === "c24")).toHaveLength(1);
+    act(() => { result.current.reload(); });
+    await waitFor(() => expect(list.mock.calls.filter(([input]) => !input.cursor && input.view === "recent")).toHaveLength(2));
+    await act(async () => { pending!.reject(bridgeError("unavailable")); });
+    expect(result.current.moreFailed).toBeNull();
+    await act(async () => result.current.loadMore("recent"));
+    await waitFor(() => expect(result.current.items).toHaveLength(30));
+  });
+
   // Fault: keep mine read ten 50-row pages; with byte-limited 8-row pages a row past 80 was "not found".
   it("finds a conflicted row past ten byte-limited pages for keep mine", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
