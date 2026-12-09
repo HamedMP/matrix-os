@@ -7,9 +7,7 @@ import { getShellFeatureFlagSource } from "@/lib/posthog-client";
 
 // swarm-stub: client.flags.get from WS-2 replaces PostHog + the local MATRIX_FLAGS list.
 // Forced-on entries apply in dev builds only; in production PostHog decides (a listed `-name` still turns a flag off).
-const LOCAL_FLAG_OVERRIDES = productionSafeFlagOverrides(parseMatrixFlagsList(process.env.NEXT_PUBLIC_MATRIX_FLAGS),
-  // A local parity build (dev server, never a release) may force flags on in a production bundle.
-  process.env.NODE_ENV !== "production" || process.env.NEXT_PUBLIC_MATRIX_LOCAL_PARITY_BUILD === "1");
+const LOCAL_FLAG_OVERRIDES = productionSafeFlagOverrides(parseMatrixFlagsList(process.env.NEXT_PUBLIC_MATRIX_FLAGS), process.env.NODE_ENV !== "production");
 
 /** The Studio gates for Web Desktop and Web Canvas (fail closed without PostHog unless MATRIX_FLAGS lists them). */
 export function useShellStudioFlags(): StudioFlags {
