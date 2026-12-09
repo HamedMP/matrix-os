@@ -110,7 +110,7 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, boar
         {entry.label} {entry.count != null ? <span className="agents-tab-count" data-tone={entry.color && entry.count ? "needs-you" : undefined}>{entry.count}</span> : null}
       </button>)}
     </nav>
-    {tab === "board" ? <div className="min-h-0 flex-1 overflow-y-auto" data-testid="agents-board">{board?.content}</div> :
+    {tab === "board" ? <div className="agents-board-body min-h-0 flex-1 overflow-y-auto" data-testid="agents-board">{board?.content}</div> :
     tab === "rabbits" ? <div className="min-h-0 flex-1 overflow-y-auto">{rabbits?.content}</div> :
       <AgentsTabBody onSpaceTree={id => { setScopeId(id); setRunningView("tree"); setTab("running"); }} onOpenComputers={onOpenComputers} tab={tab}
         display={{ view: runningView, setView: setRunningView, selecting, setSelecting }} grouping={grouping} scope={scope?.computerId ?? null} store={store} onOpen={onOpen} device={device} computerId={spawnComputer} client={spawnClient}

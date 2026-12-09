@@ -261,3 +261,4 @@ a.agents-ci-name:hover { text-decoration: underline; text-underline-offset: 2px;
 .agents-swarm p.agents-swarm-empty { padding: 24px 16px; color: var(--studio-text-muted); }
 .agents-race-pane-state[data-tone="done"] { color: var(--studio-tint-text-done); }
 .agents-race-pane-state[data-tone="failed"] { color: var(--studio-tint-text-failed); }
+.agents-board-body { padding: 12px var(--agents-gutter) 24px; }
