@@ -34,7 +34,7 @@ describe("webChats status", () => {
     const now = Date.parse("2026-12-09T22:00:00Z");
     const rows = webChats([
       { id: "waiting", preview: "Deploy", updatedAt: now - 60_000, canonicalRecord: record("approval_required", true) },
-      { id: "finished", preview: "Research", updatedAt: now - 120_000, canonicalRecord: record("none"), readState: unread },
+      { id: "finished", preview: "Research", updatedAt: now - 120_000, canonicalRecord: { ...(record("none") as object), readState: unread } as never },
       { id: "plain", preview: "Notes", updatedAt: now - 180_000 },
     ], 50, now);
     expect(rows.map((row) => [row.id, row.status])).toEqual([["waiting", "needs-you"], ["finished", "done"], ["plain", "idle"]]);

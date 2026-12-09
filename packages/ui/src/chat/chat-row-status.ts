@@ -8,7 +8,10 @@ export interface ChatRowStatus { kind: ChatRowStatusKind; updatedAt: string; sta
 /** A status dot older than this without an update is shown as stale, never as fresh. */
 export const CHAT_ROW_STATUS_STALE_MS = 60_000;
 
-export function chatRowStatusKind(record: CanonicalChatRecord): ChatRowStatusKind {
+/** What a row status needs: the chat (attention) and its active run. Chat records and navigation records both fit. */
+export type ChatRowStatusSource = Pick<CanonicalChatRecord, "chat" | "activeRun">;
+
+export function chatRowStatusKind(record: ChatRowStatusSource): ChatRowStatusKind {
   const attention = record.chat.attention;
   if (attention === "approval_required" || attention === "input_required") return "needs_you";
   if (attention === "failed") return "failed";
@@ -36,7 +39,7 @@ export function chatRowStatusLabel(status: ChatRowStatus): string {
  * The Studio sidebar's status for a chat row (Figma 3b.2): the live kinds above, plus "done" for a chat whose
  * reply has not been seen yet. Shared by Web and Electron so both read a chat the same way.
  */
-export function chatRowStudioStatus(record: CanonicalChatRecord, readState?: CanonicalChatReadState): StudioStatusKind {
+export function chatRowStudioStatus(record: ChatRowStatusSource, readState?: CanonicalChatReadState): StudioStatusKind {
   const kind = chatRowStatusKind(record);
   if (kind === "needs_you") return "needs-you";
   if (kind !== "idle") return kind;
