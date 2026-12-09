@@ -8,6 +8,7 @@ import { NeedsMeters } from "./NeedsMeters.js";
 import { AutonomyControl } from "./AutonomyControl.js";
 import { SkillBars } from "./SkillBars.js";
 import { ActivityTab } from "./ActivityTab.js";
+import { TriggersTab } from "./triggers/TriggersTab.js";
 import { SimpleProfileView } from "./SimpleProfileView.js";
 import { NeedsYouCard } from "./NeedsYouCard.js";
 import { RabbitStatePill } from "./RabbitStatePill.js";
@@ -229,7 +230,7 @@ function FullProfile({ profile, state, client, rabbitId }: { profile: RabbitProf
   );
 }
 
-const VIEWS = [{ id: "profile", label: "Profile" }, { id: "simple", label: "Simple" }, { id: "activity", label: "Activity" }] as const;
+const VIEWS = [{ id: "profile", label: "Profile" }, { id: "simple", label: "Simple" }, { id: "activity", label: "Activity" }, { id: "triggers", label: "Triggers" }] as const;
 
 /** R.2 Rabbit profile: identity, traits, needs, skills, aspirations, inventory, memories, life events; plus Simple (R.12) and Activity (3d.3). */
 export function RabbitProfileView({ client, rabbitId, onBack, onRetire, onOpenChat }: {
@@ -260,6 +261,7 @@ export function RabbitProfileView({ client, rabbitId, onBack, onRetire, onOpenCh
         {VIEWS.map((entry) => <button key={entry.id} type="button" role="tab" aria-selected={view === entry.id} onClick={() => setView(entry.id)}>{entry.label}</button>)}
       </div>
       {view === "activity" ? <ActivityTab client={client} rabbitId={rabbitId} {...(onOpenChat ? { onOpenChat } : {})} /> : null}
+      {view === "triggers" ? <TriggersTab client={client} rabbitId={rabbitId} name={profile.name} /> : null}
       {view === "simple" ? <SimpleProfileView profile={profile} edit={state.edit} /> : null}
       {view === "profile" ? <FullProfile profile={profile} state={state} client={client} rabbitId={rabbitId} /> : null}
     </div>

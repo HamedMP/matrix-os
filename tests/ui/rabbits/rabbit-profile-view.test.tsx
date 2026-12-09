@@ -46,6 +46,14 @@ describe("RabbitProfileView (R.2)", () => {
     expect(await screen.findByText(/^Hatched ·/)).toBeTruthy();
   });
 
+  it("opens 34.6 Triggers and schedule from the profile tabs", async () => {
+    const fake = Object.assign(client(async () => ({ ok: true, profile: profile(4) })), { routineDay: vi.fn(async () => ({ blocks: [], frequent: [] })) });
+    render(<RabbitProfileView client={fake} rabbitId="bot_0123456789abcdef" onBack={() => undefined} />);
+    fireEvent.click(await screen.findByRole("tab", { name: "Triggers" }));
+    expect(await screen.findByRole("heading", { name: "Triggers and schedule" })).toBeTruthy();
+    expect(fake.routineDay).toHaveBeenCalledOnce();
+  });
+
   it("shows the header and inventory the way live Figma R.2 does", async () => {
     const working = profile(4, { status: { state: "working", asOf: at }, workIdentity: { email: "pixel@example.com", slack: "@pixel" } });
     const view = client(async () => ({ ok: true, profile: working }));

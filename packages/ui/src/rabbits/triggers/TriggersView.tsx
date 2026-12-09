@@ -24,8 +24,9 @@ export function TriggersView({ name, triggers, runs, nextRun, onToggle, onTest, 
   triggers: readonly RabbitTriggerRow[];
   runs: readonly RabbitTriggerRun[];
   nextRun?: string;
-  onToggle: (id: string, enabled: boolean) => void;
-  onTest: (id: string) => void;
+  /** Omitted while there is no endpoint to pause a trigger: the switch then shows the state read-only. */
+  onToggle?: (id: string, enabled: boolean) => void;
+  onTest?: (id: string) => void;
   onAdd?: () => void;
   onRotateKey?: () => void;
   onCopyUrl?: () => void;
@@ -46,9 +47,9 @@ export function TriggersView({ name, triggers, runs, nextRun, onToggle, onTest, 
                 <li key={trigger.id}>
                   <Icon aria-hidden="true" size={18} />
                   <span className="matrix-rabbit-trigger-copy"><strong>{trigger.title}</strong><span className="matrix-rabbit-caption">{trigger.detail}</span></span>
-                  <button type="button" className="matrix-rabbit-trigger-test" aria-label={`Test ${trigger.title}`} onClick={() => onTest(trigger.id)}>Test</button>
+                  {onTest ? <button type="button" className="matrix-rabbit-trigger-test" aria-label={`Test ${trigger.title}`} onClick={() => onTest(trigger.id)}>Test</button> : <span />}
                   <button type="button" role="switch" aria-checked={trigger.enabled} aria-label={trigger.title} className="matrix-rabbit-switch"
-                    onClick={() => onToggle(trigger.id, !trigger.enabled)}><span aria-hidden="true" /></button>
+                    disabled={!onToggle} onClick={onToggle ? () => onToggle(trigger.id, !trigger.enabled) : undefined}><span aria-hidden="true" /></button>
                 </li>
               );
             })}
