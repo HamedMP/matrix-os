@@ -53,6 +53,7 @@
     "./chat-agents.css": "./src/chat-agents/chat-agents.css",
     "./rabbits": "./src/rabbits/index.ts",
     "./rabbits.css": "./src/rabbits/rabbits.css",
+    "./academy.css": "./src/academy/academy.css",
     "./appearance": "./src/appearance/index.ts",
     "./shortcuts": "./src/shortcuts/index.ts",
     "./shortcuts.css": "./src/shortcuts/shortcuts.css",

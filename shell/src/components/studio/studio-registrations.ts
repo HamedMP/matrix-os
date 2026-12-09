@@ -22,6 +22,7 @@ import { registerTeamStudio } from "@/components/organization/team-studio"; // W
 import { registerDiscoveryWebStudio } from "@/components/discovery/discovery-studio";
 import { registerVoiceStudio } from "../matrix-agent/studio-registrations";
 import "@matrix-os/ui/studio-section.css"; // Studio v2 section skeletons
+import "@matrix-os/ui/academy.css"; // WS-18 Academy
 import { registerBrowserRunsStudio } from "@matrix-os/ui/browser-runs"; // WS-9 agent browser use
 import { registerMissionControlStudio } from "@matrix-os/ui/mission-control"; // WS-4 mission control
 import { registerAcademyWebStudio } from "@/components/academy/academy-registrations"; // WS-18 Academy
