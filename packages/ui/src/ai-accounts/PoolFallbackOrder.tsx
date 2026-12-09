@@ -43,23 +43,29 @@ export function PoolFallbackOrder({ members, observations, onReorder, onRemove, 
   };
   const limited = (member: PoolMember) => (tightest(observations?.[member.accountRef])?.percent ?? 0) >= 100;
   const nextId = eligible.find(member => !limited(member))?.id;
+  // Every enabled member in its recorded position. Ineligible ones (personal subscriptions) are shown with their
+  // observed limit and reset but stay manual only: they never reorder or become Next.
+  const shown = members.filter(member => member.enabled);
   return <div className="mx-settings-card mx-pool__order-card">
     <span className="sr-only" id={instructions}>Use the up and down arrow keys to change fallback order.</span>
-    {eligible.length === 0 ? <p className="mx-pool__empty-row">No accounts in the order yet. Add a team seat, API key or credit.</p> : null}
-    <ol className="mx-pool__list" aria-label="Fallback order">{eligible.map((member, index) => {
+    {shown.length === 0 ? <p className="mx-pool__empty-row">No accounts in the order yet. Add a team seat, API key or credit.</p> : null}
+    <ol className="mx-pool__list" aria-label="Fallback order">{shown.map((member) => {
+      const index = eligible.indexOf(member);
+      const automatic = index >= 0;
       const observed = observations?.[member.accountRef];
       const worst = tightest(observed);
       const atLimit = limited(member);
+      // Reset timing is text from a current reading only; resetsIn drops a reset already in the past.
       const subtitle = (atLimit ? resetsIn(worst?.resetsAt, now) : null) ?? KIND_LABEL[member.kind];
       const usage = worst ? `${worst.label} ${Math.round(worst.percent)}%` : observed?.fallbackDetail;
-      return <li className="mx-pool__member" key={member.id}
-        onDragOver={event => { if (dragged.current) event.preventDefault(); }}
+      return <li className="mx-pool__member" key={member.id} data-manual={automatic ? undefined : "true"}
+        onDragOver={event => { if (automatic && dragged.current) event.preventDefault(); }}
         onDrop={event => {
           event.preventDefault();
-          move(eligible.findIndex(item => item.id === dragged.current), index);
+          if (automatic) move(eligible.findIndex(item => item.id === dragged.current), index);
           dragged.current = null;
         }}>
-        <IconButton className="mx-pool__grip" icon={GripVertical} label={`Reorder ${member.label}`} draggable aria-describedby={instructions}
+        {automatic ? <IconButton className="mx-pool__grip" icon={GripVertical} label={`Reorder ${member.label}`} draggable aria-describedby={instructions}
           onDragStart={event => {
             dragged.current = member.id;
             event.dataTransfer.effectAllowed = "move";
@@ -70,11 +76,13 @@ export function PoolFallbackOrder({ members, observations, onReorder, onRemove, 
             if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
             event.preventDefault();
             move(index, index + (event.key === "ArrowUp" ? -1 : 1));
-          }} />
+          }} /> : <span className="mx-pool__grip-space" aria-hidden="true" />}
         <AccountMark member={member} observation={observed} />
         <span className="mx-pool__label"><strong>{member.label}</strong><small>{subtitle}</small></span>
         {usage ? <span className="mx-pool__usage">{usage}</span> : null}
-        {atLimit ? <Pill tone="failed">Limit reached</Pill> : member.id === nextId ? <Pill tone="info">Next</Pill> : <Pill>Standby</Pill>}
+        {atLimit ? <Pill tone="failed">Limit reached</Pill>
+          : !automatic ? <Pill title="Used when you choose it; never switched to automatically.">Manual only</Pill>
+          : member.id === nextId ? <Pill tone="info">Next</Pill> : <Pill>Standby</Pill>}
         <IconButton className="mx-pool__remove" icon={X} label={`Remove ${member.label}`} onClick={() => onRemove(member)} />
       </li>;
     })}</ol>

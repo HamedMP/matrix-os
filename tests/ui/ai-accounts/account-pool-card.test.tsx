@@ -37,11 +37,16 @@ function client(overrides: Partial<AccountPoolClient> = {}): AccountPoolClient &
 }
 
 describe("AccountPoolCard", () => {
+  // t14m 34.11: a personal subscription keeps its recorded position in the order, labelled manual only; it never
+  // reorders or becomes Next (auto-switch stays with eligible accounts).
   it("lists members in order and marks a personal subscription manual only", async () => {
     render(<AccountPoolCard client={client()} />);
-    expect(await screen.findByText("Manual only")).toBeTruthy();
-    expect(screen.getAllByRole("listitem")).toHaveLength(1);
-    expect(screen.getByRole("listitem").textContent).toContain("key-a");
+    const list = await screen.findByRole("list", { name: "Fallback order" });
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows.map((row) => row.querySelector("strong")?.textContent)).toEqual(["key-a", "personal-max"]);
+    expect(rows.map((row) => row.querySelector(".st-pill")?.textContent)).toEqual(["Next", "Manual only"]);
+    expect(within(rows[1]!).queryByRole("button", { name: "Reorder personal-max" })).toBeNull();
+    expect(within(rows[0]!).getByRole("button", { name: "Reorder key-a" })).toBeTruthy();
     expect(screen.queryByRole("tablist", { name: "Harness" })).toBeNull();
     const shared = screen.getByRole("switch", { name: "Shared team workers use team keys only." });
     expect(shared.getAttribute("aria-checked")).toBe("true");
@@ -67,7 +72,9 @@ describe("AccountPoolCard", () => {
     const api = client({ get: vi.fn(async () => pool(3, ["key-a", "personal-max", "key-b"])) });
     render(<AccountPoolCard client={api} />);
     fireEvent.keyDown(await screen.findByRole("button", { name: "Reorder key-b" }), { key: "ArrowUp" });
-    expect(screen.getAllByRole("listitem")[0]!.textContent).toContain("key-b");
+    const order = () => within(screen.getByRole("list", { name: "Fallback order" })).getAllByRole("listitem").map((row) => row.querySelector("strong")?.textContent);
+    // The personal subscription keeps its slot; only eligible accounts swap.
+    expect(order()).toEqual(["key-b", "personal-max", "key-a"]);
     await act(async () => undefined);
     expect(api.updates[0]).toMatchObject({ baseRevision: 3, members: [{ accountRef: "key-b" }, { accountRef: "personal-max" }, { accountRef: "key-a" }] });
   });
@@ -115,6 +122,8 @@ describe("AccountPoolCard", () => {
     expect(rows[0]!.textContent).toContain("5h 100%");
     expect(rows[0]!.textContent).toMatch(/resets in 2h 1[34]m/);
     expect(rows[2]!.textContent).toContain("Pay as you go");
+    // No provider-quota reset action exists: reset timing is text only, never a "Reset now" button.
+    expect(screen.queryByRole("button", { name: /Reset now/ })).toBeNull();
     const behavior = screen.getByRole("region", { name: "Behavior" });
     expect(within(behavior).getByRole("switch", { name: "Auto-switch for new runs" })).toBeTruthy();
     expect(within(screen.getByRole("list", { name: "Fallback order" })).queryByRole("switch")).toBeNull();

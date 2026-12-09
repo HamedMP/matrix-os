@@ -382,6 +382,7 @@
 .mx-pool__order-card .mx-pool__remove { margin-inline-start: 0; opacity: 0.6; }
 .mx-pool__order-card .mx-pool__member:hover .mx-pool__remove, .mx-pool__order-card .mx-pool__remove:focus-visible { opacity: 1; }
 .mx-pool__grip { opacity: 0.45; cursor: grab; }
+.mx-pool__grip-space { flex: none; width: 24px; }
 .mx-pool__order-card .mx-pool__member .st-pill { flex: none; }
 .mx-pool__add-row { padding: 6px 10px; }
 .mx-pool__empty-row { margin: 0; padding: 14px 16px; font-size: 13px; color: var(--muted-foreground, #6b6b6b); }
