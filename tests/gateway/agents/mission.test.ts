@@ -234,6 +234,24 @@ describe("capacity and job computers", () => {
 });
 
 describe("agent pages, mentions and backlinks (block model)", () => {
+  it("injects the redacted content of a saved user message when a second agent references it", async () => {
+    await addNode("author", "Author");
+    await addNode("reader", "Reader");
+    const send = vi.fn().mockResolvedValue(undefined);
+    const pages = createPagesService({ db, send, decisions: { decide: vi.fn() }, now });
+    const { blockId } = await pages.send(OWNER, {
+      lineageId: "author", text: "Read this note.\npassword=synthetic-value\nEnd of note.",
+      refs: [], clientRequestId: randomUUID(),
+    });
+    await pages.send(OWNER, { lineageId: "reader", text: "Use the note.", clientRequestId: randomUUID(),
+      refs: [{ lineageId: "author", blockId }] });
+    const [ownerId, reader, delivered] = send.mock.calls[1]!;
+    expect([ownerId, reader]).toEqual([OWNER, "reader"]);
+    expect(delivered).toContain(`[ref author/${blockId}]`);
+    expect(delivered).toContain("Read this note.\n[redacted]\nEnd of note.");
+    expect(delivered).not.toMatch(/synthetic-value|delivery:|Unsupported block/);
+  });
+
   it("rebuilds legacy mention excerpts from the complete source and hides archived source text", async () => {
     await addNode("author", "Author");
     await addNode("mentioned", "Mentioned");

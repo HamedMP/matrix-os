@@ -39,6 +39,13 @@ function sourceText(value: unknown): string {
   return value == null ? "" : String(value);
 }
 
+function publicBlockContent(stored: unknown): Record<string, unknown> {
+  const content = { ...(stored as Record<string, unknown>) };
+  // Delivery belongs to the gateway. A stored owner message has the same public shape in a page and a mention.
+  delete content.delivery;
+  return content;
+}
+
 const POSITION_DIGITS = 20;
 const NUMERIC_POSITION = /^z\d{20}$/;
 
@@ -63,10 +70,7 @@ export function createPagesService(deps: { db: Kysely<MissionDatabase>; send: No
 
   function toBlock(row: { id: string; position: string; revision: number; created_at: Date | string; kind: string; content: unknown }): AgentBlock {
     const createdAt = new Date(row.created_at).toISOString();
-    // `delivery` is the gateway's own bookkeeping for owner messages, not part of the block shape.
-    const content = { ...(row.content as Record<string, unknown>) };
-    delete content.delivery;
-    const parsed = AgentBlockSchema.safeParse({ ...content, id: row.id, position: row.position, revision: row.revision, createdAt, kind: row.kind });
+    const parsed = AgentBlockSchema.safeParse({ ...publicBlockContent(row.content), id: row.id, position: row.position, revision: row.revision, createdAt, kind: row.kind });
     // A block a newer harness wrote in a shape this gateway doesn't know shows as a marker, never a crash.
     return parsed.success ? parsed.data : { id: row.id, position: row.position, revision: row.revision, createdAt, kind: "marker" as const, text: "Unsupported block" };
   }
@@ -112,9 +116,10 @@ export function createPagesService(deps: { db: Kysely<MissionDatabase>; send: No
         if (ref.blockId && !block) throw new AgentsError("not_found");
         let content = `agent ${source.name}`;
         if (block) {
-          const parsed = AgentBlockSchema.safeParse({ ...(block.content as object), id: block.id, kind: block.kind,
+          const publicContent = publicBlockContent(block.content);
+          const parsed = AgentBlockSchema.safeParse({ ...publicContent, id: block.id, kind: block.kind,
             position: block.position, revision: block.revision, createdAt: new Date(block.created_at).toISOString() });
-          content = parsed.success ? sourceText(block.content) : "[Unsupported block]";
+          content = parsed.success ? sourceText(publicContent) : "[Unsupported block]";
         }
         refs.push({ ...ref, text: limitUtf8(redactHandoffText(content), MENTION_INJECT_MAX_BYTES) });
       }
