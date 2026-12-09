@@ -70,8 +70,12 @@ const listing: StoreListing = {
   worksWith: [CALENDAR], highlights: [], publishedAt: "2026-12-08T00:00:00.000Z", updatedAt: "2026-12-08T00:00:00.000Z",
 };
 
-/** One gateway process: the real Store routes, job runner and platform client over scripted platform answers. */
-function gateway(): Hono {
+/**
+ * One gateway process: the real Store routes, job runner and platform client over scripted
+ * platform answers. `retryMs` is the first wait before a job that waits for its commit result
+ * asks the database again.
+ */
+function gateway(retryMs = 20): Hono {
   const app = new Hono();
   app.use("*", async (c, next) => { markAuthContextReady(c); setPlatformVerifiedPrincipal(c, "owner"); await next(); });
   const platform = createStorePlatformClient({
@@ -88,7 +92,7 @@ function gateway(): Hono {
     },
   });
   runtime = registerStoreRoutes(app, {
-    installJobTiming: { retryMs: 20, shutdownMs: 50 }, homePath, ownerIds: ["owner"], platform, appRegistry: lostAcknowledgement(),
+    installJobTiming: { retryMs, shutdownMs: 50 }, homePath, ownerIds: ["owner"], platform, appRegistry: lostAcknowledgement(),
     env: { MATRIX_FLAGS: "all", NODE_ENV: "production", MATRIX_STORE_PUBLIC_KEYS: JSON.stringify({ "test-key": PEM }) } as NodeJS.ProcessEnv,
     computer: { name: "Test", version: "2026.12.1" }, gallery: { list: async () => [], install: async () => { throw new Error("unused"); } },
   });
@@ -114,8 +118,8 @@ const gardenGrant = async () => (JSON.parse(await readFile(POLICY(), "utf8")) as
 const RECORD = () => join(homePath, "data/store-installs/garden.json");
 
 /** Starts the install through the routes and leaves it published, with nobody able to say whether it committed. */
-async function publishedWithoutAnAnswer(): Promise<{ app: Hono; id: string }> {
-  const app = gateway();
+async function publishedWithoutAnAnswer(retryMs?: number): Promise<{ app: Hono; id: string }> {
+  const app = gateway(retryMs);
   const plan = StoreInstallPlanSchema.parse(await (await post(app, "/api/store/installs/plan", { listingId: LISTING_ID })).json());
   const { id } = StoreInstallJobSchema.parse(await (await post(app, "/api/store/installs", { type: "start", planId: plan.planId, planRevision: 1, skipped: [] })).json());
   await vi.waitFor(async () => expect(await checkpoints()).toEqual(["garden.json"]));
@@ -187,6 +191,36 @@ describe.skipIf(process.platform !== "linux")("a pending publication and the own
     await vi.waitFor(async () => expect((await uninstall(app)).status).toBe(200));
     expect(await apps()).toEqual([]);
     await vi.waitFor(() => expect(installReports).toEqual(["installed", "uninstalled"]));
+  });
+
+  // Outcome: the refusal lasts only as long as the database cannot answer.
+  // Fault guarded: an uninstall that only ever answered busy until the job's next retry (up to a
+  // minute away), or, for an update (which has no job), until the gateway restarts.
+  it("an uninstall asks the database for the pending decision itself: it goes through as soon as the commit is confirmed", async () => {
+    // The job's own retry is a minute away.
+    const { app, id } = await publishedWithoutAnAnswer(60_000);
+    expect((await uninstall(app)).status).toBe(429);
+    answer.committed = true;
+    expect((await uninstall(app)).status).toBe(200);
+    // The install was settled and reported before the uninstall, not after it and not as a failure.
+    expect(await readJob(app, id)).toMatchObject({ state: "installed", launchPath: "apps/garden" });
+    await vi.waitFor(() => expect(installReports).toEqual(["installed", "uninstalled"]));
+    expect(await checkpoints()).toEqual([]);
+  });
+
+  it("an update whose commit result is unknown (no job waits for it) is decided by the uninstall that needs the answer", async () => {
+    await release(V1, committing, false);
+    await expect(release(V2, lostAcknowledgement(), true)).rejects.toBeInstanceOf(StoreCommitPendingError);
+    const app = gateway();
+    await runtime!.ready;
+    expect(await checkpoints()).toEqual(["garden.json"]);
+    expect((await uninstall(app)).status).toBe(429);
+    // The database says the update never committed: v1 comes back, and that is what is uninstalled.
+    answer.committed = false;
+    expect((await uninstall(app)).status).toBe(200);
+    expect(await checkpoints()).toEqual([]);
+    expect(await apps()).toEqual([]);
+    expect(JSON.parse(await readFile(RECORD(), "utf8"))).toMatchObject({ versionId: V1 });
   });
 });
 

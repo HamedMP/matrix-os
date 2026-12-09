@@ -321,6 +321,9 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
       const body = StoreUninstallSchema.safeParse(await readBody(c));
       if (!slug.success || !body.success) throw new StoreError("invalid_request");
       await ready;
+      // A publication of this app that waits for its commit result is asked about first: once it
+      // is decided the uninstall goes ahead, and while the database cannot answer it is `busy`.
+      await jobs.decidePending(slug.data);
       return c.json(await mutateApp(slug.data, () => installed.uninstall(slug.data)));
     } catch (error) { return mapStoreError(c, error); }
   });
@@ -365,6 +368,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
       const body = StoreRestoreSchema.safeParse(await readBody(c));
       if (!slug.success || !body.success) throw new StoreError("invalid_request");
       await ready;
+      await jobs.decidePending(slug.data);
       await mutateApp(slug.data, () => installed.restore(slug.data, body.data.trashPath, body.data.entryId));
       return c.json({ slug: slug.data, restored: true });
     } catch (error) { return mapStoreError(c, error); }

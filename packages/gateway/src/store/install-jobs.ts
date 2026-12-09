@@ -759,6 +759,25 @@ export function createStoreInstallJobs(options: {
       return jobs.get(result.job.id)?.job ?? result.job;
     },
     get(id: string): StoreInstallJob | undefined { return jobs.get(id)?.job; },
+    /**
+     * Asks now for the commit result this app's publication waits for, for a caller that needs
+     * the app settled (an uninstall, an Undo): the waiting job is settled and reported, or, for a
+     * publication no job waits for (an update), its checkpoint is decided. Nothing happens for an
+     * app without such a checkpoint. It never rejects; without an answer the checkpoint stays.
+     */
+    async decidePending(slug: string): Promise<void> {
+      await ready;
+      try {
+        if (closed || !home || !(await readInstallCheckpoint(home, slug))?.checkpoint?.commit) return;
+        const waiting = [...jobs.values()].filter(entry => entry.slug === slug && entry.awaitingCommit && !terminal(entry.job));
+        for (const entry of waiting) await settleAwaitingCommit(entry, true);
+        if (waiting.length > 0 || !options.decideCommit) return;
+        const decide = () => options.decideCommit!(slug);
+        await (options.mutateApp ? options.mutateApp(slug, decide) : decide());
+      } catch (error) {
+        console.warn("[store] pending publication not decided", error instanceof StoreError ? error.code : error instanceof Error ? error.name : "UnknownError");
+      }
+    },
     close(): Promise<void> {
       if (closing) return closing;
       closed = true;
