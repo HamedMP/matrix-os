@@ -26,6 +26,8 @@ export {
   type MachineState,
 } from "./components/identity";
 export { AntigravityLogo } from "./components/antigravity-logo";
+export { BrandLogo, BRAND_LOGOS, isBrandName, type BrandName } from "./components/brand-logo";
+export { MemberTile, AVATAR_COLORS, avatarColorFor, type AvatarColor } from "./components/member-tile";
 export { SectionHeader, LetterTile, ProjectRow, SessionRow, SidebarItem, SettingsNavItem, PaletteRow, ROW_STATE } from "./components/rows";
 export { RailButton, Tab, TabComputerChip, StatusBarItem, PaneHeader, type TabBadge, type StatusTone } from "./components/chrome";
 export { SettingsCard, SettingsRow, TemplateCard, TerminalCard, StatTile } from "./components/cards";
