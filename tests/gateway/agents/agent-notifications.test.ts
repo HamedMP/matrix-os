@@ -7,6 +7,7 @@ import { createNotificationRouter } from "../../../packages/gateway/src/notifica
 import { AttentionPushSchema, type AttentionPush } from "../../../packages/gateway/src/notifications/copy.js";
 import { createAgentOrchestrationServices, type AgentOrchestrationServices } from "../../../packages/gateway/src/agents/services.js";
 import { createAgentsTestDb, OWNER, terminalItem } from "./support.js";
+import { maybeInputSourceRef } from "../../../packages/gateway/src/agents/maybe-input.js";
 
 const DIGEST = "f".repeat(64);
 
@@ -109,9 +110,12 @@ describe("agent attention pushes (INB-10, D24)", () => {
   });
 
   it("pushes stalls and deadlocks from the watchdog as questions", async () => {
+    const guess = await services.inbox.upsert(OWNER, { source: "watchdog", sourceRef: maybeInputSourceRef("worker-pi"),
+      kind: "agents.maybe_input", title: "Maybe waiting", target: { kind: "node", nodeId: "worker-pi" } });
     await services.inbox.upsert(OWNER, { source: "watchdog", sourceRef: "stall:main:w1:t9:1", kind: "stalled", title: "soak", preview: "No progress for 10 min", target: { kind: "terminal", workspaceId: "w1", tabId: "t9" } });
     await router.tick();
     expect(sent.map((push) => push.kind)).toEqual(["question"]);
+    expect(await db.selectFrom("notification_events").select("id").where("agent_item_id", "=", guess!.id).execute()).toEqual([]);
   });
 
   it("keeps older rows valid: a canonical_chat insert without agent_item_id still passes the widened CHECK", async () => {

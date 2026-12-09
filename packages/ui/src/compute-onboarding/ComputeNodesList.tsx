@@ -114,7 +114,7 @@ export function ComputeNodesList({ client, crumbs, onAdd, onFix, embedded = fals
   const toggle = (nodeId: string, kind: PanelKind) => setPanel((prev) => (prev?.nodeId === nodeId && prev.kind === kind ? null : { kind, nodeId }));
 
   return (
-    <div className="cx-page" data-embedded={embedded ? "true" : undefined} data-testid="computers">
+    <div className="cx-page ph-no-capture" data-embedded={embedded ? "true" : undefined} data-testid="computers">
       <PageHero crumbs={crumbs} title={list ? `Computers (${list.length})` : "Computers"} subtitle="20% RAM kept free. Compute nodes are free."
         actions={<HeaderActions issueCount={issueCount} onFix={onFix} onCheck={nodes.reload} onAdd={onAdd} />} />
       {error ? <p role="alert" className="cx-meta">{error}</p> : null}

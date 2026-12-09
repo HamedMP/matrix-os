@@ -9,6 +9,8 @@ export interface CronStore {
   save(jobs: CronJob[]): void;
   add(job: CronJob): void;
   remove(jobId: string): boolean;
+  /** Replace a stored job in place; false when no job has that id. */
+  replace(job: CronJob): boolean;
   list(): CronJob[];
   /**
    * Record when a job's run started. Updates memory now and persists asynchronously (atomic rename)
@@ -116,6 +118,14 @@ export function createCronStore(filePath: string): CronStore {
     return true;
   }
 
+  function replace(job: CronJob): boolean {
+    const jobs = list();
+    const index = jobs.findIndex((j) => j.id === job.id);
+    if (index === -1) return false;
+    save(jobs.map((j, i) => (i === index ? job : j)));
+    return true;
+  }
+
   async function flushLoop(): Promise<void> {
     let written = -1;
     try {
@@ -144,5 +154,5 @@ export function createCronStore(filePath: string): CronStore {
     return flushing;
   }
 
-  return { load, save, add, remove, list, recordRun };
+  return { load, save, add, remove, replace, list, recordRun };
 }

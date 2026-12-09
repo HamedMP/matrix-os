@@ -109,6 +109,7 @@ export interface AgentNodesTable {
 
 export interface AgentSpacesTable {
   id: string;
+  board_default: ColumnType<boolean, boolean | undefined, boolean>;
   owner_id: string;
   name: string;
   project_id: string | null;
@@ -760,6 +761,11 @@ export const AGENTS_MIGRATIONS: readonly AgentsMigration[] = [
   { version: 18, name: "handoff_delivery_state", up: addHandoffDeliveryState },
   { version: 19, name: "race_pick_undo_revision", up: async (trx) => {
     await sql`ALTER TABLE agent_races ADD COLUMN undo_revision integer`.execute(trx);
+  } },
+  { version: 23, name: "board_default_space", up: async (trx) => {
+    await sql`ALTER TABLE agent_spaces ADD COLUMN board_default boolean NOT NULL DEFAULT false`.execute(trx);
+    await sql`CREATE UNIQUE INDEX agent_spaces_active_board_default ON agent_spaces (owner_id)
+      WHERE board_default AND archived_at IS NULL`.execute(trx);
   } },
 ];
 

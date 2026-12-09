@@ -17,6 +17,7 @@ import {
 } from "../coding-agents/pi-process-environment.js";
 
 const COMMAND_TIMEOUT_MS = 5_000;
+const OPENCODE_STARTUP_TIMEOUT_MS = 90_000;
 const MAX_OUTPUT_BYTES = 256 * 1024;
 const MAX_MODELS_PER_HARNESS = 256;
 const MAX_MODELS_PER_PROVIDER = 256;
@@ -48,6 +49,35 @@ type RunCommand = (
     env: Record<string, string>;
   },
 ) => Promise<{ stdout: string; stderr: string }>;
+
+/** OpenCode's first model listing initializes its home. Keep one bounded process across foreground retries. */
+function createOpenCodeProbe(run: RunCommand, homePath: string, now: () => Date) {
+  let pending: Promise<GenericHarnessModelRoute[]> | undefined;
+  let completedAt: number | undefined;
+  return async (env: Record<string, string>, waitForCompletion: boolean) => {
+    if (!pending || (completedAt !== undefined && +now() - completedAt >= CACHE_TTL_MS)) {
+      completedAt = undefined;
+      pending = timeSettingsStage("opencode_models", () => run("opencode", ["models"], {
+        cwd: homePath, timeoutMs: OPENCODE_STARTUP_TIMEOUT_MS, maxOutputBytes: MAX_OUTPUT_BYTES,
+        env: { ...env, NO_COLOR: "1", OPENCODE_DISABLE_PROJECT_CONFIG: "1", OPENCODE_DISABLE_AUTOUPDATE: "1" },
+      })).then(result => parseOpenCodeModelCatalog(result.stdout)).finally(() => { completedAt = +now(); });
+    }
+    const attempt = pending;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const routes = waitForCompletion ? await attempt : await Promise.race([attempt, new Promise<null>(resolve => {
+        timer = setTimeout(() => resolve(null), COMMAND_TIMEOUT_MS);
+      })]);
+      if (routes !== null && pending === attempt) pending = undefined;
+      return routes;
+    } catch (error) {
+      if (pending === attempt) pending = undefined;
+      throw error;
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  };
+}
 
 const execFileAsync = promisify(execFile);
 const defaultRun: RunCommand = async (command, args, options) => {
@@ -253,6 +283,7 @@ export function createGenericHarnessModelCatalogReader(options: {
   const profileObservers = enabled.map((harness) => ({ harness, observe: createGenericNativeProfileObserver() }));
   const run = options.run ?? defaultRun;
   const now = options.now ?? (() => new Date());
+  const readOpenCode = createOpenCodeProbe(run, options.homePath, now);
   let cached: { expiresAt: number; value: GenericHarnessModelCatalog } | null = null;
 
   async function observe(value: GenericHarnessModelCatalog, env: Record<string, string>): Promise<GenericHarnessModelCatalog> {
@@ -268,6 +299,68 @@ export function createGenericHarnessModelCatalogReader(options: {
       return { ...source, localObservation: observed ?? { state: "unknown", checkedAt: null, staleAfter: null }, readiness: { state: "unknown" as const, checkedAt: null, staleAfter: null, action: "retry" as const, safeReason: "unknown" as const } };
     }) };
   }
+  let inFlight: Promise<GenericHarnessModelCatalog> | undefined;
+  async function discover(env: Record<string, string>, currentTime: Date, hasListing: boolean): Promise<GenericHarnessModelCatalog> {
+    const results = await Promise.allSettled(enabled.map(async (harness) => {
+      if (harness === "opencode") return { harness, routes: await readOpenCode(env, hasListing) };
+      const result = await timeSettingsStage("pi_models", () => run(resolvePiCommand(undefined, env), [
+        "--list-models", "--offline", "--no-extensions", "--no-skills",
+        "--no-prompt-templates", "--no-context-files", "--no-approve",
+      ], {
+        cwd: options.homePath,
+        timeoutMs: COMMAND_TIMEOUT_MS,
+        maxOutputBytes: MAX_OUTPUT_BYTES,
+        env,
+      }));
+      return { harness, routes: parsePiModelCatalog(result.stdout) };
+    }));
+    let warming = false;
+    const failures = new Set<CodingHarness>();
+    const perHarness = new Map<CodingHarness, ProviderModelProvider[]>();
+    for (let index = 0; index < results.length; index += 1) {
+      const result = results[index]!;
+      const harness = enabled[index]!;
+      if (result.status === "fulfilled" && result.value.routes === null) {
+        warming = true;
+        failures.add(harness);
+        continue;
+      }
+      if (result.status === "rejected" || !result.value.routes?.length) {
+        console.warn(`[provider-settings] ${harness} model catalog unavailable`);
+        failures.add(harness);
+        continue;
+      }
+      const harnessProviders = mergeProviders(result.value.routes);
+      if (!includesEveryRoute(harnessProviders, result.value.routes)) {
+        console.warn(`[provider-settings] ${harness} model catalog exceeded provider limits`);
+        failures.add(harness);
+        continue;
+      }
+      perHarness.set(harness, harnessProviders);
+    }
+    let providers: ProviderModelProvider[] = [];
+    const acceptedHarnesses = new Set<CodingHarness>();
+    for (const [harness, harnessProviders] of perHarness) {
+      const candidate = mergeProviders([
+        ...providerRoutes(providers),
+        ...providerRoutes(harnessProviders),
+      ]);
+      if (!includesEveryRoute(candidate, providerRoutes(harnessProviders))) {
+        console.warn(`[provider-settings] ${harness} model catalog exceeded shared limits`);
+        failures.add(harness);
+        continue;
+      }
+      providers = candidate;
+      acceptedHarnesses.add(harness);
+    }
+    const accessSources = [...perHarness].flatMap(([harness, harnessProviders]) =>
+      acceptedHarnesses.has(harness)
+        ? harnessProviders.map((provider) => projectSource(harness, provider, currentTime))
+        : []);
+    const value = { providers, accessSources, failures: [...failures] };
+    cached = warming ? null : { expiresAt: +now() + CACHE_TTL_MS, value };
+    return value;
+  }
   return {
     /** Reobserve owner-local metadata without rerunning model discovery. */
     async renewObservations(value: GenericHarnessModelCatalog): Promise<GenericHarnessModelCatalog> {
@@ -280,71 +373,19 @@ export function createGenericHarnessModelCatalogReader(options: {
       const env = buildPiChildEnvironment(runtimeEnv);
       env.NO_COLOR = "1";
       delete env.FORCE_COLOR;
-      if (!input.refresh && cached && cached.expiresAt > currentTime.getTime()) return observe(cached.value, env);
-      const results = await Promise.allSettled(enabled.map(async (harness) => {
-        const command = harness === "pi" ? resolvePiCommand(undefined, env) : "opencode";
-        const args = harness === "pi" ? [
-          "--list-models", "--offline", "--no-extensions", "--no-skills",
-          "--no-prompt-templates", "--no-context-files", "--no-approve",
-        ] : ["models"];
-        const result = await timeSettingsStage(harness === "pi" ? "pi_models" : "opencode_models", () => run(command, args, {
-          cwd: options.homePath,
-          timeoutMs: COMMAND_TIMEOUT_MS,
-          maxOutputBytes: MAX_OUTPUT_BYTES,
-          env: harness === "opencode" ? {
-            ...env,
-            NO_COLOR: "1",
-            OPENCODE_DISABLE_PROJECT_CONFIG: "1",
-            OPENCODE_DISABLE_AUTOUPDATE: "1",
-          } : env,
-        }));
-        return {
-          harness,
-          routes: harness === "pi"
-            ? parsePiModelCatalog(result.stdout)
-            : parseOpenCodeModelCatalog(result.stdout),
-        };
-      }));
-      const failures = new Set<CodingHarness>();
-      const perHarness = new Map<CodingHarness, ProviderModelProvider[]>();
-      for (let index = 0; index < results.length; index += 1) {
-        const result = results[index]!;
-        const harness = enabled[index]!;
-        if (result.status === "rejected" || result.value.routes.length === 0) {
-          console.warn(`[provider-settings] ${harness} model catalog unavailable`);
-          failures.add(harness);
-          continue;
-        }
-        const harnessProviders = mergeProviders(result.value.routes);
-        if (!includesEveryRoute(harnessProviders, result.value.routes)) {
-          console.warn(`[provider-settings] ${harness} model catalog exceeded provider limits`);
-          failures.add(harness);
-          continue;
-        }
-        perHarness.set(harness, harnessProviders);
+      const previous = cached;
+      if (!input.refresh && previous && previous.expiresAt > +currentTime) return observe(previous.value, env);
+      const hasListing = Boolean(previous?.value.providers.length);
+      if (!inFlight) {
+        inFlight = discover(env, currentTime, hasListing).finally(() => { inFlight = undefined; });
+        // Ordinary readers may leave immediately. Handle unexpected projection failures even
+        // when there is no foreground waiter, and let the next request retry.
+        void inFlight.catch((error: unknown) => {
+          console.warn("[provider-settings] Model discovery failed:", error instanceof Error ? error.name : "UnknownError");
+        });
       }
-      let providers: ProviderModelProvider[] = [];
-      const acceptedHarnesses = new Set<CodingHarness>();
-      for (const [harness, harnessProviders] of perHarness) {
-        const candidate = mergeProviders([
-          ...providerRoutes(providers),
-          ...providerRoutes(harnessProviders),
-        ]);
-        if (!includesEveryRoute(candidate, providerRoutes(harnessProviders))) {
-          console.warn(`[provider-settings] ${harness} model catalog exceeded shared limits`);
-          failures.add(harness);
-          continue;
-        }
-        providers = candidate;
-        acceptedHarnesses.add(harness);
-      }
-      const accessSources = [...perHarness].flatMap(([harness, harnessProviders]) =>
-        acceptedHarnesses.has(harness)
-          ? harnessProviders.map((provider) => projectSource(harness, provider, currentTime))
-          : []);
-      const value = { providers, accessSources, failures: [...failures] };
-      cached = { expiresAt: currentTime.getTime() + CACHE_TTL_MS, value };
-      return observe(value, env);
+      if (!input.refresh && previous && hasListing) return observe(previous.value, env);
+      return observe(await inFlight, env);
     },
   };
 }

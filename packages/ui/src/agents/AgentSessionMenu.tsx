@@ -78,7 +78,7 @@ export function AgentSessionMenu({ node, client, onOpen, onNotice }: {
         onBlur={() => { void saveName(); }} onKeyDown={(event) => { if (event.key === "Enter") void saveName(); if (event.key === "Escape") setRenaming(false); }}
         className="w-32 rounded border px-1 text-xs" style={border} />
       : <Menu sections={sections} label={`${node.name} actions`} align="end"
-        trigger={<button type="button" aria-label={`${node.name} actions`} className="rounded px-1.5 text-xs">⋯</button>} />}
+        trigger={<button type="button" aria-label={`${node.name} actions`} className="agents-card-tool">⋯</button>} />}
     <StudioDialog open={confirm !== null} onClose={() => setConfirm(null)} title={confirm === "archive" ? `Stop and archive ${node.name}?` : `Stop ${node.name}?`}
       description="The agent is still running. Stopping ends its terminal; its worktree and history stay."
       footer={<div className="flex w-full justify-end gap-2 text-xs">

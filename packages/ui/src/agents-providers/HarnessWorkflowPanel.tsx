@@ -1,3 +1,4 @@
+import { isKeylessNativeHarnessRoute } from "@matrix-os/contracts";
 import { isCodexDeviceOption, isCodexExistingAccountOption, isCodexTerminalOption } from "./managed-connection-capability.js";
 import { WorkflowConnectionChooser } from "./WorkflowConnectionChooser.js";
 import { ConnectionMethodCard } from "./ConnectionMethodCard.js";
@@ -34,9 +35,13 @@ export function HarnessWorkflowPanel(props: HarnessWorkflowPanelProps) {
   const showConnectionChoices = harness.harness === "codex"
     ? !connectionPresent && (recoveringCodexSignIn || !onConnectSaved || (failed && !existingCodexOperation && !reconnectExistingCodex))
     : !adoptOption && (!connectionPresent || method !== null || failed);
-  const canChangeAccount = capability.connectionOptions
+  const signInAction = capability.terminalSignIn;
+  const openSignIn = props.onTerminalSignIn;
+  const openTerminalSignIn = harness.harness === "opencode" && harness.installState === "installed" && terminalAvailable && signInAction && openSignIn
+    ? () => openSignIn(signInAction) : undefined;
+  const canChangeAccount = Boolean(openTerminalSignIn) || (capability.connectionOptions
     ? capability.connectionOptions.some(option => option.availability === "available" && (option.authKind === "api_key" ? Boolean(client.submitConnectionKey) : Boolean(client.startConnection)))
-    : inlineLogin || terminalOnly || (capability.apiKeyProviders.length > 0 && Boolean(client.submitKey));
+    : inlineLogin || terminalOnly || (capability.apiKeyProviders.length > 0 && Boolean(client.submitKey)));
   const changeAccountAction =
     harness.harness !== "codex" && connected &&
     canChangeAccount ? (
@@ -58,7 +63,9 @@ export function HarnessWorkflowPanel(props: HarnessWorkflowPanelProps) {
   const savedConnectionAction = onConnectSaved && !connected && (!recoveringCodexSignIn || reconnectExistingCodex) ? <button type="button"
     data-studio-connection-action className={harness.harness === "codex" ? "matrix-ap-button matrix-ap-button-primary" : "matrix-ap-button"}
     disabled={disabled || connectSavedDisabled || pending || connecting || reconciling || (harness.harness === "codex" && operationId !== null && operation?.id !== operationId)}
-    onClick={() => reconnectOption ? void start("login", reconnectOption.method === "terminal", reconnectOption) : void run(onConnectSaved)}>{reconnectExistingCodex ? "Use existing Codex account" : harness.harness === "codex" ? "Reconnect" : "Connect saved connection"}</button> : null;
+    onClick={() => reconnectOption ? void start("login", reconnectOption.method === "terminal", reconnectOption) : void run(onConnectSaved)}>{reconnectExistingCodex ? "Use existing Codex account" : harness.harness === "codex" ? "Reconnect"
+      // A free OpenCode route has nothing to connect: the action only switches it on.
+      : isKeylessNativeHarnessRoute(harness, source) ? "Turn on" : "Connect saved connection"}</button> : null;
   const refreshExistingCodexAccount = !onConnectSaved ? <button type="button" className="matrix-ap-button"
     disabled={disabled || pending} onClick={onRefresh}>Check again</button> : null;
 
@@ -162,7 +169,7 @@ export function HarnessWorkflowPanel(props: HarnessWorkflowPanelProps) {
               ) : null}
             </div>
           ) : null}
-          {capability.connectionOptions ? (showConnectionChoices ? <WorkflowConnectionChooser state={state} codexFallbackOptions={codexFallbackOptions} /> : null) : (inlineLogin ||
+          {capability.connectionOptions ? (showConnectionChoices ? <WorkflowConnectionChooser state={state} codexFallbackOptions={codexFallbackOptions} onTerminalSignIn={openTerminalSignIn} /> : null) : (inlineLogin ||
             capability.apiKeyProviders.length > 0) &&
           showConnectionChoices ? (
             <div className="matrix-ap-login-choices">

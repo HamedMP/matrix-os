@@ -215,6 +215,7 @@ import {
 } from "./ai-providers/provider-generic-harness-coordinator.js";
 import type { CanonicalProviderSnapshotReader } from "./ai-providers/provider-settings-coordinators.js";
 import type { ProviderSettingsStore } from "./ai-providers/provider-settings-store.js";
+import { registerSettingsGatewayTiming } from "./ai-providers/settings-timing.js";
 import { createProviderTerminalLoginCoordinator } from "./ai-providers/provider-terminal-login-coordinator.js";
 import { createProviderTerminalLoginHandoff } from "./ai-providers/provider-terminal-login-handoff.js";
 import { AiProviderService } from "./ai-providers/service.js";
@@ -324,6 +325,7 @@ export async function createGateway(config: GatewayConfig) {
   const allowedOriginController = createGatewayAllowedOriginController(process.env);
 
   const app = new Hono();
+  registerSettingsGatewayTiming(app);
   const { registry: matrixMcpCapabilities, issueCoreMcpRunCapability, issueOpenCodeCoreMcpRunCapability } =
     createGatewayMatrixMcpCapabilities(process.env);
   const posthogErrorTracker = installPostHogHonoErrorTracking(app, {
@@ -1210,17 +1212,16 @@ export async function createGateway(config: GatewayConfig) {
   app.route("/api/desktop-pairing", await createRuntimeDesktopPairingRoutes({ ownerDatabase: kyselyInstance }));
   app.route("/api/system/private-network", privateNetwork.routes);
   app.route("/api/speech", speechRuntime.routes);
-  const isManagedFeatureRestartIdle = () => dispatcher.activeCount === 0 && dispatcher.queueLength === 0
-    && (codingAgentThreadStore?.idleForRestart ?? true)
-    && (canonicalChatOrchestrator?.idleForRestart ?? true);
   const managedFeatureRestart = createManagedFeatureRestartCoordinator({
-    fence: executionAdmissionFence, isIdle: isManagedFeatureRestartIdle,
+    fence: executionAdmissionFence, hasBoundScopeWorker: () => botServices?.hasBoundScopeWorker ?? false,
+    isIdle: () => dispatcher.activeCount === 0 && dispatcher.queueLength === 0
+      && (codingAgentThreadStore?.idleForRestart ?? true) && (canonicalChatOrchestrator?.idleForRestart ?? true),
   });
   app.route("/api/internal/platform-speech", createPlatformSpeechHostConfigRoutes({
     scheduleRestart: managedFeatureRestart.schedule,
   }));
   app.route("/api/internal/platform-funded-ai", createPlatformFundedAiHostConfigRoutes({
-    isIdle: isManagedFeatureRestartIdle,
+    isIdle: managedFeatureRestart.isIdle,
     scheduleRestart: managedFeatureRestart.schedule,
   }));
   const fundedOwnerIds = new Set([
@@ -1801,6 +1802,7 @@ export async function createGateway(config: GatewayConfig) {
     admitBotContinuation: botServices && chatRepository && canonicalChatOrchestrator
       ? createBotContinuationAdmitter({ repository: chatRepository, orchestrator: canonicalChatOrchestrator })
       : undefined,
+    appAiRoutes: appAiRuntime.routeRuntime,
     organizationPrecondition: gatewayCollaboration?.organizationPrecondition, pushAdapter, fundedCredentialProvider, terminalAgents, officeDocuments, homeMirrorReadiness, usageHistory, aiProviders: aiProviderService, captureProductEvent: captureGatewayProductEvent },
     (message, moduleId, error) => logBestEffortFailure(`${message}: ${moduleId}`, error));
   app.route("/api/hermes", createHermesRoutes({ client: hermesClient }));

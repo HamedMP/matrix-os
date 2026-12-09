@@ -34,7 +34,7 @@ describe("race UI (5.3b, 5.3e)", () => {
 
   it("shows — for every unknown metric, never 0", () => {
     render(<ComparisonBar metrics={NULL_METRICS} />);
-    expect(screen.getByTestId("comparison-bar").textContent).toBe("time—cost—tokens—tests—files—diff—");
+    expect(screen.getByTestId("comparison-bar").textContent).toBe("Time—Cost—Tokens—Tests—Files—Diff—");
   });
 
   it("highlights the best time only when two racers have one", () => {
@@ -48,7 +48,7 @@ describe("race UI (5.3b, 5.3e)", () => {
     render(<RaceView race={race([{ state: "failed", failure: "worktree", workspaceId: null, tabId: null }, {}])} onOpenEntry={vi.fn()} />);
     expect(screen.getByRole("alert")).toHaveTextContent("Failed · worktree could not be created");
     expect(screen.getByRole("alert").style.color).toContain("--studio-tint-text-failed");
-    expect(screen.getAllByRole("button", { name: "Open pane" })[0]!.style.borderColor).toContain("--studio-border-default");
+    expect(within(screen.getAllByTestId("race-pane")[0]!).getByText("Failed")).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Open pane" })).toHaveLength(1);
   });
 });

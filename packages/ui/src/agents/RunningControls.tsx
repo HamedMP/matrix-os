@@ -20,7 +20,7 @@ export function RunningControls({ computers, computerId, grouping, onComputer, o
         <Button key={mode} tone="studio" size="sm" variant="ghost"
           aria-pressed={grouping === mode} onClick={() => onGrouping(mode)}>{mode}</Button>)}
     </div>
-    <Menu label="Filter by computer" align="end" trigger={<Button tone="studio" size="sm" variant="outline">
+    <Menu label="Filter by computer" align="end" trigger={<Button tone="studio" size="md" variant="outline">
       {selected?.name ?? "All computers"} <ChevronDown aria-hidden size={14} /></Button>}
       sections={[{ id: "computers", items: [
         { id: "all", label: "All computers", onSelect: () => onComputer(null) },

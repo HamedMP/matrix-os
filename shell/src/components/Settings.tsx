@@ -173,6 +173,8 @@ interface SettingsProps {
   defaultSection?: SettingsSectionInputId;
   /** A new explicit link is actionable even while the same panel is open. */
   navigationRequestId?: number;
+  /** The caller named `defaultSection` (even Agents & providers), so an inactive plan does not redirect it to Billing. */
+  sectionExplicit?: boolean;
   lockedSection?: SettingsSectionInputId;
   billingActiveOverride?: boolean | null;
   closeDisabled?: boolean;
@@ -229,6 +231,7 @@ function SettingsFrame({
   onOpenChange,
   defaultSection = "agents-providers",
   navigationRequestId = 0,
+  sectionExplicit = false,
   lockedSection,
   closeDisabled = false,
   billingMode = "settings",
@@ -269,7 +272,7 @@ function SettingsFrame({
   // redirects a generic opening; an explicit Settings link such as the owner
   // write-approval pill must keep its destination.
   const openingSection = resolvedLockedSection ?? (
-    showBillingSection && billingActive === false && resolvedDefaultSection === "agents-providers"
+    showBillingSection && billingActive === false && resolvedDefaultSection === "agents-providers" && !sectionExplicit
       ? "billing"
       : resolvedDefaultSection
   );

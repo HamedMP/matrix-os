@@ -1,0 +1,17 @@
+/* 80.6 Shared notes (Figma 3191:170523): a quiet panel, one ruled entry per note, scope line, then the add field. */
+.st-notes { display: flex; flex-direction: column; border: 1px solid var(--studio-border-default); border-radius: var(--studio-radius-lg); background: var(--studio-surface-raised); color: var(--studio-text-primary); overflow: hidden; }
+.st-notes-head { display: flex; align-items: center; gap: 8px; padding: 12px; border-bottom: 1px solid var(--studio-border-default); }
+.st-notes-head h3 { margin: 0; font: var(--studio-text-body-medium); letter-spacing: var(--studio-text-body-medium-tracking); }
+.st-notes-meta { margin: 0; font: var(--studio-text-caption); color: var(--studio-text-muted); }
+.st-notes-pad { padding: 10px 12px; }
+.st-notes-list { display: flex; flex-direction: column; max-height: 320px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.st-notes-list > li { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-bottom: 1px solid var(--studio-border-default); }
+.st-notes-line { display: flex; align-items: center; gap: 8px; }
+.st-notes-author { font: var(--studio-text-body-medium); letter-spacing: var(--studio-text-body-medium-tracking); }
+.st-notes-text { margin: 0; font: var(--studio-text-body); white-space: pre-wrap; overflow-wrap: anywhere; }
+.st-notes-form { display: flex; align-items: center; gap: 6px; padding: 0 12px 12px; }
+.st-notes-form > * { min-width: 0; }
+.st-notes-input { flex: 1; min-width: 0; }
+.st-notes-input > .st-input { width: 100%; box-sizing: border-box; }
+.st-notes-error { margin: 0; padding: 0 12px 12px; font: var(--studio-text-caption); color: var(--studio-tint-text-failed); }
+.st-notes-failed { display: flex; align-items: center; gap: 8px; }

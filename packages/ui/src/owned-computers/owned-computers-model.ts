@@ -14,8 +14,11 @@ export const OWNED_COMPUTER_INSTALL_COMMAND =
 
 /** Transport supplied by each surface (Web fetch, Electron trusted-core client). */
 export interface OwnedComputersTransport {
+  /** Same-origin approval page supplied by the cookie-only Web shell. */
+  hostSetupHref?: "/connect?host=1";
   /** `init.signal` aborts a list load the panel no longer needs (unmount or a newer load). */
   get(path: string, init?: { signal?: AbortSignal }): Promise<unknown>;
+  put?(path: string, body: unknown): Promise<unknown>;
   patch(path: string, body: unknown): Promise<unknown>;
   remove(path: string): Promise<void>;
 }

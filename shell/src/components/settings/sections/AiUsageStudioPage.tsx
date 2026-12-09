@@ -3,6 +3,8 @@ import { WebChatUsageSettings } from "./ChatUsageSettings";
 import { useCallback, useMemo } from "react";
 import { useUser } from "@clerk/nextjs";
 import { AiUsagePage, BudgetsPanel, createBudgetsClient } from "@matrix-os/ui/settings";
+import { studioHost } from "@matrix-os/ui/studio";
+import { STUDIO_LOCAL_COMPUTER_ID } from "@matrix-os/contracts/studio";
 import { getGatewayUrl } from "@/lib/gateway";
 import { isSelfHostedRuntime } from "@/lib/self-host-mode";
 import { useShellUsageLoader } from "./AiUsageSection";
@@ -32,10 +34,13 @@ function StudioUsage({ owner }: { owner: string | null }) {
     return createBudgetsClient((path, init) => fetch(`${base}${path}`, { ...init, credentials: "include", cache: "no-store" }));
   }, []);
   return (
-    <div className="p-4">
-      <AiUsagePage computers={COMPUTERS} load={load} />
-      <BudgetsPanel client={budgets} />
-      <WebChatUsageSettings />
+    <div>
+      {/* Start a task opens Chat (closing Settings); budgets and chat usage follow once there is usage (L6.6). */}
+      <AiUsagePage computers={COMPUTERS} load={load}
+        onStartTask={() => studioHost.host.openTab({ kind: "builtin", computerId: STUDIO_LOCAL_COMPUTER_ID, path: "__chat__" }, { title: "Chat" })}>
+        <BudgetsPanel client={budgets} />
+        <WebChatUsageSettings />
+      </AiUsagePage>
     </div>
   );
 }

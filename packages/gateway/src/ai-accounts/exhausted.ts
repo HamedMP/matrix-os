@@ -27,6 +27,8 @@ const SWEEP_BATCH = 32;
 
 /** WS-4's session control (interface gap, decision D20): continue a paused session. */
 export interface SessionControlPort {
+  /** Launch a fresh run once for the verified offer. The source remains paused. */
+  resumeOnAccount?(request: import("@matrix-os/contracts/ai-accounts").AccountResumeRequest): Promise<boolean>;
   continueSession(sessionRef: string, reason: "account_reset" | "handoff" | "credit"): Promise<boolean>;
 }
 

@@ -23,6 +23,19 @@ async function openGoal(name: RegExp) {
 }
 
 describe("85.1 Board · program rows, stalls stand out", () => {
+  it("opens a newly recorded goal without inventing agent work, and replays its request only once", async () => {
+    const api = client();
+    const input = {
+      programId: "studio-v2", title: "Review the release", clientRequestId: "37e0b215-8272-4432-a055-eb9c7d68c664",
+      computerIds: ["computer:primary", "computer:build-server"], agentMix: [{ harness: "codex" as const, count: 2 }],
+      needsYouRouting: "parent" as const, stopAt: { budgetMinor: 1000, maxHours: 1 },
+    };
+    const first = await api.goals.create(input);
+    expect(await api.goals.create(input)).toEqual(first);
+    await expect(api.goals.create({ ...input, title: "Different release" })).rejects.toThrow("conflict");
+    expect((await api.goals.list()).goals.filter(goal => goal.id === first.id)).toHaveLength(1);
+    expect(await api.goals.get({ goalId: first.id })).toMatchObject({ goal: { agentCount: 0 }, plan: input, children: [], layers: [] });
+  });
   it("shows the fleet strip, the program header, eight rows worst first and the hidden-goals footer", async () => {
     render(<MissionControlApp client={client()} now={NOW} />);
     const rows = await screen.findAllByTestId("board-row");
@@ -39,13 +52,34 @@ describe("85.1 Board · program rows, stalls stand out", () => {
     fireEvent.click(screen.getByRole("button", { name: "+9 goals · 2 done" }));
     expect(screen.getAllByTestId("board-row")).toHaveLength(17);
   });
+
+  it("opens a goal from anywhere on its row, with the needs-you pill in Last activity (85.1 chevron rows)", async () => {
+    render(<MissionControlApp client={client()} now={NOW} />);
+    const rows = await screen.findAllByTestId("board-row");
+    const ws4 = rows.find((row) => within(row).queryByText("WS-4 Agents orchestration"))!;
+    expect(within(ws4).getByText("1 needs you").closest("td")?.className).toContain("mc-last");
+    expect(screen.queryByRole("columnheader", { name: "Needs you" })).toBeNull();
+    const cell = within(ws4).getByText("2 P2");
+    fireEvent.pointerDown(cell);
+    fireEvent.click(cell);
+    expect(await screen.findByTestId("goal-drawer")).toBeTruthy();
+    // A second press on the same row's background closes it (toggle), instead of light dismiss + reopen.
+    fireEvent.pointerDown(cell);
+    fireEvent.click(cell);
+    await waitFor(() => expect(screen.queryByTestId("goal-drawer")).toBeNull());
+  });
 });
 
 describe("85.13 Board · stale GitHub data, an unreachable computer and an empty program", () => {
   it("dims stale GitHub cells with their age and never shows a stale CI as passing", async () => {
     render(<MissionControlApp client={client({ story: "stale" })} now={NOW} />);
     const rows = await screen.findAllByTestId("board-row");
-    expect(within(rows[0]!).getByText("GitHub · 34m ago")).toBeTruthy();
+    // Figma 85.13: one muted line "… · as of 14:02" and a stale banner with Retry above the table.
+    expect(within(rows[0]!).getByText(/· as of \d{1,2}:\d{2}/)).toBeTruthy();
+    expect(within(rows[0]!).queryByText(/^GitHub · /)).toBeNull();
+    const banner = screen.getByRole("status", { name: "GitHub data is stale" });
+    expect(within(banner).getByText(/GitHub stale \(\d{1,2}:\d{2}\)/)).toBeTruthy();
+    fireEvent.click(within(banner).getByRole("button", { name: "Retry" }));
     expect(rows.some((row) => row.textContent?.includes("CI ✓"))).toBe(false);
     expect(screen.getByText("Connect GitHub")).toBeTruthy();
     const drawer = await openGoal(/WS-9/);
@@ -63,7 +97,9 @@ describe("85.13 Board · stale GitHub data, an unreachable computer and an empty
 
   it("explains an empty program and keeps cached rows out of an error", async () => {
     render(<MissionControlApp client={client({ scenario: "empty" })} now={NOW} />);
-    expect(await screen.findByText("Group agents into a program to track goals")).toBeTruthy();
+    // With goals.create available, an empty Board starts the first goal instead of pointing at the CLI (93.8).
+    expect(await screen.findByText("No goals yet")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "New goal" })).toBeTruthy();
     expect(screen.queryByTestId("fleet-strip")).toBeNull();
     cleanup();
     render(<MissionControlApp client={client({ scenario: "error" })} now={NOW} />);
@@ -208,4 +244,48 @@ describe("85.19 Board › placement plan and 85.21 temporary job computer", () =
     fireEvent.click(screen.getByRole("button", { name: "Approve and create" }));
     await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ quoteId: "quote-1" })));
   });
+});
+
+it("reviews and approves the exact stored plan revision through the human client", async () => {
+  const { GoalDrawer } = await import("../../../packages/ui/src/mission-control/GoalDrawer.js");
+  const api = client();
+  const goal = await api.goals.create({ programId: "studio-v2", title: "Verify checkout", computerIds: ["computer:build-server"], plannedLayers: 1,
+    agentMix: [{ harness: "codex", count: 2 }], needsYouRouting: "inbox", stopAt: { budgetMinor: 125, maxHours: 2 },
+    clientRequestId: "bc4e007c-8e56-4a05-8ad6-cfa72c924546" });
+  const approve = vi.fn().mockResolvedValue({ approved: true, revision: goal.revision });
+  const pause = vi.fn().mockResolvedValue({ paused: true });
+  const human = { ...api, goals: { ...api.goals, get: async (...args: Parameters<typeof api.goals.get>) => ({
+    ...await api.goals.get(...args), orchestration: { state: "awaiting_approval" as const, allPaused: false },
+  }) }, conductor: { approve, pauseAll: pause } };
+  render(<GoalDrawer client={human} goalId={goal.id} onOpenAgent={vi.fn()} onMove={vi.fn()} onClose={vi.fn()} />);
+  expect(await screen.findByText("2 × Codex")).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Token limit"), { target: { value: "500" } });
+  fireEvent.click(screen.getByRole("button", { name: "Approve plan" }));
+  await waitFor(() => expect(approve).toHaveBeenCalledWith({ goalId: goal.id, revision: goal.revision, tokenCap: 500, costMinor: 125 }));
+  fireEvent.click(screen.getByRole("button", { name: "Pause all goals" }));
+  expect(pause).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole("button", { name: "Confirm pause" }));
+  await waitFor(() => expect(pause).toHaveBeenCalledWith({ paused: true }));
+});
+
+it("requires a human spend limit when unset and hides approval when conductor status is unavailable", async () => {
+  const { GoalPlan } = await import("../../../packages/ui/src/mission-control/GoalPlan.js");
+  const api = client();
+  const goal = await api.goals.create({ programId: "studio-v2", title: "Investigate flaky tests", computerIds: ["computer:build-server"],
+    agentMix: [{ harness: "agy", count: 1 }], needsYouRouting: "parent", stopAt: { budgetMinor: null, maxHours: null },
+    clientRequestId: "76bb6821-a567-4eaf-9b96-fac80d479f6a" });
+  const detail = await api.goals.get({ goalId: goal.id });
+  const approve = vi.fn().mockResolvedValue({ approved: true, revision: goal.revision });
+  const human = { ...api, conductor: { approve, pauseAll: vi.fn() } };
+  const shared = { client: human, reload: vi.fn(), computers: [{ computerId: "computer:build-server", name: "Build server" }] };
+  const view = render(<GoalPlan detail={detail} {...shared} />);
+  expect(screen.queryByRole("button", { name: "Approve plan" })).toBeNull();
+  view.rerender(<GoalPlan detail={{ ...detail, orchestration: { state: "awaiting_approval", allPaused: false } }} {...shared} />);
+  expect(screen.getByText("1 × Antigravity")).toBeTruthy();
+  expect(screen.getByText(/Build server/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Token limit"), { target: { value: "500" } });
+  expect((screen.getByRole("button", { name: "Approve plan" }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText("Spend limit (USD)"), { target: { value: "2.50" } });
+  fireEvent.click(screen.getByRole("button", { name: "Approve plan" }));
+  await waitFor(() => expect(approve).toHaveBeenCalledWith({ goalId: goal.id, revision: goal.revision, tokenCap: 500, costMinor: 250 }));
 });

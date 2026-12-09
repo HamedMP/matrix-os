@@ -19,7 +19,7 @@ export function BrowserRunStepsAside({ client, run }: BrowserRunStepsAsideProps)
     ? new Date(run.controlSince).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false })
     : null;
   return (
-    <aside className="bu-panel-body" aria-label="Agent steps" data-testid="browser-tab-steps">
+    <aside className="bu-panel-body ph-no-capture" aria-label="Agent steps" data-testid="browser-tab-steps">
       <h3 className="bu-overline">Steps</h3>
       <StepList steps={steps.data?.steps ?? []} />
       {since ? (

@@ -6,8 +6,9 @@ import { AgentMark } from "../studio/primitives/AgentMark.js";
 import { isAgentMarkKind } from "../studio/primitives/primitive-model.js";
 import { InfoTip, SectionError, SectionLoading } from "../studio-section/SectionStates.js";
 import { useSectionResource } from "../studio-section/use-section-resource.js";
-import { BlockGroup, BlockView, ChildAgentCard, groupBlocks, ResultBlock } from "./AgentBlocks.js";
+import { ApprovalDecideContext, BlockGroup, BlockView, ChildAgentCard, groupBlocks, ResultBlock, type ApprovalDecision } from "./AgentBlocks.js";
 import { MentionComposer } from "./MentionComposer.js";
+import { useLiveRefresh } from "./use-live-refresh.js";
 
 type BlockOf<K extends AgentBlock["kind"]> = Extract<AgentBlock, { kind: K }>;
 const CHILD_RAIL_TEXT = { working: "working", blocked: "needs you", finished_unread: "returned", failed: "failed", done: "done" } as const;
@@ -15,6 +16,7 @@ const RESULT_RAIL_TEXT = { summary: "summary", pr: "PR", test_run: "test run", f
 
 function Rail({ client, page, onOpenAgent }: { client: AgentsMissionClient; page: AgentPage; onOpenAgent: (id: string) => void }) {
   const backlinks = useSectionResource((signal) => client.backlinks.list({ lineageId: page.agent.lineageId }, { signal }), `backlinks:${page.agent.lineageId}`);
+  useLiveRefresh(backlinks.reload, { intervalMs: 30_000, failing: backlinks.status === "error", busy: backlinks.status === "loading" });
   const children = page.blocks.filter((block): block is BlockOf<"child_agent"> => block.kind === "child_agent");
   const results = page.blocks.filter((block): block is BlockOf<"result"> => block.kind === "result");
   const embeds = page.blocks.filter((block): block is BlockOf<"embed"> => block.kind === "embed");
@@ -60,6 +62,23 @@ function Rail({ client, page, onOpenAgent }: { client: AgentsMissionClient; page
   );
 }
 
+/** Board first, then each ancestor agent (opened by its id), then this agent; non-agent crumbs are plain text. */
+function Breadcrumbs({ crumbs, onBack, onOpenAgent }: { crumbs: AgentPage["breadcrumbs"]; onBack: () => void; onOpenAgent: (id: string) => void }) {
+  return (
+    <nav aria-label="Breadcrumbs" className="mc-crumbs">
+      <span className="mc-inline"><Network aria-hidden size={14} /><button type="button" onClick={onBack}>Board</button></span>
+      {crumbs.map((crumb, index) => {
+        const current = index === crumbs.length - 1;
+        let item;
+        if (current) item = <span aria-current="page">{crumb.label}</span>;
+        else if (crumb.harness) item = <button type="button" onClick={() => onOpenAgent(crumb.lineageId)}>{crumb.label}</button>;
+        else item = <span>{crumb.label}</span>;
+        return <span key={crumb.lineageId} className="mc-inline"><ChevronRight aria-hidden />{item}</span>;
+      })}
+    </nav>
+  );
+}
+
 export interface AgentPageViewProps {
   client: AgentsMissionClient;
   lineageId: string;
@@ -75,34 +94,22 @@ export interface AgentPageViewProps {
  */
 export function AgentPageView({ client, lineageId, onOpenAgent, onBack, onMove }: AgentPageViewProps) {
   const page = useSectionResource((signal) => client.pages.get({ lineageId }, { signal }), `page:${lineageId}`);
+  // P1: new blocks from the agent appear while the page is visible (bounded poll until the agents stream carries blocks).
+  useLiveRefresh(page.reload, { failing: page.status === "error", busy: page.status === "loading" });
   const data = page.data;
   const crumbs = data?.breadcrumbs ?? [];
   return (
-    <div className="mc-page st-root" data-testid="agent-page">
+    <div className="mc-page st-root ph-no-capture" data-testid="agent-page">
       <div className="mc-page-main">
         <header className="mc-page-head">
           {data?.agent.harness && isAgentMarkKind(data.agent.harness) ? <AgentMark agent={data.agent.harness} /> : null}
-          <nav aria-label="Breadcrumbs" className="mc-crumbs">
-            {crumbs.map((crumb, index) => {
-              const last = index === crumbs.length - 1;
-              const first = index === 0;
-              return (
-                <span key={crumb.lineageId} className="mc-inline">
-                  {index > 0 ? <ChevronRight aria-hidden /> : <Network aria-hidden size={14} />}
-                  {last ? <span aria-current="page">{crumb.label}</span>
-                    : first ? <button type="button" onClick={onBack}>{crumb.label}</button>
-                    : crumb.harness ? <button type="button" onClick={() => onOpenAgent(crumb.lineageId)}>{crumb.label}</button>
-                    : <span>{crumb.label}</span>}
-                </span>
-              );
-            })}
-            {crumbs.length === 0 ? <button type="button" onClick={onBack}>Board</button> : null}
-          </nav>
+          <Breadcrumbs crumbs={crumbs} onBack={onBack} onOpenAgent={onOpenAgent} />
           <span className="sx-spacer" />
           {data ? <span className="sx-meta">{[data.computerName, data.location].filter(Boolean).join(" · ")}</span> : null}
           {data?.catchingUp ? <span className="sx-meta" role="status">Catching up</span> : null}
           {data ? <Button tone="studio" variant="ghost" size="sm" onClick={() => onMove([data.agent.lineageId])}>Move…</Button> : null}
         </header>
+        <ApprovalDecideContext.Provider value={(approvalId: string, decision: ApprovalDecision) => client.activity.decide({ approvalId, decision })}>
         <div className="mc-page-body">
           {page.status === "loading" && !data ? <SectionLoading slow={page.slow} label="Loading agent page" /> : null}
           {!data && page.status === "error" ? <SectionError title="Agent page unavailable" onRetry={page.reload} /> : null}
@@ -122,6 +129,7 @@ export function AgentPageView({ client, lineageId, onOpenAgent, onBack, onMove }
             );
           }) : null}
         </div>
+        </ApprovalDecideContext.Provider>
         {data ? <MentionComposer client={client} lineageId={data.agent.lineageId} onSent={page.reload} /> : null}
       </div>
       {data ? <Rail client={client} page={data} onOpenAgent={onOpenAgent} /> : null}

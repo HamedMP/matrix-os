@@ -6,6 +6,8 @@ import { TelegramChannelPanel } from "./TelegramChannelPanel.js";
 import { RabbitPreferencesPanel } from "./RabbitPreferencesPanel.js";
 import { SlackWorkspacePanel } from "./slack/SlackWorkspacePanel.js";
 import { Button } from "../Button.js";
+import { Pill } from "../studio/primitives/Pill.js";
+import { MessageCircle, Slack } from "lucide-react";
 
 /**
  * Spec 2795 R-U1, Figma 3g.3 (3048:11353, updated 2026-12-08): one row per channel with a state
@@ -19,7 +21,6 @@ type Open = "telegram" | "whatsapp" | "slack" | null;
 const box: CSSProperties = { border: "1px solid var(--matrix-border, var(--border))", borderRadius: 12, overflow: "hidden", marginBottom: 24 };
 const rowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: 12, padding: "12px 14px" };
 const muted: CSSProperties = { fontSize: 12, color: "var(--matrix-muted-fg, var(--muted-foreground))", margin: "2px 0 0" };
-const connected: CSSProperties = { fontSize: 11, padding: "2px 8px", borderRadius: 6, background: "var(--matrix-success-bg, #e7f6ec)", color: "var(--matrix-success-fg, #11713c)" };
 
 function useRow<T>(load: () => Promise<T>): [Row<T>, () => void] {
   const [row, setRow] = useState<Row<T>>({ state: "loading" });
@@ -37,14 +38,15 @@ function useRow<T>(load: () => Promise<T>): [Row<T>, () => void] {
   return [row, refresh];
 }
 
-function ChannelRow({ name, detail, badge, action, divider, stale }: { name: string; detail: string; badge?: string; action?: ReactNode; divider: boolean; stale?: boolean }) {
+function ChannelRow({ name, detail, badge, action, divider, stale, icon }: { name: string; detail: string; badge?: string; action?: ReactNode; divider: boolean; stale?: boolean; icon?: ReactNode }) {
   return (
     <div style={{ ...rowStyle, borderTop: divider ? "1px solid var(--matrix-border, var(--border))" : undefined }}>
+      {icon ? <span className="mx-connect__mark" aria-hidden="true">{icon}</span> : null}
       <div style={{ flex: 1, minWidth: 0 }}>
         <p style={{ margin: 0, fontSize: 13, fontWeight: 500 }}>{name}</p>
         <p style={muted}>{detail}{stale ? " · stale" : ""}</p>
       </div>
-      {badge ? <span style={connected}>{badge}</span> : null}
+      {badge ? <Pill tone="done">{badge}</Pill> : null}
       {action}
     </div>
   );
@@ -98,9 +100,10 @@ export function MessagingOverviewList({ client, computerName, onOpen }: { client
     setOpen(next);
   };
   const action = (kind: "connect" | "manage" | "retry" | null, target: Exclude<Open, null>, retry: () => void, label: string) => {
-    if (kind === "retry") return <Button size="sm" variant="secondary" type="button" onClick={retry}>Retry</Button>;
+    if (kind === "retry") return <Button tone="studio" size="sm" variant="ghost" type="button" onClick={retry}>Retry</Button>;
     if (!kind) return null;
-    return <Button size="sm" variant="secondary" type="button" aria-expanded={open === target} aria-label={`${kind === "connect" ? "Connect" : "Manage"} ${label}`}
+    // Figma 3g.3: Connect is an outline button, Manage a quiet one beside the Connected badge.
+    return <Button tone="studio" size="sm" variant={kind === "connect" ? "outline" : "ghost"} type="button" aria-expanded={open === target} aria-label={`${kind === "connect" ? "Connect" : "Manage"} ${label}`}
       onClick={() => toggle(target)}>{kind === "connect" ? "Connect" : "Manage"}</Button>;
   };
   const tg = telegramRowDetail(telegram);
@@ -108,25 +111,25 @@ export function MessagingOverviewList({ client, computerName, onOpen }: { client
   const sl = slackRowDetail(slack);
   return (
     <section aria-labelledby="messaging-channels-title">
-      <h3 id="messaging-channels-title" style={{ fontSize: 16, fontWeight: 600, margin: 0 }}>Channels</h3>
+      <h3 id="messaging-channels-title" style={{ fontSize: 15, fontWeight: 600, margin: 0 }}>Channels</h3>
       <p style={{ ...muted, marginBottom: 12 }}>{`Talk to Matrix from other apps. Messages run on ${computerName ?? "your main computer"}.`}</p>
       <div style={box}>
-        <ChannelRow name="Telegram" detail={tg.detail} badge={tg.badge} divider={false} stale={stale(telegram)}
+        <ChannelRow name="Telegram" icon={<MessageCircle size={16} strokeWidth={1.75} />} detail={tg.detail} badge={tg.badge} divider={false} stale={stale(telegram)}
           action={action(tg.action, "telegram", refreshTelegram, "Telegram")} />
         {open === "telegram" ? <div style={{ padding: "0 14px 14px" }}><TelegramChannelPanel client={client} onOpen={onOpen} /></div> : null}
-        <ChannelRow name="WhatsApp" detail={wa.detail} badge={wa.badge} divider stale={stale(whatsapp)}
+        <ChannelRow name="WhatsApp" icon={<MessageCircle size={16} strokeWidth={1.75} />} detail={wa.detail} badge={wa.badge} divider stale={stale(whatsapp)}
           action={action(wa.action, "whatsapp", refreshWhatsApp, "WhatsApp")} />
         {open === "whatsapp" ? (
           <div style={{ padding: "0 14px 14px" }}>
             <RabbitChannelPanel client={client} onOpen={onOpen} />
           </div>
         ) : null}
-        <ChannelRow name="Slack" detail={sl.detail} badge={sl.badge} divider stale={stale(slack)}
+        <ChannelRow name="Slack" icon={<Slack size={16} strokeWidth={1.75} />} detail={sl.detail} badge={sl.badge} divider stale={stale(slack)}
           action={action(sl.action, "slack", refreshSlack, "Slack")} />
         {open === "slack" ? <div style={{ padding: "0 14px 14px" }}><SlackWorkspacePanel client={client} /></div> : null}
         <ChannelRow name="Your chat apps" detail="Read and reply to your own chats in Matrix. Invite-only for now." divider />
       </div>
-      <h3 style={{ fontSize: 16, fontWeight: 600, margin: "0 0 8px" }}>Who can message Matrix</h3>
+      <h3 style={{ fontSize: 15, fontWeight: 600, margin: "0 0 8px" }}>Who can message Matrix</h3>
       <div style={box}>
         <ChannelRow name="Allowed senders" detail="Only you can message your Matrix from these apps." divider={false} action={<span style={{ fontSize: 13 }}>Only me</span>} />
       </div>

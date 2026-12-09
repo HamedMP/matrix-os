@@ -3,7 +3,7 @@ import { create } from "zustand";
 import { toast } from "sonner";
 import { useTabs, type Tab } from "../../stores/tabs";
 import { closeApp, focusApp } from "../desktop-shell/app-switching";
-import type { SidebarRow } from "@matrix-os/ui/studio";
+import { tabSurfaceMeta, type SidebarRow } from "@matrix-os/ui/studio";
 import { localSessionName } from "../terminal-window/use-local-terminals";
 import { openLocalTerminalTab, openSingleTerminalTab } from "../terminal/open-single-terminal-tab";
 import { endTerminal, runningProgram, useEndTerminalRequest } from "./EndTerminalDialog";
@@ -35,6 +35,11 @@ export const useStudioTabsView = create<StudioTabsView>()((set) => ({
 
 export function visibleStudioTabs(tabs: readonly Tab[], hidden: readonly string[]): Tab[] {
   return tabs.filter((tab) => !hidden.includes(tab.id));
+}
+
+/** A tab whose registered surface is a full page (Figma 4.3 Agents): no sidebar or tab strip while it shows. */
+export function isStudioPageTab(tab: Pick<Tab, "kind" | "studioRef">): boolean {
+  return tab.kind === "studio" && tabSurfaceMeta(tab.studioRef ?? null).page;
 }
 
 /** ⌘W in Studio: closes into the shared closed-app history, so ⌘⇧T reopens it in any view. */

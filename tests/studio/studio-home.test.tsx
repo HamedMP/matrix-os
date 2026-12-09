@@ -57,4 +57,12 @@ describe("StudioHome", () => {
     expect(within(empty).getByRole("button", { name: "New chat" }).closest("[data-studio-nav]")).not.toBeNull();
     expect(screen.getByRole("region", { name: "Set up Matrix" }).closest("[data-studio-nav]")).not.toBeNull();
   });
+
+  // fid-team: Web cannot receive Mod+T/Mod+N (the browser keeps them), so its hint row names Alt+Shift+T/N.
+  it("shows the keys the host passes", () => {
+    render(<StudioHome place="Main computer" onNewChat={() => undefined} onNewTerminal={() => undefined} keys={{ terminal: "Alt+Shift+T", chat: "Alt+Shift+N" }} />);
+    const mac = /mac/i.test(navigator.platform);
+    expect(screen.getByText(mac ? "⌥⇧T" : "Alt+Shift+T")).toBeInTheDocument();
+    expect(screen.getByText(mac ? "⌥⇧N" : "Alt+Shift+N")).toBeInTheDocument();
+  });
 });

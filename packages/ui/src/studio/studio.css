@@ -1,6 +1,7 @@
 /* Studio primitives (spec 2781 R4). Figma 03 Components `3030:3`. Only --studio-* tokens; no raw colors. */
 @import "@matrix-os/brand/studio/tokens.css";
 @import "./shell/shell.css";
+@import "../terminal/secret-finding/secret-finding.css";
 @import "./primitives/work-steps.css";
 @import "./primitives/chat-transcript.css";
 @import "../files/files.css";
@@ -155,6 +156,17 @@
 .st-sidebar-search input::placeholder { color: var(--studio-text-muted); }
 .st-sidebar-search:focus-within { background: var(--studio-surface-base); box-shadow: inset 0 0 0 1px var(--studio-focus-color); }
 
+/* Checkbox (Studio tone of the shared radix Checkbox): 14 px, tick on the primary fill. */
+.st-checkbox {
+  display: inline-flex; align-items: center; justify-content: center; flex: none; width: 14px; height: 14px; padding: 0; cursor: pointer;
+  border: 1px solid var(--studio-border-strong); border-radius: 3px; background: var(--studio-surface-base); color: var(--studio-action-primary-fg);
+}
+.st-checkbox[data-state="checked"] { border-color: var(--studio-action-primary); background: var(--studio-action-primary); }
+.st-checkbox:disabled { cursor: default; }
+.st-checkbox:focus-visible { outline: var(--studio-focus-outline); outline-offset: var(--studio-focus-offset); }
+.st-checkbox-indicator { display: flex; }
+.st-checkbox-indicator svg { width: 10px; height: 10px; }
+
 /* Switch `3030:199` */
 .st-switch {
   position: relative; width: 28px; height: 16px; border-radius: var(--studio-radius-full); border: 0; padding: 2px; cursor: pointer;
@@ -167,24 +179,31 @@
 }
 .st-switch[aria-checked="true"]::after { transform: translateX(12px); }
 
-/* Info tip `3386:236729` (icon, hover, disclosure) */
-.st-info-tip {
-  display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; padding: 0; border: 0;
-  border-radius: var(--studio-radius-full); background: none; color: var(--studio-text-muted); cursor: help; flex: none;
+/* Info tip `3386:236729` (icon, hover, disclosure): (i) trigger, portaled detail bubble, "Details ▸" disclosure */
+.st-infotip { display: inline-flex; vertical-align: middle; flex: none; }
+.st-infotip-trigger {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; padding: 0;
+  border: 0; border-radius: var(--studio-radius-full); background: none; color: var(--studio-text-muted); cursor: help;
 }
-.st-info-tip svg { width: 14px; height: 14px; }
-.st-info-tip:hover { color: var(--studio-text-primary); }
-.st-info-tip:focus-visible, .st-info-disclosure-toggle:focus-visible { outline: var(--studio-focus-outline); outline-offset: var(--studio-focus-offset); }
-.st-info-tip-content {
-  max-width: 280px; padding: 6px 10px; border-radius: var(--studio-radius-sm); background: var(--studio-surface-raised);
-  border: 1px solid var(--studio-border-strong); box-shadow: var(--studio-shadow-float); z-index: 1100;
-  font: var(--studio-text-caption); line-height: 15px; color: var(--studio-text-primary);
+/* The icon is 16 px in Figma; the hit area is 24 px (WCAG 2.5.8). */
+.st-infotip-trigger::before { content: ""; position: absolute; inset: -4px; }
+.st-infotip-trigger svg { width: 14px; height: 14px; }
+.st-infotip-trigger:hover, .st-infotip-trigger:focus-visible { color: var(--studio-text-primary); }
+.st-infotip-trigger:focus-visible, .st-disclosure-trigger:focus-visible { outline: var(--studio-focus-outline); outline-offset: var(--studio-focus-offset); }
+/* Portaled to the body; above Studio menus and dialogs (1000), below toasts (1100) in shell.css. */
+.st-infotip-bubble {
+  position: fixed; z-index: 1050; padding: 6px 10px; border: 1px solid var(--studio-border-strong); border-radius: var(--studio-radius-sm);
+  background: var(--studio-surface-raised); color: var(--studio-text-primary); font: var(--studio-text-small);
+  box-shadow: var(--studio-shadow-float); white-space: normal; width: max-content; max-width: 260px;
 }
-.st-info-disclosure-toggle {
-  padding: 0; border: 0; background: none; cursor: pointer; font: var(--studio-text-caption-medium); color: var(--studio-text-muted);
+.st-infotip-bubble[hidden] { display: none; }
+.st-disclosure-trigger {
+  display: inline-flex; align-items: center; gap: 2px;
+  padding: 0; border: 0; background: none; color: var(--studio-text-muted); font: var(--studio-text-caption-medium); cursor: pointer;
 }
-.st-info-disclosure-toggle:hover { color: var(--studio-text-primary); }
-.st-info-disclosure-body { margin-top: 4px; font: var(--studio-text-caption); color: var(--studio-text-muted); }
+.st-disclosure-trigger svg { width: 12px; height: 12px; }
+.st-disclosure-trigger:hover { color: var(--studio-text-primary); }
+.st-disclosure-body { margin-top: 6px; color: var(--studio-text-muted); font: var(--studio-text-small); }
 .st-switch:disabled { opacity: 0.5; cursor: not-allowed; }
 
 /* Select `3030:209` (Studio tone of the shared Select trigger) */
@@ -203,18 +222,25 @@
 .st-page-tab[aria-selected="true"] { color: var(--studio-text-primary); border-bottom-color: var(--studio-action-primary); }
 .st-page-tabs { display: flex; gap: 16px; border-bottom: 1px solid var(--studio-border-default); }
 
-/* Agent mark `3030:227`: letter tiles, no vendor logos in chrome */
+/* Agent mark `3030:251`: 16 px r4 tile; vendor tile colours are fixed brand colours (same in Dark, Figma 4.3). */
 .st-agent-mark {
-  display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 4px; flex: none;
+  display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 4px; flex: none; box-sizing: border-box; overflow: hidden;
   background: var(--studio-action-secondary); color: var(--studio-text-primary); font: var(--studio-text-caption-medium); line-height: 1;
 }
+.st-agent-mark-logo { display: block; width: 11px; height: 11px; background: center / contain no-repeat; }
+.st-agent-mark-art { display: block; width: 12px; height: 12px; }
+.st-agent-mark[data-agent="claude"] { background: #d97757; }
+.st-agent-mark[data-agent="claude"] .st-agent-mark-logo { background-image: url("./primitives/agent-marks/claude.svg"); }
+.st-agent-mark[data-agent="codex"] { background: #111; }
+.st-agent-mark[data-agent="codex"] .st-agent-mark-logo { background-image: url("./primitives/agent-marks/openai.svg"); }
+.st-agent-mark[data-agent="opencode"] { background: #1f1f1f; }
+.st-agent-mark[data-agent="opencode"] .st-agent-mark-logo { width: 9px; background-image: url("./primitives/agent-marks/opencode.svg"); }
+.st-agent-mark[data-agent="pi"] { background: #fff; border: 1px solid #e5e5e5; }
+.st-agent-mark[data-agent="pi"] .st-agent-mark-logo { width: 12px; height: 12px; background-image: url("./primitives/agent-marks/pi.svg"); }
+.st-agent-mark[data-agent="shell"] .st-agent-mark-logo { background-image: url("./primitives/agent-marks/shell.svg"); }
+.st-agent-mark[data-agent="hermes"] { background: #0e7490; color: var(--studio-brand-on-accent); }
 .st-agent-mark[data-agent="matrix"] { background: var(--studio-brand-accent); color: var(--studio-brand-on-accent); }
-.st-agent-mark[data-agent="claude"] { background: var(--studio-tint-needs-you); color: var(--studio-tint-text-needs-you); }
-.st-agent-mark[data-agent="codex"] { background: var(--studio-action-primary); color: var(--studio-action-primary-fg); }
-.st-agent-mark[data-agent="opencode"] { background: var(--studio-tint-info); color: var(--studio-tint-text-info); }
-.st-agent-mark[data-agent="pi"] { background: var(--studio-tint-done); color: var(--studio-tint-text-done); }
-.st-agent-mark[data-agent="hermes"] { background: var(--studio-tint-working); color: var(--studio-tint-text-working); }
-.st-agent-mark[data-agent="antigravity"] { background: var(--studio-tint-failed); color: var(--studio-tint-text-failed); }
+.st-agent-mark[data-agent="antigravity"] { background: #fff; }
 
 /* Machine chip `3031:674` */
 .st-machine-chip {
@@ -298,3 +324,7 @@ dialog.st-dialog-host::backdrop { background: var(--studio-overlay-scrim); }
 .st-gallery-board h3 { margin: 0; font: var(--studio-text-heading); }
 .st-gallery-board p { margin: 0; font: var(--studio-text-small); color: var(--studio-text-muted); }
 .st-gallery-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* Right panel strip (Figma 83.7): the count after a tab label, and the close X at the far right. */
+.st-page-tab-count { margin-left: 4px; font: var(--studio-text-caption-medium); color: inherit; font-variant-numeric: tabular-nums; }
+.st-right-panel-tabs .st-right-panel-close { margin-left: auto; }

@@ -5,6 +5,7 @@ import { useCallback } from "react";
 import { getGatewayUrl } from "@/lib/gateway";
 import { useWindowManager } from "@/hooks/useWindowManager";
 import { enqueueExistingTerminalRef } from "@/lib/provider-terminal-session";
+import { enqueueTerminalLaunch } from "@/lib/terminal-launch";
 import { webProjects, webTerminalSessions } from "./web-studio-terminals";
 
 const API_TIMEOUT_MS = 10_000;
@@ -59,6 +60,14 @@ export async function renameWebTerminal(terminalRef: string, name: string, baseR
 /** The Terminal tab that hosts attached terminals (not a shared-app or ephemeral setup one). */
 function hostTerminalWindow() {
   return useWindowManager.getState().windows.find((w) => w.path === "__terminal__" && !w.sharedTerminalScopeId && w.terminalPersistence !== "ephemeral");
+}
+
+/** New terminal: focuses the Terminal tab and starts a new terminal there (not the one it last showed). */
+export function openNewWebTerminal(): void {
+  const existing = hostTerminalWindow();
+  if (existing) useWindowManager.getState().restoreAndFocusWindow(existing.id);
+  else useWindowManager.getState().openWindow("Terminal", "__terminal__", 0);
+  requestAnimationFrame(() => enqueueTerminalLaunch("shell", hostTerminalWindow()?.id));
 }
 
 /** Opens a sidebar terminal (`workspaceId:tabId`): focuses the Terminal tab and attaches it there. */

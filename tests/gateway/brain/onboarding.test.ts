@@ -52,7 +52,7 @@ describe("Her onboarding sessions", () => {
     const prompts: string[] = [];
     let reply = '{"noted":[{"kind":"pet","label":"Miso","detail":"cat"}]}';
     const answer: BrainAnswerPort = { describe: async () => ({ available: true, label: "Matrix AI", allowsGoogleData: false }), complete: async (prompt) => { prompts.push(prompt); return reply; } };
-    h = await createBrainHarness({ answer });
+    h = await createBrainHarness({ onboardingAnswer: answer });
     const started = await session(await h.request("/onboarding/start", { method: "POST" }));
     expect(started.notedBy).toEqual({ kind: "model", label: "Matrix AI" });
     const one = await session(await h.request("/onboarding/answers", { method: "POST", body: json({ sessionId: started.id, baseRevision: started.revision, text: "We have a cat." }) }));
@@ -61,6 +61,7 @@ describe("Her onboarding sessions", () => {
     reply = "not json";
     const two = await session(await h.request("/onboarding/answers", { method: "POST", body: json({ sessionId: one.id, baseRevision: one.revision, text: "I live in Porto." }) }));
     expect(two.noted.map((chip) => chip.label)).toEqual(["Miso", "Porto"]);
+    expect(two.notedBy.kind).toBe("local_rules");
   });
 
   it("answers 503 when brain_her is off", async () => {

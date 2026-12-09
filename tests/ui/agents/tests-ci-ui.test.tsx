@@ -65,7 +65,9 @@ describe("Tests & CI tab (83.8)", () => {
     const { client, projectTests } = fakeClient({ command: ["pnpm", "test"], latest: RUN });
     render(<TestsCiTab context={context("/home/matrix/home/projects/app", openFile)} client={() => client} />);
     expect(await screen.findByText("Local · 214 passed, 2 failed")).toBeInTheDocument();
-    expect(screen.getByText("attach.test.ts › resumes after close")).toBeInTheDocument();
+    // Figma 3h.3 failure block: the test's name, then "at file:line" opens it.
+    expect(screen.getByText("› resumes after close")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open attach.test.ts › resumes after close" })).toHaveTextContent("at attach.test.ts:42");
     expect(screen.getByText("and 3 more failures")).toBeInTheDocument();
     expect(screen.getByText("18 tests · 0.8 s")).toBeInTheDocument();
     const opens = screen.getAllByRole("button", { name: /^Open/ });
@@ -75,7 +77,7 @@ describe("Tests & CI tab (83.8)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Re-run failed" }));
     await waitFor(() => expect(projectTests.run).toHaveBeenCalledWith("/home/matrix/home/projects/app", true));
     expect(await screen.findByText(/Running tests/)).toBeInTheDocument();
-    expect(await screen.findByText("CI · PR #3761")).toBeInTheDocument();
+    expect(await screen.findByText("Checks · PR #3761")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Open on GitHub/ })).toHaveAttribute("href", "https://github.com/o/r/pull/3761");
     expect(screen.getByText("1m 12s")).toBeInTheDocument();
   });

@@ -1,3 +1,4 @@
+import { settingsDiscoveryPreview } from "./settings-discovery-preview.js";
 import { timeSettingsStage } from "./settings-timing.js";
 import { createSettingsAllowanceObservations } from "./settings-allowance-observations.js";
 import { readCollaborationNativeAccounts, qualifyNativeCodexCollaborationRoute, qualifyNativeClaudeCollaborationRoute } from "./collaboration-native-accounts.js";
@@ -96,6 +97,7 @@ export type {
   ProviderSettingsRuntimeCoordinator,
 } from "./provider-settings-coordinators.js";
 export interface ProviderSettingsStoreWriter {
+  getDiscoveryPreview?(): Promise<ProviderSettingsSnapshot>;
   getSnapshot(options?: ProviderSnapshotReadOptions): Promise<ProviderSettingsSnapshot>;
   getManagedCreditObservation?(options?: { signal?: AbortSignal }): Promise<ProviderManagedCreditObservation>;
   mutate(mutation: ProviderSettingsMutation): Promise<ProviderSettingsMutationResponse>;
@@ -349,6 +351,10 @@ export class ProviderSettingsStore implements ProviderSettingsStoreWriter {
       throw new ProviderSettingsStoreError("projection_unavailable", 503);
     }
     return snapshot;
+  }
+
+  async getDiscoveryPreview(): Promise<ProviderSettingsSnapshot> {
+    return settingsDiscoveryPreview(await readSavedProviderSettingsConfiguration(this.configurationPath), this.#now(), this.#runtime?.supportedHarnessKinds);
   }
 
   async getManagedCreditObservation(options: { signal?: AbortSignal } = {}): Promise<ProviderManagedCreditObservation> {

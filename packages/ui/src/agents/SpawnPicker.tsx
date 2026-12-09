@@ -6,7 +6,14 @@ import { Switch } from "../studio/primitives/Switch.js";
 import { AgentsClientError, type AgentsClient } from "./agents-client.js";
 import { randomRequestId } from "./request-id.js";
 import { defaultSpawnForm, parseLabel, SPAWN_HARNESSES, SPAWN_TARGETS, spawnRequestFrom, type SpawnFormState } from "./spawn-form.js";
-import { muted, border } from "./agent-styles.js";
+import { AppWindow, Columns2, Layers, Rows2, Server, X, type LucideIcon } from "lucide-react";
+import { Button } from "../Button.js";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../Select.js";
+import { AgentMark } from "../studio/primitives/AgentMark.js";
+import { isAgentMarkKind, type AgentMarkKind } from "../studio/primitives/primitive-model.js";
+import "./spawn-picker.css";
+
+const TARGET_ICON: Record<SpawnTarget, LucideIcon> = { split_right: Columns2, split_below: Rows2, tab: AppWindow, space: Layers, computer: Server };
 
 const ERROR_COPY: Record<string, string> = {
   rate_limited: "Too many spawns right now · try again in a moment",
@@ -59,77 +66,85 @@ export function SpawnPicker({ open, onClose, client, parent, initialTarget, onSp
     }
   }
 
+  const harnessMark = (id: string): AgentMarkKind | null => { const kind = id === "agy" ? "antigravity" : id; return isAgentMarkKind(kind) ? kind : null; };
+  const toggles = [
+    ["background", "Open in the background", "Runs in background · card in parent."],
+    ["endWithParent", "End with the parent", parent ? `Off: keeps running if ${parent.name} stops.` : "Only applies when spawned from a parent."],
+    ["keep", "Keep and recover", "Comes back after a restart or reconnect."],
+    ["pinSide", "Pin to the side", "Opens in right column."],
+  ] as const;
+
+  // Figma 80.1 (3190:157616): five target tiles, Run + Name, labels, folder + computer, lifetime switches.
   return <StudioDialog open={open} onClose={onClose} title="Open new…"
-    footer={<div className="flex w-full items-center gap-2 text-xs">
-      <span style={muted}>Also in {formatShortcut("Mod+K")} · and for agents: matrix spawn / matrix.spawn</span>
-      <button type="button" className="ml-auto rounded-md px-2.5 py-1" onClick={onClose}>Cancel</button>
-      <button type="button" disabled={busy} data-testid="spawn-submit" className="rounded-md px-2.5 py-1 font-medium disabled:opacity-60"
-        style={{ background: "var(--studio-action-primary, var(--text-primary, var(--foreground)))", color: "var(--studio-action-primary-fg, var(--bg-surface, var(--background)))" }}
-        onClick={() => { void submit(); }}>{busy ? "Spawning…" : "Spawn"} <span aria-hidden="true">{formatShortcut("Mod+Enter")}</span></button>
+    footer={<div className="sp-footer">
+      <span className="sp-hint">Also in {formatShortcut("Mod+K")} · and for agents: matrix spawn / matrix.spawn</span>
+      <Button tone="studio" variant="ghost" size="md" onClick={onClose}>Cancel</Button>
+      <Button tone="studio" size="md" disabled={busy} data-testid="spawn-submit" onClick={() => { void submit(); }}>
+        {busy ? "Spawning…" : "Spawn"} <span aria-hidden="true" className="sp-kbd">{formatShortcut("Mod+Enter")}</span>
+      </Button>
     </div>}>
-    <form className="flex flex-col gap-3 text-xs" onSubmit={(event) => { event.preventDefault(); void submit(); }}
+    <form className="sp-form" onSubmit={(event) => { event.preventDefault(); void submit(); }}
       onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && event.key === "Enter") { event.preventDefault(); void submit(); } }}>
-      {parent ? <p className="text-right" style={muted}>Parent · {parent.name}</p> : null}
-      <fieldset className="grid grid-cols-5 gap-2" aria-label="Where it opens">
+      {parent ? <p className="sp-parent">Parent · {parent.name}</p> : null}
+      <fieldset className="sp-targets" aria-label="Where it opens">
         {SPAWN_TARGETS.map((target) => {
           const disabled = target.id === "computer";
-          return <button key={target.id} type="button" disabled={disabled} aria-pressed={form.target === target.id}
-            title={disabled ? "Needs cross-computer link" : undefined}
-            onClick={() => set("target", target.id)}
-            className="flex flex-col items-center gap-1 rounded-lg border px-2 py-2 disabled:opacity-50"
-            style={{ ...border, ...(form.target === target.id ? { borderColor: "var(--studio-ring, var(--accent, #2563eb))", background: "var(--studio-surface-sunken, var(--bg-sunken, var(--muted)))" } : {}) }}>
-            <span className="font-medium">{target.label}</span>
-            {target.shortcut ? <span style={muted}>{formatShortcut(target.shortcut)}</span> : null}
+          const Icon = TARGET_ICON[target.id];
+          return <button key={target.id} type="button" className="sp-target" disabled={disabled} aria-pressed={form.target === target.id}
+            title={disabled ? "Needs cross-computer link" : undefined} onClick={() => set("target", target.id)}>
+            <Icon aria-hidden size={16} strokeWidth={1.75} />
+            <span className="sp-target-label">{target.label}</span>
+            {target.shortcut ? <span className="sp-target-key">{formatShortcut(target.shortcut)}</span> : disabled ? <span className="sp-target-key" aria-hidden>›</span> : null}
           </button>;
         })}
       </fieldset>
-      <div className="grid grid-cols-2 gap-3">
-        <label className="flex flex-col gap-1">Run
-          <select value={form.harness} onChange={(event) => set("harness", event.target.value as SpawnFormState["harness"])} className="rounded-md border px-2 py-1" style={border}>
-            {SPAWN_HARNESSES.map((harness) => <option key={harness.id} value={harness.id}>{harness.label}</option>)}
-          </select>
+      <div className="sp-grid">
+        <label className="sp-field"><span className="sp-label">Run</span>
+          <Select value={form.harness} onValueChange={(value) => set("harness", value as SpawnFormState["harness"])}>
+            <SelectTrigger tone="studio" aria-label="Run"><SelectValue /></SelectTrigger>
+            <SelectContent>{SPAWN_HARNESSES.map((harness) => {
+              const mark = harnessMark(harness.id);
+              return <SelectItem key={harness.id} value={harness.id}><span className="sp-run">{mark ? <AgentMark agent={mark} /> : null}{harness.label}</span></SelectItem>;
+            })}</SelectContent>
+          </Select>
         </label>
-        <label className="flex flex-col gap-1">Name
-          <input value={form.name} onChange={(event) => set("name", event.target.value)} maxLength={64} placeholder="site-redesign" className="rounded-md border px-2 py-1" style={border} />
+        <label className="sp-field"><span className="sp-label">Name</span>
+          <input className="st-input" value={form.name} onChange={(event) => set("name", event.target.value)} maxLength={64} placeholder="site-redesign" />
         </label>
       </div>
-      <div className="flex flex-col gap-1">
-        <span>Labels</span>
-        <div className="flex flex-wrap items-center gap-1 rounded-md border px-2 py-1" style={border}>
-          {form.labels.map((label) => <span key={label} className="rounded px-1.5 py-0.5" style={{ background: "var(--studio-surface-sunken, var(--bg-sunken, var(--muted)))" }}>
-            {label} <button type="button" aria-label={`Remove ${label}`} onClick={() => set("labels", form.labels.filter((entry) => entry !== label))}>×</button>
+      <div className="sp-field"><span className="sp-label">Labels</span>
+        <div className="sp-labels">
+          {form.labels.map((label) => <span key={label} className="sp-chip">
+            {label}<button type="button" aria-label={`Remove ${label}`} onClick={() => set("labels", form.labels.filter((entry) => entry !== label))}><X aria-hidden size={10} /></button>
           </span>)}
-          <input value={draftLabel} onChange={(event) => setDraftLabel(event.target.value)} placeholder="Add label" aria-label="Add label"
+          <input value={draftLabel} onChange={(event) => setDraftLabel(event.target.value)} placeholder="Add label" aria-label="Add label" className="sp-label-input"
             onKeyDown={(event) => {
               if (event.key === "Enter" && draftLabel.trim() && !event.metaKey && !event.ctrlKey) {
                 event.preventDefault();
                 if (parseLabel(draftLabel)) { set("labels", [...form.labels, draftLabel.trim()]); setDraftLabel(""); }
                 else setError("Labels are key=value, lowercase");
               }
-            }} className="min-w-24 flex-1 bg-transparent outline-none" />
+            }} />
         </div>
       </div>
-      <div className="grid grid-cols-[1fr_auto] gap-3">
-        <label className="flex flex-col gap-1">Working folder
-          <input value={form.cwd} onChange={(event) => set("cwd", event.target.value)} placeholder="~/projects/site" className="rounded-md border px-2 py-1" style={border} />
+      <div className="sp-grid sp-grid-folder">
+        <label className="sp-field"><span className="sp-label">Working folder</span>
+          <input className="st-input" value={form.cwd} onChange={(event) => set("cwd", event.target.value)} placeholder="~/projects/site" />
         </label>
-        <div className="flex flex-col gap-1">Computer
-          <span className="rounded-md border px-2 py-1" style={border} title="Other computers need the cross-computer link">● This computer</span>
+        <div className="sp-field"><span className="sp-label">Computer</span>
+          <span className="sp-computer" title="Other computers need the cross-computer link"><span className="st-dot" data-state="connected" aria-hidden /><Server aria-hidden size={12} />This computer</span>
         </div>
       </div>
-      <label className="flex flex-col gap-1">First task (optional)
-        <textarea value={form.task} onChange={(event) => set("task", event.target.value)} rows={2} maxLength={8_000} className="rounded-md border px-2 py-1" style={border} />
+      <label className="sp-field"><span className="sp-label">First task (optional)</span>
+        <textarea className="st-input sp-task" value={form.task} onChange={(event) => set("task", event.target.value)} rows={2} maxLength={8_000} />
       </label>
-      {([
-        ["background", "Open in the background", "Stays out of your way; a card appears in the parent."],
-        ["endWithParent", "End with the parent", parent ? `Off: keeps running if ${parent.name} stops.` : "Only applies when spawned from a parent."],
-        ["keep", "Keep and recover", "Comes back after a restart or reconnect."],
-        ["pinSide", "Pin to the side", "Always opens in the right column of this tab."],
-      ] as const).map(([key, label, hint]) => <div key={key} className="flex items-center justify-between gap-3">
-        <div><p className="font-medium">{label}</p><p style={muted}>{hint}</p></div>
-        <Switch checked={form[key]} onCheckedChange={(value) => set(key, value)} label={label} />
-      </div>)}
-      {error ? <p role="alert" className="text-xs" style={{ color: "var(--studio-tint-text-failed, #B91C1C)" }}>{error}</p> : null}
+      <div className="sp-toggles">
+        {toggles.map(([key, label, hint]) => <div key={key} className="sp-toggle">
+          <div><p className="sp-toggle-title">{label}</p><p className="sp-toggle-hint">{hint}</p></div>
+          <Switch checked={form[key]} onCheckedChange={(value) => set(key, value)} label={label} />
+        </div>)}
+      </div>
+      {error ? <p role="alert" className="sp-error">{error}</p> : null}
     </form>
   </StudioDialog>;
 }

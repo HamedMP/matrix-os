@@ -24,6 +24,8 @@ export interface ComputerInboxState {
   connection: InboxConnection;
   /** When this computer last answered (ms). */
   answeredAt: number | null;
+  /** First failed list in this uninterrupted period of unavailability. */
+  unavailableSince?: number;
   /** Elapsed time of the last successful Activity list, including its pages. */
   latencyMs?: number;
   /** Spawned agents (A4): the same stream keeps them fresh. */
@@ -58,7 +60,7 @@ export function applyInboxPage(state: ComputerInboxState, items: readonly Activi
     if (!current || current.revision <= item.revision) next[item.id] = item;
   }
   return {
-    ...state, status: "ready", errorCode: null, items: capped(next), counts,
+    ...state, status: "ready", errorCode: null, unavailableSince: undefined, items: capped(next), counts,
     // A replacing page is the authoritative snapshot (after resync the log may have been reset to
     // a lower seq); a merged page only moves the cursor forward.
     cursor: replace ? counts.seq : Math.max(state.cursor, counts.seq), answeredAt: now,
@@ -91,14 +93,24 @@ function recount(previous: InboxCounts | null, previousVisible: number, items: R
   // Counts from the server cover rows we may not hold (paging): move the open total by the change in
   // the rows we hold (an item resolved lowers it), never below what we can see.
   const visible = Object.values(items);
-  const needsYou = visible.filter((item) => isNeedsYou(item.kind)).length;
+  const needsYou = visible.filter((item) => countsAsNeedsYou(item.kind)).length;
   const open = Math.max(visible.length, previous.open + (visible.length - previousVisible));
   return { ...previous, needsYou: Math.max(needsYou, 0), open, seq };
 }
 
+/** Figma 85.11 blocked kinds, named as WS-4's mission reader emits them. */
+export const AUTH_KIND = "agents.auth";
+export const OUT_OF_USAGE_KIND = "agents.out_of_usage";
+export const MAYBE_INPUT_KIND = "agents.maybe_input";
+
+/** Needs the person and counts toward badges and toasts. A guessed "maybe waiting" never does (MC-7.2: silent). */
+export function countsAsNeedsYou(kind: string): boolean {
+  return kind !== MAYBE_INPUT_KIND && isNeedsYou(kind);
+}
+
 /** Needs-you first (INB-11), then newest. */
 export function compareInboxItems(a: ActivityInboxItem, b: ActivityInboxItem): number {
-  const rank = (item: ActivityInboxItem) => (isNeedsYou(item.kind) ? 0 : inboxPill(item.kind) === "failed" ? 1 : 2);
+  const rank = (item: ActivityInboxItem) => (countsAsNeedsYou(item.kind) ? 0 : inboxPill(item.kind) === "failed" ? 1 : 2);
   return rank(a) - rank(b) || Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || (a.id < b.id ? 1 : -1);
 }
 
@@ -147,7 +159,7 @@ export function summarizeInbox(computers: readonly ComputerInboxState[]): InboxS
   const answered = computers.filter((computer) => computer.status === "ready" && computer.connection !== "offline");
   const unreachable = computers.filter(computer => computer.status !== "ready" || computer.connection === "offline").map(computer => computer.name);
   if (rows.length > 0) {
-    return { kind: "items", needsYou: rows.filter((row) => isNeedsYou(row.item.kind)).length, total: rows.length, unreachable };
+    return { kind: "items", needsYou: rows.filter((row) => countsAsNeedsYou(row.item.kind)).length, total: rows.length, unreachable };
   }
   if (computers.every(computer => computer.status === "loading" || computer.status === "idle")) return { kind: "loading" };
   if (computers.length === 1 && computers[0]?.status === "error") return { kind: "error", code: computers[0].errorCode ?? "unknown" };
@@ -166,6 +178,7 @@ const ERROR_COPY: Record<string, string> = {
   feature_disabled: "Activity is turned off on this computer.",
   unavailable: "Activity unavailable",
   network: "Can't reach this computer",
+  timeout: "The computer didn’t answer in time. Select Retry to check again.",
   not_found: "Activity unavailable",
 };
 
@@ -183,9 +196,13 @@ export function formatAge(iso: string, now: number): string {
   return `${Math.floor(elapsed / (24 * 60 * MINUTE))}d`;
 }
 
+/** The one "just now" rule: formatAge's "now" reads "just now", anything else "<age> ago" (never "now ago"). */
+export function agoText(age: string): string {
+  return age === "now" ? "just now" : `${age} ago`;
+}
+
 export function inboxLastSeen(timestamp: number, now: number): string {
-  const age = formatAge(new Date(timestamp).toISOString(), now);
-  return age === "now" ? "Last seen just now" : `Last seen ${age} ago`;
+  return `Last seen ${agoText(formatAge(new Date(timestamp).toISOString(), now))}`;
 }
 
 /** Applies a node from the list or the stream; an older revision never overwrites a newer one. */
@@ -206,6 +223,6 @@ export function applyNodeList(state: ComputerInboxState, nodes: readonly AgentNo
 export function runningInventory(computers: readonly ComputerInboxState[]) {
   const unavailable = computers.filter((computer) => computer.nodesStatus === "error" || computer.connection === "offline" || computer.connection === "reconnecting");
   const complete = computers.length > 0 && unavailable.length === 0 && computers.every((computer) => computer.nodesStatus === "ready");
-  const count = complete ? computers.reduce((total, computer) => total + Object.keys(computer.nodes).length, 0) : null;
-  return { count, unavailable };
+  const shown = computers.reduce((total, computer) => total + Object.keys(computer.nodes).length, 0);
+  return { count: complete ? shown : null, shown, unavailable };
 }

@@ -65,7 +65,7 @@ describe("run card copy (browser-use §States, Figma 84.0)", () => {
 
 describe("Agent browser right panel (84.1, 84.2, 84.5)", () => {
   it("follows the active run: control bar, URL, cursor label and steps; Take control and Hand back", async () => {
-    render(<AgentBrowserPanel client={createBrowserRunsFixtureClient({ now })} computerId="computer:primary" refreshMs={0} />);
+    render(<AgentBrowserPanel client={createBrowserRunsFixtureClient({ now })} computerId="computer:primary" refreshMs={0} onOpenRunWindow={() => undefined} />);
     expect(await screen.findByText("Following codex")).toBeTruthy();
     const bar = screen.getByTestId("browser-control-bar");
     expect(within(bar).getByText("codex browsing · Main computer")).toBeTruthy();
@@ -81,7 +81,7 @@ describe("Agent browser right panel (84.1, 84.2, 84.5)", () => {
   });
 
   it("asks only the owner on a 2FA hand-off and hides the page from the agent", async () => {
-    render(<AgentBrowserPanel client={createBrowserRunsFixtureClient({ now })} computerId="computer:build-server" refreshMs={0} />);
+    render(<AgentBrowserPanel client={createBrowserRunsFixtureClient({ now })} computerId="computer:build-server" refreshMs={0} onOpenRunWindow={() => undefined} />);
     expect(await screen.findByText("2FA needed · you only")).toBeTruthy();
     expect(screen.getByText("Enter 2FA code")).toBeTruthy();
     expect(screen.getByText("Agent paused · hidden page · holds 5 min.")).toBeTruthy();
@@ -170,7 +170,8 @@ describe("Browser runs tiles (84.15)", () => {
     render(<BrowserRunsView client={stale} refreshMs={0} />);
     fireEvent.click(await screen.findByTestId("browser-live-tile"));
     fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
-    expect((await screen.findByRole("alert")).textContent).toContain("Nothing changed");
+    // A revision that moved on is a changed request, not a lost write.
+    expect((await screen.findByRole("alert")).textContent).toBe("This request changed. Check it again.");
     expect(screen.getAllByText("Browsing united.com").length).toBeGreaterThan(0);
   });
 });

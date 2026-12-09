@@ -7,14 +7,15 @@ import { Pill } from "../studio/primitives/Pill.js";
 import { isAgentMarkKind } from "../studio/primitives/primitive-model.js";
 import { InfoTip, SectionError, SectionLoading } from "../studio-section/SectionStates.js";
 import { useSectionResource } from "../studio-section/use-section-resource.js";
-import { age, money, pct, untilReset, USAGE_TONE } from "./board-model.js";
+import { age, ago, money, pct, untilReset, USAGE_TONE } from "./board-model.js";
+import { useLiveRefresh } from "./use-live-refresh.js";
 
 const POLICY_TEXT = { ask: "Ask at limit · pauses safely.", hand_off: "Hand off at limit · moves automatically.", stop: "Stop at limit." } as const;
 
-function meterLevel(value: number | null): "critical" | "warn" | undefined {
+function meterLevel(value: number | null): "critical" | "warn" | "ok" | undefined {
   if (value === null) return undefined;
   if (value >= 95) return "critical";
-  return value >= 80 ? "warn" : undefined;
+  return value >= 80 ? "warn" : "ok";
 }
 
 function plural(n: number, word: string): string {
@@ -56,9 +57,9 @@ function CreditRow({ fleet }: { fleet: FleetSnapshot }) {
   const { creditMinor, creditLimitMinor } = fleet;
   const text = creditMinor === null ? "—" : `${money(creditMinor)}${creditLimitMinor ? ` / ${money(creditLimitMinor)}` : ""} left · fallback pool`;
   return (
-    <div className="mc-row mc-option">
-      <span className="mc-row"><Sparkles aria-hidden size={14} /><span className="mc-title">Matrix AI credit</span></span>
-      {creditMinor !== null && creditLimitMinor ? <span className="sx-meter"><span style={{ width: `${Math.min(100, (creditMinor / creditLimitMinor) * 100)}%` }} /></span> : null}
+    <div className="mc-credit">
+      <Sparkles aria-hidden size={14} /><span className="mc-title">Matrix AI credit</span>
+      {creditMinor !== null && creditLimitMinor ? <span className="sx-meter" data-level="ok"><span style={{ width: `${Math.min(100, (creditMinor / creditLimitMinor) * 100)}%` }} /></span> : null}
       <span className="sx-meta">{text}</span>
     </div>
   );
@@ -68,7 +69,7 @@ function AgentShareTable({ agents }: { agents: readonly FleetAgentShare[] }) {
   return (
     <>
       <div className="mc-block-head"><span>Per agent · last 5 hours</span><span>share of its account</span></div>
-      <table className="sx-table" aria-label="Usage per agent">
+      <table className="sx-table mc-share-table" aria-label="Usage per agent">
         <tbody>
           {agents.map((agent) => (
             <tr key={agent.lineageId}>
@@ -100,7 +101,7 @@ function LimitCallout({ limit, onMove }: { limit: FleetLimit; onMove: (nodeIds: 
 function FleetBody({ fleet, now, onMove }: { fleet: FleetSnapshot; now: Date; onMove: (nodeIds: string[]) => void }) {
   return (
     <>
-      <span className="sx-meta">Account usage · computer load · {age(fleet.observedAt, now)} ago</span>
+      <span className="sx-meta">Account usage · computer load · {ago(fleet.observedAt, now)}</span>
       <div className="mc-block-head"><span>Accounts</span><span>5-hour and weekly windows</span></div>
       {fleet.accounts.length === 0 ? <span className="sx-meta">No accounts yet · Connect one in Agents &amp; providers</span> : (
         <ul className="mc-grid-2 sx-list" style={{ display: "grid" }}>
@@ -125,6 +126,7 @@ export interface FleetDrawerProps {
 /** Fleet drawer (Figma 85.5): usage per account in 5-hour and weekly windows, credit, per-agent share and limits. */
 export function FleetDrawer({ client, onClose, onMove, now = new Date() }: FleetDrawerProps) {
   const fleet = useSectionResource((signal) => client.fleet.get({ signal }), "fleet");
+  useLiveRefresh(fleet.reload, { intervalMs: 10_000, failing: fleet.status === "error", busy: fleet.status === "loading" });
   return (
     <div className="mc-drawer" data-testid="fleet-drawer">
       <div className="mc-drawer-head">

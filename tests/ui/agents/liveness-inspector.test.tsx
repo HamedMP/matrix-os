@@ -55,9 +55,10 @@ it("acts on the selected watchdog cycle when a different cycle is also live", as
   render(<AgentsPage store={store} device="web" onOpen={vi.fn()} />);
   await screen.findByRole("button", { name: /c → d → c|d → c → d/ });
   const filters = within(screen.getByRole("group", { name: "Activity filters" }));
-  fireEvent.click(filters.getByRole("button", { name: "Deadlock" }));
+  fireEvent.click(filters.getByRole("button", { name: /^Deadlock( \d+)?$/ }));
   expect(filters.getByRole("button", { name: "Deadlock · 2" })).toBeVisible();
-  const prevented = within(screen.getByRole("button", { name: /Wait blocked · 409 wait_cycle/ }));
+  // The row is a container (its info tip cannot sit inside the select button); "Prevented" labels the row.
+  const prevented = within(screen.getByRole("button", { name: /Wait blocked · 409 wait_cycle/ }).closest<HTMLElement>("[data-prevented-row]")!);
   expect(prevented.getByText("Prevented")).toBeVisible();
   expect(prevented.getByText(/Another agent → Another agent/)).toBeVisible();
   const selectedRow = inboxRows(store.getSnapshot()).find(entry => /c → d|d → c/.test(entry.item.preview ?? ""))!;
@@ -68,6 +69,11 @@ it("acts on the selected watchdog cycle when a different cycle is also live", as
   const notification = within(screen.getByTestId("agent-toast"));
   expect(notification.queryByTestId("deadlock-card")).toBeNull();
   expect(notification.getByText(selectedRow.item.preview!)).toBeVisible();
+  fireEvent.click(screen.getByRole("tab", { name: /Running/ }));
+  fireEvent.click(notification.getByRole("button", { name: "2 need you" }));
+  expect(await screen.findByRole("tab", { name: /Activity/, selected: true })).toBeVisible();
+  expect(openInbox).toHaveBeenCalledOnce();
+  openInbox.mockClear();
   fireEvent.click(screen.getByRole("tab", { name: /Running/ }));
   fireEvent.click(notification.getByRole("button", { name: "Review" }));
   expect(openInbox).toHaveBeenCalledOnce();
@@ -81,6 +87,8 @@ it("acts on the selected watchdog cycle when a different cycle is also live", as
   const card = await screen.findByTestId("deadlock-card");
   expect(within(card).getAllByText("c").length).toBeGreaterThan(0);
   expect(within(card).queryByText("a")).toBeNull();
+  const footer = within(card).getByRole("group", { name: "Cycle actions" });
+  expect(within(footer).getByRole("button", { name: "Dismiss" })).toBeVisible();
   const stop = vi.spyOn(store.clientFor("main")!.sessions, "stop");
   fireEvent.click(within(card).getByRole("button", { name: /^Stop / }));
   const confirmation = within(await screen.findByRole("dialog", { name: /^Stop / }));
@@ -105,13 +113,15 @@ it("shows the selected pane's stale status separately without adding a second st
   render(<AgentsPage store={store} device="web" onOpen={vi.fn()} />);
   const list = within(await screen.findByRole("region", { name: "Activity items" }));
   const stale = within(await list.findByRole("group", { name: "Last reported status" }));
+  expect(list.getByText("No progress for 14 min")).toBeVisible();
+  expect(list.getByText(/^Idle since /)).toBeVisible();
   expect(stale.getByText("Release soak")).toBeVisible();
   expect(stale.getByText("Stale · 14m")).toBeVisible();
   expect(stale.getByText("Watchdog threshold: 10 min without output.")).toBeVisible();
   const filters = within(screen.getByRole("group", { name: "Activity filters" }));
-  fireEvent.click(filters.getByRole("button", { name: "Stalled" }));
+  fireEvent.click(filters.getByRole("button", { name: /^Stalled( \d+)?$/ }));
   expect(filters.getByRole("button", { name: "Stalled · 1" })).toBeVisible();
-  fireEvent.click(filters.getByRole("button", { name: "Questions" }));
+  fireEvent.click(filters.getByRole("button", { name: /^Questions( \d+)?$/ }));
   expect(screen.queryByRole("group", { name: "Last reported status" })).toBeNull();
 });
 

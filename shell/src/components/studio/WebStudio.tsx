@@ -1,12 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { OnboardingChatSlot } from "@matrix-os/ui";
 import { OnboardingWidgetHost } from "@/components/onboarding-widget/OnboardingWidgetHost";
 import {
   BROWSER_RESERVED_SHORTCUTS, buildSessionTree, StudioHome, type RightPanelContext, fleetHealth, FleetStatus, isTypingTarget, Rail, RightPanelHost, setActiveContext, ShellLayout, ShortcutSheet, StatusBar,
-  StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
-  isMacPlatform, sessionStatus, useTerminalNavigationKeys, type RailSdkClient, type SidebarRow,
+  StudioSidebar, studioHost, StudioViewMenu, TabBar, Titlebar, useNewMenuSections, RailPaneHost, ShellBannerOutlet, tabSurfaceMeta, useAccountRailPreferences, useFocusActivePane, useFollowTabRail, useRailPane, useStudioActiveViewMarker, useStudioRootAttributes,
+  isMacPlatform, RegistryRowMenu, sessionStatus, StudioPageBackContext, useTerminalNavigationKeys, type RailSdkClient, type SidebarRow,
 } from "@matrix-os/ui/studio";
 import type { ClientViewMode } from "@matrix-os/contracts/studio";
 import type { ChatState } from "@/hooks/useChatState";
@@ -24,13 +24,19 @@ import { openWebStudioApp } from "./use-web-studio-apps";
 import { useWebFirstRun } from "@/stores/studio/web-first-run";
 import { useWebChecklistObservation } from "./use-web-checklist-observation";
 import { WebProjectAgentContextNavigation } from "@/components/chat/WebProjectAgentContext";
+import { COMPUTE_NODES_FLAG, useComputeNodeComputers } from "@matrix-os/ui/compute-onboarding";
 import { useShellFlagLookup } from "./use-shell-studio-flags";
+import { useStudioBrowserRuns } from "@matrix-os/ui/browser-runs";
 import { getShellMatrixClient } from "@/lib/matrix-client";
 import { ShellNotificationStack } from "@/components/ShellNotificationStack";
 import { rememberWebBuiltinRef, webChats, webTabViews, webWindowRef } from "./web-studio-model";
 import { webStudioComputer } from "./web-studio-terminals";
-import { openWebTerminalRef, renameWebTerminal, useWebStudioTerminals } from "./use-web-studio-terminals";
+import { openNewWebTerminal, openWebTerminalRef, renameWebTerminal, useWebStudioTerminals } from "./use-web-studio-terminals";
 import { webStudioTerminalKey } from "./web-studio-terminal-keys";
+import { setWebTerminalRowMenuState, WEB_TERMINAL_RENAME_EVENT } from "./web-terminal-row-menu";
+import { useTerminalAgentEvents } from "@/stores/terminal-agent-events";
+import { mergeTerminalAgentStatus } from "@matrix-os/ui/terminal-agents";
+import { gatewayTerminalPresence } from "@matrix-os/ui/studio/model";
 import { toast } from "sonner";
 import { StudioPaneChromeContext, type StudioPaneChrome } from "@/components/terminal/studio-pane-chrome";
 import { ShellMatrixAgentHost } from "@/components/matrix-agent/ShellMatrixAgentHost";
@@ -52,7 +58,8 @@ export interface WebStudioProps extends WebStudioStartupProps {
 /** Studio on Web Desktop for the current computer (spec 2781 A4). Shares the Web window manager with Desktop and Canvas. */
 export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup }: WebStudioProps) {
   const shellFlagLookup = useShellFlagLookup();
-  const { settingsOpen, settingsDefaultSection, settingsNavigationRequestId, setSettingsOpen, openSettings } = useSettingsNavigation();
+  useStudioBrowserRuns(); // WS-9 agent browser use: Studio's Watch / Settings / run-window routes while mounted
+  const { settingsOpen, settingsDefaultSection, settingsSectionExplicit, settingsNavigationRequestId, setSettingsOpen, openSettings } = useSettingsNavigation();
   const windows = useWindowManager((s) => s.windows);
   const focusedWindowId = useWindowManager((s) => s.focusedWindowId);
   const layout = useWebStudioShell((s) => s.layout);
@@ -81,14 +88,30 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   useWebChecklistObservation(connected, windows);
   // Figma 3b.13: the sidebar lists this computer's real terminal tabs, grouped by project (as Electron does).
   const terminals = useWebStudioTerminals();
-  const computer = useMemo(() => webStudioComputer({ id: COMPUTER_ID, label: COMPUTER_LABEL, connected, sessions: terminals.sessions, projects: terminals.projects, now: Date.now() }), [connected, terminals.sessions, terminals.projects]);
-  const computers = useMemo(() => [computer], [computer]);
+  // Live agent status per terminal from /ws/terminal/events (herdr-parity facts): sidebar rows and pane headers.
+  const eventTabs = useTerminalAgentEvents((state) => state.tabs);
+  const retainEvents = useTerminalAgentEvents((state) => state.retain);
+  useEffect(() => retainEvents(), [retainEvents]);
+  const liveSessions = useMemo(() => mergeTerminalAgentStatus(terminals.sessions, eventTabs), [terminals.sessions, eventTabs]);
+  // Figma L10.2: right-click a terminal row (Open, Rename, Stop agent, Delete), with live status.
+  // Handed over before the sidebar renders: the menu's items read it while building, and polling returns equal data
+  // (no re-render), so an effect would leave the first open with an empty menu.
+  useMemo(() => setWebTerminalRowMenuState(COMPUTER_ID, liveSessions, terminals.refresh), [liveSessions, terminals.refresh]);
+  const computer = useMemo(() => webStudioComputer({ id: COMPUTER_ID, label: COMPUTER_LABEL, connected, sessions: liveSessions, projects: terminals.projects, now: Date.now() }), [connected, liveSessions, terminals.projects]);
+  // Paired matrix-node machines (spec 2798, Figma 87.x) follow this computer.
+  const nodeComputers = useComputeNodeComputers({ enabled: shellFlagLookup(COMPUTE_NODES_FLAG) });
+  const computers = useMemo(() => [computer, ...nodeComputers], [computer, nodeComputers]);
   const chats = useMemo(() => webChats(chat?.conversations ?? []), [chat?.conversations]);
   const rows = useMemo(() => buildSessionTree({ computers, selection, collapsed, filter: search, chats }), [computers, selection, collapsed, search, chats]);
   const chip = { name: "Main", kind: "matrix" as const, connection: connected ? "connected" as const : "offline" as const };
   // Figma 3b.1: Studio terminal panes carry the shared pane header with this computer and the terminal's name.
   const [renameRequest, setRenameRequest] = useState(0);
   const [findRequest, setFindRequest] = useState(0);
+  useEffect(() => {
+    const onRename = () => setRenameRequest((n) => n + 1);
+    window.addEventListener(WEB_TERMINAL_RENAME_EVENT, onRename);
+    return () => window.removeEventListener(WEB_TERMINAL_RENAME_EVENT, onRename);
+  }, []);
   const refreshTerminals = terminals.refresh;
   const paneChrome = useMemo<StudioPaneChrome>(() => {
     const byName = new Map(terminals.sessions.map((session) => [session.name, session]));
@@ -96,7 +119,10 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       computer: { name: COMPUTER_LABEL, kind: "matrix", connection: chip.connection },
       titleOf: (sessionId) => (sessionId ? byName.get(sessionId)?.title ?? null : null),
       presenceOf: (sessionId) => {
-        const session = sessionId ? byName.get(sessionId) : undefined;
+        if (!sessionId) return null;
+        const live = gatewayTerminalPresence(sessionId, eventTabs, Date.now());
+        if (live) return live;
+        const session = byName.get(sessionId);
         return session ? { agent: session.agent ?? null, status: sessionStatus(session), activity: null } : null;
       },
       renameRequest,
@@ -111,8 +137,15 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         });
       },
     };
-  }, [terminals.sessions, chip.connection, renameRequest, findRequest, refreshTerminals]);
+  }, [terminals.sessions, eventTabs, chip.connection, renameRequest, findRequest, refreshTerminals]);
   const tabs = useMemo(() => webTabViews(windows, chip, COMPUTER_ID), [windows, chip.connection]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Figma 3b.1 / Herdr: the Terminal tab names the terminal it shows, with its agent's mark and status badge.
+  const studioTabs = useMemo(() => tabs.map((tab) => {
+    if (tab.kind !== "terminal" || !openedTerminal) return tab;
+    const presence = paneChrome.presenceOf?.(openedTerminal) ?? null;
+    const badge = presence?.status === "working" ? "working" as const : presence?.status === "needs-you" ? "needs-you" as const : presence?.status === "done" ? "done" as const : tab.badge;
+    return { ...tab, title: paneChrome.titleOf(openedTerminal) ?? tab.title, agent: presence?.agent ?? null, badge };
+  }), [tabs, openedTerminal, paneChrome]);
   // Every window minimized (e.g. after Web Desktop's "show desktop") still shows a tab: the first one.
   const activeId = focusedWindowId ?? windows.find((w) => !w.minimized)?.id ?? windows[0]?.id ?? null;
   useFocusActivePane(activeId);
@@ -123,8 +156,25 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   useEffect(() => { setActiveContext({ computerId: COMPUTER_ID, projectId: null, tabId: activeId }); }, [activeId]);
   const activeWindow = windows.find((w) => w.id === activeId);
   // D68: a tab whose surface declares a home rail (Discover → Team) selects it on activation.
-  const activeRail = tabSurfaceMeta(activeWindow ? webWindowRef(activeWindow.path, COMPUTER_ID) : null).railId;
+  const activeMeta = tabSurfaceMeta(activeWindow ? webWindowRef(activeWindow.path, COMPUTER_ID) : null);
+  const activeRail = activeMeta.railId;
   useFollowTabRail(activeId, activeRail, railPane.select, (id) => !railCustomize?.prefs.hidden.includes(id));
+  // A full-page surface (Figma 4.3 Agents): no computer sidebar and no tab strip while its window is active.
+  const pageActive = activeMeta.page && page === null && !settingsTakeover;
+  const lastAppWindow = useRef<string | null>(null);
+  useEffect(() => { if (activeId && !activeMeta.page) lastAppWindow.current = activeId; }, [activeId, activeMeta.page]);
+  const isPageWindow = (path: string) => tabSurfaceMeta(webWindowRef(path, COMPUTER_ID)).page;
+  // "Back to app" (4.3): the window shown before the page, else the last other window, else close the page.
+  const leavePage = () => {
+    const all = useWindowManager.getState().windows;
+    const target = all.find((w) => w.id === lastAppWindow.current && !isPageWindow(w.path)) ?? all.filter((w) => !isPageWindow(w.path)).at(-1);
+    if (target) activate(target.id);
+    else if (activeId) useWindowManager.getState().closeWindow(activeId);
+  };
+  const backFromPage = () => {
+    railPane.select("studio");
+    leavePage();
+  };
   const panelContext = useMemo<RightPanelContext>(() => ({
     computerId: COMPUTER_ID,
     projectPath: null,
@@ -239,7 +289,10 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
   // Herdr Cmd+] / Cmd+[: next / previous terminal in sidebar order, also while a terminal has focus.
   useTerminalNavigationKeys(rows, selectedTerminalKey, openRow);
   const newChat = () => { void chat?.newChat(); open("Chat", "__chat__"); };
-  const newTerminal = () => open("Terminal", "__terminal__");
+  // New terminal starts a new one in the Terminal tab, not the one that tab last showed.
+  const newTerminal = () => { open("Terminal", "__terminal__"); openNewWebTerminal(); };
+  // Figma L7.1. Web binds ⌥⇧N/⌥⇧T (the browser keeps ⌘N/⌘T).
+  const newMenu = useNewMenuSections({ isFlagOn: shellFlagLookup, newChat: { run: newChat, shortcut: "Alt+Shift+N" }, newTerminal: { run: newTerminal, shortcut: "Alt+Shift+T" } });
   const agentEnabled = useShellMatrixAgentEnabled();
   const viewMenu = (
     <StudioViewMenu
@@ -257,10 +310,12 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
       <ShellLayout
         banner={<ShellBannerOutlet isFlagOn={shellFlagLookup} />}
         sidebarWidth={layout.sidebarWidth}
-        sidebarCollapsed={layout.sidebarCollapsed}
+        sidebarCollapsed={layout.sidebarCollapsed || pageActive}
         onSidebarWidthChange={(sidebarWidth) => setLayout({ sidebarWidth })}
         titlebar={<Titlebar signedIn agentSlot={<ShellRabbitMark part="talk" />} brand={viewMenu} sidebarCollapsed={layout.sidebarCollapsed} onToggleSidebar={() => setLayout({ sidebarCollapsed: !layout.sidebarCollapsed })} />}
         rail={<Rail activeId={settingsTakeover ? "settings" : page ?? railPane.activeId} isFlagOn={shellFlagLookup} onSelect={(id) => {
+          // Another rail item leaves a full page (4.3) for the tabs, so its sidebar pane is visible.
+          if (pageActive && id !== activeRail && id !== "apps" && id !== "settings" && id !== "files") leavePage();
           railPane.select(id);
           if (id === "apps") setPage((current) => (current === "apps" ? null : "apps"));
           if (id === "studio") setPage(null);
@@ -278,6 +333,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             onOpen={openRow} onToggle={(key) => setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))} onNew={newTerminal}
             onAddComputer={() => open("Computers", "__computers__")}
             selectedKey={selectedTerminalKey}
+            wrapRow={(row, element) => <RegistryRowMenu row={row} isFlagOn={shellFlagLookup}>{element}</RegistryRowMenu>}
           />}
           </div>
         )}
@@ -286,11 +342,12 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             {page === "apps" ? <div className="st-page-overlay"><WebAppsPage onBack={() => setPage(null)} onBuild={() => { setPage(null); openMatrixChat(); }} onOpen={(app) => { openWebStudioApp(app.path, app.name, { openSettings, open }); setPage(null); }} /></div> : null}
             {settingsTakeover ? <div ref={setSettingsMainSlot} className="st-page-overlay st-settings-main" /> : null}
             <div className="st-page-covered" inert={page !== null || settingsTakeover} aria-hidden={page !== null || settingsTakeover ? true : undefined}>
-            <TabBar tabs={tabs} activeId={activeId} onActivate={activate} onClose={close} onNew={newTerminal} />
+            {pageActive ? null : <TabBar tabs={studioTabs} activeId={activeId} onActivate={activate} onClose={close} onNew={newTerminal} newMenu={newMenu} />}
+            <StudioPageBackContext.Provider value={backFromPage}>
             <StudioPaneChromeContext.Provider value={paneChrome}>
             <div className="st-tab-panels">
               {windows.length === 0 ? (
-                <StudioHome place={COMPUTER_LABEL} onNewChat={newChat} onNewTerminal={newTerminal} checklist={{ facts: checklistFacts, actions: {
+                <StudioHome place={COMPUTER_LABEL} onNewChat={newChat} onNewTerminal={newTerminal} keys={{ terminal: "Alt+Shift+T", chat: "Alt+Shift+N" }} checklist={{ facts: checklistFacts, actions: {
                   "terminal-opened": { label: "Open terminal", onClick: newTerminal },
                   "agent-started": { label: "Manage", onClick: openMatrixModelSettings },
                 } }} />
@@ -301,6 +358,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
               ))}
             </div>
             </StudioPaneChromeContext.Provider>
+            </StudioPageBackContext.Provider>
             </div>
           </>
         )}
@@ -312,6 +370,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
             isFlagOn={shellFlagLookup}
             onTabChange={(tab) => setLayout({ rightPanel: { ...layout.rightPanel, tab } })}
             onWidthChange={(width) => setLayout({ rightPanel: { ...layout.rightPanel, width } })}
+            onClose={() => setLayout({ rightPanel: { ...layout.rightPanel, open: false } })}
           />
         ) : undefined}
         statusBar={<StatusBar isFlagOn={shellFlagLookup} left={<FleetStatus health={health} />} onOpenPalette={onOpenCommandPalette} />}
@@ -320,6 +379,7 @@ export function WebStudio({ chat, onOpenCommandPalette, onViewChange, ...startup
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
         defaultSection={settingsDefaultSection}
+        sectionExplicit={settingsSectionExplicit}
         navigationRequestId={settingsNavigationRequestId}
         studioSlots={settingsTakeover ? studioSlots : undefined}
         onOpenAgentTerminal={(action) => { setSettingsOpen(false); integration.openSetupTerminal(action); }}

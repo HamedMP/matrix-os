@@ -14,12 +14,19 @@ import { SidebarSearch } from "./primitives/SidebarSearch.js";
 import { Status } from "./primitives/Status.js";
 import { StatusItem } from "./primitives/StatusItem.js";
 import { Switch } from "./primitives/Switch.js";
+import { SecretFindingGallery } from "./gallery/SecretFindingGallery.js";
 import { ShellGallery } from "./gallery/ShellGallery.js";
 import { AccountPoolGallery } from "./gallery/AccountPoolGallery.js";
 import { ExhaustedAccountsGallery } from "./gallery/ExhaustedAccountsGallery.js";
 import { BudgetsGallery } from "./gallery/BudgetsGallery.js";
 import { ProviderDefaultsGallery } from "./gallery/ProviderDefaultsGallery.js";
+import { HarnessCatalogGallery } from "./gallery/HarnessCatalogGallery.js";
+import { ProviderComputerGallery } from "./gallery/ProviderComputerGallery.js";
 import { ChatWorkGallery } from "./gallery/ChatWorkGallery.js";
+import { ArchivedGallery } from "./gallery/ArchivedGallery.js";
+import { AccountGallery } from "./gallery/AccountGallery.js";
+import { FirstAgentGallery } from "./gallery/FirstAgentGallery.js";
+import { NewProjectGallery } from "./gallery/NewProjectGallery.js";
 
 function Board({ title, note, children }: { title: string; note: string; children: ReactNode }) {
   return (
@@ -32,6 +39,7 @@ function Board({ title, note, children }: { title: string; note: string; childre
 }
 
 export interface StudioGalleryProps {
+  showAgentFixtures?: boolean;
   /** Extra boards a host or a later layer appends (shell components, sidebar variants). */
   children?: ReactNode;
 }
@@ -40,7 +48,7 @@ export interface StudioGalleryProps {
  * Side-by-side comparison page for Figma 03 Components (`3030:3`). Every primitive variant renders
  * with fixture data, so a reviewer can screenshot it at 1440×900 against the named node.
  */
-export function StudioGallery({ children }: StudioGalleryProps) {
+export function StudioGallery({ children, showAgentFixtures = false }: StudioGalleryProps) {
   const [search, setSearch] = useState("");
   const [on, setOn] = useState(true);
   const [tab, setTab] = useState("schedules");
@@ -89,7 +97,7 @@ export function StudioGallery({ children }: StudioGalleryProps) {
       <Board title="Page tab" note="3030:217 · active, inactive.">
         <PageTabs label="Gallery tabs" value={tab} onChange={setTab} items={[{ id: "schedules", label: "Schedules" }, { id: "runs", label: "Runs" }, { id: "settings", label: "Settings" }]} />
       </Board>
-      <Board title="Agent mark" note="3030:227 · letter tiles, no vendor logos in chrome.">
+      <Board title="Agent mark" note="3030:251 · 16 px tile: logo for Claude, Codex, OpenCode, Pi, Shell; letter for Hermes, Matrix.">
         {AGENT_MARKS.map((agent) => <AgentMark key={agent} agent={agent} />)}
       </Board>
       <Board title="Machine chip" note="3031:674 · connected, reconnecting, offline.">
@@ -106,11 +114,18 @@ export function StudioGallery({ children }: StudioGalleryProps) {
         <StatusItem tone="accent">2 need you</StatusItem>
       </Board>
       <ShellGallery />
+      {showAgentFixtures && <SecretFindingGallery />}
       <ChatWorkGallery />
+      <ArchivedGallery />
       <BudgetsGallery />
       <AccountPoolGallery />
       <ExhaustedAccountsGallery />
+      <AccountGallery />
+      <FirstAgentGallery />
+      <NewProjectGallery />
       <ProviderDefaultsGallery />
+      <ProviderComputerGallery />
+      <HarnessCatalogGallery />
       {children}
     </div>
   );

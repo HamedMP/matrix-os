@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { MissionId, MissionTimestamp } from "./goals.js";
+import { MissionId, MissionTimestamp } from "#agents-orchestration/mission/goals";
 
 /** Fleet strip and drawer (85.1, 85.5), Move (85.6, 85.7) and the heavy-job queue (85.10). */
 

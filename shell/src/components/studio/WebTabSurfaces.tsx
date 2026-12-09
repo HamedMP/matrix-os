@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback } from "react";
-import { EmptyState, isMacPlatform, PaneErrorBoundary, resolveTabSurface, StudioPaneHints, tabSurfaces, useRegistry } from "@matrix-os/ui/studio";
+import { useCallback, useContext, useMemo, useState } from "react";
+import { StudioPaneChromeContext } from "@/components/terminal/studio-pane-chrome";
+import { EmptyState, isMacPlatform, PaneErrorBoundary, resolveTabSurface, StudioPaneHints, tabSurfaces, useRegistry, useStudioPageBack } from "@matrix-os/ui/studio";
 import { webStudioTerminalHints } from "./web-studio-terminal-keys";
 import { isStudioBuiltinPath } from "@matrix-os/contracts/studio";
 import { LayoutGrid } from "lucide-react";
@@ -24,6 +25,7 @@ import { remoteBrowserSurfaceForPath } from "@matrix-os/contracts";
 function RegisteredSurface({ win, active }: { win: AppWindow; active: boolean }) {
   const surfaces = useRegistry(tabSurfaces);
   const isFlagOn = useShellFlagLookup();
+  const back = useStudioPageBack();
   // The ref this window was opened with keeps its params (Factory run ticketId, Team organizationId).
   const ref = webWindowRef(win.path, "local") ?? { kind: "builtin" as const, computerId: "local", path: win.path };
   const surface = resolveTabSurface(ref, surfaces);
@@ -31,7 +33,7 @@ function RegisteredSurface({ win, active }: { win: AppWindow; active: boolean })
     return <EmptyState icon={LayoutGrid} title="This page isn't available" description="It may be turned off for your account, or not installed in this version." />;
   }
   const Surface = surface.component;
-  return <PaneErrorBoundary name={`tab:${surface.id}`}><Surface tabId={win.id} tabRef={ref} active={active} /></PaneErrorBoundary>;
+  return <PaneErrorBoundary name={`tab:${surface.id}`}><Surface tabId={win.id} tabRef={ref} active={active} onBack={surface.page ? back ?? undefined : undefined} /></PaneErrorBoundary>;
 }
 
 /**
@@ -40,6 +42,10 @@ function RegisteredSurface({ win, active }: { win: AppWindow; active: boolean })
  */
 export function WebTabSurface({ win, chat, active }: { win: AppWindow; chat?: ChatState; active: boolean }) {
   const openWindow = useWindowManager((s) => s.openWindow);
+  // Figma 3b.1 hint row summary ("2 panes · fix-ci"): the panes fill it once they know their count.
+  const [summarySlot, setSummarySlot] = useState<HTMLElement | null>(null);
+  const outerChrome = useContext(StudioPaneChromeContext);
+  const terminalChrome = useMemo(() => (outerChrome ? { ...outerChrome, summarySlot } : null), [outerChrome, summarySlot]);
   const onOpenApp = useCallback((name: string, path: string) => {
     // View destinations leave Studio through its own store; the shared bridge only knows Desktop/Canvas modes.
     const target = normalizeAppBridgeLaunchPath(path);
@@ -52,6 +58,7 @@ export function WebTabSurface({ win, chat, active }: { win: AppWindow; chat?: Ch
     return (
       <div className="st-terminal-pane">
       <div className="st-terminal-pane-body">
+      <StudioPaneChromeContext.Provider value={terminalChrome}>
       <TerminalApp
         sharedScopeId={win.sharedTerminalScopeId ?? null}
         launchTargetId={win.id}
@@ -60,9 +67,10 @@ export function WebTabSurface({ win, chat, active }: { win: AppWindow; chat?: Ch
         embeddedChrome
         sessionList={false}
       />
+      </StudioPaneChromeContext.Provider>
       </div>
       {/* Figma 3b.1 pane hints: the Herdr pane keys under the panes. */}
-      <StudioPaneHints summary={win.title} extra={webStudioTerminalHints(isMacPlatform())} />
+      <StudioPaneHints extra={webStudioTerminalHints(isMacPlatform())} summarySlot={setSummarySlot} />
       </div>
     );
   }

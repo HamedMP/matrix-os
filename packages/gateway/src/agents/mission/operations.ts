@@ -27,7 +27,7 @@ export interface MissionServices {
 /** This computer's health from the OS (MC-6.1 thresholds); other computers and accounts come from WS-3/WS-15 sources. */
 export function localFleetSource(computerId: string | null, sample: () => { load: number; cores: number; free: number; total: number } = () => ({
   load: os.loadavg()[0] ?? 0, cores: Math.max(1, os.cpus().length), free: os.freemem(), total: os.totalmem(),
-})): FleetSource {
+}), runtimeSlot = "primary"): FleetSource {
   return {
     async computers() {
       const { load, cores, free, total } = sample();
@@ -35,7 +35,7 @@ export function localFleetSource(computerId: string | null, sample: () => { load
       const ramPct = total > 0 ? Math.min(100, Math.round(((total - free) / total) * 100)) : null;
       const top = Math.max(cpuPct, ramPct ?? 0);
       const state: FleetComputer["state"] = top >= 90 ? "saturated" : top >= 70 ? "busy" : "ok";
-      return [{ computerId: computerId ?? "local", name: "This computer", state, cpuPct, ramPct, lastSeenAt: new Date().toISOString(), queuedCount: 0, saturatedSince: null }];
+      return [{ computerId: computerId ?? "local", name: runtimeSlot === "primary" ? "Main computer" : "This computer", state, cpuPct, ramPct, lastSeenAt: new Date().toISOString(), queuedCount: 0, saturatedSince: null }];
     },
     async accounts() {
       return [];
@@ -48,6 +48,7 @@ export function missionServicesFactory(deps: {
   db: Kysely<unknown> | null;
   agents: () => Promise<AgentOrchestrationServices | null>;
   fleet?: FleetSource;
+  runtimeSlot?: string;
   moveRunner?: MoveRunner | null;
   pricer?: JobComputerPricer | null;
   provisioner?: import("@matrix-os/contracts/work-computers").WorkComputerProvisioner | null;
@@ -61,7 +62,7 @@ export function missionServicesFactory(deps: {
       await bootstrapMissionDatabase(db);
       return {
         ownerId: agents.ownerId,
-        board: createBoardService({ db, fleet: deps.fleet ?? localFleetSource(agents.computerId), moveRunner: deps.moveRunner ?? null, provisioner: deps.provisioner, pricer: deps.pricer ?? null }),
+        board: createBoardService({ db, fleet: deps.fleet ?? localFleetSource(agents.computerId, undefined, deps.runtimeSlot), moveRunner: deps.moveRunner ?? null, provisioner: deps.provisioner, pricer: deps.pricer ?? null }),
         rules: createRulesService({ db, decisions: agents.approvalDecisions }),
         pages: createPagesService({ db, decisions: agents.approvalDecisions, send: (ownerId, nodeId, text) => agents.nodes.send(ownerId, nodeId, text, { name: "you", tabId: "owner" }) }),
       };
@@ -86,7 +87,9 @@ export function registerMissionOperations(deps: { services: () => Promise<Missio
       if (!(await ctx.isEnabled("studio_v2_agents")) || !(await ctx.isEnabled("agents_mission_control"))) return appOsFailure("unavailable");
       if (owners.length !== 1) return appOsFailure("unavailable");
       if (owners[0] !== principal.userId) return appOsFailure("not_found");
-      if (human && !(principal.source === "jwt" || principal.source === "platform-verified" || (principal.source === "dev-default" && env.NODE_ENV !== "production"))) {
+      // Human-only acts need browser proof the App OS path cannot see (a CLI device-flow JWT looks the same): they are
+      // served on /api/agents/mission/* (human-routes.ts). Only local dev with auth off may use them here.
+      if (human && !(principal.source === "dev-default" && env.NODE_ENV !== "production")) {
         return appOsFailure("denied");
       }
       const services = await deps.services();
@@ -101,6 +104,7 @@ export function registerMissionOperations(deps: { services: () => Promise<Missio
 
   registerOperationHandler("agents.goals.list", (p, input, ctx) => run(p, ctx, false, (s) => s.board.listGoals(s.ownerId, input)));
   registerOperationHandler("agents.goals.get", (p, input, ctx) => run(p, ctx, false, (s) => s.board.getGoal(s.ownerId, input.goalId)));
+  registerOperationHandler("agents.goals.create", (p, input, ctx) => run(p, ctx, false, (s) => s.board.createGoal(s.ownerId, input)));
   registerOperationHandler("agents.fleet.get", (p, _input, ctx) => run(p, ctx, false, (s) => s.board.fleet(s.ownerId)));
   registerOperationHandler("agents.moves.list", (p, _input, ctx) => run(p, ctx, false, async (s) => ({ moves: await s.board.listMoves(s.ownerId) })));
   registerOperationHandler("agents.moves.options", (p, input, ctx) => run(p, ctx, false, (s) => s.board.moveOptions(s.ownerId, input.nodeId)));
@@ -118,7 +122,7 @@ export function registerMissionOperations(deps: { services: () => Promise<Missio
   registerOperationHandler("agents.heavyQueue.list", (p, input, ctx) => run(p, ctx, false, async (s) => ({ items: await s.board.queued(s.ownerId, input.computerId) })));
   registerOperationHandler("agents.heavyQueue.startAnyway", (p, input, ctx) => run(p, ctx, true, (s) => s.board.startAnyway(s.ownerId, input.id)));
   registerOperationHandler("agents.heavyQueue.runElsewhere", (p, input, ctx) => run(p, ctx, true, (s) => s.board.runElsewhere(s.ownerId, input.id)));
-  registerOperationHandler("agents.pages.get", (p, input, ctx) => run(p, ctx, false, (s) => s.pages.page(s.ownerId, input.lineageId)));
+  registerOperationHandler("agents.pages.get", (p, input, ctx) => run(p, ctx, false, (s) => s.pages.page(s.ownerId, input.lineageId, input.cursor)));
   registerOperationHandler("agents.pages.send", (p, input, ctx) => run(p, ctx, false, (s) => s.pages.send(s.ownerId, input)));
   registerOperationHandler("agents.refs.search", (p, input, ctx) => run(p, ctx, false, async (s) => ({ targets: await s.pages.search(s.ownerId, input.q) })));
   registerOperationHandler("agents.backlinks.list", (p, input, ctx) => run(p, ctx, false, async (s) => ({ backlinks: await s.pages.backlinks(s.ownerId, input.lineageId) })));

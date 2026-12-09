@@ -1,6 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { createPortal } from "react-dom";
 import type { CanonicalChatApprovalDecision } from "@matrix-os/contracts";
 import { supervisedToolRetryPrompt, type SupervisedToolApproval } from "@matrix-os/contracts";
+import { Kbd } from "../studio/primitives/Kbd.js";
+import {
+  approveShortcutAria, captureTranscriptPlace, isApproveShortcut, restoreTranscriptPlace, useChatApprovalDock, useChatApprovalDockSnapshot,
+  type ApprovalShortcutOutcome, type ChatApprovalDockStore, type TranscriptPlace,
+} from "./chat-approval-dock.js";
 
 const warning = "var(--surface-warning-emphasis, var(--warning, #e0aa52))";
 const ink = "var(--text-primary, #171717)";
@@ -19,6 +25,9 @@ export function SupervisedToolApprovalBar({
   label: string;
   onReview?: () => void;
 }) {
+  // Studio docks the waiting card itself above the composer, so the bar would repeat it.
+  const docked = useChatApprovalDockSnapshot(useChatApprovalDock()?.store).dockedKey !== null;
+  if (docked) return null;
   return (
     <div
       className="mb-2 flex h-9 items-center gap-2 rounded-[10px] border py-1.5 pl-3 pr-1.5"
@@ -129,16 +138,7 @@ function SettledApproval({
   );
 }
 
-export function SupervisedToolApprovalCard({
-  approval,
-  anchorId,
-  submitting = false,
-  permissionMode,
-  onDecision,
-  onPermissionMode,
-  onTryAgain,
-  context,
-}: {
+interface SupervisedToolApprovalCardProps {
   approval: SupervisedToolApproval;
   anchorId?: string;
   /** "in <project> · <computer>" beside the actions (Figma 4.2); omitted when the host doesn't know it. */
@@ -148,16 +148,114 @@ export function SupervisedToolApprovalCard({
   onDecision?: (decision: CanonicalChatApprovalDecision) => void;
   onPermissionMode?: (mode: "supervised" | "full_access") => void;
   onTryAgain?: (prompt: string) => void;
-}) {
-  const [detailsOpen, setDetailsOpen] = useState(false);
+}
+
+/** What ⌘↵ may do for this card: approve once, never a session grant or Full access. */
+function approveByShortcut({ approval, submitting, onDecision }: Pick<SupervisedToolApprovalCardProps, "approval" | "submitting" | "onDecision">): ApprovalShortcutOutcome {
+  if (approval.kind !== "waiting" || !approval.allowOnce || !onDecision) return "unavailable";
+  if (submitting) return "busy";
+  onDecision("approve");
+  return "approved";
+}
+
+export function SupervisedToolApprovalCard(props: SupervisedToolApprovalCardProps) {
+  const dock = useChatApprovalDock();
+  const { approval, anchorId } = props;
   if (approval.kind === "allowed" || approval.kind === "declined" || approval.kind === "cancelled") {
     return <SettledApproval approval={approval} anchorId={anchorId} />;
   }
+  const context = props.context ?? dock?.context;
+  // Studio: the oldest waiting card docks above the composer and ⌘↵ approves it (Figma 4.2).
+  if (dock && anchorId && approval.kind === "waiting") return <DockableApproval {...props} approval={approval} anchorId={anchorId} context={context} store={dock.store} />;
+  return <ApprovalCardBody {...props} approval={approval} context={context} studio={Boolean(dock)} />;
+}
+
+function DockableApproval({ store, ...props }: SupervisedToolApprovalCardProps & {
+  approval: Extract<SupervisedToolApproval, { kind: "waiting" }>;
+  anchorId: string;
+  store: ChatApprovalDockStore;
+}) {
+  const { anchorId } = props;
+  const slotRef = useRef<HTMLDivElement>(null);
+  const place = useRef<TranscriptPlace | null>(null);
+  const latest = useRef(props);
+  useLayoutEffect(() => { latest.current = props; });
+  const snapshot = useChatApprovalDockSnapshot(store);
+  const dockElement = snapshot.dockedKey === anchorId ? snapshot.dock : null;
+  // Before registering: on mount this consumes nothing, so the capture taken when the card docks survives to the swap.
+  useLayoutEffect(() => {
+    const before = place.current;
+    place.current = null;
+    if (before && slotRef.current) restoreTranscriptPlace(slotRef.current, before);
+  }, [dockElement]);
+  useLayoutEffect(() => {
+    const slot = slotRef.current;
+    if (!slot) return;
+    return store.register({
+      key: anchorId,
+      slot,
+      approve: () => approveByShortcut(latest.current),
+      capture: () => { place.current = captureTranscriptPlace(slot); },
+    });
+  }, [store, anchorId]);
+  const focusSeq = snapshot.focus?.key === anchorId ? snapshot.focus.seq : null;
+  const card = <ApprovalCardBody {...props} studio focusSeq={focusSeq} onFocusLeave={() => { if (focusSeq !== null) store.requestFocus(null); }} />;
+  return (
+    <div ref={slotRef} data-approval-slot="">
+      {dockElement ? (
+        <>
+          <button type="button" className="st-approval-marker" data-approval-marker="" onClick={() => store.requestFocus(anchorId)}>
+            <span aria-hidden className="st-approval-marker-dot" />
+            Waiting for your approval below
+          </button>
+          {createPortal(card, dockElement)}
+        </>
+      ) : card}
+    </div>
+  );
+}
+
+function ApprovalCardBody({
+  approval,
+  anchorId,
+  submitting = false,
+  permissionMode,
+  onDecision,
+  onPermissionMode,
+  onTryAgain,
+  context,
+  studio,
+  focusSeq = null,
+  onFocusLeave,
+}: SupervisedToolApprovalCardProps & {
+  approval: Exclude<SupervisedToolApproval, { kind: "allowed" | "declined" | "cancelled" }>;
+  studio: boolean;
+  /** A focus request for this card (the composer's ⌘↵ moved on to it, or its marker was clicked). */
+  focusSeq?: number | null;
+  onFocusLeave?: () => void;
+}) {
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const groupRef = useRef<HTMLDivElement>(null);
+  // Also after a remount into the dock: the request stays until focus leaves the card.
+  useEffect(() => {
+    if (focusSeq === null) return;
+    const group = groupRef.current;
+    const target = group?.querySelector<HTMLElement>('[data-approval-primary]:not(:disabled)') ?? group;
+    target?.focus();
+  }, [focusSeq]);
   const expired = approval.kind === "expired";
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!studio || !isApproveShortcut(event)) return;
+    if (approveByShortcut({ approval, submitting, onDecision }) !== "approved") return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
   // One DOM, two layouts (chat-transcript.css): classic "Needs your approval" kicker over the title, or
   // Studio's Figma 4.2 head (dot · title · pill) with the kicker hidden.
   return (
-    <div id={anchorId} role="group" aria-label={expired ? "Request expired" : "Needs your approval"} className="st-approval" data-expired={expired ? "true" : undefined}>
+    <div id={anchorId} ref={groupRef} tabIndex={studio ? -1 : undefined} role="group" aria-label={expired ? "Request expired" : "Needs your approval"} className="st-approval" data-expired={expired ? "true" : undefined}
+      onKeyDown={onKeyDown}
+      onBlur={(event) => { if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) onFocusLeave?.(); }}>
       {expired ? null : <span aria-hidden className="st-approval-dot" />}
       <p className="st-approval-kicker">{expired ? "Request expired" : "Needs your approval"}</p>
       {!expired && approval.details ? (
@@ -172,7 +270,7 @@ export function SupervisedToolApprovalCard({
         {detailsOpen && approval.kind === "waiting" && approval.details ? <pre className="st-approval-pre">{approval.details}</pre> : null}
       </div>
       {approval.kind === "waiting" ? (
-        <ApprovalActions approval={approval} submitting={submitting} permissionMode={permissionMode} onDecision={onDecision} onPermissionMode={onPermissionMode} context={context} />
+        <ApprovalActions approval={approval} submitting={submitting} permissionMode={permissionMode} onDecision={onDecision} onPermissionMode={onPermissionMode} context={context} studio={studio} />
       ) : onTryAgain ? (
         <button type="button" className="st-approval-retry" onClick={() => onTryAgain(supervisedToolRetryPrompt(approval.title))}>Try again</button>
       ) : null}
@@ -187,6 +285,7 @@ function ApprovalActions({
   onDecision,
   onPermissionMode,
   context,
+  studio,
 }: {
   approval: Extract<SupervisedToolApproval, { kind: "waiting" }>;
   submitting: boolean;
@@ -194,6 +293,8 @@ function ApprovalActions({
   onDecision?: (decision: CanonicalChatApprovalDecision) => void;
   onPermissionMode?: (mode: "supervised" | "full_access") => void;
   context?: string;
+  /** Studio owns ⌘↵ (Figma 4.2): its hint and aria-keyshortcuts show only there. */
+  studio: boolean;
 }) {
   const disabled = submitting || !onDecision;
   // Full access applies from the next request, so it also approves this one; Supervised changes nothing.
@@ -204,10 +305,15 @@ function ApprovalActions({
   };
   return (
     <div className="st-approval-actions">
-      {approval.allowOnce ? <button type="button" className="st-approval-btn" data-variant="primary" disabled={disabled} onClick={() => onDecision?.("approve")}>Allow once</button> : null}
+      {approval.allowOnce ? (
+        <button type="button" className="st-approval-btn" data-variant="primary" data-approval-primary="" disabled={disabled}
+          aria-keyshortcuts={studio ? approveShortcutAria() : undefined} onClick={() => onDecision?.("approve")}>Allow once</button>
+      ) : null}
+      {approval.allowForChat ? <button type="button" className="st-approval-btn" data-variant="secondary" disabled={disabled} onClick={() => onDecision?.("approve_for_session")}>Approve for this chat</button> : null}
       {approval.decline ? <button type="button" className="st-approval-btn" data-variant="ghost" disabled={disabled} onClick={() => onDecision?.("decline")}>Not now</button> : null}
       <span className="flex-1" />
       {context ? <span className="st-approval-context">{context}</span> : null}
+      {studio && approval.allowOnce ? <Kbd shortcut="Mod+Enter" /> : null}
       {onPermissionMode ? <PermissionModeControl mode={permissionMode} onSelect={choosePermission} /> : null}
     </div>
   );

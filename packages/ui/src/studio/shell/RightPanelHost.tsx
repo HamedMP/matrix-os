@@ -1,7 +1,8 @@
 import { useRef, useState, type PointerEvent } from "react";
-import { PanelRight } from "lucide-react";
+import { PanelRight, X } from "lucide-react";
 import { useRegistry } from "../registry/create-registry.js";
-import { rightPanelTabs, visibleEntries, type RightPanelContext } from "../registry/registries.js";
+import { rightPanelTabs, visibleEntries, type RightPanelContext, type RightPanelTab } from "../registry/registries.js";
+import { IconButton } from "../primitives/IconButton.js";
 import { clampRightPanelWidth } from "../model/layout.js";
 import { PageTabs } from "../primitives/PageTab.js";
 import { PaneErrorBoundary } from "./PaneErrorBoundary.js";
@@ -17,13 +18,24 @@ export interface RightPanelHostProps {
   /** Passed to every registered tab; changes with the active tab (D22). */
   context: RightPanelContext;
   onTabError?: (name: string, errorName: string) => void;
+  /** The strip's close X (Figma 83.7); hidden when absent. */
+  onClose?: () => void;
+}
+
+/**
+ * A tab's count after its label, from the tab's own hook (one component per tab, so hook order stays stable). The
+ * prop has a hook name on purpose: a prop called `use` collides with React's `use()` under the React Compiler.
+ */
+function TabCount({ useTabCount, context }: { useTabCount: NonNullable<RightPanelTab["useCount"]>; context: RightPanelContext }) {
+  const count = useTabCount(context);
+  return count ? <span className="st-page-tab-count" aria-hidden>{count}</span> : null;
 }
 
 /**
  * Right panel host `3097:51487` (R41): a sibling of the tabs, not a window. Registered tabs (Files,
  * Changes, Search, Browser preview), each behind its own error boundary; width 240–560.
  */
-export function RightPanelHost({ tabId, onTabChange, width, onWidthChange, isFlagOn, context, onTabError }: RightPanelHostProps) {
+export function RightPanelHost({ tabId, onTabChange, width, onWidthChange, isFlagOn, context, onTabError, onClose }: RightPanelHostProps) {
   const tabs = visibleEntries(useRegistry(rightPanelTabs), isFlagOn);
   const active = tabs.find((tab) => tab.id === tabId) ?? tabs[0] ?? null;
   const start = useRef<{ x: number; width: number } | null>(null);
@@ -62,9 +74,11 @@ export function RightPanelHost({ tabId, onTabChange, width, onWidthChange, isFla
         />
       ) : null}
       {ghost !== null ? <div className="st-right-panel-ghost" style={{ width: ghost }} aria-hidden /> : null}
-      {tabs.length > 0 ? (
+      {tabs.length > 0 || onClose ? (
         <div className="st-right-panel-tabs">
-          <PageTabs label="Right panel" value={active?.id ?? ""} onChange={onTabChange} items={tabs.map((tab) => ({ id: tab.id, label: tab.label }))} />
+          <PageTabs label="Right panel" value={active?.id ?? ""} onChange={onTabChange}
+            items={tabs.map((tab) => ({ id: tab.id, label: tab.label, badge: tab.useCount ? <TabCount key={tab.id} useTabCount={tab.useCount} context={context} /> : undefined }))} />
+          {onClose ? <IconButton icon={X} label="Close right panel" className="st-right-panel-close" onClick={onClose} /> : null}
         </div>
       ) : null}
       <div className="st-right-panel-body">

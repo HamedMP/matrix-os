@@ -1,21 +1,29 @@
 "use client";
 import { useAuth } from "@clerk/nextjs";
 import {
+  HostedComputerRow,
   OwnedComputersPanel,
   ownedComputersAvailability,
-  type OwnedComputersTransport,
 } from "@matrix-os/ui/owned-computers";
-import { useMemo, useSyncExternalStore } from "react";
+import { openComputer, studioHost } from "@matrix-os/ui/studio";
+import { useConnectionHealth } from "@/hooks/useConnectionHealth";
+import { WEB_COMPUTER_ID } from "@/components/studio/WebComputersPage";
+import { createContext, useContext, useMemo, useSyncExternalStore } from "react";
 import { isSelfHostedRuntime, runtimeSubstrate } from "@/lib/self-host-mode";
 import { announceComputersChanged } from "@/lib/computers-changed";
 
-const REQUEST_TIMEOUT_MS = 10_000;
+import { createOwnedComputersFetchTransport } from "@/lib/owned-computers-transport";
+import { ADD_COMPUTER_TITLE, COMPUTE_NODES_FLAG, ComputeNodeDetailPanel, addComputerTabRef, computeNodesClient, useComputeNodeRows } from "@matrix-os/ui/compute-onboarding";
+import { useShellFlagLookup } from "@/components/studio/use-shell-studio-flags";
+
 const subscribeRuntime = () => () => {};
 const serverRuntime = () => null;
 const readRuntime = () => ownedComputersAvailability({ selfHosted: isSelfHostedRuntime(), substrate: runtimeSubstrate() })
   + (isSelfHostedRuntime() ? ":self" : ":hosted");
 
 function SectionFrame({ children }: { children: React.ReactNode }) {
+  // Studio Settings (Figma 3g.8): the breadcrumb names the page and the 720 column frames it.
+  if (useContext(StudioFrame)) return <div>{children}</div>;
   return (
     <div className="mx-auto w-full max-w-2xl p-5 sm:p-8">
       <h2 className="hidden text-xl font-semibold md:block">Computers</h2>
@@ -27,40 +35,14 @@ function SectionFrame({ children }: { children: React.ReactNode }) {
   );
 }
 
-/**
- * Same-origin platform transport. Hosted shells add the Clerk bearer; an
- * enrolled owned computer has no Clerk provider and relies on the
- * app.matrix-os.com session cookie that routed this page.
- */
-function createOwnedComputersFetchTransport(getBearer: (() => Promise<string | null>) | null): OwnedComputersTransport {
-  async function send(path: string, init: RequestInit & { signal?: AbortSignal }): Promise<Response> {
-    const bearer = getBearer ? await getBearer() : null;
-    if (getBearer && !bearer) throw new Error("Sign in required");
-    const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
-    const response = await fetch(path, {
-      ...init,
-      credentials: "include",
-      cache: "no-store",
-      redirect: "error",
-      headers: { accept: "application/json", ...(bearer ? { authorization: `Bearer ${bearer}` } : {}), ...init.headers },
-      signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
-    });
-    if (!response.ok) {
-      await response.body?.cancel();
-      throw new Error("Owned computers request failed");
-    }
-    return response;
-  }
-  return {
-    async get(path, init) { return (await send(path, { method: "GET", signal: init?.signal })).json(); },
-    async patch(path, body) {
-      return (await send(path, { method: "PATCH", body: JSON.stringify(body), headers: { "content-type": "application/json" } })).json();
-    },
-    async remove(path) { await (await send(path, { method: "DELETE" })).body?.cancel(); },
-  };
+const StudioFrame = createContext(false);
+
+/** `studio`: rendered as a Studio Settings page (Figma 3g.8) instead of the Settings window. */
+export function ComputersSection({ studio = false }: { studio?: boolean } = {}) {
+  return <StudioFrame.Provider value={studio}><ComputersContent /></StudioFrame.Provider>;
 }
 
-export function ComputersSection() {
+function ComputersContent() {
   const runtime = useSyncExternalStore(subscribeRuntime, readRuntime, serverRuntime);
   if (runtime === null) return <SectionFrame><p className="text-sm">Checking connection…</p></SectionFrame>;
   if (runtime.startsWith("hosted-account")) {
@@ -69,20 +51,62 @@ export function ComputersSection() {
   return runtime.endsWith(":self") ? <EnrolledComputers /> : <ManagedComputers />;
 }
 
+/** Figma 3g.8: paired matrix-node machines are rows of the same "Your computers" card; a row's chevron opens its detail. */
+function useNodeRows() {
+  const isFlagOn = useShellFlagLookup();
+  return useComputeNodeRows({ enabled: isFlagOn(COMPUTE_NODES_FLAG), withDetail: true });
+}
+
+/** The open node's detail in place of the list (Figma 3g.8 chevron); Back or a removal returns to the list. */
+function NodeDetail({ nodes }: { nodes: ReturnType<typeof useNodeRows> }) {
+  if (!nodes.selected) return null;
+  return (
+    <SectionFrame>
+      <ComputeNodeDetailPanel key={nodes.selected.id} node={nodes.selected} at={nodes.at} client={computeNodesClient()}
+        onBack={nodes.closeDetail} onRemoved={() => { nodes.closeDetail(); nodes.refresh(); }} />
+    </SectionFrame>
+  );
+}
+
+/** Add › Pair with matrix-node opens the Add a computer tab (Studio only; the window keeps its own page). */
+function usePairNode() {
+  const isFlagOn = useShellFlagLookup();
+  const studio = useContext(StudioFrame);
+  return studio && isFlagOn(COMPUTE_NODES_FLAG)
+    ? () => studioHost.host.openTab(addComputerTabRef(), { title: ADD_COMPUTER_TITLE })
+    : undefined;
+}
+
 function EnrolledComputers() {
   const transport = useMemo(() => createOwnedComputersFetchTransport(null), []);
-  return <SectionFrame><OwnedComputersPanel scope="enrolled-owned-computer" transport={transport} onChanged={announceComputersChanged} /></SectionFrame>;
+  const nodes = useNodeRows();
+  const onPairNode = usePairNode();
+  if (nodes.selected) return <NodeDetail nodes={nodes} />;
+  return <SectionFrame><OwnedComputersPanel scope="enrolled-owned-computer" transport={transport} onChanged={announceComputersChanged} trailingRows={nodes.rows} onPairNode={onPairNode} /></SectionFrame>;
 }
 
 function ManagedComputers() {
   const { userId, sessionId, getToken } = useAuth();
+  const nodes = useNodeRows();
+  const onPairNode = usePairNode();
   const transport = useMemo(
     () => createOwnedComputersFetchTransport(async () => (userId ? getToken() : null)),
     [userId, getToken],
   );
+  if (nodes.selected) return <NodeDetail nodes={nodes} />;
   return (
     <SectionFrame>
-      <OwnedComputersPanel scope={JSON.stringify([userId, sessionId])} transport={transport} onChanged={announceComputersChanged} />
+      <OwnedComputersPanel scope={JSON.stringify([userId, sessionId])} transport={transport} onChanged={announceComputersChanged}
+        leadingRow={<MainComputerRow />} trailingRows={nodes.rows} onPairNode={onPairNode} />
     </SectionFrame>
   );
+}
+
+/** The hosted computer this shell runs on, from its live connection (WS-15: runtime inventory, not the owned list). */
+function MainComputerRow() {
+  const studio = useContext(StudioFrame);
+  const state = useConnectionHealth((s) => s.state);
+  const connection = state === "connected" ? "connected" : state === "disconnected" ? "offline" : "reconnecting";
+  return <HostedComputerRow name="Main computer" detail="Matrix computer" connection={connection}
+    onOpen={studio ? () => openComputer(WEB_COMPUTER_ID, "Main computer") : undefined} />;
 }

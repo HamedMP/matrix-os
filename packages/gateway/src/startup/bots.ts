@@ -156,6 +156,7 @@ export async function runConnectionReconciliationPass(
 }
 
 export interface BotServices extends RoutineOriginStartup {
+  readonly hasBoundScopeWorker: boolean;
   mailboxes?: EmployeeMailboxes;
   routineCli?: RoutineCliRuntime;
   routineDestination?: ReturnType<typeof createRoutineCliDestinationService>;
@@ -611,6 +612,7 @@ export async function startBots(options: {
   routineOriginRuntime.routineOrigin?.start();
   return {
     ...routineOriginRuntime, routineCli, routineDestination,
+    get hasBoundScopeWorker() { return registry.size > 0; },
     ...(copyLifecycle ? { purgeGoogleAccount: copyLifecycle.purgeAccount } : {}),
     recipes,
     routines,

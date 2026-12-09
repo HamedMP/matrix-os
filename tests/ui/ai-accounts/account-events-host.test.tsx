@@ -42,13 +42,19 @@ describe("account events host", () => {
     ]);
   });
 
-  it("shows a recent switch once, with Undo", async () => {
-    const c = client({ exhausted: vi.fn(async () => []) });
-    render(<AccountEventsHost client={c} now={() => NOW} />);
-    expect(await screen.findByText(/Switched to/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
-    await waitFor(() => expect((c as { undo: ReturnType<typeof vi.fn> }).undo).toHaveBeenCalledWith(switched.id));
-    await waitFor(() => expect(screen.queryByText(/Switched to/)).toBeNull());
+  it("keeps the session paused until the owner explicitly resumes on the offered account", async () => {
+    const resume = vi.fn(async () => undefined);
+    const offer = { ...switched, outcome: "asked", fromLabel: "Claude Max", window: "5h", resumeAvailable: true, resetsAt: "2026-12-08T09:02:00.000Z" };
+    const c = { switches: async () => [offer], exhausted: async () => [], resume, choose: vi.fn(), undo: vi.fn() };
+    render(<AccountEventsHost client={c as never} now={() => NOW}
+      notificationHost={({ eventId, children }) => <section aria-label={eventId}>{children}</section>} />);
+    expect(await screen.findByText("Claude Max hit its 5h limit")).toBeTruthy();
+    expect(screen.getByRole("region", { name: switched.id }).textContent).toContain("Claude Max hit its 5h limit");
+    expect(screen.getByRole("button", { name: "Wait 2h 14m" })).toBeTruthy();
+    expect(resume).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Resume on Team seat" }));
+    await waitFor(() => expect(resume).toHaveBeenCalledExactlyOnceWith(switched.id));
+    await waitFor(() => expect(screen.queryByText("Claude Max hit its 5h limit")).toBeNull());
   });
 
   it("asks once and sends the answer once; a failed answer keeps the dialog", async () => {

@@ -27,6 +27,7 @@ vi.mock("@matrix-os/ui", async () => ({
 }));
 
 import AgentsProvidersAdapter from "../../desktop/src/renderer/src/features/settings/AgentsProvidersAdapter";
+import { useStudioTarget } from "../../desktop/src/renderer/src/features/studio/studio-actions";
 import * as providerActions from "../../desktop/src/renderer/src/features/settings/provider-settings-desktop-adapter";
 
 describe("desktop shared agents and providers adapter", () => {
@@ -57,6 +58,7 @@ describe("desktop shared agents and providers adapter", () => {
 
   afterEach(() => {
     cleanup();
+    useStudioTarget.setState(useStudioTarget.getInitialState(), true);
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     useConnection.setState(useConnection.getInitialState(), true);
@@ -185,6 +187,21 @@ describe("desktop shared agents and providers adapter", () => {
     expect(signalWasAborted).toBe(false);
     expect(completed).toBe(false);
     expect(openExternal).not.toHaveBeenCalled();
+  });
+
+  it("keeps the hosted provider transport unmounted for an unpaired This Mac or another selected computer", () => {
+    useStudioTarget.getState().setSelection("local");
+    render(<AgentsProvidersAdapter studioRoutes />);
+    expect(screen.getByText(/Connect This (Mac|computer) to manage its providers\./)).toBeTruthy();
+    expect(mocks.controller).not.toHaveBeenCalled();
+    expect(useConnection.getState().api?.forRuntime).not.toHaveBeenCalled();
+
+    act(() => useStudioTarget.getState().setSelection("computer:vm-2"));
+    expect(screen.getByTestId("shared-agents-providers-view")).toBeTruthy();
+    const calls = mocks.controller.mock.calls.length;
+    act(() => useStudioTarget.getState().setSelection("computer:other"));
+    expect(screen.queryByTestId("shared-agents-providers-view")).toBeNull();
+    expect(mocks.controller).toHaveBeenCalledTimes(calls);
   });
 
   it("renders the shared view with an owner-, runtime-, and credential-scoped controller", () => {

@@ -9,7 +9,7 @@ import { minutesAgo } from "../studio-section/fixture.js";
  * same screens: 85.1 Board, 85.2 goal drawer, 85.5 Fleet, 85.6/85.7 Move, 85.8 Activity, 85.9 rules,
  * 85.10 heavy queue, 85.19-85.22 capacity.
  */
-export type MissionStory = "board" | "saturated" | "placement" | "pressure" | "archive" | "stale";
+export type MissionStory = "board" | "first-goal" | "saturated" | "placement" | "pressure" | "archive" | "stale";
 type Clock = () => Date;
 
 type GoalSeed = [id: string, title: string, subtitle: string, state: GoalSummary["state"], layers: [number, number], prLine: string | null, ci: GoalSummary["ci"], findings: string | null, qa: GoalSummary["qa"], last: string, needsYou: number, ageMin: number];

@@ -73,7 +73,6 @@ import {
 } from "@/lib/terminal-launch";
 import { enqueueExistingProviderTerminal } from "@/lib/provider-terminal-session";
 import { TerminalAttentionNotifier } from "./terminal/TerminalAttentionNotifier";
-import { AgentNotificationHost } from "./agents/AgentNotificationHost";
 import { useOpenTerminalSession } from "./terminal/useOpenTerminalSession";
 import {
   OPEN_PROVIDER_SETTINGS_EVENT,
@@ -160,7 +159,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
 
   const [interacting, setInteracting] = useState(false);
   const [taskBoardOpen, setTaskBoardOpen] = useState(false);
-  const { settingsOpen, settingsDefaultSection, settingsNavigationRequestId, setSettingsOpen, openSettings, toggleSettings } = useSettingsNavigation();
+  const { settingsOpen, settingsDefaultSection, settingsSectionExplicit, settingsNavigationRequestId, setSettingsOpen, openSettings, toggleSettings } = useSettingsNavigation();
   // D29: an app asked for Settings › Connect Apps (its service stays in the store for that section).
   const settingsLinkRequest = useSettingsLinkRequests((state) => state.request);
   useEffect(() => {
@@ -490,7 +489,8 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
 
   useEffect(() => {
     const openProviderSettings = () => {
-      openSettings();
+      // Named, so an account without a plan still lands on Agents & providers, not Billing.
+      openSettings("agents-providers");
       setTaskBoardOpen(false);
     };
     const openProviderTerminal = (event: Event) => {
@@ -1304,7 +1304,6 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
           {desktopMode === "canvas" && <CanvasRenderer apps={apps} studio={studioCanvas ? studioCanvasActions : undefined} />}
 
           <TerminalAttentionNotifier />
-          <AgentNotificationHost />
           <ShellAccountEvents />
 
           {desktopMode !== "canvas" && windows.filter((w) => !w.minimized).length === 0 &&
@@ -1354,6 +1353,7 @@ export function Desktop({ launchAppPath, sharedTerminalScopeId, onOpenCommandPal
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
         defaultSection={settingsDefaultSection}
+        sectionExplicit={settingsSectionExplicit}
         navigationRequestId={settingsNavigationRequestId}
         onOpenAgentTerminal={(action) => {
           setSettingsOpen(false);

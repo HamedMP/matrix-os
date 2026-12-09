@@ -31,7 +31,7 @@ describe("Electron Studio AI usage", () => {
   it("syncs this Mac's usage into the selected computer before reading it", async () => {
     const { default: AiUsageStudioPage } = await import("../../desktop/src/renderer/src/features/settings/sections/AiUsageStudioPage");
     render(<AiUsageStudioPage />);
-    expect(await screen.findByText("No AI usage yet")).toBeTruthy();
+    expect(await screen.findByText("No usage yet")).toBeTruthy();
     expect(loadDesktopUsage).toHaveBeenCalledTimes(1);
     expect(invoke).toHaveBeenCalledWith("runtime:ai-usage-sync", { runtimeSlot: "studio", authGeneration: 3, force: false });
   });

@@ -88,6 +88,8 @@ import {
   terminalWebSocketPathForSession,
 } from "./terminal-session-id";
 import { createXtermLogger } from "./xterm-logger";
+import { afterFirstPaint, terminalWebglPool, type WebglLease } from "@matrix-os/ui/terminal-webgl";
+import { createTerminalCreditAcker, type TerminalCreditAcker } from "@matrix-os/ui/terminal-credit";
 import { buildTerminalConnectionQuery } from "./terminal-connection-query";
 import { createColdReplayVisibility, type ColdReplayVisibility } from "./cold-replay-visibility";
 import { parseTerminalServerMessage, stripTerminalControls } from "./terminal-server-message";
@@ -204,6 +206,10 @@ export function TerminalPane({
   const webglAddonRef = useRef<DisposableWebglAddon | null>(null);
   const webglContextLossDisposableRef = useRef<{ dispose: () => void } | null>(null);
   const webglRecreateAttemptedRef = useRef(false);
+  // One of the window's bounded WebGL contexts (spec 2772 P9); evicted, the pane draws with the DOM renderer.
+  const webglLeaseRef = useRef<WebglLease | null>(null);
+  // credit-v1 acks (spec 2772 P7); kept across cache restores that reuse the socket and its offer.
+  const creditAckerRef = useRef<TerminalCreditAcker | null>(null);
   const onDataDisposableRef = useRef<{ dispose: () => void } | null>(null);
   const onBinaryDisposableRef = useRef<{ dispose: () => void } | null>(null);
   const binaryInputSupportedRef = useRef(false);
@@ -227,7 +233,7 @@ export function TerminalPane({
   const [clipboardFeedback, setClipboardFeedback] = useState<TerminalClipboardFeedback | null>(null);
   const [connectionNotice, setConnectionNotice] = useState<ConnectionNotice | null>(null);
   const [controlsConnection, setControlsConnection] = useState<{ sessionName: string | null; connected: boolean }>({ sessionName: null, connected: false });
-  const { controls, handleKeyEvent: handleControlKeyEvent } = useWebTerminalControls({
+  const { controls, handleKeyEvent: handleControlKeyEvent, paneMenu } = useWebTerminalControls({
     paneId, sessionName: controlsConnection.sessionName,
     enabled: controlsConnection.connected && isFocused && !isClosing,
     wsRef, termRef,
@@ -605,6 +611,8 @@ export function TerminalPane({
       // renderer (the default once no WebGL addon is loaded).
       const disposeWebgl = () => {
         teardownWebglSubscription();
+        webglLeaseRef.current?.release();
+        webglLeaseRef.current = null;
         const addon = webglAddonRef.current;
         webglAddonRef.current = null;
         if (addon) {
@@ -646,6 +654,16 @@ export function TerminalPane({
       let fitAddon: FitAddon;
       let searchAddon: unknown = null;
       let webglAddon: unknown = null;
+      let cancelWebglAfterPaint: (() => void) | null = null;
+      // Acks ride the pane's current socket; a gateway without credit-v1 never gets one.
+      const creditAcker = creditAckerRef.current ??= createTerminalCreditAcker({
+        send: (ack) => {
+          const ref = parseTerminalRefKey(sessionIdRef.current);
+          if (ref && wsRef.current?.readyState === WebSocket.OPEN) {
+            wsRef.current.send(JSON.stringify({ type: "credit", terminalRef: ref, ...ack }));
+          }
+        },
+      });
       let coldReplayVisibility: ColdReplayVisibility | null = null;
       let webSocketConnectPending = false;
       const xtermTheme = buildXtermTheme(theme, terminalThemeId, accountXtermTheme);
@@ -742,6 +760,12 @@ export function TerminalPane({
           const addon = new WebglAddon();
           term.loadAddon(addon);
           webglAddonRef.current = addon;
+          webglLeaseRef.current?.release();
+          webglLeaseRef.current = terminalWebglPool.acquire(() => {
+            log("webgl-evicted");
+            webglLeaseRef.current = null;
+            disposeWebgl();
+          });
           wireWebglContextLoss(addon);
           log("webgl-enabled");
           return addon;
@@ -858,10 +882,17 @@ export function TerminalPane({
         applyAccountAppearanceRef.current();
         scheduleStableFit();
 
-        // GPU renderer — instantiated after open() + initial fit(). Falls back
-        // to the DOM renderer automatically if WebGL is unavailable or the GL
-        // context is later lost (see enableWebgl / wireWebglContextLoss).
-        webglAddon = await enableWebgl();
+        // GPU renderer — after open(), the initial fit() and the first paint,
+        // so it never delays a terminal opening (spec 2772 P9). Falls back to
+        // the DOM renderer if WebGL is unavailable, evicted from the pool or
+        // its context is lost (see enableWebgl / wireWebglContextLoss).
+        if (!webglDisabled) {
+          cancelWebglAfterPaint = afterFirstPaint(() => {
+            void enableWebgl().then((addon) => {
+              webglAddon = addon;
+            });
+          });
+        }
 
         // Search addon
         try {
@@ -1163,10 +1194,16 @@ export function TerminalPane({
         };
 
         ws.onmessage = (evt) => {
+          const raw = typeof evt.data === "string" ? evt.data : "";
           if (!isCurrentWs()) {
+            // Output this pane no longer shows still counts as taken under credit-v1;
+            // otherwise a socket kept across a cache restore would stall at its window.
+            if (wsRef.current === ws && raw.includes("\"end\"")) {
+              const dropped = parseTerminalServerMessage(raw);
+              if (dropped?.type === "output" && dropped.end !== null) creditAcker.written(dropped.end, creditAcker.token());
+            }
             return;
           }
-          const raw = typeof evt.data === "string" ? evt.data : "";
           const msg = parseTerminalServerMessage(raw);
           if (!msg) {
             return;
@@ -1189,6 +1226,7 @@ export function TerminalPane({
               binaryInputSupportedRef.current = msg.capabilities.includes("binary-input-v1");
               hasWriteOwnershipRef.current = msg.ownership === "writer";
               nativeHistory.attach(msg.capabilities.includes("native-scroll-v1"));
+              creditAcker.offer(msg.credit);
               hasExclusiveOwnershipRef.current = msg.leaseEpoch !== null;
               requestedOwnershipRef.current = hasExclusiveOwnershipRef.current
                 ? "exclusive"
@@ -1244,12 +1282,20 @@ export function TerminalPane({
               applyCanonicalGridSize(msg);
               break;
 
-            case "output":
-              term.write(transformTerminalOutputForCompat(
+            case "output": {
+              const outputText = transformTerminalOutputForCompat(
                 msg.data,
                 compatModeRef.current,
                 codexCompatTransformRef.current ?? createCodexTuiCompatTransform(buildXtermTheme(theme, terminalThemeId, accountXtermTheme)),
-              ));
+              );
+              const creditEnd = msg.end;
+              if (creditEnd === null) {
+                term.write(outputText);
+              } else {
+                // credit-v1: the bytes count as consumed once xterm has parsed them.
+                const creditToken = creditAcker.token();
+                term.write(outputText, () => creditAcker.written(creditEnd, creditToken));
+              }
               if (msg.seq !== null) {
                 lastSeqRef.current = Math.max(lastSeqRef.current, msg.seq + 1);
                 hasReplayCursorRef.current = true;
@@ -1279,6 +1325,16 @@ export function TerminalPane({
                   commandBlockBufferRef.current = commandBlockBufferRef.current.slice(-1_000_000);
                 }
               }
+              break;
+            }
+
+            case "resync":
+              // credit-v1: this viewer fell behind; an authoritative screen follows and replaces it.
+              log("credit-resync", { reason: msg.reason, generation: msg.generation });
+              creditAcker.resync(msg.generation);
+              hasReplayCursorRef.current = false;
+              clearLinkDetectTimer();
+              outputBufferRef.current = "";
               break;
 
             case "snapshot":
@@ -1529,6 +1585,7 @@ export function TerminalPane({
       document.addEventListener("visibilitychange", onVisibilityChange);
 
       const onLinkContextMenu = (event: MouseEvent) => {
+        if (paneMenu) return; // Studio: the pane menu (Figma 19.5) owns right-click.
         const cell = terminalCellFromPointer(term, event.clientX, event.clientY);
         const link = cell ? findTerminalLinkAtCell(term, cell) : null;
         event.preventDefault();
@@ -1636,7 +1693,11 @@ export function TerminalPane({
         // Drop the context-loss subscription on every path. Cache paths dispose
         // the live WebGL renderer before detaching the retained xterm element;
         // destroy paths let term.dispose() dispose loaded addons.
+        cancelWebglAfterPaint?.();
         teardownWebglSubscription();
+        // Every path gives the pool slot back; the addon itself goes with the terminal or below.
+        webglLeaseRef.current?.release();
+        webglLeaseRef.current = null;
         onDataDisposableRef.current?.dispose();
         onDataDisposableRef.current = null;
         onBinaryDisposableRef.current?.dispose();
@@ -1892,9 +1953,7 @@ export function TerminalPane({
               padding: "0 4px",
               lineHeight: 1,
             }}
-          >
-            x
-          </button>
+          >x</button>
         </div>
       )}
       {connectionNotice && !clipboardFeedback && (

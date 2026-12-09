@@ -815,8 +815,9 @@ function WorkTabContent({
     <div
       ref={workRef}
       data-chat-notification-host={!hostedChrome || undefined}
-      className={`relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${hostedChrome && hasInspector ? "[&_[data-slot=shared-chat-surface]]:pt-12" : ""}`}
-      style={{ paddingTop: hostedChrome && agentsOpen ? "3rem" : undefined }}
+      /* Hosted in Studio, the shared subheader (40px, Figma 3b.2/4.2) overlays the top; content starts below it. */
+      className={`relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${hostedChrome && hasInspector ? "[&_[data-slot=shared-chat-surface]]:pt-10" : ""}`}
+      style={{ paddingTop: hostedChrome && agentsOpen ? "2.5rem" : undefined }}
       data-chat-header-reserved={hostedChrome && (hasInspector || agentsOpen) || undefined}
       data-layout={layout}
       data-pane={layout === "narrow" ? narrowPane : undefined}

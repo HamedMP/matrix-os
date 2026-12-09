@@ -64,8 +64,11 @@ describe("createInventoryAgentsSource", () => {
     await flush();
     resolveFirst([row("primary")]);
     await flush();
+    expect(source.rowFor("primary")).toBeNull();
+    expect(source.rowFor("preview-9")).toEqual(row("preview-9"));
     expect(latest().map((c) => c.computerId)).toEqual(["preview-9"]);
     source.stop();
+    expect(source.rowFor("preview-9")).toBeNull();
     expect(signals[1]!.aborted).toBe(true);
     expect(latest()).toEqual([]);
   });

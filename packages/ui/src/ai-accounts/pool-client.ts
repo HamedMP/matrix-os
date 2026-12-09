@@ -1,6 +1,7 @@
 import {
   AccountPoolSchema,
   PoolCandidateSchema,
+  RUN_POLICY_MEDIA_TYPE,
   type AccountPool,
   type AccountPoolUpdate,
   type PoolCandidate,
@@ -42,11 +43,13 @@ export function createAccountPoolClient(fetcher: Fetcher): AccountPoolClient {
   const timeout = (signal?: AbortSignal) => AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(10_000)]);
   return {
     async get(harness, signal) {
-      return AccountPoolSchema.parse(await json(await fetcher(`/api/ai/accounts/pool?harness=${harness}`, { signal: timeout(signal) })));
+      return AccountPoolSchema.parse(await json(await fetcher(`/api/ai/accounts/pool?harness=${harness}`, {
+        headers: { accept: RUN_POLICY_MEDIA_TYPE }, signal: timeout(signal),
+      })));
     },
     async update(update) {
       return AccountPoolSchema.parse(await json(await fetcher("/api/ai/accounts/pool", {
-        method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(update), signal: timeout(),
+        method: "PUT", headers: { "content-type": "application/json", accept: RUN_POLICY_MEDIA_TYPE }, body: JSON.stringify(update), signal: timeout(),
       })));
     },
     async remove(memberId) {
