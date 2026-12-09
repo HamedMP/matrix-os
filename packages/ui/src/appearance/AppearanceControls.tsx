@@ -28,7 +28,6 @@ export function AppearanceControls({ value, resolvedMode, pending, error, onChan
       <div style={{ display: 'flex', gap: 8 }}>{(['light', 'dark', 'system'] as const).map(mode => <button type="button" disabled={pending} key={mode} aria-pressed={value.mode === mode} style={button(value.mode === mode)} onClick={() => change({ mode })}>{mode === 'system' ? 'System' : mode === 'light' ? 'Light' : 'Dark'}</button>)}</div>
       <span style={{ color: variant.chrome.mutedForeground, fontSize: 12 }}>New installations start in Matrix light. System follows your device.</span>
     </section>}
-    <ThemePreview variant={variant} fontFamily={font.family} monoFamily={mono.family} />
     {showThemePickers && <section style={{ display: 'grid', gap: 12 }} aria-label="Themes">
       <strong>Theme</strong>
       <div role="radiogroup" aria-label="Theme" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 10 }}>
@@ -56,7 +55,7 @@ export function AppearanceControls({ value, resolvedMode, pending, error, onChan
         <label style={{ display: 'grid', gap: 6, flex: '1 1 180px' }}>Code font<select aria-label="Code font" style={fieldStyle} disabled={pending} value={value.monoFontId} onChange={e => change({ monoFontId: e.target.value as MonoFontId })}>{MONO_FONT_OPTIONS.map(f => <option key={f.id} value={f.id}>{f.label}</option>)}</select></label>
       </div>
     </section>
-    <section style={{ display: 'grid', gap: 12 }} aria-label="Custom theme"><div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}><strong>Your colors</strong><button type="button" style={button(false)} disabled={pending} onClick={startCustom}>{value.customTheme ? 'Edit custom theme' : 'Create custom theme'}</button></div>
+    {showThemePickers && <section style={{ display: 'grid', gap: 12 }} aria-label="Custom theme"><div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}><strong>Your colors</strong><button type="button" style={button(false)} disabled={pending} onClick={startCustom}>{value.customTheme ? 'Edit custom theme' : 'Create custom theme'}</button></div>
       <span style={{ color: variant.chrome.mutedForeground, fontSize: 12 }}>Start from a preset. Text contrast adjusts for readability.</span>
       {draft && <>
         <label style={{ display: 'grid', gap: 6 }}>Base theme<select style={fieldStyle} value={draft.baseThemeId} onChange={e => setDraft({ ...draft, baseThemeId: e.target.value })}>{unifiedThemes.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
@@ -69,7 +68,8 @@ export function AppearanceControls({ value, resolvedMode, pending, error, onChan
         })}</div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}><button type="button" disabled={pending} style={button(true)} onClick={() => change({ themeId: 'custom', customTheme: draft })}>Save custom theme</button><button type="button" disabled={pending} style={button(false)} onClick={() => setDraft({ ...draft, [editingMode]: {} })}>Reset {editingMode} colors</button><button type="button" style={button(false)} onClick={() => setDraft(null)}>Close editor</button></div>
       </>}
-    </section>
+    </section>}
+    <ThemePreview variant={variant} fontFamily={font.family} monoFamily={mono.family} />
     {pending && <p role="status">Saving appearance…</p>}
     {error && <p role="alert">{error}</p>}
   </div>;

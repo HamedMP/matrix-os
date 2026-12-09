@@ -86,7 +86,7 @@ describe("AppearanceSection", () => {
     expect(screen.queryByRole("region", { name: "Color mode" })).toBeNull();
     expect(screen.queryByRole("radiogroup", { name: "Theme" })).toBeNull();
     expect(screen.getByLabelText("Interface font")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Create custom theme" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Create custom theme" })).toBeNull();
     expect(screen.getByRole("button", { name: ZOOM_IN_LABEL })).toBeTruthy();
   });
 

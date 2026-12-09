@@ -119,7 +119,7 @@ describe("AppearanceSection warning logs", () => {
     expect(queryByRole("region", { name: "Color mode" })).toBeNull();
     expect(queryByRole("radiogroup", { name: "Theme" })).toBeNull();
     expect(getByLabelText("Interface font")).toBeTruthy();
-    expect(getByRole("button", { name: "Edit custom theme" })).toBeTruthy();
+    expect(queryByRole("button", { name: "Edit custom theme" })).toBeNull();
     expect(getByRole("heading", { name: "Dock" })).toBeTruthy();
   });
 
