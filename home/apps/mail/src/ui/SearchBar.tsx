@@ -48,7 +48,7 @@ export const SearchBar = forwardRef<HTMLInputElement, SearchBarProps>(function S
           type="search"
           className="oui-input mail-search__input"
           aria-label="Search mail"
-          placeholder="Search mail  (from:  subject:  has:attachment  is:unread)"
+          placeholder="Search mail (from: subject: has:attachment is:unread)"
           value={text}
           maxLength={MAX_QUERY_CHARS}
           onChange={(event) => apply(event.target.value)}

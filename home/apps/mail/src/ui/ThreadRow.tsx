@@ -8,12 +8,17 @@ import type { ThreadSummary } from "../../../_shared/office-accounts/types/mail"
 import type { ThreadKey } from "../model";
 import { formatListTime, senderLabel } from "./format";
 
-export const THREAD_ROW_HEIGHT = 72;
+export { ROW_HEIGHT as THREAD_ROW_HEIGHT } from "./row-layout";
 
 export interface ThreadRowProps {
   threadKey: ThreadKey;
   summary: ThreadSummary;
   index: number;
+  /** Pixel position in the list canvas. */
+  top: number;
+  height: number;
+  /** An agent draft for this conversation waits for the owner's review (Figma M10.4 pill). */
+  review: boolean;
   selected: boolean;
   focused: boolean;
   open: boolean;
@@ -28,7 +33,7 @@ export interface ThreadRowProps {
 }
 
 function ThreadRowView(props: ThreadRowProps) {
-  const { threadKey: key, summary, index, selected, focused, open, pending, now, timeZone, ownAddresses } = props;
+  const { threadKey: key, summary, index, top, height, review, selected, focused, open, pending, now, timeZone, ownAddresses } = props;
   const subject = summary.subject.trim() || "(no subject)";
   const time = formatListTime(summary.lastMessageAt, now, timeZone);
   const classes = [
@@ -47,7 +52,7 @@ function ThreadRowView(props: ThreadRowProps) {
       aria-current={open ? "true" : undefined}
       aria-rowindex={index + 1}
       className={classes}
-      style={{ top: index * THREAD_ROW_HEIGHT, height: THREAD_ROW_HEIGHT }}
+      style={{ top, height }}
       draggable
       data-thread-key={key}
       onClick={(event) => props.onRowClick(key, event)}
@@ -80,6 +85,7 @@ function ThreadRowView(props: ThreadRowProps) {
         </div>
         <div className="mail-row__subject">{subject}</div>
         <div className="mail-row__snippet">{summary.snippet}</div>
+        {review && <span className="mail-row__review">Draft by The rabbit · review</span>}
       </div>
     </div>
   );
