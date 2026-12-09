@@ -141,7 +141,9 @@ describe('owned machine enrollment and machine routes', () => {
     const paidId = 'c0ffee01-1234-4123-a456-123456789abc';
     await insertUserMachine(db, { machineId: paidId, clerkUserId: 'user_1', handle: 'alice',
       runtimeSlot: 'primary', status: 'running', provisionedAt: now().toISOString() });
-    expect((await elect(first.machineId)).status).toBe(409);
+    const conflict = await elect(first.machineId);
+    expect(conflict.status).toBe(409);
+    expect(await conflict.json()).toMatchObject({ code: 'workspace_on_cloud' });
     expect((await getAccessibleActiveUserMachineByClerkId(db, 'user_1'))?.machineId).toBe(paidId);
     await db.executor.updateTable('user_machines').set({ deleted_at: now().toISOString() })
       .where('machine_id', '=', paidId).execute();
