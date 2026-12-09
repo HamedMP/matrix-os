@@ -42,7 +42,8 @@ describe("Studio v2 section skeletons on Web Desktop / Web Canvas", () => {
 
   // Fault: Watch and Take control do nothing in Web Desktop/Canvas (calls queue for a Studio that isn't mounted).
   it("binds Watch to the Browser runs window and Take control to the Browser window while mounted", async () => {
-    const { useBrowserRunNavigation } = await import("@matrix-os/ui/browser-runs");
+    const { declareBrowserRunWindow, useBrowserRunNavigation } = await import("@matrix-os/ui/browser-runs");
+    const releaseBrowser = declareBrowserRunWindow();
     const open = vi.fn();
     const mounted = renderHook(() => useStudioSectionCommands(open));
     const nav = renderHook(() => useBrowserRunNavigation());
@@ -57,6 +58,7 @@ describe("Studio v2 section skeletons on Web Desktop / Web Canvas", () => {
     open.mockClear();
     nav.result.current.watch!(run);
     expect(open).not.toHaveBeenCalled();
+    releaseBrowser();
   });
 
   it("mounts every section path as a restorable built-in window", () => {

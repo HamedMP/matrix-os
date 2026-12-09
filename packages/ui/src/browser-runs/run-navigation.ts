@@ -45,11 +45,39 @@ const MAX_BINDINGS = 16;
 const MAX_LISTENERS = 64;
 const bindings: BrowserRunNavigation[] = [];
 const listeners = new Set<() => void>();
-let current: BrowserRunNavigation = studioBrowserRunNavigation;
+/** How many mounted Browsers can show an agent's window (WS-9 declares it once it follows runs). */
+let runWindowDeclarations = 0;
+
+/** Until a Browser can show the agent's window, Take control would be a dead end: no run window route. */
+function gated(navigation: BrowserRunNavigation): BrowserRunNavigation {
+  if (runWindowDeclarations > 0 || !navigation.openRunWindow) return navigation;
+  return {
+    ...(navigation.watch ? { watch: navigation.watch } : {}),
+    ...(navigation.openSettings ? { openSettings: navigation.openSettings } : {}),
+  };
+}
+
+let current: BrowserRunNavigation = gated(studioBrowserRunNavigation);
 
 function settle(): void {
-  current = bindings.at(-1) ?? studioBrowserRunNavigation;
+  current = gated(bindings.at(-1) ?? studioBrowserRunNavigation);
   for (const listener of listeners) listener();
+}
+
+/**
+ * The Browser (WS-9) calls this while it can show the window an agent run drives (it follows
+ * `focusBrowserRun` / the tab's `runId`). Only then do hosts offer Take control. Returns the release.
+ */
+export function declareBrowserRunWindow(): () => void {
+  runWindowDeclarations += 1;
+  settle();
+  let active = true;
+  return () => {
+    if (!active) return;
+    active = false;
+    runWindowDeclarations -= 1;
+    settle();
+  };
 }
 
 /** A host (Web Desktop, Electron) binds its routes while mounted; returns the release. */
@@ -75,6 +103,6 @@ export function useBrowserRunNavigation(): BrowserRunNavigation {
       return () => { listeners.delete(listener); };
     },
     () => current,
-    () => studioBrowserRunNavigation,
+    () => current,
   );
 }

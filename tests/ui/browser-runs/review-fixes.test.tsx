@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BrowserRun } from "@matrix-os/contracts/browser-runs";
 import {
   AgentAccessSettings, AgentBrowserPanel, ApprovalCard, BrowserHandoffCard, BrowserRunsView, ChatBrowserRuns, CHANGED_REQUEST_COPY,
-  LIVE_VIEW_UNAVAILABLE, RunCard, browserRunsEnabled, createBrowserRunsFixtureClient, studioBrowserRunNavigation, useFocusedBrowserRun, useRunActions,
+  LIVE_VIEW_UNAVAILABLE, RunCard, browserRunsEnabled, createBrowserRunsFixtureClient, declareBrowserRunWindow, studioBrowserRunNavigation, useBrowserRunNavigation, useFocusedBrowserRun, useRunActions,
 } from "../../../packages/ui/src/browser-runs/index.js";
 import { studioHost } from "../../../packages/ui/src/studio/registry/studio-host.js";
 import { useRefreshHealth } from "../../../packages/ui/src/browser-runs/use-live-refresh.js";
@@ -147,6 +147,18 @@ describe("Greptile on b22e9f6f2a", () => {
     expect(result.current).toBe(run.runId);
     expect(openTab).toHaveBeenCalledWith({ kind: "builtin", computerId: "computer:primary", path: "__browser__", params: { runId: run.runId } }, { title: "Browser" });
     openTab.mockRestore();
+  });
+
+  // Fault: Take control opens a Browser that can't show the agent's window yet (WS-9 not wired), a dead end.
+  it("offers the run window only once the Browser declares it can show agent runs", () => {
+    const nav = renderHook(() => useBrowserRunNavigation());
+    expect(nav.result.current.openRunWindow).toBeUndefined();
+    expect(nav.result.current.watch).toBeDefined();
+    let release = () => undefined as void;
+    act(() => { release = declareBrowserRunWindow(); });
+    expect(nav.result.current.openRunWindow).toBeDefined();
+    act(() => release());
+    expect(nav.result.current.openRunWindow).toBeUndefined();
   });
 
   // Fault: the Needs you fallback shows Skip this site with nothing behind it.
