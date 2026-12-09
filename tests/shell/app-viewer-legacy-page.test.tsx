@@ -1,0 +1,93 @@
+// @vitest-environment jsdom
+
+import React from "react";
+import { cleanup, render, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { AppViewer } from "@/components/AppViewer";
+import { APP_IFRAME_SANDBOX, appDocumentSource } from "@/components/app-viewer-helpers";
+import { OWNER_PAGE_HEADER } from "../../packages/gateway/src/store/served-content.js";
+
+vi.mock("@/hooks/useFileWatcher", () => ({ useFileWatcher: () => undefined }));
+vi.mock("@/lib/collaboration-organization-state", () => ({ useCollaborationOrganization: () => ({ status: "none" }) }));
+vi.mock("@/hooks/useSocket", () => ({ useSocket: () => ({ send: vi.fn(), subscribe: () => () => undefined }) }));
+vi.mock("@/lib/app-session", () => ({ openAppSession: vi.fn(async () => undefined) }));
+vi.mock("@/lib/posthog-client", () => ({ capturePostHogEvent: vi.fn() }));
+
+/**
+ * Outcome (Web Desktop, Web Canvas, Web Mobile): a legacy file app (apps/todo.html, a page the
+ * owner wrote) opens in its app window and gets the MatrixOS bridge, and nothing else is ever run
+ * from an owner-file URL.
+ * Fault (ENG-764 Codex r8 P1-1): the viewer pointed its frame at /files/<page>, so the gateway had
+ * to answer frame loads with runnable HTML, for any frame. The viewer now reads the page's inert
+ * text and runs it in its sandboxed srcdoc frame, only when the gateway says it is the owner's page.
+ */
+const PAGE = "<!doctype html><html><head><title>Todo</title></head><body><script>window.ran = true</script></body></html>";
+/** What GET /files/<page> answers: inert text, marked or not as the owner's own page. */
+let answer: (url: string) => Response;
+const requests: string[] = [];
+const inert = (text: string, ownerPage: boolean) => new Response(text, {
+  headers: { "content-type": "text/plain; charset=utf-8", "content-security-policy": "sandbox; default-src 'none'", ...(ownerPage ? { [OWNER_PAGE_HEADER]: "1" } : {}) },
+});
+
+beforeEach(() => {
+  requests.length = 0;
+  answer = () => inert(PAGE, true);
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+    const url = String(input);
+    requests.push(url);
+    if (url.includes("/api/collaboration/")) return Response.json(null);
+    return answer(url);
+  }));
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+const frame = (container: HTMLElement) => container.querySelector("iframe")!;
+
+describe("AppViewer legacy file apps", () => {
+  it("runs the owner's page from its text in the sandboxed srcdoc frame, with the bridge, and never navigates the frame to /files/", async () => {
+    const { container } = render(<AppViewer path="apps/todo.html" />);
+    await waitFor(() => expect(frame(container).getAttribute("srcdoc")).toBeTruthy());
+    const iframe = frame(container);
+    expect(requests.filter(url => url.includes("/files/"))).toEqual([`${window.location.origin}/files/apps/todo.html`]);
+    expect(iframe.getAttribute("src")).toBe("about:blank");
+    expect(iframe.getAttribute("sandbox")).toBe(APP_IFRAME_SANDBOX);
+    const srcdoc = iframe.getAttribute("srcdoc")!;
+    expect(srcdoc).toContain("window.ran = true");
+    expect(srcdoc).toContain("window.MatrixOS");
+    // Relative links in the page resolve next to it.
+    expect(srcdoc).toContain(`<base href="${window.location.origin}/files/apps/">`);
+  });
+
+  it("does not run a page the gateway does not mark as the owner's own (Matrix Store code), or one it refuses", async () => {
+    for (const refused of [() => inert(PAGE, false), () => new Response("Removed from the Matrix Store for safety.", { status: 403 })]) {
+      answer = refused;
+      requests.length = 0;
+      const { container, unmount } = render(<AppViewer path="apps/garden/nested/page.html" />);
+      await waitFor(() => expect(requests.some(url => url.endsWith("/files/apps/garden/nested/page.html"))).toBe(true));
+      await new Promise(resolve => setTimeout(resolve, 20));
+      expect(frame(container).getAttribute("srcdoc")).toBeNull();
+      expect(frame(container).getAttribute("src")).toBe("about:blank");
+      unmount();
+    }
+  });
+
+  it("keeps a file that is not a page as a plain frame load, where the gateway serves it inert", () => {
+    const { container } = render(<AppViewer path="projects/site/logo.svg" />);
+    expect(frame(container).getAttribute("src")).toBe("/files/projects/site/logo.svg");
+    expect(frame(container).getAttribute("srcdoc")).toBeNull();
+    expect(requests.filter(url => url.includes("/files/"))).toEqual([]);
+  });
+
+  it("names where each kind of path is loaded from", () => {
+    const gateway = "https://app.test/vm/maya";
+    expect(appDocumentSource("apps/notes", gateway)).toEqual({ kind: "runtime", url: `${gateway}/apps/notes/`, baseHref: `${gateway}/apps/notes/` });
+    expect(appDocumentSource("apps/todo.html", gateway)).toEqual({ kind: "page", url: `${gateway}/files/apps/todo.html`, baseHref: `${gateway}/files/apps/` });
+    expect(appDocumentSource("projects/my site/Start Page.html", gateway)).toEqual({
+      kind: "page", url: `${gateway}/files/projects/my%20site/Start%20Page.html`, baseHref: `${gateway}/files/projects/my%20site/`,
+    });
+    expect(appDocumentSource("index.html", gateway)).toEqual({ kind: "page", url: `${gateway}/files/index.html`, baseHref: `${gateway}/files/` });
+    expect(appDocumentSource("projects/site/data.json", gateway)).toEqual({ kind: "file", src: "/files/projects/site/data.json" });
+  });
+});

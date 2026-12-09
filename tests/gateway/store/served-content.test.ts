@@ -7,6 +7,7 @@ import { createFilePreviewService } from "../../../packages/gateway/src/file-pre
 import { registerFileRoutes } from "../../../packages/gateway/src/server/file-routes.js";
 import { installCommunityApp, installRecordPath, writeFirstPartyInstallRecord } from "../../../packages/gateway/src/store/community-installer.js";
 import { killListPath } from "../../../packages/gateway/src/store/kill-list.js";
+import { OWNER_PAGE_HEADER } from "../../../packages/gateway/src/store/served-content.js";
 import { fileCopy } from "../../../packages/gateway/src/file-ops.js";
 import { fileDelete } from "../../../packages/gateway/src/trash.js";
 
@@ -133,20 +134,34 @@ describe("Store app code served by the owner-file routes (ENG-764)", () => {
   }
 
   /**
-   * Outcome: a legacy file app (apps/todo.html, a page of the owner's) still opens in its app
-   * window. Fault guarded: making markup inert for every request would blank those windows.
-   * The shell loads them in its sandboxed app frame, which the browser marks as a frame load.
+   * Outcome: a page runs only where the shell puts it (its sandboxed srcdoc app frame); no
+   * request to a file route gets a runnable page, whatever asked for it.
+   * Fault (ENG-764 Codex r8 P1-1): GET /files/<page>.html answered a frame load with text/html.
+   * `Sec-Fetch-Dest: iframe` says a frame asked, not that the shell did, so any frame that could
+   * reach an owner file URL ran a provenance-less copy outside the shell's app frame.
+   * The shell now reads the page's text and runs it itself. The route only says, in a header,
+   * that the page is the owner's own (never Store code), on /files/ alone.
    */
-  it("the owner's own pages still run in the shell's app frame, and their other files are unchanged", async () => {
+  it("a frame load of the owner's own page is as inert as any other read; only /files/ marks it as an owner page for the shell", async () => {
     await installGarden();
     for (const path of await writeOwnerPages()) {
-      const res = await app.request(`/files/${path}`, { headers: { "sec-fetch-dest": "iframe" } });
-      expect(res.headers.get("content-type"), path).toBe("text/html");
-      expect(res.headers.get("content-disposition"), path).toBeNull();
-      expect(await res.text(), path).toContain("<html>");
+      for (const dest of ["iframe", "frame", "document", "empty", undefined]) {
+        const res = await app.request(`/files/${path}`, { headers: dest ? { "sec-fetch-dest": dest } : {} });
+        expectInertMarkup(res, `${path} ${dest}`);
+        expect(res.headers.get(OWNER_PAGE_HEADER), `${path} ${dest}`).toBe("1");
+        // The shell reads the page's text from this answer.
+        expect(await res.text(), path).toContain("<html>");
+      }
+      for (const [label, url] of routes(path).slice(1)) expect((await app.request(url)).headers.get(OWNER_PAGE_HEADER), label).toBeNull();
     }
-    // Store code stays inert in a frame as well: it runs only behind /apps/<slug>/.
-    expectInert(await app.request("/files/apps/garden/index.html", { headers: { "sec-fetch-dest": "iframe" } }), "Store code in a frame");
+    // Store code is never the owner's page: it runs only behind /apps/<slug>/.
+    for (const path of ["apps/garden/index.html", "apps/garden/nested/page.html"]) {
+      const store = await app.request(`/files/${path}`, { headers: { "sec-fetch-dest": "iframe" } });
+      expectInert(store, "Store code in a frame");
+      expect(store.headers.get(OWNER_PAGE_HEADER), path).toBeNull();
+    }
+    // Only pages are marked: an SVG or XML document is not something the shell runs.
+    expect((await app.request("/files/projects/site/logo.svg")).headers.get(OWNER_PAGE_HEADER)).toBeNull();
     await writeFile(join(homePath, "projects/site/app.js"), "let a = 1;");
     await writeFile(join(homePath, "projects/site/style.css"), "a{}");
     for (const [path, type] of [["projects/site/app.js", "application/javascript"], ["projects/site/style.css", "text/css"]]) {
@@ -182,7 +197,7 @@ describe("Store app code served by the owner-file routes (ENG-764)", () => {
     }
   });
 
-  it("the owner's own markup is inert outside the app frame: HTML, SVG and XML documents", async () => {
+  it("the owner's own markup is inert on every route: HTML, SVG and XML documents", async () => {
     const pages = await writeOwnerPages();
     await writeFile(join(homePath, "projects/site/feed.xml"), "<?xml version=\"1.0\"?><?xml-stylesheet href=\"x.xsl\"?><a/>");
     await writeFile(join(homePath, "projects/site/page.xhtml"), "<html xmlns=\"http://www.w3.org/1999/xhtml\"><script>1</script></html>");
@@ -194,13 +209,10 @@ describe("Store app code served by the owner-file routes (ENG-764)", () => {
     expect(svg.headers.get("content-type")).toBe("image/svg+xml");
     expect(svg.headers.get("cache-control")).toContain("max-age=86400");
     expectInertMarkup(svg, "owner .svg");
-    // A frame runs only pages: an SVG or XML document asked for by a frame stays inert.
+    // What asked makes no difference: a frame load is inert on every route, for every kind of markup.
+    for (const [label, url] of routes("projects/site/index.html")) expectInertMarkup(await app.request(url, { headers: { "sec-fetch-dest": "iframe" } }), `framed ${label}`);
     for (const path of ["projects/site/logo.svg", "projects/site/feed.xml"]) {
       expectInertMarkup(await app.request(`/files/${path}`, { headers: { "sec-fetch-dest": "iframe" } }), `framed ${path}`);
-    }
-    // The other routes have no app frame: a frame load of them is inert too.
-    for (const [label, url] of routes("projects/site/index.html").slice(1)) {
-      expectInertMarkup(await app.request(url, { headers: { "sec-fetch-dest": "iframe" } }), `framed ${label}`);
     }
   });
 

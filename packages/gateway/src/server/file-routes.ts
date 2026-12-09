@@ -41,7 +41,7 @@ import { ChatExecutionRootError, type ChatExecutionRootResolver } from "../chat/
 import { withProjectLock } from "../state-ops.js";
 import { isFsError, pinDirectory } from "../app-gallery/pinned-directory.js";
 import { createProjectAgentConfigFile } from "../project-agent-context.js";
-import { isFrameLoad, ownerFileServedPolicy, storeQuarantinedFileResponse, storeServedFilePolicy } from "../store/served-content.js";
+import { ownerFileServedPolicy, storeQuarantinedFileResponse, storeServedFilePolicy } from "../store/served-content.js";
 
 const ProjectConfigTouchSchema = z.strictObject({
   path: z.string().min(1).max(4096),
@@ -360,11 +360,10 @@ export function registerFileRoutes(app: Hono, deps: FileRouteDeps): void {
       svg: "image/svg+xml",
     };
 
-    // Markup is inert here, and Matrix Store code is refused when quarantined. The one page that
-    // runs is the owner's own, loaded by the shell's sandboxed app frame (a legacy file app).
-    const served = await ownerFileServedPolicy(homePath, fullPath, imageMimeTypes[ext] ?? textMimeTypes[ext] ?? "text/plain", {
-      appFrame: isFrameLoad(c.req.header("sec-fetch-dest")),
-    });
+    // Markup is inert here for every request, and Matrix Store code is refused when quarantined.
+    // The owner's own page is marked as such: the shell reads a legacy file app's text from this
+    // route and runs it in its sandboxed srcdoc app frame.
+    const served = await ownerFileServedPolicy(homePath, fullPath, imageMimeTypes[ext] ?? textMimeTypes[ext] ?? "text/plain", { ownerPage: true });
     if (served?.blocked) return storeQuarantinedFileResponse();
     const inert = served?.headers ?? {};
     // Store code sets its own cache policy (never stored): none of the route's cache headers join it.
