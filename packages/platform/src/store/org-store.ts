@@ -6,6 +6,8 @@ import {
   StoreError,
   classifyStoreRisk,
   orgInstallDecision,
+  storeScopeSet,
+  type StoreOrgGateAnswer,
   type StoreOrgPolicy,
   type StoreOrgStore,
 } from '@matrix-os/contracts/store';
@@ -47,6 +49,12 @@ async function requireRole(db: PlatformDB, userId: string, orgId: string, needAd
 function parseScopes(raw: unknown): string[] {
   const value = typeof raw === 'string' ? JSON.parse(raw) : raw;
   return Array.isArray(value) ? value.filter((s): s is string => typeof s === 'string').slice(0, 32) : [];
+}
+
+/** An approval's whole scope set (a request's `scopes` are the first 32, for display). */
+function approvedScopes(raw: unknown): string[] {
+  const value = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  return Array.isArray(value) ? value.filter((s): s is string => typeof s === 'string') : [];
 }
 
 function capabilitiesOf(raw: unknown): { id: string; actions: string[] }[] {
@@ -95,7 +103,7 @@ export async function requestOrgApproval(db: PlatformDB, input: { userId: string
   return db.transaction(async trx => {
     await sql`SELECT pg_advisory_xact_lock(hashtextextended(${`org-store:${input.orgId}`}, 0))`.execute(trx.executor);
     const listing = await trx.executor.selectFrom('store_listings as l').innerJoin('store_listing_versions as v', 'v.id', 'l.live_version_id')
-      .select(['v.capabilities']).where('l.id', '=', input.listingId).where('l.status', '=', 'live').executeTakeFirst();
+      .select(['v.capabilities', 'v.id as version_id']).where('l.id', '=', input.listingId).where('l.status', '=', 'live').executeTakeFirst();
     if (!listing) throw new StoreError('not_found');
     const pending = await sql<{ n: number }>`SELECT count(*)::integer AS n FROM org_store_requests WHERE org_id = ${input.orgId} AND status = 'pending'`.execute(trx.executor);
     if ((pending.rows[0]?.n ?? 0) >= STORE_ORG_PENDING_MAX) throw new StoreError('busy');
@@ -104,6 +112,8 @@ export async function requestOrgApproval(db: PlatformDB, input: { userId: string
     const inserted = await trx.executor.insertInto('org_store_requests').values({
       id, org_id: input.orgId, requester_clerk_id: input.userId, requester_name: input.userName.slice(0, 80), listing_id: input.listingId,
       reason: input.reason, scopes: JSON.stringify(scopes), decided_by: null, created_at: (input.now ?? new Date()).toISOString(), decided_at: null,
+      // The release the member is asking about: an approval is for this one, whatever is live when it is decided.
+      version_id: listing.version_id,
     }).onConflict(oc => oc.columns(['org_id', 'requester_clerk_id', 'listing_id']).where('status', '=', 'pending').doNothing()).returning('id').executeTakeFirst();
     if (inserted) return { id, created: true };
     const existing = await trx.executor.selectFrom('org_store_requests').select('id').where('org_id', '=', input.orgId)
@@ -119,31 +129,64 @@ export async function decideOrgRequest(db: PlatformDB, input: { userId: string; 
     const updated = await trx.executor.updateTable('org_store_requests')
       .set({ status: input.decision, decided_by: input.userId, decided_at: (input.now ?? new Date()).toISOString(), revision: sql`revision + 1` })
       .where('id', '=', input.requestId).where('org_id', '=', input.orgId).where('status', '=', 'pending').where('revision', '=', input.baseRevision)
-      .returning(['listing_id']).executeTakeFirst();
+      .returning(['listing_id', 'version_id', 'scopes']).executeTakeFirst();
     if (!updated) throw new StoreError('conflict');
     if (input.decision === 'approved') {
-      await trx.executor.insertInto('org_store_listing_approvals').values({ org_id: input.orgId, listing_id: updated.listing_id, enabled: true })
-        .onConflict(oc => oc.columns(['org_id', 'listing_id']).doUpdateSet({ enabled: true, revision: sql`org_store_listing_approvals.revision + 1` })).execute();
+      // The approval is for the release the request was made for, with everything that release
+      // declares. A release published since then is not what the admin was shown: it is judged
+      // against these scopes by the gate. A request from before releases were recorded approves
+      // only the scopes it listed.
+      const reviewed = updated.version_id === null ? undefined : await trx.executor.selectFrom('store_listing_versions').select('capabilities')
+        .where('id', '=', updated.version_id).where('listing_id', '=', updated.listing_id).executeTakeFirst();
+      const scopes = JSON.stringify(reviewed ? storeScopeSet(capabilitiesOf(reviewed.capabilities)) : parseScopes(updated.scopes));
+      const versionId = reviewed ? updated.version_id : null;
+      await trx.executor.insertInto('org_store_listing_approvals').values({ org_id: input.orgId, listing_id: updated.listing_id, enabled: true, version_id: versionId, scopes })
+        .onConflict(oc => oc.columns(['org_id', 'listing_id']).doUpdateSet({ enabled: true, version_id: versionId, scopes, revision: sql`org_store_listing_approvals.revision + 1` })).execute();
     }
     return { status: input.decision };
   });
 }
 
+/**
+ * An admin turns a listing's approval on or off. A first approval is for the listing's live
+ * release. An approval that exists keeps the release it was given for: turning it back on never
+ * approves more than was reviewed (a broader release goes through a request).
+ */
 export async function setOrgApproval(db: PlatformDB, userId: string, orgId: string, listingId: string, enabled: boolean): Promise<void> {
   await requireRole(db, userId, orgId, true);
-  await db.executor.insertInto('org_store_listing_approvals').values({ org_id: orgId, listing_id: listingId, enabled })
-    .onConflict(oc => oc.columns(['org_id', 'listing_id']).doUpdateSet({ enabled, revision: sql`org_store_listing_approvals.revision + 1` })).execute();
+  await db.transaction(async trx => {
+    const live = await trx.executor.selectFrom('store_listings as l').innerJoin('store_listing_versions as v', 'v.id', 'l.live_version_id')
+      .select(['v.id', 'v.capabilities']).where('l.id', '=', listingId).executeTakeFirst();
+    await trx.executor.insertInto('org_store_listing_approvals')
+      .values({ org_id: orgId, listing_id: listingId, enabled, version_id: live?.id ?? null, scopes: JSON.stringify(live ? storeScopeSet(capabilitiesOf(live.capabilities)) : []) })
+      .onConflict(oc => oc.columns(['org_id', 'listing_id']).doUpdateSet({ enabled, revision: sql`org_store_listing_approvals.revision + 1` })).execute();
+  });
 }
 
-/** The install gate for a member (S-C1): instant, or approval_required with the broad scopes. */
-export async function orgInstallGate(db: PlatformDB, userId: string, orgId: string, listingId: string): Promise<{ decision: 'instant' | 'approval_required'; risk: 'low' | 'broad'; reasons: string[] }> {
+/**
+ * The install gate for a member (S-C1): instant, or approval_required with the broad scopes.
+ * It judges one release, the one `versionId` names or else the live one, and says which. An
+ * approval counts only when it is on and covers every scope that release declares (R-OR-3): a
+ * release that asks for more than the admin reviewed is not approved by the earlier decision.
+ */
+export async function orgInstallGate(db: PlatformDB, userId: string, orgId: string, listingId: string, versionId?: string): Promise<StoreOrgGateAnswer> {
   await requireRole(db, userId, orgId, false);
   const listing = await db.executor.selectFrom('store_listings as l').leftJoin('store_listing_versions as v', 'v.id', 'l.live_version_id')
-    .select(['v.capabilities', 'l.first_party', 'l.works_with']).where('l.id', '=', listingId).executeTakeFirst();
+    .select(['v.capabilities', 'v.id as version_id', 'l.works_with']).where('l.id', '=', listingId).executeTakeFirst();
   if (!listing) throw new StoreError('not_found');
-  const capabilities = capabilitiesOf(listing.capabilities ?? listing.works_with);
+  let judged: { id: string | null; capabilities: unknown } = { id: listing.version_id, capabilities: listing.capabilities ?? listing.works_with };
+  if (versionId !== undefined && versionId !== listing.version_id) {
+    const named = await db.executor.selectFrom('store_listing_versions').select(['id', 'capabilities'])
+      .where('id', '=', versionId).where('listing_id', '=', listingId).executeTakeFirst();
+    if (!named) throw new StoreError('not_found');
+    judged = named;
+  }
+  const capabilities = capabilitiesOf(judged.capabilities);
+  const scopes = storeScopeSet(capabilities);
   const { risk, reasons } = classifyStoreRisk(capabilities);
   const policy = (await db.executor.selectFrom('org_store_policies').select('install_policy').where('org_id', '=', orgId).executeTakeFirst())?.install_policy ?? 'low_risk_instant';
-  const approval = await db.executor.selectFrom('org_store_listing_approvals').select('enabled').where('org_id', '=', orgId).where('listing_id', '=', listingId).executeTakeFirst();
-  return { decision: orgInstallDecision(policy, risk, approval?.enabled === true), risk, reasons };
+  const approval = await db.executor.selectFrom('org_store_listing_approvals').select(['enabled', 'scopes']).where('org_id', '=', orgId).where('listing_id', '=', listingId).executeTakeFirst();
+  const covered = new Set(approval?.enabled === true ? approvedScopes(approval.scopes) : []);
+  const approved = approval?.enabled === true && scopes.every(scope => covered.has(scope));
+  return { decision: orgInstallDecision(policy, risk, approved), risk, reasons, versionId: judged.id, scopes };
 }

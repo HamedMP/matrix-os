@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { createStoreStateFile } from "./staging.js";
 import { z } from "zod/v4";
-import { STORE_ARTIFACT_HTTP_MAX_BYTES, StoreCatalogPageSchema, StoreError, StoreListingDetailSchema, StoreListingIdSchema, StoreSearchPageSchema, StoreReviewPageSchema, StorePublisherListingSchema, StoreSignedArtifactSchema, StoreOrgStoreSchema, StoreOrgMembershipSchema, type StoreOrgStore, type StoreOrgAction, StoreKeyringSchema, type StoreSignedArtifact, type StorePublisherListing, type StoreSubmission, StoreRatingSummarySchema, type StoreReviewPage, type StoreRatingSet, type StoreCatalogPage, type StoreCatalogQuery, type StoreSearchPage, type StoreSearchQuery, StoreKillListSchema, type StoreKillList, type StoreListingDetail, StoreListingLookupSchema, type StoreListingRelease } from "@matrix-os/contracts/store";
+import { STORE_ARTIFACT_HTTP_MAX_BYTES, StoreCatalogPageSchema, StoreError, StoreListingDetailSchema, StoreListingIdSchema, StoreSearchPageSchema, StoreReviewPageSchema, StorePublisherListingSchema, StoreSignedArtifactSchema, StoreOrgStoreSchema, StoreOrgMembershipSchema, StoreOrgGateAnswerSchema, type StoreOrgGateAnswer, type StoreOrgStore, type StoreOrgAction, StoreKeyringSchema, type StoreSignedArtifact, type StorePublisherListing, type StoreSubmission, StoreRatingSummarySchema, type StoreReviewPage, type StoreRatingSet, type StoreCatalogPage, type StoreCatalogQuery, type StoreSearchPage, type StoreSearchQuery, StoreKillListSchema, type StoreKillList, type StoreListingDetail, StoreListingLookupSchema, type StoreListingRelease } from "@matrix-os/contracts/store";
 
 export const STORE_PLATFORM_TIMEOUT_MS = 5_000;
 const MAX_RESPONSE_BYTES = 512 * 1024;
@@ -32,7 +32,8 @@ export interface StorePlatformClient {
   killList?(): Promise<StoreKillList>;
   orgs?(): Promise<{ id: string; name: string; role: "admin" | "member" }[]>;
   orgStore?(orgId: string): Promise<StoreOrgStore>;
-  orgGate?(orgId: string, listingId: string): Promise<{ decision: "instant" | "approval_required"; risk: "low" | "broad"; reasons: string[] }>;
+  /** The org's answer for one release of a listing: the one `versionId` names, or else the live one. */
+  orgGate?(orgId: string, listingId: string, versionId?: string): Promise<StoreOrgGateAnswer>;
   orgAction?(orgId: string, action: StoreOrgAction): Promise<unknown>;
 }
 
@@ -176,11 +177,12 @@ export function createStorePlatformClient(options: StorePlatformClientOptions): 
       if (!parsed.success) throw new StoreError("unavailable", parsed.error);
       return parsed.data;
     },
-    async orgGate(orgId, listingId) {
+    async orgGate(orgId, listingId, versionId) {
       const machine = options.machine;
       if (!machine) throw new StoreError("unavailable");
-      const body = await get(`/internal/containers/${encodeURIComponent(machine.handle)}/store/orgs/${encodeURIComponent(orgId)}/store/gate`, { runtimeSlot: machine.runtimeSlot, listingId }, false, { method: "GET" });
-      const parsed = z.object({ decision: z.enum(["instant", "approval_required"]), risk: z.enum(["low", "broad"]), reasons: z.array(z.string().max(80)).max(16) }).safeParse(body);
+      const body = await get(`/internal/containers/${encodeURIComponent(machine.handle)}/store/orgs/${encodeURIComponent(orgId)}/store/gate`, { runtimeSlot: machine.runtimeSlot, listingId, versionId }, false, { method: "GET" });
+      // An answer that does not say which release it judged is no answer (fail closed).
+      const parsed = StoreOrgGateAnswerSchema.safeParse(body);
       if (!parsed.success) throw new StoreError("unavailable", parsed.error);
       return parsed.data;
     },

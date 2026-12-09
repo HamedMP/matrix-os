@@ -178,6 +178,12 @@ export async function migrateMatrixStore(db: PlatformMigrationExecutor): Promise
       PRIMARY KEY (org_id, listing_id)
     )
   `.execute(db);
+  // An approval is for the release an admin reviewed: that release and the access it declared.
+  // A request remembers the release it was made for. Rows from before this have no release and an
+  // empty scope set, so they approve nothing that declares access.
+  await sql`ALTER TABLE org_store_requests ADD COLUMN IF NOT EXISTS version_id TEXT`.execute(db);
+  await sql`ALTER TABLE org_store_listing_approvals ADD COLUMN IF NOT EXISTS version_id TEXT`.execute(db);
+  await sql`ALTER TABLE org_store_listing_approvals ADD COLUMN IF NOT EXISTS scopes JSONB NOT NULL DEFAULT '[]'::jsonb`.execute(db);
 
   // Kill list (spec 2786): quarantined listings, separate from `removed` (account deletion must not
   // stop installed copies). `seq` comes from one sequence, so the published list only moves forward.

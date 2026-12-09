@@ -2,7 +2,7 @@ import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { setCookie } from 'hono/cookie';
 import { z } from 'zod/v4';
-import { STORE_ARTIFACT_HTTP_MAX_BYTES, STORE_LINK_COOKIE, STORE_LINK_MAX_AGE_SECONDS, STORE_LINK_PARAM,StorePlatformCatalogQuerySchema, StoreError, StoreOrgActionSchema, StoreOrgIdSchema, StoreInstallRecordSchema, StoreKillActionSchema, StoreReviewDecisionSchema, StoreSubmissionSchema, StoreListingIdSchema, StoreListingLookupRequestSchema, StoreRatingSetSchema, StoreSearchQuerySchema, storeErrorStatus } from '@matrix-os/contracts/store';
+import { STORE_ARTIFACT_HTTP_MAX_BYTES, STORE_LINK_COOKIE, STORE_LINK_MAX_AGE_SECONDS, STORE_LINK_PARAM,StorePlatformCatalogQuerySchema, StoreError, StoreOrgActionSchema, StoreOrgIdSchema, StoreVersionIdSchema, StoreInstallRecordSchema, StoreKillActionSchema, StoreReviewDecisionSchema, StoreSubmissionSchema, StoreListingIdSchema, StoreListingLookupRequestSchema, StoreRatingSetSchema, StoreSearchQuerySchema, storeErrorStatus } from '@matrix-os/contracts/store';
 import { authenticateStoreMachine, type StoreMachine } from './machine-auth.js';
 import { listStoreReviews, recordStoreInstall, recordStoreUninstall, setStoreRating } from './ratings-repository.js';
 import type { StoreArtifactStore } from './artifact-store.js';
@@ -292,8 +292,10 @@ export function createStoreMachineRoutes(options: { db: PlatformDB | null; platf
     try {
       const machine = c.get('machine');
       const listingId = StoreListingIdSchema.safeParse(c.req.query('listingId'));
-      if (!listingId.success) throw new StoreError('invalid_request');
-      return c.json(await orgInstallGate(options.db!, machine.ownerId, orgId(c), listingId.data));
+      // The computer names the release it is about to publish; without one the live release is judged.
+      const versionId = StoreVersionIdSchema.optional().safeParse(c.req.query('versionId'));
+      if (!listingId.success || !versionId.success) throw new StoreError('invalid_request');
+      return c.json(await orgInstallGate(options.db!, machine.ownerId, orgId(c), listingId.data, versionId.data));
     } catch (error) { return mapPlatformStoreError(c, wrapDb(error)); }
   });
   app.post('/orgs/:orgId/store/actions', async c => {

@@ -88,6 +88,11 @@ function matchesPlan(signed: StoreSignedArtifact, listing: JobListing): boolean 
 export interface CommunityInstallDeps {
   homePath: string;
   download(listingId: string, signal: AbortSignal): Promise<StoreSignedArtifact>;
+  /**
+   * Asked right before the downloaded release is published (after staging and any migration): a
+   * rejection publishes nothing. This is where an org approval revoked during the install stops it.
+   */
+  authorize?(signed: StoreSignedArtifact): Promise<void>;
   keyring(): Promise<StoreKeyring>;
   namespaceExists?: StoreNamespaceLookup;
 }
@@ -410,6 +415,7 @@ export function createStoreInstallJobs(options: {
       await advance("staging", 2);
       const result = await installCommunityApp({
         homePath: community.homePath, signed, files, manifest, skipped, jobId: id, tables: options.tables, signal, namespaceExists: community.namespaceExists,
+        ...(community.authorize ? { authorize: () => community.authorize!(signed) } : {}),
         onProgress: async phase => {
           if (phase === "staged") await advance("tables", 2);
           if (phase === "tables") await advance("grants", 3);

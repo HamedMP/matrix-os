@@ -32,6 +32,26 @@ export function orgInstallDecision(policy: StoreOrgPolicy, risk: "low" | "broad"
   return risk === "low" ? "instant" : "approval_required";
 }
 
+/** Every `service.action` a release declares, sorted and without repeats: what an approval is bound to. */
+export function storeScopeSet(capabilities: readonly { id: string; actions: readonly string[] }[]): string[] {
+  return [...new Set(capabilities.flatMap(c => c.actions.map(a => `${c.id}.${a}`)))].sort();
+}
+
+/**
+ * The gate's answer names what it judged: the release (null for a listing with no versions) and
+ * that release's scope set. An approval is bound to a reviewed release's scopes (R-OR-3), so the
+ * computer checks that the answer is about the release it is about to publish.
+ */
+export const StoreOrgGateAnswerSchema = z.strictObject({
+  decision: z.enum(["instant", "approval_required"]),
+  risk: z.enum(["low", "broad"]),
+  reasons: z.array(z.string().max(80)).max(16),
+  versionId: z.string().min(1).max(120).nullable(),
+  scopes: z.array(z.string().max(130)).max(256),
+});
+export type StoreOrgGateAnswer = z.infer<typeof StoreOrgGateAnswerSchema>;
+export const StoreVersionIdSchema = z.string().min(1).max(120);
+
 export const StoreOrgRequestSchema = z.strictObject({
   id: z.uuid(),
   listingId: StoreListingIdSchema,

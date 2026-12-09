@@ -201,7 +201,10 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
   // An install job runs (and, after a restart, resumes) on the org's current answer, not the one it
   // was queued with. Both install paths ask right before their first step that fetches or
   // publishes an app: a starter before the gallery publishes it, a community app before its
-  // artifact is downloaded. A refusal or an unreadable policy fails the job with nothing installed.
+  // artifact is downloaded. A community app is asked about once more, by release, right before it
+  // is published (`authorize`): an approval can be revoked, or never have covered this release,
+  // while it was downloaded, staged and migrated. A refusal or an unreadable policy fails the job
+  // with nothing installed.
   const approvedGallery: AppGalleryService = {
     list: () => gallery.list(),
     install: async id => { await approval.require(firstPartyListingId(id)); return gallery.install(id); },
@@ -214,7 +217,7 @@ export function registerStoreRoutes(app: Hono, options: StoreRouteOptions): Stor
     namespaceExists,
     recovered, timing: options.installJobTiming, mutateApp,
     canResumeQueued: () => isStoreFlagEnabled("matrix_store_install", env),
-    ...(platform?.artifact ? { community: { homePath: options.homePath, download: async (listingId, signal) => { await approval.require(listingId); return platform.artifact!(listingId, signal); }, keyring, namespaceExists } } : {}),
+    ...(platform?.artifact ? { community: { homePath: options.homePath, download: async (listingId, signal) => { await approval.require(listingId); return platform.artifact!(listingId, signal); }, authorize: signed => approval.require(signed.listingId, signed.versionId), keyring, namespaceExists } } : {}),
     onInstalled: job => report(job.listingId, true),
   });
   const ready = jobs.ready;
