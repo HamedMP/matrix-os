@@ -23,6 +23,7 @@ export * from "./mobile-chat-branching.js";
 export * from "./mobile-chat-credit.js";
 export * from "./mobile-chat-memory.js";
 export * from "./mobile-session-agents.js";
+export * from "./mobile-races.js";
 export * from "./mobile-pairing.js";
 export * from "./mobile-rabbits-view.js";
 export * from "./mobile-inbox-segments.js";
@@ -523,6 +524,8 @@ export const InboxItemSchema = z.object({
   createdAt: z.number().int(),
   revision: z.number().int().min(0),
   approval: InboxApprovalSchema.optional(),
+  /** The race a "pick a winner" row asks about (M4.7). */
+  raceId: z.string().max(64).optional(),
 });
 export type InboxItem = z.infer<typeof InboxItemSchema>;
 
@@ -672,7 +675,7 @@ export function primaryAction(item: InboxItem): "Review" | "Allow" | "Answer" | 
   if (kind === "approval") return "Review";
   if (kind === "permission") return "Allow";
   if (kind === "question") return "Answer";
-  if (kind === "race") return "Pick";
+  if (kind === "race" || item.raceId) return "Pick";
   if (item.state === "failed" || kind === "failed") return "Retry";
   return "Open";
 }
@@ -1017,6 +1020,7 @@ const Ws4TargetSchema = z.object({
   approvalId: z.string().max(64).optional(),
   workspaceId: z.string().max(128).optional(),
   tabId: z.string().max(128).optional(),
+  raceId: z.string().max(64).optional(),
 }).passthrough();
 
 export const Ws4InboxItemSchema = z.object({
@@ -1095,6 +1099,7 @@ export function inboxItemFromWs4(wire: Ws4InboxItem, approval: Ws4Approval | nul
     ...(wire.preview ? { preview: wire.preview } : {}),
     actor: { name: wire.source, ...(wire.harness ? { harness: wire.harness } : {}) },
     ...(sessionRef ? { sessionRef } : {}),
+    ...(target.kind === "race" && target.raceId ? { raceId: target.raceId } : {}),
     createdAt: Number.isFinite(createdAt) ? createdAt : 0,
     revision: wire.revision,
     ...(approval && approval.state === "pending" ? {
