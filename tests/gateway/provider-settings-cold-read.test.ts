@@ -6,6 +6,7 @@ import { ProviderSettingsSnapshotSchema } from '@matrix-os/contracts';
 import { readProviderSettingsStream } from '../../packages/ui/src/agents-providers/provider-settings-stream.js';
 import { ProviderSettingsStore } from '../../packages/gateway/src/ai-providers/provider-settings-store.js';
 import { createProviderSettingsRoutes } from '../../packages/gateway/src/ai-providers/provider-settings-routes.js';
+import { createProviderTerminalLoginHandoff } from '../../packages/gateway/src/ai-providers/provider-terminal-login-handoff.js';
 import { initialProviderSettingsConfiguration } from '../../packages/gateway/src/ai-providers/provider-settings-persistence.js';
 import { providerSettingsCanonicalFixture, PROVIDER_SETTINGS_NOW as now } from './provider-settings-test-support.js';
 
@@ -19,7 +20,8 @@ it('serves saved routes while discovery is blocked and streams the completed sna
     const saved = initialProviderSettingsConfiguration(canonical);
     await mkdir(dirname(store.configurationPath), {recursive:true});
     await writeFile(store.configurationPath, JSON.stringify(saved));
-    const app = createProviderSettingsRoutes({store, getPrincipal: () => ({userId:'owner'}), canReadNativeAccountMetadata: () => true});
+    const mounted = createProviderTerminalLoginHandoff(store, vi.fn());
+    const app = createProviderSettingsRoutes({store: mounted, getPrincipal: () => ({userId:'owner'}), canReadNativeAccountMetadata: () => true});
     const streamStart = performance.now();
     const stream = await app.request('/provider-settings', {headers:{accept:'text/event-stream'}});
     expect(stream.headers.get('content-type')).toContain('text/event-stream');
