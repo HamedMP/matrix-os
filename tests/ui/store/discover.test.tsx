@@ -211,14 +211,21 @@ describe("StoreView Discover filter chips (79.1)", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Folio details" })).toBeTruthy());
   });
 
-  it("Works with lists the connected integrations and searches for apps that use the chosen one", async () => {
+  // Codex r6 P1-3. Fault: the chip searched for the service *label* as text, so a listing naming the
+  // integration differently ("Drive" for google_drive) was left out, and Close matches ran on the label.
+  it("Works with lists the connected integrations and filters by the chosen one, without typing its name", async () => {
     const { port } = gatewayPort({ connections: [{ service: "gmail", status: "active" }] });
-    render(<StoreView port={port} />);
+    const searches: Parameters<StorePort["search"]>[0][] = [];
+    const search = port.search;
+    render(<StoreView port={{ ...port, search: (q, signal) => { searches.push(q); return search(q, signal); } }} />);
     // The chip names integrations the way the Store's listings do, so it fills in once Home has loaded.
     await screen.findByRole("heading", { name: "Made by Matrix" });
     await choose(await screen.findByRole("combobox", { name: "Works with" }), "Gmail");
     expect(await screen.findByRole("button", { name: "Works with Gmail", pressed: true })).toBeTruthy();
-    expect((screen.getByRole("searchbox", { name: "Search the Matrix Store" }) as HTMLInputElement).value).toBe("Gmail");
+    expect((screen.getByRole("searchbox", { name: "Search the Matrix Store" }) as HTMLInputElement).value).toBe("");
+    expect(await screen.findByRole("heading", { name: /^\d+\+? apps? that work with Gmail/ })).toBeTruthy();
+    expect(searches.length).toBeGreaterThan(0);
+    expect(searches.every(q => q.q === "" && q.worksWith?.join() === "gmail" && q.match !== "any")).toBe(true);
     // Figma 79.2: with results and a filter on, the filter bar offers Clear filters.
     await screen.findByRole("list", { name: "Results" });
     expect(within(screen.getByRole("group", { name: "Filters" })).getByRole("button", { name: "Clear filters" })).toBeTruthy();
@@ -282,6 +289,17 @@ describe("StoreView search (79.2, 79.26)", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Clear filters" }));
     expect(await screen.findByRole("button", { name: "Works with Gmail", pressed: false })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
+  });
+
+  // Fault: turning off the only filter of a filter-only search asked the Store for nothing at all.
+  it("turning off the only filter of a Works with search goes back to Discover", async () => {
+    const { port } = gatewayPort({ connections: [{ service: "gmail", status: "active" }] });
+    render(<StoreView port={port} />);
+    await screen.findByRole("heading", { name: "Made by Matrix" });
+    await choose(await screen.findByRole("combobox", { name: "Works with" }), "Gmail");
+    fireEvent.click(await screen.findByRole("button", { name: "Works with Gmail", pressed: true }));
+    expect(await screen.findByRole("heading", { name: "Made by Matrix" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   // Codex r4 P1-13. Fault: a platform outage shown as "No app does this yet" with a pitch to build one.

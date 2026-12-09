@@ -135,7 +135,9 @@ function ListingPage({ client, id, inventory, iconUrl, actions }: {
   ));
 }
 
-function SearchRoute({ client, q, initialWorksWith, refresh, inventory, iconUrl, onBuild, actions, home }: {
+function SearchRoute({ client, q, initialWorksWith, refresh, inventory, iconUrl, onBuild, actions, home, onNothingLeft }: {
+  /** A filter-only search whose last filter was turned off: there is nothing left to search for. */
+  onNothingLeft(): void;
   client: StoreClient; q: string; initialWorksWith?: readonly string[]; refresh: number; inventory: StoreInventory | undefined; iconUrl(l: StoreListingView): string; onBuild(prompt: string): void;
   home: StoreHome | null;
   actions: { onSelect(l: StoreListingView): void; onGet(l: StoreListingView): void; onOpen(l: StoreListingView): void };
@@ -147,7 +149,11 @@ function SearchRoute({ client, q, initialWorksWith, refresh, inventory, iconUrl,
   const fetchMore = useCallback((cursor: string, signal: AbortSignal) => client.search({
     q, match, cursor, ...(filters.category ? { category: filters.category } : {}), ...(filters.worksWith.length ? { worksWith: filters.worksWith } : {}),
   }, signal), [client, q, match, filters.category, filters.worksWith]);
-  return <StoreSearchPageView q={q} state={state} retry={retry} filters={filters} setFilters={setFilters} inventory={inventory} serviceNames={serviceNames} iconUrl={iconUrl} onBuild={onBuild} actions={actions} fetchMore={fetchMore} />;
+  const updateFilters = (next: StoreSearchFilters) => {
+    if (!q.trim() && next.category === null && next.worksWith.length === 0) onNothingLeft();
+    else setFilters(next);
+  };
+  return <StoreSearchPageView q={q} state={state} retry={retry} filters={filters} setFilters={updateFilters} inventory={inventory} serviceNames={serviceNames} iconUrl={iconUrl} onBuild={onBuild} actions={actions} fetchMore={fetchMore} />;
 }
 
 type Actions = { onSelect(l: StoreListingView): void; onGet(l: StoreListingView): void; onOpen(l: StoreListingView): void; onUpdateSystem?(): void };
@@ -174,7 +180,7 @@ function RouteBody({ route, setRoute, client, port, home, retryHome, inventory, 
         onOpenListing={id => setRoute({ kind: "listing", id, from: route })} />;
     case "search":
       return <SearchRoute key={route.worksWith?.join(",") ?? ""} client={client} q={route.q} initialWorksWith={route.worksWith} refresh={listingRevision} inventory={inventory} iconUrl={iconUrl} onBuild={prompt => port.buildWithMatrix(prompt)} actions={actions}
-        home={home.status === "ready" ? home.value : null} />;
+        home={home.status === "ready" ? home.value : null} onNothingLeft={() => setRoute({ kind: "discover" })} />;
     case "category":
       return <CategoryPage client={client} category={route.category} refresh={listingRevision} iconUrl={iconUrl} actions={actions} />;
     case "listing":
@@ -289,7 +295,7 @@ export function StoreView({ port, initialView = "discover", initialListingId }: 
         {route.kind === "discover" ? (
           <StoreToolbarFilters services={connectedServices}
             onCategory={category => setRoute({ kind: "category", category })}
-            onWorksWith={service => { setQuery(service.name); setRoute({ kind: "search", q: service.name, worksWith: [service.id] }); }} />
+            onWorksWith={service => { setQuery(""); setRoute({ kind: "search", q: "", worksWith: [service.id] }); }} />
         ) : null}
         <span className="mxst-muted mxst-toolbar__note">Apps run on your Matrix computer</span>
       </div>

@@ -24,7 +24,7 @@ export function useStoreSearch(client: StoreClient, q: string, filters: StoreSea
       void (async () => {
         try {
           let page = await client.search({ ...base, match: "all" }, controller.signal);
-          if (page.items.length === 0) {
+          if (page.items.length === 0 && q.trim()) {
             const close = await client.search({ ...base, match: "any" }, controller.signal);
             // An unfinished exact search stays unfinished, whatever the close matches say.
             page = page.incomplete ? { ...close, incomplete: true } : close;
