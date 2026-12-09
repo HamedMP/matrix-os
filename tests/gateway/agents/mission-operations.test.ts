@@ -39,6 +39,50 @@ describe("agents mission App OS operations", () => {
     await fixture.close();
   });
 
+  it("uses the current caller's permitted slots for Fleet, goal creation and retries", async () => {
+    const reader = vi.fn(async () => ({
+      status: "ok" as const,
+      rows: [
+        { runtimeSlot: "primary", label: "Main Computer", availability: "available" },
+        { runtimeSlot: "owned-9a7e0001", label: "QA Laptop", availability: "available" },
+      ],
+    }));
+    const context = { isEnabled: async () => true, readPermittedPlacements: reader };
+    const lookup = createOperationHandlerLookup(context);
+    const owner = { userId: OWNER, source: "jwt" as const };
+    const fleet = () => lookup("agents.fleet.get")!(owner, {});
+    const create = lookup("agents.goals.create")!;
+    const plan = {
+      title: "Test on the laptop", clientRequestId: "ee7807f0-846c-4bfd-ab59-48511c596199",
+      computerIds: ["owned-9a7e0001"], specPath: "specs/check.md", specComputerId: "primary",
+      agentMix: [{ harness: "codex", count: 1 }], needsYouRouting: "inbox", stopAt: { budgetMinor: null, maxHours: 1 },
+    };
+    expect(await fleet()).toMatchObject({ ok: true, result: { computers: [
+      { computerId: "primary", name: "Main Computer", cpuPct: expect.any(Number) },
+      { computerId: "owned-9a7e0001", name: "QA Laptop", cpuPct: null, ramPct: null, lastSeenAt: null },
+    ] } });
+    expect(await create(owner, plan)).toMatchObject({ ok: true, result: { id: plan.clientRequestId } });
+    reader.mockResolvedValue({ status: "ok", rows: [] });
+    expect(await fleet()).toMatchObject({ ok: true, result: { computers: [] } });
+    expect(await create(owner, plan)).toMatchObject({ ok: false });
+    expect(await create(owner, { ...plan, clientRequestId: "ee7807f0-846c-4bfd-ab59-48511c596198" })).toMatchObject({ ok: false });
+  });
+
+  it("falls back only to the local computer for an admitted owner when inventory is unavailable", async () => {
+    const owner = { userId: OWNER, source: "jwt" as const };
+    const token = { userId: OWNER, source: "api-token" as const };
+    const inventory = vi.fn<() => Promise<{ status: "unavailable" | "denied" }>>().mockResolvedValue({ status: "unavailable" });
+    const context = { isEnabled: async () => true, readPermittedPlacements: inventory };
+    const fleet = createOperationHandlerLookup(context)("agents.fleet.get")!;
+    expect(await fleet(owner, {})).toMatchObject({ ok: true, result: { computers: [{ computerId: "primary" }] } });
+    expect(await fleet(token, {})).toMatchObject({ ok: false });
+    inventory.mockResolvedValue({ status: "denied" });
+    expect(await fleet(owner, {})).toMatchObject({ ok: false, error: { code: "denied" } });
+    inventory.mockClear();
+    expect(await fleet({ ...owner, userId: "another_owner" }, {})).toMatchObject({ ok: false });
+    expect(inventory).not.toHaveBeenCalled();
+  });
+
   it("serves the owner, refuses everyone else, and is unavailable unless both flags are on", async () => {
     expect(await call("agents.goals.list", {})).toMatchObject({ ok: true, result: { program: null, goals: [] } });
     // The primary gateway's fallback name matches the sidebar (3980ea34e0).
