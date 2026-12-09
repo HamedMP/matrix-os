@@ -135,6 +135,8 @@ const WS_QUERY_TOKEN_PATHS = [
 const WS_QUERY_TOKEN_PATH_PATTERNS = [
   /^\/api\/canvases\/[^/]+\/ws$/,
   /^\/ws\/coding-agents\/thread\/thread_[A-Za-z0-9_-]+$/,
+  // Spec 2787 browser-use live view; the route also requires a single-use view ticket.
+  /^\/ws\/browser\/runs\/[A-Za-z0-9_-]{1,128}\/view$/,
 ];
 
 // Constant-time string compare. Previously, the length-mismatch branch ran
