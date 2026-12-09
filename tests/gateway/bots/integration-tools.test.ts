@@ -124,7 +124,7 @@ describe("bot integration tools", () => {
     const execute = vi.fn().mockResolvedValue({ accepted: true });
     const address = "employee@example.org";
     const current = vi.fn().mockResolvedValue({ revision: 3, binding: { service: "gmail", send: true, address } });
-    const { tools, interactions } = setup(undefined, undefined, undefined, undefined, RECIPE, undefined, { current, execute });
+    const { tools, interactions } = setup(undefined, undefined, undefined, undefined, RECIPE, undefined, undefined, { current, execute });
     const run = { ...binding, managedDefinitionRevision: 1 };
     const action = { ...send, action: "send_employee_mail", connectionId: "employee_mailbox_3" };
     await tools.call(run, action);
