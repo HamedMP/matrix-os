@@ -49,14 +49,14 @@ export async function nodeHostGrant(db: PlatformDB, node: ApprovedNetworkBinding
 }
 
 export async function ownerHostRequest(db: PlatformDB, owner: string, nodeId: string) {
-  const { rows } = await sql<Grant & { name: string; revision: number; state: string | null; connection_epoch: string | number | null }>`
-    SELECT n.display_name AS name, n.revision, g.host_epoch, g.runtime_slot, g.connection_epoch,
+  const { rows } = await sql<Grant & { name: string; paired_at: Date; revision: number; state: string | null; connection_epoch: string | number | null }>`
+    SELECT n.display_name AS name, n.paired_at, n.revision, g.host_epoch, g.runtime_slot, g.connection_epoch,
       CASE WHEN g.observed_at > now() - interval '90 seconds' THEN g.state END AS state
     FROM compute_nodes n JOIN compute_node_host_grants g ON g.node_id=n.id AND g.revision=n.revision
     WHERE n.owner_id=${owner} AND n.id=${nodeId} AND n.revoked_at IS NULL AND g.withdrawn_at IS NULL
       AND (g.runtime_slot IS NOT NULL OR g.requested_at > now() - interval '15 minutes')`.execute(db.executor);
   const row = rows[0];
-  return row && { name: row.name, revision: row.revision, hostEpoch: row.host_epoch,
+  return row && { name: row.name, pairedAt: row.paired_at.toISOString(), revision: row.revision, hostEpoch: row.host_epoch,
     status: row.runtime_slot ? "granted" : "pending", state: row.state, connectionEpoch: row.connection_epoch === null ? null : Number(row.connection_epoch) };
 }
 
@@ -75,11 +75,11 @@ export async function approveHostRequest(db: PlatformDB, owner: string, nodeId: 
   return granted(nodeId, { host_epoch: epoch, runtime_slot: slot });
 }
 
-export async function withdrawHostRequest(db: PlatformDB, owner: string, nodeId: string, revision: number, epoch: number) {
+export async function withdrawHostRequest(db: PlatformDB, owner: string, nodeId: string, revision: number, epoch: number, onlyIfPending: boolean) {
   const changed = await sql`UPDATE compute_node_host_grants g SET withdrawn_at=now()
     FROM compute_nodes n WHERE n.id=${nodeId} AND n.owner_id=${owner} AND n.revoked_at IS NULL
       AND n.revision=${revision} AND g.node_id=n.id AND g.revision=n.revision AND g.host_epoch=${epoch}
-      AND g.withdrawn_at IS NULL RETURNING 1`.execute(db.executor);
+      AND g.withdrawn_at IS NULL AND (NOT ${onlyIfPending} OR g.runtime_slot IS NULL) RETURNING 1`.execute(db.executor);
   return changed.rows.length > 0;
 }
 

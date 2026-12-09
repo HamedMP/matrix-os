@@ -146,7 +146,7 @@ it("delivers a single-use key only after human approval and node signature, then
   expect((await post(hostGrant, {}, headers(hostGrant))).status).toBe(403);
   expect((await app.request(hostApproval, { headers: other })).status).toBe(404);
   const request = await (await app.request(hostApproval, { headers: human })).json();
-  expect(request).toMatchObject({ name: "test-node", status: "pending", revision: ready.revision });
+  expect(request).toMatchObject({ name: "test-node", status: "pending", revision: ready.revision, pairedAt: expect.any(String) });
   const approve = { revision: request.revision, hostEpoch: request.hostEpoch };
   expect((await post(hostApproval, approve, other)).status).toBe(404);
   const approvals = await Promise.all([post(hostApproval, approve, human), post(hostApproval, approve, human)]);
@@ -213,6 +213,12 @@ it("delivers a single-use key only after human approval and node signature, then
   };
   expect(await (await heartbeat(1, "off")).json()).toEqual({ status: "ok", displayName: "test-node" });
   expect(await (await app.request(hostApproval, { headers: human })).json()).toMatchObject({ state: "ready", connectionEpoch: 2 });
+  const decline = (fields: object) => app.request(hostApproval, {
+    method: "DELETE", headers: { ...human, "content-type": "application/json" },
+    body: JSON.stringify({ ...fields, onlyIfPending: true }),
+  });
+  expect((await decline(approve)).status).toBe(404);
+  expect(await (await post(hostGrant, {}, headers(hostGrant))).json()).toEqual(grant);
   expect((await withdraw(other)).status).toBe(404);
   expect((await withdraw(human, { ...approve, hostEpoch: grant.hostEpoch + 1 })).status).toBe(404);
   expect((await withdraw(human)).status).toBe(200);
@@ -222,7 +228,10 @@ it("delivers a single-use key only after human approval and node signature, then
   expect((await post(hostApproval, approve, human)).status).toBe(404);
   const next = await (await app.request(hostApproval, { headers: human })).json();
   expect(next.hostEpoch).toBe(grant.hostEpoch + 1);
-  const reapproved = await post(hostApproval, { hostEpoch: next.hostEpoch, revision: next.revision }, human);
+  expect((await decline({ hostEpoch: next.hostEpoch, revision: next.revision })).ok).toBe(true);
+  expect((await app.request(hostApproval, { headers: human })).status).toBe(404);
+  expect((await post(hostRequest, profile, headers(hostRequest, JSON.stringify(profile)))).ok).toBe(true);
+  const reapproved = await post(hostApproval, { hostEpoch: next.hostEpoch + 1, revision: next.revision }, human);
   expect((await reapproved.json()).runtimeSlot).not.toBe(grant.runtimeSlot);
   const removed = await app.request("/api/auth/compute-nodes/" + ready.nodeId, { method: "DELETE", headers: human, body: JSON.stringify({ confirmName: "test-node" }) });
   expect(removed.ok).toBe(true);

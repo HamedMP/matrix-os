@@ -10,6 +10,7 @@ import { approveHostRequest, nodeHostGrant, ownerHostRequest, withdrawHostReques
 
 const collect = z.strictObject({});
 const confirmation = z.strictObject({ revision: z.number().int().positive().max(2147483647), hostEpoch: z.number().int().positive().max(2147483647) });
+const withdrawal = confirmation.extend({ onlyIfPending: z.literal(true).optional() });
 const limit = bodyLimit({ maxSize: 4096, onError: c => c.json({ error: "too_large" }, 413) });
 function decode(bytes: Uint8Array): unknown {
   try { return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); }
@@ -50,12 +51,16 @@ export function registerHostGrantRoutes(app: Hono, deps: {
     if (typeof who !== "string") return who;
     if (c.req.method === "POST" && !await deps.canIssue()) return c.json({ error: "unavailable" }, 503);
     const id = ComputeNodeIdSchema.safeParse(c.req.param("nodeId"));
-    const body = confirmation.safeParse(decode(new Uint8Array(await c.req.arrayBuffer())));
-    if (!id.success || !body.success) return c.json({ error: "invalid_request" }, 400);
+    const raw = decode(new Uint8Array(await c.req.arrayBuffer()));
+    if (!id.success) return c.json({ error: "invalid_request" }, 400);
     if (c.req.method === "DELETE") {
-      const removed = await withdrawHostRequest(deps.db, who, id.data, body.data.revision, body.data.hostEpoch);
+      const body = withdrawal.safeParse(raw);
+      if (!body.success) return c.json({ error: "invalid_request" }, 400);
+      const removed = await withdrawHostRequest(deps.db, who, id.data, body.data.revision, body.data.hostEpoch, body.data.onlyIfPending === true);
       return removed ? c.json({ status: "withdrawn" }) : c.json({ error: "not_found" }, 404);
     }
+    const body = confirmation.safeParse(raw);
+    if (!body.success) return c.json({ error: "invalid_request" }, 400);
     const result = await withAccountDeletionAdmission(deps.db, who, trx =>
       approveHostRequest(trx, who, id.data, body.data.revision, body.data.hostEpoch));
     return result ? c.json(result) : c.json({ error: "not_found" }, 404);

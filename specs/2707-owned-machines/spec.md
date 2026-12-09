@@ -659,7 +659,8 @@ The platform accepts readiness only against its issued slot, pairing revision
 and epoch. A heartbeat without the optional field cannot renew a previous
 readiness observation. An older connection epoch cannot overwrite a newer
 observation. The owner can withdraw approval with DELETE on the approval URL
-using the same revision and hostEpoch. Collection then returns 403 and a
+using the same revision and hostEpoch. Declining a pending request adds
+`onlyIfPending: true` so a stale tab cannot withdraw an approved computer. Collection then returns 403 and a
 heartbeat for that grant receives `host: "withdrawn"`. A new local request
 and owner approval issue a new slot and epoch. Pairing revocation invalidates
 both collection and readiness. Remote

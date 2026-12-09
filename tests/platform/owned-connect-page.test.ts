@@ -45,14 +45,15 @@ describe('owned computer connect page', () => {
     } finally { page.window.close(); }
   });
 
-  it('approves setup for the named pairing only after the owner confirms', async () => {
+  it.each(['approve', 'decline'] as const)('lets the owner %s the named pairing request', async action => {
     const nodeId = 'c0ffee01-1234-4123-a456-123456789abc';
     const approvalPath = '/api/auth/compute-nodes/' + nodeId + '/host';
     const fetch = vi.fn(async (path: string, init: RequestInit) => {
       expect(path).toBe(approvalPath);
       expect(init.headers).toMatchObject({ authorization: 'Bearer owner' });
       if (init.method === 'POST') expect(JSON.parse(String(init.body))).toEqual({ revision: 3, hostEpoch: 5 });
-      return Response.json({ name: 'Lab computer', revision: 3, hostEpoch: 5, status: 'pending' });
+      if (init.method === 'DELETE') expect(JSON.parse(String(init.body))).toEqual({ revision: 3, hostEpoch: 5, onlyIfPending: true });
+      return Response.json({ name: 'Lab computer', pairedAt: '2026-04-03T10:00:00Z', revision: 3, hostEpoch: 5, status: 'pending' });
     });
     const page = new JSDOM(ownedConnectPage({ code: '', publishableKey: null, nonce: 'n', hostSetup: true, hostRequestNodeId: nodeId }), {
       url: 'https://app.example.com/connect?host=1&node=' + nodeId, runScripts: 'dangerously',
@@ -64,9 +65,12 @@ describe('owned computer connect page', () => {
       await vi.waitFor(() => expect(doc.getElementById('selection-detail')?.textContent).toContain('Lab computer'));
       expect(fetch).toHaveBeenCalledTimes(1);
       expect(doc.getElementById('install')?.hidden).toBe(true);
-      doc.querySelector<HTMLButtonElement>('#confirm-host')!.click();
-      await vi.waitFor(() => expect(doc.getElementById('status')?.textContent).toContain('Setup approved for Lab computer'));
+      expect(doc.getElementById('pairing-detail')?.textContent).toContain('Paired');
+      doc.querySelector<HTMLButtonElement>(action === 'approve' ? '#confirm-host' : '#cancel-host')!.click();
+      await vi.waitFor(() => expect(doc.getElementById('status')?.textContent).toContain(action === 'approve' ? 'Setup approved for Lab computer' : 'Setup declined for Lab computer'));
       expect(fetch).toHaveBeenCalledTimes(2);
+      expect(fetch.mock.calls[1][1].method).toBe(action === 'approve' ? 'POST' : 'DELETE');
+      expect(doc.getElementById('host-intro')?.textContent).toBe('You can close this tab.');
       expect(doc.activeElement?.id).toBe('status');
     } finally { page.window.close(); }
   });
