@@ -10,6 +10,7 @@ import { createRoutineCliDestinationRoutes } from "../bots/routine-cli-destinati
 import { createBrowserGrantRoutes } from "../chat/browser-grant-routes.js";
 import { createAgentThreadChatRoutes } from "../chat/agent-thread-chat-routes.js";
 import { registerWs5ChatRoutes } from "../chat/ws5-chat-routes.js";
+import { registerChatExpectedTargetGuard, type RuntimeIdentitySource } from "../chat/expected-target.js";
 import type { BrowserApprovalControl } from "../chat/browser-approval-control.js";
 /** Mount canonical Chat, provider and collaboration routes after startup. */
 import { createChatNavigationRepository } from "../chat/navigation-repository.js";
@@ -78,6 +79,8 @@ export interface CollaborationChatRouteOptions {
   syncR2?: R2Client | null;
   runtimeOwnerId?: string;
   runtimeSlot?: string;
+  /** This computer, checked against a Chat write's expected target; `MATRIX_MACHINE_ID`/`MATRIX_RUNTIME_SLOT` by default. */
+  runtimeIdentity?: RuntimeIdentitySource;
   credentialKey?: Buffer;
   runtimeOwnerIds: readonly string[];
   listGmailAccounts?: (ownerId: string) => Promise<readonly GmailAccountRow[]>;
@@ -91,6 +94,8 @@ export function registerCollaborationChatRoutes(options: CollaborationChatRouteO
     canonicalChatExecutionRoots, canonicalChatCollaborationGuard, projectOwnerToolOutput,
     canonicalChatRuntime, canonicalChatProviderCatalog, aiProviderService,
     providerSettingsStore, listGmailAccounts, botServices } = options;
+  // First: a Chat write meant for another owner or computer is refused before any Chat router sees it (spec 2798 §3.6).
+  registerChatExpectedTargetGuard(app, { getPrincipal: requireRequestPrincipal, runtimeIdentity: options.runtimeIdentity });
   if (canonicalChatEventStream) {
     registerCanonicalChatEventWebSocketRoute({
       app,
