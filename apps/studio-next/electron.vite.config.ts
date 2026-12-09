@@ -6,12 +6,13 @@ const port = Number(process.env.STUDIO_WEB_PORT ?? 0) || undefined;
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin({ exclude: ["zod"] })],
+    // herdr-core-client ships TypeScript source: bundle it rather than require it at runtime.
+    plugins: [externalizeDepsPlugin({ exclude: ["zod", "@matrix-os/herdr-core-client"] })],
     build: { rollupOptions: { external: ["electron"], input: { index: resolve(__dirname, "src/main/index.ts") } } },
   },
   preload: {
-    // A sandboxed preload cannot require sibling files: one CJS entry, no shared chunks.
-    plugins: [externalizeDepsPlugin()],
+    // A sandboxed preload cannot require sibling files or packages: one CJS entry with zod inside.
+    plugins: [externalizeDepsPlugin({ exclude: ["zod", "@matrix-os/herdr-core-client"] })],
     build: {
       rollupOptions: {
         external: ["electron"],
