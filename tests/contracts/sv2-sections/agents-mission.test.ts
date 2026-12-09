@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import {
   AgentBlockSchema, AgentPageSchema, BoardGoalCreateRequestSchema, CapacityOverviewSchema, FleetSnapshotSchema, GoalCreateRequestSchema, GoalDetailSchema, GoalsListResponseSchema,
-  HARD_DENY_KINDS, MoveRequestSchema, MoveSchema, PermissionRulesResponseSchema,
+  HARD_DENY_KINDS, MentionTargetSchema, MoveRequestSchema, MoveSchema, PermissionRulesResponseSchema, ResultKindSchema,
 } from "@matrix-os/contracts/agents-mission";
 
 const at = "2026-12-09T10:00:00.000Z";
@@ -17,6 +17,16 @@ const goal = {
 const program = { id: "p1", name: "Studio v2 launch", goalCount: 1, agentCount: 4, computerCount: 2, counts: { on_track: 0, stalled: 1, needs_you: 0, failed: 0, done: 0 }, githubConnected: true };
 
 describe("agents-mission contracts", () => {
+  it("accepts each result block kind on a mention and preserves legacy targets", () => {
+    const target = { kind: "result", lineageId: "agent-1", blockId: "b-r", label: "Result", detail: "", archived: false };
+    expect(MentionTargetSchema.parse(target)).toEqual(target);
+    for (const resultKind of ResultKindSchema.options) {
+      expect(MentionTargetSchema.parse({ ...target, resultKind })).toEqual({ ...target, resultKind });
+    }
+    expect(MentionTargetSchema.safeParse({ ...target, resultKind: "other" }).success).toBe(false);
+    expect(MentionTargetSchema.safeParse({ ...target, kind: "agent", resultKind: "pr" }).success).toBe(false);
+  });
+
   it("loads the public goal operation and its schema in a plain Node process", async () => {
     const cwd = fileURLToPath(new URL("../../../packages/contracts/", import.meta.url));
     const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "--eval", `

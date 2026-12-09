@@ -235,7 +235,20 @@ describe("agent pages, mentions and backlinks (block model)", () => {
     const page = await pages.page(OWNER, "node-br");
     expect(page.breadcrumbs.map((crumb) => crumb.label)).toEqual(["coordinator", "ws9-d1-broker"]);
     expect(page.blocks[0]).toMatchObject({ kind: "result", title: "Window leases" });
-    expect((await pages.search(OWNER, "leases"))[0]).toMatchObject({ kind: "result", lineageId: "node-br", blockId: "b-br-8" });
+    expect((await pages.search(OWNER, "leases"))[0]).toMatchObject({ kind: "result", resultKind: "pr", lineageId: "node-br", blockId: "b-br-8" });
+    // Older rows can still be mentioned even when their result subtype is missing or unrecognized.
+    for (const [i, content] of [{ title: "Legacy result" }, { title: "Legacy result", resultKind: "other" }].entries()) {
+      await db.insertInto("agent_blocks").values({
+        id: `b-legacy-${i}`, owner_id: OWNER, lineage_id: "node-br", parent_block_id: null, kind: "result", position: `a${9 + i}`,
+        content: JSON.stringify(content), revision: 0, created_at: NOW, archived_at: null,
+      }).execute();
+    }
+    const legacy = await pages.search(OWNER, "Legacy result");
+    expect(legacy).toHaveLength(2);
+    for (const target of legacy) {
+      expect(target).toMatchObject({ kind: "result", detail: "result" });
+      expect(target).not.toHaveProperty("resultKind");
+    }
     const request = { lineageId: "node-co", text: "Compare @ws9-d1-broker/result", refs: [{ lineageId: "node-br", blockId: "b-br-8" }], clientRequestId: randomUUID() };
     await pages.send(OWNER, request);
     await pages.send(OWNER, request);

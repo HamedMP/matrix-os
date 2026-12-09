@@ -90,8 +90,7 @@ export const AgentPageSchema = z.strictObject({
 });
 export type AgentPage = z.infer<typeof AgentPageSchema>;
 
-export const MentionTargetSchema = z.strictObject({
-  kind: z.enum(["agent", "result", "brain_note", "file"]),
+const mentionFields = {
   lineageId: MissionId,
   blockId: BlockId.nullable(),
   /** The inserted token, e.g. "ws9-d1-broker/result". */
@@ -99,7 +98,11 @@ export const MentionTargetSchema = z.strictObject({
   /** Right-hand fact ("pull request · 10:01", "claude · needs you · Main computer"). */
   detail: z.string().max(120),
   archived: z.boolean(),
-});
+};
+export const MentionTargetSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ ...mentionFields, kind: z.literal("result"), resultKind: ResultKindSchema.optional() }),
+  z.strictObject({ ...mentionFields, kind: z.enum(["agent", "brain_note", "file"]) }),
+]);
 export type MentionTarget = z.infer<typeof MentionTargetSchema>;
 
 /** Content injected for a mention is capped at 8 KiB (BM-4). */

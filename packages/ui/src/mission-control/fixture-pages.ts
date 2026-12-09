@@ -66,8 +66,8 @@ export function fixtureBacklinks(lineageId: string, now: Clock): Backlink[] {
 }
 
 const MENTIONS: MentionTarget[] = [
-  { kind: "result", lineageId: BROKER.lineageId, blockId: "b-br-8", label: "ws9-d1-broker/result · PR #4201", detail: "pull request · 10:01", archived: false },
-  { kind: "result", lineageId: BROKER.lineageId, blockId: "b-br-7", label: "ws9-d1-broker/result · Shared-browser suite", detail: "test run · 63 passed", archived: false },
+  { kind: "result", resultKind: "pr", lineageId: BROKER.lineageId, blockId: "b-br-8", label: "ws9-d1-broker/result · PR #4201", detail: "pull request · 10:01", archived: false },
+  { kind: "result", resultKind: "test_run", lineageId: BROKER.lineageId, blockId: "b-br-7", label: "ws9-d1-broker/result · Shared-browser suite", detail: "test run · 63 passed", archived: false },
   { kind: "file", lineageId: BROKER.lineageId, blockId: null, label: "ws9-d1-broker/handoff/ws9-d1-result.md", detail: "file · 2.1 KB", archived: false },
   { kind: "agent", lineageId: RUNS.lineageId, blockId: null, label: "ws9-d2-runs", detail: "claude · needs you · Main computer", archived: false },
   { kind: "agent", lineageId: UI.lineageId, blockId: null, label: "ws9-d2b-ui", detail: "antigravity · working · Main computer", archived: false },
