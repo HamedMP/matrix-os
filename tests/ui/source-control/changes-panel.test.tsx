@@ -80,7 +80,7 @@ it("shows a generic error when the status cannot load", async () => {
     commit: () => Promise.reject(new Error("unused")),
   };
   render(<SourceControlChangesPanel port={port} />);
-  expect(await screen.findByText("Couldn't load changes. Try again.")).toBeTruthy();
+  expect(await screen.findByText("Couldn't load changes")).toBeTruthy();
   expect(screen.queryByText(/not a git repository/)).toBeNull();
 });
 
@@ -96,4 +96,18 @@ it("offers Push while the branch is ahead, also after committing everything", as
   fireEvent.click(screen.getByRole("button", { name: "Push" }));
   await waitFor(() => expect(push).toHaveBeenCalledTimes(1));
   await waitFor(() => expect(screen.queryByRole("button", { name: "Push" })).toBeNull());
+});
+
+// Fault: a failed load is a dead end; the only way out is reloading the whole app.
+it("offers Try again after a failed load and recovers when the computer answers", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const healthy = panelPort();
+  let fail = true;
+  const port: SourceControlPort = { ...healthy, getStatus: () => (fail ? Promise.reject(new Error("offline")) : healthy.getStatus()) };
+  render(<SourceControlChangesPanel port={port} />);
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  fail = false;
+  fireEvent.click(retry);
+  await waitFor(() => expect(rows()).toHaveLength(3));
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
 });

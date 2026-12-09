@@ -22,6 +22,8 @@ export const SOURCE_CONTROL_COPY = {
   emptyTitle: "No changes",
   emptyDescription: "Edits on this branch show up here, ready to commit.",
   loadError: "Couldn't load changes. Try again.",
+  loadErrorTitle: "Couldn't load changes",
+  loadErrorDescription: "Check that this computer is online.",
   diffError: "Couldn't load this diff.",
   commitError: "Couldn't commit. Try again.",
   actionError: "That didn't work. Try again.",

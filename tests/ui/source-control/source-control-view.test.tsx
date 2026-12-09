@@ -116,3 +116,16 @@ it("shows an unsafe PR URL as text only", async () => {
   expect(screen.queryByRole("link")).toBeNull();
   expect(screen.queryByText("Draft")).toBeNull();
 });
+
+// Fault: the Source control tab's failed load is a dead end with an empty sidebar.
+it("offers Try again in the Source control tab after a failed load", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const healthy = createFixtureSourceControlPort();
+  let fail = true;
+  const port = { ...healthy, getStatus: () => (fail ? Promise.reject(new Error("offline")) : healthy.getStatus()) };
+  render(<SourceControlView port={port} />);
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  fail = false;
+  fireEvent.click(retry);
+  await waitFor(() => expect(changes()).toHaveLength(3));
+});

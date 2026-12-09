@@ -7,7 +7,7 @@ import { EmptyState } from "../studio/shell/EmptyState.js";
 import { branchLine, commitLabel, SOURCE_CONTROL_COPY } from "./source-control-model.js";
 import type { SourceControlPort } from "./source-control-port.js";
 import { SourceControlFileDiff } from "./SourceControlDiff.js";
-import { SourceControlAlert, SourceControlFileButton, SourceControlStatusLetter } from "./SourceControlParts.js";
+import { SourceControlAlert, SourceControlFileButton, SourceControlLoadError, SourceControlStatusLetter } from "./SourceControlParts.js";
 import { useSourceControl } from "./use-source-control.js";
 
 export interface SourceControlChangesPanelProps {
@@ -38,7 +38,7 @@ export function SourceControlChangesPanel({ port }: SourceControlChangesPanelPro
           {port.pull ? <Button tone="studio" variant="ghost" size="sm" disabled={view.busy !== null} onClick={() => void view.pull()}>Pull</Button> : null}
         </div>
       ) : null}
-      {view.loadState === "error" ? <SourceControlAlert>{SOURCE_CONTROL_COPY.loadError}</SourceControlAlert> : null}
+      {view.loadState === "error" ? <SourceControlLoadError stale={status !== null} onRetry={() => void view.refresh()} /> : null}
       {status && files.length === 0 ? (
         <EmptyState icon={GitBranch} title={SOURCE_CONTROL_COPY.emptyTitle} description={SOURCE_CONTROL_COPY.emptyDescription} />
       ) : null}

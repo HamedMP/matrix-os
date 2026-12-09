@@ -4,7 +4,7 @@ import { EmptyState } from "../studio/shell/EmptyState.js";
 import { SOURCE_CONTROL_COPY } from "./source-control-model.js";
 import type { SourceControlPort } from "./source-control-port.js";
 import { SourceControlDiffCard, SourceControlDiffToolbar, type SourceControlDiffLayout } from "./SourceControlDiff.js";
-import { SourceControlAlert } from "./SourceControlParts.js";
+import { SourceControlLoadError } from "./SourceControlParts.js";
 import { SourceControlSidebar } from "./SourceControlSidebar.js";
 import { useSourceControl } from "./use-source-control.js";
 
@@ -43,7 +43,7 @@ export function SourceControlView({ port, onOpenFile }: SourceControlViewProps) 
   return (
     <div className="st-sc-view">
       <div className="st-sc-main">
-        {view.loadState === "error" ? <SourceControlAlert>{SOURCE_CONTROL_COPY.loadError}</SourceControlAlert> : null}
+        {view.loadState === "error" ? <SourceControlLoadError stale={view.status !== null} onRetry={() => void view.refresh()} /> : null}
         {view.status && files.length === 0 ? (
           <EmptyState icon={GitBranch} title={SOURCE_CONTROL_COPY.emptyTitle} description={SOURCE_CONTROL_COPY.emptyDescription} />
         ) : null}
