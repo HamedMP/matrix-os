@@ -89,7 +89,8 @@ it.each([false, true])("accepts callback churn but rejects a new workflow scope 
 
 // fid-chat on QA: a saved-off free OpenCode route (fb89990cf3) offered no way to switch it on. Guided Settings
 // now shows the saved-connection action and enables it after a fresh read, with no sign-in.
-it("switches on a saved-off free OpenCode route with no sign-in", async () => {
+// studioRoutes: the Studio row editor Settings renders (fid-settings), as well as the classic view.
+it.each([false, true])("switches on a saved-off free OpenCode route with no sign-in (Studio rows: %s)", async (studioRoutes) => {
   const opencode = (): ProviderSettingsSnapshot => ({
     harnesses: [{ id: "harness_opencode", harness: "opencode", displayName: "OpenCode", installState: "installed", authState: "unknown", connectivity: "unknown",
       enabled: false, configuredEnabled: false, accessSourceId: "harness_opencode_opencode", accountIds: [], selectedAccountId: null, loginMethods: ["terminal"],
@@ -105,7 +106,7 @@ it("switches on a saved-off free OpenCode route with no sign-in", async () => {
   } as unknown as ProviderSettingsSnapshot);
   const mutate = vi.fn().mockResolvedValue(true); const refresh = vi.fn().mockResolvedValue(opencode());
   const client = { capabilities: vi.fn().mockResolvedValue([{ harnessInstanceId: "harness_opencode", harness: "opencode", displayName: "OpenCode", installState: "installed", loginMethods: [], apiKeyProviders: ["openai"], install: false, uninstall: false, logs: false }]), start: vi.fn(), get: vi.fn(), cancel: vi.fn(), logs: vi.fn(), submitKey: vi.fn() };
-  render(<AgentsProvidersView snapshot={opencode()} selectedHarnessId="harness_opencode" onSelectHarness={vi.fn()} onRefresh={vi.fn()} onRefreshForConnection={refresh} onMutate={mutate} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} workflowClient={client as never} />);
+  render(<AgentsProvidersView studioRoutes={studioRoutes} snapshot={opencode()} selectedHarnessId="harness_opencode" onSelectHarness={vi.fn()} onRefresh={vi.fn()} onRefreshForConnection={refresh} onMutate={mutate} onOpenTerminal={vi.fn()} onOpenBrowser={vi.fn()} onAddCredit={vi.fn()} workflowClient={client as never} />);
   const row = screen.getByRole("button", { name: /^OpenCode/ });
   if (row.getAttribute("aria-expanded") !== "true") fireEvent.click(row);
   // Nothing to connect for a free route: the action says what it does (orchestrator 'Turn on').
