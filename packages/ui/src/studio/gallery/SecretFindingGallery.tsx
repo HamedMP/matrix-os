@@ -7,9 +7,9 @@ const actions = ["Mark false positive", "Redact and continue", "Rotate key"] as 
 export function SecretFindingGallery() {
   const [selected, setSelected] = useState<(typeof actions)[number] | null>(null);
   return (
-    <section aria-label="Secret detected in a commit" className="st-secret-finding">
+    <section aria-label="Secret detected in a commit" className="st-secret-finding ph-no-capture">
       <div className="st-secret-finding-banner">
-        <div className="st-secret-finding-message" role="alert">
+        <div className="st-secret-finding-message" role="status" aria-label="Finding">
           <span className="st-secret-finding-shield" aria-hidden="true" />
           <div>
             <strong>Secret detected and blocked</strong>
@@ -30,7 +30,7 @@ export function SecretFindingGallery() {
         <span className="st-secret-finding-blocked">{'  ✗ blocked by Matrix secret scan · 1 finding\n'}</span>
         <span className="st-secret-finding-location">{'  billing/config.ts:14  STRIPE_KEY = "sk_live_••••••••9f2c"'}</span>
       </code></pre>
-      <div role="status" className="st-secret-finding-feedback">{selected && `Preview action: ${selected}`}</div>
+      <div role="status" aria-label="Preview action" className="st-secret-finding-feedback">{selected && `Preview action: ${selected}`}</div>
     </section>
   );
 }
