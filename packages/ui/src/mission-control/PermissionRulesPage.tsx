@@ -31,7 +31,7 @@ function RuleRow({ rule, busy, onRevoke, now }: { rule: PermissionRule; busy: bo
         <span className="sx-meta">{rule.originLabel} · {rule.useCount}× · {rule.lastUsedAt ? `${age(rule.lastUsedAt, now)} ago` : "not used yet"}{daysLeft <= 7 ? ` · ${Math.max(0, daysLeft)}d left` : ""}</span>
       </span>
       <span className="sx-spacer" />
-      <Pill tone={rule.scope === "agent" ? "info" : "done"}>{rule.scope === "agent" ? "Agent" : "Project"} · {rule.scopeLabel}</Pill>
+      <Pill tone={rule.scope === "agent" ? "info" : "brand"}>{rule.scope === "agent" ? "Agent" : "Project"} · {rule.scopeLabel}</Pill>
       <Button tone="studio" variant="outline" size="sm" disabled={busy} onClick={onRevoke}>Revoke</Button>
     </div>
   );
