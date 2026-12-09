@@ -69,6 +69,16 @@ function gatewayPort(options: { connections?: unknown; connectionsStatus?: numbe
   return { port, opened, built };
 }
 
+// UI review (8f11780da9). Fault: session replay recorded member names, request reasons and Shared-with
+// names shown in the Store.
+describe("Store privacy in session replay", () => {
+  it("the Store root is masked from replay", async () => {
+    const { port } = gatewayPort();
+    const { container } = render(<StoreView port={port} />);
+    expect(container.querySelector(".matrix-store")?.classList.contains("ph-no-capture")).toBe(true);
+  });
+});
+
 describe("StoreView Discover (79.1)", () => {
   it("opens the publishing app picker from the Store header", async () => {
     const { port } = gatewayPort();

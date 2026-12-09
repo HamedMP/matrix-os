@@ -77,7 +77,7 @@ export function AppsSidebarPane({ source, onOpenStore }: { source: AppsPaneSourc
   const lead = source.newApp ? 2 : 1;
   const { tree, row } = useRovingRows(lead + (list.status === "ready" ? mine.length : 0));
   return (
-    <div className="st-sidebar mxst-apps-pane">
+    <div className="st-sidebar mxst-apps-pane ph-no-capture">
       <div className="st-sidebar-top">
         <SidebarSearch value={search} onChange={setSearch} placeholder="Search apps" />
       </div>
