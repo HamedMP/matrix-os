@@ -1,11 +1,14 @@
 import { NodeIdSchema } from "@matrix-os/contracts/agents-orchestration";
 import { AgentsError } from "./errors.js";
 import type { AgentOrchestrationServices } from "./services.js";
+import type { AccountResumeRequest } from "@matrix-os/contracts/ai-accounts";
 
 export type ContinueReason = "account_reset" | "handoff" | "credit";
 
 /** D20 port 'agents.sessionControl' (WS-15 5.6b Wait, LC-19): resume a paused agent session. */
 export interface AgentSessionControl {
+  /** Available only with a trusted pause reader and an account-bound fresh-run launcher. */
+  resumeOnAccount?: ((offer: AccountResumeRequest) => Promise<boolean>) | undefined;
   /**
    * `sessionRef` is an agent node id, or `terminal:<workspaceId>:<tabId>`. True when the
    * continue note reached a live agent (or already did for this reason recently); false
@@ -26,6 +29,7 @@ const TERMINAL_REF = /^terminal:([A-Za-z0-9_.-]{1,128}):([A-Za-z0-9_.-]{1,128})$
 
 export function createSessionControl(options: {
   services: () => Promise<AgentOrchestrationServices | null>;
+  accountResume?: () => AgentSessionControl["resumeOnAccount"];
   now?: () => number;
 }): AgentSessionControl {
   const now = options.now ?? Date.now;
@@ -41,6 +45,7 @@ export function createSessionControl(options: {
   }
 
   return {
+    get resumeOnAccount() { return options.accountResume?.(); },
     async continueSession(sessionRef, reason) {
       if (typeof sessionRef !== "string" || !Object.hasOwn(NOTES, reason)) return false;
       try {

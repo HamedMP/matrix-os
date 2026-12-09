@@ -324,6 +324,14 @@ interface AgentsSchemaMigrationsTable {
 }
 
 export interface AgentsDatabase {
+  agent_account_resumes: {
+    owner_id: string;
+    event_id: string;
+    offer: ColumnType<unknown, string, never>;
+    origin: ColumnType<unknown, string, never>;
+    attempted_at: Timestamp;
+    receipt: ColumnType<unknown, string | undefined, string>;
+  };
   agent_events: AgentEventsTable;
   agent_inbox_items: AgentInboxItemsTable;
   agent_approvals: AgentApprovalsTable;
@@ -760,6 +768,12 @@ export const AGENTS_MIGRATIONS: readonly AgentsMigration[] = [
   { version: 18, name: "handoff_delivery_state", up: addHandoffDeliveryState },
   { version: 19, name: "race_pick_undo_revision", up: async (trx) => {
     await sql`ALTER TABLE agent_races ADD COLUMN undo_revision integer`.execute(trx);
+  } },
+  { version: 21, name: "account_resume_receipts", up: async (trx) => {
+    await sql`CREATE TABLE agent_account_resumes (
+      owner_id text NOT NULL, event_id uuid NOT NULL, offer jsonb NOT NULL, origin jsonb NOT NULL,
+      attempted_at timestamptz NOT NULL, receipt jsonb, PRIMARY KEY (owner_id, event_id)
+    )`.execute(trx);
   } },
 ];
 

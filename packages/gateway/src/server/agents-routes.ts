@@ -6,6 +6,7 @@ import type { RequestPrincipal } from "../request-principal.js";
 import type { TerminalEventHub } from "../terminal-agent/events.js";
 import type { TerminalAgentServices } from "../terminal-agent/services.js";
 import type { AgentsDatabase } from "../agents/database.js";
+import { createAccountResume, type AccountResumeOffers, type PausedAccountRuntime } from "../agents/account-resume.js";
 import { readAgentsFlags } from "../agents/flags.js";
 import { createAgentOrchestrationServices, type AgentOrchestrationServices } from "../agents/services.js";
 import { createAgentsRouteContext } from "../agents/routes/context.js";
@@ -31,6 +32,8 @@ import { defineStudioV2Port, PRODUCT_ANALYTICS_PORT, type StudioV2ModuleContext,
 /** WS-2 provides featureGate on this port (D25); same id and shape as its token. */
 /** D20: WS-15 5.6b Wait (LC-19) resumes a paused agent session through this. */
 export const AGENT_SESSION_CONTROL_PORT = defineStudioV2Port<AgentSessionControl>("agents.sessionControl");
+export const TERMINAL_ACCOUNT_RESUME_PORT = defineStudioV2Port<PausedAccountRuntime>("terminal.pausedAccountRuns");
+const RESUME_OFFERS_PORT = defineStudioV2Port<Partial<AccountResumeOffers>>("lifecycle.accountSwitch");
 const FEATURE_GATE_PORT = defineStudioV2Port<{ isEnabled(flag: string): Promise<boolean> }>("public-api.featureGate");
 import { AGENT_APPROVALS_PORT, createAgentApprovalsPort, gateAgentApprovalsPort } from "../agents/approvals/push-port.js";
 import { createWaitObserver } from "../agents/wait-observer.js";
@@ -309,7 +312,26 @@ export async function startAgentsStudio(ctx: StudioV2ModuleContext): Promise<Stu
   // INB-10: agent items push only while WS-4 is on (the router asks on every pass).
   const unbindNotifications = bindAgentNotificationGate(mount.enabledRecently);
   // D20 'agents.sessionControl': false while WS-4 is off or not started, never throws.
-  ctx.ports.provide(AGENT_SESSION_CONTROL_PORT, createSessionControl({ services: async () => (await mount.enabled() ? mount.services() : null) }));
+  const activeServices = async () => await mount.enabled() ? mount.services() : null;
+  ctx.ports.provide(AGENT_SESSION_CONTROL_PORT, createSessionControl({
+    services: activeServices,
+    accountResume: () => {
+      const runtime = ctx.ports.get(TERMINAL_ACCOUNT_RESUME_PORT);
+      const offers = ctx.ports.get(RESUME_OFFERS_PORT);
+      const db = ctx.kysely as Kysely<AgentsDatabase> | null;
+      if (!db || !runtime || !offers?.getResumeOffer) return undefined;
+      const getResumeOffer = offers.getResumeOffer.bind(offers);
+      return async input => {
+        try {
+          const services = await activeServices();
+          return services ? await createAccountResume({ db, ownerId: services.ownerId, runtime, getResumeOffer })(input) : false;
+        } catch (error: unknown) {
+          console.warn("[agents] account resume startup unavailable:", error instanceof Error ? error.name : "unknown_error");
+          return false;
+        }
+      };
+    },
+  }));
   // CLI-2: the kernel's agents_* tools, behind the same gate as the routes.
   ctx.terminalAgents.setOrchestration(
     createAgentOrchestrationKernelTools(async () => (await mount.enabled() ? mount.services() : null)),

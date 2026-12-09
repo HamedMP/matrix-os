@@ -1,4 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createAccountResume, type PausedAccountOrigin, type AccountRunReceipt } from "../../../packages/gateway/src/agents/account-resume.js";
+import { AccountPoolRepository } from "../../../packages/gateway/src/ai-accounts/repository.js";
+import { SwitchEventRepository, createAccountSwitcher, createSwitchRoutes } from "../../../packages/gateway/src/ai-accounts/switch-events.js";
 import { createAgentOrchestrationServices, type AgentOrchestrationServices } from "../../../packages/gateway/src/agents/services.js";
 import { createSessionControl } from "../../../packages/gateway/src/agents/session-control.js";
 import type { SpawnRunner } from "../../../packages/gateway/src/agents/spawn-service.js";
@@ -36,6 +39,89 @@ describe("agents.sessionControl.continueSession", () => {
   async function spawn(name: string) {
     return (await services.spawn.spawn(OWNER, { target: "tab", name, harness: "claude", clientRequestId: `req-${name}-0001`, background: true, lifetime: "outlive", keep: true, pinSide: false }, { kind: "user" })).node;
   }
+
+  it("uses the owner route and current pool offer to start the exact paused conversation once", async () => {
+    const node = await spawn("older");
+    const sibling = await spawn("newer");
+    const pool = new AccountPoolRepository(fixture.db);
+    const events = new SwitchEventRepository(fixture.db);
+    await pool.bootstrap();
+    await events.bootstrap();
+    const members = [
+      { accountRef: "source", label: "Source", provider: "anthropic", kind: "personal_subscription" as const, enabled: true },
+      { accountRef: "next", label: "Next", provider: "anthropic", kind: "team_seat" as const, enabled: true },
+    ];
+    await pool.update({ harness: "claude", onLimit: "switch", autoContinue: false, baseRevision: 0, members });
+    const env = { MATRIX_FLAGS: "all" };
+    const switcher = createAccountSwitcher({ homePath: "/tmp/unused", pool: async () => pool, events: async () => events, env });
+    const [source, target] = (await pool.get("claude")).members;
+    const event = await switcher.onLimitSignal({ sessionRef: "session/older", harness: "claude", memberId: source!.id,
+      limitEventId: "5ece345d-503b-4ee3-b42e-fd8f8ffe666c", window: "5h", resetsAt: null, model: "fixture-model", observedAt: new Date().toISOString() });
+    const origin: PausedAccountOrigin = { ownerId: OWNER, eventId: event.id, sessionRef: event.sessionRef, nodeId: node.id, computerId: node.computerId!,
+      workspaceId: node.workspaceId, tabId: node.tabId, incarnation: `ti_${"1".repeat(32)}`, physicalPaneId: "older-pane",
+      runId: "older-run", contextRef: "older-conversation", worktreeRef: "shared-worktree" };
+    const startFresh = vi.fn(async (paused: PausedAccountOrigin, offer: NonNullable<Awaited<ReturnType<typeof switcher.getResumeOffer>>>) =>
+      ({ origin: paused, offer, runId: "fresh-run", workspaceId: node.workspaceId, tabId: "new-tab", incarnation: "new-incarnation" }));
+    const runtime = { resolvePaused: async () => origin, findStarted: async () => null, startFresh };
+    const resume = createAccountResume({ db: fixture.db, ownerId: OWNER, runtime, getResumeOffer: switcher.getResumeOffer });
+    const control = createSessionControl({ services: async () => services, accountResume: () => resume });
+    const app = createSwitchRoutes({ events: async () => events, runtimeOwnerId: OWNER, getOwnerId: () => OWNER, env,
+      getResumeOffer: switcher.getResumeOffer, resumeExecutor: () => control.resumeOnAccount });
+    const post = () => app.request(`/api/ai/accounts/switches/${event.id}/resume`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: "{}",
+    });
+    expect((await post()).status).toBe(200);
+    expect((await post()).status).toBe(200);
+    expect(sibling.workspaceId).toBe(node.workspaceId);
+    expect(startFresh).toHaveBeenCalledOnce();
+    expect(startFresh).toHaveBeenCalledWith(origin, { eventId: event.id, sessionRef: "session/older", harness: "claude", memberId: target!.id, model: "fixture-model" });
+    expect(sent).toEqual([]);
+  });
+
+  it("binds concurrent and restarted account resumes to one fresh run and the exact paused pane", async () => {
+    const node = await spawn("paused");
+    const offer = { eventId: "771555de-3536-4b53-a347-8ed52f8cfca9", sessionRef: node.id, harness: "claude" as const,
+      memberId: "18b091fe-afc7-41aa-bddc-c98d38742a89", model: "fixture-model" };
+    const origin: PausedAccountOrigin = { ownerId: OWNER, eventId: offer.eventId, sessionRef: offer.sessionRef, nodeId: node.id, computerId: node.computerId!,
+      workspaceId: node.workspaceId, tabId: node.tabId, incarnation: `ti_${"1".repeat(32)}`, physicalPaneId: "physical-one",
+      runId: "old-run", contextRef: "conversation-one", worktreeRef: "shared-worktree" };
+    let receipt: AccountRunReceipt | null = null;
+    const recorded = { origin, offer, runId: "new-run", workspaceId: origin.workspaceId, tabId: "new-tab", incarnation: "new-incarnation" };
+    let launched!: () => void;
+    let unblock!: () => void;
+    const launching = new Promise<void>(resolve => { launched = resolve; });
+    const hold = new Promise<void>(resolve => { unblock = resolve; });
+    const startFresh = vi.fn(async () => {
+      launched();
+      await hold;
+      receipt = recorded;
+      throw new Error("transport lost after launch");
+    });
+    const resolvePaused = vi.fn(async () => origin);
+    const runtime = { resolvePaused, startFresh, findStarted: async () => receipt };
+    const open = () => createAccountResume({ db: fixture.db, ownerId: OWNER, runtime, getResumeOffer: async () => offer });
+    expect(createSessionControl({ services: async () => services }).resumeOnAccount).toBeUndefined();
+    expect(await open()({ ...offer, model: "different" })).toBe(false);
+    resolvePaused.mockResolvedValueOnce({ ...origin, ownerId: "foreign-owner" });
+    expect(await open()(offer)).toBe(false);
+    resolvePaused.mockResolvedValueOnce({ ...origin, incarnation: "reused-pane" });
+    expect(await open()(offer)).toBe(false);
+    expect(startFresh).not.toHaveBeenCalled();
+    const first = open()(offer);
+    await launching;
+    try { expect(await open()(offer)).toBe(false); } finally { unblock(); }
+    expect(await first).toBe(false);
+    expect(startFresh).toHaveBeenCalledTimes(1);
+    expect(startFresh).toHaveBeenCalledWith(origin, offer);
+    receipt = { ...recorded, tabId: origin.tabId, runId: origin.runId };
+    expect(await open()(offer)).toBe(false);
+    receipt = recorded;
+    expect(await open()(offer)).toBe(true);
+    receipt = null;
+    expect(await open()(offer)).toBe(true);
+    expect(sent).toEqual([]);
+    expect((await services.spawn.get(OWNER, node.id)).state).toBe("live");
+  });
 
   it("types one continue note into a live agent, by node id or terminal ref, once per reason", async () => {
     const node = await spawn("fix-ci");
