@@ -149,13 +149,6 @@ export function CanvasRenderer({ children, apps = [], studio }: CanvasRendererPr
         {groups.map((group) => (
           <CanvasGroupRect key={group.id} group={group} studio={studio ? { computerName: studio.computerName ?? null } : undefined} />
         ))}
-        {visibleWindows.length === 0 && (
-          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-            <p className={studio ? "text-sm text-muted-foreground" : "text-sm text-white/50 drop-shadow-md"}>
-              No apps running. Try &quot;Build me a notes app&quot; in the chat.
-            </p>
-          </div>
-        )}
         {children}
         {windows.map((win) => {
           return (
@@ -173,6 +166,14 @@ export function CanvasRenderer({ children, apps = [], studio }: CanvasRendererPr
           );
         })}
       </CanvasTransform>
+      {/* Outside the pan/zoom layer, so it centres on the visible board, not the content origin. */}
+      {visibleWindows.length === 0 && (
+        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+          <p className={studio ? "text-sm text-muted-foreground" : "text-sm text-white/50 drop-shadow-md"}>
+            No apps running. Try &quot;Build me a notes app&quot; in the chat.
+          </p>
+        </div>
+      )}
       {studio ? (
         <>
           <CanvasMinimap studio />

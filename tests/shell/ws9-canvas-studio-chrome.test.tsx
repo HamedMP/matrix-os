@@ -129,6 +129,19 @@ describe("Web Canvas Studio chrome (Figma 8.6 3064:20248, studio_v2_ws9)", () =>
     expect(useCanvasSettings.getState().showTitles).toBe(false);
   });
 
+  // Fault (bugs/ws9-empty-web-canvas-hint-clipped.md): the hint sat in the zoomed content layer and
+  // rendered half under the top bar. It must centre on the visible board, outside the pan/zoom transform.
+  it.each([["Studio", true], ["today's", false]])("centres the empty hint on the visible board (%s canvas)", (_name, isStudio) => {
+    render(<CanvasRenderer {...(isStudio ? { studio: { onNewApp: vi.fn(), onOpenApps: vi.fn(), onAskMatrix: vi.fn() } } : {})} />);
+    const hint = screen.getByText(/No apps running/);
+    let node: HTMLElement | null = hint;
+    while (node) {
+      expect(node.style.transform).not.toMatch(/scale|translate/);
+      node = node.parentElement;
+    }
+    expect(hint.parentElement!.className).toMatch(/absolute inset-0 .*items-center .*justify-center/);
+  });
+
   it("mounts the tools, zoom and minimap on the board only for the Studio canvas", () => {
     const studio = { onNewApp: vi.fn(), onOpenApps: vi.fn(), onAskMatrix: vi.fn() };
     const { unmount } = render(<CanvasRenderer studio={studio} />);
