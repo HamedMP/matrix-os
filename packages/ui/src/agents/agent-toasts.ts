@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { inboxPill, isNeedsYou } from "@matrix-os/contracts/agents-orchestration";
-import { inboxRows, type InboxRowModel } from "./inbox-model.js";
+import { inboxRowKey, inboxRows, type InboxRowModel } from "./inbox-model.js";
 import type { AgentsInboxStore } from "./inbox-store.js";
 import { useAgentsInbox } from "./use-agents-inbox.js";
 
@@ -31,7 +31,8 @@ export interface AgentToasts {
   toasts: InboxRowModel[];
   /** Every open needs-you item, for the "Open the inbox · N" footer. */
   needsYou: number;
-  dismiss(itemId: string): void;
+  /** Pass the row when available. A legacy ID is sufficient only when it identifies one computer. */
+  dismiss(item: InboxRowModel | string): void;
 }
 
 /**
@@ -51,27 +52,36 @@ export function useAgentToasts(store: AgentsInboxStore): AgentToasts {
     setSeen((current) => {
       const newlyReady = computers.filter((computer) => computer.status === "ready" && !current.ready.has(computer.computerId));
       if (newlyReady.length === 0) return current;
+      const initialKeys = newlyReady.flatMap(({ computerId, items }) =>
+        Object.values(items).map(item => inboxRowKey({ computerId, item })));
       return {
         ready: bounded(current.ready, newlyReady.map((computer) => computer.computerId)),
-        baseline: bounded(current.baseline, newlyReady.flatMap((computer) => Object.keys(computer.items))),
+        baseline: bounded(current.baseline, initialKeys),
       };
     });
   }, [computers]);
 
-  const toasts = useMemo(() => rows.filter((row) => readyComputers.has(row.computerId) && !baseline.has(row.item.id)
-    && !dismissed.has(row.item.id) && !ALREADY_TOASTED.has(row.item.source)).slice(0, AGENT_TOAST_MAX_VISIBLE), [rows, baseline, dismissed, readyComputers]);
+  const toasts = useMemo(() => rows.filter(row => {
+    const key = inboxRowKey(row);
+    return readyComputers.has(row.computerId) && !baseline.has(key) && !dismissed.has(key) && !ALREADY_TOASTED.has(row.item.source);
+  }).slice(0, AGENT_TOAST_MAX_VISIBLE), [rows, baseline, dismissed, readyComputers]);
   const needsYou = useMemo(() => rows.filter((row) => isNeedsYou(row.item.kind)).length, [rows]);
 
   useEffect(() => {
     const folding = toasts.filter((row) => inboxPill(row.item.kind) === "done" || inboxPill(row.item.kind) === "failed");
     if (folding.length === 0) return;
-    const timer = setTimeout(() => setDismissed((current) => bounded(current, folding.map((row) => row.item.id))), AGENT_TOAST_AUTO_DISMISS_MS);
+    const timer = setTimeout(() => setDismissed((current) => bounded(current, folding.map(inboxRowKey))), AGENT_TOAST_AUTO_DISMISS_MS);
     return () => clearTimeout(timer);
   }, [toasts]);
 
   return {
     toasts,
     needsYou,
-    dismiss: (itemId) => setDismissed((current) => bounded(current, [itemId])),
+    dismiss(item) {
+      const matches = typeof item === "string" ? rows.filter(row => row.item.id === item) : [item];
+      if (matches.length !== 1) return;
+      const key = inboxRowKey(matches[0]!);
+      setDismissed(current => bounded(current, [key]));
+    },
   };
 }

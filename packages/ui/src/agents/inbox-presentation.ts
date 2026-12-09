@@ -20,4 +20,3 @@ export const DOT: Record<InboxPill, string> = {
 export function rowSubtitle(item: ActivityInboxItem, computerName: string): string {
   return [item.title, item.harness, computerName].filter(Boolean).join(" · ");
 }
-

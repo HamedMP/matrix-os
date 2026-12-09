@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { inboxPill, type InboxActionType } from "@matrix-os/contracts/agents-orchestration";
-import { formatAge, type InboxRowModel } from "./inbox-model.js";
+import { formatAge, inboxLastSeen, type InboxRowModel } from "./inbox-model.js";
 import { DOT, PILL_LABEL, PILL_STYLE, rowSubtitle } from "./inbox-presentation.js";
 import { border, muted } from "./agent-styles.js";
 
@@ -11,14 +11,14 @@ export function InboxRow({ row, now, selected, onSelect }: { row: InboxRowModel;
   return <button type="button" onClick={onSelect} aria-current={selected ? "true" : undefined}
     data-testid="agents-inbox-row" data-item-id={row.item.id}
     className="grid w-full grid-cols-[10px_minmax(0,1fr)_auto] items-start gap-x-2.5 rounded-lg px-3 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-current"
-    style={{ background: selected ? "var(--studio-sidebar-selected, var(--accent))" : "transparent" }}>
+    style={{ opacity: row.lastSeenAt != null ? 0.75 : undefined, background: selected ? "var(--studio-sidebar-selected, var(--accent))" : "transparent" }}>
     <span aria-hidden="true" className="mt-1.5 size-2 rounded-full" style={{ background: DOT[pill] }} />
     <span className="min-w-0">
       <span className="block truncate text-[13px] font-medium" style={{ fontWeight: row.item.readAt ? 500 : 600 }}>{name}</span>
       <span className="block truncate text-xs" style={muted}>{row.item.preview ?? PILL_LABEL[pill]}</span>
     </span>
     <span className="text-[11px]" style={muted}>
-      <span className="sr-only">{PILL_LABEL[pill]}, </span>{formatAge(row.item.updatedAt, now)}
+      <span className="sr-only">{PILL_LABEL[pill]}, </span>{row.lastSeenAt != null ? inboxLastSeen(row.lastSeenAt, now) : formatAge(row.item.updatedAt, now)}
     </span>
   </button>;
 }
@@ -28,10 +28,10 @@ export function InboxCard({ row, now, onAction, approval }: { row: InboxRowModel
   const { item } = row;
   const pill = inboxPill(item.kind);
   return <article data-testid="agents-inbox-card" data-item-id={item.id} className="flex flex-col gap-1.5 border-b px-4 py-3"
-    style={border}>
+    style={{ ...border, opacity: row.lastSeenAt != null ? 0.75 : undefined }}>
     <div className="flex items-center gap-2 text-xs" style={muted}>
       <span className="min-w-0 flex-1 truncate">{rowSubtitle(item, row.computerName)}</span>
-      <span>{formatAge(item.updatedAt, now)}</span>
+      <span>{row.lastSeenAt != null ? inboxLastSeen(row.lastSeenAt, now) : formatAge(item.updatedAt, now)}</span>
       <span className="rounded px-1.5 py-0.5 text-[11px] font-medium" style={PILL_STYLE[pill]}>{PILL_LABEL[pill]}</span>
     </div>
     <h3 className="truncate text-sm font-semibold">{item.title}</h3>

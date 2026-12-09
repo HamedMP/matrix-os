@@ -1,7 +1,21 @@
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import { createTerminalAgentOrchestrationRoutes } from "../../packages/gateway/src/terminal-agent/agent-routes.js";
+import { TerminalRuntimeError } from "@matrix-os/terminal-runtime";
 import { TerminalAgentVerbError } from "../../packages/gateway/src/terminal-agent/verbs.js";
+import { createLaunchProjects } from "../../packages/gateway/src/terminal-agent/launch-project.js";
+
+// WS-1 L3 (#4087) adds TerminalRateLimitedError to @matrix-os/terminal-runtime; until it lands on this
+// branch, this mirrors its shape exactly (a "capacity" TerminalRuntimeError with its own name and delay).
+class TerminalRateLimitedError extends TerminalRuntimeError {
+  readonly retryAfterSeconds: number;
+  constructor(retryAfterMs: number) {
+    const seconds = Math.min(3_600, Math.max(1, Math.ceil(retryAfterMs / 1_000)));
+    super("capacity", `Terminal creation rate limited; retry in ${seconds}s`);
+    this.name = "TerminalRateLimitedError";
+    this.retryAfterSeconds = seconds;
+  }
+}
 
 const workspaceId = "tws_0123456789abcdef0123456789abcdef";
 const tabId = "tt_0123456789abcdef0123456789abcdef";
@@ -25,6 +39,7 @@ function app(options: { userId?: string; agents?: Record<string, unknown> } = {}
     templates: { list: async () => [{ name: "reviewer", description: "Reviews", command: "secret-cmd --token x", body: "b", source: "matrix" as const }], get: async () => undefined },
     getPrincipal: () => ({ userId: options.userId ?? "user_owner", source: "jwt" as const }),
     terminalOwnerIds: ["user_owner"],
+    launchProjects: createLaunchProjects({ homePath: "/home/matrix", lookup: { bySlug: async () => null, slugs: async () => [] } }),
     projectAdmission: { withProject, withWorkspace } as never,
   }));
   return { hono, agents, withProject, withWorkspace };
@@ -84,6 +99,20 @@ describe("terminal agent orchestration routes", () => {
     expect(agents.waitChildren).toHaveBeenCalledWith({ workspaceId, tabId }, expect.objectContaining({ mode: "any", timeoutMs: 10_000 }));
     expect((await hono.request("/api/terminal/agents/wait-children", post({ caller, parent: { workspaceId, tabId }, mode: "all" }))).status).toBe(400);
     expect((await hono.request("/api/terminal/agents/wait-children", post({ mode: "all" }))).status).toBe(400);
+  });
+
+  // Fault detected (WS-1 request, Greptile #4087): a launch refused by the tab rate limit read as
+  // "computer full" (409, no delay), so agents gave up instead of retrying a few seconds later.
+  it("answers the tab rate limit as 429 with Retry-After, and a full computer as 409", async () => {
+    const limited = app({ agents: { run: vi.fn(async () => { throw new TerminalRateLimitedError(7_000); }) } });
+    const response = await limited.hono.request("/api/terminal/agents/run", post({ name: "x", cwd: "" }));
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("7");
+    expect(await response.json()).toEqual({ error: { code: "rate_limited", message: "Too many terminals opened at once" } });
+    const full = app({ agents: { run: vi.fn(async () => { throw new TerminalRuntimeError("capacity", "full"); }) } });
+    const fullResponse = await full.hono.request("/api/terminal/agents/run", post({ name: "x", cwd: "" }));
+    expect(fullResponse.status).toBe(409);
+    expect(fullResponse.headers.get("retry-after")).toBeNull();
   });
 
   it("returns 404 when a report has no parent to go to", async () => {

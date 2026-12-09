@@ -2,7 +2,7 @@ import { PROJECT_TEST_MAX_FAILURES, PROJECT_TEST_MAX_FILES, type ProjectTestFail
 
 /**
  * Reads a test run's output (Tests & CI, Figma 83.8): counts, each failure with its
- * file, line and first error line, and passed files. vitest, jest, bun test, pytest;
+ * file, line and a generic message, and passed files. vitest, jest, bun test, pytest;
  * anything else has null counts, so the tab never claims "0 failed".
  */
 export type TestFramework = "vitest" | "jest" | "bun" | "pytest";
@@ -125,22 +125,40 @@ function pytest(lines: string[]): Omit<TestReport, "moreFailures"> | null {
   return { framework: "pytest", passed: num(summary, /(\d+) passed/), failed: num(summary, /(\d+) failed/) + num(summary, /(\d+) errors?/), failures, passedFiles: [] };
 }
 
-export function parseTestReport(raw: string): TestReport {
+/** Failures remembered for "Re-run failed", beyond the 50 a run shows. */
+export const MAX_REMEMBERED_FAILURES = 2_000;
+
+/** The report as shown (failures capped at 50) plus every parsed failure, for "Re-run failed". */
+export function parseTestRun(raw: string): { report: TestReport; allFailures: ProjectTestFailure[] } {
   const lines = raw.replace(ANSI, "").replace(/\r/g, "").split("\n");
   for (const parse of [vitest, jest, bun, pytest]) {
     const report = parse(lines);
     if (!report) continue;
     const ran = (report.passed ?? 0) + (report.failed ?? 0);
-    const kept = report.failures.slice(0, PROJECT_TEST_MAX_FAILURES);
+    for (const { message } of report.failures.slice(0, PROJECT_TEST_MAX_FAILURES)) {
+      if (message) console.warn("[agents] project test diagnostic:", JSON.stringify(message));
+    }
+    const allFailures = report.failures.slice(0, MAX_REMEMBERED_FAILURES).map((failure) => ({
+      ...failure,
+      message: failure.name === "(file failed to load)" ? "Test file could not be loaded." : "Test failed.",
+    }));
+    const kept = allFailures.slice(0, PROJECT_TEST_MAX_FAILURES);
     return {
-      framework: report.framework,
-      // Vacuous truth: a run with no tests has no counts.
-      passed: ran > 0 ? report.passed : null,
-      failed: ran > 0 ? report.failed : null,
-      failures: kept,
-      moreFailures: Math.max(0, Math.max(report.failures.length, report.failed ?? 0) - kept.length),
-      passedFiles: report.passedFiles.slice(0, PROJECT_TEST_MAX_FILES),
+      report: {
+        framework: report.framework,
+        // Vacuous truth: a run with no tests has no counts.
+        passed: ran > 0 ? report.passed : null,
+        failed: ran > 0 ? report.failed : null,
+        failures: kept,
+        moreFailures: Math.max(0, Math.max(report.failures.length, report.failed ?? 0) - kept.length),
+        passedFiles: report.passedFiles.slice(0, PROJECT_TEST_MAX_FILES),
+      },
+      allFailures,
     };
   }
-  return { framework: null, passed: null, failed: null, failures: [], moreFailures: 0, passedFiles: [] };
+  return { report: { framework: null, passed: null, failed: null, failures: [], moreFailures: 0, passedFiles: [] }, allFailures: [] };
+}
+
+export function parseTestReport(raw: string): TestReport {
+  return parseTestRun(raw).report;
 }

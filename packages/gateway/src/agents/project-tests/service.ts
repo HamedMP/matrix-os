@@ -3,10 +3,11 @@ import { randomUUID } from "node:crypto";
 import type { ProjectCi, ProjectTestFailure, ProjectTestRun, ProjectTestsState, RunProjectTestsRequest } from "@matrix-os/contracts/agents-orchestration";
 import { resolveWithinHome } from "../../path-security.js";
 import { AgentsError } from "../errors.js";
+import { fenceAgentsError } from "../terminal-errors.js";
 import { runTests } from "../race/test-runner.js";
 import { readPrView, type GhResult } from "./ci.js";
 import { detectTestCommand, failedOnlyCommand } from "./command.js";
-import { parseTestReport, type TestFramework } from "./report.js";
+import { MAX_REMEMBERED_FAILURES, parseTestRun, type TestFramework } from "./report.js";
 
 /** At most this many projects are remembered; the oldest finished one goes first. */
 const MAX_PROJECTS = 32;
@@ -28,7 +29,7 @@ export interface ProjectTestsService {
 
 interface Entry {
   latest: ProjectTestRun;
-  /** Every parsed failure (the run keeps at most 50) for "Re-run failed". */
+  /** Every failure still open (the run shows at most 50) for "Re-run failed". */
   allFailures: ProjectTestFailure[];
   framework: TestFramework | null;
   abort: AbortController | null;
@@ -55,12 +56,20 @@ export function createProjectTestsService(options: {
   onChange?: (projectDir: string) => void;
   /** Shutdown waits this long for runs to stop after their abort (runTests kills the process group at once). */
   closeTimeoutMs?: number;
+  /**
+   * The execution fence of the project that owns the folder (collaboration): a run starts inside
+   * it and is refused when the project is fenced or shared. It covers the start, not the whole run.
+   */
+  admit?: <T>(projectDir: string, operation: () => Promise<T>) => Promise<T>;
 }): ProjectTestsService {
+  const admit = options.admit ?? (<T>(_projectDir: string, operation: () => Promise<T>) => operation());
   const now = options.now ?? (() => new Date());
   const runner: ProjectTestsRunner = options.runner ?? ((input) => runTests({ argv: input.argv, cwd: input.cwd, home: input.home, signal: input.signal }));
   const gh = options.gh ?? defaultGh;
   const entries = new Map<string, Entry>();
   const ciCache = new Map<string, { at: number; value: Promise<ProjectCi> }>();
+  /** Runs whose command is still being detected, by project; bounded by MAX_CONCURRENT_RUNS. */
+  const starting = new Map<string, Promise<ProjectTestRun>>();
   let closed = false;
 
   function dirOf(projectPath: string): string {
@@ -83,6 +92,53 @@ export function createProjectTestsService(options: {
     return [...entries.values()].filter((entry) => entry.latest.state === "running").length;
   }
 
+  async function start(dir: string, failedOnly: boolean, previous: Entry | undefined): Promise<ProjectTestRun> {
+    const command = await detectTestCommand(dir);
+    // Shutdown may have passed while the command was being detected: start nothing after it.
+    if (closed) throw new AgentsError("unavailable");
+    if (!command) throw new AgentsError("conflict");
+    const argv = failedOnly ? failedOnlyCommand(command, previous?.framework ?? null, previous?.allFailures ?? []) : command;
+    if (!argv) throw new AgentsError("conflict");
+
+    const abort = new AbortController();
+    const run: ProjectTestRun = {
+      id: randomUUID(), state: "running", failedOnly, command: argv, framework: previous?.framework ?? null,
+      startedAt: now().toISOString(), finishedAt: null, exitCode: null, passed: null, failed: null,
+      failures: [], moreFailures: 0, passedFiles: [],
+    };
+    const entry: Entry = { latest: run, allFailures: previous?.allFailures ?? [], framework: previous?.framework ?? null, abort, settled: Promise.resolve() };
+    entry.settled = (async () => {
+      let next: ProjectTestRun;
+      try {
+        const result = await runner({ argv, cwd: dir, home: options.homePath, signal: abort.signal });
+        const { report, allFailures } = parseTestRun(result.output);
+        const state = abort.signal.aborted ? "cancelled" : result.timedOut ? "timed_out" : result.exitCode === null ? "failed_to_start" : "done";
+        next = {
+          ...run, state, finishedAt: now().toISOString(), exitCode: result.exitCode, framework: report.framework ?? run.framework,
+          passed: report.passed, failed: report.failed, failures: report.failures, moreFailures: report.moreFailures, passedFiles: report.passedFiles,
+        };
+        if (report.framework) {
+          entry.framework = report.framework;
+          // A full run replaces the list; a failed-only run replaces what it re-ran and keeps the rest.
+          const reran = new Set(argv.slice(command.length));
+          const untouched = failedOnly
+            ? (previous?.allFailures ?? []).filter((failure) => !reran.has(failure.file ?? "") && !reran.has(`${failure.file}::${failure.name}`))
+            : [];
+          entry.allFailures = [...allFailures, ...untouched].slice(0, MAX_REMEMBERED_FAILURES);
+        }
+      } catch (error: unknown) {
+        console.warn("[agents] project tests failed to run:", error instanceof Error ? error.name : "unknown_error");
+        next = { ...run, state: "failed_to_start", finishedAt: now().toISOString() };
+      }
+      entry.latest = next;
+      entry.abort = null;
+      options.onChange?.(dir);
+    })();
+    remember(dir, entry);
+    options.onChange?.(dir);
+    return run;
+  }
+
   return {
     async state(projectPath) {
       const dir = dirOf(projectPath);
@@ -94,46 +150,16 @@ export function createProjectTestsService(options: {
       const dir = dirOf(input.projectPath);
       const previous = entries.get(dir);
       if (previous?.latest.state === "running") return previous.latest;
-      const command = await detectTestCommand(dir);
-      if (!command) throw new AgentsError("conflict");
-      const failedOnly = input.failedOnly ?? false;
-      const argv = failedOnly ? failedOnlyCommand(command, previous?.framework ?? null, previous?.allFailures ?? []) : command;
-      if (!argv) throw new AgentsError("conflict");
-      if (running() >= MAX_CONCURRENT_RUNS) throw new AgentsError("rate_limited");
-
-      const abort = new AbortController();
-      const run: ProjectTestRun = {
-        id: randomUUID(), state: "running", failedOnly, command: argv, framework: previous?.framework ?? null,
-        startedAt: now().toISOString(), finishedAt: null, exitCode: null, passed: null, failed: null,
-        failures: [], moreFailures: 0, passedFiles: [],
-      };
-      const entry: Entry = { latest: run, allFailures: previous?.allFailures ?? [], framework: previous?.framework ?? null, abort, settled: Promise.resolve() };
-      entry.settled = (async () => {
-        let next: ProjectTestRun;
-        try {
-          const result = await runner({ argv, cwd: dir, home: options.homePath, signal: abort.signal });
-          const report = parseTestReport(result.output);
-          const state = abort.signal.aborted ? "cancelled" : result.timedOut ? "timed_out" : result.exitCode === null ? "failed_to_start" : "done";
-          next = {
-            ...run, state, finishedAt: now().toISOString(), exitCode: result.exitCode, framework: report.framework ?? run.framework,
-            passed: report.passed, failed: report.failed, failures: report.failures, moreFailures: report.moreFailures, passedFiles: report.passedFiles,
-          };
-          if (report.framework) {
-            entry.framework = report.framework;
-            // A failed-only run that passed clears what it re-ran; a full run replaces the list.
-            entry.allFailures = report.failures;
-          }
-        } catch (error: unknown) {
-          console.warn("[agents] project tests failed to run:", error instanceof Error ? error.name : "unknown_error");
-          next = { ...run, state: "failed_to_start", finishedAt: now().toISOString() };
-        }
-        entry.latest = next;
-        entry.abort = null;
-        options.onChange?.(dir);
-      })();
-      remember(dir, entry);
-      options.onChange?.(dir);
-      return run;
+      // The slot is taken before anything async, so two requests at once share one run.
+      const inFlight = starting.get(dir);
+      if (inFlight) return inFlight;
+      if (running() + starting.size >= MAX_CONCURRENT_RUNS) throw new AgentsError("rate_limited");
+      const started = admit(dir, () => start(dir, input.failedOnly ?? false, previous))
+        // A fenced project is a typed 409 like every other agents call, never a 503.
+        .catch((error: unknown) => { throw fenceAgentsError(error); })
+        .finally(() => starting.delete(dir));
+      starting.set(dir, started);
+      return started;
     },
 
     async ci(projectPath) {

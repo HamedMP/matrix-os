@@ -1,6 +1,6 @@
 import { z } from "zod/v4";
-import { TerminalCallerInputSchema } from "./approvals.js";
-import { ClientRequestIdSchema } from "./inbox.js";
+import { TerminalCallerInputSchema } from "#agents-orchestration/approvals";
+import { ClientRequestIdSchema } from "#agents-orchestration/inbox";
 
 /**
  * Spec 2782 ORC-3 decision gate: an agent (or Matrix AI) asks the person to pick one of

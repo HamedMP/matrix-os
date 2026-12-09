@@ -1,0 +1,10 @@
+\* Red half of the red/green proof: run by hand with RenewUnderLock = FALSE; TLC must report NoCycle violated
+\* (a renewal of A->B reads the clock, A->B expires, B->A is admitted, the delayed write revives A->B beside B->A).
+SPECIFICATION Spec
+CONSTANTS
+  Agents = {a, b}
+  Leases = {1}
+  UseLock = TRUE
+  RenewExpired = FALSE
+  RenewUnderLock = FALSE
+INVARIANT Safety

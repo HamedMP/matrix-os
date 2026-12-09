@@ -1,8 +1,10 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { AgentNode, SpawnTarget } from "@matrix-os/contracts/agents-orchestration";
 import { StudioDialog } from "../studio/shell/StudioDialog.js";
+import { formatShortcut } from "../studio/primitives/primitive-model.js";
 import { Switch } from "../studio/primitives/Switch.js";
 import { AgentsClientError, type AgentsClient } from "./agents-client.js";
+import { randomRequestId } from "./request-id.js";
 import { defaultSpawnForm, parseLabel, SPAWN_HARNESSES, SPAWN_TARGETS, spawnRequestFrom, type SpawnFormState } from "./spawn-form.js";
 import { muted, border } from "./agent-styles.js";
 
@@ -30,10 +32,13 @@ export function SpawnPicker({ open, onClose, client, parent, initialTarget, onSp
   const [draftLabel, setDraftLabel] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const set = <K extends keyof SpawnFormState>(key: K, value: SpawnFormState[K]) => setForm((current) => ({ ...current, [key]: value }));
+  const submissionId = useRef<string | null>(null);
+  const set =<K extends keyof SpawnFormState>(key: K, value: SpawnFormState[K]) => setForm((current) => ({ ...current, [key]: value }));
 
   async function submit() {
-    const built = spawnRequestFrom({ ...form, labels: draftLabel.trim() ? [...form.labels, draftLabel] : form.labels }, parent?.id);
+    // One id from the first try until an agent exists: a retry after a lost answer finds that agent.
+    submissionId.current ??= randomRequestId();
+    const built = spawnRequestFrom({ ...form, labels: draftLabel.trim() ? [...form.labels, draftLabel] : form.labels }, parent?.id, submissionId.current);
     if (!built.ok) {
       setError(built.field === "name" ? "Give it a name" : built.field === "labels" ? "Labels are key=value, lowercase" : built.field === "target" ? "Needs cross-computer link" : "Check the folder");
       return;
@@ -42,6 +47,7 @@ export function SpawnPicker({ open, onClose, client, parent, initialTarget, onSp
     setError(null);
     try {
       const { node } = await client.spawn(built.request);
+      submissionId.current = null;
       onSpawned(node);
       setForm(defaultSpawnForm(initialTarget));
       setDraftLabel("");
@@ -55,11 +61,11 @@ export function SpawnPicker({ open, onClose, client, parent, initialTarget, onSp
 
   return <StudioDialog open={open} onClose={onClose} title="Open new…"
     footer={<div className="flex w-full items-center gap-2 text-xs">
-      <span style={muted}>Also in ⌘K · and for agents: matrix spawn / matrix.spawn</span>
+      <span style={muted}>Also in {formatShortcut("Mod+K")} · and for agents: matrix spawn / matrix.spawn</span>
       <button type="button" className="ml-auto rounded-md px-2.5 py-1" onClick={onClose}>Cancel</button>
       <button type="button" disabled={busy} data-testid="spawn-submit" className="rounded-md px-2.5 py-1 font-medium disabled:opacity-60"
         style={{ background: "var(--studio-action-primary, var(--text-primary, var(--foreground)))", color: "var(--studio-action-primary-fg, var(--bg-surface, var(--background)))" }}
-        onClick={() => { void submit(); }}>{busy ? "Spawning…" : "Spawn"} <span aria-hidden="true">⌘↵</span></button>
+        onClick={() => { void submit(); }}>{busy ? "Spawning…" : "Spawn"} <span aria-hidden="true">{formatShortcut("Mod+Enter")}</span></button>
     </div>}>
     <form className="flex flex-col gap-3 text-xs" onSubmit={(event) => { event.preventDefault(); void submit(); }}
       onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && event.key === "Enter") { event.preventDefault(); void submit(); } }}>
@@ -73,7 +79,7 @@ export function SpawnPicker({ open, onClose, client, parent, initialTarget, onSp
             className="flex flex-col items-center gap-1 rounded-lg border px-2 py-2 disabled:opacity-50"
             style={{ ...border, ...(form.target === target.id ? { borderColor: "var(--studio-ring, var(--accent, #2563eb))", background: "var(--studio-surface-sunken, var(--bg-sunken, var(--muted)))" } : {}) }}>
             <span className="font-medium">{target.label}</span>
-            {target.shortcut ? <span style={muted}>{target.shortcut}</span> : null}
+            {target.shortcut ? <span style={muted}>{formatShortcut(target.shortcut)}</span> : null}
           </button>;
         })}
       </fieldset>

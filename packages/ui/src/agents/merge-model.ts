@@ -25,6 +25,16 @@ export function hunkLineStyle(line: string): "add" | "del" | "ctx" {
   return line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "ctx";
 }
 
+/** Stable keys for a hunk's lines: the text plus how many identical lines came before it. */
+export function keyedLines(lines: readonly string[]): Array<{ key: string; line: string }> {
+  const seen = new Map<string, number>();
+  return lines.map((line) => {
+    const count = seen.get(line) ?? 0;
+    seen.set(line, count + 1);
+    return { key: `${count}:${line}`, line };
+  });
+}
+
 export function hunkLabel(hunk: Pick<RaceDiffHunk, "additions" | "deletions">): string {
   return `+${hunk.additions} −${hunk.deletions}`;
 }

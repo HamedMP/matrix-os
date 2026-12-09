@@ -89,23 +89,35 @@ export function createSessionsService(options: {
 
     async listArchived(ownerId, before) {
       let query = db.selectFrom("agent_nodes").selectAll().where("owner_id", "=", ownerId).where("deleted_at", "is", null).where("archived_at", "is not", null);
+      // Paged on (archive time, id): sessions archived in the same millisecond are never skipped.
+      // The cursor keeps milliseconds, so the column is compared at the same precision.
+      const archivedMs = sql<Date>`date_trunc('milliseconds', archived_at)`;
       if (before) {
-        const at = new Date(before);
-        if (Number.isNaN(at.getTime())) throw new AgentsError("invalid_request");
-        query = query.where("archived_at", "<", at);
+        const split = before.indexOf("|");
+        const at = new Date(split < 0 ? before : before.slice(0, split));
+        const afterId = split < 0 ? null : before.slice(split + 1);
+        if (Number.isNaN(at.getTime()) || afterId === "") throw new AgentsError("invalid_request");
+        query = afterId === null
+          ? query.where(archivedMs, "<", at)
+          : query.where((eb) => eb.or([eb(archivedMs, "<", at), eb.and([eb(archivedMs, "=", at), eb("id", "<", afterId)])]));
       }
-      const rows = await query.orderBy("archived_at", "desc").limit(ARCHIVED_PAGE + 1).execute();
+      const rows = await query.orderBy(archivedMs, "desc").orderBy("id", "desc").limit(ARCHIVED_PAGE + 1).execute();
       const page = rows.slice(0, ARCHIVED_PAGE);
       const last = page.at(-1);
       return {
         nodes: page.map(nodeFromRow),
-        nextBefore: rows.length > ARCHIVED_PAGE && last?.archived_at ? (last.archived_at instanceof Date ? last.archived_at : new Date(last.archived_at)).toISOString() : null,
+        nextBefore: rows.length > ARCHIVED_PAGE && last?.archived_at
+          ? `${(last.archived_at instanceof Date ? last.archived_at : new Date(last.archived_at)).toISOString()}|${last.id}` : null,
       };
     },
 
     async sweep(ownerId) {
       const cutoff = new Date(now().getTime() - DELETE_UNDO_MS);
-      return (await db.deleteFrom("agent_nodes").where("owner_id", "=", ownerId).where("deleted_at", "<", cutoff).returning("id").execute()).length;
+      // A tombstone with children stays: their shared notes are keyed by this ancestor (`root:<id>`),
+      // and a missing parent would move them to another scope. It goes once its children are gone.
+      return (await db.deleteFrom("agent_nodes").where("owner_id", "=", ownerId).where("deleted_at", "<", cutoff)
+        .where(sql<boolean>`NOT EXISTS (SELECT 1 FROM agent_nodes child WHERE child.owner_id = agent_nodes.owner_id AND child.parent_node_id = agent_nodes.id)`)
+        .returning("id").execute()).length;
     },
   };
 }

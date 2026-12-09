@@ -243,7 +243,9 @@
     "#runtime-substrate": "./src/runtime-substrate.ts",
     "#hostd-api": "./src/hostd-api.ts",
     "#owned-machine": "./src/owned-machine.ts",
-    "#studio/*": "./src/studio/*.ts"
+    "#studio/*": "./src/studio/*.ts",
+    "#agents-orchestration": "./src/agents-orchestration/index.ts",
+    "#agents-orchestration/*": "./src/agents-orchestration/*.ts"
   },
   "main": "src/index.ts",
   "types": "src/index.ts",

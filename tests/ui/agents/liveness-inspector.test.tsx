@@ -1,0 +1,92 @@
+// @vitest-environment gateway-renderer
+import React from "react";
+import "@testing-library/jest-dom/vitest";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createAgentsClient } from "../../../packages/ui/src/agents/agents-client";
+import { AgentsPage } from "../../../packages/ui/src/agents/AgentsPage";
+import { createAgentsInboxStore, type AgentsInboxStore } from "../../../packages/ui/src/agents/inbox-store";
+import { createAgentOrchestrationServices, type AgentOrchestrationServices } from "../../../packages/gateway/src/agents/services";
+import { createAgentsTestDb, OWNER } from "../../gateway/agents/support";
+import { gatewayTransport } from "./support";
+
+let db: Awaited<ReturnType<typeof createAgentsTestDb>>;
+let services: AgentOrchestrationServices;
+let store: AgentsInboxStore;
+let clock: number;
+const sendText = vi.fn(async () => {});
+const interrupt = vi.fn(async () => {});
+const ref = { workspaceId: "w1", tabId: "t1" };
+
+beforeEach(async () => {
+  clock = Date.now();
+  db = await createAgentsTestDb();
+  services = await createAgentOrchestrationServices({ db: db.db, ownerId: OWNER, computerId: "main",
+    now: () => new Date(clock), watchdogAutostart: false, homePath: "/home/matrix",
+    runner: { async run(input) { input.onStarted?.({ ref, tab: { name: input.name } }); return { ref }; } },
+    sendText, interrupt, terminate: async () => {},
+  });
+  const client = createAgentsClient(gatewayTransport(services));
+  store = createAgentsInboxStore({ computers: [{ computerId: "main", name: "Main", client }] });
+});
+
+afterEach(async () => { cleanup(); store?.stop(); await services?.close(); await db?.close(); vi.clearAllMocks(); });
+
+it("acts on the selected watchdog cycle when a different cycle is also live", async () => {
+  const edges = [["a", "b"], ["b", "a"], ["c", "d"], ["d", "c"]] as const;
+  for (const [i, [waiter, target]] of edges.entries()) {
+    await db.db.insertInto("agent_wait_edges").values({
+      id: `00000000-0000-4000-8000-00000000000${i}`, owner_id: OWNER,
+      waiter_kind: "node", waiter_id: waiter, waiter_name: waiter, target_kind: "node", target_id: target,
+      target_name: target, reason: "wait", lease_expires_at: new Date(clock + 60_000), created_at: new Date(clock),
+    }).execute();
+  }
+  expect((await services.waitGraph.sweep(OWNER)).deadlocks).toBe(2);
+  store.start();
+  render(<AgentsPage store={store} device="web" onOpen={vi.fn()} />);
+  const row = await screen.findByRole("button", { name: /c → d → c|d → c → d/ });
+  fireEvent.click(row);
+  const card = await screen.findByTestId("deadlock-card");
+  expect(within(card).getAllByText("c").length).toBeGreaterThan(0);
+  expect(within(card).queryByText("a")).toBeNull();
+  fireEvent.click(within(card).getAllByRole("button", { name: /cancel wait|unblock/i })[0]!);
+  expect(await screen.findByTestId("deadlock-cleared")).toBeVisible();
+  expect((await services.waitGraph.get(OWNER)).edges.map(edge => edge.waiter.id).sort()).toEqual(
+    expect.arrayContaining(["a", "b"]));
+  expect((await services.waitGraph.get(OWNER)).edges).toHaveLength(3);
+});
+
+it("nudges and interrupts the stalled pane directly from the selected Activity item", async () => {
+  await services.spawn.spawn(OWNER, { name: "soak", harness: "claude", clientRequestId: "stall-inspector",
+    target: "tab", background: true, lifetime: "outlive", keep: true, pinSide: false }, { kind: "user" });
+  await services.nodes.track(OWNER, { ref, state: "live", agentStatus: "working" });
+  clock += 11 * 60_000;
+  expect((await services.watchdog.tick()).stalled).toBe(1);
+  store.start();
+  const open = vi.fn();
+  render(<AgentsPage store={store} device="web" onOpen={open} />);
+  const card = within(await screen.findByRole("article", { name: "soak" }));
+  fireEvent.click(await card.findByRole("button", { name: "Nudge" }));
+  expect(await screen.findByText(/Nudged/)).toBeVisible();
+  expect(sendText).toHaveBeenLastCalledWith(ref, expect.stringContaining("Reply with your status"));
+  fireEvent.click(card.getByRole("button", { name: "Interrupt" }));
+  expect(await screen.findByText("Interrupted")).toBeVisible();
+  expect(interrupt).toHaveBeenCalledWith(ref);
+  fireEvent.click(card.getByRole("button", { name: "Open pane" }));
+  expect(open).toHaveBeenCalledWith({ kind: "terminal", ...ref }, expect.objectContaining({ computerId: "main" }));
+});
+
+it("offers Retry when the selected cycle cannot be read, and shows its current state after recovery", async () => {
+  const { DeadlockCard } = await import("../../../packages/ui/src/agents/DeadlockCard");
+  const transport = gatewayTransport(services);
+  let reads = 0;
+  const client = createAgentsClient({ ...transport, request: async (path, init) => {
+    reads++;
+    return reads === 1 ? Response.json({ error: "unavailable" }, { status: 503 }) : transport.request(path, init);
+  } });
+  render(<DeadlockCard client={client} cycleId={"0".repeat(32)} />);
+  const alert = await screen.findByRole("alert");
+  fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+  expect(await screen.findByTestId("deadlock-cleared")).toBeVisible();
+  expect(reads).toBe(2);
+});

@@ -239,6 +239,7 @@ export function registerShellTerminalRoutes(options: ShellTerminalRouteOptions) 
   app.route("/api/terminal", createTerminalAgentOrchestrationRoutes({
     agents: terminalAgents,
     templates: terminalTemplates,
+    launchProjects: terminalAgentServices.launchProjects,
     getPrincipal: (c) => requireRequestPrincipal(c),
     getPreviewTerminalOwner: readPreviewTerminalOwner,
     terminalOwnerIds: terminalRuntimeOwnerIds,
@@ -258,6 +259,8 @@ export function registerShellTerminalRoutes(options: ShellTerminalRouteOptions) 
   }));
   app.route("/api/terminal", createTerminalAgentRoutes({
     verbs: terminalAgentVerbs,
+    describeAgent: terminalAgents.describe,
+    hasOpenApproval: terminalAgentServices.hasOpenApproval,
     waiter: terminalWaiter,
     getPrincipal: (c) => requireRequestPrincipal(c),
     getPreviewTerminalOwner: readPreviewTerminalOwner,

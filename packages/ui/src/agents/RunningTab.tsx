@@ -1,8 +1,12 @@
 import { useMemo, useState } from "react";
+import { Network } from "lucide-react";
 import type { AgentNode } from "@matrix-os/contracts/agents-orchestration";
 import type { AgentsInboxStore } from "./inbox-store.js";
-import { formatAge } from "./inbox-model.js";
-import { groupAttention, NODE_ATTENTION_ORDER, nodeAttention, nodeGroups, type NodeAttention } from "./nodes-model.js";
+import type { RunningGrouping } from "./RunningControls.js";
+import { useRunningProjects } from "./running-projects.js";
+import { runningSections, ATTENTION_LABEL } from "./running-sections.js";
+import { formatAge, runningInventory } from "./inbox-model.js";
+import { nodeAttention } from "./nodes-model.js";
 import { Status } from "../studio/primitives/Status.js";
 import { AgentMark } from "../studio/primitives/AgentMark.js";
 import { isAgentMarkKind } from "../studio/primitives/primitive-model.js";
@@ -17,8 +21,9 @@ import type { BroadcastTarget } from "./broadcast-model.js";
 import type { AgentsClient } from "./agents-client.js";
 import { muted, border } from "./agent-styles.js";
 
+export type RunningView = "cards" | "tree";
+
 const LAST_LINE: Record<ReturnType<typeof nodeAttention>, string> = { needs_you: "?", working: "✻", failed: "✗", done: "✓", idle: "·" };
-const ATTENTION_LABEL: Record<NodeAttention, string> = { needs_you: "Needs you", working: "Working", failed: "Failed", done: "Done", idle: "Idle" };
 const BROADCAST_MAX = 20;
 
 function RunningGroup({ root, childNodes, computerId, computerName, client, now, notesOpen, selection, onToggleNotes, onNotice, onOpenNode }: {
@@ -66,29 +71,42 @@ function RunningGroup({ root, childNodes, computerId, computerName, client, now,
  * 3c.1 Running: spawned agents across the connected computers, with child
  * strips (80.3), needs-you first. Empty: L6.1 "Nothing running" + New agent.
  */
-export function RunningTab({ store, onOpenNode, onNewAgent }: {
+export function RunningTab({ store, onOpenNode, onNewAgent, display, grouping = "Status", scope = null }: {
   store: AgentsInboxStore;
+  display?: { view: RunningView; setView(view: RunningView): void };
+  grouping?: RunningGrouping;
+  scope?: string | null;
   onOpenNode(node: AgentNode, computerId: string): void;
   onNewAgent?: () => void;
 }) {
-  const computers = useAgentsInbox(store);
+  const allComputers = useAgentsInbox(store);
+  const computers = useMemo(() => scope === null ? allComputers : allComputers.filter((computer) => computer.computerId === scope), [allComputers, scope]);
   const now = useNow(15_000);
   const [notesFor, setNotesFor] = useState<string | null>(null);
-  const [view, setView] = useState<"cards" | "tree">("cards");
+  const [localView, setLocalView] = useState<RunningView>("cards");
+  const view = display?.view ?? localView;
+  const setView = display?.setView ?? setLocalView;
   const [notice, setNotice] = useState<{ text: string; undo?: () => void } | null>(null);
   // 3c.6 "Send to several": selected agents across computers, at most 20.
   const [selected, setSelected] = useState<BroadcastTarget[] | null>(null);
-  const groups = useMemo(() => computers.flatMap((computer) => nodeGroups(Object.values(computer.nodes))
-    .map((group) => ({ ...group, computer, attention: groupAttention(group) }))), [computers]);
-  const sections = NODE_ATTENTION_ORDER.map((attention) => ({
-    attention,
-    groups: groups.filter((group) => group.attention === attention),
-  })).filter((section) => section.groups.length > 0);
-
-  if (groups.length === 0) {
+  const projectKey = grouping === "Project" && view === "cards"
+    ? JSON.stringify(computers.filter((computer) => Object.keys(computer.nodes).length).map((computer) =>
+      [computer.computerId, [...new Set(Object.values(computer.nodes).map((node) => node.workspaceId))].sort()])) : "";
+  const { projects, retry: retryProjects } = useRunningProjects(store, projectKey);
+  const sections = useMemo(() => runningSections(computers, grouping, projects), [computers, grouping, projects]);
+  const { count, unavailable } = runningInventory(computers);
+  const availability = count === null && <div role="status" className="flex items-center justify-center gap-2 p-4 text-xs" style={muted}>
+    {unavailable.length ? <>
+      <span>Running agents unavailable on {unavailable.map((computer) => computer.name).join(", ")}</span>
+      <Button tone="studio" variant="outline" size="sm" onClick={() => unavailable.forEach((computer) => store.retry(computer.computerId))}>Retry</Button>
+    </> : "Loading running agents…"}
+  </div>;
+  if (sections.length === 0) {
+    if (count === null) return availability;
     return <div role="status" className="flex flex-col items-center gap-2 p-10 text-center text-xs" data-testid="running-empty">
+      <Network size={16} aria-hidden="true" style={muted} />
       <p className="text-sm font-medium">Nothing running</p>
-      <p style={muted}>Agents you or your agents spawn show here with their children.</p>
+      <p style={muted}>Start an agent to see it here.</p>
       {onNewAgent ? <Button tone="studio" variant="outline" size="sm" onClick={onNewAgent}>New agent</Button> : null}
     </div>;
   }
@@ -101,8 +119,11 @@ export function RunningTab({ store, onOpenNode, onNewAgent }: {
     {notice ? <p role="status" className="ml-auto" style={muted}>{notice.text}{notice.undo ? <> · <button type="button" className="underline" onClick={notice.undo}>Undo</button></> : null}</p> : null}
   </div>;
   if (view === "tree") {
-    return <div>{toolbar}<div className="p-3">{computers.map((computer) => <SpaceTree key={computer.computerId} nodes={Object.values(computer.nodes)} computerName={computer.name} now={now}
-      onOpen={(node) => onOpenNode(node, computer.computerId)} />)}</div></div>;
+    return <div>{toolbar}{availability}<div className="p-3">{computers.map((computer) => {
+      const nodes = Object.values(computer.nodes);
+      return nodes.length ? <SpaceTree key={computer.computerId} nodes={nodes} computerName={computer.name} now={now}
+        onOpen={(node) => onOpenNode(node, computer.computerId)} /> : null;
+    })}</div></div>;
   }
   const toggle = (target: BroadcastTarget) => setSelected((current) => {
     if (!current) return current;
@@ -110,15 +131,18 @@ export function RunningTab({ store, onOpenNode, onNewAgent }: {
       ? current.filter((entry) => !(entry.nodeId === target.nodeId && entry.computerId === target.computerId))
       : current.length >= BROADCAST_MAX ? current : [...current, target];
   });
-  return <div>{toolbar}
+  return <div>{toolbar}{availability}
     {selected ? <div className="pt-2"><BroadcastComposer targets={selected} clientFor={(id) => store.clientFor(id)} onClose={() => setSelected(null)} /></div> : null}
+    {projects && [...projects.values()].some((entry) => entry === null) ? <div role="status" className="flex items-center gap-2 px-4 text-xs" style={muted}>
+      Project information unavailable <Button tone="studio" size="sm" variant="outline" onClick={retryProjects}>Retry projects</Button>
+    </div> : null}
     <div className="flex flex-col gap-5 p-4">
-      {sections.map(({ attention, groups: sectionGroups }) => <section key={attention}>
+      {sections.map(({ key, label, attention, groups: sectionGroups }) => <section key={key}>
         <h2 className="mb-2 flex items-center gap-2 text-sm font-medium">
-          <span aria-hidden><Status status={attention === "needs_you" ? "needs-you" : attention} /></span>
-          {ATTENTION_LABEL[attention]} <span className="text-xs" style={muted}>{sectionGroups.length}</span>
+          {attention ? <span aria-hidden><Status status={attention === "needs_you" ? "needs-you" : attention} /></span> : null}
+          {label} <span className="text-xs" style={muted}>{sectionGroups.length}</span>
         </h2>
-        <ul className="flex flex-wrap items-start gap-3" aria-label={ATTENTION_LABEL[attention]}>
+        <ul className="flex flex-wrap items-start gap-3" aria-label={label}>
           {sectionGroups.map(({ root, children, computer }) => {
             const key = `${computer.computerId}:${root.id}`;
             const target = { computerId: computer.computerId, nodeId: root.id, name: root.name };

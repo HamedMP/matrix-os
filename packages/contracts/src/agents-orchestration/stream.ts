@@ -1,7 +1,7 @@
 import { z } from "zod/v4";
-import { ActivityInboxItemSchema } from "./inbox.js";
-import { AgentApprovalSchema } from "./approvals.js";
-import { AgentNodeSchema } from "./spawn.js";
+import { ActivityInboxItemSchema } from "#agents-orchestration/inbox";
+import { AgentApprovalSchema } from "#agents-orchestration/approvals";
+import { AgentNodeSchema } from "#agents-orchestration/spawn";
 
 /**
  * `/ws/agents/stream?after=<seq>`: one ordered event stream per computer

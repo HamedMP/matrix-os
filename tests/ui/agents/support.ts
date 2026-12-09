@@ -6,6 +6,7 @@ import { createAgentsInboxRoutes } from "../../../packages/gateway/src/agents/ro
 import { createAgentsApprovalRoutes } from "../../../packages/gateway/src/agents/routes/approvals";
 import { createAgentsSpawnRoutes } from "../../../packages/gateway/src/agents/routes/spawn";
 import { createAgentsNodeRoutes } from "../../../packages/gateway/src/agents/routes/nodes";
+import { createAgentsWaitGraphRoutes } from "../../../packages/gateway/src/agents/routes/wait-graph";
 import { createAgentsRaceRoutes } from "../../../packages/gateway/src/agents/routes/races";
 import { OWNER } from "../../gateway/agents/support";
 
@@ -45,6 +46,7 @@ export function gatewayTransport(services: AgentOrchestrationServices): AgentsTr
   app.route("/api/agents", createAgentsSpawnRoutes(context));
   app.route("/api/agents", createAgentsNodeRoutes(context));
   app.route("/api/agents", createAgentsRaceRoutes(context));
+  app.route("/api/agents", createAgentsWaitGraphRoutes(context));
   return {
     request: (path, init) => Promise.resolve(app.request(path, init)),
     socketUrl: (path) => `ws://gateway.test${path}`,

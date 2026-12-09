@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { authMiddleware } from "../../../packages/gateway/src/auth.js";
 import { claudePermissionOutput, describePermissionRequest, localBridgeConnection, requestApproval } from "../../../packages/gateway/src/agents/approval-bridge.js";
 import { createAgentOrchestrationServices, type AgentOrchestrationServices } from "../../../packages/gateway/src/agents/services.js";
 import { createAgentsRouteContext } from "../../../packages/gateway/src/agents/routes/context.js";
@@ -14,6 +15,7 @@ import { createAgentsTestDb, OWNER } from "./support.js";
 
 const CALLER = { sessionName: `matrix-w-${"2".repeat(32)}`, paneId: "3" };
 const PAYLOAD = { session_id: "sess-1", hook_event_name: "PermissionRequest", tool_name: "Bash", tool_input: { command: "git push origin main" } };
+const TOKEN = "t".repeat(64);
 
 describe("approval bridge (real bridge client, real routes, loopback server)", () => {
   let fixture: Awaited<ReturnType<typeof createAgentsTestDb>>;
@@ -26,9 +28,10 @@ describe("approval bridge (real bridge client, real routes, loopback server)", (
     fixture = await createAgentsTestDb();
     services = await createAgentOrchestrationServices({ db: fixture.db, ownerId: OWNER, computerId: "main" });
     const app = new Hono();
+    app.use("*", authMiddleware("owner-runtime-token-that-is-long", { localTerminalAgentToken: () => TOKEN }));
     app.route("/api/agents", createAgentsApprovalRoutes(createAgentsRouteContext({
       enabled: true, services: async () => services, getPrincipal: () => ({ userId: OWNER, source: "configured-container" }), ownerIds: [OWNER],
-      resolveCaller: async (caller) => (caller.paneId === CALLER.paneId ? { workspaceId: "w1", tabId: "t1" } : undefined),
+      resolveCaller: async (caller) => (caller.paneId === CALLER.paneId ? { workspaceId: "w1", tabId: "t1", incarnation: `ti_${"2".repeat(32)}` } : undefined),
       isHuman: () => false,
     })));
     const server = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" });
@@ -57,7 +60,7 @@ describe("approval bridge (real bridge client, real routes, loopback server)", (
   }
 
   it("returns a human decision from another surface to the hook and marks it applied", async () => {
-    const pending = requestApproval({ connection: { gatewayUrl, token: "t".repeat(64) }, caller: CALLER, harness: "claude", payload: PAYLOAD, holdMs: 10_000 });
+    const pending = requestApproval({ connection: { gatewayUrl, token: TOKEN }, caller: CALLER, harness: "claude", payload: PAYLOAD, holdMs: 10_000 });
     const approval = await waitForApproval();
     expect(approval).toMatchObject({ actionSummary: "Bash: git push origin main", sessionGeneration: "sess-1" });
     await services.approvals.decide(OWNER, approval.id, {
@@ -71,14 +74,14 @@ describe("approval bridge (real bridge client, real routes, loopback server)", (
   });
 
   it("returns no decision when the hold passes, so the pane prompts (APR-4)", async () => {
-    const decision = await requestApproval({ connection: { gatewayUrl, token: "t".repeat(64) }, caller: CALLER, harness: "claude", payload: PAYLOAD, holdMs: 5_000 });
+    const decision = await requestApproval({ connection: { gatewayUrl, token: TOKEN }, caller: CALLER, harness: "claude", payload: PAYLOAD, holdMs: 5_000 });
     expect(decision).toBeNull();
     const items = (await services.inbox.list(OWNER, { filter: "all", limit: 10 })).items;
     expect(items[0]).toMatchObject({ title: "Answer in the pane" });
   }, 15_000);
 
   it("fails closed (no decision) when the gateway refuses, e.g. the flag is off", async () => {
-    await expect(requestApproval({ connection: { gatewayUrl: "http://127.0.0.1:9", token: "t".repeat(64) }, caller: CALLER, harness: "claude", payload: PAYLOAD, holdMs: 5_000 }))
+    await expect(requestApproval({ connection: { gatewayUrl: "http://127.0.0.1:9", token: TOKEN }, caller: CALLER, harness: "claude", payload: PAYLOAD, holdMs: 5_000 }))
       .rejects.toThrow();
   });
 

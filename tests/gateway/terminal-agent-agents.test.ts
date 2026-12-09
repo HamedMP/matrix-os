@@ -172,6 +172,27 @@ describe("terminal agents: labels, reports and children", () => {
     expect(h.sends.at(-1)).toEqual({ tabId: parentId, text: `<matrix from="${child.ref.tabId} review">2 bugs; see /tmp/f.md</matrix>` });
   });
 
+  // Fault detected (WS-1 Codex P1-6): a child's report was visible only through waitChildren,
+  // one change per call, so WS-1's children wait missed a report that landed beside another change.
+  it("counts each child's reports for its parent, and only that parent's children", async () => {
+    const h = await harness();
+    const parent = { workspaceId, tabId: parentId };
+    const first = await h.agents.run({ name: "review", cwd: "", argv: ["sh"], parent });
+    const second = await h.agents.run({ name: "tests", cwd: "", argv: ["sh"], parent });
+    const childPane = { sessionName: session, paneId: "9" };
+    const agents = createTerminalAgentsWithResolver(h, async () => first.ref);
+    await expect(agents.childReportCounts(parent)).resolves.toEqual(new Map([
+      [`${workspaceId}:${first.ref.tabId}`, 0], [`${workspaceId}:${second.ref.tabId}`, 0],
+    ]));
+    await agents.reportToParent({ caller: childPane, text: "one" });
+    await agents.reportToParent({ caller: childPane, text: "two" });
+    await expect(agents.childReportCounts(parent)).resolves.toEqual(new Map([
+      [`${workspaceId}:${first.ref.tabId}`, 2], [`${workspaceId}:${second.ref.tabId}`, 0],
+    ]));
+    // A terminal with no children has nothing to count, not someone else's reports.
+    await expect(agents.childReportCounts(second.ref)).resolves.toEqual(new Map());
+  });
+
   // Fault detected (review of #3298): a helper blocked when the wait began, went back to
   // work and blocked again, but the wait compared with its first state and timed out.
   it("reports a child that blocks again after working during the wait", async () => {
@@ -270,7 +291,8 @@ describe("terminal agents: limits, vanished children and admission", () => {
     h.statuses.set(child.ref.tabId, "working");
     const waiting = h.agents.waitChildren(parent, { mode: "any", timeoutMs: 5_000 });
     await h.registry.prune(new Set());
-    await expect(waiting).resolves.toEqual({ reason: "changed", child: child.ref, exited: true });
+    await expect(waiting).resolves.toMatchObject({ reason: "changed", child: child.ref, exited: true,
+      observations: [{ kind: "exit", child: child.ref }] });
   });
 
   it("notes a removed child once, keeps a young record, and keeps the record while the note is owed", async () => {
@@ -471,7 +493,8 @@ describe("terminal agents: registry capacity and child baselines", () => {
     h.statuses.set(child.ref.tabId, "done");
     const cursor = first.reason === "timeout" ? first.cursor : undefined;
     await expect(h.agents.waitChildren(parent, { mode: "any", timeoutMs: 0, ...(cursor ? { cursor } : {}) }))
-      .resolves.toEqual({ reason: "changed", child: child.ref, status: "done" });
+      .resolves.toMatchObject({ reason: "changed", child: child.ref, status: "done",
+        observations: [{ kind: "status", child: child.ref, status: "done" }] });
     // A cursor only describes its own parent's children.
     await expect(h.agents.waitChildren({ workspaceId, tabId: child.ref.tabId }, { mode: "any", timeoutMs: 0, ...(cursor ? { cursor } : {}) }))
       .resolves.toEqual({ reason: "none" });
@@ -495,7 +518,8 @@ describe("terminal agents: registry capacity and child baselines", () => {
     h.statuses.set(second.ref.tabId, "blocked");
     const next = quiet.reason === "timeout" ? quiet.cursor : undefined;
     await expect(h.agents.waitChildren(parent, { mode: "any", timeoutMs: 0, ...(next ? { cursor: next } : {}) }))
-      .resolves.toEqual({ reason: "changed", child: second.ref, status: "blocked" });
+      .resolves.toMatchObject({ reason: "changed", child: second.ref, status: "blocked",
+        observations: [{ kind: "status", child: second.ref, status: "blocked" }] });
   });
 });
 
@@ -529,7 +553,7 @@ describe("terminal agents: reports, notes and shutdown", () => {
 
     const cursor = first.reason === "timeout" ? first.cursor : undefined;
     await expect(h.agents.waitChildren(parent, { mode: "any", timeoutMs: 1_000, ...(cursor ? { cursor } : {}) }))
-      .resolves.toEqual({ reason: "changed", child: child.ref, reported: true });
+      .resolves.toMatchObject({ reason: "changed", child: child.ref, reported: true, observations: [] });
   });
 
   it("gives a parent note a short, deferrable hold", async () => {

@@ -3,6 +3,7 @@ import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/v4";
 import { AskDecisionRequestSchema, ChooseDecisionRequestSchema, DECISION_AWAIT_MAX_MS } from "@matrix-os/contracts/agents-orchestration";
 import { AgentsError, agentsErrorResponse } from "../errors.js";
+import { terminalAgentsError } from "../terminal-errors.js";
 import type { AgentsRouteContext } from "./context.js";
 
 const DecisionIdSchema = z.string().uuid();
@@ -34,7 +35,7 @@ export function createAgentsDecisionRoutes(context: AgentsRouteContext): Hono {
       const asker = input.data.caller ? { kind: "pane" as const, ...(await context.callerTab(input.data.caller)) } : { kind: "owner" as const };
       return c.json({ decision: await services.decisions.ask(services.ownerId, input.data, asker) });
     } catch (error: unknown) {
-      return agentsErrorResponse(c, error, "decision ask");
+      return agentsErrorResponse(c, terminalAgentsError(error), "decision ask");
     }
   });
   app.get("/decisions/:decisionId", async (c) => {
@@ -42,7 +43,7 @@ export function createAgentsDecisionRoutes(context: AgentsRouteContext): Hono {
       const services = await context.authorize(c);
       return c.json({ decision: await services.decisions.get(services.ownerId, decisionId(c)) });
     } catch (error: unknown) {
-      return agentsErrorResponse(c, error, "decision get");
+      return agentsErrorResponse(c, terminalAgentsError(error), "decision get");
     }
   });
   app.get("/decisions/:decisionId/await", async (c) => {
@@ -53,7 +54,7 @@ export function createAgentsDecisionRoutes(context: AgentsRouteContext): Hono {
       if (!timeout.success) throw new AgentsError("invalid_request");
       return c.json({ decision: await services.decisions.await(services.ownerId, id, timeout.data, c.req.raw.signal) });
     } catch (error: unknown) {
-      return agentsErrorResponse(c, error, "decision await");
+      return agentsErrorResponse(c, terminalAgentsError(error), "decision await");
     }
   });
   app.post("/decisions/:decisionId/choose", limit, async (c) => {
@@ -66,7 +67,7 @@ export function createAgentsDecisionRoutes(context: AgentsRouteContext): Hono {
       if (!input.success) throw new AgentsError("invalid_request");
       return c.json(await services.decisions.choose(services.ownerId, id, input.data));
     } catch (error: unknown) {
-      return agentsErrorResponse(c, error, "decision choose");
+      return agentsErrorResponse(c, terminalAgentsError(error), "decision choose");
     }
   });
   return app;

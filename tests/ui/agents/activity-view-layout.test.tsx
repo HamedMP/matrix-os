@@ -5,10 +5,33 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, expect, it, vi } from "vitest";
 import { ActivityInboxItemSchema, AgentNodeSchema } from "@matrix-os/contracts/agents-orchestration";
 import { AgentsPage } from "../../../packages/ui/src/agents/AgentsPage";
-import { emptyComputerInbox } from "../../../packages/ui/src/agents/inbox-model";
+import { applyNodeList, emptyComputerInbox } from "../../../packages/ui/src/agents/inbox-model";
 import type { AgentsInboxStore } from "../../../packages/ui/src/agents/inbox-store";
 
 afterEach(cleanup);
+
+it("keeps the connected Rabbits view selected as its inventory count changes", () => {
+  const computers = [emptyComputerInbox("main", "Main computer")];
+  const store: AgentsInboxStore = {
+    getSnapshot: () => computers, subscribe: () => () => undefined,
+    start: vi.fn(), stop: vi.fn(), retry: vi.fn(), act: vi.fn(), opened: vi.fn(), clientFor: () => null, workspaceProjects: vi.fn(), markAllRead: vi.fn(),
+  };
+  const props = { store, onOpen: vi.fn(), device: "test" };
+  const content = <section aria-label="Connected rabbits">Research rabbit</section>;
+  const { rerender } = render(<AgentsPage {...props} rabbits={{ count: null, content }} />);
+  expect(screen.getAllByRole("tab").map((entry) => entry.textContent?.trim().split(" ")[0])).toEqual(["Running", "Rabbits", "Activity"]);
+  expect(screen.queryByRole("region", { name: "Connected rabbits" })).toBeNull();
+  fireEvent.click(screen.getByRole("tab", { name: "Rabbits" }));
+  expect(screen.getByRole("region", { name: "Connected rabbits" })).toBeVisible();
+  rerender(<AgentsPage {...props} rabbits={{ count: 4, content }} />);
+  expect(screen.getByRole("tab", { name: "Rabbits 4" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("region", { name: "Connected rabbits" })).toBeVisible();
+  rerender(<AgentsPage {...props} rabbits={{ count: 0, content }} />);
+  expect(screen.getByRole("tab", { name: "Rabbits 0" })).toHaveAttribute("aria-selected", "true");
+  rerender(<AgentsPage {...props} />);
+  expect(screen.queryByRole("tab", { name: /Rabbits/ })).toBeNull();
+  expect(screen.getByRole("tab", { name: /Activity/ })).toHaveAttribute("aria-selected", "true");
+});
 
 it("gives empty Activity the full Studio surface and shows the preview split only with an item", () => {
   const computer = { ...emptyComputerInbox("main", "Main computer"), status: "ready" as const, connection: "live" as const };
@@ -17,7 +40,7 @@ it("gives empty Activity the full Studio surface and shows the preview split onl
     getSnapshot: () => computers,
     subscribe: () => () => undefined,
     start: vi.fn(), stop: vi.fn(), retry: vi.fn(), act: vi.fn(),
-    opened: vi.fn(), clientFor: () => null, markAllRead: vi.fn(),
+    opened: vi.fn(), clientFor: () => null, workspaceProjects: vi.fn(), markAllRead: vi.fn(),
   };
   const page = <AgentsPage store={store} onOpen={vi.fn()} device="test" />;
   const { rerender } = render(page);
@@ -26,7 +49,10 @@ it("gives empty Activity the full Studio surface and shows the preview split onl
   expect(screen.getByText("across 1 computer")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Mark all read" })).toBeNull();
   expect(empty.closest("[class*='grid-cols-']")).toBeNull();
-  expect(screen.getByText(/Running agents stay on their rows/)).toBeInTheDocument();
+  expect(screen.getByText("Approvals, finished runs, and rabbit updates appear here.")).toBeVisible();
+  expect(within(screen.getByTestId("agents-inbox-caught-up")).queryByRole("button")).toBeNull();
+  rerender(<AgentsPage store={store} onOpen={vi.fn()} device="test" windowTitled />);
+  expect(screen.queryByRole("heading", { name: "Agents" })).toBeNull();
   expect(screen.getByRole("region", { name: "Agents" }).style.background).toBe("var(--studio-surface-base, var(--card))");
 
   const at = "2026-12-08T10:00:00.000Z";
@@ -60,19 +86,19 @@ it("groups Running cards by the attention their agents need across computers", (
     agentStatus: "working", statusMessage: "Profiling terminal attach",
   });
   const computers = [
-    { ...emptyComputerInbox("remote", "Remote computer"), nodes: { [working.id]: working } },
-    { ...emptyComputerInbox("main", "Main computer"), nodes: { [blocked.id]: blocked } },
+    applyNodeList(emptyComputerInbox("remote", "Remote computer"), [working]),
+    applyNodeList(emptyComputerInbox("main", "Main computer"), [blocked]),
   ];
   const store: AgentsInboxStore = {
     getSnapshot: () => computers,
     subscribe: () => () => undefined,
     start: vi.fn(), stop: vi.fn(), retry: vi.fn(), act: vi.fn(),
-    opened: vi.fn(), clientFor: () => null, markAllRead: vi.fn(),
+    opened: vi.fn(), clientFor: () => null, workspaceProjects: vi.fn(), markAllRead: vi.fn(),
   };
   const open = vi.fn();
   render(<AgentsPage store={store} onOpen={open} device="test" computerCount={2} />);
   fireEvent.click(screen.getByRole("tab", { name: "Running 2" }));
-  expect(screen.getByText("2 across 2 computers")).toBeVisible();
+  expect(screen.getByText("across 2 computers")).toBeVisible();
   const sections = screen.getAllByRole("list", { name: /Needs you|Working/ });
   expect(sections.map((section) => section.getAttribute("aria-label"))).toEqual(["Needs you", "Working"]);
   expect(within(sections[0]!).getByText("ux-pass")).toBeVisible();

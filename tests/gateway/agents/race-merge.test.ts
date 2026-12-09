@@ -148,16 +148,21 @@ describe("races.diff and races.merge (service, real git)", () => {
     await edit("b", "line15\n", "line15 from B\n");
     await edit("b", "line3\n", "line3 from B\n");
     const created: string[] = [];
+    const mergeStarted = Promise.withResolvers<void>();
+    const resumeMerge = Promise.withResolvers<void>();
     const services = await createAgentOrchestrationServices({
       db: fixture.db, ownerId: OWNER, computerId: "main", homePath: dir, watchdogAutostart: false,
+      now: () => new Date("2026-12-08T10:00:00Z"),
       worktrees: {
         async create(input) {
+          mergeStarted.resolve();
+          await resumeMerge.promise;
           const path = join(dir, `wt-${created.length}`);
           git(repo, "worktree", "add", "-q", "-b", input.branch, path, input.baseRef ?? base);
           created.push(input.branch);
           return { ok: true, id: `wt${created.length}`, path };
         },
-        async remove() {},
+        async remove() { return true; },
       },
     });
     try {
@@ -185,15 +190,25 @@ describe("races.diff and races.merge (service, real git)", () => {
       expect(created).toEqual([]);
 
       const farB = hunks[entryB]!.find((h) => h.oldStart > 10)!;
-      const merged = MergeRaceResultSchema.parse(await services.races.merge(OWNER, raceId, { hunks: [{ entryId: entryA, hunkId: hunks[entryA]![0]!.id }, { entryId: entryB, hunkId: farB.id }] }));
+      const merging = services.races.merge(OWNER, raceId, { hunks: [{ entryId: entryA, hunkId: hunks[entryA]![0]!.id }, { entryId: entryB, hunkId: farB.id }] });
+      // Another tab picks while the merged checkout is being prepared. The merge
+      // can finish, but its revision must not revoke the already-issued Undo.
+      await Promise.race([mergeStarted.promise, merging]);
+      const picked = await services.races.pick(OWNER, raceId, { entryId: entryA, baseRevision: 1, confirmNoTests: true });
+      resumeMerge.resolve();
+      const merged = MergeRaceResultSchema.parse(await merging);
       expect(merged).toMatchObject({ state: "merged", branch: "race/000000/merged" });
       const content = git(repo, "show", "race/000000/merged:app.txt");
       expect(content).toContain("line2 from A");
       expect(content).toContain("line15 from B");
       expect(content).not.toContain("line3 from B");
       expect((await services.races.get(OWNER, raceId)).mergedBranch).toBe("race/000000/merged");
+      await expect(services.races.unpick(OWNER, raceId, picked.revision)).resolves.toMatchObject({
+        state: "finished", winnerEntryId: null, mergedBranch: "race/000000/merged",
+      });
       await expect(services.races.merge(OWNER, raceId, { hunks: [{ entryId: entryA, hunkId: "0".repeat(16) }] })).rejects.toMatchObject({ code: "conflict" });
     } finally {
+      resumeMerge.resolve();
       await services.close();
       await fixture.close();
     }

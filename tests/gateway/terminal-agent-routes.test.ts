@@ -1,12 +1,18 @@
 import { Hono } from "hono";
 import { HERDR_TERMINAL_WORKSPACE_ID } from "@matrix-os/contracts/herdr-terminals";
 import { describe, expect, it, vi } from "vitest";
+import { authMiddleware } from "../../packages/gateway/src/auth.js";
 import { createTerminalAgentRoutes } from "../../packages/gateway/src/terminal-agent/routes.js";
-import { TerminalAgentVerbError, type TerminalAgentVerbs } from "../../packages/gateway/src/terminal-agent/verbs.js";
+import { createTerminalInputActivity } from "../../packages/gateway/src/terminal-agent/input-activity.js";
+import { createTerminalAgentVerbs, TerminalAgentVerbError, type TerminalAgentVerbs } from "../../packages/gateway/src/terminal-agent/verbs.js";
 
 const workspaceId = "tws_0123456789abcdef0123456789abcdef";
 const tabId = "tt_0123456789abcdef0123456789abcdef";
 const base = `/api/terminal/workspaces/${workspaceId}/tabs/${tabId}`;
+const localToken = "c".repeat(64);
+const ownerToken = "owner-runtime-token-that-is-long";
+const paneToken = `mtt_${"d".repeat(64)}`;
+const paneRef = { workspaceId, tabId: `tt_${"a".repeat(32)}` };
 
 function app(options: {
   verbs?: Partial<TerminalAgentVerbs>;
@@ -14,6 +20,9 @@ function app(options: {
   previewOwner?: string;
   withWorkspace?: ReturnType<typeof vi.fn>;
   waiter?: { wait: ReturnType<typeof vi.fn>; shutdown: () => void };
+  authenticate?: boolean;
+  hasOpenApproval?: () => Promise<boolean>;
+  describeAgent?: () => Promise<unknown>;
 } = {}) {
   const verbs: TerminalAgentVerbs = {
     get: vi.fn(async () => ({ tab: { id: tabId } as never, state: "live" as const })),
@@ -26,6 +35,10 @@ function app(options: {
   const withWorkspace = options.withWorkspace
     ?? vi.fn(async (_owner: string, _workspace: string, _kind: string, operation: () => Promise<unknown>) => operation());
   const hono = new Hono();
+  if (options.authenticate) hono.use("*", authMiddleware(ownerToken, {
+    localTerminalAgentToken: () => localToken,
+    verifyTerminalTabToken: async (token) => token === paneToken ? paneRef : undefined,
+  }));
   hono.route("/api/terminal", createTerminalAgentRoutes({
     verbs,
     ...(options.waiter ? { waiter: options.waiter as never } : {}),
@@ -33,6 +46,8 @@ function app(options: {
     ...(options.previewOwner ? { getPreviewTerminalOwner: () => options.previewOwner } : {}),
     terminalOwnerIds: ["user_owner"],
     projectAdmission: { withWorkspace, withProject: vi.fn() } as never,
+    ...(options.describeAgent ? { describeAgent: options.describeAgent as never } : {}),
+    hasOpenApproval: options.hasOpenApproval,
   }));
   return { hono, verbs, withWorkspace };
 }
@@ -43,7 +58,72 @@ const post = (body: unknown) => ({
   body: JSON.stringify(body),
 });
 
+function typeIn(hono: Hono, path: string, body: unknown, token: string) {
+  const init = post(body);
+  return hono.request(path, { ...init, headers: { ...init.headers, Authorization: `Bearer ${token}` } },
+    { incoming: { socket: { remoteAddress: "127.0.0.1" } } });
+}
+
+function inputRuntime() {
+  const incarnation = `ti_${"b".repeat(32)}`;
+  const writeInput = vi.fn(async () => undefined);
+  const runtime = {
+    listWorkspaces: async () => [{ id: workspaceId, tabs: [tabId, paneRef.tabId].map((id) =>
+      ({ id, workspaceId, incarnation, status: "running", accessScope: "owner" })) }],
+    getSnapshot: async () => undefined,
+    writeInput,
+  };
+  return { incarnation, runtime: runtime as never, writeInput };
+}
+
 describe("terminal agent routes", () => {
+  it("keeps all shared-token input out of blocked panes and preserves owner input", async () => {
+    const { runtime, writeInput } = inputRuntime();
+    let status: "blocked" | "idle" = "blocked";
+    let approval = false;
+    let now = 0;
+    const verbs = createTerminalAgentVerbs({
+      runtime, inputActivity: createTerminalInputActivity(), agentStatus: () => status,
+      now: () => now, sleep: async (ms) => { now += ms; },
+    });
+    const { hono } = app({ authenticate: true, verbs, hasOpenApproval: async () => approval });
+    const inputs = [["keys", { keys: ["enter"] }], ["send", { text: "yes", force: true }], ["interrupt", {}]] as const;
+    for (const [kind, body] of inputs) {
+      expect((await typeIn(hono, `${base}/${kind}`, body, localToken)).status, kind).toBe(409);
+    }
+    status = "idle";
+    approval = true;
+    for (const [kind, body] of inputs) {
+      expect((await typeIn(hono, `${base}/${kind}`, body, localToken)).status, kind).toBe(409);
+    }
+    expect(writeInput).not.toHaveBeenCalled();
+    status = "blocked";
+    for (const [kind, body] of inputs) {
+      expect((await typeIn(hono, `${base}/${kind}`, body, ownerToken)).status, kind).toBe(200);
+    }
+    status = "idle";
+    approval = false;
+    expect((await typeIn(hono, `${base}/keys`, { keys: ["enter"] }, localToken)).status).toBe(200);
+    expect(writeInput).toHaveBeenCalledTimes(4);
+  });
+
+  it("limits per-tab credential input to the live tab and its own children", async () => {
+    const { incarnation, runtime, writeInput } = inputRuntime();
+    let childIncarnation: string | undefined;
+    const verbs = createTerminalAgentVerbs({ runtime, inputActivity: createTerminalInputActivity() });
+    const { hono } = app({
+      authenticate: true, verbs,
+      describeAgent: async () => childIncarnation ? { parent: paneRef, incarnation: childIncarnation } : undefined,
+    });
+    const self = base.replace(tabId, paneRef.tabId);
+    expect((await typeIn(hono, `${self}/keys`, { keys: ["enter"] }, paneToken)).status).toBe(200);
+    expect((await typeIn(hono, `${base}/keys`, { keys: ["enter"] }, paneToken)).status).toBe(404);
+    childIncarnation = `ti_${"e".repeat(32)}`;
+    expect((await typeIn(hono, `${base}/keys`, { keys: ["enter"] }, paneToken)).status).toBe(404);
+    childIncarnation = incarnation;
+    expect((await typeIn(hono, `${base}/keys`, { keys: ["enter"] }, paneToken)).status).toBe(200);
+    expect(writeInput).toHaveBeenCalledTimes(2);
+  });
   // Fault detected: another user's principal can read or type into the owner's terminals.
   it("hides every verb from a principal that is not the terminal owner", async () => {
     const { hono, verbs } = app({ userId: "user_other" });

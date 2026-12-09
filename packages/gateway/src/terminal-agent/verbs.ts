@@ -92,6 +92,8 @@ export interface TerminalAgentFacts {
   agentStatus?: TerminalAgentStatus;
 }
 
+export type TerminalInputGuard = (tab: TerminalTab, status?: TerminalAgentStatus) => Promise<void>;
+
 export interface TerminalAgentVerbs {
   get(ref: TerminalRef): Promise<TerminalAgentFacts>;
   read(ref: TerminalRef, input: { lines: number }): Promise<TerminalReadResult>;
@@ -104,11 +106,13 @@ export interface TerminalAgentVerbs {
     signal?: AbortSignal;
     /** A background note: if a person is still typing when the hold ends, refuse (`cancelled`) instead of typing into the draft. */
     deferWhileTyping?: boolean;
+    authorizeInput?: TerminalInputGuard;
   }): Promise<{ sent: true; heldMs: number }>;
-  keys(ref: TerminalRef, input: { keys: string[] }): Promise<{ pressed: number }>;
+  keys(ref: TerminalRef, input: { keys: string[]; authorizeInput?: TerminalInputGuard }): Promise<{ pressed: number }>;
   interrupt(ref: TerminalRef, input?: {
     /** The caller went away: stop looking for what the key did. */
     signal?: AbortSignal;
+    authorizeInput?: TerminalInputGuard;
   }): Promise<TerminalInterruptResult>;
 }
 
@@ -228,9 +232,11 @@ export function createTerminalAgentVerbs(options: {
       if (current.incarnation !== tab.incarnation) throw new TerminalAgentVerbError("not_found");
       // The agent may have asked for permission during the tab lookup or the draft hold,
       // so the last check runs right before every write, held or not.
-      if (!input.force && await options.agentStatus?.(ref, current) === "blocked") {
+      const currentStatus = (!input.force || input.authorizeInput) ? await options.agentStatus?.(ref, current) : undefined;
+      if (!input.force && currentStatus === "blocked") {
         throw new TerminalAgentVerbError("blocked");
       }
+      if (input.authorizeInput) await input.authorizeInput(current, currentStatus);
       // Text and Enter in one write, so concurrent sends to a tab cannot interleave.
       // Newlines would submit line by line and tabs would trigger completion, so both paste.
       const paste = text.includes("\n") || text.includes("\t");
@@ -248,6 +254,7 @@ export function createTerminalAgentVerbs(options: {
         throw error;
       }
       const tab = await requireLiveTab(ref);
+      if (input.authorizeInput) await input.authorizeInput(tab, await options.agentStatus?.(ref, tab));
       await write(ref, tab, encoded);
       return { pressed: keys.length };
     },
@@ -255,6 +262,7 @@ export function createTerminalAgentVerbs(options: {
     async interrupt(ref, input = {}) {
       const tab = await requireLiveTab(ref);
       const before = await options.agentStatus?.(ref, tab);
+      if (input.authorizeInput) await input.authorizeInput(tab, before);
       // Esc stops an agent's turn; only a turn in progress has one to stop. A tab keeps
       // the last status its agent reported after that agent exits, so idle, done and
       // error mean a program started later in the shell, which needs Ctrl+C.

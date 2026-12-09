@@ -41,7 +41,9 @@ function pytest(text: string): TestCounts | null {
   const passed = count(line, /(\d+) passed/);
   const failed = count(line, /(\d+) failed/);
   const errors = count(line, /(\d+) errors?/);
-  return { passed, total: passed + failed + errors };
+  // Skipped and expected-failure tests count in the total, as vitest's "(15)" does.
+  const others = count(line, /(\d+) skipped/) + count(line, /(\d+) xfailed/) + count(line, /(\d+) xpassed/);
+  return { passed, total: passed + failed + errors + others };
 }
 
 export function parseTestOutput(raw: string): TestCounts | null {

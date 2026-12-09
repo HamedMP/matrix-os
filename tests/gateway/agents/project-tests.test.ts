@@ -12,28 +12,43 @@ import { AgentsError } from "../../../packages/gateway/src/agents/errors.js";
 const fixture = (name: string) => readFile(join(__dirname, "../../fixtures/agents/test-output", name), "utf8");
 
 describe("test reports: who failed, where, and why (83.8)", () => {
-  it("vitest: failures with file, line and first error line; passed files with counts", async () => {
+  it("vitest: failures with file, line and a generic message; passed files with counts", async () => {
     const report = parseTestReport(await fixture("vitest-failures.txt"));
     expect(report).toMatchObject({ framework: "vitest", passed: 26, failed: 2, moreFailures: 0 });
     expect(report.failures).toEqual([
-      { file: "tests/attach.test.ts", name: "attach > resumes after close", message: "AssertionError: expected 200 to be 500 // Object.is equality", line: 42 },
-      { file: "tests/events.test.ts", name: "events > replays missed events", message: "Error: Test timed out in 5000ms.", line: 17 },
+      { file: "tests/attach.test.ts", name: "attach > resumes after close", message: "Test failed.", line: 42 },
+      { file: "tests/events.test.ts", name: "events > replays missed events", message: "Test failed.", line: 17 },
     ]);
     expect(report.passedFiles).toEqual([{ file: "tests/reconnect.test.ts", tests: 18, durationMs: 812 }]);
+  });
+
+  it("keeps import diagnostics in server logs and out of the report", () => {
+    const diagnostic = "Error: provider refused import from /srv/gateway/private/module.ts";
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const report = parseTestReport(`FAIL  tests/bootstrap.test.ts [ tests/bootstrap.test.ts ]
+${diagnostic}
+Tests  1 passed (1)
+`);
+      expect(report.failures).toEqual([{ file: "tests/bootstrap.test.ts", name: "(file failed to load)", message: "Test file could not be loaded.", line: null }]);
+      expect(warn.mock.calls.flat().join(" ")).toContain(diagnostic);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("jest, bun test and pytest failures", async () => {
     expect(parseTestReport(await fixture("jest-failures.txt"))).toMatchObject({
       framework: "jest", passed: 12, failed: 1,
-      failures: [{ file: "src/attach.test.js", name: "attach › resumes after close", message: "expect(received).toBe(expected) // Object.is equality", line: 42 }],
+      failures: [{ file: "src/attach.test.js", name: "attach › resumes after close", message: "Test failed.", line: 42 }],
     });
     expect(parseTestReport(await fixture("bun-failures.txt"))).toMatchObject({
       framework: "bun", passed: 1, failed: 1,
-      failures: [{ file: "tests/attach.test.ts", name: "attach > resumes after close", message: "error: expect(received).toBe(expected)", line: 42 }],
+      failures: [{ file: "tests/attach.test.ts", name: "attach > resumes after close", message: "Test failed.", line: 42 }],
     });
     expect(parseTestReport(await fixture("pytest.txt"))).toMatchObject({
       framework: "pytest", passed: 14, failed: 1,
-      failures: [{ file: "tests/test_sidebar.py", name: "test_virtual", message: "AssertionError", line: null }],
+      failures: [{ file: "tests/test_sidebar.py", name: "test_virtual", message: "Test failed.", line: null }],
     });
   });
 

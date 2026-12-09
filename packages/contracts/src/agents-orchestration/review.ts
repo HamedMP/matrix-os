@@ -1,7 +1,7 @@
 import { z } from "zod/v4";
-import { TerminalCallerInputSchema } from "./approvals.js";
-import { ClientRequestIdSchema } from "./inbox.js";
-import { NodeIdSchema } from "./spawn.js";
+import { TerminalCallerInputSchema } from "#agents-orchestration/approvals";
+import { ClientRequestIdSchema } from "#agents-orchestration/inbox";
+import { NodeIdSchema } from "#agents-orchestration/spawn";
 
 /**
  * Spec 2782 BRD-2: diff and markdown comments collected into a batch and sent to agents.

@@ -43,6 +43,34 @@ export function terminalStatusUpsert(tab: Pick<TerminalTabFacts, "ref" | "name" 
   return { ...base, kind: "done", actions: [{ type: "open", label: "Review" }, { type: "dismiss", label: "Dismiss" }] };
 }
 
+export type TabSerializer = <T>(ref: TerminalRef, work: () => Promise<T>) => Promise<T>;
+
+/**
+ * One queue per tab. The terminal's "blocked" item and an approval registering on the same tab
+ * both run through it, so "is there an approval?" and the terminal item's write cannot interleave
+ * with the registration (which resolves the terminal item and opens the approval card).
+ * An entry lives only while work for its tab is queued.
+ */
+export function createTabSerializer(): TabSerializer {
+  const tails = new Map<string, Promise<unknown>>();
+  return <T>(ref: TerminalRef, work: () => Promise<T>): Promise<T> => {
+    const key = refKey(ref);
+    const run = (tails.get(key) ?? Promise.resolve()).then(work, work);
+    const tail = run.then(() => undefined, () => undefined).then(() => {
+      if (tails.get(key) === tail) tails.delete(key);
+    });
+    tails.set(key, tail);
+    return run;
+  };
+}
+
+/** `register` queued behind the tab's terminal-status writes; everything else unchanged. */
+export function serializeApprovalRegistration<T extends { register(ownerId: string, tab: TerminalRef & { title: string }, input: never): Promise<unknown> }>(approvals: T, serializeTab: TabSerializer): T {
+  const register = ((ownerId: string, tab: TerminalRef & { title: string }, input: never) =>
+    serializeTab(tab, () => approvals.register(ownerId, tab, input))) as T["register"];
+  return { ...approvals, register };
+}
+
 /**
  * Subscribes to the terminal event hub like any client and keeps one inbox item
  * per terminal tab that reports blocked, error or done. Upserts are idempotent
@@ -57,6 +85,8 @@ export function createTerminalStatusInboxSource(options: {
   nodes?: NodesService;
   /** A blocked tab whose question is a structured approval shows the approval only. */
   hasOpenApproval?: (ref: TerminalRef) => Promise<boolean>;
+  /** Shared with approval registration (see `createTabSerializer`). */
+  serializeTab?: TabSerializer;
 }): GatewayInboxSource {
   const { inbox, ownerId, computerId } = options;
   let subscription: TerminalEventSubscription | null = null;
@@ -76,10 +106,15 @@ export function createTerminalStatusInboxSource(options: {
     }
   }
 
+  const serializeTab = options.serializeTab ?? (<T>(_ref: TerminalRef, work: () => Promise<T>) => work());
+
   async function apply(tab: TerminalTabFacts): Promise<void> {
-    let upsert = terminalStatusUpsert(tab, computerId);
-    if (upsert?.kind === "question" && options.hasOpenApproval && await options.hasOpenApproval(tab.ref)) upsert = null;
-    await (upsert ? inbox.upsert(ownerId, upsert) : inbox.resolveBySource(ownerId, SOURCE, refKey(tab.ref)));
+    // The approval check and the item write are one step per tab: an approval cannot register in between.
+    await serializeTab(tab.ref, async () => {
+      let upsert = terminalStatusUpsert(tab, computerId);
+      if (upsert?.kind === "question" && options.hasOpenApproval && await options.hasOpenApproval(tab.ref)) upsert = null;
+      await (upsert ? inbox.upsert(ownerId, upsert) : inbox.resolveBySource(ownerId, SOURCE, refKey(tab.ref)));
+    });
     await options.nodes?.track(ownerId, { ref: tab.ref, state: tab.state, exitCode: tab.exitCode ?? null, ...(tab.agentStatus ? { agentStatus: tab.agentStatus } : {}), ...(tab.statusMessage ? { statusMessage: tab.statusMessage } : {}) });
   }
 
@@ -98,8 +133,12 @@ export function createTerminalStatusInboxSource(options: {
       enqueue(async () => {
         for (const tab of frame.tabs) {
           // After a restart a finished tab reports no status: its done/failed item is an
-          // unreviewed result, kept until the person handles it.
-          if (tab.state === "finished" && !tab.agentStatus) continue;
+          // unreviewed result, kept until the person handles it. Its node still learns that it
+          // ended and with which exit code (it may have ended while the gateway was down).
+          if (tab.state === "finished" && !tab.agentStatus) {
+            await options.nodes?.track(ownerId, { ref: tab.ref, state: "finished", exitCode: tab.exitCode ?? null });
+            continue;
+          }
           await apply(tab);
         }
         // Items whose tab is gone from the snapshot point nowhere: clear them.
@@ -130,16 +169,17 @@ export function createTerminalStatusInboxSource(options: {
       }
     } else if (event.kind === "finished") {
       const tab = tabs.get(key);
-      // Spawned nodes learn they ended even when their tab never reported a status.
-      if (!tab?.agentStatus) void options.nodes?.track(ownerId, { ref: event.ref, state: "finished", exitCode: event.exitCode ?? null }).catch((error: unknown) => {
-        console.warn("[agents] node finish failed:", error instanceof Error ? error.name : "unknown_error");
-      });
-      // Only agent tabs become items; a plain shell exiting is not activity.
       if (tab?.agentStatus) {
-        const next: TerminalTabFacts = { ...tab, state: "finished", agentStatus: event.exitCode === 0 ? "done" : "error",
+        // Only agent tabs become items; a plain shell exiting is not activity. The exit code goes
+        // with the facts: the node (and a race reading it) must tell a failed exit from a clean one.
+        const next: TerminalTabFacts = { ...tab, state: "finished", exitCode: event.exitCode, agentStatus: event.exitCode === 0 ? "done" : "error",
           statusMessage: event.exitCode === 0 ? "exited 0" : `exited ${event.exitCode ?? "?"}` };
         remember(next);
         enqueue(() => apply(next));
+      } else {
+        // Spawned nodes learn they ended even when their tab never reported a status.
+        if (tab) remember({ ...tab, state: "finished", exitCode: event.exitCode });
+        enqueue(async () => { await options.nodes?.track(ownerId, { ref: event.ref, state: "finished", exitCode: event.exitCode ?? null }); });
       }
     } else if (event.kind === "removed") {
       tabs.delete(key);

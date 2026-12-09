@@ -3,6 +3,7 @@ import { bodyLimit } from "hono/body-limit";
 import { NodeChildrenQuerySchema, NodeIdSchema, SpawnRequestSchema } from "@matrix-os/contracts/agents-orchestration";
 import { AgentsError, agentsErrorResponse } from "../errors.js";
 import type { AgentsRouteContext } from "./context.js";
+import { isTerminalTokenRequest } from "./terminal-caller.js";
 
 /**
  * `POST /api/agents/spawn` and `GET /api/agents/nodes/:nodeId/children` (SPN-1, SPN-6, SPN-9).
@@ -27,6 +28,8 @@ export function createAgentsSpawnRoutes(context: AgentsRouteContext): Hono {
       const services = await context.authorize(c);
       const input = SpawnRequestSchema.safeParse(await body(c));
       if (!input.success) throw new AgentsError("invalid_request");
+      // A pane that leaves `caller` out would spawn as the person: a root node, any parent, no depth limit.
+      if (!input.data.caller && isTerminalTokenRequest(c)) throw new AgentsError("forbidden");
       const initiator = input.data.caller
         ? { kind: "agent" as const, tab: await context.callerTab(input.data.caller) }
         : { kind: "user" as const };

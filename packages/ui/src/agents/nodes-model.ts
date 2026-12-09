@@ -85,4 +85,3 @@ export function treeRows(nodes: readonly AgentNode[]): TreeRow[] {
   visit(null, 0);
   return rows;
 }
-

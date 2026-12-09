@@ -7,6 +7,8 @@
 import { sql, type ColumnType, type Kysely, type Transaction } from "kysely";
 
 type Timestamp = ColumnType<Date, Date | string, Date | string>;
+/** A nullable timestamp added by a later migration: inserts may leave it out. */
+type OptionalTimestamp = ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
 
 export interface AgentEventsTable {
   owner_id: string;
@@ -65,6 +67,10 @@ export interface AgentApprovalsTable {
   created_at: Timestamp;
   decided_at: Timestamp | null;
   applied_at: Timestamp | null;
+  /** The card takes an answer only until this (the hook renews it while it waits); null until the hook's next poll. */
+  hook_lease_until: Timestamp | null;
+  /** Identifies the poll allowed to shorten this lease when it disconnects. */
+  hook_lease_poll_id: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 export interface AgentNodesTable {
@@ -170,6 +176,9 @@ export interface AgentBroadcastRecipientsTable {
   name: string;
   state: string;
   failure: string | null;
+  /** The send attempt that owns a `sending` recipient, and when that claim stops counting as in flight (v16). */
+  attempt_id: string | null;
+  attempt_expires_at: Timestamp | null;
   updated_at: Timestamp;
 }
 
@@ -214,7 +223,8 @@ export interface AgentHandoffsTable {
   to_node_id: string;
   to_name: string;
   computer_id: string | null;
-  delivered: boolean;
+  delivered: boolean | null;
+  receipt_preview: string | null;
   created_at: Timestamp;
 }
 
@@ -249,6 +259,11 @@ export interface AgentRacesTable {
   winner_entry_id: string | null;
   merged_branch: ColumnType<string | null, string | null | undefined, string | null>;
   merged_commit: ColumnType<string | null, string | null | undefined, string | null>;
+  /** RAC-6: until when a pick can be undone; cleanup claims the race (CAS) after it. */
+  undo_until: OptionalTimestamp;
+  undo_revision: ColumnType<number | null, number | null | undefined, number | null>;
+  cleanup_claimed_at: OptionalTimestamp;
+  cleanup_done_at: OptionalTimestamp;
   revision: number;
   created_at: Timestamp;
   finished_at: Timestamp | null;
@@ -278,6 +293,16 @@ export interface AgentRaceEntriesTable {
   files_changed: number | null;
   additions: number | null;
   deletions: number | null;
+  /** RAC-4: set once the test command finished, whether or not its output had counts. */
+  tests_finished_at: OptionalTimestamp;
+  tests_exit_code: ColumnType<number | null, number | null | undefined, number | null>;
+  /** RAC-6: what cleanup did with a losing worktree ('kept' when removing it could lose work). */
+  cleanup: ColumnType<string | null, string | null | undefined, string | null>;
+  /**
+   * Set under the race row lock just before the entry's terminal starts: from then on a cancel
+   * waits for (or, after a restart, reconciles) this launch instead of assuming nothing runs.
+   */
+  launch_claimed_at: OptionalTimestamp;
 }
 
 export interface AgentRaceBenchmarksTable {
@@ -501,6 +526,36 @@ async function createWaitEdges(trx: Transaction<AgentsDatabase>): Promise<void> 
   await sql`CREATE INDEX agent_wait_edges_lease ON agent_wait_edges(owner_id, lease_expires_at)`.execute(trx);
 }
 
+/**
+ * LIV-3: every wait holds its own edge, so two waits on one pair end independently.
+ * Drops the one-edge-per-pair unique constraint (its generated name is looked up).
+ */
+async function allowParallelWaitEdges(trx: Transaction<AgentsDatabase>): Promise<void> {
+  await sql`DO $$ DECLARE found text; BEGIN
+    FOR found IN SELECT conname FROM pg_constraint WHERE conrelid = 'agent_wait_edges'::regclass AND contype = 'u' LOOP
+      EXECUTE format('ALTER TABLE agent_wait_edges DROP CONSTRAINT %I', found);
+    END LOOP;
+  END $$`.execute(trx);
+  await sql`CREATE INDEX agent_wait_edges_pair ON agent_wait_edges(owner_id, waiter_kind, waiter_id, target_kind, target_id)`.execute(trx);
+}
+
+/** Review round 2 (#4180): the launch claim a racer takes before its terminal starts. */
+async function addRaceLaunchClaim(trx: Transaction<AgentsDatabase>): Promise<void> {
+  await sql`ALTER TABLE agent_race_entries ADD COLUMN launch_claimed_at timestamptz`.execute(trx);
+  // Entries that already started (or failed after their launch) held that claim in effect.
+  await sql`UPDATE agent_race_entries SET launch_claimed_at = COALESCE(started_at, now()) WHERE node_id IS NOT NULL`.execute(trx);
+}
+
+/** APR-4: a card is answerable only while its hook's lease runs (additive; older rows have none until their hook polls again). */
+async function addApprovalHookLease(trx: Transaction<AgentsDatabase>): Promise<void> {
+  await sql`ALTER TABLE agent_approvals ADD COLUMN hook_lease_until timestamptz`.execute(trx);
+}
+
+/** Give each renewal a distinct owner, including renewals with identical deadlines. */
+async function addApprovalHookLeasePoll(trx: Transaction<AgentsDatabase>): Promise<void> {
+  await sql`ALTER TABLE agent_approvals ADD COLUMN hook_lease_poll_id uuid`.execute(trx);
+}
+
 /** BRD-1 broadcasts (C5). */
 async function createBroadcasts(trx: Transaction<AgentsDatabase>): Promise<void> {
   await sql`CREATE TABLE agent_broadcasts (
@@ -564,6 +619,19 @@ async function createReviewBatches(trx: Transaction<AgentsDatabase>): Promise<vo
 async function addRaceMerges(trx: Transaction<AgentsDatabase>): Promise<void> {
   await sql`ALTER TABLE agent_races ADD COLUMN merged_branch text CHECK (char_length(merged_branch) <= 200)`.execute(trx);
   await sql`ALTER TABLE agent_races ADD COLUMN merged_commit char(40)`.execute(trx);
+}
+
+/** Review fixes (#4180): a persisted undo deadline and cleanup claim, test exit status, the 'exit' failure. */
+async function addRaceCleanupAndTestStatus(trx: Transaction<AgentsDatabase>): Promise<void> {
+  await sql`ALTER TABLE agent_races ADD COLUMN undo_until timestamptz`.execute(trx);
+  await sql`ALTER TABLE agent_races ADD COLUMN cleanup_claimed_at timestamptz`.execute(trx);
+  await sql`ALTER TABLE agent_races ADD COLUMN cleanup_done_at timestamptz`.execute(trx);
+  await sql`ALTER TABLE agent_race_entries ADD COLUMN tests_finished_at timestamptz`.execute(trx);
+  await sql`ALTER TABLE agent_race_entries ADD COLUMN tests_exit_code integer`.execute(trx);
+  await sql`ALTER TABLE agent_race_entries ADD COLUMN cleanup text CHECK (cleanup IN ('removed','kept'))`.execute(trx);
+  await sql`UPDATE agent_race_entries SET tests_finished_at = COALESCE(finished_at, now()) WHERE tests_total IS NOT NULL`.execute(trx);
+  await sql`ALTER TABLE agent_race_entries DROP CONSTRAINT IF EXISTS agent_race_entries_failure_check`.execute(trx);
+  await sql`ALTER TABLE agent_race_entries ADD CONSTRAINT agent_race_entries_failure_check CHECK (failure IN ('worktree','spawn','crash','exit'))`.execute(trx);
 }
 
 /** ORC-2 handoffs (C2). */
@@ -658,6 +726,17 @@ async function createRaces(trx: Transaction<AgentsDatabase>): Promise<void> {
   )`.execute(trx);
 }
 
+/** BRD-1: a durable per-recipient send claim, so a retry can tell a send in flight from one that died. Additive. */
+async function addBroadcastAttemptClaims(trx: Transaction<AgentsDatabase>): Promise<void> {
+  await sql`ALTER TABLE agent_broadcast_recipients ADD COLUMN attempt_id uuid, ADD COLUMN attempt_expires_at timestamptz`.execute(trx);
+}
+
+async function addHandoffDeliveryState(trx: Transaction<AgentsDatabase>): Promise<void> {
+  await sql`ALTER TABLE agent_handoffs
+    ALTER COLUMN delivered DROP NOT NULL,
+    ADD COLUMN receipt_preview text CHECK (char_length(receipt_preview) <= 180)`.execute(trx);
+}
+
 /** Each version belongs to exactly one layer (A1 v1, A2 v2, A3 v3, A4 v4, A6 v5, B1 v6, C5 v7). */
 export const AGENTS_MIGRATIONS: readonly AgentsMigration[] = [
   { version: 1, name: "events_and_inbox", up: createEventsAndInbox },
@@ -672,6 +751,16 @@ export const AGENTS_MIGRATIONS: readonly AgentsMigration[] = [
   { version: 9, name: "review_batches", up: createReviewBatches },
   { version: 10, name: "handoffs", up: createHandoffs },
   { version: 11, name: "race_merges", up: addRaceMerges },
+  { version: 12, name: "race_cleanup_and_test_status", up: addRaceCleanupAndTestStatus },
+  { version: 13, name: "parallel_wait_edges", up: allowParallelWaitEdges },
+  { version: 14, name: "race_launch_claim", up: addRaceLaunchClaim },
+  { version: 15, name: "approval_hook_lease", up: addApprovalHookLease },
+  { version: 16, name: "broadcast_attempt_claims", up: addBroadcastAttemptClaims },
+  { version: 17, name: "approval_hook_lease_poll_id", up: addApprovalHookLeasePoll },
+  { version: 18, name: "handoff_delivery_state", up: addHandoffDeliveryState },
+  { version: 19, name: "race_pick_undo_revision", up: async (trx) => {
+    await sql`ALTER TABLE agent_races ADD COLUMN undo_revision integer`.execute(trx);
+  } },
 ];
 
 const SCHEMA_LOCK = "matrix-agents-schema";
