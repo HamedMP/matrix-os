@@ -22,7 +22,7 @@ it("sends account reads and policy changes to the runtime and credential generat
   const api = createApiClient({ baseUrl: "https://computer.example", getRuntimeSlot: () => "primary", fetchFn: send });
   useConnection.setState({ ...scope, api, status: "signed-in" });
   render(<DesktopAccountPool />);
-  fireEvent.click(await screen.findByRole("radio", { name: /Switch account, same model/ }));
+  fireEvent.click(await screen.findByRole("switch", { name: "Auto-switch for new runs" }));
   await waitFor(() => expect(send.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(true));
   for (const [url, init] of send.mock.calls) {
     expect(new URL(url).searchParams.get("runtime")).toBe(scope.runtimeSlot);

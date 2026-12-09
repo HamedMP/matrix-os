@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   POOL_HARNESSES,
   type AccountPool,
   type PoolCandidate,
   type PoolHarness,
-  type PoolLimitPolicy,
 } from "@matrix-os/contracts/ai-accounts";
 import { useProviderPoolObservations, useProviderSnapshot } from "./provider-observations.js";
 import { AccountsOverview } from "./AccountsOverview.js";
@@ -21,15 +20,6 @@ import { Switch } from "../studio/primitives/Switch.js";
 import { Ellipsis, Plus } from "lucide-react";
 
 export const POOL_UNDO_MS = 5_000;
-const POLICY_LABELS: Record<PoolLimitPolicy, string> = {
-  ask: "Ask me", switch: "Switch account, same model", handoff: "Switch agent with a handoff",
-};
-
-const POLICY_HELP: Record<PoolLimitPolicy, string> = {
-  ask: "Pause the agent and show the switch dialog",
-  switch: "Keeps the full context; next account in the order below",
-  handoff: "Another harness continues from summary and diff.",
-};
 
 type Members = AccountPool["members"];
 const toUpdate = (pool: AccountPool, members: Members, patch: Partial<Pick<AccountPool, "onLimit" | "autoContinue">> = {}) => ({
@@ -63,7 +53,6 @@ function HarnessAccountPool({ client, observations, harness, setHarness }: PoolC
 }) {
   const liveObservations = useProviderPoolObservations();
   const provider = useProviderSnapshot();
-  const policyGroup = useId();
   const [pool, setPool] = useState<AccountPool | null>(null);
   const [local, setLocal] = useState<Members | null>(null);
   const [candidates, setCandidates] = useState<PoolCandidate[]>([]);
@@ -181,21 +170,27 @@ function HarnessAccountPool({ client, observations, harness, setHarness }: PoolC
         onAdd={candidate => void save([...members, { ...candidate, id: crypto.randomUUID(), harness,
           position: members.length, enabled: true, autoSwitchTarget: candidate.kind !== "personal_subscription" }])} />}
       <div className="mx-settings-card mx-pool__rules">
-      {provider ? <header className="mx-pool__rules-head">
-        <h4>Auto-switch <InfoTip label="About auto-switch">Off until you choose a switch below. It moves new runs to the next account at a limit and never swaps a running session. Provider terms may limit using several personal subscriptions.</InfoTip></h4>
-        <SettingsSegmented label="Harness" value={harness} onChange={(id) => { flushRemoval(); setHarness(id); }}
-          options={POOL_HARNESSES.map((id) => ({ id, label: HARNESS_LABELS[id] }))} />
-      </header> : null}
+      {/* Revised 34.11 (Hamed 15:10): an order for new runs; a running session never switches. */}
+      <header className="mx-pool__rules-head">
+        <div>
+          <h4>Account pool{provider ? null : ` · ${HARNESS_LABELS[harness]}`}</h4>
+          <p>Order for new runs. Running sessions never switch.</p>
+        </div>
+        {provider ? <SettingsSegmented label="Harness" value={harness} onChange={(id) => { flushRemoval(); setHarness(id); }}
+          options={POOL_HARNESSES.map((id) => ({ id, label: HARNESS_LABELS[id] }))} /> : null}
+      </header>
       {/* Only auto-switch depends on the pool; the account list above reads the provider snapshot. */}
       {error ? <p className="mx-pool__error" role="alert">Auto-switch settings didn't load. <button type="button" className="mx-pool__retry" onClick={() => void load()}>Retry</button></p> : null}
-      {pool && <fieldset className="mx-pool__policies">
-        <legend>When a limit is hit mid-task</legend>
-        {(Object.keys(POLICY_LABELS) as PoolLimitPolicy[]).map(id => <label key={id}>
-          <input type="radio" name={policyGroup} checked={pool.onLimit === id}
-            onChange={() => void save(members, { onLimit: id })} />
-          <span>{POLICY_LABELS[id]}<small>{POLICY_HELP[id]}</small></span>
-        </label>)}
-      </fieldset>}
+      {pool ? (
+        <div className="mx-pool__toggle">
+          <div>
+            <span>Auto-switch for new runs <InfoTip label="About auto-switch">At a limit, new runs start on the next account in the order below. A running session is never swapped. Provider terms may limit using several personal subscriptions.</InfoTip></span>
+            <small>Off by default. Team seats, API keys or credit only.</small>
+          </div>
+          <Switch label="Auto-switch for new runs" checked={pool.onLimit !== "ask"}
+            onCheckedChange={(on) => void save(members, { onLimit: on ? "switch" : "ask" })} />
+        </div>
+      ) : null}
       <PoolFallbackOrder members={members} observations={observations ?? liveObservations}
         onReorder={next => void save(next)} onRemove={removeMember} />
       {provider && pool && members.length < 8 && addable.length > 0 ? (

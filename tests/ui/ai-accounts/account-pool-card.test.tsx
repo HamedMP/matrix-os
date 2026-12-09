@@ -59,7 +59,7 @@ describe("AccountPoolCard", () => {
     expect(within(accounts).getByText("In use · 4 agents")).toBeTruthy();
     expect(within(accounts).getByText("OpenCode, Pi · API key")).toBeTruthy();
     expect(within(accounts).getByText("Claude Code · subscription")).toBeTruthy();
-    fireEvent.click(screen.getByRole("radio", { name: /Switch account, same model/ }));
+    fireEvent.click(screen.getByRole("switch", { name: "Auto-switch for new runs" }));
     await vi.waitFor(() => expect(api.updates[0]).toMatchObject({ harness: "claude", onLimit: "switch", baseRevision: 3 }));
   });
 
@@ -124,4 +124,18 @@ it("logs malformed conflict JSON and preserves the generic save error", async ()
   } finally {
     warn.mockRestore();
   }
+});
+
+// Revised 34.11 (Hamed 15:10, figma-additions-92): auto-switch is opt-in, for new runs only, and turning it off
+// returns the pool to asking. Fault: a radio offered handoff/switch as peers with no clear "off".
+describe("Revised 34.11 auto-switch", () => {
+  it("is off for an asking pool and turns back to asking", async () => {
+    const api = client({ get: vi.fn(async () => ({ ...pool(3, ["key-a"]), onLimit: "switch" as const })) });
+    render(<AccountPoolCard client={api} />);
+    const toggle = await screen.findByRole("switch", { name: "Auto-switch for new runs" });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByText("Order for new runs. Running sessions never switch.")).toBeTruthy();
+    fireEvent.click(toggle);
+    await vi.waitFor(() => expect(api.updates[0]).toMatchObject({ onLimit: "ask" }));
+  });
 });
