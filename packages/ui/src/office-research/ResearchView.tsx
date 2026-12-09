@@ -143,7 +143,11 @@ function Alert({ children, onRetry }: { children: ReactNode; onRetry(): void }) 
   );
 }
 
-/** Every outcome other than an answer: WS-7's statuses, plus the client's own failure and deadline. */
+/**
+ * Every outcome other than an answer: WS-7's statuses, plus the client's own failure and deadline.
+ * swarm-stub: brainAskStatusCopy from WS-7 efbc0d1e60 — once integrated, take the status text from it
+ * and keep only Research's own actions here.
+ */
 function StatusLine({ state, onRetry, onOpenSettings }: { state: ResearchState; onRetry(): void; onOpenSettings?: () => void }) {
   const outcome = state.phase === "done" ? state.result.status : state.phase;
   switch (outcome) {

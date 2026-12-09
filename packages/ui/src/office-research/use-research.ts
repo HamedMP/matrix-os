@@ -52,6 +52,8 @@ function errorName(error: unknown): string {
  * top: Stop, and a last-resort client deadline past WS-7's 40 s ask transport (RESEARCH_DEADLINE_MS).
  * swarm-stub: useBrainAsk from WS-7 — swap to it once it gains cancel and a deadline. `BrainClient`
  * calls take no AbortSignal yet, so Stop and the deadline drop the reply rather than abort the request.
+ * swarm-stub: AbortSignal from WS-7 c20381e11c — once integrated, pass the run's signal as the second
+ * argument to `ask` and `askSources`. Aborting the HTTP call does not prove the provider stopped.
  */
 export function useResearch(client: ResearchClient, deadlineMs = RESEARCH_DEADLINE_MS) {
   const [state, setState] = useState<ResearchState>({ phase: "idle" });
