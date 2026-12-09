@@ -45,7 +45,7 @@
 .matrix-ap-route td small { display: block; color: var(--matrix-ap-muted); font-size: 11px; }
 /* Figma 3g.1/4.5: one-line model cell (44 px rows); the provider follows the model, muted. */
 .matrix-ap-route td[id$="-model"] small:first-of-type { display: inline; font-size: 12px; }
-.matrix-ap-route td[id$="-model"] small:first-of-type::before { content: " · "; }
+.matrix-ap-route td[id$="-model"] small:first-of-type:not(:empty)::before { content: " · "; }
 .matrix-ap-route-editor > td { padding: 0; }
 .matrix-ap-route td:last-child { text-align: right; padding-right: 18px; }
 .matrix-ap-route td:last-child::after {
@@ -102,3 +102,10 @@
   background: var(--matrix-ap-surface); color: inherit; font: inherit; font-size: 12px;
 }
 .matrix-ap-catalog__editor input:focus-visible { outline: none; border-color: var(--studio-focus-color, var(--matrix-ap-focus)); }
+
+/* Figma 93.6 3511:248548: the computer this page reads. */
+.matrix-ap-computer { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 20px; }
+.matrix-ap-computer h2 { margin: 0; font-size: 15px; font-weight: 600; line-height: 20px; }
+.matrix-ap-computer p { margin: 2px 0 0; font-size: 12px; color: var(--matrix-ap-muted, var(--muted-foreground)); }
+.matrix-ap-computer [role="tab"] { display: inline-flex; align-items: center; gap: 6px; }
+.matrix-ap-computer-card { margin-top: 24px; }

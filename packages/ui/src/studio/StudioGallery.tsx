@@ -21,8 +21,10 @@ import { ExhaustedAccountsGallery } from "./gallery/ExhaustedAccountsGallery.js"
 import { BudgetsGallery } from "./gallery/BudgetsGallery.js";
 import { ProviderDefaultsGallery } from "./gallery/ProviderDefaultsGallery.js";
 import { HarnessCatalogGallery } from "./gallery/HarnessCatalogGallery.js";
+import { ProviderComputerGallery } from "./gallery/ProviderComputerGallery.js";
 import { ChatWorkGallery } from "./gallery/ChatWorkGallery.js";
 import { ArchivedGallery } from "./gallery/ArchivedGallery.js";
+import { AccountGallery } from "./gallery/AccountGallery.js";
 
 function Board({ title, note, children }: { title: string; note: string; children: ReactNode }) {
   return (
@@ -116,7 +118,9 @@ export function StudioGallery({ children, showAgentFixtures = false }: StudioGal
       <BudgetsGallery />
       <AccountPoolGallery />
       <ExhaustedAccountsGallery />
+      <AccountGallery />
       <ProviderDefaultsGallery />
+      <ProviderComputerGallery />
       <HarnessCatalogGallery />
       {children}
     </div>
