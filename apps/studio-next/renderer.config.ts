@@ -28,7 +28,10 @@ function fontPackageDirs(): string[] {
 }
 
 export function rendererConfig(options: { port?: number } = {}): UserConfig {
-  const proxy = Object.fromEntries(MATRIX_PATHS.map((path) => [path, { target: DOOR_URL, changeOrigin: true, ws: true }]));
+  // The gateway denies /api/v1 calls from an Origin it doesn't serve (403 "denied"), and the web page's
+  // origin is 127.0.0.1:53xx. Dev only: the proxy presents the door's own origin instead.
+  const origin = new URL(DOOR_URL).origin;
+  const proxy = Object.fromEntries(MATRIX_PATHS.map((path) => [path, { target: DOOR_URL, changeOrigin: true, ws: true, headers: { origin } }]));
   return {
     root: resolve(__dirname, "src/renderer"),
     plugins: [react(), tailwindcss()],
