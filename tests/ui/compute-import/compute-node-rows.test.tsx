@@ -46,19 +46,34 @@ describe("compute nodes as Your computers rows", () => {
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: "b5e2bec4-6fae-4f86-ba9b-1349d98f9807" }));
   });
 
-  it("renders nothing while loading, on failure, or when off", async () => {
-    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  it("renders nothing while loading or when off", async () => {
     const pending = render(<Probe list={() => new Promise(() => undefined)} />);
     expect(pending.container.querySelectorAll("li")).toHaveLength(0);
     pending.unmount();
-    render(<Probe list={async () => { throw new Error("unavailable"); }} />);
-    await act(async () => { await Promise.resolve(); });
-    expect(screen.queryAllByRole("listitem")).toHaveLength(0);
-    cleanup();
     const list = vi.fn(async () => [node()]);
     render(<Probe enabled={false} list={list} />);
     await act(async () => { await Promise.resolve(); });
     expect(screen.queryAllByRole("listitem")).toHaveLength(0);
     expect(list).not.toHaveBeenCalled();
+  });
+
+  // Review nit 1 (t1rq): a failed first read says so quietly, with Retry, instead of rendering nothing.
+  it("says when paired computers couldn't be loaded, and retries", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const list = vi.fn<() => Promise<ComputeNode[]>>().mockRejectedValueOnce(new Error("unavailable")).mockResolvedValueOnce([node()]);
+    render(<Probe list={list} />);
+    const row = await screen.findByRole("listitem");
+    expect(within(row).getByText("Couldn't load paired computers")).toBeTruthy();
+    fireEvent.click(within(row).getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("old-thinkpad")).toBeTruthy();
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  // Review nit 2 (t1rq): a node with something to fix stands out and names it.
+  it("marks a node with issues as Needs you and names the first one", async () => {
+    render(<Probe list={async () => [node({ issues: [{ kind: "nat_unreachable", message: "Router blocks SSH.", fixCommand: "matrix node tailscale on" }] })]} />);
+    const row = await screen.findByRole("listitem");
+    expect(within(row).getByText("Needs you")).toBeTruthy();
+    expect(within(row).getByText("SSH · Router blocks SSH.")).toBeTruthy();
   });
 });

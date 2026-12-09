@@ -1,27 +1,32 @@
 import { useMemo, type ReactNode } from "react";
 import { ChevronRight, Server } from "lucide-react";
 import type { ComputeNode } from "@matrix-os/contracts/compute-nodes";
+import { Button } from "../Button";
 import { IconButton } from "../studio/primitives/IconButton";
 import { Pill } from "../studio/primitives/Pill";
 import { relativeAge } from "../studio/model/current-computer.js";
 import { useComputeNodes } from "./compute-node-tree.js";
 
-type Connection = "connected" | "connecting" | "offline";
+type Connection = "connected" | "connecting" | "offline" | "needs-you";
 // The same tones as the hosted Main computer row (Figma 3g.8).
 const PILL = {
   connected: { tone: "done", label: "Connected" },
   connecting: { tone: "working", label: "Connecting" },
   offline: { tone: "neutral", label: "Offline" },
+  "needs-you": { tone: "needs-you", label: "Needs you" },
 } as const satisfies Record<Connection, { tone: string; label: string }>;
 
 /** The platform marks a node online while its signed heartbeats are fresh; one that never sent one is still connecting. */
 function connectionOf(node: ComputeNode): Connection {
+  if (node.issues.length > 0) return "needs-you";
   if (node.online) return "connected";
   return node.lastSeenAt === null ? "connecting" : "offline";
 }
 
 function subtitle(node: ComputeNode, connection: Connection, now: number): string {
   const transport = node.transport === "tailscale" ? "Tailscale" : "SSH";
+  // Fixes live in Settings › Add a computer › Your computers › Health check.
+  if (connection === "needs-you") return `${transport} · ${node.issues[0]!.message}`;
   if (connection === "connected") return `${transport} · matrix-node v${node.agentVersion}`;
   if (connection === "connecting") return `${transport} · waiting for its first heartbeat`;
   const age = relativeAge(node.lastSeenAt ?? undefined, now);
@@ -51,12 +56,27 @@ export function ComputeNodeRow({ node, now, onOpen }: { node: ComputeNode; now: 
 
 /**
  * Paired matrix-node machines as rows for the "Your computers" card (OwnedComputersPanel `trailingRows`). No hero
- * and no skeletons: nothing renders while loading, after a failed first read, or while the flag is off.
+ * and no skeletons: nothing renders while loading or while the flag is off; a failed first read is one Retry row.
  */
 export function useComputeNodeRows({ onOpen, ...options }: Parameters<typeof useComputeNodes>[0] & { onOpen?: (node: ComputeNode) => void }): ReactNode[] {
-  const snapshot = useComputeNodes(options);
-  return useMemo(
-    () => snapshot.nodes.map((node) => <ComputeNodeRow key={node.id} node={node} now={snapshot.at} onOpen={onOpen} />),
-    [snapshot, onOpen],
+  const { nodes, at, failed, retry } = useComputeNodes(options);
+  return useMemo(() => {
+    if (failed) return [<ComputeNodesFailedRow key="compute-nodes-failed" onRetry={retry} />];
+    return nodes.map((node) => <ComputeNodeRow key={node.id} node={node} now={at} onOpen={onOpen} />);
+  }, [nodes, at, failed, retry, onOpen]);
+}
+
+/** A first read that failed: said once, quietly, with Retry (no skeletons, no stale placeholders). */
+function ComputeNodesFailedRow({ onRetry }: { onRetry: () => void }) {
+  return (
+    <li className="mx-computers__row">
+      <div className="mx-computers__main">
+        <span className="mx-computers__mark" aria-hidden="true"><Server size={16} strokeWidth={1.75} /></span>
+        <p className="min-w-0 flex-1 truncate text-xs opacity-70">Couldn't load paired computers</p>
+        <div className="mx-computers__row-actions">
+          <Button tone="studio" variant="ghost" size="sm" onClick={onRetry}>Retry</Button>
+        </div>
+      </div>
+    </li>
   );
 }

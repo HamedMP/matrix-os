@@ -157,8 +157,10 @@ function RunCommandCard({ client, request, command, copied, onCopied, onPending,
 }
 
 /** Figma 87.1 / 87.10: OS, install mode, connection, the one-line command and pre-flight checks. */
-export function AddComputerView({ client, crumbs, onPending, initialTransport = DEFAULT_INSTALL_REQUEST.transport, embedded = false }: {
+export function AddComputerView({ client, crumbs, onPending, onComputers, initialTransport = DEFAULT_INSTALL_REQUEST.transport, embedded = false }: {
   client: ComputeNodesClient;
+  /** Opens the paired computers (87.3) with Health check and Fix issues, without pairing first. */
+  onComputers?: () => void;
   crumbs?: readonly string[];
   /** A machine claimed the code (or the owner typed one): show its approval card. */
   onPending: (pending: PendingEnrollment) => void;
@@ -175,7 +177,8 @@ export function AddComputerView({ client, crumbs, onPending, initialTransport = 
 
   return (
     <div className="cx-page ph-no-capture" data-embedded={embedded ? "true" : undefined} data-testid="add-computer">
-      <PageHero crumbs={crumbs} title="Add a computer" subtitle="Linux, Mac, Windows, or Pi." />
+      <PageHero crumbs={crumbs} title="Add a computer" subtitle="Linux, Mac, Windows, or Pi."
+        actions={onComputers ? <Button tone="studio" variant="ghost" size="sm" onClick={onComputers}>Your computers</Button> : undefined} />
       <div className="cx-grid-4" role="radiogroup" aria-label="Operating system">
         {OS_OPTIONS.map((option) => (
           <button key={option.id} type="button" role="radio" aria-checked={request.os === option.id} className="cx-choice" data-variant="os" onClick={() => patch({ os: option.id })}>

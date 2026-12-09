@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ComputeNodesClient } from "@matrix-os/client";
 import type { ComputeNode } from "@matrix-os/contracts/compute-nodes";
 import type { TreeComputer } from "../studio/model/session-tree.js";
@@ -24,8 +24,13 @@ export function computeNodesToTree(nodes: readonly ComputeNode[], now: number): 
   });
 }
 
-export interface ComputeNodesSnapshot { nodes: readonly ComputeNode[]; at: number }
-const EMPTY: ComputeNodesSnapshot = { nodes: [], at: 0 };
+export interface ComputeNodesSnapshot {
+  nodes: readonly ComputeNode[];
+  at: number;
+  /** The first read failed and nothing has loaded since. */
+  failed: boolean;
+}
+const EMPTY: ComputeNodesSnapshot = { nodes: [], at: 0, failed: false };
 
 /**
  * The bound compute client's nodes, refreshed every 30 s, with the time they arrived (so ages render without
@@ -37,8 +42,10 @@ export function useComputeNodes({ enabled, client = computeNodesClient, interval
   client?: () => Pick<ComputeNodesClient, "list">;
   intervalMs?: number;
   now?: () => number;
-}): ComputeNodesSnapshot {
+}): ComputeNodesSnapshot & { retry: () => void } {
   const [snapshot, setSnapshot] = useState<ComputeNodesSnapshot>(EMPTY);
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
   // The newest client and clock, without restarting the poll when a caller passes fresh functions each render.
   const clientRef = useRef(client);
   const nowRef = useRef(now);
@@ -54,22 +61,26 @@ export function useComputeNodes({ enabled, client = computeNodesClient, interval
       const controller = new AbortController();
       current = controller;
       clientRef.current().list({ signal: controller.signal }).then(
-        (next) => { if (!controller.signal.aborted) setSnapshot({ nodes: next, at: nowRef.current() }); },
+        (next) => { if (!controller.signal.aborted) setSnapshot({ nodes: next, at: nowRef.current(), failed: false }); },
         (cause: unknown) => {
-          if (!controller.signal.aborted) console.warn("[compute] nodes unavailable", cause instanceof Error ? cause.name : "UnknownError");
+          if (controller.signal.aborted) return;
+          console.warn("[compute] nodes unavailable", cause instanceof Error ? cause.name : "UnknownError");
+          // A blip after a good read keeps that list; only a first read that never succeeded says so.
+          setSnapshot((prev) => (prev.at === 0 ? { ...prev, failed: true } : prev));
         },
       );
     };
     refresh();
     const timer = setInterval(refresh, intervalMs);
     return () => { clearInterval(timer); current?.abort(); };
-  }, [enabled, intervalMs]);
-  return snapshot;
+  }, [enabled, intervalMs, attempt]);
+  return useMemo(() => ({ ...snapshot, retry }), [snapshot, retry]);
 }
 
 /** The bound compute client's nodes as sidebar computers, refreshed every 30 s (see useComputeNodes). */
 export function useComputeNodeComputers(options: Parameters<typeof useComputeNodes>[0]): TreeComputer[] {
   const snapshot = useComputeNodes(options);
   // Stable between refreshes, so the hosts' sidebar memos only rebuild when the nodes change.
-  return useMemo(() => computeNodesToTree(snapshot.nodes, snapshot.at), [snapshot]);
+  const { nodes, at } = snapshot;
+  return useMemo(() => computeNodesToTree(nodes, at), [nodes, at]);
 }

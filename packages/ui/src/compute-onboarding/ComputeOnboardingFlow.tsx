@@ -40,5 +40,5 @@ export function ComputeOnboardingFlow({ client, initial = "add", showCrumbs = tr
   }
   if (view.step === "computers") return <ComputeNodesList client={client} crumbs={crumbs} embedded={embedded} onAdd={() => go("add")} onFix={() => go("issues")} />;
   if (view.step === "issues") return <FixIssuesView client={client} crumbs={crumbs} embedded={embedded} onHostAction={onHostAction} onBack={() => go("computers")} />;
-  return <AddComputerView client={client} initialTransport={view.initialTransport} crumbs={crumbs} embedded={embedded} onPending={(pending) => setView({ step: "pair", pending })} />;
+  return <AddComputerView client={client} initialTransport={view.initialTransport} crumbs={crumbs} embedded={embedded} onComputers={() => go("computers")} onPending={(pending) => setView({ step: "pair", pending })} />;
 }
