@@ -385,6 +385,14 @@ Each test names its starting state, action, durable outcome and failure path (`d
 15. **Risk:** three Settings pages were specified twice (Appearance and MCP with WS-2, Voice with WS-14). This spec now composes their components; a missed coordination would ship duplicate pages.
 
 
+## Subscription usage across an owner's computers
+
+Settings shows the windows reported for each authenticated account, including Claude five-hour, weekly and per-model allowances, Codex app-server windows and Gemini CLI model quotas. The selected computer reads its own provider. A collector sends only its authenticated account reference, window identifier, usage in basis points, reset time and observation time to the owner's gateway. The gateway retains the freshest observation per account and window. A missing window stays unknown. Credit amounts require a provider-reported unit. Legacy Provider Settings clients keep their existing summary, and an owner client requests detailed windows explicitly.
+
+Existing logins can be adopted on the computer where they already exist. The encrypted owner vault records each credential's allowed distribution. Claude setup tokens can be shared for use by the Claude binary. Codex requires a device sign-in on each computer. For Gemini, a designated computer refreshes the credential and shares only short-lived access. Raw usage responses and credentials stay outside the usage feed.
+
+Automatic account switching defaults to off for each provider. When the owner enables it and selects an order, crossing 90% in a five-hour or weekly window or encountering a limit error can select the next eligible account for new work. A running session keeps its account. The owner can explicitly resume on a different account.
+
 ## Program reconciliation (2780, 2026-12-07)
 
 Applied by the program architect. Names follow `specs/2780-studio-v2-program/interfaces.md`, paths follow `ownership.md`, waves follow `waves.md`. Open questions answered by the coordinator are marked; the rest moved to `open-questions.md`.
