@@ -19,7 +19,6 @@ import { orderResults, type SearchState, type StoreSearchFilters } from "./use-s
 import { Button } from "../Button.js";
 
 const MATCH_LABEL: Record<StoreMatchField, string> = { name: "name", tagline: "tagline", description: "description", category: "category", integrations: "works with" };
-const CLOSE_MATCHES_MAX = 6;
 
 type Actions = { onSelect(l: StoreListingView): void; onGet(l: StoreListingView): void; onOpen(l: StoreListingView): void };
 type Inventory = readonly StoreConnection[] | null | undefined;
@@ -67,6 +66,20 @@ function CloseMatchTile({ listing, iconUrl, onSelect, onGet, onOpen }: Actions &
       </button>
       <StoreGetButton listing={listing} onGet={onGet} onOpen={onOpen} />
     </li>
+  );
+}
+
+/** Every close match the Store returned, continued with Show more like the results list. */
+function CloseMatches({ page, iconUrl, actions, fetchMore }: { page: StoreSearchPage; iconUrl(l: StoreListingView): string; actions: Actions; fetchMore: SearchPageFetcher }) {
+  const more = useMorePages(page, fetchMore);
+  return (
+    <section className="mxst-close-matches" aria-labelledby="mxst-close-matches">
+      <h3 id="mxst-close-matches" className="mxst-section-title">Close matches</h3>
+      <ul className="mxst-close-matches__grid">
+        {more.items.map(({ listing }) => <CloseMatchTile key={listing.id} listing={listing} iconUrl={iconUrl(listing)} {...actions} />)}
+      </ul>
+      <StoreShowMore more={more} />
+    </section>
   );
 }
 
@@ -153,12 +166,7 @@ function SearchBody({ q, state, retry, filters, onClearFilters, onToggleReady, i
     return (
       <>
         <NoResults q={q} onClearFilters={onClearFilters} onBuild={onBuild} prompt={prompt} />
-        <section className="mxst-close-matches" aria-labelledby="mxst-close-matches">
-          <h3 id="mxst-close-matches" className="mxst-section-title">Close matches</h3>
-          <ul className="mxst-close-matches__grid">
-            {state.page.items.slice(0, CLOSE_MATCHES_MAX).map(({ listing }) => <CloseMatchTile key={listing.id} listing={listing} iconUrl={iconUrl(listing)} {...actions} />)}
-          </ul>
-        </section>
+        <CloseMatches page={state.page} iconUrl={iconUrl} actions={actions} fetchMore={fetchMore} />
       </>
     );
   }

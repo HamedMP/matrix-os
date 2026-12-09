@@ -78,4 +78,20 @@ describe("Store paging (Greptile #4111)", () => {
     expect(screen.getAllByText("Note 3")).toHaveLength(1);
     expect(cursors).toEqual(["c1", "c1"]);
   });
+
+  // Codex r7 P2-2. Fault: Close matches showed the first six of a page and offered no way to the rest.
+  it("Close matches shows every match the Store returned and continues with Show more", async () => {
+    const seven: StoreSearchPage = { items: Array.from({ length: 7 }, (_, i) => ({ listing: listing(i), matched: ["name"] as const })).map(item => ({ ...item, matched: [...item.matched] })), nextCursor: "c1", asOf: "2026-12-08T00:00:00.000Z", stale: false, match: "any" };
+    const cursors: string[] = [];
+    const fetchMore = async (cursor: string): Promise<StoreSearchPage> => { cursors.push(cursor); return { ...page(7, null), match: "any" }; };
+    const noop = () => undefined;
+    render(<StoreSearchPageView q="note chess" state={{ status: "ready", page: seven }} retry={noop} filters={{ category: null, worksWith: [], readyFirst: false }} setFilters={noop}
+      inventory={null} iconUrl={() => ""} onBuild={noop} actions={{ onSelect: noop, onGet: noop, onOpen: noop }} fetchMore={fetchMore} />);
+    const region = screen.getByRole("region", { name: "Close matches" });
+    expect(screen.getByRole("button", { name: "Note 6 details" })).toBeTruthy();
+    expect(region.querySelectorAll("li")).toHaveLength(7);
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    expect(await screen.findByRole("button", { name: "Note 8 details" })).toBeTruthy();
+    expect(cursors).toEqual(["c1"]);
+  });
 });
