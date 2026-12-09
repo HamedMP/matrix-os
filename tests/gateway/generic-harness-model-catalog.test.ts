@@ -9,6 +9,31 @@ import {
 describe("generic harness model catalog", () => {
   afterEach(() => vi.unstubAllEnvs());
 
+  it("keeps a single cold OpenCode discovery running while Settings can return Pi and retry", async () => {
+    vi.useFakeTimers();
+    try {
+      let finish!: (value: { stdout: string; stderr: string }) => void;
+      const cold = new Promise<{ stdout: string; stderr: string }>(resolve => { finish = resolve; });
+      const run = vi.fn(async (command: string) => command === "opencode" ? cold
+        : { stdout: "provider model\nlocal example\n", stderr: "" });
+      const reader = createGenericHarnessModelCatalogReader({ homePath: "/missing-test-home", enabledHarnesses: ["pi", "opencode"], run });
+      const first = reader.getCatalog();
+      expect(run).toHaveBeenCalledWith("opencode", ["models"], expect.objectContaining({ timeoutMs: 90_000 }));
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await first).toMatchObject({ failures: ["opencode"], providers: [{ id: "local" }] });
+
+      const retry = reader.getCatalog({ refresh: true });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect((await retry).failures).toEqual(["opencode"]);
+      await vi.advanceTimersByTimeAsync(55_000);
+      finish({ stdout: "opencode/big-pickle\n", stderr: "" });
+      const ready = await reader.getCatalog();
+      expect(ready.failures).toEqual([]);
+      expect(ready.accessSources.find(source => source.harness === "opencode")?.eligibleModelIds).toEqual(["opencode:big-pickle"]);
+      expect(run.mock.calls.filter(([command]) => command === "opencode")).toHaveLength(1);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("does not turn Pi diagnostic prose into ready providers", () => {
     expect(parsePiModelCatalog("No models available.\nRun pi to configure a provider.\nWarning: credentials unavailable\n")).toEqual([]);
   });
