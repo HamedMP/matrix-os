@@ -11,6 +11,7 @@ import {
   terminalPasteUploadTimeout,
 } from "./terminal-file-paste";
 import { parseTerminalRefKey } from "./terminal-session-id";
+import { isDesktopRefKey } from "./herdr-shell-session";
 
 type CurrentRef<T> = { current: T };
 
@@ -66,9 +67,10 @@ export function useTerminalFilePaste({
     };
 
     const uploadAndPasteFiles = async (files: File[], kind: "image" | "file" = "image") => {
+      const sessionId = sessionIdRef.current;
+      if (sessionId && isDesktopRefKey(sessionId)) return;
       const operation = ++operationGenerationRef.current;
       const feedbackSequence = ++feedbackSequenceRef.current;
-      const sessionId = sessionIdRef.current;
       const initiatingSocket = wsRef.current;
       const initiatingSocketGeneration = socketGenerationRef.current;
       const canCommit = () => operationGenerationRef.current === operation
@@ -187,18 +189,25 @@ export function useTerminalFilePaste({
     };
     selectionRef.current = uploadSelection;
     const onPaste = (event: ClipboardEvent) => {
+      const sessionId = sessionIdRef.current;
+      if (sessionId && isDesktopRefKey(sessionId)) return;
       const files = captureImagePayload(event);
       if (files.length > 0) {
         void uploadAndPasteFiles(files);
       }
     };
-    const onDrag = captureTerminalFileDrag;
+    const onDrag = (event: DragEvent) => {
+      const sessionId = sessionIdRef.current;
+      captureTerminalFileDrag(event, sessionId && isDesktopRefKey(sessionId) ? "none" : "copy");
+    };
     const onDrop = (event: DragEvent) => {
       const files = terminalDropFiles(event.dataTransfer);
       if (files === null) {
         event.preventDefault();
         event.stopPropagation();
         event.stopImmediatePropagation();
+        const sessionId = sessionIdRef.current;
+        if (sessionId && isDesktopRefKey(sessionId)) return;
         operationGenerationRef.current += 1;
         reportPasteFailure(++feedbackSequenceRef.current, "Drop individual files only. Some items could not be read.");
         return;
