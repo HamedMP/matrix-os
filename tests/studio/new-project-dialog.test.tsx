@@ -8,7 +8,7 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { NewProjectDialog, normalizeGitHubRepo } from "../../packages/ui/src/studio/shell/NewProjectDialog";
+import { NewProjectDialog, normalizeGitHubRepo, normalizeProjectFolder } from "../../packages/ui/src/studio/shell/NewProjectDialog";
 
 beforeAll(() => {
   HTMLDialogElement.prototype.showModal = function () { this.open = true; };
@@ -36,6 +36,20 @@ describe("normalizeGitHubRepo", () => {
   });
   it("rejects other hosts, paths and empty input", () => {
     for (const input of ["", "gitlab.com/a/b", "github.com/a", "https://github.com/a/b/tree/main", "a b/c"]) expect(normalizeGitHubRepo(input)).toBeNull();
+  });
+});
+
+describe("normalizeProjectFolder", () => {
+  it("reads home-relative folders the way people type them", () => {
+    expect(normalizeProjectFolder("")).toBe("");
+    expect(normalizeProjectFolder("  ")).toBe("");
+    expect(normalizeProjectFolder("~")).toBe("");
+    expect(normalizeProjectFolder("~/code")).toBe("code");
+    expect(normalizeProjectFolder("~/code/clients/")).toBe("code/clients");
+    expect(normalizeProjectFolder("code")).toBe("code");
+  });
+  it("refuses folders outside home", () => {
+    for (const input of ["/etc", "~/../x", "../x", "code/../..", "code//x", "~root/x", "./code"]) expect(normalizeProjectFolder(input)).toBeNull();
   });
 });
 
@@ -81,7 +95,7 @@ describe("New project (L5.1/L5.2)", () => {
     fireEvent.click(screen.getByRole("tab", { name: "From scratch" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "pricing-site" } });
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Create project" })); });
-    expect(props.onCreate).toHaveBeenCalledWith({ name: "pricing-site", computerId: "computer:primary" });
+    expect(props.onCreate).toHaveBeenCalledWith({ name: "pricing-site", computerId: "computer:primary", folder: "" });
     expect(props.onClose).toHaveBeenCalled();
   });
 
@@ -111,7 +125,7 @@ describe("New project (L5.1/L5.2)", () => {
     fireEvent.click(screen.getByRole("tab", { name: "From scratch" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "notes" } });
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Create project" })); });
-    expect(props.onCreate).toHaveBeenLastCalledWith({ name: "notes", computerId: "computer:kiki" });
+    expect(props.onCreate).toHaveBeenLastCalledWith({ name: "notes", computerId: "computer:kiki", folder: "" });
     cleanup();
     const again = setup({ computers: fleet, computerId: "computer:kiki" });
     fireEvent.click(screen.getByRole("button", { name: /^Main computer/ }));
@@ -136,5 +150,31 @@ describe("New project (L5.1/L5.2)", () => {
   it("an unknown target falls back to the first computer that can take a project", () => {
     setup({ computers: [fleet[2]!, fleet[0]!], computerId: "computer:gone" });
     expect(screen.getByRole("button", { name: /^Main computer/ })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  // Figma L5.2 Folder (t14m: From scratch only; a clone has no destination yet).
+  it("From scratch takes a Folder in home, shows where the project goes, and passes it home-relative", async () => {
+    const props = setup();
+    expect(screen.queryByRole("textbox", { name: "Folder" })).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "From scratch" }));
+    const folder = screen.getByRole("textbox", { name: "Folder" });
+    expect(folder).toHaveAttribute("placeholder", "~/projects");
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Pricing site" } });
+    expect(screen.getByText("Creates ~/projects/pricing-site.")).toBeInTheDocument();
+    fireEvent.change(folder, { target: { value: "~/code/" } });
+    expect(screen.getByText("Creates ~/code/pricing-site.")).toBeInTheDocument();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Create project" })); });
+    expect(props.onCreate).toHaveBeenCalledWith({ name: "Pricing site", computerId: "computer:primary", folder: "code" });
+  });
+
+  it("a Folder outside home says so and sends nothing", () => {
+    const props = setup();
+    fireEvent.click(screen.getByRole("tab", { name: "From scratch" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "notes" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Folder" }), { target: { value: "/etc" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create project" }));
+    expect(screen.getByRole("textbox", { name: "Folder" })).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByText("Use a folder in your home, like ~/code.")).toBeInTheDocument();
+    expect(props.onCreate).not.toHaveBeenCalled();
   });
 });

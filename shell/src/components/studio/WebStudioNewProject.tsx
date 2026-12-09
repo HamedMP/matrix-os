@@ -1,9 +1,8 @@
 "use client";
 
-import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { NewProjectDialog, type NewProjectComputer, type NewProjectResult, type TreeComputer } from "@matrix-os/ui/studio";
+import { NewProjectDialog, useNewProjectRequestIds, type NewProjectComputer, type NewProjectResult, type TreeComputer } from "@matrix-os/ui/studio";
 import { openWebTerminalInProject } from "@/components/studio/use-web-studio-terminals";
 import { createWebProject, type WebNewProjectRequest } from "@/lib/web-new-project";
 
@@ -21,9 +20,7 @@ export function WebStudioNewProject({ computers, thisComputerId, computerId, onC
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
-  // One request id per dialog and mode, so a retried submit settles on the gateway's idempotent result.
-  const [cloneRequestId] = useState(() => `req_web_clone_${crypto.randomUUID()}`);
-  const [createRequestId] = useState(() => `req_web_project_${crypto.randomUUID()}`);
+  const requestId = useNewProjectRequestIds();
 
   const thisName = computers.find((computer) => computer.id === thisComputerId)?.label ?? "this computer";
   const chips: NewProjectComputer[] = computers.map((computer) => ({
@@ -46,8 +43,8 @@ export function WebStudioNewProject({ computers, thisComputerId, computerId, onC
       computers={chips}
       computerId={computerId ?? thisComputerId}
       onClose={onClose}
-      onClone={({ url, computerId: target }) => submit(target, { kind: "clone", url, requestId: cloneRequestId })}
-      onCreate={({ name, computerId: target }) => submit(target, { kind: "scratch", name, requestId: createRequestId })}
+      onClone={({ url, computerId: target }) => submit(target, { kind: "clone", url, requestId: requestId("req_web_clone_", `clone\n${target}\n${url}`) })}
+      onCreate={({ name, computerId: target, folder }) => submit(target, { kind: "scratch", name, folder, requestId: requestId("req_web_project_", `create\n${target}\n${folder}\n${name}`) })}
     />
   );
 }

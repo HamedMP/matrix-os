@@ -50,6 +50,31 @@ describe("createWebProject", () => {
     expect(calls[0]).toEqual({ url: "http://gw/api/projects", method: "POST", body: { name: "notes", mode: "scratch", clientRequestId: "req_web_project_1" } });
   });
 
+  // Figma L5.2 Folder (t14m: From scratch only): make the folder exclusively, then bind it as a folder project.
+  it("a scratch project in a Folder is made with mkdir and bound, under ids derived from the request id", async () => {
+    const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push({ url, body: JSON.parse(String(init?.body ?? "{}")) });
+      return url.endsWith("/mkdir") ? Response.json({ path: "code/pricing-site" }, { status: 201 }) : Response.json({ project: { slug: "pricing-site", id: "proj_9" } }, { status: 201 });
+    }) as unknown as typeof fetch;
+    expect(await createWebProject({ kind: "scratch", name: "Pricing site", folder: "code", requestId: "req_web_project_1" }, { gatewayUrl: "http://gw", fetchImpl }))
+      .toEqual({ ok: true, project: { slug: "pricing-site", id: "proj_9" } });
+    expect(calls).toEqual([
+      { url: "http://gw/api/projects/mkdir", body: { name: "pricing-site", parent: "code", clientRequestId: "req_web_project_1" } },
+      { url: "http://gw/api/projects", body: { name: "Pricing site", mode: "folder", path: "code/pricing-site", clientRequestId: "req_web_project_1_bind" } },
+    ]);
+  });
+
+  it("a Folder that exists or a parent outside home gets app copy, and nothing is bound", async () => {
+    const conflict = gateway(Response.json({ error: { code: "folder_conflict", message: "/home/matrix/home/code/x exists" } }, { status: 409 }));
+    expect(await createWebProject({ kind: "scratch", name: "x", folder: "code", requestId: "req_web_project_1" }, { gatewayUrl: "http://gw", fetchImpl: conflict.fetchImpl }))
+      .toEqual({ ok: false, message: "A folder with that name already exists there." });
+    expect(conflict.calls).toHaveLength(1);
+    const parent = gateway(Response.json({ error: { code: "invalid_parent", message: "raw" } }, { status: 400 }));
+    expect(await createWebProject({ kind: "scratch", name: "x", folder: "nope", requestId: "req_web_project_1" }, { gatewayUrl: "http://gw", fetchImpl: parent.fetchImpl }))
+      .toEqual({ ok: false, message: "That folder isn't available. Pick a folder in your home, like ~/code." });
+  });
+
   it("maps gateway error codes to app copy and never shows the server's message", async () => {
     const conflict = gateway(Response.json({ error: { code: "slug_conflict", message: "/home/matrix/projects/notes exists" } }, { status: 409 }));
     expect(await createWebProject({ kind: "scratch", name: "notes", requestId: "req_web_project_1" }, { gatewayUrl: "http://gw", fetchImpl: conflict.fetchImpl }))
@@ -107,6 +132,26 @@ describe("WebStudioNewProject", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create project" }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(toastError).toHaveBeenCalledWith("Created notes, but its terminal didn't open. Open it from the sidebar.");
+  });
+
+  it("passes the Folder through, and a retry with a different name uses a new request id", async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body ?? "{}")));
+      return Response.json({ error: { code: "folder_conflict", message: "raw" } }, { status: 409 });
+    }));
+    await renderDialog();
+    fireEvent.click(screen.getByRole("tab", { name: "From scratch" }));
+    fireEvent.change(screen.getByPlaceholderText("pricing-site"), { target: { value: "notes" } });
+    fireEvent.change(screen.getByPlaceholderText("~/projects"), { target: { value: "~/code" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create project" }));
+    await screen.findByRole("alert");
+    fireEvent.change(screen.getByPlaceholderText("pricing-site"), { target: { value: "notes-2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create project" }));
+    await waitFor(() => expect(bodies).toHaveLength(2));
+    expect(bodies[0]).toMatchObject({ name: "notes", parent: "code" });
+    expect(bodies[1]).toMatchObject({ name: "notes-2", parent: "code" });
+    expect(bodies[1]!.clientRequestId).not.toBe(bodies[0]!.clientRequestId);
   });
 
   it("shows the mapped error in the dialog and opens no terminal when the create fails", async () => {

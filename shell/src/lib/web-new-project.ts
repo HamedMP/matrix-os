@@ -1,4 +1,5 @@
 import { z } from "zod/v4";
+import { projectFolderName } from "@matrix-os/ui/studio";
 import { getGatewayUrl } from "./gateway";
 
 // Web Studio's New project (Figma L5.1/L5.2) over the gateway routes Electron uses. The gateway bounds a clone at five
@@ -8,7 +9,8 @@ const CREATE_TIMEOUT_MS = 30_000;
 
 export type WebNewProjectRequest =
   | { kind: "clone"; url: string; requestId: string }
-  | { kind: "scratch"; name: string; requestId: string };
+  /** `folder`: parent folder relative to home; "" or absent = the default ~/projects. */
+  | { kind: "scratch"; name: string; folder?: string; requestId: string };
 
 export type WebNewProjectResult =
   | { ok: true; project: { slug: string; id?: string } }
@@ -35,6 +37,10 @@ function failureMessage(kind: WebNewProjectRequest["kind"], code: string | null)
       return "Open Settings → Connect Apps → GitHub Developer to finish SSH setup, then try again.";
     case "invalid_repository_url":
       return "That doesn't look like a GitHub repository link.";
+    case "folder_conflict":
+      return "A folder with that name already exists there.";
+    case "invalid_parent":
+      return "That folder isn't available. Pick a folder in your home, like ~/code.";
     default:
       return kind === "clone" ? "Couldn't clone the repository. Check the link and try again." : "Couldn't create the project. Try again.";
   }
@@ -51,34 +57,65 @@ async function errorCode(response: Response): Promise<string | null> {
   }
 }
 
-/** Clones a GitHub repository or creates an empty project on this computer. Messages are app copy, never the server's. */
+type Post = { ok: true; response: Response } | { ok: false; message: string };
+
+async function post(fetchImpl: typeof fetch, url: string, body: unknown, timeoutMs: number, kind: WebNewProjectRequest["kind"]): Promise<Post> {
+  let response: Response;
+  try {
+    response = await fetchImpl(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (error: unknown) {
+    console.warn("[studio] new project request failed", error instanceof Error ? error.name : "UnknownError");
+    return { ok: false, message: "Couldn't reach your Matrix computer. Check the connection and try again." };
+  }
+  if (response.ok) return { ok: true, response };
+  const code = await errorCode(response);
+  console.warn("[studio] new project refused", response.status, code ?? "unknown");
+  return { ok: false, message: failureMessage(kind, code) };
+}
+
+const FolderSchema = z.object({ path: z.string().min(1).max(4096) });
+
+/**
+ * Clones a GitHub repository or creates an empty project on this computer; a scratch project with a Folder is made
+ * exclusively there (mkdir) and then bound as a folder project. Messages are app copy, never the server's.
+ */
 export async function createWebProject(
   request: WebNewProjectRequest,
   options: { gatewayUrl?: string; fetchImpl?: typeof fetch } = {},
 ): Promise<WebNewProjectResult> {
   const gatewayUrl = options.gatewayUrl ?? getGatewayUrl();
   const fetchImpl = options.fetchImpl ?? fetch;
-  const clone = request.kind === "clone";
-  const body = clone
-    ? { url: request.url, displayName: request.url.split("/").pop() ?? request.url, clientRequestId: request.requestId }
-    : { name: request.name, mode: "scratch", clientRequestId: request.requestId };
-  let response: Response;
-  try {
-    response = await fetchImpl(`${gatewayUrl}${clone ? "/api/projects/clone" : "/api/projects"}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(clone ? CLONE_TIMEOUT_MS : CREATE_TIMEOUT_MS),
-    });
-  } catch (error: unknown) {
-    console.warn("[studio] new project request failed", error instanceof Error ? error.name : "UnknownError");
-    return { ok: false, message: "Couldn't reach your Matrix computer. Check the connection and try again." };
+  let sent: Post;
+  if (request.kind === "clone") {
+    sent = await post(fetchImpl, `${gatewayUrl}/api/projects/clone`, {
+      url: request.url, displayName: request.url.split("/").pop() ?? request.url, clientRequestId: request.requestId,
+    }, CLONE_TIMEOUT_MS, "clone");
+  } else if (request.folder) {
+    const made = await post(fetchImpl, `${gatewayUrl}/api/projects/mkdir`, {
+      name: projectFolderName(request.name), parent: request.folder, clientRequestId: request.requestId,
+    }, CREATE_TIMEOUT_MS, "scratch");
+    if (!made.ok) return made;
+    const folder = FolderSchema.safeParse(await made.response.json().catch((error: unknown) => {
+      console.warn("[studio] new project folder answer unreadable", error instanceof Error ? error.name : "UnknownError");
+      return null;
+    }));
+    if (!folder.success) return { ok: false, message: "Couldn't create the folder. Try again." };
+    sent = await post(fetchImpl, `${gatewayUrl}/api/projects`, {
+      name: request.name, mode: "folder", path: folder.data.path, clientRequestId: `${request.requestId}_bind`,
+    }, CREATE_TIMEOUT_MS, "scratch");
+    if (!sent.ok) return { ok: false, message: "The folder was made but couldn't become a project. Try again." };
+  } else {
+    sent = await post(fetchImpl, `${gatewayUrl}/api/projects`, {
+      name: request.name, mode: "scratch", clientRequestId: request.requestId,
+    }, CREATE_TIMEOUT_MS, "scratch");
   }
-  if (!response.ok) {
-    const code = await errorCode(response);
-    console.warn("[studio] new project refused", response.status, code ?? "unknown");
-    return { ok: false, message: failureMessage(request.kind, code) };
-  }
+  if (!sent.ok) return sent;
+  const response = sent.response;
   let created: z.infer<typeof CreatedSchema>["project"];
   try {
     const parsed = CreatedSchema.safeParse(await response.json());
