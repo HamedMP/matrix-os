@@ -8,6 +8,7 @@ import { migrateDiscoveryOrganiserResponsesV6 } from "./migrations/v6-organiser-
 import { migrateDiscoveryUnresolvedRemindersV7 } from "./migrations/v7-unresolved-reminders.js";
 import { migrateDiscoveryCompletionRecordV8 } from "./migrations/v8-completion-record.js";
 import { migrateDiscoveryVerifiedCohortsV9 } from "./migrations/v9-verified-cohorts.js";
+import { migrateDiscoveryLengthLimitRepairV10 } from "./migrations/v10-length-limit-repair.js";
 
 type Timestamp = ColumnType<Date, Date | string, Date | string>;
 type Json<T> = ColumnType<T, string, string>;
@@ -203,6 +204,7 @@ export const DISCOVERY_MIGRATIONS: readonly DiscoveryMigration[] = [
   { version: 7, up: migrateDiscoveryUnresolvedRemindersV7 },
   { version: 8, up: migrateDiscoveryCompletionRecordV8 },
   { version: 9, up: migrateDiscoveryVerifiedCohortsV9 },
+  { version: 10, up: migrateDiscoveryLengthLimitRepairV10 },
 ];
 
 /**

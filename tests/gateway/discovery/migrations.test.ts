@@ -131,6 +131,90 @@ describe("discovery migrations (owner Postgres)", () => {
       expect(released.filter(({ released_at }) => released_at !== null)).toHaveLength(3);
     });
 
+    /** Version 5 as 5ac5a282e1 shipped it: a session with no stored length limit got five minutes. */
+    const firstV5 = {
+      version: 5,
+      up: async (trx: any) => {
+        await sql`
+          ALTER TABLE discovery_interview_sessions
+            ADD COLUMN IF NOT EXISTS max_minutes INTEGER NOT NULL DEFAULT 5 CHECK (max_minutes BETWEEN 5 AND 30),
+            ADD COLUMN released_at TIMESTAMPTZ,
+            ADD COLUMN released_attribution TEXT CHECK (char_length(released_attribution) BETWEEN 1 AND 160),
+            ADD CONSTRAINT discovery_release_fields CHECK ((released_at IS NULL) = (released_attribution IS NULL)),
+            ADD CONSTRAINT discovery_release_state CHECK (released_at IS NULL OR state = 'shared')
+        `.execute(trx);
+        await sql`CREATE INDEX idx_discovery_sessions_pending_release ON discovery_interview_sessions(interview_id, show_name, id) WHERE state = 'shared' AND released_at IS NULL`.execute(trx);
+        await sql`
+          WITH ranked AS (
+            SELECT s.id, s.interview_id, s.shared_at, s.show_name, p.display_name,
+              count(*) OVER (PARTITION BY s.interview_id) AS total,
+              count(*) OVER (PARTITION BY s.interview_id, s.show_name) AS same_visibility,
+              (row_number() OVER (PARTITION BY s.interview_id, s.show_name ORDER BY s.shared_at, s.id) - 1) AS position
+            FROM discovery_interview_sessions s
+            JOIN discovery_participants p ON p.id = s.participant_id
+            WHERE s.state = 'shared'
+          ), eligible AS (
+            SELECT *, max(shared_at) OVER (PARTITION BY interview_id, show_name, position / 3) AS group_date
+            FROM ranked
+            WHERE total >= 3 AND (show_name OR position < same_visibility - same_visibility % 3)
+          )
+          UPDATE discovery_interview_sessions AS s SET
+            released_at = CASE WHEN e.show_name THEN e.shared_at ELSE e.group_date END,
+            released_attribution = CASE WHEN e.show_name THEN coalesce(nullif(trim(e.display_name), ''), 'a participant') ELSE 'a participant' END
+          FROM eligible e WHERE s.id = e.id
+        `.execute(trx);
+        await sql`
+          UPDATE discovery_invitations AS i SET status = 'in_progress', progress = 'Finished · reviewing'
+          FROM discovery_interview_sessions s
+          WHERE i.id = s.invitation_id AND i.status = 'done' AND s.state = 'shared' AND s.released_at IS NULL
+        `.execute(trx);
+        await sql`
+          ALTER TABLE discovery_consents
+            DROP CONSTRAINT IF EXISTS discovery_consents_decision_check,
+            ADD COLUMN show_name BOOLEAN,
+            ADD COLUMN keep_audio BOOLEAN,
+            ADD CONSTRAINT discovery_consents_decision_check CHECK (decision IN ('agreed', 'declined', 'withdrawn', 'shared')),
+            ADD CONSTRAINT discovery_consent_name_choice CHECK ((decision = 'shared') = (show_name IS NOT NULL)),
+            ADD CONSTRAINT discovery_consent_audio_choice CHECK ((decision = 'shared') = (keep_audio IS NOT NULL))
+        `.execute(trx);
+      },
+    };
+    /** A respondent who starts a five-minute interview after the host recorded version 5. */
+    async function startFiveMinuteSession(n: number) {
+      const later = new Date(Date.now() + 60_000);
+      await handle.db.insertInto("discovery_participants").values({ id: key("dpt", n), programme_id: pid, kind: "member", actor_id: `member_${n}`, email_hmac: null, email_enc: null, display_name: `Person ${n}`, role_label: "Clerk", team_label: "Finance", created_at: later }).execute();
+      await handle.db.insertInto("discovery_invitations").values({ id: key("dinv", n), programme_id: pid, interview_id: iid, participant_id: key("dpt", n), status: "in_progress", progress: "Answering", invited_at: later, updated_at: later }).execute();
+      await handle.db.insertInto("discovery_interview_sessions").values({
+        id: key("dss", n), programme_id: pid, interview_id: iid, invitation_id: key("dinv", n), participant_id: key("dpt", n),
+        state: "active", mode: "text", max_minutes: 5, question_index: 0, revision: 1, show_name: false, keep_audio: false,
+        started_at: later, last_active_at: later, created_at: later, updated_at: later,
+      }).execute();
+    }
+    const limits = async () => (await sessions()).map(({ max_minutes }) => max_minutes);
+
+    it("repairs the five-minute backfill on a host that recorded the first version 5 over the original schema, and keeps real five-minute limits", async () => {
+      await install("original");
+      expect(await runDiscoveryMigrations(handle.db, [firstV5])).toEqual([5]);
+      // The interview states 20 minutes; a running session would now stop at seven with grace.
+      expect(await limits()).toEqual([5, 5, 5, 5, 5]);
+      await startFiveMinuteSession(5);
+
+      expect(await runDiscoveryMigrations(handle.db)).toEqual(DISCOVERY_MIGRATIONS.map((m) => m.version).filter((v) => v > 5));
+      expect(await limits()).toEqual([20, 20, 20, 20, 20, 5]);
+      expect((await sessions())[0]).toMatchObject({ state: "active", max_minutes: 20 });
+      // The default that marked the affected host is removed, so the repair cannot apply twice.
+      await expect(sql`INSERT INTO discovery_interview_sessions (id, programme_id, interview_id, invitation_id, participant_id, state, mode, created_at, updated_at) SELECT ${key("dss", 7)}, programme_id, interview_id, invitation_id, participant_id, 'deleted', mode, created_at, updated_at FROM discovery_interview_sessions LIMIT 1`.execute(handle.db)).rejects.toThrow();
+    });
+
+    it("leaves every stored limit alone where the first version 5 found the limit already stored", async () => {
+      await install("stripped");
+      // This respondent accepted five minutes before the upgrade, and the row says so.
+      await handle.db.updateTable("discovery_interview_sessions").set({ max_minutes: 5 }).where("id", "=", key("dss", 0)).execute();
+      expect(await runDiscoveryMigrations(handle.db, [firstV5])).toEqual([5]);
+      await runDiscoveryMigrations(handle.db);
+      expect(await limits()).toEqual([5, 20, 20, 20, 20]);
+    });
+
     it("gives a running interview from the original schema the length its interview states, not five minutes", async () => {
       await install("original");
       await runDiscoveryMigrations(handle.db);
