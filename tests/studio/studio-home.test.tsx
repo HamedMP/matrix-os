@@ -48,4 +48,13 @@ describe("StudioHome", () => {
     expect(openTerminal).toHaveBeenCalledTimes(1);
     expect(within(computers).getByRole("button", { name: "Manage" })).toHaveAttribute("data-variant", "ghost");
   });
+
+  // Shared pane focus (reviews/ui-ws3-electron-owner-115dfee5ae.md item 3): Studio navigation is marked
+  // semantically, so the focus hook never takes focus back from a home action or checklist row.
+  it("marks the home and its actions as Studio navigation", () => {
+    render(<StudioHome place="This Mac" onNewChat={vi.fn()} onNewTerminal={vi.fn()} checklist={{ facts: [], actions: {} }} />);
+    const empty = screen.getByRole("region", { name: "Nothing open in This Mac" });
+    expect(within(empty).getByRole("button", { name: "New chat" }).closest("[data-studio-nav]")).not.toBeNull();
+    expect(screen.getByRole("region", { name: "Set up Matrix" }).closest("[data-studio-nav]")).not.toBeNull();
+  });
 });
