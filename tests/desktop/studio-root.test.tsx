@@ -55,7 +55,8 @@ afterEach(() => { cleanup(); vi.useRealTimers(); });
 describe("Electron Studio root", () => {
   // Figma 4.3/4.4 (fid-polish): Agents opened as a tab under the computer sidebar instead of a full page.
   it("a full-page surface hides the sidebar and tab strip; Back and another rail item return to the tabs", async () => {
-    const { registerTabSurface, tabSurfaces } = await import("@matrix-os/ui/studio");
+    const { registerStudioBuiltins, registerTabSurface, tabSurfaces } = await import("@matrix-os/ui/studio");
+    registerStudioBuiltins();
     if (!tabSurfaces.get("builtin:__page-test__")) registerTabSurface({ id: "builtin:__page-test__", kind: "builtin", path: "__page-test__", title: "Page test", page: true, component: () => null });
     useTabs.getState().openTab({ kind: "terminal", title: "fix-ci", sessionName: "fix-ci" });
     const first = useTabs.getState().activeTabId;
