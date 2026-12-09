@@ -131,12 +131,18 @@ printf '\\n' >> "$WAIVER_CI_COMMANDS_PATH"
       expect(new Set(valid.commands).size).toBe(valid.commands.length);
       expect(valid.commands[0]).toBe("bun run test:prepare");
       expect(valid.commands.slice(1).every(command => command.startsWith("pnpm exec vitest run "))).toBe(true);
-      expect(valid.commands[1]).toContain("tests/platform/ai-funded-model-probes-postgres.test.ts");
-      expect(valid.commands[2]).toContain("tests/platform/customer-funded-paid-recovery-postgres.test.ts");
-      expect(valid.commands[3]).toContain("tests/platform/account-deletion-");
-      expect(valid.commands[4]).toContain("tests/gateway/bots/funded-inference-timeout.test.ts");
-      expect(valid.commands[5]).toContain("tests/platform/preview-drive-postgres-concurrency.test.ts");
-      expect(valid.commands[6]).toContain("tests/gateway/browser-approval-repository.test.ts");
+      const requiredSuites = [
+        "tests/platform/ai-funded-model-probes-postgres.test.ts",
+        "tests/platform/customer-funded-paid-recovery-postgres.test.ts",
+        "tests/platform/account-deletion-admission-postgres.test.ts",
+        "tests/gateway/bots/funded-inference-timeout.test.ts",
+        "tests/gateway/agents/postgres-concurrency.test.ts",
+        "tests/platform/preview-drive-postgres-concurrency.test.ts",
+        "tests/gateway/browser-approval-repository.test.ts",
+      ];
+      for (const suite of requiredSuites) {
+        expect(valid.commands.filter(command => command.split(" ").includes(suite)), suite).toHaveLength(1);
+      }
       for (const step of selected.slice(1)) {
         const blocked = executeSettlementStep(undefined, step);
         expect(blocked.status, step.name).toBe(1);

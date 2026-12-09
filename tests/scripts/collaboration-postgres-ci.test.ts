@@ -179,7 +179,9 @@ describe("required collaboration PostgreSQL workflow", () => {
     expect(routine.env).toEqual(job.env);
     expect(routine.steps.slice(0, 6)).toEqual(job.steps.slice(0, 6));
     expect(workflow.jobs["ci-results"].needs).toContain("routine-postgres");
-    expect(fundedTestSteps[5].run).toContain("tests/gateway/browser-approval-repository.test.ts --maxWorkers=1 --no-file-parallelism");
+    const browserApprovalSteps = fundedTestSteps.filter((step: { run: string }) =>
+      step.run.includes("tests/gateway/browser-approval-repository.test.ts --maxWorkers=1 --no-file-parallelism"));
+    expect(browserApprovalSteps).toHaveLength(1);
     expect(job.steps.find((step: { name?: string }) => step.name === "Build test prerequisites once").run).toBe("bun run test:prepare");
     const collaboration = workflow.jobs["collaboration-postgres"];
     expect(collaboration).toBeDefined();
