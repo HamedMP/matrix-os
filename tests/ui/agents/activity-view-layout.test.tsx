@@ -20,12 +20,15 @@ it("opens the full page on Running and explains why New agent is unavailable", (
   };
   render(<AgentsPage store={store} device="web" onOpen={vi.fn()} onBack={vi.fn()} />);
   expect(screen.getByRole("tab", { name: /Running/, selected: true })).toBeVisible();
-  const grouping = within(screen.getByRole("group", { name: "Group agents by" }));
+  const header = within(screen.getByRole("button", { name: "Back to app" }).closest("header")!);
+  expect(header.getByRole("heading", { name: "Agents" })).toBeVisible();
+  expect(header.getByText("across 1 computer")).toBeVisible();
+  const grouping = within(header.getByRole("group", { name: "Group agents by" }));
   expect(grouping.getByRole("button", { name: "Status", pressed: true })).toBeVisible();
   expect(grouping.getByRole("button", { name: "Machine" })).toBeVisible();
   expect(grouping.getByRole("button", { name: "Project" })).toBeVisible();
-  expect(screen.getByRole("button", { name: "All computers" })).toBeVisible();
-  const launch = screen.getByRole("button", { name: "New agent" });
+  expect(header.getByRole("button", { name: "All computers" })).toBeVisible();
+  const launch = header.getByRole("button", { name: "New agent" });
   expect(launch).toBeDisabled();
   expect(launch).toHaveAccessibleDescription("Connect a computer to start an agent.");
   fireEvent.click(launch);

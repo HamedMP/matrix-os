@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
-import { ArrowLeft, CheckCheck, MoreHorizontal, Plus } from "lucide-react";
+import { CheckCheck, MoreHorizontal, Plus } from "lucide-react";
 import { isNeedsYou } from "@matrix-os/contracts/agents-orchestration";
 import { Button } from "../Button.js";
 import { Tooltip } from "../Tooltip.js";
@@ -17,6 +17,7 @@ import { AgentsInfoTip } from "./AgentsInfoTip.js";
 import { ActivityView } from "./ActivityView.js";
 import { RacesTab } from "./RacesTab.js";
 import { RaceLauncher } from "./RaceLauncher.js";
+import { StudioPageHeader } from "../studio/shell/StudioPage.js";
 import { Menu } from "../studio/shell/Menu.js";
 import { IconButton } from "../studio/primitives/IconButton.js";
 import "./agents-page.css";
@@ -83,22 +84,25 @@ export function AgentsPage({ store, onOpen, device, computerCount, rabbits, wind
       { id: "history", label: "Session history…", onSelect: () => setHistory(true) },
     ] }]} /> : null;
 
+  const raceTip = tab === "races" ? <AgentsInfoTip text="One task, several agents. Compare results." /> : null;
+  const actions = <>
+    {tab === "running" ? <RunningControls computers={computers} computerId={scope?.computerId ?? null}
+      grouping={grouping} onGrouping={(next) => { setGrouping(next); setRunningView("cards"); }} onComputer={setScopeId} /> : null}
+    {moreMenu}
+    <AgentsPageAction tab={tab} canLaunch={Boolean(spawnClient)} allRead={allRead}
+      onMarkAllRead={() => { void store.markAllRead(device); }}
+      onNewAgent={() => setTasking(true)} onNewRace={() => setRacing(true)} />
+  </>;
+
   return <section aria-label="Agents" className="agents-page ph-no-capture relative flex h-full min-h-0 flex-col" data-testid="agents-page" data-tab={activeTab}
     style={{ background: "var(--studio-surface-base, var(--card))", color: "var(--studio-text-primary, var(--foreground))" }}>
-    <header className="agents-page-header">
-      {onBack ? <Button tone="studio" variant="ghost" size="sm" className="agents-page-back" onClick={onBack}><ArrowLeft aria-hidden size={14} />Back to app</Button> : null}
-      {windowTitled ? null : <h1>Agents</h1>}
-      <p className="agents-page-subtitle">{subtitle}</p>
-      {tab === "races" ? <AgentsInfoTip text="One task, several agents. Compare results." /> : null}
-      <div className="agents-page-actions">
-        {tab === "running" ? <RunningControls computers={computers} computerId={scope?.computerId ?? null}
-          grouping={grouping} onGrouping={(next) => { setGrouping(next); setRunningView("cards"); }} onComputer={setScopeId} /> : null}
-        {moreMenu}
-        <AgentsPageAction tab={tab} canLaunch={Boolean(spawnClient)} allRead={allRead}
-          onMarkAllRead={() => { void store.markAllRead(device); }}
-          onNewAgent={() => setTasking(true)} onNewRace={() => setRacing(true)} />
-      </div>
-    </header>
+    {onBack ? <StudioPageHeader title="Agents" meta={subtitle} onBack={onBack} actions={<>{raceTip}{actions}</>} /> :
+      <header className="agents-page-header">
+        {windowTitled ? null : <h1>Agents</h1>}
+        <p className="agents-page-subtitle">{subtitle}</p>
+        {raceTip}
+        <div className="agents-page-actions">{actions}</div>
+      </header>}
     <nav role="tablist" aria-label="Agents views" className="agents-tabs" data-tab={activeTab}>
       {tabs.map((entry) => <button key={entry.id} type="button" role="tab" aria-selected={activeTab === entry.id} onClick={() => setTab(entry.id)}
         className="st-page-tab agents-tab-item">
