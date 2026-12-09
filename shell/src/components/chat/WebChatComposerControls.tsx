@@ -16,7 +16,7 @@ function glyphKind(route: { instanceId: string; driverKind: CanonicalProviderIns
 }
 
 /** Model, effort and access pickers for the Web Chat composer toolbar, matching Electron Desktop. */
-export function WebChatComposerControls({ providerState, lockedInstanceId, permissionModeRequest = 0, modelPickerRequest = 0, onSetupAction, plan, chatId, studio = false }: {
+export function WebChatComposerControls({ providerState, lockedInstanceId, permissionModeRequest = 0, modelPickerRequest = 0, onSetupAction, plan, chatId, studio = false, computerLabel }: {
   providerState: ChatProviderState;
   lockedInstanceId?: string;
   /** Bumping this opens the Permission mode picker (or the narrow Chat settings menu). */
@@ -28,8 +28,10 @@ export function WebChatComposerControls({ providerState, lockedInstanceId, permi
   plan?: { canApprove: boolean; draftEmpty: boolean; onApprove(): void };
   /** The open canonical chat, for its "Remember this chat" switch. */
   chatId?: string | null;
-  /** Studio composer: the permission mode moves to the context row under the card. */
+  /** Studio composer: the permission mode moves to the context row under the card; the model menu is M5.4's content. */
   studio?: boolean;
+  /** The Studio tab's computer, named in the model menu's "For this chat" line. */
+  computerLabel?: string;
 }) {
   const { selected, activeInstance } = providerState;
   const planEnabled = useWebStudioV2Chat() === true;
@@ -83,7 +85,10 @@ export function WebChatComposerControls({ providerState, lockedInstanceId, permi
           model: providerState.displayModelLabel,
           ...(effortValue ? { effort: effortOptions.find((option) => option.value === effortValue)?.label ?? effortValue } : {}),
         } } : {})}
-        {...(effort && selected ? { menuFooter: <ChatEffortControl value={effortValue} options={effortOptions} onChange={(value) => providerState.selectOption(effort.id, value)} /> } : {})}
+        {...(studio ? { studio: {
+          ...(effort && selected ? { effort: { value: effortValue, options: effortOptions, onChange: (value: string) => providerState.selectOption(effort.id, value) } } : {}),
+          ...(computerLabel ? { computerLabel } : {}),
+        } } : effort && selected ? { menuFooter: <ChatEffortControl value={effortValue} options={effortOptions} onChange={(value) => providerState.selectOption(effort.id, value)} /> } : {})}
       />
       <ChatComposerOptionControls controls={controls} openRequest={studio ? 0 : permissionModeRequest}menuSide="top" menuZIndex={SHELL_Z_INDEX.popover} />
       {planEnabled && selected ? (

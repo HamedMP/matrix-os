@@ -9,7 +9,7 @@ import type {
 } from "@matrix-os/contracts";
 import { ChatFollowUpEditor, useChatFollowUpDraft, ChatComposerAttachButton, ChatComposerOptionControls, ChatSpeechInputButton, ChatSpeechQuotaStatus, chatSpeechControlVisible, DictationUnavailableButton, chatPermissionModeLabel, platformSpeechControlState, type ChatComposerOptionControl } from "@matrix-os/ui";
 import { useDesktopPlanMode } from "./use-desktop-plan-mode";
-import { ChatEffortControl, findEffortOption, parseBtwCommand, ReplyChip } from "@matrix-os/ui";
+import { findEffortOption, parseBtwCommand, ReplyChip } from "@matrix-os/ui";
 import { Button, ChatComposerSelect, ComposerContextRow } from "@matrix-os/ui";
 import { useDesktopStudioV2Chat } from "./use-desktop-studio-v2-chat";
 import { useDesktopChatDictation } from "./use-desktop-chat-dictation";
@@ -483,8 +483,9 @@ export function SharedChatComposer({
   const effortChoices = (effortOption?.values ?? []).map((candidate) => ({ value: candidate.value, label: candidate.label }));
   const pickerStudio = studioChat ? {
     ...(effortValue ? { effortLabel: effortChoices.find((choice) => choice.value === effortValue)?.label ?? effortValue } : {}),
-    ...(effortOption && selection ? { menuFooter: <ChatEffortControl value={effortValue} options={effortChoices}
-      onChange={(next) => onSelectionChange(updateCanonicalComposerOption(catalog, selection, effortOption.id, next))} /> } : {}),
+    ...(effortOption && selection ? { effort: { value: effortValue, options: effortChoices,
+      onChange: (next: string) => onSelectionChange(updateCanonicalComposerOption(catalog, selection, effortOption.id, next)) } } : {}),
+    ...(computerLabel ? { computerLabel } : {}),
   } : undefined;
   const permissionControl: ChatComposerOptionControl | undefined = selection ? {
     id: "permission-mode",

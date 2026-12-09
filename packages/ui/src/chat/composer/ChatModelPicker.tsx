@@ -12,13 +12,30 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { CanonicalProviderChoice } from "../../canonical-provider-choice.js";
 import { ChatProviderLoadingIndicator } from "../../chat-provider-loading-indicator.js";
 import { CompactChatProviderChoices } from "../../compact-chat-provider-choices.js";
+import { deriveChatPickerModelRows } from "../../chat-picker-entries.js";
+import { StudioModelPickerContent, type StudioModelPickerEffort } from "./StudioModelPicker.js";
 
-function ChatModelPickerFooter({ children, settings }: { children?: ReactNode; settings: ReactNode }) {
-  if (!children && !settings) return null;
+/** Studio v2 (M5.4 `3223:6297`): the menu shows the Studio picker content; effort and computer come from the host. */
+export interface ChatModelPickerStudio {
+  effort?: StudioModelPickerEffort;
+  computerLabel?: string;
+}
+
+const EMPTY_CATALOG: CanonicalProviderCatalog = { revision: "", drivers: [], instances: [] };
+
+/** "Paid through" for Studio: the selected route's connection label, as the picker rows name it. */
+function studioPaidThrough(catalog: CanonicalProviderCatalog | undefined, choices: CanonicalProviderChoice[],
+  selected: Pick<CanonicalProviderChoice, "instanceId" | "modelId"> | null): string | undefined {
+  if (!catalog || !selected) return undefined;
+  return deriveChatPickerModelRows(catalog, choices)
+    .find((row) => row.instanceId === selected.instanceId && row.modelId === selected.modelId)?.connectionLabel;
+}
+
+function ChatModelPickerFooter({ children }: { children?: ReactNode }) {
+  if (!children) return null;
   return (
     <div className="flex items-center gap-2 border-t px-3 py-2.5" style={{ borderColor: "var(--border-default)" }}>
       <div className="min-w-0 flex-1">{children}</div>
-      {settings}
     </div>
   );
 }
@@ -51,7 +68,7 @@ export function ChatModelPicker({
   openRequest = 0,
   compactLabel,
   menuFooter,
-  settingsInMenu = false,
+  studio,
 }: {
   catalog?: CanonicalProviderCatalog;
   choices: CanonicalProviderChoice[];
@@ -78,7 +95,8 @@ export function ChatModelPicker({
   compactLabel?: { model: string; effort?: string };
   /** Studio v2 (3034:346): rendered at the bottom of the menu, e.g. the effort control. */
   menuFooter?: ReactNode;
-  settingsInMenu?: boolean;
+  /** Studio composer: M5.4 content at 380 px, with no menu footer and no settings gear. */
+  studio?: ChatModelPickerStudio;
 }) {
   const [open, setOpen] = useState(false);
   const content = useRef<HTMLDivElement>(null);
@@ -87,13 +105,26 @@ export function ChatModelPicker({
   const escaped = useRef(false);
   useEffect(() => { if (openRequest > 0 && trigger.current?.getClientRects().length) setOpen(true); }, [openRequest]);
   const title = statusLabel ? `${label} · ${statusLabel}` : label;
-  const settings = <button type="button" aria-label="Open Agents & providers settings" title="Agents & providers"
+  const toolbarSettings = studio ? null : <button type="button" aria-label="Open Agents & providers settings" title="Agents & providers"
     className="flex size-8 shrink-0 items-center justify-center rounded-lg outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--composer-focus,var(--accent))]"
     style={{ color: "var(--text-secondary)" }}
     onClick={() => { setOpen(false); onOpenSettings(); }}>
     <HugeiconsIcon icon={Settings02Icon} size={15} strokeWidth={1.5} aria-hidden />
   </button>;
-  const [toolbarSettings, menuSettings] = settingsInMenu ? [null, settings] : [settings, null];
+  const choose = (choice: CanonicalProviderChoice) => {
+    if (lockedInstanceId && choice.instanceId !== lockedInstanceId) return;
+    onSelect(choice);
+    setOpen(false);
+  };
+  const setupAction = onSetupAction ? (instance: CanonicalProviderInstanceDescriptor, action: CanonicalProviderSetupAction) => {
+    setOpen(false);
+    onSetupAction(instance, action);
+  } : undefined;
+  const newChat = onNewChat ? () => {
+    setOpen(false);
+    onNewChat();
+  } : undefined;
+  const paidThrough = studio ? studioPaidThrough(catalog, choices, selected) : undefined;
   return <><Popover.Root open={open && !disabled} onOpenChange={setOpen}>
     <Popover.Trigger asChild>
       <button type="button" ref={trigger} disabled={disabled} aria-label="Choose model and provider"
@@ -121,28 +152,23 @@ export function ChatModelPicker({
     <Popover.Portal><Popover.Content ref={content} tabIndex={-1} onOpenAutoFocus={(event) => { escaped.current = false; event.preventDefault(); content.current?.focus(); }}
       onEscapeKeyDown={() => { escaped.current = true; }}
       onCloseAutoFocus={(event) => { if (!escaped.current) return; event.preventDefault(); trigger.current?.focus(); }} side={menuSide} align="end" sideOffset={10} collisionPadding={16}
-      className="matrix-chat-composer-menu w-[352px] max-w-[calc(100vw-32px)] overflow-x-hidden overflow-y-auto rounded-xl border shadow-xl"
+      className={`matrix-chat-composer-menu ${studio ? "w-[380px]" : "w-[352px]"} max-w-[calc(100vw-32px)] overflow-x-hidden overflow-y-auto rounded-xl border shadow-xl`}
       style={{ ...(menuZIndex === undefined ? {} : { zIndex: menuZIndex }), maxHeight: "min(520px, calc(100vh - 32px))", borderColor: "var(--border-default)", background: "var(--bg-overlay)", color: "var(--text-primary)" }}
-      data-slot="provider-model-picker" data-preferred-side={menuSide}>
-      <CompactChatProviderChoices loading={loading} catalog={catalog} choices={choices}
+      data-slot="provider-model-picker" data-preferred-side={menuSide} data-variant={studio ? "studio" : undefined}>
+      {studio ? <StudioModelPickerContent catalog={catalog ?? EMPTY_CATALOG} choices={choices} selected={selected}
+        onSelect={choose} loading={loading} lockedInstanceId={lockedInstanceId} renderDriverIcon={renderDriverIcon}
+        onSetupAction={setupAction} onNewChat={newChat}
+        {...(studio.computerLabel ? { computerLabel: studio.computerLabel } : {})}
+        {...(studio.effort ? { effort: studio.effort } : {})}
+        {...(paidThrough ? { paidThrough } : {})} /> : <><CompactChatProviderChoices loading={loading} catalog={catalog} choices={choices}
         renderDriverIcon={renderDriverIcon}
         renderIcon={renderIcon}
         selected={selected}
         lockedInstanceId={lockedInstanceId}
-        onSetupAction={onSetupAction ? (instance, action) => {
-          setOpen(false);
-          onSetupAction(instance, action);
-        } : undefined}
-        onNewChat={onNewChat ? () => {
-          setOpen(false);
-          onNewChat();
-        } : undefined}
-        onSelect={(choice) => {
-          if (lockedInstanceId && choice.instanceId !== lockedInstanceId) return;
-          onSelect(choice);
-          setOpen(false);
-        }} />
-      <ChatModelPickerFooter settings={menuSettings}>{menuFooter}</ChatModelPickerFooter>
+        onSetupAction={setupAction}
+        onNewChat={newChat}
+        onSelect={choose} />
+      <ChatModelPickerFooter>{menuFooter}</ChatModelPickerFooter></>}
     </Popover.Content></Popover.Portal>
   </Popover.Root>
     {toolbarSettings}
